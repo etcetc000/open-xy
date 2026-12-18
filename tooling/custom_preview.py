@@ -129,7 +129,7 @@ def source_hashes(files):
 
 
 def build(compiler, source, out, overwrite=False):
-    from .preview import compile_preview, preview_bundle
+    from .preview import compile_preview, manifest_text, preview_bundle, preview_definition
     source = Path(os.path.abspath(source))
     require(not Path(out).resolve().is_relative_to(source.resolve()), 'Keep preview output outside the machine source directory')
     files = source_files(source)
@@ -145,10 +145,10 @@ def build(compiler, source, out, overwrite=False):
     variant = grayscale_source(files)
     if variant:
         (out / 'panel.grayscale.svg').write_bytes(files[variant])
-    manifest = dict(schema=1, kind=KIND, engine=definition['id'], sample_rate=44100, definition=definition,
+    manifest = dict(schema=1, kind=KIND, engine=definition['id'], sample_rate=44100, definition=preview_definition(definition),
                     source_root=str(source), sources=before, graphics=graphics,
                     wasm_sha256=sha((out / 'engine.wasm').read_bytes()), compiler={'sha256': sha(compiler.read_bytes())})
-    (out / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+    (out / 'manifest.json').write_text(manifest_text(manifest), encoding='utf-8', newline='\n')
     preview_bundle(out)
     print('Local custom-machine preview: ' + str(out))
     print('Run: python tools/serve_harness.py --preview "' + str(out) + '"')
@@ -163,7 +163,8 @@ def authenticate(manifest, artifacts):
     files = source_files(Path(manifest['source_root']))
     definition, graphics = metadata(files)
     require(manifest['sources'] == source_hashes(files), 'Preview is stale; rebuild from current source')
-    require(manifest['definition'] == definition and manifest['engine'] == definition['id'] and
+    from .preview import preview_definition
+    require(manifest['definition'] == preview_definition(definition) and manifest['engine'] == definition['id'] and
             manifest['graphics'] == graphics, 'Custom preview metadata differs from source')
     variant = grayscale_source(files)
     if variant:

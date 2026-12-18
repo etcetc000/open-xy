@@ -102,6 +102,23 @@ class Captions(unittest.TestCase):
 
 
 class Upgrade(unittest.TestCase):
+    def test_large_enum_preview_keeps_labels_and_fits_with_artwork(self):
+        from tooling.preview import MANIFEST_LIMIT, manifest_text, preview_definition
+        source = deepcopy(fixture('probesynth').definition)
+        labels = [f'Position {i}' for i in range(255)]
+        for p in source['parameters']:
+            p.update(display='enum', mapping=dict(kind='enum', labels=labels))
+        checked = definitions.validate_definition(definition_v2.upgrade(source), 'synth')
+        manifest = dict(definition=preview_definition(checked), graphics=dict(nodes=['node'] * 1500))
+        data = manifest_text(manifest).encode()
+        self.assertLessEqual(len(data), MANIFEST_LIMIT)
+        for p in json.loads(data)['definition']['parameters']:
+            self.assertEqual(p['mapping']['labels'], labels)
+            self.assertNotIn('choiceIds', p)
+            self.assertNotIn('savedChoices', p)
+        self.assertEqual(len(checked['parameters'][0]['choiceIds']), 255)
+        self.assertEqual(preview_definition(source), source)
+
     def test_saved_words(self):
         for name in ('probesynth', 'probeshift'):
             old = fixture(name)

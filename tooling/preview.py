@@ -225,6 +225,25 @@ def drawing_bindings(ids, display):
     return bindings
 
 
+def preview_definition(definition):
+    """Keep labels and mapping samples, omit code generation and migration metadata."""
+    if definition.get('schema') != 2:
+        return definition
+    visible = dict(definition)
+    for key in ('parameters', 'shift'):
+        if key in visible:
+            visible[key] = [{k: v for k, v in p.items() if k not in ('choiceIds', 'savedChoices')}
+                            for p in definition[key]]
+    return visible
+
+
+def manifest_text(manifest):
+    """Large choice lists and artwork bindings share the same bounded manifest."""
+    if manifest['definition'].get('schema') == 2:
+        return json.dumps(manifest, separators=(',', ':')) + '\n'
+    return json.dumps(manifest, indent=2) + '\n'
+
+
 def build(compiler, m, out, overwrite=False):
     """The browser audition of a collection synth, drum or send effect, or the page of a note
     player that draws its own (a Machine)."""
@@ -267,10 +286,10 @@ def build(compiler, m, out, overwrite=False):
     require(source_hashes(m) == before, 'Source changed during preview build')
     manifest = dict(schema=1, kind='cpp-browser-preview', engine=m.id, root=str(m.root),
                     description=m.description,
-                    definition=m.definition, sample_rate=44100,
+                    definition=preview_definition(m.definition), sample_rate=44100,
                     wasm_sha256=sha((out / 'engine.wasm').read_bytes()), sources=before,
                     graphics=graphics_metadata(m) if drawn else {}, compiler=dict(version=version, sha256=compiler_sha))
-    (out / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8', newline='\n')
+    (out / 'manifest.json').write_text(manifest_text(manifest), encoding='utf-8', newline='\n')
     preview_bundle(out)
     print(m.name + ' preview built: ' + str(out))
     # The harness auditions sound; a player's page shows in the builder.
@@ -345,7 +364,7 @@ def preview_bundle(directory, *, require_reference=False, prefix='/preview/'):
     require(m.id == manifest['engine'] and workbench_previewed(m),
             "Browser previews audition synths, drums and effects and show drawing players' pages")
     require(manifest['sources'] == source_hashes(m), 'Preview is stale; rebuild from current source')
-    require(manifest['definition'] == m.definition and manifest['description'] == m.description,
+    require(manifest['definition'] == preview_definition(m.definition) and manifest['description'] == m.description,
             'Preview controls or description differ from the machine')
     drawn = has_artwork(m)
     require(manifest['graphics'] == (graphics_metadata(m) if drawn else {}), 'Preview graphics identity mismatch')
