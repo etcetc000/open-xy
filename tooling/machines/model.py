@@ -4,6 +4,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..hardware import SAMPLE_BASES
+
 
 # trackEnvelope kits whose own presets keep the template's release, warned about once a process.
 _WARNED_RELEASE = set()
@@ -11,9 +13,6 @@ _WARNED_RELEASE = set()
 KINDS = ('synth', 'drum', 'sample', 'effect', 'player')
 FIELDS = {'schema', 'sdk', 'kind', 'description', 'identity', 'base', 'sources', 'includes', 'icon', 'presetDefaults',
           'presets', 'samples', 'dryParameter', 'dryLevel', 'graphics', 'title'}
-# The stock samplers a sample engine forks (machine.json `base`), by their stock pages:
-# the keyboard sampler's and the drum sampler's, the profile's sample_pages.
-SAMPLE_BASES = {'sampler': 2, 'drumSampler': 7}
 # Builder card glyph: SVG path data in a 46 x 48 box, drawn as a stroke.
 ICON = re.compile(r'[MLHVCSQTAZmlhvcsqtaz][MLHVCSQTAZmlhvcsqtaz0-9 .,-]{0,511}')
 # A machine's own presets (machine.json `presets`): <name>.json files the builder

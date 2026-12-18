@@ -3,7 +3,7 @@
 #include <opxy/hardware/audio_format.hpp>
 namespace opxy {
 namespace master {
-const u32 frames = block_frames, sample_rate = 44100;
+const u32 frames = block_frames, sample_rate = hardware::kSampleRate;
 struct Processor {
     const char* label;
     void (*reset)(); // Audio role, bounded/no allocation: discard all retained audio.

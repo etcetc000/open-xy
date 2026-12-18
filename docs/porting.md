@@ -5,6 +5,15 @@ must be moved to it: every reviewed edit and every stock address the SDK uses
 sits somewhere else, and some code changes. This is a maintainer task; it needs
 the new stock files and an OP-XY.
 
+## Hardware knowledge
+
+Copy the previous profile's `knowledge/` directory into the new OS profile.
+Treat copied facts as unconfirmed. Recheck each value against the new ABI,
+replace its evidence link and review its confidence before updating `since`.
+Point the generator at the reviewed profile and follow the
+[generation and verification steps](hardware/README.md). Keep the previous
+profile's evidence intact.
+
 ## 1. Collect the stock files
 
 Update an OP-XY with TE's updater, connect it in MTP mode and copy, into the

@@ -8,7 +8,7 @@ namespace player {
 // steps per quarter note (60 per sixteenth), following the project tempo.
 // Read from stock's code (Maestro's step interval and Arpeggio's rate table),
 // not yet timed on a device.
-const u32 steps_per_quarter = 240;
+const u32 steps_per_quarter = hardware::kPlayerStepsPerQuarter;
 
 // Runs a clock of `ticks_per_quarter` ticks per quarter note (e.g. 96) on
 // player steps: call it once per step; it returns how many of that clock's

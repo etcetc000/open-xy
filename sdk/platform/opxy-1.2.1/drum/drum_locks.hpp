@@ -195,5 +195,7 @@ inline bool drum_lock_setup(i32* payload, u8 byte, u32 model, const u8* controls
 // lock (drum_lock_store.hpp): 37 carries the step's handle (lock_handles.hpp); 36
 // carries nothing on a kit's track; 38 is stock's note-start pan term (8d51af24),
 // kept centred, as PAN's locks go into the payload's word 5 instead.
-const u32 kDrumHitPanWord = 38, kDrumHitMixWord = 36, kDrumHitHandleWord = 37;
+using hardware::kDrumHitPanWord;
+using hardware::kDrumHitMixWord;
+using hardware::kDrumHitHandleWord;
 }}

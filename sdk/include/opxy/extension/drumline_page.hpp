@@ -6,7 +6,7 @@
 
 namespace opxy {
 namespace drumline {
-const u32 frames = block_frames, sample_rate = 44100;
+const u32 frames = block_frames, sample_rate = hardware::kSampleRate;
 const u32 max_parameters = 4;
 
 // One hit's choices: each declared parameter's enum index, in declaration

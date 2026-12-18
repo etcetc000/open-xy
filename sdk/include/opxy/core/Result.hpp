@@ -10,12 +10,14 @@ namespace opxy::core {
 namespace detail {
 // Unscoped enums convert to int. Scoped enums only match the fallback.
 /// @brief An unscoped enum promotes to an integer.
+/// @return False for an implicit conversion.
 constexpr bool scoped(int)
 {
     return false;
 }
 
 /// @brief A scoped enum has no implicit integral conversion.
+/// @return True for the fallback.
 constexpr bool scoped(...)
 {
     return true;
@@ -54,9 +56,10 @@ public:
         return hasValue();
     }
 
+    /// @brief Copy the successful payload. Only available for non-void results.
     /// @pre The operation succeeded.
-    /// @return A copy of its value.
-    constexpr T value() const
+    /// @return A copy of the stored value.
+    constexpr auto value() const -> T
     {
         OPXY_ASSERT(success_);
         return storedValue;

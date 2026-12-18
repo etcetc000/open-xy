@@ -308,9 +308,11 @@ void process(State& state, opxy::Channel left, opxy::Channel right, opxy::Parame
     def test_device_and_browser_name_divisions_alike(self):
         native = (ROOT / 'sdk/platform/opxy-1.2.1/synth/synth_controls.cpp').read_text()
         browser = (ROOT / 'sdk/browser/controls.mjs').read_text()
-        names = lambda text, pattern: re.findall(r'"([^"]+)"', re.search(pattern, text, re.S).group(1).replace("'", '"'))
-        self.assertEqual(names(native, r'names\[8\] = \{(.*?)\};'), names(browser, r'DIVISIONS = \[(.*?)\];'))
-        self.assertEqual(len(names(native, r'names\[8\] = \{(.*?)\};')), 8)
+        self.assertIn('#include <opxy/music/division_labels.inc>', native)
+        labels = (ROOT / 'sdk/include/opxy/music/division_labels.inc').read_text()
+        names = re.findall(r'"([^"]+)"', labels)
+        self.assertEqual(names, json.loads(re.search(r'DIVISIONS = (\[.*?\]);', browser).group(1)))
+        self.assertEqual(len(names), 8)
 
     def test_catalog_entry_is_appended_to_fx_types_only(self):
         catalog = stock_like_catalog()

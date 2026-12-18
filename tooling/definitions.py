@@ -6,6 +6,7 @@ import re
 
 from .formats import require
 from . import stock_content
+from .hardware import AUX_TRACKS, EFFECT_BUFFER_BYTES, STOCK_TYPES, STOCK_VOICE_LEVEL, TRACK_SAVED_BYTES
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -23,10 +24,6 @@ def identifier(value):
     require(isinstance(value, str) and re.fullmatch(r'[a-z][a-z0-9_-]{0,31}', value), 'Invalid identifier')
 
 
-# The stock firmware's own engine and effect types (stock 1.2.1 catalog).
-STOCK_TYPES = frozenset({'sampler', 'drum', 'drumline', 'organ', 'epiano', 'prism', 'hardsync', 'dissolve', 'axis',
-                         'wavetable', 'simple', 'midi', 'multisampler',
-                         'delay', 'reverb', 'chorus', 'phaser', 'dist', 'lofi', 'arpeggio', 'hold', 'maestro'})
 # Symbol namespaces the SDK and firmware glue use; a machine's name prefixes its symbols.
 RESERVED_PREFIXES = ('extensions', 'sdk', 'kit', 'stock', 'local')
 # A machine's name is also its C++ namespace.
@@ -239,7 +236,6 @@ TONE_PITCH_SDK = (1, 46)
 # exactly as before. A renumber changes this line, SDK_VERSION and its history
 # (tooling/machines.py) and the "1.47" text in the docs and tests.
 OUTPUT_GAIN_SDK = (1, 47)
-STOCK_VOICE_LEVEL = 0x03ffffff
 OUTPUT_GAIN_MOST = 30.1
 
 
@@ -291,16 +287,13 @@ DEVICE_IDENTITY_SDK = (1, 30)
 ROM_FLOAT_SDK = (1, 34)
 # Pad controls share 9 bits of stock's pad word +0x14; its sends take 6 more (drum_storage.hpp).
 PAD_CONTROL_FIELDS, PAD_CONTROL_BITS = 2, 9
-EFFECT_BUFFER_LIMIT = 524288
+EFFECT_BUFFER_LIMIT = EFFECT_BUFFER_BYTES
 # A synth's optional GUI-side track control (opxy/track_control.hpp): its state.
 CONTROL_FIELDS = ('stateBytes', 'stateAlignment')
 # Optional: whether only one copy runs, and the data kept with a project.
 CONTROL_OPTIONS = ('unique', 'savedBytes', 'aux', 'sharedLfo', 'inputNotes')
-# The aux tracks (1-based) a machine may take over: those whose stock role the
-# SDK can keep silent (sdk/platform/opxy-1.2.1/track/aux_tracks.cpp).
-AUX_TRACKS = (12,)
 # The most a track control machine keeps with a project (opxy::control::saved_capacity).
-SAVED_CAPACITY = 8192
+SAVED_CAPACITY = TRACK_SAVED_BYTES
 DISPLAY_FORMATS = ('ratio', 'percent', 'bipolar', 'duration', 'semitones', 'enum', 'division')
 # Every kind's parameters occupy the stock eight-word parameter vector in order.
 # A synth's first four fill the four-control page; up to four more are alternates

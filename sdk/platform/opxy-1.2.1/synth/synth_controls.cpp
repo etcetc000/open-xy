@@ -827,8 +827,9 @@ void control_tenths(char* text, u32 tenths, const char* suffix) {
     *text = 0;
 }
 void control_division(char* text, i32 value) {
-    static const char* const names[8] = {"1/32", "1/32 dotted", "1/16", "1/16 dotted",
-                                         "1/8", "1/8 dotted", "1/4", "1/2"};
+    static const char* const names[] = {
+#include <opxy/music/division_labels.inc>
+    };
     for (const char* name = names[division(value)]; (*text = *name); ++text, ++name) {}
 }
 void control_label(char* text, i32 value, const char* const* labels, u32 count) {

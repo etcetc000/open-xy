@@ -5,45 +5,66 @@
 namespace opxy::core {
 namespace detail {
 
+/// Select one of two types.
 template <bool Condition, class Yes, class No> struct Select {
+    /// Type resulting from this specialization.
     using Type = Yes;
 };
 
+/// Select one of two types.
 template <class Yes, class No> struct Select<false, Yes, No> {
+    /// Type resulting from this specialization.
     using Type = No;
 };
 
+/// Control overload participation by substitution.
 template <bool Condition, class T = void> struct Enable {};
 
+/// Control overload participation by substitution.
 template <class T> struct Enable<true, T> {
+    /// Type resulting from this specialization.
     using Type = T;
 };
 
+/// Remove the reference if present.
 template <class T> struct WithoutReference {
+    /// Type resulting from this specialization.
     using Type = T;
 };
 
+/// Remove the reference if present.
 template <class T> struct WithoutReference<T&> {
+    /// Type resulting from this specialization.
     using Type = T;
 };
 
+/// Remove the reference if present.
 template <class T> struct WithoutReference<T&&> {
+    /// Type resulting from this specialization.
     using Type = T;
 };
 
+/// Remove top-level const and volatile qualifiers.
 template <class T> struct WithoutCv {
+    /// Type resulting from this specialization.
     using Type = T;
 };
 
+/// Remove top-level const and volatile qualifiers.
 template <class T> struct WithoutCv<const T> {
+    /// Type resulting from this specialization.
     using Type = T;
 };
 
+/// Remove top-level const and volatile qualifiers.
 template <class T> struct WithoutCv<volatile T> {
+    /// Type resulting from this specialization.
     using Type = T;
 };
 
+/// Remove top-level const and volatile qualifiers.
 template <class T> struct WithoutCv<const volatile T> {
+    /// Type resulting from this specialization.
     using Type = T;
 };
 
