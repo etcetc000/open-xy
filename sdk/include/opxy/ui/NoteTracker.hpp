@@ -36,3 +36,10 @@ struct NoteTracker {
 };
 } // namespace draw
 } // namespace opxy
+
+namespace opxy::ui {
+/// Preserve the existing display state layout and event semantics.
+/// @see mmens and felt for note-driven displays.
+using draw::NoteEvents;
+using draw::NoteTracker;
+} // namespace opxy::ui

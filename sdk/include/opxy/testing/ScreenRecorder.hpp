@@ -22,6 +22,24 @@ public:
         return bytes_;
     }
 
+    /// Compare the last successful capture with a complete, canonical golden frame.
+    /// @see gem for retained display paths.
+    bool matches(const char* expected) const
+    {
+        if (!expected || !bytes_[0]) {
+            return false;
+        }
+        for (u32 i = 0; i < capacity_; ++i) {
+            if (bytes_[i] != expected[i]) {
+                return false;
+            }
+            if (!bytes_[i]) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /// @brief Call a display with an existing state and a clean frame, then record it.
     /// @param display Machine callback.
     /// @param state Initialized display state, retained between frames.
