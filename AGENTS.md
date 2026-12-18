@@ -58,6 +58,9 @@ as its worked example; `new` currently scaffolds synths and effects.
 
 ## SDK changes
 
+Record hardware facts in the active OS profile. Follow the
+[hardware reference workflow](docs/hardware/README.md) to regenerate and verify the tables.
+
 Read README.md and CONTRIBUTING.md. For native changes also read
 [the firmware ABI](docs/abi-1.2.1.md) and [building firmware](docs/build.md).
 

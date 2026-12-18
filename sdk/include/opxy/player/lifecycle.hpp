@@ -52,7 +52,7 @@ namespace player {
 // (or none), never half-changed ones. SDK 1.44: a player declaring
 // resources.projectStateBytes (1 to 4096) gets that as `capacity` instead, and up to
 // that many bytes back; every other player keeps 1024.
-const unsigned project_state_bytes = 1024;
+const unsigned project_state_bytes = hardware::kProjectStateBytes;
 
 // SDK 1.44, patternLoop: 1 in resources, with lifecycle
 // (docs/api.md#a-players-pattern-loop-sdk-144): the player defines
@@ -82,7 +82,7 @@ const unsigned project_state_bytes = 1024;
 // another track's edit), and save_global on the GUI on a copy of State, every few frames:
 // bytes that differ from the stored ones, from a player that took the latest, become the
 // stored ones and are written to user storage a second after the last change.
-const unsigned global_state_bytes = 2048;
+const unsigned global_state_bytes = hardware::kGlobalStateBytes;
 
 // SDK 1.44, projectStateBytes above 1024 (a big room): the player's own object holds the
 // project service's buffers for it, in project_room_bytes(n) bytes: eight entries, the output

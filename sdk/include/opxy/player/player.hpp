@@ -1,6 +1,6 @@
 #pragma once
 #include <opxy/core/Types.hpp>
-#include <opxy/parameters/EnumStepper.hpp>
+#include <opxy/player/choice.hpp>
 #include <opxy/player/lifecycle.hpp>
 #include <opxy/time/clock.hpp>
 
@@ -16,8 +16,8 @@ namespace player {
 // plan is released together when its key is. release returns true for a key
 // press took without sounding (a held control), so nothing else is released.
 // Calls are serialized; State starts zeroed and holds no resources.
-const u32 max_tones = 8;
-const unsigned state_bytes = 2048;
+const u32 max_tones = hardware::kMaxTones;
+const unsigned state_bytes = hardware::kPlayerStateBytes;
 const unsigned state_alignment = 4;
 
 // Delay counts player steps from the key press, 0 sounding on the next step.

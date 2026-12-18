@@ -8,5 +8,5 @@ namespace opxy {
 using Output = i32* OPXY_RESTRICT;
 using Parameters = const i32* OPXY_RESTRICT;
 using Pitch = const u32* OPXY_RESTRICT;
-const unsigned block_frames = 64;
+const unsigned block_frames = hardware::kBlockFrames;
 } // namespace opxy

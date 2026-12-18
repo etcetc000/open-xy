@@ -412,6 +412,7 @@ class LeftOutTests(unittest.TestCase):
         'tooling/cpu.py': 'a link printed in advice',
         'tools/os_port.py': 'scans docs for stock addresses; tests import it, never start it',
         'tooling/check_cache.py': 'names them to leave them out',
+        'tooling/knowledge.py': 'native builds check code only, tests check evidence and docs in process',
         'sdk.py': 'the docs command, which runs Doxygen on sdk/include and never reads docs/',
         'tools/catalog_audit.py': "skips machine repositories' own docs folders; tests import it, never start it",
     }
@@ -432,6 +433,9 @@ class LeftOutTests(unittest.TestCase):
                 found.add(name)
         found -= {n for n in found if n.startswith('sdk/templates/')}  # a new repository's own files
         found -= {'tooling/extensions.py'}  # an extension's README.md, in its own folder
+        from tooling import knowledge
+        # Profile evidence links are data. Native builds never follow them (test_knowledge).
+        found -= {f'profiles/{knowledge.TARGET}/knowledge/{domain}.json' for domain in knowledge.DOMAINS}
         self.assertEqual(found, set(self.READERS))
         started = [p.name for p in (ROOT / 'tests').glob('*.py')
                    if p.name != Path(__file__).name and 'os_port.py' in p.read_text(encoding='utf-8')]

@@ -91,8 +91,11 @@ class Profile(unittest.TestCase):
         self.assertIn('const u32 kBrainMap = 0x8d58c250;', source)
         self.assertIn('unsigned char flags[2] = {0, 0};', source)
         header = (PLATFORM / 'track/aux_brain.hpp').read_text(encoding='utf-8')
-        self.assertIn('const u32 kMidiTrack = 10;', header)
-        self.assertIn('const u32 kCvTrack = 11;', header)
+        self.assertIn('kMidiTrack = static_cast<u32>(hardware::AuxId::ExternalMidi)', header)
+        self.assertIn('kCvTrack = static_cast<u32>(hardware::AuxId::ExternalCv)', header)
+        facts = (ROOT / 'sdk/include/opxy/hardware/facts.hpp').read_text()
+        self.assertIn('ExternalMidi = 10,', facts)
+        self.assertIn('ExternalCv = 11,', facts)
 
 
 class OffUnlessAsked(unittest.TestCase):

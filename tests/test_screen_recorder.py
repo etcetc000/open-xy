@@ -1,0 +1,41 @@
+"""Compare actual starter displays with checked-in, reviewed semantic frames."""
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+from tooling.custom_preview import scaffold
+from tooling.language import PORTABLE_STD
+from tooling.pipeline import NO_WINDOW, ROOT
+
+
+def render(folder, controls):
+    source = folder / 'snapshot'
+    with contextlib.redirect_stdout(io.StringIO()):
+        scaffold(source, 'snapshot', 'Snapshot', controls=controls)
+    binary = folder / ('screen.exe' if os.name == 'nt' else 'screen')
+    compiler = os.environ.get('OPXY_TEST_HOST_CXX') or os.environ.get('CXX') or 'c++'
+    subprocess.run([compiler, PORTABLE_STD, '-Wall', '-Werror', '-I', str(ROOT / 'sdk/include'), '-I', str(source),
+                    str(ROOT / 'tests/fixtures/screen_snapshot.cpp'), '-o', str(binary)],
+                   check=True, timeout=180, creationflags=NO_WINDOW)
+    result = subprocess.run([str(binary)], text=True, capture_output=True, timeout=20, check=True,
+                            creationflags=NO_WINDOW)
+    return [json.loads(line) for line in result.stdout.splitlines()]
+
+
+class ScreenRecorder(unittest.TestCase):
+    def test_starter_frames(self):
+        for controls in (4, 8):
+            with self.subTest(controls=controls), tempfile.TemporaryDirectory() as folder:
+                frames = render(Path(folder), controls)
+                expected = ROOT / f'tests/fixtures/frames/synth{controls}.json'
+                self.assertEqual(len(frames), 2)
+                self.assertEqual(len(frames[0]['nodes']), 2 if controls == 4 else 10)
+                self.assertEqual(len(frames[0]['texts']), 0 if controls == 4 else 16)
+                self.assertNotEqual(frames[0]['nodes'][0], frames[1]['nodes'][0])
+                self.assertEqual(frames[1]['nodes'][0][0], 208 * 1024)
+                self.assertEqual(frames, json.loads(expected.read_bytes()))

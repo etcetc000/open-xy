@@ -9,8 +9,8 @@
 namespace opxy { namespace platform { namespace aux_brain {
 
 // Stock's track numbers, from 0: 10 the MIDI aux track, 11 the CV aux track.
-const u32 kMidiTrack = 10;
-const u32 kCvTrack = 11;
+const u32 kMidiTrack = static_cast<u32>(hardware::AuxId::ExternalMidi);
+const u32 kCvTrack = static_cast<u32>(hardware::AuxId::ExternalCv);
 
 // The pitch each aux track last sent for a source pitch, plus one; 0 for a pitch never started.
 struct Latch {

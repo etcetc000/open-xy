@@ -2,7 +2,7 @@
 import sys
 from pathlib import Path
 from .. import (
-    audio_telemetry, data_moves, extensions, hot_code, l2_loader, load_governor, release_floor,
+    audio_telemetry, data_moves, extensions, hot_code, knowledge, l2_loader, load_governor, release_floor,
     rom_float, runtime, stock_limits, stock_tables
 )
 from ..firmware import active_services, patch_active
@@ -103,6 +103,7 @@ def configuration(entries=None, layout=None, memory=STANDARD, late=False):
     )
     require(type(late) is bool, 'Late blocks must be a boolean')
     profile = config()
+    knowledge.check_profile(include_docs=False)
     stock_tables.check_profile(profile)
     stock_limits.check_profile(profile)
     release_floor.check_profile(profile, document(ROOT / extensions.PROFILE)['capabilities'])

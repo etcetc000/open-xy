@@ -20,7 +20,7 @@
 #include <opxy/time/Transport.hpp>
 namespace opxy {
 namespace control {
-const u32 track_parameters = 58;
+const u32 track_parameters = hardware::kTrackWords;
 const u32 overlay_capacity = 64;
 // Stored writes a machine may make in one tick (store).
 const u32 store_capacity = 16;
@@ -48,7 +48,7 @@ struct InputNote {
 //   void control_load(ControlState&, const u8* data, u32 bytes);
 // gets them back after stock loads a project saved with them, or `bytes` 0
 // after it loads a project without them.
-const u32 saved_capacity = 8192;
+const u32 saved_capacity = hardware::kTrackSavedBytes;
 
 // One parameter of an instrument track: an overlay entry or a stored write.
 struct Entry {
