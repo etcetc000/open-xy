@@ -228,6 +228,10 @@ def validate(value, kind):
 
 
 def diagnostic(path, message):
+    if not path and message.startswith('Machine ') and ': its ID names' in message:
+        return ValueError(f'/id: {message}')
+    if not path and message.startswith(('Machine name', 'Invalid identifier')):
+        return ValueError(f'/id: {message}. Choose a unique lower-case machine ID')
     if message == 'Linear mapping must increase':
         return ValueError(f'{path}/mapping/maximum: {message}. Set maximum above minimum')
     for key in ('maximum', 'minimum', 'exponent', 'default', 'label', 'control', 'mapping', 'preset', 'display'):

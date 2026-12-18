@@ -13,7 +13,7 @@ import unittest
 
 from machine_fixtures import fixture
 from test_cpp_modules import HOST
-from tooling import definition_v2, definitions, parameters
+from tooling import definition_v2, definitions, parameter_math, parameters
 from tooling.adapters.registration import default_preset
 from tooling.custom_preview import scaffold
 from tooling.machines import machine_at
@@ -71,6 +71,19 @@ class Captions(unittest.TestCase):
                     out.write(f'#include <{parameters.include(definition)}>\n')
                     statements.append(f'opxy::parameters::caption({name}::params::kTable[0],'
                                       f'{case["word"]}, text, sizeof(text)); std::puts(text);')
+                    word = case['word']
+                    if p['mapping']['kind'] == 'enum':
+                        choice = parameter_math.choice(word, len(p['choiceIds']))
+                        statements.append(f'{{ const opxy::i32 w[] = {{{word}}}; '
+                                          f'if (unsigned({name}::params::Values(w).knob()) != {choice}) return 3; }}')
+                    elif p.get('samples'):
+                        scale = {'cents': 100, 'none': 10000}.get(p['unit'], p['scale'])
+                        table = parameter_math.integer_table(p['mapping'], scale)
+                        expected = parameter_math.interpolate(word, table)
+                        getter = 'knobCentiCents' if p['unit'] == 'cents' else 'knobMapped'
+                        statements.append(f'{{ const opxy::i32 w[] = {{{word}}}; '
+                                          f'if ({name}::params::Values(w).{getter}() != {expected} || '
+                                          f'{name}::params::Values::kKnobScale != {scale}) return 4; }}')
                 for name in ('probesynth', 'probefx', 'probeplayer', 'probesample', 'probekit21'):
                     m = fixture(name)
                     definition = definition_v2.upgrade(m.definition)
