@@ -1,4 +1,5 @@
 #pragma once
+#include <opxy/detail/text/note_names.hpp>
 #include <opxy/music/Division.hpp>
 #include <opxy/music/MidiNote.hpp>
 
@@ -101,11 +102,7 @@ public:
     /// @see euclid_arp and chained_arp for note readouts.
     TextBuilder& appendNoteName(music::MidiNote note, NoteStyle style = NoteStyle::Sharp)
     {
-        const char* const sharp[] = {"C",  "C#", "D",  "D#", "E",  "F",
-                                     "F#", "G",  "G#", "A",  "A#", "B"};
-        const char* const flat[] = {"C",  "Db", "D",  "Eb", "E",  "F",
-                                    "Gb", "G",  "Ab", "A",  "Bb", "B"};
-        return append((style == NoteStyle::Sharp ? sharp : flat)[note.pitchClass()])
+        return append(note_names[style == NoteStyle::Sharp ? 0 : 1][note.pitchClass()])
             .appendInteger(note.octave());
     }
     /// Append a raw MIDI key or a question mark if the key is out of range.
