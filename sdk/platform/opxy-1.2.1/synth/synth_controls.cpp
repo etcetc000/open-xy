@@ -816,6 +816,15 @@ void sdk_send_refresh() {
 }
 
 #include <opxy/text/TextBuilder.hpp>
+#ifdef OPXY_DESCRIPTOR_CAPTIONS
+#include <opxy/parameters/caption.hpp>
+
+namespace opxy { namespace platform {
+bool descriptorCaption(const parameters::ParameterDescriptor& item, i32 word, char* out) {
+    return parameters::caption(item, word, out, 16);
+}
+}}
+#endif
 
 namespace opxy { namespace platform {
 bool legacyCaption(const LegacyCaption& item, i32 value, char* out) {

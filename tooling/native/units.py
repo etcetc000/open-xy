@@ -541,8 +541,13 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
             return 'cxx', str(benchmark.mix_unit(folder, l2_loader.SERVICE in services)), includes(), (*defines, *data)
         if step == 'benchmark' and data:
             return 'cxx', TEMPLATES + 'benchmark/benchmark.cpp', includes(), (*defines, *data)
-        if step == 'synth_controls' and 'control_interaction' in headers:
-            return cxx(control_interaction_unit(folder))
+        if step == 'synth_controls':
+            path = (control_interaction_unit(folder) if 'control_interaction' in headers
+                    else TEMPLATES + platform_files.relative('synth_controls.cpp'))
+            # Keep v1-only builds unchanged. A browser kit shares this unit across selections.
+            if any(m.kind != 'player' and m.definition.get('schema') == 2 for m in machines):
+                return 'cxx', str(path), includes(), (*defines, '-DOPXY_DESCRIPTOR_CAPTIONS')
+            return cxx(path)
         if step.startswith('extension:'):
             chosen = step.removeprefix('extension:')
             extension = next(e for e in extensions_of(machines) if e.id == chosen)
