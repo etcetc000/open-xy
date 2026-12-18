@@ -350,6 +350,14 @@ def paged(definition):
 
 
 def validate_definition(value, kind):
+    require(isinstance(value, dict), 'Expected a definition object')
+    if value.get('schema') == 2:
+        from .definition_v2 import validate
+        return validate(value, kind)
+    return validate_legacy(value, kind)
+
+
+def validate_legacy(value, kind):
     optional = tuple(k for k in ('press', 'hidePages', 'shift') if k in value)
     keys(value, ('schema', 'id', 'name', 'parameters', 'presets', 'resources', *optional), 'definition')
     require(type(value['schema']) is int and value['schema'] == 1, 'Unknown definition schema')
@@ -528,7 +536,7 @@ def validate_definition(value, kind):
         alternate = kind in ('synth', 'drum', 'effect', 'master') and i >= SYNTH_POSITIONS
         require(kind in ('synth', 'player') or not (isinstance(parameter, dict) and 'absent' in parameter),
                 'Only a synth or a note player leaves a slot absent')
-        validate_parameter(parameter, alternate, required=kind in ('synth', 'drum'))
+        validate_at(parameter, f'/parameters/{i}', alternate, required=kind in ('synth', 'drum'))
         require(parameter['id'] not in names, 'Duplicate parameter identity')
         names.add(parameter['id'])
     if kind == 'drum':
@@ -581,8 +589,8 @@ def validate_shift(shift, kind, names, definition=None):
     require(kind in ('effect', 'player') and isinstance(shift, list) and 1 <= len(shift) <= most,
             'An effect\'s or player\'s shift row holds one to four controls, a paged player\'s one to eight')
     count = 1
-    for parameter in shift:
-        validate_parameter(parameter)
+    for i, parameter in enumerate(shift):
+        validate_at(parameter, f'/shift/{i}')
         require(parameter['mapping']['kind'] == 'enum', 'A shift-row control is an enum')
         require(kind != 'player' or len(parameter['mapping']['labels']) <= 255,
                 'A player\'s shift-row control has at most 255 choices')
@@ -598,11 +606,11 @@ def validate_synth_shift(shift, names, definition):
     # position its index names (i // 4, i % 4), which Shift and that encoder turn.
     require(isinstance(shift, list) and 1 <= len(shift) <= SYNTH_SHIFT_ENTRIES,
             "A synth's Shift row holds one to eight controls")
-    for parameter in shift:
+    for i, parameter in enumerate(shift):
         # An absent entry keeps later ones under their positions; it names no position itself.
         require(not (isinstance(parameter, dict) and 'control' in parameter),
                 "A Shift row control's position is its place in the row: entry i sits under page i // 4, encoder i % 4")
-        validate_parameter(parameter)
+        validate_at(parameter, f'/shift/{i}')
         mapping = parameter['mapping']
         require(mapping['kind'] != 'enum' or len(mapping['labels']) <= SHIFT_CHOICES,
                 'A Shift row enum has at most %d choices' % SHIFT_CHOICES)
@@ -841,6 +849,14 @@ def validate_extended(display, kind):
         # would work in every preview and stay blank on hardware.
         require(not any(k in display for k in ('audioWords', 'audioMode', 'audioReset', 'audioAccumulators')),
                 'audioWords, audioMode, audioReset and audioAccumulators need audioTransport')
+
+
+def validate_at(parameter, path, alternate=False, required=True):
+    from .definition_v2 import diagnostic
+    try:
+        validate_parameter(parameter, alternate, required)
+    except ValueError as error:
+        raise diagnostic(path, str(error)) from error
 
 
 def validate_parameter(parameter, alternate=False, required=True):

@@ -138,7 +138,11 @@ def machine_at(root, identity=None):
             'Unknown or redirected machine: ' + str(identity or root))
     value = json.loads(path.read_text(encoding='utf-8'))
     if identity is None:
-        named = json.loads((root / 'definition.json').read_text(encoding='utf-8'))
+        source = root / 'definition.json'
+        try:
+            named = json.loads(source.read_text(encoding='utf-8'))
+        except json.JSONDecodeError as error:
+            raise ValueError(f'{source}:{error.lineno}: /: {error.msg}. Fix the JSON syntax') from error
         identity = named.get('id') if isinstance(named, dict) else None
         stock_name(identity)
     require(isinstance(value, dict) and value.get('schema') == 1 and
@@ -156,7 +160,8 @@ def machine_at(root, identity=None):
     require(all(s.endswith(('.cc', '.cpp')) for s in sources), 'Extra sources must be C++ translation units')
     icon = value.get('icon', '')
     require(icon == '' or isinstance(icon, str) and ICON.fullmatch(icon), 'icon is SVG path data')
-    definition = validate_definition(json.loads((root / 'definition.json').read_text(encoding='utf-8')), kind)
+    from ..definition_v2 import read as read_definition
+    definition = read_definition(root / 'definition.json', kind)
     if kind == 'drum' and any(definition['resources'].get(k) for k in ('padMix', 'padControls')):
         # One gate for a kit's per-key mixer: pan, level, pad controls and sends.
         require_sdk(version, (1, 10), "A drum kit's per-key mixer (padMix, padControls)")

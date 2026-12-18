@@ -246,6 +246,30 @@ function effectShiftWord(parameter, value) {
   return physicalValue(parameter.mapping, value) * bucket + Math.floor(bucket / 2);
 }
 
+// SDK manifests carry the exact scaled samples used by the generated C++ table.
+export function parameterCaption(p, word) {
+  const x = Math.max(0, word);
+  if (p.absent || p.caption === 'custom') return '';
+  if (p.caption === 'enumLabel') {
+    const labels = p.mapping.labels;
+    const label = labels[Math.floor((x >>> 16) * labels.length / 32768)];
+    return label.label ?? label;
+  }
+  if (p.caption === 'division') return DIVISIONS[x >>> 28];
+  if (!p.caption || p.caption === 'stock00to99') return String(Math.floor((x >>> 8) * 100 / 8388608)).padStart(2, '0');
+  const d = 2147483647n;
+  const at = BigInt(x) * BigInt(p.samples.length - 1);
+  const i = Number(at / d);
+  const a = BigInt(p.samples[i]);
+  const b = BigInt(p.samples[i + 1] ?? p.samples[i]);
+  const n = a + ((b - a) * (at % d) + d / 2n) / d;
+  const digits = String(n < 0n ? -n : n).padStart(p.precision + 1, '0');
+  const number = p.precision ? digits.slice(0, -p.precision) + '.' + digits.slice(-p.precision) : digits;
+  const suffix = {none: '', hz: ' Hz', ms: ' ms', s: ' s', db: ' dB', cents: 'c', semitones: ' st',
+                  percent: '%', ratio: ':1', bpm: ' BPM'};
+  return (n < 0n ? '-' : p.sign === 'always' ? '+' : '') + number + (p.caption === 'valueWithUnit' ? suffix[p.unit] : '');
+}
+
 export function createControls(input, { kind } = {}) {
   const descriptor = freeze(input);
   const parameters = descriptor.parameters;
@@ -273,6 +297,7 @@ export function createControls(input, { kind } = {}) {
     if (!parameter) throw new Error('Unknown control');
     // A Shift row entry shows the value the device stores: whole steps, or a choice.
     if (!parameters.includes(parameter)) value = { [id]: shiftWord(parameter, value[id] ?? parameter.default) / 0x7fffffff };
+    if (descriptor.schema === 2) return parameterCaption(parameter, Math.round(value[id] * 0x7fffffff));
     const v = physicalValue(parameter.mapping, value[id]);
     if (parameter.display === 'enum') return parameter.mapping.labels[v];
     if (parameter.display === 'ratio') return `${v.toFixed(1)}:1`;

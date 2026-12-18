@@ -111,7 +111,8 @@ class Compile(unittest.TestCase):
         # Every build of a machine unit takes that form: the native build's and the larger layout's rebuild.
         self.assertIn("found = compile_machine_cxx(gcc, tools, m, source, obj, offered)", source)
         self.assertIn("compile_machine_cxx(gcc, tools, m, str(source), obj, offered)", source)
-        self.assertEqual(source.count('includes(m), own_unit_defines(m)'), 1)
+        self.assertIn('paths = includes(m)', source)
+        self.assertEqual(source.count('paths, own_unit_defines(m)'), 1)
         self.assertIn('if offered and hot_functions(m) is not None:\n'
                       '            check_hot_functions(m, *hot_found.get(m.id, (set(), set())))', source)
 

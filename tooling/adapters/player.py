@@ -140,6 +140,16 @@ def generate_player_object(directory, m):
                           SCREEN_BYTES=str(screen_bytes(m)))
         else:
             page = (TEMPLATES / 'player/player_page.cpp.in').read_text(encoding='utf-8')
+            if m.definition.get('schema') == 2:
+                from ..parameters import include
+                fields['CAPTIONS'] = ('const auto& params = @NS@::params::kTable;\n'
+                    '        const auto& controls = OPXY_PLAYER_CONTROLS(object);\n'
+                    '        for (opxy::u32 i = 0; i < params.kCount && i < 8; ++i)\n'
+                    '            opxy::parameters::caption(params[i], controls.value[i], shown.values[i], 8);'
+                    ).replace('@NS@', m.definition['id'])
+                page = '#include <' + include(m.definition) + '>\n' + page
+            else:
+                fields['CAPTIONS'] = ''
             # A paged player's page also drives the two-row header in its artwork (native.page_artwork).
             ids = player_page_ids(p) + (player_header_ids(p + '_header') if paged(m.definition) else [])
         fields.update(IDS='\n'.join(f'    "{name}",' for name in ids), ID_COUNT=str(len(ids)))

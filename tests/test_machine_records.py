@@ -161,10 +161,7 @@ def stubs(sources):
     return ''.join(f'__asm__(".globl {n}\\n.data\\n.balign 4\\n{n}:\\n.long 0\\n");\n' for n in names) + '''
 #include "synth_controls.hpp"
 namespace opxy { namespace platform {
-void control_tenths(char* text, u32, const char*) { text[0] = 0; }
-u32 control_ratio(i32, const u32*, u32) { return 0; }
-void control_label(char* text, i32, const char* const*, u32) { text[0] = 0; }
-void control_division(char* text, i32) { text[0] = 0; }
+bool legacyCaption(const LegacyCaption&, i32, char*) { return false; }
 } }
 '''
 

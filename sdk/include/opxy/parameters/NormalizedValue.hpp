@@ -67,10 +67,19 @@ public:
     template <unsigned Count> constexpr i32 fromTable(const i32 (&table)[Count]) const
     {
         static_assert(Count >= 2 && Count <= 256);
-        if (word_ == kMax) {
-            return table[Count - 1];
+        return fromSamples(table, Count);
+    }
+
+    /// Interpolate a descriptor's uniformly spaced, scaled samples.
+    constexpr i32 fromSamples(const i32* table, u32 count) const
+    {
+        if (!table || count < 2 || count > 256) {
+            return 0;
         }
-        const i64 position = static_cast<i64>(word_) * (Count - 1);
+        if (word_ == kMax) {
+            return table[count - 1];
+        }
+        const i64 position = static_cast<i64>(word_) * (count - 1);
         const u32 index = quotient(position);
         const i32 fraction = static_cast<i32>(position - static_cast<i64>(index) * kMax);
         return interpolate(table[index], table[index + 1], fraction);

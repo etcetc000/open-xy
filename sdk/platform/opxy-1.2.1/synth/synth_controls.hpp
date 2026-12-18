@@ -67,17 +67,20 @@ struct SendView {
     bool shift;
     u8 choices[4];
 };
-// GUI-only, bounded one-decimal formatting. Caller provides 16 bytes.
-void control_tenths(char* text, u32 tenths, const char* suffix);
-u32 control_ratio(i32 value, const u32* anchors, u32 count);
-// The choice of `count` a stored enum value selects, as stock's stepped edits
-// store it; and that choice's label (at most 15 characters).
+// Preserve v1 GUI rounding and delegate stock send captions to the device.
+enum class LegacyStyle : u16 { Stock, Choice, Division, Ratio, Amount };
+struct LegacyCaption {
+    LegacyStyle style;
+    u16 count;
+    const void* data;
+};
+bool legacyCaption(const LegacyCaption& item, i32 word, char* text);
+template<const auto& Entries> bool formatControls(u32 slot, i32 word, char* text) {
+    return slot < sizeof(Entries) / sizeof(*Entries) && legacyCaption(Entries[slot], word, text);
+}
 inline u32 control_choice(i32 value, u32 count) {
     return value < 0 ? 0 : ((static_cast<u32>(value) >> 16) * count) >> 15;
 }
-void control_label(char* text, i32 value, const char* const* labels, u32 count);
-// Stock delay's name for the note length a division control selects.
-void control_division(char* text, i32 value);
 }}
 
 extern "C" {

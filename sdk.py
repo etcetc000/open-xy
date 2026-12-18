@@ -3,6 +3,8 @@
 import sys
 
 COMMANDS = '''Commands:
+  definition  Upgrade definition.json or generate an editor header: python sdk.py definition --help
+  migrate     Preview a schema upgrade: python sdk.py migrate --machine <folder> --dry-run
   profile   Hardware machine measurements: python sdk.py profile --help
   check     Contributor checks: python sdk.py check [--help]
   preview   Browser audition build: python sdk.py preview --machine ../mymachine --out local/preview-001
@@ -24,6 +26,9 @@ Preview server: python tools/serve_harness.py --preview local/preview-001'''
 
 if __name__ == '__main__':
     command, argv = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else (None, [])
+    if command in ('migrate', 'definition'):
+        from tooling.migrate import main
+        raise SystemExit(main(command, argv))
     if command in ('compile', 'build', 'verify'):
         from tooling.native import main
         raise SystemExit(main(argv, command))

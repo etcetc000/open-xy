@@ -97,12 +97,12 @@ int main() {
     const char* const labels[] = {"play", "wr a", "wr b"};
     char text[16];
     for (u32 index = 0; index < 3; ++index) {
-        opxy::platform::control_label(text, centre(index, 3), labels, 3);
+        opxy::platform::legacyCaption({opxy::platform::LegacyStyle::Choice, 3, labels}, centre(index, 3), text);
         require(std::strcmp(text, labels[index]) == 0, "Label not the stored choice");
     }
-    opxy::platform::control_label(text, -1, labels, 3);
+    opxy::platform::legacyCaption({opxy::platform::LegacyStyle::Choice, 3, labels}, -1, text);
     require(std::strcmp(text, "play") == 0, "Negative value not the first label");
-    opxy::platform::control_label(text, 0x7fffffff, labels, 3);
+    opxy::platform::legacyCaption({opxy::platform::LegacyStyle::Choice, 3, labels}, 0x7fffffff, text);
     require(std::strcmp(text, "wr b") == 0, "Full value not the last label");
     for (u32 count = 2; count <= 256; ++count)
         for (u32 index = 0; index < count; ++index)

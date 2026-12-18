@@ -242,7 +242,8 @@ def block_cost(m, host_cxx, scratch):
     folder.mkdir(parents=True, exist_ok=True)
     (folder / 'bench.cpp').write_text(source, encoding='utf-8')
     binary = folder / ('bench.exe' if os.name == 'nt' else 'bench')
-    includes = [ROOT / 'sdk/include', m.root, *(m.root / extra for extra in m.includes)]
+    from .parameters import paths
+    includes = [ROOT / 'sdk/include', *paths(folder, m.definition, m.kind), m.root, *(m.root / extra for extra in m.includes)]
     command = [host_cxx, PORTABLE_STD, '-O2', *('-I' + str(path) for path in includes),
                str(folder / 'bench.cpp'), *(str(m.root / s) for s in m.sources), '-o', str(binary)]
     result = subprocess.run(command, capture_output=True, text=True, timeout=600, creationflags=NO_WINDOW)
