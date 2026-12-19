@@ -548,6 +548,32 @@ class Controls(unittest.TestCase):
         # A release that keeps its commit is not fetched.
         self.assertEqual(catalog.release_controls([self.before], [dict(self.before, repository='file:///missing')]), [])
 
+    def test_saved_choice_ids_and_shift_slots(self):
+        def compare(old, new, allow=False):
+            releases = [SimpleNamespace(definition=d) for d in (old, new)]
+            entry = dict(self.before, commit='1' * 40, tag='v1.1.0')
+            with mock.patch.object(catalog, 'fetch', side_effect=releases):
+                return catalog.release_controls([self.before], [entry], self.cache, allow)
+
+        choice = dict(self.parameters[0], mapping=dict(kind='enum', labels=['1', '2']),
+                      savedChoices=['one', 'two'])
+        for group in ('parameters', 'shift'):
+            old = dict(parameters=[])
+            old[group] = [choice]
+            new = copy.deepcopy(old)
+            new[group][0]['savedChoices'].reverse()
+            with self.assertRaisesRegex(ValueError, 'choice IDs'):
+                compare(old, new)
+            self.assertTrue(compare(old, new, allow=True))
+            new = copy.deepcopy(old)
+            new[group][0]['mapping']['labels'] = ['One', 'Two']
+            self.assertIn('choice labels', compare(old, new)[0])
+            new[group][0]['absent'] = True
+            with self.assertRaisesRegex(ValueError, 'availability'):
+                compare(old, new)
+        with self.assertRaisesRegex(ValueError, 'Shift parameter 0'):
+            compare(old, dict(parameters=[]))
+
     def test_an_appended_parameter_passes(self):
         report = self.update(self.parameters + [self.alternate('depth')])
         self.assertEqual(report, ['probe v1.0.0 -> v1.1.0: parameter 5 (depth): added'])

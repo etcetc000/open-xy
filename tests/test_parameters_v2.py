@@ -197,6 +197,24 @@ int main() {
                 for pack in (definitions.shift_words, definitions.shift_preset_params):
                     self.assertEqual(pack(old.definition, values), pack(checked, values))
 
+    def test_legacy_choices_cannot_change_position_before_migration(self):
+        with tempfile.TemporaryDirectory() as folder, redirect_stdout(io.StringIO()):
+            root = Path(folder) / 'probe'
+            shutil.copytree(fixture('probesynth').root, root)
+            path = root / 'definition.json'
+            published = Path(folder) / 'published.json'
+            for labels in (['1', '2'], ['A-B', 'A B']):
+                original = json.loads(path.read_bytes())
+                original['parameters'][0].update(mapping=dict(kind='enum', labels=labels), display='enum')
+                published.write_text(json.dumps(original), encoding='utf-8')
+                labels.reverse()
+                path.write_text(json.dumps(original), encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, '/savedOrder'):
+                    migrate(root, False, against=published)
+                self.assertEqual(json.loads(path.read_bytes()), original)
+                shutil.copyfile(published, path)
+                migrate(root, True, against=published)
+
     def test_upgrade_is_repeatable_and_safe(self):
         with tempfile.TemporaryDirectory() as folder, redirect_stdout(io.StringIO()):
             root = Path(folder) / 'probe'

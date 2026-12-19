@@ -206,7 +206,14 @@ def control_changes(before, after):
             else:
                 changed.append(f'{name}: removed')
             continue
-        if new['mapping'] != old['mapping']:
+        if bool(old.get('absent')) != bool(new.get('absent')):
+            changed.append(f'{name}: slot availability changed')
+        if 'savedChoices' in old and 'savedChoices' in new:
+            if old['savedChoices'] != new['savedChoices']:
+                changed.append(f'{name}: saved choice IDs changed')
+            elif old['mapping']['labels'] != new['mapping']['labels']:
+                notes.append(f'{name}: choice labels changed')
+        elif new['mapping'] != old['mapping']:
             changed.append(f"{name}: mapping changed from {json.dumps(old['mapping'])} to {json.dumps(new['mapping'])}")
         if new.get('control') != old.get('control'):
             changed.append(f"{name}: control position changed from {old.get('control')} to {new.get('control')}")
@@ -228,8 +235,11 @@ def release_controls(before, after, cache=CACHE, allow=False):
         if (entry['kind'] == 'extension' or entry['status'] != 'published' or old is None or
                 old['commit'] == entry['commit']):
             continue
-        changed, notes = control_changes(fetch(old, cache).definition['parameters'],
-                                         fetch(entry, cache).definition['parameters'])
+        source, target = fetch(old, cache).definition, fetch(entry, cache).definition
+        changed, notes = control_changes(source['parameters'], target['parameters'])
+        shift, info = control_changes(source.get('shift', []), target.get('shift', []))
+        changed.extend('Shift ' + line for line in shift)
+        notes.extend('Shift ' + line for line in info)
         release = f"{entry['id']} {old['tag']} -> {entry['tag']}"
         report += [f'{release}: {line}' for line in changed + notes]
         refused += [f'{release}: {line}' for line in changed]

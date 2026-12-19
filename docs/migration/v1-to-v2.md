@@ -62,9 +62,11 @@ with `"slot":0` for the first control, `"unit":"none"` and
 the actual control. Enum strings such as `"Slow"` become objects such as
 `{"id":"slow","label":"Slow"}`. Keep IDs stable through spelling changes.
 Review Shift separately and preserve any unused slots. Keep `savedOrder`.
-Passing `--against` checks the external baseline too. Never edit either
-record just to pass a failed comparison. This check cannot detect changes
-to the sound of a mapping.
+Passing `--against` checks the external baseline too. When both definitions
+use schema 1, keep the published choice labels in their original order.
+Rename labels after migration, when each choice has a stable ID.
+Never edit either record just to pass a failed comparison. This check
+cannot detect changes to the sound of a mapping.
 
 For a control called `level`, keep the audio callback signature and replace
 `parameters[2]` inside its body with a generated getter.

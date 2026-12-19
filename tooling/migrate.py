@@ -77,6 +77,11 @@ def migrate(root, dry_run, *, generate_only=False, against=None, suggestions=Tru
     if against:
         previous = json.loads(Path(against).read_bytes())
         definitions.validate_definition(previous, kind)
+        # Legacy choices have labels only. Generating IDs first can hide a reorder
+        # when two numeric labels both get their IDs from their positions.
+        if previous['schema'] == raw['schema'] == 1:
+            require(definition_v2.identity(previous) == definition_v2.identity(raw),
+                    '/savedOrder: incompatible legacy slots or choices. Restore published labels and order')
         baseline = definitions.validate_definition(definition_v2.upgrade(previous), kind)
         require(baseline['id'] == checked['id'] and definition_v2.identity(baseline) == definition_v2.identity(checked),
                 '/savedOrder: incompatible saved slots or choices. Restore the published IDs and order')
