@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from tooling import boundary, native
 from tooling.pipeline import ROOT, NO_WINDOW
@@ -71,6 +72,18 @@ class MachineBoundary(unittest.TestCase):
         self.assertEqual(boundary.host_tables([note.replace('opxy', 'other::opxy')]), [])
         with self.assertRaisesRegex(ValueError, 'private SDK symbol'):
             boundary.check_symbols('demo', ['?turn@platform@opxy@@YAHXZ'])
+
+    def test_macho_imports_with_and_without_symbol_types(self):
+        output = '_sdk_control_display\n                 U _memcpy\nopxy::draw::sine_q10\n'
+        result = subprocess.CompletedProcess([], 0, output, '')
+        with patch.object(boundary.sys, 'platform', 'darwin'), patch.object(boundary.shutil, 'which', return_value='nm'), \
+                patch.object(boundary.subprocess, 'run', return_value=result):
+            self.assertEqual(boundary.host_imports('demo', ['test.o']),
+                             {'sdk_control_display', 'memcpy', 'opxy::draw::sine_q10'})
+            for symbol in ('_sdk_private', 'opxy::detail::member()'):
+                result.stdout = symbol + '\n'
+                with self.assertRaisesRegex(ValueError, 'private SDK symbol'):
+                    boundary.host_imports('demo', ['test.o'])
 
     def test_real_undefined_import_and_legacy_override(self):
         with tempfile.TemporaryDirectory() as tmp:

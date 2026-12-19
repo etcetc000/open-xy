@@ -105,11 +105,16 @@ def host_imports(machine, objects):
         require(not result.returncode, f'Cannot list undefined symbols for {obj}: {result.stderr}')
         for line in result.stdout.splitlines():
             match = re.search(r'(?:^|\s)[Uwv] (.+)$', line)
+            # On Mach-O, both Apple nm and llvm-nm can print just the undefined name.
             if match:
                 symbol = match[1]
-                if sys.platform == 'darwin' and symbol.startswith('_'):
-                    symbol = symbol[1:]
-                symbols.add(symbol)
+            elif sys.platform == 'darwin' and line.strip():
+                symbol = line.strip()
+            else:
+                continue
+            if sys.platform == 'darwin':
+                symbol = symbol.removeprefix('_')
+            symbols.add(symbol)
     check_symbols(machine, symbols)
     return symbols
 
