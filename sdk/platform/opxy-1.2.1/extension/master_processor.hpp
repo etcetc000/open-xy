@@ -3,10 +3,18 @@
 #pragma once
 #include <opxy/master_processor.hpp>
 namespace opxy { namespace platform { namespace master_processor {
-const u32 ramp_frames = 882, /**< Samples used to smooth processor selection. */
-    message_id = 128, /**< First message carrying processor controls to audio. */
-    commit_id = 137, /**< Message publishing the staged processor selection. */
-    max_processors = 16; /**< Maximum number of additional registered master processors. */
+/// Frames used to smooth processor selection.
+const u32 ramp_frames = 882, message_id = 128, commit_id = 137, max_processors = 16;
+
+/// @var message_id
+/// First message carrying processor controls to audio.
+
+/// @var commit_id
+/// Message publishing the staged processor selection.
+
+/// @var max_processors
+/// Maximum number of additional registered master processors.
+
 /// Binding between a saved word and the encoder that edits it.
 struct Parameter {
     const char* id; /**< Stable identifier used to match saved settings. */

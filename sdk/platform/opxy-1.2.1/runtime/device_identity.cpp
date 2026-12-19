@@ -49,9 +49,15 @@ const u32 kSend = 0x8d4dc84c, /**< Stock address for send in this firmware profi
 const u32 kClock = 0x8d5be3a0;
 // Parameter numbers: stock sends 0..3, the master processor 128..137.
 // A message is begin(sequence), six words, commit(check).
-const u32 kBegin = 138, /**< Profile constant for begin in publication of the boot identity. */
-    kFirstWord = 139, /**< Profile constant for first word in publication of the boot identity. */
-    kCommit = 145; /**< Profile constant for commit in publication of the boot identity. */
+/// Message starting an identity update.
+const u32 kBegin = 138, kFirstWord = 139, kCommit = 145;
+
+/// @var kFirstWord
+/// First of six consecutive identity word messages.
+
+/// @var kCommit
+/// Message checking and committing the staged identity.
+
 // The GUI looks for the identity at most 600 times, at least 100 ms apart (a minute or more),
 // until it has it, then sends it once a second, 32 times.
 const u32 kProbeMicroseconds = 100000, /**< Profile constant for probe microseconds in publication of the boot identity. */

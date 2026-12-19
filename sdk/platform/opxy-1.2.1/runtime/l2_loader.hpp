@@ -73,11 +73,17 @@ typedef unsigned short u16;
 // DDR code or a constant table, its length and its offset in the blob (32-bit: a blob may be larger than 64 KiB in
 // l2_wide's 256 KiB range; one larger than the largest range has no record, tooling/l2_loader.py).
 /// The generated records (tooling/l2_loader.py records_text).
-struct Segment {
-    u32 source, /**< Start of the code or table range to copy. */
-        bytes, /**< Extent in arena bytes. */
-        offset; /**< Byte position to update in the arena copy. */
-};
+struct Segment { u32 source, bytes, offset; };
+
+/// @var Segment::source
+/// Start of a code or table range.
+
+/// @var Segment::bytes
+/// Number of bytes to copy.
+
+/// @var Segment::offset
+/// Destination relative to the arena allocation.
+
 /// Method word redirected only after the copied instructions are visible.
 struct Entry {
     u32 word, /**< Address of the method pointer to redirect. */
@@ -85,17 +91,27 @@ struct Entry {
         offset; /**< Entry point relative to the relocated code. */
 };
 /// One location to rebind after copying the selected code.
-struct Patch {
-    u32 offset, /**< Byte position to update in the arena copy. */
-        value; /**< Halfword to install after copying. */
-};
+struct Patch { u32 offset, value; };
+
+/// @var Patch::offset
+/// Byte offset in the relocated code.
+
+/// @var Patch::value
+/// Halfword to write after copying.
+
 /// A table address in the copied code: the halfword at offset gets the high (high != 0) or low half of the
 ///     blob's arena address + target (a copied table's byte).
-struct Address {
-    u32 offset, /**< Byte position to update in the arena copy. */
-        high, /**< Select the upper half of the relocated address when nonzero. */
-        target; /**< Offset of the referenced table relative to the arena copy. */
-};
+struct Address { u32 offset, high, target; };
+
+/// @var Address::offset
+/// Byte offset of the halfword to fix up.
+
+/// @var Address::high
+/// Nonzero selects the high half of the address.
+
+/// @var Address::target
+/// Table offset relative to the arena allocation.
+
 /// Relocatable machine code, its segment ranges and the patches needed after copying.
 struct Blob {
     u32 number, /**< Layout number of the selected engine or send. */

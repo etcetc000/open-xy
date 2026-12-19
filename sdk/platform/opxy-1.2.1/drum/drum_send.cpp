@@ -64,9 +64,15 @@ const u32 kVoiceObject = 0x94;
 void* const* const kSendEffects = reinterpret_cast<void* const*>(0x11b01dc0);
 /// Profile constant for records in per-pad routing to the effect sends.
 const unsigned char* const kRecords = reinterpret_cast<const unsigned char*>(0x84eab39c);
-const u32 kRecordBytes = 0xe8, /**< Byte stride between registered records. */
-    kFx2Knob = 0x5c, /**< Profile layout value for fx2knob in per-pad routing to the effect sends. */
-    kDryMethod = 7; /**< Profile constant for dry method in per-pad routing to the effect sends. */
+/// Byte stride between effect records.
+const u32 kRecordBytes = 0xe8, kFx2Knob = 0x5c, kDryMethod = 7;
+
+/// @var kFx2Knob
+/// Byte offset of the second send control.
+
+/// @var kDryMethod
+/// Method table index for the dry gain query.
+
 /// The engine's dry word per track (its argument 84c696fc + 4 + 4 * track: 8d50e6f6..8d50e71c set all
 ///     sixteen to 0x7fffffff; 8d511122 reads the track's).
 const i32* const kDryWords = stock_dry_words;  // 84c69700

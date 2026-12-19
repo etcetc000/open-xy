@@ -45,8 +45,12 @@ namespace {
 //    Stock's EQ first, then the player (beside a master processor: its stage, then the player).
 // B3 IDs 146..160 are the player's channels 0..14 (after stock's 0..3, the master processor's
 // 128..137 and the device identity's 138..145); every other ID goes to stock's receiver.
-const u32 kFirstId = 146, /**< Profile constant for first ID in sample library playback on the audio board. */
-    kChannels = 15; /**< Channel count for the interleaved stream. */
+/// First message number assigned to Sample Studio.
+const u32 kFirstId = 146, kChannels = 15;
+
+/// @var kChannels
+/// Consecutive message numbers reserved for the player.
+
 // The send effects' input buses this block (FX I's C, FX II's I), interleaved stereo Q31.
 /// 84caa140, 84caa340 (stock.hpp).
 i32* const kFxBuses[2] = {stock_fx1_bus, stock_fx2_bus};

@@ -80,8 +80,12 @@ inline u8 drum_mark_choke(u32 choice) {
 // drum renderer applies to every voice, and level into word 7, Q27 with 0 dB
 // unity: 10^(dB / 20) / 16 * 2^31 (8d5ad604). A padMix kit edits level as a
 // cut, -30..0 dB, and plays any stored boost at 0 dB.
-const u32 kDrumPan = 0x1e, /**< Profile layout value for drum pan in persistence of kit settings. */
-    kDrumLevel = 0x1d; /**< Profile layout value for drum level in persistence of kit settings. */
+/// Offset of the signed pan byte in a saved pad.
+const u32 kDrumPan = 0x1e, kDrumLevel = 0x1d;
+
+/// @var kDrumLevel
+/// Offset of the signed level byte in a saved pad.
+
 const i32 kDrumPanLimit = 100, /**< Profile constant for drum pan limit in persistence of kit settings. */
     kDrumLevelFloor = -30, /**< Profile constant for drum level floor in persistence of kit settings. */
     kDrumLevelCeiling = 0; /**< Profile constant for drum level ceiling in persistence of kit settings. */
