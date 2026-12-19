@@ -45,6 +45,18 @@ class Migration(unittest.TestCase):
             quoted = f'#include "{old}"\n'
             self.assertEqual(rewrite(quoted), quoted)
 
+    def test_include_with_trailing_comments_preserves_the_comments(self):
+        for old, new in (('opxy/core/type_traits.hpp', 'opxy/core/TypeTraits.hpp'),
+                         ('opxy/q31.hpp', 'opxy/math/Q31.hpp')):
+            for comment in (' /* shared */', '/**/ /* second */ // opxy::player::Add',
+                            ' /* first\r\n#include <opxy/q31.hpp>\r\nopxy::player::Add */'):
+                with self.subTest(old=old, comment=comment):
+                    suffix = comment + '\r\n'
+                    source = f'#include <{old}>' + suffix + 'auto a = opxy::player::Add;'
+                    expected = f'#include <{new}>' + suffix + 'auto a = opxy::player::UpdateMode::Add;'
+                    self.assertEqual(rewrite(source), expected)
+                    self.assertEqual(rewrite(expected), expected)
+
     def test_literal_and_ambiguous_tokens_are_untouched(self):
         code = r'''// opxy::draw::stroke
 /* next

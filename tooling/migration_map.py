@@ -11,7 +11,8 @@ GUIDE = ROOT / 'docs/migration/api-map.md'
 # Scan whole tokens. Consume preprocessor directives including continuations without
 # rewriting macro bodies. A quoted header might deliberately resolve inside a machine.
 TOKEN = re.compile(
-    r'(?P<include>^[ \t]*\#[ \t]*include[ \t]*<[^>\n]+>[ \t]*(?://(?:[^\n\\]|\\(?:\r?\n|.))*)?\r?$)'
+    # Stop at the closing bracket. The comment tokens below consume any trailing comments.
+    r'(?P<include>^[ \t]*\#[ \t]*include[ \t]*<[^>\n]+>)(?=[ \t]*(?://|/\*|\r?$))'
     r'|(?P<directive>\#)'
     r'|(?P<using>\busing\b)|(?P<end>;)'
     r'|//(?:[^\n\\]|\\(?:\r?\n|.))*|/\*.*?(?:\*/|\Z)'
@@ -19,7 +20,7 @@ TOKEN = re.compile(
     r"|[0-9][0-9A-Za-z']*"
     r'''|"(?:\\.|[^"\\])*(?:"|\Z)|'(?:\\.|[^'\\])*(?:'|\Z)'''
     r'|(?P<symbol>(?<![\w:])(?:::)?opxy::\w+(?:::\w+)*)', re.M | re.S)
-INCLUDE = re.compile(r'([ \t]*#[ \t]*include[ \t]*<)(opxy/(?:\w+/)*\w+\.hpp)(>[ \t]*(?://.*)?\r?)\Z')
+INCLUDE = re.compile(r'([ \t]*#[ \t]*include[ \t]*<)(opxy/(?:\w+/)*\w+\.hpp)(>)\Z')
 
 
 def rewrite(text):
