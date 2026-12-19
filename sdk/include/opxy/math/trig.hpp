@@ -1,3 +1,4 @@
+/// @file
 #pragma once
 #include <opxy/detail/ui/sine_q10.hpp>
 #include <opxy/ui/Frame.hpp>
@@ -5,6 +6,9 @@
 namespace opxy {
 namespace draw {
 // sin of a tenth-degree angle, Q10, interpolated between whole degrees.
+/// @brief Evaluate the waveform at a fixed-point phase.
+/// @param tenths Angle in tenths of a degree.
+/// @return Signed Q10 sine component.
 static inline i32 sine(i32 tenths)
 {
     tenths %= 3600;
@@ -21,6 +25,8 @@ static inline i32 sine(i32 tenths)
     return sign * (low + (high - low) * fraction / 10);
 }
 // A clockwise rotation by tenths of a degree.
+/// @param tenths Angle in tenths of a degree.
+/// @return A clockwise Q10 unit vector for an angle in tenths of a degree.
 static inline Turn rotation(i32 tenths)
 {
     const Turn turn = {sine(tenths + 900), sine(tenths)};
@@ -29,6 +35,10 @@ static inline Turn rotation(i32 tenths)
 // A control's Q31 value mapped onto a sweep of +/- `half` tenths of a degree
 // either side of upright, at most a full turn (1800). 32-bit arithmetic only:
 // firmware links no 64-bit helpers.
+/// @brief Map a normalized knob to a symmetric angle about upright.
+/// @param value Normalized control position.
+/// @param half Maximum rotation to either side in tenths of a degree.
+/// @return Clockwise unit vector for the selected knob position.
 static inline Turn sweep(i32 value, i32 half)
 {
     if (value < 0) {

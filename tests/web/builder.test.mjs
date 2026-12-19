@@ -96,6 +96,8 @@ test('collection builds require fresh external output, including config override
     await assert.rejects(build({configFile,mode:'release',logLevel:'silent',build:{emptyOutDir:true}}),/must not empty/);
     await build({configFile,mode:'release',logLevel:'silent'});
     assert.deepEqual(await builtCollection(external),collection);
+    assert.match(await readFile(join(external,'docs/api/index.html'),'utf8'), /Open-XY SDK/);
+    await assert.rejects(readFile(join(external,'docs/api/warnings.log')),/ENOENT/);
     // The builder modules, unbundled and unchanged, at the kit's version.
     for (const file of ['builder/core.mjs','builder/hot_code.mjs','sdk/browser/graphics.mjs','tooling/default_preset.json']) {
       assert.deepEqual(await readFile(join(external,'sdk/0.0.2',file)),await readFile(new URL('../../' + file,import.meta.url)),file);

@@ -67,7 +67,9 @@ public:
     }
 
 private:
+    /// Caller-owned contiguous storage.
     T* data_ = nullptr;
+    /// Number of elements currently in use.
     Size size_ = 0;
 };
 

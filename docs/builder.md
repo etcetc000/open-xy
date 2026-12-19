@@ -362,6 +362,13 @@ server and build reject checkout-local paths, including through symlinks,
 junctions and other worktrees. UI changes need no native rebuild; machine source
 changes need a new export.
 
+Install Doxygen 1.18.0 for the release build and web tests. Set `DOXYGEN`
+to its executable when it is outside PATH. Set `PYTHON` to the interpreter
+used for SDK checks if necessary. Run `npm run build -- --mode reference`
+to check the public reference locally without a kit. A release generates
+`docs/api/` afresh from public headers and stops on documentation warnings.
+The internal reference stays in the development checkout.
+
 `npm run build:release` writes the site to `OPEN_XY_OUT_DIR` (or `--outDir`),
 which must be a fresh directory; `npm run preview` serves it at
 http://127.0.0.1:8919/. Asset URLs are relative, so the site can be hosted at a

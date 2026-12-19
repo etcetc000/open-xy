@@ -36,6 +36,7 @@ public:
     }
 
 private:
+    /// Elapsed units of one ninety-sixth of a quarter note.
     u32 ticks_;
 };
 static_assert(sizeof(Ticks96) == sizeof(u32));

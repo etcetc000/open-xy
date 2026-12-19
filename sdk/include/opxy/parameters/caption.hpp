@@ -1,9 +1,15 @@
+/// @file
 #pragma once
 #include <opxy/parameters/ParameterDescriptor.hpp>
 #include <opxy/text/TextBuilder.hpp>
 
 namespace opxy::parameters {
 /// A custom or absent control leaves the caller in charge of the caption.
+/// @param p Descriptor of the saved slot being formatted.
+/// @param word 32-bit value in the host representation.
+/// @param out Caller-owned destination.
+/// @param capacity Storage available to the caller, including any terminator.
+/// @return True if the SDK supplied the caption for this slot.
 inline bool caption(const ParameterDescriptor& p, i32 word, char* out, u32 capacity)
 {
     text::TextBuilder text(out, capacity);
@@ -28,6 +34,11 @@ inline bool caption(const ParameterDescriptor& p, i32 word, char* out, u32 capac
     }
     return true;
 }
+/// @brief Format the descriptor caption into bounded caller storage.
+/// @param slot Saved parameter position.
+/// @param word 32-bit value in the host representation.
+/// @param out Caller-owned destination.
+/// @return True if the SDK supplied the caption for this slot.
 template <const auto& Parameters> bool format(u32 slot, i32 word, char* out)
 {
     return slot < Parameters.kCount && caption(Parameters[slot], word, out, 16);

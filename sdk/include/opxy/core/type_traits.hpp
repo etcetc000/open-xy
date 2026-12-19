@@ -99,6 +99,7 @@ template <class T> struct IsSame<T, T> {
 /// C++17 integral types including qualified forms, excluding references and enums.
 template <class T> struct IsIntegral {
 private:
+    /// Underlying type selected by the compile-time trait.
     using U = typename detail::WithoutCv<T>::Type;
 
 public:

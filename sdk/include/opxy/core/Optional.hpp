@@ -54,6 +54,7 @@ private:
         unsigned char emptyByte;
         T storedValue;
     };
+    /// Whether the stored value can be read.
     bool present_;
 };
 

@@ -1,3 +1,4 @@
+/// @file
 #pragma once
 #include <opxy/text/format.hpp>
 #include <opxy/ui/drawing.hpp>
@@ -5,25 +6,40 @@
 
 namespace opxy {
 namespace draw {
-// Fixed two-row synth header (SDK 1.4). Pair with the artwork emitted by
+// Fixed two-row synth header. Pair with the artwork emitted by
 // sdk.py new --controls 8: eight consecutive bar nodes and text slots 0..15.
 // Store this state in DisplayState; reset() also works on uninitialized storage.
+/// Per-display animation history for the two four-knob rows.
 struct PageHeader {
-    u32 initialized, track, page;
-    i32 position, elapsed;
+    u32 initialized, ///< A previous snapshot exists for comparison.
+        track, ///< Track identity for this callback, independent of the selected page.
+        page; ///< Active bank of four parameter positions.
+    i32 position, ///< Offset within the current timeline.
+        elapsed; ///< Q10 seconds since the previous display update.
+    /// @brief Restart header animation on the next valid input.
     void reset()
     {
         initialized = 0;
     }
 };
-const u32 page_header_nodes = 8, page_header_texts = 16;
+const u32 page_header_nodes = 8, ///< Number of nodes reserved for both parameter rows.
+    page_header_texts = 16; ///< Number of texts reserved for both parameter rows.
+/// Number of slots reserved for both parameter rows.
 const u8 page_header_slots[2][4] = {{0, 1, 2, 3}, {4, 5, 6, 7}};
 
 namespace page_header_detail {
+/// @brief Interpolate between row animation endpoints.
+/// @param a First operand.
+/// @param b Second operand.
+/// @param position Interpolation weight.
+/// @return Value at the supplied animation position.
 static inline i32 mix(i32 a, i32 b, i32 position)
 {
     return a + floor_q10((b - a) * position);
 }
+/// @brief Convert an ASCII capital for the inactive header row.
+/// @param out Caller-owned destination.
+/// @param title Header labels in display order.
 static inline void lowercase(char* out, const char* title)
 {
     copy(out, text_capacity, title);
@@ -39,6 +55,14 @@ static inline void lowercase(char* out, const char* title)
 // encoder selection. Supply real-unit captions; use header_amount for amounts.
 // slots maps page/column to parameter slot when alternates are not in column order.
 // Other artwork belongs below y=38. No audio state or drawing ABI changes.
+/// @brief Animate a pair of four-control rows using caller-provided titles and values.
+/// @param state Persistent history owned by the caller.
+/// @param input Snapshot borrowed for this callback.
+/// @param frame Retained display frame for this GUI update.
+/// @param titles Header labels in display order.
+/// @param values Visible captions or control values.
+/// @param first_node First artwork index reserved for header nodes.
+/// @param slots Saved positions assigned to visible columns.
 template <class F>
 static inline void page_header(PageHeader& state, const Input& input, F& frame,
                                const char* const (&titles)[8],
@@ -98,8 +122,8 @@ static inline void page_header(PageHeader& state, const Input& input, F& frame,
     }
 }
 
-// The same header for a synth with a Shift row (SDK 1.13): pass draw::shift_row(input)
-// (opxy/synth_shift.hpp) as `shift`, with the row's titles and captions indexed by
+// The same header for a synth with a Shift row: pass draw::shift_row(input)
+// (opxy/synth/synth.hpp) as `shift`, with the row's titles and captions indexed by
 // entry, 0..7. While Shift is held, both rows name and show the row instead, as a
 // padMix kit's header shows its two Shift rows: page 1's entries (0..3) on top and
 // page 2's (4..7) under them, the page the encoders are on bright on the bar and
@@ -108,6 +132,17 @@ static inline void page_header(PageHeader& state, const Input& input, F& frame,
 // and release change only the sixteen texts and the four header strings.
 template <class F, class Row>
 static inline void
+/// @brief Animate a pair of four-control rows using caller-provided titles and values.
+/// @param state Persistent history owned by the caller.
+/// @param input Snapshot borrowed for this callback.
+/// @param frame Retained display frame for this GUI update.
+/// @param titles Header labels in display order.
+/// @param values Visible captions or control values.
+/// @param first_node First artwork index reserved for header nodes.
+/// @param slots Saved positions assigned to visible columns.
+/// @param shift Current Shift state or row.
+/// @param shift_titles Additional header contents for the Shift row.
+/// @param shift_values Additional header contents for the Shift row.
 page_header(PageHeader& state, const Input& input, F& frame, const char* const (&titles)[8],
             const char (&values)[8][header_capacity], u32 first_node, const u8 (&slots)[2][4],
             const Row& shift, const char* const (&shift_titles)[8],
@@ -133,6 +168,10 @@ page_header(PageHeader& state, const Input& input, F& frame, const char* const (
 }
 #if defined(OPXY_SDK_V2)
 /// @brief Draw a two-row header from a typed screen snapshot.
+/// @param state Persistent history owned by the caller.
+/// @param input Snapshot borrowed for this callback.
+/// @param frame Retained display frame for this GUI update.
+/// @param args Optional header placement and Shift values.
 template <class F, class... Args>
 static inline void page_header(PageHeader& state, const ScreenInput& input, F& frame,
                                const Args&... args)

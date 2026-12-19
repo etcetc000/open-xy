@@ -1,3 +1,4 @@
+/// @file
 #pragma once
 #include <opxy/core/Optional.hpp>
 #include <opxy/core/Types.hpp>
@@ -38,6 +39,7 @@ public:
     }
 
 private:
+    /// Typed panel identifier validated on construction.
     Id id_;
 };
 
@@ -59,6 +61,7 @@ public:
     }
 
 private:
+    /// Typed panel identifier validated on construction.
     Id id_;
 };
 
@@ -120,9 +123,12 @@ public:
     }
 
 private:
+    /// @brief Construct a track after validating the firmware index.
+    /// @param index Zero-based position within the declared capacity.
     constexpr explicit Track(u8 index) : index_(index)
     {
     }
+    /// Checked zero-based firmware index.
     u8 index_;
 };
 
@@ -131,10 +137,9 @@ static_assert(sizeof(Track) == 1 && sizeof(InstrumentTrack) == 1 && sizeof(AuxTr
 
 namespace opxy {
 namespace control {
-// Instrument tracks 0..7, which machines steer; all 16 tracks, aux tracks
-// 8..15 included, which they read; and stock's live parameter words for each:
-// the engine's eight controls (0..7), then stock's own track parameters in
-// stock's units. Every live value is non-negative.
+/// Instrument tracks 0..7, which machines steer; all 16 tracks, aux tracks 8..15 included, which
+///     they read; and stock's live parameter words for each: the engine's eight controls (0..7),
+///     then stock's own track parameters in stock's units. Every live value is non-negative.
 const u32 tracks = hardware::kInstrumentTracks;
 } // namespace control
 } // namespace opxy

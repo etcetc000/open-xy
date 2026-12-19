@@ -74,11 +74,16 @@ public:
     }
 
 private:
+    /// Tag distinguishing a successful value from an error of the same type.
     struct Success {};
+    /// @brief Construct the selected alternative through the checked factory.
+    /// @param value Source word before conversion.
     constexpr Result(const T& value, Success) : storedValue(value), success_(true)
     {
     }
 
+    /// @brief Construct the selected alternative through the checked factory.
+    /// @param error Reason the operation could not be completed.
     constexpr explicit Result(E error) : storedError(error), success_(false)
     {
     }
@@ -87,6 +92,7 @@ private:
         T storedValue;
         E storedError;
     };
+    /// Discriminator selecting the active result member.
     bool success_;
 };
 
@@ -128,10 +134,13 @@ public:
     }
 
 private:
+    /// @brief Construct the selected alternative through the checked factory.
+    /// @param error Reason the operation could not be completed.
     constexpr explicit Result(Optional<E> error) : error_(error)
     {
     }
 
+    /// Failure code, valid only when no value is available.
     Optional<E> error_;
 };
 

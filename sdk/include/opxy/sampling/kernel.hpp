@@ -1,3 +1,4 @@
+/// @file
 #pragma once
 #include <opxy/core/Types.hpp>
 #include <opxy/sample_engine/sample_engine.hpp>
@@ -12,21 +13,32 @@
 // include this header links neither.
 namespace opxy {
 // Where and how the frames are read.
+/// Neighboring samples and interpolation weights for one output frame.
 struct SampleTaps {
-    const i16* origin; // the region's first frame in playback order (its last frame when reverse);
+    /// The region's first frame in playback order (its last frame when reverse);.
+    const i16* origin;
                        // any i16 address: a stereo origin that is not 4-byte aligned is read in
                        // 16-bit halves (a little slower), never with a faulting 32-bit load
+    /// Fraction bits in source positions, from 11 through 31.
     u32 shift;         // positions are frame numbers << shift plus a fraction; 11 <= shift <= 31
-    u32 last;     // (frames - 1) << shift: at or past it, the next frame is the region's first;
+    /// (frames - 1) << shift: at or past it, the next frame is the region's first;.
+    u32 last;
                   // every position must be below frames << shift (nothing checks it)
+    /// Read toward lower source indices when set.
     u32 reverse;  // 1: frame n is read n frames before origin
+    /// Number of interleaved channels, one or two.
     u32 channels; // 1 or 2 (interleaved)
+    /// Unsigned Q27 gain applied to interpolated samples.
     u32 level;    // unsigned Q27 gain; sample_unity_level leaves words as v << 15
 };
 
 // One word of the level stage: v << 15 scaled by level / 2^27, truncated toward
 // zero, saturated to the 32-bit range: sign(v) * min((|v| * level) >> 12, 2^31 - 1
 // (2^31 when negative)).
+/// @brief Apply unsigned Q27 gain and saturate the result to signed audio range.
+/// @param v Signed sample before gain.
+/// @param level Unsigned Q27 gain.
+/// @return Saturated signed output sample.
 inline i32 sample_level_word(i32 v, u32 level)
 {
     if (level == sample_unity_level) {
@@ -48,6 +60,11 @@ inline i32 sample_level_word(i32 v, u32 level)
 //   f         = (position << (32 - shift)) >> 18, the fraction's top 14 bits
 //   v         = (a * (16384 - f) + b * f) >> 14 (arithmetic), per channel
 //   words     = sample_level_word(v, level) for left and right (mono: both from the one channel)
+/// @brief Render fractional source positions with linear interpolation and loop wrapping.
+/// @param output Writable Q31 audio.
+/// @param positions Fixed-point source positions.
+/// @param count Number of output frames.
+/// @param taps Playback region and fractional alignment.
 inline void sample_interpolate_reference(i32* output, const u32* positions, u32 count,
                                          const SampleTaps& taps)
 {
@@ -69,16 +86,25 @@ inline void sample_interpolate_reference(i32* output, const u32* positions, u32 
 }
 
 // Two playheads mixed: a crossfade from one grain to another.
+/// Crossfade between two sample positions at a playback boundary.
 struct SampleFade {
+    /// Playback positions on the two sides of the fade.
     const u32* from;    // the outgoing playhead's positions
+    /// Playback positions on the two sides of the fade.
     const u32* to;      // the incoming playhead's positions
-    const u16* weights; // the incoming share, 0 to 16384 (16384 is all incoming)
+    /// The incoming share, 0 to 16384 (16384 is all incoming).
+    const u16* weights;
 };
 // The definition: each playhead's frame exactly as sample_interpolate_reference
 // reads it (a for from, b for to, per channel), then per channel
 //   v     = (a * (16384 - w) + b * w) >> 14 (arithmetic)
 //   words = sample_level_word(v, level) (mono: both from the one channel)
 // A weight of 0 gives the from playhead's words exactly.
+/// @brief Mix the two sides of a sample boundary using the supplied fade weights.
+/// @param output Writable Q31 audio.
+/// @param fade Crossfade positions and weights.
+/// @param count Number of output frames.
+/// @param taps Playback region and fractional alignment.
 inline void sample_crossfade_reference(i32* output, const SampleFade& fade, u32 count,
                                        const SampleTaps& taps)
 {
@@ -115,11 +141,21 @@ namespace opxy {
 // device it is sample_kernel.s, which no test in the SDK runs: its words were
 // compared with the reference's on a BF707 simulator outside the SDK, and
 // tests/test_sample_kernel.py pins the code that was compared.
+/// @brief Render fractional source positions with linear interpolation and loop wrapping.
+/// @param output Writable Q31 audio.
+/// @param positions Fixed-point source positions.
+/// @param count Number of output frames.
+/// @param taps Playback region and fractional alignment.
 inline void sample_interpolate(i32* output, const u32* positions, u32 count, const SampleTaps& taps)
 {
     opxy_sample_interpolate(output, positions, count, &taps);
 }
 // The crossfade: output[0 .. 2 * count - 1], any count; nothing else is written.
+/// @brief Mix the two sides of a sample boundary using the supplied fade weights.
+/// @param output Writable Q31 audio.
+/// @param fade Crossfade positions and weights.
+/// @param count Number of output frames.
+/// @param taps Playback region and fractional alignment.
 inline void sample_crossfade(i32* output, const SampleFade& fade, u32 count, const SampleTaps& taps)
 {
     opxy_sample_crossfade(output, &fade, count, &taps);

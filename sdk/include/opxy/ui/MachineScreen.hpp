@@ -29,10 +29,14 @@ struct ScreenHistory {
 inline namespace v2 {
 /// Audio words and the optional wide transport handshake for one frame.
 struct ScreenAudio {
+    /// Audio payload borrowed for the current display call.
     core::Span<const u32> words;
-    u32 sequence, requested, applied;
+    u32 sequence, ///< Read the generation of the most recent delivery.
+        requested, ///< Most recent reset token submitted by the display.
+        applied; ///< Last reset token acknowledged by the producer.
 
     /// @return Whether this frame accepted a reset request.
+    /// @param target Requested reset destination.
     bool requestReset(u32 target = 1) const
     {
         if (!reset_ || !target || (requested && requested != applied)) {
@@ -43,6 +47,8 @@ struct ScreenAudio {
     }
 
     /// @brief Bind the display transport without copying the audio buffer.
+    /// @param raw Host record backing the borrowed view.
+    /// @return Snapshot view with the declared transport options.
     template <unsigned Flags, class Raw> static ScreenAudio read(const Raw& raw)
     {
         ScreenAudio audio{};
@@ -62,14 +68,18 @@ struct ScreenAudio {
     }
 
 private:
+    /// Optional writable mailbox for the requested reset.
     u32* reset_;
 };
 
 /// The four physical encoders, independent of the current parameter page.
 struct ScreenEncoders {
+    /// True when the host supplied this snapshot.
     bool available;
+    /// One bit per physical encoder, starting with the leftmost.
     u32 mask;
     /// @return True if the specified zero-based knob was active.
+    /// @param index Zero-based position within the declared capacity.
     bool active(u32 index) const
     {
         return available && index < 4 && (mask & (1u << index));
@@ -78,15 +88,21 @@ struct ScreenEncoders {
 
 /// Stock Q31 meter readings, zero when the host has no readings.
 struct ScreenLevels {
+    /// True when the host supplied this snapshot.
     bool available;
-    i32 left, right, input;
+    i32 left, ///< Latest signed Q31 meter word, without perceptual scaling.
+        right, ///< Latest signed Q31 meter word, without perceptual scaling.
+        input; ///< Latest signed Q31 meter word, without perceptual scaling.
 };
 
 /// The common part of each machine's display callback. Valid only during that call.
 class ScreenInput {
 public:
+    /// Latest publication from the audio processor. Check the span before reading.
     ScreenAudio audio;
+    /// Physical encoder activity before page and Shift mapping.
     ScreenEncoders encoders;
+    /// Latest Q31 meter sample, valid when available is set.
     ScreenLevels levels;
 
     /// @return The selected track, including auxiliary tracks.
@@ -136,21 +152,25 @@ public:
         return raw_.note_serial;
     }
     /// @return The visible parameter slot for a physical knob.
+    /// @param index Zero-based position within the declared capacity.
     u32 shown(u32 index) const
     {
         return index < page_controls ? raw_.shown[index] : 0;
     }
     /// @return The raw Q31 position for a physical knob.
+    /// @param index Zero-based position within the declared capacity.
     i32 position(u32 index) const
     {
         return index < page_controls ? raw_.parameters[index] : 0;
     }
     /// @return A Shift choice, or zero outside the row.
+    /// @param index Zero-based position within the declared capacity.
     u32 choice(u32 index) const
     {
         return index < 4 ? raw_.choices[index] : 0;
     }
     /// @return A parameter by its generated identifier.
+    /// @param id Stable saved identifier.
     template <class Id> parameters::NormalizedValue normalized(Id id) const
     {
         static_assert(__is_enum(Id), "Use a generated parameter ID");
@@ -170,6 +190,11 @@ public:
     }
 
     /// @brief Construct a borrowed view from the platform's ABI 7 record.
+    /// @param raw Host record backing the borrowed view.
+    /// @param started Whether a note began since the last snapshot.
+    /// @param snapshot Source record for this update.
+    /// @param knobs Physical activity flags captured for this frame.
+    /// @param meters Latest host level readings.
     ScreenInput(const draw::Input& raw, bool started, ScreenAudio snapshot, ScreenEncoders knobs,
                 ScreenLevels meters)
         : audio(snapshot), encoders(knobs), levels(meters), raw_(raw), started_(started)
@@ -179,7 +204,9 @@ public:
 private:
     friend class KitScreenInput;
     friend struct detail::abi::ScreenAccess;
+    /// Backing record borrowed until this callback returns.
     const draw::Input& raw_;
+    /// Note serial changed since the last frame on this track.
     bool started_;
 };
 
@@ -203,34 +230,43 @@ struct PlayerScreenInput final : ScreenInput {
 class KitScreenInput final : public ScreenInput {
 public:
     using ScreenInput::ScreenInput;
+    /// @return The model assigned to the selected pad.
     u32 model() const
     {
         return raw_.model;
     }
+    /// @return The selected pad index from zero through 23.
     u32 selectedKey() const
     {
         return raw_.selected_key;
     }
+    /// @return Balance from -100 through 100 with zero centered.
     i32 pan() const
     {
         return raw_.pan;
     }
+    /// @return The selected pad's gain in whole dB.
     i32 level() const
     {
         return raw_.level;
     }
+    /// @param index Index from zero through three.
+    /// @return A pad control or send override at positions zero through three.
     i32 pad(u32 index) const
     {
         return index < 4 ? raw_.pad[index] : 0;
     }
+    /// @return The latest hit as key 53 through 76, or zero before a hit.
     u32 triggerKey() const
     {
         return raw_.trigger_key;
     }
+    /// @return The last played key's model independently of selection.
     u32 triggerModel() const
     {
         return raw_.trigger_model;
     }
+    /// @return The eight words captured for the last played drum pad.
     core::Span<const i32> triggerControls() const
     {
         return raw_.trigger_controls;
@@ -239,18 +275,23 @@ public:
 } // namespace v2
 
 namespace synth {
+/// Display snapshot passed to the synth callback.
 using ScreenInput = SynthScreenInput;
 }
 namespace sample {
+/// Display snapshot passed to the sample callback.
 using ScreenInput = SampleScreenInput;
 }
 namespace effect {
+/// Display snapshot passed to the effect callback.
 using ScreenInput = EffectScreenInput;
 }
 namespace player {
+/// Display snapshot passed to the player callback.
 using ScreenInput = PlayerScreenInput;
 }
 namespace drum {
+/// Display snapshot passed to the drum callback.
 using ScreenInput = KitScreenInput;
 }
 

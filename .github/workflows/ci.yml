@@ -75,6 +75,17 @@ jobs:
             sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y clang lld
           fi
           python tools/check_first_machine.py --cxx clang++
+      - name: C++ reference
+        run: |
+          archive=doxygen-1.18.0.linux.bin.tar.gz
+          curl -fsSL --retry 3 --max-time 120 "https://github.com/doxygen/doxygen/releases/download/Release_1_18_0/$archive" -o "$RUNNER_TEMP/$archive"
+          cd "$RUNNER_TEMP"
+          echo "14fa81bdc34171edb5f1f02b1d60e74802f0439b77fa44e592565d517d72df90  $archive" | sha256sum -c -
+          tar -xzf "$archive" doxygen-1.18.0/bin/doxygen
+          export DOXYGEN="$RUNNER_TEMP/doxygen-1.18.0/bin/doxygen"
+          echo "DOXYGEN=$DOXYGEN" >> "$GITHUB_ENV"
+          cd "$GITHUB_WORKSPACE"
+          python sdk.py docs --strict
       - name: Web
         run: |
           npm ci
