@@ -1711,7 +1711,7 @@ class PlayerLoopDeclaration(unittest.TestCase):
         from test_sample_services import HOST_CXX
         if not HOST_CXX:
             self.skipTest('No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
-        binary = host_writer(self.root, 'PlayerLoops.cpp')
+        binary = host_writer(self.root, 'player_loops.cpp')
         out = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30)
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual(out.stdout.split(), [
@@ -1854,7 +1854,7 @@ class PlayerGlobalState(unittest.TestCase):
             from test_projects import host_writer
             build = self.root / 'build'
             build.mkdir()
-            self.binary = host_writer(build, 'PlayerGlobal.cpp')
+            self.binary = host_writer(build, 'player_global.cpp')
             (self.root / 'run' / 'user').mkdir(parents=True)
         out = subprocess.run([str(self.binary), mode], capture_output=True, text=True, timeout=30, cwd=self.root / 'run')
         self.assertEqual(out.returncode, 0, out.stderr)

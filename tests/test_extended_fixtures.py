@@ -45,7 +45,7 @@ class ExtendedFixtures(unittest.TestCase):
                 binding = (Path(temp) / 'display_binding.hpp').read_text(encoding='utf-8')
                 self.assertIn('ExtendedFrame', binding)
                 screen = adapters.generate_screen(Path(temp), m).read_text(encoding='utf-8')
-                self.assertIn('extended_drawing', screen)
+                self.assertIn('#include "ExtendedDrawing.hpp"', screen)
         self.assertEqual(kinds, dict(probecanvas='synth', probecurves='effect', probelarge='synth',
                                      probekitcanvas='drum', probeplayer='player', probescope='synth',
                                      probemeter='effect', probestagemeter='synth'))

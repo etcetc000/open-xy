@@ -54,7 +54,7 @@ class LockHandles(unittest.TestCase):
             binary = folder / ('lock_handles.exe' if os.name == 'nt' else 'lock_handles')
             built = run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
                          '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS, '-I' + str(ROOT / 'tests/fixtures'),
-                         str(ROOT / 'tests/fixtures/lock_handles.cpp'), str(folder / 'lock_handles.cpp'),
+                         str(ROOT / 'tests/fixtures/lock_handles.cpp'), str(folder / 'LockHandles.cpp'),
                          '-o', str(binary)], timeout=180)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             result = run([str(binary), str(folder / 'song.xy')], timeout=120)

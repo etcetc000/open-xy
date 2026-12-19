@@ -30,7 +30,7 @@ class StockBrowser(unittest.TestCase):
             binary = folder / ('fixture.exe' if os.name == 'nt' else 'fixture')
             command = [services.HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
                        '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'),
-                       str(ROOT / 'tests/fixtures/stock_browser.cpp'), str(folder / 'stock_browser.cpp'),
+                       str(ROOT / 'tests/fixtures/stock_browser.cpp'), str(folder / 'StockBrowser.cpp'),
                        '-o', str(binary)]
             built = subprocess.run(command, capture_output=True, text=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)

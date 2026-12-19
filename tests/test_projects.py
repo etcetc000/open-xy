@@ -155,7 +155,7 @@ class PlayerProjectState(unittest.TestCase):
         if not HOST_CXX:
             raise unittest.SkipTest('No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
         cls.folder = tempfile.TemporaryDirectory(prefix='players-')
-        cls.binary = host_writer(Path(cls.folder.name), 'PlayerProject.cpp')
+        cls.binary = host_writer(Path(cls.folder.name), 'player_project.cpp')
 
     @classmethod
     def tearDownClass(cls):
@@ -390,7 +390,7 @@ class PlayerProjectRoom(unittest.TestCase):
         if not HOST_CXX:
             raise unittest.SkipTest('No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
         cls.folder = tempfile.TemporaryDirectory(prefix='players-room-')
-        cls.binary = host_writer(Path(cls.folder.name), 'PlayerProject.cpp', ROOM_FLAGS)
+        cls.binary = host_writer(Path(cls.folder.name), 'player_project.cpp', ROOM_FLAGS)
 
     @classmethod
     def tearDownClass(cls):
@@ -474,7 +474,7 @@ class PlayerProjectSmallRoom(unittest.TestCase):
             self.skipTest('No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
         with tempfile.TemporaryDirectory(prefix='players-small-') as directory:
             folder = Path(directory)
-            binary = host_writer(folder, 'PlayerProject.cpp',
+            binary = host_writer(folder, 'player_project.cpp',
                                  ('-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_SIZE(gamma,100)',))
             song = folder / 'song.xy'
             run = lambda *args: subprocess.run([str(binary), *args], capture_output=True, text=True, timeout=30, cwd=directory)
@@ -514,7 +514,7 @@ class PlayerProjectExtras(unittest.TestCase):
     def build(self, name, flags):
         folder = Path(self.temp.name) / name
         folder.mkdir()
-        return folder, host_writer(folder, 'PlayerProject.cpp', flags)
+        return folder, host_writer(folder, 'player_project.cpp', flags)
 
     def run_in(self, folder, binary, *args):
         result = subprocess.run([str(binary), *args], capture_output=True, text=True, timeout=30, cwd=folder)
@@ -578,7 +578,7 @@ class PlayerProjectWorstCase(unittest.TestCase):
         if not HOST_CXX:
             raise unittest.SkipTest('No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
         cls.folder = tempfile.TemporaryDirectory(prefix='players-worst-')
-        cls.binary = host_writer(Path(cls.folder.name), 'PlayerProject.cpp', cls.FLAGS)
+        cls.binary = host_writer(Path(cls.folder.name), 'player_project.cpp', cls.FLAGS)
 
     @classmethod
     def tearDownClass(cls):

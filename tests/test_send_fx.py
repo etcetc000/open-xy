@@ -63,7 +63,7 @@ class SendFx(unittest.TestCase):
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_a_send_idles_only_with_nothing_to_play_and_wakes_on_its_block(self):
-        self.assertEqual(self.host_run('SendFx.cpp'), 'ok')
+        self.assertEqual(self.host_run('send_fx.cpp'), 'ok')
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_the_silence_scan_decides_as_the_word_by_word_check(self):

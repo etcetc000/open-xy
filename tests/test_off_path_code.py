@@ -8,7 +8,7 @@ import unittest
 
 from off_path_code import (OUTSIDE_CPU_EXTENSION, compare, cpu_capabilities, object_record, removed_capabilities, toolchain,
                            without_capabilities)
-from tooling import native
+from tooling import native, platform_files
 from tooling.pipeline import ROOT, document
 
 
@@ -36,7 +36,8 @@ class WithoutCapabilities(unittest.TestCase):
                                   if p.get('service') not in names]))
             for unit, service in native.UNIT_SERVICES.items():
                 if service in names:
-                    self.assertFalse([f for f in (bare / 'sdk/platform').rglob(unit + '.*') if f.suffix in ('.cpp', '.s')])
+                    for name in (unit + '.s', platform_files.cpp_stem(unit) + '.cpp'):
+                        self.assertFalse(list((bare / 'sdk/platform').rglob(name)), name)
             for chosen in getattr(native, 'UNIT_SOURCES', {}).values():
                 for source in chosen.values():
                     self.assertFalse((bare / source).exists())

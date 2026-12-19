@@ -20,7 +20,7 @@ class Knowledge(unittest.TestCase):
         with patch.object(Path, 'read_text', check):
             knowledge.check_profile(include_docs=False)
             with patch.object(knowledge, 'cpp', return_value='stale'):
-                with self.assertRaisesRegex(ValueError, 'facts.hpp'):
+                with self.assertRaisesRegex(ValueError, r'Facts\.hpp'):
                     knowledge.check_profile(include_docs=False)
 
     def test_generated_files_are_current(self):

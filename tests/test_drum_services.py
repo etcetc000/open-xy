@@ -203,12 +203,14 @@ class DrumHookUnits(unittest.TestCase):
             if patch.get('service') != 'drums' or patch['kind'] != 'hook':
                 continue
             symbol = patch['symbol']
-            defining = [f.stem for f in sorted(platform.rglob('*')) if f.suffix in ('.cpp', '.s') and
+            defining = [f.name for f in sorted(platform.rglob('*')) if f.suffix in ('.cpp', '.s') and
                         re.search(r'^\.global %s$|^[\w:* ]*\b%s\([^;]*\)\s*\{' % (symbol, symbol),
                                   f.read_text(encoding='utf-8'), re.M)]
             with self.subTest(symbol=symbol):
                 self.assertEqual(len(defining), 1, defining)
-                self.assertEqual(native.UNIT_SERVICES.get(defining[0]), 'drums', defining)
+                owners = [service for unit, service in native.UNIT_SERVICES.items()
+                          if defining[0] in (unit + '.s', platform_files.cpp_stem(unit) + '.cpp')]
+                self.assertEqual(owners, ['drums'], defining)
 
     def test_the_played_pad_snapshot_is_linked_only_with_a_kit_declaring_sdk_1_21(self):
         # Only the screen of a kit declaring SDK 1.21 or later calls sdk_drum_trigger
@@ -224,7 +226,7 @@ class DrumHookUnits(unittest.TestCase):
         platform = ROOT / 'sdk/platform/opxy-1.2.1'
         defining = [f.stem for f in sorted(platform.rglob('*')) if f.suffix == '.cpp' and
                     re.search(r'^void sdk_drum_trigger\(', f.read_text(encoding='utf-8'), re.M)]
-        self.assertEqual(defining, ['drum_trigger'])
+        self.assertEqual(defining, [platform_files.cpp_stem('drum_trigger')])
         synth, shift = fixture('probesynth'), fixture('probeshift')
         kit = lambda sdk, name: replace(synth, kind='drum', id=name, sdk=sdk)
         units = lambda *machines: [step for _name, m, step in native.plan(native.Collection(machines)) if m is None]
