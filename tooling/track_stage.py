@@ -1,4 +1,4 @@
-"""A synth's track stage (resources.trackStage, SDK 1.24; docs/api.md#track-stage).
+"""A synth's track stage (resources.trackStage, SDK 1.24; docs/machines/synth.md#track-stage).
 
 A synth may declare a stage: one state per instrument track that holds it, which
 the SDK processes once per block, in place, on the track's stereo voice sum, after

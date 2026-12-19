@@ -11,7 +11,7 @@ namespace player {
 // a released root. Optional reset(State&) clears held inputs on stock reset or
 // all-notes-off; without it the SDK zeroes State.
 //
-// SDK 1.38, each 0 or 1 in resources (docs/api.md#a-players-lifecycle-sdk-138):
+// SDK 1.38, each 0 or 1 in resources (docs/machines/player.md#a-players-lifecycle):
 // - controlUpdates: update() also drains at the sequencer tick after a control
 //   it reads changes (value, shift_value, shift_turns, clicks, shift_presses, turns), and once
 //   after the player is built, while stock does not step it (no chord record, not running): no step
@@ -39,7 +39,7 @@ namespace player {
 //   saved with the pattern; shift_value[k] is value[4 + k].
 //
 // SDK 1.41, projectState: 1 in resources, with lifecycle
-// (docs/api.md#a-players-project-state-sdk-141): the player on each instrument track keeps its own
+// (docs/machines/player.md#a-players-project-state): the player on each instrument track keeps its own
 // bytes with the project. It defines
 //   u32 save(const State&, u8* out, u32 capacity);
 //   bool load(State&, const u8* in, u32 size);
@@ -55,7 +55,7 @@ namespace player {
 const unsigned project_state_bytes = hardware::kProjectStateBytes;
 
 // SDK 1.44, patternLoop: 1 in resources, with lifecycle
-// (docs/api.md#a-players-pattern-loop-sdk-144): the player defines
+// (docs/machines/player.md#a-players-pattern-loop): the player defines
 //   void loop(State&, bool start);   or   void loop(State&);
 // which the SDK calls on the sequencer before the first sequenced note of each new pass
 // through the track's pattern and of each transport start (the first sequenced note since
@@ -69,7 +69,7 @@ const unsigned project_state_bytes = hardware::kProjectStateBytes;
 // player is stepped again only from its next press.
 //
 // SDK 1.44, globalState: 1 in resources, with projectState
-// (docs/api.md#a-players-global-state-sdk-144): the player keeps device-wide bytes, one set for
+// (docs/machines/player.md#a-players-global-state): the player keeps device-wide bytes, one set for
 // every track and project, in user storage. It defines
 //   u32 save_global(const State&, u8* out, u32 capacity);
 //   void load_global(State&, const u8* in, u32 size);
@@ -93,7 +93,7 @@ constexpr unsigned project_room_bytes(unsigned n)
     return (8 + 2) * ((n + 3) & ~3u) + 8 * (44 + ((n + 3) & ~3u));
 }
 
-// SDK 1.44, stateExtraBytes: n in resources, with projectState (docs/api.md#extra-state): the SDK
+// SDK 1.44, stateExtraBytes: n in resources, with projectState (docs/machines/player.md#extra-state): the SDK
 // keeps n more bytes for the player on each instrument track, beside State, for what State cannot
 // hold. state_extra(&state) gives them for that State: the live one's, a kept copy's (the same
 // track's) or, for the SDK's copy save runs on, the copy's. They are not zeroed with State: keep in

@@ -4,7 +4,7 @@
 
 | Name | Value | Confidence | Meaning | Source |
 | --- | --- | --- | --- | --- |
-| TicksPerQuarter96 | 96 | verified | Transport ticks per quarter note while playing. | [evidence](../../sdk/include/opxy/time/Transport.hpp#L6) |
-| StockTicksPerQuarter | 1920 | inferred | Stock sequencer ticks per quarter inferred from player code. Not timed on hardware. | [evidence](../../docs/api.md#L2728) |
-| PlayerStepsPerQuarter | 240 | inferred | One player step every eight stock ticks. Derived from code, not timed on hardware. | [evidence](../../docs/api.md#L2728) |
-| TempoScale | 10 | verified | Tempo words use tenths of a BPM. Zero means unavailable. | [evidence](../../docs/api.md#L2734) |
+| TicksPerQuarter96 | 96 | verified | Transport ticks per quarter note while playing. | [evidence](../../docs/abi-1.2.1.md#audio-and-sequencer-units) |
+| StockTicksPerQuarter | 1920 | inferred | Stock sequencer ticks per quarter inferred from player code. Not timed on hardware. | [evidence](../../docs/abi-1.2.1.md#audio-and-sequencer-units) |
+| PlayerStepsPerQuarter | 240 | inferred | One player step every eight stock ticks. Derived from code, not timed on hardware. | [evidence](../../docs/abi-1.2.1.md#audio-and-sequencer-units) |
+| TempoScale | 10 | verified | Tempo words use tenths of a BPM. Zero means unavailable. | [evidence](../../docs/abi-1.2.1.md#audio-and-sequencer-units) |

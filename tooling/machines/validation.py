@@ -464,7 +464,7 @@ def check_players_part(machines):
     """A save writes every projectState track's bytes and every kept copy, in the companion or,
     when they do not fit there, all in its players' part, which a reader takes up to
     PLAYERS_PART_LIMIT. A collection whose players could need more is refused rather than have a
-    save leave any of it out (docs/api.md#more-room)."""
+    save leave any of it out (docs/machines/player.md#more-room)."""
     need = players_part_bytes(machines)
     require(need <= PLAYERS_PART_LIMIT,
             'These note players could keep more with a project than its companion holds: '
@@ -479,7 +479,7 @@ def check_kept_room(machines):
     (KEPT_POOL_BYTES) of the track's slot, and leaves out whole a copy that does not fit: that
     player's state on the track would be lost. Players with a room above the default stage theirs
     in their own memory. A collection whose other players, each at its declared room, could not
-    all fit is refused (docs/api.md#more-room)."""
+    all fit is refused (docs/machines/player.md#more-room)."""
     rooms = sorted(((project_room(m), m.id) for m in machines if 0 < project_room(m) <= PROJECT_STATE_DEFAULT), reverse=True)
     need = kept_room(machines)
     require(need <= KEPT_POOL_BYTES,

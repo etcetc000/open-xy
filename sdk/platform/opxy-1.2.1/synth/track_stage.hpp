@@ -1,4 +1,4 @@
-// A synth's track stage (resources.trackStage, SDK 1.24; docs/api.md#track-stage):
+// A synth's track stage (resources.trackStage, SDK 1.24; docs/machines/synth.md#track-stage):
 // one state per instrument track holding the synth, processed once per block in
 // place on the track's stereo voice sum, after stock's voice loop has added every
 // voice into it and before the track's gain, meter and buses read it.

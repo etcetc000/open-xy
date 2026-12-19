@@ -1,10 +1,12 @@
 # Sample Studio
 
+This platform extension is experimental. Check [the extension contract](../extensions.md) before relying on its hooks.
+
 The `sample_studio` capability lets an extension put an editor inside stock's
 sample library. The extension supplies an editor, which takes the library's
 keys, encoders and screen on the main board, and a player, which runs beside the
 master bus on the audio board. The SDK owns every firmware site and gives both
-sides services through [`opxy/sample_studio.hpp`](../sdk/include/opxy/sample_studio.hpp).
+sides services through [`opxy/extension/sample_studio.hpp`](../../sdk/include/opxy/extension/sample_studio.hpp).
 The extension holds no firmware address.
 
 [Sample Studio](https://github.com/mmockett/OP-XY-SampleStudio) is the
@@ -31,8 +33,8 @@ editor draws, `sample_studio.svg`, which the build installs as
 `content/display/sample_studio.svg`.
 
 ```cpp
-#include <opxy/extension.hpp>
-#include <opxy/sample_studio.hpp>
+#include <opxy/extension/extension.hpp>
+#include <opxy/extension/sample_studio.hpp>
 
 namespace opxy { namespace extensions { namespace sample_studio {
 extern constexpr Hooks hooks = Hooks();
@@ -108,7 +110,7 @@ and `post`.
 
 ## Firmware it uses
 
-All OS 1.2.1, in [`profiles/opxy-1.2.1.json`](../profiles/opxy-1.2.1.json):
+All OS 1.2.1, in [`profiles/opxy-1.2.1.json`](../../profiles/opxy-1.2.1.json):
 
 - service `sample_studio`: five entry branches in the library controller
   (press, Shift press, release, turn) and the browser screen's frame

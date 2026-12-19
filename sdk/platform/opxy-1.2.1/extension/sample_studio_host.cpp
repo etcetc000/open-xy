@@ -1,4 +1,4 @@
-// Sample Studio's capability, main board (opxy/sample_studio.hpp, docs/sample-studio.md): the
+// Sample Studio's capability, main board (opxy/sample_studio.hpp, docs/extensions/sample-studio.md): the
 // library controller's and browser screen's entry branches (sample_studio_hooks.s) handed to the
 // extension's editor, and the services it uses, each a stock call or global of OS 1.2.1.
 #include <opxy/sample_studio.hpp>

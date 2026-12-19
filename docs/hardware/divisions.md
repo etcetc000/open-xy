@@ -4,11 +4,11 @@
 
 | Name | Value | Confidence | Meaning | Source |
 | --- | --- | --- | --- | --- |
-| ThirtySecond | 0 | verified | Delay time in sixteenths of a quarter note. (label 1/32, units 2) | [evidence](../../docs/api.md#L2408) |
-| DottedThirtySecond | 1 | verified | Delay time in sixteenths of a quarter note. (label 1/32 dotted, units 3) | [evidence](../../docs/api.md#L2408) |
-| Sixteenth | 2 | verified | Delay time in sixteenths of a quarter note. (label 1/16, units 4) | [evidence](../../docs/api.md#L2408) |
-| DottedSixteenth | 3 | verified | Delay time in sixteenths of a quarter note. (label 1/16 dotted, units 6) | [evidence](../../docs/api.md#L2408) |
-| Eighth | 4 | verified | Delay time in sixteenths of a quarter note. (label 1/8, units 8) | [evidence](../../docs/api.md#L2408) |
-| DottedEighth | 5 | verified | Delay time in sixteenths of a quarter note. (label 1/8 dotted, units 12) | [evidence](../../docs/api.md#L2408) |
-| Quarter | 6 | verified | Delay time in sixteenths of a quarter note. (label 1/4, units 16) | [evidence](../../docs/api.md#L2408) |
-| Half | 7 | verified | Delay time in sixteenths of a quarter note. (label 1/2, units 32) | [evidence](../../docs/api.md#L2408) |
+| ThirtySecond | 0 | verified | Delay time in sixteenths of a quarter note. (label 1/32, units 2) | [evidence](../../docs/abi-1.2.1.md#audio-and-sequencer-units) |
+| DottedThirtySecond | 1 | verified | Delay time in sixteenths of a quarter note. (label 1/32 dotted, units 3) | [evidence](../../docs/abi-1.2.1.md#audio-and-sequencer-units) |
+| Sixteenth | 2 | verified | Delay time in sixteenths of a quarter note. (label 1/16, units 4) | [evidence](../../docs/abi-1.2.1.md#audio-and-sequencer-units) |
+| DottedSixteenth | 3 | verified | Delay time in sixteenths of a quarter note. (label 1/16 dotted, units 6) | [evidence](../../docs/abi-1.2.1.md#audio-and-sequencer-units) |
+| Eighth | 4 | verified | Delay time in sixteenths of a quarter note. (label 1/8, units 8) | [evidence](../../docs/abi-1.2.1.md#audio-and-sequencer-units) |
+| DottedEighth | 5 | verified | Delay time in sixteenths of a quarter note. (label 1/8 dotted, units 12) | [evidence](../../docs/abi-1.2.1.md#audio-and-sequencer-units) |
+| Quarter | 6 | verified | Delay time in sixteenths of a quarter note. (label 1/4, units 16) | [evidence](../../docs/abi-1.2.1.md#audio-and-sequencer-units) |
+| Half | 7 | verified | Delay time in sixteenths of a quarter note. (label 1/2, units 32) | [evidence](../../docs/abi-1.2.1.md#audio-and-sequencer-units) |

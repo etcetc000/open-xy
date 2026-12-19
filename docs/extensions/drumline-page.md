@@ -1,5 +1,7 @@
 # Drumline-page extensions
 
+This platform extension is experimental. Check [the extension contract](../extensions.md) before relying on its hooks.
+
 An extension may give stock Drumline (engine 4) a second page of per-key
 settings, on every Drumline track of the firmware. A press of any encoder on
 Drumline's engine page switches between stock's page and this one; stock's own
@@ -20,7 +22,7 @@ on each stock Drumline voice. The SDK owns everything else:
 - step locks.
 
 One extension per build supplies the page. Two can't be built together, and
-the builder offers the page like a [claim](extensions.md#claims-and-actions).
+the builder offers the page like a [claim](../extensions.md#claims-and-actions).
 Without one, nothing of it is linked and Drumline is stock's.
 
 ## Declare the page
@@ -66,7 +68,7 @@ only at the end of a list, and keep each default.
 
 Export `opxy::extensions::<id>::drumline_processor`, an immutable
 `opxy::drumline::Processor` from
-[`<opxy/drumline_page.hpp>`](../sdk/include/opxy/drumline_page.hpp), beside
+[`<opxy/extension/drumline_page.hpp>`](../../sdk/include/opxy/extension/drumline_page.hpp), beside
 `hooks` (which may take no events):
 
 | Callback | Audio-role contract |
@@ -91,7 +93,7 @@ percent, as without a step). Each hit of that key on the step plays it; other
 keys on the step play their own. Turning it back to the key's own choice
 removes the lock. While the step is held
 the page shows what the step plays. Page 1 and Shift lock as stock does. The
-locks live in the SDK's [step-lock handles](abi-1.2.1.md#step-lock-handles)
+locks live in the SDK's [step-lock handles](../abi-1.2.1.md#step-lock-handles)
 apart from a kit's, so a pattern copied between a kit and Drumline locks nothing
 on the other.
 
@@ -108,8 +110,8 @@ keep them.
 
 Check it with `python ../open-xy/sdk.py test --extension <folder>`, and build it
 into your own firmware with `--extension <folder>`, as any
-[extension](extensions.md#add-an-extension). Its tests exercise the processor on
+[extension](../extensions.md#add-an-extension). Its tests exercise the processor on
 the host. Catalog it in `catalog/extensions.json` like any other extension.
 
 The firmware side, the sites and how storage, carrying and locks work, is in
-[Drumline's second page](abi-1.2.1.md#drumlines-second-page).
+[Drumline's second page](../abi-1.2.1.md#drumlines-second-page).

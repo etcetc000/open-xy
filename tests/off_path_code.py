@@ -211,7 +211,7 @@ bool release(State& state, opxy::u32) { if (state.held) --state.held; return fal
 void display(const State&, const opxy::player::Controls&, opxy::player::Display&) {}
 }
 '''
-# A public settings extension that links code: a second Drumline page (docs/drumline-page.md), which turns on
+# A public settings extension that links code: a second Drumline page (docs/extensions/drumline-page.md), which turns on
 # the drum, sample and Drumline services in a build.
 PAGE = {'id': 'probepage', 'name': 'Probe page', 'description': 'Test fixture: a second Drumline page.',
         'claims': [], 'actions': [],

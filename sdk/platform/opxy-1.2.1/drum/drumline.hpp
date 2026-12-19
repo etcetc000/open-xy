@@ -1,5 +1,5 @@
 // Stock Drumline's second page: the drumline service, linked only while the build
-// links a drumline_page extension (docs/drumline-page.md). It changes stock's own
+// links a drumline_page extension (docs/extensions/drumline-page.md). It changes stock's own
 // engine 4 ("dbox") on every Drumline track of the firmware.
 // - Page 2: the extension's one to four parameters of the key stock edits. A
 //   press of any encoder on the engine page switches pages. Stock's click does

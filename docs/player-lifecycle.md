@@ -1,7 +1,7 @@
 # Player lifecycle
 
 A player keeps sequencer state per track. The GUI reads an advisory snapshot.
-Include `<opxy/player.hpp>` for the player contract and `<opxy/player/lifecycle.hpp>`
+Include `<opxy/player/player.hpp>` for the player contract and `<opxy/player/lifecycle.hpp>`
 for lifecycle support. Lifecycle, project state, saved Shift values, pattern loops
 and control updates are stable. The optional timed `step` and device-wide
 `globalState` need matching experimental declarations on SDK 2.
@@ -26,4 +26,4 @@ and control updates are stable. The optional timed `step` and device-wide
   still binds `<name>_dot_<k>` and `<name>_text`. A drawing player instead
   gets a `PlayerScreenInput` after its State and Controls.
 
-See the [player reference](api.md#note-players) for resource sizes and callback order.
+See the [player reference](machines/player.md#note-players) for resource sizes and callback order.

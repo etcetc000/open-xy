@@ -1,4 +1,4 @@
-// Players' pattern loops (SDK 1.44, docs/api.md#a-players-pattern-loop-sdk-144): the
+// Players' pattern loops (SDK 1.44, docs/machines/player.md#a-players-pattern-loop): the
 // player_loops service, linked only with a player declaring resources.patternLoop (which needs
 // lifecycle). It tells such a player of each new pass through its track's pattern and of each
 // transport start, through its loop(State&), before the note that begins it.

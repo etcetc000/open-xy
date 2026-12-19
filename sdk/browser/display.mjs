@@ -290,7 +290,7 @@ export function headerSvg(titles, values) {
   return `<g data-opxy-header="" font-family="sans-serif">${bar}${text}</g>`;
 }
 
-// A glyph outline (docs/glyph-atlas.md): absolute M, L, C and Z only, at
+// A glyph outline (docs/machines/glyph-atlas.md): absolute M, L, C and Z only, at
 // most 16 commands, as tooling.native.glyph_commands accepts.
 function glyphCommands(data) {
   const token = /[MLCZ]|[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)/g;

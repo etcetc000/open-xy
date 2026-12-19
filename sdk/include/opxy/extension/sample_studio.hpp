@@ -1,4 +1,4 @@
-// Sample Studio's capability (docs/sample-studio.md): one extension per build supplies an editor
+// Sample Studio's capability (docs/extensions/sample-studio.md): one extension per build supplies an editor
 // for stock's sample library (main board) and a player beside the master bus (audio board). The
 // SDK owns every firmware site and offers the services below; the extension holds no firmware
 // address. Experimental and source-level, as the other extension interfaces.

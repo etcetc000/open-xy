@@ -27,7 +27,7 @@ struct Tone {
     u16 delay;
 };
 
-// SDK 1.46, tonePitch: 1 in resources (docs/api.md#a-players-tone-pitch-sdk-146): offset[i]
+// SDK 1.46, tonePitch: 1 in resources (docs/machines/player.md#a-players-tone-pitch): offset[i]
 // moves the sound of tones[i] by that many semitones, -tone_offset_most..tone_offset_most,
 // while the instrument still takes the tone's pitch to choose what plays (a drum pad and its
 // sample, a kit's key) and the tone is still released by its pitch. The SDK zeroes offset
@@ -125,7 +125,7 @@ struct Update {
 // SDK 1.39, appended last (after instrument where a player has it):
 // shift_presses[b] counts (wrapping) presses of button b made while Shift is
 // held, which the player claims with resources.shiftButtons, a list of
-// "minus" and "plus" (docs/api.md#a-players-shift-buttons-sdk-139). Such a
+// "minus" and "plus" (docs/machines/player.md#a-players-shift-buttons). Such a
 // press goes to the player whose page is shown, on the selected track, and
 // stock never sees it (nor its release); every other press stays stock's.
 // Compare with a copy kept in State, as for clicks. Counted beside State, from
@@ -159,7 +159,7 @@ struct Update {
 //
 // SDK 1.46, appended last (after turns, shift_presses or instrument, where a player has
 // them): note_source says, in press, where the note came from
-// (docs/api.md#a-players-note-source-sdk-146): SequencedNote for a note the track's pattern plays;
+// (docs/machines/player.md#a-players-note-source): SequencedNote for a note the track's pattern plays;
 // KeyboardNote for a key of the OP-XY's own keyboard (and for a held key stock plays again: an
 // octave change or a track switch while keys are held, even of a held MIDI note); MidiNote for a
 // note-on from MIDI in (USB or the MIDI port), on the selected track or another; OtherNote for

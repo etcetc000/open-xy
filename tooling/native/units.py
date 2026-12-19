@@ -481,7 +481,7 @@ UNIT_SERVICES.update(dict.fromkeys(('track_control', 'track_control_hooks',
 UNIT_SERVICES.update(dict.fromkeys(('aux_tracks', 'aux_hooks'), 'aux'))
 
 UNIT_SERVICES.update(dict.fromkeys(('master_filter_stock','master_filter_hooks','master_filter_panel'), 'master_filter'))
-# Sample Studio (docs/sample-studio.md): an extension's editor in stock's sample library and its
+# Sample Studio (docs/extensions/sample-studio.md): an extension's editor in stock's sample library and its
 # player on the audio board, by the library controller's entry branches and the browser screen's
 # frame (service sample_studio), the master bus (master_bus) and the mixer (mixer).
 SAMPLE_STUDIO_UNITS = ('sample_studio_host', 'sample_studio_hooks', 'sample_studio_audio')

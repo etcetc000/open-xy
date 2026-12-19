@@ -1,4 +1,4 @@
-"""Sample Studio's capability (docs/sample-studio.md, sdk/include/opxy/extension/sample_studio.hpp).
+"""Sample Studio's capability (docs/extensions/sample-studio.md, sdk/include/opxy/extension/sample_studio.hpp).
 
 Pure Python, no host compile. Checks the five library sites and their trampolines, that every
 service the header declares is defined by the SDK, that the master-bus receiver hands the

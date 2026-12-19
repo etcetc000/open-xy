@@ -1,5 +1,5 @@
 // A drum kit's tone offsets (SDK 1.46, resources.tonePitch on a drum kit;
-// docs/api.md#a-kits-tone-offsets-sdk-146). A note player declaring tonePitch moves a tone's sound
+// docs/machines/drum.md#a-kits-tone-offsets). A note player declaring tonePitch moves a tone's sound
 // by Plan.offset semitones while the kit still chooses the sound by the tone's key. Stock's drum
 // voice already scales `pitch` (render's last argument) by 2^(offset/12); a kit that computes its
 // rates from its key instead reads the offset its voice started with here and multiplies those

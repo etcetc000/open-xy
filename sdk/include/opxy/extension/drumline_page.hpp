@@ -1,4 +1,4 @@
-// Stock Drumline's second page (docs/drumline-page.md): one extension per build
+// Stock Drumline's second page (docs/extensions/drumline-page.md): one extension per build
 // declares the page's parameters in its extension.json ("drumline_page") and
 // supplies this processor, which runs on each stock Drumline voice.
 #pragma once

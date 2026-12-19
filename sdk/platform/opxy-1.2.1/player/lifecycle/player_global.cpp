@@ -1,4 +1,4 @@
-// Players' device-wide state (SDK 1.44, docs/api.md#a-players-global-state-sdk-144): the
+// Players' device-wide state (SDK 1.44, docs/machines/player.md#a-players-global-state): the
 // player_global service, linked only with a player declaring resources.globalState (which needs
 // projectState). Each such player keeps one set of bytes for every track and project, in two
 // files of user storage it alternates between, user/<id>.g0 and user/<id>.g1.

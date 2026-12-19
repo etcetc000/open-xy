@@ -1,4 +1,4 @@
-// Sample Studio's capability, audio board (opxy/sample_studio.hpp, docs/sample-studio.md): the
+// Sample Studio's capability, audio board (opxy/sample_studio.hpp, docs/extensions/sample-studio.md): the
 // master bus, the B3 receiver and the mixer's hooks handed to the extension's player, and the
 // services it uses on this board, each a stock call or global of OS 1.2.1.
 #include <opxy/sample_studio.hpp>
