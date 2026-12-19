@@ -1,0 +1,6 @@
+{
+  "schema": 1,
+  "sdk": "1.46",
+  "kind": "player",
+  "description": "Test fixture: a player that ignores the OP-XY keys while latched (Controls.note_source) and moves each tone by semitones (Plan.offset)."
+}

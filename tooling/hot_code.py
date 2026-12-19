@@ -19,8 +19,11 @@ block in every project, or for every voice whatever its engine. For each region 
   leaves it, or if it names its own code with an absolute constant;
 - the DDR original stays intact except an 8-byte JUMP.A to the clone at the entry (and at each listed
   sub-entry). The step refuses an entry when anything could reach the 7 bytes after it: a branch inside
-  the region, or any word, immediate, LDIMM pair, PC-relative transfer or short branch anywhere in the
-  loaded image naming entry+1..entry+7, or an SDK edit in those 8 bytes. A short-branch hit is accepted
+  the region, or an SDK edit in those 8 bytes. A region that any word, immediate, LDIMM pair, PC-relative
+  transfer or short branch anywhere else in the loaded image could reach that way (or whose code a loop set up
+  outside it names) is left out of the build instead (leave_out): no entry jump, no copy, its DDR original as
+  the linked image holds it, so the build goes on and whatever reaches it runs stock's bytes. Such a hit depends
+  on the collection: a machine's data table, or a pattern whose target moves with the link's layout. A short-branch hit is accepted
   only as an operand halfword of a function the plan (or pin) names as its witness (l1_decode.operand_hit):
   a region entry or sub-entry, a direct caller, or a function a region's stock bytes call (check_witnesses);
   an LDIMM pair is never dismissed;
@@ -37,7 +40,7 @@ symbol, outside every region) or a fixed-byte edit (`limit` with no setting, or 
 load_governor's, or fast_memory's address immediates). So the
 plan needs no re-pinning for a build; a region the build changed any other way is refused. Every byte written
 is checked first against what it must replace, and verify() re-checks the output independently; any failure
-fails the build.
+fails the build, but for a region left out (above) and a refused Drumline move (below), which leaves the step out.
 
 The moved group's L1 page (`pages`: every 64 KiB page the slot touches, which is all of stock L1 code) is never
 half-loaded by the module: no halfword pair anywhere in the module reservation (code, operands, data, the
@@ -49,8 +52,11 @@ lands in the slot (l1_decode.page_low_loads): the compiler builds an address wit
 capability on, SDK code loads every stock L1 address whole (stock.hpp stock_whole, `Pn = imm32` in assembly, under
 OPXY_HOT_CODE), as stock does, so an address the module builds in that page is one instruction the scan reads
 exactly (its 64-bit immediate). Such a load of the moved group's render (drumline.cpp, the method slot's entry), as
-a decoded instruction of a module function (module_load), is pointed at the render's new place; every other
-reference into the group is refused.
+a decoded instruction of a module function (module_load), is pointed at the render's new place. A value that lies
+inside one of the group's instructions, never at a start (group_interior: stock's decode of the group), names nothing
+that can run, in stock or after the move, so it is no reference. Every other reference into the group, and every
+page pattern above, refuses the move (LeftOut): these come from what the module holds, so run() then leaves the whole
+step out of the build, with a warning, and the image is the linked one byte for byte.
 
 Not checked (docs/cpu-capabilities.md lists them with the measurements): an address computed at run time; a data
 word naming the slot at an offset that is not a multiple of 4; a reference through the core-local view of L1 code
@@ -75,6 +81,12 @@ HOOK_FORMS = {(4, False): 'jumpl', (4, True): 'call', (8, False): 'jumpa', (8, T
 # LDIMM register numbers (reg(5) of 1110 0001 Z H S reg): R0-R7, P0-P5, SP, FP, I0-I3, M0-M3, B0-B3, L0-L3.
 REGISTERS = ['R%d' % i for i in range(8)] + ['P%d' % i for i in range(6)] + ['SP', 'FP'] + \
     ['%s%d' % (g, i) for g in 'IMBL' for i in range(4)]
+
+
+class LeftOut(ValueError):
+    """A refusal of the Drumline move that comes from what the module holds (machines' code and data, which the link
+    lays out), not from the plan, the firmware or the SDK's edits: run() then leaves the whole step out of the build,
+    with a warning, instead of stopping it. Nothing the refusal names is patched either way."""
 
 
 class Facts:
@@ -401,7 +413,16 @@ def stock_self_names(stock_info):
 
 
 def analyse(view, stock, regs, facts):
-    """Static checks of every planned region against `view`; returns the entry windows and dismissals."""
+    """Static checks of every planned region against `view`; returns the entry windows and dismissals. Refuses any
+    hit of the image-wide scan (scan_windows); place leaves such a region out instead (leave_out)."""
+    windows = check_regions(view, stock, regs, facts)
+    dismissed, bad = scan_windows(view, regs, windows, facts)
+    require(not bad, 'references into entry windows: %s' % [b[:3] for b in bad[:6]])
+    return windows, dismissed
+
+
+def check_regions(view, stock, regs, facts):
+    """The checks of each region's own bytes against the plan and the build's edits; returns the entry windows."""
     diff = set()
     for lo, hi in facts.stock_code:
         a, b = view.read(lo, hi - lo), stock.read(lo, hi - lo)
@@ -441,6 +462,13 @@ def analyse(view, stock, regs, facts):
     spans = sorted((r['entry'], r['end']) for r in regs)
     for (a0, a1), (b0, b1) in zip(spans, spans[1:]):
         require(a1 <= b0, 'regions %#x and %#x overlap' % (a0, b0))
+    return windows
+
+
+def scan_windows(view, regs, windows, facts):
+    """The image-wide scan: everything in the loaded image that could reach an entry window, or set up a hardware loop
+    in a region, from outside the region's own decoded instructions. Returns (dismissed, bad): the short-branch hits
+    the plan's witnesses prove operands, and every other hit as (kind, at, value, region entry)."""
     # Instructions are 2-byte aligned: anything that can execute from a window starts at entry+2, +4 or +6.
     targets = {s + d for s in windows for d in (2, 4, 6)}
     # A hardware loop set up outside a region whose top or bottom lies anywhere in it would loop in DDR while
@@ -453,7 +481,7 @@ def analyse(view, stock, regs, facts):
         if v not in targets:
             r = next(r for r in regs if r['entry'] <= v < r['end'])
             if k == 'lsetup' and at not in r['cover']:
-                bad.append(('loop into a region', hex(at), hex(v)))
+                bad.append(('loop into a region', hex(at), hex(v), r['entry']))
             continue
         s = max(x for x in windows if x <= v < x + 8)
         if at in windows[s]['cover'] and k != 'ldimm':
@@ -467,9 +495,24 @@ def analyse(view, stock, regs, facts):
         if k == 'short' and w and hc.operand_hit(view.read, at, w[0]):
             dismissed.append(dict(at=hex(at), value=hex(v), witness=hex(w[0])))
             continue
-        bad.append((k, hex(at), hex(v)))
-    require(not bad, 'references into entry windows: %s' % bad[:6])
-    return windows, dismissed
+        bad.append((k, hex(at), hex(v), windows[s]['entry']))
+    return dismissed, bad
+
+
+def leave_out(view, regs, windows, facts):
+    """The regions this build copies, and the ones it leaves out: a region something in the image could reach other
+    than through its entry (scan_windows: a pattern in a machine's data, or a PC-relative transfer whose target moves
+    with the link's layout) keeps its DDR original untouched, no entry jump and no copy, so whatever reaches it runs
+    stock's bytes as before. Returns (regions, windows, dismissed, left): `left` lists each left-out region with
+    the hits that left it out."""
+    dismissed, bad = scan_windows(view, regs, windows, facts)
+    out = {b[3] for b in bad}
+    left = [dict(entry=hex(r['entry']), end=hex(r['end']), hits=[list(b[:3]) for b in bad if b[3] == r['entry']])
+            for r in regs if r['entry'] in out]
+    regs = [r for r in regs if r['entry'] not in out]
+    windows = {s: r for s, r in windows.items() if r['entry'] not in out}
+    dismissed = [d for d in dismissed if any(s <= int(d['value'], 16) < s + 8 for s in windows)]
+    return regs, windows, dismissed, left
 
 
 def layout(regs, windows, facts):
@@ -539,6 +582,27 @@ def layout(regs, windows, facts):
     return bytes(slot), clone, fixups, pool, used
 
 
+def group_interior(stock, facts):
+    """The addresses of the moved group that lie inside one of its instructions, never at a start: stock's decode of
+    the group from its method entry and jump table entries, following its branches and the calls, jumps and
+    addresses its instructions name inside the slot (l1_decode.walk, constants), every byte of each instruction
+    decoded but its first. Nothing can run from such an address, in stock or after the move: execution there would
+    start in the middle of an instruction (at an odd address, a misaligned fetch). A reference to one is a value that
+    merely falls in the group's range. Bytes no decode reaches (padding, or code reached some other way) are never
+    in it."""
+    lo, hi = facts.slot
+    starts, seen, work = {}, set(), [facts.method_entry, *facts.jump_entries]
+    while work:
+        e = work.pop()
+        if e in seen or not lo <= e < hi:
+            continue
+        seen.add(e)
+        starts.update(hc.walk(stock.read, e))
+        work += [a for a in hc.constants(stock.read, e) if lo <= a < hi]
+    inside = {pc + i for pc, n in starts.items() for i in range(1, n) if lo <= pc + i < hi}
+    return inside - set(starts)
+
+
 def home_address(reserved_end, module_end, size, claims=()):
     """Where the moved group goes: the highest 32-byte-aligned `size` bytes below `reserved_end` that overlap none of
     the `claims` ([(lo, hi)]: what other capabilities keep in the free tail at run time, native.tail_claims), and
@@ -574,7 +638,7 @@ def place(raw, stock_raw, symbols, functions, plan, facts, objects=(), edits=(),
         require(call_target(pc, l1_stock[pc - lo_slot:pc - lo_slot + 4]) == target, 'near call %#x differs' % pc)
     # The module never half-loads the guarded page (module docstring): every halfword of the reservation.
     for at, reg, page in hc.page_high_halves(view, facts.reservation[0], facts.reservation[1], facts.pages):
-        require(False, 'possible reference into Drumline: the module loads %s.H = %#06x, the high half of the moved '
+        raise LeftOut('possible reference into Drumline: the module loads %s.H = %#06x, the high half of the moved '
                 'group\'s L1 page, at %#x (%s), so the address it makes cannot be read. Load a stock L1 address '
                 'whole: stock.hpp stock_whole<Function, address>() in C++, Pn = imm32 in assembly'
                 % (REGISTERS[reg], page, at, where(at, symbols, functions, objects)))
@@ -582,7 +646,7 @@ def place(raw, stock_raw, symbols, functions, plan, facts, objects=(), edits=(),
     for at, reg, value, form in hc.page_low_loads(view, facts.reservation[0], facts.reservation[1], facts.slot):
         imm = struct.unpack('<H', view.read(at + 2, 2))[0]
         load = '%s.L = %#06x' % (REGISTERS[reg], imm) if form == '.L' else '%s = %#06x %s' % (REGISTERS[reg], imm, form)
-        require(False, 'possible reference into Drumline: the module loads %s, which shifted left makes %#x inside the '
+        raise LeftOut('possible reference into Drumline: the module loads %s, which shifted left makes %#x inside the '
                 'moved group, at %#x (%s), so the address it makes cannot be read. Load a stock L1 address whole: '
                 'stock.hpp stock_whole<Function, address>() in C++, Pn = imm32 in assembly'
                 % (load, value, at, where(at, symbols, functions, objects)))
@@ -593,6 +657,7 @@ def place(raw, stock_raw, symbols, functions, plan, facts, objects=(), edits=(),
     allowed = {facts.method_slot} | {facts.jump_table + 4 * i for i in range(count)}
     # And the module's own whole loads of the group's render (the method slot's entry): SDK code's stock_whole of
     # it (drumline.cpp), each pointed at the render's new place below (module_loads).
+    interior = group_interior(stock, facts)
     loads = sorted({at for k, at, v in refs if k == 'imm64' and v == facts.method_entry and
                     module_load(view, at, functions, facts.module)})
     allowed |= set(loads)
@@ -604,11 +669,16 @@ def place(raw, stock_raw, symbols, functions, plan, facts, objects=(), edits=(),
     def edit_operand(at):
         return any(pa < at < pa + hc.decode(view.read, pa)[0] for pa in edits if pa < at < pa + 8)
     for k, at, v in [(k, at, v) for k, at, v in refs if not (lo_slot <= at < hi_slot) and at not in allowed]:
+        # A value inside one of the group's instructions (group_interior) names nothing that runs in stock either: a
+        # table entry or constant that merely falls in the group's range, as in a machine's packed data.
+        if v in interior:
+            continue
         if k == 'short':
-            require(facts.l1_code[0] <= at < facts.l1_code[1] and view.read(at & ~1, 2) == stock.read(at & ~1, 2) or
-                    edit_operand(at), 'short branch pattern into Drumline at %#x' % at)
+            if not (facts.l1_code[0] <= at < facts.l1_code[1] and view.read(at & ~1, 2) == stock.read(at & ~1, 2) or
+                    edit_operand(at)):
+                raise LeftOut('short branch pattern into Drumline at %#x' % at)
         else:
-            require(False, 'reference into Drumline: %s %#x %#x (%s)' % (k, at, v, where(at, symbols, functions, objects)))
+            raise LeftOut('reference into Drumline: %s %#x %#x (%s)' % (k, at, v, where(at, symbols, functions, objects)))
 
     # 2. The home for Drumline: a new loader record in the module reservation's free tail.
     module_end, reserved_end = symbols['__extensions_module_end'], symbols['__extensions_reserved_end']
@@ -632,8 +702,10 @@ def place(raw, stock_raw, symbols, functions, plan, facts, objects=(), edits=(),
         moved += hc.jump_absolute(t)
     require(len(moved) == facts.home_bytes, 'home size')
 
-    # 3. The regions: static checks, then clones and bridges in the slot.
-    windows, dismissed = analyse(view, stock, regs, facts)
+    # 3. The regions: static checks, then clones and bridges in the slot. A region the image-wide scan finds reachable
+    # other than through its entry is left out of this build (leave_out), never copied.
+    windows = check_regions(view, stock, regs, facts)
+    regs, windows, dismissed, left = leave_out(view, regs, windows, facts)
     for r in regs:
         r['data'] = view.read(r['entry'], r['end'] - r['entry'])
     slot, clone, fixups, pool, used = layout(regs, windows, facts)
@@ -689,7 +761,7 @@ def place(raw, stock_raw, symbols, functions, plan, facts, objects=(), edits=(),
                                 local_bridges={hex(t): hex(v) for t, v in r['local_at'].items()}) for r in regs],
                   entry_jumps={hex(s): hex(c) for s, c in sorted(clone.items())},
                   bridges={hex(t): hex(v) for t, v in sorted(pool.items())},
-                  fixups=fixups, dismissed_operand_patterns=dismissed,
+                  fixups=fixups, dismissed_operand_patterns=dismissed, left_out=left,
                   direct_calls=[dict(at=hex(d['at']), kind=d['kind'], target=hex(d['target']), via=hex(d['via']),
                                      caller=hex(d['caller'])) for d in direct],
                   direct_callers=plan.get('direct_calls', []),
@@ -775,9 +847,13 @@ def verify(before, after, stock_raw, rep, facts, pinned=None, claims=()):
     placed.sort()
     require(all(lo_slot <= lo and hi <= hi_slot for lo, hi in placed), 'hot_code verify: something placed outside the slot')
     require(all(p[1] <= q[0] for p, q in zip(placed, placed[1:])), 'hot_code verify: placed things overlap')
+    left = rep.get('left_out', [])
     if pinned is not None:
+        planned = [(r['entry'], r['end'], sorted(r.get('subs', []))) for r in pinned['regions']]
+        require([(r['entry'], r['end']) for r in left] == [(e, n) for e, n, _s in planned if e in {r['entry'] for r in left}],
+                'hot_code verify: the regions left out are not pinned plan regions')
         require([(r['entry'], r['end'], sorted(r['subs'])) for r in regs] ==
-                [(r['entry'], r['end'], sorted(r.get('subs', []))) for r in pinned['regions']],
+                [p for p in planned if p[0] not in {r['entry'] for r in left}],
                 'hot_code verify: the regions reported are not the pinned plan regions')
     slot_after = A.read(lo_slot, hi_slot - lo_slot)
     used_bytes = {a for lo, hi in placed for a in range(lo, hi)}
@@ -824,6 +900,11 @@ def verify(before, after, stock_raw, rep, facts, pinned=None, claims=()):
             require(A.read(s, 8) == hc.jump_absolute(base + s - e), 'hot_code verify: entry window %#x' % s)
             require(B.read(s, 8) == S.read(s, 8), 'hot_code verify: entry window %#x was not stock' % s)
     require(nfix == len(fixed), 'hot_code verify: fix-up count %d, report %d' % (nfix, len(fixed)))
+    # A region left out keeps its DDR original as the linked image holds it: no entry jump, no copy.
+    for r in left:
+        e, end = int(r['entry'], 16), int(r['end'], 16)
+        require(A.read(e, end - e) == B.read(e, end - e), 'hot_code verify: region %#x is left out but changed' % e)
+        require(e not in clone_entries.values(), 'hot_code verify: region %#x is left out but copied' % e)
     # Direct calls from listed stock L1 callers to the clones.
     orig_to_clone = {s: c for c, s in clone_entries.items()}
     reported = {int(d['at'], 16): d for d in rep.get('direct_calls', [])}
@@ -887,7 +968,13 @@ def unplace(image, plan, profile):
         _n, k, t, _b, _h = hc.decode(view.read, at)
         require(k == 'jumpa' and lo_slot <= t < hi_slot, 'no jump into the slot at %#x' % at)
         return t
-    regions = [(int(r['entry'], 16), int(r['end'], 16), [int(s, 16) for s in r.get('subs', [])]) for r in plan['regions']]
+
+    def copied(at):
+        _n, k, t, _b, _h = hc.decode(view.read, at)
+        return k == 'jumpa' and lo_slot <= t < hi_slot
+    # A region the build left out (place's leave_out) has no entry jump: it holds the bytes the step started from.
+    regions = [(int(r['entry'], 16), int(r['end'], 16), [int(s, 16) for s in r.get('subs', [])]) for r in plan['regions']
+               if copied(int(r['entry'], 16))]
     clone_of = {jump_into_slot(s): s for e, _end, subs in regions for s in [e] + subs}
     out = bytearray(image)
 
@@ -948,9 +1035,23 @@ def run(linked, stock_raw, elf, plan_path, profile, patch_profile, claims=()):
     symbols, functions = elf_symbols(elf), elf_functions(elf)
     view, stock = hc.View(linked, ldr), hc.View(stock_raw, ldr)
     pinned, pins = pin(plan, view, stock, facts, patch_profile, symbols, functions)
-    image, report = place(linked, stock_raw, symbols, functions, pinned, facts, map_objects(Path(elf).with_suffix('.map')),
-                          applied_edits(view, patch_profile), claims)
+    plan_sha256 = hashlib.sha256(Path(plan_path).read_bytes()).hexdigest()
+    objects = map_objects(Path(elf).with_suffix('.map'))
+    try:
+        image, report = place(linked, stock_raw, symbols, functions, pinned, facts, objects,
+                              applied_edits(view, patch_profile), claims)
+    except LeftOut as refused:
+        # The module holds something the Drumline move cannot be proved safe with: the build goes on without the step,
+        # its image the linked one byte for byte (the builder does the same, builder/hot_code.mjs hotCodeStep).
+        print('WARNING: hot_code left out of this build, which runs as without it: %s' % refused)
+        return linked, dict(format='opxy-hot-code-record/1', plan_sha256=plan_sha256, pinned=pinned, pins=pins,
+                            left_out=str(refused))
     checked = verify(linked, image, stock_raw, report, facts, pinned, claims)
-    record = dict(format='opxy-hot-code-record/1', plan_sha256=hashlib.sha256(Path(plan_path).read_bytes()).hexdigest(),
+    for r in report['left_out']:
+        hits = ['%s pattern at %s%s' % (k, at, ''.join(' in %s' % o for s, e, o in objects if s <= int(at, 16) < e)[-80:])
+                for k, at, _v in r['hits'][:3]]
+        print('WARNING: hot_code leaves stock region %s out of L1 code in this build (it stays in DDR, as without the '
+              'step): the image could reach it other than through its entry: %s' % (r['entry'], '; '.join(hits)))
+    record = dict(format='opxy-hot-code-record/1', plan_sha256=plan_sha256,
                   pinned=pinned, pins=pins, report=report, verification=checked)
     return image, record

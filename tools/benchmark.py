@@ -286,6 +286,14 @@ def readout(decoded):
             heaviest[case['name']] = (value, label + (' (saturated: at or above the whole budget)'
                                                       if metric['encoded_average'] >= 65535 else ''))
     lines.append('')
+    # l2_data builds: where each effect run's buffer was (tooling.benchmark.data_status); none in other builds.
+    from tooling.benchmark import data_status
+    for item in decoded:
+        where = data_status(item)
+        if where:
+            lines.append(f"- {item['machine']['name']}: effect buffer in {where['where']}" +
+                         (f" at {where['address']}" if 'address' in where else '') +
+                         (f", line phase {where['line_phase']} modulo 8 KB" if 'line_phase' in where else '') + '.')
     for name, stage in stages.items():
         if stage is None:
             lines.append(f'- {name}: its track stage run failed or was silent; the figures below leave it out.')
@@ -315,7 +323,12 @@ def results_of(decoded, package_identity):
     'mixes', present only when the build ran them; 'engines' keeps every other report as
     before, so readers of earlier results read a build with them unchanged."""
     from tooling.benchmark import mix_lines, mix_results
+    from tooling.benchmark import data_status
     engines = [item for item in decoded if item['machine'].get('kind') != 'mix']
+    for item in engines:
+        where = data_status(item)
+        if where:
+            item['l2_data'] = where
     mixes = mix_results(decoded)
     results = {'package': package_identity, 'engines': engines, 'normalization': '100 * encoded average or maximum / 65535; stock 580352-cycle block budget', 'workload': 'Versioned workloads in docs/profiling.md; synth: stock note 60/midpoint, then in a sweep build each control through its positions; effect/sample: isolated default-setting callback fixtures; a synth track stage: its stage callback alone, on a state of its own', 'limitations': ['Synthetic test, not live project utilization or maximum polyphony.', 'Results assigned by build order and exact packet count; device firmware hash is not attested.', 'Machine settings affect cost; a sweep moves one control at a time, then combines each control at its heaviest position; other combinations and presets are not run.', 'Graphics are excluded. Effect/sample callback tests exclude stock mixing, preparation and allocation.', 'Whole voice includes oscillator; do not add the two.', 'A maximum of 65535 is clipped; insufficient voice activity is flagged.']}
     if mixes:

@@ -2653,8 +2653,8 @@
       "maintainer": "yfukami",
       "status": "published",
       "repository": "https://github.com/yfukami/op-xy-euclidean-arp",
-      "tag": "v1.0.0",
-      "commit": "11c73c296c3db24de50420a6c804554607484f81",
+      "tag": "v1.1.2",
+      "commit": "b93dfa8ad047705143fdeba83c145d31b524d8f0",
       "path": "machines/euclidean_arp",
       "keywords": [
         "experimental"
@@ -2799,21 +2799,21 @@
       "maintainer": "johnnywagner",
       "status": "published",
       "repository": "https://github.com/johnnywagner/open-xy-additive",
-      "tag": "v1.0.0",
-      "commit": "933b9ad4b97be99bc52f659d51b9142089e22ec3",
+      "tag": "v1.1.1",
+      "commit": "fafcca0a04e6708ee24662e1970cc42fb8409cbb",
       "path": ".",
       "keywords": [
         "additive"
       ],
       "cpu": {
         "benchmark": "opxy-synth-c8-sweep-v1",
-        "commit": "933b9ad4b97be99bc52f659d51b9142089e22ec3",
-        "firmware_sha256": "03ccbcbd036b77a03cc68d11179aee1ba9bda0ae80b1d1b7d4b1b97faf2b5b88",
-        "runs": 1,
-        "block_percent": 2.121004,
-        "peak_percent": 2.862593,
-        "midpoint_percent": 1.84329,
-        "combined_percent": 1.904326,
+        "commit": "fafcca0a04e6708ee24662e1970cc42fb8409cbb",
+        "firmware_sha256": "b1efe67b099fb340503018b078e5d1c702f2e187784bd2556d0963b1bfbe1369",
+        "runs": 2,
+        "block_percent": 1.815061,
+        "peak_percent": 3.083848,
+        "midpoint_percent": 1.435874,
+        "combined_percent": 1.489281,
         "worst_setting": {
           "control": 2,
           "label": "twin",
@@ -2935,6 +2935,40 @@
           "control": 2,
           "label": "clang",
           "value": 1342177279
+        }
+      }
+    }
+    ,{
+      "id": "sebastian",
+      "kind": "synth",
+      "maintainer": "Choom-engineering",
+      "status": "reserved"
+    },
+    {
+      "id": "notepractice",
+      "kind": "synth",
+      "maintainer": "lowlevelgamedev",
+      "status": "published",
+      "repository": "https://github.com/meemknight/OPXY-notePractice",
+      "tag": "v0.2.0",
+      "commit": "1e9b7c65c03fb2a18a967b4e0aaccbd80d366da7",
+      "path": ".",
+      "keywords": [
+        "experimental"
+      ],
+      "cpu": {
+        "benchmark": "opxy-synth-c8-sweep-v1",
+        "commit": "1e9b7c65c03fb2a18a967b4e0aaccbd80d366da7",
+        "firmware_sha256": "482d476825098fa8cf8bcb4d02849c4fc8be02d1c50c8bc82eff59704248cbc6",
+        "runs": 3,
+        "block_percent": 0.733959,
+        "peak_percent": 0.869764,
+        "midpoint_percent": 0.733959,
+        "combined_percent": 0.724804,
+        "worst_setting": {
+          "control": 0,
+          "label": "Tempo",
+          "value": 268435455
         }
       }
     }

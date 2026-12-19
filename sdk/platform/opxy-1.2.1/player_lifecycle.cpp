@@ -7,7 +7,10 @@
 // sdk_life_turn (player_lifecycle_hooks.s), each in place of players.cpp's entry,
 // which it calls:
 // - a build of an owned type sets the player's lifecycle words (players.hpp
-//   PlayerLife) to 0: not quiet, its controls not yet read;
+//   PlayerLife) to 0: not quiet, its controls not yet read. players.cpp builds it as a
+//   stock Maestro through the factory, whose entry is this hook again: that inner build
+//   passes straight to players.cpp, so the notes, count and restores below are the
+//   outer build's alone;
 // - lifecycle: reset and all-notes-off keep a copy of State and input per track and
 //   owned type (player_keep_state), past the stock object in the track's 64 KiB slot.
 //   Stock removes a track's player through 8d57ed9a (all-notes-off, then reset)
@@ -25,8 +28,10 @@
 //   place of the default. Its settings come back with State;
 // - lifecycle, project loads: once stock has published a newly active project (the
 //   call at 8d598aaa, hooked to sdk_life_project), every SDK player is removed as
-//   stock removes one (8d57ed9a) and every kept copy forgotten, so the track update
-//   builds each from zero for the new project: nothing carries between projects;
+//   stock removes one (8d57ed9a) and every kept copy forgotten, then stock's track
+//   update (8d57f004) runs again on each such track, which builds its pattern's player
+//   from zero for the new project (with what the project saved for it): nothing carries
+//   between projects, and every player is in place from boot as stock's own are;
 // - saveShift: Shift + a turn on such a player edits parameter word 4 + k through
 //   stock's player-parameter setter, which stores it in the pattern as it stores
 //   the four controls, instead of the input beside State; the player's own unit
@@ -47,6 +52,8 @@ opxy::u32 sdk_life_project() __asm__("sdk_life_project");
 // in a build without a player declaring projectState.
 void sdk_project_players_publish(opxy::u32 project) __asm__("sdk_project_players_publish");
 void sdk_project_players_restore(opxy::u32 track, opxy::u32 type, void* object) __asm__("sdk_project_players_restore");
+// The published project's kept copies, installed once the old ones are forgotten.
+void sdk_project_players_install() __asm__("sdk_project_players_install");
 }
 
 namespace opxy { namespace platform {
@@ -57,8 +64,9 @@ const u32 kSetParameter = 0x8d586474;  // (track, slot, word): live parameter an
 const u32 kContinue = 0xffffffffu;
 const u32 kPlayerSlots = 16;           // one per track
 // players.cpp's layout of a track's slot: the stock object below 0x480, State at
-// 0x800, the input after it; then the lifecycle words and, from 0x1100, one kept
-// copy of State and input per owned type (6..31, the profile's player range).
+// 0x800, the input after it, the turn counts (PlayerTurns, 0x1048..0x107c, SDK 1.44);
+// then the lifecycle words (0x1080..0x10fc) and, from 0x1100, one kept copy of State
+// and input per owned type (6..31, the profile's player range; the counts are not kept).
 const u32 kStateOffset = 0x800;
 const u32 kInputEnd = kStateOffset + opxy::player::state_bytes + sizeof(PlayerInput);
 static_assert(kInputEnd <= kPlayerLifeOffset, "Player lifecycle words overlap the input");
@@ -70,6 +78,9 @@ static_assert(kPlayerLifeOffset + sizeof(PlayerLife) <= kKeptOffset, "Player lif
 static_assert(kKeptOffset + kOwnedTypes * kKeptStride <= 0x10000, "Kept player states exceed the stock slot");
 const u32 kRemove = 0x8d57ed9a;         // (track): stock's removal, all-notes-off and reset first
 const u32 kActiveProject = 0x8d584210;  // () -> the active project
+// (track): stock's track update, which builds the pattern's player when the track has
+// none and the player is on there (8d57f004, which stock ran just before publishing).
+const u32 kTrackUpdate = 0x8d57f004;
 // Which types' copies hold this boot's state, per track (zero at boot), and which
 // of them hold the parameter words the player menu overwrote.
 u32 kept[kPlayerSlots], kept_words[kPlayerSlots];
@@ -78,6 +89,18 @@ u32 kept[kPlayerSlots], kept_words[kPlayerSlots];
 // and the slot, which never moves.
 u8 leaving[kPlayerSlots], menu_from[kPlayerSlots], menu_to[kPlayerSlots];
 void* slot_of[kPlayerSlots];
+// Per track: 1 while a build entered here is in players.cpp. players.cpp builds an owned
+// type as a stock Maestro through stock's factory, whose entry is this service's hook, so
+// that inner build (type 4, no flag) enters sdk_life_build again from inside the outer
+// one; it must leave the outer build's notes, count and restores alone.
+u8 building[kPlayerSlots];
+// Each track's slot: stock's factory builds every player of the track at this address.
+const u32 kSlotBase = 0x84efc7a8;
+char* slot_base(u32 track) { return stock<char>(kSlotBase + (track << 16)); }
+const u32 kPoolOffset = kKeptOffset + kOwnedTypes * kKeptStride;
+static_assert(kPoolOffset <= 0x10000 && (kPoolOffset & 3) == 0, "No room for a project's copies past the kept ones");
+// What tooling/definitions.py KEPT_POOL_BYTES holds every collection's projectState players within.
+static_assert(0x10000 - kPoolOffset == 5024, "tooling/definitions.py KEPT_POOL_BYTES");
 
 bool keepable(u32 track, u32 type) {
     return track < kPlayerSlots && type >= kFirstOwned && type - kFirstOwned < kOwnedTypes;
@@ -98,6 +121,46 @@ const Player* owned(u32 type) {
 }
 }
 
+bool player_kept(u32 track, u32 type, const void** state, const i32** words) {
+    *state = nullptr;
+    *words = nullptr;
+    if (!keepable(track, type)) return false;
+    char* slot = slot_base(track);
+    if (kept[track] >> (type - kFirstOwned) & 1) *state = kept_area(slot, type);
+    if (kept_words[track] >> (type - kFirstOwned) & 1) *words = kept_word(slot, type, 0);
+    return *state || *words;
+}
+
+void* player_kept_install(u32 track, u32 type) {
+    const Player* p = owned(type);
+    if (!keepable(track, type) || !p) return nullptr;
+    char* slot = slot_base(track);
+    char* area = kept_area(slot, type);
+    __builtin_memset(area, 0, opxy::player::state_bytes);
+    PlayerInput input;
+    __builtin_memset(&input, 0, sizeof input);
+    for (u32 i = 0; i < 8; ++i) input.shift_value[i] = p->shift && i < p->shift->count ? p->shift->defaults[i] : 0;
+    __builtin_memcpy(area + opxy::player::state_bytes, &input, sizeof input);
+    kept[track] |= 1u << (type - kFirstOwned);
+    slot_of[track] = slot;
+    return area;
+}
+
+void player_kept_install_words(u32 track, u32 type, const i32* words) {
+    if (!keepable(track, type)) return;
+    char* slot = slot_base(track);
+    for (u32 k = 0; k < kWords; ++k) *kept_word(slot, type, k) = words[k];
+    kept_words[track] |= 1u << (type - kFirstOwned);
+    slot_of[track] = slot;
+}
+
+void* player_track_slot(u32 track) { return track < kTracks ? slot_base(track) : nullptr; }
+
+u8* player_kept_pool(u32 track, u32& size) {
+    size = track < kTracks ? 0x10000 - kPoolOffset : 0;
+    return size ? reinterpret_cast<u8*>(slot_base(track) + kPoolOffset) : nullptr;
+}
+
 void player_keep_state(void* object, u32 type) {
     const u32 track = *reinterpret_cast<const u32*>(static_cast<const char*>(object) + 4);
     if (!keepable(track, type)) return;
@@ -116,6 +179,11 @@ using opxy::u32;
 u32 sdk_life_routing(void*) { return 0; }
 
 void* sdk_life_build(u32 track, u32 type, u32 flag) {
+    // players.cpp's own Maestro build, inside an owned type's: straight to players.cpp,
+    // which continues stock. Only the outer build notes the menu's players (else the
+    // inner one would clear them before the menu's defaults), counts the rebuild and
+    // restores (else the inner one would take the project's bytes for the track).
+    if (track < kPlayerSlots && building[track]) return sdk_player_build(track, type, flag);
     if (track < kPlayerSlots) {
         // The player menu's defaults follow this build: note the player that left
         // (its reset kept a copy since its own build) and the one that arrives.
@@ -127,7 +195,9 @@ void* sdk_life_build(u32 track, u32 type, u32 flag) {
     // (player_project.cpp) must see the count move (players.hpp player_rebuild_begin).
     void* slot = track < kPlayerSlots ? slot_of[track] : nullptr;
     const u32 base = player_rebuild_begin(slot);
+    if (track < kPlayerSlots) building[track] = 1;
     void* object = sdk_player_build(track, type, flag);
+    if (track < kPlayerSlots) building[track] = 0;
     if (object == reinterpret_cast<void*>(kContinue) || !object) {
         sdk_project_players_restore(track, type, nullptr);  // a stock player: the track's saved bytes go
         player_rebuild_end(slot, base, nullptr);
@@ -137,6 +207,8 @@ void* sdk_life_build(u32 track, u32 type, u32 flag) {
     volatile PlayerLife* life = player_life(object);
     life->quiet = 0;
     life->seen = 0;
+    life->global_seen = 0;  // globalState: the stored bytes again (player_global.cpp)
+    life->turns_seen = 0;   // encoderTurns: the build zeroed the turn counts' events (players.cpp)
     if (keepable(track, type) && (kept[track] >> (type - kFirstOwned) & 1)) {
         __builtin_memcpy(player_state(object), kept_area(object, type), opxy::player::state_bytes);
         __builtin_memcpy(const_cast<PlayerInput*>(player_input(object)),
@@ -170,22 +242,34 @@ void sdk_life_menu_parameter(u32 track, u32 k, opxy::i32 value) {
 }
 
 // Stock's publication of a newly active project (8d598aaa, after its track updates):
-// every SDK player is removed as stock removes one, and every copy forgotten, so each
-// track's player is built from zero for this project at the track update's next call.
+// every SDK player is removed as stock removes one, and every copy forgotten; then each
+// such track's update runs again and builds its player from zero for this project. Stock
+// would not run it again until the pattern's player changes or the player button builds
+// one, so without it every SDK player stayed off after boot or a project load.
 u32 sdk_life_project() {
     sdk_machine_tables();
     // What was loaded for this project waits for each track's next build before any
     // player is removed, so no build the removal leads to can miss it.
     const u32 project = stock<u32()>(kActiveProject)();
     sdk_project_players_publish(project);
+    u32 removed = 0;
     for (u32 track = 0; track < kPlayerSlots; ++track) {
         for (u32 i = 0; i < sdk_player_count; ++i) {
             const Player* p = sdk_players[i].player();
-            if (p && player_object(track, p->vtable)) { stock<void(u32)>(kRemove)(track); break; }
+            if (p && player_object(track, p->vtable)) {
+                stock<void(u32)>(kRemove)(track);
+                removed |= 1u << track;
+                break;
+            }
         }
         kept[track] = kept_words[track] = 0;
         leaving[track] = menu_from[track] = menu_to[track] = 0;
     }
+    // The project's own copies of the players its tracks had (player_project.cpp), if any.
+    sdk_project_players_install();
+    // Each track whose player went: built again now, as stock's update just did, from zero.
+    for (u32 track = 0; track < kPlayerSlots; ++track)
+        if (removed >> track & 1) stock<void(u32)>(kTrackUpdate)(track);
     return project;
 }
 

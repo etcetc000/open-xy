@@ -144,12 +144,12 @@ class BrowserKitExport(KitExport, unittest.TestCase):
                                  (1, wide), recovered)
 
 
-    def test_with_linked_extensions_and_a_heap_synth_at_4_mib_on_chip_l2_is_sdk_py_build(self):
+    def test_with_linked_extensions_and_a_heap_synth_at_larger_memory_on_chip_l2_is_sdk_py_build(self):
         # The builder's link and sdk.py build agree on the on-chip loader's place and on what it copies:
         # - with a linked extension, the SDK's own extension units link before the loader's units, which go after
         #   every SDK unit and before the extension's objects (browser_kit.loader_position, native.sdk_plan);
-        # - a heap synth's units for the 4 MiB layout share their names with the standard units (memoryKit): the
-        #   kit's verdicts name each build's bytes, and the export proves those of the 4 MiB build too, so its level
+        # - a heap synth's units for the larger layout share their names with the standard units (memoryKit): the
+        #   kit's verdicts name each build's bytes, and the export proves those of the larger-memory build too, so its level
         #   table is copied to L2 in both (l2_loader.Link.identity, native.l2_loader_layout).
         work = self.work()
         heap = work / 'voiceheap'

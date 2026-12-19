@@ -235,8 +235,8 @@ static const opxy::platform::DrumMachine sdk_drum_machines_rows[] = {
     {reinterpret_cast<const char*>(42), ready, 2, defaults, label, name, count, 0, nullptr, nullptr,
      0, 0, nullptr, 0, nullptr, nullptr, nullptr, custom_edit},
 #if OPXY_KIT_CONTROLS
-    // The drum-kit controls (drum_kit_controls.hpp): engine 43 with padVolume and
-    // padRandom, engine 44 with all three and groups.
+    // The drum-kit controls (drum_kit_controls.hpp): engine 43 with padVolume,
+    // padRandom and trackEnvelope, engine 44 with padVolume, padRandom, ampEnvelope and groups.
     {reinterpret_cast<const char*>(43), ready, 2, defaults, label, name, count},
     {reinterpret_cast<const char*>(44), ready, 5, defaults, label, name, count, 2, group_sizes, group_names},
 #endif
@@ -261,7 +261,7 @@ opxy::u32 sdk_drum_model_edit_count = sizeof(sdk_drum_model_edits_rows) / sizeof
 #if OPXY_KIT_CONTROLS
 static const opxy::i32 kit_amp_words[] = {128 << 16, 8192 << 16, 0x7fff0000, 0x7fff0000};
 static const opxy::platform::DrumKit sdk_drum_kits_rows[] = {
-    {reinterpret_cast<const char*>(43), 3, nullptr},
+    {reinterpret_cast<const char*>(43), kKitVolume | kKitRandom | kKitTrack, nullptr},
     {reinterpret_cast<const char*>(44), 7, kit_amp_words},
 };
 const opxy::platform::DrumKit* sdk_drum_kits = sdk_drum_kits_rows;
@@ -511,11 +511,17 @@ void kit_controls_checks() {
     require(drum_marked(pad_bytes(63)[24]) && kit_amp(regions[10][4], -1) == (100 << 16) && regions[10][5] == 0);
     require(kit_amp(regions[10][2], -1) == kit_amp_words[1]);
     require(sdk_drum_values(0, &model, raw) && model == 0 && raw[7] == 63);
-    // Engine 43 has no amp envelope: M2 stays stock's.
+    // Engine 43's trackEnvelope keeps no amp values in its keys: M2's words 8..11 stay
+    // the track's, and its keys' words read as plain controls.
     engine = 43; key = 60;
-    m2(9) = 55;
+    for (u32 i = 0; i < 4; ++i) m2(8 + i) = 55 + static_cast<i32>(i);
+    before = publications;
     sdk_drum_amp_tick();
-    require(m2(9) == 55);
+    sdk_drum_amp_tick();
+    for (u32 i = 0; i < 4; ++i) require(m2(8 + i) == 55 + static_cast<i32>(i));
+    require(publications == before);
+    for (u32 i = 0; i < sdk_drum_machine_count; ++i)
+        if (sdk_drum_machines[i].engine() == 43) require(!sdk_drum_kit_unpack(sdk_drum_machines[i], regions[7], &model, raw));
     engine = saved_engine; key = saved_key; shifted = saved_shift;
 }
 }
