@@ -6,20 +6,20 @@
 namespace opxy::parameters {
 /// Select how a stored control word is presented to the musician.
 enum class Caption : u8 {
-    Stock00to99, ///< Two decimal digits in 100 equal buckets.
-    Value, ///< Mapped number without its unit.
+    Stock00to99,   ///< Two decimal digits in 100 equal buckets.
+    Value,         ///< Mapped number without its unit.
     ValueWithUnit, ///< Mapped number followed by the declared suffix.
-    EnumLabel, ///< Label of the selected discrete choice.
-    Division, ///< Musical time label selected by the control.
-    Custom, ///< Defer formatting to the machine display.
+    EnumLabel,     ///< Label of the selected discrete choice.
+    Division,      ///< Musical time label selected by the control.
+    Custom,        ///< Defer formatting to the machine display.
 };
 /// Conversion from normalized position to the declared physical domain.
 enum class Mapping : u8 {
-    Linear, ///< Constant slope between the endpoints.
-    Anchors, ///< Interpolate between declared breakpoints.
-    Power, ///< Apply the specified power to normalized travel.
+    Linear,      ///< Constant slope between the endpoints.
+    Anchors,     ///< Interpolate between declared breakpoints.
+    Power,       ///< Apply the specified power to normalized travel.
     Exponential, ///< Equal ratios over equal distances.
-    Enum, ///< Select one of the saved choices.
+    Enum,        ///< Select one of the saved choices.
 };
 
 /// References immutable generated storage. The index in the table is the saved slot.
@@ -44,7 +44,7 @@ struct ParameterDescriptor {
     Mapping mapping;
     /// Fractional digits requested for the numeric caption.
     u8 precision;
-    /// Physical control column for the saved slot.
+    /// Physical control column, or 255 for an unassigned slot.
     u8 position;
     /// Discrete editing resolution declared for this control.
     u8 steps;

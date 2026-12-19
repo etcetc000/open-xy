@@ -95,8 +95,10 @@ def header(definition, kind):
         slots += [None] * (8 - len(slots)) + definition['shift']
     for i, p in enumerate(slots):
         if not p or p.get('absent'):
+            # A blank alternate can explicitly clear a column. Other gaps own none.
+            position = p.get('control', 255) if p else 255
             rows.append('{"", "", nullptr, nullptr, 0, 1, 0, opxy::parameters::Caption::Custom, '
-                        'opxy::parameters::Mapping::Linear, 0, 0, 0, false}')
+                        f'opxy::parameters::Mapping::Linear, 0, {position}, 0, false}}')
             continue
         name = unique(upper(p['id']), used)
         method = unique(name[0].lower() + name[1:], used)
@@ -138,7 +140,8 @@ def header(definition, kind):
                         table = f'kMapped{i}'
                         lines.append(f'inline constexpr opxy::i32 {table}[] = ' + array(exact) + ';')
                 getter = unique(method + suffix, used)
-                functions += [f'static constexpr opxy::u32 k{name}Scale = {scale};',
+                constant = unique(f'k{name}Scale', used)
+                functions += [f'static constexpr opxy::u32 {constant} = {scale};',
                               f'constexpr opxy::i32 {getter}() const {{ return {value}.fromTable({table}); }}']
         rows.append(array([json.dumps(p['label']), json.dumps(SUFFIX[p['unit']]), samples, labels,
                            int(p['default'] * 0x7fffffff + 0.5), p.get('scale', 1), count,

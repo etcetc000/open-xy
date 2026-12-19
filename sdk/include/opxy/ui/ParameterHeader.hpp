@@ -110,7 +110,9 @@ private:
                 slots[1][i] = static_cast<u8>(4 + i);
             }
         }
-        for (u32 i = 0; i < 8 && i + offset < Parameters.kCount; ++i) {
+        // Padding before Shift is storage only. It must not replace a main alternate.
+        const u32 limit = offset == 0 ? Parameters.kMainCount : Parameters.kCount;
+        for (u32 i = 0; i < 8 && i + offset < limit; ++i) {
             const auto& p = Parameters[i + offset];
             titles[i] = p.label;
             write(i + offset, words[i], values[i]);

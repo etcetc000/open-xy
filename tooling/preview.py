@@ -197,6 +197,13 @@ def check_runtime(module, paths=0, points=0, models=0):
     run_check('check_preview_contract.mjs', module, paths, points, models)
 
 
+def sdk_identity(hashes, schema):
+    """Keep the v1 inventory. Bind every SDK path and digest in one bounded v2 field."""
+    if schema != 2:
+        return hashes
+    return {'sdk_sha256': sha(json.dumps(hashes, sort_keys=True, separators=(',', ':')).encode())}
+
+
 def source_hashes(m):
     paths = set(SDK_SOURCES)
     for folder in SDK_FOLDERS:
@@ -205,6 +212,7 @@ def source_hashes(m):
     # Each file hashed once per process while its size and time stay the same (object_cache.file_identity): a kit
     # export asks this of every machine's preview several times.
     hashes = {name: object_cache.file_identity(ROOT / name) for name in paths}
+    hashes = sdk_identity(hashes, m.definition.get('schema'))
     hashes.update({name: object_cache.file_identity(path) for name, path in m.files().items()})
     return dict(sorted(hashes.items()))
 

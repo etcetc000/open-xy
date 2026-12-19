@@ -84,6 +84,21 @@ class Captions(unittest.TestCase):
                         statements.append(f'{{ const opxy::i32 w[] = {{{word}}}; '
                                           f'if ({name}::params::Values(w).{getter}() != {expected} || '
                                           f'{name}::params::Values::kKnobScale != {scale}) return 4; }}')
+                for i, ids in enumerate([('gain', 'k-gain-scale'), ('k-gain-scale', 'gain')]):
+                    name = f'collision{i}'
+                    knob = next(v['descriptor'] for v in cases if 'samples' in v['descriptor'])
+                    controls = [dict(knob, id=k, unit='none') for k in ids]
+                    definition = dict(schema=2, id=name, resources={}, parameters=controls)
+                    parameters.write(folder, definition, 'synth')
+                    out.write(f'#include <{parameters.include(definition)}>\n')
+                # An explicitly blank alternate owns its column. A gap has no column.
+                gap = dict(absent=True)
+                blanks = dict(schema=2, id='blanks', resources={},
+                              parameters=[gap] * 4 + [dict(gap, control=2), gap])
+                parameters.write(folder, blanks, 'synth')
+                out.write(f'#include <{parameters.include(blanks)}>\n')
+                statements.append('if (blanks::params::kTable[4].position != 2 || '
+                                  'blanks::params::kTable[5].position < 4) return 5;')
                 for name in ('probesynth', 'probefx', 'probeplayer', 'probesample', 'probekit21'):
                     m = fixture(name)
                     definition = definition_v2.upgrade(m.definition)
@@ -148,6 +163,28 @@ int main() {
             self.assertNotIn('savedChoices', p)
         self.assertEqual(len(checked['parameters'][0]['choiceIds']), 255)
         self.assertEqual(preview_definition(source), source)
+
+    def test_full_kit_preview_includes_the_source_inventory(self):
+        from tooling.preview import MANIFEST_LIMIT, graphics_metadata, manifest_text, preview_definition, source_hashes
+        kit = fixture('probekit21')
+        source = deepcopy(kit.definition)
+        for p in source['parameters']:
+            p.update(display='enum', mapping=dict(kind='enum', labels=[f'Position {i:06}' for i in range(255)]))
+        checked = definitions.validate_definition(definition_v2.upgrade(source), 'drum')
+        kit = replace(kit, definition=checked)
+        manifest = dict(schema=1, kind='cpp-browser-preview', engine=kit.id, root=str(kit.root),
+                        definition=preview_definition(checked), graphics=graphics_metadata(kit),
+                        sources=source_hashes(kit), sample_rate=44100, description=kit.description,
+                        wasm_sha256='0' * 64, compiler=dict(version='clang', sha256='0' * 64))
+        self.assertLessEqual(len(manifest_text(manifest).encode()), MANIFEST_LIMIT)
+
+    def test_sdk_identity_covers_names_and_contents(self):
+        from tooling.preview import sdk_identity
+        files = {'one': 'a', 'two': 'b'}
+        self.assertEqual(sdk_identity(files, 1), files)
+        self.assertEqual(sdk_identity(files, 2), sdk_identity(dict(reversed(list(files.items()))), 2))
+        for changed in ({'one': 'a'}, {'one': 'a', 'two': 'c'}, {'one': 'a', 'three': 'b'}):
+            self.assertNotEqual(sdk_identity(files, 2), sdk_identity(changed, 2))
 
     def test_saved_words(self):
         for name in ('probesynth', 'probeshift'):

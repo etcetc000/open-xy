@@ -17,6 +17,16 @@ constexpr auto paged = [] {
     table.entries[8].label = "Rate";
     return table;
 }();
+constexpr auto partial = [] {
+    opxy::parameters::Table<9, 5> table{};
+    for (auto& entry : table.entries) {
+        entry.label = "";
+    }
+    table.entries[4].label = "Depth";
+    table.entries[4].position = 0;
+    table.entries[8].label = "Rate";
+    return table;
+}();
 struct Shift {
     bool held;
     opxy::i32 values[8];
@@ -60,5 +70,11 @@ int main()
     OPXY_REQUIRE(same(page.header[0], "") && same(page.header[3], ""));
     pages.draw(input, page, 0, Shift{true, {0x7fffffff}, 0});
     OPXY_REQUIRE(same(page.header[0], "99") && same(page.header[1], ""));
+    // A Shift row pads the main descriptors to eight. The padding has no encoder.
+    opxy::ui::ParameterHeader<partial> five(state);
+    input.shown[0] = 4;
+    input.slots[4] = 0x7fffffff;
+    five.draw(input, page);
+    OPXY_REQUIRE(state.page == 1 && same(page.header[0], "99"));
     return 0;
 }
