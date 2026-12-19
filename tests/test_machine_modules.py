@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from test_cpp_modules import COMPILER
+from test_cpp_modules import COMPILER, HOST
 
 from tooling import machine_modules as modules
 
@@ -28,6 +28,19 @@ class Modules(unittest.TestCase):
                                          'OPXY_MODULE_NAMESPACE_BEGIN(pulse)\nint level();\nOPXY_MODULE_NAMESPACE_END\n')
         (folder / 'level.hpp').write_text(f'constexpr int kLevel = {value};\n')
         return SimpleNamespace(id=name, modules=modules.read(self.root / name, [self.declaration | changes], ()))
+
+    def test_drawn_player_links_its_module(self):
+        from tooling.machine_test import drawn_player
+        from v2_fixtures import port
+        player = port(self.root, 'probeplayer')
+        player = replace(player, modules=self.machine(player.id).modules)
+        display = player.root / 'display.cpp'
+        source = display.read_text(encoding='utf-8')
+        self.assertIn('++display.frames;', source)
+        display.write_text('#include "modules/pulse/osc.hpp"\n' +
+                           source.replace('++display.frames;', 'display.frames += pulse::level();'),
+                           encoding='utf-8')
+        self.assertEqual(drawn_player(player, HOST[0], self.root), 720)
 
     def test_sharing_is_independent_of_first_user(self):
         a, b = self.machine('a'), self.machine('b')

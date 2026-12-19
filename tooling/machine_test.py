@@ -115,7 +115,8 @@ def drawn_player(m, host_cxx, scratch):
     then its display on the host with player.cpp, as the device unit compiles them, over a
     held key's frames: every frame valid. Returns the frames drawn."""
     from .adapters import catalog_defaults, display_input_type, player_frame
-    from .native import controls_defines, validate_panel
+    from . import machine_modules
+    from .native import own_unit_defines, validate_panel
     validate_panel(m)
     display = m.definition['resources']['display']
     from .adapters.display import screen_arguments
@@ -182,11 +183,13 @@ int main() {{
 }}
 ''', encoding='utf-8')
     binary = scratch / (m.id + '-drawn-page' + ('.exe' if os.name == 'nt' else ''))
-    # The device unit's warnings, and its Controls (native.controls_defines: instrument, shift_presses).
+    # Match the player unit's control layout, lifecycle and module bindings.
     command = [host_cxx, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-variable',
-               *controls_defines(m),
+               *own_unit_defines(m),
                *('-I' + str(path) for path in parameter_paths(m, scratch)),
-               '-I' + str(ROOT / 'sdk/include'), '-I' + str(m.root), *('-I' + str(p) for p in local_platform.headers(m.root)), str(probe), '-o', str(binary)]
+               '-I' + str(ROOT / 'sdk/include'), '-I' + str(m.root),
+               *('-I' + str(p) for p in local_platform.headers(m.root)),
+               str(probe), *map(str, machine_modules.sources(m)), '-o', str(binary)]
     result = subprocess.run(command, capture_output=True, text=True, timeout=300, creationflags=NO_WINDOW)
     require(result.returncode == 0, f'{m.id}: its own page does not compile with player.cpp, as the device unit '
             f'compiles it (display(DisplayState&, const State&, const player::Controls&, const draw::{input_type}&, Frame&)):\n'
