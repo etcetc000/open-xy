@@ -13,6 +13,7 @@ from .machines import tree
 from .migration_map import TABLE, rewrite
 
 CHECKS = {
+    'C++17 using declarations': r'\busing\s+(?:::)?opxy::',
     'enum buckets': r'>>\s*16.*>>\s*15|\bchoice\s*\(',
     'digit formatters': r"'0'\s*\+",
     'screen input': r'\b(?:AudioInput|TelemetryInput|EncoderInput|LevelInput|draw::Input|WithEncoderActivity|WithOutputLevels)\b',
@@ -25,7 +26,10 @@ CHECKS = {
 
 
 def sources(root, definition, apply):
-    labels = {label for p in definition['parameters'] for label in [p['label'], *p['mapping'].get('labels', [])] if label}
+    controls = definition['parameters'] + definition.get('shift', [])
+    labels = {label for p in controls for label in [p.get('label'), *p.get('mapping', {}).get('labels', [])] if label}
+    for model in definition.get('models', []):
+        labels.update([model['name'], *model['labels']])
     for file in tree(root):
         if file.suffix not in ('.cpp', '.h', '.hpp', '.cc', '.cxx', '.hxx') or any(
                 part.lower() in ('vendor', 'third_party', 'external') for part in file.relative_to(root).parts):

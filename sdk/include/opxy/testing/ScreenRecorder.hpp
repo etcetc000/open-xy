@@ -83,9 +83,11 @@ public:
             quoted(frame.header[i]);
         }
         write("],\"paths\":[");
-        for (u32 i = 0; i < Frame::path_count; ++i) {
-            comma(i);
-            path(frame.paths[i]);
+        if constexpr (Frame::path_count > 0) {
+            for (u32 i = 0; i < Frame::path_count; ++i) {
+                comma(i);
+                path(frame.paths[i]);
+            }
         }
         put(']');
         glyphs(frame);

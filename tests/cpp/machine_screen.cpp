@@ -6,6 +6,9 @@
 
 using namespace opxy;
 
+static draw::SampleOverview overview{};
+extern "C" const draw::SampleOverview* opxy_sample_overview() { return &overview; }
+
 enum class Id : u8 {
     First,
     Last = 7,
@@ -34,7 +37,8 @@ int main()
     raw.audio_count = 257;
     const auto next = detail::abi::screen<EffectScreenInput, 14>(raw, history);
     OPXY_REQUIRE(next.noteStarted() && !next.audio.requestReset() && next.audio.words.empty());
-    OPXY_REQUIRE(!detail::abi::screen<SampleScreenInput, 0>(raw, history).noteStarted());
+    const auto sample = detail::abi::screen<SampleScreenInput, 0>(raw, history);
+    OPXY_REQUIRE(!sample.noteStarted() && &sample.sampleOverview() == &overview);
     raw.track = 8;
     ++raw.note_serial;
     OPXY_REQUIRE(!detail::abi::screen<PlayerScreenInput, 0>(raw, history).noteStarted());

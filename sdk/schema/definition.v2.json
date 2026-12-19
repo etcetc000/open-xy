@@ -351,6 +351,9 @@
         "shift"
       ],
       "additionalProperties": false
+    },
+    "drumDefaults": {
+      "const": "custom"
     }
   },
   "required": [
@@ -702,11 +705,30 @@
       },
       "required": [
         "name",
-        "labels",
-        "count",
-        "defaults"
+        "count"
       ],
       "additionalProperties": false
+    }
+  },
+  "if": {
+    "required": [
+      "drumDefaults"
+    ]
+  },
+  "then": {
+    "required": [
+      "models"
+    ]
+  },
+  "else": {
+    "properties": {
+      "models": {
+        "items": {
+          "required": [
+            "defaults"
+          ]
+        }
+      }
     }
   }
 }

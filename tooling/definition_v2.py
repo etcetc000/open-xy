@@ -193,10 +193,13 @@ def validate(value, kind):
         control = value['resources'].get('trackControl')
         if isinstance(control, dict) and control.get('aux') in (['externalCv'], 'externalCv'):
             control['aux'] = list(AUX_TRACKS)
-    for key in ('models', 'savedOrder'):
+    for key in ('models', 'savedOrder', 'drumDefaults'):
         check(key not in value or value[key] is not None, '/' + key, 'null is invalid', 'Omit this field if unused')
     order = value.pop('savedOrder', None)
     models = value.pop('models', None)
+    defaults = value.pop('drumDefaults', None)
+    check(defaults is None or (defaults == 'custom' and models is not None), '/drumDefaults',
+          'invalid drum defaults', 'Use custom with models or omit this field')
     value.pop('$schema', None)
     legacy = dict(value, schema=1)
     legacy.pop('description', None)
@@ -211,12 +214,18 @@ def validate(value, kind):
     if models is not None:
         check(kind == 'drum' and isinstance(models, list) and len(models) == value['resources']['modelCount'],
               '/models', 'model count mismatch', 'Declare one entry per drum model')
+        if defaults == 'custom':
+            value['drumDefaults'] = defaults
         for i, model in enumerate(models):
-            check(isinstance(model, dict) and set(model) == {'name', 'count', 'labels', 'defaults'}
-                  and type(model['count']) is int and 1 <= model['count'] <= 8
-                  and all(isinstance(model[key], list) and len(model[key]) == model['count']
-                          for key in ('labels', 'defaults'))
-                  and all(type(n) is int and 0 <= n <= 127 for n in model['defaults']),
+            check(isinstance(model, dict) and {'name', 'count'} <= model.keys()
+                  and model.keys() <= {'name', 'count', 'labels', 'defaults'}
+                  and type(model['count']) is int and 1 <= model['count'] <= 8,
+                  f'/models/{i}', 'invalid drum model', 'Supply a name and a count from 1 to 8')
+            model.setdefault('labels', [p['label'] for p in value['parameters'][:model['count']]])
+            check(isinstance(model['labels'], list) and len(model['labels']) == model['count']
+                  and ((defaults == 'custom' and 'defaults' not in model)
+                       or (isinstance(model.get('defaults'), list) and len(model['defaults']) == model['count']
+                           and all(type(n) is int and 0 <= n <= 127 for n in model['defaults']))),
                   f'/models/{i}', 'invalid drum model', 'Match count to 1..8 labels and defaults in 0..127')
             for name in [model['name'], *model['labels']]:
                 try:

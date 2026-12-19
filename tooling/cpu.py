@@ -214,9 +214,10 @@ def block_cost(m, host_cxx, scratch):
         audio_storage = (f'    static volatile opxy::u32 audio_words[{audio}] = {{}}, audio_handshake[3] = {{}};\n'
                          f'    const opxy::AudioContext audio_context(14, audio_words, {audio}, {handshake});\n')
     else:
-        audio_storage = ('    static opxy::HostTelemetryBank<%s> audio;\n'
-                         '    const opxy::AudioContext audio_context = audio.context(0);\n' % contract) if audio else ''
-    audio_argument = ', audio_context' if audio else ''
+        audio_storage = f'    static opxy::HostTelemetryBank<{contract}> audio;\n' if audio else ''
+    audio_argument = ''
+    if audio:
+        audio_argument = ', audio_context' if m.kind == 'effect' else ', audio.context(0, b, true)'
     positions = [sweep(p) for p in parameters]
     counts = [len(values) for values in positions] + [0] * (8 - len(positions))
     # A synth's Shift row (SDK 1.13) renders as parameters 8..15, swept as the device

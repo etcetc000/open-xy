@@ -4,6 +4,7 @@
 #include <opxy/core/Span.hpp>
 #include <opxy/hardware/Track.hpp>
 #include <opxy/parameters/NormalizedValue.hpp>
+#include <opxy/sampling/SampleOverview.hpp>
 #include <opxy/ui/ScreenInput.hpp>
 
 namespace opxy {
@@ -221,6 +222,10 @@ struct SynthScreenInput final : ScreenInput {
 };
 /// Input for a sample engine.
 struct SampleScreenInput final : ScreenInput {
+    /// @brief Read the selected sample on the GUI thread.
+    /// @return A borrowed overview valid during this display callback.
+    const draw::SampleOverview& sampleOverview() const { return *opxy_sample_overview(); }
+
     using ScreenInput::ScreenInput;
 };
 /// Input for a send effect.

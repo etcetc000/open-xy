@@ -52,22 +52,28 @@ def array(values):
     return '{' + ', '.join(str(x) for x in values) + '}'
 
 
-def models(rows):
+def models(rows, custom_defaults=False):
     body = []
     for row in rows:
         body.append('{' + ', '.join([json.dumps(row['name']), str(row['count']),
-                    array(map(json.dumps, row['labels'])), array(row['defaults'])]) + '}')
-    return """
+                    array(map(json.dumps, row['labels'])), array(row.get('defaults', []))]) + '}')
+    result = """
 namespace params {
 struct Model { const char* name; opxy::u32 count; const char* labels[8]; opxy::u8 defaults[8]; };
 static constexpr Model kModels[] = """ + array(body) + """;
+inline const Model& modelAt(opxy::u32 index) {
+    return kModels[index < sizeof(kModels) / sizeof(kModels[0]) ? index : 0];
 }
-inline const char* model_name(opxy::u32 model) { return params::kModels[model].name; }
-inline opxy::u32 parameter_count(opxy::u32 model) { return params::kModels[model].count; }
+}
+inline const char* model_name(opxy::u32 model) { return params::modelAt(model).name; }
+inline opxy::u32 parameter_count(opxy::u32 model) { return params::modelAt(model).count; }
 inline const char* parameter_name(opxy::u32 model, opxy::u32 slot) {
-    return slot < parameter_count(model) ? params::kModels[model].labels[slot] : "";
+    return slot < parameter_count(model) ? params::modelAt(model).labels[slot] : "";
 }
-inline void drum_defaults(opxy::u32 key, opxy::u8* model, opxy::u8* words) {
+"""
+    if custom_defaults:
+        return result
+    return result + """inline void drum_defaults(opxy::u32 key, opxy::u8* model, opxy::u8* words) {
     *model = static_cast<opxy::u8>((key >= 53 ? key - 53 : 0) % """ + str(len(rows)) + """);
     for(unsigned i=0;i<8;++i) words[i]=params::kModels[*model].defaults[i];
 }
@@ -83,7 +89,7 @@ def header(definition, kind):
              '#include <opxy/parameters/caption.hpp>', '#include <opxy/ui/ExtendedFrame.hpp>',
              f'namespace {namespace} {{', 'namespace params {']
     fields, rows, functions = [], [], []
-    used = {'Id', 'Values', 'Table', 'Frame', 'Model', 'normalized', 'words', 'kTable', 'mapped'}
+    used = {'Id', 'Values', 'Table', 'Frame', 'Model', 'modelAt', 'normalized', 'words', 'kTable', 'mapped'}
     slots = list(definition['parameters'])
     if definition.get('shift'):
         slots += [None] * (8 - len(slots)) + definition['shift']
@@ -151,7 +157,7 @@ def header(definition, kind):
     if definition['resources'].get('display'):
         lines.append('using Frame = ' + player_frame(definition['resources']['display']) + ';')
     if 'models' in definition:
-        lines.append(models(definition['models']))
+        lines.append(models(definition['models'], definition.get('drumDefaults') == 'custom'))
     lines += [f'}} // namespace {namespace}', '']
     return '\n'.join(lines)
 

@@ -122,6 +122,10 @@ int main() {
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp); machine = write_fixture(folder / 'machine')
             out = folder / 'preview'; out.mkdir()
+            source = machine.root / 'engine.cpp'
+            source.write_text(source.read_text().replace(
+                'context.add_packed16(0, 0x01000001u);',
+                'if (context.frame_valid) context.add_packed16(0, 0x01000001u + context.frame_id);'))
             preview.compile_preview('clang++', machine.definition, out, machine.root)
             self.run_command(['node', ROOT / 'tools/check_display_extension.mjs', out / 'engine.wasm'])
 

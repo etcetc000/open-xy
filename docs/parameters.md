@@ -83,12 +83,17 @@ Use optional `description` strings on the definition or individual controls.
 `resources.trackControl.aux` accepts `"externalCv"` for the CV track.
 Keep preset defaults in `machine.json`.
 
-Kits can keep their hand-written callbacks. To generate them, declare one
-`models` entry per model with `name`, `count` (1 through 8), `labels` and
-`defaults` (one integer from 0 to 127 per label). Include the generated
-header from the kit's core header and remove the equivalent callbacks.
-Generated defaults cycle through the models starting with model zero on
-canonical key 53. Keep custom callbacks for other key assignments.
+Kits can keep their own callbacks. To generate model metadata, declare
+one `models` entry per model with `name` and `count` (1 through 8).
+Omit `labels` to reuse the first `count` parameter labels. Otherwise,
+supply one label per control. Include the generated header in the kit's
+core header and remove the equivalent callbacks.
+
+By default, supply `defaults` with one integer from 0 to 127 per control.
+The generated `drum_defaults` cycles through models from model zero on
+canonical key 53. To keep a custom key map, set `"drumDefaults":"custom"`
+at the top level and keep the kit's `drum_defaults` callback. In this
+mode, model `defaults` are optional and the callback sets all eight words.
 
 ## C++ access and drawing
 

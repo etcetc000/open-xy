@@ -251,10 +251,10 @@ the OP-XY's boot information holds for the unit, the same on every boot. A
 machine can derive per-unit values from them, such as a seed that makes each
 unit's instrument sound slightly different, and get the same values on every
 boot. It declares `"deviceIdentity": 1` in `resources` and includes
-[`opxy/testing/device_identity.hpp`](../sdk/include/opxy/testing/device_identity.hpp):
+[`opxy/system/device_identity.hpp`](../sdk/include/opxy/system/device_identity.hpp):
 
 ```cpp
-#include <opxy/testing/device_identity.hpp>
+#include <opxy/system/device_identity.hpp>
 
 opxy::u8 identity[opxy::device_identity_bytes];  // 18
 if (opxy::device_identity(identity, opxy::device_identity_bytes)) {

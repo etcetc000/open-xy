@@ -278,8 +278,10 @@ def companion(data, layout, previous=None, profile=None, kept=None, aux=None):
     sections = {}
     if previous and describes(previous, data):
         sections = {name: section for name, section in previous['sections'].items() if name != MACHINES}
+    # Match companion_row on the device. Players keep state in their own section.
+    numbers = check_layout_numbers(layout, 'the layout')
     sections[MACHINES] = {'version': MACHINES_VERSION, 'profile': profile or config()['id'],
-                          'machines': check_layout_numbers(layout, 'the layout')}
+                          'machines': {name: row for name, row in numbers.items() if 'player' not in row}}
     if kept or aux:
         sections[CONTROL] = {'version': CONTROL_VERSION}
     if kept:

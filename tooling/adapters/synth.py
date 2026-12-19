@@ -177,6 +177,7 @@ def audio_preview_values(definition, kind):
     if not count:
         return values
     exports = f'''opxy::u32 opxy_audio_words() {{ return {count}; }}
+void opxy_audio_frame(opxy::u32 frame) {{ audio_frame = frame; audio_frame_valid = true; }}
 void opxy_audio_track(opxy::u32 track) {{ audio_track = track < 8 ? track : 8; }}
 '''
     d = audio_telemetry.display(definition)
@@ -185,8 +186,8 @@ void opxy_audio_track(opxy::u32 track) {{ audio_track = track < 8 ? track : 8; }
     exports += render('audio_preview',
         CAPACITY=capacity,
         INT=int(reset)) + '\n'
-    return dict(AUDIO_STORAGE=f'#include <opxy/audio_transport.hpp>\nstatic {bank} sdk_audio;\nstatic opxy::u32 audio_track;\n',
-                AUDIO_CONTEXT='const opxy::AudioContext audio_context = sdk_audio.context(audio_track);\n    ',
+    return dict(AUDIO_STORAGE=f'#include <opxy/audio_transport.hpp>\nstatic {bank} sdk_audio;\nstatic opxy::u32 audio_track, audio_frame;\nstatic bool audio_frame_valid;\n',
+                AUDIO_CONTEXT='const opxy::AudioContext audio_context = sdk_audio.context(audio_track, audio_frame, audio_frame_valid);\n    ',
                 AUDIO_ARGUMENT=', audio_context', AUDIO_EXPORTS=exports)
 
 

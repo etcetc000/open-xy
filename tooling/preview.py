@@ -26,7 +26,7 @@ DISPLAY_EXPORTS = tuple('opxy_display_' + name for name in ('abi', 'state_bytes'
 # An extended display's: what its input appends, and the browser's control gestures.
 EXTENDED_EXPORTS = ('opxy_display_extension', 'opxy_display_audio_words', 'opxy_control_source', 'opxy_control_event')
 # A synth's audio snapshots (audioWords), and with the transport its handshake.
-AUDIO_EXPORTS = ('opxy_audio_words', 'opxy_audio_track', 'opxy_take_audio')
+AUDIO_EXPORTS = ('opxy_audio_words', 'opxy_audio_track', 'opxy_audio_frame', 'opxy_take_audio')
 TRANSPORT_EXPORTS = tuple('opxy_audio_' + name for name in ('capacity', 'sequence', 'requested', 'applied',
                                                             'reset_supported', 'reset'))
 # A drawing note player's page (adapters.generate_player_preview): its drawing transport, without a

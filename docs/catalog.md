@@ -6,6 +6,24 @@ the same collection. Check [feature stability and experimental opt-ins](features
 and [migration steps](migration/v1-to-v2.md) before submitting. Local platform
 extensions cannot enter a catalog build.
 
+## SDK 2 transition
+
+Use the date of the stable SDK 2.0 release for both deadlines. A beta or
+release candidate does not start the clock.
+
+| When | Catalog policy |
+| --- | --- |
+| Beta through release | SDK 1.x receives fixes only. Test the existing pins and a mixed collection. |
+| Three months after release | New or updated submissions must target SDK 2.x. Existing pins still build. |
+| Six months after release | End SDK 1.x support after maintainers migrate the remaining published machines. |
+
+Before the cutoff, identify each remaining 1.x machine and contact its
+maintainer. Follow the [migration guide](migration/v1-to-v2.md) for each
+port. Verify its saved controls, projects, presets, sound, display and CPU
+results before changing a pin. If a published machine still needs a port,
+keep the compatibility layer and report the blocker before removing support.
+
+
 Machines published from their own repositories reach the Open-XY builder
 through [`catalog/machines.json`](../catalog/machines.json). The catalog pins
 one tagged commit of each; nothing is copied into this repository. Each

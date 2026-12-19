@@ -11,6 +11,8 @@ int main()
     char small[16];
     testing::ScreenRecorder recording(bytes);
     testing::ScreenRecorder tiny(small);
+    static_assert(sizeof(Path<0>) == sizeof(u32));
+    OPXY_REQUIRE(recording.capture(Frame<0, 0, 1, 0, 1>{}));
     Frame<0, 1, 1, 1, 1> basic{};
     basic.nodes[0].x = -2147483647 - 1;
     basic.texts[0].chars[0] = '"';

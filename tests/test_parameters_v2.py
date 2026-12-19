@@ -102,6 +102,36 @@ class Captions(unittest.TestCase):
 
 
 class Upgrade(unittest.TestCase):
+    def test_custom_kit_keeps_per_key_assignment(self):
+        kit = definition_v2.upgrade(fixture('probekit21').definition)
+        kit['models'] = [dict(name=name, count=1) for name in ('Kick', 'Hat')]
+        with self.assertRaisesRegex(ValueError, '/models/0'):
+            definitions.validate_definition(kit, 'drum')
+        kit['drumDefaults'] = 'custom'
+        checked = definitions.validate_definition(kit, 'drum')
+        self.assertEqual(checked['models'][0]['labels'], [kit['parameters'][0]['label']])
+        with tempfile.TemporaryDirectory() as folder:
+            parameters.write(folder, checked, 'drum')
+            src = Path(folder) / 'custom.cpp'
+            src.write_text(f'#include <{parameters.include(checked)}>\n' + """
+namespace probekit21 {
+void drum_defaults(opxy::u32, opxy::u8* model, opxy::u8*) { *model = 1; }
+}
+int main() {
+    using namespace probekit21;
+    opxy::u8 index = 0;
+    drum_defaults(53, &index, nullptr);
+    return model_name(index)[0] != 'H' || model_name(255)[0] != 'K' ||
+           parameter_count(255) != 1 || parameter_name(255, 1)[0] != 0;
+}
+""", encoding='utf-8')
+            exe = src.with_suffix('.exe' if os.name == 'nt' else '')
+            run(*HOST, '-I', folder, src, '-o', exe)
+            run(exe)
+        for invalid in (dict(kit, drumDefaults=True), {k: v for k, v in kit.items() if k != 'models'}):
+            with self.assertRaisesRegex(ValueError, '/drumDefaults'):
+                definitions.validate_definition(invalid, 'drum')
+
     def test_large_enum_preview_keeps_labels_and_fits_with_artwork(self):
         from tooling.preview import MANIFEST_LIMIT, manifest_text, preview_definition
         source = deepcopy(fixture('probesynth').definition)

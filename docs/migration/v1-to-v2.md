@@ -42,6 +42,11 @@ upgrades the definition, refreshes the editor header and applies the
 includes and fully qualified names. It leaves macro bodies, quoted includes,
 bare names, vendor folders and DSP expressions for you. Check every review
 message. Source scanning is a heuristic and can also match comments.
+Review `using` declarations separately. C++17 cannot import a scoped enum
+value. Use the qualified name in each expression. Check scripts that write
+headers, panels and presets. In a schema 2 definition, read a choice's
+`label` field for text and its `id` field for identity. Regenerate the
+files and compare them with the originals.
 
 For just the definition use `sdk.py definition upgrade --machine .` from
 the SDK with the machine path substituted. For editor completion run
@@ -83,7 +88,10 @@ with `"sdk":"^2.0"` in the corresponding field. List only required
 [experimental features](../features.md) explicitly. For a legacy sample
 identity, select the matching `base` as described in the [sample guide](../machines/sample-engine.md).
 Never pick a new identity to silence a validator. Remove dependencies on
-private headers, platform symbols and legacy aliases.
+private headers, platform symbols and legacy aliases. For a synth or
+effect, remove the legacy `identity` field. Keep its ID and saved layout.
+If the machine reads device identity at runtime, include
+`<opxy/system/device_identity.hpp>`. The testing header supplies a double.
 
 ### Screens and controls
 
@@ -95,7 +103,8 @@ for the visible encoder and `input.slots[i]` with `input.normalized(params::Id::
 for a saved control. Replace `input.shown[i]` with `input.shown(i)` and
 `input.reduced_motion` with `input.reducedMotion()`. Read `input.audio.words`,
 `input.encoders` and `input.levels` instead of layering input templates.
-An absent held-note reading differs from a count of zero.
+Check `input.heldNotes()` and `input.ampEnvelope()` before reading their
+values. An absent held-note reading differs from a count of zero.
 
 ```cpp
 // Before
@@ -110,7 +119,27 @@ replace the title array and `page_header(...)` call with the generated
 `Frame` alias and `opxy::ui::ParameterHeader<params::kTable>(state.header).draw(input, frame, firstNode)`.
 Keep the same SVG node order and reset the header with the display state.
 Use `setCaption` before drawing for special units only. A stock caption now
-prints two digits from 00 to 99. Compare artwork and text separately.
+prints two digits from 00 to 99. Keep a custom caption if the screen
+shows a different scale, such as 0 to 127. For dynamic titles, use
+`draw::page_header` with `params::kTable[id].label` or a generated choice.
+Compare artwork and text separately.
+
+For a direct host test, keep the raw snapshot alive for the whole call.
+
+```cpp
+opxy::draw::Input raw{};
+raw.slots[0] = 0x40000000;
+const opxy::SynthScreenInput input{raw, false, {}, {}, {}};
+display(state, input, frame);
+```
+
+Set the second argument to `true` only for a new note. Populate the last
+three arguments for audio, encoder or level telemetry. Use
+`opxy::testing::setSynthShiftRow(track, row)` for a synth with Shift.
+For standalone tools, generate the editor header first. Compile as C++17
+with `-DOPXY_SDK_V2 -I../open-xy/sdk/include -I.opxy/generated -I.` from
+the machine folder. Link `../open-xy/sdk/host/display_doubles.cpp` for
+display services. Keep the machine's own required sources and flags.
 
 ### Player pages and state
 
@@ -122,7 +151,20 @@ layout macros. Zero can be a valid reading. Preserve resource declarations
 and [lifecycle and project callbacks](../player-lifecycle.md). On a standard
 page, remove the loop that formats all eight values. Write only overrides
 such as `opxy::draw::copy(page.values[0], sizeof(page.values[0]), "Hold")`.
-Keep existing artwork bindings.
+Keep existing artwork bindings. In a direct callback test, prefill each
+standard value before calling the override.
+
+```cpp
+opxy::parameters::caption(params::kTable[i], controls.value[i],
+                          page.values[i], sizeof(page.values[i]));
+```
+
+A player stores main and Shift values in separate arrays. For Shift index
+`i`, use `params::kTable[8 + i]` with `controls.shift_value[i]`.
+Never read a Shift getter through `params::Values{controls.value}`.
+For a contiguous test fixture, put the Shift values at index 8.
+The generated choice getter uses the upper 15 bits. Keep a full-word
+threshold if its boundary differs from that rule.
 
 ### Track control
 
@@ -138,7 +180,8 @@ overlay.add(target, TrackParameter::FilterCutoff, value);
 The value is still a signed word. Check the boolean returned by `store`.
 For variable track numbers check `InstrumentTrack::fromNumber` before use.
 Panel numbering starts at one. Confirm a raw word in the [hardware tables](../hardware/README.md)
-before naming it.
+before naming it. Read each track parameter with `input.value(track, word)`.
+A track snapshot does not contain a contiguous machine control array.
 
 ### Effects, samples and kits
 
@@ -150,11 +193,16 @@ before naming it.
 - **Samples**
   Replace `opxy::prepare_running` with
   `opxy::PrepareStatus::prepare_running` and qualify done and failure too.
+  Use `input.sampleOverview()` only in the display callback. Set the host
+  fixture with `opxy::testing::setSampleOverview(overview)`.
   Test replacement during analysis, stereo regions and saved pad settings.
 - **Kits**
   Replace `parameterEdit` and `edit_parameter` with `modelEdit`
   and `edit_model_parameter`. Return `model * 128 + newValue` instead of
   the value alone. Verify each model, level, choke group and key after reload.
+  For custom key assignments, declare `"drumDefaults":"custom"` with
+  [`models`](../parameters.md) and keep `drum_defaults`. Remove the old
+  model name, parameter name and count callbacks.
   For timing, [pin the model and level](../profiling.md#comparing-physical-cpu-captures).
 
 ## 5. Review suggestions by hand

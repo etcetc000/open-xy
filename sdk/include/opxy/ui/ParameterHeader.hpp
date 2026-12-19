@@ -104,6 +104,12 @@ private:
         const char* titles[8] = {"", "", "", "", "", "", "", ""};
         char values[8][draw::header_capacity] = {};
         u8 slots[2][4] = {{0, 1, 2, 3}, {0, 1, 2, 3}};
+        if (offset == 8) {
+            // An absent Shift slot is blank. Main controls can repeat across pages.
+            for (u32 i = 0; i < 4; ++i) {
+                slots[1][i] = static_cast<u8>(4 + i);
+            }
+        }
         for (u32 i = 0; i < 8 && i + offset < Parameters.kCount; ++i) {
             const auto& p = Parameters[i + offset];
             titles[i] = p.label;

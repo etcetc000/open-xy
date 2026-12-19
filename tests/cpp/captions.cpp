@@ -12,9 +12,15 @@ bool same(const char* a, const char* b)
     return *a == *b;
 }
 constexpr opxy::parameters::Table<9, 4> kTable{};
+constexpr auto paged = [] {
+    opxy::parameters::Table<9, 8> table{};
+    table.entries[8].label = "Rate";
+    return table;
+}();
 struct Shift {
     bool held;
     opxy::i32 values[8];
+    unsigned line = 0;
 };
 } // namespace
 int main()
@@ -48,5 +54,11 @@ int main()
     OPXY_REQUIRE(same(frame.header[0], "00") && same(frame.header[1], "Alt"));
     header.draw(input, frame, 0, Shift{true, {0x7fffffff}});
     OPXY_REQUIRE(same(frame.header[0], "99") && same(frame.header[1], ""));
+    opxy::draw::Frame<0, 0, 8, 16, 16> page{};
+    opxy::ui::ParameterHeader<paged> pages(state);
+    pages.draw(input, page, 0, Shift{true, {0x7fffffff}, 1});
+    OPXY_REQUIRE(same(page.header[0], "") && same(page.header[3], ""));
+    pages.draw(input, page, 0, Shift{true, {0x7fffffff}, 0});
+    OPXY_REQUIRE(same(page.header[0], "99") && same(page.header[1], ""));
     return 0;
 }

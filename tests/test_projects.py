@@ -36,6 +36,17 @@ class Companions(unittest.TestCase):
         self.assertEqual(saved_numbers(document, PROJECT), SAVED)
         self.assertEqual(document['sections'][MACHINES]['profile'], config()['id'])
 
+    def test_player_layout_keeps_separate_player_state(self):
+        layout = dict(SAVED, sequencer={'player': 21, 'page': 201})
+        previous = parse(companion(PROJECT, SAVED))
+        tracks = {'0': {'player': 'sequencer', 'state': 'AQID'}}
+        previous['sections'][projects.PLAYERS] = {'version': 1, 'tracks': tracks}
+        saved = parse(companion(PROJECT, layout, previous))
+        self.assertEqual(saved_numbers(saved, PROJECT), SAVED)
+        self.assertEqual(projects.player_states(saved, PROJECT), {0: ('sequencer', bytes([1, 2, 3]))})
+        with self.assertRaisesRegex(ValueError, 'invalid numbers'):
+            companion(PROJECT, dict(SAVED, sequencer={'player': 21}))
+
     def test_writers_emit_one_canonical_form(self):
         raw = companion(PROJECT, SAVED)
         self.assertEqual(raw, companion(PROJECT, dict(reversed(SAVED.items()))))

@@ -66,6 +66,9 @@ class MachineBoundary(unittest.TestCase):
         for symbol in (name, 'unsigned short const *const ' + name, '?sine_q10@draw@opxy@@3QBGB'):
             self.assertEqual(boundary.host_tables([symbol]), [str(ROOT / 'sdk/src/sine_q10.cpp')])
         self.assertEqual(boundary.host_tables(['other::' + name]), [])
+        note = 'char const (*const opxy::text::note_names)[12][3]'
+        self.assertEqual(boundary.host_tables([note]), [str(ROOT / 'sdk/src/note_names.cpp')])
+        self.assertEqual(boundary.host_tables([note.replace('opxy', 'other::opxy')]), [])
         with self.assertRaisesRegex(ValueError, 'private SDK symbol'):
             boundary.check_symbols('demo', ['?turn@platform@opxy@@YAHXZ'])
 

@@ -143,9 +143,9 @@ See [the two-page example](../sdk/templates/synth-eight/display.cpp.in).
 ### Sample overview
 
 A sample engine's [own screen](machines/sample-engine.md#own-screen) can draw its sample.
-[sample_overview.hpp](../sdk/include/opxy/sampling/SampleOverview.hpp) gives display
-code `opxy_sample_overview()`, never null: the selected track's sample as the
-engine plays it.
+Use `input.sampleOverview()` to read the selected track's
+[waveform and markers](../sdk/include/opxy/sampling/SampleOverview.hpp).
+The reference is valid only during this display callback.
 
 | Field | Contract |
 | --- | --- |

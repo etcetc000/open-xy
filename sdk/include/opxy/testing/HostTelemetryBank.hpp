@@ -21,13 +21,15 @@ template <u32 Words, u32 Mode, bool Reset, u32 Prefix = 1> struct HostTelemetryB
         commands; ///< Ordered geometry operations starting with a move.
     /// @brief Bind a test render to the specified track's publication bank.
     /// @param track Track receiving this operation.
+    /// @param frame Host audio block shared by all active voices.
+    /// @param valid True when the host supplies a block index.
     /// @return Borrowed producer view, disabled for a track outside the bank.
-    AudioContext context(u32 track)
+    AudioContext context(u32 track, u32 frame = 0, bool valid = false)
     {
         return track < 8
                    ? AudioContext(track, words[track], Words, Reset ? &requested[track] : nullptr,
                                   Reset ? &applied[track] : nullptr,
-                                  Reset ? &targets[track] : nullptr)
+                                  Reset ? &targets[track] : nullptr, frame, valid)
                    : AudioContext(8, nullptr, 0);
     }
     /// @brief Submit a host-side reset and return zero when rejected.

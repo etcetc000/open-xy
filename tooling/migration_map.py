@@ -50,6 +50,9 @@ def rewrite(text):
                     return include[1] + TABLE['headers'][key] + include[3]
         if match['symbol']:
             key = token.removeprefix('::')
+            # Importing a scoped enumerator in a using-declaration needs C++20.
+            if key in TABLE['symbols'] and re.search(r'\busing\s*$', text[:match.start()]):
+                return token
             if key in TABLE['symbols']:
                 return token[:-len(key)] + TABLE['symbols'][key]
         return token
