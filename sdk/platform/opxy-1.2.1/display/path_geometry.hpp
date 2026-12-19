@@ -75,7 +75,7 @@ inline u32 path_coordinates(PathCommand* commands, const draw::QuadraticPath<Com
     for (u32 i = 0; i < path.count; ++i) {
         const draw::QuadraticCommand& source = path.commands[i];
         PathCommand& destination = commands[i];
-        const bool quadratic = source.kind == draw::quadratic_to;
+        const bool quadratic = source.kind == draw::PathVerb::quadratic_to;
         destination.x = quadratic ? source.control.x : source.end.x;
         destination.y = quadratic ? source.control.y : source.end.y;
         destination.control_x = quadratic ? source.end.x : 0;

@@ -23,7 +23,16 @@ const i32 hidden_x = node_right, hidden_y = node_bottom;
 const u32 text_capacity = 24, header_capacity = 8;
 // The rgba_* paints and hidden belong to extended frames only (see "Extended
 // drawing" below); a Frame refuses them.
+#if defined(OPXY_SDK_V2)
+inline namespace v2 {
+#else
+inline namespace v1 {
+#endif
+#if defined(OPXY_SDK_V2)
+enum class Paint : u32 {
+#else
 enum Paint : u32 {
+#endif
     keep = 0,
     stroke = 1,
     fill_and_stroke = 2,
@@ -76,5 +85,6 @@ template <u32 Paths, u32 Points, u32 Nodes, u32 Texts, u32 Palette> struct Frame
     char header[page_controls][header_capacity];
 };
 static_assert(sizeof(Node) == 28 && sizeof(Text) == 36, "Drawing frame layout (display.mjs)");
+} // inline namespace
 } // namespace draw
 } // namespace opxy

@@ -90,7 +90,7 @@ opxy::u32 @PREFIX@_prepare_begin(const opxy::SampleView* sample, opxy::u32* stor
     return @NAMESPACE@::prepare_begin(preparation, *sample, storage, words);
 }
 opxy::u32 @PREFIX@_prepare_step(opxy::u32 frames, opxy::u32* cursor) {
-    return @NAMESPACE@::prepare_step(preparation, frames, *cursor);
+    return static_cast<opxy::u32>(@NAMESPACE@::prepare_step(preparation, frames, *cursor));
 }
 opxy::u32 @PREFIX@_prepared(opxy::SampleAnalysis* out) { return @NAMESPACE@::prepared(preparation, *out); }
 #endif

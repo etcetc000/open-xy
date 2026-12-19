@@ -84,3 +84,7 @@ static_assert(
     "Drawing input layout (display.mjs)");
 } // namespace draw
 } // namespace opxy
+
+#if defined(OPXY_SDK_V2)
+#include <opxy/ui/MachineScreen.hpp>
+#endif

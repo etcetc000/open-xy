@@ -94,7 +94,7 @@ def run_check(script, *arguments):
 
 def link_machine(compiler, out, units, paths, exports, machine, defines=()):
     from . import machine_modules
-    if getattr(machine, 'sdk', (1,))[0] == 2:
+    if getattr(machine, 'sdk', (1,))[0] == 2 and machine.kind != 'player':
         defines = (*defines, '-DOPXY_SDK_V2=1')
     link_wasm(compiler, out, [*units, *machine_modules.sources(machine)], paths, exports,
               (*defines, *machine_modules.flags(machine)))
@@ -107,7 +107,7 @@ def compile_preview(compiler, definition, out, root, sources=(), includes=(), *,
     generated = parameter_paths(out, definition, kind)
     units = [generate_voice_preview(out, definition, kind=kind), *(root / s for s in sources),
              ROOT / 'sdk/platform/blackfin/memory.cpp', *float_maths(definition)]
-    generate_display(out, definition=definition, kind=kind)
+    generate_display(out, definition=definition, kind=kind, machine=machine)
     display = definition.get('resources', {}).get('display', {})
     extended = extended_display(display)
     units += [out / 'display_binding.cpp',
@@ -148,7 +148,7 @@ def compile_effect_preview(compiler, m, out):
              ROOT / 'sdk/platform/blackfin/memory.cpp', *float_maths(definition)]
     display = definition['resources'].get('display')
     if display:
-        generate_display(out, definition=definition, kind='effect')
+        generate_display(out, definition=definition, kind='effect', machine=m)
         units += [out / 'display_binding.cpp',
                   ROOT / ('sdk/host/display_preview_extended.cpp' if extended_display(display) else 'sdk/host/display_preview.cpp')]
     paths = [ROOT / 'sdk/include', ROOT / 'sdk/platform/blackfin/freestanding', *generated, m.root,

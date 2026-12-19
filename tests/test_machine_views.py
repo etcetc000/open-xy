@@ -1,0 +1,49 @@
+"""Use the same callback types in real device wrappers and browser previews."""
+import json
+from pathlib import Path
+import sys
+import shutil
+import tempfile
+import unittest
+
+from test_cpp_modules import PREVIEW
+from tooling import native, preview
+from test_service_links import TOOLS, run
+from v2_fixtures import FOLDER, PORTS, port
+
+
+class MachineViews(unittest.TestCase):
+    @unittest.skipUnless(shutil.which(PREVIEW), 'WebAssembly compiler required')
+    def test_every_kind(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            for name in PORTS:
+                with self.subTest(machine=name):
+                    machine = port(root, name)
+                    self.assertEqual(machine.sdk, (2, 0))
+                    self.assertIn('-DOPXY_SDK_V2=1', native.own_unit_defines(machine))
+                    out = root / ('out-' + name)
+                    out.mkdir()
+                    if machine.kind == 'player':
+                        preview.compile_player_preview(PREVIEW, machine, out)
+                    elif machine.kind == 'effect':
+                        preview.compile_effect_preview(PREVIEW, machine, out)
+                    elif machine.kind != 'sample':
+                        preview.compile_preview(PREVIEW, machine.definition, out, machine.root, machine.sources,
+                                                machine.includes, kind=machine.kind, machine=machine)
+                    else:
+                        self.assertEqual(machine.kind, 'sample')
+
+    @unittest.skipUnless(TOOLS.is_dir(), 'Blackfin compiler required')
+    def test_both_contracts_link_in_one_module(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            v2 = [port(root, name) for name in PORTS]
+            v1 = ['probesynth', 'probefx', 'probepads', 'probekit16', 'probesample']
+            paths = [m.root for m in v2] + [FOLDER / name for name in v1]
+            out = root / 'native'
+            result = run([sys.executable, 'sdk.py', 'compile', '--toolchain', TOOLS, '--compiler', TOOLS.parent,
+                          '--profiling', 'off', '--out', out, *(arg for p in paths for arg in ('--machine', p))])
+            self.assertEqual(result.returncode, 0, result.stdout[-1000:] + result.stderr[-3000:])
+            report = json.loads((out / 'compile-report.json').read_text(encoding='utf-8'))
+            self.assertCountEqual(report['linked'], [m.id for m in v2] + v1)

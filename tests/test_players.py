@@ -989,7 +989,7 @@ class PlayerLifecycle(unittest.TestCase):
             start = text.index(name + ':\n')
             return text[start:text.index('.size ' + name, start)].replace(name, 'HANDLER').splitlines()
         hooks = (PLATFORM / 'player/player_hooks.s').read_text(encoding='utf-8')
-        life_hooks = (PLATFORM / 'player/player_lifecycle_hooks.s').read_text(encoding='utf-8')
+        life_hooks = (PLATFORM / 'player/lifecycle/player_lifecycle_hooks.s').read_text(encoding='utf-8')
         for own, entry, own_call, call in (('extensions_player_build', 'sdk_life_player_build', 'sdk_player_build', 'sdk_life_build'),
                                            ('extensions_player_turn', 'sdk_life_player_turn', 'sdk_player_turn', 'sdk_life_turn')):
             stock, mine = body(hooks, own), body(life_hooks, entry)
@@ -1175,7 +1175,7 @@ class PlayerLifecycle(unittest.TestCase):
     def test_the_service_keeps_states_and_saves_the_shift_row(self):
         folder = self.root / 'service'
         folder.mkdir()
-        (folder / 'lifecycle_under_test.cpp').write_bytes((PLATFORM / 'player/player_lifecycle.cpp').read_bytes())
+        (folder / 'lifecycle_under_test.cpp').write_bytes((PLATFORM / 'player/lifecycle/player_lifecycle.cpp').read_bytes())
         (folder / 'stock.hpp').write_text(SERVICE_STOCK, encoding='utf-8')
         (folder / 'machine_record.hpp').write_text('#pragma once\nvoid sdk_machine_tables();\n', encoding='utf-8')
         binary = folder / ('service.exe' if os.name == 'nt' else 'service')
@@ -1199,7 +1199,7 @@ class PlayerLifecycle(unittest.TestCase):
         unit = native.adapter_source(folder, replace(player, display='stock'), 'player_object', False, ())
         adapter, service = folder / 'adapter.o', folder / 'service.o'
         native.compile_cxx(compiler, assembler, unit, adapter, native.includes(player), native.own_unit_defines(player))
-        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player/player_lifecycle.cpp', service, native.includes())
+        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player/lifecycle/player_lifecycle.cpp', service, native.includes())
         for obj in (adapter, service):
             obj.write_bytes(native.normalize_object(obj.read_bytes()))
         result = subprocess.run([str(linker), '-r', str(adapter), str(service), '-o', str(folder / 'tap.o')],
@@ -1215,7 +1215,7 @@ class PlayerLifecycle(unittest.TestCase):
         folder.mkdir()
         source = native.adapter_source(folder, replace(life, display='stock'), 'player_object', False, ())
         native.compile_cxx(compiler, assembler, source, folder / 'adapter.o', native.includes(life), native.own_unit_defines(life))
-        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player/player_lifecycle.cpp', folder / 'service.o',
+        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player/lifecycle/player_lifecycle.cpp', folder / 'service.o',
                            native.includes())
         for name in ('adapter.o', 'service.o'):
             self.assertGreater((folder / name).stat().st_size, 0)
@@ -1523,7 +1523,7 @@ class PlayerProjectStateDeclaration(unittest.TestCase):
             folder.mkdir()
             source = native.adapter_source(folder, replace(m, display='stock'), 'player_object', False, ())
             native.compile_cxx(compiler, assembler, source, folder / 'adapter.o', native.includes(m), native.own_unit_defines(m))
-            native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player/player_project.cpp', folder / 'service.o',
+            native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player/lifecycle/player_project.cpp', folder / 'service.o',
                                native.includes(), native.project_state_sizes([m]))
             return tuple(object_memory((folder / name).read_bytes())[1] for name in ('adapter.o', 'service.o'))
         def adapter_and_service_state(_test, _compiler, folder, m, _machines):
@@ -1627,7 +1627,7 @@ int main() {
         # With a player declaring more room (projectStateBytes, SDK 1.44).
         resources = dict(saved.definition['resources'], projectStateBytes=2048)
         roomy = replace(saved, definition={**saved.definition, 'resources': resources})
-        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player/player_project.cpp', folder / 'player_room.o',
+        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player/lifecycle/player_project.cpp', folder / 'player_room.o',
                            native.includes(), native.project_state_sizes([roomy]))
         # With a player declaring extra state (stateExtraBytes) and a big room: its adapter (the banks,
         # the buffers and state_extra) and the service listing it.
@@ -1641,7 +1641,7 @@ int main() {
         (folder / 'extra' / 'other.cpp').write_text('#include "opxy/player.hpp"\nint other_unit() { return 1; }\n', encoding='utf-8')
         native.compile_cxx(compiler, assembler, folder / 'extra' / 'other.cpp', folder / 'other_extra.o', native.includes(extra),
                            native.own_unit_defines(extra))
-        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player/player_project.cpp', folder / 'player_extra.o',
+        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player/lifecycle/player_project.cpp', folder / 'player_extra.o',
                            native.includes(), native.project_state_sizes([extra]))
         for name in ('adapter.o', 'player_project.o', 'player_room.o', 'player_lifecycle.o', 'project_companion.o',
                      'adapter_extra.o', 'player_extra.o'):
@@ -1841,7 +1841,7 @@ class PlayerGlobalState(unittest.TestCase):
         folder.mkdir()
         source = native.adapter_source(folder, replace(mine, display='stock'), 'player_object', False, ())
         native.compile_cxx(compiler, assembler, source, folder / 'adapter.o', native.includes(mine), native.own_unit_defines(mine))
-        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player/player_global.cpp', folder / 'player_global.o',
+        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player/lifecycle/player_global.cpp', folder / 'player_global.o',
                            native.includes())
         self.assertGreater((folder / 'player_global.o').stat().st_size, 0)
 

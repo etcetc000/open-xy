@@ -6,7 +6,7 @@
 #include "registration.hpp"
 #include "display.cpp"
 @INCLUDES@#include "screen_player_drawing.hpp"
-namespace {
+@HISTORY@namespace {
 struct Page {
     typedef @NAMESPACE@::DisplayState DisplayState;
     typedef @FRAME@ Frame;
@@ -22,7 +22,7 @@ struct Page {
     static opxy::player::Controls controls(void* object) { return OPXY_PLAYER_CONTROLS(object); }
     static void bind(Retained::Object* object) { @BIND@ }
     static void reset(DisplayState& display, Frame& frame) {
-        @NAMESPACE@::display_reset(display);
+        @RESET_HISTORY@@NAMESPACE@::display_reset(display);
         for (opxy::u32 i = 0; i < Frame::path_count; ++i) frame.paths[i].key = 0;
     }
     // The encoders' activity, read once a frame when the display declares it.
@@ -31,7 +31,7 @@ struct Page {
     // while the sequencer may be changing it, as player::display's is.
     static void render(void* object, DisplayState& display, const opxy::player::Controls& controls,
                        const Input& input, Frame& frame) {
-        @NAMESPACE@::display(display, static_cast<const State&>(state(object)), controls, input, frame);
+        @NAMESPACE@::display(display, static_cast<const State&>(state(object)), controls, @SCREEN@, frame);
     }
 };
 static_assert(sizeof(Page::DisplayState) == @STATE_BYTES@, "Declared display size differs from C++ type");

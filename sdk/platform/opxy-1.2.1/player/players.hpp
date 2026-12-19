@@ -141,7 +141,7 @@ static inline void own_base_controls(void* object, void* into) { player_base_con
 opxy::player::Controls player_controls(void* object);
 #endif
 #endif
-#if OPXY_PLAYER_BUTTONS || OPXY_PLAYER_TURNS || OPXY_PLAYER_NOTE_SOURCE
+#if defined(OPXY_SDK_V2) || OPXY_PLAYER_BUTTONS || OPXY_PLAYER_TURNS || OPXY_PLAYER_NOTE_SOURCE
 // SDK 1.39: a player declaring resources.shiftButtons compiles its own units with
 // OPXY_PLAYER_BUTTONS (tooling/native.py), SDK 1.44: one declaring
 // resources.encoderTurns with OPXY_PLAYER_TURNS, and SDK 1.46: one declaring
@@ -151,7 +151,11 @@ opxy::player::Controls player_controls(void* object);
 // after the input (players.cpp's turn entry counts them), then the note source, which
 // is OtherNote here and the press's own in press (player_object.cpp.in).
 static inline opxy::player::Controls controls_with_presses(void* object) {
+#if defined(OPXY_SDK_V2)
+    opxy::player::Controls controls{};
+#else
     opxy::player::Controls controls;
+#endif
     own_base_controls(object, &controls);
 #if OPXY_PLAYER_BUTTONS
     const volatile PlayerInput* input = player_input(object);
@@ -166,7 +170,7 @@ static inline opxy::player::Controls controls_with_presses(void* object) {
     }
 #endif
 #if OPXY_PLAYER_NOTE_SOURCE
-    controls.note_source = opxy::player::OtherNote;
+    controls.note_source = opxy::player::NoteSource::OtherNote;
 #endif
     return controls;
 }
@@ -175,7 +179,7 @@ static inline opxy::player::Controls controls_with_presses(void* object) {
 // with the key `root`; drops the plan when the object already holds eight.
 void play_plan(void* object, u32 root, const opxy::player::Plan& plan);
 // Changes an existing root only; a stale update cannot revive a released key.
-void update_plan(void* object, const opxy::player::Update& update);
+void update_plan(void* object, const opxy::player::v1::Update& update);
 // GUI snapshot of notes stock has emitted and still holds.
 void player_output(void* object, opxy::player::Display& display);
 // Track mute, on the sequencer right before stock's step: while the object's track is muted in
@@ -199,7 +203,7 @@ extern "C" volatile u8 sdk_player_note_source __asm__("sdk_player_note_source");
 // kept in its chord record's spare byte (PlayerTone::unused[0], which stock never reads),
 // so it moves with the tone when stock compacts the records.
 void tone_play(void* object, u32 root, const opxy::player::Plan& plan);
-void tone_update(void* object, const opxy::player::Update& update);
+void tone_update(void* object, const opxy::player::v1::Update& update);
 // Stock's step of the object (kMaestroStep), during which the service's start hook reads
 // the offset of each tone the step starts; no other object's tones are read.
 void tone_step(void* object);

@@ -11,6 +11,11 @@ namespace draw {
 // An affine node carries a whole 2 x 3 matrix, Q10, as SVG matrix(a,b,c,d,x,y):
 // non-uniform scale, shear and reflection. With rgba, shade is a packed colour
 // (color()); with a palette, a palette entry as for Node.
+#if defined(OPXY_SDK_V2)
+inline namespace v2 {
+#else
+inline namespace v1 {
+#endif
 struct AffineNode {
     i32 a, b, c, d, x, y;
     u32 shade;
@@ -21,7 +26,11 @@ struct Matrix {
 };
 // A quadratic path is a command stream: a move, then lines and quadratic
 // curves; the first count of its reserved commands are drawn.
+#if defined(OPXY_SDK_V2)
+enum class PathVerb : u32 {
+#else
 enum PathVerb : u32 {
+#endif
     move_to = 1,
     line_to = 2,
     quadratic_to = 3,
@@ -151,5 +160,6 @@ template <class Base, u32 Instances, u32 Definitions, u32 Start> struct GlyphFra
     char header[page_controls][header_capacity];
     u32 glyphs[Instances];
 };
+} // inline namespace
 } // namespace draw
 } // namespace opxy

@@ -1,4 +1,5 @@
 #pragma once
+#include <opxy/hardware/Track.hpp>
 #include <opxy/ui/drawing.hpp>
 
 namespace opxy {
@@ -26,6 +27,12 @@ struct ShiftRow {
 
 namespace opxy {
 namespace draw {
+/// Read a synth Shift row by instrument button, only during display rendering.
+inline const ShiftRow& shift_row(hardware::InstrumentTrack track)
+{
+    return *opxy_synth_shift(track.number() - 1);
+}
+
 inline const ShiftRow& shift_row(const Input& input)
 {
     return *opxy_synth_shift(input.track);

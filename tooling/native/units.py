@@ -227,7 +227,12 @@ def controls_defines(m):
     stateExtraBytes (adapters.player_state_extra, SDK 1.44); Controls.note_source for one declaring
     noteSource and Plan.offset for one declaring tonePitch (adapters.player_note_source,
     player_tone_pitch, SDK 1.46); none otherwise."""
-    return (((PLAYER_INSTRUMENT_DEFINE,) if player_instrument(m) else ()) +
+    contract = ()
+    if getattr(m, 'sdk', (1,))[0] == 2:
+        features = (int(player_instrument(m)) | (bool(player_buttons(m)) << 1) |
+                    (bool(player_turns(m)) << 2) | (bool(player_note_source(m)) << 3))
+        contract = ('-DOPXY_SDK_V2=1', f'-DOPXY_PLAYER_FEATURES={features}')
+    return contract + (((PLAYER_INSTRUMENT_DEFINE,) if player_instrument(m) else ()) +
             ((PLAYER_BUTTONS_DEFINE,) if player_buttons(m) else ()) +
             ((PLAYER_TURNS_DEFINE,) if player_turns(m) else ()) +
             ((PLAYER_NOTE_SOURCE_DEFINE,) if player_note_source(m) else ()) +
@@ -257,8 +262,7 @@ def own_unit_defines(m):
     from ..definitions import PROJECT_STATE_DEFAULT
     room = (PROJECT_ROOM_DEFINE + str(player_project_bytes(m)),) if player_project_bytes(m) > PROJECT_STATE_DEFAULT else ()
     from ..machine_modules import flags
-    contract = ('-DOPXY_SDK_V2=1',) if getattr(m, 'sdk', (1,))[0] == 2 else ()
-    return contract + controls_defines(m) + lifecycle + saved + loops + stored + after + room + tuple(flags(m))
+    return controls_defines(m) + lifecycle + saved + loops + stored + after + room + tuple(flags(m))
 
 
 def sdk_defines(machines):
@@ -592,7 +596,7 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
         if step == 'output_slack' and LATE_BLOCKS in services:
             return 'cxx', TEMPLATES + 'runtime/output_slack.cpp', includes(), (*defines, LATE_BLOCKS_DEFINE)
         if step == 'player_project' and project_state_sizes(machines):
-            return 'cxx', TEMPLATES + 'player/player_project.cpp', includes(), (*defines, *project_state_sizes(machines))
+            return 'cxx', TEMPLATES + 'player/lifecycle/player_project.cpp', includes(), (*defines, *project_state_sizes(machines))
         if step == 'l2_loader' and data:
             return 'cxx', str(l2_data_unit(folder, machines)), includes(), (
                 *defines, L2_WIDE_DEFINE, *((L2_PLACEMENT_DEFINE,) if mix else ()), *data)

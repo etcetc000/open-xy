@@ -455,12 +455,12 @@ def append_callback(path, m):
     static {m.id}::Preparation preparation;
     preparation = {m.id}::Preparation();
     if (!{m.id}::prepare_begin(preparation, sample, static_cast<u32*>(analysis_memory.data), words)) return stats;
-    PrepareStatus status = prepare_running;
+    PrepareStatus status = PrepareStatus::prepare_running;
     u32 cursor = 0;
-    for (u32 pass = 0; pass < 4096 && status == prepare_running; ++pass)
+    for (u32 pass = 0; pass < 4096 && status == PrepareStatus::prepare_running; ++pass)
         status = {m.id}::prepare_step(preparation, 1024, cursor);
     SampleAnalysis completed{{}};
-    if (status != prepare_done || !{m.id}::prepared(preparation, completed)) return stats;
+    if (status != PrepareStatus::prepare_done || !{m.id}::prepared(preparation, completed)) return stats;
     if (completed.words != analysis_memory.data || completed.word_count > words ||
         completed.sample.data != data || completed.sample.frames != sample_frames) return stats;
     analysis = &completed;"""

@@ -206,3 +206,7 @@ inline void play(Overlay& overlay, u32 track, u32 pitch, u32 velocity, u32 lengt
 }
 } // namespace control
 } // namespace opxy
+
+#if defined(OPXY_SDK_V2)
+#include <opxy/track_control/Views.hpp>
+#endif
