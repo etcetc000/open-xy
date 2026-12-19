@@ -71,6 +71,23 @@ class Prototypes(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, local.FLAG):
             machine_at(self.root)
 
+    def test_machine_adapter_reads_staged_headers(self):
+        name = 'sdk/platform/opxy-1.2.1/display/screen_drawing.hpp'
+        original = self.patch(name)
+        with local.session(self.entries, True) as stage:
+            m = machine_at(self.root)
+            native.adapter_source(self.folder, m, 'display', False, ())
+            source = native.adapter_source(self.folder, m, 'screen', False, ())
+            include, = [line.split('"')[1] for line in source.read_text(encoding='utf-8').splitlines()
+                        if line.startswith('#include "') and line.endswith('/screen_drawing.hpp"')]
+            self.assertEqual((source.parent / include).resolve(), stage.root / name)
+            if TOOLS.is_dir():
+                gcc = native.compiler_paths(TOOLS.parent)
+                inputs = {Path(p) for p in native.machine_unit_reads(gcc, m, str(source), False)}
+                self.assertIn(stage.root / name, inputs)
+                self.assertNotIn(ROOT / name, inputs)
+        self.assertEqual((ROOT / name).read_bytes(), original)
+
     def test_distribution_paths_refuse_even_a_prebuilt_prototype(self):
         from tooling import browser_kit, site_bundle
         marker = {'platformExtensions': ['platform/demo']}

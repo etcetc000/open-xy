@@ -305,9 +305,13 @@ def adapter_source(folder, m, step, sweep, services, memory=voice_heap.STANDARD)
     `memory` the module memory layout, which places a synth's voices (voice_heap.py). Host only:
     a test compares these sources for a build that selects nothing against the checkout without the CPU
     capabilities (tests/test_off_unless_asked.py)."""
+    # Resolve generated includes against the same platform tree as SDK units.
+    stage = local_platform.ACTIVE.get()
+    platform = (stage.root if stage and stage.patched else ROOT) / TEMPLATES
+
     def display_unit():
         generate_display(folder, machine=m)
-        boundary.internal_includes(folder / 'display_binding.hpp', ROOT / TEMPLATES)
+        boundary.internal_includes(folder / 'display_binding.hpp', platform)
         return folder / 'display_binding.cpp'
     source = {'voice': lambda: generate_voice(folder, m, sweep, idle='idle' in services, memory=memory), 'display': display_unit,
             'screen': lambda: generate_screen(folder, m),
@@ -318,7 +322,7 @@ def adapter_source(folder, m, step, sweep, services, memory=voice_heap.STANDARD)
             'sample_voice': lambda: generate_sample_voice(folder, m, benchmark=True),
             'player_object': lambda: generate_player_object(folder, m),
             'record': lambda: records.generate(folder, m, sweep)}[step]()
-    return boundary.internal_includes(source, ROOT / TEMPLATES)
+    return boundary.internal_includes(source, platform)
 
 
 def compile_collection(directory, toolchain, compiler, profile, machines, definitions, version, profiling=True,
