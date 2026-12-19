@@ -1,4 +1,4 @@
-/* The DSP board's per-block hook (dsp_block.cpp). */
+/* The DSP board's per-block hook (DspBlock.cpp). */
 .section .text
 .align 2
 

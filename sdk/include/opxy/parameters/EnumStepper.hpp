@@ -1,6 +1,6 @@
 /// @file
 #pragma once
-#include <opxy/player/choice.hpp>
+#include <opxy/player/Choice.hpp>
 
 namespace opxy::parameters {
 /// Discrete player knob turns, without acceleration. Values land at bucket centres.

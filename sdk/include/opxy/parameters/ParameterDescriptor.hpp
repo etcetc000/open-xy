@@ -1,6 +1,6 @@
 /// @file
 #pragma once
-#include <opxy/detail/target/assert.hpp>
+#include <opxy/detail/target/Assert.hpp>
 #include <opxy/parameters/NormalizedValue.hpp>
 
 namespace opxy::parameters {

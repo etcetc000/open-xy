@@ -40,18 +40,18 @@ class SendFx(unittest.TestCase):
         return what it prints."""
         with tempfile.TemporaryDirectory(prefix='send-fx-') as folder:
             folder = Path(folder)
-            stock = (PLATFORM / 'runtime/stock.hpp').read_text()
+            stock = (PLATFORM / 'runtime/Stock.hpp').read_text()
             stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                   'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             stock = stock.replace('reinterpret_cast<T*>(address)', 'reinterpret_cast<T*>(host_stock_address(address))')
-            (folder / 'stock.hpp').write_text(stock)
-            source = folder / 'send_fx.cpp'
-            source.write_text((PLATFORM / 'audio/send_fx.cpp').read_text())
-            for name in ('send_bus.hpp', 'idle_cut.hpp'):
+            (folder / 'Stock.hpp').write_text(stock)
+            source = folder / 'SendFx.cpp'
+            source.write_text((PLATFORM / 'audio/SendFx.cpp').read_text())
+            for name in ('SendBus.hpp', 'IdleCut.hpp'):
                 copy_unit(folder, name)
             binary = folder / ('send_fx.exe' if os.name == 'nt' else 'send_fx')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            # send_fx_scan.cpp includes send_fx.cpp itself.
+            # send_fx_scan.cpp includes SendFx.cpp itself.
             units = [str(ROOT / 'tests/fixtures' / fixture)] + ([] if fixture == 'send_fx_scan.cpp' else [str(source)])
             command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
                        '-I' + str(ROOT / 'sdk/include'), *units, '-o', str(binary)]
@@ -63,7 +63,7 @@ class SendFx(unittest.TestCase):
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_a_send_idles_only_with_nothing_to_play_and_wakes_on_its_block(self):
-        self.assertEqual(self.host_run('send_fx.cpp'), 'ok')
+        self.assertEqual(self.host_run('SendFx.cpp'), 'ok')
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_the_silence_scan_decides_as_the_word_by_word_check(self):
@@ -87,7 +87,7 @@ class SendFx(unittest.TestCase):
             listing = Path(folder) / 'send_fx.s'
             subprocess.run([str(blackfin_compiler()), '-mcpu=bf707', '-O2', DEVICE_STD, '-ffreestanding',
                             '-fno-exceptions', '-fno-rtti', *platform_files.FLAGS, '-I' + str(ROOT / 'sdk/include'),
-                            '-S', str(PLATFORM / 'audio/send_fx.cpp'), '-o', str(listing)], check=True, capture_output=True)
+                            '-S', str(PLATFORM / 'audio/SendFx.cpp'), '-o', str(listing)], check=True, capture_output=True)
             text = re.sub(r'//[^\n]*', '', listing.read_text())
         scan = re.compile(r'(R\d) = \[(P\d)\+\+\];\s*LSETUP \(1f, 2f\) LC0 = (P\d);\s*'
                           r'1:\s*(R\d) = ABS \1 \|\| \1 = \[\2\+\+\] \|\| NOP;\s*'

@@ -38,7 +38,7 @@ REGION_REQUIRED = {'sample', 'framecount', 'sample.end'}
 REGION_INTEGERS = {'framecount', 'sample.start', 'sample.end', 'loop.start', 'loop.end', 'loop.crossfade',
                    'hikey', 'pitch.keycenter', 'gain', 'tune', 'pan', 'fade.in', 'fade.out'}
 REGION_FLAGS = {'loop.onrelease', 'loop.enabled', 'reverse'}
-# Saved gain in dB: the stock pad record's signed level byte (platform stock_sample.hpp).
+# Saved gain in dB: the stock pad record's signed level byte (platform StockSample.hpp).
 REGION_GAIN = (-30, 20)
 # Fields whose saved units and range the SDK doesn't record: a preset keeps them at 0,
 # as a newly loaded sample has them. pitch.keycenter tunes a region in semitones.
@@ -149,7 +149,7 @@ def by_kind(machines, *kinds):
     return [m for m in machines if m.kind in kinds]
 
 
-# The kinds in the order a build lists its machines' records (machine_record.hpp machine_kind).
+# The kinds in the order a build lists its machines' records (MachineRecord.hpp machine_kind).
 RECORD_KINDS = ('synth', 'drum', 'sample', 'effect', 'player')
 
 

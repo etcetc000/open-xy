@@ -1,7 +1,7 @@
 /// @file
 #pragma once
+#include <opxy/core/Attributes.hpp>
 #include <opxy/core/Types.hpp>
-#include <opxy/core/attributes.hpp>
 
 namespace opxy {
 namespace control_interaction {

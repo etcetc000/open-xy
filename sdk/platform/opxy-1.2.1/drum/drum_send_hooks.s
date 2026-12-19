@@ -1,4 +1,4 @@
-/* Per-key sends (drum_send.hpp) in stock 1.2.1's mixer, the engine block
+/* Per-key sends (DrumSend.hpp) in stock 1.2.1's mixer, the engine block
  * 8d510760. Per instrument track it calls the voice loop 8d51c708 (only from
  * 8d510bea), which renders each voice into 0x11b01548 and adds it into the
  * track's stereo sum at 0x11903600 (8d51c7b0..8d51c7d8); the engine then scales

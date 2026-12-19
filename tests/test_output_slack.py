@@ -1,4 +1,4 @@
-"""The output slack's pure parts (output_slack.hpp) on the host: the quiet check, the
+"""The output slack's pure parts (OutputSlack.hpp) on the host: the quiet check, the
 half index, arming and one wrapper call's delivery."""
 from tooling import platform_files
 import os
@@ -32,7 +32,7 @@ class OutputSlack(unittest.TestCase):
         # kArmBlocks is what the host test's arming counts; this pins its value to the documented wait (about 4 s
         # of 64-frame blocks at 44.1 kHz), which the counting test alone would follow to any value.
         import re
-        text = (ROOT / 'sdk/platform/opxy-1.2.1/runtime/output_slack.hpp').read_text(encoding='utf-8')
+        text = (ROOT / 'sdk/platform/opxy-1.2.1/runtime/OutputSlack.hpp').read_text(encoding='utf-8')
         blocks = int(re.search(r'^const u32 kArmBlocks = (\d+);$', text, re.M)[1])
         self.assertAlmostEqual(blocks * 64 / 44100, 4.0, delta=64 / 44100)
 

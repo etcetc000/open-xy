@@ -1,4 +1,4 @@
-/* Stock Drumline's second page (drumline.hpp): the two
+/* Stock Drumline's second page (Drumline.hpp): the two
  * hooks of the drumline service (a drumline_page extension). Each replaces one whole instruction
  * pair outside every hardware loop body and replays it.
  */

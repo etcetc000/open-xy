@@ -204,9 +204,9 @@ class PlayerDrawnPage(unittest.TestCase):
         host = Path(self.temp.name) / 'host'
         host.mkdir()
         double = ROOT / 'tests/fixtures/screen_player_drawing_host.hpp'
-        for name in ('retained_drawing', 'note_activity', 'amp_envelope', 'players'):
+        for name in ('RetainedDrawing', 'NoteActivity', 'AmpEnvelope', 'Players'):
             shutil.copy(double, host / (name + '.hpp'))
-        copy_unit(host, 'screen_player_drawing.hpp')
+        copy_unit(host, 'ScreenPlayerDrawing.hpp')
         binary = host / ('screen.exe' if os.name == 'nt' else 'screen')
         subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(host),
                         '-I' + str(ROOT / 'sdk/include'), str(ROOT / 'tests/fixtures/screen_player_drawing.cpp'),

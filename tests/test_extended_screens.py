@@ -126,9 +126,9 @@ class KitScreen(unittest.TestCase):
         for kit, canvas in ((1, 1), (1, 0), (0, 1)):
             with self.subTest(kit=kit, canvas=canvas), tempfile.TemporaryDirectory() as temp:
                 folder = Path(temp)
-                for name in ('extended_drawing.hpp', 'kit_screen.hpp'):
+                for name in ('ExtendedDrawing.hpp', 'KitScreen.hpp'):
                     copy_unit(folder, name)
-                for name in ('screen', 'screen_header', 'note_activity', 'amp_envelope', 'drum_send', 'extended_retained'):
+                for name in ('Screen', 'ScreenHeader', 'NoteActivity', 'AmpEnvelope', 'DrumSend', 'ExtendedRetained'):
                     shutil.copy(ROOT / 'tests/fixtures/extended_kit_host.hpp', folder / (name + '.hpp'))
                 binary = folder / ('kit.exe' if os.name == 'nt' else 'kit')
                 built = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', f'-DOPXY_TEST_KIT={kit}',
@@ -141,8 +141,8 @@ class KitScreen(unittest.TestCase):
 
     def test_the_renderer_frames_a_kit_as_the_plain_one(self):
         # The plain renderer's frame: kit_cells after refresh_controls, the strip after the page.
-        plain = (PLATFORM / 'display/screen_drawing.hpp').read_text(encoding='utf-8')
-        extended = (PLATFORM / 'display/extended_drawing.hpp').read_text(encoding='utf-8')
+        plain = (PLATFORM / 'display/ScreenDrawing.hpp').read_text(encoding='utf-8')
+        extended = (PLATFORM / 'display/ExtendedDrawing.hpp').read_text(encoding='utf-8')
         for text in (plain, extended):
             frame = text[text.index('static void frame('):]
             self.assertLess(frame.index('kit_cells(&o->base, controls);'), frame.index('animate(o, controls);'))
@@ -159,7 +159,7 @@ class PlayerPage(unittest.TestCase):
         self.assertIn(f'typedef {adapters.extended_frame(display)} Frame;', text)
         self.assertIn('typedef opxy::draw::EncoderInput Input;', text)
         self.assertIn('typedef opxy::screen::ExtendedRetained<Frame> Retained;', text)
-        self.assertIn('#include "extended_retained.hpp"\n#include "encoder_activity.hpp"\n#include "screen_player_drawing.hpp"', text)
+        self.assertIn('#include "ExtendedRetained.hpp"\n#include "EncoderActivity.hpp"\n#include "ScreenPlayerDrawing.hpp"', text)
         self.assertIn('input.encoders = opxy::platform::encoder_activity();', text)
         self.assertIn('static const bool full_canvas = false;', text)
         self.assertIn(f'"{m.native_name}.svg", {adapters.RELOCATED["PAGE_LIMIT"]}, {adapters.screen_bytes(m)})', text)
@@ -202,7 +202,7 @@ class PlayerPage(unittest.TestCase):
         self.assertIn('typedef opxy::draw::Frame<0, 0, 2, 1, 1> Frame;', text)
         self.assertIn('typedef opxy::draw::Input Input;', text)
         self.assertIn('typedef opxy::screen::RetainedDrawing<Frame> Retained;', text)
-        self.assertIn('#include "display.cpp"\n#include "screen_player_drawing.hpp"', text)
+        self.assertIn('#include "display.cpp"\n#include "ScreenPlayerDrawing.hpp"', text)
         self.assertIn('static void snapshot(Input& input) { (void)input; }', text)
         self.assertNotIn('extended_retained', text)
         self.assertNotIn('encoder_activity', text)
@@ -214,7 +214,7 @@ class Previews(unittest.TestCase):
         abi = re.compile(r'opxy_display_abi\(\) \{ return (\d+); \}')
         with tempfile.TemporaryDirectory() as temp:
             player = abi.findall(adapters.generate_player_preview(temp, fixture('probeplayer')).read_text(encoding='utf-8'))
-        self.assertEqual(player, abi.findall((ROOT / 'sdk/host/display_preview.cpp').read_text(encoding='utf-8')))
+        self.assertEqual(player, abi.findall((ROOT / 'sdk/host/DisplayPreview.cpp').read_text(encoding='utf-8')))
 
     @unittest.skipUnless(shutil.which('clang++'), 'WASM compiler required')
     def test_an_extended_kit_previews_with_its_extension(self):

@@ -18,14 +18,14 @@ class StockBrowser(unittest.TestCase):
     def test_clients_validation_modal_lifetime_and_stock_callbacks(self):
         with tempfile.TemporaryDirectory(prefix='stock-browser-') as directory:
             folder = Path(directory)
-            stock = (PLATFORM / 'runtime/stock.hpp').read_text().replace(
+            stock = (PLATFORM / 'runtime/Stock.hpp').read_text().replace(
                 'typedef __UINTPTR_TYPE__ Address;',
                 'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
                 stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                                       'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
-            (folder / 'stock.hpp').write_text(stock)
-            for name in ('stock_browser.hpp', 'stock_browser.cpp'):
+            (folder / 'Stock.hpp').write_text(stock)
+            for name in ('StockBrowser.hpp', 'StockBrowser.cpp'):
                 copy_unit(folder, name)
             binary = folder / ('fixture.exe' if os.name == 'nt' else 'fixture')
             command = [services.HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',

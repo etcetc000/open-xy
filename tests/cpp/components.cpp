@@ -3,9 +3,9 @@
 #include <opxy/ui/PageHeader.hpp>
 #include <opxy/ui/NoteTracker.hpp>
 #include <opxy/ui/Waveform.hpp>
-#include <opxy/ui/affine.hpp>
-#include <opxy/ui/drawing.hpp>
-#include <opxy/ui/easing.hpp>
+#include <opxy/ui/Affine.hpp>
+#include <opxy/ui/Drawing.hpp>
+#include <opxy/ui/Easing.hpp>
 
 #include "require.hpp"
 

@@ -1,2 +1,2 @@
 #pragma once
-#include <opxy/math/divide.hpp>
+#include <opxy/math/Divide.hpp>

@@ -1,6 +1,6 @@
 # Firmware extensions
 
-Use `<opxy/extension/extension.hpp>` and [symbolic hook points](architecture.md).
+Use `<opxy/extension/Extension.hpp>` and [symbolic hook points](architecture.md).
 Treat extension contracts separately from the machine version range. Check
 the hook and firmware profile when updating an extension. See the
 [prototype workflow](#local-platform-extensions) for unmerged SDK changes.
@@ -27,7 +27,7 @@ Three layers, kept apart:
    site, each exactly once; the build rejects two edits that overlap. No
    extension or machine patches the firmware.
 2. **Events** are public and outlive an OS release: the callbacks of
-   [`Hooks`](../sdk/include/opxy/extension/extension.hpp). Each extension hook in the
+   [`Hooks`](../sdk/include/opxy/extension/Extension.hpp). Each extension hook in the
    profile lists the events it feeds (`events`); the build checks every hook
    names known events and every event has a site. An OS port moves the sites;
    the events stay.
@@ -122,7 +122,7 @@ Passing `nullptr` clears both input-activity callbacks.
 
 Experimental, OS 1.2.1 only. The stock host stack matches each enumerated device against a
 list of class drivers; an extension that takes `usb_host_ready` adds drivers to that list
-([`opxy/extension/usb_host.hpp`](../sdk/include/opxy/extension/usb_host.hpp)). A `Driver` has a name, a table of
+([`opxy/extension/UsbHost.hpp`](../sdk/include/opxy/extension/UsbHost.hpp)). A `Driver` has a name, a table of
 `Match` entries (the fields the stack compares: device or interface class, subclass and
 protocol, vendor and product ID), a `probe` and an optional `remove`. At most two drivers
 are added per build.
@@ -376,7 +376,7 @@ Off, every one of its sites stays stock and the SDK units of its service are not
 linked (`load_governor` and `pitch_constants` have none). `fast_helpers` has no site and no unit of its
 own: its two units, `divide` and `memory`, are linked in every native build, off
 (0, the default) from the plain `divide.s` and `memory.cpp` and on (1) from
-`divide_fast.s` and `memory_fast.cpp`, under the same object names. Each
+`divide_fast.s` and `MemoryFast.cpp`, under the same object names. Each
 is listed, with what it changes, saves and risks and the firmware versions it has
 addresses for, in
 [CPU capabilities](cpu-capabilities.md). Selecting a capability that has no sites
@@ -435,7 +435,7 @@ functions in `opxy::extensions::<id>`:
   borrowed for the callback.
 
 To expose controls, declare `"live_input": {"controls": true}`, include
-`<opxy/extension/live_input.hpp>`, and export `extern constexpr live_input::Controls
+`<opxy/extension/LiveInput.hpp>`, and export `extern constexpr live_input::Controls
 input_controls`. On Aux 5 M1, hold Shift to reach the first three rows on
 encoders 2–4. The first encoder remains available to the monitor extension.
 The last four rows are optional and use encoders 1–4 on a second page.
@@ -473,7 +473,7 @@ A [Sample Studio extension](extensions/sample-studio.md) puts an editor in stock
 library: `"sample_studio": {}` in `extension.json`, an editor and a player
 exported from `extension.cpp`, and its artwork, `sample_studio.svg`. One
 extension per build owns it. Beside a master processor, one handler runs both
-on the master bus's sites (`master_bus.cpp`): the master processor's stage, then
+on the master bus's sites (`MasterBus.cpp`): the master processor's stage, then
 the studio's player.
 
 ## Change the SDK for an extension
@@ -529,10 +529,10 @@ that mark, and browser kits refuse such a capability ([builder](builder.md#capab
 
 **Add an action** with a registry entry (and its `requires`, if one claim must
 grant it), a bit in
-[`extension_runtime.hpp`](../sdk/platform/common/extension/extension_runtime.hpp) in registry
+[`ExtensionRuntime.hpp`](../sdk/platform/common/extension/ExtensionRuntime.hpp) in registry
 order (a test keeps them in step), its function appended to `Actions`, and its
 stock work in the version adapter,
-[`extension_stock.cpp`](../sdk/platform/opxy-1.2.1/extension/extension_stock.cpp), never
+[`ExtensionStock.cpp`](../sdk/platform/opxy-1.2.1/extension/ExtensionStock.cpp), never
 in the extension. The runtime already decides when it is granted. An action that drives a stock path the SDK hooks (playing a
 note reaches the live-note sites) says how it avoids re-entry: events raised
 during a callback are dropped. An action that changes stock state uses one

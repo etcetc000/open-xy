@@ -1,7 +1,7 @@
 /* Pad assignment hooks whose register contract C++ cannot express: two retry
  * hooks that replace literal loads inside stock functions, and the owned
  * region initializer call, whose return address the fade hook recognizes.
- * The decisions are C++ in pad_assignment_stock.cpp.
+ * The decisions are C++ in PadAssignmentStock.cpp.
  */
 .include "sdk/platform/opxy-1.2.1/runtime/hook.inc"
 .section .text

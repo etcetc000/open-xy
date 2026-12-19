@@ -113,14 +113,14 @@ def host_writer(folder, fixture='project_companion.cpp', flags=()):
     """The real firmware writer and reader built for the host, its stock file calls on host stdio."""
     from test_sample_services import HOST_CXX
     platform = ROOT / 'sdk/platform/opxy-1.2.1'
-    stock = (platform / platform_files.relative('stock.hpp')).read_text(encoding='utf-8')
+    stock = (platform / platform_files.relative('Stock.hpp')).read_text(encoding='utf-8')
     stock = stock.replace('typedef __UINTPTR_TYPE__ Address;', 'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
     for pointer in ('T*', 'const volatile u32*'):
         stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                               'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
-    (folder / 'stock.hpp').write_text(stock, encoding='utf-8')
-    for name in ('project_companion.cpp', 'track_control_project.cpp', 'project_files.hpp', 'player_project.cpp',
-                 'player_loops.cpp', 'player_global.cpp'):
+    (folder / 'Stock.hpp').write_text(stock, encoding='utf-8')
+    for name in ('ProjectCompanion.cpp', 'TrackControlProject.cpp', 'ProjectFiles.hpp', 'PlayerProject.cpp',
+                 'PlayerLoops.cpp', 'PlayerGlobal.cpp'):
         copy_unit(folder, name)
     binary = folder / (Path(fixture).stem + ('.exe' if os.name == 'nt' else ''))
     result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
@@ -155,7 +155,7 @@ class PlayerProjectState(unittest.TestCase):
         if not HOST_CXX:
             raise unittest.SkipTest('No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
         cls.folder = tempfile.TemporaryDirectory(prefix='players-')
-        cls.binary = host_writer(Path(cls.folder.name), 'player_project.cpp')
+        cls.binary = host_writer(Path(cls.folder.name), 'PlayerProject.cpp')
 
     @classmethod
     def tearDownClass(cls):
@@ -390,7 +390,7 @@ class PlayerProjectRoom(unittest.TestCase):
         if not HOST_CXX:
             raise unittest.SkipTest('No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
         cls.folder = tempfile.TemporaryDirectory(prefix='players-room-')
-        cls.binary = host_writer(Path(cls.folder.name), 'player_project.cpp', ROOM_FLAGS)
+        cls.binary = host_writer(Path(cls.folder.name), 'PlayerProject.cpp', ROOM_FLAGS)
 
     @classmethod
     def tearDownClass(cls):
@@ -474,7 +474,7 @@ class PlayerProjectSmallRoom(unittest.TestCase):
             self.skipTest('No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
         with tempfile.TemporaryDirectory(prefix='players-small-') as directory:
             folder = Path(directory)
-            binary = host_writer(folder, 'player_project.cpp',
+            binary = host_writer(folder, 'PlayerProject.cpp',
                                  ('-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_SIZE(gamma,100)',))
             song = folder / 'song.xy'
             run = lambda *args: subprocess.run([str(binary), *args], capture_output=True, text=True, timeout=30, cwd=directory)
@@ -514,7 +514,7 @@ class PlayerProjectExtras(unittest.TestCase):
     def build(self, name, flags):
         folder = Path(self.temp.name) / name
         folder.mkdir()
-        return folder, host_writer(folder, 'player_project.cpp', flags)
+        return folder, host_writer(folder, 'PlayerProject.cpp', flags)
 
     def run_in(self, folder, binary, *args):
         result = subprocess.run([str(binary), *args], capture_output=True, text=True, timeout=30, cwd=folder)
@@ -578,7 +578,7 @@ class PlayerProjectWorstCase(unittest.TestCase):
         if not HOST_CXX:
             raise unittest.SkipTest('No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
         cls.folder = tempfile.TemporaryDirectory(prefix='players-worst-')
-        cls.binary = host_writer(Path(cls.folder.name), 'player_project.cpp', cls.FLAGS)
+        cls.binary = host_writer(Path(cls.folder.name), 'PlayerProject.cpp', cls.FLAGS)
 
     @classmethod
     def tearDownClass(cls):
@@ -859,7 +859,7 @@ class PlayerProjectWorstCase(unittest.TestCase):
 
     def test_notices_fit_the_screen(self):
         # Each notice no longer than the longest text stock's popup shows (21 characters).
-        source = (ROOT / 'sdk/platform/opxy-1.2.1/project/project_companion.cpp').read_text(encoding='utf-8')
+        source = (ROOT / 'sdk/platform/opxy-1.2.1/project/ProjectCompanion.cpp').read_text(encoding='utf-8')
         texts = re.findall(r'const char k(?:PlayersNotSaved|OtherPlayersLost)\[\] = "([^"]*)";', source)
         self.assertEqual(texts, ['players not saved', 'players overwritten'])
         for text in texts:

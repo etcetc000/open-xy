@@ -1,8 +1,8 @@
         // The idle cut: the engine's own output, before stock's envelope, against
         // the note's peak. Stock's kill fades the voice once its note is released
-        // (idle_cut.cpp asks @PREFIX@_settled).
+        // (IdleCut.cpp asks @PREFIX@_settled).
         if (kSettles) {
-            // Asked once: a full registry (idle_cut.cpp) leaves this machine uncut, not rescanned.
+            // Asked once: a full registry (IdleCut.cpp) leaves this machine uncut, not rescanned.
             if (!idle_asked) {
                 idle_asked = true;
                 IdleLinks<kSettles>::add(@PREFIX@_vtable, &@PREFIX@_settled);

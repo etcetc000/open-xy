@@ -120,7 +120,7 @@ def configuration(entries=None, layout=None, memory=STANDARD, late=False):
         {**{key: e[key] for e in entries or () for key in COLLECTION_INPUTS if key in e},
          **({LATE_BLOCKS: True} if late else {})})
     extensions.check_coverage(profile, machines.extensions)
-    # The deprecated idle's send hook (send_fx.cpp) reads stock data fast_memory moves at its stock addresses.
+    # The deprecated idle's send hook (SendFx.cpp) reads stock data fast_memory moves at its stock addresses.
     require(not {'idle', data_moves.SERVICE} <= {c for e in machines.extensions for c in e.capabilities},
             'fast_memory and the deprecated idle cannot be built together: the idle send hook reads the data '
             'fast_memory moves where stock keeps it')

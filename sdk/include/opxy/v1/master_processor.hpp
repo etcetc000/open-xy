@@ -1,2 +1,2 @@
 #pragma once
-#include <opxy/extension/master_processor.hpp>
+#include <opxy/extension/MasterProcessor.hpp>

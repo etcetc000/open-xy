@@ -27,7 +27,7 @@ from tooling.pipeline import document, read, save_json
 
 
 # The build capabilities whose units a machine's own objects reach in a build that selects them: idle only.
-# Every effect's init records itself in the send hook's table (send_bus.hpp), and the adapters write that only
+# Every effect's init records itself in the send hook's table (SendBus.hpp), and the adapters write that only
 # in a build that selected idle, the only builds that link it. Any other selected capability stays outside every
 # machine's uses, so a machine object that reached its units fails test_service_hooks.
 MACHINE_CAPABILITIES = frozenset({'idle'})

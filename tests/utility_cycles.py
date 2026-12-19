@@ -42,7 +42,7 @@ def generate(out):
         for file in ('core.h', 'display.h', 'display.cpp', 'panel.svg.fragment'):
             (folder / file).write_bytes((base / file).read_bytes().replace(b'probesynth', name.encode()))
         original = (base / 'engine.cpp').read_text(encoding='utf-8').replace('probesynth', name)
-        body = '#include <opxy/math/oscillator.hpp>\n#include <opxy/math/exp.hpp>\n#include <opxy/dsp/noise.hpp>\n'
+        body = '#include <opxy/math/Oscillator.hpp>\n#include <opxy/math/Exp.hpp>\n#include <opxy/dsp/Noise.hpp>\n'
         body += original[:original.index('    const opxy::i32 half')]
         body += '''    opxy::u32 state = voice.phase + parameters[0] + 1u;
     for (unsigned i = 0; i < opxy::block_frames; ++i) {

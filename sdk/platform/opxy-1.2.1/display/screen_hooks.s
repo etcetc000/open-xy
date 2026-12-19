@@ -32,7 +32,7 @@ sdk_screen_advance:
  * parameter vector, whose first field [P5 + 4] points to its Q31 words (stock
  * reads word i there and prints it as 00-99); R7 and P5 are callee-saved, so
  * they are intact here. Pass the position and its word to C++
- * (synth_controls.cpp), which makes the call itself. */
+ * (SynthControls.cpp), which makes the call itself. */
 .extern sdk_fx_value_text
 .global sdk_fx_value
 .type sdk_fx_value, STT_FUNC

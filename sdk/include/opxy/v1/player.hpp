@@ -1,2 +1,2 @@
 #pragma once
-#include <opxy/player/player.hpp>
+#include <opxy/player/Player.hpp>

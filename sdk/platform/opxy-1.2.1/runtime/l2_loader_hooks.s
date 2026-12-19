@@ -1,4 +1,4 @@
-/* The l2_loader capability's hooks (l2_loader.cpp). The request: stock's engine-change function 8d50e740 (R0 the engine object,
+/* The l2_loader capability's hooks (L2Loader.cpp). The request: stock's engine-change function 8d50e740 (R0 the engine object,
  * R1 the track, R2 the engine or effect number, more arguments on the stack) is entered by a JUMP.L at its first
  * instruction (6 bytes: LINK 0; [--SP] = (R7:6, P5:4); replaced by JUMP.L + a 2-byte NOP). This stub does those two
  * instructions itself, so the frame is exactly stock's, keeps R0-R2 (the arguments stock reads next), calls

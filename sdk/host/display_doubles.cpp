@@ -1,5 +1,5 @@
 // Defaults for machine tests. A test may still supply any of the legacy C hooks itself.
-#include <opxy/testing/doubles.hpp>
+#include <opxy/testing/Doubles.hpp>
 using namespace opxy;
 extern "C" {
 #ifndef OPXY_PROVIDES_opxy_sample_overview

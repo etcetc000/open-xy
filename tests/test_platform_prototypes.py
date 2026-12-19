@@ -72,14 +72,14 @@ class Prototypes(unittest.TestCase):
             machine_at(self.root)
 
     def test_machine_adapter_reads_staged_headers(self):
-        name = 'sdk/platform/opxy-1.2.1/display/screen_drawing.hpp'
+        name = 'sdk/platform/opxy-1.2.1/display/ScreenDrawing.hpp'
         original = self.patch(name)
         with local.session(self.entries, True) as stage:
             m = machine_at(self.root)
             native.adapter_source(self.folder, m, 'display', False, ())
             source = native.adapter_source(self.folder, m, 'screen', False, ())
             include, = [line.split('"')[1] for line in source.read_text(encoding='utf-8').splitlines()
-                        if line.startswith('#include "') and line.endswith('/screen_drawing.hpp"')]
+                        if line.startswith('#include "') and line.endswith('/ScreenDrawing.hpp"')]
             self.assertEqual((source.parent / include).resolve(), stage.root / name)
             if TOOLS.is_dir():
                 gcc = native.compiler_paths(TOOLS.parent)
@@ -106,10 +106,13 @@ class Prototypes(unittest.TestCase):
                 self.fail()
         self.assertEqual((ROOT / name).read_bytes(), original)
         for name in ['sdk/protected.json', 'profiles/opxy-1.2.1.json', 'sdk/platform/opxy-1.2.1/runtime/startup.cpp',
-                     'sdk/platform/opxy-1.2.1/../runtime/startup.cpp']:
+                     'sdk/platform/opxy-1.2.1/../runtime/startup.cpp',
+                     'sdk/platform/opxy-1.2.1/display/Registration.cpp',
+                     'sdk/platform/opxy-1.2.1/display/registration.hpp',
+                     'sdk/platform/opxy-1.2.1/runtime/Registration.hpp']:
             with self.assertRaises(ValueError):
                 local.validate_target(name)
-        name = 'sdk/platform/opxy-1.2.1/extension/extension_stock.cpp'
+        name = 'sdk/platform/opxy-1.2.1/extension/ExtensionStock.cpp'
         data = self.patch(name)
         with local.session(self.entries, True) as stage:
             self.assertEqual((stage.root / name).read_bytes(), b'// staged\n' + data)
@@ -173,7 +176,7 @@ class Prototypes(unittest.TestCase):
 
     @unittest.skipUnless(TOOLS.is_dir(), 'Blackfin toolchain required')
     def test_compile(self):
-        self.patch('sdk/platform/opxy-1.2.1/extension/extension_stock.cpp')
+        self.patch('sdk/platform/opxy-1.2.1/extension/ExtensionStock.cpp')
         out = self.folder / 'out'
         result = run([sys.executable, 'sdk.py', 'compile', '--toolchain', TOOLS, '--compiler', TOOLS.parent,
                       '--machine', self.root, '--extension', self.named_extension(), local.FLAG,

@@ -1,2 +1,2 @@
 #pragma once
-#include <opxy/synth/synth.hpp>
+#include <opxy/synth/Synth.hpp>

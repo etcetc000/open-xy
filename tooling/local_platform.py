@@ -37,7 +37,7 @@ def validate_target(name):
     policy = document(ROOT / POLICY)
     require(isinstance(name, str) and name.startswith(tuple(policy['editable']))
             and not name.startswith(tuple(policy['protected'])) and name.endswith(('.cpp', '.hpp'))
-            and name == name.replace('../', '') and 'registration' not in name,
+            and name == name.replace('../', '') and 'registration' not in name.casefold(),
             f'Protected SDK input: {name}')
     path = checked(ROOT, name)
     require(path.resolve().relative_to(ROOT).as_posix() == name, 'Use the canonical SDK spelling')

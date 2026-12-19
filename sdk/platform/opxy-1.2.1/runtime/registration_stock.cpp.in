@@ -1,8 +1,8 @@
 // Stock OS 1.2.1 side of checked registration: record tables, name maps,
 // resolvers, registrars and screen page slots. Engine and effect records and
 // page slots are the relocated tables (tooling/stock_tables.py).
-#include "registration.hpp"
-#include "stock.hpp"
+#include "Registration.hpp"
+#include "Stock.hpp"
 
 using opxy::u32;
 using opxy::platform::Record;

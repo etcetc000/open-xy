@@ -1,6 +1,6 @@
 /// @file
 #pragma once
-#include <opxy/parameters/caption.hpp>
+#include <opxy/parameters/Caption.hpp>
 #include <opxy/ui/PageHeader.hpp>
 
 namespace opxy::ui {

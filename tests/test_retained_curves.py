@@ -91,7 +91,7 @@ class RetainedCurves(unittest.TestCase):
     @unittest.skipUnless(HOST_CXX, 'Host C++ compiler required')
     def test_native_command_writes_preserve_topology_and_canaries(self):
         source = r'''
-#include "path_geometry.hpp"
+#include "PathGeometry.hpp"
 #include <cstring>
 using namespace opxy;
 using namespace opxy::screen;

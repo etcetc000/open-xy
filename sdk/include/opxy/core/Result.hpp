@@ -3,7 +3,7 @@
 #pragma once
 
 #include <opxy/core/Optional.hpp>
-#include <opxy/core/type_traits.hpp>
+#include <opxy/core/TypeTraits.hpp>
 
 namespace opxy::core {
 

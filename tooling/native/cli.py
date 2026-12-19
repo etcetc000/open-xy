@@ -108,7 +108,7 @@ def main(argv=None, command=None):
         # An explicit --memory wins; otherwise a layout's build keeps the memory it used.
         memory = (package_memory(args.package) if command == 'verify' else
                   args.memory or (layout_memory(args.layout) if args.layout else STANDARD))
-        # A hardware-profiling build counts late blocks while a project plays (late_blocks.hpp); a package records it.
+        # A hardware-profiling build counts late blocks while a project plays (LateBlocks.hpp); a package records it.
         # `compile` (the module alone, as the builder links it) never has it.
         late = (document(args.package / 'manifest.json').get('late_blocks', False) if command == 'verify' else
                 command == 'build' and (args.late or args.profiling) == 'on')

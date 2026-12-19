@@ -1,6 +1,6 @@
-#include <opxy/dsp/noise.hpp>
-#include <opxy/math/exp.hpp>
-#include <opxy/math/oscillator.hpp>
+#include <opxy/dsp/Noise.hpp>
+#include <opxy/math/Exp.hpp>
+#include <opxy/math/Oscillator.hpp>
 
 #include "require.hpp"
 

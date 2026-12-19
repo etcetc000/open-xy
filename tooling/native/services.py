@@ -136,7 +136,7 @@ def number_suffixes(kind, own_screen=False):
 
 
 # The drum-kit controls' entry points that shared SDK units compiled with
-# OPXY_KIT_CONTROLS call (drum_kit_controls.hpp).
+# OPXY_KIT_CONTROLS call (DrumKitControls.hpp).
 KIT_CONTROLS_CALLS = ('sdk_drum_kit_unpack', 'sdk_drum_kit_keeps', 'sdk_drum_kit_setup', 'sdk_drum_kit_edit',
                       'sdk_drum_amp_tick')
 
@@ -152,15 +152,15 @@ def service_fallbacks(services, shared=False):
     control's saved data, the aux service's start, every call into the step-lock
     handles (startup.LOCK_CALLS), stock Drumline's second page (startup's
     sdk_drumline_get), the drum-kit controls' entry points the shared drum units
-    call in a build with such a kit (drum_kit_controls.hpp): each 0 is a kit without
-    them, the mixer's two users (mixer.cpp), the per-key sends and Sample Studio's
+    call in a build with such a kit (DrumKitControls.hpp): each 0 is a kit without
+    them, the mixer's two users (Mixer.cpp), the per-key sends and Sample Studio's
     player, either of which a build that links the mixer may lack; in a collection
     with a track stage, the mixer's begin the shared track call handler makes
     (track_call.s) when the build links no mixer; and, in a collection with the
     device identity, the master processor's receiver, which the identity's receiver
-    then replaces with stock's own setter (device_identity.cpp). In a collection with both
+    then replaces with stock's own setter (DeviceIdentity.cpp). In a collection with both
     Sample Studio and a master processor (`shared`, master_shared), the master bus's shared
-    handler's calls into each (master_bus.cpp), which then runs stock's own code in its place.
+    handler's calls into each (MasterBus.cpp), which then runs stock's own code in its place.
     In every collection, players' project state's entry points (PLAYER_PROJECT_FALLBACKS), which
     startup.cpp calls whether or not a machine declares projectState, so it is one object."""
     fallbacks = {}
@@ -181,11 +181,11 @@ def service_fallbacks(services, shared=False):
         fallbacks['input_overlay'] = {'sdk_input_monitor_frame': 'kit_absent'}
     if 'drum_locks' in services:
         fallbacks['drum_locks'] = dict.fromkeys(('sdk_step_locks_' + call[1] for call in LOCK_CALLS), 'kit_absent')
-        # The step-lock hook's next step (lock_handles.cpp sdk_lock_step): the players' pattern
+        # The step-lock hook's next step (LockHandles.cpp sdk_lock_step): the players' pattern
         # loops when the build links them; kit_absent, which does nothing, otherwise.
         fallbacks['player_loops'] = {'sdk_player_loop_note': 'kit_absent'}
     if 'players' in services:
-        # players.cpp's GUI frame calls the players' device-wide state (player_global.cpp);
+        # Players.cpp's GUI frame calls the players' device-wide state (PlayerGlobal.cpp);
         # kit_absent, which does nothing, in a build without a player declaring globalState.
         fallbacks['player_global'] = {'sdk_player_global_frame': 'kit_absent'}
     # Every build: startup.cpp calls them whether or not a machine declares projectState (startup.PLAYER_CALLS).
@@ -208,11 +208,11 @@ def service_fallbacks(services, shared=False):
         fallbacks['kit_controls'] = dict.fromkeys(KIT_CONTROLS_CALLS, 'kit_absent')
     if 'device_identity' in services:
         # The global parameter receiver's next step after the device identity's
-        # (device_identity.cpp): the master bus's (a master processor's or Sample
+        # (DeviceIdentity.cpp): the master bus's (a master processor's or Sample
         # Studio's); kit_absent tells it to call stock's own setter instead.
         fallbacks.setdefault('master_bus', {})['sdk_master_receive'] = 'kit_absent'
     if 'player_buttons' in services:
-        # The queued key dispatch's next step after a player's Shift buttons (player_buttons.cpp):
+        # The queued key dispatch's next step after a player's Shift buttons (PlayerButtons.cpp):
         # the extensions' router when the build links it; kit_absent tells it to call stock's
         # own dispatcher instead.
         fallbacks.setdefault('extensions', {})['sdk_extensions_key'] = 'kit_absent'
@@ -231,11 +231,11 @@ def service_fallbacks(services, shared=False):
     return fallbacks
 
 
-# What mixer.cpp calls at each of the mixer's sites: the per-key sends' entry points and
+# What Mixer.cpp calls at each of the mixer's sites: the per-key sends' entry points and
 # Sample Studio's player's.
 MIXER_SENDS = ('sdk_drum_send_begin', 'sdk_drum_send_voice', 'sdk_drum_send_gain', 'sdk_drum_send_own_mix')
 MIXER_STUDIO = ('sdk_studio_mixer_begin', 'sdk_studio_voice', 'sdk_studio_gain', 'sdk_studio_level')
-# What the master bus's shared handler calls (master_bus.cpp): the master processor's entries
+# What the master bus's shared handler calls (MasterBus.cpp): the master processor's entries
 # and Sample Studio's player's.
 MASTER_PROCESSOR_BUS = ('sdk_processor_process', 'sdk_processor_receive')
 MASTER_STUDIO_BUS = ('sdk_studio_master', 'sdk_studio_receive')
@@ -257,14 +257,14 @@ def absent_numbers(absent):
 
 
 # What a project companion holds besides open-xy.control, open-xy.locks and open-xy.players
-# (project_companion.cpp locks_budget): its envelope and sections, and each machine it lists.
+# (ProjectCompanion.cpp locks_budget): its envelope and sections, and each machine it lists.
 COMPANION_FIXED_BYTES = 2048
 COMPANION_MACHINE_BYTES = 128
-# open-xy.locks at its most (lock_handles.cpp): the step-lock pool's whole saved form
-# (lock_pool.hpp kSavedBytes, 24 KiB) in base64, and the section around it.
+# open-xy.locks at its most (LockHandles.cpp): the step-lock pool's whole saved form
+# (LockPool.hpp kSavedBytes, 24 KiB) in base64, and the section around it.
 LOCKS_SECTION_MOST = 24 * 1024 // 3 * 4 + 96
 # open-xy.parts, naming the players' part or saying it went unwritten, with a margin
-# (project_companion.cpp kPartsRoom): taken from the locks' room too.
+# (ProjectCompanion.cpp kPartsRoom): taken from the locks' room too.
 COMPANION_PARTS_BYTES = 200
 
 

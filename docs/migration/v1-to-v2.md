@@ -5,6 +5,11 @@ can keep its v1 contract in a collection that already includes v2 machines.
 The definition schema selects the control format. The `sdk` field of
 `machine.json` selects the callbacks. Change them in separate steps.
 
+If you already ported a machine to an early v2 build, repeat the dry run in
+step 2. Check the [early v2 include map](api-map.md#early-v2-angle-bracket-includes).
+Use the exact case shown, even if your filesystem accepts both spellings.
+Update quoted paths and macros by hand. The v1 include paths still work.
+
 ## 1. Capture a reference
 
 Start from a clean machine branch. Record both repository revisions with
@@ -37,7 +42,7 @@ git diff
 The first command prints proposed diffs and writes nothing. The second
 upgrades the definition, refreshes the editor header and applies the
 [mechanical map](api-map.md). For example, `<opxy/q31.hpp>` becomes
-`<opxy/math/q31.hpp>` and `opxy::draw::stroke` becomes
+`<opxy/math/Q31.hpp>` and `opxy::draw::stroke` becomes
 `opxy::draw::Paint::stroke`. The tool recognizes literal angle-bracket
 includes and fully qualified names. It leaves macro bodies, quoted includes,
 bare names, vendor folders and DSP expressions for you. Check every review
@@ -93,7 +98,7 @@ Never pick a new identity to silence a validator. Remove dependencies on
 private headers, platform symbols and legacy aliases. For a synth or
 effect, remove the legacy `identity` field. Keep its ID and saved layout.
 If the machine reads device identity at runtime, include
-`<opxy/system/device_identity.hpp>`. The testing header supplies a double.
+`<opxy/system/DeviceIdentity.hpp>`. The testing header supplies a double.
 
 ### Screens and controls
 

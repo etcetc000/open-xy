@@ -480,7 +480,7 @@ def collection(entries=None, layout=None):
     require(len(set(engines)) == len(engines) and len(set(effects)) == len(effects) and len(set(pages)) == len(pages),
             'Conflicting engine, effect or page ID')
     # Heap voices are reserved at boot, so their budget is checked here. Sample analyses
-    # come and go: the device shares one allowance among them (sample_cache.cpp).
+    # come and go: the device shares one allowance among them (SampleCache.cpp).
     voice_heap.check_budget(machines)
     check_kept_room(machines)
     check_players_part(machines)

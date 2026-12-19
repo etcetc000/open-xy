@@ -1,8 +1,8 @@
 // Generated: the compositor traversal hook (screen_hooks.s) over the relocated
 // screen slots (tooling/stock_tables.py). sdk_screen_owned is in the
 // collection's startup glue.
-#include "screen_order.hpp"
-#include "stock.hpp"
+#include "ScreenOrder.hpp"
+#include "Stock.hpp"
 
 extern "C" {
 opxy::u32 sdk_screen_activation(opxy::u32, opxy::u32) __asm__("sdk_screen_activation");

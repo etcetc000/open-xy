@@ -67,7 +67,7 @@ void process(State& state, opxy::Channel left, opxy::Channel right, opxy::Parame
 }
 }
 ''')
-                # A declared Dry reads the send's stock words (send_fade.hpp): resolve them on the host.
+                # A declared Dry reads the send's stock words (SendFade.hpp): resolve them on the host.
                 shimmed_stock(folder)
                 source = (ROOT / 'tests/fixtures/fx_object.cpp').read_text()
                 (folder / 'test.cpp').write_text(source.replace('@SLOT@', str(-1 if slot is None else slot)))
@@ -134,7 +134,7 @@ void process(State&, opxy::Buffer buffer, opxy::Channel left, opxy::Channel, opx
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_a_shift_row_packs_and_unpacks_every_choice(self):
-        source = r'''#include "shift_row.hpp"
+        source = r'''#include "ShiftRow.hpp"
 #include <cstdio>
 using namespace opxy;
 namespace row = opxy::platform::shift_row;
@@ -172,7 +172,7 @@ int main() {
         definition = dict(fixture('probefx').definition, resources={'transport': 1})
         with tempfile.TemporaryDirectory() as directory:
             text = adapters.generate_fx_object(Path(directory), replace(fixture('probefx'), definition=definition)).read_text()
-            self.assertIn('#include "stock.hpp"', text)
+            self.assertIn('#include "Stock.hpp"', text)
             self.assertIn('process(object->state, opxy::platform::audio_transport(), left, right, parameters)', text)
             plain = adapters.generate_fx_object(Path(directory), fixture('probefx')).read_text()
             self.assertIn('process(object->state, left, right, parameters)', plain)
@@ -218,7 +218,7 @@ int main() {
         with tempfile.TemporaryDirectory() as directory:
             effect = replace(fixture('probefx'), definition=dict(base, resources={'bufferBytes': 524288}))
             text = adapters.generate_fx_object(Path(directory), effect, idle=True).read_text()
-        self.assertIn('#include "send_bus.hpp"', text)
+        self.assertIn('#include "SendBus.hpp"', text)
         self.assertIn('opxy::platform::send_bus::declare(slot, probefx_fx_vtable, 0x1040u);', text)
         self.assertNotIn('send_bus::raise', text)
 
@@ -227,7 +227,7 @@ int main() {
         definition = dict(fixture('probefx').definition, shift=[enum], resources={'busShift': 9})
         with tempfile.TemporaryDirectory() as directory:
             text = adapters.generate_fx_object(Path(directory), replace(fixture('probefx'), definition=definition)).read_text()
-        self.assertIn('#include "send_bus.hpp"', text)
+        self.assertIn('#include "SendBus.hpp"', text)
         # The idle record is written only in builds with the idle capability.
         self.assertNotIn('send_bus::declare', text)
         with tempfile.TemporaryDirectory() as directory:
@@ -247,7 +247,7 @@ int main() {
         # q31::shift_left's device form: ASHIFT ... (S) saturates where << would wrap.
         with tempfile.TemporaryDirectory() as directory:
             source, listing = Path(directory) / 'bus.cpp', Path(directory) / 'bus.s'
-            source.write_text('#include "send_bus.hpp"\nusing opxy::i32;\n'
+            source.write_text('#include "SendBus.hpp"\nusing opxy::i32;\n'
                               'void up(i32* l, i32* r) { opxy::platform::send_bus::raise<9>(l, r); }\n'
                               'i32 one(i32 x, opxy::u32 n) { return opxy::q31::shift_left(x, n); }\n')
             subprocess.run([str(blackfin_compiler()), *CXX_FLAGS, '-I', str(ROOT / 'sdk/include'),

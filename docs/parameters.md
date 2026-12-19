@@ -51,7 +51,7 @@ where shown.
 | `semitones` | `+3 st` | `percent` | `80%` |
 | `ratio` | `2.0:1` | `bpm` | `120 BPM` |
 
-The C++ formatter lives in `<opxy/parameters/caption.hpp>`. The browser
+The C++ formatter lives in `<opxy/parameters/Caption.hpp>`. The browser
 uses `parameterCaption` on the SDK's validated manifest, which includes the
 scaled mapping samples. The Python reference and both clients share
 [caption cases](../tests/fixtures/captions.json). These are full strings

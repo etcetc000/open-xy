@@ -1,4 +1,4 @@
-/* The aux_brain capability's three sites (aux_brain.cpp). Each replaces one 4-byte stock load of a note
+/* The aux_brain capability's three sites (AuxBrain.cpp). Each replaces one 4-byte stock load of a note
  * record's pitch byte into R1 (R1 = B [SP + n] (Z)) with a CALL here: the stub does that load itself (the
  * CALL moves no stack, so SP is stock's), then maps R1 in C++ with every other register, ASTAT included,
  * kept as stock had it (hook.inc). Stock's next instruction is its project transpose's CALL 8d58c418 with

@@ -33,14 +33,14 @@ def run(command, **kwargs):
 
 
 def host_stock(folder):
-    """stock.hpp whose addresses reach the fixture's host doubles."""
-    stock = (PLATFORM / 'runtime/stock.hpp').read_text(encoding='utf-8')
+    """Stock.hpp whose addresses reach the fixture's host doubles."""
+    stock = (PLATFORM / 'runtime/Stock.hpp').read_text(encoding='utf-8')
     stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                           'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
     for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
         stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                               'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
-    (folder / 'stock.hpp').write_text(stock, encoding='utf-8')
+    (folder / 'Stock.hpp').write_text(stock, encoding='utf-8')
 
 
 class LockHandles(unittest.TestCase):
@@ -49,7 +49,7 @@ class LockHandles(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='lock-handles-') as folder:
             folder = Path(folder)
             host_stock(folder)
-            for name in ('project_companion.cpp', 'lock_handles.cpp'):
+            for name in ('ProjectCompanion.cpp', 'LockHandles.cpp'):
                 copy_unit(folder, name)
             binary = folder / ('lock_handles.exe' if os.name == 'nt' else 'lock_handles')
             built = run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
@@ -69,9 +69,9 @@ class LockHandles(unittest.TestCase):
         # A site shared with players' pattern loops (SDK 1.44): the handles' entry with them linked.
         self.assertEqual(patch['symbols'], {'drum_locks': symbol, 'player_loops': 'sdk_loop_step'})
         self.assertEqual(decode_branch(int(address, 16), bytes.fromhex(before)), (target, True))
-        source = (PLATFORM / 'drum/lock_handles.cpp').read_text(encoding='utf-8')
+        source = (PLATFORM / 'drum/LockHandles.cpp').read_text(encoding='utf-8')
         self.assertIn('(0x%08x)' % target, source)
-        self.assertIn('__asm__("%s")' % symbol, (PLATFORM / 'drum/lock_handles.hpp').read_text(encoding='utf-8'))
+        self.assertIn('__asm__("%s")' % symbol, (PLATFORM / 'drum/LockHandles.hpp').read_text(encoding='utf-8'))
         self.assertEqual(native.UNIT_SERVICES['lock_handles'], 'drum_locks')
         with_mix, plain = test_drum_locks.kit(), test_drum_locks.kit(0)
         self.assertIn('drum_locks', active_services(PROFILE, native.service_users([with_mix])))

@@ -116,11 +116,11 @@ class Declarations(unittest.TestCase):
         self.assertEqual(config()['services']['tone_voices'], ['tonePitch'])
         self.assertEqual(config()['services']['kit_tone'], ['kitTonePitch'])
         # The header members and the adapter's paths are the only places the defines reach.
-        header = (ROOT / 'sdk/include/opxy/player/player.hpp').read_text(encoding='utf-8')
+        header = (ROOT / 'sdk/include/opxy/player/Player.hpp').read_text(encoding='utf-8')
         self.assertEqual(header.count('#if OPXY_PLAYER_NOTE_SOURCE'), 1)
         self.assertEqual(header.count('#if OPXY_PLAYER_TONE_PITCH'), 1)
-        self.assertNotIn('OPXY_PLAYER_NOTE_SOURCE', (PLATFORM / 'player/players.cpp').read_text(encoding='utf-8'))
-        self.assertNotIn('OPXY_PLAYER_TONE_PITCH', (PLATFORM / 'player/players.cpp').read_text(encoding='utf-8'))
+        self.assertNotIn('OPXY_PLAYER_NOTE_SOURCE', (PLATFORM / 'player/Players.cpp').read_text(encoding='utf-8'))
+        self.assertNotIn('OPXY_PLAYER_TONE_PITCH', (PLATFORM / 'player/Players.cpp').read_text(encoding='utf-8'))
         # A declaring player's generated adapter is any other player's: only the defines differ.
         with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
             new = adapters.generate_player_object(a, tones).read_text(encoding='utf-8')
@@ -203,11 +203,11 @@ class Declarations(unittest.TestCase):
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
     def test_note_source_follows_every_other_declared_member(self):
         # With trackInstrument, shiftButtons and encoderTurns too, note_source is still last and
-        # the controls players.hpp builds outside press read OtherNote.
+        # the controls Players.hpp builds outside press read OtherNote.
         probe = self.root / 'all.cpp'
         probe.write_text('''#include <cstddef>
 #include <cstring>
-#include "players.hpp"
+#include "Players.hpp"
 using namespace opxy;
 namespace opxy { namespace platform {
 void sdk_instrument_controls_into(void*, void* into) { std::memset(into, 0x5a, offsetof(player::Controls, shift_presses)); }
@@ -237,9 +237,9 @@ class HostExecution(unittest.TestCase):
     def test_tone_pitch_service(self):
         # tests/fixtures/tone_pitch_service.cpp: the GUI's records and messages, the audio side's
         # offsets and every voice-pitch call, and a fixture kit's phase following the moved pitch.
-        (self.root / 'tone_pitch_under_test.cpp').write_bytes((PLATFORM / 'player/tone_pitch.cpp').read_bytes())
-        (self.root / 'tone_voices_under_test.cpp').write_bytes((PLATFORM / 'player/tone_voices.cpp').read_bytes())
-        (self.root / 'stock.hpp').write_text(LIFE_STOCK.replace('extern bool fake_gui;\n', '').replace(
+        (self.root / 'tone_pitch_under_test.cpp').write_bytes((PLATFORM / 'player/TonePitch.cpp').read_bytes())
+        (self.root / 'tone_voices_under_test.cpp').write_bytes((PLATFORM / 'player/ToneVoices.cpp').read_bytes())
+        (self.root / 'Stock.hpp').write_text(LIFE_STOCK.replace('extern bool fake_gui;\n', '').replace(
             'inline bool gui_role() { return fake_gui; }\n',
             'template<class F, u32 kAddress> F* stock_whole() { return stock<F>(kAddress); }\n'), encoding='utf-8')
         (self.root / 'kit_tone_engine.hpp').write_text(
@@ -260,7 +260,7 @@ class HostExecution(unittest.TestCase):
         from machine_fixtures import fixture
         m = fixture('probetones')
         adapters.generate_player_object(self.root, replace(m, display='stock'))
-        (self.root / 'stock.hpp').write_text(LIFE_STOCK, encoding='utf-8')
+        (self.root / 'Stock.hpp').write_text(LIFE_STOCK, encoding='utf-8')
         (self.root / 'player.cpp').write_bytes(Path(m.source('player.cpp')).read_bytes())
         binary = self.root / 'source.exe'
         code, text = run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', *native.own_unit_defines(m),

@@ -25,7 +25,7 @@ resets the shown parameter to its declared default. Enum turns select one choice
 per detent. A project change resets alternate selection to its first positions.
 
 Export `opxy::extensions::<id>::hooks` and `opxy::extensions::<id>::processor`, an
-immutable `opxy::master::Processor` from `<opxy/extension/master_processor.hpp>` (label: 1–15 bytes):
+immutable `opxy::master::Processor` from `<opxy/extension/MasterProcessor.hpp>` (label: 1–15 bytes):
 
 | Callback | Audio-role contract |
 | --- | --- |
@@ -94,7 +94,7 @@ the current project; only the active processor's controls are persisted.
 
 The saved section name `open-xy.master-filter`, versions 1 and 2, and existing
 state IDs (including `dj`) are unchanged. For source compatibility, legacy
-`master_filter` manifests, `Filter` and `<opxy/extension/master_processor.hpp>` still compile;
+`master_filter` manifests, `Filter` and `<opxy/extension/MasterProcessor.hpp>` still compile;
 new extensions use the processor names above. Platform service and hook names
 retain their existing firmware identifiers.
 

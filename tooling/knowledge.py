@@ -212,13 +212,13 @@ def outputs(data, *, include_docs=True):
     outputs = {}
     if include_docs:
         outputs.update({f'docs/hardware/{domain}.md': reference(domain, data[domain]) for domain in DOMAINS})
-    outputs[API + 'hardware/facts.hpp'] = cpp(data)
+    outputs[API + 'hardware/Facts.hpp'] = cpp(data)
     outputs[API + 'hardware/word_info.inc'] = word_cases(data)
     outputs['tooling/hardware.py'] = python_constants(data)
     rows = data['divisions']
     labels = [r['label'] for r in rows]
     units = [r['units'] for r in rows]
-    outputs[API + 'music/division_ids.hpp'] = (
+    outputs[API + 'music/DivisionIds.hpp'] = (
         '// ' + NOTICE + '\n#pragma once\n\nnamespace opxy::music {\n'
         + enum('Division', rows) + '} // namespace opxy::music\n')
     outputs[API + 'music/division_units.inc'] = '// ' + NOTICE + '\n' + ', '.join(map(str, units)) + '\n'

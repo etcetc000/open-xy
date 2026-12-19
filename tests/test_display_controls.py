@@ -14,11 +14,11 @@ ROOT = Path(__file__).resolve().parents[1]
 class DisplayControls(unittest.TestCase):
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
     def test_full_canvas_reads_controls_without_stock_header_writes(self):
-        native = (ROOT / 'sdk/platform/opxy-1.2.1/display/extended_drawing.hpp').read_text(encoding='utf-8')
+        native = (ROOT / 'sdk/platform/opxy-1.2.1/display/ExtendedDrawing.hpp').read_text(encoding='utf-8')
         start = native.index('inline bool canvas_controls(')
         body = native[start:native.index('\n}\n', start) + 3]
-        source = r'''#include "synth_controls.hpp"
-#include "drum_storage.hpp"
+        source = r'''#include "SynthControls.hpp"
+#include "DrumStorage.hpp"
 #include <cstdlib>
 namespace opxy { namespace screen {
 const u32 page_controls = 4, parameter_slots = 8;
@@ -73,10 +73,10 @@ int main() {
 
     def test_plain_screens_keep_the_stock_header_path(self):
         # The plain renderer and its control bridge are unchanged: no full-canvas branch.
-        screen = (ROOT / 'sdk/platform/opxy-1.2.1/display/screen.hpp').read_text(encoding='utf-8')
+        screen = (ROOT / 'sdk/platform/opxy-1.2.1/display/Screen.hpp').read_text(encoding='utf-8')
         self.assertIn('inline bool send_controls(Base* o, Controls& controls) {', screen)
         self.assertNotIn('full_canvas', screen)
-        self.assertNotIn('full_canvas', (ROOT / 'sdk/platform/opxy-1.2.1/display/screen_drawing.hpp').read_text(encoding='utf-8'))
+        self.assertNotIn('full_canvas', (ROOT / 'sdk/platform/opxy-1.2.1/display/ScreenDrawing.hpp').read_text(encoding='utf-8'))
 
 
 if __name__ == '__main__':

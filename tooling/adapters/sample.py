@@ -7,7 +7,7 @@ from .registration import stock_labels
 
 
 # Each optional sample service and the C entry points (prefix + suffix) its
-# machine exports, in sample_machines.hpp's SampleMachine order.
+# machine exports, in SampleMachines.hpp's SampleMachine order.
 SAMPLE_SERVICES = (
     ('padSettings', (('_sample_defaults', 'opxy::PadSettings', ''),
                      ('_sample_assign', 'opxy::PadSettings', 'const opxy::SampleAssignment*'))),
@@ -56,7 +56,7 @@ def generate_sample_voice(directory, m, benchmark=False):
 
 
 def sample_row(m):
-    """A sample machine's row in the sample table (sample_machines.hpp), or None for another kind."""
+    """A sample machine's row in the sample table (SampleMachines.hpp), or None for another kind."""
     if m.kind != 'sample':
         return None
     p, resources = m.prefix, m.definition['resources']
@@ -77,6 +77,6 @@ def sample_row(m):
 
 def generate_sample_callbacks(directory, machines):
     """For host checks: the sample table these machines' records build (sample_row)."""
-    return host_tables(Path(directory) / 'sample_table.cpp', ('sample_machines.hpp',),
+    return host_tables(Path(directory) / 'sample_table.cpp', ('SampleMachines.hpp',),
                        [('opxy::platform::SampleMachine', 'sdk_sample_machines', 'sdk_sample_machine_count', sample_row)],
                        machines)

@@ -53,4 +53,4 @@ struct SampleOverview {
 // The overview for the screen being drawn; never null. Only a sample engine's
 // own screen (display.md) receives a real one; the browser preview supplies
 // whatever its host writes (opxy_display_sample).
-#include <opxy/detail/abi/sample_overview.hpp>
+#include <opxy/detail/abi/SampleOverview.hpp>

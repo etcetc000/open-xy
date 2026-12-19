@@ -1,5 +1,5 @@
 /* A synth's Shift row (SDK 1.13): the hook only a build with such a synth links
- * (the synth_shift service). The decision is C++ (synth_controls.cpp).
+ * (the synth_shift service). The decision is C++ (SynthControls.cpp).
  */
 .section .text
 .align 2

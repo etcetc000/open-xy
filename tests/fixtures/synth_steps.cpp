@@ -6,7 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #define OPXY_DESCRIPTOR_CAPTIONS 1
-#include <synth_controls.cpp>
+#include <SynthControls.cpp>
 // This fixture has no synthesis drum kits.
 const opxy::platform::DrumMachine* sdk_drum_machine(opxy::u32) { return nullptr; }
 bool sdk_drum_values(opxy::u32, opxy::u8*, opxy::u8*) { return false; }

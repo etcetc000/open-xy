@@ -50,7 +50,7 @@ class IdleCut(unittest.TestCase):
         # the host tests run), with no branch in the loop.
         with tempfile.TemporaryDirectory(prefix='idle-peak-') as folder:
             source, listing = Path(folder) / 'peak.cpp', Path(folder) / 'peak.s'
-            source.write_text('#include "idle_cut.hpp"\n'
+            source.write_text('#include "IdleCut.hpp"\n'
                               'opxy::i32 block_peak(const opxy::i32* x) { return opxy::platform::idle_cut::peak(x, 64); }\n')
             subprocess.run([str(blackfin_compiler()), '-mcpu=bf707', '-O2', DEVICE_STD, '-ffreestanding',
                             *platform_files.FLAGS, '-I' + str(ROOT / 'sdk/include'), '-S', str(source), '-o', str(listing)],
@@ -65,13 +65,13 @@ class IdleCut(unittest.TestCase):
     def test_the_arithmetic_and_the_hook_on_the_host(self):
         with tempfile.TemporaryDirectory(prefix='idle-cut-') as folder:
             folder = Path(folder)
-            stock = (PLATFORM / 'runtime/stock.hpp').read_text()
+            stock = (PLATFORM / 'runtime/Stock.hpp').read_text()
             stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                   'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             stock = stock.replace('reinterpret_cast<T*>(address)', 'reinterpret_cast<T*>(host_stock_address(address))')
-            (folder / 'stock.hpp').write_text(stock)
-            source = folder / 'idle_cut.cpp'
-            source.write_text((PLATFORM / 'audio/idle_cut.cpp').read_text())
+            (folder / 'Stock.hpp').write_text(stock)
+            source = folder / 'IdleCut.cpp'
+            source.write_text((PLATFORM / 'audio/IdleCut.cpp').read_text())
             binary = folder / ('idle_cut.exe' if os.name == 'nt' else 'idle_cut')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
             command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder), *platform_files.FLAGS,

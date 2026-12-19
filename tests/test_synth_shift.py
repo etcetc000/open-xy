@@ -98,7 +98,7 @@ class Definition(unittest.TestCase):
         params = shift_preset_params(definition, values)
         self.assertEqual(len(params), 4)
         self.assertTrue(all(0 <= p <= 0x7fff for p in params))
-        # drum_storage.hpp drum_put/drum_get: 15 bits a word, 7 a field, model 0 in 56..59.
+        # DrumStorage.hpp drum_put/drum_get: 15 bits a word, 7 a field, model 0 in 56..59.
         bits = sum(p << (15 * w) for w, p in enumerate(params))
         fields = [bits >> (7 * i) & 127 for i in range(8)]
         self.assertEqual(fields, [shift_field(p, values.get(p['id'], p['default'])) for p in synth_shift(definition)])
@@ -206,8 +206,8 @@ class Packing(unittest.TestCase):
         values = {'noise': 0.3, 'octave': 0.75, 'balance': 0.2}
         fields = [shift_field(e, values.get(e['id'], e['default'])) for e in synth_shift(definition)]
         params = shift_preset_params(definition, values)
-        source = r'''#include "synth_shift.hpp"
-#include "drum_storage.hpp"
+        source = r'''#include "SynthShift.hpp"
+#include "DrumStorage.hpp"
 #include <cstdio>
 using namespace opxy;
 namespace row = opxy::platform::synth_shift;
@@ -268,7 +268,7 @@ class Generation(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             text = adapters.generate_voice(Path(directory), fixture('probeshift')).read_text()
             plain = adapters.generate_voice(Path(directory), fixture('probesynth')).read_text()
-        self.assertIn('#include "synth_shift.hpp"', text)
+        self.assertIn('#include "SynthShift.hpp"', text)
         self.assertIn('static const opxy::u8 kShiftDefaults[8] = {0, 25, 2, 0, 0, 0, 50, 50};', text)
         self.assertIn('static const opxy::u8 kShiftTops[8] = {100, 100, 4, 100, 100, 0, 100, 100};', text)
         self.assertIn('static const opxy::u32 kShiftBuckets[8] = {0u, 0u, 429496729u, 0u, 0u, 0u, 0u, 0u};', text)
@@ -317,7 +317,7 @@ class Generation(unittest.TestCase):
 
 class ShiftPress(unittest.TestCase):
     """Holding Shift and pressing an encoder switches a Shift-row synth's pages, as a press
-    without Shift does (synth_controls.cpp sdk_synth_shift_press, reached through
+    without Shift does (SynthControls.cpp sdk_synth_shift_press, reached through
     synth_shift_hooks.s). test_drum_services runs it on the host (drum_gui.cpp)."""
 
     def test_the_hook_replaces_the_shifted_handlers_call_of_stocks_action(self):
@@ -333,7 +333,7 @@ class ShiftPress(unittest.TestCase):
         body = stub[stub.index('sdk_synth_shift_press_hook:'):stub.index('.size sdk_synth_shift_press_hook')]
         for line in ('CALL sdk_synth_shift_press;', 'R1 = 0;', 'P0.H = 0x8c0b;', 'P0.L = 0x28f6;', 'JUMP (P0);'):
             self.assertIn(line, body)
-        source = (ROOT / 'sdk/platform/opxy-1.2.1/synth/synth_controls.cpp').read_text()
+        source = (ROOT / 'sdk/platform/opxy-1.2.1/synth/SynthControls.cpp').read_text()
         press = source[source.index('void sdk_synth_shift_press(u32 track'):]
         press = press[:press.index('\n}\n')].split('\n')
         # Stock's action first, as the replaced call made it; then only a synth with a row.

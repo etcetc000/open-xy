@@ -1,2 +1,2 @@
 #pragma once
-#include <opxy/sampling/analysis.hpp>
+#include <opxy/sampling/Analysis.hpp>

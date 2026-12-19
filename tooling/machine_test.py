@@ -75,7 +75,7 @@ def host_tests(m, host_cxx, scratch):
 
 def drum_storage(m, host_cxx, scratch):
     """A drum kit's models, as its parameter_count names them, fit its storage: one of
-    more than 16 models holds at most 15 that use all eight controls (drum_storage.hpp)."""
+    more than 16 models holds at most 15 that use all eight controls (DrumStorage.hpp)."""
     count = m.definition['resources']['modelCount']
     probe = scratch / (m.id + '-drum-storage.cpp')
     probe.write_text(f'''#include "core.h"

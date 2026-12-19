@@ -2,8 +2,8 @@
 /// @brief Conversions from nonnegative 31-bit control positions.
 #pragma once
 
-#include <opxy/core/type_traits.hpp>
-#include <opxy/detail/target/parameters.hpp>
+#include <opxy/core/TypeTraits.hpp>
+#include <opxy/detail/target/Parameters.hpp>
 #include <opxy/parameters/EnumStepper.hpp>
 
 namespace opxy::parameters {

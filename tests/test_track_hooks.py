@@ -128,7 +128,7 @@ def run_simulator(stock_os, out=None):
         for source, obj in (('harness.s', 'harness.o'), ('track_hooks.s', 'hooks.o'), (SIM / 'harness.s', 'glue.o')):
             run([tool('as'), '-mcpu=bf707', '-I', ROOT, source, '-o', obj])
         (folder / 'native.ld').write_text(
-            # The hooks name stock data through the data symbols (stock.hpp): stock's addresses here.
+            # The hooks name stock data through the data symbols (Stock.hpp): stock's addresses here.
             ''.join(f'{name} = {value:#x};\n' for name, value in data_moves.symbols(config(), set()).items()) +
             f'OUTPUT_ARCH(bfin)\nENTRY(_sim_probe)\nSECTIONS {{ .mixwin {MIXES:#x} : {{ KEEP(glue.o(.mixwin)) }} .tapwin {TAP:#x} : {{ KEEP(glue.o(.tapwin)) }} .text 0x08050000 : {{ *(.text*) }} .rodata : {{ *(.rodata*) }} '
             '.data : { *(.data*) } .bss : { *(.bss*) *(COMMON) } /DISCARD/ : { *(.comment .note* .eh_frame*) } }\n')

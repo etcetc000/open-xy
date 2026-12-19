@@ -1,5 +1,5 @@
 #if defined(__bfin__)
-#include "audio_transport_native.hpp"
+#include "AudioTransportNative.hpp"
 extern "C" const char @SYMBOL@[] __asm__("@SYMBOL@");
 namespace opxy { namespace binding {
 inline u32 audio_engine() { return @KEY@reinterpret_cast<u32>(@SYMBOL@); }

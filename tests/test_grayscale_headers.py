@@ -28,7 +28,7 @@ def scaffold(folder, include=True):
     (folder / 'panel.svg.fragment').write_bytes(original.replace(b'#ffffff', b'#ff0000'))
     (folder / 'row.h').write_text(OFFSET % 120)
     display_h = (folder / 'display.h').read_text()
-    (folder / 'display.h').write_text(display_h.replace('#include <opxy/ui/drawing.hpp>\n', '#include <opxy/ui/drawing.hpp>\n#include "row.h"\n'))
+    (folder / 'display.h').write_text(display_h.replace('#include <opxy/ui/Drawing.hpp>\n', '#include <opxy/ui/Drawing.hpp>\n#include "row.h"\n'))
     display = (folder / 'display.cpp').read_text()
     (folder / 'display.cpp').write_text(display.replace('120 * unit', 'row * unit'))
     (folder / 'grayscale/include').mkdir(parents=True)

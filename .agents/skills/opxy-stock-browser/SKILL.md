@@ -9,7 +9,7 @@ Read [the stock browser contract](../../../docs/abi-1.2.1.md#stock-browser)
 before integrating a selector. It owns the API example, lifetime rules,
 validation limits and version-bound ABI.
 
-- Use `StockSelector<N>` from the [platform selector](../../../sdk/platform/opxy-1.2.1/sample/stock_browser.hpp).
+- Use `StockSelector<N>` from the [platform selector](../../../sdk/platform/opxy-1.2.1/sample/StockBrowser.hpp).
   Follow the [layer boundaries](../../../docs/architecture.md). Keep selector storage
   and callback context alive through modal close; call `open` only on GUI.
 - Give the adapter a title, labels, initial index and callbacks. Handle a false

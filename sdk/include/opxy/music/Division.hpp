@@ -1,7 +1,7 @@
 /// @file
 #pragma once
 #include <opxy/core/Types.hpp>
-#include <opxy/music/division_ids.hpp>
+#include <opxy/music/DivisionIds.hpp>
 
 namespace opxy {
 // Stock delay's note lengths, in sixteenths of a quarter note, by control >> 28:

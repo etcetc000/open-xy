@@ -45,9 +45,9 @@ class BrowserKitExport(KitExport, unittest.TestCase):
             manifest.write_text(json.dumps(data), encoding='utf-8')
             module = folder / 'modules/meter'
             module.mkdir(parents=True)
-            (module / 'level.hpp').write_text('#include <opxy/module.hpp>\nOPXY_MODULE_NAMESPACE_BEGIN(meter)\n'
+            (module / 'level.hpp').write_text('#include <opxy/core/Module.hpp>\nOPXY_MODULE_NAMESPACE_BEGIN(meter)\n'
                                                'int peak(unsigned);\nOPXY_MODULE_NAMESPACE_END\n')
-            (module / 'level.cpp').write_text('#include "level.hpp"\n#include <opxy/math/oscillator.hpp>\n'
+            (module / 'level.cpp').write_text('#include "level.hpp"\n#include <opxy/math/Oscillator.hpp>\n'
                                                'OPXY_MODULE_NAMESPACE_BEGIN(meter)\n'
                                                'int peak(unsigned x) { return opxy::math::sinQ15(x); }\n'
                                                'OPXY_MODULE_NAMESPACE_END\n')

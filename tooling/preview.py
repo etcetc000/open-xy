@@ -47,13 +47,13 @@ EFFECT_AUDIO_EXPORTS = ('opxy_audio_words', 'opxy_audio_capacity', 'opxy_take_au
 MANIFEST_LIMIT = 65536
 # The maths functions of a romFloat machine (SDK 1.34), which run in the chip's boot ROM on the
 # device: the preview computes them itself (docs/api.md#rom-float).
-FLOAT_MATHS = 'sdk/host/float_maths.cpp'
+FLOAT_MATHS = 'sdk/host/FloatMaths.cpp'
 # Shared inputs of every curated preview; the machine's own folder is added per build.
 SDK_SOURCES = ('tooling/preview.py', 'tooling/machine_modules.py', 'tools/check_player_preview.mjs', 'tools/check_effect_preview.mjs', 'sdk/host/effect_preview.cpp.in',
-               'sdk/platform/opxy-1.2.1/audio/send_bus.hpp', 'tooling/platform_files.py', 'tooling/boundary.py', 'tooling/runtime.py', 'tooling/definitions.py',
+               'sdk/platform/opxy-1.2.1/audio/SendBus.hpp', 'tooling/platform_files.py', 'tooling/boundary.py', 'tooling/runtime.py', 'tooling/definitions.py',
                'tooling/definition_v2.py', 'tooling/parameters.py', 'tooling/parameter_math.py',
                'tooling/contributors.py', 'tooling/graphics.py', 'tools/check_preview_contract.mjs', 'sdk/host/voice_preview.cpp.in',
-               'sdk/host/display_preview.cpp', 'sdk/host/display_preview_extended.cpp', 'tooling/audio_telemetry.py',
+               'sdk/host/DisplayPreview.cpp', 'sdk/host/DisplayPreviewExtended.cpp', 'tooling/audio_telemetry.py',
                'sdk/platform/blackfin/memory.cpp', FLOAT_MATHS)
 SDK_FOLDERS = ('tooling/machines', 'tooling/adapters', 'sdk/include', 'sdk/src', 'sdk/browser', 'sdk/platform/blackfin/freestanding')
 FLAGS = ['--target=wasm32', PORTABLE_STD, '-O2', '-ffreestanding', '-fno-exceptions', '-fno-rtti',
@@ -113,7 +113,7 @@ def compile_preview(compiler, definition, out, root, sources=(), includes=(), *,
     display = definition.get('resources', {}).get('display', {})
     extended = extended_display(display)
     units += [out / 'display_binding.cpp',
-              ROOT / ('sdk/host/display_preview_extended.cpp' if extended else 'sdk/host/display_preview.cpp')]
+              ROOT / ('sdk/host/DisplayPreviewExtended.cpp' if extended else 'sdk/host/DisplayPreview.cpp')]
     paths = [ROOT / 'sdk/include', ROOT / 'sdk/platform/blackfin/freestanding', *generated, root,
              *(root / extra for extra in includes), *([] if generated else [out])]
     # A synth with a Shift row (SDK 1.13) also exports the row its display reads.
@@ -152,7 +152,7 @@ def compile_effect_preview(compiler, m, out):
     if display:
         generate_display(out, definition=definition, kind='effect', machine=m)
         units += [out / 'display_binding.cpp',
-                  ROOT / ('sdk/host/display_preview_extended.cpp' if extended_display(display) else 'sdk/host/display_preview.cpp')]
+                  ROOT / ('sdk/host/DisplayPreviewExtended.cpp' if extended_display(display) else 'sdk/host/DisplayPreview.cpp')]
     paths = [ROOT / 'sdk/include', ROOT / 'sdk/platform/blackfin/freestanding', *generated, m.root,
              *(m.root / extra for extra in m.includes), *([] if generated else [out])]
     exports = effect_exports(definition)

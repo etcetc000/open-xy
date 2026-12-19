@@ -73,7 +73,7 @@ class DivideTest(unittest.TestCase):
         # libgcc's division (its results: tests/fixtures/stock_sample.cpp).
         with tempfile.TemporaryDirectory() as directory:
             source, listing = Path(directory) / 'pad.cpp', Path(directory) / 'pad.s'
-            source.write_text('#include "stock_sample.hpp"\n'
+            source.write_text('#include "StockSample.hpp"\n'
                               'opxy::u32 pad(opxy::u32 k, opxy::i32 o) { return opxy::platform::sample_drum_key(k, o); }\n')
             subprocess.run([str(blackfin_compiler()), *CXX_FLAGS, '-I', str(ROOT / 'sdk/include'),
                             *platform_files.FLAGS, '-S', str(source), '-o', str(listing)], check=True)

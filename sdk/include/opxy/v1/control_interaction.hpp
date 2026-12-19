@@ -1,5 +1,5 @@
 #pragma once
-#include <opxy/testing/control_interaction.hpp>
+#include <opxy/testing/ControlInteraction.hpp>
 
 namespace opxy {
 namespace control_interaction {

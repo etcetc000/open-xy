@@ -463,7 +463,7 @@ def audio_stack_bounds(disassembly, module, base, symbols, machines, native=None
             bounds[m.id] += handler_frame
         if track_stage.track_stage(m) is not None:
             # Its stage and ready check, from that handler through the runtime (track_call.s,
-            # track_stage.cpp).
+            # TrackStage.cpp).
             stage = [symbols[name]['value'] for name in (*track_stage.stage_symbols(m), m.prefix + '_record_ready')]
             require(handler is not None and all(entry in body for entry in stage),
                     'Track stage entry of ' + m.id + ' is not a function start')

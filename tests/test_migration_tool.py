@@ -35,6 +35,16 @@ class Migration(unittest.TestCase):
             self.assertEqual(rewrite(new), new)
             self.assertEqual(rewrite(old + '_extra'), old + '_extra')
 
+    def test_early_v2_headers_use_exact_case(self):
+        paths = {p.relative_to(ROOT / 'sdk/include').as_posix() for p in (ROOT / 'sdk/include').rglob('*.hpp')}
+        for old, new in TABLE['betaHeaders'].items():
+            self.assertIn(new, paths)
+            updated = f'#include <{new}>\n'
+            self.assertEqual(rewrite(f'#include <{old}>\n'), updated)
+            self.assertEqual(rewrite(updated), updated)
+            quoted = f'#include "{old}"\n'
+            self.assertEqual(rewrite(quoted), quoted)
+
     def test_literal_and_ambiguous_tokens_are_untouched(self):
         code = r'''// opxy::draw::stroke
 /* next
@@ -80,13 +90,13 @@ opxy::player::Add */ opxy::player::Add
             self.assertEqual(migrate.main('migrate', [*args, '--dry-run']), 0)
             self.assertEqual(snapshot(), before)
             self.assertIn('DSP or math', output.getvalue())
-            self.assertIn('+#include <opxy/math/q31.hpp>', output.getvalue())
+            self.assertIn('+#include <opxy/math/Q31.hpp>', output.getvalue())
             with patch.object(migrate.parameters, 'editor_copy', side_effect=OSError('write failed')):
                 with self.assertRaisesRegex(OSError, 'write failed'):
                     migrate.migrate(root, False, source_edits=True)
             self.assertEqual(snapshot(), before)
             self.assertEqual(migrate.main('migrate', args), 0)
-            self.assertEqual((root / 'helpers.cpp').read_bytes(), source.replace(b'opxy/', b'opxy/math/'))
+            self.assertEqual((root / 'helpers.cpp').read_bytes(), source.replace(b'opxy/q31.hpp', b'opxy/math/Q31.hpp'))
             for name in ['vendor/third.h', 'third_party/library.cpp', 'machine.json']:
                 self.assertEqual((root / name).read_bytes(), before[root / name])
             first = snapshot()

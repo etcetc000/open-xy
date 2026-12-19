@@ -158,7 +158,7 @@ duplication, nudge, clearing a step or its locks and the take's undo all carry
 them, and they are saved with the project. A step keeps a handle to them in a
 lock word of its own (37); the values live in an SDK pool kept in the project's
 companion, `open-xy.locks` ([projects](../projects.md#open-xylocks)), behind a
-storage interface (`drum_lock_store.hpp`). A pasted copy is a copy: editing it
+storage interface (`DrumLockStore.hpp`). A pasted copy is a copy: editing it
 leaves the original. Limits and what is not kept:
 
 - A project holds 2,457 locked steps with one field for one key (24 KiB of
@@ -424,8 +424,8 @@ synthesized kit, a kit of fixed-rate samples) declares
 its voice's note took:
 
 ```cpp
-#include <opxy/drum/drum.hpp>
-#include <opxy/music/pitch.hpp>
+#include <opxy/drum/Drum.hpp>
+#include <opxy/music/Pitch.hpp>
 // in render(Voice& voice, Shared& shared, u32 owner, Output, Parameters, Pitch):
 const opxy::u32 ratio = opxy::music::semitoneRatioQ16(opxy::tone_offset(owner));  // 65536 is 1.0
 // multiply each oscillator's or sample's rate by ratio / 65536

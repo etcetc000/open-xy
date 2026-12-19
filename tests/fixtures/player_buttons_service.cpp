@@ -1,5 +1,5 @@
-// The player_buttons service (player_buttons.cpp, SDK 1.39) against doubles of
-// players.cpp and stock: which queued key events it takes for the selected track's
+// The player_buttons service (PlayerButtons.cpp, SDK 1.39) against doubles of
+// Players.cpp and stock: which queued key events it takes for the selected track's
 // player, and where the rest go: the extensions' router when the build links it
 // (FIXTURE_EXTENSIONS), else stock's dispatcher.
 #include <cstdio>

@@ -1,7 +1,7 @@
 /// @file
 #pragma once
 #include <opxy/ui/AudioSnapshot.hpp>
-#include <opxy/ui/drawing.hpp>
+#include <opxy/ui/Drawing.hpp>
 namespace opxy {
 /// Upper bound on published 32-bit words per snapshot.
 const u32 audio_transport_capacity = 256;

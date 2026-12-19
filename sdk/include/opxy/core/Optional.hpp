@@ -2,7 +2,7 @@
 /// @brief Represent an absent reading without reserving a sentinel.
 #pragma once
 
-#include <opxy/detail/target/assert.hpp>
+#include <opxy/detail/target/Assert.hpp>
 
 namespace opxy::core {
 

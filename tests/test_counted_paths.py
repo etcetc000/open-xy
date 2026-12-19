@@ -88,7 +88,7 @@ class CountedPaths(unittest.TestCase):
     @unittest.skipUnless(HOST_CXX,'Host C++ compiler required')
     def test_exact_counts_and_native_canaries(self):
         source=r'''
-#include "path_geometry.hpp"
+#include "PathGeometry.hpp"
 #include <cstring>
 using namespace opxy;using namespace opxy::screen;
 int main(){

@@ -1,11 +1,11 @@
-// Startup and catalog glue over the selected machines' records (machine_record.hpp),
+// Startup and catalog glue over the selected machines' records (MachineRecord.hpp),
 // in their order: by kind, then ID. startup_exit.s calls the two initializer
 // continuations; the menu calls the catalog adapter in place of stock catalog
 // insertion; the compositor asks which pages are ours. Generated only for the
 // services a build links (tooling/startup.py), never for its machines.
 #include <opxy/types.hpp>
-#include "stock.hpp"
-#include "machine_record.hpp"
+#include "Stock.hpp"
+#include "MachineRecord.hpp"
 
 using opxy::u32;
 using opxy::i32;
@@ -126,7 +126,7 @@ u32 sdk_sample_screen(u32 page) {
     return 0;
 }
 
-// 1 when this build installs the engine named (presets.cpp): a stock engine, or
+// 1 when this build installs the engine named (Presets.cpp): a stock engine, or
 // one of this build's machines by name, since the preset scan can run before
 // they register.
 int sdk_engine_installed(const void* name) {

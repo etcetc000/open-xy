@@ -1,8 +1,8 @@
 /// @file
 #pragma once
+#include <opxy/core/Attributes.hpp>
 #include <opxy/core/Types.hpp>
-#include <opxy/core/attributes.hpp>
-#include <opxy/detail/target/endian.hpp>
+#include <opxy/detail/target/Endian.hpp>
 
 namespace opxy {
 /// Upper bound on published 32-bit words per snapshot.

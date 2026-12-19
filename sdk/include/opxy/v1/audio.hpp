@@ -1,2 +1,2 @@
 #pragma once
-#include <opxy/hardware/audio_format.hpp>
+#include <opxy/hardware/AudioFormat.hpp>

@@ -1,4 +1,4 @@
-// Included once by synth_controls.cpp, in a build that reads the last control
+// Included once by SynthControls.cpp, in a build that reads the last control
 // touched (OPXY_CONTROL_INTERACTION). GUI callbacks and GUI drawing share
 // this role-local bank; no audio callback, IPC or parameter-delta inference.
 #include <opxy/control_interaction.hpp>
@@ -22,7 +22,7 @@ void capture_interaction(opxy::u32 project,opxy::u32 track,opxy::u32 engine,
                          opxy::u32 physical,opxy::u32 parameter) {
     using namespace opxy::platform;
     if(track>=8 || physical>=4 || parameter>=8 || !opxy::platform::gui_role())return;
-    // Stock's displayed-value getter, as synth_controls.cpp shown_value calls it.
+    // Stock's displayed-value getter, as SynthControls.cpp shown_value calls it.
     const opxy::i32 value=stock<opxy::i32(opxy::u32,opxy::u32,opxy::u32,opxy::u32)>(0x8d5ac9dcu)(project,track,parameter,1);
     interaction_bank.available=1;
     interaction_bank.publish(engine,track,physical,parameter,value);

@@ -21,7 +21,7 @@
 .endm
 
 /* The preset sites' class: an owned kit, or a synth whose Shift row (SDK 1.13) a
- * preset keeps in its first pad record, as Drumline (drum_machines.cpp). */
+ * preset keeps in its first pad record, as Drumline (DrumMachines.cpp). */
 .macro PRESET_ALIAS_R0
     HOOK_SAVE
     CALL sdk_preset_alias;
@@ -101,7 +101,7 @@ extensions_drum_export_parameters:
 
 /* 8d4e73ac: the preset writer's call of random's converter 8d4e3ece(&word), the
  * word >>> 16, with P4 the pad record: a padMix kit's key also exports its send
- * amounts above bit 16 (drum_synthesis_stock.cpp). */
+ * amounts above bit 16 (DrumSynthesisStock.cpp). */
 .global extensions_drum_export_random
 .type extensions_drum_export_random, STT_FUNC
 extensions_drum_export_random:
@@ -111,7 +111,7 @@ extensions_drum_export_random:
 
 /* 8d4e3b9a: preset import's call of random's converter 8d4e3558(value), stored
  * at P5 + 0x10 (the pad word; P5 is the pad record + 4): the send amounts above
- * bit 16 go into the record's bytes too (drum_synthesis_stock.cpp). */
+ * bit 16 go into the record's bytes too (DrumSynthesisStock.cpp). */
 .global extensions_drum_import_random
 .type extensions_drum_import_random, STT_FUNC
 extensions_drum_import_random:
@@ -133,7 +133,7 @@ extensions_drum_export_gain:
  * resets a Drumline track's eight parameters to neutral offsets there; a kit
  * that missed it kept whatever load left, zero, so every value lost 64. P1 is
  * the pattern's track object: sdk_drum_load_engine also gives a padMix kit's
- * lock words (drum_locks.hpp) their neutral base there, and answers the alias. */
+ * lock words (DrumLocks.hpp) their neutral base there, and answers the alias. */
 .global extensions_drum_load_parameters
 .type extensions_drum_load_parameters, STT_FUNC
 extensions_drum_load_parameters:

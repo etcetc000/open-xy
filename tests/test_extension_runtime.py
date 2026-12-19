@@ -33,13 +33,13 @@ def build_and_run(test, source, folder, includes=()):
 
 
 def map_stock(folder):
-    stock = (PLATFORM / 'runtime/stock.hpp').read_text()
+    stock = (PLATFORM / 'runtime/Stock.hpp').read_text()
     stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                           'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
     for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
         stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                               'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
-    (folder / 'stock.hpp').write_text(stock)
+    (folder / 'Stock.hpp').write_text(stock)
 
 
 class KeyQueueHook(unittest.TestCase):
@@ -83,13 +83,13 @@ class Runtime(unittest.TestCase):
 
     def test_scene_checkpoint_stock_boundaries_and_recovery(self):
         def prepare(folder):
-            stock = (PLATFORM / 'runtime/stock.hpp').read_text().replace('typedef __UINTPTR_TYPE__ Address;',
+            stock = (PLATFORM / 'runtime/Stock.hpp').read_text().replace('typedef __UINTPTR_TYPE__ Address;',
                 'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
                 stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                     'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
-            (folder / 'stock.hpp').write_text(stock)
-            (folder / 'checkpoint.cpp').write_text((PLATFORM / 'project/checkpoint.cpp').read_text())
+            (folder / 'Stock.hpp').write_text(stock)
+            (folder / 'Checkpoint.cpp').write_text((PLATFORM / 'project/Checkpoint.cpp').read_text())
         self.run_fixture('checkpoint', prepare)
 
     def test_extension_observers_order_and_write_ownership(self):
@@ -97,40 +97,40 @@ class Runtime(unittest.TestCase):
 
     def test_input_monitor_envelope_and_audio_scratch(self):
         def prepare(folder):
-            stock = (PLATFORM / 'runtime/stock.hpp').read_text().replace(
+            stock = (PLATFORM / 'runtime/Stock.hpp').read_text().replace(
                 'typedef __UINTPTR_TYPE__ Address;',
                 'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
                 stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                                       'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
-            (folder / 'stock.hpp').write_text(stock)
-            (folder / 'input_monitor_audio.cpp').write_text((PLATFORM / 'extension/input_monitor_audio.cpp').read_text())
+            (folder / 'Stock.hpp').write_text(stock)
+            (folder / 'InputMonitorAudio.cpp').write_text((PLATFORM / 'extension/InputMonitorAudio.cpp').read_text())
         self.run_fixture('input_monitor_audio', prepare)
 
     def test_input_monitor_reuses_stock_send_popup_and_animation(self):
         def prepare(folder):
-            stock = (PLATFORM / 'runtime/stock.hpp').read_text().replace(
+            stock = (PLATFORM / 'runtime/Stock.hpp').read_text().replace(
                 'typedef __UINTPTR_TYPE__ Address;',
                 'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             stock = stock.replace('reinterpret_cast<T*>(address)',
                                   'reinterpret_cast<T*>(host_stock_address(address))')
-            (folder / 'stock.hpp').write_text(stock)
-            for name in ('input_monitor_ui.cpp', 'input_monitor_popup.hpp'):
+            (folder / 'Stock.hpp').write_text(stock)
+            for name in ('InputMonitorUi.cpp', 'InputMonitorPopup.hpp'):
                 copy_unit(folder, name)
         self.run_fixture('input_monitor_ui', prepare)
 
     def test_input_monitor_opt_in_persistence_and_lease(self):
         def prepare(folder):
-            stock = (PLATFORM / 'runtime/stock.hpp').read_text().replace(
+            stock = (PLATFORM / 'runtime/Stock.hpp').read_text().replace(
                 'typedef __UINTPTR_TYPE__ Address;',
                 'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
                 stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                                       'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
-            (folder / 'stock.hpp').write_text(stock)
-            copy_unit(folder, 'stock_browser.hpp')
-            (folder / 'input_monitor_stock.cpp').write_text((PLATFORM / 'extension/input_monitor_stock.cpp').read_text().replace(
-                '#include "../extension_runtime.hpp"', '#include <extension_runtime.hpp>'))
+            (folder / 'Stock.hpp').write_text(stock)
+            copy_unit(folder, 'StockBrowser.hpp')
+            (folder / 'InputMonitorStock.cpp').write_text((PLATFORM / 'extension/InputMonitorStock.cpp').read_text().replace(
+                '#include "../ExtensionRuntime.hpp"', '#include <ExtensionRuntime.hpp>'))
         self.run_fixture('input_monitor_controls', prepare)
 
     def test_generated_registry_omits_disabled_extensions_and_preserves_order(self):
@@ -147,11 +147,11 @@ class Runtime(unittest.TestCase):
         from tooling.extensions import extension_at, generate_collection, generate_extension
         def prepare(folder):
             map_stock(folder)
-            copy_unit(folder, 'stock_browser.hpp')
-            (folder / 'input_monitor_stock.cpp').write_text((PLATFORM / 'extension/input_monitor_stock.cpp').read_text().replace(
-                '#include "../extension_runtime.hpp"', '#include <extension_runtime.hpp>'))
-            (folder / 'extension_stock.cpp').write_text((PLATFORM / 'extension/extension_stock.cpp').read_text().replace(
-                '#include "../extension_runtime.hpp"', '#include <extension_runtime.hpp>'))
+            copy_unit(folder, 'StockBrowser.hpp')
+            (folder / 'InputMonitorStock.cpp').write_text((PLATFORM / 'extension/InputMonitorStock.cpp').read_text().replace(
+                '#include "../ExtensionRuntime.hpp"', '#include <ExtensionRuntime.hpp>'))
+            (folder / 'ExtensionStock.cpp').write_text((PLATFORM / 'extension/ExtensionStock.cpp').read_text().replace(
+                '#include "../ExtensionRuntime.hpp"', '#include <ExtensionRuntime.hpp>'))
             probe = replace(extension_at(PROBE), motion=True)
             generate_collection(folder, [probe])
             generate_extension(folder, probe)
@@ -160,6 +160,6 @@ class Runtime(unittest.TestCase):
     def test_live_input_shift_controls_publish_complete_choices_to_audio(self):
         def prepare(folder):
             map_stock(folder)
-            for name in ('stock_browser.hpp', 'live_input_menu.cpp', 'live_input_stock.cpp', 'aux_menu.cpp'):
+            for name in ('StockBrowser.hpp', 'LiveInputMenu.cpp', 'LiveInputStock.cpp', 'AuxMenu.cpp'):
                 copy_unit(folder, name)
         self.run_fixture('live_input', prepare)

@@ -102,14 +102,14 @@ EXTENDED_LIMITS = dict(paths=32, points=256)
 EXTENDED_POINTS, COUNTED_PATH_BYTES = 256, 2816
 # Analysis storage is allocated from the stock heap at runtime, which also holds
 # stock samples. A machine's budget is at most this much, and on the device all
-# machines' analyses together hold at most this much (sample_cache.cpp).
+# machines' analyses together hold at most this much (SampleCache.cpp).
 ANALYSIS_HEAP_LIMIT = 2 * 1024 * 1024
 # A sample engine's optional services: integer 0/1 flags and the analysis budget.
 SAMPLE_FLAGS = ('chokeSameKey', 'padSettings', 'drumControls', 'stereoOutput', 'sliceTiming')
 # display: its own screen; stockShift: what Shift and each encoder edit there.
 SAMPLE_OPTIONS = ('sampleAnalysis', *SAMPLE_FLAGS, 'display', 'stockShift')
 # The stock sampler page's turns a stockShift entry names, as the SDK's codes
-# (synth_controls.hpp): its encoders 1..4 unshifted, then with Shift, then the
+# (SynthControls.hpp): its encoders 1..4 unshifted, then with Shift, then the
 # two windows. An empty name keeps Shift's fine turn of the machine's control.
 # Shift + encoder 3, the loop crossfade (7), is left out: SampleBlock does not
 # carry it, so the engine could not hear it.
@@ -119,7 +119,7 @@ STOCK_SHIFT = {'': 0, 'start': 1, 'loopStart': 2, 'loopEnd': 3, 'end': 4,
 # 512 KiB; and transport 1 for the tempo in process (SDK 1.2).
 # An effect's display (SDK 1.7): it draws its own page on the sends, as a synth does.
 # busShift N (SDK 1.16): its adapter raises the send's audio by N bits, saturating,
-# before process and lowers the result by N, rounded, after it (send_bus.hpp).
+# before process and lowers the result by N, rounded, after it (SendBus.hpp).
 # tailFrames: how long, in frames, the effect can still sound once its input stops,
 # or "unbounded"; the idle capability's send hold (adapters.send_hold) follows it.
 EFFECT_OPTIONS = ('bufferBytes', 'transport', 'display', 'busShift', 'tailFrames')
@@ -253,14 +253,14 @@ def output_level(gain):
 # go where State goes: the player's save on the SDK's copy of State sees the copy's, a kept copy's
 # and a restored State's are the track's (docs/machines/player.md#extra-state).
 STATE_EXTRA_MOST = 4096
-# What a project load stages each track's kept copies in (player_lifecycle.cpp kPoolOffset to the
+# What a project load stages each track's kept copies in (PlayerLifecycle.cpp kPoolOffset to the
 # slot's end, held there by a static_assert), and what each copy takes besides its bytes
-# (player_project.cpp KeptRecord; the bytes rounded to 4). machines.check_kept_room holds every
+# (PlayerProject.cpp KeptRecord; the bytes rounded to 4). machines.check_kept_room holds every
 # collection's projectState players at rooms up to the default, at their rooms, within it; a
 # player with more stages its own in its own memory.
 KEPT_POOL_BYTES = 5024
 KEPT_RECORD_BYTES = 44
-# The project companion (project_companion.cpp): the .oxy every reader takes at most, and the
+# The project companion (ProjectCompanion.cpp): the .oxy every reader takes at most, and the
 # players' part (song@players.oxy) that holds open-xy.players when it does not fit beside open-xy.locks
 # (kCompanionLimit, kPartLimit). machines.check_players_part and native.check_companion_room hold
 # a collection's worst case within them, so a save never leaves anything out.
@@ -274,7 +274,7 @@ DRUM_OPTIONS = ('modelGroups', 'chokeSameKey', 'padMix', 'padControls', 'paramet
 # SDK 1.30: deviceIdentity, 0 or 1, for a machine of any kind that reads the device identity
 # (opxy/device_identity.hpp, the device_identity service). A renumber changes this line,
 # SDK_VERSION and its history (tooling/machines.py) and the "1.30" text in the docs,
-# the header, device_identity.cpp's first line, the UNIT_SERVICES comment in
+# the header, DeviceIdentity.cpp's first line, the UNIT_SERVICES comment in
 # tooling/native.py, the fixture (machine.json), tests/test_device_identity.py and
 # tests/machine_fixtures.py.
 DEVICE_IDENTITY_SDK = (1, 30)
@@ -282,10 +282,10 @@ DEVICE_IDENTITY_SDK = (1, 30)
 # operations and maths functions run in the chip's boot ROM (tooling/rom_float.py, the rom_float
 # service). A renumber changes this line, SDK_VERSION and its history (tooling/machines.py), the
 # "1.34" text in the docs, the first lines of rom_float.s, rom_float.py, opxy/rom_float.hpp and
-# sdk/host/float_maths.cpp, preview.py's float_maths comment, tests/test_rom_float.py and the probefloat fixture's
+# sdk/host/FloatMaths.cpp, preview.py's float_maths comment, tests/test_rom_float.py and the probefloat fixture's
 # machine.json.
 ROM_FLOAT_SDK = (1, 34)
-# Pad controls share 9 bits of stock's pad word +0x14; its sends take 6 more (drum_storage.hpp).
+# Pad controls share 9 bits of stock's pad word +0x14; its sends take 6 more (DrumStorage.hpp).
 PAD_CONTROL_FIELDS, PAD_CONTROL_BITS = 2, 9
 EFFECT_BUFFER_LIMIT = EFFECT_BUFFER_BYTES
 # A synth's optional GUI-side track control (opxy/track_control.hpp): its state.
@@ -314,7 +314,7 @@ SYNTH_POSITIONS = 4
 SHIFT_STATES = 1 << 20
 # A synth's Shift row (SDK 1.13): up to eight controls, entry i under the engine
 # page's page i // 4 at position i % 4, packed four to a track word in 7-bit
-# fields (sdk/platform/opxy-1.2.1/synth/synth_shift.hpp). A continuous entry steps
+# fields (sdk/platform/opxy-1.2.1/synth/SynthShift.hpp). A continuous entry steps
 # 0..100; an enum has at most 128 choices.
 SYNTH_SHIFT_ENTRIES, SHIFT_AMOUNT_TOP, SHIFT_CHOICES = 8, 100, 128
 
@@ -340,7 +340,7 @@ HIDDEN_PAGES = {'envelope': 1, 'filter': 2}
 def hidden_pages(definition):
     """The stock instrument pages a synth or drum kit hides, as a bitmask of page indices
     (SDK 1.4). A drum kit's M3 is stock's track filter, which runs on its voices
-    (drum_filter.hpp), so no kit hides it unless it says so."""
+    (DrumFilter.hpp), so no kit hides it unless it says so."""
     return sum(1 << HIDDEN_PAGES[p] for p in set(definition.get('hidePages', ())))
 
 
@@ -580,9 +580,9 @@ def validate_shift(shift, kind, names, definition=None):
     if kind == 'synth':
         return validate_synth_shift(shift, names, definition)
     # An effect's shift row: one to four enum controls that Shift and the send
-    # page's encoders choose, packed into one send-track word (synth_controls.cpp).
+    # page's encoders choose, packed into one send-track word (SynthControls.cpp).
     # A player's (SDK 1.16): one to four enums of 2..255 choices, each kept in its
-    # own word beside the player's State (players.cpp), so no packing limit. As in
+    # own word beside the player's State (Players.cpp), so no packing limit. As in
     # a synth's Shift row, entry i sits under page i / 4, encoder i % 4, so a paged
     # player's ("press": "page") holds up to eight.
     most = 2 * SYNTH_POSITIONS if kind == 'player' and paged(definition or {}) else SYNTH_POSITIONS
@@ -648,7 +648,7 @@ def shift_field(parameter, value):
 
 
 def shift_q31(parameter, field):
-    """The Q31 word a Shift row entry's field plays (synth_shift.hpp q31)."""
+    """The Q31 word a Shift row entry's field plays (SynthShift.hpp q31)."""
     choices = shift_choices(parameter)
     if choices == 1:
         return 0
@@ -671,7 +671,7 @@ def shift_preset_params(definition, values=None):
     """The four `params` of the region that keeps a synth's Shift row in a preset: the
     eight 7-bit fields of the row at its defaults (or at `values[id]`, normalized), first
     entry lowest, 15 bits a word, as stock's preset writer exports a Drumline key's four
-    parameter words (sdk/platform/opxy-1.2.1/drum/drum_storage.hpp drum_pack, model 0). The
+    parameter words (sdk/platform/opxy-1.2.1/drum/DrumStorage.hpp drum_pack, model 0). The
     region names `"model": "fm slap"`; see docs/machines/synth.md#a-synths-shift-row."""
     shift = synth_shift(definition)
     fields = [shift_field(p, (values or {}).get(p['id'], p['default'])) for p in shift]

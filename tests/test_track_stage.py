@@ -6,7 +6,7 @@ track stages both need that call, so it has one record, the track call: a build 
 per-key sends alone enters their own handler (sdk_drum_send_track), unchanged, and a build
 with a track stage enters the shared one (sdk_track_call, track_call.s), which resets the
 per-key sends, runs stock's loop and then the stage. A build without either leaves the site
-stock. The host fixtures drive the runtime's block (track_stage.hpp) and the probe's stage."""
+stock. The host fixtures drive the runtime's block (TrackStage.hpp) and the probe's stage."""
 from tooling import platform_files
 import copy
 import json
@@ -332,7 +332,7 @@ def host_run(test, folder, sources, includes=()):
     return result.stdout
 
 
-# The probe's generated adapter, driven as track_stage.cpp drives it: reset, then blocks of
+# The probe's generated adapter, driven as TrackStage.cpp drives it: reset, then blocks of
 # a known sum with the track's words. Prints every word of each processed block.
 # The diagnostic's own services, as tests/fixtures/benchmark_callbacks.cpp gives them: a
 # clock that advances 100 cycles a reading, and counted heap blocks.
@@ -493,7 +493,7 @@ def run_simulator(out=None):
             raise AssertionError('track_call.s no longer loads the loop address this probe replaces')
         (folder / 'track_call.s').write_text(handler.replace(loop, '    P0.H = stub_loop; P0.L = stub_loop;\n'))
         run([compiler, *flags, '-S', SIM / 'harness.cpp', '-o', 'harness_cpp.s'])
-        run([compiler, *flags, '-S', PLATFORM / 'synth/track_stage.cpp', '-o', 'track_stage.s'])
+        run([compiler, *flags, '-S', PLATFORM / 'synth/TrackStage.cpp', '-o', 'track_stage.s'])
         for source, obj in (('harness_cpp.s', 'harness.o'), ('track_stage.s', 'stage.o'), ('track_call.s', 'call.o'),
                             (SIM / 'harness.s', 'glue.o')):
             run([tool('as'), '-mcpu=bf707', '-I', ROOT, source, '-o', obj])

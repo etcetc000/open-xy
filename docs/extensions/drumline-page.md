@@ -68,7 +68,7 @@ only at the end of a list, and keep each default.
 
 Export `opxy::extensions::<id>::drumline_processor`, an immutable
 `opxy::drumline::Processor` from
-[`<opxy/extension/drumline_page.hpp>`](../../sdk/include/opxy/extension/drumline_page.hpp), beside
+[`<opxy/extension/DrumlinePage.hpp>`](../../sdk/include/opxy/extension/DrumlinePage.hpp), beside
 `hooks` (which may take no events):
 
 | Callback | Audio-role contract |

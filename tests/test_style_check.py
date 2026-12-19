@@ -32,10 +32,12 @@ class StyleCheck(unittest.TestCase):
 
     def test_platform_moves_require_a_same_name_and_original_location(self):
         moves = ('R035\tsdk/platform/opxy-1.2.1/a.cpp\tsdk/platform/opxy-1.2.1/synth/a.cpp\n'
+                 'R043\tsdk/platform/opxy-1.2.1/aux_menu.cpp\tsdk/platform/opxy-1.2.1/track/AuxMenu.cpp\n'
                  'R029\tsdk/platform/old.cpp\tsdk/platform/common/new.cpp\n'
                  'R025\tsdk/platform/other/a.cpp\tsdk/platform/new/a.cpp\n')
         with patch.object(style, 'git', return_value=moves):
-            self.assertEqual(style.moved_units('base'), {'sdk/platform/opxy-1.2.1/synth/a.cpp'})
+            self.assertEqual(style.moved_units('base'), {'sdk/platform/opxy-1.2.1/synth/a.cpp',
+                                                         'sdk/platform/opxy-1.2.1/track/AuxMenu.cpp'})
 
     def test_only_the_retired_diagnostic_stub_is_exempt(self):
         name = 'sdk/include/opxy/v1/segments.hpp'

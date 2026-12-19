@@ -6,7 +6,7 @@ See the [display guide](../display.md) for the generated frame and borrowed inpu
 
 ## Effects
 
-[effect.hpp](../../sdk/include/opxy/effect/effect.hpp) defines the effect interface. An
+[effect.hpp](../../sdk/include/opxy/effect/Effect.hpp) defines the effect interface. An
 effect supplies `fx.cpp`, which includes its `core.h`, with these callbacks in
 its namespace:
 
@@ -216,7 +216,7 @@ value: an effect that adds gain needs a smaller N, one bit less for each 6 dB it
 adds. Nothing checks N at build time, because the bus level is only known
 while a project plays; listen for flat-topped peaks on loud sends.
 
-[`send_bus.hpp`](../../sdk/platform/opxy-1.2.1/audio/send_bus.hpp) holds the shifts. On
+[`SendBus.hpp`](../../sdk/platform/opxy-1.2.1/audio/SendBus.hpp) holds the shifts. On
 the device they compile to about 18 instructions a frame, 6 to raise and 12 to
 lower both channels, so about 1,150 a block plus memory stalls. That count is
 from the compiled code, not a measurement. The SDK's CPU figures for an effect,

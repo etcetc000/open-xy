@@ -1,5 +1,5 @@
 /* A note player's tone pitch (SDK 1.46, resources.tonePitch): the tone_pitch service's start
- * stub, whose register contract C++ cannot express (tone_pitch.cpp has the rest).
+ * stub, whose register contract C++ cannot express (TonePitch.cpp has the rest).
  */
 .section .text
 .align 2

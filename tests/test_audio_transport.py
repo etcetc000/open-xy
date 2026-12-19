@@ -51,7 +51,7 @@ class AudioTransport(unittest.TestCase):
             for optimization in ('-O0','-O2'):
                 binary=folder/('protocol'+optimization[1:]+('.exe' if os.name=='nt' else ''))
                 self.run_command([HOST_CXX,PORTABLE_STD,optimization,'-Wall','-Wextra','-Werror','-pedantic',
-                                  ROOT/'sdk/platform/opxy-1.2.1/telemetry/protocol.cpp',
+                                  ROOT/'sdk/platform/opxy-1.2.1/telemetry/Protocol.cpp',
                                   ROOT/'tests/telemetry_protocol.cpp','-o',binary])
                 self.run_command([binary])
 
@@ -89,7 +89,7 @@ class AudioTransport(unittest.TestCase):
             for key in ('audioTransport','audioMode','audioReset'): plain['resources']['display'].pop(key,None)
             with self.assertRaises(ValueError): definitions.validate_definition(plain,'synth')
             # The receive hook consumes only a full SDK header, forwards the rest, and returns 0 when it consumes.
-            receive=(ROOT/'sdk/platform/opxy-1.2.1/telemetry/telemetry_native.cpp').read_text(encoding='utf-8')
+            receive=(ROOT/'sdk/platform/opxy-1.2.1/telemetry/TelemetryNative.cpp').read_text(encoding='utf-8')
             body=receive[receive.index('bool receive('):]
             self.assertTrue(body.split('\n')[1].strip().startswith('if (!wire::extension(bytes, length)) return false;'))
             hooks_s=(ROOT/'sdk/platform/opxy-1.2.1/telemetry/telemetry_hooks.s').read_text(encoding='utf-8')

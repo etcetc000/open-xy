@@ -1,6 +1,6 @@
 // Source compatibility for existing processor extensions. New code uses Processor.
 #pragma once
-#include <opxy/extension/master_processor.hpp>
+#include <opxy/extension/MasterProcessor.hpp>
 namespace opxy {
 namespace master {
 using Filter = Processor;

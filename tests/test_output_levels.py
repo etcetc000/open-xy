@@ -30,7 +30,7 @@ inline void display(DisplayState& state, const opxy::draw::WithOutputLevels<opxy
 }
 }
 '''
-HOST = r'''#include "output_levels.hpp"
+HOST = r'''#include "OutputLevels.hpp"
 namespace host { opxy::i32 table[40]; unsigned char role; }
 namespace opxy { namespace platform {
 Address host_stock_address(Address address) {
@@ -80,7 +80,7 @@ class OutputLevels(unittest.TestCase):
             header = (folder / 'display_binding.hpp').read_text()
             self.assertIn('using DisplayInput = draw::WithOutputLevels<draw::AudioInput>;', header)
             # Read only on the device: the binding includes stock's table only there.
-            self.assertIn('#if defined(__bfin__)\n#include "output_levels.hpp"\nnamespace opxy { namespace binding {\n'
+            self.assertIn('#if defined(__bfin__)\n#include "OutputLevels.hpp"\nnamespace opxy { namespace binding {\n'
                           'inline void snapshot_levels(DisplayInput& input) { input.levels = platform::output_levels(); }',
                           header)
             # The levels are an input, not a renderer option.
@@ -102,14 +102,14 @@ class OutputLevels(unittest.TestCase):
         platform = ROOT / 'sdk/platform/opxy-1.2.1'
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
-            stock = (platform / platform_files.relative('stock.hpp')).read_text()
+            stock = (platform / platform_files.relative('Stock.hpp')).read_text()
             stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                   'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             for pointer in ('T*', 'const volatile u32*', 'const volatile u8*', 'const volatile unsigned char*'):
                 stock = stock.replace(f'reinterpret_cast<{pointer}>(address)',
                                       f'reinterpret_cast<{pointer}>(host_stock_address(address))')
-            (folder / 'stock.hpp').write_text(stock)
-            copy_unit(folder, 'output_levels.hpp')
+            (folder / 'Stock.hpp').write_text(stock)
+            copy_unit(folder, 'OutputLevels.hpp')
             (folder / 'test.cpp').write_text(HOST)
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             self.run_command([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),

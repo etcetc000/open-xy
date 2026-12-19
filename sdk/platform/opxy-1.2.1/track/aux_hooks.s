@@ -1,4 +1,4 @@
-/* Aux track hooks in the aux controller (aux_tracks.cpp). Each replaces eight
+/* Aux track hooks in the aux controller (AuxTracks.cpp). Each replaces eight
  * bytes with an absolute CALL into a stub here; no stock branch lands inside
  * any site's eight bytes.
  */

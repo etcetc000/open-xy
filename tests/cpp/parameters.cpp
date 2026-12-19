@@ -1,6 +1,6 @@
 #include <opxy/parameters/NormalizedValue.hpp>
 
-#include "../../sdk/platform/opxy-1.2.1/player/player_controls.hpp"
+#include "../../sdk/platform/opxy-1.2.1/player/PlayerControls.hpp"
 #include "require.hpp"
 
 using namespace opxy;

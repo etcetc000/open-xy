@@ -1,7 +1,7 @@
-// The synth's track stage (SDK 1.24, track_stage.hpp): one state per instrument
+// The synth's track stage (SDK 1.24, TrackStage.hpp): one state per instrument
 // track, which the runtime zeroes before track_reset whenever a track takes this
 // synth, then processes on the track's voice sum once per block.
-#include "track_stage.hpp"
+#include "TrackStage.hpp"
 using TrackState = @NAMESPACE@::TrackState;
 static_assert(sizeof(TrackState) == @STATE_BYTES@, "Declared track stage size differs from the compiled type");
 static_assert(alignof(TrackState) == @STATE_ALIGNMENT@, "Declared track stage alignment differs from the compiled type");
@@ -26,7 +26,7 @@ void @PREFIX@_track_process(opxy::u32 track, opxy::i32* sum, const opxy::i32* pa
 // then track_reset), then 1,000 blocks of a sounding sum with one voice and 500 silent
 // blocks without one, each timed. Its callbacks run with interrupts masked, so the audio
 // role never runs between their updates of `shared`. Explicit diagnostic command only.
-#include "benchmark.hpp"
+#include "Benchmark.hpp"
 extern "C" opxy::benchmark::Stats @PREFIX@_stage_benchmark() __asm__("@PREFIX@_stage_benchmark");
 opxy::benchmark::Stats @PREFIX@_stage_benchmark() {
     using namespace opxy;

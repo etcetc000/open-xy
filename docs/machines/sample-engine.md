@@ -6,7 +6,7 @@ See the [display guide](../display.md) for the generated frame and borrowed inpu
 
 ## Sample engines
 
-[sample_engine.hpp](../../sdk/include/opxy/sample_engine/sample_engine.hpp) defines the sample
+[sample_engine.hpp](../../sdk/include/opxy/sample_engine/SampleEngine.hpp) defines the sample
 interface. A sample machine supplies `sample.cpp` with:
 
 ```cpp
@@ -207,7 +207,7 @@ opxy::PrepareStatus prepare_step(Preparation&, opxy::u32 frames, opxy::u32& curs
 bool prepared(const Preparation&, opxy::SampleAnalysis&);
 ```
 
-[sample_analysis.hpp](../../sdk/include/opxy/sampling/analysis.hpp) defines the
+[sample_analysis.hpp](../../sdk/include/opxy/sampling/Analysis.hpp) defines the
 types. After a file is assigned to a pad, the SDK asks each analysis machine how
 many words the sample needs (0 declines), allocates them from the stock heap
 within that machine's budget, and runs `prepare_step` in bounded chunks on the
@@ -227,7 +227,7 @@ struct SampleTaps { const i16* origin; u32 shift, last, reverse, channels, level
 void sample_interpolate(i32* output, const u32* positions, u32 count, const SampleTaps&);
 ```
 
-[sample_kernel.hpp](../../sdk/include/opxy/sampling/kernel.hpp) is a sample voice's
+[sample_kernel.hpp](../../sdk/include/opxy/sampling/Kernel.hpp) is a sample voice's
 second pass as one routine. The machine computes its playhead positions itself
 (frames << `shift` plus a fraction, as many as the block plays); the routine
 reads the two neighbouring frames at each, interpolates linearly with the
@@ -252,7 +252,7 @@ like the machine's own code: the loops are short and run 64 frames at a time,
 so they stay in the instruction cache after the first frame, and fast memory
 is left alone. Only a build with a machine whose own C++ includes the header links it; other builds are byte-identical. When the machine or any of
 its tests includes the header, its host tests (`sdk.py test`) link the host
-build, `sdk/host/sample_kernel.cpp`.
+build, `sdk/host/SampleKernel.cpp`.
 
 ```cpp
 struct SampleFade { const u32* from; const u32* to; const u16* weights; };

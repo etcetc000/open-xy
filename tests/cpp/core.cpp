@@ -3,7 +3,7 @@
 #include <opxy/core/Optional.hpp>
 #include <opxy/core/Result.hpp>
 #include <opxy/core/Span.hpp>
-#include <opxy/core/utility.hpp>
+#include <opxy/core/Utility.hpp>
 
 using namespace opxy::core;
 

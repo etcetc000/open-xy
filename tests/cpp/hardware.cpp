@@ -2,11 +2,11 @@
 #include <opxy/hardware/StockEngine.hpp>
 #include <opxy/hardware/Track.hpp>
 #include <opxy/hardware/TrackParameter.hpp>
-#include <opxy/hardware/audio_format.hpp>
+#include <opxy/hardware/AudioFormat.hpp>
 #include <opxy/music/Division.hpp>
 #include <opxy/time/Tempo.hpp>
 #include <opxy/time/Ticks96.hpp>
-#include <opxy/time/clock.hpp>
+#include <opxy/time/Clock.hpp>
 
 #include "require.hpp"
 

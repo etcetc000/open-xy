@@ -13,7 +13,7 @@ PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
 
 PROGRAM = r'''
 #include <cstring>
-#include "voice_zero.hpp"
+#include "VoiceZero.hpp"
 using opxy::u32;
 struct Whole { u32 a[5]; };                                   // words, all of it
 struct Prefix { static constexpr u32 zeroed_bytes = 8; u32 a[6]; };  // words, the first 8 bytes
@@ -45,7 +45,7 @@ int main() {
 '''
 
 TOO_LONG = r'''
-#include "voice_zero.hpp"
+#include "VoiceZero.hpp"
 struct Voice { static constexpr unsigned zeroed_bytes = 12; unsigned a[2]; };
 void clear(Voice& v) { opxy::platform::zero_voice(v); }
 '''
@@ -75,7 +75,7 @@ class VoiceZero(unittest.TestCase):
         for template, call in (('voice.cpp.in', 'zero_voice(@VOICE_OF_SLOT@);'), ('drum_voice.cpp.in', 'zero_voice(slot->voice);')):
             with self.subTest(template=template):
                 text = (PLATFORM / platform_files.relative(template)).read_text(encoding='utf-8')
-                self.assertIn('#include "voice_zero.hpp"', text)
+                self.assertIn('#include "VoiceZero.hpp"', text)
                 self.assertIn('opxy::platform::' + call, text)
                 self.assertNotIn('bytes[i] = 0', text)
 

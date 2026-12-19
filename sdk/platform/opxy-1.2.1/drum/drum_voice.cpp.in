@@ -9,17 +9,17 @@
 #include "core.h"
 #include "engine.cpp"
 #include <opxy/q31.hpp>
-@IDLE_INCLUDE@#include "stock.hpp"
-#include "voice_zero.hpp"
-#include "synth_controls.hpp"
-#include "drum_machines.hpp"
-#include "drum_storage.hpp"
-#include "drum_send.hpp"
-#include "drum_filter.hpp"
-#include "drum_kit_voice.hpp"
-#include "keyboard_octaves.hpp"
-#include "stock_sample.hpp"
-#include "sample_machines.hpp"
+@IDLE_INCLUDE@#include "Stock.hpp"
+#include "VoiceZero.hpp"
+#include "SynthControls.hpp"
+#include "DrumMachines.hpp"
+#include "DrumStorage.hpp"
+#include "DrumSend.hpp"
+#include "DrumFilter.hpp"
+#include "DrumKitVoice.hpp"
+#include "KeyboardOctaves.hpp"
+#include "StockSample.hpp"
+#include "SampleMachines.hpp"
 // Stock assembly imports use explicit names; all other C symbols keep the ABI prefix.
 extern "C" {
 @IDLE_DECLARATIONS@void* @PREFIX@_factory(opxy::u32, opxy::u32) __asm__("@PREFIX@_factory");
@@ -33,7 +33,7 @@ using Shared = @NAMESPACE@::Shared;
 // Stock's voice indices; every one gets a handle.
 const opxy::u32 kVoiceIndices = 256;
 // slot: its voice plus one, or 0. note: the note's own key, as stock passes it
-// (B[voice+0x50]). The track filter (drum_filter.hpp): pool, the filter slot
+// (B[voice+0x50]). The track filter (DrumFilter.hpp): pool, the filter slot
 // (the voice index, if it has one); filter, its object, built for filter_type.
 struct Handle {
     const void* const* vtable;
@@ -42,12 +42,12 @@ struct Handle {
 };
 // owner: a voice ID, or 0 when free. pad: the note's track and key plus one, or
 // 0 for a note without them. fade: frames left of a same-key choke, or 0.
-// send: with padMix, the playing key's FX I and FX II send pair (drum_send.hpp),
+// send: with padMix, the playing key's FX I and FX II send pair (DrumSend.hpp),
 // from its note's first block's payload. latched: whether the note has kept its send
 // pair and, with padMix, its pad's level (gain) and pad controls (pads) from it.
 // faded: the voice ID whose own choke fade ended in the block just rendered and
 // freed the voice, whose sends that block still has; else 0. Its base: the
-// drum-kit controls' state (drum_kit_voice.hpp), empty for a kit without them.
+// drum-kit controls' state (DrumKitVoice.hpp), empty for a kit without them.
 const opxy::u32 kKitControls = @KIT_CONTROLS@;
 struct Slot : opxy::platform::DrumKitState<kKitControls> { Voice voice; opxy::u32 owner, started, pad, fade, send, latched, faded; opxy::i32 gain, pads[2];@IDLE_SLOT@ };
 @IDLE_DEFINITIONS@static Handle handles[kVoiceIndices];
@@ -61,18 +61,18 @@ static Shared shared;
 const bool kChoke = @CHOKE@;
 // The drum-kit controls (SDK 1.23): padVolume, padRandom and ampEnvelope, and
 // trackEnvelope (SDK 1.44), which this kit's notes play through Kit
-// (drum_kit_voice.hpp); with none, Kit does nothing.
+// (DrumKitVoice.hpp); with none, Kit does nothing.
 // kAmpDefaults: with ampEnvelope, the amp words 8..11 a key plays when it keeps none.
 using Kit = opxy::platform::DrumKitVoice<kKitControls, kChoke>;
 static const opxy::i32 kAmpDefaults[opxy::platform::kKitAmpValues] = {@AMP_DEFAULTS@};
 // padMix: the pad's stock level, the payload's word 7 (Q27, 0 dB unity), as a
 // cut, and its own FX I and FX II sends, which the SDK's mixer hooks
-// (drum_send.cpp) ask each voice for. Stock's drum renderer already applies
+// (DrumSend.cpp) ask each voice for. Stock's drum renderer already applies
 // its pan (word 5) to every voice. Only a key the kit has set up plays its
-// level, pad controls and sends (drum_storage.hpp); any other plays at 0 dB
+// level, pad controls and sends (DrumStorage.hpp); any other plays at 0 dB
 // with every field neutral, as before SDK 1.10. A note keeps the level, pad
 // controls and sends of its first block's payload: the payload is the pad's,
-// which a later note on the pad (with a step's locks, drum_locks.hpp, or none)
+// which a later note on the pad (with a step's locks, DrumLocks.hpp, or none)
 // replaces, as stock keeps each voice's pan.
 const bool kPadMix = @PAD_MIX@;
 // padControls: the kit's fields in the pad word (payload word 6), decoded for
@@ -97,7 +97,7 @@ static const opxy::u32* const stock_increments = reinterpret_cast<const opxy::u3
 // The alternate stock renderer prepares this gain/envelope vector but leaves
 // its application to the drum DSP (stock Drumline consumes it at 11a0743e).
 static const opxy::i32* const stock_amplitude = reinterpret_cast<const opxy::i32*>(0x11903400);
-// The track filter (drum_filter.hpp): each track's M3 on/off and type, the
+// The track filter (DrumFilter.hpp): each track's M3 on/off and type, the
 // voice's filter envelope this block, and stock's filter factory.
 static const volatile opxy::u8* const stock_filter_on = reinterpret_cast<const volatile opxy::u8*>(0x11b01dc8);
 static const volatile opxy::u32* const stock_filter_type = reinterpret_cast<const volatile opxy::u32*>(0x84042700);
@@ -402,7 +402,7 @@ bool @PREFIX@_drum_pad_text(opxy::u32 field, opxy::i32 value, char* text) {
     using namespace @NAMESPACE@;
     return pad_control_text(field, value, text);
 }
-// padMix (drum_send.cpp): the send pair of the note a handle's voice just
+// padMix (DrumSend.cpp): the send pair of the note a handle's voice just
 // rendered a block of, read as stock adds that block into the track. Only the
 // handle still holding the voice has them, or one whose voice its own choke
 // fade freed in that block; a handle whose voice went to another note, or that

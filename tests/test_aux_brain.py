@@ -87,13 +87,13 @@ class Profile(unittest.TestCase):
         self.assertEqual(int(transpose['address'], 16), 0x8d595a3c + 4)
 
     def test_the_brain_map_and_its_flags(self):
-        source = (PLATFORM / 'track/aux_brain.cpp').read_text(encoding='utf-8')
+        source = (PLATFORM / 'track/AuxBrain.cpp').read_text(encoding='utf-8')
         self.assertIn('const u32 kBrainMap = 0x8d58c250;', source)
         self.assertIn('unsigned char flags[2] = {0, 0};', source)
-        header = (PLATFORM / 'track/aux_brain.hpp').read_text(encoding='utf-8')
+        header = (PLATFORM / 'track/AuxBrain.hpp').read_text(encoding='utf-8')
         self.assertIn('kMidiTrack = static_cast<u32>(hardware::AuxId::ExternalMidi)', header)
         self.assertIn('kCvTrack = static_cast<u32>(hardware::AuxId::ExternalCv)', header)
-        facts = (ROOT / 'sdk/include/opxy/hardware/facts.hpp').read_text()
+        facts = (ROOT / 'sdk/include/opxy/hardware/Facts.hpp').read_text()
         self.assertIn('ExternalMidi = 10,', facts)
         self.assertIn('ExternalCv = 11,', facts)
 

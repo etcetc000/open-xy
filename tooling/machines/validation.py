@@ -303,9 +303,9 @@ def read_native(root, identity):
 def reads_sample_overview(root, header='sample_overview'):
     """Whether a machine's own C++, its tests and tools aside, includes the overview header
     (or another SDK header named by `header`)."""
-    public = {'sample_overview': 'sampling/SampleOverview', 'synth_shift': 'synth/synth',
-              'control_interaction': 'ui/ControlInteraction', 'sample_kernel': 'sampling/kernel',
-              'device_identity': 'system/device_identity', 'rom_float': 'math/rom_float'}
+    public = {'sample_overview': 'sampling/SampleOverview', 'synth_shift': 'synth/Synth',
+              'control_interaction': 'ui/ControlInteraction', 'sample_kernel': 'sampling/Kernel',
+              'device_identity': 'system/DeviceIdentity', 'rom_float': 'math/RomFloat'}
     paths = (header, 'v1/' + header, public.get(header, header))
     include = re.compile(r'^\s*#\s*include\s*[<"]opxy/(?:' + '|'.join(map(re.escape, paths)) + r')\.hpp[>"]', re.M)
     return any(include.search(path.read_text(encoding='utf-8', errors='replace')) for path in tree(root)
@@ -441,13 +441,13 @@ def project_room(m):
 def kept_room(machines):
     """What a project load needs to stage each track's kept copies in the track's slot: KEPT_RECORD_BYTES
     and the room rounded to 4 for each projectState player at a room up to the default. A player with
-    more stages its kept copies in its own memory (player_project.cpp big rooms)."""
+    more stages its kept copies in its own memory (PlayerProject.cpp big rooms)."""
     return sum(KEPT_RECORD_BYTES + (project_room(m) + 3) // 4 * 4 for m in machines
                if 0 < project_room(m) <= PROJECT_STATE_DEFAULT)
 
 
 def players_part_bytes(machines):
-    """An upper bound of open-xy.players for `machines` in the players' part (project_companion.cpp
+    """An upper bound of open-xy.players for `machines` in the players' part (ProjectCompanion.cpp
     write_part): its envelope; on each of the eight instrument tracks, the entry of the largest room
     and a kept copy (state and words) of every projectState player at its room; each a base64 of
     its bytes and less than the ID and framing allowed here."""

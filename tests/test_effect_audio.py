@@ -123,33 +123,33 @@ class EffectAudio(unittest.TestCase):
                                                                '__builtin_offsetof(Object, state) == sizeof(void*)'))
             audio_telemetry.generate_registry(folder, [m, scope_synth()])
             platform = ROOT / 'sdk/platform/opxy-1.2.1'
-            stock = (platform / platform_files.relative('stock.hpp')).read_text()
+            stock = (platform / platform_files.relative('Stock.hpp')).read_text()
             stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                   'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             for pointer in ('T*', 'const volatile u32*'):
                 stock = stock.replace(f'reinterpret_cast<{pointer}>(address)',
                                       f'reinterpret_cast<{pointer}>(host_stock_address(address))')
-            (folder / 'stock.hpp').write_text(stock)
-            # The transport's and the faded dry's headers beside it, so their own "stock.hpp" is the
+            (folder / 'Stock.hpp').write_text(stock)
+            # The transport's and the faded dry's headers beside it, so their own "Stock.hpp" is the
             # substituted one.
-            for name in ('audio_transport_native.hpp', 'audio_telemetry.hpp', 'telemetry/protocol.hpp', 'send_fade.hpp'):
+            for name in ('AudioTransportNative.hpp', 'AudioTelemetry.hpp', 'telemetry/Protocol.hpp', 'SendFade.hpp'):
                 (folder / name).parent.mkdir(exist_ok=True)
                 copy_unit(folder, name)
             # A link-time number is a symbol's address on the device; the host maps the symbol to it.
-            transport = (folder / 'audio_transport_native.hpp').read_text()
+            transport = (folder / 'AudioTransportNative.hpp').read_text()
             for text in ('inline u32 link_number(const char* symbol) {',):
                 self.assertEqual(transport.count(text), 1, text)
             transport = transport.replace('inline u32 link_number(const char* symbol) {',
                                           'u32 host_link_number(const char*);\n'
                                           'inline u32 link_number(const char* symbol) {\n    return host_link_number(symbol);')
-            (folder / 'audio_transport_native.hpp').write_text(transport)
+            (folder / 'AudioTransportNative.hpp').write_text(transport)
             (folder / 'fx.cpp').write_text(FX)
             (folder / 'test.cpp').write_text((ROOT / 'tests/fixtures/effect_audio.cpp').read_text())
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             for level in ('-O0', '-O2'):
                 command = [HOST_CXX, PORTABLE_STD, level, '-Wall', '-Werror', '-I' + str(folder),
                            '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS, str(folder / 'test.cpp'),
-                           str(platform / 'telemetry/protocol.cpp'), '-o', str(binary)]
+                           str(platform / 'telemetry/Protocol.cpp'), '-o', str(binary)]
                 result = subprocess.run(command, capture_output=True, text=True, timeout=120, **HIDDEN)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30, **HIDDEN)

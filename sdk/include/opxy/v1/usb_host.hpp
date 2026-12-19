@@ -1,2 +1,2 @@
 #pragma once
-#include <opxy/extension/usb_host.hpp>
+#include <opxy/extension/UsbHost.hpp>

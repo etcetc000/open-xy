@@ -149,7 +149,7 @@ Each of these has failed a build that passed somewhere else first.
   `no authenticated arithmetic runtime`. 32-bit `/` and `%` link from the
   SDK's [own helpers](../sdk/platform/blackfin/divide.s) but are slow too.
   Keep products in 32 bits or split them, as
-  [`q31.hpp`](../sdk/include/opxy/math/q31.hpp) does, and find a top bit with a
+  [`q31.hpp`](../sdk/include/opxy/math/Q31.hpp) does, and find a top bit with a
   table or a binary search.
 - **Unused functions fail.** Native builds and `sdk.py test`'s host tests use
   `-Wall -Werror`, so an unused `static` function stops the build; the browser

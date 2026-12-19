@@ -9,8 +9,8 @@ REFERENCE = r'''
 #include <cmath>
 #include <cstdio>
 #include <initializer_list>
-#include <opxy/math/oscillator.hpp>
-#include <opxy/math/exp.hpp>
+#include <opxy/math/Oscillator.hpp>
+#include <opxy/math/Exp.hpp>
 
 int main() {
     using namespace opxy;

@@ -54,17 +54,17 @@ host does fast and the Blackfin does not:
 - **Division** has no hardware instruction and costs tens of cycles on the
   device. Divide once per block, or use a table or a reciprocal. For a 16-bit
   quotient by a divisor below 32768, such as a sub-sample edge position,
-  [`divide.hpp`](../sdk/include/opxy/math/divide.hpp)'s `quotient16` is exact and
+  [`divide.hpp`](../sdk/include/opxy/math/Divide.hpp)'s `quotient16` is exact and
   inline: 17 single-cycle divide steps on the device.
 - **Floating point** has no hardware either. Keep audio in integers, or let a
   machine that needs float, audio included, run it in the chip's
   [boot ROM](#rom-float), whose results it then follows;
-  [`q31.hpp`](../sdk/include/opxy/math/q31.hpp) has the fixed-point helpers: a
+  [`q31.hpp`](../sdk/include/opxy/math/Q31.hpp) has the fixed-point helpers: a
   saturating multiply, a saturating add and a saturating
   left shift, `shift_left`, one instruction each on the device. Use it rather
   than `<<`, which wraps. The SDK adds `subtract`, an arithmetic
   `shift_right` and `saturate` (a 64-bit value into Q31), and 1.15 helpers in
-  [`q15.hpp`](../sdk/include/opxy/math/q15.hpp): `saturate`, `add`, `subtract`,
+  [`q15.hpp`](../sdk/include/opxy/math/Q15.hpp): `saturate`, `add`, `subtract`,
   `normalize` (shift out redundant sign bits), `multiply` (truncating) and
   `multiply_nearest` (rounding). `multiply` is the 1.15 product of two `i16`
   values; `product` stays the integer 16 x 16 product of two words' low halves.
@@ -99,7 +99,7 @@ host does fast and the Blackfin does not:
   one. Mark them `__builtin_expect(condition, 0)` so the common path falls
   through, or make them branch-free.
 - **16 x 16 products** that GCC widens into 32-bit multiplies cost more:
-  [`q15.hpp`](../sdk/include/opxy/math/q15.hpp)'s `product` is always the one
+  [`q15.hpp`](../sdk/include/opxy/math/Q15.hpp)'s `product` is always the one
   16-bit multiply.
 - **Dispatch per sample** through a chain of sections or modes (`switch` on
   an order, an on/off test) costs branches on every sample. Run each section
@@ -135,13 +135,13 @@ mymachine/
 ```
 
 The header names both with `OPXY_NATIVE` from
-[`native.hpp`](../sdk/include/opxy/system/native.hpp), which picks the routine in a
+[`native.hpp`](../sdk/include/opxy/system/Native.hpp), which picks the routine in a
 firmware build and the reference everywhere else, so machine C++ still needs no
 `#if`. The two must have the same type, which the macro checks:
 
 ```cpp
 #pragma once
-#include <opxy/system/native.hpp>
+#include <opxy/system/Native.hpp>
 #include <opxy/core/Types.hpp>
 
 extern "C" void mymachine_native_gain(opxy::i32* samples, unsigned count, opxy::i32 gain);
@@ -251,10 +251,10 @@ the OP-XY's boot information holds for the unit, the same on every boot. A
 machine can derive per-unit values from them, such as a seed that makes each
 unit's instrument sound slightly different, and get the same values on every
 boot. It declares `"deviceIdentity": 1` in `resources` and includes
-[`opxy/system/device_identity.hpp`](../sdk/include/opxy/system/device_identity.hpp):
+[`opxy/system/DeviceIdentity.hpp`](../sdk/include/opxy/system/DeviceIdentity.hpp):
 
 ```cpp
-#include <opxy/system/device_identity.hpp>
+#include <opxy/system/DeviceIdentity.hpp>
 
 opxy::u8 identity[opxy::device_identity_bytes];  // 18
 if (opxy::device_identity(identity, opxy::device_identity_bytes)) {
@@ -294,7 +294,7 @@ machine runs on.
 
 The browser preview and host tests give `opxy::preview_device_identity`: the
 bytes `0xa0, 0xa1, ..., 0xb1`. A host test can change it with
-`opxy::testing::setDeviceIdentity(bytes)` from `<opxy/testing/device_identity.hpp>`, or pass `nullptr` to make the
+`opxy::testing::setDeviceIdentity(bytes)` from `<opxy/testing/DeviceIdentity.hpp>`, or pass `nullptr` to make the
 identity unknown, as on the device just after boot; on the device that call
 does nothing and returns false.
 
@@ -314,11 +314,11 @@ declares `"romFloat": 1` in `resources`. Its add, subtract, multiply, divide
 and conversions between `float` and 32-bit integers, which GCC otherwise
 calls libgcc's software helpers for, then call the ROM, and it may call four
 maths functions that only ROM float provides, declared by
-[`opxy/math/rom_float.hpp`](../sdk/include/opxy/math/rom_float.hpp) (the SDK has no
+[`opxy/math/RomFloat.hpp`](../sdk/include/opxy/math/RomFloat.hpp) (the SDK has no
 `<math.h>`, so a machine's own header of that name is never shadowed):
 
 ```cpp
-#include <opxy/math/rom_float.hpp>  // sqrtf, sinf, logf, log10f
+#include <opxy/math/RomFloat.hpp>  // sqrtf, sinf, logf, log10f
 
 const float x = 320.0f + 200.0f * sinf(angle);
 ```
@@ -345,7 +345,7 @@ OS ([firmware ABI](abi-1.2.1.md#boot-rom-float-routines)).
 On the host, tests use the host's own float and `<math.h>` (which the header
 includes there); the browser preview
 uses wasm's float and the SDK's own maths functions
-([`float_maths.cpp`](../sdk/host/float_maths.cpp): `sqrtf` exact,
+([`FloatMaths.cpp`](../sdk/host/FloatMaths.cpp): `sqrtf` exact,
 the others within one unit in the last place). **Results can differ** between
 the three, and the ROM's differ from libgcc's. The table was measured only in
 the vendor's BF707 simulator, not on a device, over 18,000 to 24,000 operands per routine (a separate run from
@@ -385,7 +385,7 @@ above. Beyond those operands the device differs, by more than the last bit:
 
 So a host test of a declaring machine either compares exactly over ordinary
 operands only, or compares within a tolerance it states.
-[`opxy/math/rom_float.hpp`](../sdk/include/opxy/math/rom_float.hpp) gives each
+[`opxy/math/RomFloat.hpp`](../sdk/include/opxy/math/RomFloat.hpp) gives each
 function's bound in units in the last place against the correctly rounded
 result (`opxy::rom_float::sinf_ulps` and so on) and `ulps_apart(a, b)`, the
 distance between two floats: allow the ROM's bound plus the host library's own
@@ -444,7 +444,7 @@ own `sources`. This example uses the following public header in `wave.hpp`.
 
 ```cpp
 #pragma once
-#include <opxy/module.hpp>
+#include <opxy/core/Module.hpp>
 #include <opxy/core/Types.hpp>
 
 OPXY_MODULE_NAMESPACE_BEGIN(osc)
@@ -457,7 +457,7 @@ the voice or shared object.
 
 ```cpp
 #include "wave.hpp"
-#include <opxy/math/oscillator.hpp>
+#include <opxy/math/Oscillator.hpp>
 
 OPXY_MODULE_NAMESPACE_BEGIN(osc)
 opxy::i32 sample(opxy::u32 phase)

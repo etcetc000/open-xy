@@ -1,6 +1,6 @@
 
 // Separate state and scratch memory; never borrows a live send slot.
-#include "benchmark.hpp"
+#include "Benchmark.hpp"
 extern "C" opxy::benchmark::Stats @PREFIX@_benchmark() __asm__("@PREFIX@_benchmark");
 opxy::benchmark::Stats @PREFIX@_benchmark() {
     using namespace opxy;

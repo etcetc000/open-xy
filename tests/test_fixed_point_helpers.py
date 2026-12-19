@@ -227,7 +227,7 @@ class Device(unittest.TestCase):
         # multiply, none since it was added).
         found = []
         for header in ('q15', 'q31'):
-            text = (ROOT / f'sdk/include/opxy/detail/target/blackfin/{header}.hpp').read_text()
+            text = (ROOT / f'sdk/include/opxy/detail/target/blackfin/{header.upper()}.hpp').read_text()
             for match in re.finditer(r'\b(?:__asm__|asm)\b(?:\s+(?:__volatile__|volatile))?\s*\("((?:[^"\\]|\\.)*)"\s*((?:"[^"]*"|[^;])*?)\);', text):
                 if not match[2].strip():
                     continue  # a register variable's name, not a statement

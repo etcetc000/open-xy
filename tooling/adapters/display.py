@@ -82,14 +82,14 @@ def display_input_type(definition):
 
 def screen_bytes(m):
     """Renderer object size: the 76-byte stock screen, then the renderer's words
-    (screen_drawing.hpp). The generated renderer asserts its C++ object has this size."""
+    (ScreenDrawing.hpp). The generated renderer asserts its C++ object has this size."""
     display = m.definition['resources']['display']
     # Nodes; text leaves and each slot's applied 24 characters; palette; frame
     # delta; then validated geometry and applied key per path (one word each when absent).
     texts, paths = max(display['texts'], 1), max(display['paths'], 1)
     words = display['nodes'] + 7 * texts + display['palette'] + 1 + 2 * paths
     if extended_display(display):
-        # extended_drawing.hpp: a palette word even without a palette, each node's authored
+        # ExtendedDrawing.hpp: a palette word even without a palette, each node's authored
         # visibility byte (whole words), and the glyph atlas's definitions and buffers.
         words += (display['palette'] == 0) + (display['nodes'] + 3) // 4
         glyphs = display.get('glyphs', 0)
@@ -183,7 +183,7 @@ def generate_extended_display(directory, definition, namespace, prefix, effect=F
 def audio_binding(definition, prefix, effect=False):
     """How the renderer fills an extended display's audio snapshot: through the native transport
     on the device, and from the browser host in previews. An effect's screen reads its send's
-    words under its effect key (audio_transport_native.hpp effect_key)."""
+    words under its effect key (AudioTransportNative.hpp effect_key)."""
     host = 'namespace opxy { namespace binding {\ninline void audio_screen_reset() {}\n' \
            'inline void snapshot_audio(DisplayInput&) {}\ninline void finish_audio(DisplayInput&) {}\n}}\n'
     if not audio_telemetry.words(definition):
@@ -229,7 +229,7 @@ def generate_screen_order(directory, *, input_overlay=False):
 
 def generate_screen(directory, m):
     """The machine's renderer: its display shape and artwork IDs as data for the
-    SDK renderer (screen_drawing.hpp), and its exported screen symbols. Compiled
+    SDK renderer (ScreenDrawing.hpp), and its exported screen symbols. Compiled
     after the display binding it includes."""
     from ..native import display_ids
     ids = display_ids(m.prefix, m.definition['resources']['display'])
@@ -256,7 +256,7 @@ def generate_screen(directory, m):
 
 
 def generate_extended_screen(directory, m, ids, table):
-    """An extended display's renderer (extended_drawing.hpp), with its glyph outlines' IDs: a
+    """An extended display's renderer (ExtendedDrawing.hpp), with its glyph outlines' IDs: a
     synth's, an effect's or, from SDK 1.28, a drum kit's, which keeps a kit's played-pad
     snapshot, selected key and Shift cells."""
     flag = lambda value: 'true' if value else 'false'

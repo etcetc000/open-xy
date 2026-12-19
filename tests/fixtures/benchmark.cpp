@@ -1,6 +1,6 @@
 #include <cstdlib>
 #include <cstring>
-#include <benchmark.cpp>
+#include <Benchmark.cpp>
 
 extern "C" const char unfamiliar_engine_id[];
 
@@ -32,7 +32,7 @@ const char unfamiliar_engine_id[] = "engine";
 int unfamiliar_ready() { return available && !(lose_after_stock && calls >= 9); }
 }
 
-// One synth's record (machine_record.hpp) and its standard run, as the selection lists it.
+// One synth's record (MachineRecord.hpp) and its standard run, as the selection lists it.
 static const Run unfamiliar_runs[] = {{"unfamiliar", unfamiliar_engine_id, unfamiliar_ready, nullptr, 5, nullptr, 0}};
 static const MachineRecord unfamiliar_record = {
     opxy::platform::machine_kind::kSynth, nullptr, nullptr, unfamiliar_ready, nullptr, nullptr, unfamiliar_engine_id,

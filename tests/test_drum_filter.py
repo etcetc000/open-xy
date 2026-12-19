@@ -1,4 +1,4 @@
-"""The track filter (M3) on synthesis kit voices (drum_filter.hpp): the stock routines, data and
+"""The track filter (M3) on synthesis kit voices (DrumFilter.hpp): the stock routines, data and
 call sequence the adapter reproduces, replayed from the stock bytes, and the adapter's wiring.
 The adapter's behaviour against host doubles is in test_drum_voices."""
 import os
@@ -21,7 +21,7 @@ def halves(data):
 class DrumFilter(unittest.TestCase):
     def test_the_adapter_runs_stocks_filter_with_no_hook_of_its_own(self):
         adapter = (PLATFORM / 'drum/drum_voice.cpp.in').read_text(encoding='utf-8')
-        header = (PLATFORM / 'drum/drum_filter.hpp').read_text(encoding='utf-8')
+        header = (PLATFORM / 'drum/DrumFilter.hpp').read_text(encoding='utf-8')
         for address in ('0x11b01dc8', '0x84042700', '0x11903500', '0x8d505220'):
             self.assertEqual(adapter.count('(%s)' % address), 1, address)
         # The key (11a0980a..11a09836), the headroom (11a0979c), the methods (+0x8, +0x14), the pool.

@@ -1,6 +1,6 @@
 #include <opxy/music/MidiNote.hpp>
-#include <opxy/music/euclid.hpp>
-#include <opxy/music/pitch.hpp>
+#include <opxy/music/Euclid.hpp>
+#include <opxy/music/Pitch.hpp>
 #include <opxy/text/TextBuilder.hpp>
 
 #include "require.hpp"

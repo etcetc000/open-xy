@@ -84,7 +84,7 @@ class OffUnlessAsked(unittest.TestCase):
         self.assertTrue(any('probebus' in name for key in actual for name in actual[key]['sources']))
         # A piece the two trees would both generate alike, because the copy keeps the generator, is still idle's:
         # with nothing selected no adapter records into the send hook's record (send_bus::declare writes
-        # sdk_send_bus, which only idle's send_fx.cpp defines) or calls the idle cut.
+        # sdk_send_bus, which only idle's SendFx.cpp defines) or calls the idle cut.
         for key in sorted(actual):
             for name, text in sorted(actual[key]['sources'].items()):
                 for piece in ('send_bus::declare', 'idle_cut::'):

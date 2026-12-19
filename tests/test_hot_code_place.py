@@ -251,7 +251,7 @@ class StrictPage(unittest.TestCase):
             self.place(image(inside + bytes(0x100 - len(inside))))
 
     def test_a_whole_load_of_the_render_in_a_module_function_follows_the_move(self):
-        # drumline.cpp's stock_whole of the render (the method slot's entry), as a hot_code build compiles it:
+        # Drumline.cpp's stock_whole of the render (the method slot's entry), as a hot_code build compiles it:
         # P2 = render; CALL (P2); RTS. Decoded from its function, it is pointed at the render's new place, and
         # verify checks it; the same bytes outside any function, or naming another address in the group, are refused.
         code = H(0xda0a, SLOT >> 16, SLOT & 0xffff, 0, 0x0062, 0x0010)

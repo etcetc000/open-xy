@@ -61,7 +61,7 @@ def player_tone_pitch(m):
 
 def player_turns(m):
     """Whether a note player reads Controls.turns (resources.encoderTurns, SDK 1.44): its own units
-    compile with OPXY_PLAYER_TURNS (native.py). players.cpp counts the turns for every player, so
+    compile with OPXY_PLAYER_TURNS (native.py). Players.cpp counts the turns for every player, so
     no service is linked and no other unit of its build changes. False for every other kind."""
     return getattr(m, 'kind', 'synth') == 'player' and bool(m.definition['resources'].get('encoderTurns', 0))
 
@@ -95,14 +95,14 @@ def generate_player_preview(directory, m):
 
 def generate_player_object(directory, m):
     """A player's stock object methods around its press and release, and its own page: the SDK's
-    dot page (screen_player.hpp), or the one its display draws (SDK 1.26, screen_player_drawing.hpp)."""
+    dot page (ScreenPlayer.hpp), or the one its display draws (SDK 1.26, ScreenPlayerDrawing.hpp)."""
     from . import display_input_type, expand, player_frame, screen_bytes
     from ..native import player_header_ids, player_page_ids
     values = dict(PREFIX=m.prefix, NAMESPACE=m.definition['id'], NAME=m.native_name,
                   PAGE='nullptr', PAGE_READY='nullptr', PAGE_DECLARATIONS='', PAGE_UNIT='',
                   PAGED='true' if paged(m.definition) else 'false',
                   CLICKS='true' if m.definition.get('press') == 'click' else 'false')
-    # One choice marks an absent slot: its encoder turns nothing (players.cpp).
+    # One choice marks an absent slot: its encoder turns nothing (Players.cpp).
     # So do the second page's slots a player leaves out.
     steps = [1 if p.get('absent') else enum_steps(p) for p in m.definition['parameters']]
     values['STEPS'] = ', '.join(map(str, steps + [1] * (8 - len(steps))))
@@ -125,7 +125,7 @@ def generate_player_object(directory, m):
                       NAMESPACE=m.definition['id'], NAME=m.native_name)
         if m.display == 'drawing':
             # Its own drawn page (SDK 1.26): display.cpp in this unit, after player.cpp; from
-            # SDK 1.28 an extended display's frame, input and renderer (extended_retained.hpp).
+            # SDK 1.28 an extended display's frame, input and renderer (ExtendedRetained.hpp).
             from ..native import display_ids
             display = m.definition['resources']['display']
             page = (TEMPLATES / 'player/player_drawing.cpp.in').read_text(encoding='utf-8')
@@ -139,7 +139,7 @@ def generate_player_object(directory, m):
                           FULL_CANVAS='true' if display.get('fullCanvas') else 'false',
                           SNAPSHOT='input.encoders = opxy::platform::encoder_activity();' if encoders else '(void)input;',
                           INCLUDES=''.join(f'#include "{name}"\n' for name in
-                                           ('extended_retained.hpp',) * extended + ('encoder_activity.hpp',) * encoders),
+                                           ('ExtendedRetained.hpp',) * extended + ('EncoderActivity.hpp',) * encoders),
                           STATE_BYTES=str(display['stateBytes']), STATE_ALIGNMENT=str(display['stateAlignment']),
                           SCREEN_BYTES=str(screen_bytes(m)))
         else:
@@ -199,7 +199,7 @@ def player_shift_values(m):
 
 def player_project_state(m):
     """Whether a note player keeps its own bytes with the project (resources.projectState, SDK 1.41):
-    its Player then names its save and load (player_project.cpp) and its build links the
+    its Player then names its save and load (PlayerProject.cpp) and its build links the
     player_project service (native.py). False for every other player and kind."""
     return getattr(m, 'kind', 'synth') == 'player' and bool(m.definition['resources'].get('projectState', 0))
 
@@ -224,7 +224,7 @@ def player_state_extra(m):
 
 def player_pattern_loop(m):
     """Whether a note player is told of each new pass through its pattern (resources.patternLoop,
-    SDK 1.44): its Player then names its loop call (player_loops.cpp) and its build links the
+    SDK 1.44): its Player then names its loop call (PlayerLoops.cpp) and its build links the
     player_loops service (native.py). False for every other player and kind."""
     return getattr(m, 'kind', 'synth') == 'player' and bool(m.definition['resources'].get('patternLoop', 0))
 
@@ -237,7 +237,7 @@ def player_run_after_reset(m):
 
 def player_global_state(m):
     """Whether a note player keeps device-wide bytes in user storage (resources.globalState, SDK
-    1.44): its Player then names its save_global and load_global (player_global.cpp) and its build
+    1.44): its Player then names its save_global and load_global (PlayerGlobal.cpp) and its build
     links the player_global service (native.py). False for every other player and kind."""
     return getattr(m, 'kind', 'synth') == 'player' and bool(m.definition['resources'].get('globalState', 0))
 
@@ -305,7 +305,7 @@ def player_saved_values(m, values):
     big, extra = player_project_bytes(m) > PROJECT_STATE_DEFAULT, player_state_extra(m)
     if big or extra:
         # SDK 1.44: a room above the default or extra state: the service's buffers and the banks
-        # (players.hpp PlayerSavedMore), from the adapter's own (player_object.cpp.in).
+        # (Players.hpp PlayerSavedMore), from the adapter's own (player_object.cpp.in).
         table = table.replace('static const opxy::platform::PlayerSaved player_saved = {',
                               'static const opxy::platform::PlayerSavedMore player_saved = {{', 1)
         table = table.replace('&saved_load};\n', '&saved_load}, %s, %s};\n' % (
@@ -317,7 +317,7 @@ def player_saved_values(m, values):
 
 
 def player_row(m):
-    """A note player's row in the player table (players.hpp), which the stock player hooks look up;
+    """A note player's row in the player table (Players.hpp), which the stock player hooks look up;
     None for another kind."""
     if m.kind != 'player':
         return None
@@ -327,7 +327,7 @@ def player_row(m):
 
 def generate_player_table(directory, machines):
     """For host checks: the player table these machines' records build (player_row)."""
-    return host_tables(Path(directory) / 'player_table.cpp', ('players.hpp',),
+    return host_tables(Path(directory) / 'player_table.cpp', ('Players.hpp',),
                        [('opxy::platform::PlayerEntry', 'sdk_players', 'sdk_player_count', player_row)], machines)
 
 

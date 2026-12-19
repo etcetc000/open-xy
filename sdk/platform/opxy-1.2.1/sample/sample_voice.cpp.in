@@ -1,14 +1,14 @@
 // SDK native ABI for a sample-playback engine (stock record flag 1).
 // The stock voice allocator acquires the track's cached sample, publishes it
-// (stock.hpp kCurrentSample) and then calls the engine factory; the allocation
+// (Stock.hpp kCurrentSample) and then calls the engine factory; the allocation
 // record holds the reference. The engine sees only a validated read-only SampleView.
 #include "sample.cpp"
-#include "sample_machines.hpp"
-#include "keyboard_octaves.hpp"
-#include "stock_sample.hpp"
-#include "sample_cache.hpp"
-#include "sample_preview.hpp"
-#include "stock.hpp"
+#include "SampleMachines.hpp"
+#include "KeyboardOctaves.hpp"
+#include "StockSample.hpp"
+#include "SampleCache.hpp"
+#include "SamplePreview.hpp"
+#include "Stock.hpp"
 #include <opxy/transport.hpp>
 extern "C" {
 void* @PREFIX@_factory(opxy::u32, opxy::u32) __asm__("@PREFIX@_factory");
@@ -78,7 +78,7 @@ void @PREFIX@_slice_clock(const opxy::SampleSlice* input, opxy::SampleSliceRate*
 }
 #endif
 #if @ANALYSIS@
-// One preparation at a time, on the stock file worker (sample_cache.cpp).
+// One preparation at a time, on the stock file worker (SampleCache.cpp).
 opxy::u32 @PREFIX@_analysis_words(const opxy::SampleView*) __asm__("@PREFIX@_analysis_words");
 opxy::u32 @PREFIX@_prepare_begin(const opxy::SampleView*, opxy::u32*, opxy::u32) __asm__("@PREFIX@_prepare_begin");
 opxy::u32 @PREFIX@_prepare_step(opxy::u32, opxy::u32*) __asm__("@PREFIX@_prepare_step");

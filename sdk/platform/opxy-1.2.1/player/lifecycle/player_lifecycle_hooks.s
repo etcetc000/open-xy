@@ -1,4 +1,4 @@
-/* The player_lifecycle service's entries (player_lifecycle.cpp, SDK 1.38): in a build
+/* The player_lifecycle service's entries (PlayerLifecycle.cpp, SDK 1.38): in a build
  * with a player declaring controlUpdates, lifecycle or saveShift, the factory hook at
  * 8d57ee6c enters sdk_life_player_build in place of extensions_player_build, and
  * Maestro's turn hook at 8c084d18 enters sdk_life_player_turn in place of

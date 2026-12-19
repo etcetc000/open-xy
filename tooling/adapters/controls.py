@@ -53,7 +53,7 @@ def enum_steps(parameter):
 
 
 def lfo_row(m):
-    """An instrument's row in the LFO table (lfo.hpp), or None for an effect or a player."""
+    """An instrument's row in the LFO table (Lfo.hpp), or None for an effect or a player."""
     if m.kind not in ('synth', 'drum', 'sample'):
         return None
     controls = ', '.join(str((i if position is None else position) % 4) for i, position in enumerate(control_positions(m.definition)))
@@ -102,7 +102,7 @@ def captions(m):
 
 def synth_control_row(m):
     """Synth ownership, alternate selection and continuous fine controls: a synth's, kit's, effect's
-    or own-screen sample engine's row in the controls table (synth_controls.hpp) with its format
+    or own-screen sample engine's row in the controls table (SynthControls.hpp) with its format
     function, or None."""
     declarations = []
     # A sample engine with its own screen pages its eight controls as a paged synth does.
@@ -125,7 +125,7 @@ def synth_control_row(m):
     declarations.append(f'extern const char {id_symbol}[] __asm__("{id_symbol}");')
     body = captions(m)
     # A drum kit's press pages its whole row, on a key that has a second row
-    # (synth_controls.cpp second_row).
+    # (SynthControls.cpp second_row).
     page = m.kind == 'drum' or own_screen and count > 4 or paged(m.definition)
     # An effect's shift row: its choice counts and titles; other rows leave them zero.
     extra = ''
@@ -136,7 +136,7 @@ def synth_control_row(m):
         choices = [len(p['mapping']['labels']) for p in shift] + [1] * (SYNTH_POSITIONS - len(shift))
         extra = f", {len(shift)}, {{{', '.join(map(str, choices))}}}, {m.prefix}_shift_titles"
     elif synth_shift(m.definition):
-        # A synth's Shift row (SDK 1.13, synth_controls.hpp SynthShift).
+        # A synth's Shift row (SDK 1.13, SynthControls.hpp SynthShift).
         tables = shift_row_tables(m.definition)
         titles = ', '.join(json.dumps('' if p.get('absent') else p['label'].lower()) for p in synth_shift(m.definition))
         declarations.append(f'static const char* const {m.prefix}_shift_titles[] = {{{titles}}};')
@@ -144,7 +144,7 @@ def synth_control_row(m):
                             f"{{{tables['count']}, {{{tables['choices']}}}, {{{tables['defaults']}}}, {m.prefix}_shift_titles}};")
         extra = f', 0, {{1, 1, 1, 1}}, nullptr, {{0, 0, 0, 0}}, &{m.prefix}_shift_row'
     elif own_screen and 'stockShift' in m.definition['resources']:
-        # Shift gives these encoders to the stock sampler page (drum_controls_stock.cpp).
+        # Shift gives these encoders to the stock sampler page (DrumControlsStock.cpp).
         codes = ', '.join(map(str, stock_shift_codes(m.definition)))
         extra = f', 0, {{1, 1, 1, 1}}, nullptr, {{{codes}}}'
     return Row(tuple(declarations),
@@ -157,7 +157,7 @@ def synth_control_row(m):
 def generate_synth_controls(directory, machines):
     """For host checks: the controls and LFO tables these machines' records build (synth_control_row,
     lfo_row)."""
-    return host_tables(Path(directory) / 'synth_control_table.cpp', ('synth_controls.hpp', 'lfo.hpp'),
+    return host_tables(Path(directory) / 'synth_control_table.cpp', ('SynthControls.hpp', 'Lfo.hpp'),
                        [('opxy::platform::SynthControls', 'sdk_synth_controls', 'sdk_synth_control_count', synth_control_row),
                         ('opxy::platform::LfoMachine', 'sdk_lfo_machines', 'sdk_lfo_machine_count', lfo_row)],
                        machines, CONTROL_USINGS)
@@ -178,7 +178,7 @@ def companion_row(m):
 def generate_project_companion_table(directory, machines):
     """For host checks: the companion table these machines' records build, sorted by ID as a
     companion lists them and ending with an empty row (companion_row)."""
-    return host_tables(Path(directory) / 'project_companion_table.cpp', ('project_companion.hpp',),
+    return host_tables(Path(directory) / 'project_companion_table.cpp', ('ProjectCompanion.hpp',),
                        [('opxy::platform::CompanionMachine', 'sdk_companion_machines', None, companion_row)],
                        sorted(machines, key=lambda m: m.id))
 
@@ -223,7 +223,7 @@ def control_callbacks(m):
 
 def check_track_controls(machines):
     """Shift + M1 on an aux track lists its stock role and every machine that may take it over
-    (aux_tracks.cpp, kChoices): refuse a collection whose list would not fit."""
+    (AuxTracks.cpp, kChoices): refuse a collection whose list would not fit."""
     from . import AUX_CHOICES, AUX_ROLES
     for m in machines:
         require(not track_control(m).get('aux') or m.id not in AUX_ROLES.values(),
@@ -235,7 +235,7 @@ def check_track_controls(machines):
 
 
 def track_control_row(m):
-    """A synth's row in the track control table (track_control.hpp), or None for one without."""
+    """A synth's row in the track control table (TrackControl.hpp), or None for one without."""
     from . import catalog_defaults
     if not track_control(m):
         return None
@@ -272,6 +272,6 @@ def generate_track_controls(directory, machines):
     """For host checks: the track control table these machines' records build (track_control_row),
     for a collection check_track_controls admits."""
     check_track_controls(machines)
-    return host_tables(Path(directory) / 'track_control_table.cpp', ('track_control.hpp',),
+    return host_tables(Path(directory) / 'track_control_table.cpp', ('TrackControl.hpp',),
                        [('opxy::platform::ControlMachine', 'sdk_control_machines', 'sdk_control_machine_count',
                          track_control_row)], machines)

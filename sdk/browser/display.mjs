@@ -511,7 +511,7 @@ export class SvgDisplay {
     }
     this.header = [0, 1, 2, 3].map(i => this.text(frame, this.headerAt + 2 * i, 8));
   }
-  // An extended frame, as extended_drawing.hpp applies it on the device.
+  // An extended frame, as ExtendedDrawing.hpp applies it on the device.
   applyExtended(frame) {
     const q10 = word => String(word / 1024);
     if (this.counted) {

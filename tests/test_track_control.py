@@ -312,14 +312,14 @@ class TrackControl(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='track-control-') as directory:
             folder = Path(directory)
             # Substitute only the stock-address boundary, as other SDK fixtures do.
-            stock = (platform / platform_files.relative('stock.hpp')).read_text(encoding='utf-8')
+            stock = (platform / platform_files.relative('Stock.hpp')).read_text(encoding='utf-8')
             stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                   'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
                 stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                                       'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
-            (folder / 'stock.hpp').write_text(stock, encoding='utf-8')
-            (folder / 'track_control.cpp').write_bytes((platform / platform_files.relative('track_control.cpp')).read_bytes())
+            (folder / 'Stock.hpp').write_text(stock, encoding='utf-8')
+            (folder / 'TrackControl.cpp').write_bytes((platform / platform_files.relative('TrackControl.cpp')).read_bytes())
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
             result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
@@ -336,15 +336,15 @@ class TrackControl(unittest.TestCase):
         for unit in ('synth_pages', 'aux_tracks'):
             with self.subTest(unit=unit), tempfile.TemporaryDirectory(prefix='page-dispatch-') as directory:
                 folder = Path(directory)
-                stock = (platform / platform_files.relative('stock.hpp')).read_text(encoding='utf-8')
+                stock = (platform / platform_files.relative('Stock.hpp')).read_text(encoding='utf-8')
                 stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                       'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
                 for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
                     stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                                           'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
-                (folder / 'stock.hpp').write_text(stock, encoding='utf-8')
-                (folder / (unit + '.cpp')).write_bytes((platform / platform_files.relative(unit + '.cpp')).read_bytes())
-                copy_unit(folder, 'stock_browser.hpp')
+                (folder / 'Stock.hpp').write_text(stock, encoding='utf-8')
+                (folder / (platform_files.cpp_stem(unit) + '.cpp')).write_bytes((platform / platform_files.relative(unit + '.cpp')).read_bytes())
+                copy_unit(folder, 'StockBrowser.hpp')
                 binary = folder / ('test.exe' if os.name == 'nt' else 'test')
                 hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
                 result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',

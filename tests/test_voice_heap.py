@@ -1,5 +1,5 @@
 """Heap voices: a synth whose voice pool exceeds the static limit keeps its voices in an
-arena reserved from the stock heap at boot (tooling/voice_heap.py, voice_heap.hpp).
+arena reserved from the stock heap at boot (tooling/voice_heap.py, VoiceHeap.hpp).
 
 Placement follows the declared voice size and capacity alone. The host traces drive the
 generated adapter both ways and require the same notes, steals, fades and releases."""

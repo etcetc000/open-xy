@@ -51,7 +51,16 @@ accounts for the added API comments. New files still require both checks.
 | Enumerators | PascalCase | `Accidental::Sharp` |
 | Namespaces | short lowercase domain names | `opxy::music` |
 | Macros | `UPPER_SNAKE_CASE` with an `OPXY_` prefix | `OPXY_ALWAYS_INLINE` |
-| Files | the class name for a single-class file (`InstrumentTrack.hpp`); lowercase snake case for a module of free functions (`q31.hpp`) | |
+| SDK C++ headers and sources | PascalCase | `InstrumentTrack.hpp`, `Q31.hpp`, `PlayerButtons.cpp` |
+
+Keep domain directories lowercase. Match the exact filename in each include.
+A case-insensitive filesystem can hide a spelling error. Never add two paths
+that differ only in case.
+
+Keep the existing names for v1 and flat compatibility headers, the legacy
+`player_controls.hpp` path, the compiler header `inttypes.h` and the build
+inputs `memory.cpp` and `display_doubles.cpp`. Machine entry points, templates,
+assembly and generated fragments keep their own naming conventions.
 
 Machine callbacks keep the names their adapters call (`render`, `process`,
 `press`, `display`).

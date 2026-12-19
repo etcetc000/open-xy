@@ -1,4 +1,4 @@
-/* The track instrument's entry (track_instrument.cpp): in a build with the
+/* The track instrument's entry (TrackInstrument.cpp): in a build with the
  * track_instrument service, the compositor's loop advance at 8d5214c2 enters
  * here in place of sdk_screen_advance (screen_hooks.s), which it matches
  * instruction for instruction but for the C++ it calls: sdk_instrument_next

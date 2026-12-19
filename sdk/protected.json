@@ -11,8 +11,8 @@
     "sdk/platform/opxy-1.2.1/runtime/",
     "sdk/platform/opxy-1.2.1/project/",
     "sdk/include/opxy/detail/",
-    "sdk/platform/opxy-1.2.1/display/registration.cpp",
-    "sdk/platform/opxy-1.2.1/display/registration.hpp",
+    "sdk/platform/opxy-1.2.1/display/Registration.cpp",
+    "sdk/platform/opxy-1.2.1/display/Registration.hpp",
     "builder/",
     ".github/"
   ],

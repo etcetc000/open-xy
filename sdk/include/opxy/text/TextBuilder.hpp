@@ -1,6 +1,6 @@
 /// @file
 #pragma once
-#include <opxy/detail/text/note_names.hpp>
+#include <opxy/detail/text/NoteNames.hpp>
 #include <opxy/music/Division.hpp>
 #include <opxy/music/MidiNote.hpp>
 

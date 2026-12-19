@@ -26,7 +26,7 @@ class MachineBoundary(unittest.TestCase):
             root = Path(tmp) / 'machine'
             root.mkdir()
             generated = Path(tmp) / 'adapter.cpp'
-            internal = ROOT / native.TEMPLATES / 'player/player_controls.hpp'
+            internal = ROOT / native.TEMPLATES / 'player/PlayerControls.hpp'
             # A player display depends on declarations in the preceding player source.
             (root / 'player.cpp').write_text('struct PlayerState { int note; };\n')
             (root / 'display.cpp').write_text('int draw(PlayerState s) { return s.note; }\n')
@@ -45,8 +45,8 @@ class MachineBoundary(unittest.TestCase):
             (root / 'player.cpp').write_text('#include <opxy/q31.hpp>\nstruct PlayerState { int note; };\n')
             self.assertEqual(warnings(), '')
             # Include graph fixture, with the same implementation header reached from different parents.
-            for h in (internal, boundary.PUBLIC / 'detail/target/q31.hpp', boundary.PUBLIC / 'extension.hpp',
-                      boundary.PUBLIC / 'v1/double_tap.hpp', boundary.PUBLIC / 'testing/doubles.hpp'):
+            for h in (internal, boundary.PUBLIC / 'detail/target/Q31.hpp', boundary.PUBLIC / 'extension.hpp',
+                      boundary.PUBLIC / 'v1/double_tap.hpp', boundary.PUBLIC / 'testing/Doubles.hpp'):
                 self.assertTrue(h.is_file(), h)
                 with contextlib.redirect_stderr(io.StringIO()) as buf:
                     boundary.check_edges(f'. {h}\n. {root / "display.cpp"}\n.. {h}', generated, root)
@@ -65,10 +65,10 @@ class MachineBoundary(unittest.TestCase):
     def test_table_selection_on_gnu_and_microsoft_hosts(self):
         name = 'opxy::draw::sine_q10'
         for symbol in (name, 'unsigned short const *const ' + name, '?sine_q10@draw@opxy@@3QBGB'):
-            self.assertEqual(boundary.host_tables([symbol]), [str(ROOT / 'sdk/src/sine_q10.cpp')])
+            self.assertEqual(boundary.host_tables([symbol]), [str(ROOT / 'sdk/src/SineQ10.cpp')])
         self.assertEqual(boundary.host_tables(['other::' + name]), [])
         note = 'char const (*const opxy::text::note_names)[12][3]'
-        self.assertEqual(boundary.host_tables([note]), [str(ROOT / 'sdk/src/note_names.cpp')])
+        self.assertEqual(boundary.host_tables([note]), [str(ROOT / 'sdk/src/NoteNames.cpp')])
         self.assertEqual(boundary.host_tables([note.replace('opxy', 'other::opxy')]), [])
         with self.assertRaisesRegex(ValueError, 'private SDK symbol'):
             boundary.check_symbols('demo', ['?turn@platform@opxy@@YAHXZ'])

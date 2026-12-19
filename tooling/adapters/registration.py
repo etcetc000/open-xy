@@ -50,7 +50,7 @@ def generate_registration(directory, m, memory=STANDARD):
         entries[p + '_register()'] = 'sdk_register_engine(&record)'
         if on_heap(m, memory):
             # A synth with heap voices reserves their arena as it first registers on the audio
-            # role at boot (voice_heap.hpp); an unselected synth in a browser kit never reserves.
+            # role at boot (VoiceHeap.hpp); an unselected synth in a browser kit never reserves.
             declarations.append(f'opxy::u32 {p}_voice_heap_reserve() __asm__("{p}_voice_heap_reserve");')
             entries[p + '_register()'] = f'({p}_voice_heap_reserve(), sdk_register_engine(&record))'
         entries[p + '_record_ready()'] = 'sdk_engine_ready(&record, nullptr)'
@@ -58,9 +58,9 @@ def generate_registration(directory, m, memory=STANDARD):
         entries[p + '_ready()'] = f'sdk_engine_ready(&record, {screen})'
     declarations += [f'int {signature} __asm__("{signature.split("(")[0]}");' for signature in entries]
     lines = [f"// Generated: {m.id}'s stock identity for the SDK's checked registration.",
-             '#include "registration.hpp"', 'extern "C" {', *declarations, '}', 'namespace {', *objects, '}',
+             '#include "Registration.hpp"', 'extern "C" {', *declarations, '}', 'namespace {', *objects, '}',
              *(f'int {signature} {{ return {call}; }}' for signature, call in entries.items())]
-    destination = Path(directory) / 'registration.cpp'
+    destination = Path(directory) / 'Registration.cpp'
     destination.write_text('\n'.join(lines) + '\n', encoding='utf-8', newline='\n')
     return destination
 
@@ -78,10 +78,10 @@ def stock_labels(m):
 
 # The stock role of each aux track a machine can take over (1-based), as presets name it.
 AUX_ROLES = {12: 'cv'}
-# The entries of an aux track's Shift + M1 list: its stock role, then machines (aux_tracks.cpp kChoices).
+# The entries of an aux track's Shift + M1 list: its stock role, then machines (AuxTracks.cpp kChoices).
 AUX_CHOICES = 32
 # The aux presets the device lists, in every folder together, and its folders
-# (aux_tracks.cpp kPresets, kFolders).
+# (AuxTracks.cpp kPresets, kFolders).
 AUX_PRESETS, AUX_FOLDERS = 64, 16
 
 
@@ -97,7 +97,7 @@ def check_aux_presets(machines):
 
 def aux_preset_files(m):
     """A machine that takes over aux tracks: its definition's presets as the files the
-    aux preset list reads (aux_tracks.cpp), by path. Each names the machine in "type"
+    aux preset list reads (AuxTracks.cpp), by path. Each names the machine in "type"
     and holds its eight controls as instrument presets store them (0..32767). With
     them, an `init` for the stock role of each of its tracks, without controls: it
     gives the track back to that role, so the role is listed for those who only
@@ -105,7 +105,7 @@ def aux_preset_files(m):
     if not (track_control(m) and track_control(m).get('aux')):
         return {}
     parameters = m.definition['parameters']
-    # The device lists at most 64 aux presets (aux_tracks.cpp kPresets), the role's init among them.
+    # The device lists at most 64 aux presets (AuxTracks.cpp kPresets), the role's init among them.
     names = [name.lower() for name in m.definition['presets']]
     require(len(set(names)) == len(names), 'A machine that takes over aux tracks names its presets apart, ignoring case')
     require(len(names) + len(track_control(m)['aux']) <= AUX_PRESETS,

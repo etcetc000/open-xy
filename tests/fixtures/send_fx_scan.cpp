@@ -1,13 +1,13 @@
-// The send hook's silence scan (send_fx.cpp quiet(): the largest magnitude of a
+// The send hook's silence scan (SendFx.cpp quiet(): the largest magnitude of a
 // block against the floor) takes the decision of a plain word-by-word check,
 // which stops at the first sample outside -(floor - 1)..floor - 1,
 // on every block: one sample of every value from -2^17 to 2^17 (each once, at a
 // rotating position) and the ends of the range (each at every position) among
 // sub-floor samples of both signs, and on random blocks around the floor.
-// Built with send_fx.cpp itself (included, so its quiet() is called).
+// Built with SendFx.cpp itself (included, so its quiet() is called).
 #include <cstdio>
 #include <cstdlib>
-#include <send_fx.cpp>  // the platform unit (the folder the test builds in), not this folder's fixture
+#include <SendFx.cpp>  // the platform unit (the folder the test builds in), not this folder's fixture
 
 opxy::platform::Address opxy::platform::host_stock_address(Address) { std::abort(); }
 

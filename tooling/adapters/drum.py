@@ -13,7 +13,7 @@ def drum_transport(m):
 
 
 # The SDK version from which a drum kit's screen reads the track's note serial and the
-# played pad's snapshot; an older kit keeps the selected-pad strike filter (screen_drawing.hpp).
+# played pad's snapshot; an older kit keeps the selected-pad strike filter (ScreenDrawing.hpp).
 PLAYED_PAD_SDK = (1, 21)
 
 
@@ -24,7 +24,7 @@ def played_pad(m):
 
 
 def kit_controls(m):
-    """A drum kit's drum-kit controls (SDK 1.23) as drum_kit_controls.hpp's bits: padVolume 1,
+    """A drum kit's drum-kit controls (SDK 1.23) as DrumKitControls.hpp's bits: padVolume 1,
     padRandom 2, ampEnvelope 4, trackEnvelope 8; 0 for a kit declaring none, whose generated code is
     as before."""
     if getattr(m, 'kind', 'synth') != 'drum':
@@ -58,7 +58,7 @@ def model_edit(m):
 
 
 def model_edit_row(m):
-    """A modelEdit kit's row in the kits' editors (drum_model_edit.hpp), or None. Only a build with
+    """A modelEdit kit's row in the kits' editors (DrumModelEdit.hpp), or None. Only a build with
     such a kit compiles the shared editor's call (native.py OPXY_MODEL_EDIT)."""
     if not model_edit(m):
         return None
@@ -76,7 +76,7 @@ def selected_key(m):
 
 def pad_mix(m):
     """Whether a drum kit's Shift row is each key's mixer channel (resources.padMix), whose
-    pan, level, pad controls and sends also lock per hit (drum_locks.hpp)."""
+    pan, level, pad controls and sends also lock per hit (DrumLocks.hpp)."""
     return m.kind == 'drum' and bool(m.definition['resources'].get('padMix', 0))
 
 
@@ -87,7 +87,7 @@ def sends_per_key(m):
 
 
 def kit_row(m):
-    """A kit's row in the drum-kit controls' table (drum_kit_controls.hpp sdk_drum_kits), or None
+    """A kit's row in the drum-kit controls' table (DrumKitControls.hpp sdk_drum_kits), or None
     for a kit declaring none of them."""
     if not kit_controls(m):
         return None
@@ -99,7 +99,7 @@ def kit_row(m):
 
 
 def drum_row(m):
-    """A kit's row in the drum table (drum_machines.hpp), or None for another kind."""
+    """A kit's row in the drum table (DrumMachines.hpp), or None for another kind."""
     if m.kind != 'drum':
         return None
     p = m.prefix
@@ -141,7 +141,7 @@ def drum_row(m):
 
 
 def send_row(m):
-    """A padMix kit's row in the send kits (drum_send.hpp): the mixer's send hooks (drum_send.cpp)
+    """A padMix kit's row in the send kits (DrumSend.hpp): the mixer's send hooks (DrumSend.cpp)
     know its voices by their method table. None for any other machine."""
     if not sends_per_key(m):
         return None
@@ -154,7 +154,7 @@ def generate_drum_callbacks(directory, machines):
     """For host checks: the drum tables these machines' records build (drum_row, model_edit_row,
     kit_row, send_row)."""
     return host_tables(Path(directory) / 'drum_callbacks.cpp',
-                       ('drum_machines.hpp', 'drum_model_edit.hpp', 'drum_kit_controls.hpp', 'drum_send.hpp'),
+                       ('DrumMachines.hpp', 'DrumModelEdit.hpp', 'DrumKitControls.hpp', 'DrumSend.hpp'),
                        [('opxy::platform::DrumMachine', 'sdk_drum_machines', 'sdk_drum_machine_count', drum_row),
                         ('opxy::platform::DrumModelEdit', 'sdk_drum_model_edits', 'sdk_drum_model_edit_count', model_edit_row),
                         ('opxy::platform::DrumKit', 'sdk_drum_kits', 'sdk_drum_kit_count', kit_row),

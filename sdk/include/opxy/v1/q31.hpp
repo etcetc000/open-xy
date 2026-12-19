@@ -1,2 +1,2 @@
 #pragma once
-#include <opxy/math/q31.hpp>
+#include <opxy/math/Q31.hpp>

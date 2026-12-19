@@ -1,2 +1,2 @@
 #pragma once
-#include <opxy/detail/target/v1_tone.hpp>
+#include <opxy/detail/target/V1Tone.hpp>

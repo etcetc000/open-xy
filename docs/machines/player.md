@@ -35,7 +35,7 @@ Its header shows [both pages in place](../ux.md#more-than-four-controls) (on the
 [drawn page](#a-players-own-drawn-page) draws it itself).
 Players have no instrument presets, audio-render CPU estimate or browser audio preview.
 
-Include `<opxy/player/player.hpp>` and implement, in the machine's namespace:
+Include `<opxy/player/Player.hpp>` and implement, in the machine's namespace:
 
 ```cpp
 struct State { /* zero-initialized, at most 2048 bytes, alignment at most 4 */ };

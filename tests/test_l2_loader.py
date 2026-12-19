@@ -313,7 +313,7 @@ class Records(unittest.TestCase):
         self.assertEqual(len(out), 64)
 
     def test_table_addresses_follow_the_arena_address(self):
-        # A copied table's address pair (l2_loader.hpp Address): the blob's arena address plus the table byte's offset.
+        # A copied table's address pair (L2Loader.hpp Address): the blob's arena address plus the table byte's offset.
         record = dict(bytes=64, segments=[(0x8d000000, 8, 0), (0x8d300040, 4, 32)], patches=[],
                       addresses=[(0, 0, 34), (4, 1, 34)])
         out = l2_loader.apply([bytes(8), b'\x09\x0a\x0b\x0c'], record, at=0x08025020)
@@ -351,8 +351,8 @@ class Records(unittest.TestCase):
         longs = sum(len(re.findall(r',', line)) + 1 for line in text.splitlines() if line.strip().startswith('.long'))
         shorts = sum(len(re.findall(r',', line)) + 1 for line in text.splitlines() if line.strip().startswith('.short'))
         self.assertEqual(4 * longs + 2 * shorts, l2_loader.records_bytes(blobs))
-        self.assertIn('.Lpat0, 2, .Ladr0\n', text)   # the record ends at its addresses (l2_loader.hpp Blob)
-        # Every record member is 32 bits (l2_loader.hpp): a segment 12 bytes, a patch 8, an address 12.
+        self.assertIn('.Lpat0, 2, .Ladr0\n', text)   # the record ends at its addresses (L2Loader.hpp Blob)
+        # Every record member is 32 bits (L2Loader.hpp): a segment 12 bytes, a patch 8, an address 12.
         self.assertIn('    .long 0x8d100000, 8, 64', text)
         self.assertNotIn('.short', text)
         self.assertEqual(l2_loader.records_bytes(blobs) -
@@ -361,7 +361,7 @@ class Records(unittest.TestCase):
                          l2_loader.records_bytes([dict(b, patches=[]) for b in blobs]), 8 * 3)
         self.assertEqual(l2_loader.records_bytes(blobs) -
                          l2_loader.records_bytes([dict(b, addresses=[]) for b in blobs]), 12 * 2)
-        header = (PLATFORM / 'runtime/l2_loader.hpp').read_text(encoding='utf-8')
+        header = (PLATFORM / 'runtime/L2Loader.hpp').read_text(encoding='utf-8')
         self.assertIn('struct Segment { u32 source, bytes, offset; };', header)
         self.assertIn('struct Patch { u32 offset, value; };', header)
         self.assertIn('struct Address { u32 offset, high, target; };', header)
@@ -433,9 +433,9 @@ class Profile(unittest.TestCase):
         profile = document(ROOT / 'profiles/opxy-1.2.1.json')
         self.assertEqual(profile['data_symbols']['stock_voice_wrappers'], '0x84c69838')
         self.assertEqual(native.data_symbols(profile, set())['stock_voice_wrappers'], 0x84c69838)
-        loader = (PLATFORM / 'runtime/l2_loader.cpp').read_text(encoding='utf-8')
+        loader = (PLATFORM / 'runtime/L2Loader.cpp').read_text(encoding='utf-8')
         self.assertIn('__asm__("stock_voice_wrappers")', loader)
-        for name in ('l2_loader.cpp', 'l2_loader.hpp', 'l2_loader_hooks.s'):
+        for name in ('L2Loader.cpp', 'L2Loader.hpp', 'l2_loader_hooks.s'):
             source = (PLATFORM / platform_files.relative(name)).read_text(encoding='utf-8')
             for literal in re.findall(r'0x([0-9a-fA-F]{8})\b', source):
                 self.assertFalse(0x84c6899c <= int(literal, 16) < 0x84c69aa4, f'{name}: 0x{literal}')
@@ -532,16 +532,16 @@ class Profile(unittest.TestCase):
         body = source[source.index('sdk_l2_note_hook:'):]
         self.assertIn('P1.L = 0xe81c;', body)
         self.assertIn('P1.H = 0x8d50;', body)
-        loader = (PLATFORM / 'runtime/l2_loader.cpp').read_text(encoding='utf-8')
+        loader = (PLATFORM / 'runtime/L2Loader.cpp').read_text(encoding='utf-8')
         self.assertIn('if (post && !skipped) { sdk_l2_state.pending = 0; post = false; }', loader)
         self.assertIn('if (gui && from != kBenchmarkCall) return;', loader)
         self.assertIn('if (post && gui) { sdk_l2_state.pending = 0; post = false; }', loader)
 
     def test_flush_comes_before_the_words(self):
-        header = (PLATFORM / 'runtime/l2_loader.hpp').read_text(encoding='utf-8')
+        header = (PLATFORM / 'runtime/L2Loader.hpp').read_text(encoding='utf-8')
         flush = header.index('p.flush(at, at + b.bytes);')
         self.assertLess(flush, header.index('p.store(', flush))
-        loader = (PLATFORM / 'runtime/l2_loader.cpp').read_text(encoding='utf-8')
+        loader = (PLATFORM / 'runtime/L2Loader.cpp').read_text(encoding='utf-8')
         body = loader[loader.index('void flush(u32 first, u32 end) {'):]
         body = body[:body.index('\n}\n')]
         self.assertLess(body.index('FLUSHINV'), body.index('IFLUSH'))
@@ -562,7 +562,7 @@ class Profile(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='l2-flush-') as folder:
             listing = Path(folder) / 'l2_loader.s'
             subprocess.run([str(compiler), *CXX_FLAGS, *('-I' + str(ROOT / path) for path in includes()), '-S',
-                            str(PLATFORM / 'runtime/l2_loader.cpp'), '-o', str(listing)], check=True, capture_output=True,
+                            str(PLATFORM / 'runtime/L2Loader.cpp'), '-o', str(listing)], check=True, capture_output=True,
                            timeout=300, **HIDDEN)
             text = listing.read_text(encoding='utf-8')
         start = text.index('__ZN12_GLOBAL__N_15flushEjj:')
@@ -582,7 +582,7 @@ class Profile(unittest.TestCase):
         self.assertGreaterEqual(tail.count('SYSCFG ='), 3, tail)   # enabled, disabled for the wait, restored
 
     def test_unchanged_requests_post_nothing(self):
-        header = (PLATFORM / 'runtime/l2_loader.hpp').read_text(encoding='utf-8')
+        header = (PLATFORM / 'runtime/L2Loader.hpp').read_text(encoding='utf-8')
         body = header[header.index('inline bool request('):]
         self.assertLess(body.index('if (unchanged(s, t, slot, number))'), body.index('s.generation = s.generation + 1;'))
 
@@ -682,13 +682,13 @@ class Loader(unittest.TestCase):
 
     def test_the_refused_case_catches_placement_that_ignores_the_refusal(self):
         # The fixture's refused case fails against a loader whose placement takes the second range whatever
-        # wide_check decided (l2_loader.hpp usable made always true): the test would see that mistake.
+        # wide_check decided (L2Loader.hpp usable made always true): the test would see that mistake.
         self.assertTrue(HOST_CXX, 'No working host C++ compiler: set OPXY_TEST_HOST_CXX')
-        source = (PLATFORM / 'runtime/l2_loader.hpp').read_text(encoding='utf-8')
+        source = (PLATFORM / 'runtime/L2Loader.hpp').read_text(encoding='utf-8')
         honest = 'inline bool usable(const State& s, u32 r) { return r == 0 || s.wide == 1; }'
         self.assertIn(honest, source)
         with tempfile.TemporaryDirectory(prefix='l2-loader-mutant-') as folder:
-            (Path(folder) / 'l2_loader.hpp').write_text(source.replace(
+            (Path(folder) / 'L2Loader.hpp').write_text(source.replace(
                 honest, 'inline bool usable(const State&, u32) { return true; }'), encoding='utf-8')
             binary = Path(folder) / ('loader.exe' if os.name == 'nt' else 'loader')
             command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-DOPXY_L2_WIDE=1', '-I' + folder,
@@ -987,7 +987,7 @@ def run_simulator(out=None):
                 raise AssertionError(f'{command[0]} failed:\n' + (r.stdout + r.stderr).decode(errors='replace')[-3000:])
             return r.stdout + r.stderr
 
-        for source, obj in ((SIM / 'probe.cpp', 'probe'), (PLATFORM / 'runtime/l2_loader.cpp', 'loader')):
+        for source, obj in ((SIM / 'probe.cpp', 'probe'), (PLATFORM / 'runtime/L2Loader.cpp', 'loader')):
             run([compiler, *flags, *platform_files.FLAGS, '-S', source, '-o', obj + '.gs'])
             run([tool('as'), '-mcpu=bf707', obj + '.gs', '-o', obj + '.o'])
         run([tool('as'), '-mcpu=bf707', SIM / 'blobs.s', '-o', 'blobs.o'])
@@ -1055,7 +1055,7 @@ def run_simulator(out=None):
 
 
 def encoded(value):
-    # l2_loader.cpp put: the fewest cycles that encode to `value` in a benchmark report.
+    # L2Loader.cpp put: the fewest cycles that encode to `value` in a benchmark report.
     return (value * 580352 + 65534) // 65535
 
 

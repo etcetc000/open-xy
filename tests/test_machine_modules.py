@@ -24,7 +24,7 @@ class Modules(unittest.TestCase):
         folder.mkdir(parents=True)
         (folder / 'osc.cpp').write_text('#include "osc.hpp"\nOPXY_MODULE_NAMESPACE_BEGIN(pulse)\n'
                                          'int level() { return kLevel; }\nOPXY_MODULE_NAMESPACE_END\n')
-        (folder / 'osc.hpp').write_text('#include <opxy/module.hpp>\n#include "level.hpp"\n'
+        (folder / 'osc.hpp').write_text('#include <opxy/core/Module.hpp>\n#include "level.hpp"\n'
                                          'OPXY_MODULE_NAMESPACE_BEGIN(pulse)\nint level();\nOPXY_MODULE_NAMESPACE_END\n')
         (folder / 'level.hpp').write_text(f'constexpr int kLevel = {value};\n')
         return SimpleNamespace(id=name, modules=modules.read(self.root / name, [self.declaration | changes], ()))

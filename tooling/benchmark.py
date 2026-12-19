@@ -21,7 +21,7 @@ SWEEP = 'opxy-synth-c8-sweep-v1'
 # A synth's track stage, after its synth runs: the stage callback alone on a state of its
 # own (track_stage_voice.cpp.in), reported at the callback metric effects use.
 STAGE, STAGE_METRIC = 'opxy-synth-stage-v1', 7
-# A profiling build's mixed workload (benchmark_mix.hpp), after every machine's runs: each
+# A profiling build's mixed workload (BenchmarkMix.hpp), after every machine's runs: each
 # of the build's first MIX_SYNTHS synths alone, then groups of each of MIX_SIZES, MIX_NOTES
 # held notes per synth, their renders timed together per block. A report's whole goes to
 # record MIX_METRIC, each member's share to MIX_FIRST_METRIC + its place in the group.
@@ -29,8 +29,8 @@ MIX = 'opxy-synth-mix-v1'
 MIX_NOTES, MIX_PARTS, MIX_SYNTHS, MIX_METRIC, MIX_FIRST_METRIC = 2, 5, 24, 3, 10
 MIX_SIZES = (3, 5)
 # In a build with the on-chip loader (l2_loader) every group runs twice, its members loaded into L2 for each pass: with
-# the loader's first-fit placement, then its cache-aware placement (l2_loader.hpp spread_place). Each such report also
-# carries counts (benchmark_mix.hpp count_at): the pass at MIX_PASS_METRIC (1, 2), the bytes the placement left free at
+# the loader's first-fit placement, then its cache-aware placement (L2Loader.hpp spread_place). Each such report also
+# carries counts (BenchmarkMix.hpp count_at): the pass at MIX_PASS_METRIC (1, 2), the bytes the placement left free at
 # MIX_PADDING_METRIC, its fallbacks to first fit at MIX_FALLBACK_METRIC, and per member its code location at
 # MIX_WHERE_METRIC + place (MIX_WHERE) and its entry's place modulo 4 KiB plus one at MIX_PHASE_METRIC + place.
 MIX_PLACEMENTS = ('first-fit', 'cache-aware')
@@ -116,14 +116,14 @@ def sweep_settings(m):
 
 
 def mix_sizes(count):
-    """The mixed workload's group sizes for `count` synths (benchmark_mix.hpp sizes): each
+    """The mixed workload's group sizes for `count` synths (BenchmarkMix.hpp sizes): each
     of MIX_SIZES, or `count` when it is fewer, ascending and distinct."""
     return list(dict.fromkeys(min(size, count) for size in MIX_SIZES))
 
 
 def mix_groups(count):
     """The mixed workload's groups for `count` synths, in report order, each a tuple of
-    places in record order (benchmark_mix.hpp group): every synth alone, then for each size
+    places in record order (BenchmarkMix.hpp group): every synth alone, then for each size
     the next synths in record order, wrapping round to the first, until every synth has
     been in a group of that size. None below two synths."""
     if count < 2:
@@ -156,15 +156,15 @@ def mix_cases(machines, loader=False):
 
 
 def mix_unit(folder, loader=False):
-    """A profiling build's benchmark unit: benchmark.cpp with its mixed workload
-    (benchmark_mix.hpp), which finds each synth's factory in stock's engine records; with
+    """A profiling build's benchmark unit: Benchmark.cpp with its mixed workload
+    (BenchmarkMix.hpp), which finds each synth's factory in stock's engine records; with
     the on-chip loader (`loader`), it loads each group into L2 (OPXY_BENCHMARK_L2)."""
     from .stock_tables import ENGINE_COUNT, ENGINE_RECORDS
     path = Path(folder) / 'benchmark_mix.cpp'
     path.write_text('// Generated: the diagnostic runner with the mixed workload (tooling/benchmark.py mix_unit).\n'
                     f'#define OPXY_BENCHMARK_MIX 1\n#define OPXY_ENGINE_RECORDS {ENGINE_RECORDS:#x}\n'
                     f'#define OPXY_ENGINE_LIMIT {ENGINE_COUNT}\n' +
-                    ('#define OPXY_BENCHMARK_L2 1\n' if loader else '') + '#include "benchmark.cpp"\n',
+                    ('#define OPXY_BENCHMARK_L2 1\n' if loader else '') + '#include "Benchmark.cpp"\n',
                     encoding='utf-8', newline='\n')
     return path
 
@@ -273,7 +273,7 @@ def mix_results(decoded):
             group['total'] = figures(metrics[case['metric']])
             group['shares'] = {p['name']: figures(metrics[p['metric']]) for p in case['mix']}
             if 'placement' in case:
-                # The loader's counts (benchmark_mix.hpp count_at): each its record's encoded maximum.
+                # The loader's counts (BenchmarkMix.hpp count_at): each its record's encoded maximum.
                 def count(metric):
                     return metrics[metric]['encoded_maximum']
                 require(count(MIX_PASS_METRIC) == MIX_PLACEMENTS.index(case['placement']) + 1,
@@ -369,7 +369,7 @@ def combined_positions(results):
 
 def runs(m, sweep=False):
     """A machine's diagnostic runs, as its record (tooling/records.py) lists them for
-    benchmark.cpp: the declarations they need, a row per run (benchmark.hpp Run), and in a
+    Benchmark.cpp: the declarations they need, a row per run (Benchmark.hpp Run), and in a
     sweep build a synth's swept settings (Setting) and its controls' defaults beside them
     (else no settings and None). None for a machine without runs (a player)."""
     if m.kind not in METHODS:
@@ -427,7 +427,7 @@ def decode(capture, expected):
     return result
 
 
-# Where an effect run's buffer was (benchmark.cpp data_status): each its record's encoded maximum.
+# Where an effect run's buffer was (Benchmark.cpp data_status): each its record's encoded maximum.
 DATA_STATUS_METRIC, DATA_KB_METRIC, DATA_PHASE_METRIC = 19, 18, 17
 DATA_WHERE = {1: 'on-chip L2', 3: 'DDR (did not fit)', 6: 'DDR (spare L2 refused on this board)', 7: 'DDR (no free region)'}
 

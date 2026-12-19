@@ -6,7 +6,7 @@ The `sample_studio` capability lets an extension put an editor inside stock's
 sample library. The extension supplies an editor, which takes the library's
 keys, encoders and screen on the main board, and a player, which runs beside the
 master bus on the audio board. The SDK owns every firmware site and gives both
-sides services through [`opxy/extension/sample_studio.hpp`](../../sdk/include/opxy/extension/sample_studio.hpp).
+sides services through [`opxy/extension/SampleStudio.hpp`](../../sdk/include/opxy/extension/SampleStudio.hpp).
 The extension holds no firmware address.
 
 [Sample Studio](https://github.com/mmockett/OP-XY-SampleStudio) is the
@@ -33,8 +33,8 @@ editor draws, `sample_studio.svg`, which the build installs as
 `content/display/sample_studio.svg`.
 
 ```cpp
-#include <opxy/extension/extension.hpp>
-#include <opxy/extension/sample_studio.hpp>
+#include <opxy/extension/Extension.hpp>
+#include <opxy/extension/SampleStudio.hpp>
 
 namespace opxy { namespace extensions { namespace sample_studio {
 extern constexpr Hooks hooks = Hooks();
@@ -114,15 +114,15 @@ All OS 1.2.1, in [`profiles/opxy-1.2.1.json`](../../profiles/opxy-1.2.1.json):
 
 - service `sample_studio`: five entry branches in the library controller
   (press, Shift press, release, turn) and the browser screen's frame
-  (`sample_studio_hooks.s`, `sample_studio_host.cpp`);
+  (`sample_studio_hooks.s`, `SampleStudioHost.cpp`);
 - service `master_bus`: the master EQ call, and the audio board's B3 receiver
   through the shared `parameter_receive` record. IDs 146 to 160 go to the
   player and never to stock; every other ID goes on, to stock's setter
-  (`sample_studio_audio.cpp`). With the device identity in the build, its
+  (`SampleStudioAudio.cpp`). With the device identity in the build, its
   receiver runs first and hands the studio every number it doesn't own. The B3
   ranges are stock's 0 to 3, the master processor's 128 to 137, the device
   identity's 138 to 145 and Sample Studio's 146 to 160. Beside a master
-  processor, the shared handler (`master_bus.cpp`) runs the master processor's
+  processor, the shared handler (`MasterBus.cpp`) runs the master processor's
   stage, which is stock's EQ while it has none selected, then the player, as
   stock's EQ then the player without one. So the studio's dry audition is never
   filtered by a master processor, as it is never EQ'd, while its send returns,
@@ -134,7 +134,7 @@ All OS 1.2.1, in [`profiles/opxy-1.2.1.json`](../../profiles/opxy-1.2.1.json):
   builds as before;
 - service `mixer`: four sites in stock's mixer (a track's voice loop, each
   rendered voice, the track gain and the send loops' end), shared with the
-  per-key sends (`mixer_hooks.s`, `mixer.cpp`). A build with the mixer and no
+  per-key sends (`mixer_hooks.s`, `Mixer.cpp`). A build with the mixer and no
   studio resolves the player's entry points to `kit_absent`, and one with the
   studio and no per-key sends resolves theirs.
 

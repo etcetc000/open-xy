@@ -2,7 +2,7 @@
 /// @brief View a sequence of samples or other contiguous values without copying.
 #pragma once
 
-#include <opxy/detail/target/assert.hpp>
+#include <opxy/detail/target/Assert.hpp>
 
 namespace opxy::core {
 

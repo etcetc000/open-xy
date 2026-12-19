@@ -47,7 +47,7 @@ def level_values(m):
 
 class Row(NamedTuple):
     """A machine's row in one of the SDK's shared tables, which startup builds from the selected
-    machines' records (machine_tables.cpp, tooling/records.py): the C++ it needs first
+    machines' records (MachineTables.cpp, tooling/records.py): the C++ it needs first
     (declarations and static data, inside extern "C"), the row's initializer, and any function
     it names (outside extern "C")."""
     declarations: tuple
@@ -57,7 +57,7 @@ class Row(NamedTuple):
 
 def host_tables(destination, headers, tables, machines, usings=()):
     """For host checks: tables as startup builds them from these machines' records, in their
-    order, as one source defining each table and its count as machine_tables.cpp does. Each
+    order, as one source defining each table and its count as MachineTables.cpp does. Each
     table is (C++ type, symbol, count symbol or None for a table that ends with an empty row,
     row function)."""
     declarations, definitions, body = [], [], []
@@ -73,7 +73,7 @@ def host_tables(destination, headers, tables, machines, usings=()):
         if count:
             body.append(f'opxy::u32 {count} = {len(rows)};')
     source = ('// Generated for host checks: tables as startup builds them from these machines\' records\n'
-              '// (machine_tables.cpp).\n' + ''.join(f'#include "{h}"\n' for h in headers) +
+              '// (MachineTables.cpp).\n' + ''.join(f'#include "{h}"\n' for h in headers) +
               'extern "C" {\n' + ''.join(d + '\n' for d in declarations) + '}\n' +
               ''.join(f'using {u};\n' for u in usings) + ''.join(d + '\n' for d in definitions) +
               '\n'.join(body) + '\n')

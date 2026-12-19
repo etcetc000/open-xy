@@ -5,14 +5,14 @@
 // one voice of each model at each level; the kit's own keys at full polyphony; retriggers on one
 // key, which the same-key choke fades; and full polyphony of the heaviest model. Those runs
 // play the kit as it starts, with the track's M3 off as a kit's init preset has it, so the
-// adapter skips the track filter as it does on the device (drum_filter.hpp). A last run
+// adapter skips the track filter as it does on the device (DrumFilter.hpp). A last run
 // repeats full polyphony of the heaviest model with M3 on at its costliest type, the
 // ladder, every voice's filter built in a slot of its own: pool slots 127 down, which
 // stock rebuilds for a synth voice's next note (8d51b0d0).
 // A note's start is timed with its block. A kit that hears the tempo gets a running
-// one, 120 BPM and playing (benchmark.hpp), so its tempo path is measured. Run with
+// one, 120 BPM and playing (Benchmark.hpp), so its tempo path is measured. Run with
 // playback stopped, on handles stock has no note on, and freed afterwards.
-#include "benchmark.hpp"
+#include "Benchmark.hpp"
 extern "C" opxy::benchmark::Stats @PREFIX@_benchmark(opxy::u32) __asm__("@PREFIX@_benchmark");
 namespace {
 // How often a voice is struck: every 100 blocks, 145 ms, so a short drum still

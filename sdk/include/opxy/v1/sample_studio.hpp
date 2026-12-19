@@ -1,2 +1,2 @@
 #pragma once
-#include <opxy/extension/sample_studio.hpp>
+#include <opxy/extension/SampleStudio.hpp>

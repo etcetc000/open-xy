@@ -1,5 +1,5 @@
 /* Stock note-player hooks whose register contract C++ cannot express. The
- * decisions are C++ (players.cpp); these stubs only save state, call it and
+ * decisions are C++ (Players.cpp); these stubs only save state, call it and
  * return its answer or replay the displaced stock instructions.
  */
 .include "sdk/platform/opxy-1.2.1/runtime/hook.inc"

@@ -1,9 +1,9 @@
 
-// The player's own page (screen_player.hpp), drawn by its display(). It
+// The player's own page (ScreenPlayer.hpp), drawn by its display(). It
 // registers in a free page slot at startup and paints in place of the stock
-// Maestro page while the selected track plays this player (players.cpp).
-#include "registration.hpp"
-#include "screen_player.hpp"
+// Maestro page while the selected track plays this player (Players.cpp).
+#include "Registration.hpp"
+#include "ScreenPlayer.hpp"
 namespace {
 struct Page {
     static const bool paged = @PAGED@;

@@ -25,11 +25,11 @@ PREFIX = 'sdk/runtime/'
 # SDK sources are compiled locally, never looked up in the compiler archive.
 # Member -> (source, Blackfin global symbol). Each table is a leaf.
 LIBRARY = {
-    '_opxy_sine_q10.o': ('sdk/src/sine_q10.cpp', '__ZN4opxy4draw8sine_q10E'),
-    '_opxy_sine_q31.o': ('sdk/src/sine_q31.cpp', '__ZN4opxy4math8sine_q31E'),
-    '_opxy_exp_q30.o': ('sdk/src/exp_q30.cpp', '__ZN4opxy4math7exp_q30E'),
-    '_opxy_note_names.o': ('sdk/src/note_names.cpp', '__ZN4opxy4text10note_namesE'),
-    '_opxy_octave_q16.o': ('sdk/src/octave_q16.cpp', '__ZN4opxy5music10octave_q16E'),
+    '_opxy_sine_q10.o': ('sdk/src/SineQ10.cpp', '__ZN4opxy4draw8sine_q10E'),
+    '_opxy_sine_q31.o': ('sdk/src/SineQ31.cpp', '__ZN4opxy4math8sine_q31E'),
+    '_opxy_exp_q30.o': ('sdk/src/ExpQ30.cpp', '__ZN4opxy4math7exp_q30E'),
+    '_opxy_note_names.o': ('sdk/src/NoteNames.cpp', '__ZN4opxy4text10note_namesE'),
+    '_opxy_octave_q16.o': ('sdk/src/OctaveQ16.cpp', '__ZN4opxy5music10octave_q16E'),
 }
 TABLES = '-DOPXY_LINK_SDK_TABLES'
 

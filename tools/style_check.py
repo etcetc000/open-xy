@@ -15,6 +15,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from tooling.platform_files import cpp_stem  # noqa: E402
 from tooling.language import PORTABLE_STD  # noqa: E402
 
 CXX = ('.hpp', '.h', '.cpp', '.cc')
@@ -28,39 +29,39 @@ TIDY_FLAGS = [PORTABLE_STD, '-ffreestanding', '-fno-exceptions', '-fno-rtti', '-
 # forwarding includes, so git cannot report these splits as renames.
 SPLITS = {
     'audio_transport': 'testing/HostTelemetryBank ui/AudioTransport',
-    'control_interaction': 'detail/abi/control_interaction ui/ControlEvent ui/ControlInteraction v1/control_interaction',
-    'device_identity': 'detail/target/blackfin/device_identity detail/target/host/device_identity '
-                       'system/device_identity v1/device_identity',
+    'control_interaction': 'detail/abi/ControlInteraction ui/ControlEvent ui/ControlInteraction v1/control_interaction',
+    'device_identity': 'detail/target/blackfin/DeviceIdentity detail/target/host/DeviceIdentity '
+                       'system/DeviceIdentity v1/device_identity',
     'double_tap': 'extension/DoubleTap',
-    'draw': 'detail/ui/validate math/trig ui/ExtendedFrame ui/Frame ui/NoteTracker ui/ScreenInput ui/drawing',
+    'draw': 'detail/ui/Validate math/Trig ui/ExtendedFrame ui/Frame ui/NoteTracker ui/ScreenInput ui/Drawing',
     'effect': 'music/Division',
     'encoder_activity': 'ui/EncoderActivity',
-    'extension': 'extension/extension',
+    'extension': 'extension/Extension',
     'lease_pool': 'system/LeasePool',
-    'live_input': 'extension/live_input',
-    'native': 'system/native',
+    'live_input': 'extension/LiveInput',
+    'native': 'system/Native',
     'output_levels': 'ui/OutputLevels',
-    'page_header': 'text/format ui/PageHeader',
-    'player': 'player/lifecycle player/player time/clock',
-    'q15': 'detail/target/host/q15',
-    'q31': 'detail/target/host/q31',
-    'rom_float': 'math/rom_float',
+    'page_header': 'text/Format ui/PageHeader',
+    'player': 'player/Lifecycle player/Player time/Clock',
+    'q15': 'detail/target/host/Q15',
+    'q31': 'detail/target/host/Q31',
+    'rom_float': 'math/RomFloat',
     'sample': 'sampling/SampleView',
-    'sample_analysis': 'sampling/analysis',
-    'sample_engine': 'sample_engine/sample_engine',
-    'sample_kernel': 'detail/abi/sample_kernel sampling/kernel',
-    'sample_overview': 'detail/abi/sample_overview',
-    'sample_studio': 'extension/sample_studio',
-    'synth_shift': 'detail/abi/synth_shift synth/synth',
+    'sample_analysis': 'sampling/Analysis',
+    'sample_engine': 'sample_engine/SampleEngine',
+    'sample_kernel': 'detail/abi/SampleKernel sampling/Kernel',
+    'sample_overview': 'detail/abi/SampleOverview',
+    'sample_studio': 'extension/SampleStudio',
+    'synth_shift': 'detail/abi/SynthShift synth/Synth',
     'telemetry': 'ui/AudioSnapshot',
-    'tone': 'detail/target/blackfin/tone detail/target/host/tone detail/target/v1_tone drum/drum music/pitch',
-    'track_control': 'detail/abi/track_control track_control/track_control',
+    'tone': 'detail/target/blackfin/Tone detail/target/host/Tone detail/target/V1Tone drum/Drum music/Pitch',
+    'track_control': 'detail/abi/TrackControl track_control/TrackControl',
     'transport': 'time/Transport',
-    'usb_host': 'extension/usb_host',
+    'usb_host': 'extension/UsbHost',
 }
 ORIGINS = {f'sdk/include/opxy/{dest}.hpp': f'sdk/include/opxy/{old}.hpp'
            for old, targets in SPLITS.items() for dest in targets.split()}
-ORIGINS['sdk/platform/opxy-1.2.1/player/player_controls.hpp'] = 'sdk/platform/opxy-1.2.1/player_controls.hpp'
+ORIGINS['sdk/platform/opxy-1.2.1/player/PlayerControls.hpp'] = 'sdk/platform/opxy-1.2.1/player_controls.hpp'
 
 
 def new_ranges(before, after):
@@ -106,8 +107,9 @@ def moved_units(since):
     """Documentation can push the similarity of a platform move below Git's 50% threshold."""
     rows = git('diff', '-M20%', '--diff-filter=R', '--name-status', since, '--', 'sdk/platform')
     return {dest for _, src, dest in (line.split('\t') for line in rows.splitlines())
-            if Path(src).parent in (Path('sdk/platform'), Path('sdk/platform/opxy-1.2.1'))
-            and Path(src).name == Path(dest).name}
+            if (Path(src).parent in (Path('sdk/platform'), Path('sdk/platform/opxy-1.2.1'))
+                or src.casefold() == dest.casefold())
+            and Path(dest).name in (Path(src).name, cpp_stem(Path(src).stem) + Path(src).suffix)}
 
 
 def retired(path):

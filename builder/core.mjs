@@ -689,7 +689,7 @@ const exclusiveUses = e => [...(e.claims ?? []), ...(e.actions?.includes('checkp
 
 // A claim (an exclusive control such as Record double-tap) two extensions share, if any.
 // Sample Studio and a master processor share the master bus's calls through one handler
-// (master_bus.cpp), so they are no claim of each other's.
+// (MasterBus.cpp), so they are no claim of each other's.
 export function sharedClaim(extensions) {
   const seen = new Set();
   for (const e of extensions) for (const claim of exclusiveUses(e)) {
@@ -1132,10 +1132,10 @@ export function selectRuntime(objects, candidates, definitions = {}) {
   return entries.filter(e => chosen.has(e.o)).map(e => e.o);
 }
 
-// Machine records (sdk/platform/opxy-1.2.1/runtime/machine_record.hpp, tooling/records.py). Each
+// Machine records (sdk/platform/opxy-1.2.1/runtime/MachineRecord.hpp, tooling/records.py). Each
 // machine's own objects define its record; a selection's one object of its own lists the
 // selected machines' records by kind, then ID, and reserves the space startup builds the
-// shared tables in, RECORD_TABLE_BYTES per machine and once more (machine_record.hpp
+// shared tables in, RECORD_TABLE_BYTES per machine and once more (MachineRecord.hpp
 // kRecordTableBytes). No other object depends on which machines a selection holds.
 export const RECORD_TABLE_BYTES = 208;
 export const RECORDS_OBJECT = 'sdk/machine_records.o';

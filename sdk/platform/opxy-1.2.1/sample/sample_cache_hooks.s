@@ -1,6 +1,6 @@
 /* Sample-analysis hooks that replace a load inside a stock function, so they
  * preserve every other register. The decisions are C++ in
- * sample_cache_stock.cpp. Neither hook is on the audio callback path.
+ * SampleCacheStock.cpp. Neither hook is on the audio callback path.
  */
 .include "sdk/platform/opxy-1.2.1/runtime/hook.inc"
 .section .text

@@ -2,7 +2,7 @@
 /// @brief Typed track reads and overlay writes for a single control tick.
 #pragma once
 #include <opxy/core/Span.hpp>
-#include <opxy/track_control/track_control.hpp>
+#include <opxy/track_control/TrackControl.hpp>
 
 namespace opxy {
 namespace detail::abi {

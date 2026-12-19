@@ -90,7 +90,7 @@ class DisplayExtension(unittest.TestCase):
     def test_affine_validation_and_audio_track_mapping(self):
         source = r'''
 #include <opxy/draw.hpp>
-#include "audio_telemetry.hpp"
+#include "AudioTelemetry.hpp"
 int main() {
     opxy::draw::AffineFrame<0, 0, 1, 0, 0> f = {};
     opxy::draw::affine(f, 0, opxy::draw::Matrix{-1024, 4, -8, 0, 6000000, -6000000});

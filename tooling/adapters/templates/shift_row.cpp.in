@@ -1,4 +1,4 @@
-#include "synth_shift.hpp"
+#include "SynthShift.hpp"
 // The Shift row (SDK 1.13): each entry's default field, highest field (0 when
 // absent) and, for an enum, its bucket (0x7fffffff / choices; 0 for an amount).
 static const opxy::u8 kShiftDefaults[8] = {{{defaults}}};
@@ -7,7 +7,7 @@ static const opxy::u32 kShiftBuckets[8] = {{{buckets}}};
 // The row's eight words as render receives them, from the track record's words 36 and
 // 37. A word without the mark that isn't 0 is a step-lock handle stock's lock pass has
 // just written there, which the SDK replaces with the step's row before the note
-// starts (synth_controls.cpp sdk_synth_shift_play): the voice keeps playing the last
+// starts (SynthControls.cpp sdk_synth_shift_play): the voice keeps playing the last
 // row it read until then.
 static void shift_words(const opxy::i32* record, opxy::i32* out, opxy::i32* kept) {{
     namespace row = opxy::platform::synth_shift;

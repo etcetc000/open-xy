@@ -20,9 +20,9 @@
 // symbol names.
 #include "core.h"
 #include "engine.cpp"
-#include "stock.hpp"
-#include "synth_controls.hpp"
-#include "voice_zero.hpp"
+#include "Stock.hpp"
+#include "SynthControls.hpp"
+#include "VoiceZero.hpp"
 #include <opxy/q31.hpp>
 @AUDIO_INCLUDE@@IDLE_INCLUDE@@SHIFT_ROW@// Stock assembly imports use explicit names; all other C symbols keep the ABI prefix.
 extern "C" {

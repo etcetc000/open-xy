@@ -1,2 +1,2 @@
 #pragma once
-#include <opxy/effect/effect.hpp>
+#include <opxy/effect/Effect.hpp>

@@ -880,7 +880,7 @@ test('one selected extension owns Sample Studio, beside a master processor if ch
     {id:'filter', claims:[], master_processor:{state_id:'filter'}}, {id:'observer', claims:[]}]};
   assert.equal(sharedClaim([k.extensions[0], k.extensions[3]]), null);
   assert.equal(sharedClaim([k.extensions[0], k.extensions[1]]), 'sample_studio');
-  assert.equal(sharedClaim([k.extensions[0], k.extensions[2]]), null);   // one handler runs both (master_bus.cpp)
+  assert.equal(sharedClaim([k.extensions[0], k.extensions[2]]), null);   // one handler runs both (MasterBus.cpp)
   assert.equal(claimLabel(k.extensions, 'sample_studio'), 'Sample Studio');
   assert.throws(() => extensionSelection(k, ['studio','other']), /both use Sample Studio\. Choose only one\./);
   assert.deepEqual(extensionSelection(k, ['filter','studio']), ['studio','filter']);

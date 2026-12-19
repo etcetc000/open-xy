@@ -154,7 +154,7 @@ def without_capabilities(root, target):
     native_py = target / 'tooling/native/settings.py'
     if 'fast_helpers' in names:
         _replace(target / 'tooling/native/units.py', "UNIT_SOURCES = {'fast_helpers': {'divide': 'sdk/platform/blackfin/divide_fast.s',\n"
-                            "                                 'memory': 'sdk/platform/blackfin/memory_fast.cpp'}}\n",
+                            "                                 'memory': 'sdk/platform/blackfin/MemoryFast.cpp'}}\n",
                  'UNIT_SOURCES = {}\n', 'UNIT_SOURCES')
     if 'load_governor' in names:
         _replace(native_py, "    load_governor.check_profile(profile, document(ROOT / extensions.PROFILE)['capabilities'])\n",

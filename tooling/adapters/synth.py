@@ -61,7 +61,7 @@ def generate_voice(directory, m, sweep=False, idle=False, memory=STANDARD):
     shift_row = ''
     if synth_shift(m.definition):
         # Parameters 8..15: the Shift row, from words 36 and 37 of the track record stock
-        # renders the voice with, which `parameters` points at (synth_shift.hpp).
+        # renders the voice with, which `parameters` points at (SynthShift.hpp).
         shift_row = SHIFT_ROW.format(**shift_row_tables(m.definition))
         controls = (controls.replace('const opxy::i32* controls', 'const opxy::i32* stock_controls', 1) +
                     '        opxy::i32 controls[2 * opxy::parameter_slots];\n'
@@ -123,7 +123,7 @@ def generate_voice(directory, m, sweep=False, idle=False, memory=STANDARD):
 
 # The idle cut's pieces of the synth voice adapter (voice.cpp.in), in builds with idle.
 VOICE_IDLE = {
-    'IDLE_INCLUDE': '#include "idle_cut.hpp"\n#include "settles.hpp"\n',
+    'IDLE_INCLUDE': '#include "IdleCut.hpp"\n#include "Settles.hpp"\n',
     'IDLE_DECLARATIONS': template('voice_idle_idle_declarations') + '\n',
     # follow, idle: the idle cut's follower and its answer (engines with `settled`).
     'IDLE_SLOT': ' opxy::platform::idle_cut::Follower follow; bool idle;',
@@ -140,8 +140,8 @@ VOICE_IDLE = {
 # The idle cut's pieces of the kit voice adapter (drum_voice.cpp.in), in builds with idle:
 # a settled voice below the threshold fades out as a choked one does, then is freed.
 DRUM_IDLE = {
-    'IDLE_INCLUDE': '#include "idle_cut.hpp"\n#include "settles.hpp"\n',
-    'IDLE_DECLARATIONS': '''// The idle cut's threshold (idle_cut.cpp).
+    'IDLE_INCLUDE': '#include "IdleCut.hpp"\n#include "Settles.hpp"\n',
+    'IDLE_DECLARATIONS': '''// The idle cut's threshold (IdleCut.cpp).
 opxy::i32 sdk_idle_floor() __asm__("sdk_idle_floor");
 ''',
     'IDLE_SLOT': ' opxy::platform::idle_cut::Follower follow;',
@@ -162,7 +162,7 @@ def audio_voice_values(m):
         return values
     values['AUDIO_ARGUMENT'] = ', audio_context'
     shape = audio_telemetry.shape(m.definition)
-    values.update(AUDIO_INCLUDE='#include "audio_transport_native.hpp"\n',
+    values.update(AUDIO_INCLUDE='#include "AudioTransportNative.hpp"\n',
                   AUDIO_STORAGE=render('audio_voice',
                       SHAPE=shape,
                       PREFIX=m.prefix) + '\n',

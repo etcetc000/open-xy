@@ -47,13 +47,13 @@ class PublicHeaders(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / 'mix.cpp'
             src.write_text(''.join(f'#include <opxy/{prefix}{name}>\n' for name in headers
-                                   for prefix in ('', 'v1/')) + '#include <opxy/module.hpp>\n',
+                                   for prefix in ('', 'v1/')) + '#include <opxy/module.hpp>\n#include <opxy/core/Module.hpp>\n',
                            encoding='utf-8')
             compile_host('-fsyntax-only', src)
 
     def test_display_and_audio_doubles(self):
         code = r"""
-#include <opxy/testing/doubles.hpp>
+#include <opxy/testing/Doubles.hpp>
 #include <opxy/tone.hpp>
 #include <opxy/device_identity.hpp>
 using namespace opxy;

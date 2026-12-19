@@ -47,7 +47,7 @@ def generate_effect_preview(directory, m):
     values = effect_bus_values(m)
     bus = resources.get('busShift', 0)
     values.update(NAMESPACE=definition['id'], PARAMETER_COUNT=12 if shift else 8, BUS_SHIFT=bus,
-                  BUS_INCLUDE=(f'#include "{(ROOT / "sdk/platform/opxy-1.2.1/audio/send_bus.hpp").as_posix()}"\n' if bus else ''),
+                  BUS_INCLUDE=(f'#include "{(ROOT / "sdk/platform/opxy-1.2.1/audio/SendBus.hpp").as_posix()}"\n' if bus else ''),
                   STATE_LIMIT='opxy::effect_buffered_state_bytes' if buffer_bytes is not None else 'opxy::effect_state_bytes',
                   BUFFER_WORDS=buffer_bytes // 4 if buffer_bytes is not None else 0,
                   HAS_TRANSPORT=int(bool(resources.get('transport'))),
@@ -73,7 +73,7 @@ FX_BUFFER_INIT = '''    // Stock's per-send scratch memory, which stock delay an
     object->buffer = slot == 14 || slot == 15
         ? opxy::platform::stock<opxy::i32*(opxy::u32, opxy::u32)>(0x8d50e048)(slot, {bytes}u) : nullptr;'''
 
-# With l2_data (l2_data.hpp): the region the on-chip loader offered this send for this effect, taken at init (a
+# With l2_data (L2Data.hpp): the region the on-chip loader offered this send for this effect, taken at init (a
 # lookup in the loader's state, nothing allocated, copied or zeroed on the audio task), else stock's scratch.
 FX_BUFFER_INIT_L2 = template('fx_buffer_init_l2')
 FX_BUFFER_DECLS_L2 = '''extern "C" opxy::i32* sdk_l2_data_buffer(opxy::u32, const char*, opxy::u32) __asm__("sdk_l2_data_buffer");
@@ -122,13 +122,13 @@ def generate_fx_object(directory, m, benchmark=False, idle=False, l2_data=False)
         values['PARAMETERS'] = 'words'
     # The buffer's scratch call, the transport and the shift row use stock addresses.
     if bytes_ is not None or resources.get('transport') or shift:
-        values['OBJECT'] = '#include "stock.hpp"\n' + ('#include "shift_row.hpp"\n' if shift else '') + values['OBJECT']
+        values['OBJECT'] = '#include "Stock.hpp"\n' + ('#include "ShiftRow.hpp"\n' if shift else '') + values['OBJECT']
     values.update(effect_bus_values(m, idle))
     values.update(effect_audio_values(m, shift))
     if resources.get('busShift') or idle:
-        values['OBJECT'] = '#include "send_bus.hpp"\n' + values['OBJECT']
+        values['OBJECT'] = '#include "SendBus.hpp"\n' + values['OBJECT']
     if m.dry_parameter is not None or m.dry_level is not None:
-        values['OBJECT'] = '#include "send_fade.hpp"\n' + values['OBJECT']
+        values['OBJECT'] = '#include "SendFade.hpp"\n' + values['OBJECT']
     path = expand('fx_object.cpp.in', dict(values, PREFIX=m.prefix, NAMESPACE=m.definition['id'],
                                            NAME=m.native_name, LABELS=stock_labels(m), DRY_LEVEL=dry_level(m)),
                   Path(directory) / f'fx_object_{m.prefix}.cpp')
@@ -137,7 +137,7 @@ def generate_fx_object(directory, m, benchmark=False, idle=False, l2_data=False)
 
 def dry_level(m):
     """The effect's answer to stock's dry-level query: its declared Dry control or fixed
-    dryLevel, faded with the send's return on an effect change (send_fade.hpp), or unity
+    dryLevel, faded with the send's return on an effect change (SendFade.hpp), or unity
     when it declares neither (no fade needed: the faded answer starts and ends at unity)."""
     if m.dry_parameter is not None:
         return f'opxy::platform::send_fade::dry(self, parameters[{m.dry_parameter}])'
@@ -156,7 +156,7 @@ def effect_audio_values(m, shift=()):
         return values
     p, sends = m.prefix, 'opxy::platform::telemetry::effect_sends'
     values.update(
-        AUDIO_STORAGE=('#include "audio_transport_native.hpp"\n'
+        AUDIO_STORAGE=('#include "AudioTransportNative.hpp"\n'
                        f'static opxy::platform::telemetry::NativeBank<{audio_telemetry.shape(m.definition)}, {sends}> sdk_audio;\n'),
         AUDIO_INIT='\n    sdk_audio.clear(slot - opxy::platform::telemetry::effect_first_send);',
         AUDIO_BEGIN=('\n' if shift else '') +
@@ -173,11 +173,11 @@ def effect_audio_values(m, shift=()):
 
 
 def effect_bus_values(m, idle=False):
-    """An effect's bus shift (resources.busShift, send_bus.hpp): the block raised by
+    """An effect's bus shift (resources.busShift, SendBus.hpp): the block raised by
     N bits, saturating, ahead of the shift row, and the result lowered by N, rounded,
     after process. In a build with the idle capability its init also records, per send,
     its vtable and the hold its tail needs (send_hold) for the send hook
-    (send_fx.cpp). Empty, leaving the object's source as it was, for an effect without a
+    (SendFx.cpp). Empty, leaving the object's source as it was, for an effect without a
     shift in a build without idle."""
     n = m.definition['resources'].get('busShift', 0)
     values = dict(BUS_INIT='', BUS_RAISE='', BUS_LOWER='')
@@ -190,7 +190,7 @@ def effect_bus_values(m, idle=False):
     return values
 
 
-# The idle capability's send hold (send_fx.cpp), in 64-frame blocks: the effect's
+# The idle capability's send hold (SendFx.cpp), in 64-frame blocks: the effect's
 # tail plus 64 blocks of margin for parameter smoothing. The tail is what the
 # effect declares (resources.tailFrames), or else the longest a plain line in its
 # memory holds: 16-bit mono samples, in bufferBytes or in its state, and for an effect that

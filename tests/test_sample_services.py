@@ -63,55 +63,55 @@ class SampleServices(unittest.TestCase):
                     plain = fixture('probesample')
                     sampler = replace(plain, id='sampler', identity=dict(engine=47, page=2),
                                       definition=dict(plain.definition, resources=dict(voiceCapacity=256)))
-                    # The table startup builds from their records, and the bridge beside the host stock.hpp.
+                    # The table startup builds from their records, and the bridge beside the host Stock.hpp.
                     generate_sample_callbacks(folder, [probe, sampler])
-                    shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1/sample/sample_callbacks.cpp', Path(folder))
+                    shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1/sample/SampleCallbacks.cpp', Path(folder))
                 elif name in ('drum_controls', 'sample_slice_clock'):
                     source = ROOT / 'sdk/platform/opxy-1.2.1' / (
-                        'drum/drum_controls_stock.cpp' if name == 'drum_controls' else 'sample/sample_slice_clock.cpp')
+                        'drum/DrumControlsStock.cpp' if name == 'drum_controls' else 'sample/SampleSliceClock.cpp')
                     if name == 'drum_controls':
-                        shutil.copy(platform_files.PLATFORM / platform_files.relative('sample_slice_entry.cpp'), folder)
+                        shutil.copy(platform_files.PLATFORM / platform_files.relative('SampleSliceEntry.cpp'), folder)
                     (Path(folder) / source.name).write_text(source.read_text())
-                    shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1/synth/keyboard_octaves.cpp', Path(folder))
+                    shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1/synth/KeyboardOctaves.cpp', Path(folder))
                 elif name == 'keyboard_octaves':
-                    shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1/synth/keyboard_octaves.cpp', Path(folder))
-                elif name in ('benchmark', 'benchmark_mix'):  # beside the host stock.hpp, which its quoted include then finds
-                    for unit in ('benchmark.cpp', 'benchmark_mix.hpp'):
+                    shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1/synth/KeyboardOctaves.cpp', Path(folder))
+                elif name in ('benchmark', 'benchmark_mix'):  # beside the host Stock.hpp, which its quoted include then finds
+                    for unit in ('Benchmark.cpp', 'BenchmarkMix.hpp'):
                         copy_unit(folder, unit)
                 elif name == 'drum_trigger':
-                    for unit in ('drum_values.hpp', 'drum_trigger.cpp'):
+                    for unit in ('DrumValues.hpp', 'DrumTrigger.cpp'):
                         copy_unit(folder, unit)
             if name in ('sample_callbacks', 'benchmark', 'benchmark_mix', 'drum_controls', 'presets', 'keyboard_octaves', 'sample_slice_clock', 'startup', 'sample_overview', 'drum_trigger'):
                 # Exercise the real tempo readers and assignment bridge with
                 # host addresses standing in for stock functions and globals.
-                stock = (ROOT / 'sdk/platform/opxy-1.2.1/runtime/stock.hpp').read_text()
+                stock = (ROOT / 'sdk/platform/opxy-1.2.1/runtime/Stock.hpp').read_text()
                 stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                       'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
                 for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
                     stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                                           'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
-                (Path(folder) / 'stock.hpp').write_text(stock)
-                if name == 'sample_overview':   # beside the host stock.hpp, which its quoted include then finds
-                    (Path(folder) / 'sample_overview.cpp').write_text(
-                        (ROOT / 'sdk/platform/opxy-1.2.1/sample/sample_overview.cpp').read_text())
-                if name == 'presets':  # beside the host stock.hpp, so their includes reach it
-                    for unit in ('presets.cpp', 'registration.hpp'):
+                (Path(folder) / 'Stock.hpp').write_text(stock)
+                if name == 'sample_overview':   # beside the host Stock.hpp, which its quoted include then finds
+                    (Path(folder) / 'SampleOverview.cpp').write_text(
+                        (ROOT / 'sdk/platform/opxy-1.2.1/sample/SampleOverview.cpp').read_text())
+                if name == 'presets':  # beside the host Stock.hpp, so their includes reach it
+                    for unit in ('Presets.cpp', 'Registration.hpp'):
                         copy_unit(folder, unit)
             if name == 'screen_order':
                 generate_screen_order(folder)
             if name == 'screen_drawing':
                 # Copy the unchanged renderer so its quoted stock-header include
                 # can resolve to a host boundary double instead of a 32-bit ABI.
-                copy_unit(folder, 'screen_drawing.hpp')
-                (Path(folder) / 'retained_drawing.hpp').write_bytes(
-                    (ROOT / 'sdk/platform/opxy-1.2.1/display/retained_drawing.hpp').read_bytes())
-                (Path(folder) / 'screen.hpp').write_bytes(
+                copy_unit(folder, 'ScreenDrawing.hpp')
+                (Path(folder) / 'RetainedDrawing.hpp').write_bytes(
+                    (ROOT / 'sdk/platform/opxy-1.2.1/display/RetainedDrawing.hpp').read_bytes())
+                (Path(folder) / 'Screen.hpp').write_bytes(
                     (ROOT / 'tests/fixtures/screen_drawing_host.hpp').read_bytes())
-                (Path(folder) / 'amp_envelope.hpp').write_bytes(
+                (Path(folder) / 'AmpEnvelope.hpp').write_bytes(
                     (ROOT / 'tests/fixtures/amp_envelope_host.hpp').read_bytes())
             if name == 'startup':
                 generate_startup(folder, control=True)
-            # A fixture that includes barrier.hpp supplies host_barrier for the Blackfin SSYNC.
+            # A fixture that includes Barrier.hpp supplies host_barrier for the Blackfin SSYNC.
             command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-D__builtin_bfin_ssync()=host_barrier()',
                        *('-D' + define for define in defines), '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'),
                        *platform_files.FLAGS, str(ROOT / 'tests/fixtures' / (name + '.cpp')),
@@ -149,7 +149,7 @@ class SampleServices(unittest.TestCase):
         self.run_fixture("stock_sample")
 
     def test_drum_registration_preserves_stock_and_rejects_conflicts(self):
-        self.run_fixture('drum_machines', ('sdk/platform/opxy-1.2.1/drum/drum_machines.cpp',))
+        self.run_fixture('drum_machines', ('sdk/platform/opxy-1.2.1/drum/DrumMachines.cpp',))
 
     def test_drum_controls_survive_stock_preset_integer_roundtrip(self):
         self.run_fixture('drum_storage')
@@ -161,16 +161,16 @@ class SampleServices(unittest.TestCase):
         self.run_fixture('presets')
 
     def test_callbacks_work_for_another_engine_and_preserve_stock_fields(self):
-        self.run_fixture('sample_callbacks', ('sdk/platform/opxy-1.2.1/sample/sample_machines.cpp',))
+        self.run_fixture('sample_callbacks', ('sdk/platform/opxy-1.2.1/sample/SampleMachines.cpp',))
 
     def test_pad_shortcuts_clipboard_and_multi_edit(self):
-        self.run_fixture('drum_controls', ('sdk/platform/opxy-1.2.1/sample/sample_machines.cpp',))
+        self.run_fixture('drum_controls', ('sdk/platform/opxy-1.2.1/sample/SampleMachines.cpp',))
 
     def test_slicer_source_preview_matches_timestamp_rate_and_frozen_bounds(self):
         self.run_fixture('sample_preview')
 
     def test_slicer_clock_uses_frozen_gui_controls_and_machine_rate(self):
-        self.run_fixture('sample_slice_clock', ('sdk/platform/opxy-1.2.1/sample/sample_machines.cpp',))
+        self.run_fixture('sample_slice_clock', ('sdk/platform/opxy-1.2.1/sample/SampleMachines.cpp',))
 
     def test_owned_primary_screen_precedes_stock_overlays(self):
         self.run_fixture('screen_order')

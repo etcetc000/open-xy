@@ -156,14 +156,14 @@ class Transport(unittest.TestCase):
         for machines in ([plain], [plain, listed], []):
             for defines, split in ((('-DX=1', native.HOT_CODE_DEFINE), True), (('-DX=1',), False)):
                 source = native.sdk_unit_source(machines, defines, [], set(), '0.0.0')
-                for step, path in (('telemetry_protocol', native.TEMPLATES + 'telemetry/protocol.cpp'),
-                                   ('telemetry_native', native.TEMPLATES + 'telemetry/telemetry_native.cpp')):
+                for step, path in (('telemetry_protocol', native.TEMPLATES + 'telemetry/Protocol.cpp'),
+                                   ('telemetry_native', native.TEMPLATES + 'telemetry/TelemetryNative.cpp')):
                     with self.subTest(step=step, split=split, machines=len(machines)):
                         self.assertEqual(source(None, step), ('cxx', path, native.includes(),
                                                               (*defines, '-ffunction-sections') if split else defines))
                 # No other SDK unit changes.
                 self.assertEqual(source(None, 'telemetry_registry'),
-                                 ('cxx', native.TEMPLATES + 'telemetry/telemetry_registry.cpp', native.includes(), defines))
+                                 ('cxx', native.TEMPLATES + 'telemetry/TelemetryRegistry.cpp', native.includes(), defines))
 
 
 class Placement(unittest.TestCase):

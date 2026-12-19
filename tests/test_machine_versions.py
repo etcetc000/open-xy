@@ -82,7 +82,7 @@ class Contracts(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'implementation namespace'):
             native.check_sources([machine])
         source = root.parent / 'adapter.cpp'
-        for header in ('v1/draw.hpp', 'segments.hpp', 'extension.hpp', 'detail/target/q31.hpp'):
+        for header in ('v1/draw.hpp', 'segments.hpp', 'extension.hpp', 'detail/target/Q31.hpp'):
             path = boundary.PUBLIC / header
             boundary.check_edges(f'. {path}', source, root, strict=True)
             with self.assertRaisesRegex(ValueError, 'outside the public'):

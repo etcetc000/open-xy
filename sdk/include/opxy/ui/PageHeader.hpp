@@ -1,8 +1,8 @@
 /// @file
 #pragma once
-#include <opxy/text/format.hpp>
-#include <opxy/ui/drawing.hpp>
-#include <opxy/ui/easing.hpp>
+#include <opxy/text/Format.hpp>
+#include <opxy/ui/Drawing.hpp>
+#include <opxy/ui/Easing.hpp>
 
 namespace opxy {
 namespace draw {
@@ -123,7 +123,7 @@ static inline void page_header(PageHeader& state, const Input& input, F& frame,
 }
 
 // The same header for a synth with a Shift row: pass draw::shift_row(input)
-// (opxy/synth/synth.hpp) as `shift`, with the row's titles and captions indexed by
+// (opxy/synth/Synth.hpp) as `shift`, with the row's titles and captions indexed by
 // entry, 0..7. While Shift is held, both rows name and show the row instead, as a
 // padMix kit's header shows its two Shift rows: page 1's entries (0..3) on top and
 // page 2's (4..7) under them, the page the encoders are on bright on the bar and

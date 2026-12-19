@@ -224,7 +224,7 @@ export function inputWords(input) {
 
 // A synth's Shift row entry (SDK 1.13) as the device stores and plays it: an amount in
 // whole steps of 0..100, an enum's choice at the middle of its bucket
-// (sdk/platform/opxy-1.2.1/synth/synth_shift.hpp; tooling.definitions.shift_q31).
+// (sdk/platform/opxy-1.2.1/synth/SynthShift.hpp; tooling.definitions.shift_q31).
 export function shiftWord(parameter, value) {
   if (parameter.absent) return 0;
   if (parameter.mapping.kind === 'enum') {
@@ -240,7 +240,7 @@ export function shiftWord(parameter, value) {
 export const VIEWS = Object.freeze(['routing', 'waveform']);
 
 // An effect's Shift row word: the midpoint of the chosen label's bucket
-// (sdk/platform/opxy-1.2.1/synth/shift_row.hpp midpoint).
+// (sdk/platform/opxy-1.2.1/synth/ShiftRow.hpp midpoint).
 function effectShiftWord(parameter, value) {
   const bucket = Math.floor(0x7fffffff / parameter.mapping.labels.length);
   return physicalValue(parameter.mapping, value) * bucket + Math.floor(bucket / 2);

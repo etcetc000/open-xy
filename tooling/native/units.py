@@ -25,7 +25,7 @@ from .settings import (
 # and its place in the link order. fast_helpers: the hand-written fill and copy (memory) and the divide
 # steps (divide); the plain files are public's, and the host and browser preview never use these.
 UNIT_SOURCES = {'fast_helpers': {'divide': 'sdk/platform/blackfin/divide_fast.s',
-                                 'memory': 'sdk/platform/blackfin/memory_fast.cpp'}}
+                                 'memory': 'sdk/platform/blackfin/MemoryFast.cpp'}}
 
 
 def check_unit_sources():
@@ -98,7 +98,7 @@ def sdk_assembler_flags(defines):
 
 def master_shared(machines):
     """Whether a collection has both Sample Studio and a master processor, whose master bus
-    entries the shared handler then runs (master_bus.cpp)."""
+    entries the shared handler then runs (MasterBus.cpp)."""
     found = extensions_of(machines)
     return any(e.sample_studio for e in found) and any(e.master_processor is not None for e in found)
 
@@ -137,66 +137,66 @@ def unit_variants(directory, tools, compiler, profile, machines):
 
 
 # Defined for every SDK unit of a build with a kit declaring the drum-kit controls
-# (SDK 1.23): the shared drum units' calls into them (drum_kit_controls.hpp). Every
+# (SDK 1.23): the shared drum units' calls into them (DrumKitControls.hpp). Every
 # other build compiles those units as before.
 KIT_CONTROLS_DEFINE = '-DOPXY_KIT_CONTROLS=1'
 # Defined for every SDK unit of a collection with both Sample Studio and a master processor:
-# the two name their master bus entries apart and master_bus.cpp runs both. Every other
+# the two name their master bus entries apart and MasterBus.cpp runs both. Every other
 # build compiles those units as before.
 MASTER_SHARED_DEFINE = '-DOPXY_MASTER_SHARED=1'
 # Defined for the own units of a note player declaring resources.trackInstrument (SDK 1.31),
 # or SDK 1.25 to 1.30, alone: its Controls.instrument (opxy/player.hpp), which the track_instrument service's
-# unit gives it (track_instrument.cpp). No SDK unit, and no other machine's, compiles with it.
+# unit gives it (TrackInstrument.cpp). No SDK unit, and no other machine's, compiles with it.
 PLAYER_INSTRUMENT_DEFINE = '-DOPXY_PLAYER_INSTRUMENT=1'
 # Defined for the own units of a note player declaring resources.shiftButtons (SDK 1.39):
-# its Controls.shift_presses (opxy/player.hpp), which players.hpp appends to its controls;
-# the player_buttons service counts them (player_buttons.cpp). No SDK unit, and no other
+# its Controls.shift_presses (opxy/player.hpp), which Players.hpp appends to its controls;
+# the player_buttons service counts them (PlayerButtons.cpp). No SDK unit, and no other
 # machine's, compiles with it.
 PLAYER_BUTTONS_DEFINE = '-DOPXY_PLAYER_BUTTONS=1'
 # Defined for the own units of a note player declaring resources.encoderTurns (SDK 1.44): its
-# Controls.turns (opxy/player.hpp), which players.hpp appends to its controls from the counts
-# players.cpp keeps for every player. No SDK unit, and no other machine's, compiles with it.
+# Controls.turns (opxy/player.hpp), which Players.hpp appends to its controls from the counts
+# Players.cpp keeps for every player. No SDK unit, and no other machine's, compiles with it.
 PLAYER_TURNS_DEFINE = '-DOPXY_PLAYER_TURNS=1'
 # Defined for the own units of a note player declaring resources.noteSource (SDK 1.46): its
 # Controls.note_source (opxy/player.hpp), which its press takes from the player_source service
 # (player_source_hooks.s); and for one declaring resources.tonePitch: its Plan.offset, which the
-# tone_pitch service (tone_pitch.cpp) keeps with each tone and sends with its note. No SDK unit
+# tone_pitch service (TonePitch.cpp) keeps with each tone and sends with its note. No SDK unit
 # but the tone_pitch service's own, and no other machine's, compiles with them.
 PLAYER_NOTE_SOURCE_DEFINE = '-DOPXY_PLAYER_NOTE_SOURCE=1'
 PLAYER_TONE_PITCH_DEFINE = '-DOPXY_PLAYER_TONE_PITCH=1'
 # Defined for every SDK unit of a build with a kit declaring modelEdit (SDK 1.25): the
-# shared editor's call into its editor (drum_model_edit.hpp). Every other build compiles
+# shared editor's call into its editor (DrumModelEdit.hpp). Every other build compiles
 # those units as before.
 MODEL_EDIT_DEFINE = '-DOPXY_MODEL_EDIT=1'
 # Defined for every SDK unit, C++ and assembly, of a collection that offers hot_code (hot_code_offered: it
 # names a plan): each reference SDK code makes to stock's L1 code is then one whole load
-# (stock.hpp stock_whole, `Pn = imm32` in assembly) that the step reads exactly. The same objects serve the
+# (Stock.hpp stock_whole, `Pn = imm32` in assembly) that the step reads exactly. The same objects serve the
 # builds with and without the step. Every other build compiles those units as before, so its image is the one
 # without the capability.
 HOT_CODE_DEFINE = '-DOPXY_HOT_CODE=1'
 HOT_CODE_ASM = ('--defsym', 'OPXY_HOT_CODE=1')
-# The l2_loader unit of a build with l2_wide: its second range (tooling/l2_loader.py arena, l2_loader.hpp kRanges).
+# The l2_loader unit of a build with l2_wide: its second range (tooling/l2_loader.py arena, L2Loader.hpp kRanges).
 L2_WIDE_DEFINE = '-DOPXY_L2_WIDE=1'
-# The late-block counter (late_blocks.hpp, docs/profiling.md#late-blocks-while-you-play): its service and user, and
-# the define output_slack.cpp takes beside it to stamp each delivery.
+# The late-block counter (LateBlocks.hpp, docs/profiling.md#late-blocks-while-you-play): its service and user, and
+# the define OutputSlack.cpp takes beside it to stamp each delivery.
 LATE_BLOCKS = 'late_blocks'
 LATE_BLOCKS_USER = 'lateBlocks'
 LATE_BLOCKS_DEFINE = '-DOPXY_LATE_BLOCKS=1'
 # The l2_loader unit of a profiling build with the mixed workload: its cache-aware placement and the workload's loads
-# (l2_loader.hpp spread_place, l2_loader.cpp sdk_l2_mix_load), off except while the workload loads a group. Every other
+# (L2Loader.hpp spread_place, L2Loader.cpp sdk_l2_mix_load), off except while the workload loads a group. Every other
 # build compiles the loader without them.
 L2_PLACEMENT_DEFINE = '-DOPXY_L2_PLACEMENT=1'
-# The l2_loader and benchmark units of a build with l2_data (l2_data.hpp): the loader's data placement and the
+# The l2_loader and benchmark units of a build with l2_data (L2Data.hpp): the loader's data placement and the
 # benchmark's report of where an effect run's buffer was. Every other build compiles them without it.
 L2_DATA_DEFINE = '-DOPXY_L2_DATA=1'
 
 
 def l2_data_unit(folder, machines):
     """A build with l2_data: its loader unit, the effects' buffer table (each effect declaring bufferBytes, by its
-    number: its `<prefix>_fx_id` symbol, weak so an effect a link leaves out names 0) and then l2_loader.cpp."""
+    number: its `<prefix>_fx_id` symbol, weak so an effect a link leaves out names 0) and then L2Loader.cpp."""
     effects = [m for m in machines if m.kind == 'effect' and m.definition['resources'].get('bufferBytes')]
     lines = ['// Generated: the l2_data capability\'s effect buffers, then the on-chip loader (tooling/native.py l2_data_unit).',
-             '#include "l2_loader.hpp"', 'extern "C" {']
+             '#include "L2Loader.hpp"', 'extern "C" {']
     lines += [f'extern const char {m.prefix}_fx_id[] __asm__("{m.prefix}_fx_id") __attribute__((weak));' for m in effects]
     lines += ['}', 'namespace {',
               'const opxy::platform::l2_loader::data::Effect sdk_l2_effect_list[] = {']
@@ -204,7 +204,7 @@ def l2_data_unit(folder, machines):
     lines += ['    {nullptr, 0u}', '};', '}',
               'extern "C" const opxy::platform::l2_loader::data::Effects sdk_l2_effects __asm__("sdk_l2_effects") = '
               f'{{{len(effects)}u, sdk_l2_effect_list}};',
-              '#include "l2_loader.cpp"']
+              '#include "L2Loader.cpp"']
     path = Path(folder) / 'l2_loader_data.cpp'
     path.write_text('\n'.join(lines) + '\n', encoding='utf-8', newline='\n')
     return path
@@ -381,7 +381,7 @@ UNIT_SERVICES.update(dict.fromkeys(('l2_loader', 'l2_loader_hooks'), l2_loader.S
 # the header it implements (opxy/<header>.hpp); other builds are unchanged.
 UNIT_HEADERS = {'sample_kernel': 'sample_kernel'}
 # Their host builds, which a machine's host tests link in place of the device unit.
-UNIT_HOST = {'sample_kernel': 'sdk/host/sample_kernel.cpp'}
+UNIT_HOST = {'sample_kernel': 'sdk/host/SampleKernel.cpp'}
 # The header-tied SDK units: each changes the build's SDK objects when a machine's own C++
 # includes its header (opxy/<header>.hpp): sample_kernel links a unit, control_interaction
 # compiles synth_controls with the last control touched (control_interaction_unit).
@@ -400,7 +400,7 @@ UNIT_SERVICES['checkpoint_control'] = 'checkpoint_control'
 UNIT_SERVICES['drum_hooks'] = 'drums'
 UNIT_SERVICES['drum_synthesis_stock'] = 'drums'
 # A 1.21 kit screen's played-pad snapshot: only a build with a kit declaring SDK 1.21
-# or later links it, the one kind of screen that calls it (screen_drawing.hpp played_pad).
+# or later links it, the one kind of screen that calls it (ScreenDrawing.hpp played_pad).
 UNIT_SERVICES['drum_trigger'] = 'played_pad'
 # The drum-kit controls (SDK 1.23): their GUI unit only with a kit declaring any of them,
 # and the note-off hook an ampEnvelope or trackEnvelope kit's adapter reads only with such a
@@ -408,16 +408,16 @@ UNIT_SERVICES['drum_trigger'] = 'played_pad'
 UNIT_SERVICES['drum_kit_controls'] = 'kit_controls'
 UNIT_SERVICES['drum_amp_envelope'] = 'amp_envelope'
 UNIT_SERVICES['drum_track_envelope'] = 'track_envelope'
-# A note player's track instrument (SDK 1.31, track_instrument.cpp): its publication, the
+# A note player's track instrument (SDK 1.31, TrackInstrument.cpp): its publication, the
 # compositor hook's entry that runs it and Controls.instrument, only with a player declaring it.
 UNIT_SERVICES.update(dict.fromkeys(('track_instrument', 'track_instrument_hooks'), 'track_instrument'))
-# A note player's lifecycle (SDK 1.38, player_lifecycle.cpp): the factory's and the turn's entries
+# A note player's lifecycle (SDK 1.38, PlayerLifecycle.cpp): the factory's and the turn's entries
 # and the kept copies, only with a player declaring controlUpdates, lifecycle or saveShift.
 UNIT_SERVICES.update(dict.fromkeys(('player_lifecycle', 'player_lifecycle_hooks'), 'player_lifecycle'))
-# A note player's Shift buttons (SDK 1.39, player_buttons.cpp): the queued key dispatch's entry,
+# A note player's Shift buttons (SDK 1.39, PlayerButtons.cpp): the queued key dispatch's entry,
 # only with a player declaring shiftButtons.
 UNIT_SERVICES['player_buttons'] = 'player_buttons'
-# Players' project state (SDK 1.41, player_project.cpp): what each track's player keeps in the
+# Players' project state (SDK 1.41, PlayerProject.cpp): what each track's player keeps in the
 # companion's open-xy.players, only with a player declaring projectState.
 UNIT_SERVICES['player_project'] = 'player_project'
 # The player_project unit of a build with a player declaring a room other than the default
@@ -432,21 +432,21 @@ PROJECT_EXTRAS_DEFINE = '-DOPXY_PLAYER_PROJECT_EXTRAS='
 PROJECT_ROOM_DEFINE = '-DOPXY_PLAYER_PROJECT_ROOM='
 
 
-# A player's pattern loop (SDK 1.44, player_loops.cpp): the sequencer's step pass hook's entry
+# A player's pattern loop (SDK 1.44, PlayerLoops.cpp): the sequencer's step pass hook's entry
 # in a build without the step-lock handles, only with a player declaring patternLoop.
 UNIT_SERVICES['player_loops'] = 'player_loops'
-# A player's device-wide state (SDK 1.44, player_global.cpp): only with a player declaring globalState.
+# A player's device-wide state (SDK 1.44, PlayerGlobal.cpp): only with a player declaring globalState.
 UNIT_SERVICES['player_global'] = 'player_global'
 # A player's note source (SDK 1.46, player_source_hooks.s): note start's call of the track's
 # player, only with a player declaring noteSource.
 UNIT_SERVICES['player_source_hooks'] = 'player_source'
-# A player's tone pitch (SDK 1.46, tone_pitch.cpp): the tones' offsets and their messages, and the
-# voices' side (tone_voices.cpp: the messages taken, the voices' pitch moved, a kit's reading),
+# A player's tone pitch (SDK 1.46, TonePitch.cpp): the tones' offsets and their messages, and the
+# voices' side (ToneVoices.cpp: the messages taken, the voices' pitch moved, a kit's reading),
 # only with a player declaring tonePitch. A drum kit declaring tonePitch (the kit_tone service,
 # which links nothing) reads 0 through kit_absent without one (service_fallbacks).
 UNIT_SERVICES.update(dict.fromkeys(('tone_pitch', 'tone_pitch_hooks'), 'tone_pitch'))
 UNIT_SERVICES.update(dict.fromkeys(('tone_voices', 'tone_voices_hooks'), 'tone_voices'))
-# Stock's mixer: three sites the per-key sends and Sample Studio's player share (mixer.cpp),
+# Stock's mixer: three sites the per-key sends and Sample Studio's player share (Mixer.cpp),
 # and the track call's own handler when no track stage takes it (mixer_hooks.s), linked for a
 # padMix kit, a drumline_page extension or a sample_studio extension.
 UNIT_SERVICES.update(dict.fromkeys(('mixer', 'mixer_hooks'), 'mixer'))
@@ -457,19 +457,19 @@ UNIT_SERVICES.update(dict.fromkeys(('drum_send', 'drum_send_hooks'), 'drum_sends
 # track call (track_call.s) and its runtime, linked only with such a synth. A build
 # with per-key sends alone keeps their own handler.
 UNIT_SERVICES.update(dict.fromkeys(('track_call', 'track_stage'), 'track_stage'))
-# A padMix kit's step locks hook note start's pad payload (drum_locks.cpp).
+# A padMix kit's step locks hook note start's pad payload (DrumLocks.cpp).
 UNIT_SERVICES['drum_locks'] = 'drum_locks'
-# Their values by handle (lock_handles.cpp): the pool, the step hook and open-xy.locks.
+# Their values by handle (LockHandles.cpp): the pool, the step hook and open-xy.locks.
 UNIT_SERVICES['lock_handles'] = 'drum_locks'
-# A drumline_page extension: stock Drumline's second page (drumline.hpp). It also
+# A drumline_page extension: stock Drumline's second page (Drumline.hpp). It also
 # uses the drums, samples, octaves, drum_sends and drum_locks services' hooks.
 UNIT_SERVICES.update(dict.fromkeys(('drumline', 'drumline_hooks'), 'drumline'))
 # A synth's Shift row (SDK 1.13): Shift and an encoder press switch its pages, as a
-# press does without Shift (synth_controls.cpp sdk_synth_shift_press).
+# press does without Shift (SynthControls.cpp sdk_synth_shift_press).
 UNIT_SERVICES['synth_shift_hooks'] = 'synth_shift'
-# A synth's or effect's audio snapshots on the device (audioTransport, audio_transport_native.hpp):
+# A synth's or effect's audio snapshots on the device (audioTransport, AudioTransportNative.hpp):
 # the wire protocol, both processors' endpoints, their two hooks and the registry's lookup of
-# the selected synths' and effects' banks, which their records give (audio_owner.hpp).
+# the selected synths' and effects' banks, which their records give (AudioOwner.hpp).
 UNIT_SERVICES.update(dict.fromkeys(('telemetry_protocol', 'telemetry_native', 'telemetry_hooks',
                                     'telemetry_registry'), 'telemetry'))
 # Track control and hidden pages run from the GUI tick hook; startup stands in for
@@ -491,7 +491,7 @@ UNIT_SERVICES.update(dict.fromkeys(SAMPLE_STUDIO_UNITS, 'sample_studio'))
 UNIT_SERVICES['master_bus'] = 'master_bus'
 SAMPLE_STUDIO_ASSET = 'content/display/sample_studio.svg'
 # CPU capabilities (docs/cpu-capabilities.md). The idle cut's render hook and its
-# registry, and the send hook with the record its effects' inits write (send_bus.hpp:
+# registry, and the send hook with the record its effects' inits write (SendBus.hpp:
 # their adapters write it only in builds with idle).
 UNIT_SERVICES['send_fx'] = 'idle'
 UNIT_SERVICES['idle_cut'] = 'idle'
@@ -499,12 +499,12 @@ UNIT_SERVICES['idle_cut'] = 'idle'
 UNIT_SERVICES.update(dict.fromkeys(('track_hooks', 'floor_hooks'), 'block_trims'))
 # The DSP board's per-block hook and the output slack it arms.
 UNIT_SERVICES.update(dict.fromkeys(('dsp_block', 'dsp_block_hooks', 'output_slack', 'output_slack_hooks'), 'output_slack'))
-# A hardware-profiling build's late-block counter (late_blocks.hpp): never a machine's or an extension's choice, so
+# A hardware-profiling build's late-block counter (LateBlocks.hpp): never a machine's or an extension's choice, so
 # no other build (a kit, the builder, sdk.py build --profiling off) links it or changes a byte for it.
 UNIT_SERVICES[LATE_BLOCKS] = LATE_BLOCKS
 # The aux_brain capability (docs/extensions.md#aux-brain): stock's Brain on the MIDI and CV aux tracks' notes.
 UNIT_SERVICES.update(dict.fromkeys(('aux_brain', 'aux_brain_hooks'), 'aux_brain'))
-# The device identity (SDK 1.30, device_identity.cpp): the GUI's read and send, the audio
+# The device identity (SDK 1.30, DeviceIdentity.cpp): the GUI's read and send, the audio
 # processor's receive, and opxy_device_identity, linked only with a machine declaring it.
 UNIT_SERVICES.update(dict.fromkeys(('device_identity', 'device_identity_hooks'), 'device_identity'))
 # ROM float (SDK 1.34, rom_float.s): the entries into the boot ROM's float routines, linked only
@@ -514,7 +514,7 @@ UNIT_SERVICES[rom_float.UNIT] = rom_float.SERVICE
 
 # The SDK units a build offering hot_code compiles one section per function (sdk_unit_source): the
 # audio snapshot transport, which every block's audio of a machine with audioTransport calls.
-SPLIT_UNITS = {'telemetry_protocol': TEMPLATES + 'telemetry/protocol.cpp', 'telemetry_native': TEMPLATES + 'telemetry/telemetry_native.cpp'}
+SPLIT_UNITS = {'telemetry_protocol': TEMPLATES + 'telemetry/Protocol.cpp', 'telemetry_native': TEMPLATES + 'telemetry/TelemetryNative.cpp'}
 
 
 def sdk_unit_source(machines, defines, headers, services, version, chosen_sources=None, *, input_features=None,
@@ -551,19 +551,19 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
         def extension_cxx(path, extra=()):
             return 'cxx', str(path), includes() + list(extra), extension_defines
         if not overlay and step == 'aux_tracks':
-            return 'cxx', TEMPLATES + 'track/aux_tracks.cpp', includes(), tuple(defines) + ('-DOPXY_STOCK_AUX_MENU',)
+            return 'cxx', TEMPLATES + 'track/AuxTracks.cpp', includes(), tuple(defines) + ('-DOPXY_STOCK_AUX_MENU',)
         if not overlay and step == 'aux_hooks':
             return 'as', TEMPLATES + 'track/aux_hooks.s', ('--defsym', 'OPXY_STOCK_AUX_MENU=1')
         if step == 'telemetry_protocol':
-            return cxx(TEMPLATES + 'telemetry/protocol.cpp')
+            return cxx(TEMPLATES + 'telemetry/Protocol.cpp')
         data = (L2_DATA_DEFINE,) if l2_loader.DATA_SERVICE in services else ()
         if step == 'benchmark' and mix:
             return 'cxx', str(benchmark.mix_unit(folder, l2_loader.SERVICE in services)), includes(), (*defines, *data)
         if step == 'benchmark' and data:
-            return 'cxx', TEMPLATES + 'benchmark/benchmark.cpp', includes(), (*defines, *data)
+            return 'cxx', TEMPLATES + 'benchmark/Benchmark.cpp', includes(), (*defines, *data)
         if step == 'synth_controls':
             path = (control_interaction_unit(folder) if 'control_interaction' in headers
-                    else TEMPLATES + platform_files.relative('synth_controls.cpp'))
+                    else TEMPLATES + platform_files.relative('SynthControls.cpp'))
             # Keep v1-only builds unchanged. A browser kit shares this unit across selections.
             if any(m.kind != 'player' and m.definition.get('schema') == 2 for m in machines):
                 return 'cxx', str(path), includes(), (*defines, '-DOPXY_DESCRIPTOR_CAPTIONS')
@@ -579,9 +579,9 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
         if step == 'master_filter_collection':
             return cxx(extensions.generate_master_collection(folder, extensions_of(machines)))
         if step == 'extension_runtime':
-            return extension_cxx('sdk/platform/common/extension/extension_runtime.cpp')
+            return extension_cxx('sdk/platform/common/extension/ExtensionRuntime.cpp')
         if step == 'extension_stock':
-            return extension_cxx(TEMPLATES + 'extension/extension_stock.cpp')
+            return extension_cxx(TEMPLATES + 'extension/ExtensionStock.cpp')
         if step == 'extension_collection':
             members = linked_extensions(machines)
             if not input_features:
@@ -608,14 +608,14 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
                                         monitor=input_features and 'input_monitor' in services, aux_menu=overlay,
                                         checkpoint='checkpoint' in services))
         if step == 'output_slack' and LATE_BLOCKS in services:
-            return 'cxx', TEMPLATES + 'runtime/output_slack.cpp', includes(), (*defines, LATE_BLOCKS_DEFINE)
+            return 'cxx', TEMPLATES + 'runtime/OutputSlack.cpp', includes(), (*defines, LATE_BLOCKS_DEFINE)
         if step == 'player_project' and project_state_sizes(machines):
-            return 'cxx', TEMPLATES + 'player/lifecycle/player_project.cpp', includes(), (*defines, *project_state_sizes(machines))
+            return 'cxx', TEMPLATES + 'player/lifecycle/PlayerProject.cpp', includes(), (*defines, *project_state_sizes(machines))
         if step == 'l2_loader' and data:
             return 'cxx', str(l2_data_unit(folder, machines)), includes(), (
                 *defines, L2_WIDE_DEFINE, *((L2_PLACEMENT_DEFINE,) if mix else ()), *data)
         if step == 'l2_loader' and (l2_loader.WIDE_SERVICE in services or mix):
-            return 'cxx', TEMPLATES + 'runtime/l2_loader.cpp', includes(), (
+            return 'cxx', TEMPLATES + 'runtime/L2Loader.cpp', includes(), (
                 *defines, *((L2_WIDE_DEFINE,) if l2_loader.WIDE_SERVICE in services else ()),
                 *((L2_PLACEMENT_DEFINE,) if mix else ()))
         source = platform_files.relative(step + '.cpp')
@@ -639,9 +639,9 @@ def build_sdk_unit(gcc, tools, how, obj, assembler_flags=()):
 
 
 def control_interaction_unit(folder):
-    """synth_controls.cpp with the last control touched captured (opxy/control_interaction.hpp),
-    for a build where a machine reads it; other builds compile synth_controls.cpp as it is."""
+    """SynthControls.cpp with the last control touched captured (opxy/control_interaction.hpp),
+    for a build where a machine reads it; other builds compile SynthControls.cpp as it is."""
     path = Path(folder) / 'synth_controls_interaction.cpp'
     path.write_text('// Generated: synth controls that record the last control touched.\n'
-                    '#define OPXY_CONTROL_INTERACTION 1\n#include "synth_controls.cpp"\n', encoding='utf-8', newline='\n')
+                    '#define OPXY_CONTROL_INTERACTION 1\n#include "SynthControls.cpp"\n', encoding='utf-8', newline='\n')
     return path

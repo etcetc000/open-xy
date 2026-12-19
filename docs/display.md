@@ -367,7 +367,7 @@ Shift choices and played-pad snapshot.
 | `audioTransport: 1`, `audioWords`, `audioMode`, `audioReset`, `audioAccumulators` | The machine's own audio on its screen ([below](#audio-snapshots)) |
 | `outputLevels: 1` | Stock's output and input levels on the screen ([below](#output-levels)) |
 
-[draw.hpp](../sdk/include/opxy/ui/drawing.hpp) defines the frames and checks every
+[draw.hpp](../sdk/include/opxy/ui/Drawing.hpp) defines the frames and checks every
 combination at compile time; `python sdk.py test` checks the declaration.
 The renderer keeps each path's authored allocation and changes only its
 coordinates and active length, without allocating or parsing SVG while it

@@ -3,9 +3,9 @@
  * the track and R2 its sum 0x11903600, which it has just cleared; the loop
  * returns in R0 the number of voices it rendered, which the engine's silence
  * check reads. Services that need this call share this one handler, in a fixed
- * order: the mixer's block begins (mixer.cpp: Sample Studio's player and the
+ * order: the mixer's block begins (Mixer.cpp: Sample Studio's player and the
  * per-key sends' reset), stock's loop runs as it always does (the mixer's
- * voice hook inside it included), then the track stage (track_stage.cpp)
+ * voice hook inside it included), then the track stage (TrackStage.cpp)
  * processes the sum and gives the count the engine continues with. Linked
  * only with a track stage: a build with the mixer alone keeps
  * sdk_drum_send_track (mixer_hooks.s); without the mixer, sdk_mixer_begin

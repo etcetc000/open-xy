@@ -1,4 +1,4 @@
-/* The device identity's GUI service (device_identity.cpp). Stock 1.2.1's main
+/* The device identity's GUI service (DeviceIdentity.cpp). Stock 1.2.1's main
  * loop (8c0b72ac) calls 8d57c0f8, which takes no arguments, on every pass from
  * 8c0b73a8, whatever the screen. This handler makes that call as stock did,
  * then runs the service with every register as the call left it, and returns

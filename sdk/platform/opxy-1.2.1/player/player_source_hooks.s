@@ -1,6 +1,6 @@
 /* A note player's note source (SDK 1.46, resources.noteSource): the player_source service,
  * linked only with a player declaring it (tooling/native.py). Every other build links
- * neither this unit nor its hook, and compiles players.cpp and every player's own unit as
+ * neither this unit nor its hook, and compiles Players.cpp and every player's own unit as
  * it is without them.
  *
  * Stock's note start (8d595738) hands a note to the track's player through one call,
@@ -10,7 +10,7 @@
  * key) at [FP + 0x24] and its event argument (its twelfth: a MIDI-in note-on's event, null
  * for a key of the OP-XY's own keyboard) at [FP + 0x34]; stock never writes either slot.
  * The stub writes where the note came from (opxy::player::NoteSource) for the declaring
- * player's press to read (players.hpp), then continues into 8d57ede0 with every argument
+ * player's press to read (Players.hpp), then continues into 8d57ede0 with every argument
  * as stock passed it and RETS stock's: R0-R2 and [SP + 12] untouched. It uses only P0, P1,
  * R3 and CC, which the call it replaces may clobber as well.
  */

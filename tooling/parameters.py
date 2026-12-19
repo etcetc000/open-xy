@@ -86,7 +86,7 @@ def header(definition, kind):
         definition = definitions.validate_definition(definition_v2.upgrade(definition), kind)
     namespace = definition['id']
     lines = ['// Generated from definition.json. Do not edit.', '#pragma once',
-             '#include <opxy/parameters/caption.hpp>', '#include <opxy/ui/ExtendedFrame.hpp>',
+             '#include <opxy/parameters/Caption.hpp>', '#include <opxy/ui/ExtendedFrame.hpp>',
              f'namespace {namespace} {{', 'namespace params {']
     fields, rows, functions = [], [], []
     used = {'Id', 'Values', 'Table', 'Frame', 'Model', 'modelAt', 'normalized', 'words', 'kTable', 'mapped'}

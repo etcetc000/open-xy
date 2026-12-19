@@ -1,6 +1,6 @@
 #include "core.h"
 @SCHEMA2@ #include <opxy_generated/@ID@/parameters.hpp>
-#include <opxy/math/q31.hpp>
+#include <opxy/math/Q31.hpp>
 
 namespace @ID@ {
 // Callbacks run serially per voice; owner is a stable nonzero voice ID.

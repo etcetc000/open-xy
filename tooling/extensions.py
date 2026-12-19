@@ -32,9 +32,9 @@ RESERVED = {'runtime', 'collection', 'stock', *'''alignas alignof and and_eq asm
 # optional note for its one limit. Short on purpose: people scan, not read.
 TEXT_LIMITS = {'name': 32, 'description': 140, 'note': 100}
 MAX_EXTENSIONS = 16
-HEADER = 'sdk/include/opxy/extension/extension.hpp'
-DEVICE_IDENTITY_INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]opxy/(?:v1/|system/)?device_identity\.hpp[>"]|\bopxy_device_identity\b', re.M)
-RUNTIME = 'sdk/platform/common/extension/extension_runtime.hpp'
+HEADER = 'sdk/include/opxy/extension/Extension.hpp'
+DEVICE_IDENTITY_INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]opxy/(?:(?:v1/)?device_identity|system/(?:DeviceIdentity|device_identity))\.hpp[>"]|\bopxy_device_identity\b', re.M)
+RUNTIME = 'sdk/platform/common/extension/ExtensionRuntime.hpp'
 SOURCE_SUFFIXES = ('.cpp', '.cc', '.h', '.hpp', '.inc')
 
 # Stock Drumline's second page (docs/extensions/drumline-page.md): 1-4 parameters packed into
@@ -430,7 +430,7 @@ def generate_drumline_page(extension):
     own object (one drumline_page extension per build)."""
     rows = extension.drumline_page
     quote = lambda text: '"' + text.replace('\\', '\\\\').replace('"', '\\"') + '"'
-    lines = ['#include "' + (ROOT / 'sdk/platform/opxy-1.2.1/drum/drumline_page.hpp').as_posix() + '"', 'namespace {']
+    lines = ['#include "' + (ROOT / 'sdk/platform/opxy-1.2.1/drum/DrumlinePage.hpp').as_posix() + '"', 'namespace {']
     for i, r in enumerate(rows):
         lines.append('const char* const sdk_drumline_choices_%d[] = {%s};' % (i, ', '.join(quote(c) for c in r['choices'])))
     lines.append('const opxy::platform::DrumlinePageParameter sdk_drumline_parameters[] = {' + ', '.join(
@@ -517,7 +517,7 @@ def generate_collection(folder, extensions, control=False, samples=False, *, inp
     action_bit = {name: 1 << i for i, name in enumerate(actions)}
     mask = lambda table, names: '0x%xu' % sum(table[n] for n in names)
     table = lambda values: ', '.join(values) or '0'
-    lines = ['#include "extension_runtime.hpp"']
+    lines = ['#include "ExtensionRuntime.hpp"']
     if input_features:
         tick = 'sdk_live_input_gui_tick'
         publish = 'sdk_live_input_publish'
@@ -529,9 +529,9 @@ def generate_collection(folder, extensions, control=False, samples=False, *, inp
             lines.append(f'void {tick}() {{}}')
     checkpoint = any('checkpoint' in e.actions for e in extensions)
     if checkpoint:
-        lines += ['#include "checkpoint.hpp"']
+        lines += ['#include "Checkpoint.hpp"']
         if samples:
-            lines += ['#include "sample_machines.hpp"']
+            lines += ['#include "SampleMachines.hpp"']
         lines += ['namespace opxy { namespace platform { namespace checkpoint {',
                   'bool sample_engine(u32 engine) { ' + ('return sdk_sample_machine(engine) != nullptr;' if samples else '(void)engine; return false;') + ' }',
                   'const Support& support() {',
@@ -629,8 +629,8 @@ def generate_extension(folder, extension):
         with target.open('a', encoding='utf-8') as out:
             out.write(generate_drumline_page(extension))
     if extension.sample_studio:
-        # The editor and player the SDK's library and master-bus sites call (sample_studio_host.cpp,
-        # sample_studio_audio.cpp); one sample_studio extension per build.
+        # The editor and player the SDK's library and master-bus sites call (SampleStudioHost.cpp,
+        # SampleStudioAudio.cpp); one sample_studio extension per build.
         with target.open('a', encoding='utf-8') as out:
             for part, kind in (('editor', 'Editor'), ('player', 'Player')):
                 symbol = 'sdk_sample_studio_' + part
@@ -704,7 +704,7 @@ def validate_master_artwork(path, definition=None):
 def generate_master_collection(folder, entries):
     """Immutable registration accessors: omitted extension objects return nullptr."""
     entries = [e for e in entries if e.master_processor is not None]
-    lines = ['#include "master_processor.hpp"']
+    lines = ['#include "MasterProcessor.hpp"']
     for e in entries:
         symbol='sdk_extension_'+e.id
         lines += ['extern "C" const opxy::master::Processor* '+symbol+'_processor() __asm__("'+symbol+'_processor");',
@@ -745,7 +745,7 @@ def generate_processor_panel(folder, extension):
     source+='static const char* const master_display_ids[] = {'+','.join('"'+i+'"' for i in ids)+'};\n'
     source+='static const char* const master_header_ids[] = {'+','.join('"'+i+'"' for i in header_ids(e.id))+'};\n'
     source+='#define OPXY_MASTER_ASSET "'+Path(e.master_processor['artwork']).name+'"\n'
-    source+='#include "'+(ROOT/'sdk/platform/opxy-1.2.1/extension/master_processor_panel.hpp').as_posix()+'"\n'
+    source+='#include "'+(ROOT/'sdk/platform/opxy-1.2.1/extension/MasterProcessorPanel.hpp').as_posix()+'"\n'
     symbol='sdk_extension_'+e.id+'_panel'
     source+='extern "C" const opxy::platform::master_processor::Display* '+symbol+'() __asm__("'+symbol+'");\n'
     source+='extern "C" const opxy::platform::master_processor::Display* '+symbol+'() {\n'

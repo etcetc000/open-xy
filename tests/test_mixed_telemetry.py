@@ -30,7 +30,7 @@ class MixedTelemetry(unittest.TestCase):
             for level in ('-O0','-O2'):
                 binary=Path(t)/('mixed'+level[1:]+('.exe' if os.name=='nt' else ''))
                 self.run_command([HOST_CXX,PORTABLE_STD,level,'-Wall','-Wextra','-Werror',
-                    ROOT/'tests/mixed_telemetry.cpp',ROOT/'sdk/platform/opxy-1.2.1/telemetry/protocol.cpp','-o',binary])
+                    ROOT/'tests/mixed_telemetry.cpp',ROOT/'sdk/platform/opxy-1.2.1/telemetry/Protocol.cpp','-o',binary])
                 self.run_command([binary])
 
     def test_actual_mixed_wasm_consumes_prefix_and_retains_wave(self):

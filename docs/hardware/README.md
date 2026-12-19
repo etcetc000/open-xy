@@ -41,7 +41,7 @@ engine from its editor. The drum sampler is engine 3 on page 7.
 
 ## Audio and timing
 
-Include `opxy/hardware/audio_format.hpp` for `hardware::kSampleRate`,
+Include `opxy/hardware/AudioFormat.hpp` for `hardware::kSampleRate`,
 `hardware::kBlockFrames` and `hardware::kBlockRateMilliHz`. The last rounds
 the exact block rate to the nearest millihertz. The player cadence is derived
 from stock code and still needs hardware timing. `time::Tempo` takes tenths of

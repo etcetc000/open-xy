@@ -1,4 +1,4 @@
-"""A send effect's source dry follows the send's fade on an effect change (send_fade.hpp)."""
+"""A send effect's source dry follows the send's fade on an effect change (SendFade.hpp)."""
 import os
 import re
 import subprocess
@@ -23,13 +23,13 @@ def constants(path):
 
 
 def shimmed_stock(folder):
-    """stock.hpp with every stock address resolved through host_stock_address."""
-    stock = (PLATFORM / 'runtime/stock.hpp').read_text(encoding='utf-8')
+    """Stock.hpp with every stock address resolved through host_stock_address."""
+    stock = (PLATFORM / 'runtime/Stock.hpp').read_text(encoding='utf-8')
     stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                           'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
     stock = stock.replace('reinterpret_cast<T*>(address)', 'reinterpret_cast<T*>(host_stock_address(address))')
-    (folder / 'stock.hpp').write_text(stock, encoding='utf-8')
-    copy_unit(folder, 'send_fade.hpp')
+    (folder / 'Stock.hpp').write_text(stock, encoding='utf-8')
+    copy_unit(folder, 'SendFade.hpp')
 
 
 def run_host(folder, source):
@@ -46,8 +46,8 @@ def run_host(folder, source):
 
 class StockWords(unittest.TestCase):
     def test_the_fade_gain_and_effect_words_are_stocks(self):
-        # The same words the send hook (send_fx.cpp) and the ABI notes name.
-        fade, send = constants(PLATFORM / 'audio/send_fade.hpp'), constants(PLATFORM / 'audio/send_fx.cpp')
+        # The same words the send hook (SendFx.cpp) and the ABI notes name.
+        fade, send = constants(PLATFORM / 'audio/SendFade.hpp'), constants(PLATFORM / 'audio/SendFx.cpp')
         self.assertEqual(fade['kGain'], 0x8404caf8)
         self.assertEqual(fade['kRequested'], 0x84042700)
         self.assertEqual(fade['kCurrent'], 0x8404cb38)
@@ -60,7 +60,7 @@ class StockWords(unittest.TestCase):
 
     def test_no_word_is_in_a_block_fast_memory_moves(self):
         # Read at stock's address in every build: none may move with fast_memory.
-        for name, address in constants(PLATFORM / 'audio/send_fade.hpp').items():
+        for name, address in constants(PLATFORM / 'audio/SendFade.hpp').items():
             for block in data_moves.BLOCKS.values():
                 self.assertFalse(block.start <= address + 4 * 15 and address < block.end, (name, block.name))
 
@@ -72,14 +72,14 @@ class Generation(unittest.TestCase):
 
     def test_a_declared_dry_follows_the_fade(self):
         text = self.generated(dry_parameter=3)
-        self.assertIn('#include "send_fade.hpp"', text)
+        self.assertIn('#include "SendFade.hpp"', text)
         self.assertIn('return opxy::platform::send_fade::dry(self, parameters[3]);', text)
         text = self.generated(dry_parameter=None, dry_level=0)
         self.assertIn('return opxy::platform::send_fade::dry(self, 0x0);', text)
 
     def test_unity_dry_reads_nothing(self):
         text = self.generated(dry_parameter=None, dry_level=None)
-        self.assertNotIn('#include "send_fade.hpp"', text)
+        self.assertNotIn('#include "SendFade.hpp"', text)
         self.assertNotIn('send_fade::dry', text)
         self.assertIn('return 0x7fffffff;', text)
 

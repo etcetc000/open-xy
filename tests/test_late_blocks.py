@@ -1,4 +1,4 @@
-"""The late-block counter (sdk/platform/opxy-1.2.1/runtime/late_blocks.hpp, docs/profiling.md#late-blocks-while-you-play):
+"""The late-block counter (sdk/platform/opxy-1.2.1/runtime/LateBlocks.hpp, docs/profiling.md#late-blocks-while-you-play):
 its pure counting on the host against a model of the audio task and the DMA; its five hook sites, each a stock
 call the wrapper makes itself; linked only into a hardware-profiling build (never a kit's, the builder's or a
 --profiling off build); and the host's reading of its report."""
@@ -54,7 +54,7 @@ class Sites(unittest.TestCase):
         self.assertEqual(profile['services'][native.LATE_BLOCKS], [native.LATE_BLOCKS_USER])
         found = {p['address']: p for p in profile['patches'] if p.get('service') == native.LATE_BLOCKS}
         self.assertEqual(sorted(found), sorted(SITES))
-        source = (PLATFORM / 'runtime/late_blocks.cpp').read_text(encoding='utf-8')
+        source = (PLATFORM / 'runtime/LateBlocks.cpp').read_text(encoding='utf-8')
         for address, (symbol, target, constant) in SITES.items():
             with self.subTest(site=address):
                 patch = found[address]
@@ -70,7 +70,7 @@ class Sites(unittest.TestCase):
                 self.assertTrue(patch['file_offset'].startswith('0x'))
 
     def test_the_report_fits_one_frame_and_matches_the_host(self):
-        header = (PLATFORM / 'runtime/late_blocks.hpp').read_text(encoding='utf-8')
+        header = (PLATFORM / 'runtime/LateBlocks.hpp').read_text(encoding='utf-8')
         body = re.search(r'struct Counters \{(.*?)\n\};', header, re.S)[1]
         names = re.findall(r'^\s*u32 (\w+);', body, re.M)
         self.assertEqual(tuple(names), late_blocks.NAMES)
@@ -107,7 +107,7 @@ class OnlyInProfilingBuilds(unittest.TestCase):
             self.assertNotIn(native.LATE_BLOCKS_DEFINE, plain[3])
             self.assertIn(native.LATE_BLOCKS_DEFINE, late[3])
             self.assertEqual(plain[1], late[1])
-        text = (PLATFORM / 'runtime/output_slack.cpp').read_text(encoding='utf-8')
+        text = (PLATFORM / 'runtime/OutputSlack.cpp').read_text(encoding='utf-8')
         self.assertEqual(text.count('#ifdef OPXY_LATE_BLOCKS'), 2)
 
     def test_build_and_verify_carry_it_in_the_manifest(self):
@@ -172,7 +172,7 @@ class HostReading(unittest.TestCase):
                 late_blocks.received(route, report(flags=flags, period=580498, blocks=100))
 
     def test_only_the_dsp_board_appends_counts(self):
-        source = (PLATFORM / 'runtime/late_blocks.cpp').read_text(encoding='utf-8')
+        source = (PLATFORM / 'runtime/LateBlocks.cpp').read_text(encoding='utf-8')
         self.assertIn('if (command != kStageReport || byte(kRole) != 0) return;', source)
         # The device command subscribes, reads and unsubscribes through the routed helpers.
         tool = (ROOT / 'tools/benchmark.py').read_text(encoding='utf-8')

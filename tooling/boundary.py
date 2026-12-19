@@ -128,7 +128,7 @@ def host_tables(imports):
         name = 'opxy::' + table
         suffix = re.compile(r'(?:^| )' + re.escape(name) + r'(?:\)(?:\[\d+\])+)?$')
         if any(suffix.search(s) or s.startswith(f'?{symbol}@{namespace}@opxy@@') for s in imports):
-            result.append(str(ROOT / f'sdk/src/{symbol}.cpp'))
+            result.append(str(ROOT / f'sdk/src/{platform_files.cpp_stem(symbol)}.cpp'))
     return result
 
 

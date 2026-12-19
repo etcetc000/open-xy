@@ -1,5 +1,5 @@
 /* Stock 1.2.1's mixer, the engine block 8d510760: the sites the per-key sends
- * (drum_send.hpp, service drum_sends) and Sample Studio's player (service
+ * (DrumSend.hpp, service drum_sends) and Sample Studio's player (service
  * sample_studio) share, as service mixer: each rendered voice, the track gain and
  * the send loops' end, and the track's voice-loop call (8d510bea, service
  * track_call) when no track stage takes it (track_call.s, which then calls
@@ -9,7 +9,7 @@
  * (8d51c7b0..8d51c7d8); the engine then scales that sum in place by the track's
  * gain (8d510e14..8d510e98) and from it into the main mix and the two send
  * buses. Each patch replaces one whole instruction outside every hardware loop
- * body and replays it; the C++ side (mixer.cpp) hands each site to both users.
+ * body and replays it; the C++ side (Mixer.cpp) hands each site to both users.
  */
 .include "sdk/platform/opxy-1.2.1/runtime/hook.inc"
 .section .text

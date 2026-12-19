@@ -13,7 +13,7 @@ void* find(Base*, const char* id) {
 Leaf* text_node(void* raw) { return raw && static_cast<Leaf*>(raw)->text ? static_cast<Leaf*>(raw) : nullptr; }
 void set_text(Leaf* leaf, const char* caption) { draw::copy(leaf->caption, sizeof(leaf->caption), caption); }
 }}}
-#include "screen_header.hpp"
+#include "ScreenHeader.hpp"
 using namespace opxy;
 using namespace opxy::screen;
 int main() {

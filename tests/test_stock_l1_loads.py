@@ -1,4 +1,4 @@
-"""Stock L1 code addresses are loaded whole in SDK code (stock.hpp stock_whole; `Pn = imm32` in assembly).
+"""Stock L1 code addresses are loaded whole in SDK code (Stock.hpp stock_whole; `Pn = imm32` in assembly).
 
 Stock's own code reaches its L1 code memory (the profile's l1_code) only by whole forms: absolute calls and jumps
 and 64-bit immediate loads. The compiler builds most constant addresses from two 16-bit halves (`reg.H = high`,
@@ -84,7 +84,7 @@ def without_whole_loads(target):
     """
     target = Path(target)
     shutil.copytree(ROOT, target, ignore=IGNORED)
-    stock = target / native.TEMPLATES / 'runtime/stock.hpp'
+    stock = target / native.TEMPLATES / 'runtime/Stock.hpp'
     text, count = re.subn(
         r'template <class Function, u32 kAddress> Function\* stock_whole\(\) \{\n.*?\n\}',
         'template <class Function, u32 kAddress> Function* stock_whole() {\n'
@@ -137,7 +137,7 @@ def fixed_units():
                 units.append((name, native.TEMPLATES + native.platform_files.relative(name + suffix)))
                 break
     return units + [('divide', native.RUNTIME_ASM), ('memory', native.RUNTIME_CXX),
-                    ('extension_runtime', 'sdk/platform/common/extension/extension_runtime.cpp')]
+                    ('extension_runtime', 'sdk/platform/common/extension/ExtensionRuntime.cpp')]
 
 
 class StockL1Loads(unittest.TestCase):
@@ -159,11 +159,11 @@ class StockL1Loads(unittest.TestCase):
         pages = l1_pages(PROFILE)
         units = fixed_units()
         self.assertIn(('profiling', native.TEMPLATES + 'runtime/profiling.s'), units)
-        self.assertIn(('drum_controls_stock', native.TEMPLATES + 'drum/drum_controls_stock.cpp'), units)
-        self.assertIn(('drumline', native.TEMPLATES + 'drum/drumline.cpp'), units)
-        self.assertIn(('master_filter_stock', native.TEMPLATES + 'extension/master_filter_stock.cpp'), units)
-        self.assertIn(('master_bus', native.TEMPLATES + 'audio/master_bus.cpp'), units)
-        self.assertIn(('sample_studio_audio', native.TEMPLATES + 'extension/sample_studio_audio.cpp'), units)
+        self.assertIn(('drum_controls_stock', native.TEMPLATES + 'drum/DrumControlsStock.cpp'), units)
+        self.assertIn(('drumline', native.TEMPLATES + 'drum/Drumline.cpp'), units)
+        self.assertIn(('master_filter_stock', native.TEMPLATES + 'extension/MasterFilterStock.cpp'), units)
+        self.assertIn(('master_bus', native.TEMPLATES + 'audio/MasterBus.cpp'), units)
+        self.assertIn(('sample_studio_audio', native.TEMPLATES + 'extension/SampleStudioAudio.cpp'), units)
         with tempfile.TemporaryDirectory() as work:
             def build(unit):
                 name, source = unit
@@ -172,7 +172,7 @@ class StockL1Loads(unittest.TestCase):
             with ThreadPoolExecutor(max_workers=8) as pool:
                 found = {name: hits for name, hits in pool.map(build, units) if hits}
         self.assertEqual(found, {}, 'SDK units of a collection offering hot_code load half of a stock L1 address (load it whole: '
-                                    'stock.hpp stock_whole, or Pn = imm32 in assembly): %s' % found)
+                                    'Stock.hpp stock_whole, or Pn = imm32 in assembly): %s' % found)
 
     @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
     def test_without_hot_code_every_unit_matches_ordinary_stock_loads(self):

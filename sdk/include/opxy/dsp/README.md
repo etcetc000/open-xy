@@ -1,6 +1,6 @@
 # Noise
 
-Include `<opxy/dsp/noise.hpp>`. Store one generator per independent stream.
+Include `<opxy/dsp/Noise.hpp>`. Store one generator per independent stream.
 All arithmetic is deterministic modulo 2^32. Each sample advances the state
 once. A note restart only resets the stream if the caller resets it.
 

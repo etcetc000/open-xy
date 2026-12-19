@@ -1,7 +1,7 @@
-// The device identity's service on the host (device_identity.cpp): the GUI
+// The device identity's service on the host (DeviceIdentity.cpp): the GUI
 // processor's read and sends, and the audio processor's receiver, against
 // stock-shaped boot information, clock, sender and setter. Stock addresses map
-// to host memory through host_stock_address: the test writes a host stock.hpp
+// to host memory through host_stock_address: the test writes a host Stock.hpp
 // beside a copy of the unit, device_identity_unit.cpp. One processor per run:
 // "gui", "torn" (the boot information changes while it is read), "giveup" (it
 // never is in place), "lastlook" (in place on the last look) or "audio".

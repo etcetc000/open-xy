@@ -55,7 +55,7 @@ CANVAS = b'<svg xmlns="http://www.w3.org/2000/svg" width="480" height="220" view
 
 def kit_header(data):
     """The template's header as a whole-screen drum kit's screen carries it, over the kit's
-    drawing (extended_drawing.hpp CanvasKitHeader shows it only while Shift is held): the bar's
+    drawing (ExtendedDrawing.hpp CanvasKitHeader shows it only while Shift is held): the bar's
     eight blocks as paths bar_0..bar_7, which the renderer can hide, in the same place and
     paint, then the template's values and titles groups as they are."""
     root = ET.fromstring(data)

@@ -55,7 +55,7 @@ class RgbaExtension(unittest.TestCase):
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
     def test_native_palette_bounds_canaries_and_frame_capability(self):
         source = r'''#include <opxy/draw.hpp>
-#include "rgba_palette.hpp"
+#include "RgbaPalette.hpp"
 int main() {
     using namespace opxy; using namespace opxy::screen::rgba_detail;
     u32 records[] = {0xabcdef01u, 1, 1024, 2, 3, 4, 5, 2048, 6, 7, 8, 0x12345678u};

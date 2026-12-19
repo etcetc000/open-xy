@@ -18,7 +18,7 @@ void control_reset(ControlState& state);
 void control(ControlState& state, const opxy::track_control::Input& input, opxy::track_control::Overlay& overlay);
 ```
 
-[track_control.hpp](../../sdk/include/opxy/track_control/track_control.hpp) defines the types.
+[TrackControl.hpp](../../sdk/include/opxy/track_control/TrackControl.hpp) defines the types.
 `control` runs on the GUI side once per stock GUI tick while its machine holds
 an aux track ([aux tracks](#aux-tracks)). Currently only track 12 is supported,
 so one controller runs in each pattern. `unique: true` is required: it has one

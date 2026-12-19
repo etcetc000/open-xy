@@ -74,7 +74,7 @@ const auto octave = controls.octave();
   of module memory, most of it the lock pool, once for the whole build.
 - **Showing it.** While Shift is held, the stock header names and captions the
   entries under the page the encoders are on. A machine drawing its own header
-  reads the row from [`opxy/synth/synth.hpp`](../display.md#a-synths-shift-row),
+  reads the row from [`opxy/synth/Synth.hpp`](../display.md#a-synths-shift-row),
   and the [two-page header](../display.md#two-page-header) shows all of it in both
   rows, as a `padMix` kit's header shows its two Shift rows: page 1's entries on
   top, page 2's under them, the page the encoders are on bright. A press of any encoder switches pages with Shift held too, and the row
@@ -88,7 +88,7 @@ const auto octave = controls.octave();
 
 ## Audio buffers and ownership
 
-[opxy/hardware/audio_format.hpp](../../sdk/include/opxy/hardware/audio_format.hpp) defines the callback types.
+[opxy/hardware/AudioFormat.hpp](../../sdk/include/opxy/hardware/AudioFormat.hpp) defines the callback types.
 
 | Argument | Contract |
 | --- | --- |
@@ -100,7 +100,7 @@ const auto octave = controls.octave();
 Pointers are non-null, aligned and non-overlapping. Do not retain borrowed
 buffer pointers beyond the call. `round(normalized * 2147483647)` produces a
 control word. Physical units are the engine's mapping, not the buffer format.
-Use [Q31 helpers](../../sdk/include/opxy/math/q31.hpp) for defined multiply/rounding;
+Use [Q31 helpers](../../sdk/include/opxy/math/Q31.hpp) for defined multiply/rounding;
 phase arithmetic wraps instead of saturating like audio.
 
 Callbacks perform bounded work without allocation, blocking, file access,
@@ -233,7 +233,7 @@ aux output and both sends, which all get the processed sum, as from an insert
 before the fader. Stock mixes each voice about 48 dB below the full scale
 `render` writes (less by the synth's [output gain](#output-gain)), so the sum
 has ample headroom: eight voices at half scale sum to about -36 dBFS. Keep the stage's
-nominal gain at unity, saturate (the [Q31 helpers](../../sdk/include/opxy/math/q31.hpp)),
+nominal gain at unity, saturate (the [Q31 helpers](../../sdk/include/opxy/math/Q31.hpp)),
 and do not rely on the absolute level. A synth's [audio
 snapshots](../display.md#audio-snapshots) come from its voices' `render`, before the
 stage. A stage declaring `audio: 1` (with the display's `audioTransport`)

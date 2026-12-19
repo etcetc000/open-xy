@@ -1,7 +1,7 @@
 /// @file
 #pragma once
-#include <opxy/detail/abi/control_interaction.hpp>
-#include <opxy/detail/target/control_interaction.hpp>
+#include <opxy/detail/abi/ControlInteraction.hpp>
+#include <opxy/detail/target/ControlInteraction.hpp>
 #include <opxy/ui/ControlEvent.hpp>
 namespace opxy {
 namespace control_interaction {

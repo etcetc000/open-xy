@@ -79,7 +79,7 @@ class QuadraticPaths(unittest.TestCase):
     @unittest.skipUnless(HOST_CXX,'Host C++ compiler required')
     def test_native_records_change_length_without_overwriting_capacity_or_canaries(self):
         source=r'''
-#include "path_geometry.hpp"
+#include "PathGeometry.hpp"
 #include <cstring>
 using namespace opxy;
 using namespace opxy::screen;
