@@ -172,7 +172,6 @@ def _unit_reads(gcc, m, source, offered, scratch):
 def compile_recipe():
     """What compile_cxx does with the compiler's output, by source: kept units (object_cache) are keyed on it, so a
     change to how assembly is marked or assembled compiles every unit again."""
-    from . import mark_hot_functions
     import inspect
     parts = [inspect.getsource(f) for f in (compile_cxx, mark_hot_functions, function_of_section)]
     parts += [HOT_SECTION, _FUNCTION_SECTION.pattern, repr(_GCC_INFIXES), inspect.getsource(object_cache),

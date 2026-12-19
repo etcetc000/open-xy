@@ -112,7 +112,7 @@ def generate_display(directory, *, machine=None, definition=None, kind="synth", 
     """Same authored display callback for host, WebAssembly and native wrappers."""
     if definition is None:
         definition, assignment = machine.definition, stock_identity(machine)
-        kind = machine.kind
+        kind = getattr(machine, 'kind', kind)
     else:
         validate_definition(definition, kind)
         assignment = {'symbol_prefix': 'local_preview'}

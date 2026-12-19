@@ -25,8 +25,6 @@ const u32 text_capacity = 24, header_capacity = 8;
 // drawing" below); a Frame refuses them.
 #if defined(OPXY_SDK_V2)
 inline namespace v2 {
-#else
-inline namespace v1 {
 #endif
 #if defined(OPXY_SDK_V2)
 enum class Paint : u32 {
@@ -85,6 +83,19 @@ template <u32 Paths, u32 Points, u32 Nodes, u32 Texts, u32 Palette> struct Frame
     char header[page_controls][header_capacity];
 };
 static_assert(sizeof(Node) == 28 && sizeof(Text) == 36, "Drawing frame layout (display.mjs)");
-} // inline namespace
+#if defined(OPXY_SDK_V2)
+} // namespace v2
+#else
+// Keep original linkage for frozen v1 objects, including machine-owned display helpers.
+inline namespace v1 {
+using opxy::draw::Paint;
+using opxy::draw::Point;
+using opxy::draw::Turn;
+using opxy::draw::Path;
+using opxy::draw::Node;
+using opxy::draw::Text;
+using opxy::draw::Frame;
+} // namespace v1
+#endif
 } // namespace draw
 } // namespace opxy
