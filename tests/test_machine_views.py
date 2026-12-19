@@ -9,11 +9,28 @@ import unittest
 from test_cpp_modules import HOST, PREVIEW
 from browser_kit_export_support import KitExport, needs_tools
 from tooling import native, preview
+from tooling.pipeline import ROOT
 from test_service_links import TOOLS, run
 from v2_fixtures import FOLDER, PORTS, port
 
 
 class MachineViews(unittest.TestCase):
+    @unittest.skipUnless(shutil.which(HOST[0]), 'Host C++ compiler required')
+    def test_player_snapshots(self):
+        flags = ('INSTRUMENT', 'BUTTONS', 'TURNS', 'NOTE_SOURCE')
+        source = ROOT / 'tests/fixtures/v2_player_snapshot.cpp'
+        with tempfile.TemporaryDirectory() as folder:
+            binary = Path(folder) / 'player.exe'
+            for bits in range(16):
+                with self.subTest(bits=bits):
+                    defines = ['-DOPXY_SDK_V2=1', f'-DOPXY_PLAYER_FEATURES={bits}']
+                    defines.extend('-DOPXY_PLAYER_' + key + '=1' for i, key in enumerate(flags) if bits & (1 << i))
+                    compiled = run([*HOST, '-I', ROOT / 'sdk/platform/opxy-1.2.1/player', *defines,
+                                    source, '-o', binary])
+                    self.assertEqual(compiled.returncode, 0, compiled.stderr[-2000:])
+                    result = run([binary])
+                    self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+
     @unittest.skipUnless(shutil.which(HOST[0]), 'Host C++ compiler required')
     def test_typed_player_draws_over_a_held_key(self):
         from tooling.machine_test import drawn_player

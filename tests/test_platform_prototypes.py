@@ -71,6 +71,16 @@ class Prototypes(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, local.FLAG):
             machine_at(self.root)
 
+    def test_distribution_paths_refuse_even_a_prebuilt_prototype(self):
+        from tooling import browser_kit, site_bundle
+        marker = {'platformExtensions': ['platform/demo']}
+        save(self.folder / 'manifest.json', marker)
+        with self.assertRaisesRegex(ValueError, 'browser builder'):
+            browser_kit.export(self.folder, None, None, stock_catalog=b'')
+        for combined in (dict(machines=[], **marker), dict(machines=[marker]), dict(machines=[], extensions=[marker])):
+            with self.assertRaisesRegex(ValueError, 'site bundle'):
+                site_bundle.carve(dict(machines=[]), combined)
+
     def test_protected_and_stale(self):
         name = 'tooling/firmware.py'
         original = self.patch(name, 'raise RuntimeError()\n')

@@ -693,6 +693,10 @@ def differences(a, b, path=''):
 def carve(site, combined):
     """The payload a bundle carries: what the combined kit has beyond the site kit, for the machines it adds after
     the site's. Refused unless splice(site, payload) is the combined kit (IGNORED_KEYS and UNSIGNED_KEYS aside)."""
+    for kit in (site, combined):
+        require('platformExtensions' not in kit and
+                all('platformExtensions' not in item for item in (*kit['machines'], *kit.get('extensions', []))),
+                'Local platform extensions cannot be sealed in a site bundle')
     count = len(site['machines'])
     ids = [m['id'] for m in combined['machines'][count:]]
     require(ids, 'The combined kit adds no machines to the site kit')

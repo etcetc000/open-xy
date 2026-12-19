@@ -242,15 +242,18 @@ struct Controls {
 #if OPXY_PLAYER_INSTRUMENT
     u32 instrument;
 #endif
-#if !defined(OPXY_SDK_V2) && OPXY_PLAYER_BUTTONS
+#if !defined(OPXY_SDK_V2)
+// Only legacy controls append optional fields. The v2 adapter copies the prefix above.
+#if OPXY_PLAYER_BUTTONS
     u8 shift_presses[4];
 #endif
-#if !defined(OPXY_SDK_V2) && OPXY_PLAYER_TURNS
+#if OPXY_PLAYER_TURNS
     i32 turns[8];
     i32 turned[8];
 #endif
-#if !defined(OPXY_SDK_V2) && OPXY_PLAYER_NOTE_SOURCE
+#if OPXY_PLAYER_NOTE_SOURCE
     u32 note_source;
+#endif
 #endif
 };
 } // namespace v1

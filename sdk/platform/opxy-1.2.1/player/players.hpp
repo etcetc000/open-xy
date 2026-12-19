@@ -155,11 +155,8 @@ static inline opxy::player::Controls controls_with_presses(void* object) {
     // The platform fills its original 112- or 116-byte record. Copy only that
     // prefix into the fixed snapshot. Never reinterpret the full v2 object as v1.
     opxy::player::v1::Controls prefix;
-#if OPXY_PLAYER_INSTRUMENT
-    static_assert(sizeof(prefix) == 116, "Player instrument prefix");
-#else
-    static_assert(sizeof(prefix) == 112, "Player control prefix");
-#endif
+    static_assert(sizeof(prefix) == (opxy::player::hasTrackInstrument() ? 116 : 112),
+                  "The control prefix must match the requested service");
     own_base_controls(object, &prefix);
     opxy::player::Controls controls{};
     __builtin_memcpy(&controls, &prefix, sizeof(prefix));
