@@ -6,7 +6,7 @@ import shutil
 import tempfile
 import unittest
 
-from test_cpp_modules import PREVIEW
+from test_cpp_modules import HOST, PREVIEW
 from browser_kit_export_support import KitExport, needs_tools
 from tooling import native, preview
 from test_service_links import TOOLS, run
@@ -14,6 +14,14 @@ from v2_fixtures import FOLDER, PORTS, port
 
 
 class MachineViews(unittest.TestCase):
+    @unittest.skipUnless(shutil.which(HOST[0]), 'Host C++ compiler required')
+    def test_typed_player_draws_over_a_held_key(self):
+        from tooling.machine_test import drawn_player
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            player = port(root, 'probeplayer')
+            self.assertEqual(drawn_player(player, HOST[0], root), 720)
+
     @unittest.skipUnless(shutil.which(PREVIEW), 'WebAssembly compiler required')
     def test_every_kind(self):
         with tempfile.TemporaryDirectory() as folder:
