@@ -94,6 +94,8 @@ def run_check(script, *arguments):
 
 def link_machine(compiler, out, units, paths, exports, machine, defines=()):
     from . import machine_modules
+    if getattr(machine, 'sdk', (1,))[0] == 2:
+        defines = (*defines, '-DOPXY_SDK_V2=1')
     link_wasm(compiler, out, [*units, *machine_modules.sources(machine)], paths, exports,
               (*defines, *machine_modules.flags(machine)))
 

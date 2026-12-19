@@ -242,7 +242,8 @@ def own_unit_defines(m):
     lifecycle = tuple(PLAYER_LIFECYCLE_DEFINES[k] % len(shift_parameters(m.definition)) if k == 'saveShift'
                       else PLAYER_LIFECYCLE_DEFINES[k] for k in player_lifecycle(m))
     # A lifecycle player's step(State&) (SDK 1.42) runs once per sequencer step.
-    if PLAYER_LIFECYCLE_DEFINES['lifecycle'] in lifecycle and m.sdk >= PLAYER_TIMED_STEP_SDK:
+    if (PLAYER_LIFECYCLE_DEFINES['lifecycle'] in lifecycle and m.sdk >= PLAYER_TIMED_STEP_SDK
+            and (m.sdk[0] == 1 or 'step' in m.experimental)):
         lifecycle += ('-DOPXY_PLAYER_TIMED_STEP=1',)
     # projectState (SDK 1.41): its adapter marks each change of State for the project save.
     saved = ('-DOPXY_PLAYER_PROJECT_STATE=1',) if player_project_state(m) else ()
@@ -256,7 +257,8 @@ def own_unit_defines(m):
     from ..definitions import PROJECT_STATE_DEFAULT
     room = (PROJECT_ROOM_DEFINE + str(player_project_bytes(m)),) if player_project_bytes(m) > PROJECT_STATE_DEFAULT else ()
     from ..machine_modules import flags
-    return controls_defines(m) + lifecycle + saved + loops + stored + after + room + tuple(flags(m))
+    contract = ('-DOPXY_SDK_V2=1',) if getattr(m, 'sdk', (1,))[0] == 2 else ()
+    return contract + controls_defines(m) + lifecycle + saved + loops + stored + after + room + tuple(flags(m))
 
 
 def sdk_defines(machines):

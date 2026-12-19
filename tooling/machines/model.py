@@ -12,7 +12,7 @@ _WARNED_RELEASE = set()
 
 KINDS = ('synth', 'drum', 'sample', 'effect', 'player')
 FIELDS = {'schema', 'sdk', 'kind', 'description', 'identity', 'base', 'sources', 'includes', 'icon', 'presetDefaults',
-          'presets', 'samples', 'dryParameter', 'dryLevel', 'graphics', 'title', 'modules'}
+          'presets', 'samples', 'dryParameter', 'dryLevel', 'graphics', 'title', 'modules', 'experimental'}
 # Builder card glyph: SVG path data in a 46 x 48 box, drawn as a stroke.
 ICON = re.compile(r'[MLHVCSQTAZmlhvcsqtaz][MLHVCSQTAZmlhvcsqtaz0-9 .,-]{0,511}')
 # A machine's own presets (machine.json `presets`): <name>.json files the builder
@@ -81,6 +81,8 @@ class Machine:
     sdk: tuple = (1, 0)  # the SDK version machine.json declares, (major, minor)
     modules: tuple = ()
     title: str = None  # the builder's name, machine.json `title` (SDK 1.32); `name` where absent
+
+    experimental: tuple = ()
 
     @property
     def sample_page(self):

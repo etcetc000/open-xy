@@ -253,9 +253,13 @@ def extension_at(folder):
     keys = {'id', 'claims', 'actions', 'name', 'description'}
     require(isinstance(data, dict) and
             keys <= set(data) <= keys | {'note', 'master_filter', 'master_processor', 'drumline_page', 'sample_studio', 'capabilities',
-                                    'settings', 'live_input', 'motion'},
+                                    'settings', 'live_input', 'motion', 'sdk', 'experimental'},
             f'{root}: extension.json fields are id, name, description, claims, actions and optional note, '
-            'master_processor, drumline_page, sample_studio, capabilities, settings, live_input and motion')
+            'master_processor, drumline_page, sample_studio, capabilities, settings, live_input, motion, sdk and experimental')
+    from .machines.features import opt_ins
+    from .machines.versions import sdk_version
+    version = sdk_version(data.get('sdk', '1.0'))
+    experimental = opt_ins(data, version, {'usbHost'})
     name = data['id']
     input_spec = data.get('live_input')
     input_controls = isinstance(input_spec, dict) and input_spec == {'controls': True} and input_spec['controls'] is True
@@ -267,6 +271,8 @@ def extension_at(folder):
     for key in TEXT_LIMITS:
         require(key not in data or (isinstance(data[key], str) and 0 < len(data[key]) <= TEXT_LIMITS[key]),
                 f'{name}: {key} is 1-{TEXT_LIMITS[key]} characters')
+    if version[0] == 2:
+        require('master_filter' not in data, 'Use master_processor in SDK 2.x')
     require(not ('master_filter' in data and 'master_processor' in data), 'Declare master_processor only once')
     master_filter = data.get('master_processor', data.get('master_filter'))
     if master_filter is not None:
@@ -343,6 +349,12 @@ def extension_at(folder):
         if path.is_file() and path.suffix in SOURCE_SUFFIXES and '.git' not in path.relative_to(root).parts:
             text = path.read_text(encoding='utf-8')
             validate_source_boundary(text, f'{name}/{path.relative_to(root).as_posix()}')
+            if version[0] == 2:
+                code = re.sub(r'/\*.*?\*/|//[^\n]*', '', text, flags=re.S)
+                if re.search(r'\b(?:with_usb_host_ready|usb_host_ready|OnUsbHostReady)\b|\busb\s*::', code):
+                    require('usbHost' in experimental, 'add "usbHost" to experimental in extension.json')
+                require(not re.search(r'#\s*include\s*[<"]opxy/(?:v1/|(?:extension/)?master_filter\.hpp)', code),
+                        'Use opxy/master_processor.hpp in SDK 2.x')
             # Only a machine can declare the device identity (docs/api.md#device-identity).
             require(not DEVICE_IDENTITY_INCLUDE.search(text),
                     f'{name}/{path.relative_to(root).as_posix()}: an extension cannot read the device identity '

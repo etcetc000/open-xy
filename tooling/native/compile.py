@@ -94,7 +94,7 @@ def check_sources(machines):
                 source = path.read_text(encoding='utf-8')
                 name = m.source(path.relative_to(m.root).as_posix())
                 validate_source_boundary(source, name)
-                boundary.warn_qualified(source, name)
+                boundary.warn_qualified(source, name, strict=getattr(m, 'sdk', (1,))[0] == 2)
 
 
 def compile_machine_cxx(gcc, tools, m, source, obj, offered, compile=None):
@@ -175,7 +175,8 @@ def compile_recipe():
     from . import mark_hot_functions
     import inspect
     parts = [inspect.getsource(f) for f in (compile_cxx, mark_hot_functions, function_of_section)]
-    parts += [HOT_SECTION, _FUNCTION_SECTION.pattern, repr(_GCC_INFIXES), inspect.getsource(object_cache)]
+    parts += [HOT_SECTION, _FUNCTION_SECTION.pattern, repr(_GCC_INFIXES), inspect.getsource(object_cache),
+              inspect.getsource(boundary)]
     return hashlib.sha256('\n'.join(parts).encode('utf-8')).hexdigest()
 
 
@@ -207,7 +208,7 @@ def compile_cxx(cxx, assembler, source, obj, includes=(), defines=(), hot=None):
     if tracing:
         generated = [*obj.parent.glob('*.hpp'), *obj.parent.glob('opxy_generated/*/parameters.hpp')]
         boundary.check_edges(result.stderr, Path(cwd) / name, includes.root, generated,
-                             Path(cxx).resolve().parents[1] / 'lib/gcc/bfin-elf/8.0.0/include')
+                             Path(cxx).resolve().parents[1] / 'lib/gcc/bfin-elf/8.0.0/include', strict=includes.strict)
     found = mark_hot_functions(assembly, hot) if hot is not None else None
     execute([assembler, '-mcpu=bf707', '-o', obj, assembly])
     kept.keep(obj, found)
@@ -293,6 +294,7 @@ class MachineIncludes(list):
     def __init__(self, machine, paths):
         super().__init__(paths)
         self.root = machine.root
+        self.strict = getattr(machine, 'sdk', (1,))[0] == 2
 
 
 def adapter_source(folder, m, step, sweep, services, memory=voice_heap.STANDARD):

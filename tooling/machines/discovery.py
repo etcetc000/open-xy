@@ -183,8 +183,10 @@ def machine_at(root, identity=None):
             'A note player defining running(const State&) declares resources.lifecycle (SDK %d.%d)' % PLAYER_LIFECYCLE_SDK)
     # step() (SDK 1.42) runs only in its one form, only with lifecycle; before 1.42 the SDK never calls
     # it, so a player's own step is its own business there.
-    if kind == 'player' and version >= PLAYER_TIMED_STEP_SDK:
-        check_player_steps(root, definition['id'], definition['resources'].get('lifecycle', 0) == 1)
+    timed_step = (kind == 'player' and version >= PLAYER_TIMED_STEP_SDK and
+                  check_player_steps(root, definition['id'], definition['resources'].get('lifecycle', 0) == 1))
+    from .features import machine_features
+    experimental = machine_features(value, version, definition, timed_step)
     # A player's Shift buttons (SDK 1.39): the declaration itself.
     if kind == 'player' and 'shiftButtons' in definition['resources']:
         require_sdk(version, PLAYER_BUTTONS_SDK, "A note player's Shift buttons (shiftButtons)")
@@ -414,7 +416,7 @@ def machine_at(root, identity=None):
                    identity=requested, preset_defaults=defaults,
                    root=root, icon=icon, dry_parameter=dry_parameter, dry_level=dry_level, presets=presets, samples=samples,
                    grayscale=grayscale, grayscale_include=grayscale_include, native=native, sdk=version,
-                   title=title, modules=modules)
+                   title=title, modules=modules, experimental=experimental)
     if grayscale:
         from ..native import validate_panel
         validate_panel(result)

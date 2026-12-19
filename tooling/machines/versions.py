@@ -129,14 +129,23 @@ MACHINE_TITLE_SDK = (1, 32)
 # 1.47 lets a synth, drum kit or sample engine raise the level stock gives its voices after the render
 # (resources.outputGainDb, 0 to 30.1 dB; OUTPUT_GAIN_SDK in definitions.py). Machines that declare none
 # build as before.
-SDK_VERSION = (1, 47)
+SDK_VERSION = (1, 47)  # frozen v1 ceiling and default for v1 starters
+V2_VERSION = (2, 0, 0)
+# Select one contract per machine. A definition schema is independent of that selection.
+V2_RANGE = re.compile(r'(?:\^2\.(0|[1-9][0-9]*)(?:\.(0|[1-9][0-9]*))?|'
+                      r'>=2\.(0|[1-9][0-9]*)(?:\.(0|[1-9][0-9]*))? <3)')
 
 
 def sdk_version(text):
     """A machine's declared SDK version, checked against this SDK."""
     require(text is not None, 'machine.json needs "sdk": "%d.%d". A machine from before SDK 1.0: '
             'see docs/display.md#migrating-from-before-sdk-10' % SDK_VERSION)
-    require(isinstance(text, str) and re.fullmatch(r'\d+\.\d+', text), 'machine.json needs "sdk": "<major>.<minor>"')
+    if isinstance(text, str) and (match := V2_RANGE.fullmatch(text)):
+        minor, patch, lower_minor, lower_patch = match.groups()
+        minimum = (2, int(minor or lower_minor), int(patch or lower_patch or 0))
+        require(minimum <= V2_VERSION, f'The machine targets SDK {text}, newer than this SDK')
+        return V2_VERSION[:2]
+    require(isinstance(text, str) and re.fullmatch(r'\d+\.\d+', text), 'machine.json needs "sdk": "<major>.<minor>" for v1 or a v2 range such as "^2.0"')
     major, minor = map(int, text.split('.'))
     current = '%d.%d' % SDK_VERSION
     require(major == SDK_VERSION[0] and minor <= SDK_VERSION[1],
