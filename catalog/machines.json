@@ -2970,6 +2970,19 @@
           "value": 268435455
         }
       }
+    },
+    {
+      "id": "scalesplus",
+      "kind": "player",
+      "maintainer": "iofthebehodler",
+      "status": "published",
+      "repository": "https://github.com/iofthebehodler/scales-plus-open-xy",
+      "tag": "v8",
+      "commit": "42257e5dff08f39b9bef1df59923afbbdff8c2fd",
+      "path": ".",
+      "keywords": [
+        "chord"
+      ]
     }
   ]
 }
