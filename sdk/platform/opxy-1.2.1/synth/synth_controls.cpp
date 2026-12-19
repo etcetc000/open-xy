@@ -1,3 +1,5 @@
+/// @file
+
 // Stock OS 1.2.1 instrument-track encoders for synths with alternate controls.
 // Each hook replaces a CALL.A of a C function, so stock calls it with the C
 // ABI. A press of an owned synth's encoder selects the position's next
@@ -16,41 +18,72 @@
 #include "drumline.hpp"
 
 extern "C" {
+/// @brief Route an encoder click to its alternate parameter or page.
 void sdk_synth_press(opxy::u32) __asm__("sdk_synth_press");
+/// @brief Handle a click while the synth's secondary bank is active.
 void sdk_synth_shift_press(opxy::u32, opxy::u32, opxy::u32) __asm__("sdk_synth_shift_press");
+/// @brief Apply physical encoder movement to the active parameter.
+/// @return Whether the gesture was handled by this path.
 opxy::u32 sdk_synth_turn(opxy::u32, opxy::u32, opxy::u32, opxy::u32) __asm__("sdk_synth_turn");
+/// @brief Edit the currently visible parameter on a send track.
+/// @return Whether the gesture was handled by this path.
 opxy::u32 sdk_effect_turn(opxy::u32, opxy::u32, opxy::u32, opxy::u32) __asm__("sdk_effect_turn");
+/// @brief Apply stock randomization to the eligible machine parameters.
+/// @return Result of the stock randomization command.
 opxy::u32 sdk_synth_scramble(opxy::u32, opxy::u32, opxy::u32, opxy::i32) __asm__("sdk_synth_scramble");
+/// @brief Resolve the caption for a visible send control.
+/// @return Text associated with the selected entry.
 const char* sdk_fx_title(opxy::u32, opxy::u32) __asm__("sdk_fx_title");
+/// @brief Select the title corresponding to the currently visible slot.
+/// @return Text associated with the selected entry.
 const char* sdk_synth_title(opxy::u32, opxy::u32) __asm__("sdk_synth_title");
 }
+/// Dispatch SDK aux engine through the registration for the active synth control bank.
 opxy::u32 (*sdk_aux_engine)(opxy::u32) = nullptr;
+/// Dispatch SDK aux owns page through the registration for the active synth control bank.
 bool (*sdk_aux_owns_page)(opxy::u32) = nullptr;
+/// Dispatch SDK control turn through the registration for the active synth control bank.
 bool (*sdk_control_turn)(opxy::u32, opxy::u32, const opxy::i32*) = nullptr;
+/// Dispatch SDK player press through the registration for the active synth control bank.
 void (*sdk_player_press)(opxy::u32) = nullptr;
+/// Dispatch SDK control activity through the registration for the active synth control bank.
 void (*sdk_control_activity)(opxy::u32, opxy::u32, opxy::u32, bool) = nullptr;
 
 namespace {
+/// Local name for `__UINT32_TYPE__` in the active synth control bank.
 using opxy::u32;
+/// Local name for `__UINT8_TYPE__` in the active synth control bank.
 using opxy::u8;
 using opxy::platform::SynthControls;
 using namespace opxy::platform;
 
 // Tracks 0..7 show the instrument track controller (GUI screen 0); its page
 // word is 0 on the engine page and 1..3 on the other three pages.
-const u32 kInstrumentController = 0x8400dff8;  // its vtable
+/// Its vtable.
+const u32 kInstrumentController = 0x8400dff8;
+/// Stock address for instrument page in this firmware profile.
 const u32 kInstrumentPage = 0x080238bc;
-// The auxiliary-track controller, which shows a send track's FX page: its
-// vtable, laid out as the instrument controller's (its turn handler at entry 6).
+/// The auxiliary-track controller, which shows a send track's FX page: its vtable, laid out as the
+///     instrument controller's (its turn handler at entry 6).
 const u32 kAuxController = 0x0803fb6c;
-// The player controller, which shows a track's note-player page: its vtable.
+/// The player controller, which shows a track's note-player page: its vtable.
 const u32 kPlayerController = 0x8400d320;
-const u32 kSendTracks = 14;  // send tracks 14 and 15
+/// Send tracks 14 and 15.
+const u32 kSendTracks = 14;
+/// Total track slots in the active profile.
 const u32 kAllTracks = 16;
+/// @brief Resolve aux engine for the active synth control bank.
+/// @param track Zero-based stock track index.
+/// @return The encoded result `sdk_aux_engine ? sdk_aux_engine(track) : 0`.
 u32 aux_engine(u32 track) { return sdk_aux_engine ? sdk_aux_engine(track) : 0; }
-// The controller on top of the GUI stack, which receives key events.
+/// @brief The controller on top of the GUI stack, which receives key events.
+/// @return Top controller vtable in the representation used by the active synth control bank.
 u32 top_controller_vtable() { return *stock<const u32*()>(0x8c0944b0)(); }
 
+/// @brief Resolve owned for the active synth control bank.
+/// @param engine Firmware engine assigned by this layout.
+/// @param effect Effect assignment in the selected send.
+/// @return Borrowed pointer, null if no matching record is available.
 const SynthControls* owned(u32 engine, bool effect = false) {
     for (u32 i = 0; i < sdk_synth_control_count; ++i) {
         const SynthControls& m = sdk_synth_controls[i];
@@ -62,13 +95,24 @@ const SynthControls* owned(u32 engine, bool effect = false) {
 // The slot each position shows, per track, while the track keeps an owned
 // engine: an instrument track's, or the machine holding an aux track. Engine 0
 // is never a synth, so zeroed state starts on slots 0..3.
-struct Track { u32 engine; u8 slots[opxy::page_controls]; };
+/// The slot each position shows, per track, while the track keeps an owned engine: an instrument track's, or
+///     the machine holding an aux track.
+struct Track {
+    u32 engine; /**< Firmware machine number in the current selection. */
+    u8 slots[opxy::page_controls]; /**< Fixed storage for slots in the active synth control bank. */
+};
+/// Fixed storage for tracks in the active synth control bank.
 Track tracks[kAllTracks];
-// The same for the effects on the two send tracks, and whether an owned effect
-// newly on a send still has its controls 5..8 to store (sdk_send_refresh).
+/// The same for the effects on the two send tracks, and whether an owned effect newly on a send still has
+///     its controls 5..8 to store (sdk_send_refresh).
 Track sends[2];
+/// Tracks whether unstored applies during the active synth control bank.
 bool unstored[2];
 
+/// @brief Bookkeeping retained between invocations.
+/// @param track Zero-based stock track index.
+/// @param engine Firmware engine assigned by this layout.
+/// @return Borrowed pointer, null if no matching record is available.
 Track* state(u32 track, u32 engine) {
     if (track >= kAllTracks) return nullptr;
     Track& t = tracks[track];
@@ -82,6 +126,11 @@ Track* state(u32 track, u32 engine) {
 // Whether the track's drum kit, if it is one, uses a slot in 4..7 for the
 // selected key's model (DrumMachine::used: below its count and named). Any other machine has its second row, and so has every
 // key of a padMix kit: its second Shift row holds the key's pad fields.
+/// @brief Whether the track's drum kit, if it is one, uses a slot in 4..7 for the selected key's model
+///     (DrumMachine::used: below its count and named).
+/// @param engine Firmware engine assigned by this layout.
+/// @param track Zero-based stock track index.
+/// @return Whether the second row check succeeded.
 bool second_row(u32 engine, u32 track) {
     const DrumMachine* drum = sdk_drum_machine(engine);
     u8 model, values[kDrumControlCount];
@@ -93,6 +142,10 @@ bool second_row(u32 engine, u32 track) {
 
 // The owned machine on the track and its state, or null. Any other engine
 // clears the track's selection.
+/// @brief The owned machine on the track and its state, or null.
+/// @param track Zero-based stock track index.
+/// @param t Live track used by the active synth control bank.
+/// @return Borrowed pointer, null if no matching record is available.
 const SynthControls* machine(u32 track, Track*& t) {
     if (track >= kAllTracks) return nullptr;
     const u32 engine = track < kTracks ? track_engine(track) : aux_engine(track);
@@ -107,18 +160,26 @@ const SynthControls* machine(u32 track, Track*& t) {
     return m;
 }
 
-// The owned synth on instrument track 0..7, or null.
+/// @brief The owned synth on instrument track 0..7, or null.
+/// @param track Zero-based stock track index.
+/// @return The encoded result `track < kTracks ? owned(track_engine(track)) : nullptr`.
 const SynthControls* synth(u32 track) { return track < kTracks ? owned(track_engine(track)) : nullptr; }
 
-// A padMix kit on instrument track 0..7 (its Shift fields lock per hit, drum_locks.hpp), or null.
+/// @brief A padMix kit on instrument track 0..7 (its Shift fields lock per hit, drum_locks.hpp), or null.
+/// @param track Zero-based stock track index.
+/// @return Borrowed pointer, null if no matching record is available.
 const DrumMachine* pad_kit(u32 track) {
     const DrumMachine* kit = track < kTracks ? sdk_drum_machine(track_engine(track)) : nullptr;
     return kit && kit->pad_mix ? kit : nullptr;
 }
-// Whether a step is held for parameter locks (8d5b7e34: its step word is not -1).
+/// @brief Whether a step is held for parameter locks (8d5b7e34: its step word is not -1).
+/// @return True when `stock<u32()>(0x8d5b7e34)() != 0`.
 bool step_held() { return stock<u32()>(0x8d5b7e34)() != 0; }
-// What the selected key's send `send` plays, as a send lock starts from: its index
-// in lock form (drum_locks.hpp drum_send_lock_of).
+/// @brief What the selected key's send send plays, as a send lock starts from: its index in lock form
+///     (drum_locks.hpp drum_send_lock_of).
+/// @param track Zero-based stock track index.
+/// @param send Selected effect bus.
+/// @return Key send in the representation used by the active synth control bank.
 opxy::i32 key_send(u32 track, u32 send) {
     opxy::i32 values[kDrumPadFields];
     sdk_drum_pad_values(track, values);
@@ -135,6 +196,9 @@ opxy::i32 key_send(u32 track, u32 send) {
 // Whether Shift on a track's own screen gives an encoder to the stock sampler
 // page (stockShift). Here rather than with the sample page's objects, because
 // every screen asks it (screen.hpp), an effect's and a synth's included.
+/// @brief Whether Shift on a track's own screen gives an encoder to the stock sampler page (stockShift).
+/// @param track Zero-based stock track index.
+/// @return Whether the sample stock shift check succeeded.
 bool sdk_sample_stock_shift(u32 track) {
     const SynthControls* m = synth(track);
     return m && (m->stock_shift[0] | m->stock_shift[1] | m->stock_shift[2] | m->stock_shift[3]);
@@ -142,9 +206,10 @@ bool sdk_sample_stock_shift(u32 track) {
 
 namespace {
 
-// The owned synth on instrument track 0..7 or holding an aux track, or the
-// owned effect on send track 14 or 15: the machines whose parameters stock
-// edits by slot.
+/// @brief The owned synth on instrument track 0..7 or holding an aux track, or the owned effect on send
+///     track 14 or 15: the machines whose parameters stock edits by slot.
+/// @param track Zero-based stock track index.
+/// @return Borrowed pointer, null if no matching record is available.
 const SynthControls* editor(u32 track) {
     if (track < kTracks) return synth(track);
     if (const u32 engine = aux_engine(track)) return owned(engine);
@@ -153,6 +218,10 @@ const SynthControls* editor(u32 track) {
 
 // The owned effect on a send track and its selection, or null. Any other
 // effect clears the selection.
+/// @brief The owned effect on a send track and its selection, or null.
+/// @param track Zero-based stock track index.
+/// @param t Live track used by the active synth control bank.
+/// @return Borrowed pointer, null if no matching record is available.
 const SynthControls* send_effect(u32 track, Track*& t) {
     if (track != kSendTracks && track != kSendTracks + 1) return nullptr;
     const u32 effect = track_engine(track);
@@ -169,13 +238,23 @@ const SynthControls* send_effect(u32 track, Track*& t) {
 // A send track's current value of a control: stock's editor reads and writes
 // these (0x8d5ad5bc), all eight words of every track. GUI only: the track
 // object's getter follows the GUI's pattern state.
+/// @brief A send track's current value of a control: stock's editor reads and writes these (0x8d5ad5bc), all
+///     eight words of every track.
+/// @param track Zero-based stock track index.
+/// @param slot Slot within the owning table.
+/// @return Current value in the representation used by the active synth control bank.
 opxy::i32 current_value(u32 track, u32 slot) {
     return *reinterpret_cast<const volatile opxy::i32*>(stock<u32(u32)>(0x8d587708)(track) + 0x3864 + slot * 4);
 }
-// The GUI's project, as the send page's controller passes it to stock's editor
-// (8c08fad6), and a track's stored word in it: what a project saves.
+/// The GUI's project, as the send page's controller passes it to stock's editor (8c08fad6), and a track's
+///     stored word in it: what a project saves.
 const u32 kProject = 0x86bd027c;
-const u32 kProjectLoading = 0x840a0528;  // nonzero while stock loads a project
+/// Nonzero while stock loads a project.
+const u32 kProjectLoading = 0x840a0528;
+/// @brief Resolve stored value for the active synth control bank.
+/// @param track Zero-based stock track index.
+/// @param slot Slot within the owning table.
+/// @return Stored value in the representation used by the active synth control bank.
 opxy::i32 stored_value(u32 track, u32 slot) {
     return *reinterpret_cast<const volatile opxy::i32*>(kProject + 0x4080 + track * 0xe8 + slot * 4);
 }
@@ -185,52 +264,84 @@ opxy::i32 stored_value(u32 track, u32 slot) {
 // LFO amount, clamped at 0. The send page and an effect's own page show this,
 // as stock's FX page and every synth page do; current_value stays what an edit
 // steps from.
+/// @brief Resolve shown value for the active synth control bank.
+/// @param track Zero-based stock track index.
+/// @param slot Slot within the owning table.
+/// @return Shown value in the representation used by the active synth control bank.
 opxy::i32 shown_value(u32 track, u32 slot) {
     return stock<opxy::i32(u32, u32, u32, u32)>(0x8d5ac9dc)(kProject, track, slot, 1);
 }
 
-// A detent the track's machine takes as its own (track control), which then
-// edits nothing.
+/// @brief A detent the track's machine takes as its own (track control), which then edits nothing.
+/// @param track Zero-based stock track index.
+/// @param slot Slot within the owning table.
+/// @param event Incoming event borrowed until return.
+/// @return Whether the taken check succeeded.
 bool taken(u32 track, u32 slot, u32 event) {
     return sdk_control_turn && sdk_control_turn(track, slot, reinterpret_cast<const opxy::i32*>(event));
 }
 
 // A synth's Shift row (SDK 1.13, synth_shift.hpp), on instrument tracks 0..7 only.
 namespace row = opxy::platform::synth_shift;
+/// @brief Recover the shift from the supplied record.
+/// @param m Read-only synth controls borrowed for this call.
+/// @param track Zero-based stock track index.
+/// @return The encoded result `m && !m->effect && track < kTracks ? m->synth_shift : nullptr`.
 const SynthShift* shift_of(const SynthControls* m, u32 track) {
     return m && !m->effect && track < kTracks ? m->synth_shift : nullptr;
 }
-// The page the track's encoders are on: a paged synth's second once a press has
-// moved any position to its alternate.
+/// @brief The page the track's encoders are on: a paged synth's second once a press has moved any position
+///     to its alternate.
+/// @param t Read-only track borrowed for this call.
+/// @return Shift page with an explicit zero fallback.
 u32 shift_page(const Track& t) {
     for (u32 i = 0; i < opxy::page_controls; ++i)
         if (t.slots[i] != i) return 1;
     return 0;
 }
-// Whether the encoders turn the row: Shift held on the selected instrument
-// track's engine page.
+/// @brief Whether the encoders turn the row: Shift held on the selected instrument track's engine page.
+/// @param track Zero-based stock track index.
+/// @return Whether the shift shown check succeeded.
 bool shift_shown(u32 track) {
     return track == byte(kSelectedTrack) && top_controller_vtable() == kInstrumentController &&
            word(kInstrumentPage) == 0 && shift_held();
 }
-// An entry's field, as the track's stored word (its selected pattern's) holds it.
+/// @brief An entry's field, as the track's stored word (its selected pattern's) holds it.
+/// @param s Read-only synth shift borrowed for this call.
+/// @param track Zero-based stock track index.
+/// @param entry Item in the owning registry.
+/// @return Shift field in the representation used by the active synth control bank.
 u32 shift_field(const SynthShift& s, u32 track, u32 entry) {
     return row::bounded(row::field(current_value(track, row::word_of(entry)), entry, s.defaults), s.choices[entry]);
 }
-// While a step is held, the field that step plays: its lock (a step-wide entry
-// of its step-lock handle, lock_handles.hpp), else the track's.
+/// While a step is held, the field that step plays: its lock (a step-wide entry of its step-lock handle,
+///     lock_handles.hpp), else the track's.
 const u32 kStepWide = opxy::platform::step_locks::kStepWide;
+/// @brief Check the shift lock condition for the active synth control bank.
+/// @param track Zero-based stock track index.
+/// @param entry Item in the owning registry.
+/// @param field Selected component of the packed record.
+/// @return Whether the shift lock check succeeded.
 bool shift_lock(u32 track, u32 entry, u32& field) {
     opxy::i32 value;
     if (!step_held() || !sdk_project_locks_held_value(track, kStepWide, entry, &value) || value < 0) return false;
     field = static_cast<u32>(value);
     return true;
 }
+/// @brief Resolve shift played for the active synth control bank.
+/// @param s Read-only synth shift borrowed for this call.
+/// @param track Zero-based stock track index.
+/// @param entry Item in the owning registry.
+/// @return Shift played in the representation used by the active synth control bank.
 u32 shift_played(const SynthShift& s, u32 track, u32 entry) {
     u32 locked;
     return shift_lock(track, entry, locked) ? row::bounded(locked, s.choices[entry]) : shift_field(s, track, entry);
 }
-// The row's entry under a position on the page the encoders are on, or count.
+/// @brief The row's entry under a position on the page the encoders are on, or count.
+/// @param s Read-only synth shift borrowed for this call.
+/// @param t Read-only track borrowed for this call.
+/// @param position Offset in the current sequence.
+/// @return Shift entry in the representation used by the active synth control bank.
 u32 shift_entry(const SynthShift& s, const Track& t, u32 position) {
     const u32 entry = opxy::page_controls * shift_page(t) + position;
     return position < opxy::page_controls && entry < s.count ? entry : s.count;
@@ -244,6 +355,15 @@ u32 shift_entry(const SynthShift& s, const Track& t, u32 position) {
 // 8d5acea8, which sends it to the audio side; not through stock's set, which
 // while recording would record it as a lock, and a lock keeps only a word's top
 // half.
+/// @brief A Shift turn of a position: its entry moves by the turn's detents (event[1]), an amount (speed +
+///     1) a detent up to four (event[2]), a choice one.
+/// @param project Current project binding, invalidated on project change.
+/// @param track Zero-based stock track index.
+/// @param s Read-only synth shift borrowed for this call.
+/// @param t Read-only track borrowed for this call.
+/// @param position Offset in the current sequence.
+/// @param event Incoming event borrowed until return.
+/// @return Whether the gesture was handled by this path.
 u32 shift_turn(u32 project, u32 track, const SynthShift& s, const Track& t, u32 position, u32 event) {
     const u32 entry = shift_entry(s, t, position);
     if (!event || entry >= s.count || s.choices[entry] == row::kAbsent) return 0;
@@ -267,11 +387,18 @@ u32 shift_turn(u32 project, u32 track, const SynthShift& s, const Track& t, u32 
 // position: the entry's, or empty beyond the row. Null otherwise.
 // Whether the build has a synth with a Shift row, from the table alone (no stock
 // call), so builds and tracks without one take exactly their earlier paths.
+/// @brief While Shift shows the row on the selected track, its title for a page position: the entry's, or
+///     empty beyond the row.
+/// @return Whether the any shift check succeeded.
 bool any_shift() {
     for (u32 i = 0; i < sdk_synth_control_count; ++i)
         if (sdk_synth_controls[i].synth_shift) return true;
     return false;
 }
+/// @brief Resolve shift title for the active synth control bank.
+/// @param engine Firmware engine assigned by this layout.
+/// @param position Offset in the current sequence.
+/// @return Borrowed pointer, null if no matching record is available.
 const char* shift_title(u32 engine, u32 position) {
     if (!any_shift()) return nullptr;
     Track* t;
@@ -284,13 +411,19 @@ const char* shift_title(u32 engine, u32 position) {
 }
 }
 
+/// @brief Resolve the visible parameter for one physical encoder.
+/// @param track Zero-based stock track index.
+/// @param slots Borrowed slots for this call.
 void sdk_synth_shown(u32 track, u8* slots) {
     Track* t;
     const SynthControls* m = machine(track, t);
     for (u32 i = 0; i < opxy::page_controls; ++i) slots[i] = m ? t->slots[i] : static_cast<u8>(i);
 }
 
-// Reads only the selection the screen shell refreshed for this frame.
+/// @brief Reads only the selection the screen shell refreshed for this frame.
+/// @param engine Firmware engine assigned by this layout.
+/// @param index Zero-based position in the selected table.
+/// @return Mapped parameter slot or the incoming index for an unmapped control.
 u32 sdk_synth_title_slot(u32 engine, u32 index) {
     const u32 track = byte(kSelectedTrack);
     if (track >= kAllTracks || index >= opxy::page_controls || !engine || tracks[track].engine != engine) return index;
@@ -301,6 +434,10 @@ u32 sdk_synth_title_slot(u32 engine, u32 index) {
 // The record callback itself keeps real slot names for modulation destinations.
 // Stock asks for the selected track's engine, which on an aux track a machine
 // holds is the machine's.
+/// @brief 8d5466f6: only the engine screen's four titles follow alternate selection.
+/// @param engine Firmware engine assigned by this layout.
+/// @param index Zero-based position in the selected table.
+/// @return Text associated with the selected entry.
 const char* sdk_synth_title(u32 engine, u32 index) {
     if (const u32 held = aux_engine(byte(kSelectedTrack))) engine = held;
     if (const char* title = shift_title(engine, index)) return title;
@@ -313,6 +450,8 @@ const char* sdk_synth_title(u32 engine, u32 index) {
 // for every engine with alternates. On that page of an owned synth the click
 // also selects the position's next parameter, or every position's on a paged synth.
 // On the player page it goes to the players service.
+/// @brief Route an encoder click to its alternate parameter or page.
+/// @param encoder Physical control position before parameter remapping.
 void sdk_synth_press(u32 encoder) {
     stock<void(u32)>(0x8d51f1fc)(encoder);
     Track* t;
@@ -368,6 +507,10 @@ void sdk_synth_press(u32 encoder) {
 // row, as an unshifted press does, so Shift and a press reach the other row.
 // Stock's Shift-press action does nothing for an owned kit (it acts only for
 // the samplers, 2, 3 and 30, and Drumline, 4).
+/// @brief Offer a shifted encoder press to the kit page.
+/// @param track Zero-based stock track index.
+/// @param encoder Physical control position before parameter remapping.
+/// @return Whether the gesture was handled by this path.
 bool sdk_drum_shift_press(u32 track, u32 encoder) {
     Track* t;
     const SynthControls* m;
@@ -383,7 +526,7 @@ bool sdk_drum_shift_press(u32 track, u32 encoder) {
     return true;
 }
 
-// A synth with a Shift row (SDK 1.13), as a kit above: its stub (synth_shift_hooks.s,
+// A synth with a Shift row, as a kit above: its stub (synth_shift_hooks.s,
 // the synth_shift service) replaces the shifted key handler's call of that action,
 // 8c0b2a5e (codes 10..13 reach it through the handler's jump table, 8400e344..
 // 8400e350 -> 8c0b2a56), with R0 = track (B[840a0534]), R1 = code and R2 = the
@@ -392,6 +535,10 @@ bool sdk_drum_shift_press(u32 track, u32 encoder) {
 // page, the press switches the synth's pages as an unshifted press does
 // (sdk_synth_press), and the row shown and turned follows (shift_page): Shift and a
 // press reach page 2's entries without letting go.
+/// @brief Handle a click while the synth's secondary bank is active.
+/// @param track Zero-based stock track index.
+/// @param code Firmware event or status code.
+/// @param last Endpoint of the selected range.
 void sdk_synth_shift_press(u32 track, u32 code, u32 last) {
     stock<void(u32, u32, u32)>(0x8c0b270e)(track, code, last);
     const u32 encoder = code - 10;
@@ -413,6 +560,12 @@ void sdk_synth_shift_press(u32 track, u32 code, u32 last) {
 // it is continuous. It then moves scale * count buckets, one per detent (two
 // when turned fast), and stores the bucket's centre. An owned machine's enum
 // slot answers its choice count with scale 1: one choice per detent.
+/// @brief 8d5ad306: stock's encoder step 8d5ad2e8, which plain and lock edits share, asks 8c0b2468(track,
+///     index, &scale) for a parameter's step count, or -1 when it is continuous.
+/// @param track Zero-based stock track index.
+/// @param index Zero-based position in the selected table.
+/// @param scale Scale of the stored value relative to unity.
+/// @return Number of encoder steps or the continuous-control sentinel.
 u32 sdk_param_steps(u32 track, u32 index, u32* scale) {
     const SynthControls* m = index < opxy::parameter_slots ? editor(track) : nullptr;
     if (m && m->steps[index]) {
@@ -431,6 +584,13 @@ u32 sdk_param_steps(u32 track, u32 index, u32* scale) {
 // of the selected track through stock, which owns stepping, parameter locks
 // and publication. Indices 0..3 come only from the engine page's unshifted
 // encoders, so an owned synth's position edits the parameter it shows.
+/// @brief 8c0b15aa: the instrument controller's encoder turn edits parameter index of the selected track
+///     through stock, which owns stepping, parameter locks and publication.
+/// @param project Current project binding, invalidated on project change.
+/// @param track Zero-based stock track index.
+/// @param index Zero-based position in the selected table.
+/// @param event Incoming event borrowed until return.
+/// @return Whether the gesture was handled by this path.
 u32 sdk_synth_turn(u32 project, u32 track, u32 index, u32 event) {
     Track* t;
     // The instrument controller maps Shift's engine-page row to slots 4..7.
@@ -461,7 +621,7 @@ u32 sdk_synth_turn(u32 project, u32 track, u32 index, u32 event) {
 #endif
     if (fine_turn) index -= 4;
     const SynthControls* m = index < opxy::page_controls ? machine(track, t) : nullptr;
-    // A synth with a Shift row (SDK 1.13): Shift turns the row, not fine steps.
+    // A synth with a Shift row: Shift turns the row, not fine steps.
     if (m && fine_turn)
         if (const SynthShift* s = shift_of(m, track)) return shift_turn(project, track, *s, *t, index, event);
     if (m) {
@@ -499,6 +659,12 @@ u32 sdk_synth_turn(u32 project, u32 track, u32 index, u32 event) {
 // folds Shift into the same 0..3 positions before this call, unlike instruments.
 // Ownership is checked against the FX registry, not the synth registry, except
 // for a machine holding an aux track, whose page (tab 0) edits it as a synth.
+/// @brief 8c08fade: auxiliary-track page, including send FX tracks 14/15.
+/// @param project Current project binding, invalidated on project change.
+/// @param track Zero-based stock track index.
+/// @param index Zero-based position in the selected table.
+/// @param event Incoming event borrowed until return.
+/// @return Whether the gesture was handled by this path.
 u32 sdk_effect_turn(u32 project, u32 track, u32 index, u32 event) {
     Track* t;
     const SynthControls* m = nullptr;
@@ -540,10 +706,24 @@ u32 sdk_effect_turn(u32 project, u32 track, u32 index, u32 event) {
 // rest of that draw, so the bars follow them too. Zero keeps stock's vector, which
 // is never written.
 namespace {
-struct ShownVector { u32 allocator, begin, end, capacity; };
+/// Visible parameter words and their slot mapping.
+struct ShownVector {
+    u32 allocator, /**< Stock allocator used for the lifetime of the associated objects. */
+        begin, /**< First address in the range. */
+        end, /**< Exclusive upper bound of the range. */
+        capacity; /**< Maximum number of elements available before an overflow. */
+};
+/// 32-bit slots used by shown.
 opxy::i32 shown_words[opxy::parameter_slots];
+/// Mapping between displayed positions and parameter slots.
 ShownVector shown_vector;
 }
+/// @brief Format the currently shown effect value for the stock header.
+/// @param widget Stock display object bound to this page.
+/// @param text Character input for this operation.
+/// @param index Zero-based position in the selected table.
+/// @param value Source value in the caller's representation.
+/// @return Stock stand-in for the value formatter.
 u32 sdk_fx_value_text(u32 widget, const char* text, u32 index, opxy::i32 value) {
     static char caption[16];
     Track* t;
@@ -600,6 +780,11 @@ u32 sdk_fx_value_text(u32 widget, const char* text, u32 index, opxy::i32 value) 
 // 8d53b642: the send page names each position through the effect record's
 // parameter-name callback (0x8d506c90). An owned effect's position names its
 // shown parameter; the record itself keeps naming raw slots.
+/// @brief 8d53b642: the send page names each position through the effect record's parameter-name callback
+///     (0x8d506c90).
+/// @param effect Effect assignment in the selected send.
+/// @param index Zero-based position in the selected table.
+/// @return Text associated with the selected entry.
 const char* sdk_fx_title(u32 effect, u32 index) {
     Track* t;
     const SynthControls* m = index < opxy::page_controls ? send_effect(selected_track(), t) : nullptr;
@@ -608,6 +793,10 @@ const char* sdk_fx_title(u32 effect, u32 index) {
     return stock<const char*(u32, u32)>(0x8d506c90)(effect, index);
 }
 
+/// @brief Send view during the active synth control bank.
+/// @param track Zero-based stock track index.
+/// @param view Live send view used by the active synth control bank.
+/// @return False if `!m` or a subsequent check fails.
 bool sdk_send_view(u32 track, SendView* view) {
     Track* t;
     const SynthControls* m = send_effect(track, t);
@@ -647,6 +836,14 @@ bool sdk_send_view(u32 track, SendView* view) {
 // stock's set. After it, give every alternate (a slot 4..7 that
 // a press reaches, so next[s] != s) except an empty placeholder a value from
 // stock's own generator (8c0b5230), as stock does for slots 0..3.
+/// @brief 8c0b541c: the track menu's scramble (hold the track key) randomizes the selected track's
+///     parameters 0..3 and its other preset groups, but never 4..7, where an owned synth keeps its
+///     alternates; this is its last write, through stock's set.
+/// @param project Current project binding, invalidated on project change.
+/// @param track Zero-based stock track index.
+/// @param index Zero-based position in the selected table.
+/// @param value Source value in the caller's representation.
+/// @return Result of the stock randomization command.
 u32 sdk_synth_scramble(u32 project, u32 track, u32 index, opxy::i32 value) {
     const u32 result = set_parameter(project, track, index, value);
     // A padMix kit's per-hit lock words keep a base with no lock (stock's
@@ -660,6 +857,12 @@ u32 sdk_synth_scramble(u32 project, u32 track, u32 index, opxy::i32 value) {
     return result;
 }
 
+/// @brief Read the word behind the current parameter position.
+/// @param track Zero-based stock track index.
+/// @param slot Slot within the owning table.
+/// @param value Source value in the caller's representation.
+/// @param text Character input for this operation.
+/// @return Whether the visible control supplied a value.
 bool sdk_synth_value(u32 track, u32 slot, opxy::i32 value, char* text) {
     Track* t;
     const SynthControls* m = machine(track, t);
@@ -680,6 +883,9 @@ bool sdk_synth_value(u32 track, u32 slot, opxy::i32 value, char* text) {
 }
 
 // The synth's Shift row as its display reads it (opxy/synth_shift.hpp). GUI only.
+/// @brief The synth's Shift row as its display reads it (opxy/synth_shift.hpp).
+/// @param track Zero-based stock track index.
+/// @return Borrowed pointer, null if no matching record is available.
 extern "C" const opxy::draw::ShiftRow* opxy_synth_shift(u32 track) {
     static opxy::draw::ShiftRow view;
     view.held = 0;
@@ -696,15 +902,21 @@ extern "C" const opxy::draw::ShiftRow* opxy_synth_shift(u32 track) {
     return &view;
 }
 
-// Whether an engine is an owned synth with a Shift row (the drums service's preset
-// hooks, drum_machines.cpp sdk_preset_alias, and the step-lock client, drum_locks.cpp).
+/// @brief Whether an engine is an owned synth with a Shift row (the drums service's preset hooks,
+///     drum_machines.cpp sdk_preset_alias, and the step-lock client, drum_locks.cpp).
+/// @return True when `any_shift()`.
 bool sdk_synth_shift_present() { return any_shift(); }
+/// @brief Resolve the instrument whose secondary bank is being edited.
+/// @param engine Firmware engine assigned by this layout.
+/// @return Layout identifier for this selection.
 bool sdk_synth_shift_engine(u32 engine) {
     const SynthControls* m = owned(engine);
     return m && m->synth_shift;
 }
-// The preset sites' class (drum_hooks.s): an owned kit, and a synth whose Shift row a
-// preset keeps in its first pad record, as Drumline (4).
+/// @brief The preset sites' class (drum_hooks.s): an owned kit, and a synth whose Shift row a preset keeps
+///     in its first pad record, as Drumline (4).
+/// @param engine Firmware engine assigned by this layout.
+/// @return Stock identifier used to persist this engine's preset.
 u32 sdk_preset_alias(u32 engine) { return sdk_drum_machine(engine) || sdk_synth_shift_engine(engine) ? 4 : engine; }
 
 namespace {
@@ -715,9 +927,14 @@ namespace {
 // track and its import restores (<< 16). The drums service's preset hooks classify a
 // synth with a Shift row as Drumline at those sites only (drum_hooks.s), never at
 // import's neutral track offsets (8d4e39c0), so its eight controls load as before.
+/// @brief Resolve shift record for the active synth control bank.
+/// @param pattern Pattern belonging to the selected project.
+/// @return The encoded result `at<unsigned char>(pattern + kDrumPatternPadsAt)`.
 unsigned char* shift_record(Address pattern) { return at<unsigned char>(pattern + kDrumPatternPadsAt); }
-// The pattern's machine is read through its pointer, as the kit glue reads it
-// (drum_synthesis_stock.cpp), never truncated to a stock address word.
+/// @brief The pattern's machine is read through its pointer, as the kit glue reads it
+///     (drum_synthesis_stock.cpp), never truncated to a stock address word.
+/// @param pattern Pattern belonging to the selected project.
+/// @return Borrowed pointer, null if no matching record is available.
 const SynthShift* pattern_shift(Address pattern) {
     const SynthControls* m = pattern ? owned(*at<const volatile u32>(pattern + kDrumPatternMachine)) : nullptr;
     return m && !m->effect ? m->synth_shift : nullptr;
@@ -727,6 +944,10 @@ const SynthShift* pattern_shift(Address pattern) {
 // 8d4e74b0 (drum_hooks.s): the preset writer about to choose a pattern's regions.
 // A synth with a Shift row gets its row in the first pad record, from the stored
 // words, before stock serializes it; then it is classified as Drumline (4).
+/// @brief 8d4e74b0 (drum_hooks.s): the preset writer about to choose a pattern's regions.
+/// @param engine Firmware engine assigned by this layout.
+/// @param object Borrowed object supplied by the current stock callback.
+/// @return Engine identifier written into the exported preset.
 u32 sdk_synth_shift_export(u32 engine, u32 object) {
     const Address pattern = static_cast<Address>(object);
     const SynthShift* s = pattern_shift(pattern);
@@ -749,6 +970,11 @@ u32 sdk_synth_shift_export(u32 engine, u32 object) {
 // record now holds, when marked, into the stored words and live through 8d5acea8.
 // A preset without one (saved before SDK 1.13, or on stock) leaves the words import
 // cleared, which play the defaults.
+/// @brief After stock's preset import (the drums service's hooks of its three callers,
+///     drum_synthesis_stock.cpp): a synth with a Shift row takes the row its first pad record now holds,
+///     when marked, into the stored words and live through 8d5acea8.
+/// @param track Zero-based stock track index.
+/// @return False if `track >= kTracks` or a subsequent check fails.
 bool sdk_synth_shift_import(u32 track) {
     if (track >= kTracks) return false;
     const Address pattern = stock<Address(u32)>(0x8d587708)(track);
@@ -775,6 +1001,11 @@ bool sdk_synth_shift_import(u32 track) {
 // the note starts. The pass has just written the handle into live word 37; stock's
 // copy of the stored words into the live ones at the next step note (8d5accf8)
 // brings back the track's own row.
+/// @brief Publish secondary parameter words for playback.
+/// @param project Current project binding, invalidated on project change.
+/// @param track Zero-based stock track index.
+/// @param mask Bits to include in the operation.
+/// @param values Words in slot order.
 void sdk_synth_shift_play(u32 project, u32 track, u32 mask, const opxy::i32* values) {
     if (track >= kTracks) return;
     const Address pattern = stock<Address(u32)>(0x8d587708)(track);
@@ -795,6 +1026,8 @@ void sdk_synth_shift_play(u32 project, u32 track, u32 mask, const opxy::i32* val
 // 5..8 that stock has not stored, through stock's set. Only then: a parameter
 // lock may later move a current value away
 // from the stored one on purpose.
+/// @brief Once a frame on the GUI: when an owned effect is new on a send, its controls 5..8 that stock has
+///     not stored, through stock's set.
 void sdk_send_refresh() {
     // The selected padMix kit's per-hit lock words keep a base with no lock,
     // whatever put another there (a track newly the kit); never while a project loads.
@@ -827,6 +1060,11 @@ bool descriptorCaption(const parameters::ParameterDescriptor& item, i32 word, ch
 #endif
 
 namespace opxy { namespace platform {
+/// @brief Check the legacy caption condition for the active synth control bank.
+/// @param item Read-only legacy caption borrowed for this call.
+/// @param value Source value in the caller's representation.
+/// @param out Caller-owned destination.
+/// @return False if `item.style == LegacyStyle::Stock` or a subsequent check fails.
 bool legacyCaption(const LegacyCaption& item, i32 value, char* out) {
     if (item.style == LegacyStyle::Stock) return false;
     text::TextBuilder writer(out, 16);

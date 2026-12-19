@@ -1,3 +1,5 @@
+/// @file
+
 // The drum-kit controls' audio side (SDK 1.23; trackEnvelope's ADSR SDK 1.44;
 // drum_kit_controls.hpp), which a kit's voice adapter (drum_voice.cpp.in) calls at
 // fixed points of every note. A kit
@@ -12,6 +14,7 @@
 
 // Set by the drum renderer's hook just before a voice renders (drum_amp_envelope.cpp):
 // that voice has had its note-off. Read only by an ampEnvelope or trackEnvelope kit's adapter.
+/// @return Linker-supplied address for per-hit drum synthesis.
 extern "C" volatile unsigned char sdk_drum_released __asm__("sdk_drum_released");
 
 namespace opxy { namespace platform {
@@ -21,49 +24,77 @@ namespace opxy { namespace platform {
 // render), whether it has started and whether it is fading out. A trackEnvelope note
 // keeps its level, whether it has started, its ADSR stage (kAdsr*) and whether a note-off
 // waits for the first block's attack (pending) alone.
+/// Per-hit gain and envelope state applied during voice rendering.
 struct DrumAmp {
+    /// Gain word in the current rendering stage.
     i32 level;
-    u32 blocks, hold;
-    i32 rise, fall;
-    u8 started, fading, stage, pending;
+    u32 blocks, /**< Elapsed audio quanta since the start of this operation. */
+        hold; /**< Remaining hold interval before the next transition. */
+    i32 rise, /**< Attack contribution to the pad envelope. */
+        fall; /**< Decay contribution to the pad envelope. */
+    u8 started, /**< Start of the current hit. */
+        fading, /**< Whether this voice is being faded out. */
+        stage, /**< Current phase of the pad envelope. */
+        pending; /**< Work submitted but not yet consumed. */
 };
 // A voice's state for the controls: fresh, 1 until the note's first render, or 2
 // while a note that cut its pad's sounding voice waits out that voice's fade
 // (ampEnvelope with chokeSameKey); volume_gain, the pad gain its last block ended on
 // (Q27; 0 before its first); jitter, its random offsets of the eight controls.
+/// Runtime kit selection and per-key controls.
 template <u32 Controls> struct DrumKitState {
+    /// New entry allocated during the current pass.
     u32 fresh;
+    /// Playback multiplier after applying the stock volume curve.
     i32 volume_gain;
+    /// Fixed storage for jitter in per-hit drum synthesis.
     i8 jitter[8];
+    /// Stock envelope or gain captured for the current hit.
     DrumAmp amp;
 };
+/// Runtime kit selection and per-key controls.
 template <> struct DrumKitState<0> {};
 
 namespace {
 
 // Stock's drum sampler step tables, read in place (11a07dea..e56, 11a07e1c..e60).
 // The first is also stock's synth ADSR attack table (8d50e358), by attack >> 24.
+/// Stock's drum sampler step tables, read in place (11a07dea..e56, 11a07e1c..e60).
 const i32* const kKitAttackSteps = reinterpret_cast<const i32*>(0x8404650c);
+/// Profile constant for kit fade steps in per-hit drum synthesis.
 const i32* const kKitFadeSteps = reinterpret_cast<const i32*>(0x840512e4);
-// Stock's synth ADSR decay table (8d50e358, 0x8404670c): each entry a per-frame factor,
-// decay by decay >> 24, release mirrored by 127 - (release >> 24).
+/// Stock's synth ADSR decay table (8d50e358, 0x8404670c): each entry a per-frame factor, decay by decay >>
+///     24, release mirrored by 127 - (release >> 24).
 const i32* const kKitDecaySteps = reinterpret_cast<const i32*>(0x8404670c);
 // A trackEnvelope note's stages, as stock's stepper numbers its own: attack, decay,
 // sustain, release, and done (silent, the voice freed).
-const u8 kAdsrAttack = 1, kAdsrDecay = 2, kAdsrSustain = 3, kAdsrRelease = 4, kAdsrDone = 5;
+const u8 kAdsrAttack = 1, /**< Profile constant for ADSR attack in per-hit drum synthesis. */
+    kAdsrDecay = 2, /**< Profile constant for ADSR decay in per-hit drum synthesis. */
+    kAdsrSustain = 3, /**< Profile constant for ADSR sustain in per-hit drum synthesis. */
+    kAdsrRelease = 4, /**< Profile constant for ADSR release in per-hit drum synthesis. */
+    kAdsrDone = 5; /**< Profile constant for ADSR done in per-hit drum synthesis. */
 
+/// One sounding drum hit, including its pending retrigger and release history.
 template <u32 Controls, bool Choke> struct DrumKitVoice {
+    /// Persistent bookkeeping for this instance.
     typedef DrumKitState<Controls> State;
-    static const bool volume = (Controls & kKitVolume) != 0, random = (Controls & kKitRandom) != 0,
-                      amp = (Controls & kKitAmp) != 0, track = (Controls & kKitTrack) != 0;
+    static const bool volume = (Controls & kKitVolume) != 0, /**< Per-voice gain applied to the hit. */
+        random = (Controls & kKitRandom) != 0, /**< Local generator state for this voice. */
+                      amp = (Controls & kKitAmp) != 0, /**< Stock envelope or gain captured for the current hit. */
+                          track = (Controls & kKitTrack) != 0; /**< Stock track index for this operation. */
     // With ampEnvelope a same-key cut lands between blocks: the cut voice fades over
     // one block (64 frames, 1.45 ms; the fade's Q31 step is 1 << 25) and the note that
     // cut it starts with the next block, so the two never render in the same block.
     // Every other kit's cut fades over 128 frames under the new note.
+    /// With ampEnvelope a same-key cut lands between blocks: the cut voice fades over one block (64 frames,
+    ///     1.45 ms; the fade's Q31 step is 1 << 25) and the note that cut it starts with the next block, so
+    ///     the two never render in the same block.
     static const bool defer = Choke && amp;
+    /// Attenuation applied when another pad chokes the hit.
     static const u32 choke_shift = defer ? 25 : 24;
 
-    // The SDK's own generator (xorshift32), audio side only.
+    /// @brief The SDK's own generator (xorshift32), audio side only.
+    /// @return Draw in the representation used by per-hit drum synthesis.
     static u32 draw() {
         static u32 noise = 0x9e3779b9u;
         noise ^= noise << 13;
@@ -71,22 +102,28 @@ template <u32 Controls, bool Choke> struct DrumKitVoice {
         noise ^= noise << 5;
         return noise;
     }
-    // A note's start; `cut`: it cut a voice still sounding its pad.
+    /// @brief A note's start; cut: it cut a voice still sounding its pad.
+    /// @param s Live state used by per-hit drum synthesis.
+    /// @param cut Enable the cut path for this call.
     static void start(State& s, bool cut) {
         s.fresh = defer && cut ? 2 : random || defer ? 1 : 0;
         s.volume_gain = 0;
         s.amp = DrumAmp();
     }
-    // Before a render: 0 to render; 1 to render silence (a note waiting out its pad's
-    // cut voice), 2 to render silence and free the voice (cut itself while waiting,
-    // `fading`, it never sounds).
+    /// @brief Before a render: 0 to render; 1 to render silence (a note waiting out its pad's cut voice), 2
+    ///     to render silence and free the voice (cut itself while waiting, fading, it never sounds).
+    /// @param s Live state used by per-hit drum synthesis.
+    /// @param fading Enable the fading path for this call.
+    /// @return Waiting with an explicit zero fallback.
     static u32 waiting(State& s, bool fading) {
         if (!defer || s.fresh < 2) return 0;
         s.fresh = 1;
         return fading ? 2 : 1;
     }
-    // The note's first render: its random offsets, drawn from its key's random (a key
-    // the kit has marked; any other plays without one).
+    /// @brief The note's first render: its random offsets, drawn from its key's random (a key the kit has
+    ///     marked; any other plays without one).
+    /// @param s Live state used by per-hit drum synthesis.
+    /// @param region Playback bounds for the assigned sample.
     static void first(State& s, const i32* region) {
         if (!s.fresh) return;
         s.fresh = 0;
@@ -96,10 +133,18 @@ template <u32 Controls, bool Choke> struct DrumKitVoice {
         for (u32 i = 0; i < 8; ++i)
             s.jitter[i] = static_cast<i8>((static_cast<i32>(static_cast<i16>(draw() >> 16)) * depth) >> 15);
     }
+    /// @brief Unpack the current record for per-hit drum synthesis.
+    /// @param words Contiguous words in firmware order.
+    /// @param model Sound assigned to the selected key.
+    /// @param controls Current parameter bank.
+    /// @param codec Read-only drum codec borrowed for this call.
+    /// @return Whether the unpack check succeeded.
     static bool unpack(const i32* words, u8* model, u8* controls, const DrumCodec& codec) {
         return amp ? kit_amp_unpack(words, model, controls, codec) : drum_unpack(words, model, controls, codec);
     }
-    // The values the note plays: its offsets added, after the track's.
+    /// @brief The values the note plays: its offsets added, after the track's.
+    /// @param s Read-only state borrowed for this call.
+    /// @param values Words in slot order.
     static void played(const State& s, u8* values) {
         if (!random) return;
         for (u32 i = 0; i < 8; ++i) {
@@ -107,14 +152,19 @@ template <u32 Controls, bool Choke> struct DrumKitVoice {
             values[i] = static_cast<u8>(value < 0 ? 0 : value > 127 ? 127 : value);
         }
     }
-    // A step table's index for a word, as the drum sampler computes it: 0..63.
+    /// @brief A step table's index for a word, as the drum sampler computes it: 0..63.
+    /// @param word 32-bit field in firmware order.
+    /// @return Zero-based slot for this operation.
     static u32 amp_index(i32 word) {
         const i32 rest = 0x7fffffff - (word < 0 ? 0 : word);
         return static_cast<u32>(0x7fffffff - q31::multiply(q31::multiply(rest, rest), 0x7fffffff)) >> 25;
     }
-    // The note's envelope from its key's values (payload words 2..4: attack, hold and
-    // decay; the start, where a sample would begin, has no use without one), or the
-    // kit's defaults for a key the kit has not marked or a value it has not stored.
+    /// @brief The note's envelope from its key's values (payload words 2..4: attack, hold and decay; the
+    ///     start, where a sample would begin, has no use without one), or the kit's defaults for a key the
+    ///     kit has not marked or a value it has not stored.
+    /// @param e Live drum amp used by per-hit drum synthesis.
+    /// @param region Playback bounds for the assigned sample.
+    /// @param defaults Borrowed defaults for this call.
     static void amp_draw(DrumAmp& e, const i32* region, const i32* defaults) {
         const bool keyed = region && drum_marked_q31(region[0]);
         const i32 attack = keyed ? kit_amp(region[2], defaults[1]) : defaults[1];
@@ -129,14 +179,21 @@ template <u32 Controls, bool Choke> struct DrumKitVoice {
         // full scale; at full, never.
         e.hold = hold < 0x7fff0000 ? (static_cast<u32>(hold < 0 ? 0 : hold) >> 16) * 1378u >> 15 : ~0u;
     }
-    // A per-frame step as stock's stepper takes it from a block's change: over 64
-    // frames, rounded toward zero.
+    /// @brief A per-frame step as stock's stepper takes it from a block's change: over 64 frames, rounded
+    ///     toward zero.
+    /// @param change Edit relative to the previous value.
+    /// @return The encoded result `change < 0 ? -((-change) >> 6) : change >> 6`.
     static i32 per_frame(i32 change) { return change < 0 ? -((-change) >> 6) : change >> 6; }
-    // A per-frame factor over a block (64 frames): six squarings, as stock's.
+    /// @brief A per-frame factor over a block (64 frames): six squarings, as stock's.
+    /// @param factor Multiplier in the calling routine's fixed-point scale.
+    /// @return Per block in the representation used by per-hit drum synthesis.
     static i32 per_block(i32 factor) {
         for (u32 i = 0; i < 6; ++i) factor = q31::multiply(factor, factor);
         return factor;
     }
+    /// @brief Resolve top for per-hit drum synthesis.
+    /// @param word 32-bit field in firmware order.
+    /// @return Top in the representation used by per-hit drum synthesis.
     static u32 top(i32 word) { return static_cast<u32>(word < 0 ? 0 : word) >> 24; }
     // trackEnvelope: the note's per-frame step this block, from the track's words 8..11
     // (attack, decay, sustain, release; M2's synth ADSR page), as stock's synth stepper
@@ -148,6 +205,11 @@ template <u32 Controls, bool Choke> struct DrumKitVoice {
     // setting (release >> 24 == 0, the page's longest): there the note plays out, as a
     // kit's hits did without the envelope. A negative sustain (the page never writes one)
     // is taken as 0, so no change below reaches -2^31, which per_frame could not negate.
+    /// @brief Resolve ADSR for per-hit drum synthesis.
+    /// @param e Live drum amp used by per-hit drum synthesis.
+    /// @param words Contiguous words in firmware order.
+    /// @param released Enable the released path for this call.
+    /// @return ADSR with an explicit zero fallback.
     static i32 adsr(DrumAmp& e, const i32* words, bool released) {
         const i32 sustain = words[2] < 0 ? 0 : words[2];
         if (!e.started) {
@@ -199,6 +261,11 @@ template <u32 Controls, bool Choke> struct DrumKitVoice {
     // way, so they saturate at most once and stay there: one exact add, saturated once. Within
     // 0x10000 of full scale, a step beyond +-0x10000 takes 63 steps past full scale or below
     // 0x7fff0000 alike, so it is held there and the product fits.
+    /// @brief A block's last level, from its first and 63 more of the same saturating step, for a first at
+    ///     or above 0x7fff0000 (the only one adsr_shape keeps it for).
+    /// @param first Endpoint of the selected range.
+    /// @param step Position within the current pattern.
+    /// @return Block last in the representation used by per-hit drum synthesis.
     static i32 block_last(i32 first, i32 step) {
         static_assert(block_frames == 64, "A block's last level is its first and 63 more steps");
         const i32 held = step > 0x10000 ? 0x10000 : step < -0x10000 ? -0x10000 : step;
@@ -208,6 +275,14 @@ template <u32 Controls, bool Choke> struct DrumKitVoice {
     // the level, which then steps. A block whose every frame is at or above 0x7fff0000
     // (a held full sustain, the kit's default) is left to the adapter's own pass, so a
     // kit at its defaults plays exactly as it did without the envelope.
+    /// @brief TrackEnvelope's amplitude pass: each frame's product with the gain vector times the level,
+    ///     which then steps.
+    /// @param s Live state used by per-hit drum synthesis.
+    /// @param output Caller-owned destination.
+    /// @param amplitude Borrowed amplitude for this call.
+    /// @param words Contiguous words in firmware order.
+    /// @param released Enable the released path for this call.
+    /// @return False if `off > -64 && off < 64` or a subsequent check fails.
     static bool adsr_shape(State& s, i32* output, const i32* amplitude, const i32* words, bool released) {
         DrumAmp& e = s.amp;
         // That held full sustain, with no note-off to take, steps by 0 (adsr's sustain
@@ -247,6 +322,14 @@ template <u32 Controls, bool Choke> struct DrumKitVoice {
     // a hold of 0 still lets the attack finish), or at the note-off. The note-off is
     // the hook's for this voice's render (drum_amp_envelope.cpp), taken and cleared here
     // so no later render reads it.
+    /// @brief The amplitude pass: false leaves it to the adapter's own.
+    /// @param s Live state used by per-hit drum synthesis.
+    /// @param output Caller-owned destination.
+    /// @param amplitude Borrowed amplitude for this call.
+    /// @param region Playback bounds for the assigned sample.
+    /// @param defaults Borrowed defaults for this call.
+    /// @param words Contiguous words in firmware order.
+    /// @return False if `!amp` or a subsequent check fails.
     static bool shape(State& s, i32* output, const i32* amplitude, const i32* region, const i32* defaults,
                       const i32* words) {
         if (track) {
@@ -273,7 +356,10 @@ template <u32 Controls, bool Choke> struct DrumKitVoice {
         e.level = level;
         return true;
     }
-    // Q31 x Q27 is the sample over 16: scaled back by 16, saturating.
+    /// @brief Q31 x Q27 is the sample over 16: scaled back by 16, saturating.
+    /// @param sample Assigned source material.
+    /// @param gain Level multiplier in the current processing format.
+    /// @return Pad scale in the representation used by per-hit drum synthesis.
     static i32 pad_scale(i32 sample, i32 gain) {
         const i32 scaled = q31::multiply(sample, gain);
         return scaled > 0x07ffffff ? 0x7fffffff : scaled < -0x08000000 ? static_cast<i32>(0x80000000u)
@@ -286,6 +372,12 @@ template <u32 Controls, bool Choke> struct DrumKitVoice {
     // note's first block starts at its gain, a gain the last block also ended on scales
     // the block directly, and unity leaves it untouched. Above unity the product
     // saturates.
+    /// @brief After the amplitude: true when the note's envelope has faded it to silence, to be freed once
+    ///     this block is mixed.
+    /// @param s Live state used by per-hit drum synthesis.
+    /// @param output Caller-owned destination.
+    /// @param region Playback bounds for the assigned sample.
+    /// @return False if `!volume` or a subsequent check fails.
     static bool after(State& s, i32* output, const i32* region) {
         if (amp && s.amp.fading && !s.amp.level) return true;
         if (track && s.amp.stage == kAdsrDone) return true;
@@ -309,23 +401,44 @@ template <u32 Controls, bool Choke> struct DrumKitVoice {
         }
         return false;
     }
-    // A note that has not rendered yet (or still waits out its pad's cut voice) is
-    // active, and its engine is not asked whether it has finished.
+    /// @brief A note that has not rendered yet (or still waits out its pad's cut voice) is active, and its
+    ///     engine is not asked whether it has finished.
+    /// @param s Read-only state borrowed for this call.
+    /// @return True when `(random || defer) && s.fresh`.
     static bool unsounded(const State& s) { return (random || defer) && s.fresh; }
 };
-// A kit without the controls: nothing.
+/// A kit without the controls: nothing.
 template <bool Choke> struct DrumKitVoice<0, Choke> {
+    /// Persistent bookkeeping for this instance.
     typedef DrumKitState<0> State;
+    /// Attenuation applied when another pad chokes the hit.
     static const u32 choke_shift = 24;
+    /// @brief Beginning of the active interval.
     static void start(State&, bool) {}
+    /// @brief Resolve waiting for per-hit drum synthesis.
+    /// @return The fixed value `0` in this implementation.
     static u32 waiting(State&, bool) { return 0; }
+    /// @brief Handle first during per-hit drum synthesis.
     static void first(State&, const i32*) {}
+    /// @brief Unpack the current record for per-hit drum synthesis.
+    /// @param words Contiguous words in firmware order.
+    /// @param model Sound assigned to the selected key.
+    /// @param controls Current parameter bank.
+    /// @param codec Read-only drum codec borrowed for this call.
+    /// @return True when `drum_unpack(words, model, controls, codec)`.
     static bool unpack(const i32* words, u8* model, u8* controls, const DrumCodec& codec) {
         return drum_unpack(words, model, controls, codec);
     }
+    /// @brief Handle played during per-hit drum synthesis.
     static void played(const State&, u8*) {}
+    /// @brief Check the shape condition for per-hit drum synthesis.
+    /// @return Always false in this implementation.
     static bool shape(State&, i32*, const i32*, const i32*, const i32*, const i32*) { return false; }
+    /// @brief Check the after condition for per-hit drum synthesis.
+    /// @return Always false in this implementation.
     static bool after(State&, i32*, const i32*) { return false; }
+    /// @brief Check the unsounded condition for per-hit drum synthesis.
+    /// @return Always false in this implementation.
     static bool unsounded(const State&) { return false; }
 };
 }}}

@@ -11,10 +11,15 @@ namespace detail::abi {
 struct ScreenAccess;
 // Each generated page owns its history alongside its retained frame. A new track
 // or a reset establishes a baseline even when the first serial is non-zero.
+/// Per-page history retained only while the same track owns the display.
 struct ScreenHistory {
-    u32 track, serial;
+    u32 track, ///< Previous firmware track number.
+        serial; ///< Last note-start counter on that track.
+    /// The preceding snapshot can be used for comparison.
     bool initialized;
 
+    /// @param input Snapshot now being presented.
+    /// @return True on a changed note counter after the baseline frame.
     bool advance(const draw::Input& input)
     {
         const bool event = initialized && track == input.track && serial != input.note_serial;
@@ -296,7 +301,10 @@ using ScreenInput = KitScreenInput;
 }
 
 namespace detail::abi {
+/// Friend bridge for adapters that still consume the wire representation.
 struct ScreenAccess {
+    /// @param view Machine-facing input for this frame.
+    /// @return Borrowed original valid until display returns.
     static const draw::Input& snapshot(const ScreenInput& view)
     {
         return view.raw_;
@@ -304,6 +312,10 @@ struct ScreenAccess {
 };
 
 // Flags have the same values as the native and browser display extension mask.
+/// @brief Adapt the wire record without copying optional sample data.
+/// @param raw Platform record valid for this display call.
+/// @param history Per-page note counters updated once for this frame.
+/// @return Kind-specific view with the enabled input channels.
 template <class Kind, unsigned Flags, class Raw>
 inline Kind screen(const Raw& raw, ScreenHistory& history)
 {

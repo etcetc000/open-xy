@@ -86,6 +86,7 @@ jobs:
           echo "DOXYGEN=$DOXYGEN" >> "$GITHUB_ENV"
           cd "$GITHUB_WORKSPACE"
           python sdk.py docs --strict
+          python sdk.py docs --strict --internal
       - name: Web
         run: |
           npm ci

@@ -1,3 +1,5 @@
+/// @file
+
 #pragma once
 #include <opxy/core/Types.hpp>
 #if OPXY_PLAYER_STATE_EXTRA
@@ -11,6 +13,9 @@ namespace player {
 __attribute__((unused)) static u8* state_extra(const void* state);
 #pragma GCC diagnostic pop
 #else
+/// @brief Resolve state extra for additional per-track player storage.
+/// @param state Bookkeeping preserved between calls.
+/// @return Pointer into the storage used for additional per-track player storage.
 inline u8* state_extra(const void* state)
 {
     struct Entry {
@@ -29,6 +34,9 @@ inline u8* state_extra(const void* state)
     __builtin_memset(e.bytes, 0, sizeof e.bytes);
     return e.bytes;
 }
+/// @brief Handle state extra copy during additional per-track player storage.
+/// @param to Target position for the transfer.
+/// @param from Starting position or source record.
 inline void state_extra_copy(const void* to, const void* from)
 {
     u8 bytes[OPXY_PLAYER_STATE_EXTRA]; // through a copy: asking for `to` may reuse `from`'s entry

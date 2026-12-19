@@ -1,15 +1,31 @@
+/// @file
+
 #include "stock_browser.hpp"
 
 namespace opxy { namespace platform { namespace stock_browser { namespace detail {
 namespace {
+/// Identity that must still match before reusing this record.
 Session* owner;
+/// @brief Selection observed by this update.
+/// @param delegate Live delegate used by stock browser navigation.
+/// @return Borrowed pointer, null if no matching record is available.
 Session* current(Delegate* delegate) {
     Session* session = delegate ? delegate->session : nullptr;
     return owner == session && session && !session->closing ? session : nullptr;
 }
+/// @brief Handle noop during stock browser navigation.
 void noop(Delegate*) {}
+/// @brief Resolve no for stock browser navigation.
+/// @return The fixed value `0` in this implementation.
 u32 no(Delegate*) { return 0; }
+/// @brief Key associated with this event.
+/// @param event Incoming event borrowed until return.
+/// @return The encoded result `event && event[0] == 7 ? 1u : 0u`.
 u32 key(Delegate*, const u32* event) { return event && event[0] == 7 ? 1u : 0u; }
+/// @brief Handle highlight during stock browser navigation.
+/// @param delegate Live delegate used by stock browser navigation.
+/// @param mode Encoding or operating mode.
+/// @param id Identifier used to resolve the registered entry.
 void highlight(Delegate* delegate, u32 mode, i32 id) {
     Session* session = current(delegate);
     if (session && !session->accepted && session->callbacks.highlight)
@@ -17,6 +33,10 @@ void highlight(Delegate* delegate, u32 mode, i32 id) {
     if (session && !session->accepted && mode == 0 && id >= 0 && static_cast<u32>(id) < session->count)
         session->candidate = static_cast<u32>(id);
 }
+/// @brief Resolve click for stock browser navigation.
+/// @param delegate Live delegate used by stock browser navigation.
+/// @param encoder Physical control position before parameter remapping.
+/// @return Click with an explicit zero fallback.
 u32 click(Delegate* delegate, u32 encoder) {
     Session* session = current(delegate);
     // A flat list confirms on the left or white click; two columns on knobs 2-4, as
@@ -29,6 +49,8 @@ u32 click(Delegate* delegate, u32 encoder) {
     }
     return 0; // Stock pops controller 9 after either left or white confirmation.
 }
+/// @brief Leave the current record for stock browser navigation.
+/// @param delegate Live delegate used by stock browser navigation.
 void leave(Delegate* delegate) {
     Session* session = current(delegate);
     if (!session) return;
@@ -38,13 +60,21 @@ void leave(Delegate* delegate) {
     delegate->session = nullptr;
     owner = nullptr;
 }
+/// @brief Handle audition during stock browser navigation.
 void audition(Delegate*, i32) {}
+/// @brief Handle options during stock browser navigation.
+/// @param result Live vector< string > used by stock browser navigation.
 void options(Vector<String>* result, Delegate*) { *result = Vector<String>{}; }
+/// @brief Set option during stock browser navigation.
 void set_option(Delegate*, u32) {}
+/// Dispatch table associated with this engine.
 const Methods methods = {
     noop, no, key, key, highlight, no, no, click,
     noop, leave, audition, no, options, no, set_option, no
 };
+/// @brief Extent of the active range.
+/// @param text Character input for this operation.
+/// @return Extent available to the caller for stock browser navigation.
 u32 length(const char* text) {
     if (!text) return 0;
     for (u32 i = 0; i < 16; ++i) {
@@ -54,10 +84,18 @@ u32 length(const char* text) {
     }
     return 0;
 }
+/// @brief Copy the current record for stock browser navigation.
+/// @param target Requested destination of the operation.
+/// @param source Source record, valid for this operation.
+/// @param size Extent of the supplied storage.
 void copy(char* target, const char* source, u32 size) {
     for (u32 i = 0; i < 16; ++i) target[i] = i < size ? source[i] : 0;
 }
 }
+/// @brief Display string borrowed from the registration record.
+/// @param target Live string used by stock browser navigation.
+/// @param text Character input for this operation.
+/// @return Whether the name check succeeded.
 bool name(String& target, const char* text) {
     const u32 size = length(text);
     target = String{};
@@ -66,6 +104,16 @@ bool name(String& target, const char* text) {
     return size != 0;
 }
 
+/// @brief Begin stock browser navigation.
+/// @param session Live session used by stock browser navigation.
+/// @param rows Live row used by stock browser navigation.
+/// @param count Number of valid elements.
+/// @param title Text shown on the active page.
+/// @param labels Parameter titles in declaration order.
+/// @param initial Starting value before edits.
+/// @param callbacks Operations supplied by the registered implementation.
+/// @param track Zero-based stock track index.
+/// @return Whether the open check succeeded.
 bool open(Session& session, Row* rows, u32 count, const char* title,
           const char* const* labels, u32 initial, Callbacks callbacks, i32 track) {
     // Validate everything first: rows an open browser may show, or invalid input,
@@ -82,6 +130,16 @@ bool open(Session& session, Row* rows, u32 count, const char* title,
     return open_rows(session, rows, count, title, initial, callbacks, track, false);
 }
 
+/// @brief Open rows during stock browser navigation.
+/// @param session Live session used by stock browser navigation.
+/// @param rows Live row used by stock browser navigation.
+/// @param count Number of valid elements.
+/// @param title Text shown on the active page.
+/// @param initial Starting value before edits.
+/// @param callbacks Operations supplied by the registered implementation.
+/// @param track Zero-based stock track index.
+/// @param columns Enable the columns path for this call.
+/// @return False if `!title_size` or a subsequent check fails.
 bool open_rows(Session& session, Row* rows, u32 count, const char* title, u32 initial, Callbacks callbacks,
                i32 track, bool columns) {
     if (owner || word(kScreen) == 9 || !rows || !count || initial >= count || !callbacks.confirm) return false;

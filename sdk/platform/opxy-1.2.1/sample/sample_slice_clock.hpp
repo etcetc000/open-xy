@@ -1,9 +1,14 @@
+/// @file
+
 #pragma once
 #include "sample_preview.hpp"
 
 namespace opxy { namespace platform {
 // Positive u32 rational to binary32, rounded to nearest/even. Normalizing
 // each operand separately keeps every shift and division within one word.
+/// @brief Positive u32 rational to binary32, rounded to nearest/even.
+/// @param numerator,denominator Component of the integer ratio.
+/// @return Slice ratio bits with an explicit zero fallback.
 inline u32 slice_ratio_bits(u32 numerator, u32 denominator) {
     if (!numerator || !denominator) return 0;
     i32 exponent = 0;
@@ -24,7 +29,9 @@ inline u32 slice_ratio_bits(u32 numerator, u32 denominator) {
         (remainder == denominator - remainder && (significand & 1))) ++significand;
     return (u32(exponent + 126) << 23) + significand;
 }
-// The slicer supplies a binary32 file rate, known to be an integer Hz value.
+/// @brief The slicer supplies a binary32 file rate, known to be an integer Hz value.
+/// @param bits Packed representation of the selected fields.
+/// @return Slice file rate with an explicit zero fallback.
 inline u32 slice_file_rate(u32 bits) {
     if (bits < 0x45fa0000u || bits > 0x483b8000u) return 0; // 8000..192000
     return ((bits & 0x007fffffu) | 0x00800000u) >> (150u - (bits >> 23));

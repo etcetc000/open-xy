@@ -67,10 +67,11 @@ enum UpdateMode {
     Replace, ///< Release the old tones before scheduling this plan.
     Add, ///< Keep the old tones and schedule additional ones.
 };
+/// Compatibility update for a root that is still held.
 struct Update {
-    u32 root;
-    UpdateMode mode;
-    Plan plan;
+    u32 root; ///< Original note identifying the held chord.
+    UpdateMode mode; ///< Release or keep existing tones.
+    Plan plan; ///< Additional tones to schedule.
 };
 } // namespace v1
 #if defined(OPXY_SDK_V2)
@@ -271,14 +272,15 @@ enum Instrument : u32 {
 };
 const u32 minus_button = 0, ///< Slot in the Shift button counter array.
     plus_button = 1; ///< Slot in the Shift button counter array.
+/// Legacy prefix followed by the services requested by this player.
 struct Controls {
-    i32 value[8];
-    u32 lowest_key;
-    u32 bpm_x10;
-    u32 shift;
-    i32 shift_value[8];
-    i32 shift_turns[8];
-    u8 clicks[4];
+    i32 value[8]; ///< Normalized words in project order.
+    u32 lowest_key; ///< Lowest keyboard note at the selected octave.
+    u32 bpm_x10; ///< Tempo in tenths of a BPM, zero if unknown.
+    u32 shift; ///< Published modifier, zero when released.
+    i32 shift_value[8]; ///< Values of the second bank.
+    i32 shift_turns[8]; ///< Relative movement of the secondary controls.
+    u8 clicks[4]; ///< Wrapping press counts for the four knobs.
 #if OPXY_PLAYER_INSTRUMENT
     u32 instrument;
 #endif

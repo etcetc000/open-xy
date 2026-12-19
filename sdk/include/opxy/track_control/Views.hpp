@@ -6,7 +6,9 @@
 
 namespace opxy {
 namespace detail::abi {
+/// Pre-overlay words supplied by the control adapter.
 using TrackInput = control::Input;
+/// Fixed-capacity queue collected after the callback returns.
 using TrackOverlay = control::Overlay;
 } // namespace detail::abi
 

@@ -1,3 +1,5 @@
+/// @file
+
 // GUI role: a trackEnvelope kit's M2 page (drum_kit_controls.hpp kKitTrack). Linked and
 // hooked only with the track_envelope service, which such a kit selects (tooling/native.py).
 //
@@ -15,6 +17,9 @@
 
 extern "C" opxy::u32 sdk_track_envelope_drum(opxy::u32 engine) __asm__("sdk_track_envelope_drum");
 
+/// @brief Track envelope drum during per-hit gain shaping.
+/// @param engine Firmware engine assigned by this layout.
+/// @return Whether stock should apply its drum-specific envelope.
 opxy::u32 sdk_track_envelope_drum(opxy::u32 engine) {
     using namespace opxy::platform;
     const DrumKit* kit = sdk_drum_kit(engine);

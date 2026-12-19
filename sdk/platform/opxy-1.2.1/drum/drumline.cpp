@@ -1,3 +1,5 @@
+/// @file
+
 // Stock Drumline's second page (drumline.hpp), linked only with a drumline_page
 // extension. The GUI functions run from the shared hooks through
 // drumline_service(); the render wrapper and the page's texts from this unit's
@@ -7,8 +9,11 @@
 #include "stock.hpp"
 #include "lock_handles.hpp"
 
+/// Local name for `__INT32_TYPE__` in the optional second Drumline page.
 using opxy::i32;
+/// Local name for `__UINT32_TYPE__` in the optional second Drumline page.
 using opxy::u32;
+/// Local name for `__UINT8_TYPE__` in the optional second Drumline page.
 using opxy::u8;
 using namespace opxy::platform;
 
@@ -19,48 +24,81 @@ const void* sdk_drumline_service() __asm__("sdk_drumline_service");
 }
 
 namespace {
+/// @brief Recover the page from the supplied record.
+/// @return Reference into the active the optional second Drumline page state.
 const DrumlinePage& page_of() { return *sdk_drumline_page_extension(); }
 
+/// @brief Track object during the optional second Drumline page.
+/// @param track Zero-based stock track index.
+/// @return Track object in the representation used by the optional second Drumline page.
 u32 track_object(u32 track) { return stock<u32(u32)>(0x8d587708)(track); }
-// A track's pad record in slot 0..23 (8d58926c finds slot `key` of a Drumline track).
+/// @brief A track's pad record in slot 0..23 (8d58926c finds slot key of a Drumline track).
+/// @param track Zero-based stock track index.
+/// @param slot Slot within the owning table.
+/// @return Borrowed pointer, null if no matching record is available.
 unsigned char* pad_slot(u32 track, u32 slot) {
     return slot < kDrumlinePads ? at<unsigned char>(track_object(track) + kDrumlineRecords + slot * kDrumlineRecordBytes)
                                 : nullptr;
 }
+/// @brief Test whether the current selection is drumline.
+/// @param t Operand 1 in the stock calling convention.
+/// @return True when `t < kTracks && track_engine(t) == kDrumlineEngine`.
 bool is_drumline(u32 t) { return t < kTracks && track_engine(t) == kDrumlineEngine; }
 // The key stock's editor edits and its dbox page shows (stock.hpp): the key it
 // holds for editing, else the track's last played key. Page 2 shows and locks
 // the same, as stock's page 1 does.
+/// @brief The key stock's editor edits and its dbox page shows (stock.hpp): the key it holds for editing,
+///     else the track's last played key.
+/// @param track Zero-based stock track index.
+/// @return Key selected for this operation.
 u32 edit_key(u32 track) {
     const u32 held = drum_held_key();
     return held < 128 ? held : drum_played_key(track);
 }
-// A pad record's choices (a send's its 3-bit code), and its send pair.
+/// @brief A pad record's choices (a send's its 3-bit code), and its send pair.
+/// @param record Current registration or serialized entry.
+/// @param choices Live choices used by the optional second Drumline page.
 void pad_choices(const unsigned char* record, opxy::drumline::Choices& choices) {
     const DrumlinePage& page = page_of();
     drumline_unpack(page, record ? drumline_codes_of(page, *reinterpret_cast<const u32*>(record)) : 0, choices);
 }
+/// @brief Check the tagged condition for the optional second Drumline page.
+/// @param record Current registration or serialized entry.
+/// @return Whether the tagged check succeeded.
 bool tagged(const unsigned char* record) {
     return record && *reinterpret_cast<const u32*>(record) >> kDrumlineCodeBits == page_of().tag;
 }
+/// @brief Resolve pad pair for the optional second Drumline page.
+/// @param record Current registration or serialized entry.
+/// @param choices Read-only choices borrowed for this call.
+/// @return Pad pair in the representation used by the optional second Drumline page.
 u32 pad_pair(const unsigned char* record, const opxy::drumline::Choices& choices) {
     return drumline_pair(page_of(), record, tagged(record), choices);
 }
 
-// Each track's page: false the first (stock's), true the second.
+/// Each track's page: false the first (stock's), true the second.
 bool second[kTracks];
 
-// A turn's detents, bounded as the per-key editor bounds them (sdk_drum_edit).
+/// @brief A turn's detents, bounded as the per-key editor bounds them (sdk_drum_edit).
+/// @param event Incoming event borrowed until return.
+/// @return Detents in the representation used by the optional second Drumline page.
 i32 detents(const u32* event) {
     i32 delta = static_cast<i32>(event[1]);
     return delta > 127 ? 127 : delta < -127 ? -127 : delta;
 }
-// A choice moved `delta` detents within its parameter's choices.
+/// @brief A choice moved delta detents within its parameter's choices.
+/// @param p Read-only drumline page parameter borrowed for this call.
+/// @param choice Index into the declared choices.
+/// @param delta Signed change relative to the preceding update.
+/// @return Moved in the representation used by the optional second Drumline page.
 u32 moved(const DrumlinePageParameter& p, u32 choice, i32 delta) {
     return static_cast<u32>(drum_lock_clamp(static_cast<i32>(choice) + delta, 0, static_cast<i32>(p.count) - 1));
 }
 
-// A percent, 0..100, as text in `text` (4 characters), without a divide.
+/// @brief A percent, 0..100, as text in text (4 characters), without a divide.
+/// @param text Character input for this operation.
+/// @param n Input to the current conversion.
+/// @return Pointer into the storage used for the optional second Drumline page.
 const char* percent_text(char* text, u32 n) {
     u32 i = 0;
     if (n >= 100) {
@@ -82,6 +120,13 @@ const char* percent_text(char* text, u32 n) {
 // old code an amount; stock's republication as its editor does it. An encoder past the page's parameters does
 // nothing. Shift's encoders (4..7) are stock's TYPE, RANDOM, PAN, VOLUME on
 // either page.
+/// @brief Edit the current record for the optional second Drumline page.
+/// @param track Zero-based stock track index.
+/// @param key Key associated with the event.
+/// @param control Physical or mapped control being edited.
+/// @param event Incoming event borrowed until return.
+/// @return False if `track >= kTracks || control >= opxy::page_controls || !second[track]` or a subsequent
+///     check fails.
 bool edit(u32 track, u32 key, u32 control, const u32* event) {
     if (track >= kTracks || control >= opxy::page_controls || !second[track]) return false;
     const DrumlinePage& page = page_of();
@@ -108,12 +153,19 @@ bool edit(u32 track, u32 key, u32 control, const u32* event) {
     return true;
 }
 
+/// @brief Press the current record for the optional second Drumline page.
+/// @param track Zero-based stock track index.
+/// @param encoder Physical control position before parameter remapping.
 void press(u32 track, u32 encoder) {
     if (track < kTracks && encoder < opxy::page_controls) second[track] = !second[track];
 }
 
-// The held step's choices and send pair of the key stock edits: the pad's, each
-// locked one in its place.
+/// @brief The held step's choices and send pair of the key stock edits: the pad's, each locked one in its
+///     place.
+/// @param track Zero-based stock track index.
+/// @param record Current registration or serialized entry.
+/// @param choices Live choices used by the optional second Drumline page.
+/// @param pair Related values processed together.
 void held_choices(u32 track, const unsigned char* record, opxy::drumline::Choices& choices, u32& pair) {
     const DrumlinePage& page = page_of();
     pad_choices(record, choices);
@@ -135,6 +187,13 @@ void held_choices(u32 track, const unsigned char* record, opxy::drumline::Choice
 // that parameter for the key stock edits, a choice a detent from what the step
 // plays, in the handles' pool. Turned back to the key's own choice it is
 // unlocked. Page 1 is stock's.
+/// @brief 8c0b15aa with a step held, an unshifted encoder on page 2: the step's lock of that parameter for
+///     the key stock edits, a choice a detent from what the step plays, in the handles' pool.
+/// @param track Zero-based stock track index.
+/// @param position Offset in the current sequence.
+/// @param event Incoming event borrowed until return.
+/// @return False if `track >= kTracks || position >= opxy::page_controls || !second[track]` or a subsequent
+///     check fails.
 bool lock(u32 track, u32 position, const u32* event) {
     if (track >= kTracks || position >= opxy::page_controls || !second[track]) return false;
     const DrumlinePage& page = page_of();
@@ -164,8 +223,13 @@ bool lock(u32 track, u32 position, const u32* event) {
     return true;
 }
 
-// 8d5ad776: every publication of a Drumline pad carries its choices; a note's
-// with its step's locks for its key.
+/// @brief 8d5ad776: every publication of a Drumline pad carries its choices; a note's with its step's locks
+///     for its key.
+/// @param track Zero-based stock track index.
+/// @param slot Slot within the owning table.
+/// @param payload Borrowed message contents.
+/// @param handle Token identifying a retained record.
+/// @param key Key associated with the event.
 void publish(u32 track, u32 slot, i32* payload, u32 handle, u32 key) {
     const unsigned char* record = pad_slot(track, slot);
     if (!record || !payload) return;
@@ -181,27 +245,40 @@ void publish(u32 track, u32 slot, i32* payload, u32 handle, u32 key) {
     drumline_carry(payload, pair, drumline_pack(page, choices), drumline_own_low(page));
 }
 
-// Per stock dbox voice: its payload from its first block, its choices, send pair
-// and whether the processor runs, and the processor's state.
+/// Per stock dbox voice: its payload from its first block, its choices, send pair and whether the processor
+///     runs, and the processor's state.
 struct Voice {
+    /// Fixed storage for payload in the optional second Drumline page.
     i32 payload[8];
+    /// Retained pair for the optional second Drumline page.
     u32 pair;
+    /// Retained choices for the optional second Drumline page.
     opxy::drumline::Choices choices;
+    /// Tracks whether processed applies during the optional second Drumline page.
     bool processed;
+    /// Bookkeeping retained between invocations.
     opxy::drumline::Voice state;
 };
+/// Fixed storage for voices in the optional second Drumline page.
 Voice voices[kDboxVoices];
-// The dbox object's block count: 0 from its note's start (8d513c0e) until its
-// first block counts it (11a06fa6, 11a0748a).
+/// The dbox object's block count: 0 from its note's start (8d513c0e) until its first block counts it
+///     (11a06fa6, 11a0748a).
 const u32 kBlockCount = 0x30;
 // The dbox page's nodes (8d531040..8d53118a): the four value texts, the four
 // titles, and the six play-mode icons (8d53101e..8d531038), each shown while
 // its byte +0x5c is set.
-const u32 kValueNodes = 0x44, kTitleNodes = 0x54, kModeIconNodes = 0x6c, kModeIcons = 6, kNodeShown = 0x5c;
+const u32 kValueNodes = 0x44, /**< Profile layout value for value nodes in the optional second Drumline page. */
+    kTitleNodes = 0x54, /**< Profile layout value for title nodes in the optional second Drumline page. */
+    kModeIconNodes = 0x6c, /**< Profile layout value for mode icon nodes in the optional second Drumline page. */
+    kModeIcons = 6, /**< Profile constant for mode icons in the optional second Drumline page. */
+    kNodeShown = 0x5c; /**< Profile layout value for node shown in the optional second Drumline page. */
 
+/// Retained service for the optional second Drumline page.
 const Drumline service = {is_drumline, edit, press, publish, lock};
 }
 
+/// @brief Resolve the extension supplying the additional Drumline controls.
+/// @return Pointer into the storage used for the optional second Drumline page.
 const void* sdk_drumline_service() { return &service; }
 
 // The drum renderer's call of a stock dbox voice's render (8d51b55a, through
@@ -210,6 +287,12 @@ const void* sdk_drumline_service() { return &service; }
 // extension's processor on the voice's mono block, after stock's level and
 // envelope and before the renderer pans it, while one of its own parameters is
 // off its default. The send hooks read the send pair kept here. Audio role.
+/// @brief Render the current drum voice through the firmware adapter.
+/// @param self Byte range for self.
+/// @param out Caller-owned destination.
+/// @param region Playback bounds for the assigned sample.
+/// @param parameters Borrowed parameters for this call.
+/// @return Value of `result` on completion.
 u32 sdk_dbox_render(unsigned char* self, i32* out, const i32* region, const i32* parameters) {
     typedef u32 Render(unsigned char*, i32*, const i32*, const i32*);
     const u32 index = dbox_index(static_cast<u32>(reinterpret_cast<Address>(self)));
@@ -235,10 +318,12 @@ u32 sdk_dbox_render(unsigned char* self, i32* out, const i32* region, const i32*
     return result;
 }
 
-// The method table sdk_dbox_render_select gives a dbox voice: stock calls +12.
+/// The method table sdk_dbox_render_select gives a dbox voice: stock calls +12.
 typedef u32 (*DboxRender)(unsigned char*, i32*, const i32*, const i32*);
 extern "C" {
+/// @return Linker-supplied address for the optional second Drumline page.
 extern const DboxRender sdk_dbox_methods[4] __asm__("sdk_dbox_methods");
+/// Fixed storage for SDK dbox methods in the optional second Drumline page.
 const DboxRender sdk_dbox_methods[4] = {nullptr, nullptr, nullptr, sdk_dbox_render};
 }
 
@@ -250,6 +335,8 @@ const DboxRender sdk_dbox_methods[4] = {nullptr, nullptr, nullptr, sdk_dbox_rend
 // replace stock's (with a step held, as that step plays them; blank past its
 // parameters) and the icons hide (stock sets them again on its next pass). Shift
 // and page 1 are stock's.
+/// @brief Bind the stock kit controller to its optional second page.
+/// @param node Retained artwork element.
 void sdk_drumline_page(unsigned char* node) {
     const u32 track = byte(kSelectedTrack);
     if (!node || !drumline_track(track) || !second[track] || shift_held()) return;

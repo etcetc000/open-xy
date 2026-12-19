@@ -1,7 +1,14 @@
+/// @file
+
 // Selected-pad values and labels used by shared screen/control services.
 #include "drum_values.hpp"
 #include "drum_lock_store.hpp"
 
+/// @brief Build the parameter snapshot used to render this kit.
+/// @param track Zero-based stock track index.
+/// @param model Sound assigned to the selected key.
+/// @param controls Current parameter bank.
+/// @return Whether the drum values check succeeded.
 bool sdk_drum_values(opxy::u32 track, opxy::u8* model, opxy::u8* controls) {
     using namespace opxy::platform;
     if (track >= kTracks || !model || !controls) return false;
@@ -11,6 +18,9 @@ bool sdk_drum_values(opxy::u32 track, opxy::u8* model, opxy::u8* controls) {
     return drum_region_values(*machine, track, key, pad_region(track, key), model, controls);
 }
 
+/// @brief Resolve the active pad from the stock key selection.
+/// @param track Zero-based stock track index.
+/// @return Key selected for this operation.
 opxy::u32 sdk_drum_selected_pad(opxy::u32 track) {
     using namespace opxy::platform;
     if (track >= kTracks || !sdk_drum_machine(track_engine(track))) return 0;
@@ -20,6 +30,10 @@ opxy::u32 sdk_drum_selected_pad(opxy::u32 track) {
     return pad >= 53 && pad < 77 ? pad : 0;
 }
 
+/// @brief Resolve the active pad from the stock key selection.
+/// @param track Zero-based stock track index.
+/// @param note Note involved in this transition.
+/// @return Key selected for this operation.
 opxy::u32 sdk_drum_pad(opxy::u32 track, opxy::u32 note) {
     using namespace opxy::platform;
     if (track >= kTracks || note >= 128) return 0;
@@ -27,6 +41,9 @@ opxy::u32 sdk_drum_pad(opxy::u32 track, opxy::u32 note) {
     return pad >= 53 && pad < 77 ? pad : 0;
 }
 
+/// @brief Stop earlier hits in the newly triggered key's choke group.
+/// @param track Zero-based stock track index.
+/// @return Choke selection from 1 to 3, zero for no choke.
 const char* sdk_drum_choke(opxy::u32 track) {
     using namespace opxy::platform;
     static const char* const names[kDrumChokeChoices] = {"NONE", "1", "2", "3"};
@@ -36,6 +53,9 @@ const char* sdk_drum_choke(opxy::u32 track) {
     return record ? names[drum_choke(record[24])] : "";
 }
 
+/// @brief Decode the choke group from the selected key.
+/// @param track Zero-based stock track index.
+/// @return Choke selection from 1 to 3, zero for no choke.
 opxy::u32 sdk_drum_choke_choice(opxy::u32 track) {
     using namespace opxy::platform;
     if (track >= kTracks || !sdk_drum_machine(track_engine(track))) return 0;
@@ -44,6 +64,10 @@ opxy::u32 sdk_drum_choke_choice(opxy::u32 track) {
     return record ? drum_choke(record[24]) : 0;
 }
 
+/// @brief Select the displayed parameter label for the active drum model.
+/// @param engine Firmware engine assigned by this layout.
+/// @param slot Slot within the owning table.
+/// @return Pointer into the storage used for selection and editing of individual kit pads.
 const char* sdk_drum_title(opxy::u32 engine, opxy::u32 slot) {
     using namespace opxy;
     using namespace opxy::platform;
@@ -55,16 +79,19 @@ const char* sdk_drum_title(opxy::u32 engine, opxy::u32 slot) {
     return machine->label(model, slot);
 }
 
-// The record of the key the kit's screen shows and its edits change (stock.hpp drum_edit_key).
+/// @brief The record of the key the kit's screen shows and its edits change (stock.hpp drum_edit_key).
+/// @param track Zero-based stock track index.
+/// @return Borrowed pointer, null if no matching record is available.
 static const unsigned char* selected_record(opxy::u32 track) {
     using namespace opxy::platform;
     if (track >= kTracks || !sdk_drum_machine(track_engine(track))) return nullptr;
     const opxy::u32 key = drum_edit_key(track);
     return static_cast<const unsigned char*>(pad_region(track, key));
 }
-// While a step is held, the locks a padMix kit's track has on it
-// (drum_lock_store.hpp), as stock's editor shows a held step's value (8d5ac93c:
-// its lock, else the stored word); otherwise none.
+/// @brief While a step is held, the locks a padMix kit's track has on it (drum_lock_store.hpp), as stock's
+///     editor shows a held step's value (8d5ac93c: its lock, else the stored word); otherwise none.
+/// @param track Zero-based stock track index.
+/// @param locks Live drum hit locks used by selection and editing of individual kit pads.
 static void held_locks(opxy::u32 track, opxy::platform::DrumHitLocks& locks) {
     using namespace opxy::platform;
     drum_hit_clear(locks);
@@ -75,12 +102,19 @@ static void held_locks(opxy::u32 track, opxy::platform::DrumHitLocks& locks) {
 // fields as a padMix kit plays them: 0 dB and neutral on a key the kit has not
 // set up (drum_storage.hpp). With a step held, each as that step plays it: PAN,
 // LEVEL and the pad controls with their offsets, a send with its override.
+/// @brief The key's stock pan, which stock plays on every key, its level and its pad fields as a padMix kit
+///     plays them: 0 dB and neutral on a key the kit has not set up (drum_storage.hpp).
+/// @param track Zero-based stock track index.
+/// @return Pan clamped to the pad's supported range.
 opxy::i32 sdk_drum_pan(opxy::u32 track) {
     using namespace opxy::platform;
     DrumHitLocks locks;
     held_locks(track, locks);
     return drum_lock_clamp(drum_pan(selected_record(track)) + locks.offset[kHitPan], -kDrumPanLimit, kDrumPanLimit);
 }
+/// @brief Read the level override associated with a kit key.
+/// @param track Zero-based stock track index.
+/// @return Level clamped to the pad's supported range.
 opxy::i32 sdk_drum_level(opxy::u32 track) {
     using namespace opxy::platform;
     DrumHitLocks locks;
@@ -90,6 +124,9 @@ opxy::i32 sdk_drum_level(opxy::u32 track) {
     const opxy::i32 level = drum_ready(record) ? drum_level(record) : 0;
     return drum_lock_clamp(level + locks.offset[kHitLevel], kDrumLevelFloor, kDrumLevelCeiling);
 }
+/// @brief Decode per-key controls in the order expected by the kit.
+/// @param track Zero-based stock track index.
+/// @param values Words in slot order.
 void sdk_drum_pad_values(opxy::u32 track, opxy::i32* values) {
     using namespace opxy::platform;
     const DrumMachine* machine = track < kTracks ? sdk_drum_machine(track_engine(track)) : nullptr;

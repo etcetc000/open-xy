@@ -1,3 +1,5 @@
+/// @file
+
 // Send-effect idling: a send whose effect has nothing to play skips it.
 //
 // Stock OS 1.2.1, audio side. The audio loop (8d510760) clears both sends'
@@ -55,49 +57,80 @@
 #include "send_bus.hpp"
 #include "stock.hpp"
 
+/// @brief Send FX during the two effect sends.
+/// @param engine Firmware engine assigned by this layout.
+/// @param track Zero-based stock track index.
+/// @param bus Borrowed bus for this call.
 extern "C" void sdk_send_fx(opxy::u32 engine, opxy::u32 track, opxy::i32* bus) __asm__("sdk_send_fx");
-// Each send's bus-shifted effect, as its init last recorded it (send_bus.hpp).
+/// Each send's bus-shifted effect, as its init last recorded it (send_bus.hpp).
 opxy::platform::send_bus::Slot sdk_send_bus[opxy::platform::send_bus::sends];
 
 namespace {
 using namespace opxy;
 using namespace opxy::platform;
 
-const u32 kProcessSend = 0x8d50f594;   // (engine, track, bus)
-const u32 kPublish = 0x8d4d666a;       // telemetry (id, value)
-const u32 kObjects = 0x11b01d88;       // effect object per track
-const u32 kRequested = 0x84042700;     // requested effect type per track
-const u32 kCurrent = 0x8404cb38;       // current effect type per track
-const u32 kGain = 0x8404caf8;          // Q31 fade gain per track
-const u32 kFilterFlags = 0x11b01dc8;   // post filter flag byte per track
-const u32 kLeft = 0x84ca9f40;          // scratch: the effect's left output
-const u32 kRight = 0x84caa040;         // and right
-const u32 kTrackWords = 0x84eab39c;    // the audio side's track words
+/// (engine, track, bus).
+const u32 kProcessSend = 0x8d50f594;
+/// Telemetry (id, value).
+const u32 kPublish = 0x8d4d666a;
+/// Effect object per track.
+const u32 kObjects = 0x11b01d88;
+/// Requested effect type per track.
+const u32 kRequested = 0x84042700;
+/// Current effect type per track.
+const u32 kCurrent = 0x8404cb38;
+/// Q31 fade gain per track.
+const u32 kGain = 0x8404caf8;
+/// Post filter flag byte per track.
+const u32 kFilterFlags = 0x11b01dc8;
+/// Scratch: the effect's left output.
+const u32 kLeft = 0x84ca9f40;
+/// And right.
+const u32 kRight = 0x84caa040;
+/// The audio side's track words.
+const u32 kTrackWords = 0x84eab39c;
+/// Byte distance between adjacent stock track objects.
 const u32 kTrackStride = 0xe8;
-const u32 kTempo = 0x84c69824;         // two words: BPM, and the delay's tempo
-const u32 kPlaying = 0x860c9b39;       // two bytes
+/// Two words: BPM, and the delay's tempo.
+const u32 kTempo = 0x84c69824;
+/// Two bytes.
+const u32 kPlaying = 0x860c9b39;
+/// Profile constant for first send in the two effect sends.
 const u32 kFirstSend = 14;
+/// Profile constant for sends in the two effect sends.
 const u32 kSends = 2;
+/// Profile constant for frames in the two effect sends.
 const u32 kFrames = 64;
-const u32 kInputMeter = 0x1a;          // + send; the output meter is + 2
+/// + send; the output meter is + 2.
+const u32 kInputMeter = 0x1a;
+/// Stock address for full in this firmware profile.
 const i32 kFull = 0x7fffffff;
-// The idle floor in raw bus units, for every effect (above).
+/// The idle floor in raw bus units, for every effect (above).
 const u32 kFloor = 1u << 6;
+/// 32-bit words available in this payload.
 const u32 kWords = kTrackStride / 4;
 
-// What the call reads besides audio, as the send last saw it.
+/// What the call reads besides audio, as the send last saw it.
 struct Inputs {
+    /// 32-bit storage in the order expected by the adapter.
     u32 words[kWords];
+    /// Fixed storage for tempo in the two effect sends.
     u32 tempo[2];
-    u32 flags;  // the two playing bytes and the post filter flag
+    /// The two playing bytes and the post filter flag.
+    u32 flags;
 };
 
+/// Per-slot effect state and its borrowed rendering buffers.
 struct Send {
-    u32 quiet;  // blocks in a row that met every condition
+    /// Blocks in a row that met every condition.
+    u32 quiet;
+    /// Tracks whether idle applies during the two effect sends.
     bool idle;
+    /// The current generation has already been observed.
     Inputs seen;
 };
 
+/// Number of effect sends.
 Send sends[kSends];
 
 // The largest magnitude of Count words, -2^31 counting as 2^31 - 1:
@@ -107,6 +140,9 @@ Send sends[kSends];
 // idle_cut::peak takes three: it does not pair the load with the ABS.)
 // Count is a constant of at least 2: the loop runs Count - 1 passes after the first load,
 // so 1 would judge a word past the buffer and 0 would run 2^32 passes.
+/// @brief The largest magnitude of Count words, -2^31 counting as 2^31 - 1: idle_cut::peak's result.
+/// @param samples Borrowed samples for this call.
+/// @return Loudest in the representation used by the two effect sends.
 template <u32 Count> inline u32 loudest(const i32* samples) {
     static_assert(Count >= 2, "the scan reads at least two words");
 #if defined(__bfin__)
@@ -128,13 +164,19 @@ template <u32 Count> inline u32 loudest(const i32* samples) {
 #endif
 }
 
-// Every sample of the block within -(floor - 1)..floor - 1, that is, its largest
-// magnitude below the floor (a buffer is read whole: on the near-silent blocks
-// before a send idles every word is under the floor anyway).
+/// @brief Every sample of the block within -(floor - 1)..floor - 1, that is, its largest magnitude below the
+///     floor (a buffer is read whole: on the near-silent blocks before a send idles every word is under the
+///     floor anyway).
+/// @param samples Borrowed samples for this call.
+/// @param floor Lower bound used for this comparison.
+/// @return True when `loudest<Count>(samples) < floor`.
 template <u32 Count> bool quiet(const i32* samples, u32 floor) { return loudest<Count>(samples) < floor; }
 
-// The send's hold: the stock hold, or, while the slot still holds the effect
-// whose init recorded it, that effect's own hold.
+/// @brief The send's hold: the stock hold, or, while the slot still holds the effect whose init recorded it,
+///     that effect's own hold.
+/// @param track Zero-based stock track index.
+/// @param index Zero-based position in the selected table.
+/// @return Hold of in the representation used by the two effect sends.
 u32 hold_of(u32 track, u32 index) {
     const platform::send_bus::Slot& bus = sdk_send_bus[index];
     const void* vtable = bus.vtable;
@@ -144,13 +186,23 @@ u32 hold_of(u32 track, u32 index) {
     return bus.hold;
 }
 
+/// @brief Track words during the two effect sends.
+/// @param track Zero-based stock track index.
+/// @return The encoded result `at<const volatile u32>(kTrackWords + track * kTrackStride)`.
 const volatile u32* track_words(u32 track) { return at<const volatile u32>(kTrackWords + track * kTrackStride); }
 
+/// @brief Bit mask controlling the optional paths in this record.
+/// @param track Zero-based stock track index.
+/// @return Flags in the representation used by the two effect sends.
 u32 flags(u32 track) {
     const volatile unsigned char* playing = at<const volatile unsigned char>(kPlaying);
     return playing[0] | playing[1] << 8 | *at<const volatile unsigned char>(kFilterFlags + track) << 16;
 }
 
+/// @brief Check the unchanged condition for the two effect sends.
+/// @param seen Read-only inputs borrowed for this call.
+/// @param track Zero-based stock track index.
+/// @return Whether the unchanged check succeeded.
 bool unchanged(const Inputs& seen, u32 track) {
     const volatile u32* words = track_words(track);
     for (u32 i = 0; i < kWords; ++i)
@@ -159,6 +211,9 @@ bool unchanged(const Inputs& seen, u32 track) {
     return tempo[0] == seen.tempo[0] && tempo[1] == seen.tempo[1] && flags(track) == seen.flags;
 }
 
+/// @brief Remember the current record for the two effect sends.
+/// @param seen Live inputs used by the two effect sends.
+/// @param track Zero-based stock track index.
 void remember(Inputs& seen, u32 track) {
     const volatile u32* words = track_words(track);
     for (u32 i = 0; i < kWords; ++i) seen.words[i] = words[i];
@@ -168,7 +223,10 @@ void remember(Inputs& seen, u32 track) {
     seen.flags = flags(track);
 }
 
-// The object exists and is settled: nothing is being built, faded or reset.
+/// @brief The object exists and is settled: nothing is being built, faded or reset.
+/// @param engine Firmware engine assigned by this layout.
+/// @param track Zero-based stock track index.
+/// @return Whether the steady check succeeded.
 bool steady(u32 engine, u32 track) {
     const u32 offset = track * 4;
     return *at<const volatile u32>(kObjects + offset) != 0 &&
@@ -178,6 +236,10 @@ bool steady(u32 engine, u32 track) {
 }
 }
 
+/// @brief Send FX during the two effect sends.
+/// @param engine Firmware engine assigned by this layout.
+/// @param track Zero-based stock track index.
+/// @param bus Borrowed bus for this call.
 void sdk_send_fx(u32 engine, u32 track, i32* bus) {
     typedef void Process(u32, u32, i32*);
     const u32 index = track - kFirstSend;

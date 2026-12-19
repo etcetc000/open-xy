@@ -1,4 +1,6 @@
-// Note players' Shift buttons (SDK 1.39): the player_buttons service, linked only with a
+/// @file
+
+// Note players' Shift buttons: the player_buttons service, linked only with a
 // player declaring resources.shiftButtons (tooling/native.py). Every other build links
 // neither this unit nor its entry, and compiles players.cpp and every player's own unit
 // as it is without them.
@@ -19,32 +21,48 @@
 
 extern "C" {
 opxy::u32 sdk_buttons_key_queue(const opxy::u32* event) __asm__("sdk_buttons_key_queue");
-// The extensions' key router in a build that links it; in any other, kit_absent
-// (startup.cpp, linked in every build), as tooling.native.service_fallbacks resolves it.
+/// @brief The extensions' key router in a build that links it; in any other, kit_absent (startup.cpp, linked
+///     in every build), as tooling.native.service_fallbacks resolves it.
+/// @param event Incoming event borrowed until return.
 void sdk_extensions_key(const opxy::u32* event) __asm__("sdk_extensions_key");
+/// @brief Resolve kit absent for player input delivered by the GUI.
+/// @return Kit absent in the representation used by player input delivered by the GUI.
 int kit_absent() __asm__("kit_absent");
 }
 
 namespace opxy { namespace platform {
 namespace {
-const u32 kSelectedType = 0x8d57efb8;  // the selected track's live or stored type (players.cpp)
-const u32 kDispatch = 0x8c0b5d58;      // stock's queued key dispatch (event)
-const u32 kQueue = 0x08023c78;         // the queue address stock loads after the call
-const u32 kInputEnabled = 0x08023c48;  // byte: stock takes key input
-// kScreen while the player page's controller (stock's seq manager, built with mode 8) is
-// on top; a menu or overlay pushed over it sets its own mode.
+/// The selected track's live or stored type (players.cpp).
+const u32 kSelectedType = 0x8d57efb8;
+/// Stock's queued key dispatch (event).
+const u32 kDispatch = 0x8c0b5d58;
+/// The queue address stock loads after the call.
+const u32 kQueue = 0x08023c78;
+/// Byte: stock takes key input.
+const u32 kInputEnabled = 0x08023c48;
+/// KScreen while the player page's controller (stock's seq manager, built with mode 8) is on top; a menu or
+///     overlay pushed over it sets its own mode.
 const u32 kPlayerScreen = 8;
-// The buttons by opxy::player's index: minus and plus (opxy/extension.hpp keys).
+/// The buttons by opxy::player's index: minus and plus (opxy/extension.hpp keys).
 const u32 kButtons = 2;
+/// Profile constant for button keys in player input delivered by the GUI.
 const u32 kButtonKeys[kButtons] = {53, 54};
-// Each button's press as routed: to stock (its repeats and release follow), or taken.
-enum Route : u8 { kIdle, kStock, kTaken };
+/// Each button's press as routed: to stock (its repeats and release follow), or taken.
+enum Route : u8 {
+    kIdle, /**< No handoff in progress. */
+        kStock, /**< Stock retains ownership. */
+        kTaken /**< SDK owns the current gesture. */
+};
+/// Fixed storage for routes in player input delivered by the GUI.
 Route routes[kButtons];
 
 // The input of the player that takes button b now: Shift held, key input enabled, the
 // player page's screen with no menu or overlay over it, the player's page shown (the last
 // frame selected the Maestro page, which it replaces) on the selected track, and that
 // track's player claiming b. Null otherwise.
+/// @brief Resolve taker for player input delivered by the GUI.
+/// @param b Right operand.
+/// @return Borrowed pointer, null if no matching record is available.
 volatile PlayerInput* taker(u32 b) {
     if (!shift_held() || !byte(kInputEnabled) || word(kScreen) != kPlayerScreen ||
         player_page_selected != kMaestroPage)
@@ -56,6 +74,8 @@ volatile PlayerInput* taker(u32 b) {
     return object ? player_input(object) : nullptr;
 }
 
+/// @brief Forward the current record for player input delivered by the GUI.
+/// @param event Incoming event borrowed until return.
 void forward(const u32* event) {
     typedef void Router(const u32*);
     Router* router = &sdk_extensions_key;
@@ -66,7 +86,9 @@ void forward(const u32* event) {
     else router(event);
 }
 
-// Whether the service takes the event: a claimed press, or a taken press's repeat or release.
+/// @brief Whether the service takes the event: a claimed press, or a taken press's repeat or release.
+/// @param event Incoming event borrowed until return.
+/// @return Whether the take button check succeeded.
 bool take_button(const u32* event) {
     u32 b = 0;
     while (b < kButtons && kButtonKeys[b] != event[0]) ++b;
@@ -84,6 +106,9 @@ bool take_button(const u32* event) {
 }
 }}
 
+/// @brief Offer shifted keys to the selected player before extension routing.
+/// @param event Incoming event borrowed until return.
+/// @return Value of `opxy::platform::kQueue` on completion.
 opxy::u32 sdk_buttons_key_queue(const opxy::u32* event) {
     if (!opxy::platform::take_button(event)) opxy::platform::forward(event);
     // The hook's span includes stock's following R0 = queue address (extension_stock.cpp).

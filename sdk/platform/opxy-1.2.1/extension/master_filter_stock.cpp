@@ -1,3 +1,5 @@
+/// @file
+
 #include "master_processor.hpp"
 #include "stock.hpp"
 #include "stock_browser.hpp"
@@ -25,29 +27,55 @@ void sdk_master_receive(u32, u32, i32) __asm__("sdk_master_receive");
 void sdk_master_process(void *, i32 *, i32 *) __asm__("sdk_master_process");
 #endif
 u32 sdk_master_project() __asm__("sdk_master_project");
+/// @brief Delegate buttons to the original master implementation.
+/// @return Whether the gesture was handled by this path.
 u32 sdk_master_stock_buttons(void *, const u32 *) __asm__("sdk_master_stock_buttons");
+/// @brief Delegate shift buttons to the original master implementation.
+/// @return Whether the gesture was handled by this path.
 u32 sdk_master_stock_shift_buttons(void *, const u32 *) __asm__("sdk_master_stock_shift_buttons");
+/// @brief Delegate turn to the original master implementation.
 void sdk_master_stock_turn(void *, u32, const i32 *) __asm__("sdk_master_stock_turn");
+/// @brief Delegate frame to the original master implementation.
 void sdk_master_stock_frame(void *, i32) __asm__("sdk_master_stock_frame");
 }
 
 namespace {
 // GUI and audio execute on separate roles: never use the GUI object as audio
 // state. A bounded B3 transaction publishes complete normalized parameter sets.
-State audio_state = {}, staged = {};
-u32 staged_sequence, staged_mask, staged_count;
+State audio_state = {}, /**< Filter settings currently used for audio. */
+    staged = {}; /**< Pending settings for the next audio update. */
+u32 staged_sequence, /**< Sequence number of the pending update. */
+    staged_mask, /**< Bits representing active staged entries. */
+    staged_count; /**< Valid staged entries in the adjacent storage. */
+/// Incomplete words kept apart from the last complete publication.
 bool staging;
+/// Index held by the current chooser.
 i32 selection;
-u32 audio_epoch, active_epoch;
+u32 audio_epoch, /**< Generation of the last audio-side update. */
+    active_epoch; /**< Epoch used by the current callback. */
+/// State used by the current callback.
 State active_state = {};
+/// Tracks whether fading out applies during master-bus processing.
 bool fading_out;
+/// Ramp steps left in the processor transition.
 u32 selection_remaining;
-i32 selection_step, selection_rest, selection_error, selection_sign;
+i32 selection_step, /**< Integral gain increment per transition step. */
+    selection_rest, /**< Remainder distributed over the transition. */
+    selection_error, /**< Accumulated rounding error of the transition ramp. */
+    selection_sign; /**< Direction of the transition gain change. */
+/// Reference to audio processor used by master-bus processing.
 const master::Processor *audio_processor;
+/// Tracks whether audio ready applies during master-bus processing.
 bool audio_ready;
-i32 eq_left[block_frames], eq_right[block_frames];
+i32 eq_left[block_frames], /**< Fixed storage for eq left in master-bus processing. */
+    eq_right[block_frames]; /**< Fixed storage for eq right in master-bus processing. */
 
+/// @brief Page number assigned by the active layout.
+/// @param controller Active controller borrowed from stock.
+/// @return Reference into the active master-bus processing state.
 u32 &page(void *controller) { return static_cast<u32 *>(controller)[0x88 / 4]; }
+/// @brief Publish the current record for master-bus processing.
+/// @param reset_audio Enable the reset audio path for this call.
 void publish(bool reset_audio = false) {
     static u32 sequence = 0;
     sequence = (sequence + 1) & 0x1fffffu;
@@ -59,6 +87,8 @@ void publish(bool reset_audio = false) {
         stock<void(u32, i32)>(0x8d4dc84c)(message_id + 1 + i, menu.values[i]);
     stock<void(u32, i32)>(0x8d4dc84c)(commit_id, static_cast<i32>(sequence));
 }
+/// @brief Publish edit during master-bus processing.
+/// @param before Value captured before applying the change.
 void publish_edit(u32 before) {
     if (before != menu.signature())
         stock<void()>(0x8d585ee8)();
@@ -68,7 +98,10 @@ void publish_edit(u32 before) {
 } // namespace
 
 namespace {
+/// Active master processor choice.
 stock_browser::StockSelector<max_processors + 1> selector = {};
+/// @brief Current destination chosen by the GUI.
+/// @param index Zero-based position in the selected table.
 void selected(void *, u32 index) {
     if (menu.open) {
         const u32 before = menu.signature(), old_type = menu.type;
@@ -79,7 +112,9 @@ void selected(void *, u32 index) {
         publish(old_type != menu.type);
     }
 }
+/// @brief Handle cancelled during master-bus processing.
 void cancelled(void *) { menu.cancel(); }
+/// @brief Show browser during master-bus processing.
 void show_browser() {
     if (menu.open)
         return;
@@ -92,6 +127,11 @@ void show_browser() {
     if (!selector.open("filter", labels, count+1, menu.type, {nullptr, selected, cancelled}))
         menu.cancel();
 }
+/// @brief Resolve buttons for master-bus processing.
+/// @param controller Active controller borrowed from stock.
+/// @param event Incoming event borrowed until return.
+/// @param shifted Enable the shifted path for this call.
+/// @return Buttons in the representation used by master-bus processing.
 u32 buttons(void *controller, const u32 *event, bool shifted) {
     if (!controller || !event)
         return shifted ? sdk_master_stock_shift_buttons(controller, event)
@@ -118,8 +158,20 @@ u32 buttons(void *controller, const u32 *event, bool shifted) {
                    : sdk_master_stock_buttons(controller, event);
 }
 } // namespace
+/// @brief Route key gestures while the master page is active.
+/// @param controller Active controller borrowed from stock.
+/// @param event Incoming event borrowed until return.
+/// @return Whether the gesture was handled by this path.
 u32 sdk_master_buttons(void *controller, const u32 *event) { return buttons(controller, event, false); }
+/// @brief Route key gestures while the master page is active.
+/// @param controller Active controller borrowed from stock.
+/// @param event Incoming event borrowed until return.
+/// @return Whether the gesture was handled by this path.
 u32 sdk_master_shift_buttons(void *controller, const u32 *event) { return buttons(controller, event, true); }
+/// @brief Edit the currently shown master processor control.
+/// @param controller Active controller borrowed from stock.
+/// @param position Offset in the current sequence.
+/// @param event Incoming event borrowed until return.
 void sdk_master_turn(void *controller, u32 position, const i32 *event) {
     if (controller && event && page(controller) == 1 && position < 8) {
         const u32 encoder = position & 3u;
@@ -151,6 +203,9 @@ void sdk_master_turn(void *controller, u32 position, const i32 *event) {
     }
     sdk_master_stock_turn(controller, position, event);
 }
+/// @brief Paint the active processor page or fall back to stock.
+/// @param object Borrowed object supplied by the current stock callback.
+/// @param elapsed Time since the previous update.
 void sdk_master_frame(void *object, i32 elapsed) {
     if (!menu.type || menu.open) {
         sdk_master_stock_frame(object, elapsed);
@@ -186,6 +241,8 @@ void sdk_master_receive(u32 base, u32 id, i32 value) {
     stock<void(u32,u32,i32)>(0x8d50eb8c)(base,id,value);
 }
 namespace {
+/// @brief Handle ramp during master-bus processing.
+/// @param target Requested destination of the operation.
 void ramp(i32 target) {
     selection_remaining=ramp_frames;selection_error=0;
     const i32 delta=target-selection;
@@ -194,6 +251,9 @@ void ramp(i32 target) {
     selection_sign=rest<0 ? -1 : 1;selection_rest=rest<0 ? -rest : rest;
 }
 }
+/// @brief Process the master stereo block with the currently selected implementation.
+/// @param object Borrowed object supplied by the current stock callback.
+/// @param left,right Independent channel state retained across blocks.
 void sdk_master_process(void* object,i32* left,i32* right) {
     if(!audio_ready){audio_ready=true;active_epoch=audio_epoch;}
     // On switch/project reset, fade the old processor to EQ before discarding it.
@@ -233,6 +293,8 @@ void sdk_master_process(void* object,i32* left,i32* right) {
         audio_processor->reset();audio_processor=nullptr;active_state={};fading_out=false;
     }
 }
+/// @brief Reset the active master selection for a project transition.
+/// @return Value of `project` on completion.
 u32 sdk_master_project() {
     // Called only by the full active-project parameter publication, after
     // stock has switched projects. Save and ordinary EQ edits don't reach it.
@@ -249,7 +311,9 @@ u32 sdk_master_project() {
 }
 
 extern "C" void sdk_project_new() __asm__("sdk_project_new");
+/// @brief Delegate creation of a fresh project to stock.
 extern "C" void sdk_project_stock_new() __asm__("sdk_project_stock_new");
+/// @brief Clear retained machine assignments before initializing a new project.
 void sdk_project_new() {
     clear_pending();
     sdk_project_stock_new();

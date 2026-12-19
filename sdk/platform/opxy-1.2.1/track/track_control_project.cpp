@@ -1,3 +1,5 @@
+/// @file
+
 // Track control's data kept with each project (docs/projects.md, open-xy.control):
 // what each machine keeps, and which machine holds each aux track it took over
 // with the stock role's controls kept aside (aux_tracks.cpp). Part of the
@@ -18,34 +20,57 @@
 
 extern "C" opxy::u32 sdk_control_kept_write(void* file) __asm__("sdk_control_kept_write");
 extern "C" void sdk_control_kept_load(const char* path) __asm__("sdk_control_kept_load");
+/// @brief Clear retained machine assignments before initializing a new project.
+/// @return Stock clear result, preserved across extension cleanup.
 extern "C" opxy::u32 sdk_project_clear(opxy::u32, opxy::u32, opxy::u32) __asm__("sdk_project_clear");
+/// @brief Reset per-key randomization during project initialization.
+/// @return Stock clear result, preserved across extension cleanup.
 extern "C" opxy::u32 sdk_project_clear_random(opxy::u32, opxy::u32, opxy::u32) __asm__("sdk_project_clear_random");
 
 namespace {
+/// Local name for `__UINT32_TYPE__` in saved controller words in the companion.
 using opxy::u32;
+/// @brief Resolve stock for saved controller words in the companion.
+/// @param address Profile-specific location of the target.
+/// @return Pointer into the storage used for saved controller words in the companion.
 using opxy::platform::stock;
 
+/// Stock address for project loading in this firmware profile.
 const u32 kProjectLoading = 0x840a0528;
 
-// The whole companion, as large as the companion's own reader takes (kCompanionLimit).
+/// The whole companion, as large as the companion's own reader takes (kCompanionLimit).
 const u32 kReadBytes = 64 * 1024;
-char project_text[kReadBytes + 1];  // one more, to tell a longer file
-// One machine's kept bytes, as it saved them or as read back.
+/// One more, to tell a longer file.
+char project_text[kReadBytes + 1];
+/// One machine's kept bytes, as it saved them or as read back.
 unsigned char kept[opxy::control::saved_capacity];
+/// Encoding alphabet for companion payloads.
 const char kBase64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-// Writes through a small buffer straight to the open companion.
+/// Writes through a small buffer straight to the open companion.
 class Stream {
 public:
+    /// @brief Bounded sequential access to a serialized section.
+    /// @param file Live file used by saved controller words in the companion.
     explicit Stream(kept_files::File* file) : file(file) {}
+    /// @brief Release the scoped resources acquired on entry to saved controller words in the companion.
     ~Stream() { flush(); }
+    /// @brief Put the current record for saved controller words in the companion.
+    /// @param s Character range supplied by the caller.
     void put(const char* s) { while (*s) byte(*s++); }
+    /// @brief Handle byte during saved controller words in the companion.
+    /// @param c Character or code from the current record.
     void byte(char c) {
         if (count == sizeof buffer) flush();
         buffer[count++] = c;
         ++total;
     }
+    /// @brief Amount emitted before the current operation.
+    /// @return Written in the representation used by saved controller words in the companion.
     u32 written() const { return total; }
+    /// @brief Handle base64 during saved controller words in the companion.
+    /// @param data Storage valid for the current call.
+    /// @param bytes Extent in bytes.
     void base64(const unsigned char* data, u32 bytes) {
         for (u32 i = 0; i < bytes; i += 3) {
             const u32 n = bytes - i, v = data[i] << 16 | (n > 1 ? data[i + 1] << 8 : 0) | (n > 2 ? data[i + 2] : 0);
@@ -56,19 +81,25 @@ public:
         }
     }
 private:
+    /// @brief Flush the current record for saved controller words in the companion.
     void flush() {
         if (count) kept_files::file_write(buffer, count, 1, file);
         count = 0;
     }
+    /// Handle owned by this stream until close.
     kept_files::File* file;
+    /// Borrowed storage bounded by the supplied length.
     char buffer[256];
-    u32 count = 0, total = 0;
+    u32 count = 0, /**< Number of elements accounted for by this operation. */
+        total = 0; /**< Number of elements accounted for by this operation. */
 };
 
 // What this section may take, so the whole companion stays within what its readers
 // take (kReadBytes): less its envelope and this section's end (kFixedBytes) and the
 // open-xy.machines section after it, at most kEntryBytes for each machine listed,
 // and the open-xy.locks section the companion writer has sized (sdk_companion_reserved).
+/// @brief Resolve section budget for saved controller words in the companion.
+/// @return Section budget in the representation used by saved controller words in the companion.
 u32 section_budget() {
     const u32 kFixedBytes = 1024, kEntryBytes = 128;
     u32 machines = 0;
@@ -77,20 +108,29 @@ u32 section_budget() {
     const u32 rest = kFixedBytes + kEntryBytes * machines + sdk_companion_reserved;
     return rest < kReadBytes ? kReadBytes - rest : 0;
 }
+/// @brief Recover the length from the supplied record.
+/// @param s Character range supplied by the caller.
+/// @return Extent available to the caller for saved controller words in the companion.
 u32 length_of(const char* s) {
     u32 n = 0;
     while (s[n]) ++n;
     return n;
 }
 
-// A small reader for companions any writer made: the span [at, to) of a value.
+/// A small reader for companions any writer made: the span [at, to) of a value.
 struct Reader {
+    /// Extent of the active range.
     u32 length;
+    /// @brief Resolve space for saved controller words in the companion.
+    /// @param i Zero-based iteration position.
+    /// @return Space in the representation used by saved controller words in the companion.
     u32 space(u32 i) const {
         while (i < length && (project_text[i] == ' ' || project_text[i] == '\n' || project_text[i] == '\r' || project_text[i] == '\t')) ++i;
         return i;
     }
-    // The end of the value at i, or 0 when it is malformed.
+    /// @brief The end of the value at i, or 0 when it is malformed.
+    /// @param i Zero-based iteration position.
+    /// @return End with an explicit zero fallback.
     u32 end(u32 i) const {
         if (i >= length) return 0;
         if (project_text[i] == '"') {
@@ -120,6 +160,11 @@ struct Reader {
             ++i;
         return i;
     }
+    /// @brief Check the is condition for saved controller words in the companion.
+    /// @param at Current position within the bounded range.
+    /// @param to Target position for the transfer.
+    /// @param key Key associated with the event.
+    /// @return Whether the is check succeeded.
     bool is(u32 at, u32 to, const char* key) const {
         if (to - at < 2 || project_text[at] != '"') return false;
         u32 i = at + 1;
@@ -127,7 +172,13 @@ struct Reader {
             if (project_text[i] != *key) return false;
         return !*key && i == to - 1;
     }
-    // The member `key` of the object [object, object_end): its value's span.
+    /// @brief The member key of the object [object, object_end): its value's span.
+    /// @param object Borrowed object supplied by the current stock callback.
+    /// @param object_end First byte beyond the supplied object.
+    /// @param key Key associated with the event.
+    /// @param at Current position within the bounded range.
+    /// @param to Target position for the transfer.
+    /// @return False if `colon >= object_end || project_text[colon] != ':'` or a subsequent check fails.
     bool member(u32 object, u32 object_end, const char* key, u32& at, u32& to) const {
         if (object >= object_end || project_text[object] != '{') return false;
         for (u32 i = space(object + 1); i < object_end && project_text[i] == '"';) {
@@ -147,6 +198,11 @@ struct Reader {
         }
         return false;
     }
+    /// @brief Assignment in the current firmware layout.
+    /// @param at Current position within the bounded range.
+    /// @param to Target position for the transfer.
+    /// @param v Working value updated in place.
+    /// @return False if `at >= to` or a subsequent check fails.
     bool number(u32 at, u32 to, u32& v) const {
         v = 0;
         if (at >= to) return false;
@@ -156,6 +212,11 @@ struct Reader {
         }
         return true;
     }
+    /// @brief Check the hex condition for saved controller words in the companion.
+    /// @param at Current position within the bounded range.
+    /// @param to Target position for the transfer.
+    /// @param v Working value updated in place.
+    /// @return Whether the hex check succeeded.
     bool hex(u32 at, u32 to, u32& v) const {
         v = 0;
         if (to - at != 10 || project_text[at] != '"') return false;
@@ -167,7 +228,11 @@ struct Reader {
         }
         return true;
     }
-    // A base64 string into kept: its byte count, or 0.
+    /// @brief A base64 string into kept: its byte count, or 0.
+    /// @param at Current position within the bounded range.
+    /// @param to Target position for the transfer.
+    /// @param capacity Upper bound on writable elements.
+    /// @return Base64 with an explicit zero fallback.
     u32 base64(u32 at, u32 to, u32 capacity) const {
         if (to - at < 2 || project_text[at] != '"' || (to - at - 2) % 4) return 0;
         u32 count = 0;
@@ -191,8 +256,13 @@ struct Reader {
     }
 };
 
-// The companion's "open-xy.control" object, when the companion matches the
-// project's bytes.
+/// @brief The companion's "open-xy.control" object, when the companion matches the project's bytes.
+/// @param r Read-only reader borrowed for this call.
+/// @param bytes Extent in bytes.
+/// @param crc Running checksum of the serialized payload.
+/// @param at Current position within the bounded range.
+/// @param to Target position for the transfer.
+/// @return Whether the kept section check succeeded.
 bool kept_section(const Reader& r, u32 bytes, u32 crc, u32& at, u32& to) {
     const u32 root = r.space(0), root_end = r.end(root);
     u32 a, b, c, d, v;
@@ -208,19 +278,23 @@ bool kept_section(const Reader& r, u32 bytes, u32 crc, u32& at, u32& to) {
     return true;
 }
 
-// Track and pattern indices in decimal: the keys of the "aux" object and of
-// each track's object in it.
+/// Track and pattern indices in decimal: the keys of the "aux" object and of each track's object in it.
 const char* const kAuxKeys[opxy::control::all_tracks] = {
     "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"};
-const u32 kAuxControls = 8, kAuxPatterns = 16;
-// Whether machine ID `a` sorts before `b`, byte by byte.
+const u32 kAuxControls = 8, /**< Profile constant for aux controls in saved controller words in the companion. */
+    kAuxPatterns = 16; /**< Profile constant for aux patterns in saved controller words in the companion. */
+/// @brief Whether machine ID a sorts before b, byte by byte.
+/// @param a,b Character range supplied by the caller.
+/// @return Whether the before check succeeded.
 bool before(const char* a, const char* b) {
     while (*a && *a == *b) ++a, ++b;
     return static_cast<unsigned char>(*a) < static_cast<unsigned char>(*b);
 }
-// Indices 0..15 as their keys sort, as strings.
+/// Indices 0..15 as their keys sort, as strings.
 const u32 kKeyOrder[] = {0, 1, 10, 11, 12, 13, 14, 15, 2, 3, 4, 5, 6, 7, 8, 9};
 
+/// @brief Load kept during saved controller words in the companion.
+/// @param path Storage path valid for this operation.
 void load_kept(const char* path) {
     sdk_control_forget();
     bool keeping = false;
@@ -267,8 +341,8 @@ void load_kept(const char* path) {
     }
 }
 
-// After a new project: every machine that keeps data gets nothing back, and
-// every aux track has its stock role.
+/// @brief After a new project: every machine that keeps data gets nothing back, and every aux track has its
+///     stock role.
 void forget_kept() {
     sdk_control_forget();
     for (u32 i = 0; i < sdk_control_machine_count; ++i) {
@@ -285,6 +359,9 @@ void forget_kept() {
 // for each pattern a machine holds, by pattern index, and what each track
 // control machine keeps, by machine ID, in the canonical form
 // (docs/projects.md): keys sorted, two-space indentation.
+/// @brief Serialize retained auxiliary controls into the project companion.
+/// @param file Open stream owned by the caller.
+/// @return Value of `held + listed` on completion.
 extern "C" u32 sdk_control_kept_write(void* file) {
     Stream out(static_cast<kept_files::File*>(file));
     u32 held = 0, listed = 0;
@@ -339,10 +416,16 @@ extern "C" u32 sdk_control_kept_write(void* file) {
     return held + listed;
 }
 
-// From the companion's load hook, after a read that succeeded, before stock makes the
-// project pending.
+/// @brief From the companion's load hook, after a read that succeeded, before stock makes the project
+///     pending.
+/// @param path Storage path valid for this operation.
 void sdk_control_kept_load(const char* path) { load_kept(path); }
 
+/// @brief Clear retained machine assignments before initializing a new project.
+/// @param a Left operand.
+/// @param b Right operand.
+/// @param c Character or code from the current record.
+/// @return Stock clear result, preserved across extension cleanup.
 u32 sdk_project_clear(u32 a, u32 b, u32 c) {
     const bool cleared = !opxy::platform::word(kProjectLoading);
     const u32 result = stock<u32(u32, u32, u32)>(0x8d588114)(a, b, c);
@@ -350,6 +433,11 @@ u32 sdk_project_clear(u32 a, u32 b, u32 c) {
     return result;
 }
 
+/// @brief Reset per-key randomization during project initialization.
+/// @param a Left operand.
+/// @param b Right operand.
+/// @param c Character or code from the current record.
+/// @return Stock clear result, preserved across extension cleanup.
 u32 sdk_project_clear_random(u32 a, u32 b, u32 c) {
     const bool cleared = !opxy::platform::word(kProjectLoading);
     const u32 result = stock<u32(u32, u32, u32)>(0x8d588988)(a, b, c);

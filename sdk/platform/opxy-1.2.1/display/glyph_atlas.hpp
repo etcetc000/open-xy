@@ -1,19 +1,37 @@
+/// @file
+
 // XY 1.2.1 path vector ownership: authenticated constructor/grow/destructor.
 // Own parsed destination allocations; never substitute or share begin/capacity.
 #pragma once
 #include "screen.hpp"
 #include "path_geometry.hpp"
 namespace opxy { namespace screen { namespace { namespace glyph_detail {
-const u32 capacity = 16, parts = 2;
+const u32 capacity = 16, /**< Maximum number of elements available before an overflow. */
+    parts = 2; /**< Independently stored sections of the project. */
+/// @brief Check the vector valid condition for retained artwork rendering.
+/// @param v Read-only vector borrowed for this call.
+/// @param minimum,maximum Observed bound for the current measurement window.
+/// @return Whether the vector valid check succeeded.
 inline bool vector_valid(const Vector& v, u32 minimum, u32 maximum) {
     return v.begin && !(v.begin & 3) && v.end >= v.begin && v.capacity >= v.end &&
         (v.end-v.begin)%32 == 0 && (v.capacity-v.begin)%32 == 0 &&
         v.capacity-v.begin <= 128*32 && v.end-v.begin >= minimum*32 && v.end-v.begin <= maximum*32;
 }
+/// @brief Check the overlap condition for retained artwork rendering.
+/// @param a,b Read-only vector borrowed for this call.
+/// @return True when `a.begin < b.capacity && b.begin < a.capacity`.
 inline bool overlap(const Vector& a, const Vector& b) {
     return a.begin < b.capacity && b.begin < a.capacity;
 }
+/// @brief Check the coordinate condition for retained artwork rendering.
+/// @param value Source value in the caller's representation.
+/// @return True when `value >= -8192*1024 && value <= 8192*1024`.
 inline bool coordinate(i32 value) { return value >= -8192*1024 && value <= 8192*1024; }
+/// @brief Copy source during retained artwork rendering.
+/// @param out Live path command used by retained artwork rendering.
+/// @param in Read-only path command borrowed for this call.
+/// @param count Number of valid elements.
+/// @return False if `!coordinate(s.x) || !coordinate(s.y)` or a subsequent check fails.
 inline bool copy_source(PathCommand* out, const PathCommand* in, u32 count) {
     bool closed = true;
     for (u32 i=0; i<count; ++i) {
@@ -32,18 +50,34 @@ inline bool copy_source(PathCommand* out, const PathCommand* in, u32 count) {
     }
     return true;
 }
+/// Persistent bookkeeping for this instance.
 template <u32 N,u32 D> struct State {
+    /// Fixed storage for definitions in retained artwork rendering.
     PathCommand definitions[D][2][16];
+    /// Fixed storage for counts in retained artwork rendering.
     u32 counts[D][2];
+    /// Fixed storage for buffers in retained artwork rendering.
     Vector buffers[N][2];
+    /// Current destination chosen by the GUI.
     u32 selected[N];
+    /// The producer has completed its update.
     u32 ready;
 };
+/// Controlled access to a stock record through this profile.
 struct Access {
+    /// @brief Read-only input to the current transfer.
+    /// @param base Live base used by retained artwork rendering.
+    /// @param id Identifier used to resolve the registered entry.
+    /// @return Pointer into the storage used for retained artwork rendering.
     static PathNode* source(Base* base,const char* id) { return path_node(find(base,id)); }
+    /// @brief Handle changed during retained artwork rendering.
+    /// @param node Live path node used by retained artwork rendering.
     static void changed(PathNode* node) { invalidate(node); }
 };
+/// Connects authored identifiers to the stock objects available in this layout.
 template<class F,u32 N=F::glyph_count,class A=Access> struct Binder {
+    /// @brief Establish the initial state for retained artwork rendering.
+    /// @param o Live object used by retained artwork rendering.
     template<class Machine,class Object> static void init(Object* o) {
         State<N,F::glyph_definition_count>& state=o->glyph_state;
         state.ready=0;
@@ -71,6 +105,10 @@ template<class F,u32 N=F::glyph_count,class A=Access> struct Binder {
         for (u32 i=0;i<N;++i) state.selected[i]=0xffffffffu;
         state.ready=1;
     }
+    /// @brief Advance retained artwork rendering for one service pass.
+    /// @param o Live object used by retained artwork rendering.
+    /// @param frame Read-only f borrowed for this call.
+    /// @return False if `!state.ready` or a subsequent check fails.
     template<class Object> static bool apply(Object* o,const F& frame) {
         State<N,F::glyph_definition_count>& state=o->glyph_state;
         if (!state.ready) return false;
@@ -99,8 +137,12 @@ template<class F,u32 N=F::glyph_count,class A=Access> struct Binder {
         return true;
     }
 };
+/// Connects authored identifiers to the stock objects available in this layout.
 template<class F,class A> struct Binder<F,0,A> {
+    /// @brief Establish the initial state for retained artwork rendering.
     template<class Machine,class Object> static void init(Object*) {}
+    /// @brief Advance retained artwork rendering for one service pass.
+    /// @return Always true in this implementation.
     template<class Object> static bool apply(Object*,const F&) { return true; }
 };
 }}}}

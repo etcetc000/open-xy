@@ -1,20 +1,30 @@
+/// @file
+
 #pragma once
 #include <opxy/detail/abi/device_identity.hpp>
 
 namespace opxy {
 namespace detail {
 namespace device_identity_detail {
-// mode 0: preview_device_identity; 1: bytes; 2: unknown.
+/// Mode 0: preview_device_identity; 1: bytes; 2: unknown.
 struct Preview {
+    /// Size of the payload in bytes.
     u8 bytes[device_identity_bytes];
+    /// Active encoding or dispatch policy.
     u32 mode;
 };
+/// @brief Resolve preview for publication of the boot identity.
+/// @return Reference into the active publication of the boot identity state.
 inline Preview& preview()
 {
     static Preview value = {};
     return value;
 }
 } // namespace device_identity_detail
+/// @brief Check the device identity condition for publication of the boot identity.
+/// @param output Caller-owned destination.
+/// @param size Extent of the supplied storage.
+/// @return False if `value.mode == 2` or a subsequent check fails.
 static inline bool device_identity(u8* output, u32 size)
 {
     const device_identity_detail::Preview& value = device_identity_detail::preview();

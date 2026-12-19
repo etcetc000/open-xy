@@ -1,3 +1,5 @@
+/// @file
+
 // Explicit diagnostic command only; no callbacks added to the audio path. The runs
 // come from the selected machines' records (machine_record.hpp), in their order; a
 // profiling build's mixed workload (benchmark_mix.hpp) comes last.
@@ -12,12 +14,20 @@ void sdk_benchmark_run() __asm__("sdk_benchmark_run");
 // While set, the synth whose engine ID is sdk_benchmark_engine renders with these
 // controls (voice.cpp.in); other machines' voices keep their own. The diagnostic runs
 // with playback stopped (docs/profiling.md), so no track of that synth is sounding.
+/// @return Linker-supplied address for on-device block measurements.
 const i32* volatile sdk_benchmark_parameters __asm__("sdk_benchmark_parameters") = nullptr;
+/// @return Linker-supplied address for on-device block measurements.
 const char* volatile sdk_benchmark_engine __asm__("sdk_benchmark_engine") = nullptr;
 }
 
 namespace {
-struct Test { u32 engine; const char* name; u32 setup; u32 parameter; };
+/// Benchmark workload with an explicit voice and settings selection.
+struct Test {
+    u32 engine; /**< Firmware machine number in the current selection. */
+    const char* name; /**< Display string borrowed from the registration record. */
+    u32 setup; /**< Preparation performed before measurement. */
+    u32 parameter; /**< Slot within the saved bank. */
+};
 using opxy::benchmark::Run;
 using opxy::benchmark::Setting;
 using opxy::platform::MachineRecord;
@@ -25,12 +35,21 @@ using opxy::platform::MachineRecord;
 // setting, each control in turn through its positions with the others at their defaults
 // (tooling/benchmark.py sweep), then one with every control at the position that ran
 // heaviest. A record without defaults has no settings.
+/// @brief Record the current record for on-device block measurements.
+/// @param i Zero-based iteration position.
+/// @return Reference into the active on-device block measurements state.
 const MachineRecord& record(u32 i) { return *sdk_machine_records[i]; }
 // The whole-voice timing record (metric 5) a stock run leaves behind until the next
 // one clears it: total cycles (high and low words) over the blocks it timed. Its
 // average per block is what the run's report encodes, so the host ranks the same way.
 // Stock's timing record for a metric: words 4-10 hold maximum, minimum, total and blocks.
+/// @brief The whole-voice timing record (metric 5) a stock run leaves behind until the next one clears it:
+///     total cycles (high and low words) over the blocks it timed.
+/// @param metric Requested measurement for the readout.
+/// @return The encoded result `at<volatile u32>(0x08034f3c + 0x2c * metric)`.
 volatile u32* timing_record(u32 metric) { return at<volatile u32>(0x08034f3c + 0x2c * metric); }
+/// @brief Resolve whole voice average for on-device block measurements.
+/// @return Whole voice average with an explicit zero fallback.
 u32 whole_voice_average() {
     volatile u32* record = timing_record(5);
     const u32 count = record[10];
@@ -41,6 +60,10 @@ u32 whole_voice_average() {
 // 0x8d57c848: stock benchmark-one(controller, record, index, total).
 // It sets knobs 0..3 to midpoint, holds note 60/velocity 127 for 1000
 // 64-sample blocks, releases for 500, and emits one 120-byte report.
+/// @brief 0x8d57c848: stock benchmark-one(controller, record, index, total).
+/// @param test Read-only test borrowed for this call.
+/// @param index Zero-based position in the selected table.
+/// @param total Number of elements accounted for by this operation.
 void run(const Test* test, u32 index, u32 total) {
     stock<void(void*, const Test*, u32, u32)>(0x8d57c848)(static_cast<void*>(stock_audio_engine), test, index, total);  // the engine: a data symbol (stock.hpp)
 }
@@ -60,6 +83,9 @@ void sdk_l2_data_return(u32 base) __asm__("sdk_l2_data_return");
 namespace { u32 l2_armed; }
 #endif
 namespace opxy { namespace benchmark {
+/// @brief Allocate the current record for on-device block measurements.
+/// @param bytes Extent in bytes.
+/// @return Borrowed pointer, null if no matching record is available.
 void* allocate(u32 bytes) {
     if (!bytes || bytes > 4u * 1024u * 1024u) return nullptr;
 #ifdef OPXY_L2_DATA
@@ -75,6 +101,8 @@ void* allocate(u32 bytes) {
     stock<void(u32, u32, u32, u32)>(0x8c03e9c8)(word(heap), 0, 0, 0);
     return block;
 }
+/// @brief Release the current record for on-device block measurements.
+/// @param block Storage for this processing interval.
 void release(void* block) {
 #ifdef OPXY_L2_DATA
     namespace dd = opxy::platform::l2_loader::data;
@@ -108,6 +136,8 @@ static void data_status() {
 // Existing diagnostics own these local timing records during command 0xc8.
 // Publish the isolated callback at its declared metric; never label it as a
 // whole stock voice. An inactive/failed fixture emits zero and the host refuses it.
+/// @brief Existing diagnostics own these local timing records during command 0xc8.
+/// @param machine Read-only run borrowed for this call.
 static void callback_report(const Run& machine) {
 #ifdef OPXY_L2_DATA
     for (u32 k = 0; k < sdk_l2_effects.count; ++k)
@@ -135,6 +165,7 @@ static void callback_report(const Run& machine) {
 #include "benchmark_mix.hpp"
 #endif
 
+/// @brief Execute the selected benchmark with its declared voice count.
 void sdk_benchmark_run() {
     u32 total = 9;
     for (u32 r = 0; r < sdk_machine_record_count; ++r) {

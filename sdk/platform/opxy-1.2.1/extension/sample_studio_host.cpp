@@ -1,3 +1,5 @@
+/// @file
+
 // Sample Studio's capability, main board (opxy/sample_studio.hpp, docs/extensions/sample-studio.md): the
 // library controller's and browser screen's entry branches (sample_studio_hooks.s) handed to the
 // extension's editor, and the services it uses, each a stock call or global of OS 1.2.1.
@@ -10,9 +12,17 @@
 #include "stock.hpp"
 #include "stock_sample.hpp"
 
+/// Local name for `__INT32_TYPE__` in the sample library on the main board.
 using opxy::i32;
+/// Local name for `__UINT32_TYPE__` in the sample library on the main board.
 using opxy::u32;
+/// @brief Resolve byte for the sample library on the main board.
+/// @param address Profile-specific location of the target.
+/// @return Byte in the representation used by the sample library on the main board.
 using opxy::platform::byte;
+/// @brief Resolve stock for the sample library on the main board.
+/// @param address Profile-specific location of the target.
+/// @return Pointer into the storage used for the sample library on the main board.
 using opxy::platform::stock;
 using opxy::platform::word;
 namespace studio = opxy::studio;
@@ -23,35 +33,53 @@ u32 sdk_sample_studio_shift_press(unsigned char* controller, const u32* event) _
 u32 sdk_sample_studio_release(unsigned char* controller, u32 key) __asm__("sdk_sample_studio_release");
 void sdk_sample_studio_turn(unsigned char* controller, u32 position, const i32* event) __asm__("sdk_sample_studio_turn");
 void sdk_sample_studio_frame(void* screen, i32 elapsed) __asm__("sdk_sample_studio_frame");
+/// @brief Delegate press to the original sample studio implementation.
+/// @return Whether the gesture was handled by this path.
 u32 sdk_sample_studio_stock_press(unsigned char*, const u32*) __asm__("sdk_sample_studio_stock_press");
+/// @brief Delegate shift press to the original sample studio implementation.
+/// @return Whether the gesture was handled by this path.
 u32 sdk_sample_studio_stock_shift_press(unsigned char*, const u32*) __asm__("sdk_sample_studio_stock_shift_press");
+/// @brief Delegate release to the original sample studio implementation.
+/// @return Result of the original key release handler.
 u32 sdk_sample_studio_stock_release(unsigned char*, u32) __asm__("sdk_sample_studio_stock_release");
+/// @brief Delegate turn to the original sample studio implementation.
 void sdk_sample_studio_stock_turn(unsigned char*, u32, const i32*) __asm__("sdk_sample_studio_stock_turn");
+/// @brief Delegate frame to the original sample studio implementation.
 void sdk_sample_studio_stock_frame(void*, i32) __asm__("sdk_sample_studio_stock_frame");
-// The extension's editor (generated beside its object, tooling/extensions.py).
+/// @brief The extension's editor (generated beside its object, tooling/extensions.py).
+/// @return Pointer into the storage used for the sample library on the main board.
 const opxy::studio::Editor* sdk_sample_studio_editor() __asm__("sdk_sample_studio_editor");
 u32 sdk_sample_cache_stock_hash(const char*) __asm__("sdk_sample_cache_stock_hash");
+/// @brief Return the worker's reference to the stock sample manager.
 void sdk_sample_cache_sample_release(u32) __asm__("sdk_sample_cache_sample_release");
-// The engine the sample pages treat a track as (drum_controls_stock.cpp): an owned page-2 or page-7
-// machine counts as the sampler or multisampler.
+/// @brief The engine the sample pages treat a track as (drum_controls_stock.cpp): an owned page-2 or page-7
+///     machine counts as the sampler or multisampler.
+/// @return Layout identifier for this selection.
 u32 sdk_sample_ui_engine(u32) __asm__("sdk_sample_ui_engine");
 }
 
 namespace {
 // The library controller: its object, the renaming and delete-prompt flags in it,
 // and the controller stack (five pointers, the count at +0x14), whose top is the library while it shows.
-const u32 kLibrary = 0x0801f2fc, kRenaming = kLibrary + 0x50, kDeletePrompt = kLibrary + 0x5c;
-const u32 kStack = 0x0801ed24, kStackCount = 0x14;
-// Stock's region table counter, bumped before the table goes to the voices (8d58938c), as its slicer does.
+const u32 kLibrary = 0x0801f2fc, /**< Stock address for library in this firmware profile. */
+    kRenaming = kLibrary + 0x50, /**< Profile constant for renaming in the sample library on the main board. */
+    kDeletePrompt = kLibrary + 0x5c; /**< Profile constant for delete prompt in the sample library on the main board. */
+const u32 kStack = 0x0801ed24, /**< Stock address for stack in this firmware profile. */
+    kStackCount = 0x14; /**< Profile layout value for stack count in the sample library on the main board. */
+/// Stock's region table counter, bumped before the table goes to the voices (8d58938c), as its slicer does.
 const u32 kRegionChanges = 0x840a0530;
-// Stock's "samples changed" byte: its refresh (8d593594) gathers the keys' files and clears it.
+/// Stock's "samples changed" byte: its refresh (8d593594) gathers the keys' files and clears it.
 const u32 kSamplesChanged = 0x840a052d;
-// The selected track's held notes, one byte a note (non-zero while held).
+/// The selected track's held notes, one byte a note (non-zero while held).
 const u32 kNoteMap = 0x86bda258;
 // Stock's sample cache: the manager (its lock at +4), the map and a node's fields.
-const u32 kSampleManager = 0x84048894, kCacheMap = 0x08039f24;
-const u32 kNodeObject = 0x14, kNodeCount = 0x18, kNodeUnwanted = 0x1c, kNodeLoaded = 0x1d;
-// Stock's heap (mutex, mspace).
+const u32 kSampleManager = 0x84048894, /**< Stock address for sample manager in this firmware profile. */
+    kCacheMap = 0x08039f24; /**< Stock address for cache map in this firmware profile. */
+const u32 kNodeObject = 0x14, /**< Profile layout value for node object in the sample library on the main board. */
+    kNodeCount = 0x18, /**< Profile layout value for node count in the sample library on the main board. */
+    kNodeUnwanted = 0x1c, /**< Profile layout value for node unwanted in the sample library on the main board. */
+    kNodeLoaded = 0x1d; /**< Profile layout value for node loaded in the sample library on the main board. */
+/// Stock's heap (mutex, mspace).
 const u32 kHeap = 0x08036aa4;
 }  // namespace
 
@@ -112,6 +140,7 @@ void* allocate(u32 bytes) {
 }
 void release(void* block) { stock<void(void*)>(0x8d4d2910)(block); }
 namespace {
+/// Fixed storage for popup text in the sample library on the main board.
 char popup_text[32];
 }
 void popup(const char* text) {
@@ -138,14 +167,19 @@ bool shift_held() { return opxy::platform::shift_held(); }
 u32 project_bpm_x10() { return opxy::platform::project_bpm_x10(); }
 u32 track_engine(u32 track) { return opxy::platform::track_engine(track); }
 namespace {
-// Stock's string: the text inline at +4 up to 15 characters, else a pointer there; size, capacity.
+/// Stock's string: the text inline at +4 up to 15 characters, else a pointer there; size, capacity.
 struct StockString {
+    /// Retained head for the sample library on the main board.
     u32 head;
+    /// Shared storage for the sample library on the main board.
     union {
+        /// Displayed character storage.
         char text[16];
+        /// Storage for the current payload.
         char* data;
     };
-    u32 size, capacity;
+    u32 size, /**< Extent of the supplied storage. */
+        capacity; /**< Maximum number of elements available before an overflow. */
 };
 static_assert(sizeof(StockString) == 0x1c, "stock's string: the text at +4, its capacity at +0x18");
 }
@@ -260,20 +294,34 @@ void send(u32 channel, i32 value) {
 
 // ---------------------------------------------------------------- the surface
 namespace {
+/// Local name for `opxy::screen::RetainedDrawing< studio::Surface >` in the sample library on the main
+///     board.
 using Renderer = opxy::screen::RetainedDrawing<studio::Surface>;
+/// Stock object prefix used by the adapter. Field order is part of the ABI.
 using Object = Renderer::Object;
+/// Borrowed stock object valid during this callback.
 Object object;
-bool constructed, bound;
+bool constructed, /**< Tracks whether constructed applies during the sample library on the main board. */
+    bound; /**< Tracks whether bound applies during the sample library on the main board. */
 // Set for the frames the library draws: the surface draws in those only, so the browser screen's
 // other browsers stay stock's whatever the editor does in their frames.
+/// Latest GUI frame seen by the editor.
 bool library_frame;
+/// Ids bound to the current artwork.
 const char* const* bound_ids;
-u32 bound_paths, bound_nodes, bound_texts, bound_palette;
-// The artwork's IDs in the renderer's order, unbound slots past each part's count.
+u32 bound_paths, /**< Paths bound to the current artwork. */
+    bound_nodes, /**< Nodes bound to the current artwork. */
+    bound_texts, /**< Texts bound to the current artwork. */
+    bound_palette; /**< Palette bound to the current artwork. */
+/// The artwork's IDs in the renderer's order, unbound slots past each part's count.
 const char* ids[studio::surface_nodes + studio::surface_texts + studio::surface_palette];
+/// No selection or assignment.
 const char kNone[] = "";
+/// Profile constant for asset in the sample library on the main board.
 const char kAsset[] = "sample_studio.svg";
 
+/// @brief Establish the initial state for the sample library on the main board.
+/// @param o Live object used by the sample library on the main board.
 void init(Object* o) {
     opxy::screen::clear(o);
     if (!o->base.svg || !bound_ids) return;
@@ -285,13 +333,18 @@ void init(Object* o) {
             i < bound_palette ? bound_ids[bound_nodes + bound_texts + i] : kNone;
     Renderer::bind(o, ids);
 }
+/// @brief Handle unused frame during the sample library on the main board.
 void unused_frame(Object*, i32) {}
+/// Dispatch table associated with this engine.
 const opxy::screen::VTable<Renderer> methods = {&opxy::screen::destroy<Object>, &opxy::screen::destroy<Object>,
                                                reinterpret_cast<const void*>(0x8d51fcd4), unused_frame, init,
                                                reinterpret_cast<const void*>(0x8c0867f0)};
+/// @brief Resolve editor for the sample library on the main board.
+/// @return Pointer into the storage used for the sample library on the main board.
 const studio::Editor* editor() { return sdk_sample_studio_editor(); }
-// The library's keys and turns go to the editor only while the library is on top, as its methods
-// only run then; anything else is stock's, unchanged.
+/// @brief The library's keys and turns go to the editor only while the library is on top, as its methods
+///     only run then; anything else is stock's, unchanged.
+/// @return The encoded result `studio::library_on_top() ? editor() : nullptr`.
 const studio::Editor* keys_editor() { return studio::library_on_top() ? editor() : nullptr; }
 }  // namespace
 
@@ -329,6 +382,9 @@ namespace {
 // draw::valid for the slots the artwork bound. The Surface is fixed at its capacities and an
 // editor binds fewer; its unbound slots stay zero, which draw::valid refuses (no path key, no
 // scale), so the check and the apply both stop at the bound counts.
+/// @brief Draw::valid for the slots the artwork bound.
+/// @param frame Read-only surface borrowed for this call.
+/// @return False if `!frame.paths[p].key` or a subsequent check fails.
 bool bound_valid(const studio::Surface& frame) {
     using namespace opxy::draw;
     for (u32 p = 0; p < bound_paths; ++p) {
@@ -352,6 +408,7 @@ bool bound_valid(const studio::Surface& frame) {
         if (!terminated(frame.header[i], header_capacity)) return false;
     return true;
 }
+/// Tracks whether refusal said applies during the sample library on the main board.
 bool refusal_said;
 }  // namespace
 
@@ -381,29 +438,48 @@ void surface_blank() {
 // The library controller's methods see every key and encoder while the library is on top:
 // press (ctl, event) with event[0] the key, Shift press likewise, release (ctl, key), turn (ctl,
 // position, event) with event[1] the detents. Returning 1 keeps the key from the global handlers.
+/// @brief Dispatch a library key transition before invoking the stock fallback.
+/// @param controller Active controller borrowed from stock.
+/// @param event Incoming event borrowed until return.
+/// @return Whether the gesture was handled by this path.
 u32 sdk_sample_studio_press(unsigned char* controller, const u32* event) {
     const studio::Editor* e = keys_editor();
     if (event && e && e->press(event[0], false)) return 1;
     return sdk_sample_studio_stock_press(controller, event);
 }
+/// @brief Dispatch a library key transition before invoking the stock fallback.
+/// @param controller Active controller borrowed from stock.
+/// @param event Incoming event borrowed until return.
+/// @return Whether the gesture was handled by this path.
 u32 sdk_sample_studio_shift_press(unsigned char* controller, const u32* event) {
     const studio::Editor* e = keys_editor();
     if (event && e && e->press(event[0], true)) return 1;
     return sdk_sample_studio_stock_shift_press(controller, event);
 }
+/// @brief Dispatch a library key transition before invoking the stock fallback.
+/// @param controller Active controller borrowed from stock.
+/// @param key Key associated with the event.
+/// @return One if Studio consumed the release, otherwise the stock result.
 u32 sdk_sample_studio_release(unsigned char* controller, u32 key) {
     const studio::Editor* e = keys_editor();
     if (e && e->release(key)) return 1;
     return sdk_sample_studio_stock_release(controller, key);
 }
+/// @brief Offer a library encoder gesture to the editor.
+/// @param controller Active controller borrowed from stock.
+/// @param position Offset in the current sequence.
+/// @param event Incoming event borrowed until return.
 void sdk_sample_studio_turn(unsigned char* controller, u32 position, const i32* event) {
     const studio::Editor* e = keys_editor();
     if (event && e && e->turn(position, event[1])) return;   // the editor takes what it owns, any position
     sdk_sample_studio_stock_turn(controller, position, event);
 }
 namespace {
+/// Reference to frame screen used by the sample library on the main board.
 void* frame_screen;
+/// Retained frame elapsed for the sample library on the main board.
 i32 frame_elapsed;
+/// Original firmware drawn preserved by the adapter.
 bool stock_drawn;
 }
 void opxy::studio::stock_frame() {
@@ -411,6 +487,9 @@ void opxy::studio::stock_frame() {
     stock_drawn = true;
     sdk_sample_studio_stock_frame(frame_screen, frame_elapsed);
 }
+/// @brief Offer the library frame to the registered sample editor.
+/// @param screen Visible page binding.
+/// @param elapsed Time since the previous update.
 void sdk_sample_studio_frame(void* screen, i32 elapsed) {
     // The hook is on the browser screen stock's other browsers share. The editor hears every frame,
     // so it learns at once when the library has left (and closes, as on leaving); but only the

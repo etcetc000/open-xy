@@ -1,4 +1,6 @@
-// The track filter (M3) on a synthesis kit's voices (SDK 1.10). Stock builds a
+/// @file
+
+// The track filter (M3) on a synthesis kit's voices. Stock builds a
 // filter object for each voice index and runs it on every synth voice, but
 // never for a kit voice: its drum renderer (8d51b274) has no filter stage. The
 // kit adapter (drum_voice.cpp.in) runs stock's own object at the point stock's
@@ -26,25 +28,38 @@
 #include <opxy/audio.hpp>
 
 namespace opxy { namespace platform {
+/// Profile constant for drum filter tracks in the drum voice filter.
 const u32 kDrumFilterTracks = 16;
-const u32 kDrumFilterPool = 128;           // the factories construct only below this index
-const u32 kDrumFilterNone = 0xffffffffu;   // no filter built, or the track's M3 off
+/// The factories construct only below this index.
+const u32 kDrumFilterPool = 128;
+/// No filter built, or the track's M3 off.
+const u32 kDrumFilterNone = 0xffffffffu;
+/// Profile constant for drum filter headroom in the drum voice filter.
 const u32 kDrumFilterHeadroom = 3;
-const u32 kDrumFilterLadder = 16;          // the costliest type (stock's 4-pole core 11a0a220)
-// Stock's object methods: process(object, block, record, key, envelope) and reset(object, 0).
+/// The costliest type (stock's 4-pole core 11a0a220).
+const u32 kDrumFilterLadder = 16;
+/// Stock's object methods: process(object, block, record, key, envelope) and reset(object, 0).
 typedef void (*DrumFilterProcess)(void*, i32*, const i32*, i32, i32);
+/// Local name for `void(*)` in the drum voice filter.
 typedef void (*DrumFilterReset)(void*, u32);
+/// Local name for `u32(*)` in the drum voice filter.
 typedef u32 (*DrumFilterFactory)(u32 type, void** object, u32 index, u32 track);
-const u32 kDrumFilterMono = 2, kDrumFilterResetMethod = 5;   // method-table entries +0x8, +0x14
+const u32 kDrumFilterMono = 2, /**< Profile constant for drum filter mono in the drum voice filter. */
+    kDrumFilterResetMethod = 5; /**< Profile constant for drum filter reset method in the drum voice filter. */   // method-table entries +0x8, +0x14
 
-// The key stock passes a voice's filter: its note scaled to about note / 128 of full scale.
+/// @brief The key stock passes a voice's filter: its note scaled to about note / 128 of full scale.
+/// @param note Note involved in this transition.
+/// @return The encoded result `q31::add(static_cast<i32>(note * 0x00ffffffu), 0x007fffff)`.
 inline i32 drum_filter_key(u32 note) { return q31::add(static_cast<i32>(note * 0x00ffffffu), 0x007fffff); }
-// Counted, pointer-stepping loops, as drum_send.hpp's, file-local in every unit.
+/// @brief Counted, pointer-stepping loops, as drum_send.hpp's, file-local in every unit.
+/// @param block Live i32 *  restrict used by the drum voice filter.
 static inline __attribute__((noinline)) void drum_filter_down(i32* __restrict block) {
     for (u32 n = block_frames; n; --n, ++block) *block >>= kDrumFilterHeadroom;
 }
-// A sample back up by the headroom, saturating: Blackfin's one-instruction
-// saturating shift, as stock's own (8d51a6b4), and the same result on the host.
+/// @brief A sample back up by the headroom, saturating: Blackfin's one-instruction saturating shift, as
+///     stock's own (8d51a6b4), and the same result on the host.
+/// @param x Coordinate in the current transform.
+/// @return Drum filter raise in the representation used by the drum voice filter.
 inline i32 drum_filter_raise(i32 x) {
 #if defined(__bfin__)
     i32 result;
@@ -57,21 +72,39 @@ inline i32 drum_filter_raise(i32 x) {
 #endif
 }
 static_assert(kDrumFilterHeadroom == 3, "drum_filter_raise shifts by 3");
+/// @brief Handle drum filter up during the drum voice filter.
+/// @param block Live i32 *  restrict used by the drum voice filter.
 static inline __attribute__((noinline)) void drum_filter_up(i32* __restrict block) {
     for (u32 n = block_frames; n; --n, ++block) *block = drum_filter_raise(*block);
 }
+/// @brief Resolve drum filter method for the drum voice filter.
+/// @param object Borrowed object supplied by the current stock callback.
+/// @param entry Item in the owning registry.
+/// @return Pointer into the storage used for the drum voice filter.
 inline const void* drum_filter_method(void* object, u32 entry) {
     return (*static_cast<const void* const* const*>(object))[entry];
 }
-// A block through a built object.
+/// @brief A block through a built object.
+/// @param object Borrowed object supplied by the current stock callback.
+/// @param block Storage for this processing interval.
+/// @param record Current registration or serialized entry.
+/// @param key Key associated with the event.
+/// @param envelope Envelope settings associated with the voice.
 inline void drum_filter_run(void* object, i32* block, const i32* record, i32 key, i32 envelope) {
     drum_filter_down(block);
     reinterpret_cast<DrumFilterProcess>(const_cast<void*>(drum_filter_method(object, kDrumFilterMono)))(
         object, block, record, key, envelope);
     drum_filter_up(block);
 }
-// The object for `type`, built and reset in pool slot `index` when the type it
-// holds (`built`) is another; null for a type stock has no filter for.
+/// @brief The object for type, built and reset in pool slot index when the type it holds (built) is another;
+///     null for a type stock has no filter for.
+/// @param factory Assignment originating from the stock library.
+/// @param object Borrowed object supplied by the current stock callback.
+/// @param built Borrowed built for this call.
+/// @param type Firmware type discriminator.
+/// @param index Zero-based position in the selected table.
+/// @param track Zero-based stock track index.
+/// @return Borrowed pointer, null if no matching record is available.
 inline void* drum_filter_object(DrumFilterFactory factory, void*& object, u32& built, u32 type, u32 index, u32 track) {
     if (built != type) {
         object = nullptr;

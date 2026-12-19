@@ -1,8 +1,13 @@
+/// @file
+
 #pragma once
 #include <opxy/system/device_identity.hpp>
 
 namespace opxy {
 namespace testing {
+/// @brief Install a test identity or simulate an unavailable device.
+/// @param bytes Extent in bytes.
+/// @return Whether the set device identity check succeeded.
 static inline bool setDeviceIdentity(const u8* bytes)
 {
 #if defined(__bfin__)

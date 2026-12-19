@@ -1,3 +1,5 @@
+/// @file
+
 // Per-hit locks of a padMix kit's Shift fields (drum_locks.hpp), latched at
 // note start. GUI role: stock's sequencer copies a track's base words into its
 // live words (8d5accf8), writes the step's locks over them (8d5936c0), then
@@ -28,33 +30,55 @@
 #include "synth_controls.hpp"
 
 extern "C" {
+/// @brief Associate a played hit with its per-step overrides.
+/// @return Stock note result after resolving the pad locks.
 opxy::u32 sdk_drum_lock_note(opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u32)
     __asm__("sdk_drum_lock_note");
+/// @brief Make the completed set of drum step locks visible to playback.
+/// @return Result of publishing the locked controls to the track.
 opxy::u32 sdk_drum_lock_publish(opxy::u32, opxy::u32, opxy::u32, opxy::i32*) __asm__("sdk_drum_lock_publish");
 }
 
 namespace {
+/// Local name for `__INT32_TYPE__` in storage and recall of drum step locks.
 using opxy::i32;
+/// Local name for `__UINT32_TYPE__` in storage and recall of drum step locks.
 using opxy::u32;
+/// Local name for `__UINT8_TYPE__` in storage and recall of drum step locks.
 using opxy::u8;
 using namespace opxy::platform;
 
-// The note the builder is filling, while it is.
+/// The note the builder is filling, while it is.
 const u32 kNoTrack = 0xffffffffu;
-u32 note_track = kNoTrack, note_key, note_handle, note_line = kNoTrack;
+u32 note_track = kNoTrack, /**< Stock track index for this operation. */
+    note_key, /**< Key associated with the captured event. */
+    note_handle, /**< Reference to the note's lock data. */
+    note_line = kNoTrack; /**< Line associated with the locked note. */
+/// Reference to note kit used by storage and recall of drum step locks.
 const DrumMachine* note_kit;
 
+/// @brief Call the firmware implementation of gain through the current profile.
+/// @param db Gain expressed in decibels.
+/// @return Stock gain in the representation used by storage and recall of drum step locks.
 i32 stock_gain(i32 db) { return stock<i32(i32)>(0x8d5ad604)(db); }
 
-// The pad record the builder publishes: slot `slot` (0..23) of the track's current
-// pattern, as the region lookup 8d58926c found it (track object + 0x394c + slot * 0x80).
+/// @brief The pad record the builder publishes: slot slot (0..23) of the track's current pattern, as the
+///     region lookup 8d58926c found it (track object + 0x394c + slot * 0x80).
+/// @param track Zero-based stock track index.
+/// @param slot Slot within the owning table.
+/// @return Borrowed pointer, null if no matching record is available.
 const unsigned char* slot_record(u32 track, u32 slot) {
     const Address object = stock<Address(u32)>(0x8d587708)(track);
     return object && slot < kDrumPatternPads ? at<const unsigned char>(object + kDrumPatternPadsAt + slot * kDrumPatternPadBytes)
                                               : nullptr;
 }
 
-// A note's locks into its payload; returns the hit's send pair.
+/// @brief A note's locks into its payload; returns the hit's send pair.
+/// @param kit Read-only drum machine borrowed for this call.
+/// @param track Zero-based stock track index.
+/// @param key Key associated with the event.
+/// @param payload Borrowed message contents.
+/// @return Fold with an explicit zero fallback.
 u32 fold(const DrumMachine& kit, u32 track, u32 key, i32* payload) {
     DrumHitLocks locks;
     drum_lock_store_note(kit, note_handle, key, locks);
@@ -76,9 +100,17 @@ u32 fold(const DrumMachine& kit, u32 track, u32 key, i32* payload) {
 }
 }
 
-// 8d595b50: note start's call of the pad payload builder, for a Drumline
-// track (an owned kit's alias): project, track, key, the track's engine and
-// three of note start's own pointers, as stock passes them.
+/// @brief 8d595b50: note start's call of the pad payload builder, for a Drumline track (an owned kit's
+///     alias): project, track, key, the track's engine and three of note start's own pointers, as stock
+///     passes them.
+/// @param project Current project binding, invalidated on project change.
+/// @param track Zero-based stock track index.
+/// @param key Key associated with the event.
+/// @param engine Firmware engine assigned by this layout.
+/// @param a Left operand.
+/// @param b Right operand.
+/// @param c Character or code from the current record.
+/// @return Stock note result after resolving the pad locks.
 u32 sdk_drum_lock_note(u32 project, u32 track, u32 key, u32 engine, u32 a, u32 b, u32 c) {
     const DrumMachine* kit = track < kTracks ? sdk_drum_machine(engine) : nullptr;
     note_kit = kit && kit->pad_mix ? kit : nullptr;
@@ -93,6 +125,12 @@ u32 sdk_drum_lock_note(u32 project, u32 track, u32 key, u32 engine, u32 a, u32 b
 
 // 8d5ad776: the builder's one publication of the payload it filled. `kind` is
 // the pad's slot, as the region lookup 8d58926c gave it (8d5ad766).
+/// @brief 8d5ad776: the builder's one publication of the payload it filled.
+/// @param project Current project binding, invalidated on project change.
+/// @param track Zero-based stock track index.
+/// @param kind Record discriminator used for dispatch.
+/// @param payload Borrowed message contents.
+/// @return Result of publishing the locked controls to the track.
 u32 sdk_drum_lock_publish(u32 project, u32 track, u32 kind, i32* payload) {
     if (payload && note_kit && track == note_track) {
         stock<void(u32, u32)>(0x8d5acb9c)(project, track);
@@ -112,7 +150,7 @@ u32 sdk_drum_lock_publish(u32 project, u32 track, u32 kind, i32* payload) {
 }
 
 // The step-lock handles' client checks (lock_handles.hpp): an owned padMix kit, or a
-// synth with a Shift row (SDK 1.13), on an instrument track or as a pattern's machine,
+// synth with a Shift row, on an instrument track or as a pattern's machine,
 // or stock Drumline with a drumline_page extension (its page 2's locks).
 bool opxy::platform::step_locks::pattern_client(u32 engine) {
     const DrumMachine* kit = sdk_drum_machine(engine);

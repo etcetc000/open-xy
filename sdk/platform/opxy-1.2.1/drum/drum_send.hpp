@@ -1,8 +1,10 @@
+/// @file
+
 // Per-key sends for synthesis drum kits (resources.padMix, SDK 1.10), as a
 // Machinedrum track's own delay and reverb sends. Stock mixes a track's voices
 // into one stereo sum and scales that sum into the two send buses by the
 // track's send amounts. On a padMix kit, a key either follows the track's send
-// (TRK) or sends its own amount, 0..100 percent in 1% steps (SDK 1.15), whatever
+// (TRK) or sends its own amount, 0..100 percent in 1% steps, whatever
 // the track's send knob says:
 // - followers still go through stock's send loop at the track's send amount,
 //   which then reads a sum of the followers alone;
@@ -35,19 +37,35 @@ namespace opxy { namespace platform {
 //   so a key nobody has edited since plays exactly as before.
 // Where a key keeps its send (drum_storage.hpp drum_send_stored), and how a hit
 // carries it to the audio side (drum_send_carry), are below.
-const u32 kDrumSends = 2, kDrumSendIndexBits = 7, kDrumSendIndexMask = (1u << kDrumSendIndexBits) - 1;
-const u32 kDrumSendAmounts = 101;                     // 0..100 percent
-const u32 kDrumSendOld = kDrumSendAmounts;            // index kDrumSendOld + c is old code c
+const u32 kDrumSends = 2, /**< Profile constant for drum sends in per-pad routing to the effect sends. */
+    kDrumSendIndexBits = 7, /**< Drum send index bits reserved for per-pad routing to the effect sends. */
+    kDrumSendIndexMask = (1u << kDrumSendIndexBits) - 1; /**< Bit selection for drum send index mask in the packed record. */
+/// 0..100 percent.
+const u32 kDrumSendAmounts = 101;
+/// Index kDrumSendOld + c is old code c.
+const u32 kDrumSendOld = kDrumSendAmounts;
+/// Profile constant for drum send indices in per-pad routing to the effect sends.
 const u32 kDrumSendIndices = kDrumSendOld + 8;        // 0..108
-// The old 3-bit code of a send (SDK 1.10): 0 TRK, 1..7 the seven positions. It
+// The old 3-bit code of a send: 0 TRK, 1..7 the seven positions. It
 // stays in its place (a padMix pad word's bits 25..30, a drumline_page's send
 // parameter) as the coarse copy of a key's amount: older firmware plays it, and
 // it checks the amount's byte (drum_send_stored).
-const u32 kDrumSendShift = 25, kDrumSendCodeBits = 3, kDrumSendCodes = 8;
+const u32 kDrumSendShift = 25, /**< Profile constant for drum send shift in per-pad routing to the effect sends. */
+    kDrumSendCodeBits = 3, /**< Drum send code bits reserved for per-pad routing to the effect sends. */
+    kDrumSendCodes = 8; /**< Profile constant for drum send codes in per-pad routing to the effect sends. */
+/// @brief Resolve drum send index of code for per-pad routing to the effect sends.
+/// @param code Firmware event or status code.
+/// @return The encoded result `code & (kDrumSendCodes - 1) ? kDrumSendOld + (code & (kDrumSendCodes - 1)) :
+///     0`.
 inline u32 drum_send_index_of_code(u32 code) { return code & (kDrumSendCodes - 1) ? kDrumSendOld + (code & (kDrumSendCodes - 1)) : 0; }
+/// @brief Resolve drum send index of amount for per-pad routing to the effect sends.
+/// @param amount Signed amount applied to the selected control.
+/// @return The encoded result `1 + (amount < kDrumSendAmounts ? amount : kDrumSendAmounts - 1)`.
 inline u32 drum_send_index_of_amount(u32 amount) { return 1 + (amount < kDrumSendAmounts ? amount : kDrumSendAmounts - 1); }
-// The percent an index shows: its amount, an old code's position (0, 17, 33, 50,
-// 67, 83, 100), or -1 for TRK (and an index past 108).
+/// @brief The percent an index shows: its amount, an old code's position (0, 17, 33, 50, 67, 83, 100), or -1
+///     for TRK (and an index past 108).
+/// @param index Zero-based position in the selected table.
+/// @return Displayed percentage for the saved send index.
 inline i32 drum_send_percent(u32 index) {
     index &= kDrumSendIndexMask;
     if (index >= 1 && index <= kDrumSendAmounts) return static_cast<i32>(index - 1);
@@ -55,14 +73,21 @@ inline i32 drum_send_percent(u32 index) {
     if (index > kDrumSendOld && index < kDrumSendIndices) return static_cast<i32>((((index - kDrumSendOld - 1) * 100 + 3) * 10923) >> 16);
     return -1;
 }
-// The code nearest an amount, which a key with that amount keeps as its coarse
-// copy: 1 + round(6 amount / 100), halves up, as a multiply (exact for 0..100).
+/// @brief The code nearest an amount, which a key with that amount keeps as its coarse copy: 1 + round(6
+///     amount / 100), halves up, as a multiply (exact for 0..100).
+/// @param amount Signed amount applied to the selected control.
+/// @return Drum send shadow in the representation used by per-pad routing to the effect sends.
 inline u32 drum_send_shadow(u32 amount) {
     return 1 + (((6 * (amount < kDrumSendAmounts ? amount : kDrumSendAmounts - 1) + 50) * 1311) >> 17);
 }
 // A turn of a send: TRK below 0, then 0..100 one a step; `steps` is the turn's
 // detents times its acceleration (drum_send_steps). An old code turns from the
 // percent it shows. Returns the new index.
+/// @brief A turn of a send: TRK below 0, then 0..100 one a step; steps is the turn's detents times its
+///     acceleration (drum_send_steps).
+/// @param index Zero-based position in the selected table.
+/// @param steps Number of discrete choices in the control range.
+/// @return Whether the gesture was handled by this path.
 inline u32 drum_send_turn(u32 index, i32 steps) {
     i32 at = drum_send_percent(index) + steps;
     if (at < -1) at = -1;
@@ -73,6 +98,10 @@ inline u32 drum_send_turn(u32 index, i32 steps) {
 // detents, [2] the speed): (speed + 1) a detent, as stock's pan editor
 // accelerates (8d4d60b0), so a fast turn crosses 0..100 in a few detents and a
 // slow one moves a percent.
+/// @brief Resolve drum send steps for per-pad routing to the effect sends.
+/// @param detents Signed physical encoder steps.
+/// @param speed Control acceleration reported by stock.
+/// @return Signed change in send level for the encoder movement.
 inline i32 drum_send_steps(i32 detents, i32 speed) {
     if (detents > 127) detents = 127;
     if (detents < -127) detents = -127;
@@ -86,6 +115,10 @@ inline i32 drum_send_steps(i32 detents, i32 speed) {
 // for a kit declaring SDK 1.15 or later (`percent`), 0 TRK and the percent + 1
 // (1..101); for an older one its 3-bit code as SDK 1.10..1.14 gave it, 0 TRK and
 // 1..7, an amount as its nearest step.
+/// @brief Resolve drum send shown for per-pad routing to the effect sends.
+/// @param index Zero-based position in the selected table.
+/// @param percent Whole percentage from zero to one hundred.
+/// @return Drum send shown with an explicit zero fallback.
 inline u32 drum_send_shown(u32 index, bool percent) {
     const i32 at = drum_send_percent(index);
     if (at < 0) return 0;
@@ -95,11 +128,25 @@ inline u32 drum_send_shown(u32 index, bool percent) {
 }
 
 // Both sends of a key or a hit: FX I's index in bits 0..6, FX II's in 8..14.
-const u32 kDrumSendPairShift = 8, kDrumSendPairMask = kDrumSendIndexMask | kDrumSendIndexMask << kDrumSendPairShift;
+const u32 kDrumSendPairShift = 8, /**< Profile constant for drum send pair shift in per-pad routing to the effect sends. */
+    kDrumSendPairMask = kDrumSendIndexMask | kDrumSendIndexMask << kDrumSendPairShift; /**< Bit selection for drum send pair mask in the packed record. */
+/// @brief Resolve drum send pair for per-pad routing to the effect sends.
+/// @param fx1,fx2 Per-hit send override in the saved representation.
+/// @return The encoded result `(fx1 & kDrumSendIndexMask) | (fx2 & kDrumSendIndexMask) <<
+///     kDrumSendPairShift`.
 inline u32 drum_send_pair(u32 fx1, u32 fx2) {
     return (fx1 & kDrumSendIndexMask) | (fx2 & kDrumSendIndexMask) << kDrumSendPairShift;
 }
+/// @brief Resolve drum send index for per-pad routing to the effect sends.
+/// @param pair Related values processed together.
+/// @param send Selected effect bus.
+/// @return The encoded result `(pair >> (send ? kDrumSendPairShift : 0)) & kDrumSendIndexMask`.
 inline u32 drum_send_index(u32 pair, u32 send) { return (pair >> (send ? kDrumSendPairShift : 0)) & kDrumSendIndexMask; }
+/// @brief Resolve drum send with for per-pad routing to the effect sends.
+/// @param pair Related values processed together.
+/// @param send Selected effect bus.
+/// @param index Zero-based position in the selected table.
+/// @return Packed pair with the other send preserved.
 inline u32 drum_send_with(u32 pair, u32 send, u32 index) {
     const u32 shift = send ? kDrumSendPairShift : 0;
     return (pair & ~(kDrumSendIndexMask << shift)) | (index & kDrumSendIndexMask) << shift;
@@ -112,21 +159,31 @@ inline u32 drum_send_with(u32 pair, u32 send, u32 index) {
 // as (w >> 16) * 66 >> 15 (drum_marked_q31) and the dbox DSP as ((w >>> 8) * 66)
 // >>> 23 (11a06d62..11a06d80), so no bit below 16 moves a bin. Bits 7 and 15
 // stay the caller's (Drumline's page uses bit 7, drumline.hpp).
+/// The payload carries a hit's pair in word 0's bits 0..6 and 8..14 (the GUI's publication hook writes them
+///     for every kit and Drumline pad, drum_locks.cpp).
 const u32 kDrumSendPayload = 0;
+/// @brief Handle drum send carry during per-pad routing to the effect sends.
+/// @param payload Borrowed message contents.
+/// @param pair Related values processed together.
 inline void drum_send_carry(i32* payload, u32 pair) {
     payload[kDrumSendPayload] = static_cast<i32>((static_cast<u32>(payload[kDrumSendPayload]) & ~kDrumSendPairMask) |
                                                  (pair & kDrumSendPairMask));
 }
+/// @brief Resolve drum send carried for per-pad routing to the effect sends.
+/// @param payload Borrowed message contents.
+/// @return The encoded result `payload ? static_cast<u32>(payload[kDrumSendPayload]) & kDrumSendPairMask :
+///     0`.
 inline u32 drum_send_carried(const i32* payload) {
     return payload ? static_cast<u32>(payload[kDrumSendPayload]) & kDrumSendPairMask : 0;
 }
-// A kit's hit: the pair its payload carries, on a key the kit has set up (marked,
-// with the mark in word 6, drum_storage.hpp); TRK on any other, whatever word 0's
-// low bits hold.
+/// @brief A kit's hit: the pair its payload carries, on a key the kit has set up (marked, with the mark in
+///     word 6, drum_storage.hpp); TRK on any other, whatever word 0's low bits hold.
+/// @param payload Borrowed message contents.
+/// @return True for a marked pad with initialized packed storage.
 inline u32 drum_send_codes(const i32* payload) {
     return payload && drum_marked_q31(payload[0]) && drum_pad_ready(payload[kDrumPadPayload]) ? drum_send_carried(payload) : 0;
 }
-// Where a key keeps its sends (SDK 1.15): one byte per send in its pad record,
+// Where a key keeps its sends: one byte per send in its pad record,
 // FX I's at +0x19 and FX II's at +0x1b (kDrumSendByte), and the old 3-bit code in
 // its place as the amount's coarse copy. Stock's Drumline never reads or writes
 // either byte (its editor 8d4d5f60, the payload builder's Drumline branch
@@ -140,7 +197,12 @@ inline u32 drum_send_codes(const i32* payload) {
 // - otherwise the old code c (0 TRK): a key from before, whose bytes stock left 0,
 //   plays as it did. A code changed by older firmware since, or a byte stock left
 //   from a sampler's pad, rarely matches, and then the code wins.
+/// Profile constant for drum send byte in per-pad routing to the effect sends.
 const u32 kDrumSendByte[kDrumSends] = {0x19, 0x1b};
+/// @brief Resolve drum send stored for per-pad routing to the effect sends.
+/// @param byte Single encoded byte.
+/// @param code Firmware event or status code.
+/// @return Send index resolved from either the byte or compact code.
 inline u32 drum_send_stored(u32 byte, u32 code) {
     byte &= 0xff;
     if (byte >= 1 && byte <= kDrumSendAmounts && (code & (kDrumSendCodes - 1)) == drum_send_shadow(byte - 1)) return byte;
@@ -149,30 +211,46 @@ inline u32 drum_send_stored(u32 byte, u32 code) {
 // What a record keeps for an index: its byte, and (the return) its code. An
 // amount keeps itself and its shadow; TRK 0 and 0; an old code (a turn never
 // makes one) 0 and itself.
+/// @brief What a record keeps for an index: its byte, and (the return) its code.
+/// @param record Current registration or serialized entry.
+/// @param send Selected effect bus.
+/// @param index Zero-based position in the selected table.
+/// @return Zero-based slot for this operation.
 inline u32 drum_send_store_index(unsigned char* record, u32 send, u32 index) {
     index &= kDrumSendIndexMask;
     const bool amount = index >= 1 && index <= kDrumSendAmounts;
     record[kDrumSendByte[send ? 1 : 0]] = static_cast<unsigned char>(amount ? index : 0);
     return amount ? drum_send_shadow(index - 1) : index > kDrumSendOld && index < kDrumSendIndices ? index - kDrumSendOld : 0;
 }
-// A padMix pad word's code of a send (bits 25..27 FX I, 28..30 FX II), and the
-// word with another.
+/// @brief A padMix pad word's code of a send (bits 25..27 FX I, 28..30 FX II), and the word with another.
+/// @param word 32-bit field in firmware order.
+/// @param send Selected effect bus.
+/// @return Compact level code for one send.
 inline u32 drum_send_word_code(i32 word, u32 send) {
     return (static_cast<u32>(word) >> (kDrumSendShift + (send ? kDrumSendCodeBits : 0))) & (kDrumSendCodes - 1);
 }
+/// @brief Resolve drum send store for per-pad routing to the effect sends.
+/// @param word 32-bit field in firmware order.
+/// @param send Selected effect bus.
+/// @param code Firmware event or status code.
+/// @return Updated pad word retaining all unrelated bits.
 inline i32 drum_send_store(i32 word, u32 send, u32 code) {
     const u32 low = kDrumSendShift + (send ? kDrumSendCodeBits : 0), mask = (kDrumSendCodes - 1) << low;
     return static_cast<i32>((static_cast<u32>(word) & ~mask) | ((code & (kDrumSendCodes - 1)) << low));
 }
-// A padMix key's send pair as its record keeps it: TRK on a key the kit has not
-// set up (drum_ready).
+/// @brief A padMix key's send pair as its record keeps it: TRK on a key the kit has not set up (drum_ready).
+/// @param record Current registration or serialized entry.
+/// @return Both sends encoded together, zero for an absent pad.
 inline u32 drum_send_record_pair(const unsigned char* record) {
     if (!drum_ready(record)) return 0;
     const i32 word = reinterpret_cast<const i32*>(record)[kDrumPadWord / 4];
     return drum_send_pair(drum_send_stored(record[kDrumSendByte[0]], drum_send_word_code(word, 0)),
                           drum_send_stored(record[kDrumSendByte[1]], drum_send_word_code(word, 1)));
 }
-// Writes one send of a padMix key's record: its byte and its code.
+/// @brief Writes one send of a padMix key's record: its byte and its code.
+/// @param record Current registration or serialized entry.
+/// @param send Selected effect bus.
+/// @param index Zero-based position in the selected table.
 inline void drum_send_record_set(unsigned char* record, u32 send, u32 index) {
     i32* word = reinterpret_cast<i32*>(record) + kDrumPadWord / 4;
     *word = drum_send_store(*word, send, drum_send_store_index(record, send, index));
@@ -184,6 +262,7 @@ inline void drum_send_record_set(unsigned char* record, u32 send, u32 index) {
 // level x k (8d510e0a). An amount N is the knob at round(N 2^31 / 100) (100 at
 // 0x7fffffff), an old code c at (c - 1) / 6. Index 0 (TRK) and past 108 hold 0;
 // the mixer never asks for TRK's.
+/// Profile constant for drum send levels in per-pad routing to the effect sends.
 const i32 kDrumSendLevels[kDrumSends][kDrumSendIndexMask + 1] = {
     {
      0, 0, 4466765, 9277128, 14431088, 19928647, 25769803, 31954555,
@@ -219,24 +298,34 @@ const i32 kDrumSendLevels[kDrumSends][kDrumSendIndexMask + 1] = {
      715827883, 1073741824, 1431655765, 1789569707, 2147483647, 0, 0, 0,
      0, 0, 0, 0, 0, 0, 0, 0,
      0, 0, 0, 0, 0, 0, 0, 0}};
+/// @brief Resolve drum send gain for per-pad routing to the effect sends.
+/// @param send Selected effect bus.
+/// @param index Zero-based position in the selected table.
+/// @return The encoded result `kDrumSendLevels[send ? 1 : 0][index & kDrumSendIndexMask]`.
 inline i32 drum_send_gain(u32 send, u32 index) { return kDrumSendLevels[send ? 1 : 0][index & kDrumSendIndexMask]; }
 
-// Stock's track sum and a voice's output: 64 interleaved left/right Q31 frames.
+/// Stock's track sum and a voice's output: 64 interleaved left/right Q31 frames.
 const u32 kDrumSendWords = 2 * block_frames;
+/// Profile constant for drum send tracks in per-pad routing to the effect sends.
 const u32 kDrumSendTracks = 8;
 
-// What a send's source hook reads, in this order (drum_send_hooks.s): `track`
-// is the stock track index plus one while that track's send loop takes
-// `source` (the followers' sum), else 0.
+/// What a send's source hook reads, in this order (drum_send_hooks.s): track is the stock track index plus
+///     one while that track's send loop takes source (the followers' sum), else 0.
 struct DrumSendBus {
+    /// Stock track index for this operation.
     u32 track;
+    /// Read-only input to the current transfer.
     i32* source;
 };
+/// Per-hit routing between the dry signal and the two send buses.
 struct DrumSendState {
-    DrumSendBus bus[kDrumSends];      // FX I's, then FX II's
-    u32 own[kDrumSends];              // the track plus one while it has an own-amount sum for that send
+    /// FX I's, then FX II's.
+    DrumSendBus bus[kDrumSends];
+    /// The track plus one while it has an own-amount sum for that send.
+    u32 own[kDrumSends];
 };
-// Each track's mix starts with no voices of its own.
+/// @brief Each track's mix starts with no voices of its own.
+/// @param state Live drum send state used by per-pad routing to the effect sends.
 inline void drum_send_begin(DrumSendState& state) {
     for (u32 s = 0; s < kDrumSends; ++s) {
         state.bus[s].track = 0;
@@ -247,16 +336,30 @@ inline void drum_send_begin(DrumSendState& state) {
 // Counted, pointer-stepping loops, kept out of line so the compiler sees
 // plain pointers (not stock's constant addresses) and makes each a hardware
 // loop. File-local in every unit, so no unit exports them.
+/// @brief Counted, pointer-stepping loops, kept out of line so the compiler sees plain pointers (not stock's
+///     constant addresses) and makes each a hardware loop.
+/// @param to Live i32 *  restrict used by per-pad routing to the effect sends.
+/// @param from Read-only i32 *  restrict borrowed for this call.
 static inline __attribute__((noinline)) void drum_send_copy(i32* __restrict to, const i32* __restrict from) {
     for (u32 n = kDrumSendWords; n; --n) *to++ = *from++;
 }
+/// @brief Handle drum send add during per-pad routing to the effect sends.
+/// @param to Live i32 *  restrict used by per-pad routing to the effect sends.
+/// @param from Read-only i32 *  restrict borrowed for this call.
 static inline __attribute__((noinline)) void drum_send_add(i32* __restrict to, const i32* __restrict from) {
     for (u32 n = kDrumSendWords; n; --n, ++to) *to = q31::add(*to, *from++);
 }
+/// @brief Handle drum send scale during per-pad routing to the effect sends.
+/// @param to Live i32 *  restrict used by per-pad routing to the effect sends.
+/// @param from Read-only i32 *  restrict borrowed for this call.
+/// @param gain Level multiplier in the current processing format.
 static inline __attribute__((noinline)) void drum_send_scale(i32* __restrict to, const i32* __restrict from, i32 gain) {
     for (u32 n = kDrumSendWords; n; --n, ++to) *to = q31::add(*to, q31::multiply(gain, *from++));
 }
-// Saturating subtraction, as stock's `a - b (S)`.
+/// @brief Saturating subtraction, as stock's a - b (S).
+/// @param a Left operand.
+/// @param b Right operand.
+/// @return Difference limited to the signed Q31 range.
 inline i32 drum_send_subtract(i32 a, i32 b) {
 #if defined(__bfin__)
     i32 result;
@@ -280,6 +383,10 @@ inline i32 drum_send_subtract(i32 a, i32 b) {
 // way (within 64 LSB of rounding), so no add saturates and the ramp's start is
 // `gain` less 64 steps exactly. The followers' and own-amount sums are built
 // from the raw voices, so each takes the same ramp here, once.
+/// @brief Handle drum send ramp during per-pad routing to the effect sends.
+/// @param words Live i32 *  restrict used by per-pad routing to the effect sends.
+/// @param gain Level multiplier in the current processing format.
+/// @param step Position within the current pattern.
 static inline __attribute__((noinline)) void drum_send_ramp(i32* __restrict words, i32 gain, i32 step) {
     for (u32 n = block_frames; n; --n, words += 2) {
         gain = q31::add(gain, step);
@@ -294,6 +401,17 @@ static inline __attribute__((noinline)) void drum_send_ramp(i32* __restrict word
 // silence; from then on a follower goes into `follow`, with stock's saturating
 // add in stock's order, and an own-amount voice into `own` at its amount and
 // into `raw` as it is (for its dry, drum_send_dry), a key at 0 included.
+/// @brief Before stock adds a voice into the track's sum, for one send.
+/// @param send Selected effect bus.
+/// @param bus Live drum send bus used by per-pad routing to the effect sends.
+/// @param own_track Borrowed own track for this call.
+/// @param follow Borrowed follow for this call.
+/// @param own Borrowed own for this call.
+/// @param raw Representation supplied by the stock adapter.
+/// @param track Zero-based stock track index.
+/// @param sum Borrowed sum for this call.
+/// @param voice Currently assigned voice instance.
+/// @param index Zero-based position in the selected table.
 inline void drum_send_bus(u32 send, DrumSendBus& bus, u32& own_track, i32* follow, i32* own, i32* raw, u32 track,
                           const i32* sum, const i32* voice, u32 index) {
     if (!index) {
@@ -313,20 +431,42 @@ inline void drum_send_bus(u32 send, DrumSendBus& bus, u32& own_track, i32* follo
     const i32 gain = drum_send_gain(send, index);
     if (gain) drum_send_scale(own, voice, gain);
 }
-// Both sends of a voice's pair (drum_send_pair): `follow`, `own` and `raw` hold a sum for each.
+/// @brief Both sends of a voice's pair (drum_send_pair): follow, own and raw hold a sum for each.
+/// @param state Live drum send state used by per-pad routing to the effect sends.
+/// @param follow Borrowed follow for this call.
+/// @param own Borrowed own for this call.
+/// @param raw Representation supplied by the stock adapter.
+/// @param track Zero-based stock track index.
+/// @param sum Borrowed sum for this call.
+/// @param voice Currently assigned voice instance.
+/// @param pair Related values processed together.
 inline void drum_send_voice(DrumSendState& state, i32 (*follow)[kDrumSendWords], i32 (*own)[kDrumSendWords],
                             i32 (*raw)[kDrumSendWords], u32 track, const i32* sum, const i32* voice, u32 pair) {
     for (u32 s = 0; s < kDrumSends; ++s)
         drum_send_bus(s, state.bus[s], state.own[s], follow[s], own[s], raw[s], track, sum, voice,
                       drum_send_index(pair, s));
 }
-// What send `s`'s loop reads for `track`: the followers' sum while it is that track's, else stock's.
+/// @brief What send s's loop reads for track: the followers' sum while it is that track's, else stock's.
+/// @param state Read-only drum send state borrowed for this call.
+/// @param s Operand 2 in the stock calling convention.
+/// @param track Zero-based stock track index.
+/// @param sum Borrowed sum for this call.
+/// @return The encoded result `state.bus[s].track == track + 1 ? state.bus[s].source : sum`.
 inline const i32* drum_send_source(const DrumSendState& state, u32 s, u32 track, const i32* sum) {
     return state.bus[s].track == track + 1 ? state.bus[s].source : sum;
 }
 // After stock's in-place track gain for `track` (8d510ea8): every sum the track
 // keeps takes the ramp stock's sum just took. A track that kept none is left as
 // stock mixes it.
+/// @brief After stock's in-place track gain for track (8d510ea8): every sum the track keeps takes the ramp
+///     stock's sum just took.
+/// @param state Live drum send state used by per-pad routing to the effect sends.
+/// @param follow Borrowed follow for this call.
+/// @param own Borrowed own for this call.
+/// @param raw Representation supplied by the stock adapter.
+/// @param track Zero-based stock track index.
+/// @param gain Level multiplier in the current processing format.
+/// @param step Position within the current pattern.
 inline void drum_send_track_gain(DrumSendState& state, i32 (*follow)[kDrumSendWords], i32 (*own)[kDrumSendWords],
                                  i32 (*raw)[kDrumSendWords], u32 track, i32 gain, i32 step) {
     const i32 start = static_cast<i32>(static_cast<u32>(gain) - static_cast<u32>(step) * block_frames);
@@ -342,6 +482,13 @@ inline void drum_send_track_gain(DrumSendState& state, i32 (*follow)[kDrumSendWo
 // track's `level` for this block. Stock's loops hold their gains for the block
 // too: FX I's adds a step to its gain each word (8d5110aa), and that step is 0
 // (R4, cleared at 8d5107a8, stored at 8d510d74); FX II's gain is constant.
+/// @brief After stock's send loops for track: each own-amount sum into its bus at the track's level for this
+///     block.
+/// @param state Live drum send state used by per-pad routing to the effect sends.
+/// @param own Borrowed own for this call.
+/// @param buses Borrowed buses for this call.
+/// @param track Zero-based stock track index.
+/// @param level Amplitude in the current processing format.
 inline void drum_send_own(DrumSendState& state, i32 (*own)[kDrumSendWords], i32* const* buses, u32 track, i32 level) {
     if (track >= kDrumSendTracks) return;
     for (u32 s = 0; s < kDrumSends; ++s)
@@ -366,24 +513,41 @@ inline void drum_send_own(DrumSendState& state, i32 (*own)[kDrumSendWords], i32*
 // reset), so while knobs move stock's smoothed D and the correction still add
 // up to the key's own dry, smoothed. A track with no own-amount key gets nothing
 // here.
+/// Per-hit routing between the dry signal and the two send buses.
 struct DrumSendDryGain {
+    /// Selection observed by this update.
     i32 current;
-    u32 live;                         // 1 while its send had own-amount voices in the last block
+    /// 1 while its send had own-amount voices in the last block.
+    u32 live;
 };
+/// Per-hit routing between the dry signal and the two send buses.
 struct DrumSendDry {
-    DrumSendDryGain gain[kDrumSends][2];   // per send: the raw voices', then the own sum's
+    /// Per send: the raw voices', then the own sum's.
+    DrumSendDryGain gain[kDrumSends][2];
 };
+/// Per-hit routing between the dry signal and the two send buses.
 struct DrumSendDryInput {
+    /// Gain word in the current rendering stage.
     i32 level;                        // L, [FP-0x68]
+    /// Fixed storage for send in per-pad routing to the effect sends.
     i32 send[kDrumSends];             // G1, G2
+    /// Fixed storage for wet in per-pad routing to the effect sends.
     i32 wet[kDrumSends];              // 1 - d1, 1 - d2
-    i32 x;                            // the track's dry word
-    i32 shift;                        // stock's dry smoother: W[+8]
-    bool reset;                       // and B[+0xa]
+    /// The track's dry word.
+    i32 x;
+    /// Stock's dry smoother: W[+8].
+    i32 shift;
+    /// And B[+0xa].
+    bool reset;
 };
-// One smoothed gain's start for a block and its step per word, as 8d511122..8d511148
-// make the dry's: the target held on a reset (or on the first block the gain is
-// used), else the current gain stepping by (target - current) >>> shift.
+/// @brief One smoothed gain's start for a block and its step per word, as 8d511122..8d511148 make the dry's:
+///     the target held on a reset (or on the first block the gain is used), else the current gain stepping
+///     by (target - current) >>> shift.
+/// @param gain Live drum send dry gain used by per-pad routing to the effect sends.
+/// @param target Requested destination of the operation.
+/// @param in Read-only drum send dry input borrowed for this call.
+/// @param step Position within the current pattern.
+/// @return Initial dry gain for the next ramp.
 inline i32 drum_send_dry_start(DrumSendDryGain& gain, i32 target, const DrumSendDryInput& in, i32& step) {
     if (in.reset || !gain.live) {
         gain.live = 1;
@@ -393,9 +557,18 @@ inline i32 drum_send_dry_start(DrumSendDryGain& gain, i32 target, const DrumSend
     step = drum_send_subtract(target, gain.current) >> in.shift;
     return gain.current;
 }
+/// @brief Handle drum send dry idle during per-pad routing to the effect sends.
+/// @param dry Live drum send dry used by per-pad routing to the effect sends.
 inline void drum_send_dry_idle(DrumSendDry& dry) {
     for (u32 s = 0; s < kDrumSends; ++s) dry.gain[s][0].live = dry.gain[s][1].live = 0;
 }
+/// @brief Handle drum send dry mix during per-pad routing to the effect sends.
+/// @param out Live i32 *  restrict used by per-pad routing to the effect sends.
+/// @param raw,own Read-only i32 *  restrict borrowed for this call.
+/// @param a Left operand.
+/// @param step_a,step_b Step position within the pattern.
+/// @param b Right operand.
+/// @param end Boundary of the selected range.
 static inline __attribute__((noinline)) void drum_send_dry_mix(i32* __restrict out, const i32* __restrict raw,
                                                               const i32* __restrict own, i32 a, i32 step_a, i32 b,
                                                               i32 step_b, i32* end) {
@@ -407,6 +580,14 @@ static inline __attribute__((noinline)) void drum_send_dry_mix(i32* __restrict o
     end[0] = a;
     end[1] = b;
 }
+/// @brief Handle drum send dry during per-pad routing to the effect sends.
+/// @param dry Live drum send dry used by per-pad routing to the effect sends.
+/// @param state Read-only drum send state borrowed for this call.
+/// @param raw Representation supplied by the stock adapter.
+/// @param own Borrowed own for this call.
+/// @param out Caller-owned destination.
+/// @param track Zero-based stock track index.
+/// @param in Read-only drum send dry input borrowed for this call.
 inline void drum_send_dry(DrumSendDry& dry, const DrumSendState& state, const i32 (*raw)[kDrumSendWords],
                           const i32 (*own)[kDrumSendWords], i32* out, u32 track, const DrumSendDryInput& in) {
     for (u32 s = 0; s < kDrumSends; ++s) {
@@ -427,16 +608,20 @@ inline void drum_send_dry(DrumSendDry& dry, const DrumSendState& state, const i3
     }
 }
 
-// A padMix kit, for the voice hook to recognize its voices: its method table,
-// and the send pair (drum_send_pair) of the block one of its handles just rendered.
+/// A padMix kit, for the voice hook to recognize its voices: its method table, and the send pair
+///     (drum_send_pair) of the block one of its handles just rendered.
 struct DrumSendKit {
+    /// Profile method slots in firmware order.
     const void* vtable;
+    /// Dispatch codes through the registration for per-pad routing to the effect sends.
     u32 (*codes)(const void* handle);
 };
 }}
 
 extern "C" {
 // The selected padMix kits, built at startup from their records (machine_tables.cpp).
+/// @return Linker-supplied address for per-pad routing to the effect sends.
 extern const opxy::platform::DrumSendKit* sdk_drum_send_kits __asm__("sdk_drum_send_kits");
+/// @return Linker-supplied address for per-pad routing to the effect sends.
 extern opxy::u32 sdk_drum_send_kit_count __asm__("sdk_drum_send_kit_count");
 }

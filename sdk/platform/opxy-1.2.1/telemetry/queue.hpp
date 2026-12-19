@@ -1,20 +1,35 @@
+/// @file
+
 #pragma once
 #include "protocol.hpp"
 
 namespace opxy_transport { namespace telemetry {
+/// Read and write cursors shared by the producer and consumer.
 struct QueueState {
+    /// Profile method slots in firmware order.
     u32 vtable;
+    /// Cursor used for the next transfer.
     u32 read;
+    /// Cursor used for the next transfer.
     u32 write;
+    /// Maximum number of elements available before an overflow.
     u32 capacity;
+    /// Retained batch for bounded message delivery.
     u8 batch;
+    /// Tracks whether initialized applies during bounded message delivery.
     bool initialized;
+    /// Tracks whether normal opcode applies during bounded message delivery.
     bool normal_opcode;
+    /// Tracks whether routes valid applies during bounded message delivery.
     bool routes_valid;
 };
 // Port contract: every operation except flush occurs under the local IRQ guard.
 // snapshot() validates/caches the role-local object pointer; send() must use the
 // authenticated stock normal packet path. No bank lock may enclose try_send().
+/// @brief Port contract: every operation except flush occurs under the local IRQ guard.
+/// @param port Live port used by bounded message delivery.
+/// @param packet Read-only packet borrowed for this call.
+/// @return Whether the try send check succeeded.
 template <class Port> bool try_send(Port& port, const Packet& packet) {
     Header h;
     if (!decode(packet.bytes, packet.size, h)) return false;

@@ -1,9 +1,16 @@
+/// @file
+
 // Player enum editing uses the encoder's discrete detents, without the stock
 // Maestro controller's doubled bucket count or continuous acceleration.
 #pragma once
 #include <opxy/types.hpp>
 namespace opxy {
 namespace platform {
+/// @brief Resolve player enum turn for player input delivered by the GUI.
+/// @param value Source value in the caller's representation.
+/// @param choices Available options in declaration order.
+/// @param detents Signed physical encoder steps.
+/// @return Whether the gesture was handled by this path.
 inline i32 player_enum_turn(i32 value, u32 choices, i32 detents)
 {
     if (choices < 2 || choices > 255 || !detents) {

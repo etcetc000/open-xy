@@ -32,7 +32,7 @@ def configuration(out, internal, strict):
     else:
         # Top-level forwarding headers select the frozen compatibility contract.
         aliases = sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / 'sdk/include/opxy').glob('*.hpp')
-                         if p.name != 'module.hpp')
+                         if (p.parent / 'v1' / p.name).is_file())
         settings['EXCLUDE'] = ' '.join(['sdk/include/opxy/detail', 'sdk/include/opxy/v1', *aliases])
     text = (ROOT / 'Doxyfile').read_text(encoding='utf-8')
     return text + ''.join(f'{key} = {value}\n' for key, value in settings.items())

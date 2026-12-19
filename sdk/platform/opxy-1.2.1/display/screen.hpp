@@ -1,3 +1,5 @@
+/// @file
+
 // Stock OS 1.2.1 screen objects for SDK displays: the stock object layout,
 // helpers and the shared renderer shell. Stock calls every method-table entry
 // with the C ABI (the object in R0). Each machine's generated screen.cpp
@@ -14,30 +16,64 @@
 
 namespace opxy { namespace screen { namespace {
 
+/// @brief Resolve stock for binding the visible machine page.
+/// @param address Profile-specific location of the target.
+/// @return Pointer into the storage used for binding the visible machine page.
 using platform::stock;
+/// Local name for `u32` in binding the visible machine page.
 typedef u32 __attribute__((may_alias)) word;
 
-const u32 kPathLeaf = 0x840c4d74;  // vtable of a stock SVG path leaf
-const u32 kTextLeaf = 0x840c5158;  // vtable stored by the stock text constructor 0x8d600e20
+/// Vtable of a stock SVG path leaf.
+const u32 kPathLeaf = 0x840c4d74;
+/// Vtable stored by the stock text constructor 0x8d600e20.
+const u32 kTextLeaf = 0x840c5158;
 
-// A stock vector of records.
-struct Vector { u32 begin, end, capacity; };
+/// A stock vector of records.
+struct Vector {
+    u32 begin, /**< First address in the range. */
+        end, /**< Exclusive upper bound of the range. */
+        capacity; /**< Maximum number of elements available before an overflow. */
+};
+/// @brief Check the ordered condition for binding the visible machine page.
+/// @param v Read-only vector borrowed for this call.
+/// @return True when `v.begin && v.end >= v.begin && v.capacity >= v.end`.
 inline bool ordered(const Vector& v) { return v.begin && v.end >= v.begin && v.capacity >= v.end; }
 
 // A stock SVG leaf: its 3x3 Q10 matrix is words a b . c d . tx ty .
-struct Leaf { u32 vtable; i32 matrix[9]; };
-// A path leaf: own-SVG fill/stroke palette selectors and its command vector.
-struct PathNode {
-    Leaf leaf;
-    u32 stock40[18];
-    u16 fill, stroke;
-    u32 stock116;
-    Vector commands;  // 32-byte records: x, y, ..., type byte at +24
+/// A stock SVG leaf: its 3x3 Q10 matrix is words a b.
+struct Leaf {
+    u32 vtable; /**< Profile method slots in firmware order. */
+    i32 matrix[9]; /**< Fixed storage for matrix in binding the visible machine page. */
 };
-struct Command { i32 x, y; u32 stock8[4]; unsigned char type, stock25[7]; };
-// The loaded artwork: its fill (4-byte) and stroke (20-byte) palette records.
-struct Document { u32 stock0[25]; Vector fills; u32 stock112[5]; Vector strokes; };
-// The stock control parameter vector: eight Q31 words from begin (stock.hpp).
+/// A path leaf: own-SVG fill/stroke palette selectors and its command vector.
+struct PathNode {
+    /// Terminal node in the drawing tree.
+    Leaf leaf;
+    /// Uninterpreted bytes preserving the stock field offsets.
+    u32 stock40[18];
+    u16 fill, /**< Colour used for the filled region. */
+        stroke; /**< Draw only the outline with a palette color. */
+    /// Uninterpreted bytes preserving the stock field offsets.
+    u32 stock116;
+    /// 32-byte records: x, y, ..., type byte at +24.
+    Vector commands;
+};
+/// Handshake record consumed across processor boundaries.
+struct Command {
+    i32 x, /**< Position of the retained drawing element. */
+        y; /**< Position of the retained drawing element. */
+    u32 stock8[4]; /**< Uninterpreted bytes preserving the stock field offsets. */
+    unsigned char type, /**< Discriminator selecting the registered implementation. */
+        stock25[7]; /**< Uninterpreted bytes preserving the stock field offsets. */
+};
+/// The loaded artwork: its fill (4-byte) and stroke (20-byte) palette records.
+struct Document {
+    u32 stock0[25]; /**< Uninterpreted bytes preserving the stock field offsets. */
+    Vector fills; /**< Fill operations for the active artwork. */
+    u32 stock112[5]; /**< Uninterpreted bytes preserving the stock field offsets. */
+    Vector strokes; /**< Outline operations for the active artwork. */
+};
+/// The stock control parameter vector: eight Q31 words from begin (stock.hpp).
 typedef platform::TrackParameters Parameters;
 static_assert(sizeof(Leaf) == 40 && __builtin_offsetof(PathNode, fill) == 112 &&
               __builtin_offsetof(PathNode, stroke) == 114 && __builtin_offsetof(PathNode, commands) == 120 &&
@@ -46,57 +82,115 @@ static_assert(sizeof(Leaf) == 40 && __builtin_offsetof(PathNode, fill) == 112 &&
               __builtin_offsetof(Parameters, begin) == 4, "Stock 1.2.1 screen layout");
 
 // The 76-byte stock screen object. Adapter state follows it.
+/// The 76-byte stock screen object.
 struct Base {
+    /// Profile method slots in firmware order.
     const void* vtable;
+    /// Reference to asset used by binding the visible machine page.
     const char* asset;
-    const Document* svg;  // the loaded artwork, 0 until it loads
+    /// The loaded artwork, 0 until it loads.
+    const Document* svg;
+    /// Page number assigned by the active layout.
     u32 page;
+    /// Reference to loader used by binding the visible machine page.
     const void* loader;
+    /// Uninterpreted bytes preserving the stock field offsets.
     u32 stock20;
-    Leaf* values[4];      // control value and title text nodes, bound by stock
+    /// Control value and title text nodes, bound by stock.
+    Leaf* values[4];
+    /// Reference to titles used by binding the visible machine page.
     Leaf* titles[4];
+    /// Uninterpreted bytes preserving the stock field offsets.
     u32 stock56[5];
 };
 static_assert(sizeof(Base) == 76 && __builtin_offsetof(Base, values) == 24, "Stock 1.2.1 screen object");
 
+/// @brief Bind the stock object before first use.
+/// @param o Live base used by binding the visible machine page.
+/// @param page Assigned firmware screen number.
+/// @param asset Byte range for asset.
 inline void base_construct(Base* o, u32 page, const char* asset) {
     stock<void(Base*, u32, const char*)>(0x8d520844)(o, page, asset);
 }
+/// @brief Release the stock object after the final callback.
+/// @param o Live base used by binding the visible machine page.
 inline void base_destroy(Base* o) { stock<void(Base*)>(0x8d51fdb8)(o); }
-// Binds child i of the template's `values` group to values[i] and of `titles` to titles[i].
+/// @brief Binds child i of the template's values group to values[i] and of titles to titles[i].
+/// @param o Live base used by binding the visible machine page.
 inline void bind_controls(Base* o) { stock<void(Leaf**, Base*, u32)>(0x8d521704)(o->values, o, 0); }
+/// @brief Resolve find for binding the visible machine page.
+/// @param o Live base used by binding the visible machine page.
+/// @param id Identifier used to resolve the registered entry.
+/// @return Pointer into the storage used for binding the visible machine page.
 inline void* find(Base* o, const char* id) { return platform::find_node(o, id); }
+/// @brief Draw the current record for binding the visible machine page.
+/// @param o Live base used by binding the visible machine page.
 inline void draw(Base* o) { stock<void(Base*, u32)>(0x8d51fe1c)(o, 0); }
+/// @brief Stock track index for this operation.
+/// @return Index of the track currently selected in the UI.
 inline u32 selected_track() { return platform::selected_track(); }
-// On an owned drum kit's track, a held pad's strip over the page just drawn
-// (drum_hold_strip.hpp); elapsed is the frame's, in Q10 seconds.
+/// @brief On an owned drum kit's track, a held pad's strip over the page just drawn (drum_hold_strip.hpp);
+///     elapsed is the frame's, in Q10 seconds.
+/// @param track Zero-based stock track index.
+/// @param elapsed Time since the previous update.
 inline void draw_hold_strip(u32 track, i32 elapsed) {
     if (track < platform::kTracks && sdk_drum_machine(platform::track_engine(track)))
         platform::drum_hold_strip(elapsed);
 }
+/// @brief Resolve parameters for binding the visible machine page.
+/// @param track Zero-based stock track index.
+/// @return Pointer into the storage used for binding the visible machine page.
 inline const Parameters* parameters(u32 track) { return platform::track_parameters(track); }
+/// @brief Update controls during binding the visible machine page.
+/// @param o Live base used by binding the visible machine page.
+/// @param track Zero-based stock track index.
+/// @param p Read-only parameters borrowed for this call.
 inline void update_controls(Base* o, u32 track, const Parameters* p) {
     stock<void(Leaf**, u32, const Parameters*)>(0x8d5466ac)(o->values, track, p);
 }
+/// @brief Read the track's wrapping note-start counter.
+/// @param track Zero-based stock track index.
+/// @return Note serial in the representation used by binding the visible machine page.
 inline u32 note_serial(u32 track) { return stock<u32(u32)>(0x8d4d6c08)(track); }
+/// @brief Set matrix during binding the visible machine page.
+/// @param node Live leaf used by binding the visible machine page.
+/// @param matrix Borrowed matrix for this call.
 inline void set_matrix(Leaf* node, const i32* matrix) { stock<void(Leaf*, const i32*)>(0x8d5f06a6)(node, matrix); }
+/// @brief Set text during binding the visible machine page.
+/// @param node Live leaf used by binding the visible machine page.
+/// @param text Character input for this operation.
 inline void set_text(Leaf* node, const char* text) { platform::set_text(node, text); }
 // Anchors a text leaf at the middle of its x, as text-anchor="middle". Stock keeps the anchor at
 // +96 (0 start, 1 middle, 2 end) and measures the shown text when it draws. The low half of +88 is
 // the x adjustment of an earlier anchor, cleared as the drum page does.
+/// @brief Anchors a text leaf at the middle of its x, as text-anchor="middle".
+/// @param node Live leaf used by binding the visible machine page.
 inline void anchor_middle(Leaf* node) {
     unsigned char* bytes = reinterpret_cast<unsigned char*>(node);
     *reinterpret_cast<word*>(bytes + 88) &= 0xffff0000u;
     *reinterpret_cast<word*>(bytes + 96) = 1;
 }
+/// @brief Set fill during binding the visible machine page.
+/// @param node Live path node used by binding the visible machine page.
+/// @param id Identifier used to resolve the registered entry.
 inline void set_fill(PathNode* node, u32 id) { stock<void(PathNode*, u32)>(0x8d5fa986)(node, id); }
+/// @brief Set stroke during binding the visible machine page.
+/// @param node Live path node used by binding the visible machine page.
+/// @param id Identifier used to resolve the registered entry.
 inline void set_stroke(PathNode* node, u32 id) { stock<void(PathNode*, u32)>(0x8d5fa966)(node, id); }
+/// @brief Handle invalidate during binding the visible machine page.
+/// @param node Live path node used by binding the visible machine page.
 inline void invalidate(PathNode* node) { stock<void(PathNode*)>(0x8d5fa9c4)(node); }
 
-// Only stock leaves of the expected kind are ever passed to their setters.
+/// @brief Only stock leaves of the expected kind are ever passed to their setters.
+/// @param node Retained artwork element.
+/// @return Pointer into the storage used for binding the visible machine page.
 inline PathNode* path_node(void* node) {
     return node && static_cast<Leaf*>(node)->vtable == kPathLeaf ? static_cast<PathNode*>(node) : 0;
 }
+/// @brief Resolve text node for binding the visible machine page.
+/// @param node Retained artwork element.
+/// @return Pointer into the storage used for binding the visible machine page.
 inline Leaf* text_node(void* node) {
     return node && static_cast<Leaf*>(node)->vtable == kTextLeaf ? static_cast<Leaf*>(node) : 0;
 }
@@ -104,6 +198,10 @@ inline Leaf* text_node(void* node) {
 // A donor path's positive fill/stroke selectors, packed fill | stroke << 16, or
 // 0. Both are bounds-checked against the artwork's own palette vectors before
 // they are cached; nothing is written.
+/// @brief A donor path's positive fill/stroke selectors, packed fill | stroke << 16, or 0.
+/// @param donor Borrowed donor for this call.
+/// @param svg Read-only document borrowed for this call.
+/// @return Palette ids with an explicit zero fallback.
 inline u32 palette_ids(void* donor, const Document* svg) {
     const PathNode* node = path_node(donor);
     if (!node) return 0;
@@ -118,6 +216,10 @@ inline u32 palette_ids(void* donor, const Document* svg) {
 // Selects packed palette IDs on a path. Unchanged selectors are skipped, fill
 // 0 stays disabled as in the stock setter, and the path is invalidated once
 // only when a selector changed.
+/// @brief Selects packed palette IDs on a path.
+/// @param raw Representation supplied by the stock adapter.
+/// @param style Formatting or paint mode for the displayed value.
+/// @param fill Enable the fill path for this call.
 inline void paint(void* raw, u32 style, bool fill) {
     if (!style) return;
     PathNode* node = path_node(raw);
@@ -136,6 +238,10 @@ inline void paint(void* raw, u32 style, bool fill) {
 
 // Replaces some of a leaf's nine matrix words through the stock setter, which
 // invalidates. A request equal to the current words is skipped.
+/// @brief Set words during binding the visible machine page.
+/// @param node Live leaf used by binding the visible machine page.
+/// @param at Current position within the bounded range.
+/// @param value Source value in the caller's representation.
 template <u32 N>
 inline void set_words(Leaf* node, const u32 (&at)[N], const i32 (&value)[N]) {
     bool same = true;
@@ -147,29 +253,48 @@ inline void set_words(Leaf* node, const u32 (&at)[N], const i32 (&value)[N]) {
     set_matrix(node, matrix);
 }
 
-// The four page positions as shown: the track, each position's parameter slot
-// (its own, or an alternate an encoder press selected) and that slot's value,
-// and every slot's value; valid once the stock vector was readable.
+/// The four page positions as shown: the track, each position's parameter slot (its own, or an alternate an
+///     encoder press selected) and that slot's value, and every slot's value; valid once the stock vector
+///     was readable.
 struct Controls {
+    /// Stock track index for this operation.
     u32 track;
+    /// The associated data passed its availability checks.
     bool valid;
+    /// Mapping between visible controls and stored positions.
     u8 shown[page_controls];
+    /// Live values in declared slot order.
     i32 values[page_controls];
+    /// Fixed storage for slots in binding the visible machine page.
     i32 slots[parameter_slots];
-    u32 model;   // a drum kit's selected key's model; 0 otherwise
-    u32 pad;     // a drum kit's selected canonical pad, 53..76; 0 otherwise
-    bool choosing;   // a drum kit's Shift page: the cells name what Shift chooses (DrumMachine::shift)
-    u32 shift;       // an effect's page: Shift held on its shift row
-    u8 choices[4];   // that row's choices, or a drum kit's (see draw::Input::choices)
-    i32 pan, level;  // a padMix kit's selected key's pan (-100..100) and level (dB, -30..0)
-    u32 line;        // the row the encoders (and on a padMix kit Shift) edit: 0 the first, 1 the second
-    i32 pads[platform::kDrumPadFields];  // a padMix kit's selected key's pad fields: pad controls, FX I, FX II; 0 otherwise
+    /// A drum kit's selected key's model; 0 otherwise.
+    u32 model;
+    /// A drum kit's selected canonical pad, 53..76; 0 otherwise.
+    u32 pad;
+    /// A drum kit's Shift page: the cells name what Shift chooses (DrumMachine::shift).
+    bool choosing;
+    /// An effect's page: Shift held on its shift row.
+    u32 shift;
+    /// That row's choices, or a drum kit's (see draw::Input::choices).
+    u8 choices[4];
+    i32 pan, /**< Selected pad balance from -100 through 100. */
+        level; /**< Gain word in the current rendering stage. */  // a padMix kit's selected key's pan (-100..100) and level (dB, -30..0)
+    /// The row the encoders (and on a padMix kit Shift) edit: 0 the first, 1 the second.
+    u32 line;
+    /// A padMix kit's selected key's pad fields: pad controls, FX I, FX II; 0 otherwise.
+    i32 pads[platform::kDrumPadFields];
 };
 
 // Fills controls.slots and values from the stock parameter vector,
 // bounds-checked; a slot beyond the vector reads 0 and shows the position's
 // own. view receives the same vector with each position's shown word in its
 // place, for stock's percentages.
+/// @brief Fills controls.slots and values from the stock parameter vector, bounds-checked; a slot beyond the
+///     vector reads 0 and shows the position's own.
+/// @param p Read-only parameters borrowed for this call.
+/// @param controls Live controls used by binding the visible machine page.
+/// @param view Borrowed view for this call.
+/// @return Whether the read shown check succeeded.
 inline bool read_shown(const Parameters* p, Controls& controls, u32 (&view)[parameter_slots]) {
     if (!p || !p->begin || p->end < p->begin || p->end - p->begin < 16 || p->begin & 3) return false;
     const u32 words = (p->end - p->begin) / 4 < parameter_slots ? (p->end - p->begin) / 4 : parameter_slots;
@@ -184,9 +309,12 @@ inline bool read_shown(const Parameters* p, Controls& controls, u32 (&view)[para
     return true;
 }
 
-// An effect's own page on send track 14 or 15 (SDK 1.7): stock shows the page
-// its record names there, and names and captions nothing on it, so the page
-// does, each frame: the effect's titles and captions, or its shift row's.
+/// @brief An effect's own page on send track 14 or 15: stock shows the page its record names
+///     there, and names and captions nothing on it, so the page does, each frame: the effect's titles and
+///     captions, or its shift row's.
+/// @param o Live base used by binding the visible machine page.
+/// @param controls Live controls used by binding the visible machine page.
+/// @return False if `!sdk_send_view(controls.track, &view)` or a subsequent check fails.
 inline bool send_controls(Base* o, Controls& controls) {
     platform::SendView view;
     if (!sdk_send_view(controls.track, &view)) return false;
@@ -203,13 +331,19 @@ inline bool send_controls(Base* o, Controls& controls) {
     return true;
 }
 
-// A Shift cell's value: a name of at most eight characters, or a signed
-// whole number and its unit, as "-6dB" or "0" (without a plus, as stock).
+/// @brief A Shift cell's value: a name of at most eight characters, or a signed whole number and its unit,
+///     as "-6dB" or "0" (without a plus, as stock).
+/// @param out Caller-owned destination.
+/// @param text Character input for this operation.
 inline void copy_text(char (&out)[16], const char* text) {
     u32 n = 0;
     for (; text && text[n] && n + 1 < sizeof(out); ++n) out[n] = text[n];
     out[n] = 0;
 }
+/// @brief Handle drum number during binding the visible machine page.
+/// @param out Caller-owned destination.
+/// @param value Source value in the caller's representation.
+/// @param unit Byte range for unit.
 inline void drum_number(char (&out)[16], i32 value, const char* unit) {
     u32 n = 0;
     if (value < 0) { out[n++] = '-'; value = -value; }
@@ -224,6 +358,11 @@ inline void drum_number(char (&out)[16], i32 value, const char* unit) {
 // The shared opening of every frame: once the artwork and all four value and
 // title nodes exist, stock updates the control titles and percentage values of
 // the shown parameters. False when there is nothing to draw yet.
+/// @brief The shared opening of every frame: once the artwork and all four value and title nodes exist,
+///     stock updates the control titles and percentage values of the shown parameters.
+/// @param o Live base used by binding the visible machine page.
+/// @param controls Live controls used by binding the visible machine page.
+/// @return False if `!o->svg` or a subsequent check fails.
 inline bool refresh_controls(Base* o, Controls& controls) {
     if (!o->svg) return false;
     for (u32 i = 0; i < 4; ++i)
@@ -365,41 +504,57 @@ inline bool refresh_controls(Base* o, Controls& controls) {
     return true;
 }
 
-// Zeroes the adapter state after the stock object.
+/// @brief Zeroes the adapter state after the stock object.
+/// @param o Live object used by binding the visible machine page.
 template <class Object> void clear(Object* o) {
     static_assert(sizeof(Object) % 4 == 0 && __builtin_offsetof(Object, base) == 0, "Word-sized renderer object");
     word* words = reinterpret_cast<word*>(o);
     for (u32 i = sizeof(Base) / 4; i < sizeof(Object) / 4; ++i) words[i] = 0;
 }
 
-// Method-table entries shared by every renderer.
+/// @brief Method-table entries shared by every renderer.
+/// @param o Live object used by binding the visible machine page.
+/// @param page Assigned firmware screen number.
+/// @param page_limit Upper bound of the visible page range.
+/// @param asset Byte range for asset.
+/// @param vtable Profile method slots in firmware order.
+/// @return Pointer into the storage used for binding the visible machine page.
 template <class Object> Object* construct(Object* o, u32 page, u32 page_limit, const char* asset, const void* vtable) {
     if (page < 1 || page >= page_limit) return 0;
     base_construct(&o->base, page, asset);
     o->base.vtable = vtable;
     return o;
 }
+/// @brief Release the stock object after the final callback.
+/// @param o Live object used by binding the visible machine page.
 template <class Object> void destroy(Object* o) {
     base_destroy(&o->base);
     o->base.loader = 0;
     clear(o);
 }
 
-// Stock method table: destructors, a stock entry, frame, init, a stock entry.
+/// Stock method table: destructors, a stock entry, frame, init, a stock entry.
 template <class Renderer> struct VTable {
+    /// Stock object prefix used by the adapter. Field order is part of the ABI.
     typedef typename Renderer::Object Object;
+    /// Dispatch destroy through the registration for binding the visible machine page.
     void (*destroy)(Object*);
+    /// Dispatch destroy delete through the registration for binding the visible machine page.
     void (*destroy_delete)(Object*);
+    /// Uninterpreted bytes preserving the stock field offsets.
     const void* stock8;
+    /// Frame callback for the active display.
     void (*frame)(Object*, i32);
+    /// Dispatch init through the registration for binding the visible machine page.
     void (*init)(Object*);
+    /// Uninterpreted bytes preserving the stock field offsets.
     const void* stock20;
 };
 }}} // namespace opxy::screen::<unnamed>
 
-// A machine's exported screen: <prefix>_screen_ctor (object, page ID -> the
-// object or 0), _screen_vtable, _screen_asset, and the zero-initialized
-// _screen_state object that screen registration constructs in place.
+/// A machine's exported screen: `<prefix>`_screen_ctor (object, page ID -> the object or 0), _screen_vtable,
+///     _screen_asset, and the zero-initialized _screen_state object that screen registration constructs in
+///     place.
 #define OPXY_SCREEN(Renderer, PREFIX, ASSET, PAGE_LIMIT, BYTES)                                            \
     static_assert(sizeof(Renderer::Object) == (BYTES), "Renderer object differs from the declared display"); \
     extern "C" {                                                                                           \

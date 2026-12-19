@@ -1,3 +1,5 @@
+/// @file
+
 // Stock OS 1.2.1: a drum kit's held pad shows Drumline's own slide-up strip
 // (scramble, copy, paste, reset) over the kit's page, as stock Drumline does for a
 // held pad and as the track-hold menu looks. GUI role only.
@@ -27,19 +29,30 @@
 
 namespace opxy { namespace platform {
 
-const u32 kDrumlinePageBuilt = 0x84eb3dd4;  // byte: 8d531d64's guard
-const u32 kDrumlinePage = 0x84eb3ddc;       // Drumline's page object
-const u32 kHoldFlag = 0xb4;                 // byte: a pad held for the strip (8d52dc12)
-const u32 kHoldDelay = 0xb8;                // Q10 seconds left before it slides in
-const u32 kHoldStrip = 0xbc;                // the embedded strip widget
+/// Byte: 8d531d64's guard.
+const u32 kDrumlinePageBuilt = 0x84eb3dd4;
+/// Drumline's page object.
+const u32 kDrumlinePage = 0x84eb3ddc;
+/// Byte: a pad held for the strip (8d52dc12).
+const u32 kHoldFlag = 0xb4;
+/// Q10 seconds left before it slides in.
+const u32 kHoldDelay = 0xb8;
+/// The embedded strip widget.
+const u32 kHoldStrip = 0xbc;
 
-// Stock's item texts: "   scramble" (stock's own leading spaces), "copy", "paste",
-// "reset", at 0x8405488c + 0x20, 0x2c, 0x34 and 0x3c.
+/// @brief Stock's item texts: "   scramble" (stock's own leading spaces), "copy", "paste", "reset", at
+///     0x8405488c + 0x20, 0x2c, 0x34 and 0x3c.
+/// @param index Zero-based position in the selected table.
+/// @return The encoded result `0x8405488c + (index == 0 ? 0x20 : 0x24 + 8 * index)`.
 constexpr u32 hold_item_text(u32 index) { return 0x8405488c + (index == 0 ? 0x20 : 0x24 + 8 * index); }
 
 // One frame of Drumline's held-pad strip on `page` (its flag, delay and strip).
 // Strip supplies item(strip, index), animate(strip, elapsed), sliding(strip) and
 // hide(strip), stock's widget calls.
+/// @brief One frame of Drumline's held-pad strip on page (its flag, delay and strip).
+/// @param page Assigned firmware screen number.
+/// @param elapsed Time since the previous update.
+/// @param strip Live strip used by selection and editing of individual kit pads.
 template <class Strip> void hold_strip_frame(unsigned char* page, i32 elapsed, Strip& strip) {
     void* widget = page + kHoldStrip;
     if (!page[kHoldFlag] && !strip.sliding(widget)) {
@@ -55,18 +68,32 @@ template <class Strip> void hold_strip_frame(unsigned char* page, i32 elapsed, S
     strip.animate(widget, elapsed);
 }
 
-// Stock's strip widget methods, on Drumline's page's own strip.
+/// Stock's strip widget methods, on Drumline's page's own strip.
 struct StockHoldStrip {
+    /// @brief Element selected by the current cursor.
+    /// @param widget Stock display object bound to this page.
+    /// @param index Zero-based position in the selected table.
     static void item(void* widget, u32 index) {
         stock<void(void*, u32, const char*, u32, u32)>(0x8d56a758)(widget, index, at<const char>(hold_item_text(index)), 1, 1);
     }
+    /// @brief Handle animate during selection and editing of individual kit pads.
+    /// @param widget Stock display object bound to this page.
+    /// @param elapsed Time since the previous update.
     static void animate(void* widget, i32 elapsed) { stock<void(void*, i32)>(0x8d56ae28)(widget, elapsed); }
+    /// @brief Check the sliding condition for selection and editing of individual kit pads.
+    /// @param widget Stock display object bound to this page.
+    /// @return True when `stock<u32(void*)>(0x8d56a308)(widget) != 0`.
     static bool sliding(void* widget) { return stock<u32(void*)>(0x8d56a308)(widget) != 0; }
+    /// @brief Hide the current record for selection and editing of individual kit pads.
+    /// @param widget Stock display object bound to this page.
     static void hide(void* widget) { stock<void(void*)>(0x8d56a2f4)(widget); }
 };
 
 // The strip for this frame, once stock has built Drumline's page (stock builds it at
 // a kit's first pad press, 8c0b20b0). Call only on an owned kit's track.
+/// @brief The strip for this frame, once stock has built Drumline's page (stock builds it at a kit's first
+///     pad press, 8c0b20b0).
+/// @param elapsed Time since the previous update.
 inline void drum_hold_strip(i32 elapsed) {
     if (!byte(kDrumlinePageBuilt)) return;
     StockHoldStrip strip;

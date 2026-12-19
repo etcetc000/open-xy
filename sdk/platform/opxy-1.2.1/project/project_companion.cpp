@@ -1,3 +1,5 @@
+/// @file
+
 // Stock OS 1.2.1 project companions (docs/projects.md). Stock saves every project,
 // the workspace included, through one call of save(project, path) (8d599074, from
 // 8d585eda). After a save that succeeds, the hook writes the .oxy beside the .xy: the
@@ -33,79 +35,171 @@
 #include "master_processor.hpp"
 namespace master_processor = opxy::platform::master_processor;
 
+/// Local name for `__UINT32_TYPE__` in project companion serialization.
 using opxy::u32;
+/// Local name for `__INT32_TYPE__` in project companion serialization.
 using opxy::i32;
 using opxy::platform::CompanionMachine;
+/// @brief Resolve stock for project companion serialization.
+/// @param address Profile-specific location of the target.
+/// @return Pointer into the storage used for project companion serialization.
 using opxy::platform::stock;
 
 extern "C" u32 sdk_project_save(void* project, const char* path) __asm__("sdk_project_save");
 extern "C" u32 sdk_project_load(void* project, const char* path) __asm__("sdk_project_load");
-// The control service's sections, or nothing: generated in startup.cpp.
+/// @brief The control service's sections, or nothing: generated in startup.cpp.
+/// @param file Open stream owned by the caller.
+/// @return Whether the project still has state to persist.
 extern "C" u32 sdk_project_kept(void* file) __asm__("sdk_project_kept");
+/// @brief Rebind companion data after stock has loaded the project.
+/// @param path Storage path valid for this operation.
 extern "C" void sdk_project_loaded(const char* path) __asm__("sdk_project_loaded");
-// The step locks service's section (lock_handles.hpp), or nothing: generated in startup.cpp.
+/// @brief The step locks service's section (lock_handles.hpp), or nothing: generated in startup.cpp.
+/// @param project Current project binding, invalidated on project change.
+/// @param budget Maximum work or storage available to this pass.
+/// @return Byte count for the selected storage layout.
 extern "C" u32 sdk_project_locks_size(void* project, u32 budget) __asm__("sdk_project_locks_size");
+/// @brief Emit the stored payload to the companion writer (step locks).
+/// @param file Open stream owned by the caller.
 extern "C" void sdk_project_locks_write(void* file) __asm__("sdk_project_locks_write");
+/// @brief Start staging a new payload without disturbing the live state (step locks).
 extern "C" void sdk_project_locks_begin() __asm__("sdk_project_locks_begin");
+/// @brief Accept the next encoded byte within the declared capacity (step locks).
+/// @param byte Single encoded byte.
 extern "C" void sdk_project_locks_byte(u32 byte) __asm__("sdk_project_locks_byte");
+/// @brief Commit the validated payload after stock finishes loading (step locks).
+/// @param project Current project binding, invalidated on project change.
+/// @param valid Success indicator propagated to the caller.
 extern "C" void sdk_project_locks_loaded(void* project, u32 valid) __asm__("sdk_project_locks_loaded");
-// Players' project state (player_project.cpp, open-xy.players), or nothing: generated in startup.cpp.
+/// @brief Players' project state (player_project.cpp, open-xy.players), or nothing: generated in
+///     startup.cpp.
+/// @return Byte count for the selected storage layout.
 extern "C" u32 sdk_project_players_size() __asm__("sdk_project_players_size");
-// The section's bytes as written, or kPlayersDropped when a kept copy no longer fit.
+/// @brief The section's bytes as written, or kPlayersDropped when a kept copy no longer fit.
+/// @param file Open stream owned by the caller.
+/// @return Project players write for the stock caller.
 extern "C" u32 sdk_project_players_write(void* file) __asm__("sdk_project_players_write");
+/// Stock address for players dropped in this firmware profile.
 const u32 kPlayersDropped = 0xffffffffu;
+/// @brief Start staging a new payload without disturbing the live state (player state).
 extern "C" void sdk_project_players_begin() __asm__("sdk_project_players_begin");
+/// @brief Select the record associated with this saved identifier (player state).
+/// @param track Zero-based stock track index.
 extern "C" void sdk_project_players_entry(u32 track) __asm__("sdk_project_players_entry");
+/// @brief Resolve the stable identifier before matching saved state (player state).
+/// @param id Identifier used to resolve the registered entry.
+/// @param length Extent of the current range.
 extern "C" void sdk_project_players_id(const char* id, u32 length) __asm__("sdk_project_players_id");
+/// @brief Borrow the retained storage for this saved instance (player state).
 extern "C" void sdk_project_players_state() __asm__("sdk_project_players_state");
+/// @brief Accept the next encoded byte within the declared capacity (player state).
+/// @param byte Single encoded byte.
 extern "C" void sdk_project_players_byte(u32 byte) __asm__("sdk_project_players_byte");
+/// @brief Finish validating the staged data before publication (player state).
+/// @param ok Success indicator propagated to the caller.
 extern "C" void sdk_project_players_end(u32 ok) __asm__("sdk_project_players_end");
+/// @brief Commit the validated payload after stock finishes loading (player state).
+/// @param project Current project binding, invalidated on project change.
+/// @param valid Success indicator propagated to the caller.
 extern "C" void sdk_project_players_loaded(void* project, u32 valid) __asm__("sdk_project_players_loaded");
+/// @brief Calculate the maximum serialized space for the registered machines (player state).
+/// @param room Maximum writable extent remaining.
+/// @return Byte count for the selected storage layout.
 extern "C" u32 sdk_project_players_room(u32 room) __asm__("sdk_project_players_room");
+/// @brief Process an externally stored portion of a large companion (player state).
+/// @param part Current section of a split project file.
 extern "C" void sdk_project_players_part(u32 part) __asm__("sdk_project_players_part");
+/// @brief Look up retained values for an inactive pattern (player state).
+/// @param track Zero-based stock track index.
+/// @param id Identifier used to resolve the registered entry.
+/// @param length Extent of the current range.
 extern "C" void sdk_project_players_kept(u32 track, const char* id, u32 length) __asm__("sdk_project_players_kept");
+/// @brief Identify the saved control words associated with the current pattern (player state).
 extern "C" void sdk_project_players_words() __asm__("sdk_project_players_words");
-// What open-xy.locks takes in the companion being written (project_companion.hpp).
+/// What open-xy.locks takes in the companion being written (project_companion.hpp).
 u32 sdk_companion_reserved;
 // The GUI's frame shows what the last save left to say (players.cpp sdk_player_substitute).
 extern "C" void sdk_project_notice_frame() __asm__("sdk_project_notice_frame");
 
 namespace {
+/// Local name for `void` in project companion serialization.
 typedef void File;
-// newlib, as stock's project reader and writer call it (8d590d7c, 8d590e28, 8d591304, 8d590da2).
+/// @brief Newlib, as stock's project reader and writer call it (8d590d7c, 8d590e28, 8d591304, 8d590da2).
+/// @param path Storage path valid for this operation.
+/// @param mode Encoding or operating mode.
+/// @return Pointer into the storage used for project companion serialization.
 File* file_open(const char* path, const char* mode) {
     return stock<File*(const char*, const char*)>(0x8fed0348)(path, mode);
 }
+/// @brief Read a bounded range through the stock file service.
+/// @param data Storage valid for the current call.
+/// @param size Extent of the supplied storage.
+/// @param count Number of valid elements.
+/// @param file Live file used by project companion serialization.
+/// @return Whole elements transferred before EOF or an error.
 u32 file_read(void* data, u32 size, u32 count, File* file) {
     return stock<u32(void*, u32, u32, File*)>(0x8fed05bc)(data, size, count, file);
 }
+/// @brief Write a bounded range and propagate a short transfer.
+/// @param data Storage valid for the current call.
+/// @param size Extent of the supplied storage.
+/// @param count Number of valid elements.
+/// @param file Live file used by project companion serialization.
+/// @return Whole elements transferred before EOF or an error.
 u32 file_write(const void* data, u32 size, u32 count, File* file) {
     return stock<u32(const void*, u32, u32, File*)>(0x8fed0780)(data, size, count, file);
 }
+/// @brief Release the file handle after the last operation.
+/// @param file Live file used by project companion serialization.
 void file_close(File* file) { stock<int(File*)>(0x8fed00ae)(file); }
+/// @brief Save the current record for project companion serialization.
+/// @param project Current project binding, invalidated on project change.
+/// @param path Storage path valid for this operation.
+/// @return Status returned by the stock project operation.
 u32 save(void* project, const char* path) { return stock<u32(void*, const char*)>(0x8d599074)(project, path); }
+/// @brief Resolve deserialize for project companion serialization.
+/// @param project Current project binding, invalidated on project change.
+/// @param path Storage path valid for this operation.
+/// @return Status returned by the stock project operation.
 u32 deserialize(void* project, const char* path) {
     return stock<u32(void*, const char*)>(0x8d599b10)(project, path);
 }
 
+/// Fixed buffer size in bytes, including termination where required.
 const u32 kPathBytes = 256;
-const u32 kTextBytes = 1024;  // the writer streams through it (Writer)
+/// The writer streams through it (Writer).
+const u32 kTextBytes = 1024;
+/// Maximum byte transfer per streaming step.
 const u32 kChunkBytes = 4096;
 // The players' part (song@players.oxy), which only this firmware's readers open: what a build's players
 // at their declared rooms, every kept copy and every track can take (tooling/machines.py
 // check_players_part refuses a collection that could need more).
+/// Largest permitted piece of a split project companion.
 const u32 kPartLimit = 256 * 1024;
-// The writer's and the reader's buffers stay apart, so a save and a load never share one.
+/// The writer's and the reader's buffers stay apart, so a save and a load never share one.
 unsigned char chunk[kChunkBytes];
+/// Displayed character storage.
 char text[kTextBytes];
+/// Fixed storage for companion in project companion serialization.
 char companion[kPathBytes];
+/// Fixed storage for read chunk in project companion serialization.
 unsigned char read_chunk[kChunkBytes];
+/// Fixed storage for read companion path in project companion serialization.
 char read_companion_path[kPathBytes];
+/// Fixed storage for CRC table in project companion serialization.
 u32 crc_table[256];
 
+/// @brief Word associated with the selected slot.
+/// @param symbol Byte range for symbol.
+/// @return Unsigned word represented by the linker symbol.
 u32 value(const char* symbol) { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(symbol)); }
 
 // zlib's CRC-32.
+/// @brief Accumulate the project payload checksum over the supplied bytes.
+/// @param crc Running checksum of the serialized payload.
+/// @param data Storage valid for the current call.
+/// @param count Number of valid elements.
+/// @return 32-bit checksum of the supplied bytes.
 u32 crc32(u32 crc, const unsigned char* data, u32 count) {
     if (!crc_table[1]) {
         for (u32 i = 0; i < 256; ++i) {
@@ -119,7 +213,12 @@ u32 crc32(u32 crc, const unsigned char* data, u32 count) {
     return ~crc;
 }
 
-// The project's bytes as saved: false when it cannot be read back.
+/// @brief The project's bytes as saved: false when it cannot be read back.
+/// @param path Storage path valid for this operation.
+/// @param buffer Caller-owned buffer bounded by the supplied size.
+/// @param bytes Extent in bytes.
+/// @param crc Running checksum of the serialized payload.
+/// @return False if `!file` or a subsequent check fails.
 bool measure(const char* path, unsigned char* buffer, u32& bytes, u32& crc) {
     File* file = file_open(path, "rb");
     if (!file) return false;
@@ -133,6 +232,10 @@ bool measure(const char* path, unsigned char* buffer, u32& bytes, u32& crc) {
 }
 
 // song.xy -> song.oxy; false for any other name.
+/// @brief Derive the companion location from the project path.
+/// @param path Storage path valid for this operation.
+/// @param out Caller-owned destination.
+/// @return Whether the companion path fit in the destination buffer.
 bool companion_path(const char* path, char* out) {
     u32 length = 0;
     while (path[length]) ++length;
@@ -151,7 +254,14 @@ bool companion_path(const char* path, char* out) {
 // an .oxy, so whatever shows or copies companions takes it too (the MTP view, in a project folder;
 // its allowlist has no dot in a name, so "@"). It is the
 // companion song@players.xy would have; `project`, when given, gets that name.
+/// Profile constant for part name in project companion serialization.
 const char kPartName[] = "@players.oxy";
+/// @brief Resolve the auxiliary path for a split companion section.
+/// @param path Storage path valid for this operation.
+/// @param out Caller-owned destination.
+/// @param project Current project binding, invalidated on project change.
+/// @return False if `!companion_path(path, out) || length + more + 1 >= kPathBytes` or a subsequent check
+///     fails.
 bool part_path(const char* path, char* out, char* project = nullptr) {
     u32 length = 0;
     while (path[length]) ++length;
@@ -167,10 +277,16 @@ bool part_path(const char* path, char* out, char* project = nullptr) {
     }
     return true;
 }
+/// Current section of a split project file.
 char part[kPathBytes];
+/// Fixed storage for part project in project companion serialization.
 char part_project[kPathBytes];
 // song@players.xy -> song.xy: the project whose players' part this project's companion is; false
 // for any other name.
+/// @brief Check the parted project condition for project companion serialization.
+/// @param path Storage path valid for this operation.
+/// @param out Caller-owned destination.
+/// @return False if `path[length - 3 - stem + i] != kStem[i]` or a subsequent check fails.
 bool parted_project(const char* path, char* out) {
     const char kStem[] = "@players";
     const u32 stem = sizeof kStem - 1;
@@ -189,8 +305,13 @@ bool parted_project(const char* path, char* out) {
     out[base + 3] = 0;
     return true;
 }
+/// Fixed storage for parted by in project companion serialization.
 char parted_by[kPathBytes];
+/// Fixed storage for read part path in project companion serialization.
 char read_part_path[kPathBytes];
+/// @brief Check the exists condition for project companion serialization.
+/// @param path Storage path valid for this operation.
+/// @return Whether the file could be opened for reading.
 bool exists(const char* path) {
     File* file = file_open(path, "rb");
     if (file) file_close(file);
@@ -200,38 +321,56 @@ bool exists(const char* path) {
 // Streams the companion through `text`, a buffer at a time, so its size follows the
 // machines listed, not the buffer. As with one write, a card that fills part way leaves
 // a document the reader refuses whole: the project then loads as saved.
+/// Open a bounded output cursor for companion encoding.
 class Writer {
 public:
+    /// @brief Open a bounded output cursor for companion encoding.
+    /// @param file Live file used by project companion serialization.
     explicit Writer(File* file) : file_(file) {}
+    /// @brief Append text to the buffered output.
+    /// @param s Character range supplied by the caller.
     void put(const char* s) { while (*s) byte(*s++); }
+    /// @brief Append one byte and track the encoded length.
+    /// @param c Character or code from the current record.
     void byte(char c) {
         if (length_ == kTextBytes) flush();
         text[length_++] = c;
         ++total_;
     }
+    /// @brief Report the number of bytes processed by this stream.
+    /// @return Bytes emitted so far, including buffered output.
     u32 total() const { return total_; }
+    /// @brief Drain buffered bytes to storage and propagate failure.
     void flush() {
         if (length_) file_write(text, length_, 1, file_);
         length_ = 0;
     }
+    /// @brief Assignment in the current firmware layout.
+    /// @param v Input to the current conversion.
     void number(u32 v) {
         char digits[10];
         u32 count = 0;
         do { digits[count++] = static_cast<char>('0' + v % 10); v /= 10; } while (v);
         while (count) byte(digits[--count]);
     }
+    /// @brief Write a fixed hexadecimal representation.
+    /// @param v Input to the current conversion.
     void hex(u32 v) {
         for (int shift = 28; shift >= 0; shift -= 4) byte("0123456789abcdef"[(v >> shift) & 15]);
     }
 
 private:
+    /// Handle owned by this stream until close.
     File* file_;
+    /// Extent of the active range.
     u32 length_ = 0;
+    /// Number of elements accounted for by this operation.
     u32 total_ = 0;
 };
 
-// What the companion's sections besides open-xy.control and open-xy.locks may take: its
-// envelope, open-xy.master-filter and each machine open-xy.machines lists.
+/// @brief What the companion's sections besides open-xy.control and open-xy.locks may take: its envelope,
+///     open-xy.master-filter and each machine open-xy.machines lists.
+/// @return Bytes remaining for locks after reserving the other sections.
 u32 locks_budget() {
     // A save may come before startup has built the machine tables; this builds them first.
     sdk_machine_tables();
@@ -242,6 +381,10 @@ u32 locks_budget() {
 }
 
 // The envelope's opening, through "sections": {, with the project's binding.
+/// @brief Begin the companion container for the current project.
+/// @param w Live writer used by project companion serialization.
+/// @param bytes Extent in bytes.
+/// @param crc Running checksum of the serialized payload.
 void open_envelope(Writer& w, u32 bytes, u32 crc) {
     w.put("{\n  \"format\": \"open-xy-project\",\n  \"project\": {\n    \"bytes\": ");
     w.number(bytes);
@@ -249,29 +392,40 @@ void open_envelope(Writer& w, u32 bytes, u32 crc) {
     w.hex(crc);
     w.put("\"\n  },\n  \"sections\": {\n");
 }
+/// Profile constant for envelope close in project companion serialization.
 const char kEnvelopeClose[] = "\n  },\n  \"version\": 1\n}\n";
 // In a companion whose players' section is in its part: the section saying so, with the part's
 // own size and CRC-32 as written with this companion, so a part from another save (one whose
 // write failed after the companion's, or a copy) is never read with it. It sorts before
 // open-xy.players; a reader without parts skips it, as any other owner's section.
+/// Profile constant for parts open in project companion serialization.
 const char kPartsOpen[] = ",\n    \"open-xy.parts\": {\n      \"players\": {\n        \"bytes\": ";
+/// Profile constant for parts CRC in project companion serialization.
 const char kPartsCrc[] = ",\n        \"crc32\": \"";
+/// Profile constant for parts close in project companion serialization.
 const char kPartsClose[] = "\"\n      },\n      \"version\": 1\n    }";
+/// Byte budget for parts in project companion serialization.
 const u32 kPartsBytes = (sizeof kPartsOpen - 1) + 10 + (sizeof kPartsCrc - 1) + 8 + (sizeof kPartsClose - 1);
-// A save whose part could not be written says so in its companion: its players kept there
-// what fitted, whole, and the rest start fresh (sdk.py project check reports it).
+/// A save whose part could not be written says so in its companion: its players kept there what fitted,
+///     whole, and the rest start fresh (sdk.py project check reports it).
 const char kPartsUnwritten[] = ",\n    \"open-xy.parts\": {\n      \"players\": \"unwritten\",\n      \"version\": 1\n    }";
-// What the companion keeps for either, with a margin: taken from the locks' budget, so
-// open-xy.locks never leaves it short (tooling/native.py COMPANION_PARTS_BYTES).
+/// What the companion keeps for either, with a margin: taken from the locks' budget, so open-xy.locks never
+///     leaves it short (tooling/native.py COMPANION_PARTS_BYTES).
 const u32 kPartsRoom = kPartsBytes + 64;
 static_assert(sizeof kPartsUnwritten - 1 <= kPartsBytes, "the parts section's room");
-// The part's own first section, before its open-xy.players.
+/// The part's own first section, before its open-xy.players.
 const char kPartSection[] = "    \"open-xy.part\": {\n      \"of\": \"oxy\",\n      \"version\": 1\n    }";
 
 // The players' part: the envelope with the same binding, then open-xy.players; written before
 // the companion, which then names it by its size and CRC-32. False when it could not be written
 // whole (no file, a short write, a copy that no longer fit), or its name is another project's
 // companion (song@players.xy beside song.xy): the companion then names none.
+/// @brief Write a separately bounded section of a large companion.
+/// @param bytes Extent in bytes.
+/// @param crc Running checksum of the serialized payload.
+/// @param part_bytes Stored size of the separately encoded section.
+/// @param part_crc Checksum recorded for the separate payload.
+/// @return Whether all state fit and the resulting file could be measured.
 bool write_part(u32 bytes, u32 crc, u32& part_bytes, u32& part_crc) {
     if (exists(part_project)) return false;
     File* file = file_open(part, "wb");
@@ -288,7 +442,11 @@ bool write_part(u32 bytes, u32 crc, u32& part_bytes, u32& part_crc) {
            part_bytes == w.total() + players;
 }
 
-// `text` (`length` bytes) is in the first `count` bytes of chunk.
+/// @brief Text (length bytes) is in the first count bytes of chunk.
+/// @param count Number of valid elements.
+/// @param text Character input for this operation.
+/// @param length Extent of the current range.
+/// @return Whether the requested bytes occur in the input chunk.
 bool chunk_has(u32 count, const char* text, u32 length) {
     for (u32 i = 0; i + length <= count; ++i) {
         u32 n = 0;
@@ -300,6 +458,12 @@ bool chunk_has(u32 count, const char* text, u32 length) {
 // A players' part of the project `bytes` and `crc` describe is there: its own section and that
 // binding, as open_envelope wrote it, are in its first chunk. A part another save of the
 // project left, which it no longer binds, is not: nothing it held would load.
+/// @brief A players' part of the project bytes and crc describe is there: its own section and that binding,
+///     as open_envelope wrote it, are in its first chunk.
+/// @param path Storage path valid for this operation.
+/// @param bytes Extent in bytes.
+/// @param crc Running checksum of the serialized payload.
+/// @return Whether the chunk carries the separate-file marker.
 bool is_part(const char* path, u32 bytes, u32 crc) {
     File* file = file_open(path, "rb");
     if (!file) return false;
@@ -323,20 +487,31 @@ bool is_part(const char* path, u32 bytes, u32 crc) {
 // What a save leaves for the screen: stock's popup, from the GUI's next frame
 // (sdk_project_notice_frame). The players' part could not be written and some players went
 // unsaved; or this project's companion replaced another project's players' part.
+/// What a save leaves for the screen: stock's popup, from the GUI's next frame (sdk_project_notice_frame).
 const char kPlayersNotSaved[] = "players not saved";
+/// Profile constant for other players lost in project companion serialization.
 const char kOtherPlayersLost[] = "players overwritten";
-// No longer than stock's longest popup text (tests/test_projects.py).
+/// No longer than stock's longest popup text (tests/test_projects.py).
 const char* volatile notice;
+/// Delay before displaying the project status.
 u32 notice_wait;
-// GUI frames a notice waits for stock's own popup (its save's included) to go, then shows anyway.
+/// GUI frames a notice waits for stock's own popup (its save's included) to go, then shows anyway.
 const u32 kNoticeWait = 300;
 
 // How write_companion writes: its players all in the part; "unwritten" said whatever fits.
-const u32 kToPart = 1, kSayUnwritten = 2;
+const u32 kToPart = 1, /**< Profile constant for to part in project companion serialization. */
+    kSayUnwritten = 2; /**< Profile constant for say unwritten in project companion serialization. */
 // Writes the companion, and its players' part when they do not fit in it (or kToPart). 0 when
 // written; else how to write it again: kToPart when a kept copy a build changed since it was
 // measured no longer fit in the companion (the part has room for any of them), kSayUnwritten when
 // that happened with the part unwritten and the companion did not say so yet.
+/// @brief Emit the machine layout and available project sections.
+/// @param project Current project binding, invalidated on project change.
+/// @param bytes Extent in bytes.
+/// @param crc Running checksum of the serialized payload.
+/// @param partable Enable the partable path for this call.
+/// @param how Selected update policy.
+/// @return Flags describing separate storage or an unwritten section.
 u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
     // open-xy.locks first, all of it, after its garbage collection (a build guarantees it fits,
     // with the parts section: tooling/native.py check_companion_room). Then open-xy.players, its
@@ -431,49 +606,70 @@ u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
 // Reading, as tooling/projects.py parse() and translation() do. The document streams
 // through read_chunk, so a companion of up to 64 KiB needs no buffer of its size. A
 // repeated key counts once, its last value deciding, as Python's json reads it.
+/// Reading, as tooling/projects.py parse() and translation() do.
 const u32 kCompanionLimit = 64 * 1024;
-// The relocated engine and effect records (docs/abi-1.2.1.md, tooling/stock_tables.py):
-// no registered engine or effect number lies outside its table.
+/// The relocated engine and effect records (docs/abi-1.2.1.md, tooling/stock_tables.py): no registered
+///     engine or effect number lies outside its table.
 const u32 kNumbers = 256;
+/// Profile constant for effect numbers in project companion serialization.
 const u32 kEffectNumbers = 63;
-// A number the companion does not list stays as saved (a stock machine).
+/// A number the companion does not list stays as saved (a stock machine).
 const u32 kUnlisted = 0xfffffffeu;
 // What a listed machine this firmware lacks becomes, written into every pattern itself:
 // Prism on an instrument track, no effect on a send, stock's own fallbacks. No pattern
 // keeps a number stock would have to correct, and none opens whatever this firmware's
 // layout gave the old number. Follow-up: nothing yet tells the user which machine was
 // missing (docs/projects.md).
+/// What a listed machine this firmware lacks becomes, written into every pattern itself: Prism on an
+///     instrument track, no effect on a send, stock's own fallbacks.
 const u32 kPrism = 18;
+/// Sentinel for a missing send assignment.
 const u32 kNoEffect = 0;
-const u32 kDepth = 8;      // nesting a skipped value may use; deeper is refused (stack)
-const u32 kKeyBytes = 64;  // longer strings match nothing we read
+/// Nesting a skipped value may use; deeper is refused (stack).
+const u32 kDepth = 8;
+/// Longer strings match nothing we read.
+const u32 kKeyBytes = 64;
+/// Byte budget for machine in project companion serialization.
 const u32 kMachineBytes = 15;
-// Distinct machine IDs one section may list (tooling/projects.py MACHINE_LIMIT): more than
-// one firmware can number (test_stock_tables), so it reads every companion it writes.
+/// Distinct machine IDs one section may list (tooling/projects.py MACHINE_LIMIT): more than one firmware can
+///     number (test_stock_tables), so it reads every companion it writes.
 const u32 kMachines = 256;
-// Other owners' sections invalid at once, each awaiting a repeat of its name that
-// replaces it; more refuse the companion.
+/// Other owners' sections invalid at once, each awaiting a repeat of its name that replaces it; more refuse
+///     the companion.
 const u32 kInvalidSections = 4;
 
-// Old number -> this firmware's number, kUnlisted, or the fallback, for engines (tracks
-// 0-7) and effects (send tracks 14 and 15), which share the pattern field.
+/// Old number -> this firmware's number, kUnlisted, or the fallback, for engines (tracks 0-7) and effects
+///     (send tracks 14 and 15), which share the pattern field.
 u32 engine_map[kNumbers];
+/// Lookup by effect for the current layout.
 u32 effect_map[kEffectNumbers];
 
-// Each machine the section lists, by ID, as its last entry gives it.
+/// Each machine the section lists, by ID, as its last entry gives it.
 struct Listed {
+    /// Stable lookup key within the owning registry.
     char id[kMachineBytes];
+    /// Extent of the active range.
     unsigned char length;
-    unsigned short old;  // kNumbers when the entry names no number a pattern can hold
-    bool effect, valid;
+    /// KNumbers when the entry names no number a pattern can hold.
+    unsigned short old;
+    bool effect, /**< Tracks whether effect applies during project companion serialization. */
+        valid; /**< The associated data passed its availability checks. */
 };
+/// Fixed storage for listed in project companion serialization.
 Listed listed[kMachines];
+/// Valid listed entries in the adjacent storage.
 u32 listed_count;
 
+/// Start streaming bytes from the selected project section.
 class Source {
 public:
+    /// @brief Start streaming bytes from the selected project section.
+    /// @param file Live file used by project companion serialization.
+    /// @param limit Exclusive upper bound.
     Source(File* file, u32 limit) : file_(file), limit_(limit) {}
     // The next byte, or -1 at the end or past the 64 KiB limit.
+    /// @brief Inspect the next character without consuming it.
+    /// @return Next byte without advancing, negative at end of input.
     int peek() {
         if (at_ == have_) {
             if (ended_) return -1;
@@ -489,26 +685,43 @@ public:
         }
         return read_chunk[at_];
     }
+    /// @brief Advance to the next input byte, refilling when necessary.
+    /// @return Next byte, advancing the input cursor unless already at end.
     int next() {
         const int c = peek();
         if (c >= 0) ++at_;
         return c;
     }
+    /// @brief Check for exhaustion of the input.
+    /// @return True when `over_`.
     bool over() const { return over_; }
 
 private:
+    /// Handle owned by this stream until close.
     File* file_;
+    /// Exclusive bound of the permitted range.
     u32 limit_;
-    u32 at_ = 0, have_ = 0, total_ = 0;
-    bool ended_ = false, over_ = false;
+    u32 at_ = 0, /**< Current position in the bounded input. */
+        have_ = 0, /**< Retained have for project companion serialization. */
+        total_ = 0; /**< Number of elements accounted for by this operation. */
+    bool ended_ = false, /**< Tracks whether ended applies during project companion serialization. */
+        over_ = false; /**< Tracks whether over applies during project companion serialization. */
 };
 
+/// @brief Check the digit condition for project companion serialization.
+/// @param c Character or code from the current record.
+/// @return True when `c >= '0' && c <= '9'`.
 bool digit(int c) { return c >= '0' && c <= '9'; }
 
-// A string's decoded UTF-8: its length, and its first kKeyBytes bytes.
+/// A string's decoded UTF-8: its length, and its first kKeyBytes bytes.
 struct Text {
+    /// Size of the payload in bytes.
     char bytes[kKeyBytes];
+    /// Extent of the active range.
     u32 length;
+    /// @brief Compare the next input character with an expected delimiter.
+    /// @param s Character range supplied by the caller.
+    /// @return False if `n != length` or a subsequent check fails.
     bool is(const char* s) const {
         u32 n = 0;
         while (s[n]) ++n;
@@ -519,34 +732,51 @@ struct Text {
     }
 };
 
-// A JSON number: integer when it has no fraction or exponent; the magnitude saturates.
+/// A JSON number: integer when it has no fraction or exponent; the magnitude saturates.
 struct Number {
-    bool integer, negative;
+    bool integer, /**< Tracks whether integer applies during project companion serialization. */
+        negative; /**< Tracks whether negative applies during project companion serialization. */
+    /// Unsigned portion of the parsed integer.
     u32 magnitude;
 };
 
 // A strict JSON (RFC 8259) reader over the stream, building no document tree.
+/// Bind a bounded reader before parsing any project record.
 class Parser {
 public:
+    /// @brief Bind a bounded reader before parsing any project record.
+    /// @param file Live file used by project companion serialization.
+    /// @param limit Exclusive upper bound.
     Parser(File* file, u32 limit) : source_(file, limit) {}
 
+    /// @brief Inspect the next character without consuming it.
+    /// @return Next byte without advancing, negative at end of input.
     int peek() {
         for (int c = source_.peek(); c == ' ' || c == '\t' || c == '\n' || c == '\r'; c = source_.peek())
             source_.next();
         return source_.peek();
     }
+    /// @brief Check the at number condition for project companion serialization.
+    /// @return Whether the next character can begin a signed integer.
     bool at_number() {
         const int c = peek();
         return c == '-' || digit(c);
     }
     // Only whitespace remains, within the limit.
+    /// @brief Check that no unparsed value remains.
+    /// @return True when `peek() < 0 && !source_.over()`.
     bool end() { return peek() < 0 && !source_.over(); }
 
+    /// @brief Decode a quoted field within the available storage.
+    /// @param text Live text used by project companion serialization.
+    /// @return Whether the entire quoted value could be parsed.
     bool string(Text& text) {
         text.length = 0;
         return each_code([&](u32 code) { put(text, code); });
     }
-    // A string's code points, each to `use` in turn: false for malformed JSON.
+    /// @brief A string's code points, each to use in turn: false for malformed JSON.
+    /// @param use Whether to apply the selected override.
+    /// @return Whether all characters and escape sequences were accepted.
     template <class Use> bool each_code(Use use) {
         if (peek() != '"') return false;
         source_.next();
@@ -598,6 +828,9 @@ public:
         }
     }
 
+    /// @brief Assignment in the current firmware layout.
+    /// @param n Live number used by project companion serialization.
+    /// @return False if `!digit(first)` or a subsequent check fails.
     bool number(Number& n) {
         n.integer = true;
         n.negative = false;
@@ -633,6 +866,10 @@ public:
 
     // An integer member: false only for malformed JSON; `ok` says it is a non-negative
     // integer (Python's `type(n) is int`, booleans excluded; -0 is 0).
+    /// @brief Read a nonnegative integer with overflow checking.
+    /// @param value Source value in the caller's representation.
+    /// @param ok Success indicator propagated to the caller.
+    /// @return False if `!number(n)` or a subsequent check fails.
     bool natural(u32& value, bool& ok) {
         ok = false;
         if (!at_number()) return skip();
@@ -645,6 +882,10 @@ public:
 
     // A base64 string, its bytes each to `use` in turn: false only for malformed JSON;
     // `ok` says it is base64 (RFC 4648, padded, no line breaks).
+    /// @brief Stream a binary payload without allocating a complete decoded document.
+    /// @param use Whether to apply the selected override.
+    /// @param ok Success indicator propagated to the caller.
+    /// @return Whether the base64 check succeeded.
     template <class Use> bool base64(Use use, bool& ok) {
         u32 bits = 0, count = 0, pad = 0;
         bool good = true, ended = false;
@@ -672,6 +913,9 @@ public:
     }
 
     // Any value, checked and discarded.
+    /// @brief Consume an unknown JSON value within the nesting limit.
+    /// @param depth Current nesting or traversal level.
+    /// @return False if `!depth` or a subsequent check fails.
     bool skip(u32 depth = kDepth) {
         const int c = peek();
         if (c == '"') {
@@ -704,6 +948,9 @@ public:
 
     // An object, calling member(key) with the reader at each member's value, which it
     // must read. A repeated key is read again: each member keeps its last value's state.
+    /// @brief An object, calling member(key) with the reader at each member's value, which it must read.
+    /// @param member Field being parsed in the current object.
+    /// @return False if `!string(key) || peek() != ':'` or a subsequent check fails.
     template <class Member> bool object(Member member) {
         if (peek() != '{') return false;
         source_.next();
@@ -724,9 +971,14 @@ public:
     }
 
 private:
+    /// Read-only input to the current transfer.
     Source source_;
 
     // A backslash escape other than \u.
+    /// @brief Decode the character following a JSON escape.
+    /// @param e Operand 1 in the stock calling convention.
+    /// @param code Firmware event or status code.
+    /// @return Whether the escape sequence was complete and valid.
     static bool escape(int e, u32& code) {
         switch (e) {
         case '"': code = '"'; return true;
@@ -740,11 +992,17 @@ private:
         }
         return false;
     }
+    /// @brief Check the word condition for project companion serialization.
+    /// @param s Character range supplied by the caller.
+    /// @return False if `source_.next() != *s++` or a subsequent check fails.
     bool word(const char* s) {
         while (*s)
             if (source_.next() != *s++) return false;
         return true;
     }
+    /// @brief Decode a four-digit Unicode escape.
+    /// @param code Firmware event or status code.
+    /// @return False if `v < 0` or a subsequent check fails.
     bool hex4(u32& code) {
         code = 0;
         for (int i = 0; i < 4; ++i) {
@@ -756,6 +1014,9 @@ private:
         }
         return true;
     }
+    /// @brief Append text to the buffered output.
+    /// @param text Live text used by project companion serialization.
+    /// @param code Firmware event or status code.
     static void put(Text& text, u32 code) {
         unsigned char utf8[4];
         u32 n = 0;
@@ -771,15 +1032,24 @@ private:
     }
 };
 
+/// @brief Check the lower or digit condition for project companion serialization.
+/// @param c Character or code from the current record.
+/// @return True when `(c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')`.
 bool lower_or_digit(char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); }
 
+/// @brief Compare the fields required for reuse under this profile.
+/// @param a,b Character range supplied by the caller.
+/// @param count Number of valid elements.
+/// @return False if `a[i] != b[i]` or a subsequent check fails.
 bool equal(const char* a, const char* b, u32 count) {
     for (u32 i = 0; i < count; ++i)
         if (a[i] != b[i]) return false;
     return true;
 }
 
-// owner.name (tooling/projects.py SECTION_NAME); bounded: longer names are refused.
+/// @brief Owner.name (tooling/projects.py SECTION_NAME); bounded: longer names are refused.
+/// @param name Read-only text borrowed for this call.
+/// @return True for a valid section name with at least two components.
 bool section_name(const Text& name) {
     if (name.length > kKeyBytes) return false;
     u32 parts = 0;
@@ -792,8 +1062,10 @@ bool section_name(const Text& name) {
     return parts >= 2;
 }
 
-// A machine ID (tooling/projects.py MACHINE_ID): a lowercase letter, then lowercase
-// letters, digits or _, at most 15 characters.
+/// @brief A machine ID (tooling/projects.py MACHINE_ID): a lowercase letter, then lowercase letters, digits
+///     or _, at most 15 characters.
+/// @param name Read-only text borrowed for this call.
+/// @return False if `!lower_or_digit(name.bytes[i]) && name.bytes[i] != '_'` or a subsequent check fails.
 bool machine_name(const Text& name) {
     if (name.length < 1 || name.length > kMachineBytes || name.bytes[0] < 'a' || name.bytes[0] > 'z') return false;
     for (u32 i = 1; i < name.length; ++i)
@@ -801,8 +1073,10 @@ bool machine_name(const Text& name) {
     return true;
 }
 
-// This firmware's number for the machine, or the fallback when it lacks it (a kit
-// machine left out has number 0) or holds it as the other kind.
+/// @brief This firmware's number for the machine, or the fallback when it lacks it (a kit machine left out
+///     has number 0) or holds it as the other kind.
+/// @param entry Read-only listed borrowed for this call.
+/// @return Local machine number or the fallback for a missing machine.
 u32 number_here(const Listed& entry) {
     for (const CompanionMachine* m = sdk_companion_machines; m->id; ++m)
         if (equal(entry.id, m->id, entry.length) && !m->id[entry.length] && m->effect == entry.effect &&
@@ -811,6 +1085,7 @@ u32 number_here(const Listed& entry) {
     return entry.effect ? kNoEffect : kPrism;
 }
 
+/// @brief Forget all mappings from the preceding project.
 void clear_maps() {
     for (u32 i = 0; i < kNumbers; ++i) engine_map[i] = kUnlisted;
     for (u32 i = 0; i < kEffectNumbers; ++i) effect_map[i] = kUnlisted;
@@ -818,6 +1093,7 @@ void clear_maps() {
 
 // The maps from the listed machines, as tooling/projects.py translation() gives them.
 // A number two listed machines claim is trusted for neither: it falls back.
+/// @brief Build the translation tables for the selected project.
 void fill_maps() {
     // A project may load before startup has built the machine tables: build them first, so
     // this selection's machines keep their numbers.
@@ -833,6 +1109,12 @@ void fill_maps() {
 
 // The entry for a valid ID, replacing its earlier one: false when the section lists
 // more distinct machines than it may.
+/// @brief Resolve a recorded identity against installed machine bindings.
+/// @param id Read-only text borrowed for this call.
+/// @param valid Success indicator propagated to the caller.
+/// @param effect Effect assignment in the selected send.
+/// @param old Value captured before applying the change.
+/// @return False if `listed_count == kMachines` or a subsequent check fails.
 bool record(const Text& id, bool valid, bool effect, u32 old) {
     u32 i = 0;
     while (i < listed_count && !(listed[i].length == id.length && equal(listed[i].id, id.bytes, id.length))) ++i;
@@ -851,6 +1133,11 @@ bool record(const Text& id, bool valid, bool effect, u32 old) {
 // One machine of open-xy.machines: false only for malformed JSON. `valid` is cleared
 // when the ID is invalid or one too many; the entry records whether it is an engine and
 // page, or an effect and page, each an integer.
+/// @brief One machine of open-xy.machines: false only for malformed JSON.
+/// @param p Live parser used by project companion serialization.
+/// @param id Read-only text borrowed for this call.
+/// @param valid Success indicator propagated to the caller.
+/// @return False if `!p.number(n)` or a subsequent check fails.
 bool machine_entry(Parser& p, const Text& id, bool& valid) {
     if (!machine_name(id)) {
         valid = false;
@@ -887,6 +1174,11 @@ bool machine_entry(Parser& p, const Text& id, bool& valid) {
 // whole companion is ignored; `applies` that it is version 1 for this firmware's
 // profile, the maps then holding its numbers. A newer version is ignored and leaves
 // them empty.
+/// @brief Open-xy.machines: false only for malformed JSON.
+/// @param p Live parser used by project companion serialization.
+/// @param applies Borrowed applies for this call.
+/// @param ok Success indicator propagated to the caller.
+/// @return False if `!p.natural(version, have_version)` or a subsequent check fails.
 bool machines_section(Parser& p, bool& applies, bool& ok) {
     bool have_version = false, have_profile = false, same_profile = false, have_machines = false, valid = true;
     u32 version = 0;
@@ -930,6 +1222,12 @@ bool machines_section(Parser& p, bool& applies, bool& ok) {
 }
 
 // The project binding: false only for malformed JSON.
+/// @brief Parse the length and checksum binding for a sidecar section.
+/// @param p Live parser used by project companion serialization.
+/// @param bytes Extent in bytes.
+/// @param crc Running checksum of the serialized payload.
+/// @param valid Success indicator propagated to the caller.
+/// @return False if `!p.string(text)` or a subsequent check fails.
 bool binding_member(Parser& p, u32& bytes, u32& crc, bool& valid) {
     bool have_bytes = false, have_crc = false;
     valid = false;
@@ -954,8 +1252,11 @@ bool binding_member(Parser& p, u32& bytes, u32& crc, bool& valid) {
     return read;
 }
 
-// Any other owner's section: false only for malformed JSON; `ok` says it is an object
-// with a positive integer version.
+/// @brief Any other owner's section: false only for malformed JSON; ok says it is an object with a positive
+///     integer version.
+/// @param p Live parser used by project companion serialization.
+/// @param ok Success indicator propagated to the caller.
+/// @return Whether the section was parsed or safely skipped.
 bool other_section(Parser& p, bool& ok) {
     ok = false;
     if (p.peek() != '{') return p.skip();
@@ -969,8 +1270,14 @@ bool other_section(Parser& p, bool& ok) {
     return read;
 }
 
-// open-xy.parts: its players' part's size and CRC-32 (`named`), and whether it is valid as
-// any other section (a positive version), which is all a reader without parts asks of it.
+/// @brief Open-xy.parts: its players' part's size and CRC-32 (named), and whether it is valid as any other
+///     section (a positive version), which is all a reader without parts asks of it.
+/// @param p Live parser used by project companion serialization.
+/// @param ok Success indicator propagated to the caller.
+/// @param bytes Extent in bytes.
+/// @param crc Running checksum of the serialized payload.
+/// @param named Borrowed named for this call.
+/// @return Whether the section was parsed or safely skipped.
 bool parts_section(Parser& p, bool& ok, u32& bytes, u32& crc, bool& named) {
     ok = named = false;
     if (p.peek() != '{') return p.skip();
@@ -986,14 +1293,23 @@ bool parts_section(Parser& p, bool& ok, u32& bytes, u32& crc, bool& named) {
     return read;
 }
 
+/// Master settings carried by the companion file.
 master_processor::State master_state;
+/// Tracks whether master applies applies during project companion serialization.
 bool master_applies;
+/// Fixed storage for parsed master in project companion serialization.
 master_processor::State parsed_master[master_processor::max_processors+1];
+/// Tracks whether master values ok applies during project companion serialization.
 bool master_values_ok[master_processor::max_processors+1];
+/// @brief Handle master defaults during project companion serialization.
 void master_defaults() {
     for(u32 i=0;i<=master_processor::max_processors;++i){parsed_master[i]=master_processor::defaults(i);master_values_ok[i]=true;}
     master_state=master_processor::defaults();
 }
+/// @brief Process the master section within the current companion bounds.
+/// @param p Live parser used by project companion serialization.
+/// @param valid Success indicator propagated to the caller.
+/// @return Whether the section was parsed or safely skipped.
 bool master_section(Parser& p,bool& valid) {
     master_applies=false;master_defaults();valid=false;
     if(p.peek()!='{')return p.skip();
@@ -1041,7 +1357,13 @@ bool master_section(Parser& p,bool& valid) {
 // object with a positive integer version, as any section. Version 1's pool goes byte by
 // byte to the step locks service's staged pool; locks_ok says it was read whole. A newer
 // version is ignored.
+/// Open-xy.locks (docs/projects.md): false only for malformed JSON; ok says it is an object with a positive
+///     integer version, as any section.
 bool locks_ok;
+/// @brief Process the locks section within the current companion bounds.
+/// @param p Live parser used by project companion serialization.
+/// @param ok Success indicator propagated to the caller.
+/// @return Whether the section was parsed or safely skipped.
 bool locks_section(Parser& p, bool& ok) {
     ok = locks_ok = false;
     sdk_project_locks_begin();
@@ -1066,9 +1388,15 @@ bool locks_section(Parser& p, bool& ok) {
 // entry to the player_project service's staging (player_project.cpp), which keeps an entry
 // whole or not at all; players_ok says the section was read whole. Anything else (a newer
 // version, no tracks object) stages nothing.
+/// Open-xy.players (docs/projects.md): false only for malformed JSON; ok says it is an object with a
+///     positive integer version, as any section.
 bool players_ok;
 // Its kept object: by track key, by machine ID, each copy's state and words, each
 // staged whole or not at all. Absent state or words are none; an entry with neither, invalid.
+/// @brief Its kept object: by track key, by machine ID, each copy's state and words, each staged whole or
+///     not at all.
+/// @param p Live parser used by project companion serialization.
+/// @return Whether the section was parsed or safely skipped.
 bool kept_object(Parser& p) {
     sdk_project_players_part(1);
     if (p.peek() != '{') return p.skip();
@@ -1095,6 +1423,10 @@ bool kept_object(Parser& p) {
         });
     });
 }
+/// @brief Process the players section within the current companion bounds.
+/// @param p Live parser used by project companion serialization.
+/// @param ok Success indicator propagated to the caller.
+/// @return Whether the section was parsed or safely skipped.
 bool players_section(Parser& p, bool& ok) {
     ok = players_ok = false;
     sdk_project_players_begin();
@@ -1141,12 +1473,15 @@ bool players_section(Parser& p, bool& ok) {
     return read;
 }
 
-// Other owners' sections whose last value so far is invalid, by name (at most
-// kKeyBytes, so held whole).
+/// Other owners' sections whose last value so far is invalid, by name (at most kKeyBytes, so held whole).
 Text invalid_sections[kInvalidSections];
+/// Valid invalid entries in the adjacent storage.
 u32 invalid_count;
 
-// Notes a section's validity under its name: false when too many are invalid at once.
+/// @brief Notes a section's validity under its name: false when too many are invalid at once.
+/// @param name Read-only text borrowed for this call.
+/// @param ok Success indicator propagated to the caller.
+/// @return False if `invalid_count == kInvalidSections` or a subsequent check fails.
 bool note_section(const Text& name, bool ok) {
     u32 i = 0;
     while (i < invalid_count && !(invalid_sections[i].length == name.length &&
@@ -1166,8 +1501,16 @@ bool note_section(const Text& name, bool ok) {
 // firmware, the maps then filled, with the binding it gives.
 // Whether the last sections object holds open-xy.players, and open-xy.parts naming its players'
 // part (song@players.oxy) by the part's size and CRC-32.
-bool players_listed, players_parted;
-u32 part_bytes, part_crc;
+bool players_listed, /**< Tracks whether players listed applies during project companion serialization. */
+    players_parted; /**< Tracks whether players parted applies during project companion serialization. */
+u32 part_bytes, /**< Stored size of the separately encoded section. */
+    part_crc; /**< Checksum recorded for the separate payload. */
+/// @brief Validate the companion document before publishing any project changes.
+/// @param file Live file used by project companion serialization.
+/// @param bytes Extent in bytes.
+/// @param crc Running checksum of the serialized payload.
+/// @param applies Borrowed applies for this call.
+/// @return False if `!p.string(text)` or a subsequent check fails.
 bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
     Parser p(file, kCompanionLimit);
     bool format = false, version = false, binding = false, sections = false, valid = false;
@@ -1245,6 +1588,11 @@ bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
 
 // Reads the players' part (song@players.oxy): true when it is valid, binds the same project and its
 // open-xy.players was read whole, which then stages its entries as the companion's would.
+/// @brief Read a separately stored section under its recorded length and checksum.
+/// @param file Live file used by project companion serialization.
+/// @param bytes Extent in bytes.
+/// @param crc Running checksum of the serialized payload.
+/// @return False if `!p.string(text)` or a subsequent check fails.
 bool read_part(File* file, u32 bytes, u32 crc) {
     Parser p(file, kPartLimit);
     bool format = false, version = false, binding = false, sections = false, valid = false;
@@ -1290,6 +1638,8 @@ bool read_part(File* file, u32 bytes, u32 crc) {
 
 // Rewrites every pattern's machine number on the instrument, CV and send tracks
 // (docs/abi-1.2.1.md, project companions).
+/// @brief Translate saved machine assignments to the current layout.
+/// @param project Current project binding, invalidated on project change.
 void remap(unsigned char* project) {
     for (u32 track = 0; track < 16; ++track) {
         if (track >= 8 && track < 14 && track != 11) continue;  // the other aux tracks hold no machine number
@@ -1306,6 +1656,10 @@ void remap(unsigned char* project) {
 }
 
 // Applies the companion; true when its open-xy.locks section is valid and it matches.
+/// @brief Apply validated mappings and saved sections to the active project.
+/// @param project Current project binding, invalidated on project change.
+/// @param path Storage path valid for this operation.
+/// @return Whether project validation and lock restoration succeeded.
 bool apply_companion(void* project, const char* path) {
     if (!companion_path(path, read_companion_path)) return false;
     File* file = file_open(read_companion_path, "rb");
@@ -1338,6 +1692,10 @@ bool apply_companion(void* project, const char* path) {
 }
 }
 
+/// @brief Write the companion for the current stock project.
+/// @param project Current project binding, invalidated on project change.
+/// @param path Storage path valid for this operation.
+/// @return Value of `saved` on completion.
 u32 sdk_project_save(void* project, const char* path) {
     notice = nullptr;  // a notice an earlier save left, not shown yet, is that save's
     const u32 saved = save(project, path);
@@ -1360,6 +1718,7 @@ u32 sdk_project_save(void* project, const char* path) {
     return saved;
 }
 
+/// @brief Present pending companion warnings on the GUI thread.
 void sdk_project_notice_frame() {
     const char* text = notice;
     if (!text) return;
@@ -1373,6 +1732,10 @@ void sdk_project_notice_frame() {
 
 // Stock's deserialize, then the companion's numbers and step locks. The project is the inactive buffer,
 // which nothing reads until stock validates it and makes it pending.
+/// @brief Stock's deserialize, then the companion's numbers and step locks.
+/// @param project Current project binding, invalidated on project change.
+/// @param path Storage path valid for this operation.
+/// @return Value of `loaded` on completion.
 u32 sdk_project_load(void* project, const char* path) {
     // A project may load before startup has built the machine tables; stock's deserialize
     // already asks for this selection's players, so they are built first.

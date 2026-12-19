@@ -1,3 +1,5 @@
+/// @file
+
 // Checked stock registration. Each machine's generated registration unit
 // describes its record (and own screen) with the types below and exports thin C
 // entry points; registration.cpp holds the checks, registration_stock.cpp.in
@@ -10,30 +12,46 @@ namespace opxy { namespace platform {
 // Every field is a link-time address. Engine, effect and page IDs are absolute
 // symbols whose values the linker (GNU ld or the browser kit) supplies, so they
 // are never compile-time constants.
+/// Every field is a link-time address.
 struct Record {
-    const char* factory;         // record word 0
-    const char* parameter_name;  // record word 1
-    const char* name;            // native name, 1-15 characters, at record bytes 16-47
-    const char* id;              // absolute symbol: engine or effect ID
-    const char* page;            // absolute symbol: screen page ID, record word 3
-    u32 flag;                    // record word 2: 1 for engines that receive samples, else 0
+    /// Record word 0.
+    const char* factory;
+    /// Record word 1.
+    const char* parameter_name;
+    /// Native name, 1-15 characters, at record bytes 16-47.
+    const char* name;
+    /// Absolute symbol: engine or effect ID.
+    const char* id;
+    /// Absolute symbol: screen page ID, record word 3.
+    const char* page;
+    /// Record word 2: 1 for engines that receive samples, else 0.
+    u32 flag;
 };
 
-// A synth's own screen page: a stock screen object in machine BSS.
+/// A synth's own screen page: a stock screen object in machine BSS.
 struct Screen {
-    char* state;                 // the object, `bytes` long
+    /// The object, bytes long.
+    char* state;
+    /// Size of the payload in bytes.
     u32 bytes;
-    const char* vtable;          // object word 0
-    const char* asset;           // object word 1: SVG asset name
-    char* (*construct)(char* state, u32 page);  // returns state and fills the page slot
+    /// Object word 0.
+    const char* vtable;
+    /// Object word 1: SVG asset name.
+    const char* asset;
+    /// Returns state and fills the page slot.
+    char* (*construct)(char* state, u32 page);
 };
 
 namespace registry {
-// A stock string: inline characters while capacity < 16, else a heap pointer.
+/// A stock string: inline characters while capacity < 16, else a heap pointer.
 struct StockString {
+    /// Retained zero for binding machine IDs to firmware layout slots.
     u32 zero;
-    char text[16];  // or, from the first byte, the heap pointer
+    /// Or, from the first byte, the heap pointer.
+    char text[16];
+    /// Extent of the active range.
     u32 length;
+    /// Maximum number of elements available before an overflow.
     u32 capacity;
 };
 static_assert(sizeof(StockString) == 28, "Stock string layout");
@@ -42,21 +60,33 @@ static_assert(sizeof(StockString) == 28, "Stock string layout");
 
 // One stock record table of 48-byte records and the name map beside it.
 // Addresses are integers so the stock tables are constant data, not constructors.
+/// One stock record table of 48-byte records and the name map beside it.
 struct Registry {
+    /// Storage for the registered machines.
     Address records;
-    u32 limit;                                   // IDs below this have a record
-    u32 missing;                                 // resolver result for an unknown name
-    Address map;                                 // word 1 stays null until initialized
-    Address resolve;                             // u32 (const StockString*)
-    void (*add)(const Record&, u32 id, u32 page);  // stock registrar; returns no result
+    /// IDs below this have a record.
+    u32 limit;
+    /// Resolver result for an unknown name.
+    u32 missing;
+    /// Word 1 stays null until initialized.
+    Address map;
+    /// U32 (const StockString*).
+    Address resolve;
+    /// Stock registrar; returns no result.
+    void (*add)(const Record&, u32 id, u32 page);
 };
 
 // Screen page slots. The stock getter initializes them; the table and its
 // initialized byte are read without side effects.
+/// Screen page slots.
 struct Pages {
+    /// Exclusive bound of the permitted range.
     u32 limit;
-    Address slots;                               // char** (): the getter
+    /// Char** (): the getter.
+    Address slots;
+    /// Entries addressable by their firmware identifier.
     Address table;
+    /// Whether registration has completed.
     Address initialized;                         // byte
 };
 
@@ -81,13 +111,30 @@ int known(const Registry&, const StockString*);
 }}
 
 extern "C" {
+/// @brief Bind an instrument record to its verified firmware number.
+/// @return Whether the layout accepted this registration.
 int sdk_register_engine(const opxy::platform::Record*) __asm__("sdk_register_engine");
+/// @brief Install one validated send implementation in the assigned slot.
+/// @return Whether the layout accepted this registration.
 int sdk_register_effect(const opxy::platform::Record*) __asm__("sdk_register_effect");
+/// @brief Associate a machine page with its artwork and callback table.
+/// @return Whether the layout accepted this registration.
 int sdk_register_screen(const opxy::platform::Record*, const opxy::platform::Screen*) __asm__("sdk_register_screen");
+/// @brief Check that artwork and page bindings are installed.
+/// @return Whether the selected entry can be dispatched.
 int sdk_screen_ready(const opxy::platform::Record*, const opxy::platform::Screen*) __asm__("sdk_screen_ready");
+/// @brief Check that registration completed before dispatching a voice.
+/// @return Whether the selected entry can be dispatched.
 int sdk_engine_ready(const opxy::platform::Record*, const opxy::platform::Screen*) __asm__("sdk_engine_ready");
-// An effect with its own page (SDK 1.7) passes its screen; one on stock's FX page, null.
+/// @brief An effect with its own page passes its screen; one on stock's FX page, null.
+/// @return Whether the selected entry can be dispatched.
 int sdk_effect_ready(const opxy::platform::Record*, const opxy::platform::Screen*) __asm__("sdk_effect_ready");
+/// @brief Compare a requested title against the registered machine name.
+/// @param string Borrowed string for this call.
+/// @return Whether the registered name matches the requested bytes.
 int sdk_name_matches(const opxy::platform::Record*, const void* string) __asm__("sdk_name_matches");
+/// @brief Call the firmware implementation of engine known through the current profile.
+/// @param name Stable lookup name.
+/// @return Whether the firmware profile recognizes this engine.
 int sdk_stock_engine_known(const void* name) __asm__("sdk_stock_engine_known");
 }

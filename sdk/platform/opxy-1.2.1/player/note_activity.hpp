@@ -1,3 +1,5 @@
+/// @file
+
 // GUI-side note gates. Only this platform layer knows stock's note map and
 // release routing. No audio callback reads or writes this state.
 #pragma once

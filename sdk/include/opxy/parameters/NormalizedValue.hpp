@@ -112,6 +112,7 @@ private:
     /// @param low Endpoint of the allowed interval.
     /// @param high Endpoint of the allowed interval.
     /// @param fraction Fractional interpolation position.
+    /// @return Nearest scaled value, rounding a tie toward the second point.
     static constexpr i32 interpolate(i32 low, i32 high, i32 fraction)
     {
         const i64 span = static_cast<i64>(high) - low;

@@ -1,3 +1,5 @@
+/// @file
+
 // Audio role: an ampEnvelope or trackEnvelope kit's note-off (SDK 1.23 and 1.44,
 // drum_kit_voice.hpp). Linked and hooked only with the amp_envelope service, which a kit
 // declaring either selects.
@@ -14,13 +16,19 @@
 #include "stock.hpp"
 
 extern "C" {
+/// @return Linker-supplied address for per-hit gain shaping.
 extern volatile unsigned char sdk_drum_released __asm__("sdk_drum_released");
 opxy::i32 sdk_drum_envelope_setup(void* envelope, opxy::i32 attack, opxy::i32 decay, opxy::i32 sustain,
                                   opxy::i32 release) __asm__("sdk_drum_envelope_setup");
 }
 
+/// Shared SDK drum released read at the point of use by per-hit gain shaping.
 volatile unsigned char sdk_drum_released;
 
+/// @brief Prepare per-hit amplitude state before audio starts.
+/// @param envelope Envelope settings associated with the voice.
+/// @param attack,decay,sustain,release Stored envelope position in the stock control range.
+/// @return Initialization result from the stock envelope.
 opxy::i32 sdk_drum_envelope_setup(void* envelope, opxy::i32 attack, opxy::i32 decay, opxy::i32 sustain, opxy::i32 release) {
     using namespace opxy::platform;
     sdk_drum_released = static_cast<const volatile unsigned char*>(envelope)[0x29 - 0x2c];

@@ -1,3 +1,5 @@
+/// @file
+
 // The l2_loader capability's run-time loader (l2_loader.hpp; tooling/l2_loader.py). Experimental. It serves the DSP
 // board's selections, and on either board the benchmark's synchronous loads (the GUI board runs the USB diagnostic).
 //
@@ -39,15 +41,19 @@
 #include "l2_loader.hpp"
 
 namespace ll = opxy::platform::l2_loader;
+/// Local name for `unsigned` in residency of relocated machine code in L2.
 using ll::u32;
+/// Local name for `unsigned short` in residency of relocated machine code in L2.
 using ll::u16;
 
 extern "C" {
 void sdk_l2_request(u32 track, u32 number, u32 from) __asm__("sdk_l2_request");
+/// @param unused Required by the stock worker callback ABI. No payload is read.
 void sdk_l2_job(void* unused) __asm__("sdk_l2_job");
 u32 sdk_l2_step() __asm__("sdk_l2_step");
 void sdk_l2_note() __asm__("sdk_l2_note");
 void sdk_l2_tick() __asm__("sdk_l2_tick");
+/// @return Linker-supplied address for residency of relocated machine code in L2.
 extern const ll::Table sdk_l2_table __asm__("sdk_l2_table");   // the generated records
 #ifdef OPXY_L2_DATA
 extern const ll::data::Effects sdk_l2_effects __asm__("sdk_l2_effects");   // generated (tooling/native.py l2_data_unit)
@@ -57,36 +63,58 @@ void sdk_l2_data_return(u32 base) __asm__("sdk_l2_data_return");
 // The last borrow's status, address and bytes, for the benchmark's report (benchmark.cpp callback_report).
 u32 sdk_l2_data_case[3] __asm__("sdk_l2_data_case");
 #endif
+/// @return Linker-supplied address for residency of relocated machine code in L2.
 ll::State sdk_l2_state __asm__("sdk_l2_state");                       // for diagnostics and the simulator
 // Where the job is posted (stock's 8d4dd728: arg, priority byte, function, completion); a simulator may interpose.
+/// @return Linker-supplied address for residency of relocated machine code in L2.
 u32 sdk_l2_post __asm__("sdk_l2_post") = 0x8d4dd728;
 }
 
 namespace {
 // Stock: the processor's role byte (0 = the DSP board); the audio task's block flag (flipped 0 / 0x1000 before
 // every block by the task loop 8d4d247a); the return address of benchmark-one's call of the change function.
-const u32 kRole = 0x86c05ca4, kFlag = 0x84038a1c, kBenchmarkCall = 0x8d57c87e;
-// A wait for the block flag gives up after about 20 ms at 400 MHz (two blocks take about 2.7 ms).
+const u32 kRole = 0x86c05ca4, /**< Stock address for role in this firmware profile. */
+    kFlag = 0x84038a1c, /**< Synchronization bit checked across audio block boundaries. */
+    kBenchmarkCall = 0x8d57c87e; /**< Stock address for benchmark call in this firmware profile. */
+/// A wait for the block flag gives up after about 20 ms at 400 MHz (two blocks take about 2.7 ms).
 const u32 kWaitCycles = 8000000;
 
+/// @brief Address of the method pointer to redirect.
+/// @param address Profile-specific location of the target.
+/// @return Value read at the requested address on this access.
 inline volatile u32& word(u32 address) { return *reinterpret_cast<volatile u32*>(address); }
+/// @brief Complete preceding writes before publishing a new shared state.
 inline void barrier() { __asm__ __volatile__("" : : : "memory"); }
+/// @brief Read the wrapping core cycle counter for elapsed-time comparisons.
+/// @return Wrapping core-cycle reading.
 inline u32 cycles() {
     u32 n;
     __asm__ __volatile__("%0 = CYCLES;" : "=d"(n) : : "memory");
     return n;
 }
 
+/// @brief Observed state used for the next transition.
+/// @return Current synchronization word shared with the other core.
 u32 flag() { return word(kFlag); }
+/// @brief Store the current record for residency of relocated machine code in L2.
+/// @param at Current position within the bounded range.
+/// @param value Source value in the caller's representation.
 void store(u32 at, u32 value) {
     word(at) = value;
     __asm__ __volatile__("SSYNC;" : : : "memory");
 }
+/// @brief Copy the current record for residency of relocated machine code in L2.
+/// @param to Target position for the transfer.
+/// @param from Starting position or source record.
+/// @param bytes Extent in bytes.
 void copy(u32 to, u32 from, u32 bytes) {
     volatile u16* d = reinterpret_cast<volatile u16*>(to);
     const volatile u16* s = reinterpret_cast<const volatile u16*>(from);
     for (u32 i = 0; i < bytes / 2; ++i) d[i] = s[i];
 }
+/// @brief Handle half during residency of relocated machine code in L2.
+/// @param at Current position within the bounded range.
+/// @param value Source value in the caller's representation.
 void half(u32 at, u16 value) { *reinterpret_cast<volatile u16*>(at) = value; }
 // The Blackfin+ branch predictor remembers branches by address. Code rewritten at an address it has predicted (a
 // blob loaded where another machine's code ran) must not be predicted from the old code: a stale entry sends the new
@@ -95,7 +123,11 @@ void half(u32 at, u16 value) { *reinterpret_cast<volatile u16*>(at) = value; }
 // (adi_code_cache_invalidate): interrupts off, the predictor enabled while BP_CFG's clear bit is set, then disabled
 // for the clear's 150 cycles, and SYSCFG restored. Costs about 200 cycles per load; a no-op for the predictions of a
 // predictor stock left disabled.
-const u32 kBpCfg = 0x1fc0a000, kClearPredictions = 1, kPredictorEnable = 0x100, kClearCycles = 150;
+const u32 kBpCfg = 0x1fc0a000, /**< Stock address for bp cfg in this firmware profile. */
+    kClearPredictions = 1, /**< Profile constant for clear predictions in residency of relocated machine code in L2. */
+    kPredictorEnable = 0x100, /**< Profile layout value for predictor enable in residency of relocated machine code in L2. */
+    kClearCycles = 150; /**< Profile constant for clear cycles in residency of relocated machine code in L2. */
+/// @brief Invalidate old branch predictions before entering reused code space.
 void clear_predictor() {
     u32 mask, syscfg;
     __asm__ __volatile__("CLI %0;" : "=d"(mask) : : "memory");
@@ -108,6 +140,9 @@ void clear_predictor() {
     __asm__ __volatile__("SYSCFG = %0; CSYNC;" : : "d"(syscfg) : "memory");
     __asm__ __volatile__("STI %0;" : : "d"(mask) : "memory");
 }
+/// @brief Synchronize data and instruction caches before publishing executable addresses.
+/// @param first Endpoint of the selected range.
+/// @param end Boundary of the selected range.
 void flush(u32 first, u32 end) {
     for (u32 line = first & ~(ll::kLine - 1); line < end; line += ll::kLine)
         __asm__ __volatile__("FLUSHINV [%0];" : : "a"(line) : "memory");
@@ -119,9 +154,19 @@ void flush(u32 first, u32 end) {
 }
 // Stock's voice wrapper pointers (84c69838) through a data symbol (the profile's "data_symbols"): stock's
 // address, or where a capability that moves stock data puts them, so the loader never reads a stale copy.
+/// @return Linker-supplied address for residency of relocated machine code in L2.
 extern const unsigned char stock_voice_wrappers[] __asm__("stock_voice_wrappers");
-const u32 kVoiceCount = 27, kTaken = 0x50, kVoiceEngine = 0x114, kVoiceEffect = 0x48;
-const u32 kEngines = 0x11b01d48, kRequested = 0x84042700, kCurrent = 0x8404cb38, kTracks = 16;
+const u32 kVoiceCount = 27, /**< Hardware voice slots to check before reclaiming a copy. */
+    kTaken = 0x50, /**< Stock field indicating a voice slot in use. */
+    kVoiceEngine = 0x114, /**< Offset of the engine number in a voice. */
+    kVoiceEffect = 0x48; /**< Offset of the effect binding in a voice. */
+const u32 kEngines = 0x11b01d48, /**< Stock address for engines in this firmware profile. */
+    kRequested = 0x84042700, /**< Stock address for requested in this firmware profile. */
+    kCurrent = 0x8404cb38, /**< Stock address for current in this firmware profile. */
+    kTracks = 16; /**< Total track slots in the active profile. */
+/// @brief Check whether active voices can still reference this copy.
+/// @param b Read-only blob borrowed for this call.
+/// @return True when active voices can still reference this copy.
 bool in_use(const ll::Blob& b) {
     for (u32 v = 0; v < kVoiceCount; ++v) {
         const u32 voice = word(reinterpret_cast<u32>(stock_voice_wrappers) + 4 * v);
@@ -133,6 +178,7 @@ bool in_use(const ll::Blob& b) {
             if (word(kRequested + 4 * t) == b.number || word(kCurrent + 4 * t) == b.number) return true;
     return false;
 }
+/// Target-specific cache and synchronization operations.
 const ll::Platform platform = {flag, store, copy, half, flush, in_use};
 
 #ifdef OPXY_L2_WIDE
@@ -182,11 +228,14 @@ void wide_check() {
 }
 #endif
 
-// The request and the tick's reconcile change the same state from two threads (the message thread and the
-// background service): each does it with interrupts masked, so neither sees the other half-done.
+/// The request and the tick's reconcile change the same state from two threads (the message thread and the
+///     background service): each does it with interrupts masked, so neither sees the other half-done.
 struct Masked {
+    /// Bits selected for the current update.
     u32 mask;
+    /// @brief Fields selected for update while preserving the other bits.
     Masked() { __asm__ __volatile__("CLI %0;" : "=d"(mask) : : "memory"); }
+    /// @brief Release the scoped resources acquired on entry to residency of relocated machine code in L2.
     ~Masked() { __asm__ __volatile__("STI %0;" : : "d"(mask) : "memory"); }
 };
 #ifdef OPXY_L2_DATA
@@ -246,6 +295,7 @@ bool effect_built(u32 track, u32 number) { return word(kCurrent + 4 * track) == 
 const u32 kSettle = 8 * 580352;
 #endif
 
+/// @brief Handle post job during residency of relocated machine code in L2.
 void post_job() { reinterpret_cast<void (*)(void*, u32, void (*)(void*), u32)>(sdk_l2_post)(nullptr, 0, sdk_l2_job, 0); }
 
 // The benchmark case's loader status in its own report. Benchmark-one resets every timing record
@@ -258,13 +308,26 @@ void post_job() { reinterpret_cast<void (*)(void*, u32, void (*)(void*), u32)>(s
 // load finished), 18 the loads so far, 16 the evictions, 14 the misses, 11 the skipped synchronous loads. And on
 // every call, whatever the loader did: metric 0 the hook's calls so far, metric 1 the role byte + 1 (1 the DSP board,
 // 2 the GUI board; 0 in a report means the hook never ran).
-const u32 kRecords = 0x08034f3c, kRecordBytes = 0x2c, kBudget = 580352;
-struct Case { u32 set, state, calls; } kept;
+const u32 kRecords = 0x08034f3c, /**< Stock address for records in this firmware profile. */
+    kRecordBytes = 0x2c, /**< Byte stride between registered records. */
+    kBudget = 580352; /**< Profile constant for budget in residency of relocated machine code in L2. */
+/// One reproducible workload in the native measurement sweep.
+struct Case { u32 set, /**< Slots selected for residency in the current pass. */
+    state, /**< Bookkeeping retained between invocations. */
+    calls; /**< Observed invocations for this measurement. */
+} kept; /**< Assignments that survive the current selection change. */
+/// @brief Put the current record for residency of relocated machine code in L2.
+/// @param metric Requested measurement for the readout.
+/// @param value Source value in the caller's representation.
 void put(u32 metric, u32 value) {
     volatile u32* r = reinterpret_cast<volatile u32*>(kRecords + kRecordBytes * metric);
     const u32 cycles = (value * kBudget + 65534) / 65535;
     r[4] = cycles; r[5] = 0; r[6] = cycles; r[7] = 0; r[8] = cycles; r[9] = 0; r[10] = 1;
 }
+/// @brief Handle case status during residency of relocated machine code in L2.
+/// @param slot Slot within the owning table.
+/// @param number Assignment in the current firmware layout.
+/// @param skipped Enable the skipped path for this call.
 void case_status(u32 slot, u32 number, bool skipped) {
     if (slot == ll::kNone) return;
     const ll::State& s = sdk_l2_state;
@@ -272,6 +335,8 @@ void case_status(u32 slot, u32 number, bool skipped) {
     kept.state = i == ll::kNone ? 2 : s.at[i] && !s.leaving[i] ? 1 : skipped ? 4 : s.missed[i] ? 3 : 5;
     kept.set = 1;
 }
+/// @brief Advance residency of relocated machine code in L2 for one service pass.
+/// @param sync Enable the sync path for this call.
 void run(bool sync) {
 #ifdef OPXY_L2_DATA
     { Masked m; wide_check(); }   // the hook's data_check may run it too (the check only; placement is unchanged)
@@ -298,8 +363,11 @@ void run(bool sync) {
 }
 }
 
+/// @brief Advance one bounded pass of the L2 loader state machine.
+/// @return KDone to finish, kAgain for immediate work or kWait for a block boundary.
 u32 sdk_l2_step() { return ll::step(sdk_l2_state, sdk_l2_table, platform); }
 
+/// @brief Drain the pending residency requests on the stock background worker.
 void sdk_l2_job(void*) {
     sdk_l2_state.pending = 0;
     sdk_l2_state.busy = 1;
@@ -309,6 +377,7 @@ void sdk_l2_job(void*) {
     sdk_l2_state.busy = 0;
 }
 
+/// @brief Record loader activity for the next diagnostic readout.
 void sdk_l2_note() {
     put(0, ++kept.calls & 0xffff);
 #ifdef OPXY_L2_WIDE
@@ -324,6 +393,10 @@ void sdk_l2_note() {
     put(11, c.skipped & 0xffff);
 }
 
+/// @brief Remember a new engine selection and defer relocation to the worker.
+/// @param track Zero-based stock track index.
+/// @param number Assignment in the current firmware layout.
+/// @param from Starting position or source record.
 void sdk_l2_request(u32 track, u32 number, u32 from) {
     // The USB-MIDI diagnostic runs on the GUI board (stock's USB device set-up is reached only from its GUI main,
     // 8c0b7268), so the benchmark's synchronous load runs on either board; jobs and every other request only on the
@@ -426,6 +499,7 @@ u32 sdk_l2_mix_load(const u32* numbers, u32 count, u32 spread, u32* where, u32* 
 }
 #endif
 
+/// @brief Reconcile live assignments with the selections seen by the hook.
 void sdk_l2_tick() {
     if (*reinterpret_cast<const volatile unsigned char*>(kRole) != 0) return;   // the DSP board only
     u32 stock[ll::kSlots];

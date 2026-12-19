@@ -1,3 +1,5 @@
+/// @file
+
 // A send effect's source dry, faded with its return (fx_object.cpp.in dry_level).
 //
 // Stock OS 1.2.1, audio side, read from the image (not measured on a device):
@@ -31,25 +33,39 @@
 
 namespace opxy { namespace platform { namespace send_fade {
 // None of these is in a block the fast_memory capability moves (tests/test_send_fade.py).
-const u32 kObjects = 0x11b01d88;    // the effect object per track
-const u32 kRequested = 0x84042700;  // the requested effect per track
-const u32 kCurrent = 0x8404cb38;    // the current effect per track
-const u32 kGain = 0x8404caf8;       // the send's Q31 fade gain per track
-const u32 first_send = 14, sends = 2;
+/// The effect object per track.
+const u32 kObjects = 0x11b01d88;
+/// The requested effect per track.
+const u32 kRequested = 0x84042700;
+/// The current effect per track.
+const u32 kCurrent = 0x8404cb38;
+/// The send's Q31 fade gain per track.
+const u32 kGain = 0x8404caf8;
+const u32 first_send = 14, /**< Track index of the first send. */ sends = 2; /**< Number of effect sends. */
+/// Gain at the end of the fade-in.
 const i32 full = q31::maximum;
 
-// Stock's gain after one send call (8d50f594): the distance to the target, saturated,
-// limited to -2^29..2^29 - 1 by a saturating shift left by two and back, then added.
+/// @brief Stock's gain after one send call (8d50f594): the distance to the target, saturated, limited to
+///     -2^29..2^29 - 1 by a saturating shift left by two and back, then added.
+/// @param gain Level multiplier in the current processing format.
+/// @param settled Enable the settled path for this call.
+/// @return Next gain in the representation used by the two effect sends.
 inline i32 next_gain(i32 gain, bool settled) {
     const i32 distance = q31::subtract(settled ? full : 0, gain);
     const i32 step = q31::shift_right(q31::shift_left(distance, 2), 2);
     return q31::add(gain, step);
 }
 
-// The dry level that follows the return: 1 - g (1 - d).
+/// @brief The dry level that follows the return: 1 - g (1 - d).
+/// @param dry Signal before wet processing.
+/// @param gain Level multiplier in the current processing format.
+/// @return Follow in the representation used by the two effect sends.
 inline i32 follow(i32 dry, i32 gain) { return q31::subtract(full, q31::multiply(gain, q31::subtract(full, dry))); }
 
-// The answer for `object`, whose own dry level is `dry`.
+/// @brief The answer for object, whose own dry level is dry.
+/// @param object Borrowed object supplied by the current stock callback.
+/// @param dry Signal before wet processing.
+/// @return Dry in the representation used by the two effect sends.
 inline i32 dry(const void* object, i32 dry) {
     for (u32 track = first_send; track < first_send + sends; ++track) {
         if (*at<const void* const volatile>(kObjects + 4 * track) != object) continue;

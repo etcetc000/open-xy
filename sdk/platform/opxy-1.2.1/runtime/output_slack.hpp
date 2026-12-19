@@ -1,3 +1,5 @@
+/// @file
+
 // One block of output slack on the DSP board (output_slack.cpp, output_slack_hooks.s).
 //
 // Stock (OS 1.2.1, DSP board): the audio task (8d4d244c) wakes on the transmit DMA's interrupt, toggles its
@@ -32,45 +34,70 @@
 
 namespace opxy { namespace platform { namespace output_slack {
 
-const u32 kTxBase = 0x0803c000;        // the two transmit halves in L2 (cache attributes not read), 16 planes x 64 words each
+/// The two transmit halves in L2 (cache attributes not read), 16 planes x 64 words each.
+const u32 kTxBase = 0x0803c000;
+/// Profile layout value for half bytes in audio deadline monitoring.
 const u32 kHalfBytes = 0x1000;
+/// 32-bit words available in this payload.
 const u32 kWords = kHalfBytes / 4;     // 1024
+/// Plane words reserved for audio deadline monitoring.
 const u32 kPlaneWords = 64;
-const u32 kTaskBlock = 0x11b008cc;     // the audio task's block-function pointer (read every iteration)
-const u32 kDmaStart = 0x11b008d4;      // the transmit descriptor's start word
-const u32 kStockBlock = 0x8c0c6f8c;    // stock's DSP block function
-const u32 kRole = 0x86c05ca4;          // 0 = the DSP board
+/// The audio task's block-function pointer (read every iteration).
+const u32 kTaskBlock = 0x11b008cc;
+/// The transmit descriptor's start word.
+const u32 kDmaStart = 0x11b008d4;
+/// Stock's DSP block function.
+const u32 kStockBlock = 0x8c0c6f8c;
+/// 0 = the DSP board.
+const u32 kRole = 0x86c05ca4;
 
-// About 4 s of blocks (689 a second) before the wrapper is installed.
+/// About 4 s of blocks (689 a second) before the wrapper is installed.
 const u32 kArmBlocks = 2756;
-const u32 kUsbMode = 0x84039580;       // the DSP board's USB channel mode (8d4db38c): 2 = multichannel
-// Quiet: every word of the checked planes below 2^17 in magnitude (-84 dBFS of a full-scale 32-bit word).
+/// The DSP board's USB channel mode (8d4db38c): 2 = multichannel.
+const u32 kUsbMode = 0x84039580;
+/// Quiet: every word of the checked planes below 2^17 in magnitude (-84 dBFS of a full-scale 32-bit word).
 const u32 kQuiet = 1u << 17;
-// Planes checked: main left/right (2 x 64 words at 0 and 2), the USB record pair (1, 3), which stock's block
-// function writes every block; in multichannel mode also the other odd planes (the USB monitor taps).
+/// Planes checked: main left/right (2 x 64 words at 0 and 2), the USB record pair (1, 3), which stock's
+///     block function writes every block; in multichannel mode also the other odd planes (the USB monitor
+///     taps).
 const u32 kQuietPlanes = 4;
 
-enum State : u32 { kIdle = 0, kWaiting = 1, kArmed = 2 };
+/// Transition states used by audio deadline monitoring.
+enum State : u32 {
+    kIdle = 0, /**< No handoff in progress. */
+        kWaiting = 1, /**< Select waiting for audio deadline monitoring. */
+        kArmed = 2  /**< Select armed for audio deadline monitoring. */
+};
 
-// Zero-initialised (the loader runs no constructors).
+/// Zero-initialised (the loader runs no constructors).
 struct Slack {
-    u32 blocks;        // blocks counted while idle
+    /// Blocks counted while idle.
+    u32 blocks;
+    /// Bookkeeping retained between invocations.
     volatile u32 state;
 };
 
-// The transmit half index of a buffer the task passed, or 2 for anything else.
+/// @brief The transmit half index of a buffer the task passed, or 2 for anything else.
+/// @param tx Transport direction associated with this exchange.
+/// @return Half of with an explicit zero fallback.
 inline u32 half_of(u32 tx) {
     if (tx == kTxBase) return 0;
     if (tx == kTxBase + kHalfBytes) return 1;
     return 2;
 }
 
+/// @brief Check the quiet word condition for audio deadline monitoring.
+/// @param v Input to the current conversion.
+/// @return Whether the quiet word check succeeded.
 inline bool quiet_word(u32 v) {
     const u32 m = (v & 0x80000000u) ? 0u - v : v;
     return m < kQuiet;
 }
 
-// Planes 0-3 of a half (and the odd planes 5-15 when `taps`): every sample quiet.
+/// @brief Planes 0-3 of a half (and the odd planes 5-15 when taps): every sample quiet.
+/// @param half Borrowed half for this call.
+/// @param taps Enable the taps path for this call.
+/// @return False if `!quiet_word(half[i])` or a subsequent check fails.
 inline bool quiet(const volatile u32* half, bool taps) {
     for (u32 i = 0; i < kQuietPlanes * kPlaneWords; ++i)
         if (!quiet_word(half[i])) return false;
@@ -81,12 +108,19 @@ inline bool quiet(const volatile u32* half, bool taps) {
     return true;
 }
 
+/// @brief Copy the current record for audio deadline monitoring.
+/// @param to Target position for the transfer.
+/// @param from Starting position or source record.
 inline void copy(volatile u32* to, const volatile u32* from) {
     for (u32 i = 0; i < kWords; ++i) to[i] = from[i];
 }
 
-// The per-block arming step: true when the wrapper is to be installed now, on the DSP board, after
-// kArmBlocks blocks, while the task's pointer still holds stock's block function.
+/// @brief The per-block arming step: true when the wrapper is to be installed now, on the DSP board, after
+///     kArmBlocks blocks, while the task's pointer still holds stock's block function.
+/// @param s Live slack used by audio deadline monitoring.
+/// @param dsp_board Enable the dsp board path for this call.
+/// @param task_block Block being processed by the audio task.
+/// @return False if `s.state != kIdle || !dsp_board` or a subsequent check fails.
 inline bool arm(Slack& s, bool dsp_board, u32 task_block) {
     if (s.state != kIdle || !dsp_board) return false;
     if (++s.blocks < kArmBlocks) return false;
@@ -99,6 +133,13 @@ inline bool arm(Slack& s, bool dsp_board, u32 task_block) {
 // (stock renders into the half as before); else the previous block, complete in `queue`, is copied into the
 // half, and stock renders the new block into the queue. Arming takes the newest complete block, the one in
 // the other half, into the queue first, so it plays twice.
+/// @brief Check the deliver condition for audio deadline monitoring.
+/// @param s Live slack used by audio deadline monitoring.
+/// @param halves Live u32 *const used by audio deadline monitoring.
+/// @param index Zero-based position in the selected table.
+/// @param queue Borrowed queue for this call.
+/// @param taps Enable the taps path for this call.
+/// @return False if `!quiet(newest, taps)` or a subsequent check fails.
 inline bool deliver(Slack& s, volatile u32* const halves[2], u32 index, volatile u32* queue, bool taps) {
     if (s.state == kWaiting) {
         const volatile u32* newest = halves[1 - index];

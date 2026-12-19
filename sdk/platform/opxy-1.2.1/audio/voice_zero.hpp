@@ -1,3 +1,5 @@
+/// @file
+
 #pragma once
 // Zeroes a voice for a new owner. The voice adapters run this once per note
 // that takes a voice, in the note-start path, so its cost lands in one audio
@@ -10,8 +12,14 @@
 #include <opxy/types.hpp>
 
 namespace opxy { namespace platform {
+/// @brief Resolve voice zero extent for per-voice audio storage.
+/// @return Computed zeroed bytes)) for this operation.
 template<class T> constexpr auto voice_zero_extent(int) -> decltype(unsigned(T::zeroed_bytes)) { return T::zeroed_bytes; }
+/// @brief Resolve voice zero extent for per-voice audio storage.
+/// @return Voice zero extent in the representation used by per-voice audio storage.
 template<class T> constexpr unsigned voice_zero_extent(long) { return sizeof(T); }
+/// @brief Handle zero voice during per-voice audio storage.
+/// @param voice Live t used by per-voice audio storage.
 template<class T> inline void zero_voice(T& voice) {
     constexpr unsigned extent = voice_zero_extent<T>(0);
     static_assert(extent <= sizeof(T), "zeroed_bytes exceeds the voice");

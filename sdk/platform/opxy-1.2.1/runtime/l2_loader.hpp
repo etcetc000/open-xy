@@ -1,3 +1,5 @@
+/// @file
+
 // The l2_loader capability's run-time loader (experimental; tooling/l2_loader.py, docs/cpu-capabilities.md#l2_loader):
 // the state machine, free of stock addresses so a host test drives it (tests/fixtures/l2_loader.cpp).
 //
@@ -62,54 +64,112 @@
 
 namespace opxy { namespace platform { namespace l2_loader {
 
+/// Local name for `unsigned` in residency of relocated machine code in L2.
 typedef unsigned u32;
+/// Local name for `unsigned short` in residency of relocated machine code in L2.
 typedef unsigned short u16;
 
 // The generated records (tooling/l2_loader.py records_text).
 // DDR code or a constant table, its length and its offset in the blob (32-bit: a blob may be larger than 64 KiB in
 // l2_wide's 256 KiB range; one larger than the largest range has no record, tooling/l2_loader.py).
-struct Segment { u32 source, bytes, offset; };
-struct Entry { u32 word, original, offset; };      // a vtable audio word, the DDR function it names, that one's offset
-struct Patch { u32 offset, value; };               // a halfword (value) written at `offset` after the copy
-// A table address in the copied code: the halfword at `offset` gets the high (high != 0) or low half of the blob's
-// arena address + `target` (a copied table's byte).
-struct Address { u32 offset, high, target; };
+/// The generated records (tooling/l2_loader.py records_text).
+struct Segment {
+    u32 source, /**< Start of the code or table range to copy. */
+        bytes, /**< Extent in arena bytes. */
+        offset; /**< Byte position to update in the arena copy. */
+};
+/// Method word redirected only after the copied instructions are visible.
+struct Entry {
+    u32 word, /**< Address of the method pointer to redirect. */
+        original, /**< Original function address restored on eviction. */
+        offset; /**< Entry point relative to the relocated code. */
+};
+/// One location to rebind after copying the selected code.
+struct Patch {
+    u32 offset, /**< Byte position to update in the arena copy. */
+        value; /**< Halfword to install after copying. */
+};
+/// A table address in the copied code: the halfword at offset gets the high (high != 0) or low half of the
+///     blob's arena address + target (a copied table's byte).
+struct Address {
+    u32 offset, /**< Byte position to update in the arena copy. */
+        high, /**< Select the upper half of the relocated address when nonzero. */
+        target; /**< Offset of the referenced table relative to the arena copy. */
+};
+/// Relocatable machine code, its segment ranges and the patches needed after copying.
 struct Blob {
-    u32 number, cls, bytes;                        // machine number, slot class (0 engine, 1 send effect), arena bytes
-    u32 segments; const Segment* segment;
-    u32 entries; const Entry* entry;
-    u32 patches; const Patch* patch;
-    u32 addresses; const Address* address;
+    u32 number, /**< Layout number of the selected engine or send. */
+        cls, /**< Zero for instrument code, one for a send. */
+        bytes; /**< Total arena space needed for this machine. */
+    u32 segments; /**< Number of disjoint code ranges in the blob. */
+    const Segment* segment; /**< Source ranges to copy into the arena. */
+    u32 entries; /**< Number of method pointers to redirect. */
+    const Entry* entry; /**< Method bindings to swap after cache synchronization. */
+    u32 patches; /**< Number of immediate halfword replacements. */
+    const Patch* patch; /**< Halfword values applied to the relocated code. */
+    u32 addresses; /**< Number of halfword references to copied tables. */
+    const Address* address; /**< Table address fixups applied before dispatch. */
 };
 #ifdef OPXY_L2_WIDE
 // The arena: stock's debug-log ring's range, then (l2_wide) L2 above stock's 256 KB (tooling/l2_loader.py arena), used
 // only once l2_loader.cpp has checked it on this board (State::wide).
 const u32 kRanges = 2;
 #else
+/// Independent address ranges available for executable copies.
 const u32 kRanges = 1;   // the arena: stock's debug-log ring's range (tooling/l2_loader.py ARENA)
 #endif
-struct Range { u32 start, bytes; };
+/// Half-open interval in the current backing storage.
+struct Range {
+    u32 start, /**< First usable byte in the verified arena range. */
+        bytes; /**< Extent in arena bytes. */
+};
 // blob[] holds `count` pointers. A flexible array (GNU extension): with a declared bound of 1 the compiler may assume
 // every index is 0 and test only the first blob (it did: the inlined find in the benchmark status).
-struct Table { u32 count; Range range[kRanges]; const Blob* blob[]; };
+/// Variable-length relocation catalog supplied by the linker.
+struct Table {
+    u32 count; /**< Number of blob pointers following the bounds table. */
+    Range range[kRanges]; /**< Arena ranges available on the current hardware. */
+    const Blob* blob[]; /**< Relocation records in layout order. */
+};
 
+/// No selection or assignment.
 const u32 kNone = 0xffffffffu;
+/// Bytes in one cache line used for executable synchronization.
 const u32 kLine = 32;
+/// Eight engine selections followed by two send selections.
 const u32 kSlots = 10;
+/// Fixed upper bound on distinct relocatable machines.
 const u32 kMaxBlobs = 128;
-enum Result : u32 { kDone = 0, kAgain = 1, kWait = 2 };
+/// How the caller should continue after this service step.
+enum Result : u32 {
+    kDone = 0, /**< No further worker step is needed. */
+        kAgain = 1, /**< Advance the job again while work is available. */
+        kWait = 2  /**< Yield until an outstanding operation completes. */
+};
 
+/// @brief Map tracks zero through seven and the two sends onto the ten loader slots.
+/// @param track Zero-based stock track index.
+/// @return Residency slot, kNone for tracks without relocatable code.
 inline u32 slot_of(u32 track) { return track < 8 ? track : track == 14 ? 8 : track == 15 ? 9 : kNone; }
+/// @brief Distinguish instrument slots from the two send slots.
+/// @param slot Slot within the owning table.
+/// @return Zero for an instrument slot, one for a send.
 inline u32 class_of(u32 slot) { return slot < 8 ? 0 : 1; }
 
-// What the state machine does to memory, so a host test can watch every write.
+/// What the state machine does to memory, so a host test can watch every write.
 struct Platform {
-    u32 (*flag)();                                  // the audio task's block flag (0 / 0x1000)
-    void (*store)(u32 word, u32 value);             // one aligned vtable-word store, then SSYNC
-    void (*copy)(u32 to, u32 from, u32 bytes);      // DDR into the arena
-    void (*half)(u32 at, u16 value);                // a patch
+    /// The audio task's block flag (0 / 0x1000).
+    u32 (*flag)();
+    /// One aligned vtable-word store, then SSYNC.
+    void (*store)(u32 word, u32 value);
+    /// DDR into the arena.
+    void (*copy)(u32 to, u32 from, u32 bytes);
+    /// A patch.
+    void (*half)(u32 at, u16 value);
+    /// Synchronize data and instruction caches before publishing executable addresses.
     void (*flush)(u32 first, u32 end);              // FLUSHINV lines, SSYNC, IFLUSH lines, SSYNC, CSYNC; then the
                                                     // branch predictor cleared (l2_loader.cpp clear_predictor)
+    /// Check whether active voices can still reference this copy.
     bool (*in_use)(const Blob& blob);               // stock's state shows a voice or effect of its machine alive
 };
 
@@ -121,26 +181,63 @@ struct Platform {
 // because every blob that could make room was in use; in_use_waits: checks that found a leaving blob in use (it
 // lingers); kicks: jobs the tick posted for a lingering blob or a held machine; retried: of them, those for a held
 // machine whose blocker went idle; readopted: lingering copies taken back when their machine was selected again.
-struct Counters { u32 requests, posts, jobs, loads, evictions, drains, misses, fragmented, too_big, timeouts, skipped,
-                  no_blob, forced, longest, unchanged, reconciled, held, in_use_waits, kicks, retried, readopted; };
+/// Counters (diagnostics, the profiling build's status line).
+struct Counters { u32 requests, /**< Selection changes submitted by the engine hook. */
+    posts, /**< Cumulative posts since the last statistics reset. */
+    jobs, /**< Cumulative jobs since the last statistics reset. */
+    loads, /**< Completed code copies published to the audio path. */
+    evictions, /**< Resident modules redirected to their DDR originals. */
+    drains, /**< Waits for previously started audio work to stop using a copy. */
+    misses, /**< Selections served from DDR because no resident copy was available. */
+    fragmented, /**< Requests that fit the total free space but lacked a contiguous range. */
+    too_big, /**< Blobs larger than the entire executable arena. */
+    timeouts, /**< Cumulative timeouts since the last statistics reset. */
+    skipped, /**< Cumulative skipped since the last statistics reset. */
+                  no_blob, /**< Selected machines without relocatable code. */
+                      forced, /**< Cumulative forced since the last statistics reset. */
+                      longest, /**< Longest observed service interval. */
+                      unchanged, /**< Reject a selection superseded while the worker was preparing a copy. */
+                      reconciled, /**< Missed engine changes discovered by the background tick. */
+                      held, /**< Input retained until its matching release. */
+                      in_use_waits, /**< Delays caused by a voice retaining a reference to copied data. */
+                      kicks, /**< Cumulative kicks since the last statistics reset. */
+                      retried, /**< Cumulative retried since the last statistics reset. */
+                      readopted; /**< Still-live copies restored without another copy or flush. */
+                  };
 
 // The loader's state (one instance, sdk_l2_state; read by the simulator).
+/// Requested machines and copy lifetimes, retained between worker steps.
 struct State {
-    volatile u32 wanted[kSlots];   // each slot's latest machine number (kNone: none yet)
-    volatile u32 generation;       // bumped by every request: a miss is retried after a change
-    volatile u32 pending;          // a job is posted and has not started
-    volatile u32 busy, sync;       // the job is running; a synchronous load is running (see l2_loader.cpp)
-    u32 at[kMaxBlobs];             // each blob's arena address (0: not loaded)
-    u32 used[kMaxBlobs];           // the last step that saw a slot select it (least recently selected = lowest)
-    u32 missed[kMaxBlobs];         // the generation of its last miss + 1 (0: none)
-    u32 leaving[kMaxBlobs];        // re-pointed to DDR, its space not yet free
-    u32 draining, flips, last;     // waiting for the block flag: changes seen, the flag last read
+    /// Each slot's latest machine number (kNone: none yet).
+    volatile u32 wanted[kSlots];
+    /// Bumped by every request: a miss is retried after a change.
+    volatile u32 generation;
+    /// A job is posted and has not started.
+    volatile u32 pending;
+    volatile u32 busy, /**< An earlier operation is still in progress. */
+        sync; /**< Shared sync read at the point of use by residency of relocated machine code in L2. */       // the job is running; a synchronous load is running (see l2_loader.cpp)
+    /// Each blob's arena address (0: not loaded).
+    u32 at[kMaxBlobs];
+    /// The last step that saw a slot select it (least recently selected = lowest).
+    u32 used[kMaxBlobs];
+    /// The generation of its last miss + 1 (0: none).
+    u32 missed[kMaxBlobs];
+    /// Re-pointed to DDR, its space not yet free.
+    u32 leaving[kMaxBlobs];
+    u32 draining, /**< A retired copy must remain intact until the audio path releases it. */
+        flips, /**< Observed changes of the audio block flag since retirement. */
+        last; /**< Most recent observation for change detection. */     // waiting for the block flag: changes seen, the flag last read
+    /// Monotonic counter used to compare update times.
     u32 clock;
+    /// Number of blob pointers following the bounds table.
     Counters count;
-    u32 focus;                     // 0, or a slot + 1: the benchmark's synchronous load (l2_loader.cpp) serves that slot
+    /// 0, or a slot + 1: the benchmark's synchronous load (l2_loader.cpp) serves that slot.
+    u32 focus;
                                    // only and may evict what the other slots select (they reload on the next job)
-    u32 held[kMaxBlobs];           // the generation it was held in + 1 (0: never): its miss is "held: in use"
-    u32 seen[kSlots], seen_ticks[kSlots];   // reconcile: the differing number last seen, and on how many ticks in a row
+    /// The generation it was held in + 1 (0: never): its miss is "held: in use".
+    u32 held[kMaxBlobs];
+    u32 seen[kSlots], /**< The current generation has already been observed. */
+        seen_ticks[kSlots]; /**< Fixed storage for seen ticks in residency of relocated machine code in L2. */   // reconcile: the differing number last seen, and on how many ticks in a row
 #ifdef OPXY_L2_WIDE
     u32 wide;                      // the second range: 0 not checked yet, 1 usable, 2 refused (l2_loader.cpp wide_check)
 #endif
@@ -158,6 +255,11 @@ struct State {
 inline bool usable(const State& s, u32 r) { return r == 0 || s.wide == 1; }
 #endif
 
+/// @brief Match the machine number and slot class against the relocation table.
+/// @param t Read-only table borrowed for this call.
+/// @param number Assignment in the current firmware layout.
+/// @param cls Class of firmware object represented by this record.
+/// @return Index of the matching code blob, kNone if absent.
 inline u32 find(const Table& t, u32 number, u32 cls) {
     if (number == kNone) return kNone;
     for (u32 i = 0; i < t.count && i < kMaxBlobs; ++i)
@@ -169,6 +271,12 @@ inline u32 find(const Table& t, u32 number, u32 cls) {
 // the arena (and not leaving), or it missed since the last change (a job would miss again). A selected blob that is
 // not in the arena for any other reason (evicted by the benchmark's synchronous load, a job that timed out, never
 // loaded) is a change: the job is posted and loads it.
+/// @brief Reject a selection superseded while the worker was preparing a copy.
+/// @param s Read-only state borrowed for this call.
+/// @param t Read-only table borrowed for this call.
+/// @param slot Slot within the owning table.
+/// @param number Assignment in the current firmware layout.
+/// @return False if `s.wanted[slot] != number` or a subsequent check fails.
 inline bool unchanged(const State& s, const Table& t, u32 slot, u32 number) {
     if (s.wanted[slot] != number) return false;
     const u32 i = find(t, number, class_of(slot));
@@ -180,6 +288,12 @@ inline bool unchanged(const State& s, const Table& t, u32 slot, u32 number) {
 // The hook (message thread): true when a job should be posted. Stock re-applies every slot's engine continually
 // during playback (the same number again; stock's own change function then only stores it): such a request changes
 // nothing, bumps no generation and posts no job (counted as unchanged).
+/// @brief Record the most recent engine change without copying code on the audio path.
+/// @param s Live state used by residency of relocated machine code in L2.
+/// @param t Read-only table borrowed for this call.
+/// @param track Zero-based stock track index.
+/// @param number Assignment in the current firmware layout.
+/// @return False if `slot == kNone` or a subsequent check fails.
 inline bool request(State& s, const Table& t, u32 track, u32 number) {
     const u32 slot = slot_of(track);
     if (slot == kNone) return false;
@@ -194,6 +308,12 @@ inline bool request(State& s, const Table& t, u32 track, u32 number) {
 }
 
 // The first free place of `bytes` in the arena (32-byte aligned), blobs marked in `gone` treated as absent; 0: none.
+/// @brief Look for one free contiguous range, retaining copies that still have readers.
+/// @param s Read-only state borrowed for this call.
+/// @param t Read-only table borrowed for this call.
+/// @param bytes Extent in bytes.
+/// @param gone Borrowed gone for this call.
+/// @return Start of a free span in the arena, zero when none fits.
 inline u32 place(const State& s, const Table& t, u32 bytes, const bool* gone) {
     for (u32 r = 0; r < kRanges; ++r) {
 #ifdef OPXY_L2_WIDE
@@ -264,6 +384,12 @@ inline u32 spread_place(State& s, const Table& t, u32 i, u32 k, u32 n) {
 }
 #endif
 
+/// @brief Copy and relocate all segments before cache synchronization and publication.
+/// @param s Live state used by residency of relocated machine code in L2.
+/// @param t Read-only table borrowed for this call.
+/// @param p Read-only platform borrowed for this call.
+/// @param i Zero-based iteration position.
+/// @param at Current position within the bounded range.
 inline void load(State& s, const Table& t, const Platform& p, u32 i, u32 at) {
     const Blob& b = *t.blob[i];
     for (u32 k = 0; k < b.segments; ++k) p.copy(at + b.segment[k].offset, b.segment[k].source, b.segment[k].bytes);
@@ -279,6 +405,10 @@ inline void load(State& s, const Table& t, const Platform& p, u32 i, u32 at) {
 }
 
 // The selected blobs, each once, in slot order.
+/// @brief Rank selected machines by the first track or send that needs each one.
+/// @param want Borrowed want for this call.
+/// @param out Caller-owned destination.
+/// @return Position of this slot in the loader's service order.
 inline u32 order_of(const u32* want, u32* out) {
     u32 n = 0;
     for (u32 k = 0; k < kSlots; ++k) {
@@ -293,6 +423,15 @@ inline u32 order_of(const u32* want, u32* out) {
 
 // One decision for blob i: the victims to re-point (gone[]), machines no slot selects (with a focus: any but the
 // focus slot's) and not `busy`, least recently selected first. Returns the place it fits after they leave (0: a miss).
+/// @brief Choose the next residency change with selected machines taking precedence.
+/// @param s Read-only state borrowed for this call.
+/// @param t Read-only table borrowed for this call.
+/// @param i Zero-based iteration position.
+/// @param referenced Borrowed referenced for this call.
+/// @param busy An earlier operation is still in progress.
+/// @param only Restrict processing to the selected entry.
+/// @param gone Borrowed gone for this call.
+/// @return Decide with an explicit zero fallback.
 inline u32 decide(const State& s, const Table& t, u32 i, const bool* referenced, const bool* busy, u32 only, bool* gone) {
     const u32 n = t.count < kMaxBlobs ? t.count : kMaxBlobs;
     const u32 bytes = t.blob[i]->bytes;
@@ -310,6 +449,11 @@ inline u32 decide(const State& s, const Table& t, u32 i, const bool* referenced,
 
 // One step of the job (background worker): at most one load or one eviction. kAgain: call again now; kWait: call
 // again after the block flag may have changed; kDone: nothing more to do until the next request.
+/// @brief Advance the loader job without reclaiming code still visible to a voice.
+/// @param s Live state used by residency of relocated machine code in L2.
+/// @param t Read-only table borrowed for this call.
+/// @param p Read-only platform borrowed for this call.
+/// @return KDone to finish, kAgain for immediate work or kWait for a block boundary.
 inline Result step(State& s, const Table& t, const Platform& p) {
     const u32 n = t.count < kMaxBlobs ? t.count : kMaxBlobs;
     if (s.draining) {
@@ -444,11 +588,19 @@ inline u32 release_all(State& s, const Table& t, const Platform& p) {
 #endif
 
 // The slot a reconcile word belongs to: tracks 0-7, then sends 14 and 15.
+/// @brief Convert a loader slot back to its track or send number.
+/// @param slot Slot within the owning table.
+/// @return Track 0 through 7 for instruments, 14 or 15 for sends.
 inline u32 track_of(u32 slot) { return slot < 8 ? slot : slot + 6; }
 
 // One background tick's comparison: `stock[k]` is the machine stock's own words name for slot k. A slot whose
 // selection differs on two ticks in a row (not one: the hook records a change just before stock stores it) is
 // requested as the hook would have. True when a job should be posted.
+/// @brief Recover a missed selection after consecutive observations agree.
+/// @param s Live state used by residency of relocated machine code in L2.
+/// @param t Read-only table borrowed for this call.
+/// @param stock Borrowed stock for this call.
+/// @return Whether another loader job must be posted.
 inline bool reconcile(State& s, const Table& t, const u32* stock) {
     bool post = false;
     for (u32 k = 0; k < kSlots; ++k) {
@@ -468,6 +620,11 @@ inline bool reconcile(State& s, const Table& t, const u32* stock) {
 // use at its drain; a step frees it once idle), or for a held machine (a miss only blobs in use stood in the way of)
 // that would fit now that what was in its way has gone idle: the generation is bumped so the job tries the misses
 // again, as after a request. A held machine still blocked posts nothing.
+/// @brief Schedule another pass only when the current worker can yield ownership.
+/// @param s Live state used by residency of relocated machine code in L2.
+/// @param t Read-only table borrowed for this call.
+/// @param p Read-only platform borrowed for this call.
+/// @return False if `s.draining || s.pending || s.busy || s.sync` or a subsequent check fails.
 inline bool kick(State& s, const Table& t, const Platform& p) {
     if (s.draining || s.pending || s.busy || s.sync) return false;
     const u32 n = t.count < kMaxBlobs ? t.count : kMaxBlobs;

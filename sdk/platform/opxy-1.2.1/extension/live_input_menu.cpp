@@ -1,8 +1,12 @@
+/// @file
+
 #include "live_input_transport.hpp"
 #include "stock.hpp"
 #include <opxy/live_input.hpp>
 
 extern "C" {
+/// @brief Resolve the registered rows for the external audio page.
+/// @return Pointer into the storage used for the external audio page.
 const opxy::live_input::Controls* sdk_live_input_controls() __asm__("sdk_live_input_controls");
 opxy::u32 sdk_live_input_page() __asm__("sdk_live_input_page");
 bool sdk_live_input_toggle_page() __asm__("sdk_live_input_toggle_page");
@@ -18,12 +22,19 @@ using namespace opxy;
 using namespace opxy::platform;
 using namespace live_input_transport;
 
+/// Controls published to the live input page.
 constexpr u32 gui_parameters = 0x86bd027c;
+/// Current page of the live input menu.
 constexpr u32 selected_page = 0x0801eae4;
+/// Current destination chosen by the GUI.
 u32 selected[live_input::row_count];
+/// Whether the scale follows the active context.
 u32 automatic_scale;
-bool initialized, extra_page;
+bool initialized, /**< Tracks whether initialized applies during the external audio page. */
+    extra_page; /**< Tracks whether extra page applies during the external audio page. */
 
+/// @brief Resolve shift controls for the external audio page.
+/// @return Pointer into the storage used for the external audio page.
 const live_input::Controls* shift_controls() {
     const auto* controls = sdk_live_input_controls();
     if (controls && !initialized) {
@@ -33,15 +44,23 @@ const live_input::Controls* shift_controls() {
     return controls;
 }
 
+/// @brief Test for extra before using the optional data.
+/// @param controls Read-only controls borrowed for this call.
+/// @return True when `live_input::has_rows(controls, live_input::first_rows, live_input::row_count)`.
 bool has_extra(const live_input::Controls& controls) {
     return live_input::has_rows(controls, live_input::first_rows, live_input::row_count);
 }
 
+/// @brief Resolve the row associated with the current selection.
+/// @param encoder Physical control position before parameter remapping.
+/// @return Row for in the representation used by the external audio page.
 u32 row_for(u32 encoder) {
     return extra_page ? live_input::first_rows + encoder :
         encoder ? encoder - 1 : live_input::row_count;
 }
 
+/// @brief Resolve brain scale for the external audio page.
+/// @return Brain scale with an explicit zero fallback.
 u32 brain_scale() {
     // The stock Brain M1 renderer selects its manual scale triple or the
     // resolved triple returned by 8d58b324. Its keyboard uses the first word
@@ -57,6 +76,11 @@ u32 brain_scale() {
     return 1 + base + 12 * family;
 }
 
+/// @brief Advance the external audio page for one service pass.
+/// @param value Source value in the caller's representation.
+/// @param count Number of valid elements.
+/// @param event Incoming event borrowed until return.
+/// @return Whether the step check succeeded.
 bool step(u32& value, u32 count, const i32* event) {
     if (event && event[0]) {
         if (event[0] > 0 && value + 1 < count) ++value;
@@ -68,24 +92,32 @@ bool step(u32& value, u32 count, const i32* event) {
 
 }
 
+/// @brief Identify the active bank of external audio controls.
+/// @return Page selected for live input controls.
 opxy::u32 sdk_live_input_page() {
     if (byte(kSelectedTrack) != track || word(selected_page) != 0 ||
         !shift_held() || !shift_controls()) return 0;
     return extra_page ? 2 : 1;
 }
 
+/// @brief Switch between the two input control banks.
+/// @return False if `!sdk_live_input_page() || !has_extra(*shift_controls())` or a subsequent check fails.
 bool sdk_live_input_toggle_page() {
     if (!sdk_live_input_page() || !has_extra(*shift_controls())) return false;
     extra_page = !extra_page;
     return true;
 }
 
+/// @brief Read the prompt associated with the selected control bank.
+/// @return Borrowed pointer, null if no matching record is available.
 const char* sdk_live_input_page_hint() {
     const auto* controls = shift_controls();
     if (!controls || !has_extra(*controls)) return nullptr;
     return extra_page ? controls->first_page_hint : controls->second_page_hint;
 }
 
+/// @brief Handle encoder movement on the external audio page.
+/// @return Whether the gesture was handled by this path.
 bool sdk_live_input_turn(opxy::u32 encoder, const opxy::i32* event) {
     if (encoder >= 8 || !sdk_live_input_page()) return false;
     const u32 row = row_for(encoder % 4);
@@ -94,6 +126,8 @@ bool sdk_live_input_turn(opxy::u32 encoder, const opxy::i32* event) {
     return step(selected[row], controls.rows[row].count, event);
 }
 
+/// @brief Format the choice shown for an external audio control.
+/// @return Borrowed pointer, null if no matching record is available.
 const char* sdk_live_input_caption(opxy::u32 encoder, bool label) {
     if (encoder >= live_input::second_rows) return nullptr;
     const u32 row = row_for(encoder);
@@ -103,11 +137,14 @@ const char* sdk_live_input_caption(opxy::u32 encoder, bool label) {
     return label ? spec.label : spec.labels[selected[row]];
 }
 
+/// @brief Compute the packed width required by the external audio choices.
+/// @return Encoded input choices, zero if no controls are available.
 opxy::u32 sdk_live_input_option_bits() {
     const auto* controls = shift_controls();
     return controls ? option_bits(*controls, selected, automatic_scale) : 0;
 }
 
+/// @brief Make updated GUI selections visible to the audio board.
 void sdk_live_input_publish() {
     if (extra_page && !sdk_live_input_page()) extra_page = false;
     if (!shift_controls()) return;

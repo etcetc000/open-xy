@@ -1,35 +1,112 @@
+/// @file
+
 #include "protocol.hpp"
 
 namespace opxy_transport { namespace telemetry {
 namespace {
+/// @brief Decode a little-endian field from the current packet.
+/// @param p Backing storage borrowed for this call.
+/// @return The encoded result `u16(unsigned(p[0]) | (unsigned(p[1]) << 8))`.
 u16 get16(const u8* p) { return u16(unsigned(p[0]) | (unsigned(p[1]) << 8)); }
+/// @brief Decode a little-endian field from the current packet.
+/// @param p Backing storage borrowed for this call.
+/// @return The encoded result `u32(p[0]) | (u32(p[1]) << 8) | (u32(p[2]) << 16) | (u32(p[3]) << 24)`.
 u32 get32(const u8* p) { return u32(p[0]) | (u32(p[1]) << 8) | (u32(p[2]) << 16) | (u32(p[3]) << 24); }
+/// @brief Write a little-endian field into the current packet.
+/// @param p Backing storage borrowed for this call.
+/// @param x Coordinate in the current transform.
 void put16(u8* p, u16 x) { p[0] = u8(x); p[1] = u8(x >> 8); }
+/// @brief Write a little-endian field into the current packet.
+/// @param p Backing storage borrowed for this call.
+/// @param x Coordinate in the current transform.
 void put32(u8* p, u32 x) { for (unsigned i = 0; i < 4; ++i) p[i] = u8(x >> (8 * i)); }
+/// @brief Compare the fields required for reuse under this profile.
+/// @param a Left operand.
+/// @param b Right operand.
+/// @return True when `a.engine == b.engine && a.track == b.track && a.generation == b.generation`.
 bool same(Key a, Key b) { return a.engine == b.engine && a.track == b.track && a.generation == b.generation; }
+/// @brief Check the due condition for cross-processor delivery of audio snapshots.
+/// @param now Current reading of the service clock.
+/// @param deadline Latest clock reading at which work can continue.
+/// @return True when `now - deadline < 0x80000000u`.
 bool due(u32 now, u32 deadline) { return now - deadline < 0x80000000u; }
+/// @brief Determine whether this slot combines contributions from multiple voices.
+/// @param m Operand 1 in the stock calling convention.
+/// @return True when `m == Mode::AccumulatePacked16 || m == Mode::Packed16AndSnapshot`.
 bool accumulates(Mode m) { return m == Mode::AccumulatePacked16 || m == Mode::Packed16AndSnapshot; }
+/// @brief Calculate how many leading words hold paired accumulators.
+/// @param m Operand 1 in the stock calling convention.
+/// @param prefix Number of initial entries handled separately.
+/// @return The encoded result `m == Mode::Persistent ? 0 : m == Mode::AccumulatePacked16 ? 1 : prefix`.
 unsigned prefix_for(Mode m, unsigned prefix) { return m == Mode::Persistent ? 0 : m == Mode::AccumulatePacked16 ? 1 : prefix; }
+/// @brief Check that the accumulated prefix fits the selected transport mode.
+/// @param m Operand 1 in the stock calling convention.
+/// @param prefix Number of initial entries handled separately.
+/// @param words Contiguous words in firmware order.
+/// @return Whether the valid prefix check succeeded.
 bool valid_prefix(Mode m, unsigned prefix, unsigned words) { return m != Mode::Packed16AndSnapshot || (prefix > 0 && prefix <= 24 && prefix < words); }
+/// @brief Check that producer and consumer support this delivery policy.
+/// @param m Operand 1 in the stock calling convention.
+/// @return True when `m == Mode::Persistent || accumulates(m)`.
 bool valid_mode(Mode m) { return m == Mode::Persistent || accumulates(m); }
+/// @brief Validate the word count before allocating packet slots.
+/// @param n Input to the current conversion.
+/// @param m Operand 2 in the stock calling convention.
+/// @return Whether the valid words check succeeded.
 bool valid_words(unsigned n, Mode m) { return n > 0 && n <= max_words && (m != Mode::AccumulatePacked16 || n == 1) && (m != Mode::Packed16AndSnapshot || n >= 2); }
+/// @brief Calculate the fragments needed for one complete delivery.
+/// @param n Input to the current conversion.
+/// @return The encoded result `(n + fragment_words - 1) / fragment_words`.
 unsigned chunks(unsigned n) { return (n + fragment_words - 1) / fragment_words; }
+/// @brief Limit this transfer to the remaining words in its fragment.
+/// @param total Number of elements accounted for by this operation.
+/// @param offset Displacement relative to the supplied base.
+/// @return The encoded result `total - offset < fragment_words ? total - offset : fragment_words`.
 unsigned chunk_size(unsigned total, unsigned offset) { return total - offset < fragment_words ? total - offset : fragment_words; }
+/// @brief Advance cross-processor delivery of audio snapshots for one service pass.
+/// @param x Coordinate in the current transform.
+/// @return Advance in the representation used by cross-processor delivery of audio snapshots.
 u32 advance(u32 x) { ++x; return x == 0 ? 1 : x; }
+/// @brief Sign-extend one packed 16-bit reading.
+/// @param x Coordinate in the current transform.
+/// @return Lane in the representation used by cross-processor delivery of audio snapshots.
 int lane(u32 x) { unsigned v = x & 0xffffu; return v < 32768 ? int(v) : int(v) - 65536; }
+/// @brief Saturate a mixed reading before packing.
+/// @param x Coordinate in the current transform.
+/// @return The encoded result `x < -32768 ? -32768 : x > 32767 ? 32767 : x`.
 int clamp(int x) { return x < -32768 ? -32768 : x > 32767 ? 32767 : x; }
 }
+/// @brief Resolve packed add for cross-processor delivery of audio snapshots.
+/// @param a Left operand.
+/// @param b Right operand.
+/// @return Packed add in the representation used by cross-processor delivery of audio snapshots.
 u32 packed_add(u32 a, u32 b) {
     return (u32(clamp(lane(a) + lane(b))) & 0xffffu) |
            (u32(clamp(lane(a >> 16) + lane(b >> 16))) << 16);
 }
+/// @brief Check the newer condition for cross-processor delivery of audio snapshots.
+/// @param a Left operand.
+/// @param b Right operand.
+/// @return True when `a != b && a - b < 0x80000000u`.
 bool newer(u32 a, u32 b) { return a != b && a - b < 0x80000000u; }
+/// @brief Resolve serialized enter for cross-processor delivery of audio snapshots.
+/// @return The fixed value `0` in this implementation.
 u32 serialized_enter(void*) { return 0; }
+/// @brief Handle serialized leave during cross-processor delivery of audio snapshots.
 void serialized_leave(void*, u32) {}
 // The SDK header: 4 then 'OXAD'. Stock's receive gets every other packet, empty and short ones included.
+/// @brief The SDK header: 4 then 'OXAD'.
+/// @param p Backing storage borrowed for this call.
+/// @param n Input to the current conversion.
+/// @return Whether the extension check succeeded.
 bool extension(const u8* p, unsigned n) {
     return p && n >= 5 && p[0] == 4 && p[1] == 'O' && p[2] == 'X' && p[3] == 'A' && p[4] == 'D';
 }
+/// @brief Decode the current record for cross-processor delivery of audio snapshots.
+/// @param p Backing storage borrowed for this call.
+/// @param n Input to the current conversion.
+/// @param h Live header used by cross-processor delivery of audio snapshots.
+/// @return Whether the decode check succeeded.
 bool decode(const u8* p, unsigned n, Header& h) {
     if (!p || n < header_bytes || n > max_packet_bytes || p[0] != 4 ||
         p[1] != 'O' || p[2] != 'X' || p[3] != 'A' || p[4] != 'D' || p[5] != wire_version ||
@@ -52,6 +129,13 @@ bool decode(const u8* p, unsigned n, Header& h) {
     h = candidate;
     return true;
 }
+/// @brief Encode the current record for cross-processor delivery of audio snapshots.
+/// @param h Read-only header borrowed for this call.
+/// @param words Contiguous words in firmware order.
+/// @param out Live packet used by cross-processor delivery of audio snapshots.
+/// @param prefix Number of initial entries handled separately.
+/// @param target Requested destination of the operation.
+/// @return False if `!decode(p.bytes, p.size, check)` or a subsequent check fails.
 bool encode(const Header& h, const u32* words, Packet& out, unsigned prefix, u32 target) {
     if (h.count > fragment_words || (h.count && !words) || !valid_prefix(h.mode,prefix,h.total)) return false;
     Packet p = {};

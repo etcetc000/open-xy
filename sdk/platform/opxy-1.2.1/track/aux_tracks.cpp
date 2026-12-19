@@ -1,3 +1,5 @@
+/// @file
+
 // Track control machines on aux tracks (issue #220). A machine whose
 // trackControl lists "aux" tracks can take over one of them, chosen with
 // Shift + M1 on that track as an engine is on tracks 1-8; the list's first
@@ -68,63 +70,100 @@
 #define AUX_MENU_SYMBOL "sdk_aux_shift_m1"
 #define AUX_TURN_SYMBOL "sdk_aux_turn"
 #else
+/// Link the auxiliary control hook to the firmware profile.
 #define AUX_MENU_SYMBOL "sdk_aux_machine_menu"
+/// Link the auxiliary control hook to the firmware profile.
 #define AUX_TURN_SYMBOL "sdk_aux_machine_turn"
 #endif
 
 extern "C" {
 void sdk_aux_machine_menu() __asm__(AUX_MENU_SYMBOL);
+/// @brief Handle a shifted page selection on a supported auxiliary track.
+/// @param controller Active controller borrowed from stock.
+/// @param track Zero-based stock track index.
+/// @return One if the preset chooser opened.
 opxy::u32 sdk_aux_shift_track(opxy::u32 controller, opxy::u32 track) __asm__("sdk_aux_shift_track");
 opxy::i32 sdk_aux_page() __asm__("sdk_aux_page");
+/// @brief Offer the incoming key to the active auxiliary controller.
+/// @return Key selected for this operation.
 opxy::u32 sdk_aux_key(opxy::u32, const opxy::u32*) __asm__("sdk_aux_key");
+/// @brief Move the highlighted machine in the auxiliary chooser.
+/// @return Whether the gesture was handled by this path.
 opxy::u32 sdk_aux_machine_turn(opxy::u32, opxy::u32, opxy::u32) __asm__(AUX_TURN_SYMBOL);
+/// @brief Edit the currently visible parameter on a send track.
+/// @return Whether the gesture was handled by this path.
 opxy::u32 sdk_effect_turn(opxy::u32, opxy::u32, opxy::u32, opxy::u32) __asm__("sdk_effect_turn");
+/// @brief Resolve the modulation target's name for the active page.
+/// @param track Zero-based stock track index.
+/// @param slot Slot within the owning table.
+/// @return Pointer into the storage used for auxiliary track selection and retained assignments.
 const char* sdk_aux_lfo_label(opxy::u32 track, opxy::u32 slot) __asm__("sdk_aux_lfo_label");
+/// @brief Publish the current pitch and gate to the external CV output.
 void sdk_cv_output(opxy::u32) __asm__("sdk_cv_output");
+/// @brief Raise the external gate on a routed note start.
 void sdk_cv_gate_on(opxy::u32, opxy::u32, opxy::u32) __asm__("sdk_cv_gate_on");
 // For track_control_project.cpp: the machine ID holding each aux track, and
 // the stock role's controls kept aside, to save; and their restoration on load.
 }
 
 namespace {
+/// Local name for `__INT32_TYPE__` in auxiliary track selection and retained assignments.
 using opxy::i32;
+/// Local name for `__UINT32_TYPE__` in auxiliary track selection and retained assignments.
 using opxy::u32;
 using namespace opxy::platform;
 namespace control = opxy::control;
 namespace browser = opxy::platform::stock_browser;
 
+/// Stock address for project in this firmware profile.
 const u32 kProject = 0x86bd027c;
+/// Stock address for aux tab in this firmware profile.
 const u32 kAuxTab = 0x0801eae4;
+/// First firmware track index reserved for an auxiliary role.
 const u32 kFirstAux = 8;
+/// Profile constant for controls in auxiliary track selection and retained assignments.
 const u32 kControls = 8;
-// The aux tracks a machine can take over: those whose stock role has a silencer.
+/// The aux tracks a machine can take over: those whose stock role has a silencer.
 const u32 kCv = 11;
+/// Bit selection for takeable in the packed record.
 const u32 kTakeable = 1u << kCv;
+/// @brief Resolve role name for auxiliary track selection and retained assignments.
+/// @param track Zero-based stock track index.
+/// @return Borrowed pointer, null if no matching record is available.
 const char* role_name(u32 track) { return track == kCv ? "cv" : nullptr; }
 
-// The last live word, which carries the mark (kAuxMark) while a machine holds
-// the track, then the release (kAuxRelease) for kReleaseTicks GUI ticks, which
-// lets the audio side end the hold at once.
+/// The last live word, which carries the mark (kAuxMark) while a machine holds the track, then the release
+///     (kAuxRelease) for kReleaseTicks GUI ticks, which lets the audio side end the hold at once.
 const u32 kMarkWord = control::track_parameters - 1;
+/// Release ticks reserved for auxiliary track selection and retained assignments.
 const u32 kReleaseTicks = 8;
 
-// The engine word stock keeps in an aux track's patterns, and the patterns a
-// track holds (8d587708: up to 16, 0x53f4 bytes apart, their count at +0x53f40
-// of the track's block, g_project (840a0524) + 0xd7c + track * 0x53f44).
+/// The engine word stock keeps in an aux track's patterns, and the patterns a track holds (8d587708: up to
+///     16, 0x53f4 bytes apart, their count at +0x53f40 of the track's block, g_project (840a0524) + 0xd7c +
+///     track * 0x53f44).
 const u32 kRoleEngine = 18;
+/// Pattern slots per track in this firmware profile.
 const u32 kPatterns = 16;
-// The stock role's controls of each pattern a machine took over, and which.
-struct Kept { i32 values[kPatterns][kControls]; u32 patterns; };
+/// The stock role's controls of each pattern a machine took over, and which.
+struct Kept {
+    i32 values[kPatterns][kControls]; /**< Live values in declared slot order. */
+    u32 patterns; /**< Pattern records in project order. */
+};
+/// CV settings preserved while the auxiliary controller owns the track.
 Kept cv_kept;
+/// @brief Recover the kept from the supplied record.
+/// @param track Zero-based stock track index.
+/// @return The encoded result `track == kCv ? &cv_kept : nullptr`.
 Kept* kept_of(u32 track) { return track == kCv ? &cv_kept : nullptr; }
-// Whether this GUI set a track's mark (so it clears only its own), and the
-// ticks left showing its release.
+/// Whether this GUI set a track's mark (so it clears only its own), and the ticks left showing its release.
 bool marked[control::all_tracks];
+/// Fixed storage for releasing in auxiliary track selection and retained assignments.
 u32 releasing[control::all_tracks];
-// After a project loads, the next GUI tick gives back the role's controls of
-// every pattern that no longer holds a machine (one the build lacks).
+/// After a project loads, the next GUI tick gives back the role's controls of every pattern that no longer
+///     holds a machine (one the build lacks).
 bool loaded;
-const u32 kProjectLoading = 0x840a0528;  // nonzero while stock loads a project
+/// Nonzero while stock loads a project.
+const u32 kProjectLoading = 0x840a0528;
 // Each aux track's current pattern block as the last GUI tick saw it. In song
 // mode, stock's scene change between two patterns holding the same machine
 // leaves the track's live values as they were until the next change; manual
@@ -134,20 +173,39 @@ const u32 kProjectLoading = 0x840a0528;  // nonzero while stock loads a project
 // (its bit in the step's 64-bit mask at pattern + 0x2c58) takes its 16-bit lock
 // value (pattern + 0x258, 42 of them a step) shifted up, the others their
 // stored value.
+/// Each aux track's current pattern block as the last GUI tick saw it.
 u32 seen_block[control::all_tracks];
 
+/// @brief Check the takeable condition for auxiliary track selection and retained assignments.
+/// @param track Zero-based stock track index.
+/// @return True when `track < control::all_tracks && (kTakeable >> track & 1)`.
 bool takeable(u32 track) { return track < control::all_tracks && (kTakeable >> track & 1); }
+/// @brief Resolve pattern block for auxiliary track selection and retained assignments.
+/// @param track Zero-based stock track index.
+/// @param pattern Pattern belonging to the selected project.
+/// @return The encoded result `word(0x840a0524) + 0xd7c + track * 0x53f44 + pattern * 0x53f4`.
 u32 pattern_block(u32 track, u32 pattern) {
     return word(0x840a0524) + 0xd7c + track * 0x53f44 + pattern * 0x53f4;
 }
+/// @brief Number of patterns visible to the current track.
+/// @param track Zero-based stock track index.
+/// @return Extent available to the caller for auxiliary track selection and retained assignments.
 u32 pattern_count(u32 track) {
     const u32 count = word(pattern_block(track, 0) + 0x53f40);
     return count < kPatterns ? count : kPatterns;
 }
-// The current pattern's block, and its index.
+/// @brief The current pattern's block, and its index.
+/// @param track Zero-based stock track index.
+/// @return Current block in the representation used by auxiliary track selection and retained assignments.
 u32 current_block(u32 track) { return stock<u32(u32)>(0x8d587708)(track); }
+/// @brief Resolve current pattern for auxiliary track selection and retained assignments.
+/// @param track Zero-based stock track index.
+/// @return The encoded result `(current_block(track) - pattern_block(track, 0)) / 0x53f4`.
 u32 current_pattern(u32 track) { return (current_block(track) - pattern_block(track, 0)) / 0x53f4; }
-// The machine that may run on `track` with engine number `engine`, or null.
+/// @brief The machine that may run on track with engine number engine, or null.
+/// @param track Zero-based stock track index.
+/// @param engine Firmware engine assigned by this layout.
+/// @return Borrowed pointer, null if no matching record is available.
 const ControlMachine* machine_for(u32 track, u32 engine) {
     for (u32 i = 0; i < sdk_control_machine_count; ++i) {
         const ControlMachine& m = sdk_control_machines[i];
@@ -155,36 +213,62 @@ const ControlMachine* machine_for(u32 track, u32 engine) {
     }
     return nullptr;
 }
-// The machine the current pattern of `track` holds, or null for the stock role.
+/// @brief The machine the current pattern of track holds, or null for the stock role.
+/// @param track Zero-based stock track index.
+/// @return Borrowed pointer, null if no matching record is available.
 const ControlMachine* holder(u32 track) {
     return takeable(track) ? machine_for(track, word(current_block(track) + 0x18)) : nullptr;
 }
 
+/// @brief Origin for relative addressing.
+/// @param track Zero-based stock track index.
+/// @param index Zero-based position in the selected table.
+/// @return Base in the representation used by auxiliary track selection and retained assignments.
 i32 base(u32 track, u32 index) {
     return static_cast<i32>(word(stock<u32(u32)>(0x8d587708)(track) + 0x3864 + index * 4));
 }
-// A held track control as its pattern's first step sets it (seen_block, above).
+/// @brief A held track control as its pattern's first step sets it (seen_block, above).
+/// @param track Zero-based stock track index.
+/// @param block Storage for this processing interval.
+/// @param index Zero-based position in the selected table.
+/// @return First step value in the representation used by auxiliary track selection and retained
+///     assignments.
 i32 first_step_value(u32 track, u32 block, u32 index) {
     if (!(word(block + 0x2c58) >> index & 1)) return base(track, index);
     return static_cast<i32>(static_cast<u32>(*at<const volatile unsigned short>(block + 0x258 + index * 2)) << 16);
 }
+/// @brief Handle param set during auxiliary track selection and retained assignments.
+/// @param track Zero-based stock track index.
+/// @param index Zero-based position in the selected table.
+/// @param value Source value in the caller's representation.
 void param_set(u32 track, u32 index, i32 value) {
     stock<void(u32, u32, u32, i32)>(0x8d5acf28)(kProject, track, index, value);
 }
+/// @brief Resolve live for auxiliary track selection and retained assignments.
+/// @param track Zero-based stock track index.
+/// @param index Zero-based position in the selected table.
+/// @return Live in the representation used by auxiliary track selection and retained assignments.
 i32 live(u32 track, u32 index) {
     return *at<const volatile i32>(kProject + 0x4080 + (track * control::track_parameters + index) * 4);
 }
+/// @brief Handle live set during auxiliary track selection and retained assignments.
+/// @param track Zero-based stock track index.
+/// @param index Zero-based position in the selected table.
+/// @param value Source value in the caller's representation.
 void live_set(u32 track, u32 index, i32 value) {
     stock<void(u32, u32, u32, i32)>(0x8d5acea8)(kProject, track, index, value);
 }
 
-// Publishes a held track's mark before anything else reaches the audio side,
-// so the role stays silent from the first word the machine sets.
+/// @brief Publishes a held track's mark before anything else reaches the audio side, so the role stays
+///     silent from the first word the machine sets.
+/// @param track Zero-based stock track index.
 void mark(u32 track) {
     if (live(track, kMarkWord) != kAuxMark) live_set(track, kMarkWord, kAuxMark);
     marked[track] = true;
     releasing[track] = 0;
 }
+/// @brief Unmark the current record for auxiliary track selection and retained assignments.
+/// @param track Zero-based stock track index.
 void unmark(u32 track) {
     if (marked[track]) {
         live_set(track, kMarkWord, kAuxRelease);
@@ -204,6 +288,10 @@ void unmark(u32 track) {
 // to its role (0); the next GUI tick clears the mark of a pattern given back.
 // A pattern copied from one a machine holds has no role controls of its own:
 // given back, it takes another pattern's, or keeps its values.
+/// @brief Gives the track's current pattern to machine choice (1 + its index) or back to its role (0); the
+///     next GUI tick clears the mark of a pattern given back.
+/// @param track Zero-based stock track index.
+/// @param choice Index into the declared choices.
 void take(u32 track, u32 choice) {
     Kept* kept = kept_of(track);
     const ControlMachine* before = holder(track);
@@ -244,11 +332,19 @@ void take(u32 track, u32 choice) {
 }
 
 // The chooser: the stock role, then each machine that may take the track over.
-const u32 kChoices = 32;  // tooling.adapters.AUX_CHOICES: the build refuses more machines
+/// Tooling.adapters.AUX_CHOICES: the build refuses more machines.
+const u32 kChoices = 32;
+/// State of the auxiliary track selection menu.
 browser::StockSelector<kChoices> chooser = {};
-u32 chooser_track, chooser_machines[kChoices];
+u32 chooser_track, /**< Track associated with chooser in this update. */
+    chooser_machines[kChoices]; /**< Fixed storage for chooser machines in auxiliary track selection and retained assignments. */
+/// @brief Choose the current record for auxiliary track selection and retained assignments.
+/// @param index Zero-based position in the selected table.
 void choose(void*, u32 index) { take(chooser_track, chooser_machines[index]); }
 
+/// @brief Open chooser during auxiliary track selection and retained assignments.
+/// @param track Zero-based stock track index.
+/// @return Whether the open chooser check succeeded.
 bool open_chooser(u32 track) {
     const char* labels[kChoices] = {role_name(track)};
     u32 count = 1, initial = 0;
@@ -283,29 +379,67 @@ bool open_chooser(u32 track) {
 // opens a folder (0 when it can't), 8c0be6a4(folder) gives the next entry (its
 // name inline at +0xb) or 0, 8c0be7b2(folder) closes it; newlib's fopen family
 // reads the files.
+/// @brief Start a directory traversal through the stock file service.
+/// @param path Storage path valid for this operation.
+/// @return Pointer into the storage used for auxiliary track selection and retained assignments.
 void* folder_open(const char* path) { return stock<void*(const char*)>(0x8c0be54a)(path); }
+/// @brief Advance to the next entry while the directory remains open.
+/// @param folder Borrowed folder for this call.
+/// @return Borrowed pointer, null if no matching record is available.
 const char* folder_next(void* folder) {
     const char* entry = stock<const char*(void*)>(0x8c0be6a4)(folder);
     return entry ? entry + 0xb : nullptr;
 }
+/// @brief Release directory traversal state after the last entry.
+/// @param folder Borrowed folder for this call.
 void folder_close(void* folder) { stock<void(void*)>(0x8c0be7b2)(folder); }
+/// @brief Acquire a stock file handle on the storage path.
+/// @param path Storage path valid for this operation.
+/// @return Pointer into the storage used for auxiliary track selection and retained assignments.
 void* file_open(const char* path) { return stock<void*(const char*, const char*)>(0x8fed0348)(path, "rb"); }
+/// @brief Read a bounded range through the stock file service.
+/// @param data Storage valid for the current call.
+/// @param bytes Extent in bytes.
+/// @param file Open stream owned by the caller.
+/// @return Whole elements transferred before EOF or an error.
 u32 file_read(void* data, u32 bytes, void* file) {
     return stock<u32(void*, u32, u32, void*)>(0x8fed05bc)(data, 1, bytes, file);
 }
+/// @brief Release the file handle after the last operation.
+/// @param file Open stream owned by the caller.
 void file_close(void* file) { stock<int(void*)>(0x8fed00ae)(file); }
 
-const u32 kFolders = 16, kPresets = 64, kNameBytes = 16, kPathBytes = 128, kPresetBytes = 2048;
+const u32 kFolders = 16, /**< Profile constant for folders in auxiliary track selection and retained assignments. */
+    kPresets = 64, /**< Profile constant for presets in auxiliary track selection and retained assignments. */
+    kNameBytes = 16, /**< Fixed buffer size in bytes, including termination where required. */
+    kPathBytes = 128, /**< Fixed buffer size in bytes, including termination where required. */
+    kPresetBytes = 2048; /**< Byte budget for preset in auxiliary track selection and retained assignments. */
+/// Profile constant for preset roots in auxiliary track selection and retained assignments.
 const char* const kPresetRoots[] = {"content/aux_presets", "/fat32/aux_presets"};
-struct Preset { u32 choice; bool values_given; i32 values[kControls]; };
+/// Saved defaults used when selecting a machine.
+struct Preset {
+    u32 choice; /**< Selected auxiliary controller. */
+    bool values_given; /**< Mask of fields supplied by the preset. */
+    i32 values[kControls]; /**< Live values in declared slot order. */
+};
+/// Fixed storage for folders in auxiliary track selection and retained assignments.
 browser::detail::Row folders[kFolders];
+/// Fixed storage for items in auxiliary track selection and retained assignments.
 browser::detail::Item items[kPresets];
+/// Fixed storage for presets in auxiliary track selection and retained assignments.
 Preset presets[kPresets];
+/// Current preset browser instance.
 browser::detail::Session preset_session;
-u32 preset_track, preset_count, picked = kPresets;
+u32 preset_track, /**< Track associated with preset in this update. */
+    preset_count, /**< Valid preset entries in the adjacent storage. */
+    picked = kPresets; /**< Selection returned by the browser. */
+/// Displayed character storage.
 char text[kPresetBytes];
 
-// a + "/" + b into path; false when it doesn't fit.
+/// @brief A + "/" + b into path; false when it doesn't fit.
+/// @param path Storage path valid for this operation.
+/// @param a,b Character range supplied by the caller.
+/// @return False if `n + 2 >= kPathBytes` or a subsequent check fails.
 bool join(char* path, const char* a, const char* b) {
     u32 n = 0;
     for (const char* p = a; *p; ++p) { if (n + 2 >= kPathBytes) return false; path[n++] = *p; }
@@ -314,13 +448,21 @@ bool join(char* path, const char* a, const char* b) {
     path[n] = 0;
     return true;
 }
+/// @brief Compare the fields required for reuse under this profile.
+/// @param a,b Character range supplied by the caller.
+/// @param n Input to the current conversion.
+/// @return True when all compared fields agree.
 bool same(const char* a, const char* b, u32 n) {
     for (u32 i = 0; i < n; ++i) if (a[i] != b[i]) return false;
     return !b[n];
 }
 
-// What a preset's "type" names, for this track: 1 + a machine's index, 0 for the
-// track's stock role, or -1 when it can't run here.
+/// @brief What a preset's "type" names, for this track: 1 + a machine's index, 0 for the track's stock role,
+///     or -1 when it can't run here.
+/// @param type Firmware type discriminator.
+/// @param length Extent of the current range.
+/// @param track Zero-based stock track index.
+/// @return Choice for with an explicit zero fallback.
 i32 choice_for(const char* type, u32 length, u32 track) {
     if (role_name(track) && same(type, role_name(track), length)) return 0;
     for (u32 i = 0; i < sdk_control_machine_count; ++i) {
@@ -331,7 +473,11 @@ i32 choice_for(const char* type, u32 length, u32 track) {
     return -1;
 }
 
-// The span of the string or array after "key": in text[0, length), or false.
+/// @brief The span of the string or array after "key": in text[0, length), or false.
+/// @param length Extent of the current range.
+/// @param key Key associated with the event.
+/// @param at Current position within the bounded range.
+/// @return Whether the field check succeeded.
 bool field(u32 length, const char* key, u32& at) {
     for (u32 i = 0; i + 1 < length; ++i) {
         if (text[i] != '"') continue;
@@ -349,7 +495,11 @@ bool field(u32 length, const char* key, u32& at) {
     return false;
 }
 
-// Reads one preset file: true with its choice and controls when it can run on track.
+/// @brief Reads one preset file: true with its choice and controls when it can run on track.
+/// @param path Storage path valid for this operation.
+/// @param track Zero-based stock track index.
+/// @param preset Live preset used by auxiliary track selection and retained assignments.
+/// @return False if `!file` or a subsequent check fails.
 bool read_preset(const char* path, u32 track, Preset& preset) {
     void* file = file_open(path);
     if (!file) return false;
@@ -378,6 +528,9 @@ bool read_preset(const char* path, u32 track, Preset& preset) {
     return n == kControls;
 }
 
+/// @brief Check the before condition for auxiliary track selection and retained assignments.
+/// @param a,b Read-only string borrowed for this call.
+/// @return Whether the before check succeeded.
 bool before(const browser::detail::String& a, const browser::detail::String& b) {
     for (u32 i = 0; i < a.length && i < b.length; ++i)
         if (a.text[i] != b.text[i]) return a.text[i] < b.text[i];
@@ -386,6 +539,12 @@ bool before(const browser::detail::String& a, const browser::detail::String& b) 
 
 // The folders of both roots with at least one preset that can run on this track,
 // the installed ones first. Returns the folder count.
+/// @brief The folders of both roots with at least one preset that can run on this track, the installed ones
+///     first.
+/// @param root_path Byte range for root path.
+/// @param track Zero-based stock track index.
+/// @param count Number of valid elements.
+/// @return Scan root in the representation used by auxiliary track selection and retained assignments.
 u32 scan_root(const char* root_path, u32 track, u32 count) {
     void* root = folder_open(root_path);
     if (!root) return count;
@@ -424,6 +583,9 @@ u32 scan_root(const char* root_path, u32 track, u32 count) {
     return count;
 }
 
+/// @brief Resolve scan presets for auxiliary track selection and retained assignments.
+/// @param track Zero-based stock track index.
+/// @return Scan presets in the representation used by auxiliary track selection and retained assignments.
 u32 scan_presets(u32 track) {
     preset_count = 0;
     u32 count = 0;
@@ -442,10 +604,13 @@ u32 scan_presets(u32 track) {
 // Stock reports highlights in both columns; moving onto a folder highlights its
 // first preset. Whatever the mode, the last preset highlighted is the one a press
 // of knobs 2-4 applies.
+/// @brief Stock reports highlights in both columns; moving onto a folder highlights its first preset.
+/// @param id Identifier used to resolve the registered entry.
 void preset_highlight(void*, u32, i32 id) {
     if (id >= static_cast<i32>(kFolders) && id < static_cast<i32>(kFolders + preset_count))
         picked = static_cast<u32>(id) - kFolders;
 }
+/// @brief Apply preset during auxiliary track selection and retained assignments.
 void apply_preset(void*, u32) {
     if (picked >= preset_count) return;
     const Preset& preset = presets[picked];
@@ -454,6 +619,9 @@ void apply_preset(void*, u32) {
         for (u32 i = 0; i < kControls; ++i) param_set(preset_track, i, preset.values[i]);
 }
 
+/// @brief Open presets during auxiliary track selection and retained assignments.
+/// @param track Zero-based stock track index.
+/// @return Whether the open presets check succeeded.
 bool open_presets(u32 track) {
     if (!takeable(track)) return false;
     const u32 count = scan_presets(track);
@@ -469,14 +637,20 @@ bool open_presets(u32 track) {
                                       static_cast<i32>(track), true);
 }
 
-// The audio side's copy of a track's words, as stock's audio loop reads them.
+/// @brief The audio side's copy of a track's words, as stock's audio loop reads them.
+/// @param track Zero-based stock track index.
+/// @return The encoded result `at<const volatile i32>(0x84eab39c + track * 0xe8)`.
 const volatile i32* audio_words(u32 track) { return at<const volatile i32>(0x84eab39c + track * 0xe8); }
 // Audio side: CV output calls (one per audio block) since the CV track's mark
 // was last seen, capped; it counts as held for kHeldCalls of them, far longer
 // than the GUI takes to publish the mark again after a stock reset, unless the
 // release ends the hold first.
+/// Polling interval before a CV key is considered held.
 const u32 kHeldCalls = 512;
+/// Whether stored CV settings are unavailable.
 u32 cv_missing = kHeldCalls;
+/// @brief Check the CV held condition for auxiliary track selection and retained assignments.
+/// @return Whether the CV held check succeeded.
 bool cv_held() {
     const i32 last = audio_words(kCv)[kMarkWord];
     if (last == kAuxMark) cv_missing = 0;
@@ -484,16 +658,20 @@ bool cv_held() {
     else if (cv_missing < kHeldCalls) ++cv_missing;
     return cv_missing < kHeldCalls;
 }
-bool cv_silenced;  // audio side: the held CV notes were cleared and the gate lowered
+/// Audio side: the held CV notes were cleared and the gate lowered.
+bool cv_silenced;
 }
 
 namespace {
-// The service's entry points (track_control.hpp's AuxService).
+/// @brief The service's entry points (track_control.hpp's AuxService).
+/// @param track Zero-based stock track index.
+/// @return Layout identifier for this selection.
 u32 aux_engine(u32 track) {
     const ControlMachine* m = track >= kFirstAux ? holder(track) : nullptr;
     return m ? m->engine() : 0;
 }
 
+/// @brief Handle aux tick during auxiliary track selection and retained assignments.
 void aux_tick() {
     // While stock loads a project, only the marks: the old project still plays.
     const bool loading = word(kProjectLoading);
@@ -533,7 +711,9 @@ void aux_tick() {
 // machine can take over opens the chooser; a send opens its effect list
 // through stock's Shift + track key (8c08f60c, from 8c091e24 with the aux
 // controller), whose hook passes the sends on to stock.
+/// 8c08f6ec: Shift + M1 on an aux track, which stock ignores.
 const u32 kAuxController = 0x08014db4;
+/// @brief Open the machine chooser for a supported auxiliary track.
 void sdk_aux_machine_menu() {
     const u32 track = byte(kSelectedTrack);
     if (takeable(track)) open_chooser(track);
@@ -542,10 +722,16 @@ void sdk_aux_machine_menu() {
 
 // 8c08f610: Shift + track key on an aux track. On one a machine holds, its
 // presets; 1 when the list opened, else 0 and stock goes on (the sends' effects).
+/// @brief 8c08f610: Shift + track key on an aux track.
+/// @param track Zero-based stock track index.
+/// @return One if the preset chooser opened.
 u32 sdk_aux_shift_track(u32, u32 track) { return open_presets(track) ? 1 : 0; }
 
 // The shared LFO is the only stock page a replacement may use. The predicate
 // also gates encoder presses, before the aux controller receives them.
+/// @brief The shared LFO is the only stock page a replacement may use.
+/// @param track Zero-based stock track index.
+/// @return Whether the owns page check succeeded.
 bool owns_page(u32 track) {
     const ControlMachine* m = holder(track);
     return m && !(m->shared_lfo && word(kAuxTab) == 3);
@@ -553,6 +739,8 @@ bool owns_page(u32 track) {
 
 // 8c08f540: there is no implicit stock page fallback for a held track.
 // Tabs inherited from another track/pattern resolve to the machine's page.
+/// @brief 8c08f540: there is no implicit stock page fallback for a held track.
+/// @return Page assigned to this auxiliary machine, subject to shared LFO handling.
 i32 sdk_aux_page() {
     const ControlMachine* m = holder(byte(kSelectedTrack));
     return m && !(m->shared_lfo && word(kAuxTab) == 3) ? static_cast<i32>(m->page_id()) : -1;
@@ -564,6 +752,11 @@ i32 sdk_aux_page() {
 // once on its next tick. Encoder clicks have already selected alternates in
 // sdk_synth_press; consume them so CV cannot perform another action.
 // 0 delegates; 1/2 return stock's page-key/click result (0/1) from the stub.
+/// @brief Before stock's aux key dispatch: CV's M2 may otherwise ignore the key and M3 may toggle its stock
+///     function.
+/// @param controller Active controller borrowed from stock.
+/// @param event Incoming event borrowed until return.
+/// @return Key selected for this operation.
 u32 sdk_aux_key(u32 controller, const u32* event) {
     const u32 track = byte(kSelectedTrack);
     const ControlMachine* m = holder(track);
@@ -580,6 +773,10 @@ u32 sdk_aux_key(u32 controller, const u32* event) {
 
 // Before stock translates a tab to CV parameter indices. The SDK editor
 // retains stepping, fine turns and locks, but stock CV's page logic never runs.
+/// @brief Before stock translates a tab to CV parameter indices.
+/// @param encoder Physical control position before parameter remapping.
+/// @param event Incoming event borrowed until return.
+/// @return Whether the gesture was handled by this path.
 u32 sdk_aux_machine_turn(u32, u32 encoder, u32 event) {
     const u32 track = byte(kSelectedTrack);
     if (!owns_page(track)) return 0;
@@ -591,12 +788,20 @@ u32 sdk_aux_machine_turn(u32, u32 encoder, u32 event) {
 // track's words 0..3) while a machine holds `track`: that parameter's name in
 // the machine's engine record, as an instrument track's LFO shows it; else 0
 // for stock's "param1".."param4".
+/// @brief Resolve the modulation target's name for the active page.
+/// @param track Zero-based stock track index.
+/// @param slot Slot within the owning table.
+/// @return Borrowed pointer, null if no matching record is available.
 const char* sdk_aux_lfo_label(u32 track, u32 slot) {
     const ControlMachine* m = slot < opxy::page_controls ? holder(track) : nullptr;
     return m ? stock<const char*(u32, u32)>(0x8d506c4c)(m->engine(), slot) : nullptr;
 }
 
-// Audio-side LFO telemetry belongs to the aux service that installs its hook.
+/// @brief Audio-side LFO telemetry belongs to the aux service that installs its hook.
+/// @param track Zero-based stock track index.
+/// @param slot Slot within the owning table.
+/// @param wave Selected source waveform.
+/// @param depth Current nesting or traversal level.
 extern "C" void sdk_lfo_aux_publish(u32 track, u32 slot, i32 wave, i32 depth) {
     stock<void(u32, u32, i32, i32)>(0x8d4d68b8)(track, slot, wave, depth);
     if (track != kCv) return;
@@ -607,7 +812,8 @@ extern "C" void sdk_lfo_aux_publish(u32 track, u32 slot, i32 wave, i32 depth) {
     stock<u32(u32, u32)>(0x8d4d666a)(25, (0xa0000000u | kCv << 24) | (slot & 0xff) << 16 | static_cast<u32>(amount) >> 16);
 }
 
-// 8d512214, audio side: CV output, unless a machine holds the CV track.
+/// @brief 8d512214, audio side: CV output, unless a machine holds the CV track.
+/// @param argument Payload retained until callback dispatch.
 void sdk_cv_output(u32 argument) {
     if (!cv_held()) {
         cv_silenced = false;
@@ -620,7 +826,10 @@ void sdk_cv_output(u32 argument) {
     cv_silenced = true;
 }
 
-// 8d50e95c, audio side: a note on the CV track raises the gate, unless held.
+/// @brief 8d50e95c, audio side: a note on the CV track raises the gate, unless held.
+/// @param a Left operand.
+/// @param b Right operand.
+/// @param c Character or code from the current record.
 void sdk_cv_gate_on(u32 a, u32 b, u32 c) {
     if (cv_missing >= kHeldCalls && audio_words(kCv)[kMarkWord] != kAuxMark)
         stock<void(u32, u32, u32)>(0x8d5b5fe0)(a, b, c);
@@ -630,6 +839,10 @@ namespace {
 // The role's controls kept aside for a pattern a machine holds, or null.
 // Only for a pattern a machine still holds: stock may have pasted or cleared a
 // role pattern over one a machine held, without the chooser.
+/// @brief The role's controls kept aside for a pattern a machine holds, or null.
+/// @param track Zero-based stock track index.
+/// @param pattern Pattern belonging to the selected project.
+/// @return Borrowed pointer, null if no matching record is available.
 const i32* aux_kept(u32 track, u32 pattern) {
     const Kept* kept = kept_of(track);
     if (!kept || pattern >= kPatterns || !(kept->patterns & 1u << pattern) || pattern >= pattern_count(track) ||
@@ -643,6 +856,10 @@ const i32* aux_kept(u32 track, u32 pattern) {
 // use (stock asserts if its track data is touched then, data.cpp:985): it only
 // records them; the next GUI tick gives them back to a pattern that holds no
 // machine any more and marks the track.
+/// @brief After a project loads: the role's controls kept for pattern of track.
+/// @param track Zero-based stock track index.
+/// @param pattern Pattern belonging to the selected project.
+/// @param controls Current parameter bank.
 void aux_restore(u32 track, u32 pattern, const i32* controls) {
     Kept* kept = kept_of(track);
     if (!kept || pattern >= kPatterns) return;
@@ -654,6 +871,7 @@ void aux_restore(u32 track, u32 pattern, const i32* controls) {
 
 // Before a project loads, and for a new one: no controls kept. Records only, as
 // aux_restore does.
+/// @brief Before a project loads, and for a new one: no controls kept.
 void aux_forget() {
     cv_kept.patterns = 0;
     loaded = true;
@@ -662,9 +880,8 @@ void aux_forget() {
 }
 }
 
-// On the GUI role at startup (startup.cpp): track control, the project
-// companion and synth_controls.cpp, a shared unit, reach this service through
-// these pointers only.
+/// @brief On the GUI role at startup (startup.cpp): track control, the project companion and
+///     synth_controls.cpp, a shared unit, reach this service through these pointers only.
 void sdk_aux_startup() {
     sdk_aux = AuxService{aux_engine, aux_tick, aux_kept, aux_restore, aux_forget};
     sdk_aux_engine = aux_engine;

@@ -1,3 +1,5 @@
+/// @file
+
 // Stock OS 1.2.1 sample overview for a sample engine's own screen. The screen
 // shell asks for the selected track's region-0 sample before each of its frames
 // (screen_drawing.hpp), and copies one when it is ready, without touching PCM.
@@ -12,34 +14,55 @@
 
 extern "C" {
 opxy::u32 sdk_sample_cache_stock_hash(const char*) __asm__("sdk_sample_cache_stock_hash");
+/// @brief Hold the source sample while background analysis is running.
+/// @return Pointer into the storage used for waveform overview rendering.
 const void* sdk_sample_cache_sample_acquire(opxy::u32) __asm__("sdk_sample_cache_sample_acquire");
+/// @brief Return the worker's reference to the stock sample manager.
 void sdk_sample_cache_sample_release(opxy::u32) __asm__("sdk_sample_cache_sample_release");
 }
 
 namespace {
+/// Local name for `__INT16_TYPE__` in waveform overview rendering.
 using opxy::i16;
+/// Local name for `__UINT32_TYPE__` in waveform overview rendering.
 using opxy::u32;
 using namespace opxy::platform;
+/// Number of intervals in the reduced waveform.
 using opxy::draw::overview_bins;
 
 // A track record's region paths (sample_cache.cpp): 128 bytes each, at most 95 characters.
-const u32 kRegionPaths = 0x396c, kPathBytes = 96;
+const u32 kRegionPaths = 0x396c, /**< Profile layout value for region paths in waveform overview rendering. */
+    kPathBytes = 96; /**< Fixed buffer size in bytes, including termination where required. */
+/// Profile constant for tracks overviewed in waveform overview rendering.
 const u32 kTracksOverviewed = 8;
 
 // One track's overview. The GUI writes wanted; the worker writes the rest,
 // odd sequence while it does, and the GUI copies with one sequence check.
+/// One track's overview.
 struct Entry {
-    volatile u32 wanted, sequence, key, generation, frames, rate, channels;
-    volatile i16 low[overview_bins], high[overview_bins];
-    // Worker only: what was read, cleared before stock frees it.
+    volatile u32 wanted, /**< Shared wanted read at the point of use by waveform overview rendering. */
+        sequence, /**< Wrapping counter used to distinguish successive publications. */
+        key, /**< Key associated with this event. */
+        generation, /**< Changes when the source is replaced so stale work can be discarded. */
+        frames, /**< Frame count independent of channel count. */
+        rate, /**< Source frames per second. */
+        channels; /**< Interleaved channel count. */
+    volatile i16 low[overview_bins], /**< Upper or lower boundary of the represented range. */
+        high[overview_bins]; /**< Upper or lower boundary of the represented range. */
+    /// Worker only: what was read, cleared before stock frees it.
     const void* owner;
+    /// Storage for the current payload.
     const void* data;
 };
+/// Contiguous items in registration order.
 Entry entries[kTracksOverviewed];
 
+/// Waveform summary used by the display.
 opxy::draw::SampleOverview overview;
-u32 shown_key;   // the key the GUI's copy is of
+/// The key the GUI's copy is of.
+u32 shown_key;
 
+/// @brief Establish the initial state for waveform overview rendering.
 void clear() {
     overview.generation = overview.assigned = overview.loaded = 0;
     overview.frames = overview.rate = overview.channels = 0;
@@ -49,7 +72,10 @@ void clear() {
     shown_key = 0;
 }
 
-// The published overview into the GUI's copy; false when none is ready for key.
+/// @brief The published overview into the GUI's copy; false when none is ready for key.
+/// @param entry Live entry used by waveform overview rendering.
+/// @param key Key associated with the event.
+/// @return Whether the copy check succeeded.
 bool copy(Entry& entry, u32 key) {
     const u32 sequence = entry.sequence;
     if ((sequence & 1) || entry.key != key || !entry.frames) return false;
@@ -70,6 +96,8 @@ bool copy(Entry& entry, u32 key) {
     return entry.sequence == sequence && entry.key == key;
 }
 
+/// @brief Withdraw the current record for waveform overview rendering.
+/// @param entry Live entry used by waveform overview rendering.
 void withdraw(Entry& entry) {
     ++entry.sequence;
     barrier();
@@ -81,6 +109,11 @@ void withdraw(Entry& entry) {
     ++entry.sequence;
 }
 
+/// @brief Cursor used for the next transfer.
+/// @param entry Live entry used by waveform overview rendering.
+/// @param key Key associated with the event.
+/// @param object Borrowed object supplied by the current stock callback.
+/// @param view Read-only sample view borrowed for this call.
 void read(Entry& entry, u32 key, const void* object, const opxy::SampleView& view) {
     ++entry.sequence;
     barrier();
@@ -113,8 +146,12 @@ void read(Entry& entry, u32 key, const void* object, const opxy::SampleView& vie
 }
 }
 
+/// @brief Resolve opxy sample overview for waveform overview rendering.
+/// @return Pointer into the storage used for waveform overview rendering.
 extern "C" const opxy::draw::SampleOverview* opxy_sample_overview() { return &overview; }
 
+/// @brief Publish waveform and playback bounds for the visible sample.
+/// @param track Zero-based stock track index.
 void sdk_sample_overview_update(u32 track) {
     if (track >= kTracksOverviewed) { clear(); return; }
     const unsigned char* record = stock<const unsigned char*(u32)>(0x8d587708)(track);
@@ -155,6 +192,7 @@ void sdk_sample_overview_update(u32 track) {
     }
 }
 
+/// @brief Compute waveform bins before the display requests them.
 void sdk_sample_overview_prepare() {
     for (u32 track = 0; track < kTracksOverviewed; ++track) {
         Entry& entry = entries[track];
@@ -178,6 +216,8 @@ void sdk_sample_overview_prepare() {
     }
 }
 
+/// @brief Release cached waveform data for a retired source.
+/// @param object Borrowed object supplied by the current stock callback.
 void sdk_sample_overview_release(const void* object) {
     if (!object) return;
     for (u32 track = 0; track < kTracksOverviewed; ++track)

@@ -1,30 +1,44 @@
+/// @file
+
 #pragma once
 #include "screen.hpp"
 namespace opxy {
 namespace screen {
 namespace {
+/// Last applied geometry and paint, used to skip unchanged display work.
 template <class Frame> struct RetainedDrawing {
+    /// Select the @230242053105331021252170025220014322155024165005 policy for retained artwork rendering.
     enum {
-        path_count = Frame::path_count,
-        point_count = Frame::point_count,
-        node_count = Frame::node_count,
-        text_count = Frame::text_count,
-        palette_count = Frame::palette_count
+        path_count = Frame::path_count, /**< Number of mutable outlines reserved by the definition. */
+        point_count = Frame::point_count, /**< Points reserved per path. */
+        node_count = Frame::node_count, /**< Number of mutable artwork elements. */
+        text_count = Frame::text_count, /**< Available dynamic text leaves. */
+        palette_count = Frame::palette_count ///< Available shade indices.
     };
+    /// Stock object prefix used by the adapter. Field order is part of the ABI.
     struct Object {
+        /// Origin for relative addressing.
         Base base;
-        PathNode *nodes[node_count];                  // path leaves, or 0 when missing or foreign
-        Leaf *texts[text_count > 0 ? text_count : 1]; // text leaves, or 0
-        char shown[text_count > 0 ? text_count : 1][draw::text_capacity]; // each slot's applied text
-        u32 palette[palette_count];                                       // packed palette entry IDs, or 0
-        i32 delta;                                     // elapsed time of the current frame, Q10 seconds
-        u32 geometry[path_count > 0 ? path_count : 1]; // each path's command vector
+        /// Path leaves, or 0 when missing or foreign.
+        PathNode *nodes[node_count];
+        /// Text leaves, or 0.
+        Leaf *texts[text_count > 0 ? text_count : 1];
+        /// Each slot's applied text.
+        char shown[text_count > 0 ? text_count : 1][draw::text_capacity];
+        /// Packed palette entry IDs, or 0.
+        u32 palette[palette_count];
+        /// Elapsed time of the current frame, Q10 seconds.
+        i32 delta;
+        /// Each path's command vector.
+        u32 geometry[path_count > 0 ? path_count : 1];
                                                        // as validated at init
-        u32 keys[path_count > 0 ? path_count : 1];     // each path's last applied key
+        /// Each path's last applied key.
+        u32 keys[path_count > 0 ? path_count : 1];
     };
 
-    // The path's command vector begin if it is exactly M, (points - 1) L, Z, or
-    // 0.
+    /// @brief The path's command vector begin if it is exactly M, (points - 1) L, Z, or 0.
+    /// @param raw Representation supplied by the stock adapter.
+    /// @return Geometry with an explicit zero fallback.
     static u32 geometry(void *raw) {
         const PathNode *node = path_node(raw);
         if (!node)
@@ -41,8 +55,11 @@ template <class Frame> struct RetainedDrawing {
         return command[point_count].type == 5 ? v.begin : 0;
     }
 
-    // Copies a changed path's coordinates only while its topology is still the
-    // one validated at init; types and vector metadata stay intact.
+    /// @brief Copies a changed path's coordinates only while its topology is still the one validated at
+    ///     init; types and vector metadata stay intact.
+    /// @param o Live object used by retained artwork rendering.
+    /// @param frame Read-only frame borrowed for this call.
+    /// @param p Operand 3 in the stock calling convention.
     static void apply_path(Object *o, const Frame &frame, u32 p) {
         const typename Frame::path_type &path = frame.paths[p];
         if (path.key == o->keys[p])
@@ -59,7 +76,10 @@ template <class Frame> struct RetainedDrawing {
         o->keys[p] = path.key;
     }
 
-    // Each node's matrix is its scale times its turn, at (x, y).
+    /// @brief Each node's matrix is its scale times its turn, at (x, y).
+    /// @param o Live object used by retained artwork rendering.
+    /// @param frame Read-only frame borrowed for this call.
+    /// @param i Zero-based iteration position.
     static void apply_node(Object *o, const Frame &frame, u32 i) {
         const draw::Node &node = frame.nodes[i];
         if (node.paint != draw::Paint::keep)
@@ -72,6 +92,10 @@ template <class Frame> struct RetainedDrawing {
         set_words(&o->nodes[i]->leaf, at, value);
     }
 
+    /// @brief Apply text during retained artwork rendering.
+    /// @param o Live object used by retained artwork rendering.
+    /// @param frame Read-only frame borrowed for this call.
+    /// @param i Zero-based iteration position.
     static void apply_text(Object *o, const Frame &frame, u32 i) {
         const draw::Text &text = frame.texts[i];
         Leaf *leaf = o->texts[i];
@@ -91,6 +115,9 @@ template <class Frame> struct RetainedDrawing {
         set_text(leaf, shown);
     }
 
+    /// @brief Bind the current record for retained artwork rendering.
+    /// @param o Live object used by retained artwork rendering.
+    /// @param ids Byte range for ids.
     static void bind(Object *o, const char *const *ids) {
         for (u32 i = 0; i < node_count; ++i)
             o->nodes[i] = path_node(find(&o->base, ids[i]));
@@ -105,6 +132,9 @@ template <class Frame> struct RetainedDrawing {
             o->keys[i] = 0;
         }
     }
+    /// @brief Advance retained artwork rendering for one service pass.
+    /// @param o Live object used by retained artwork rendering.
+    /// @param frame Read-only frame borrowed for this call.
     static void apply(Object *o, const Frame &frame) {
         if (!draw::valid(frame))
             return;

@@ -1,4 +1,6 @@
-// Notes moved by semitones (SDK 1.46), audio side: the tone_voices service, linked with a note
+/// @file
+
+// Notes moved by semitones, audio side: the tone_voices service, linked with a note
 // player declaring resources.tonePitch (whose GUI side, tone_pitch.cpp, sends the offsets); a
 // drum kit declaring it reads them here (opxy/tone.hpp), or 0 from kit_absent in a build without
 // such a player. Every other build links neither this unit nor its hooks (tone_voices_hooks.s
@@ -30,18 +32,32 @@ opxy::i32 sdk_tone_voice_offset(opxy::u32 owner) __asm__("sdk_tone_voice_offset"
 
 namespace opxy { namespace platform {
 namespace {
-const u32 kVoiceNoteOn = 0x8d51ddc4;   // (voices, track, key, packed, kind, manual, fifth, word): audio note-on
-const u32 kVoiceKeyPitch = 0x8d51aa70;  // (voice, key, flag): a voice's pitch for a key
-const u32 kVoicePitch = 0x8d51a6d2;    // (voice + 0x74, track, flag, increment, glide, shape)
-const i32 kVoiceKeyFromPitch = 0x50 - 0x74;  // the voice's key byte (+0x50) from its pitch state (+0x74)
+/// (voices, track, key, packed, kind, manual, fifth, word): audio note-on.
+const u32 kVoiceNoteOn = 0x8d51ddc4;
+/// (voice, key, flag): a voice's pitch for a key.
+const u32 kVoiceKeyPitch = 0x8d51aa70;
+/// (voice + 0x74, track, flag, increment, glide, shape).
+const u32 kVoicePitch = 0x8d51a6d2;
+/// The voice's key byte (+0x50) from its pitch state (+0x74).
+const i32 kVoiceKeyFromPitch = 0x50 - 0x74;
+/// Binding used on the audio processor.
 ToneAudio audio;
 }
 }}
 
-// 8d5b1298, through the receive hook, for a message of the service's kind.
+/// @brief 8d5b1298, through the receive hook, for a message of the service's kind.
+/// @param message Borrowed message for this call.
 void sdk_tone_receive(const opxy::u8* message) { opxy::platform::tone_receive(opxy::platform::audio, message); }
 
-// 8d50e954: the voice manager's note-on of a track 0..7 key.
+/// @brief 8d50e954: the voice manager's note-on of a track 0..7 key.
+/// @param voices Number of simultaneous notes contributing to the block.
+/// @param track Zero-based stock track index.
+/// @param key Key associated with the event.
+/// @param packed Encoded control fields in storage order.
+/// @param kind Record discriminator used for dispatch.
+/// @param manual Whether a physical gesture initiated the operation.
+/// @param fifth Additional field in the stock calling convention.
+/// @param word 32-bit field in firmware order.
 void sdk_tone_note_on(void* voices, opxy::u32 track, opxy::u32 key, opxy::u32 packed, opxy::u32 kind,
                       opxy::u32 manual, opxy::u32 fifth, opxy::u32 word) {
     using namespace opxy::platform;
@@ -50,8 +66,12 @@ void sdk_tone_note_on(void* voices, opxy::u32 track, opxy::u32 key, opxy::u32 pa
         voices, track, key, packed, kind, manual, fifth, word);
 }
 
-// 8d51adf2 (a legato retune, before the voice takes the new key) and 8d51aed6 (a voice's
-// start): stock's calls of a voice's pitch for a key, which the target setter's hook reads.
+/// @brief 8d51adf2 (a legato retune, before the voice takes the new key) and 8d51aed6 (a voice's start):
+///     stock's calls of a voice's pitch for a key, which the target setter's hook reads.
+/// @param voice Currently assigned voice instance.
+/// @param key Key associated with the event.
+/// @param flag Bit or state controlling this operation.
+/// @return Value of `result` on completion.
 opxy::u32 sdk_tone_pitch(void* voice, opxy::u32 key, opxy::u32 flag) {
     using namespace opxy::platform;
     audio.voice = static_cast<char*>(voice) + 0x74;
@@ -61,11 +81,19 @@ opxy::u32 sdk_tone_pitch(void* voice, opxy::u32 key, opxy::u32 flag) {
     return result;
 }
 
-// A declaring drum kit's render (opxy/tone.hpp): the offset its voice's note took.
+/// @brief A declaring drum kit's render (opxy/tone.hpp): the offset its voice's note took.
+/// @param owner Identity used to validate continued ownership.
+/// @return Pitch correction associated with this voice's owner.
 opxy::i32 sdk_tone_voice_offset(opxy::u32 owner) { return opxy::platform::tone_voice_offset(opxy::platform::audio, owner); }
 
-// 8d51abf6, 8d51ac7e, 8d51acf4: the three calls by which 8d51aa70 sets a voice's pitch (a
-// synth's or sample voice's from its key, Drumline's, and a drum sampler's or kit's).
+/// @brief 8d51abf6, 8d51ac7e, 8d51acf4: the three calls by which 8d51aa70 sets a voice's pitch (a synth's or
+///     sample voice's from its key, Drumline's, and a drum sampler's or kit's).
+/// @param pitch Note or increment provided by the caller.
+/// @param track Zero-based stock track index.
+/// @param flag Bit or state controlling this operation.
+/// @param increment Change to apply at each step.
+/// @param glide Pitch transition supplied by the voice.
+/// @param shape Selected envelope or waveform profile.
 void sdk_tone_target(void* pitch, opxy::u32 track, opxy::u32 flag, opxy::i32 increment, opxy::i32 glide,
                      opxy::u32 shape) {
     using namespace opxy::platform;

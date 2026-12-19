@@ -1,3 +1,5 @@
+/// @file
+
 // The drum-kit controls' GUI role (SDK 1.23, drum_kit_controls.hpp): the kit table's
 // lookup, the Shift edits and readouts of padVolume and padRandom, an ampEnvelope
 // kit's keys past their amp values, and M2's per-key amp sync. Linked only with the
@@ -9,17 +11,29 @@
 using namespace opxy;
 using namespace opxy::platform;
 
+/// @brief Look up the kit registration for the active engine.
+/// @param engine Firmware engine assigned by this layout.
+/// @return Borrowed pointer, null if no matching record is available.
 const DrumKit* sdk_drum_kit(u32 engine) {
     for (u32 i = 0; i < sdk_drum_kit_count; ++i)
         if (sdk_drum_kits[i].engine() == engine) return &sdk_drum_kits[i];
     return nullptr;
 }
 
+/// @brief Check the amp kit condition for selection and editing of individual kit pads.
+/// @param machine Read-only drum machine borrowed for this call.
+/// @return Whether the amp kit check succeeded.
 static bool amp_kit(const DrumMachine& machine) {
     const DrumKit* kit = sdk_drum_kit(machine.engine());
     return kit && (kit->controls & kKitAmp);
 }
 
+/// @brief Expand packed pad values into the live controls for one hit.
+/// @param machine Read-only drum machine borrowed for this call.
+/// @param region Playback bounds for the assigned sample.
+/// @param model Sound assigned to the selected key.
+/// @param controls Current parameter bank.
+/// @return False if `!amp_kit(machine)` or a subsequent check fails.
 bool sdk_drum_kit_unpack(const DrumMachine& machine, const void* region, u8* model, u8* controls) {
     if (!amp_kit(machine)) return false;
     if (drum_marked(static_cast<const unsigned char*>(region)[24]))
@@ -27,12 +41,19 @@ bool sdk_drum_kit_unpack(const DrumMachine& machine, const void* region, u8* mod
     return true;
 }
 
+/// @brief Check which key settings survive a model change.
+/// @param machine Read-only drum machine borrowed for this call.
+/// @param region Playback bounds for the assigned sample.
+/// @return Whether the drum kit keeps check succeeded.
 bool sdk_drum_kit_keeps(const DrumMachine& machine, const void* region) {
     i32 tops[kKitAmpValues];
     return region && amp_kit(machine) && drum_marked(static_cast<const unsigned char*>(region)[24]) &&
            kit_amp_tops(static_cast<const i32*>(region) + 1, tops);
 }
 
+/// @brief Prepare the kit's saved key layout for playback.
+/// @param machine Read-only drum machine borrowed for this call.
+/// @param region Playback bounds for the assigned sample.
 void sdk_drum_kit_setup(const DrumMachine& machine, void* region) {
     const DrumKit* kit = sdk_drum_kit(machine.engine());
     if (!kit || !region) return;
@@ -41,7 +62,10 @@ void sdk_drum_kit_setup(const DrumMachine& machine, void* region) {
     if (kit->controls & kKitRandom) static_cast<i32*>(region)[kDrumPadWord / 4] = 0;
 }
 
-// The selected key's record on an owned kit's track with the controls, or null.
+/// @brief The selected key's record on an owned kit's track with the controls, or null.
+/// @param track Zero-based stock track index.
+/// @param kit Read-only drum kit borrowed for this call.
+/// @return Borrowed pointer, null if no matching record is available.
 static const unsigned char* selected_record(u32 track, const DrumKit** kit) {
     if (track >= kTracks) return nullptr;
     const DrumMachine* machine = sdk_drum_machine(track_engine(track));
@@ -52,6 +76,14 @@ static const unsigned char* selected_record(u32 track, const DrumKit** kit) {
 // A key the kit has not marked plays at 0 dB and without random (drum_kit_voice.hpp),
 // so it reads so. The volume as stock shows a pad's gain ("0dB", "+3dB", "-12dB"),
 // the random in percent.
+/// @brief A key the kit has not marked plays at 0 dB and without random (drum_kit_voice.hpp), so it reads
+///     so.
+/// @param track Zero-based stock track index.
+/// @param position Offset in the current sequence.
+/// @param choice Index into the declared choices.
+/// @param title Text shown on the active page.
+/// @param value Source value in the caller's representation.
+/// @return False if `!shift || !choice || !title || !value` or a subsequent check fails.
 bool sdk_drum_kit_readout(u32 track, u32 position, u8* choice, const char** title, char* value) {
     const DrumKit* kit = nullptr;
     const unsigned char* record = selected_record(track, &kit);
@@ -89,6 +121,17 @@ bool sdk_drum_kit_readout(u32 track, u32 position, u8* choice, const char** titl
 // per-key editor, 8d4d60d8); or its random in 1% steps, ending exactly at none and at
 // full scale. A key the kit has not marked starts from 0 dB and none (its setup). The
 // key is then stored and published as sdk_drum_edit stores any edit.
+/// @brief The key's volume in stock's own steps and range, 1 dB a detent, -30..+20 (its per-key editor,
+///     8d4d60d8); or its random in 1% steps, ending exactly at none and at full scale.
+/// @param machine Read-only drum machine borrowed for this call.
+/// @param track Zero-based stock track index.
+/// @param key Key associated with the event.
+/// @param region Playback bounds for the assigned sample.
+/// @param position Offset in the current sequence.
+/// @param delta Signed change relative to the preceding update.
+/// @param model Sound assigned to the selected key.
+/// @param controls Current parameter bank.
+/// @return False if `!shift` or a subsequent check fails.
 bool sdk_drum_kit_edit(const DrumMachine& machine, u32 track, u32 key, void* region, u32 position, i32 delta,
                        u8 model, const u8* controls) {
     const DrumKit* kit = sdk_drum_kit(machine.engine());
@@ -140,19 +183,34 @@ bool sdk_drum_kit_edit(const DrumMachine& machine, u32 track, u32 key, void* reg
 // 8d4d5f18). The audio side reads them from the note payload. Any other kit's words
 // 8..11 stay stock's.
 namespace {
+/// Stock address for project in this firmware profile.
 const u32 kProject = 0x86bd027c;
+/// Profile constant for amp word in selection and editing of individual kit pads.
 const u32 kAmpWord = 8;
+/// Keeps the stock amplitude envelope aligned with the currently edited pad.
 struct AmpSync {
-    const void* region;          // the pad last loaded, or null
+    /// The pad last loaded, or null.
+    const void* region;
+    /// Stock track index for this operation.
     u32 track;
-    i32 seen[kKitAmpValues];     // its words 1..4 as last loaded or stored
-    i32 written[kKitAmpValues];  // words 8..11 as last put there
+    /// Its words 1..4 as last loaded or stored.
+    i32 seen[kKitAmpValues];
+    /// Words 8..11 as last put there.
+    i32 written[kKitAmpValues];
 };
+/// Retained sync for selection and editing of individual kit pads.
 AmpSync sync;
 }
 
 // Stores an unmarked key's controls as it plays them now (its defaults) and marks it
 // the kit's. Out of line, so the tick stays short.
+/// @brief Stores an unmarked key's controls as it plays them now (its defaults) and marks it the kit's.
+/// @param machine Read-only drum machine borrowed for this call.
+/// @param track Zero-based stock track index.
+/// @param key Key associated with the event.
+/// @param record Current registration or serialized entry.
+/// @param words Contiguous words in firmware order.
+/// @return Key selected for this operation.
 static __attribute__((noinline)) bool mark_key(const DrumMachine& machine, u32 track, u32 key, unsigned char* record,
                                                i32* words) {
     u8 model, controls[kDrumControlCount];
@@ -163,6 +221,7 @@ static __attribute__((noinline)) bool mark_key(const DrumMachine& machine, u32 t
     return true;
 }
 
+/// @brief Advance the gain envelope of a sounding hit.
 void sdk_drum_amp_tick() {
     const u32 track = byte(kSelectedTrack);
     const DrumMachine* machine = track < kTracks ? sdk_drum_machine(track_engine(track)) : nullptr;

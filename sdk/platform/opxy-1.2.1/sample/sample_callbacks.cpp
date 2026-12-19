@@ -1,3 +1,5 @@
+/// @file
+
 // The stock-page bridge to the selected sample machines' callbacks, through the
 // table startup builds from their records (machine_tables.cpp). Authored callbacks
 // only see SDK values.
@@ -5,38 +7,57 @@
 #include "stock_sample.hpp"
 #include "stock.hpp"
 extern "C" {
+/// @brief Resolve the machine currently shown on the sampler page.
+/// @return Layout identifier for this selection.
 opxy::u32 sdk_sample_selected_engine() __asm__("sdk_sample_selected_engine");
 opxy::u32 sdk_sample_edit(void*, opxy::u32, opxy::i32, opxy::u32) __asm__("sdk_sample_edit");
 const opxy::DrumPanel* sdk_sample_drum_view(const void*, void*, const opxy::i32*) __asm__("sdk_sample_drum_view");
 opxy::u32 sdk_sample_assignment(opxy::u32, opxy::u32, opxy::u32, const opxy::u32*, opxy::u32, bool)
     __asm__("sdk_sample_assignment");
 }
+/// Local name for `__UINT32_TYPE__` in sample assignment and analysis.
 using opxy::u32;
+/// Local name for `__INT32_TYPE__` in sample assignment and analysis.
 using opxy::i32;
+/// Local name for `u32` in sample assignment and analysis.
 using opxy::PadSettings;
 using opxy::platform::SampleMachine;
 
 namespace {
-// The owned machine on engine with pad settings, or null.
+/// @brief The owned machine on engine with pad settings, or null.
+/// @param engine Firmware engine assigned by this layout.
+/// @return Borrowed pointer, null if no matching record is available.
 const SampleMachine* pad_machine(u32 engine) {
     const SampleMachine* m = sdk_sample_machine(engine);
     return m && m->assign ? m : nullptr;
 }
-// The owned machine on engine with drum-page controls, or null.
+/// @brief The owned machine on engine with drum-page controls, or null.
+/// @param engine Firmware engine assigned by this layout.
+/// @return Borrowed pointer, null if no matching record is available.
 const SampleMachine* drum_machine(u32 engine) {
     const SampleMachine* m = sdk_sample_machine(engine);
     return m && m->control ? m : nullptr;
 }
+/// @brief Configuration retained for the current selection.
+/// @param m Read-only sample machine borrowed for this call.
+/// @param raw Representation supplied by the stock adapter.
+/// @return Computed pad settings for this operation.
 PadSettings settings(const SampleMachine* m, const void* raw) {
     const opxy::platform::SavedSettings saved = opxy::platform::saved_settings(raw);
     return saved.saved ? saved.value : m->defaults();
 }
+/// @brief Track engine during sample assignment and analysis.
+/// @param track Zero-based stock track index.
+/// @return Engine number assigned to the requested track.
 u32 track_engine(u32 track) {
     return track < opxy::platform::kTracks ? opxy::platform::track_engine(track) : opxy::platform::kNoEngine;
 }
 // GUI-only display scratch. Stock paints a copy, never a mutated saved region.
+/// GUI-only display scratch.
 opxy::DrumPanel current_panel;
 }
+/// @brief Deliver a pad edit to the machine holding this sample.
+/// @return Nonzero if the machine consumed this edit.
 extern "C" u32 sdk_sample_edit(void* raw, u32 index, i32 direction, u32 engine) {
     if (!raw || index >= 32) return 0;
     const bool held = (index & 16) != 0;
@@ -55,6 +76,8 @@ extern "C" u32 sdk_sample_edit(void* raw, u32 index, i32 direction, u32 engine) 
     opxy::platform::store_pad_settings(raw, value);
     return 1;
 }
+/// @brief Borrow the assigned PCM and playback metadata for the selected pad.
+/// @return Borrowed pointer, null if no matching record is available.
 extern "C" const opxy::DrumPanel* sdk_sample_drum_view(const void* raw, void* shadow, const i32* parameters) {
     const SampleMachine* m = drum_machine(sdk_sample_selected_engine());
     current_panel = opxy::DrumPanel{};
@@ -87,6 +110,9 @@ extern "C" const opxy::DrumPanel* sdk_sample_drum_view(const void* raw, void* sh
 // settings of a pad being replaced with the new sample's metadata. frames is
 // the loaded count; path is the worker's stock string, or null when it could
 // not be verified for this job or the sample is a recording.
+/// @brief Stock's region initializer for an owned pad: the machine combines the saved settings of a pad
+///     being replaced with the new sample's metadata.
+/// @return Whether the assigned engine handles settings for individual pads.
 extern "C" u32 sdk_sample_assignment(u32 track, u32 frames, u32 rate, const u32* path, u32 previous,
                                      bool recorded) {
     const SampleMachine* m = pad_machine(track_engine(track));

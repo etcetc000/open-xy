@@ -1,3 +1,5 @@
+/// @file
+
 // The stock GUI compositor's traversal of the screen slots. Stock paints the
 // slots in ascending page order once per frame, so page numbers are layer
 // order and an SDK page (numbered after stock's) would cover stock overlays
@@ -9,17 +11,30 @@
 #include <opxy/types.hpp>
 
 namespace opxy { namespace platform {
-// The compositor's loop state: the page just painted and the address of the
-// slot after it (stock's post-incremented slot pointer).
-struct ScreenCursor { u32 page; u32 slot; };
+/// The compositor's loop state: the page just painted and the address of the slot after it (stock's
+///     post-incremented slot pointer).
+struct ScreenCursor {
+    u32 page; /**< Page number assigned by the active layout. */
+    u32 slot; /**< Zero-based position in the owning table. */
+};
 
+/// Track and page history used to decide when to reset display state.
 struct ScreenActivation {
-    u32 page, track, serial, observed;
-    // Zero denotes an inactive page, including when the serial wraps.
+    u32 page, /**< Page number assigned by the active layout. */
+        track, /**< Stock track index for this operation. */
+        serial, /**< Wrapping event counter used to distinguish updates. */
+        observed; /**< Last transition observed during screen dispatch. */
+    /// @brief Zero denotes an inactive page, including when the serial wraps.
     void advance_serial() { if (!++serial) ++serial; }
+    /// @brief Select the current record for binding the visible machine page.
+    /// @param next Next candidate to inspect.
     void select(u32 next) {
         if (page != next) { page = next; observed = 0; advance_serial(); }
     }
+    /// @brief Identity used to match the reply to its request.
+    /// @param requested Operation requested by the producer.
+    /// @param selected_track Stock track index for this operation.
+    /// @return Token with an explicit zero fallback.
     u32 token(u32 requested, u32 selected_track) {
         // Background renderers must not consume the selected track's change.
         if (!page || page != requested) return 0;
@@ -30,13 +45,19 @@ struct ScreenActivation {
     }
 };
 
+/// Table controlling the sequence of registered pages.
 template <u32 Slots> struct ScreenOrder {
-    u32 promoted;  // this frame's page painted out of order, or 0
-    u32 after;     // the page it follows: 0, or the stock sample page a sample screen covers
-    u32 base;      // this frame's slot table
-    u32 from, to;  // this frame's substitution: page `from` paints slot `to`, or 0
+    /// This frame's page painted out of order, or 0.
+    u32 promoted;
+    /// The page it follows: 0, or the stock sample page a sample screen covers.
+    u32 after;
+    /// This frame's slot table.
+    u32 base;
+    u32 from, /**< Previously active screen. */
+        to; /**< Destination screen. */  // this frame's substitution: page `from` paints slot `to`, or 0
 
-    // A sample engine's own screen this frame, or 0.
+    /// @brief A sample engine's own screen this frame, or 0.
+    /// @return The encoded result `after ? promoted : 0`.
     u32 sample_screen() const { return after ? promoted : 0; }
 
     // Moves the cursor to the next page to paint; false once every slot has
@@ -44,13 +65,33 @@ template <u32 Slots> struct ScreenOrder {
     // names the own screen drawn over a selected stock sample page, or 0.
     // Both are asked once per frame, when the frame's first slot has been
     // painted, as is the substitute (a page, or 0) for the selected page.
+    /// @brief Moves the cursor to the next page to paint; false once every slot has been visited.
+    /// @return The fixed value `0` in this implementation.
     static u32 no_sample(u32) { return 0; }
+    /// @brief Advance binding the visible machine page for one service pass.
+    /// @param cursor Live screen cursor used by binding the visible machine page.
+    /// @param selected Current selection observed by the host.
+    /// @param owned Whether the SDK registered this object.
+    /// @return True when `advance(cursor, selected, 0, owned, no_sample)`.
     template <class Owned> bool advance(ScreenCursor& cursor, u32 selected, Owned owned) {
         return advance(cursor, selected, 0, owned, no_sample);
     }
+    /// @brief Advance binding the visible machine page for one service pass.
+    /// @param cursor Live screen cursor used by binding the visible machine page.
+    /// @param selected Current selection observed by the host.
+    /// @param substitute Replacement if the requested value is unavailable.
+    /// @param owned Whether the SDK registered this object.
+    /// @return True when `advance(cursor, selected, substitute, owned, no_sample)`.
     template <class Owned> bool advance(ScreenCursor& cursor, u32 selected, u32 substitute, Owned owned) {
         return advance(cursor, selected, substitute, owned, no_sample);
     }
+    /// @brief Advance binding the visible machine page for one service pass.
+    /// @param cursor Live screen cursor used by binding the visible machine page.
+    /// @param selected Current selection observed by the host.
+    /// @param substitute Replacement if the requested value is unavailable.
+    /// @param owned Whether the SDK registered this object.
+    /// @param sample Assigned source material.
+    /// @return Whether the advance check succeeded.
     template <class Owned, class Sample> bool advance(ScreenCursor& cursor, u32 selected, u32 substitute, Owned owned, Sample sample) {
         const u32 painted = cursor.page;
         if (painted == 0) {
