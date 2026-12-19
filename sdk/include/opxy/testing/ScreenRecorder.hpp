@@ -24,6 +24,8 @@ public:
 
     /// Compare the last successful capture with a complete, canonical golden frame.
     /// @see gem for retained display paths.
+    /// @param expected Reference value for comparison.
+    /// @return True for an exact match with a complete recording.
     bool matches(const char* expected) const
     {
         if (!expected || !bytes_[0]) {
@@ -93,6 +95,8 @@ public:
     }
 
 private:
+    /// @brief Serialize put into the bounded frame capture, preserving write failure.
+    /// @param byte Character to append.
     void put(char byte)
     {
         if (used_ < capacity_ - 1) {
@@ -102,6 +106,8 @@ private:
         }
     }
 
+    /// @brief Serialize write into the bounded frame capture, preserving write failure.
+    /// @param text Terminated text to read.
     void write(const char* text)
     {
         while (*text) {
@@ -109,6 +115,8 @@ private:
         }
     }
 
+    /// @brief Serialize comma into the bounded frame capture, preserving write failure.
+    /// @param index Zero-based position within the declared capacity.
     void comma(u32 index)
     {
         if (index) {
@@ -116,6 +124,8 @@ private:
         }
     }
 
+    /// @brief Serialize number into the bounded frame capture, preserving write failure.
+    /// @param value Source word before conversion.
     void number(i64 value)
     {
         // Inputs are at most 32 bits. Widen before negating the most negative position.
@@ -135,12 +145,17 @@ private:
         }
     }
 
+    /// @brief Serialize numbers into the bounded frame capture, preserving write failure.
+    /// @param first Start of the active range.
+    /// @param rest Unprocessed part of the input.
     template <class... Rest> void numbers(i64 first, Rest... rest)
     {
         number(first);
         ((put(','), number(rest)), ...);
     }
 
+    /// @brief Serialize quoted into the bounded frame capture, preserving write failure.
+    /// @param text Terminated text to read.
     template <unsigned Size> void quoted(const char (&text)[Size])
     {
         constexpr char kHex[] = "0123456789abcdef";
@@ -168,20 +183,28 @@ private:
         valid_ = false;
     }
 
+    /// @brief Serialize node into the bounded frame capture, preserving write failure.
+    /// @param item Record to inspect.
     void node(const draw::Node& item)
     {
         put('[');
-        numbers(item.x, item.y, item.scale, item.cos, item.sin, item.shade, item.paint);
+        numbers(item.x, item.y, item.scale, item.cos, item.sin, item.shade, static_cast<u32>(item.paint));
         put(']');
     }
 
+    /// @brief Serialize node into the bounded frame capture, preserving write failure.
+    /// @param item Record to inspect.
     void node(const draw::AffineNode& item)
     {
         put('[');
-        numbers(item.a, item.b, item.c, item.d, item.x, item.y, item.shade, item.paint);
+        numbers(item.a, item.b, item.c, item.d, item.x, item.y, item.shade, static_cast<u32>(item.paint));
         put(']');
     }
 
+    /// @brief Serialize points into the bounded frame capture, preserving write failure.
+    /// @param key Key reported by the host.
+    /// @param items Contiguous source elements.
+    /// @param count Number of valid elements.
     template <u32 Size> void points(u32 key, const draw::Point (&items)[Size], u32 count)
     {
         if (count > Size) {
@@ -197,16 +220,22 @@ private:
         put(']');
     }
 
+    /// @brief Serialize path into the bounded frame capture, preserving write failure.
+    /// @param item Record to inspect.
     template <u32 Size> void path(const draw::Path<Size>& item)
     {
         points(item.key, item.points, Size);
     }
 
+    /// @brief Serialize path into the bounded frame capture, preserving write failure.
+    /// @param item Record to inspect.
     template <u32 Size> void path(const draw::CountedPath<Size>& item)
     {
         points(item.key, item.points, item.count);
     }
 
+    /// @brief Serialize path into the bounded frame capture, preserving write failure.
+    /// @param item Record to inspect.
     template <u32 Size> void path(const draw::QuadraticPath<Size>& item)
     {
         if (item.count > Size) {
@@ -218,15 +247,18 @@ private:
         for (u32 i = 0; i < item.count; ++i) {
             const auto& cmd = item.commands[i];
             put(',');
-            numbers(cmd.kind, cmd.control.x, cmd.control.y, cmd.end.x, cmd.end.y);
+            numbers(static_cast<u32>(cmd.kind), cmd.control.x, cmd.control.y, cmd.end.x, cmd.end.y);
         }
         put(']');
     }
 
+    /// @brief Serialize glyphs into the bounded frame capture, preserving write failure.
     template <class Frame> void glyphs(const Frame&)
     {
     }
 
+    /// @brief Serialize glyphs into the bounded frame capture, preserving write failure.
+    /// @param frame Retained display frame for this GUI update.
     template <class Base, u32 Count, u32 Definitions, u32 Start>
     void glyphs(const draw::GlyphFrame<Base, Count, Definitions, Start>& frame)
     {
@@ -238,9 +270,13 @@ private:
         put(']');
     }
 
+    /// Caller-owned contiguous storage.
     char* bytes_;
+    /// Writable extent of the borrowed buffer.
     unsigned capacity_;
+    /// Bytes already occupied by the formatted prefix.
     unsigned used_ = 0;
+    /// False after the first failed write.
     bool valid_ = true;
 };
 

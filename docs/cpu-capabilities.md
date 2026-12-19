@@ -1,5 +1,8 @@
 # CPU capabilities
 
+This is a platform internals reference. Machine authors can start with
+[profiling](profiling.md). See [architecture](architecture.md) for ownership.
+
 Build capabilities ([settings extensions](extensions.md#settings-extensions),
 `"build": true` in [`profiles/extensions.json`](../profiles/extensions.json)) that
 cut the stock firmware's audio work, or change how it sheds load. All of them are
@@ -914,7 +917,7 @@ repository.**
 ### l2_data
 
 **Experimental, not in the `cpu` extension; needs `l2_loader` and `l2_wide`.** Off unless an extension declares it.
-Send effects' buffers ([`bufferBytes`](api.md#effect-buffers)) in the on-chip L2 that stock neither uses nor maps,
+Send effects' buffers ([`bufferBytes`](machines/effect.md#effect-buffers)) in the on-chip L2 that stock neither uses nor maps,
 placed at run time when a send selects the effect, cached. An effect whose buffer does not fit keeps stock's per-send
 scratch, as without it. No machine names, lists or annotations: every linked effect that declares `bufferBytes` is a
 candidate (the loader unit's generated table, `tooling/native/units.py` `l2_data_unit`), and an effect needs nothing new.

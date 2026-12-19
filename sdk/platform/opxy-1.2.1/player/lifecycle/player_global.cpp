@@ -1,4 +1,6 @@
-// Players' device-wide state (SDK 1.44, docs/api.md#a-players-global-state-sdk-144): the
+/// @file
+
+// Players' device-wide state (SDK 1.44, docs/machines/player.md#a-players-global-state): the
 // player_global service, linked only with a player declaring resources.globalState (which needs
 // projectState). Each such player keeps one set of bytes for every track and project, in two
 // files of user storage it alternates between, user/<id>.g0 and user/<id>.g1.
@@ -31,58 +33,111 @@ void sdk_player_global_frame() __asm__("sdk_player_global_frame");
 }
 
 namespace opxy { namespace platform { namespace player_global {
+/// Byte budget of the fixed working area.
 const u32 kBytes = opxy::player::global_state_bytes;
-const u32 kMost = 2;                       // declaring players a build may hold
-const u32 kCheckFrames = 30, kWriteFrames = 60;
-const u32 kMagic = 0x4759584fu;            // "OXYG", little-endian
+/// Declaring players a build may hold.
+const u32 kMost = 2;
+const u32 kCheckFrames = 30, /**< Check frames reserved for device-wide player settings. */
+    kWriteFrames = 60; /**< Write frames reserved for device-wide player settings. */
+/// "OXYG", little-endian.
+const u32 kMagic = 0x4759584fu;
+/// Profile constant for format in device-wide player settings.
 const u32 kFormat = 1;
+/// Profile constant for copy tries in device-wide player settings.
 const u32 kCopyTries = 8;
+/// Byte budget for ID in device-wide player settings.
 const u32 kIdBytes = 15;
+/// Control labels and values bound independently of the animated artwork.
 struct Header {
-    u32 magic, format, sequence, count, sum;
+    u32 magic, /**< Format marker checked before reading the payload. */
+        format, /**< Revision of the serialized player state. */
+        sequence, /**< Wrapping counter used to distinguish successive publications. */
+        count, /**< Number of elements accounted for by this operation. */
+        sum; /**< Checksum used to detect changes in saved state. */
 };
-// A declaring player's stored bytes, in two buffers: the sequencer reads `current`, the GUI
-// fills the other one and then publishes it.
+/// A declaring player's stored bytes, in two buffers: the sequencer reads current, the GUI fills the other
+///     one and then publishes it.
 struct Stored {
+    /// Reference to player used by device-wide player settings.
     const Player* player;
+    /// Number of elements accounted for by this operation.
     u32 count[2];
+    /// Selection observed by this update.
     u32 current;
-    volatile u32 generation;  // 0 until read
-    u32 sequence;             // the last file's
+    /// 0 until read.
+    volatile u32 generation;
+    /// The last file's.
+    u32 sequence;
+    /// Changes remain to be published.
     bool dirty;
+    /// Destination position of the next serialized byte.
     u32 write_at;
+    /// Size of the payload in bytes.
     u8 bytes[2][kBytes];
 };
+/// Fixed storage for stored in device-wide player settings.
 Stored stored[kMost];
+/// Player entries represented by this record.
 u32 players;
+/// Tracks whether started applies during device-wide player settings.
 bool started;
+/// Retained output for the current repaint.
 u32 frame;
+/// Borrow the underlying wire record for the lifetime of the typed view.
 alignas(opxy::player::state_alignment) u8 snapshot[opxy::player::state_bytes];
+/// Fixed storage for out in device-wide player settings.
 u8 out[kBytes];
 
+/// Local name for `void` in device-wide player settings.
 typedef void File;
+/// @brief Acquire a stock file handle on the storage path.
+/// @param path Storage path valid for this operation.
+/// @param mode Encoding or operating mode.
+/// @return Pointer into the storage used for device-wide player settings.
 File* file_open(const char* path, const char* mode) { return stock<File*(const char*, const char*)>(0x8fed0348)(path, mode); }
+/// @brief Read a bounded range through the stock file service.
+/// @param data Storage valid for the current call.
+/// @param size Extent of the supplied storage.
+/// @param file Live file used by device-wide player settings.
+/// @return Whole elements transferred before EOF or an error.
 u32 file_read(void* data, u32 size, File* file) { return stock<u32(void*, u32, u32, File*)>(0x8fed05bc)(data, 1, size, file); }
+/// @brief Write a bounded range and propagate a short transfer.
+/// @param data Storage valid for the current call.
+/// @param size Extent of the supplied storage.
+/// @param file Live file used by device-wide player settings.
+/// @return Whole elements transferred before EOF or an error.
 u32 file_write(const void* data, u32 size, File* file) {
     return stock<u32(const void*, u32, u32, File*)>(0x8fed0780)(data, 1, size, file);
 }
+/// @brief Release the file handle after the last operation.
+/// @param file Live file used by device-wide player settings.
 void file_close(File* file) { stock<int(File*)>(0x8fed00ae)(file); }
 
-// FNV-1a over the bytes.
+/// @brief FNV-1a over the bytes.
+/// @param data Storage valid for the current call.
+/// @param count Number of valid elements.
+/// @return Checksum in the representation used by device-wide player settings.
 u32 checksum(const u8* data, u32 count) {
     u32 sum = 2166136261u;
     for (u32 i = 0; i < count; ++i) sum = (sum ^ data[i]) * 16777619u;
     return sum;
 }
 
-// Whether two byte runs match (no memcmp in the module's runtime).
+/// @brief Whether two byte runs match (no memcmp in the module's runtime).
+/// @param a,b Backing storage borrowed for this call.
+/// @param count Number of valid elements.
+/// @return False if `a[i] != b[i]` or a subsequent check fails.
 bool same(const u8* a, const u8* b, u32 count) {
     for (u32 i = 0; i < count; ++i)
         if (a[i] != b[i]) return false;
     return true;
 }
 
-// user/<id>.g<n>; false for an ID too long.
+/// @brief User/`<id>`.g<n>; false for an ID too long.
+/// @param p Read-only player borrowed for this call.
+/// @param n Input to the current conversion.
+/// @param path Storage path valid for this operation.
+/// @return False if `i == kIdBytes` or a subsequent check fails.
 bool path_of(const Player* p, u32 n, char (&path)[5 + kIdBytes + 4]) {
     const char* id = p->global->id;
     u32 at = 0;
@@ -98,7 +153,13 @@ bool path_of(const Player* p, u32 n, char (&path)[5 + kIdBytes + 4]) {
     return true;
 }
 
-// File n of the player into `into` when valid: its count and sequence.
+/// @brief File n of the player into into when valid: its count and sequence.
+/// @param p Read-only player borrowed for this call.
+/// @param n Input to the current conversion.
+/// @param into Borrowed into for this call.
+/// @param count Number of valid elements.
+/// @param sequence Wrapping counter used to distinguish successive publications.
+/// @return False if `!path_of(p, n, path)` or a subsequent check fails.
 bool read_file(const Player* p, u32 n, u8* into, u32& count, u32& sequence) {
     char path[5 + kIdBytes + 4];
     if (!path_of(p, n, path)) return false;
@@ -116,6 +177,7 @@ bool read_file(const Player* p, u32 n, u8* into, u32& count, u32& sequence) {
     return true;
 }
 
+/// @brief Beginning of the active interval.
 void start() {
     started = true;
     sdk_machine_tables();
@@ -144,7 +206,11 @@ void start() {
     }
 }
 
-// A copy of the track's player State no change overlapped, as player_project.cpp's.
+/// @brief A copy of the track's player State no change overlapped, as player_project.cpp's.
+/// @param track Zero-based stock track index.
+/// @param p Read-only player borrowed for this call.
+/// @param object Borrowed object supplied by the current stock callback.
+/// @return Whether the copy state check succeeded.
 bool copy_state(u32 track, const Player* p, void* object) {
     const volatile u32* count = &player_life(object)->writing;
     const u8* state = static_cast<const u8*>(player_state(object));
@@ -160,7 +226,8 @@ bool copy_state(u32 track, const Player* p, void* object) {
     return false;
 }
 
-// A change of one player's bytes on any track: they become the stored ones.
+/// @brief A change of one player's bytes on any track: they become the stored ones.
+/// @param s Live stored used by device-wide player settings.
 void notice(Stored& s) {
     for (u32 track = 0; track < kTracks; ++track) {
         void* object = player_object(track, s.player->vtable);
@@ -181,6 +248,8 @@ void notice(Stored& s) {
     }
 }
 
+/// @brief Cursor used for the next transfer.
+/// @param s Live stored used by device-wide player settings.
 void write(Stored& s) {
     s.dirty = false;
     char path[5 + kIdBytes + 4];
@@ -198,6 +267,7 @@ void write(Stored& s) {
 }}}
 
 namespace pg = opxy::platform::player_global;
+/// Local name for `__UINT32_TYPE__` in device-wide player settings.
 using opxy::u32;
 
 const opxy::u8* opxy::platform::player_global_bytes(u32 type, u32& count, u32& generation) {
@@ -213,6 +283,7 @@ const opxy::u8* opxy::platform::player_global_bytes(u32 type, u32& count, u32& g
     return nullptr;
 }
 
+/// @brief Perform pending device-wide player storage work from the GUI.
 void sdk_player_global_frame() {
     ++pg::frame;
     if (!pg::started) pg::start();

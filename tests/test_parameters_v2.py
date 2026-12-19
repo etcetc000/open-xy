@@ -178,12 +178,21 @@ class Upgrade(unittest.TestCase):
 
     def test_schema_two_starters(self):
         with tempfile.TemporaryDirectory() as folder, redirect_stdout(io.StringIO()):
-            for kind, n in (('synth', 4), ('synth', 7), ('effect', 4)):
+            for kind, n in [*(('synth', i) for i in range(4, 9)), ('effect', 4)]:
                 name = f'new{kind}{n}'
                 path = Path(folder) / name
                 scaffold(path, name, 'New', kind, controls=n, schema=2)
-                d = machine_at(path).definition
+                machine = machine_at(path)
+                self.assertEqual(machine.sdk, (2, 0))
+                d = machine.definition
                 self.assertEqual(d['schema'], 2)
+                for file in [*path.glob('*.cpp'), *path.glob('*.h')]:
+                    text = file.read_text(encoding='utf-8')
+                    self.assertNotIn('@CONTROL', text)
+                    self.assertNotIn('opxy::draw::Input', text)
+                    for param in d['parameters']:
+                        self.assertNotIn('"' + param['label'] + '"', text)
+                self.assertIn('params::Values', (path / ('engine.cpp' if kind == 'synth' else 'fx.cpp')).read_text())
                 self.assertTrue((path / '.opxy/generated' / parameters.include(d)).is_file())
                 if kind == 'synth':
                     self.assertNotIn('Frame<', (path / 'display.h').read_text())

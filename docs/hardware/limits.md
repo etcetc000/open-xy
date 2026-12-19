@@ -7,7 +7,7 @@
 | EffectStateBytes | 476 | verified | State bytes without a separate buffer. | [evidence](../../docs/abi-1.2.1.md#send-effects) |
 | EffectBufferedStateBytes | 472 | verified | State bytes with a buffer. | [evidence](../../docs/abi-1.2.1.md#send-effects) |
 | EffectStateAlignment | 4 | observed | Alignment in bytes. | [evidence](../../docs/abi-1.2.1.md#send-effects) |
-| EffectBufferBytes | 524288 | verified | Maximum buffer bytes per send slot. | [evidence](../../docs/api.md#L2369) |
+| EffectBufferBytes | 524288 | verified | Maximum buffer bytes per send slot. | [evidence](../../docs/abi-1.2.1.md#audio-and-sequencer-units) |
 | MaxTones | 8 | verified | Tones in one note plan. | [evidence](../../docs/abi-1.2.1.md#note-players) |
 | PlayerStateBytes | 2048 | verified | Live state bytes per player. | [evidence](../../docs/abi-1.2.1.md#note-players) |
 | ProjectStateBytes | 1024 | verified | Default saved bytes per player and project. | [evidence](../../docs/abi-1.2.1.md#players-project-state) |

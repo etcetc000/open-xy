@@ -1,51 +1,72 @@
+/// @file
+
 // Owned synthesis kits using stock's per-key Drumline region transport.
 #pragma once
 #include <opxy/types.hpp>
 #include "drum_storage.hpp"
 
 namespace opxy { namespace platform {
+/// Machine registration for a drum page and its playable models.
 struct DrumMachine {
+    /// Stable lookup key within the owning registry.
     const char* id;
+    /// The producer has completed its update.
     int (*ready)();
+    /// Available sounds in the registered kit.
     u32 model_count;
+    /// Dispatch defaults through the registration for per-hit drum synthesis.
     void (*defaults)(u32 key, u8* model, u8* controls);
+    /// Text shown on the active page.
     const char* (*label)(u32 model, u32 slot);
+    /// Dispatch model name through the registration for per-hit drum synthesis.
     const char* (*model_name)(u32 model);
+    /// Number of elements accounted for by this operation.
     u32 (*count)(u32 model);
-    // Optional named groups of consecutive models (resources.modelGroups):
-    // Shift and the first encoder choose a group, the second a model in it
-    // (without padMix; with it they only title the models).
+    /// Optional named groups of consecutive models (resources.modelGroups): Shift and the first encoder
+    ///     choose a group, the second a model in it (without padMix; with it they only title the models).
     u32 group_count;
+    /// Model family metadata in the machine's declared order.
     const u8* group_sizes;
+    /// Model family metadata in the machine's declared order.
     const char* const* group_names;
-    // resources.padMix (SDK 1.10): Shift's first row is the model (all of
-    // them, groups or not), the choke group and the key's stock pan and
-    // level; its second, every key's, the key's pad fields.
+    /// Resources.padMix: Shift's first row is the model (all of them, groups or not), the choke
+    ///     group and the key's stock pan and level; its second, every key's, the key's pad fields.
     u32 pad_mix;
-    // resources.padControls (SDK 1.10): up to two of the kit's own pad fields,
-    // first on Shift's second row, each with its bits, a signed mask, a label
-    // and the kit's caption for a value (null: the number).
+    /// Resources.padControls: up to two of the kit's own pad fields, first on Shift's second row,
+    ///     each with its bits, a signed mask, a label and the kit's caption for a value (null: the number).
     u32 pad_count;
+    /// Reference to pad bits used by per-hit drum synthesis.
     const u8* pad_bits;
+    /// Retained pad signs for per-hit drum synthesis.
     u32 pad_signs;
+    /// Reference to pad labels used by per-hit drum synthesis.
     const char* const* pad_labels;
+    /// Dispatch pad text through the registration for per-hit drum synthesis.
     bool (*pad_text)(u32 field, i32 value, char* text);
-    // The range the track menu's scramble draws a model's control from, 0..127
-    // unless the machine narrows it (its optional scramble_range).
+    /// The range the track menu's scramble draws a model's control from, 0..127 unless the machine narrows
+    ///     it (its optional scramble_range).
     void (*scramble_range)(u32 model, u32 slot, u8* low, u8* high);
     // Optional GUI-side value editor. Input and output use stored 7-bit raw
     // values; delta is bounded to -127..127 and speed, stock's turn speed
     // (0 slow), to 0..127. Called only for a turn of an available control
     // (below the model's count and named), without Shift and with no step
     // held (docs/api.md, edit_parameter).
+    /// Optional GUI-side value editor.
     u32 (*edit)(u32 model, u32 slot, u32 value, i32 delta, u32 speed);
+    /// @brief Firmware machine number in the current selection.
+    /// @return Engine in the representation used by per-hit drum synthesis.
     u32 engine() const { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(id)); }
-    // A model's group (0 without groups) and the group's first model.
+    /// @brief A model's group (0 without groups) and the group's first model.
+    /// @param model Sound assigned to the selected key.
+    /// @return Group in the representation used by per-hit drum synthesis.
     u32 group(u32 model) const {
         u32 g = 0;
         for (u32 first = 0; g + 1 < group_count && model >= first + group_sizes[g]; ++g) first += group_sizes[g];
         return g;
     }
+    /// @brief Resolve group first for per-hit drum synthesis.
+    /// @param g Operand 1 in the stock calling convention.
+    /// @return Group first in the representation used by per-hit drum synthesis.
     u32 group_first(u32 g) const {
         u32 first = 0;
         for (u32 i = 0; i < g && i < group_count; ++i) first += group_sizes[i];
@@ -54,6 +75,13 @@ struct DrumMachine {
     // The pad field at a second-row position (0..3) of a padMix kit: the
     // kit's pad controls first, then FX I and FX II on positions 2 and 3.
     // False when the position holds none.
+    /// @brief The pad field at a second-row position (0..3) of a padMix kit: the kit's pad controls first,
+    ///     then FX I and FX II on positions 2 and 3.
+    /// @param position Offset in the current sequence.
+    /// @param low Upper or lower boundary of the represented range.
+    /// @param bits Packed representation of the selected fields.
+    /// @param sign Borrowed sign for this call.
+    /// @return False if `!pad_mix || position >= kDrumPadFields` or a subsequent check fails.
     bool pad_field(u32 position, u32& low, u32& bits, bool& sign) const {
         if (!pad_mix || position >= kDrumPadFields) return false;
         if (position >= kDrumKitPadFields) {
@@ -74,12 +102,27 @@ struct DrumMachine {
     // without: the model and the choke group. A padMix kit: the model, the
     // choke group, pan and level on the first row, and its pad fields on the
     // second.
-    enum Shift { kShiftNone, kShiftGroup, kShiftModel, kShiftChoke, kShiftPan, kShiftLevel,
-                 kShiftPad, kShiftPad1, kShiftPad2, kShiftPad3 };   // kShiftPad + i: pad field i
-    // Every key of a padMix kit has a second row for Shift's pad fields.
+    /// What Shift and the encoder at a position (0..3) choose for the selected key, on the encoders' first
+    ///     row or (second) their second.
+    enum Shift { kShiftNone, /**< No Shift target at the current position. */
+        kShiftGroup, /**< Select the family of models on this pad. */
+        kShiftModel, /**< Change the sound assigned to this key. */
+        kShiftChoke, /**< Select which earlier voices this hit stops. */
+        kShiftPan, /**< Adjust stereo balance. */
+        kShiftLevel, /**< Adjust pad volume. */
+                 kShiftPad, /**< Machine-specific per-pad field selected by the current encoder. */
+                     kShiftPad1, /**< Machine-specific per-pad field selected by the current encoder. */
+                     kShiftPad2, /**< Machine-specific per-pad field selected by the current encoder. */
+                     kShiftPad3 /**< Machine-specific per-pad field selected by the current encoder. */
+                 };   // kShiftPad + i: pad field i
+    /// @brief Every key of a padMix kit has a second row for Shift's pad fields.
+    /// @return True when `pad_mix != 0`.
     bool second_shift_row() const { return pad_mix != 0; }
-    // No tables: an inline function's statics would be defined in every
-    // translation unit that uses it.
+    /// @brief No tables: an inline function's statics would be defined in every translation unit that uses
+    ///     it.
+    /// @param position Offset in the current sequence.
+    /// @param second Additional field in the stock calling convention.
+    /// @return Computed shift for this operation.
     Shift shift(u32 position, bool second) const {
         if (position >= 4) return kShiftNone;
         if (pad_mix && second) {
@@ -92,13 +135,19 @@ struct DrumMachine {
         if (position < 2) return position == 0 ? kShiftModel : kShiftChoke;
         return group_count && position == 2 ? kShiftChoke : kShiftNone;
     }
-    // A pad field's label: the kit's, or FX I and FX II.
+    /// @brief A pad field's label: the kit's, or FX I and FX II.
+    /// @param position Offset in the current sequence.
+    /// @return Pointer into the storage used for per-hit drum synthesis.
     const char* pad_label(u32 position) const {
         return position < kDrumKitPadFields ? (position < pad_count ? pad_labels[position] : "")
              : position == kDrumKitPadFields ? "FX I" : "FX II";
     }
     // A slot the model uses: below its count and named. An unnamed slot inside
     // the count is a gap in the machine's own layout: blank and inert.
+    /// @brief A slot the model uses: below its count and named.
+    /// @param model Sound assigned to the selected key.
+    /// @param slot Slot within the owning table.
+    /// @return Whether the used check succeeded.
     bool used(u32 model, u32 slot) const {
         const char* name = slot < count(model) ? label(model, slot) : nullptr;
         return name && name[0];
@@ -108,7 +157,9 @@ struct DrumMachine {
 
 extern "C" {
 // The table startup builds from the selected machines' records (machine_tables.cpp).
+/// @return Linker-supplied address for per-hit drum synthesis.
 extern const opxy::platform::DrumMachine* sdk_drum_machines __asm__("sdk_drum_machines");
+/// @return Linker-supplied address for per-hit drum synthesis.
 extern opxy::u32 sdk_drum_machine_count __asm__("sdk_drum_machine_count");
 const opxy::platform::DrumMachine* sdk_drum_machine(opxy::u32 engine) __asm__("sdk_drum_machine");
 opxy::u32 sdk_drum_alias(opxy::u32 engine) __asm__("sdk_drum_alias");
@@ -153,6 +204,11 @@ opxy::i32 sdk_drum_import_random(const void* value, unsigned char* record_4) __a
 // A Shift press of encoder 0..3 on a kit with a second Shift row
 // (synth_controls.cpp): moves the encoders, and Shift with them, to the other row.
 // True when it did.
+/// @brief A Shift press of encoder 0..3 on a kit with a second Shift row (synth_controls.cpp): moves the
+///     encoders, and Shift with them, to the other row.
+/// @param track Zero-based stock track index.
+/// @param encoder Physical control position before parameter remapping.
+/// @return Whether the gesture was handled by this path.
 bool sdk_drum_shift_press(opxy::u32 track, opxy::u32 encoder) __asm__("sdk_drum_shift_press");
 // The track menu's scramble: the selected track's engine as its drum check
 // reads it, and the drum branch, which re-rolls an owned kit's keys.

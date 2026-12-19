@@ -1,11 +1,15 @@
+/// @file
+
 // One block of output slack on the DSP board (output_slack.hpp). DSP board, audio task only.
 #include "output_slack.hpp"
 
 namespace os = opxy::platform::output_slack;
+/// Local name for `__UINT32_TYPE__` in audio deadline monitoring.
 using opxy::u32;
 
 extern "C" {
-// The wrapper the audio task calls once armed (output_slack_hooks.s).
+/// @brief The wrapper the audio task calls once armed (output_slack_hooks.s).
+/// @param tx,rx Transport direction associated with this exchange.
 void sdk_slack_block(u32 tx, u32 rx) __asm__("sdk_slack_block");
 // Called by the wrapper first: returns the buffer stock's block function renders into.
 u32 sdk_slack_prepare(u32 tx, u32 rx) __asm__("sdk_slack_prepare");
@@ -18,17 +22,26 @@ void sdk_late_delivered() __asm__("sdk_late_delivered");
 }
 
 namespace {
-// The state (zero-initialised) and the queue: one block, every plane, as stock's block function leaves a
-// transmit half.
+/// The state (zero-initialised) and the queue: one block, every plane, as stock's block function leaves a
+///     transmit half.
 os::Slack slack;
+/// Fixed storage for queue in audio deadline monitoring.
 u32 queue[os::kWords] __attribute__((aligned(32)));
 
+/// @brief Resolve word for audio deadline monitoring.
+/// @param address Profile-specific location of the target.
+/// @return Reference into the active audio deadline monitoring state.
 inline volatile u32& word(u32 address) { return *reinterpret_cast<volatile u32*>(address); }
+/// @brief Resolve half for audio deadline monitoring.
+/// @param index Zero-based position in the selected table.
+/// @return Pointer into the storage used for audio deadline monitoring.
 inline volatile u32* half(u32 index) { return reinterpret_cast<volatile u32*>(os::kTxBase + index * os::kHalfBytes); }
+/// @brief Complete preceding writes before publishing a new shared state.
 inline void ssync() { __asm__ __volatile__("SSYNC;" : : : "memory"); }
 }
 
-// 8c0c6ffe's hook, after the whole DSP callback (DSP board): after kArmBlocks blocks, install the wrapper.
+/// @brief 8c0c6ffe's hook, after the whole DSP callback (DSP board): after kArmBlocks blocks, install the
+///     wrapper.
 void sdk_slack_tick() {
     os::Slack& s = slack;
     if (s.state != os::kIdle) return;
@@ -36,8 +49,10 @@ void sdk_slack_tick() {
     if (os::arm(s, dsp_board, word(os::kTaskBlock))) word(os::kTaskBlock) = reinterpret_cast<u32>(&sdk_slack_block);
 }
 
-// The audio task's iteration, before stock's block function: `tx` is the half the task will point the DMA at
-// when the block returns, `rx` its receive half (passed on unchanged by the wrapper).
+/// @brief The audio task's iteration, before stock's block function: tx is the half the task will point the
+///     DMA at when the block returns, rx its receive half (passed on unchanged by the wrapper).
+/// @param tx,rx Transport direction associated with this exchange.
+/// @return Original transmit buffer or the queue buffer selected for this block.
 u32 sdk_slack_prepare(u32 tx, u32 rx) {
     (void)rx;
     os::Slack& s = slack;

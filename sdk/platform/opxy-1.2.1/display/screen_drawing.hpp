@@ -1,3 +1,5 @@
+/// @file
+
 // Retained drawing renderer: applies the machine's validated draw::Frame to its
 // artwork's path outlines, node transforms and paint, text slots and header
 // values. Include after the generated display_binding.hpp, which names the
@@ -9,20 +11,28 @@
 #include "../audio/amp_envelope.hpp"
 #include "../drum/drum_send.hpp"
 
+/// @brief Establish the initial display snapshot after a page change.
+/// @return Activation token for distinguishing consecutive visits to a page.
 extern "C" opxy::u32 sdk_screen_activation(opxy::u32, opxy::u32) __asm__("sdk_screen_activation");
-// Refreshes opxy_sample_overview for a sample engine's own screen (sample_overview.cpp).
+/// @brief Refreshes opxy_sample_overview for a sample engine's own screen (sample_overview.cpp).
 extern "C" void sdk_sample_overview_update(opxy::u32) __asm__("sdk_sample_overview_update");
 
 namespace opxy { namespace screen { namespace {
-// One typed GUI state, input and frame; never accessed by audio callbacks.
+/// One typed GUI state, input and frame; never accessed by audio callbacks.
 binding::DisplayState display_state;
+/// Identifies a new visit to the machine page.
 u32 display_activation;
+/// Values supplied to the page for this repaint.
 draw::Input display_input;
+/// Frame callback for the active display.
 binding::Frame display_frame;
 
 // The track's note-start counter: stock counts live and sequenced note starts
 // alike. A synth's, a sample engine's and, from SDK 1.21, a drum kit's serial,
 // which reads the played pad from its snapshot (sdk_drum_trigger).
+/// @brief The track's note-start counter: stock counts live and sequenced note starts alike.
+/// @param controls Read-only controls borrowed for this call.
+/// @return The encoded result `controls.track < 8 ? note_serial(controls.track) : 0`.
 u32 track_note_serial(const Controls& controls) {
     return controls.track < 8 ? note_serial(controls.track) : 0;
 }
@@ -32,8 +42,23 @@ u32 track_note_serial(const Controls& controls) {
 // counter moves, the pitches that started since the last frame (newly held,
 // or released since) are mapped to their pads. A start no pitch accounts for
 // strikes as before, so the screen never misses a hit it cannot place.
-struct PadNotes { u32 track, valid, notes, serial; u8 held[128], released[128], now[128], now_released[128]; };
+/// A drum kit declaring an SDK before 1.21 keeps the serial it was written against: its display is struck
+///     only by its selected pad's notes.
+struct PadNotes {
+    u32 track, /**< Stock track index for this operation. */
+        valid, /**< The associated data passed its availability checks. */
+        notes, /**< Retained notes for binding the visible machine page. */
+        serial; /**< Wrapping event counter used to distinguish updates. */
+    u8 held[128], /**< Input retained until its matching release. */
+        released[128], /**< Fixed storage for released in binding the visible machine page. */
+        now[128], /**< Fixed storage for now in binding the visible machine page. */
+        now_released[128]; /**< Fixed storage for now released in binding the visible machine page. */
+};
+/// Note activity associated with individual pads.
 PadNotes pad_notes;
+/// @brief Resolve selected pad serial for binding the visible machine page.
+/// @param controls Read-only controls borrowed for this call.
+/// @return Selected pad serial with an explicit zero fallback.
 u32 selected_pad_serial(const Controls& controls) {
     if (controls.track >= 8) return 0;
     const u32 notes = note_serial(controls.track);
@@ -67,15 +92,26 @@ u32 selected_pad_serial(const Controls& controls) {
 #include "../drum/kit_screen.hpp"
 namespace opxy { namespace screen { namespace {
 
-// Machine: ids[] names mutable paths, other nodes, text slots, then palette entries.
+/// Machine: ids[] names mutable paths, other nodes, text slots, then palette entries.
 template <class Machine> struct Drawing {
+    /// Local name for `binding::Frame` in binding the visible machine page.
     typedef binding::Frame Frame;
-    enum { path_count = Frame::path_count, point_count = Frame::point_count, node_count = Frame::node_count,
-           text_count = Frame::text_count, palette_count = Frame::palette_count };
+    /// Select the @307227045325342155052162132010065137141051005071 policy for binding the visible machine
+    ///     page.
+    enum { path_count = Frame::path_count, /**< Number of mutable outlines reserved by the definition. */
+        point_count = Frame::point_count, /**< Points reserved per path. */
+        node_count = Frame::node_count, /**< Number of mutable artwork elements. */
+           text_count = Frame::text_count, /**< Available dynamic text leaves. */
+               palette_count = Frame::palette_count /**< Palette entries available to a shade selector. */
+           };
     static_assert(sizeof(Machine::ids) / sizeof(Machine::ids[0]) == node_count + text_count + palette_count,
                   "Drawing artwork IDs");
+    /// Local name for `RetainedDrawing< Frame >` in binding the visible machine page.
     using Renderer = RetainedDrawing<Frame>;
+    /// Stock object prefix used by the adapter. Field order is part of the ABI.
     using Object = typename Renderer::Object;
+    /// @brief Establish the initial state for binding the visible machine page.
+    /// @param o Live object used by binding the visible machine page.
     static void init(Object* o) {
         clear(o);
         display_activation=0;
@@ -86,6 +122,9 @@ template <class Machine> struct Drawing {
         Renderer::bind(o,Machine::ids);
     }
 
+    /// @brief Handle animate during binding the visible machine page.
+    /// @param o Live object used by binding the visible machine page.
+    /// @param controls Read-only controls borrowed for this call.
     static void animate(Object* o, const Controls& controls) {
         if (!controls.valid) return;
         const u32 activation = sdk_screen_activation(o->base.page, controls.track);
@@ -139,7 +178,9 @@ template <class Machine> struct Drawing {
         if (!controls.choosing) apply_header(&o->base, display_frame);
     }
 
-    // Incoming elapsed time is the dispatcher's, in Q10 seconds.
+    /// @brief Incoming elapsed time is the dispatcher's, in Q10 seconds.
+    /// @param o Live object used by binding the visible machine page.
+    /// @param elapsed Time since the previous update.
     static void frame(Object* o, i32 elapsed) {
         o->delta = elapsed;
         Controls controls;

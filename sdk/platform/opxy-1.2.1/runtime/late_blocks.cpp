@@ -1,3 +1,5 @@
+/// @file
+
 // Late blocks while a project plays (late_blocks.hpp): the late_blocks service's hooks, each a stock call
 // replaced by a call that makes it and counts. The audio task and the governor run on the DSP board only. Both
 // boards run stock's live stage report, each for the link that subscribed it there: the host reaches the DSP
@@ -11,6 +13,8 @@ using namespace opxy::platform;
 namespace lb = opxy::platform::late_blocks;
 
 extern "C" {
+/// @brief Sample the processor clock around the measured workload.
+/// @return Wrapping core cycle count.
 u32 sdk_benchmark_cycles() __asm__("sdk_benchmark_cycles");
 // 8d4d247e: the audio task's wait for the next block boundary (8c03e6f4, the semaphore take).
 u32 sdk_late_wait(u32 semaphore, u32 timeout) __asm__("sdk_late_wait");
@@ -26,32 +30,55 @@ void sdk_late_subscribe(u32 enable, u32 page, u32 route, u32 link) __asm__("sdk_
 }
 
 namespace {
+/// Stock address for take in this firmware profile.
 const u32 kTake = 0x8c03e6f4;
+/// Stock address for cut kill in this firmware profile.
 const u32 kCutKill = 0x8d51cf3c;
+/// Stock address for tail kill in this firmware profile.
 const u32 kTailKill = 0x8d51e3fc;
+/// Stock address for subscribe in this firmware profile.
 const u32 kSubscribe = 0x8d5ae858;
-const u32 kRole = 0x86c05ca4;       // 0 = the DSP board (output_slack.hpp)
+/// 0 = the DSP board (output_slack.hpp).
+const u32 kRole = 0x86c05ca4;
+/// Profile layout value for stage report in audio deadline monitoring.
 const u32 kStageReport = 0x94;
-const u32 kResetPage = 0x80;        // set in a subscription's page byte: reset the counts first
+/// Set in a subscription's page byte: reset the counts first.
+const u32 kResetPage = 0x80;
 
 // Zero-initialised (the loader runs no constructors). All counts change on the audio task alone; the report
 // reads them word by word, and a reset is a request the audio task carries out.
+/// Zero-initialised (the loader runs no constructors).
 lb::Counters counts;
+/// Bookkeeping retained between invocations.
 lb::State state;
-u32 started, clock_hz, reset_done;
-volatile u32 reset_wanted;   // the message thread's requests (sdk_late_subscribe)
-volatile u32 slack_delivered, slack_time;
+u32 started, /**< Start of the measured interval. */
+    clock_hz, /**< Processor cycles per second used to convert the timing. */
+    reset_done; /**< Last reset request acknowledged by the collector. */
+/// The message thread's requests (sdk_late_subscribe).
+volatile u32 reset_wanted;
+volatile u32 slack_delivered, /**< Shared slack delivered read at the point of use by audio deadline monitoring. */
+    slack_time; /**< Time remaining before the next block deadline. */
+/// Fixed storage for report in audio deadline monitoring.
 u32 report[1 + lb::kWords];
 
+/// @brief Read the wrapping core cycle counter for elapsed-time comparisons.
+/// @return Wrapping core-cycle reading.
 inline u32 cycles() { return sdk_benchmark_cycles(); }
+/// @brief Monotonic counter used to compare update times.
+/// @return Clock in the representation used by audio deadline monitoring.
 inline u32 clock() { return word(lb::kClockSet) != 0xffffffffu ? word(lb::kClockSet) : word(lb::kClockDefault); }
 }
 
+/// @brief Record delivery of the current slack report.
 void sdk_late_delivered() {
     slack_time = cycles();
     slack_delivered = 1;
 }
 
+/// @brief Measure the wait for block completion.
+/// @param semaphore Stock synchronization handle.
+/// @param timeout Maximum wait in service clock units.
+/// @return Value of `result` on completion.
 u32 sdk_late_wait(u32 semaphore, u32 timeout) {
     lb::State& s = state;
     lb::Counters& k = counts;
@@ -81,18 +108,33 @@ u32 sdk_late_wait(u32 semaphore, u32 timeout) {
     return result;
 }
 
+/// @brief Account for voices stopped to recover audio headroom.
+/// @param pool Allocation area shared by the owning service.
+/// @return Value of `kills` on completion.
 u32 sdk_late_cut(u32 pool) {
     const u32 kills = stock<u32(u32)>(kCutKill)(pool);
     lb::cut(counts, kills, word(pool + lb::kBudget));
     return kills;
 }
 
+/// @brief Account for tail processing during an overrun.
+/// @param pool Allocation area shared by the owning service.
+/// @param two Whether the second position is active.
+/// @return Value of `kills` on completion.
 u32 sdk_late_tails(u32 pool, u32 two) {
     const u32 kills = stock<u32(u32, u32)>(kTailKill)(pool, two);
     lb::tails(counts, kills);
     return kills;
 }
 
+/// @brief Publish the pending deadline report.
+/// @param link Binding to the referenced record.
+/// @param command Request to deliver to the receiving handler.
+/// @param payload Borrowed message contents.
+/// @param bytes Extent in bytes.
+/// @param sequence Wrapping counter used to distinguish successive publications.
+/// @param route Destination selected for this message.
+/// @param target Requested destination of the operation.
 void sdk_late_send(u32 link, u32 command, const void* payload, u32 bytes, u32 sequence, u32 route, u32 target) {
     typedef void Send(u32, u32, const void*, u32, u32, u32, u32);
     Send* const send = stock_whole<Send, 0x11a00ec0>();   // stock L1 code: loaded whole
@@ -110,6 +152,11 @@ void sdk_late_send(u32 link, u32 command, const void* payload, u32 bytes, u32 se
     send(link, lb::kCommand, report, sizeof report, 0, route, target);
 }
 
+/// @brief Enable deadline reports for the requesting consumer.
+/// @param enable Whether to activate this operation.
+/// @param page Assigned firmware screen number.
+/// @param route Destination selected for this message.
+/// @param link Binding to the referenced record.
 void sdk_late_subscribe(u32 enable, u32 page, u32 route, u32 link) {
     if (page & kResetPage) {
         ++reset_wanted;

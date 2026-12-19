@@ -1,3 +1,5 @@
+/// @file
+
 // Stock OS 1.2.1 USB host stack (smxUSBH): the usb_host_ready event and the services a host
 // class driver gets. A driver is a 28-byte record the stack links onto a list at 0x080113d4;
 // the stack calls its probe and remove on its own task (docs/abi-1.2.1.md, "USB host
@@ -14,50 +16,88 @@ opxy::u32 sdk_extensions_usb_host_init() __asm__("sdk_extensions_usb_host_init")
 namespace opxy { namespace platform {
 namespace usbhost {
 // The stack's functions, by their OS 1.2.1 addresses.
-const u32 kRegister = 0x8c0734a4;       // (driver record) -> 0, or -1 when it cannot be added
-const u32 kHostClassInit = 0x8c071a50;  // the last class-driver initialiser, which the hook follows
-const u32 kHostStart = 0x8c070350;      // starts the host; returns a status the caller tests
-const u32 kControl = 0x8c07389c;        // (device, pipe, bRequest, bmRequestType, wValue, wIndex, data, wLength, ms) -> bytes, or < 0
-const u32 kSetInterface = 0x8c0729b8;   // (device, interface, alternate) -> 0, or < 0
-const u32 kRequestNew = 0x8c0736e4;     // (isochronous packets) -> a zeroed request object with a semaphore, or 0
-const u32 kRequestSubmit = 0x8c0737e4;  // (request) -> 0, or < 0
-const u32 kRequestCancel = 0x8c073840;  // (request)
-const u32 kRequestFree = 0x8c07375c;    // (request): frees the object and its semaphore
-const u32 kRequestDone = 0x8c07347c;    // the completion of a waited request: gives its semaphore
-const u32 kSemaphoreTake = 0x8c03e6f4;  // (semaphore, ms) -> 0 on timeout
-const u32 kLog = 0x8c042efc;            // (level, file, line, format, ...): the device's log
+/// (driver record) -> 0, or -1 when it cannot be added.
+const u32 kRegister = 0x8c0734a4;
+/// The last class-driver initialiser, which the hook follows.
+const u32 kHostClassInit = 0x8c071a50;
+/// Starts the host; returns a status the caller tests.
+const u32 kHostStart = 0x8c070350;
+/// (device, pipe, bRequest, bmRequestType, wValue, wIndex, data, wLength, ms) -> bytes, or < 0.
+const u32 kControl = 0x8c07389c;
+/// (device, interface, alternate) -> 0, or < 0.
+const u32 kSetInterface = 0x8c0729b8;
+/// (isochronous packets) -> a zeroed request object with a semaphore, or 0.
+const u32 kRequestNew = 0x8c0736e4;
+/// (request) -> 0, or < 0.
+const u32 kRequestSubmit = 0x8c0737e4;
+/// (request).
+const u32 kRequestCancel = 0x8c073840;
+/// (request): frees the object and its semaphore.
+const u32 kRequestFree = 0x8c07375c;
+/// The completion of a waited request: gives its semaphore.
+const u32 kRequestDone = 0x8c07347c;
+/// (semaphore, ms) -> 0 on timeout.
+const u32 kSemaphoreTake = 0x8c03e6f4;
+/// (level, file, line, format, ...): the device's log.
+const u32 kLog = 0x8c042efc;
 
 // A request object's fields, as the stack's own control function and audio driver fill them.
-const u32 kPipe = 0x08, kUnknown = 0x0c, kStatus = 0x10, kLength = 0x14, kActual = 0x18, kMinusOne = 0x1c,
-          kData = 0x2c, kContext = 0x34, kCompletion = 0x40, kSemaphore = 0x44, kDevice = 0x48;
-const u32 kPending = static_cast<u32>(-20);  // a request's status until it completes
-const i32 kInvalid = -22, kTimeout = -14;
+const u32 kPipe = 0x08, /**< Profile layout value for pipe in USB class driver enumeration. */
+    kUnknown = 0x0c, /**< Profile layout value for unknown in USB class driver enumeration. */
+    kStatus = 0x10, /**< Profile layout value for status in USB class driver enumeration. */
+    kLength = 0x14, /**< Profile layout value for length in USB class driver enumeration. */
+    kActual = 0x18, /**< Profile layout value for actual in USB class driver enumeration. */
+    kMinusOne = 0x1c, /**< Profile layout value for minus one in USB class driver enumeration. */
+          kData = 0x2c, /**< Profile layout value for data in USB class driver enumeration. */
+              kContext = 0x34, /**< Profile layout value for context in USB class driver enumeration. */
+              kCompletion = 0x40, /**< Profile layout value for completion in USB class driver enumeration. */
+              kSemaphore = 0x44, /**< Profile layout value for semaphore in USB class driver enumeration. */
+              kDevice = 0x48; /**< Profile layout value for device in USB class driver enumeration. */
+/// A request's status until it completes.
+const u32 kPending = static_cast<u32>(-20);
+const i32 kInvalid = -22, /**< Profile constant for invalid in USB class driver enumeration. */
+    kTimeout = -14; /**< Profile constant for timeout in USB class driver enumeration. */
+/// Profile constant for drivers in USB class driver enumeration.
 const u32 kDrivers = 2;
+/// Byte budget for line in USB class driver enumeration.
 const u32 kLineBytes = 120;
 
-// The stock driver record: the stack's list links, the driver's name, its two callbacks and
-// match table, and a mutex the registration creates.
+/// The stock driver record: the stack's list links, the driver's name, its two callbacks and match table,
+///     and a mutex the registration creates.
 struct StockDriver {
+    /// Next candidate to inspect.
     const void* next;
+    /// Reference to prev used by USB class driver enumeration.
     const void* prev;
+    /// Display string borrowed from the registration record.
     const char* name;
+    /// Dispatch probe through the registration for USB class driver enumeration.
     u32 (*probe)(u32 device, u32 interface, u32 matched);
+    /// Dispatch remove through the registration for USB class driver enumeration.
     void (*remove)(u32 device, u32 context);
+    /// Reference to matches used by USB class driver enumeration.
     const usb::Match* matches;
+    /// Reference to mutex used by USB class driver enumeration.
     const void* mutex;
 };
 #if __SIZEOF_POINTER__ == 4
 static_assert(sizeof(StockDriver) == 28, "The stack's driver record is 28 bytes");
 #endif
 
+/// One reusable position in a bounded table.
 struct Slot {
+    /// Stock USB implementation used for delegation.
     StockDriver stock;
+    /// Driver selected for the connected device.
     usb::Driver driver;
 };
+/// Fixed storage for slots in USB class driver enumeration.
 Slot slots[kDrivers];
+/// Valid slot entries in the adjacent storage.
 u32 slot_count;
 
-// A line in the device's own log (the logs/ file it starts at each boot), tagged usb_host_ext.
+/// @brief A line in the device's own log (the logs/ file it starts at each boot), tagged usb_host_ext.
+/// @param line Current encoder row.
 void append_log(const char* line) {
     if (!line) return;
     char text[kLineBytes + 1];
@@ -70,6 +110,14 @@ void append_log(const char* line) {
 // A transfer on the default pipe. The pipe word is the device address in bits 8 to 14, bit 26
 // for a low-speed device and, for an IN request, bit 7: without that bit the stack's controller
 // fails every IN request at once with -13.
+/// @brief A transfer on the default pipe.
+/// @param device Read-only device borrowed for this call.
+/// @param request_type,request Operation requested by the producer.
+/// @param value Source value in the caller's representation.
+/// @param index Zero-based position in the selected table.
+/// @param data Storage valid for the current call.
+/// @param length Extent of the current range.
+/// @return Control in the representation used by USB class driver enumeration.
 i32 control(const usb::Device& device, u8 request_type, u8 request, u16 value, u16 index, void* data, u16 length) {
     if (!device.handle || (length && !data)) return kInvalid;
     const u32 pipe = (static_cast<u32>(device.address) << 8) | (device.speed == 1 ? 1u << 26 : 0u) | (request_type & 0x80u);
@@ -77,16 +125,34 @@ i32 control(const usb::Device& device, u8 request_type, u8 request, u16 value, u
         device.handle, pipe, request, request_type, value, index, data, length, 1000);
 }
 
+/// @brief Set interface during USB class driver enumeration.
+/// @param device Read-only device borrowed for this call.
+/// @param interface USB interface being probed.
+/// @param alternate Secondary control assigned to this position.
+/// @return Set interface in the representation used by USB class driver enumeration.
 i32 set_interface(const usb::Device& device, u8 interface, u8 alternate) {
     return device.handle ? stock<i32(u32, u32, u32)>(kSetInterface)(device.handle, interface, alternate) : kInvalid;
 }
 
+/// @brief Put the current record for USB class driver enumeration.
+/// @param address Profile-specific location of the target.
+/// @param value Source value in the caller's representation.
 void put(u32 address, u32 value) { *at<volatile u32>(address) = value; }
 
 // A bulk or interrupt transfer: a request object filled as the stock audio driver fills its
 // bulk requests, submitted and waited for the way the stack's control function does, with the
 // completion that gives the object's semaphore. The pipe word adds the endpoint number (bits 15
 // to 18), the endpoint's transfer type (bits 30 and 31: 2 bulk, 3 interrupt) and bit 7 for IN.
+/// @brief A bulk or interrupt transfer: a request object filled as the stock audio driver fills its bulk
+///     requests, submitted and waited for the way the stack's control function does, with the completion
+///     that gives the object's semaphore.
+/// @param device Read-only device borrowed for this call.
+/// @param endpoint One side of the transport connection.
+/// @param type Firmware type discriminator.
+/// @param data Storage valid for the current call.
+/// @param length Extent of the current range.
+/// @param timeout_ms Time limit in milliseconds.
+/// @return Transfer in the representation used by USB class driver enumeration.
 i32 transfer(const usb::Device& device, u8 endpoint, u8 type, void* data, u16 length, u32 timeout_ms) {
     if (!device.handle || !data || (type != 2 && type != 3)) return kInvalid;
     const u32 request = stock<u32(u32)>(kRequestNew)(0);
@@ -117,12 +183,23 @@ i32 transfer(const usb::Device& device, u8 endpoint, u8 type, void* data, u16 le
     return result;
 }
 
+/// Host operations available to the active driver.
 const usb::Services services = {append_log, control, set_interface, transfer};
 
+/// @brief Resolve b for USB class driver enumeration.
+/// @param base Origin for relative offsets.
+/// @param offset Displacement relative to the supplied base.
+/// @return B in the representation used by USB class driver enumeration.
 u8 b(u32 base, u32 offset) { return static_cast<u8>(byte(base + offset)); }
+/// @brief Resolve h for USB class driver enumeration.
+/// @param base Origin for relative offsets.
+/// @param offset Displacement relative to the supplied base.
+/// @return H in the representation used by USB class driver enumeration.
 u16 h(u32 base, u32 offset) { return static_cast<u16>(b(base, offset) | b(base, offset + 1) << 8); }
 
-// The stack's device structure (inferred from its enumeration code; docs/abi-1.2.1.md).
+/// @brief The stack's device structure (inferred from its enumeration code; docs/abi-1.2.1.md).
+/// @param device Attached device valid until removal.
+/// @return Computed device for this operation.
 usb::Device describe(u32 device) {
     usb::Device d = {};
     d.handle = device;
@@ -144,20 +221,45 @@ usb::Device describe(u32 device) {
     return d;
 }
 
+/// @brief Resolve probe slot for USB class driver enumeration.
+/// @param index Zero-based position in the selected table.
+/// @param device Attached device valid until removal.
+/// @param interface USB interface being probed.
+/// @return Probe slot in the representation used by USB class driver enumeration.
 u32 probe_slot(u32 index, u32 device, u32 interface) {
     const usb::Driver& driver = slots[index].driver;
     return driver.probe ? driver.probe(services, describe(device), interface) : 0;
 }
+/// @brief Remove slot during USB class driver enumeration.
+/// @param index Zero-based position in the selected table.
+/// @param device Attached device valid until removal.
+/// @param context Borrowed state for the active callback.
 void remove_slot(u32 index, u32 device, u32 context) {
     const usb::Driver& driver = slots[index].driver;
     if (driver.remove) driver.remove(services, describe(device), context);
 }
-// The stack gives a callback no context, so each slot has its own pair.
+/// @brief The stack gives a callback no context, so each slot has its own pair.
+/// @param device Attached device valid until removal.
+/// @param interface USB interface being probed.
+/// @return Probe0 in the representation used by USB class driver enumeration.
 u32 probe0(u32 device, u32 interface, u32) { return probe_slot(0, device, interface); }
+/// @brief Resolve probe1 for USB class driver enumeration.
+/// @param device Attached device valid until removal.
+/// @param interface USB interface being probed.
+/// @return Probe1 in the representation used by USB class driver enumeration.
 u32 probe1(u32 device, u32 interface, u32) { return probe_slot(1, device, interface); }
+/// @brief Handle remove0 during USB class driver enumeration.
+/// @param device Attached device valid until removal.
+/// @param context Borrowed state for the active callback.
 void remove0(u32 device, u32 context) { remove_slot(0, device, context); }
+/// @brief Handle remove1 during USB class driver enumeration.
+/// @param device Attached device valid until removal.
+/// @param context Borrowed state for the active callback.
 void remove1(u32 device, u32 context) { remove_slot(1, device, context); }
 
+/// @brief Check the printable name condition for USB class driver enumeration.
+/// @param name Stable lookup name.
+/// @return Whether the printable name check succeeded.
 bool printable_name(const char* name) {
     if (!name) return false;
     u32 n = 0;
@@ -168,6 +270,9 @@ bool printable_name(const char* name) {
     return n > 0 && n < 16;
 }
 
+/// @brief Add the current record for USB class driver enumeration.
+/// @param driver Read-only driver borrowed for this call.
+/// @return Whether the add check succeeded.
 bool add(const usb::Driver& driver) {
     if (slot_count >= kDrivers || !driver.probe || !driver.matches || !printable_name(driver.name)) return false;
     Slot& slot = slots[slot_count];
@@ -181,9 +286,11 @@ bool add(const usb::Driver& driver) {
     ++slot_count;
     return true;
 }
+/// Drivers available during enumeration.
 const usb::Registry registry = {add};
 }
 
+/// @brief Handle USB host start during USB class driver enumeration.
 void usb_host_start() {
     // The stack builds its driver list again each time it restarts the host (a role change).
     usbhost::slot_count = 0;
@@ -197,8 +304,9 @@ void usb_host_start() {
 using namespace opxy;
 using namespace opxy::platform;
 
-// Replaces the two stock calls at 0x8c073c34, the last of the host stack's class-driver
-// initialisers before it starts: they run in the same order, with the drivers added between.
+/// @brief Replaces the two stock calls at 0x8c073c34, the last of the host stack's class-driver initialisers
+///     before it starts: they run in the same order, with the drivers added between.
+/// @return Value of `stock<u32()>(usbhost::kHostStart)()` on completion.
 u32 sdk_extensions_usb_host_init() {
     stock<void()>(usbhost::kHostClassInit)();
     usb_host_start();

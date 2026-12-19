@@ -1,4 +1,6 @@
-// Players' project state (SDK 1.41, docs/api.md#a-players-project-state-sdk-141): the
+/// @file
+
+// Players' project state (SDK 1.41, docs/machines/player.md#a-players-project-state): the
 // player_project service, linked only with a player declaring resources.projectState
 // (which needs lifecycle). The project companion (project_companion.cpp) and the
 // player_lifecycle service reach it through startup.cpp's sdk_project_players_* calls,
@@ -37,7 +39,7 @@
 // (player_kept_pool), and the publication of the project they were loaded for installs them
 // as that project's kept copies (install()), after every old copy is forgotten.
 //
-// Room (SDK 1.44): a player's save gets opxy::player::project_state_bytes (1024), or what
+// Room: a player's save gets opxy::player::project_state_bytes (1024), or what
 // it declares (resources.projectStateBytes, 1 to 4096). A build with such a player compiles
 // this unit with OPXY_PLAYER_PROJECT_SIZES, each such player's ID and room
 // (tooling/native.py project_state_sizes); this unit's buffers keep 1024, and a player with
@@ -53,7 +55,7 @@
 extern "C" {
 opxy::u32 sdk_player_project_size() __asm__("sdk_player_project_size");
 opxy::u32 sdk_player_project_write(void* file) __asm__("sdk_player_project_write");
-// sdk_player_project_write's answer when a kept copy no longer fit (project_companion.cpp).
+/// Sdk_player_project_write's answer when a kept copy no longer fit (project_companion.cpp).
 const opxy::u32 kWriteDropped = 0xffffffffu;
 void sdk_player_project_begin() __asm__("sdk_player_project_begin");
 void sdk_player_project_entry(opxy::u32 track) __asm__("sdk_player_project_entry");
@@ -167,62 +169,105 @@ void extra_prepare(const Player* p, u32 track) {
 #define OPXY_PROJECT_EXTRA_PREPARE(p, track) opxy::platform::player_project::extra_prepare(p, track)
 #define OPXY_PROJECT_EXTRA_COPY() if (extra_bytes) __builtin_memcpy(extra_to, extra_from, extra_bytes)
 #else
+/// Byte budget of the fixed working area.
 const u32 kBytes = opxy::player::project_state_bytes;
+/// Available space for player data in the companion.
 #define OPXY_PROJECT_ROOM(p) opxy::platform::player_project::kBytes
+/// Prepare optional player state for serialization.
 #define OPXY_PROJECT_EXTRA_PREPARE(p, track) (void)0
+/// Copy optional state into the project buffer.
 #define OPXY_PROJECT_EXTRA_COPY() (void)0
 #endif
-const u32 kIdBytes = 15;  // a machine ID (project_companion.cpp kMachineBytes)
-// The section as the writer puts it: the opening (with the first entry's key quote), each
-// further entry's separator, each entry around its key digit, ID and base64, the close.
+/// A machine ID (project_companion.cpp kMachineBytes).
+const u32 kIdBytes = 15;
+/// The section as the writer puts it: the opening (with the first entry's key quote), each further entry's
+///     separator, each entry around its key digit, ID and base64, the close.
 const char kOpen[] = ",\n    \"open-xy.players\": {\n      \"tracks\": {\n        \"";
+/// Profile constant for next in project-scoped player storage.
 const char kNext[] = ",\n        \"";
+/// Profile constant for key in project-scoped player storage.
 const char kKey[] = "\": {\n          \"player\": \"";
+/// Profile constant for state key in project-scoped player storage.
 const char kStateKey[] = "\",\n          \"state\": \"";
+/// Profile constant for end entry in project-scoped player storage.
 const char kEndEntry[] = "\"\n        }";
+/// Profile constant for close in project-scoped player storage.
 const char kClose[] = "\n      },\n      \"version\": 1\n    }";
-// What one saved track's entry takes at most (its separator, the longest ID, base64 at full
-// size), and the rest of the section: exact, so size() is what the longest section writes.
+/// What one saved track's entry takes at most (its separator, the longest ID, base64 at full size), and the
+///     rest of the section: exact, so size() is what the longest section writes.
 const u32 kSectionBytes = (sizeof kOpen - 1) - (sizeof kNext - 1) + (sizeof kClose - 1);
-// One saved track's entry: an ID of `id` characters and `bytes` bytes.
+/// @brief One saved track's entry: an ID of id characters and bytes bytes.
+/// @param id Identifier used to resolve the registered entry.
+/// @param bytes Extent in bytes.
+/// @return Byte count for the selected storage layout.
 u32 entry_bytes(u32 id, u32 bytes) {
     return (sizeof kNext - 1) + 1 + (sizeof kKey - 1) + id + (sizeof kStateKey - 1) + (bytes + 2) / 3 * 4 +
            (sizeof kEndEntry - 1);
 }
+/// Encoding alphabet for companion payloads.
 const char kBase64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-// A track's entry: staged while a companion is read, then pending for the published project;
-// or, kSaved, the bytes last saved or loaded for the player of `type` on the track, which a
-// save keeps when it cannot copy that player's State whole.
-enum Stage : u8 { kEmpty, kReading, kStaged, kPending, kSaved };
+/// A track's entry: staged while a companion is read, then pending for the published project; or, kSaved,
+///     the bytes last saved or loaded for the player of type on the track, which a save keeps when it cannot
+///     copy that player's State whole.
+enum Stage : u8 {
+    kEmpty, /**< Select empty for project-scoped player storage. */
+        kReading, /**< Select reading for project-scoped player storage. */
+        kStaged, /**< Select staged for project-scoped player storage. */
+        kPending, /**< Select pending for project-scoped player storage. */
+        kSaved /**< Select saved for project-scoped player storage. */
+};
+/// One occupied position in the owning table.
 struct Entry {
+    /// Retained stage for project-scoped player storage.
     u8 stage;
+    /// Byte length of the adjacent identifier.
     u8 id_length;
+    /// Whether output exceeded the available project space.
     u8 overflow;
+    /// Stable lookup key within the owning registry.
     char id[kIdBytes];
+    /// Discriminator selecting the registered implementation.
     u32 type;
+    /// Number of elements accounted for by this operation.
     u32 count;
+    /// Size of the payload in bytes.
     u8 bytes[kBytes];
 #ifdef OPXY_PLAYER_PROJECT_SIZES
     const Sized* big;  // a big room's player: its bytes are in its own buffers
 #endif
 };
+/// Contiguous items in registration order.
 Entry entries[kTracks];
-// What size() found for each track, which the next write() writes: nothing; the entry's bytes
-// (just saved, or last saved or loaded for the player); or, for an entry being loaded, a save then.
-enum How : u8 { kSkip, kKept, kFresh };
+/// What size() found for each track, which the next write() writes: nothing; the entry's bytes (just saved,
+///     or last saved or loaded for the player); or, for an entry being loaded, a save then.
+enum How : u8 {
+    kSkip, /**< Select skip for project-scoped player storage. */
+        kKept, /**< Select kept for project-scoped player storage. */
+        kFresh /**< Select fresh for project-scoped player storage. */
+};
+/// Scheduled tone state waiting for playback.
 struct Planned {
+    /// Retained how for project-scoped player storage.
     How how;
+    /// Reference to player used by project-scoped player storage.
     const Player* player;
 };
+/// Fixed storage for planned in project-scoped player storage.
 Planned planned[kTracks];
-u32 reading = kTracks;     // the entry a companion is filling, or kTracks
-u32 staged_project;        // the project the staged entries were loaded for, or 0
-const void* staged_buffer; // the same, as the pointer the reader had
-u32 staged_hash;           // and its instrument tracks' patterns as loaded (pattern_hash)
+/// The entry a companion is filling, or kTracks.
+u32 reading = kTracks;
+/// The project the staged entries were loaded for, or 0.
+u32 staged_project;
+/// The same, as the pointer the reader had.
+const void* staged_buffer;
+/// And its instrument tracks' patterns as loaded (pattern_hash).
+u32 staged_hash;
 
-// The instrument tracks' pattern counts and machine numbers (docs/abi-1.2.1.md, project
-// companions): what a project loaded into a buffer has and another one there would not.
+/// @brief The instrument tracks' pattern counts and machine numbers (docs/abi-1.2.1.md, project companions):
+///     what a project loaded into a buffer has and another one there would not.
+/// @param project Current project binding, invalidated on project change.
+/// @return Fingerprint of the pattern used for state matching.
 u32 pattern_hash(const void* project) {
     u32 hash = 2166136261u;
     const auto mix = [&](u32 word) { hash = (hash ^ word) * 16777619u; };
@@ -237,8 +282,9 @@ u32 pattern_hash(const void* project) {
     return hash;
 }
 
-// The save's copy of a State and the player's answer.
+/// The save's copy of a State and the player's answer.
 alignas(opxy::player::state_alignment) u8 snapshot[opxy::player::state_bytes];
+/// Fixed storage for out in project-scoped player storage.
 u8 out[kBytes];
 #ifdef OPXY_PLAYER_PROJECT_SIZES
 // The bytes of track `track`'s entry, for `big` (null: the service's own), and `p`'s save's output.
@@ -247,12 +293,15 @@ u8* out_of(const Player* p) { return big_of(p) ? big_out(big_of(p)) : out; }
 #define OPXY_ENTRY_BYTES(e, track) opxy::platform::player_project::entry_of(e, track)
 #define OPXY_OUT(p) opxy::platform::player_project::out_of(p)
 #else
+/// Storage needed for one serialized player entry.
 #define OPXY_ENTRY_BYTES(e, track) (e).bytes
+/// Retained opxy out for project-scoped player storage.
 #define OPXY_OUT(p) opxy::platform::player_project::out
 #endif
 
 // Where a host test lets the sequencer run in the middle of a copy (nothing on the device).
 #ifndef OPXY_PLAYER_PROJECT_POINT
+/// Bind a player project hook to its firmware symbol.
 #define OPXY_PLAYER_PROJECT_POINT(n) (void)0
 #endif
 
@@ -262,7 +311,14 @@ u8* out_of(const Player* p) { return big_of(p) ? big_out(big_of(p)) : out; }
 // instructions here; a count that stays odd (the save began inside a change that cannot
 // finish while the GUI holds on) or keeps moving gives up after a few tries, and another
 // player on the track gives up at once.
+/// A copy of the track's player State that no change overlapped: the slot's writing count (players.hpp
+///     PlayerLife) even before and unchanged after, and the same player still on the track.
 const u32 kCopyTries = 8;
+/// @brief Copy state during project-scoped player storage.
+/// @param track Zero-based stock track index.
+/// @param vtable Profile method slots in firmware order.
+/// @param object Borrowed object supplied by the current stock callback.
+/// @return Whether the copy state check succeeded.
 bool copy_state(u32 track, const void* const* vtable, void* object) {
     const volatile u32* count = &player_life(object)->writing;
     u8* state = static_cast<u8*>(player_state(object));
@@ -285,6 +341,10 @@ bool copy_state(u32 track, const void* const* vtable, void* object) {
     return false;
 }
 
+/// @brief Resolve saved player for project-scoped player storage.
+/// @param track Zero-based stock track index.
+/// @param object Borrowed object supplied by the current stock callback.
+/// @return Borrowed pointer, null if no matching record is available.
 const Player* saved_player(u32 track, void** object) {
     for (u32 i = 0; i < sdk_player_count; ++i) {
         const Player* p = sdk_players[i].player();
@@ -295,21 +355,36 @@ const Player* saved_player(u32 track, void** object) {
     return nullptr;
 }
 
+/// @brief Write a bounded range and propagate a short transfer.
+/// @param data Storage valid for the current call.
+/// @param size Extent of the supplied storage.
+/// @param file Open stream owned by the caller.
 void file_write(const void* data, u32 size, void* file) {
     stock<u32(const void*, u32, u32, void*)>(0x8fed0780)(data, size, 1, file);
 }
 
-// Streams the section through a small buffer.
+/// Streams the section through a small buffer.
 class Writer {
 public:
+    /// @brief Bounded serializer that tracks the complete length as it emits data.
+    /// @param file Open stream owned by the caller.
     explicit Writer(void* file) : file_(file) {}
+    /// @brief Put the current record for project-scoped player storage.
+    /// @param s Character range supplied by the caller.
     void put(const char* s) { while (*s) byte(*s++); }
+    /// @brief Handle byte during project-scoped player storage.
+    /// @param c Character or code from the current record.
     void byte(char c) {
         if (length_ == sizeof text_) flush();
         text_[length_++] = c;
         ++total_;
     }
+    /// @brief Number of elements accounted for by this operation.
+    /// @return Bytes emitted so far, including buffered output.
     u32 total() const { return total_; }
+    /// @brief Handle base64 during project-scoped player storage.
+    /// @param data Storage valid for the current call.
+    /// @param count Number of valid elements.
     void base64(const u8* data, u32 count) {
         for (u32 i = 0; i < count; i += 3) {
             const u32 n = count - i < 3 ? count - i : 3;
@@ -321,18 +396,27 @@ public:
             byte(n > 2 ? kBase64[v & 63] : '=');
         }
     }
+    /// @brief Flush the current record for project-scoped player storage.
     void flush() {
         if (length_) file_write(text_, length_, file_);
         length_ = 0;
     }
 
 private:
+    /// Handle owned by this stream until close.
     void* file_;
+    /// Displayed character storage.
     char text_[256];
+    /// Extent of the active range.
     u32 length_ = 0;
+    /// Number of elements accounted for by this operation.
     u32 total_ = 0;
 };
 
+/// @brief Check the same ID condition for project-scoped player storage.
+/// @param e Read-only entry borrowed for this call.
+/// @param id Identifier used to resolve the registered entry.
+/// @return True for an exact byte match including the identifier length.
 bool same_id(const Entry& e, const char* id) {
     for (u32 i = 0; i < e.id_length; ++i)
         if (id[i] != e.id[i]) return false;
@@ -343,47 +427,80 @@ bool same_id(const Entry& e, const char* id) {
 // before "tracks" (canonical form sorts keys): its opening with the first track's key quote,
 // or the next track's; each track's key end; each further player's separator; each player's
 // ID end, state, words and end; its close. Without a track entry, tracks are kNoTracks.
+/// Profile constant for section in project-scoped player storage.
 const char kSection[] = ",\n    \"open-xy.players\": {\n      ";
+/// Profile constant for tracks open in project-scoped player storage.
 const char kTracksOpen[] = "\"tracks\": {\n        \"";
+/// Sentinel for an unavailable tracks.
 const char kNoTracks[] = "\"tracks\": {},\n      \"version\": 1\n    }";
+/// Profile constant for kept open in project-scoped player storage.
 const char kKeptOpen[] = "\"kept\": {\n        \"";
+/// Profile constant for kept next track in project-scoped player storage.
 const char kKeptNextTrack[] = "\n        },\n        \"";
+/// Profile constant for kept track in project-scoped player storage.
 const char kKeptTrack[] = "\": {\n          \"";
+/// Profile constant for kept next in project-scoped player storage.
 const char kKeptNext[] = ",\n          \"";
+/// Profile constant for kept ID in project-scoped player storage.
 const char kKeptId[] = "\": {\n            ";
+/// Profile constant for kept state in project-scoped player storage.
 const char kKeptState[] = "\"state\": \"";
+/// Profile constant for kept between in project-scoped player storage.
 const char kKeptBetween[] = ",\n            ";
+/// Kept words reserved for project-scoped player storage.
 const char kKeptWords[] = "\"words\": \"";
+/// Profile constant for kept end in project-scoped player storage.
 const char kKeptEnd[] = "\n          }";
+/// Profile constant for kept close in project-scoped player storage.
 const char kKeptClose[] = "\n        }\n      },\n      ";
+/// @brief Displayed character storage.
+/// @param s Character range supplied by the caller.
+/// @return Text in the representation used by project-scoped player storage.
 u32 text(const char* s) {
     u32 n = 0;
     while (s[n]) ++n;
     return n;
 }
+/// @brief Resolve encoded for project-scoped player storage.
+/// @param count Number of valid elements.
+/// @return The encoded result `(count + 2) / 3 * 4`.
 constexpr u32 encoded(u32 count) { return (count + 2) / 3 * 4; }
 static_assert((sizeof kOpen - 1) == (sizeof kSection - 1) + (sizeof kTracksOpen - 1), "The section's opening");
-// The most the section takes around the kept object with no track entry.
+/// The most the section takes around the kept object with no track entry.
 const u32 kEmptySectionBytes = (sizeof kSection - 1) + (sizeof kNoTracks - 1);
+/// Number of bytes in a transport word.
 const u32 kWordBytes = 32;
 
-// Staged kept copies, per track in its pool (player_kept_pool): records of a header, then
-// the state's bytes, each 4-aligned.
+/// Staged kept copies, per track in its pool (player_kept_pool): records of a header, then the state's
+///     bytes, each 4-aligned.
 struct KeptRecord {
+    /// Discriminator selecting the registered implementation.
     u32 type;
-    u32 count;  // the state's bytes, or 0 for none
+    /// The state's bytes, or 0 for none.
+    u32 count;
+    /// An input record supplied a payload.
     u32 has_words;
+    /// 32-bit storage in the order expected by the adapter.
     i32 words[8];
 };
 static_assert(sizeof(KeptRecord) == 44, "tooling/definitions.py KEPT_RECORD_BYTES");
+/// Fixed storage for pool used in project-scoped player storage.
 u32 pool_used[kTracks];
-bool kept_staged, kept_pending;
-// The kept copy being read: its track (kTracks for none), its player and bytes.
+bool kept_staged, /**< Tracks whether kept staged applies during project-scoped player storage. */
+    kept_pending; /**< Tracks whether kept pending applies during project-scoped player storage. */
+/// The kept copy being read: its track (kTracks for none), its player and bytes.
 u32 kept_track = kTracks;
+/// Identifier of the player that supplied the saved state.
 u32 kept_type;
-u32 kept_count, kept_word_count;
-bool kept_overflow, kept_in_words, kept_have_state, kept_have_words;
+u32 kept_count, /**< Valid kept entries in the adjacent storage. */
+    kept_word_count; /**< Valid kept word entries in the adjacent storage. */
+bool kept_overflow, /**< Tracks whether kept overflow applies during project-scoped player storage. */
+    kept_in_words, /**< 32-bit slots used by kept in. */
+    kept_have_state, /**< Tracks whether kept have state applies during project-scoped player storage. */
+    kept_have_words; /**< 32-bit slots used by kept have. */
+/// Extent of kept in bytes.
 u8 kept_bytes[kBytes];
+/// Extent of kept word in bytes.
 u8 kept_word_bytes[kWordBytes];
 #ifdef OPXY_PLAYER_PROJECT_SIZES
 const Sized* kept_big;  // the kept copy being read is a big room's: read into its own buffer
@@ -397,20 +514,30 @@ void big_unstage() {
 #endif
 // What room() measured for the kept object, which write() never exceeds, and whether size()
 // reserved the section around it.
-u32 kept_room;   // the kept object's bytes as room() measured them
-u32 kept_limit;  // and the room it was given, which write() keeps within
-bool kept_dropped;  // a copy write() left out whole: it did not fit kept_limit
+/// The kept object's bytes as room() measured them.
+u32 kept_room;
+/// And the room it was given, which write() keeps within.
+u32 kept_limit;
+/// A copy write() left out whole: it did not fit kept_limit.
+bool kept_dropped;
+/// Tracks whether framed applies during project-scoped player storage.
 bool framed;
+/// Tracks whether kept reading applies during project-scoped player storage.
 bool kept_reading;
 
-// Whether ID a sorts after ID b.
+/// @brief Whether ID a sorts after ID b.
+/// @param a,b Character range supplied by the caller.
+/// @return True if the first identifier sorts after the second by unsigned byte.
 bool after(const char* a, const char* b) {
     while (*a && *a == *b) ++a, ++b;
     return static_cast<u8>(*a) > static_cast<u8>(*b);
 }
 
-// The players declaring projectState sorted by ID, as indices into sdk_players.
+/// The players declaring projectState sorted by ID, as indices into sdk_players.
 const u32 kMostPlayers = 32;
+/// @brief Resolve sorted players for project-scoped player storage.
+/// @param order Borrowed order for this call.
+/// @return Number of entries placed in identifier order.
 u32 sorted_players(u32* order) {
     u32 count = 0;
     for (u32 i = 0; i < sdk_player_count && count < kMostPlayers; ++i) {
@@ -429,6 +556,14 @@ u32 sorted_players(u32* order) {
 // A copy the track keeps of a player that is not its own: its save's bytes (into out, count
 // 0 for none) and its words. False when there is no such copy, or no whole one could be had
 // (a menu build changing the slot throughout).
+/// @brief A copy the track keeps of a player that is not its own: its save's bytes (into out, count 0 for
+///     none) and its words.
+/// @param track Zero-based stock track index.
+/// @param p Read-only player borrowed for this call.
+/// @param count Number of valid elements.
+/// @param has_words An input record supplied a payload.
+/// @param words Contiguous words in firmware order.
+/// @return Whether the kept copy check succeeded.
 bool kept_copy(u32 track, const Player* p, u32& count, bool& has_words, i32* words) {
     const volatile u32* writing = &player_life(player_track_slot(track))->writing;
     OPXY_PROJECT_EXTRA_PREPARE(p, track);
@@ -455,6 +590,12 @@ bool kept_copy(u32 track, const Player* p, u32& count, bool& has_words, i32* wor
 
 // The kept object, measured (file null) or written within `room`: its bytes (written, the
 // section's opening too). Writing opens the section first when it writes anything (`opened`).
+/// @brief The kept object, measured (file null) or written within room: its bytes (written, the section's
+///     opening too).
+/// @param file Open stream owned by the caller.
+/// @param room Maximum writable extent remaining.
+/// @param opened Borrowed opened for this call.
+/// @return Number of serialized bytes, including in sizing mode.
 u32 kept_object(void* file, u32 room, bool& opened) {
     u32 order[kMostPlayers];
     const u32 players = sorted_players(order);
@@ -515,7 +656,8 @@ u32 kept_object(void* file, u32 room, bool& opened) {
     return file ? w.total() : total;  // written: with the section's opening, when it opened it
 }
 
-// Any copy a track keeps of a player declaring projectState that is not its own.
+/// @brief Any copy a track keeps of a player declaring projectState that is not its own.
+/// @return Whether a track has serializable player data.
 bool any_kept() {
     for (u32 track = 0; track < kTracks; ++track)
         for (u32 i = 0; i < sdk_player_count; ++i) {
@@ -530,13 +672,24 @@ bool any_kept() {
 }}}
 
 namespace pp = opxy::platform::player_project;
+/// Local name for `__UINT32_TYPE__` in project-scoped player storage.
 using opxy::u32;
 using opxy::platform::Player;
+/// Total track slots in the active profile.
 using opxy::platform::kTracks;
+/// Binding between a firmware location and a runtime slot.
 using opxy::platform::Address;
+/// @brief Resolve player state for project-scoped player storage.
+/// @param object Borrowed object supplied by the current stock callback.
+/// @return Pointer into the storage used for project-scoped player storage.
 using opxy::platform::player_state;
+/// @brief Resolve player owned for project-scoped player storage.
+/// @param type Firmware type discriminator.
+/// @return Pointer into the storage used for project-scoped player storage.
 using opxy::platform::player_owned;
 
+/// @brief Measure the buffer needed to encode the current selection (player state).
+/// @return Byte count for the selected storage layout.
 u32 sdk_player_project_size() {
     sdk_machine_tables();
     u32 tracks = 0, entries = 0;  // each track to write, and its entry's bytes
@@ -581,8 +734,10 @@ u32 sdk_player_project_size() {
     return size;
 }
 
-// After size() and open-xy.locks: the kept object's bytes within `room`, which the next
-// write() never exceeds (0 when size() answered 0: no section to hold them).
+/// @brief After size() and open-xy.locks: the kept object's bytes within room, which the next write() never
+///     exceeds (0 when size() answered 0: no section to hold them).
+/// @param room Maximum writable extent remaining.
+/// @return Byte count for the selected storage layout.
 u32 sdk_player_project_room(u32 room) {
     sdk_machine_tables();
     bool opened = false;
@@ -594,6 +749,10 @@ u32 sdk_player_project_room(u32 room) {
 // The section as size() and room() measured it: its bytes, or kWriteDropped when a kept copy
 // (one a build changed or made since room()) no longer fit the room room() was given. It may be
 // written again (a companion's fallback) until the next size().
+/// @brief The section as size() and room() measured it: its bytes, or kWriteDropped when a kept copy (one a
+///     build changed or made since room()) no longer fit the room room() was given.
+/// @param file Open stream owned by the caller.
+/// @return Value of `pp::kept_dropped ? kWriteDropped : kept + w.total()` on completion.
 u32 sdk_player_project_write(void* file) {
     sdk_machine_tables();
     bool opened = false;
@@ -635,6 +794,8 @@ u32 sdk_player_project_write(void* file) {
     return pp::kept_dropped ? kWriteDropped : kept + w.total();
 }
 
+/// @brief Process an externally stored portion of a large companion (player state).
+/// @param part Current section of a split project file.
 void sdk_player_project_part(u32 part) {
     if (part) {  // the kept object
         for (u32 track = 0; track < kTracks; ++track) pp::pool_used[track] = 0;
@@ -649,6 +810,7 @@ void sdk_player_project_part(u32 part) {
     pp::reading = kTracks;
 }
 
+/// @brief Start staging a new payload without disturbing the live state (player state).
 void sdk_player_project_begin() {
     sdk_player_project_part(0);
     sdk_player_project_part(1);
@@ -656,8 +818,11 @@ void sdk_player_project_begin() {
     pp::staged_project = 0;
 }
 
-// A kept copy of the player `id` on `track` (an empty ID: not a machine ID), whose state
-// and words follow, then end().
+/// @brief A kept copy of the player id on track (an empty ID: not a machine ID), whose state and words
+///     follow, then end().
+/// @param track Zero-based stock track index.
+/// @param id Identifier used to resolve the registered entry.
+/// @param length Extent of the current range.
 void sdk_player_project_kept(u32 track, const char* id, u32 length) {
     pp::reading = kTracks;
     pp::kept_reading = true;
@@ -686,12 +851,15 @@ void sdk_player_project_kept(u32 track, const char* id, u32 length) {
     }
 }
 
+/// @brief Identify the saved control words associated with the current pattern (player state).
 void sdk_player_project_words() {
     if (!pp::kept_reading) return;
     pp::kept_in_words = pp::kept_have_words = true;
     pp::kept_word_count = 0;
 }
 
+/// @brief Select the record associated with this saved identifier (player state).
+/// @param track Zero-based stock track index.
 void sdk_player_project_entry(u32 track) {
     pp::reading = track < kTracks ? track : kTracks;
     if (pp::reading == kTracks) return;
@@ -705,6 +873,9 @@ void sdk_player_project_entry(u32 track) {
 #endif
 }
 
+/// @brief Resolve the stable identifier before matching saved state (player state).
+/// @param id Identifier used to resolve the registered entry.
+/// @param length Extent of the current range.
 void sdk_player_project_id(const char* id, u32 length) {
     if (pp::reading == kTracks) return;
     pp::Entry& e = pp::entries[pp::reading];
@@ -721,6 +892,7 @@ void sdk_player_project_id(const char* id, u32 length) {
 #endif
 }
 
+/// @brief Borrow the retained storage for this saved instance (player state).
 void sdk_player_project_state() {
     if (pp::kept_reading) {
         pp::kept_in_words = false;
@@ -733,6 +905,8 @@ void sdk_player_project_state() {
     pp::entries[pp::reading].overflow = 0;
 }
 
+/// @brief Accept the next encoded byte within the declared capacity (player state).
+/// @param byte Single encoded byte.
 void sdk_player_project_byte(u32 byte) {
     if (pp::kept_reading) {
         if (pp::kept_in_words) {
@@ -760,8 +934,9 @@ void sdk_player_project_byte(u32 byte) {
     else e.overflow = 1;
 }
 
-// An entry is staged whole or not at all: a known player declaring projectState, and
-// 1..project_state_bytes bytes (or the more that player declares) read as valid base64.
+/// @brief An entry is staged whole or not at all: a known player declaring projectState, and
+///     1..project_state_bytes bytes (or the more that player declares) read as valid base64.
+/// @param ok Success indicator propagated to the caller.
 void sdk_player_project_end(u32 ok) {
     if (pp::kept_reading) {  // a kept copy: staged whole in its track's pool, or not at all
         pp::kept_reading = false;
@@ -831,6 +1006,9 @@ void sdk_player_project_end(u32 ok) {
     }
 }
 
+/// @brief Commit the validated payload after stock finishes loading (player state).
+/// @param project Current project binding, invalidated on project change.
+/// @param valid Success indicator propagated to the caller.
 void sdk_player_project_loaded(void* project, u32 valid) {
     if (valid) {
         pp::staged_project = static_cast<u32>(reinterpret_cast<Address>(project));
@@ -847,6 +1025,9 @@ void sdk_player_project_loaded(void* project, u32 valid) {
 // last kept bytes too. "For it" is the buffer the companion was read for still holding the
 // patterns read: a load stock refused after reading leaves the buffer to the next project
 // stock puts there, which pattern_hash tells apart.
+/// @brief As the published project's players are about to be removed: what was loaded for it waits for each
+///     track's next build; anything else is dropped, a previous project's pending and last kept bytes too.
+/// @param project Current project binding, invalidated on project change.
 void sdk_player_project_publish(u32 project) {
     const bool ours = project && project == pp::staged_project && pp::pattern_hash(pp::staged_buffer) == pp::staged_hash;
     for (u32 track = 0; track < kTracks; ++track) {
@@ -860,9 +1041,9 @@ void sdk_player_project_publish(u32 project) {
     pp::reading = kTracks;
 }
 
-// After the publication forgot every old copy: the published project's kept copies, each
-// as its player's load makes it from the saved bytes (on failure, a zeroed State, as a
-// build starts), and its words for the menu to give back.
+/// @brief After the publication forgot every old copy: the published project's kept copies, each as its
+///     player's load makes it from the saved bytes (on failure, a zeroed State, as a build starts), and its
+///     words for the menu to give back.
 void sdk_player_project_install() {
     if (!pp::kept_pending) return;
     pp::kept_pending = false;
@@ -901,6 +1082,10 @@ void sdk_player_project_install() {
     }
 }
 
+/// @brief Copy a retained payload into the newly active instance (player state).
+/// @param track Zero-based stock track index.
+/// @param type Firmware type discriminator.
+/// @param object Borrowed object supplied by the current stock callback.
 void sdk_player_project_restore(u32 track, u32 type, void* object) {
     if (track >= kTracks) return;
     pp::Entry& e = pp::entries[track];

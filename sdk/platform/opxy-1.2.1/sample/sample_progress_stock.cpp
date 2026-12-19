@@ -1,3 +1,5 @@
+/// @file
+
 // Stock OS 1.2.1 side of the analysis progress overlay: the GUI frame hook
 // and the stock popup it shares with other notifications. GUI role only; no
 // audio caller enters these. Device-only: the host fixture supplies doubles.
@@ -5,7 +7,10 @@
 #include "stock.hpp"
 
 extern "C" {
+/// @brief Service pending sample preparation and assignment notifications.
 void sdk_sample_gui_tick() __asm__("sdk_sample_gui_tick");
+/// @brief Refresh the preparation status while the sample page is visible.
+/// @return Return value preserved from the original frame handler.
 opxy::u32 sdk_sample_progress_frame(opxy::u32) __asm__("sdk_sample_progress_frame");
 int sdk_sample_progress_context() __asm__("sdk_sample_progress_context");
 int sdk_sample_popup_active() __asm__("sdk_sample_popup_active");
@@ -14,26 +19,38 @@ void sdk_sample_popup_publish(const char*, unsigned) __asm__("sdk_sample_popup_p
 }
 
 namespace {
+/// Local name for `__UINT32_TYPE__` in sample audition and loading feedback.
 using opxy::u32;
 using namespace opxy::platform;
+/// @brief Size of the payload in bytes.
+/// @param address Profile-specific location of the target.
+/// @return Pointer into the storage used for sample audition and loading feedback.
 const volatile unsigned char* bytes(u32 address) { return reinterpret_cast<const volatile unsigned char*>(address); }
-const u32 kPopupState = 0x840579dc;     // bytes: shown, persistent
-const u32 kPopupText = 0x84eb5bc4;      // stock string: +4 inline data or pointer, +20 size, +24 capacity
+/// Bytes: shown, persistent.
+const u32 kPopupState = 0x840579dc;
+/// Stock string: +4 inline data or pointer, +20 size, +24 capacity.
+const u32 kPopupText = 0x84eb5bc4;
 }
 
-// 8d51ea08: once per GUI frame, before stock draws it.
+/// @brief 8d51ea08: once per GUI frame, before stock draws it.
+/// @param frame Display or processing frame owned by the caller.
+/// @return Return value preserved from the original frame handler.
 u32 sdk_sample_progress_frame(u32 frame) {
     sdk_sample_gui_tick();
     return stock<u32(u32)>(0x8d5213f4)(frame);
 }
-// Only an analysis machine on the selected track, outside the sample browser, may notify.
+/// @brief Only an analysis machine on the selected track, outside the sample browser, may notify.
+/// @return Context used to associate the popup with its active sample.
 int sdk_sample_progress_context() {
     if (word(kScreen) == kSampleBrowserScreen) return 0;
     const u32 track = byte(kSelectedTrack);
     return track < kTracks && sample_analysis(track_engine(track));
 }
+/// @brief Check whether the current notification belongs to sample preparation.
+/// @return Whether the progress popup is currently visible.
 int sdk_sample_popup_active() { return stock<int()>(0x8d5492b0)(); }
-// A shared popup is ours only while it shows exactly our last text, transiently.
+/// @brief A shared popup is ours only while it shows exactly our last text, transiently.
+/// @return Whether the popup belongs to the supplied sample operation.
 int sdk_sample_popup_matches(const char* text, unsigned length) {
     const volatile unsigned char* state = bytes(kPopupState);
     if (state[0] != 1 || state[1] != 0) return 0;
@@ -46,7 +63,7 @@ int sdk_sample_popup_matches(const char* text, unsigned length) {
         if (current[i] != static_cast<unsigned char>(text[i])) return 0;
     return 1;
 }
-// Stock takes the duration as binary32 bits in its fourth argument; no floating point here.
+/// @brief Stock takes the duration as binary32 bits in its fourth argument; no floating point here.
 void sdk_sample_popup_publish(const char* text, unsigned seconds_bits) {
     stock<void(const char*, u32, u32, u32)>(0x8d549168)(text, 1, 0, seconds_bits);
 }

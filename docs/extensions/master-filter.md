@@ -1,5 +1,7 @@
 # Master processor extensions
 
+This platform extension is experimental. Check [the extension contract](../extensions.md) before relying on its hooks.
+
 An extension may replace the master EQ with one stereo processor. Stock EQ
 remains a choice in the shared stock `filter` selector, opened with
 Shift+M2 on MIX page 2. Left-encoder navigation and left/white click confirmation
@@ -23,7 +25,7 @@ resets the shown parameter to its declared default. Enum turns select one choice
 per detent. A project change resets alternate selection to its first positions.
 
 Export `opxy::extensions::<id>::hooks` and `opxy::extensions::<id>::processor`, an
-immutable `opxy::master::Processor` from `<opxy/master_processor.hpp>` (label: 1–15 bytes):
+immutable `opxy::master::Processor` from `<opxy/extension/master_processor.hpp>` (label: 1–15 bytes):
 
 | Callback | Audio-role contract |
 | --- | --- |
@@ -51,7 +53,7 @@ Both reset and processing must have bounded cost and use preallocated state.
 ## Display
 
 Use `display.h`, `display.cpp`, `DisplayState`, `display_reset` and `display`
-with the existing [`draw::Frame` and `draw::Input`](display.md). The normal display
+with the [display frame and input snapshot](../display.md). The normal display
 binding validates sizes and frame layout; the same retained renderer binds and
 applies paths, nodes, text and palettes for instruments and master processors.
 The master host loads the authored standalone 480×222 SVG in unregistered mode
@@ -59,7 +61,7 @@ The master host loads the authored standalone 480×222 SVG in unregistered mode
 
 Unlike a synth, this standalone screen does not contain the stock header
 template. To show control captions, author the optional header text leaves
-described in the shared [display contract](display.md#frame). The shared header
+described in the shared [display contract](../display.md#frame). The shared header
 adapter supplies declared labels and normalized amounts for the currently shown
 parameters, and applies `Frame.header` overrides for real units or enums. Artwork
 without these leaves remains full-screen, with no header inserted. The existing
@@ -75,17 +77,13 @@ instrument artwork, including at most four fractional digits and no exponents. E
 be unprefixed (`<svg>`, `<path>`); use the default SVG namespace, never
 `<ns0:svg>` or `<svg:path>`, which stock does not recognize.
 
-The optional shared GUI callback `display_parameter_reset(DisplayState&, u32)`
-receives an explicit reset of a declared parameter. It can start an animation
-from existing display state. It does not run on audio. Existing displays need not
-implement it, and `draw::Input` and the browser drawing ABI are unchanged.
 Display state resets on project activation; the next frame carries every slot
 and the parameter index shown at each encoder position.
 
 ## Projects and packaging
 
 The SDK saves processor identity and parameters in
-[`open-xy.master-filter`](projects.md#open-xymaster-filter), retaining the shared
+[`open-xy.master-filter`](../projects.md#open-xymaster-filter), retaining the shared
 streaming companion reader and machine remapping. State becomes active only at
 project publication. Missing/unusable state selects stock EQ and declared
 parameter defaults, preserving stock EQ's own values. Identity is resolved by
@@ -96,7 +94,7 @@ the current project; only the active processor's controls are persisted.
 
 The saved section name `open-xy.master-filter`, versions 1 and 2, and existing
 state IDs (including `dj`) are unchanged. For source compatibility, legacy
-`master_filter` manifests, `Filter` and `<opxy/master_filter.hpp>` still compile;
+`master_filter` manifests, `Filter` and `<opxy/extension/master_processor.hpp>` still compile;
 new extensions use the processor names above. Platform service and hook names
 retain their existing firmware identifiers.
 

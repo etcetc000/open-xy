@@ -1,4 +1,4 @@
-"""A track stage's audio snapshots (trackStage audio, SDK 1.27; docs/api.md#track-stage):
+"""A track stage's audio snapshots (trackStage audio, SDK 1.27; docs/machines/synth.md#track-stage):
 track_process takes the synth's AudioContext for its track, so the stage publishes to the
 synth's own screen as its voices do. A stage without it keeps its adapter's text."""
 from tooling import platform_files

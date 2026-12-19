@@ -1,3 +1,5 @@
+/// @file
+
 // fast_helpers (docs/cpu-capabilities.md): the device's memset and memcpy as
 // hand-written assembly. A build links this file as its `memory` unit in place of
 // memory.cpp only when the CPU extension's fast_helpers setting is 1; every other
@@ -23,6 +25,7 @@
 // P0-P2, LC0/LT0/LB0 and CC, all call-clobbered. (memory.cpp's compiled C uses
 // LC1; hand assembly that calls these inside an LC0 loop must save it.)
 // tests/test_runtime_helpers.py runs this assembly in an instruction model.
+/// @brief Resolve asm for bounded firmware storage operations.
 asm(R"(
     .pushsection .text
     .p2align 2

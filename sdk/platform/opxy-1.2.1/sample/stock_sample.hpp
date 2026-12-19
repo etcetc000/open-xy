@@ -1,3 +1,5 @@
+/// @file
+
 // Stock OS 1.2.1 sample layouts: the sample object the allocator publishes,
 // the pad record the GUI edits, the region record audio reads, and how the SDK
 // keeps machine settings in them. Every raw sample offset lives here.
@@ -8,8 +10,14 @@ namespace opxy { namespace platform {
 // Sample object fields read by stock render: +0 and +0x30 must be nonzero,
 // +8 signed 16-bit PCM, +0x30 frames (< 2^20), +0x38 rate, byte +0x3c layout.
 namespace sample_object {
-const u32 kData = 8, kFrames = 0x30, kRate = 0x38, kStereo = 0x3c;
+const u32 kData = 8, /**< Profile constant for data in sample voice playback. */
+    kFrames = 0x30, /**< Profile layout value for frames in sample voice playback. */
+    kRate = 0x38, /**< Profile layout value for rate in sample voice playback. */
+    kStereo = 0x3c; /**< Profile layout value for stereo in sample voice playback. */
 }
+/// @brief Call the firmware implementation of sample view through the current profile.
+/// @param opaque Borrowed opaque for this call.
+/// @return Computed sample view for this operation.
 inline SampleView stock_sample_view(const void* opaque) {
     SampleView view{nullptr, 0, 0, 1};
     const unsigned char* object = static_cast<const unsigned char*>(opaque);
@@ -24,63 +32,118 @@ inline SampleView stock_sample_view(const void* opaque) {
 // The most frames a file can load: the sample object's ceiling, which the
 // long_samples service raises stock's 882,000 to (tooling/stock_limits.py).
 // The bridge receives the count stock loaded, so it holds either way.
+/// The most frames a file can load: the sample object's ceiling, which the long_samples service raises
+///     stock's 882,000 to (tooling/stock_limits.py).
 const u32 kLoaderFrames = (1u << 20) - 1;
 
 // The 32-byte pad record the GUI edits (from stock 8d58926c): words, then bytes.
 namespace pad_record {
-const u32 kFrames = 0, kStart = 1, kEnd = 2;  // outer markers
-const u32 kLoopStart = 3, kLoopEnd = 4;       // inner loop markers
-const u32 kFade = 5;                          // stock fade word; carries SDK pad settings
-const u32 kRoot = 24, kMode = 27, kFine = 28, kLevel = 29, kFlags = 31;  // byte offsets; kLevel signed, -30..+20
-const u32 kModeBits = 63;                     // play mode in kMode; stock owns the top two bits
-const u32 kReverse = 1;                       // in kFlags
+const u32 kFrames = 0, /**< Profile constant for frames in sample voice playback. */
+    kStart = 1, /**< Profile constant for start in sample voice playback. */
+    kEnd = 2; /**< Profile constant for end in sample voice playback. */  // outer markers
+const u32 kLoopStart = 3, /**< Profile constant for loop start in sample voice playback. */
+    kLoopEnd = 4; /**< Profile constant for loop end in sample voice playback. */       // inner loop markers
+/// Stock fade word; carries SDK pad settings.
+const u32 kFade = 5;
+const u32 kRoot = 24, /**< Profile constant for root in sample voice playback. */
+    kMode = 27, /**< Profile constant for mode in sample voice playback. */
+    kFine = 28, /**< Profile constant for fine in sample voice playback. */
+    kLevel = 29, /**< Profile constant for level in sample voice playback. */
+    kFlags = 31; /**< Profile constant for flags in sample voice playback. */  // byte offsets; kLevel signed, -30..+20
+/// Play mode in kMode; stock owns the top two bits.
+const u32 kModeBits = 63;
+/// In kFlags.
+const u32 kReverse = 1;
 }
 // The 32-byte region record audio reads for the playing voice (words).
 namespace audio_region {
-const u32 kStart = 0, kLoopStart = 1, kLoopEnd = 2, kEnd = 3, kFlags = 4;
-const u32 kTuning = 5;  // inverse frequency, Q16
-const u32 kFade = 6;    // stock fade word; carries SDK pad settings
-const u32 kLevel = 7;   // unsigned Q27
-const u32 kReverse = 1, kOuterOnly = 4;  // in kFlags
+const u32 kStart = 0, /**< Profile constant for start in sample voice playback. */
+    kLoopStart = 1, /**< Profile constant for loop start in sample voice playback. */
+    kLoopEnd = 2, /**< Profile constant for loop end in sample voice playback. */
+    kEnd = 3, /**< Profile constant for end in sample voice playback. */
+    kFlags = 4; /**< Profile constant for flags in sample voice playback. */
+/// Inverse frequency, Q16.
+const u32 kTuning = 5;
+/// Stock fade word; carries SDK pad settings.
+const u32 kFade = 6;
+/// Unsigned Q27.
+const u32 kLevel = 7;
+const u32 kReverse = 1, /**< Profile constant for reverse in sample voice playback. */
+    kOuterOnly = 4; /**< Profile constant for outer only in sample voice playback. */  // in kFlags
 }
 static_assert(pad_record::kFade * 4 + 4 <= pad_record::kRoot && pad_record::kFlags < 32 &&
               audio_region::kLevel < 8, "Stock sample records are 32 bytes, words before bytes");
 
+/// @brief Resolve pad word for sample voice playback.
+/// @param raw Representation supplied by the stock adapter.
+/// @param index Zero-based position in the selected table.
+/// @return Pad word in the representation used by sample voice playback.
 inline u32 pad_word(const void* raw, u32 index) { return static_cast<const u32*>(raw)[index]; }
+/// @brief Resolve pad byte for sample voice playback.
+/// @param raw Representation supplied by the stock adapter.
+/// @param offset Displacement relative to the supplied base.
+/// @return Computed unsigned char for this operation.
 inline unsigned char pad_byte(const void* raw, u32 offset) { return static_cast<const unsigned char*>(raw)[offset]; }
 
-// Pad settings as a tagged, float-round-trippable payload in the stock
-// nonnegative fade word: stock converts it through binary32 on project save.
-struct SavedSettings { PadSettings value; bool saved; };
+/// Pad settings as a tagged, float-round-trippable payload in the stock nonnegative fade word: stock
+///     converts it through binary32 on project save.
+struct SavedSettings {
+    PadSettings value; /**< Word associated with the selected slot. */
+    bool saved; /**< State preserved across replacement of the active selection. */
+};
+/// @brief Resolve sample settings for sample voice playback.
+/// @param word 32-bit field in firmware order.
+/// @return Computed saved settings for this operation.
 inline SavedSettings sample_settings(u32 word) {
     const bool legacy = (word & 0xff80007fu) == 0x5a800000u;
     const bool extended = (word & 0xfe00007fu) == 0x5c000000u;
     return SavedSettings{legacy ? (word >> 7) & 65535u : extended ? (word >> 7) & 262143u : 0,
                          legacy || extended};
 }
+/// @brief Resolve sample store settings for sample voice playback.
+/// @param value Source value in the caller's representation.
+/// @return Sample store settings in the representation used by sample voice playback.
 inline u32 sample_store_settings(PadSettings value) {
     // Retain the original representation for existing 16-bit machines. Both
     // tags are positive integers with seven zero low bits: binary32 is exact.
     return value <= 65535u ? 0x5a800000u | (value << 7) :
                             0x5c000000u | ((value & 262143u) << 7);
 }
+/// @brief Resolve saved settings for sample voice playback.
+/// @param raw Representation supplied by the stock adapter.
+/// @return Computed saved settings for this operation.
 inline SavedSettings saved_settings(const void* raw) { return sample_settings(pad_word(raw, pad_record::kFade)); }
+/// @brief Handle store pad settings during sample voice playback.
+/// @param raw Representation supplied by the stock adapter.
+/// @param value Source value in the caller's representation.
 inline void store_pad_settings(void* raw, PadSettings value) {
     static_cast<u32*>(raw)[pad_record::kFade] = sample_store_settings(value);
 }
 // Keep only pad controls across a file replacement. The new initializer still
 // owns duration, outer/inner trims, canonical key and serialized settings.
+/// Keep only pad controls across a file replacement.
 struct SampleReplacement {
+    /// Configuration retained for the current selection.
     u32 settings;
-    unsigned char root, fine, level, reverse;
+    unsigned char root, /**< Reference key of the sample. */
+        fine, /**< Fine pitch adjustment relative to the root. */
+        level, /**< Gain word in the current rendering stage. */
+        reverse; /**< Read toward lower source indices when set. */
+    /// Whether the source is bound to a key.
     bool assigned;
 };
+/// @brief Resolve sample replacement for sample voice playback.
+/// @param raw Representation supplied by the stock adapter.
+/// @return Computed sample replacement for this operation.
 inline SampleReplacement sample_replacement(const void* raw) {
     using namespace pad_record;
     if (!raw || static_cast<i32>(pad_word(raw, kFrames)) <= 0) return SampleReplacement{};
     return SampleReplacement{pad_word(raw, kFade), pad_byte(raw, kRoot), pad_byte(raw, kFine), pad_byte(raw, kLevel),
                              static_cast<unsigned char>(pad_byte(raw, kFlags) & kReverse), true};
 }
+/// @brief Handle sample restore replacement during sample voice playback.
+/// @param raw Representation supplied by the stock adapter.
+/// @param prior Read-only sample replacement borrowed for this call.
 inline void sample_restore_replacement(void* raw, const SampleReplacement& prior) {
     using namespace pad_record;
     if (!raw || !prior.assigned) return;
@@ -90,10 +153,13 @@ inline void sample_restore_replacement(void* raw, const SampleReplacement& prior
     bytes[kLevel] = prior.level;
     bytes[kFlags] = static_cast<unsigned char>((bytes[kFlags] & ~kReverse) | prior.reverse);
 }
-// Stock tunes a pad by its root as MIDI cents: middle C (6000) plays the sample
-// unchanged, so SampleRegion::pitch_cents is 6000 minus the root.
+/// Stock tunes a pad by its root as MIDI cents: middle C (6000) plays the sample unchanged, so
+///     SampleRegion::pitch_cents is 6000 minus the root.
 const i32 kNeutralRootCents = 6000;
-// floor(base * (1 + fraction/2^24)), using bounded 12-bit limbs.
+/// @brief Floor(base * (1 + fraction/2^24)), using bounded 12-bit limbs.
+/// @param base Origin for relative offsets.
+/// @param fraction Fractional part of the fixed-point position.
+/// @return Sample detune factor in the representation used by sample voice playback.
 inline u32 sample_detune_factor(u32 base, u32 fraction) {
     const u32 mid = ((base >> 12) & 4095u) * fraction, low = (base & 4095u) * fraction;
     return base + (base >> 24) * fraction + (mid >> 12) + (low >> 24) +
@@ -101,6 +167,9 @@ inline u32 sample_detune_factor(u32 base, u32 fraction) {
 }
 // Stock tuning arrives as inverse-frequency Q16. Decode nearest MIDI cent
 // only when it changes; no logarithm or floating point in the audio callback.
+/// @brief Stock tuning arrives as inverse-frequency Q16.
+/// @param factor Multiplier in the calling routine's fixed-point scale.
+/// @return Sample root cents in the representation used by sample voice playback.
 static inline i32 sample_root_cents(u32 factor) {
     static const u32 roots[] = {
         353499105u, 333658725u, 314931900u, 297256130u, 280572426u, 264825105u, 249961614u, 235932347u,
@@ -154,14 +223,25 @@ static inline i32 sample_root_cents(u32 factor) {
     return static_cast<i32>(note * 100 - lo);
 }
 
+/// @brief Resolve sample pitch cents for sample voice playback.
+/// @param factor Multiplier in the calling routine's fixed-point scale.
+/// @return The encoded result `kNeutralRootCents - sample_root_cents(factor)`.
 inline i32 sample_pitch_cents(u32 factor) { return kNeutralRootCents - sample_root_cents(factor); }
 
+/// @brief Resolve sample marker for sample voice playback.
+/// @param value Source value in the caller's representation.
+/// @param frames Frame count, independent of channel count.
+/// @return Sample marker in the representation used by sample voice playback.
 inline u32 sample_marker(i32 value, u32 frames) {
     return value < 0 ? 0 : static_cast<u32>(value) > frames ? frames : static_cast<u32>(value);
 }
 // IEEE single-precision bits of value / 2^31, rounded, without floating-point
 // helpers (the module links none); 0x7fffffff is exactly 1.0, as stock's own
 // conversion treats full scale. Adding the round bit carries into the exponent.
+/// @brief IEEE single-precision bits of value / 2^31, rounded, without floating-point helpers (the module
+///     links none); 0x7fffffff is exactly 1.0, as stock's own conversion treats full scale.
+/// @param value Source value in the caller's representation.
+/// @return Q31 float bits with an explicit zero fallback.
 inline u32 q31_float_bits(u32 value) {
     if (value >= 0x7fffffffu) return 0x3f800000u;
     if (!value) return 0;
@@ -173,6 +253,9 @@ inline u32 q31_float_bits(u32 value) {
 // record's level byte holds the gain control's signed steps (SampleOverview.gain),
 // not the audio's Q27 level, so its level here is unity; an empty pad has
 // neutral tuning.
+/// @brief GUI records and audio records order their markers differently.
+/// @param raw Representation supplied by the stock adapter.
+/// @return Computed sample region for this operation.
 inline SampleRegion sample_gui_region(const void* raw) {
     using namespace pad_record;
     const i32* words = static_cast<const i32*>(raw);
@@ -185,6 +268,9 @@ inline SampleRegion sample_gui_region(const void* raw) {
 }
 // Persist pad pitch in stock's root/fine fields, leaving all other metadata
 // intact. Audio decodes inverse tuning as root * 100 - signed fine cents.
+/// @brief Persist pad pitch in stock's root/fine fields, leaving all other metadata intact.
+/// @param raw Representation supplied by the stock adapter.
+/// @param cents Signed pitch displacement in hundredths of a semitone.
 inline void sample_gui_pitch(void* raw, i32 cents) {
     if (cents < -1200) cents = -1200;
     if (cents > 1200) cents = 1200;
@@ -193,13 +279,19 @@ inline void sample_gui_pitch(void* raw, i32 cents) {
     bytes[pad_record::kRoot] = static_cast<unsigned char>(root);
     bytes[pad_record::kFine] = static_cast<unsigned char>(root * 100 - (kNeutralRootCents - cents));
 }
-// Stock note-start (8d51ab30 / 8d51ac8c): parameter 52 spans -36..36.
+/// @brief Stock note-start (8d51ab30 / 8d51ac8c): parameter 52 spans -36..36.
+/// @param value Source value in the caller's representation.
+/// @return Sample track transpose in the representation used by sample voice playback.
 inline i32 sample_track_transpose(i32 value) {
     if (value < 0) value = 0;
     return i32(((u32(value) >> 8) * 73u) >> 23) - 36;
 }
 // Same 24-pad map as stock 8d5b8688, using an already-published octave.
 // This arithmetic helper is safe in audio: it does not access GUI projects.
+/// @brief Same 24-pad map as stock 8d5b8688, using an already-published octave.
+/// @param key Key associated with the event.
+/// @param octave Keyboard transposition in octaves.
+/// @return Key selected for this operation.
 inline u32 sample_drum_key(u32 key, i32 octave) {
     // Stock's signed (key + 19 + 12 * (octave % 2)) % 24, written unsigned: octave % 2
     // is -1, 0 or 1, so the sum is key + 7 + 12 * (octave % 2 + 1), never negative.
@@ -209,6 +301,12 @@ inline u32 sample_drum_key(u32 key, i32 octave) {
     const u32 x = key + 7u + 12u * static_cast<u32>(octave % 2 + 1);
     return 53u + x % 24u;
 }
+/// @brief Resolve sample region for sample voice playback.
+/// @param words Contiguous words in firmware order.
+/// @param frames Frame count, independent of channel count.
+/// @param pitch_cents Signed pitch displacement in hundredths of a semitone.
+/// @param outer_only Enable the outer only path for this call.
+/// @return Computed sample region for this operation.
 inline SampleRegion sample_region(const i32* words, u32 frames, i32 pitch_cents, bool outer_only = false) {
     using namespace audio_region;
     SampleRegion result{0, frames, sample_unity_level, false, pitch_cents, frames, frames};

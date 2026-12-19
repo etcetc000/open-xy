@@ -1,8 +1,11 @@
+/// @file
+
 #include "live_input_transport.hpp"
 #include "stock.hpp"
 #include <opxy/audio.hpp>
 #include <opxy/q31.hpp>
 
+/// @brief Forward audio-side activity for the input overlay.
 void sdk_input_monitor_audio() {
     using namespace opxy;
     using namespace opxy::platform;

@@ -1,3 +1,5 @@
+/// @file
+
 // GUI role. 8c0b147a calls the stock per-key editor with the selected/held key,
 // control index and encoder event. Keep publication on stock's existing route.
 #include "drum_values.hpp"
@@ -7,6 +9,12 @@
 #include "drum_model_edit.hpp"
 #endif
 
+/// @brief Apply a pad edit to the currently active kit.
+/// @param key Key associated with the event.
+/// @param control Physical or mapped control being edited.
+/// @param event Incoming event borrowed until return.
+/// @param fine Fine pitch adjustment relative to the root key.
+/// @return Value of `0` on completion.
 opxy::u32 sdk_drum_edit(opxy::u32 key, opxy::u32 control, const opxy::u32* event, opxy::u32 fine) {
     using namespace opxy;
     using namespace opxy::platform;
@@ -124,7 +132,7 @@ opxy::u32 sdk_drum_edit(opxy::u32 key, opxy::u32 control, const opxy::u32* event
         return 0;
 #if OPXY_MODEL_EDIT
     } else if (const DrumModelEdit* across = drum_model_edit(*machine)) {
-        // A modelEdit kit (SDK 1.25): its editor answers a turn of an available
+        // A modelEdit kit: its editor answers a turn of an available
         // control with the key's model and that control's value, so the turn may
         // move the key to another model (drum_model_edit.hpp). Event word two is
         // the turn's speed, as for parameterEdit below.
@@ -186,6 +194,10 @@ opxy::u32 sdk_drum_edit(opxy::u32 key, opxy::u32 control, const opxy::u32* event
 // level, pad controls and sends the preset was saved with. Projects load
 // through deserialize, never here, so their keys keep reading as saved. Here,
 // in a unit of the drums service, which alone patches those calls.
+/// @brief Restore the kit's pad settings from a preset.
+/// @param preset Selection whose saved defaults are being applied.
+/// @param flag Bit or state controlling this operation.
+/// @return Value of `result` on completion.
 opxy::u32 sdk_drum_preset_load(opxy::u32 preset, opxy::u32 flag) {
     using namespace opxy::platform;
     const opxy::u32 result = stock<opxy::u32(opxy::u32, opxy::u32)>(0x8d4e35a8)(preset, flag);
@@ -193,7 +205,7 @@ opxy::u32 sdk_drum_preset_load(opxy::u32 preset, opxy::u32 flag) {
     if (track >= kTracks) return result;
     const Address pattern = stock<Address(opxy::u32)>(0x8d587708)(track);
     const DrumMachine* machine = pattern ? sdk_drum_machine(*at<const volatile opxy::u32>(pattern + kDrumPatternMachine)) : nullptr;
-    // Not a kit: a synth's Shift row (SDK 1.13) comes back from the first pad record.
+    // Not a kit: a synth's Shift row comes back from the first pad record.
     if (!machine) sdk_synth_shift_import(track);
     if (!machine || !machine->pad_mix) return result;
     for (opxy::u32 k = 0; k < kDrumPatternPads; ++k)
@@ -209,6 +221,11 @@ opxy::u32 sdk_drum_preset_load(opxy::u32 preset, opxy::u32 flag) {
 // and up never reach the pad word on any firmware: older firmware plays the
 // codes the word keeps, each amount's nearest step. Stock writes random only for
 // a nonzero word (8d4e7322), which a set-up key's always is.
+/// @brief 8d4e73ac: the preset writer's call of random's converter 8d4e3ece, word >>> 16 (a positive int
+///     below 2^15 on every key the SDK set up), for the record at P4.
+/// @param word 32-bit field in firmware order.
+/// @param record Current registration or serialized entry.
+/// @return Value of `random` on completion.
 opxy::i32 sdk_drum_export_random(const opxy::i32* word, const unsigned char* record) {
     using namespace opxy::platform;
     const opxy::i32 random = *word >> 16;
@@ -230,6 +247,12 @@ opxy::i32 sdk_drum_export_random(const opxy::i32* word, const unsigned char* rec
 // without them (any before SDK 1.15, or stock's) leaves both 0, as the reader
 // cleared them (8d4e47b2). They read as amounts only on a key the kit sets up
 // whose word keeps each one's code (drum_send_stored).
+/// @brief 8d4e3b9a: preset import's call of random's converter 8d4e3558(value), whose result stock stores as
+///     the pad word (P5 + 0x10 at 8d4e3b9e; P5 is the preset object's pad record + 4, which import later
+///     copies over the pattern's whole, 8d4e3690).
+/// @param value Source value in the caller's representation.
+/// @param record_4 Byte range for record 4.
+/// @return Value of `word` on completion.
 opxy::i32 sdk_drum_import_random(const void* value, unsigned char* record_4) {
     using namespace opxy::platform;
     const opxy::i32 word = stock<opxy::i32(const void*)>(0x8d4e3558)(value);
@@ -250,14 +273,23 @@ opxy::i32 sdk_drum_import_random(const void* value, unsigned char* record_4) {
 // screen shows, as it moves, never one the sequencer just played; a pad held
 // or Shift-selected stays stock's. Any other track keeps stock's answer. Here,
 // in a unit of the drums service, which alone patches those calls.
+/// @brief Check the owned kit condition for per-hit drum synthesis.
+/// @param track Zero-based stock track index.
+/// @return Whether the owned kit check succeeded.
 static bool owned_kit(opxy::u32 track) {
     using namespace opxy::platform;
     return track < kTracks && sdk_drum_machine(track_engine(track));
 }
+/// @brief Find the pad selection outside a held-step edit.
+/// @param track Zero-based stock track index.
+/// @return Key selected for this operation.
 opxy::u32 sdk_drum_unheld_key(opxy::u32 track) {
     using namespace opxy::platform;
     return owned_kit(track) ? drum_selected_key(track) : drum_played_key(track);
 }
+/// @brief Remember the selected pad across a held-key edit.
+/// @param track Zero-based stock track index.
+/// @return Key selected for this operation.
 opxy::u32 sdk_drum_latch_key(opxy::u32 track) {
     using namespace opxy::platform;
     return owned_kit(track) ? 0xffffffffu : drum_played_key(track);
@@ -267,6 +299,10 @@ opxy::u32 sdk_drum_latch_key(opxy::u32 track) {
 // selected track's engine (8d58781c) and takes Drumline's branch for 4
 // (8c0b5430), its synth branch for anything else. An owned kit answers as
 // Drumline, as its editor's checks do, so it takes the drum branch.
+/// @brief 8c0b5314: the track menu's scramble (hold the track key, 8c0b52fc) asks the selected track's
+///     engine (8d58781c) and takes Drumline's branch for 4 (8c0b5430), its synth branch for anything else.
+/// @param track Zero-based stock track index.
+/// @return Layout identifier for this selection.
 opxy::u32 sdk_scramble_engine(opxy::u32 track) {
     return sdk_drum_alias(opxy::platform::stock<opxy::u32(opxy::u32)>(0x8d58781c)(track));
 }
@@ -278,6 +314,14 @@ opxy::u32 sdk_scramble_engine(opxy::u32 track) {
 // the kit had not set up is set up as its first edit would be (sdk_drum_edit), so it
 // sounds as before apart from the scramble. `seed` is the xorshift state. False when
 // the key has no record.
+/// @brief Check the scramble key condition for per-hit drum synthesis.
+/// @param machine Read-only drum machine borrowed for this call.
+/// @param codec Read-only drum codec borrowed for this call.
+/// @param track Zero-based stock track index.
+/// @param key Key associated with the event.
+/// @param seed Borrowed seed for this call.
+/// @param keep_model Enable the keep model path for this call.
+/// @return Key selected for this operation.
 static bool scramble_key(const opxy::platform::DrumMachine& machine, const opxy::platform::DrumCodec& codec,
                          opxy::u32 track, opxy::u32 key, opxy::u32& seed, bool keep_model = false) {
     using namespace opxy;
@@ -318,7 +362,8 @@ static bool scramble_key(const opxy::platform::DrumMachine& machine, const opxy:
     stock<void(u32)>(0x8d4d5f18)(key);
     return true;
 }
-// Stock's own generator seeds a scramble, so each one differs.
+/// @brief Stock's own generator seeds a scramble, so each one differs.
+/// @return Scramble seed in the representation used by per-hit drum synthesis.
 static opxy::u32 scramble_seed() {
     return static_cast<opxy::u32>(opxy::platform::stock<opxy::i32(opxy::u32, opxy::u32)>(0x8c0b5230)(0, 0)) | 1u;
 }
@@ -327,6 +372,7 @@ static opxy::u32 scramble_seed() {
 // 24 pads' instrument type and settings, keeping its choke group, publishes
 // each pad (8d4d5f18) and then the change (8d585ee8). On an owned kit each key
 // is re-rolled as scramble_key does. Other tracks keep stock's.
+/// @brief 8c0b5430: the drum branch's one call.
 void sdk_drum_scramble() {
     using namespace opxy;
     using namespace opxy::platform;
@@ -353,6 +399,9 @@ void sdk_drum_scramble() {
 // 8c0b20a2: 8c0b2068's query of the track's engine, which picks the page whose
 // held-pad menu it shows: Drumline's for 4, the drum sampler's otherwise. An owned kit
 // answers 4, so the drum sampler's page is never touched for one.
+/// @brief Held-pad actions.
+/// @param track Zero-based stock track index.
+/// @return Layout identifier for this selection.
 opxy::u32 sdk_drum_held_pad_engine(opxy::u32 track) {
     using namespace opxy::platform;
     const opxy::u32 id = track_engine(track);
@@ -363,6 +412,8 @@ opxy::u32 sdk_drum_held_pad_engine(opxy::u32 track) {
 // an owned kit's track that key alone is re-rolled, its model kept (stock's re-rolls a
 // pad's parameters and keeps its type): every control the model uses, within the
 // kit's scramble range; elsewhere stock's.
+/// @brief 8c0b3170: M1's call of Drumline's one-pad scramble 8d4d60f4(key), the held key.
+/// @param key Key associated with the event.
 void sdk_drum_pad_scramble(opxy::u32 key) {
     using namespace opxy;
     using namespace opxy::platform;
@@ -382,6 +433,12 @@ void sdk_drum_pad_scramble(opxy::u32 key) {
 // stock's default choke group for the pad (0x8409fce0 + 4 * slot, as 8d5820a8 reads
 // it), every pad field neutral and its sends TRK (set up, with the amount bytes 0),
 // 0 dB and centred. True as stock's, for the audition that follows (8c0b32de).
+/// @brief 8c0b32d6: M4's call of Drumline's pad reset 8d582048(track, key), which writes stock's default kit
+///     entry for the pad (type, choke group, params, word, level) and centres its pan, then publishes it
+///     (8d585ee8, the builder 8d5ad660).
+/// @param track Zero-based stock track index.
+/// @param key Key associated with the event.
+/// @return Whether resetting the selected pad succeeded.
 opxy::u32 sdk_drum_pad_reset(opxy::u32 track, opxy::u32 key) {
     using namespace opxy;
     using namespace opxy::platform;
@@ -412,6 +469,9 @@ opxy::u32 sdk_drum_pad_reset(opxy::u32 track, opxy::u32 key) {
 // Shift and a pad move the Shift row and the encoders to that pad, as on Drumline;
 // before, only a plain pad press held one (8c0b2ff4), and a Shift press left the last
 // one held until a track or page change cleared it. The rest is stock's.
+/// @brief Resolve the pad addressed by the current Shift edit.
+/// @param code Firmware event or status code.
+/// @return Key selected for this operation.
 opxy::u32 sdk_drum_shift_pad(opxy::u32 code) {
     using namespace opxy;
     using namespace opxy::platform;

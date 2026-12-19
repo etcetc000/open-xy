@@ -1,4 +1,4 @@
-"""Upgrade machine definitions without rewriting contributor C++ or audio code."""
+"""Upgrade definitions and apply mechanical SDK edits. Review the diff before opting into v2."""
 import argparse
 import difflib
 import json
@@ -10,31 +10,57 @@ from tempfile import NamedTemporaryFile
 from . import definition_v2, definitions, parameters
 from .formats import require
 from .machines import tree
+from .migration_map import TABLE, rewrite
 
 CHECKS = {
     'enum buckets': r'>>\s*16.*>>\s*15|\bchoice\s*\(',
+    'digit formatters': r"'0'\s*\+",
+    'screen input': r'\b(?:AudioInput|TelemetryInput|EncoderInput|LevelInput|draw::Input|WithEncoderActivity|WithOutputLevels)\b',
     'numeric captions': r'%\s*10\b|\b(?:snprintf|sprintf)\s*\(',
     'note names': r'"C"\s*,\s*"C#"',
-    'hardware constants': r'\b44100\b|\btrack\s*<\s*8\b',
-    'DSP or math': r'\b(?:noise|sine|sin|exp2|xorshift)\w*\b',
-    'platform dependencies': r'(?:sdk/platform|/platform/|extern "C".*sdk_)',
+    'hardware constants': r'\b44100[uUlLfF]*\b|\btrack\s*<\s*8\b',
+    'DSP or math': r'\b(?:noise|sine|sin|exp2|xorshift|rand|lcg|prng|rng)\w*\b',
+    'platform dependencies': r'(?:sdk/platform|/platform/|opxy::(?:detail|platform)::|\b(?:sdk|opxy)_\w+\s*\()',
 }
 
 
-def report(root, definition):
+def sources(root, definition, apply):
     labels = {label for p in definition['parameters'] for label in [p['label'], *p['mapping'].get('labels', [])] if label}
     for file in tree(root):
-        if file.suffix not in ('.cpp', '.h', '.hpp', '.cc') or 'vendor' in file.relative_to(root).parts:
+        if file.suffix not in ('.cpp', '.h', '.hpp', '.cc', '.cxx', '.hxx') or any(
+                part.lower() in ('vendor', 'third_party', 'external') for part in file.relative_to(root).parts):
             continue
-        source = file.read_text(encoding='utf-8')
-        found = [name for name, pattern in CHECKS.items() if re.search(pattern, source)]
+        require(file.resolve() == file and file.is_file(), f'Refusing a redirected source {file}')
+        before = file.read_bytes()
+        source = before.decode('utf-8')
+        found = [name for name, pattern in CHECKS.items() if re.search(pattern, source, re.I)]
+        found.extend(f'{key} -> {target}' for key, target in TABLE['review'].items() if key in source)
         if len(set(re.findall(r'"([^"\n]+)"', source)) & labels) >= 2:
             found.append('repeated labels')
         if found:
             print(f'Review {file.relative_to(root)} for ' + ', '.join(found))
+        if apply:
+            after = rewrite(source).encode()
+            if before != after:
+                yield file, before, after
 
 
-def migrate(root, dry_run, *, generate_only=False, against=None, suggestions=True):
+def replace(path, expected, data):
+    """Stage next to the source, preserving permissions and refusing stale inputs."""
+    temp = None
+    try:
+        with NamedTemporaryFile(dir=path.parent, delete=False) as f:
+            temp = Path(f.name)
+            f.write(data)
+        require(path.resolve() == path and path.read_bytes() == expected, f'{path.name} changed during migration')
+        temp.chmod(path.stat().st_mode)
+        temp.replace(path)
+    finally:
+        if temp:
+            temp.unlink(missing_ok=True)
+
+
+def migrate(root, dry_run, *, generate_only=False, against=None, suggestions=True, source_edits=False):
     root = Path(root).resolve()
     path = root / 'definition.json'
     require(path.resolve() == path, 'Refusing a redirected definition')
@@ -53,24 +79,31 @@ def migrate(root, dry_run, *, generate_only=False, against=None, suggestions=Tru
     if old['schema'] == 2 and not generate_only:
         new.setdefault('savedOrder', definition_v2.identity(checked))
     parameters.header(checked, kind)
-    if suggestions:
-        report(root, checked)
+    changes = list(sources(root, checked, source_edits)) if suggestions else []
     after = (json.dumps(new, indent=2, ensure_ascii=False) + '\n').encode() if new != raw and not generate_only else before
+    if before != after:
+        changes.append((path, before, after))
+    if dry_run or source_edits:
+        for file, original, revised in changes:
+            name = file.relative_to(root).as_posix()
+            print(''.join(difflib.unified_diff(original.decode().splitlines(True), revised.decode().splitlines(True),
+                                              'a/' + name, 'b/' + name)))
+    if source_edits:
+        print('Review callbacks and experimental features before selecting ^2.0 in machine.json. '
+              'DSP and math suggestions require manual review.')
     if dry_run:
-        print(''.join(difflib.unified_diff(before.decode().splitlines(True), after.decode().splitlines(True),
-                                          'definition.json', 'definition.json')), end='')
         print('Would generate .opxy/generated/' + parameters.include(checked))
         return
-    parameters.editor_copy(root, checked, kind)
-    if after != before:
-        with NamedTemporaryFile(dir=root, delete=False) as f:
-            temp = Path(f.name)
-            f.write(after)
-        try:
-            require(path.read_bytes() == before, 'Definition changed during migration')
-            temp.replace(path)
-        finally:
-            temp.unlink(missing_ok=True)
+    done = []
+    try:
+        for file, original, revised in changes:
+            replace(file, original, revised)
+            done.append((file, original, revised))
+        parameters.editor_copy(root, checked, kind)
+    except (OSError, ValueError):
+        for file, original, revised in reversed(done):
+            replace(file, revised, original)
+        raise
     print(f'{checked["id"]} generated .opxy/generated/' + parameters.include(checked))
 
 
@@ -84,7 +117,7 @@ def main(command, argv):
     args = parser.parse_args(argv)
     try:
         migrate(args.machine, args.dry_run, generate_only=getattr(args, 'action', '') == 'generate',
-                against=args.against, suggestions=command == 'migrate')
+                against=args.against, suggestions=command == 'migrate', source_edits=command == 'migrate')
     except (OSError, ValueError, KeyError, TypeError) as error:
         print(f'FAIL: {error}', file=sys.stderr)
         return 1

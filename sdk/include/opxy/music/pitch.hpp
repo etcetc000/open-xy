@@ -1,3 +1,4 @@
+/// @file
 #pragma once
 #include <opxy/detail/music/octave_q16.hpp>
 #include <opxy/core/Types.hpp>
@@ -5,6 +6,8 @@
 namespace opxy {
 // 2^(semitones / 12) in Q16 (65536 is 1.0), for -48..48 (held there): 4096 at -48, 1048576 at +48,
 // within one Q16 unit plus 1 part in 100,000.
+/// @param semitones Signed displacement in twelve-tone steps.
+/// @return Signed semitones to a Q16 playback multiplier.
 inline u32 tone_ratio_q16(i32 semitones)
 {
     if (semitones < -48) {

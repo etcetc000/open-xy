@@ -37,7 +37,7 @@ DEVICE_IDENTITY_INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]opxy/(?:v1/|system/
 RUNTIME = 'sdk/platform/common/extension/extension_runtime.hpp'
 SOURCE_SUFFIXES = ('.cpp', '.cc', '.h', '.hpp', '.inc')
 
-# Stock Drumline's second page (docs/drumline-page.md): 1-4 parameters packed into
+# Stock Drumline's second page (docs/extensions/drumline-page.md): 1-4 parameters packed into
 # 16 code bits of a pad's word +0x00; a send's choices are the SDK's per-key codes.
 DRUMLINE_PAGE_LABEL = 'Drumline page 2'
 DRUMLINE_SEND_CHOICES = ('TRK', '0', '17', '33', '50', '67', '83', '100')
@@ -299,7 +299,7 @@ def extension_at(folder):
     drumline_page = drumline_page_of(name, data['drumline_page']) if 'drumline_page' in data else None
     require(drumline_page is None or linked and re.search(r'\bdrumline_processor\b', (root / 'extension.cpp').read_text(encoding='utf-8')),
             f'{name}: a drumline_page extension exports opxy::extensions::{name}::drumline_processor from extension.cpp')
-    # Sample Studio (docs/sample-studio.md): the extension's editor and player on the SDK's library and
+    # Sample Studio (docs/extensions/sample-studio.md): the extension's editor and player on the SDK's library and
     # master-bus sites, with its own artwork; it takes no options yet.
     sample_studio = 'sample_studio' in data
     require(not sample_studio or data['sample_studio'] == {}, f'{name}: sample_studio takes no fields: {{}}')

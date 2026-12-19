@@ -1,30 +1,59 @@
+/// @file
+
 #include "master_processor.hpp"
 using namespace opxy;
 namespace opxy { namespace platform { namespace master_processor {
+/// State presented by the master filter controls.
 Menu menu = {};
-namespace { u32 pending_project; State pending_state; }
+namespace { u32 pending_project; /**< Project awaiting delivery to its owner. */
+State pending_state; /**< Latest complete state awaiting consumption. */
+}
+/// @brief Parameter descriptors in declaration order.
+/// @param count Number of valid elements.
+/// @param type Firmware type discriminator.
+/// @return Pointer into the storage used for master-bus processing.
 const Parameter* parameters(u32& count, u32 type) {
     const auto entry = registration(type);
     count = entry.parameter_count;
     return entry.parameters;
 }
+/// @brief Parameter descriptors in declaration order.
+/// @param count Number of valid elements.
+/// @return The encoded result `parameters(count, menu.type ? menu.type : 1)`.
 const Parameter* parameters(u32& count) { return parameters(count, menu.type ? menu.type : 1); }
+/// @brief Identity that must still match before reusing this record.
+/// @param type Firmware type discriminator.
+/// @return Pointer into the storage used for master-bus processing.
 const char* owner(u32 type) { const auto entry = registration(type); return entry.id ? entry.id : ""; }
+/// @brief Identity that must still match before reusing this record.
+/// @return The encoded result `owner(menu.type ? menu.type : 1)`.
 const char* owner() { return owner(menu.type ? menu.type : 1); }
+/// @brief Clear pending during master-bus processing.
 void clear_pending() { pending_project = 0; }
+/// @brief Selection observed by this update.
+/// @return Computed state for this operation.
 State current() {
     if (!menu.initialized) menu.reset();
     State state = {}; state.type = menu.type;
     for (u32 i=0;i<parameter_slots;++i) state.values[i]=menu.values[i];
     return state;
 }
+/// @brief Resolve defaults for master-bus processing.
+/// @param type Firmware type discriminator.
+/// @return Computed state for this operation.
 State defaults(u32 type) {
     State state = {}; state.type = type <= processor_count() ? type : 0;
     u32 count=0; const Parameter* p=parameters(count,state.type ? state.type : 1);
     for(u32 i=0;i<count;++i)state.values[i]=p[i].initial;
     return state;
 }
+/// @brief Handle loaded state during master-bus processing.
+/// @param project Current project binding, invalidated on project change.
+/// @param state Read-only state borrowed for this call.
 void loaded_state(u32 project,const State& state) {pending_project=project;pending_state=state;}
+/// @brief Restore state during master-bus processing.
+/// @param project Current project binding, invalidated on project change.
+/// @return Computed state for this operation.
 State restore_state(u32 project) {
     State state=project && project==pending_project ? pending_state : defaults();
     if(state.type>processor_count())state=defaults();

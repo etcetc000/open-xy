@@ -1,3 +1,5 @@
+/// @file
+
 // Extended drawing's retained renderer (docs/display.md#extended-drawing): applies an
 // extended frame (draw.hpp ExtendedFrame, RgbaFrame, GlyphFrame) to the artwork of a synth's, an
 // effect's or a drum kit's screen (extended_drawing.hpp) or a note player's own page
@@ -13,53 +15,92 @@ namespace opxy { namespace screen { namespace {
 // visibility byte its artwork gave it, the text leaves and their applied text,
 // the palette, the frame's elapsed time, each path's validated command vector
 // and last applied key (adapters.screen_bytes).
+/// Storage and dispatch for optional drawing features, kept separate from ordinary frames.
 template <u32 N, u32 T, u32 P, u32 Paths> struct ExtendedObject {
+    /// Origin for relative addressing.
     Base base;
+    /// Reference to nodes used by retained artwork rendering.
     PathNode* nodes[N];
+    /// Fixed storage for authored visibility in retained artwork rendering.
     u8 authored_visibility[N];
+    /// Reference to texts used by retained artwork rendering.
     Leaf* texts[T > 0 ? T : 1];
+    /// Mapping between visible controls and stored positions.
     char shown[T > 0 ? T : 1][draw::text_capacity];
+    /// Fixed storage for palette in retained artwork rendering.
     u32 palette[P > 0 ? P : 1];
+    /// Retained delta for retained artwork rendering.
     i32 delta;
+    /// Fixed storage for geometry in retained artwork rendering.
     u32 geometry[Paths > 0 ? Paths : 1];
+    /// Input identifiers in dispatch order.
     u32 keys[Paths > 0 ? Paths : 1];
 };
 // A glyph atlas's renderer object: the same, then the atlas (standard layout, as
 // OPXY_SCREEN checks). A frame without glyphs keeps ExtendedObject, its type and
 // its code unchanged.
+/// A glyph atlas's renderer object: the same, then the atlas (standard layout, as OPXY_SCREEN checks).
 template <u32 N, u32 T, u32 P, u32 Paths, u32 Glyphs, u32 Definitions> struct ExtendedGlyphObject {
+    /// Origin for relative addressing.
     Base base;
+    /// Reference to nodes used by retained artwork rendering.
     PathNode* nodes[N];
+    /// Fixed storage for authored visibility in retained artwork rendering.
     u8 authored_visibility[N];
+    /// Reference to texts used by retained artwork rendering.
     Leaf* texts[T > 0 ? T : 1];
+    /// Mapping between visible controls and stored positions.
     char shown[T > 0 ? T : 1][draw::text_capacity];
+    /// Fixed storage for palette in retained artwork rendering.
     u32 palette[P > 0 ? P : 1];
+    /// Retained delta for retained artwork rendering.
     i32 delta;
+    /// Fixed storage for geometry in retained artwork rendering.
     u32 geometry[Paths > 0 ? Paths : 1];
+    /// Input identifiers in dispatch order.
     u32 keys[Paths > 0 ? Paths : 1];
+    /// Retained glyph state for retained artwork rendering.
     glyph_detail::State<Glyphs, Definitions> glyph_state;
 };
+/// Storage and dispatch for optional drawing features, kept separate from ordinary frames.
 template <u32 N, u32 T, u32 P, u32 Paths, u32 Glyphs, u32 Definitions> struct ExtendedObjectOf {
+    /// Discriminator selecting the registered implementation.
     typedef ExtendedGlyphObject<N, T, P, Paths, Glyphs, Definitions> type;
 };
+/// Storage and dispatch for optional drawing features, kept separate from ordinary frames.
 template <u32 N, u32 T, u32 P, u32 Paths> struct ExtendedObjectOf<N, T, P, Paths, 0, 0> {
+    /// Discriminator selecting the registered implementation.
     typedef ExtendedObject<N, T, P, Paths> type;
 };
-// Stock path_draw reads this byte of a path leaf before it draws the path.
+/// Stock path_draw reads this byte of a path leaf before it draws the path.
 const u32 visibility_byte = 92;
 
+/// Storage and dispatch for optional drawing features, kept separate from ordinary frames.
 template <class Frame> struct ExtendedRetained {
-    enum { path_count = Frame::path_count, point_count = Frame::point_count, node_count = Frame::node_count,
-           text_count = Frame::text_count, palette_count = Frame::palette_count };
+    /// Select the @242074370113004120260127027017275227356221353053 policy for retained artwork rendering.
+    enum { path_count = Frame::path_count, /**< Number of mutable outlines reserved by the definition. */
+        point_count = Frame::point_count, /**< Points reserved per path. */
+        node_count = Frame::node_count, /**< Number of mutable artwork elements. */
+           text_count = Frame::text_count, /**< Available dynamic text leaves. */
+               palette_count = Frame::palette_count /**< Palette entries available to a shade selector. */
+           };
+    /// Native backing record specialized for the declared frame budget.
     typedef typename ExtendedObjectOf<node_count, text_count, palette_count, path_count, Frame::glyph_count,
                                       Frame::glyph_definition_count>::type Object;
 
+    /// @brief Resolve kind for retained artwork rendering.
+    /// @param path Storage path valid for this operation.
+    /// @return Computed path kind for this operation.
     static PathKind kind(u32 path) {
         return Frame::cubic ? cubic_curve : (Frame::segment_paths & (u32(1) << path)) ? separate_segments :
                (Frame::open_paths & (u32(1) << path)) ? open_polyline : closed_polyline;
     }
-    // The path's command vector begin while its command types are still the
-    // ones its artwork declared (initial: as authored, filling its reservation), or 0.
+    /// @brief The path's command vector begin while its command types are still the ones its artwork
+    ///     declared (initial: as authored, filling its reservation), or 0.
+    /// @param raw Representation supplied by the stock adapter.
+    /// @param path Storage path valid for this operation.
+    /// @param initial Starting value before edits.
+    /// @return Geometry with an explicit zero fallback.
     static u32 geometry(void* raw, u32 path, bool initial = false) {
         const PathNode* node = path_node(raw);
         if (!node) return 0;
@@ -82,6 +123,10 @@ template <class Frame> struct ExtendedRetained {
     // Copies a changed path's coordinates while its vector is still the one
     // validated at bind. Quadratic and counted paths also set their command
     // types and active end, within the reservation; nothing is reallocated.
+    /// @brief Copies a changed path's coordinates while its vector is still the one validated at bind.
+    /// @param o Live object used by retained artwork rendering.
+    /// @param frame Read-only frame borrowed for this call.
+    /// @param p Operand 3 in the stock calling convention.
     static void apply_path(Object* o, const Frame& frame, u32 p) {
         const typename Frame::path_type& path = frame.paths[p];
         if (path.key == o->keys[p]) return;
@@ -94,7 +139,11 @@ template <class Frame> struct ExtendedRetained {
         o->keys[p] = path.key;
     }
 
-    // A direct colour replaces the node's own paint record, never a shared one.
+    /// @brief A direct colour replaces the node's own paint record, never a shared one.
+    /// @param o Live object used by retained artwork rendering.
+    /// @param i Zero-based iteration position.
+    /// @param color Requested color in the renderer's representation.
+    /// @param mode Encoding or operating mode.
     static void apply_rgba(Object* o, u32 i, u32 color, draw::Paint mode) {
         PathNode* node = o->nodes[i];
         if (!node || !o->base.svg) return;
@@ -111,6 +160,10 @@ template <class Frame> struct ExtendedRetained {
         if (changed) invalidate(node);
     }
 
+    /// @brief Apply node during retained artwork rendering.
+    /// @param o Live object used by retained artwork rendering.
+    /// @param frame Read-only frame borrowed for this call.
+    /// @param i Zero-based iteration position.
     static void apply_node(Object* o, const Frame& frame, u32 i) {
         const typename Frame::node_type& node = frame.nodes[i];
         if (!o->nodes[i]) return;
@@ -124,6 +177,10 @@ template <class Frame> struct ExtendedRetained {
         set_words(&o->nodes[i]->leaf, at, value);
     }
 
+    /// @brief Apply text during retained artwork rendering.
+    /// @param o Live object used by retained artwork rendering.
+    /// @param frame Read-only frame borrowed for this call.
+    /// @param i Zero-based iteration position.
     static void apply_text(Object* o, const Frame& frame, u32 i) {
         const draw::Text& text = frame.texts[i];
         Leaf* leaf = o->texts[i];
@@ -139,8 +196,9 @@ template <class Frame> struct ExtendedRetained {
         set_text(leaf, shown);
     }
 
-    // Machine::ids names the nodes (the first are the mutable paths), then the text slots, then
-    // the palette entries.
+    /// @brief Machine::ids names the nodes (the first are the mutable paths), then the text slots, then the
+    ///     palette entries.
+    /// @param o Live object used by retained artwork rendering.
     template <class Machine> static void bind(Object* o) {
         for (u32 i = 0; i < node_count; ++i) {
             o->nodes[i] = path_node(find(&o->base, Machine::ids[i]));
@@ -158,7 +216,9 @@ template <class Frame> struct ExtendedRetained {
         }
         glyph_detail::Binder<Frame>::template init<Machine>(o);
     }
-    // The frame was validated by display_valid before this.
+    /// @brief The frame was validated by display_valid before this.
+    /// @param o Live object used by retained artwork rendering.
+    /// @param frame Read-only frame borrowed for this call.
     static void apply(Object* o, const Frame& frame) {
         if (!glyph_detail::Binder<Frame>::apply(o, frame)) return;
         for (u32 p = 0; p < path_count; ++p) apply_path(o, frame, p);

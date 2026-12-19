@@ -410,6 +410,8 @@ class LeftOutTests(unittest.TestCase):
     no code but the tests names them as files to read, except where listed here, in-process only."""
     READERS = {
         'tooling/cpu.py': 'a link printed in advice',
+        'vite.config.mjs': 'emits fresh Doxygen output at docs/api, never reads the Markdown guides',
+        'tooling/migration_map.py': 'guide generation runs separately, tests check the guide in process',
         'tools/os_port.py': 'scans docs for stock addresses; tests import it, never start it',
         'tooling/check_cache.py': 'names them to leave them out',
         'tooling/knowledge.py': 'native builds check code only, tests check evidence and docs in process',

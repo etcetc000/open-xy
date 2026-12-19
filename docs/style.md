@@ -98,3 +98,10 @@ Machine callbacks keep the names their adapters call (`render`, `process`,
 - Explain meaning, units, ranges and OP-XY context; don't restate the
   signature.
 - Comments say why; code says what.
+
+## Checking API comments
+
+Run `python sdk.py docs --strict` for the public reference and add
+`--internal` to include the platform. Use Doxygen 1.18.0. The release
+builder regenerates the public HTML in a clean directory. Keep machine
+examples in the [guides](api.md) and document constraints at the declaration.

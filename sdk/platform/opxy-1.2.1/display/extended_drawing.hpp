@@ -1,3 +1,5 @@
+/// @file
+
 // Extended drawing renderer (docs/display.md#extended-drawing): applies
 // an extended frame (draw.hpp ExtendedFrame, RgbaFrame, GlyphFrame) to a synth's,
 // an effect's or a drum kit's artwork. Only an extended display's generated
@@ -12,18 +14,25 @@
 #include "extended_retained.hpp"
 #include "../drum/kit_screen.hpp"
 
+/// @brief Establish the initial display snapshot after a page change.
+/// @return Activation token for distinguishing consecutive visits to a page.
 extern "C" opxy::u32 sdk_screen_activation(opxy::u32, opxy::u32) __asm__("sdk_screen_activation");
 
 namespace opxy { namespace screen { namespace {
-// One typed GUI state, input and frame; never accessed by audio callbacks.
+/// One typed GUI state, input and frame; never accessed by audio callbacks.
 binding::DisplayState extended_state;
+/// Identifies a new visit to the machine page.
 u32 extended_activation;
+/// Values supplied to the page for this repaint.
 binding::DisplayInput extended_input;
+/// Frame callback for the active display.
 binding::Frame extended_frame;
 
-// A whole-screen canvas has no stock title or value leaves: the page's
-// controls as refresh_controls reads them for a synth or an effect, without
-// writing any stock text.
+/// @brief A whole-screen canvas has no stock title or value leaves: the page's controls as refresh_controls
+///     reads them for a synth or an effect, without writing any stock text.
+/// @param o Live base used by retained artwork rendering.
+/// @param controls Live controls used by retained artwork rendering.
+/// @return False if `!o->svg` or a subsequent check fails.
 inline bool canvas_controls(Base* o, Controls& controls) {
     if (!o->svg) return false;
     controls.track = selected_track();
@@ -60,17 +69,28 @@ inline bool canvas_controls(Base* o, Controls& controls) {
 // and shown only while Shift is held, where the kit's Shift page names what Shift
 // chooses. Otherwise the bar is hidden and the eight texts are blank, written
 // after refresh_controls each frame. Other screens compile none of this.
+/// Kit controls overlaid on a full-canvas drum screen while editing.
 template <bool Kit> struct CanvasKitHeader {
+    /// @brief Establish the initial state for retained artwork rendering.
     static void clear() {}
+    /// @brief Establish the initial state for retained artwork rendering.
     static void init(Base*) {}
+    /// @brief Show the current record for retained artwork rendering.
     static void show(Base*, bool) {}
 };
-struct CanvasKitBar { PathNode* nodes[8]; u8 visibility[8]; };
+/// Kit controls overlaid on a full-canvas drum screen while editing.
+struct CanvasKitBar {
+    PathNode* nodes[8]; /**< Reference to nodes used by retained artwork rendering. */
+    u8 visibility[8]; /**< Fixed storage for visibility in retained artwork rendering. */
+};
+/// Retained canvas kit bar for retained artwork rendering.
 CanvasKitBar canvas_kit_bar;
+/// Kit controls overlaid on a full-canvas drum screen while editing.
 template <> struct CanvasKitHeader<true> {
-    // No bar until the artwork has loaded: nothing kept from an earlier one.
+    /// @brief No bar until the artwork has loaded: nothing kept from an earlier one.
     static void clear() { for (u32 i = 0; i < 8; ++i) canvas_kit_bar.nodes[i] = 0; }
-    // After bind_controls: the bar's eight blocks, hidden until Shift is held.
+    /// @brief After bind_controls: the bar's eight blocks, hidden until Shift is held.
+    /// @param o Live base used by retained artwork rendering.
     static void init(Base* o) {
         static const char* const ids[8] = {"bar_0", "bar_1", "bar_2", "bar_3", "bar_4", "bar_5", "bar_6", "bar_7"};
         CanvasKitBar& bar = canvas_kit_bar;
@@ -80,6 +100,9 @@ template <> struct CanvasKitHeader<true> {
         }
         show(o, false);
     }
+    /// @brief Show the current record for retained artwork rendering.
+    /// @param o Live base used by retained artwork rendering.
+    /// @param shifted Enable the shifted path for this call.
     static void show(Base* o, bool shifted) {
         CanvasKitBar& bar = canvas_kit_bar;
         for (u32 i = 0; i < 8; ++i)
@@ -96,17 +119,25 @@ template <> struct CanvasKitHeader<true> {
 // then its text slots, then its palette entries; glyph_ids[] each glyph
 // definition's two outlines; kit whether it is a drum kit's screen, with
 // played_pad, selected_key and kit_controls as screen_drawing.hpp's.
+/// Storage and dispatch for optional drawing features, kept separate from ordinary frames.
 template <class Machine> struct ExtendedDrawing {
+    /// Local name for `binding::Frame` in retained artwork rendering.
     typedef binding::Frame Frame;
+    /// Local name for `ExtendedRetained< Frame >` in retained artwork rendering.
     typedef ExtendedRetained<Frame> Renderer;
+    /// Stock object prefix used by the adapter. Field order is part of the ABI.
     typedef typename Renderer::Object Object;
     static_assert(sizeof(Machine::ids) / sizeof(Machine::ids[0]) ==
                   Frame::node_count + Frame::text_count + Frame::palette_count, "Drawing artwork IDs");
-    // A synth's or an effect's whole-screen canvas has no stock header; a kit's has
-    // the one it shows while Shift is held.
+    /// A synth's or an effect's whole-screen canvas has no stock header; a kit's has the one it shows while
+    ///     Shift is held.
     static const bool canvas = binding::full_canvas && !Machine::kit;
+    /// Local name for `CanvasKitHeader< binding::full_canvas &&Machine::kit >` in retained artwork
+    ///     rendering.
     typedef CanvasKitHeader<binding::full_canvas && Machine::kit> KitHeader;
 
+    /// @brief Establish the initial state for retained artwork rendering.
+    /// @param o Live object used by retained artwork rendering.
     static void init(Object* o) {
         clear(o);
         extended_activation = 0;
@@ -120,6 +151,9 @@ template <class Machine> struct ExtendedDrawing {
         KitHeader::init(&o->base);
     }
 
+    /// @brief Handle animate during retained artwork rendering.
+    /// @param o Live object used by retained artwork rendering.
+    /// @param controls Read-only controls borrowed for this call.
     static void animate(Object* o, const Controls& controls) {
         if (!controls.valid) return;
         const u32 activation = sdk_screen_activation(o->base.page, controls.track);
@@ -168,7 +202,9 @@ template <class Machine> struct ExtendedDrawing {
         if (!binding::full_canvas && !controls.choosing) apply_header(&o->base, extended_frame);
     }
 
-    // Incoming elapsed time is the dispatcher's, in Q10 seconds.
+    /// @brief Incoming elapsed time is the dispatcher's, in Q10 seconds.
+    /// @param o Live object used by retained artwork rendering.
+    /// @param elapsed Time since the previous update.
     static void frame(Object* o, i32 elapsed) {
         o->delta = elapsed;
         Controls controls;

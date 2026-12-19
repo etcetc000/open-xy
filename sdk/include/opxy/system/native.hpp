@@ -1,3 +1,4 @@
+/// @file
 #pragma once
 
 // SDK-owned platform boundary: a machine's own Blackfin routines (docs/api.md,
@@ -19,14 +20,18 @@
 namespace opxy {
 namespace native {
 namespace detail {
+/// Compile-time check that a native routine matches its declared C++ entry.
 template <typename Device, typename Reference> struct same_signature; // undefined: the types differ
+/// Compile-time check that a native routine matches its declared C++ entry.
 template <typename Function> struct same_signature<Function, Function> {
+    /// Function pointer available only when native and reference types match.
     typedef Function* pointer;
 };
 } // namespace detail
 } // namespace native
 } // namespace opxy
 
+/// Function pointer available only when native and reference types match.
 #define OPXY_NATIVE_POINTER(device, reference)                                                     \
     ::opxy::native::detail::same_signature<decltype(device), decltype(reference)>::pointer
 

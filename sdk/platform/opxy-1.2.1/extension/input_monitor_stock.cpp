@@ -1,32 +1,56 @@
+/// @file
+
 #include "live_input_transport.hpp"
 #include "stock_browser.hpp"
 #include "../../common/extension/extension_runtime.hpp"
+/// @brief Compute the packed width required by the external audio choices.
+/// @return Encoded input choices, zero if no controls are available.
 extern "C" opxy::u32 sdk_live_input_option_bits() __asm__("sdk_live_input_option_bits");
+/// @brief Call the firmware implementation of GUI role through the current profile.
+/// @return Stock GUI role in the representation used by live input monitoring.
 extern "C" opxy::u32 stock_gui_role() __asm__("stock_gui_role");
 
 namespace opxy { namespace platform { namespace input_monitor {
 namespace {
-const u32 kMonitorProject = 0x840a0524, kMonitorRecorder = 0x860c072c, kMonitorInputEnabled = 0x08023c48;
+const u32 kMonitorProject = 0x840a0524, /**< Stock address for monitor project in this firmware profile. */
+    kMonitorRecorder = 0x860c072c, /**< Stock address for monitor recorder in this firmware profile. */
+    kMonitorInputEnabled = 0x08023c48; /**< Stock address for monitor input enabled in this firmware profile. */
+/// Stock address for GUI parameters in this firmware profile.
 const u32 kGuiParameters = 0x86bd027c;
+/// Shared automatic read at the point of use by live input monitoring.
 volatile u32 automatic;
-bool owned, blocked, releasing, release_pending;
-u32 project, epoch;
+bool owned, /**< Tracks whether owned applies during live input monitoring. */
+    blocked, /**< Tracks whether blocked applies during live input monitoring. */
+    releasing, /**< Tracks whether releasing applies during live input monitoring. */
+    release_pending; /**< Tracks whether release pending applies during live input monitoring. */
+u32 project, /**< Opaque stock identity. Do not retain across project changes. */
+    epoch; /**< Generation checked across handoffs. */
+/// Deadline for releasing the monitor.
 extensions::Time release_at;
+/// Retained selector for live input monitoring.
 stock_browser::StockSelector<2> selector = {};
 
 // LIVE publication uses stock's existing parameter transport. Its stored
 // counterpart is never touched; republish after stock clears its live values.
+/// @brief LIVE publication uses stock's existing parameter transport.
+/// @param value Source value in the caller's representation.
 void publish(u32 value) {
     value |= sdk_live_input_option_bits();
     const u32 address = kGuiParameters + 0x4080 + (12 * 58 + word_index) * 4;
     if (word(address) != value)
         stock<void(u32,u32,u32,i32)>(0x8d5acea8)(kGuiParameters, 12, word_index, static_cast<i32>(value));
 }
+/// @brief Sentinel used to validate the record before use.
+/// @param enabled Whether this feature participates in the update.
+/// @return The encoded result `mark | (epoch << 1) | (enabled ? 1u : 0u)`.
 u32 marker(bool enabled) { return mark | (epoch << 1) | (enabled ? 1u : 0u); }
+/// @brief Handle status during live input monitoring.
+/// @param text Character input for this operation.
 void status(const char* text) {
     if (byte(kSelectedTrack) == 12 && word(kMonitorProject) && !word(kMonitorProject + 4) && byte(kMonitorInputEnabled))
         extension_notify(text);
 }
+/// @brief Release the current record for live input monitoring.
 void release() {
     if (owned && stock<u32()>(0x8d4db490)()) stock<void(u32)>(0x8d4db4a4)(0);
     if (owned) {
@@ -39,7 +63,10 @@ void release() {
     }
     owned = releasing = false;
 }
-// Own bounded, versioned preference; invalid/missing data means Off.
+/// @brief Own bounded, versioned preference; invalid/missing data means Off.
+/// @param write Cursor used for the next transfer.
+/// @param choice Index into the declared choices.
+/// @return False if `!id` or a subsequent check fails.
 bool preference(bool write, u32& choice) {
     const char* id = extensions_monitor_owner();
     if (!id) return false;
@@ -69,6 +96,8 @@ bool preference(bool write, u32& choice) {
     choice = bytes[5];
     return true;
 }
+/// @brief Current destination chosen by the GUI.
+/// @param choice Index into the declared choices.
 void selected(void*, u32 choice) {
     if (choice > 1 || choice == automatic) return;
     if (!preference(true, choice)) {
@@ -85,11 +114,14 @@ void selected(void*, u32 choice) {
 
 using namespace opxy;
 using namespace opxy::platform;
+/// @brief Prepare the monitor before its first GUI update.
 void sdk_input_monitor_startup() {
     if (!stock_gui_role() || !extensions_monitor_available()) return;
     u32 choice = 0;
     if (input_monitor::preference(false, choice)) input_monitor::automatic = choice;
 }
+/// @brief Report whether the input monitor owns the menu.
+/// @return False if `!extensions_monitor_available()` or a subsequent check fails.
 bool sdk_input_monitor_menu() {
     if (!extensions_monitor_available()) return false;
     const auto* text = extensions_monitor_text();
@@ -99,11 +131,19 @@ bool sdk_input_monitor_menu() {
     return true;
 }
 
+/// @brief Check whether Shift exposes monitor controls.
+/// @return True when Shift exposes monitor controls.
 bool sdk_input_monitor_shift_visible() {
     return extensions_monitor_available() && byte(kSelectedTrack) == 12 &&
         word(0x0801eae4) == 0 && shift_held();
 }
+/// @brief Read the active monitoring option.
+/// @return Value of `input_monitor::automatic` on completion.
 u32 sdk_input_monitor_choice() { return input_monitor::automatic; }
+/// @brief Offer a knob turn to the input overlay before the stock page.
+/// @param encoder Physical control position before parameter remapping.
+/// @param event Incoming event borrowed until return.
+/// @return Whether the gesture was handled by this path.
 bool sdk_input_monitor_turn(u32 encoder, const i32* event) {
     if (encoder >= 8 || encoder % 4 || !sdk_input_monitor_shift_visible()) return false;
     if (event) {

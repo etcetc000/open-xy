@@ -1,3 +1,4 @@
+/// @file
 #pragma once
 #include <opxy/core/Types.hpp>
 
@@ -19,6 +20,10 @@
 namespace opxy {
 // Copies the identity's first `size` bytes (all 18 for size 18 or more) to
 // output and returns true; returns false, writing nothing, while it is unknown.
+/// @brief Copy the device identifier when stock has published it.
+/// @param output Caller-owned destination.
+/// @param size Available storage in bytes.
+/// @return True when the identifier was available.
 static inline bool device_identity(u8* output, u32 size)
 {
     return detail::device_identity(output, size);

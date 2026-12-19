@@ -1,11 +1,17 @@
 # Catalog
 
+Set `sdk` in `machine.json` per machine. A range such as `^2.0` selects
+the new interface. Machines that specify an existing 1.x minor can share
+the same collection. Check [feature stability and experimental opt-ins](features.md)
+and [migration steps](migration/v1-to-v2.md) before submitting. Local platform
+extensions cannot enter a catalog build.
+
 Machines published from their own repositories reach the Open-XY builder
 through [`catalog/machines.json`](../catalog/machines.json). The catalog pins
 one tagged commit of each; nothing is copied into this repository. Each
 machine's ID is held for good, so no two machines ever share one. Engine,
 effect and page numbers are not the catalog's: each firmware's
-[layout](api.md#identity) gives them. Authors follow the
+[layout](rules.md#identity) gives them. Authors follow the
 [submission workflow below](#submit-a-machine).
 
 ## Entries
@@ -16,7 +22,7 @@ effect and page numbers are not the catalog's: each firmware's
 
 | Field | Contract |
 | --- | --- |
-| `id`, `kind` | As in the machine's `definition.json` and `machine.json` ([identity rules](api.md#identity)) |
+| `id`, `kind` | As in the machine's `definition.json` and `machine.json` ([identity rules](rules.md#identity)) |
 | `maintainer` | The GitHub user who maintains it |
 | `status` | `reserved`: the ID is held for a machine being written. `draft`: its release is pinned for review but not built into kits or firmware. `published`: built from its release. `retired`: no longer built; its ID stays held |
 | `repository`, `tag`, `commit`, `path` | A draft or published machine's release: `https://github.com/<owner>/<repo>`, the tag, its full commit SHA, and the machine's folder in the repository (`.` at the root). A retired entry may keep them |
@@ -81,7 +87,7 @@ The builder labels a machine **CPU-high** when its reported worst case is above
 [`tooling/cpu_measurement.py`](../tooling/cpu_measurement.py), which
 `builder/core.mjs` repeats as `CPU_HIGH_PERCENT`). The worst case is the record's
 `peak_percent`, or its `block_percent` average when it reports no peak, and for a
-synth with a [track stage](api.md#track-stage) that figure plus its stage's
+synth with a [track stage](machines/synth.md#track-stage) that figure plus its stage's
 (`stage_peak_percent`, or `stage_percent`): one voice and its track's stage; the
 label immediately explains on hover or keyboard focus that higher CPU usage may reduce the number of simultaneous voices. A drum kit is judged by its
 worst single sound, never its whole-kit, choke or ceiling runs: its
@@ -111,7 +117,7 @@ show a short notice about support and possible instability or unexpected audio.
 
 ## Encrypted site bundles
 
-SDK 1.36. A site can list machines it does not publish: the builder shows them in a
+A site can list machines it does not publish: the builder shows them in a
 section of their own on its machines page, greyed out and not selectable, under
 one banner naming the file that unlocks them. Once someone drops that file on
 the section (or chooses it there), the machines become ordinary machines of the
@@ -151,7 +157,7 @@ does.
 A machine that changes an SDK object the site already has cannot go in a
 bundle, and a site change that makes the site build such an object needs every
 affected bundle resealed. For example, a note player declaring
-[`projectStateBytes`](api.md#more-room) or [`stateExtraBytes`](api.md#extra-state) changes the shared `player_project`
+[`projectStateBytes`](machines/player.md#more-room) or [`stateExtraBytes`](machines/player.md#extra-state) changes the shared `player_project`
 object. A bundle with one seals only against a site without a `projectState`
 player, and adding such a player to the site means resealing the bundle.
 
@@ -367,7 +373,7 @@ declaring the features in `catalog/bundles.json` `"features"`:
 |---|---|
 | `kit_controls` | The drum units' calls into the [drum-kit controls](api.md) (`OPXY_KIT_CONTROLS`) |
 | `model_edit` | The shared drum editor's call into a kit's model editor (`OPXY_MODEL_EDIT`) |
-| `control_interaction` | `synth_controls` with the last control touched captured (`opxy/control_interaction.hpp`) |
+| `control_interaction` | `synth_controls` with the last control touched captured (`opxy/ui/ControlInteraction.hpp`) |
 
 Each is a declared opt-in, and a selection without a machine using it behaves
 exactly as in a collection with such a machine:
@@ -388,7 +394,7 @@ selection it checks lacks a user of that feature.
 With an empty list a site builds as before, byte for byte. With a feature on,
 every image the site builds changes once, in GUI paths only (the drum units'
 edit and key handling, the GUI tick, a synth's control turn, the played-pad
-snapshot of SDK 1.21 kits, and the step locks' note-start pad payload of
+snapshot of played drum pads, and the step locks' note-start pad payload of
 `padMix` kits, which runs on every drum hit); that cost is unmeasured.
 
 **The list applies to every build from this checkout**, not only the site's:
@@ -406,7 +412,7 @@ naming its machine by the first 16 hex digits of the SHA-256 of its ID:
 {"machine": "<16 hex digits>", "numbers": {"engine": 250, "page": 250}}
 ```
 
-Reserved numbers are held like [fixed numbers](api.md#identity): in every build,
+Reserved numbers are held like [fixed numbers](rules.md#identity): in every build,
 native or in the builder, whether or not it holds the machine. The machine whose
 ID they name takes them; every other machine is numbered around them. A layout
 comes first, since projects store its numbers: a reservation yields to a layout
@@ -568,7 +574,7 @@ update `tag`, `commit` and `cpu` together. For a change that cannot affect CPU
 cost, a catalog maintainer can approve keeping the previous `cpu` record unchanged
 (still naming the commit it measured) by adding the `cpu-carried` label; the
 workflow runs again and passes `--allow-carried-cpu`. A release that adds a
-[track stage](api.md#track-stage) can't carry its record: the stage was never
+[track stage](machines/synth.md#track-stage) can't carry its record: the stage was never
 measured, so it is remeasured. Preserve the published
 [control contract](#controls). Removal marks an entry `retired`; its ID is never
 reused, and retirement needs no new measurement.
@@ -607,7 +613,7 @@ A maintainer then reviews a new machine once, in full:
 - It uses only the public headers: no assembly, raw addresses or platform code.
 - Its audio callbacks never allocate, block, log or do I/O.
 - Its name is sensible, and its licence allows redistribution.
-- A sample engine's [own samples](api.md#own-samples) are audio its maintainer
+- A sample engine's [own samples](rules.md#own-samples) are audio its maintainer
   made or may redistribute under the machine's licence, never stock OP-XY content
   or commercial or library sounds, and the samples folder's `README.md` states
   each one's provenance and licence.
@@ -618,7 +624,7 @@ A maintainer then reviews a new machine once, in full:
 
 An update moves `tag` and `commit` and is reviewed as a diff. A sample engine's
 update keeps each sample an earlier release shipped and gives new audio a new
-name, since projects load [its own samples](api.md#own-samples) by name. The
+name, since projects load [its own samples](rules.md#own-samples) by name. The
 workflow compares the catalog with the pull request's target branch: a change of `kind`
 is refused, and a removed machine becomes `retired`, never deleted.
 A new `repository` or `maintainer` is a handover: it fails the check, and a

@@ -1,6 +1,8 @@
+/// @file
+
 // A drum kit's screen: what its renderer adds to a synth's, shared by the plain renderer
 // (screen_drawing.hpp) and the extended one (extended_drawing.hpp): the played-pad snapshot
-// (SDK 1.21) and the Shift cells of the drum-kit controls (SDK 1.23). Include after screen.hpp
+// and the Shift cells of the drum-kit controls. Include after screen.hpp
 // and note_activity.hpp, inside nothing.
 #pragma once
 
@@ -9,6 +11,7 @@ extern "C" bool sdk_drum_kit_readout(opxy::u32 track, opxy::u32 position, opxy::
                                      char* value) __asm__("sdk_drum_kit_readout");
 
 namespace opxy { namespace screen { namespace {
+/// @brief Capture the most recently played pad separately from GUI selection.
 extern "C" void sdk_drum_trigger(u32, draw::Input*) __asm__("sdk_drum_trigger");
 // A 1.21 kit's played-pad snapshot names no pad (all zero) until the track's
 // serial moves after the screen's activation or a track change, so the screen
@@ -18,8 +21,19 @@ extern "C" void sdk_drum_trigger(u32, draw::Input*) __asm__("sdk_drum_trigger");
 // value the frame gives the machine as note_serial, read once: a second read
 // could see a note start the machine's serial does not, and the machine would
 // then see its serial move with the snapshot still zero.
-struct PlayedPad { u32 track, serial, valid, moved; };
+/// Most recent hit resolved independently of the selected key.
+struct PlayedPad {
+    u32 track, /**< Stock track index for this operation. */
+        serial, /**< Wrapping event counter used to distinguish updates. */
+        valid, /**< The associated data passed its availability checks. */
+        moved; /**< Retained moved for selection and editing of individual kit pads. */
+};
+/// Most recently triggered pad.
 PlayedPad played;
+/// @brief Handle played pad snapshot during selection and editing of individual kit pads.
+/// @param controls Read-only controls borrowed for this call.
+/// @param serial Wrapping event counter used to distinguish updates.
+/// @param input Live input used by selection and editing of individual kit pads.
 void played_pad_snapshot(const Controls& controls, u32 serial, draw::Input& input) {
     PlayedPad& s = played;
     if (!s.valid || s.track != controls.track) s = {controls.track, serial, 1, 0};
@@ -33,6 +47,9 @@ void played_pad_snapshot(const Controls& controls, u32 serial, draw::Input& inpu
 // drum_kit_controls.cpp): each position the kit sets something on holds its choice in
 // controls.choices at all times (the key's volume as dB + 30, its random's percent)
 // and, while Shift is held, names and shows it, over what refresh_controls put there.
+/// @brief Handle kit cells during selection and editing of individual kit pads.
+/// @param o Live base used by selection and editing of individual kit pads.
+/// @param controls Live controls used by selection and editing of individual kit pads.
 void kit_cells(Base* o, Controls& controls) {
     if (!controls.valid || !controls.pad) return;
     for (u32 i = 0; i < 4; ++i) {

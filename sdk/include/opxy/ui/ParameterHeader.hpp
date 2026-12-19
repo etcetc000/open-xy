@@ -1,3 +1,4 @@
+/// @file
 #pragma once
 #include <opxy/parameters/caption.hpp>
 #include <opxy/ui/PageHeader.hpp>
@@ -6,16 +7,25 @@ namespace opxy::ui {
 /// Saved slots drive the captions. PageHeader owns the existing animation state.
 template <const auto& Parameters> class ParameterHeader {
 public:
+    /// @brief Borrow animation history retained by the display.
+    /// @param state Persistent history owned by the caller.
     explicit ParameterHeader(draw::PageHeader& state) : state_(state)
     {
     }
 #if defined(OPXY_SDK_V2)
+    /// @brief Write current captions and lay out the active page in the retained frame.
+    /// @param input Snapshot borrowed for this callback.
+    /// @param frame Retained display frame for this GUI update.
+    /// @param args Optional header placement and Shift values.
     template <class Frame, class... Args>
     void draw(const ScreenInput& input, Frame& frame, const Args&... args) const
     {
         draw(opxy::detail::abi::ScreenAccess::snapshot(input), frame, args...);
     }
 #endif
+    /// @brief Copy a bounded temporary caption for one saved slot.
+    /// @param id Stable saved identifier.
+    /// @param value Terminated text copied into header storage.
     template <class Id> void setCaption(Id id, const char* value)
     {
         const u32 slot = static_cast<u32>(id);
@@ -24,6 +34,10 @@ public:
             mask_ |= 1u << slot;
         }
     }
+    /// @brief Write current captions and lay out the active page in the retained frame.
+    /// @param input Snapshot borrowed for this callback.
+    /// @param frame Retained display frame for this GUI update.
+    /// @param firstNode First artwork index reserved for header nodes.
     template <class Frame>
     void draw(const draw::Input& input, Frame& frame, u32 firstNode = 0) const
     {
@@ -35,6 +49,11 @@ public:
             page(input, frame, firstNode, input.slots, 0);
         }
     }
+    /// @brief Write current captions and lay out the active page in the retained frame.
+    /// @param input Snapshot borrowed for this callback.
+    /// @param frame Retained display frame for this GUI update.
+    /// @param firstNode First artwork index reserved for header nodes.
+    /// @param shift Current Shift state or row.
     template <class Frame, class Row>
     void draw(const draw::Input& input, Frame& frame, u32 firstNode, const Row& shift) const
     {
@@ -60,6 +79,10 @@ public:
     }
 
 private:
+    /// @brief Prefer a per-draw override, otherwise format the descriptor value.
+    /// @param slot Saved parameter position.
+    /// @param word 32-bit value in the host representation.
+    /// @param out Caller-owned destination.
     void write(u32 slot, i32 word, char* out) const
     {
         if (mask_ & (1u << slot)) {
@@ -68,6 +91,12 @@ private:
             parameters::caption(Parameters[slot], word, out, draw::header_capacity);
         }
     }
+    /// @brief Assemble the title, slot and caption arrays for a two-row header.
+    /// @param input Snapshot borrowed for this callback.
+    /// @param frame Retained display frame for this GUI update.
+    /// @param firstNode First artwork index reserved for header nodes.
+    /// @param words Contiguous host-owned words.
+    /// @param offset Displacement from the beginning.
     template <class Frame>
     void page(const draw::Input& input, Frame& frame, u32 firstNode, const i32* words,
               u32 offset) const
@@ -85,8 +114,11 @@ private:
         }
         draw::page_header(state_, input, frame, titles, values, firstNode, slots);
     }
+    /// Page animation history retained between draws.
     draw::PageHeader& state_;
+    /// Bounded replacement captions indexed by saved slot.
     char overrides_[16][draw::header_capacity] = {};
+    /// One bit per slot with a custom caption for this draw.
     u32 mask_ = 0;
 };
 } // namespace opxy::ui

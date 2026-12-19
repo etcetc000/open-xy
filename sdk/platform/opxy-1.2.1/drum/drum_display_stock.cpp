@@ -1,3 +1,5 @@
+/// @file
+
 // Stock OS 1.2.1 drum-page projection. The machine's panel callback supplies
 // values and captions; this file shows them on the stock page and restores the
 // page before every repaint. GUI role only. Hooks replace CALLs to the stock
@@ -7,47 +9,103 @@
 #include "stock.hpp"
 
 extern "C" {
+/// @brief Resolve the machine currently shown on the sampler page.
+/// @return Layout identifier for this selection.
 opxy::u32 sdk_sample_selected_engine() __asm__("sdk_sample_selected_engine");
+/// @brief Borrow the assigned PCM and playback metadata for the selected pad.
+/// @param raw Representation supplied by the stock adapter.
+/// @param shadow Borrowed shadow for this call.
+/// @param parameters Borrowed parameters for this call.
+/// @return Borrowed pointer, null if no matching record is available.
 const opxy::DrumPanel* sdk_sample_drum_view(const void*, void*, const opxy::i32*) __asm__("sdk_sample_drum_view");
 int sdk_sample_drum_owned() __asm__("sdk_sample_drum_owned");
 opxy::i32 sdk_sample_drum_fade_word(const void*) __asm__("sdk_sample_drum_fade_word");
+/// @brief Determine the available playback interval on the drum page.
+/// @return Whether the region or sample header provided usable bounds.
 opxy::u32 sdk_sample_drum_range(const opxy::i32*, void*, void*) __asm__("sdk_sample_drum_range");
+/// @brief Populate the selected key's drum page from the machine.
 void sdk_sample_drum_display(unsigned char*, const void*, opxy::u32, opxy::u32, opxy::u32) __asm__("sdk_sample_drum_display");
 }
 
 namespace {
+/// Local name for `__INT32_TYPE__` in selection and editing of individual kit pads.
 using opxy::i32;
+/// Local name for `__UINT32_TYPE__` in selection and editing of individual kit pads.
 using opxy::u32;
 using namespace opxy::platform;
+/// Retained SVG element bound to an authored slot.
 typedef unsigned char Node;
+/// @brief Index in the current control record.
+/// @param node Live node used by selection and editing of individual kit pads.
+/// @param offset Displacement relative to the supplied base.
+/// @return The encoded result `*reinterpret_cast<u32*>(node + offset)`.
 u32& field(Node* node, u32 offset) { return *reinterpret_cast<u32*>(node + offset); }
+/// @brief Resolve child for selection and editing of individual kit pads.
+/// @param node Live node used by selection and editing of individual kit pads.
+/// @param offset Displacement relative to the supplied base.
+/// @return Pointer into the storage used for selection and editing of individual kit pads.
 Node* child(Node* node, u32 offset) { return reinterpret_cast<Node*>(field(node, offset)); }
+/// Stock address for text vtable in this firmware profile.
 const u32 kTextVtable = 0x840c5158;
+/// @brief Test whether the current selection is text.
+/// @param node Live node used by selection and editing of individual kit pads.
+/// @return True when `node && field(node, 0) == kTextVtable`.
 bool is_text(Node* node) { return node && field(node, 0) == kTextVtable; }
+/// @brief Resolve spacing for selection and editing of individual kit pads.
+/// @param node Live node used by selection and editing of individual kit pads.
+/// @return Spacing in the representation used by selection and editing of individual kit pads.
 i32 spacing(Node* node) { return static_cast<signed char>(node[156]); }
 
 // Changes made to the last painted page, undone before its next repaint.
 // Bounded to the reviewed page's six hidden nodes and two captions.
-struct Visibility { Node* node; u32 shown; };
-struct Caption { Node* node; u32 x, style, mode, spacing; };
+/// Changes made to the last painted page, undone before its next repaint.
+struct Visibility {
+    Node* node; /**< Bound element in the stock artwork. */
+    u32 shown; /**< Mapping between visible controls and stored positions. */
+};
+/// Bounded text rendered in place of a stock value.
+struct Caption {
+    Node* node; /**< Bound element in the stock artwork. */
+    u32 x, /**< Position of the retained drawing element. */
+        style, /**< Appearance chosen for the current control. */
+        mode, /**< Active encoding or dispatch policy. */
+        spacing; /**< Retained spacing for selection and editing of individual kit pads. */
+};
+/// Original page kept for restoration.
 Node* saved_page;
+/// Bit mask controlling the optional paths in this record.
 Visibility flags[8];
+/// Valid flag entries in the adjacent storage.
 u32 flag_count;
+/// Fixed storage for captions in selection and editing of individual kit pads.
 Caption captions[2];
+/// Valid caption entries in the adjacent storage.
 u32 caption_count;
 
 // Stock GUI vector: allocator, begin, end, capacity. Audio uses Q31; the
 // GUI getter supplies the same eight live values as IEEE float words.
-struct Parameters { u32 allocator; const u32 *begin, *end, *capacity; };
+/// Stock GUI vector: allocator, begin, end, capacity.
+struct Parameters {
+    u32 allocator; /**< Stock allocator used for the lifetime of the associated objects. */
+    const u32 *begin, /**< First address in the range. */
+        *end, /**< Exclusive upper bound of the range. */
+        *capacity; /**< Maximum number of elements available before an overflow. */
+};
 static_assert(sizeof(Parameters) == 16, "Stock GUI parameter vector layout changed");
 
+/// @brief Whether this artwork element currently participates in drawing.
+/// @param node Live node used by selection and editing of individual kit pads.
+/// @param shown Mapping between visible controls and stored positions.
 void visible(Node* node, u32 shown) {
     if (!node || flag_count >= 8) return;
     flags[flag_count++] = Visibility{node, node[92]};
     node[92] = static_cast<unsigned char>(shown);
 }
-// Center a caption on an encoder column, keeping its baseline and font, and
-// tighten its spacing until stock's own width measure fits 110 px.
+/// @brief Center a caption on an encoder column, keeping its baseline and font, and tighten its spacing
+///     until stock's own width measure fits 110 px.
+/// @param node Live node used by selection and editing of individual kit pads.
+/// @param center Reference position before applying the offset.
+/// @param text Character input for this operation.
 void caption(Node* node, u32 center, const char* text) {
     visible(node, 1);
     if (caption_count >= 2) return;
@@ -60,6 +118,8 @@ void caption(Node* node, u32 center, const char* text) {
            spacing(node) > -6)
         node[156] = static_cast<unsigned char>(spacing(node) - 1);
 }
+/// @brief Restore the current record for selection and editing of individual kit pads.
+/// @param page Live node used by selection and editing of individual kit pads.
 void restore(Node* page) {
     if (page == saved_page) {
         for (u32 i = 0; i < flag_count; ++i) flags[i].node[92] = static_cast<unsigned char>(flags[i].shown);
@@ -79,10 +139,15 @@ void restore(Node* page) {
 }
 }
 
+/// @brief Check whether the stock drum pad belongs to a registered engine.
+/// @return Value of `drum_controls(sdk_sample_selected_engine())` on completion.
 int sdk_sample_drum_owned() { return drum_controls(sdk_sample_selected_engine()); }
 
 // 8d5355ac (through drum_page.s): the painter's fade, the record's fade word
 // >> 8. A machine with pad settings keeps them there, so it paints no fade.
+/// @brief 8d5355ac (through drum_page.s): the painter's fade, the record's fade word >> 8.
+/// @param region Playback bounds for the assigned sample.
+/// @return Zero for a machine with its own pad settings, otherwise the pad fade value.
 i32 sdk_sample_drum_fade_word(const void* region) {
     return pad_settings(sdk_sample_selected_engine()) ? 0 : static_cast<i32>(pad_word(region, pad_record::kFade)) >> 8;
 }
@@ -90,6 +155,11 @@ i32 sdk_sample_drum_fade_word(const void* region) {
 // 8d535222: stock 8d4d6f34(region, &start, &end) normalizes the trim markers.
 // An owned page shows the outer markers, which playback follows, instead of
 // the inner loop markers.
+/// @brief 8d535222: stock 8d4d6f34(region, &start, &end) normalizes the trim markers.
+/// @param region Playback bounds for the assigned sample.
+/// @param start Beginning of the active interval.
+/// @param end Boundary of the selected range.
+/// @return Whether the region or sample header provided usable bounds.
 u32 sdk_sample_drum_range(const i32* region, void* start, void* end) {
     u32 (*const range)(const i32*, void*, void*) = stock<u32(const i32*, void*, void*)>(0x8d4d6f34);
     if (!sdk_sample_drum_owned() || !region || region[pad_record::kFrames] <= 0) return range(region, start, end);
@@ -100,6 +170,10 @@ u32 sdk_sample_drum_range(const i32* region, void* start, void* end) {
 
 // 8d5353a6: stock 8d534000 paints the drum page. An owned page paints the
 // machine's panel; with Shift held, its two captions replace the pan row.
+/// @brief 8d5353a6: stock 8d534000 paints the drum page.
+/// @param page Live node used by selection and editing of individual kit pads.
+/// @param region Playback bounds for the assigned sample.
+/// @param third,fourth,fifth Additional field in the stock calling convention.
 void sdk_sample_drum_display(Node* page, const void* region, u32 third, u32 fourth, u32 fifth) {
     restore(page);
     bool owned = sdk_sample_drum_owned() == 1;

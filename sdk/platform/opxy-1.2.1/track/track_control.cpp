@@ -1,3 +1,5 @@
+/// @file
+
 // Stock OS 1.2.1 GUI tick for track control. 8c0baacc, the GUI's per-tick
 // update, calls 8d580074 (a void leaf) just before the sequencer tick; the
 // hook replaces that CALL.A, so stock calls it with the C ABI.
@@ -73,56 +75,113 @@
 #include "benchmark.hpp"
 
 namespace {
+/// Local name for `__INT32_TYPE__` in auxiliary controller overlays and note routing.
 using opxy::i32;
+/// Local name for `__UINT32_TYPE__` in auxiliary controller overlays and note routing.
 using opxy::u32;
+/// Local name for `__UINT8_TYPE__` in auxiliary controller overlays and note routing.
 using opxy::u8;
 using namespace opxy::platform;
 namespace control = opxy::control;
 
+/// Stock address for project in this firmware profile.
 const u32 kProject = 0x86bd027c;
+/// Profile constant for live in auxiliary controller overlays and note routing.
 const u32 kLive = kProject + 0x4080;
+/// Stock address for project loading in this firmware profile.
 const u32 kProjectLoading = 0x840a0528;
 
+/// @brief Resolve live for auxiliary controller overlays and note routing.
+/// @param track Zero-based stock track index.
+/// @param index Zero-based position in the selected table.
+/// @return The encoded result `*at<i32>(kLive + (track * control::track_parameters + index) * 4)`.
 i32& live(u32 track, u32 index) {
     return *at<i32>(kLive + (track * control::track_parameters + index) * 4);
 }
+/// @brief Handle live set during auxiliary controller overlays and note routing.
+/// @param track Zero-based stock track index.
+/// @param index Zero-based position in the selected table.
+/// @param value Source value in the caller's representation.
 void live_set(u32 track, u32 index, i32 value) {
     stock<void(u32, u32, u32, i32)>(0x8d5acea8)(kProject, track, index, value);
 }
+/// @brief Handle param set during auxiliary controller overlays and note routing.
+/// @param project Current project binding, invalidated on project change.
+/// @param track Zero-based stock track index.
+/// @param index Zero-based position in the selected table.
+/// @param value Source value in the caller's representation.
 void param_set(u32 project, u32 track, u32 index, i32 value) {
     stock<void(u32, u32, u32, i32)>(0x8d5acf28)(project, track, index, value);
 }
-// Stock's displayed value: 8d5ac9dc(project, track, index, 1), as the pages ask.
+/// Stock's displayed value: 8d5ac9dc(project, track, index, 1), as the pages ask.
 const u32 kEngineControls = 8;
-// Whether `track` is muted in the current scene.
+/// @brief Whether track is muted in the current scene.
+/// @param track Zero-based stock track index.
+/// @return Whether the muted check succeeded.
 bool muted(u32 track) {
     const u32 project = word(0x840a0524);
     return byte(project + 0x98 + byte(project + 6) * 33 + 16 + track) & 0x02;
 }
+/// @brief Mapping between visible controls and stored positions.
+/// @param track Zero-based stock track index.
+/// @param index Zero-based position in the selected table.
+/// @return Shown in the representation used by auxiliary controller overlays and note routing.
 i32 shown(u32 track, u32 index) {
     return stock<i32(u32, u32, u32, u32)>(0x8d5ac9dc)(kProject, track, index, 1);
 }
+/// @brief Resolve stored word for auxiliary controller overlays and note routing.
+/// @param block Storage for this processing interval.
+/// @param index Zero-based position in the selected table.
+/// @return Stored word in the representation used by auxiliary controller overlays and note routing.
 i32 stored_word(u32 block, u32 index) {
     return static_cast<i32>(word(block + 0x3864 + index * 4));
 }
+/// @brief Origin for relative addressing.
+/// @param track Zero-based stock track index.
+/// @param index Zero-based position in the selected table.
+/// @return Base in the representation used by auxiliary controller overlays and note routing.
 i32 base(u32 track, u32 index) {
     return stored_word(stock<u32(u32)>(0x8d587708)(track), index);
 }
 
-// One overlaid parameter: the value written, stock's own value beneath it,
-// and the track of the machine whose overlay it is.
-struct Applied { u8 track, index, wanted, owner; i32 written, underlying; u32 block; };
-// Every machine's overlays together.
+/// One overlaid parameter: the value written, stock's own value beneath it, and the track of the machine
+///     whose overlay it is.
+struct Applied {
+    u8 track, /**< Stock track index for this operation. */
+        index, /**< Zero-based position within the valid prefix. */
+        wanted, /**< Overlay requested during this tick. */
+        owner; /**< Identity that must still match before reusing this record. */
+    i32 written, /**< Amount emitted before the current operation. */
+        underlying; /**< Last stock value to restore when the overlay ends. */
+    u32 block; /**< Retained block for auxiliary controller overlays and note routing. */
+};
+/// Every machine's overlays together.
 const u32 kAppliedCapacity = 2 * control::overlay_capacity;
+/// Fixed storage for applied in auxiliary controller overlays and note routing.
 Applied applied[kAppliedCapacity];
+/// Valid applied entries in the adjacent storage.
 u32 applied_count;
-// This tick's overlays from every machine, the later track's winning a parameter.
-struct Wanted { u8 track, index, owner; i32 value; };
+/// This tick's overlays from every machine, the later track's winning a parameter.
+struct Wanted {
+    u8 track, /**< Stock track index for this operation. */
+        index, /**< Zero-based position within the valid prefix. */
+        owner; /**< Identity that must still match before reusing this record. */
+    i32 value; /**< Word associated with the selected slot. */
+};
+/// Overlay requested during this tick.
 Wanted wanted[kAppliedCapacity];
+/// Valid wanted entries in the adjacent storage.
 u32 wanted_count;
+/// Retained input for auxiliary controller overlays and note routing.
 control::Input input;
+/// Pending parameter writes for this controller.
 control::Overlay overlay;
 
+/// @brief Read the underlying pattern value before temporary overlays.
+/// @param track Zero-based stock track index.
+/// @param index Zero-based position in the selected table.
+/// @param value Source value in the caller's representation.
+/// @return False if `!block` or a subsequent check fails.
 bool read_stored(u32 track, u32 index, i32& value) {
     if (!input.read_stored || track >= control::tracks || index >= control::track_parameters ||
         word(kProjectLoading)) return false;
@@ -132,63 +191,102 @@ bool read_stored(u32 track, u32 index, i32& value) {
     return true;
 }
 
-// Every track, aux tracks included, can host a machine; kNoTrack is none.
+/// Every track, aux tracks included, can host a machine; kNoTrack is none.
 const u32 kNoTrack = control::all_tracks;
-// The machine each track ran last tick, to reset a copy that arrives, and
-// whether that copy's next tick is timed.
+/// The machine each track ran last tick, to reset a copy that arrives, and whether that copy's next tick is
+///     timed.
 const ControlMachine* hosts[control::all_tracks];
+/// Tracks whether timed applies during auxiliary controller overlays and note routing.
 bool timed[control::all_tracks];
-// The core clock, 400 MHz, as cycles per microsecond, and the cycle count at
-// the last tick, for each tick's elapsed time.
+/// The core clock, 400 MHz, as cycles per microsecond, and the cycle count at the last tick, for each tick's
+///     elapsed time.
 const u32 kCyclesPerMicrosecond = 400;
+/// Most recent cycles retained between calls.
 u32 last_cycles;
 // The input and GUI callbacks run on the same controller path. Keep each
 // accepted event until the next GUI tick, in arrival order and bounded.
+/// The input and GUI callbacks run on the same controller path.
 control::InputNote pending_notes[control::input_note_capacity];
-u32 pending_note_count, pending_note_overflow, pending_note_track = kNoTrack;
+u32 pending_note_count, /**< Valid pending note entries in the adjacent storage. */
+    pending_note_overflow, /**< Note overflow awaiting delivery to its owner. */
+    pending_note_track = kNoTrack; /**< Track associated with pending note in this update. */
+/// Note owner awaiting delivery to its owner.
 const ControlMachine* pending_note_owner;
 // GUI ticks so far, and the last encoder edit's parameter and tick. For
 // kTurnTicks after it the edited parameter shows its base value.
+/// GUI ticks so far, and the last encoder edit's parameter and tick.
 const u32 kTurnTicks = 40;
-u32 gui_ticks, turned_track = kNoTrack, turned_index, turned_tick;
-// The parameters a step's lock holds now, two words a track, and each one's
-// value and song position (ticks96) when last written.
+u32 gui_ticks, /**< GUI time base for the temporary edit display. */
+    turned_track = kNoTrack, /**< Track associated with turned in this update. */
+    turned_index, /**< Parameter last edited with an encoder. */
+    turned_tick; /**< GUI tick at which the last edit occurred. */
+/// The parameters a step's lock holds now, two words a track, and each one's value and song position
+///     (ticks96) when last written.
 u32 locked[control::tracks][2];
+/// Fixed storage for lock value in auxiliary controller overlays and note routing.
 i32 lock_value[control::tracks][control::track_parameters];
+/// Fixed storage for lock at in auxiliary controller overlays and note routing.
 u32 lock_at[control::tracks][control::track_parameters];
+/// Stock pattern ticks per step at normal scale.
 const u32 kStepTicks = 24;
+/// @brief Unlock the current record for auxiliary controller overlays and note routing.
+/// @param track Zero-based stock track index.
+/// @param index Zero-based position in the selected table.
 void unlock(u32 track, u32 index) { locked[track][index / 32] &= ~(1u << (index % 32)); }
+/// @brief Check the lock holds condition for auxiliary controller overlays and note routing.
+/// @param track Zero-based stock track index.
+/// @param index Zero-based position in the selected table.
+/// @return Whether the lock holds check succeeded.
 bool lock_holds(u32 track, u32 index) {
     return track < control::tracks && index < control::track_parameters && (locked[track][index / 32] >> (index % 32) & 1);
 }
-// What each track's machine passed to its display last tick.
+/// What each track's machine passed to its display last tick.
 i32 shown_words[control::all_tracks][control::display_words];
 
-// The notes the SDK started and has yet to end: track, pitch, the track of the
-// machine that played it and the time it has left.
+/// The notes the SDK started and has yet to end: track, pitch, the track of the machine that played it and
+///     the time it has left.
 const u32 kController = 0x860c6adc;
+/// Profile constant for note source in auxiliary controller overlays and note routing.
 const u32 kNoteSource = 1;
 // Stock's table of sounding notes holds 50, shared with the keyboard and the
 // sequencer; its count is at controller + 0x3048. SDK notes start only while
 // it holds fewer than 32, so the keyboard and sequencer always keep 18.
+/// Stock's table of sounding notes holds 50, shared with the keyboard and the sequencer; its count is at
+///     controller + 0x3048.
 const u32 kNoteTableCount = kController + 0x3048;
+/// Profile constant for note table limit in auxiliary controller overlays and note routing.
 const u32 kNoteTableLimit = 32;
-struct Held { u8 track, pitch, host, reserved; u32 remaining_us; };
+/// State kept from the initial press until the matching release.
+struct Held {
+    u8 track, /**< Stock track index for this operation. */
+        pitch, /**< Note identifier passed through stock routing. */
+        host, /**< Track running the machine that submitted the change. */
+        reserved; /**< Retain these bytes when copying a stock record. */
+    u32 remaining_us; /**< Time until the scheduled release in microseconds. */
+};
+/// Input retained until its matching release.
 Held held[control::held_capacity];
+/// Valid held entries in the adjacent storage.
 u32 held_count;
+/// Tracks whether was playing applies during auxiliary controller overlays and note routing.
 bool was_playing;
+/// Fixed storage for input routes in auxiliary controller overlays and note routing.
 u32 input_routes[control::all_tracks];
-// Set when a project loads: the old project's notes end on the next tick.
+/// Set when a project loads: the old project's notes end on the next tick.
 bool release_all;
 
-// The tracks whose machine takes its own turns, and the turns of the one
-// track that had some since its machine last ran.
+/// The tracks whose machine takes its own turns, and the turns of the one track that had some since its
+///     machine last ran.
 bool owning[control::all_tracks];
+/// Stock track index for this operation.
 u32 turn_track = kNoTrack;
+/// Encoder movements collected since the previous tick.
 control::Turn turns[control::turn_capacity];
+/// Valid encoder events in the active prefix.
 u32 turn_count;
 }
 
+/// Retained SDK aux for auxiliary controller overlays and note routing.
 opxy::platform::AuxService sdk_aux;
 
 // A machine that takes over aux tracks runs there only: on tracks 1-8 (from a
@@ -203,6 +301,9 @@ u32 opxy::platform::control_engine(u32 track) {
 }
 
 namespace {
+/// @brief Identity that must still match before reusing this record.
+/// @param track Zero-based stock track index.
+/// @return Borrowed pointer, null if no matching record is available.
 const ControlMachine* owner(u32 track) {
     const u32 engine = control_engine(track);
     if (!engine) return nullptr;
@@ -215,11 +316,17 @@ const ControlMachine* owner(u32 track) {
     }
     return nullptr;
 }
+/// @brief Drop pending input after delivery or a change of owner.
 void clear_input_notes() {
     pending_note_count = pending_note_overflow = 0;
     pending_note_track = kNoTrack;
     pending_note_owner = nullptr;
 }
+/// @brief Capture a note transition within the per-tick limit.
+/// @param track Zero-based stock track index.
+/// @param pitch Note or increment provided by the caller.
+/// @param velocity Note attack intensity.
+/// @param pressed Enable the pressed path for this call.
 void receive_input_note(u32 track, u32 pitch, u32 velocity, bool pressed) {
     if (word(kProjectLoading) || track >= control::all_tracks || pitch > 127 || velocity > 127 || selected_track() != track) return;
     const ControlMachine* m = owner(track);
@@ -232,14 +339,18 @@ void receive_input_note(u32 track, u32 pitch, u32 velocity, bool pressed) {
     if (pending_note_count == control::input_note_capacity) { pending_note_overflow = 1; return; }
     pending_notes[pending_note_count++] = {static_cast<u8>(pitch), static_cast<u8>(velocity), pressed, 0};
 }
+/// @brief Resolve find for auxiliary controller overlays and note routing.
+/// @param track Zero-based stock track index.
+/// @param index Zero-based position in the selected table.
+/// @return Borrowed pointer, null if no matching record is available.
 Applied* find(u32 track, u32 index) {
     for (u32 i = 0; i < applied_count; ++i)
         if (applied[i].track == track && applied[i].index == index) return &applied[i];
     return nullptr;
 }
 
-// Applies the stored writes of the machine on `host`: in range, not on its own
-// track, in order.
+/// @brief Applies the stored writes of the machine on host: in range, not on its own track, in order.
+/// @param host Host operations supplied to the callback.
 void store(u32 host) {
     for (u32 i = 0; i < overlay.stored_count; ++i) {
         const control::Entry& e = overlay.stored[i];
@@ -254,6 +365,8 @@ void store(u32 host) {
 
 // Adds the overlay of the machine on `host`: entries in range and not on its
 // own track; a later entry, or a later track's, replaces one for the same parameter.
+/// @brief Apply the accepted changes to the current track snapshot.
+/// @param host Host operations supplied to the callback.
 void merge(u32 host) {
     for (u32 i = 0; i < overlay.count; ++i) {
         const control::Entry& e = overlay.entries[i];
@@ -272,26 +385,37 @@ void merge(u32 host) {
     }
 }
 
+/// @brief Handle note on during auxiliary controller overlays and note routing.
+/// @param track Zero-based stock track index.
+/// @param pitch Note or increment provided by the caller.
+/// @param velocity Note attack intensity.
 void note_on(u32 track, u32 pitch, u32 velocity) {
     const __UINT64_TYPE__ now = stock<__UINT64_TYPE__(u32)>(0x8d59357c)(kController);
     stock<void(u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, const void*)>(0x8d595738)(
         kController, track, pitch, 0xf0, 0, velocity, 0, kNoteSource, static_cast<u32>(now),
         static_cast<u32>(now >> 32), 0, nullptr);
 }
-// Ends held note `i`; the last held note takes its place.
+/// @brief Ends held note i; the last held note takes its place.
+/// @param i Zero-based iteration position.
 void release(u32 i) {
     stock<void(u32, u32, u32, u32, u32, const void*)>(0x8d595420)(kController, held[i].track, held[i].pitch,
                                                                   kNoteSource, 0, nullptr);
     held[i] = held[--held_count];
 }
+/// @brief Stop active notes associated with a departing controller.
+/// @param host Host operations supplied to the callback.
 void release_host(u32 host) {
     for (u32 i = held_count; i-- > 0;)
         if (held[i].host == host) release(i);
 }
+/// @brief Release held notes on the previous input destination.
+/// @param host Host operations supplied to the callback.
 void release_routed(u32 host) {
     for (u32 i = held_count; i-- > 0;)
         if (held[i].host == host && held[i].reserved) release(i);
 }
+/// @brief Advance scheduled note durations and release expired notes.
+/// @param us Elapsed time in microseconds.
 void age_notes(u32 us) {
     for (u32 i = held_count; i-- > 0;) {
         if (held[i].reserved) continue;
@@ -300,6 +424,8 @@ void age_notes(u32 us) {
     }
 }
 // Starts the notes of the machine on `host`.
+/// @brief Forward accepted note requests to the target instrument.
+/// @param host Host operations supplied to the callback.
 void play_notes(u32 host) {
     const u32 count = overlay.note_count < control::note_capacity ? overlay.note_count : control::note_capacity;
     for (u32 n = 0; n < count; ++n) {
@@ -324,6 +450,9 @@ void play_notes(u32 host) {
     }
 }
 // Route accepted presses and releases using the same bounded stock note pool.
+/// @brief Resolve the current destination for live input.
+/// @param host Host operations supplied to the callback.
+/// @param route Destination selected for this message.
 void route_input(u32 host, u32 route) {
     if (route > control::tracks) route = 0;
     if (selected_track() != host || input.muted || !route || input.note_overflow) {
@@ -350,6 +479,12 @@ void route_input(u32 host, u32 route) {
 
 }
 
+/// @brief Offer physical movement to an interested controller before stock editing.
+/// @param track Zero-based stock track index.
+/// @param slot Slot within the owning table.
+/// @param event Incoming event borrowed until return.
+/// @return False if `track >= control::all_tracks || !owning[track] || slot >= kEngineControls` or a
+///     subsequent check fails.
 extern "C" bool sdk_control_turn_offer(u32 track, u32 slot, const i32* event) {
     if (track >= control::all_tracks || !owning[track] || slot >= kEngineControls) return false;
     // Stock can select a different controller between GUI ticks.
@@ -379,11 +514,17 @@ extern "C" bool sdk_control_turn_offer(u32 track, u32 slot, const i32* event) {
     return true;
 }
 
+/// @brief Read a controller word published for the current display tick.
+/// @param index Zero-based position in the selected table.
+/// @return Published display word for the selected controller.
 extern "C" i32 sdk_control_display(u32 index) {
     const u32 track = selected_track();
     return track < control::all_tracks && index < control::display_words ? shown_words[track][index] : 0;
 }
 
+/// @brief Count tracks currently hosting this control machine.
+/// @param track Zero-based stock track index.
+/// @return Number of tracks holding this controller.
 extern "C" u32 sdk_control_copies(u32 track) {
     if (track >= control::all_tracks) return 0;
     const u32 engine = control_engine(track);
@@ -393,6 +534,12 @@ extern "C" u32 sdk_control_copies(u32 track) {
     return count;
 }
 
+/// @brief Map a visible position to its stored parameter slot.
+/// @param project Current project binding, invalidated on project change.
+/// @param track Zero-based stock track index.
+/// @param index Zero-based position in the selected table.
+/// @param playing Whether the sequencer is advancing.
+/// @return Visible control word after resolving overlays, live edits and stock modulation.
 extern "C" i32 sdk_param_shown(u32 project, u32 track, u32 index, u32 playing) {
     const Applied* a = track < control::tracks && index < control::track_parameters ? find(track, index) : nullptr;
     const bool turned = track == turned_track && index == turned_index && gui_ticks - turned_tick < kTurnTicks;
@@ -409,9 +556,17 @@ extern "C" i32 sdk_param_shown(u32 project, u32 track, u32 index, u32 playing) {
 // board) carries it to the GUI, where the displayed-value getter uses it for this
 // track in place of the pair. One word carries one track.
 namespace {
-const u32 kTelemetry = 0x080376e4, kHeldId = 25, kHeldTrack = 11, kHeldTag = 0xa0000000u | kHeldTrack << 24;
+const u32 kTelemetry = 0x080376e4, /**< Stock address for telemetry in this firmware profile. */
+    kHeldId = 25, /**< Profile constant for held ID in auxiliary controller overlays and note routing. */
+    kHeldTrack = 11, /**< Profile constant for held track in auxiliary controller overlays and note routing. */
+    kHeldTag = 0xa0000000u | kHeldTrack << 24; /**< Stock address for held tag in this firmware profile. */
 }
 
+/// @brief Read the modulation depth while editing a held step.
+/// @param track Zero-based stock track index.
+/// @param index Zero-based position in the selected table.
+/// @param stock_amount Original stock control value.
+/// @return Modulation applied to the displayed held parameter.
 extern "C" i32 sdk_lfo_held_amount(u32 track, u32 index, i32 stock_amount) {
     if (track != kHeldTrack || !hosts[track]) return stock_amount;
     if (!hosts[track]->shared_lfo) return 0;
@@ -425,6 +580,8 @@ extern "C" i32 sdk_lfo_held_amount(u32 track, u32 index, i32 stock_amount) {
 // A machine that keeps data with projects is reset here, before control_load, and
 // on arrival only when no load has reset it since startup: its state is the
 // project's, through every pattern change. By table index (at most 31, the chooser's).
+/// A machine that keeps data with projects is reset here, before control_load, and on arrival only when no
+///     load has reset it since startup: its state is the project's, through every pattern change.
 u32 started_machines;
 void opxy::platform::control_loaded(const ControlMachine& machine) {
     if (machine.reset) machine.reset(0);
@@ -437,6 +594,11 @@ void opxy::platform::control_stock_set(u32 track, u32 index, i32 value) {
         a->underlying = value;
 }
 
+/// @brief Apply an edit through the stock step-lock path.
+/// @param project Current project binding, invalidated on project change.
+/// @param track Zero-based stock track index.
+/// @param index Zero-based position in the selected table.
+/// @param value Source value in the caller's representation.
 extern "C" void sdk_param_step_set(u32 project, u32 track, u32 index, i32 value) {
     stock<void(u32, u32, u32, i32)>(0x8d5acea8)(project, track, index, value);
     if (track >= control::tracks || index >= control::track_parameters) return;
@@ -448,6 +610,11 @@ extern "C" void sdk_param_step_set(u32 project, u32 track, u32 index, i32 value)
     if (Applied* a = find(track, index)) a->underlying = value;
 }
 
+/// @brief Request an edit to the saved track parameter.
+/// @param project Current project binding, invalidated on project change.
+/// @param track Zero-based stock track index.
+/// @param index Zero-based position in the selected table.
+/// @param value Source value in the caller's representation.
 extern "C" void sdk_param_edit_set(u32 project, u32 track, u32 index, i32 value) {
     turned_track = track;
     turned_index = index;
@@ -457,6 +624,7 @@ extern "C" void sdk_param_edit_set(u32 project, u32 track, u32 index, i32 value)
 
 // Called by project load/new-project handling before another GUI tick. It
 // must not dereference stock's project while deserialization is in progress.
+/// @brief Called by project load/new-project handling before another GUI tick.
 extern "C" void sdk_control_forget() {
     clear_input_notes();
     sdk_synth_queue_page_key(kNoTrack, 0);
@@ -477,6 +645,7 @@ extern "C" void sdk_control_forget() {
     release_all = held_count != 0;
 }
 
+/// @brief Dispatch GUI-side work once per stock controller update.
 extern "C" void sdk_gui_tick() {
     sdk_control_activity = receive_input_note;
     stock<void()>(0x8d580074)();

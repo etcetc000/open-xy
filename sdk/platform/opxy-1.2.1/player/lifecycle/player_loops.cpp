@@ -1,4 +1,6 @@
-// Players' pattern loops (SDK 1.44, docs/api.md#a-players-pattern-loop-sdk-144): the
+/// @file
+
+// Players' pattern loops (SDK 1.44, docs/machines/player.md#a-players-pattern-loop): the
 // player_loops service, linked only with a player declaring resources.patternLoop (which needs
 // lifecycle). It tells such a player of each new pass through its track's pattern and of each
 // transport start, through its loop(State&), before the note that begins it.
@@ -26,15 +28,22 @@ opxy::u32 sdk_loop_step(opxy::u32 project, opxy::u32 track, opxy::u32 position) 
 
 namespace opxy { namespace platform { namespace player_loops {
 namespace {
-const u32 kLockPass = 0x8d5936c0;  // (project, track, position) -> its answer
+/// (project, track, position) -> its answer.
+const u32 kLockPass = 0x8d5936c0;
 // Each instrument track's last sequenced note: its place in the pattern and the song
 // position, and whether there was one since boot.
-u32 last_position[kTracks], last_ticks[kTracks];
+u32 last_position[kTracks], /**< Most recent position retained between calls. */
+    last_ticks[kTracks]; /**< Most recent ticks retained between calls. */
+/// The current generation has already been observed.
 bool seen[kTracks];
 }
 
-// What the note at `position` begins on `track`, noting it: 0 nothing, 1 a new pass, 2 a
-// transport start.
+/// @brief What the note at position begins on track, noting it: 0 nothing, 1 a new pass, 2 a transport
+///     start.
+/// @param track Zero-based stock track index.
+/// @param position Offset in the current sequence.
+/// @param ticks Elapsed units of the service clock.
+/// @return Begins in the representation used by player activation and reset.
 u32 begins(u32 track, u32 position, u32 ticks) {
     const bool start = !seen[track] || ticks < last_ticks[track];
     // An earlier place in the pattern is a new pass whatever the song position says; the
@@ -48,9 +57,13 @@ u32 begins(u32 track, u32 position, u32 ticks) {
 }
 }}}
 
+/// Local name for `__UINT32_TYPE__` in player activation and reset.
 using opxy::u32;
 using namespace opxy::platform;
 
+/// @brief Forward a pattern boundary to the active player.
+/// @param track Zero-based stock track index.
+/// @param position Offset in the current sequence.
 void sdk_player_loop_note(u32 track, u32 position) {
     if (track >= kTracks) return;
     const u32 begun = player_loops::begins(track, position, word(kTicks96));
@@ -65,6 +78,11 @@ void sdk_player_loop_note(u32 track, u32 position) {
     }
 }
 
+/// @brief Detect pattern wraps and transport starts for player subscribers.
+/// @param project Current project binding, invalidated on project change.
+/// @param track Zero-based stock track index.
+/// @param position Offset in the current sequence.
+/// @return Value of `result` on completion.
 u32 sdk_loop_step(u32 project, u32 track, u32 position) {
     const u32 result = stock<u32(u32, u32, u32)>(player_loops::kLockPass)(project, track, position);
     sdk_player_loop_note(track, position);

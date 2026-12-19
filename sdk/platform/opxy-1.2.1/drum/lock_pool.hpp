@@ -1,3 +1,5 @@
+/// @file
+
 // SDK step-lock values kept by handle (lock_handles.cpp, docs/abi-1.2.1.md "Step-lock
 // handles"). A step that holds SDK locks carries a 16-bit handle in one of stock's own
 // lock slots; the values live here, in a sparse pool: up to 16 fields of 16 bits per
@@ -17,27 +19,39 @@
 #include <opxy/types.hpp>
 
 namespace opxy { namespace platform { namespace step_locks {
-const u32 kArenaWords = 12288;       // 24 KiB of blocks a pool
-// The smallest block (handle, entry count, mask, key, one value) is 5 words, so the
-// arena holds at most 2,457 blocks: handles 1..2457 (0 is "none") are enough.
+/// 24 KiB of blocks a pool.
+const u32 kArenaWords = 12288;
+/// The smallest block (handle, entry count, mask, key, one value) is 5 words, so the arena holds at most
+///     2,457 blocks: handles 1..2457 (0 is "none") are enough.
 const u32 kSmallestBlock = 5;
+/// Profile constant for handles in storage and recall of drum step locks.
 const u32 kHandles = kArenaWords / kSmallestBlock + 1;
-const u32 kFields = 16;              // fields a handle may lock, 0..15
-const u32 kStepWide = 0xffff;        // an entry's key for every key the step plays
-const u32 kKeys = 128;               // a per-key entry's key: the played note, 0..127
-const u32 kEntries = 25;             // entries a handle holds at most: step-wide and 24 keys
+/// Fields a handle may lock, 0..15.
+const u32 kFields = 16;
+/// An entry's key for every key the step plays.
+const u32 kStepWide = 0xffff;
+/// A per-key entry's key: the played note, 0..127.
+const u32 kKeys = 128;
+/// Entries a handle holds at most: step-wide and 24 keys.
+const u32 kEntries = 25;
+/// Block words reserved for storage and recall of drum step locks.
 const u32 kBlockWords = 2 + kEntries * (2 + kFields);
-// What a pool's saved form takes at most, before base64.
+/// What a pool's saved form takes at most, before base64.
 const u32 kSavedBytes = kArenaWords * 2;
 
+/// @brief Resolve popcount16 for storage and recall of drum step locks.
+/// @param mask Bits to include in the operation.
+/// @return Popcount16 in the representation used by storage and recall of drum step locks.
 inline u32 popcount16(u32 mask) {
     u32 n = 0;
     for (mask &= 0xffff; mask; mask &= mask - 1) ++n;
     return n;
 }
 
+/// Bounded slots reused across requests without allocating on the audio path.
 class Pool {
 public:
+    /// @brief Establish the initial state for storage and recall of drum step locks.
     void clear() {
         for (u32 h = 0; h < kHandles; ++h) head_[h] = 0;
         used_ = 0;
@@ -45,9 +59,15 @@ public:
         reading_ = false;
     }
 
+    /// @brief Compile-time dispatch for an optional callback with an exact signature.
+    /// @param h Operand 1 in the stock calling convention.
+    /// @return True when `h && h < kHandles && head_[h]`.
     bool has(u32 h) const { return h && h < kHandles && head_[h]; }
+    /// @brief Resolve handles for storage and recall of drum step locks.
+    /// @return Handles in the representation used by storage and recall of drum step locks.
     u32 handles() const { return held_; }
-    // Words of the arena the live blocks take.
+    /// @brief Words of the arena the live blocks take.
+    /// @return Live words in the representation used by storage and recall of drum step locks.
     u32 live_words() const {
         u32 n = 0;
         for (u32 h = 1; h < kHandles; ++h)
@@ -55,27 +75,47 @@ public:
         return n;
     }
 
-    // The value of `field` for `key`: the key's own entry, else the step-wide one.
+    /// @brief The value of field for key: the key's own entry, else the step-wide one.
+    /// @param h Operand 1 in the stock calling convention.
+    /// @param key Key associated with the event.
+    /// @param field Selected component of the packed record.
+    /// @param value Source value in the caller's representation.
+    /// @return Whether the get check succeeded.
     bool get(u32 h, u32 key, u32 field, i32& value) const {
         if (!has(h) || field >= kFields) return false;
         const u16* own = entry(h, key);
         const u16* wide = key == kStepWide ? nullptr : entry(h, kStepWide);
         return pick(own, field, value) || pick(wide, field, value);
     }
-    // Every field locked for `key`, as get() finds each: its mask, values by field.
+    /// @brief Every field locked for key, as get() finds each: its mask, values by field.
+    /// @param h Operand 1 in the stock calling convention.
+    /// @param key Key associated with the event.
+    /// @param values Words in slot order.
+    /// @return Fields in the representation used by storage and recall of drum step locks.
     u32 fields(u32 h, u32 key, i32* values) const {
         u32 mask = 0;
         for (u32 f = 0; f < kFields; ++f)
             if (get(h, key, f, values[f])) mask |= 1u << f;
         return mask;
     }
-    // Only the key's own entry (or the step-wide one for kStepWide).
+    /// @brief Only the key's own entry (or the step-wide one for kStepWide).
+    /// @param h Operand 1 in the stock calling convention.
+    /// @param key Key associated with the event.
+    /// @param field Selected component of the packed record.
+    /// @param value Source value in the caller's representation.
+    /// @return True when `has(h) && field < kFields && pick(entry(h, key), field, value)`.
     bool own(u32 h, u32 key, u32 field, i32& value) const {
         return has(h) && field < kFields && pick(entry(h, key), field, value);
     }
 
     // Locks `field` at `value` for `key`, allocating the handle's block when it has
     // none. False when the arena or the handle is full: nothing changes.
+    /// @brief Locks field at value for key, allocating the handle's block when it has none.
+    /// @param h Operand 1 in the stock calling convention.
+    /// @param key Key associated with the event.
+    /// @param field Selected component of the packed record.
+    /// @param value Source value in the caller's representation.
+    /// @return Whether the set check succeeded.
     bool set(u32 h, u32 key, u32 field, i32 value) {
         if (!h || h >= kHandles || field >= kFields || !(key == kStepWide || key < kKeys)) return false;
         if (u16* e = has(h) ? mutable_entry(h, key) : nullptr) {
@@ -88,11 +128,17 @@ public:
     }
     // Unlocks `field` for `key` (its own entry only). An entry left empty goes, and a
     // handle left with no entry is freed.
+    /// @brief Unlocks field for key (its own entry only).
+    /// @param h Operand 1 in the stock calling convention.
+    /// @param key Key associated with the event.
+    /// @param field Selected component of the packed record.
     void erase(u32 h, u32 key, u32 field) {
         i32 old;
         if (!own(h, key, field, old)) return;
         rebuild(h, key, field, false, 0);
     }
+    /// @brief Handle free during storage and recall of drum step locks.
+    /// @param h Operand 1 in the stock calling convention.
     void free(u32 h) {
         if (!has(h)) return;
         arena_[head_[h] - 1] = 0;
@@ -100,14 +146,20 @@ public:
         --held_;
     }
 
-    // The lowest handle that this pool does not hold and `referenced` (a bitmap of
-    // kHandles bits, or null) does not mark, or 0 when none is left.
+    /// @brief The lowest handle that this pool does not hold and referenced (a bitmap of kHandles bits, or
+    ///     null) does not mark, or 0 when none is left.
+    /// @param referenced Borrowed referenced for this call.
+    /// @return Unused with an explicit zero fallback.
     u32 unused(const u8* referenced) const {
         for (u32 h = 1; h < kHandles; ++h)
             if (!head_[h] && !(referenced && (referenced[h >> 3] >> (h & 7) & 1))) return h;
         return 0;
     }
-    // Copies `from`'s block for `h` here under handle `to` (which must be free here).
+    /// @brief Copies from's block for h here under handle to (which must be free here).
+    /// @param to Target position for the transfer.
+    /// @param from Read-only pool borrowed for this call.
+    /// @param h Operand 3 in the stock calling convention.
+    /// @return False if `!from.has(h) || !to || to >= kHandles || has(to)` or a subsequent check fails.
     bool copy(u32 to, const Pool& from, u32 h) {
         if (!from.has(h) || !to || to >= kHandles || has(to)) return false;
         const u32 words = from.length(from.head_[h] - 1);
@@ -124,6 +176,9 @@ public:
     }
     // Garbage collection: frees every handle `marked` (a bitmap) does not mark, then
     // compacts. Returns the handles freed.
+    /// @brief Garbage collection: frees every handle marked (a bitmap) does not mark, then compacts.
+    /// @param marked Whether the current record was selected.
+    /// @return Keep only in the representation used by storage and recall of drum step locks.
     u32 keep_only(const u8* marked) {
         u32 freed = 0;
         for (u32 h = 1; h < kHandles; ++h)
@@ -134,6 +189,7 @@ public:
         compact();
         return freed;
     }
+    /// @brief Handle compact during storage and recall of drum step locks.
     void compact() {
         u32 to = 0;
         for (u32 at = 0; at < used_;) {
@@ -151,6 +207,11 @@ public:
 
     // The saved form: live blocks in handle order, each word little-endian, stopping
     // before the first block that would take it past `limit` bytes. Returns the bytes.
+    /// @brief The saved form: live blocks in handle order, each word little-endian, stopping before the
+    ///     first block that would take it past limit bytes.
+    /// @param sink Live sink used by storage and recall of drum step locks.
+    /// @param limit Exclusive upper bound.
+    /// @return Write in the representation used by storage and recall of drum step locks.
     template <class Sink> u32 write(Sink& sink, u32 limit) const {
         u32 bytes = 0;
         for (u32 h = 1; h < kHandles; ++h) {
@@ -166,7 +227,9 @@ public:
         }
         return bytes;
     }
-    // The bytes write() gives within `limit`.
+    /// @brief The bytes write() gives within limit.
+    /// @param limit Exclusive upper bound.
+    /// @return Byte count for the selected storage layout.
     u32 saved_bytes(u32 limit) const {
         u32 bytes = 0;
         for (u32 h = 1; h < kHandles; ++h) {
@@ -181,12 +244,17 @@ public:
     // Reading a saved form: begin, each byte, then finish, which checks every block
     // (handles ascending in 1..kHandles - 1, 1..kEntries entries, keys ascending and valid,
     // masks non-zero) and indexes them. Anything invalid leaves the pool empty.
+    /// @brief Reading a saved form: begin, each byte, then finish, which checks every block (handles
+    ///     ascending in 1..kHandles - 1, 1..kEntries entries, keys ascending and valid, masks non-zero) and
+    ///     indexes them.
     void begin() {
         clear();
         reading_ = true;
         odd_ = false;
         over_ = false;
     }
+    /// @brief Handle byte during storage and recall of drum step locks.
+    /// @param b Right operand.
     void byte(u8 b) {
         if (!reading_ || over_) return;
         if (!odd_) {
@@ -201,6 +269,8 @@ public:
             odd_ = false;
         }
     }
+    /// @brief Finish the current record for storage and recall of drum step locks.
+    /// @return Whether the finish check succeeded.
     bool finish() {
         const bool read = reading_ && !odd_ && !over_;
         reading_ = false;
@@ -221,26 +291,40 @@ public:
     }
 
 private:
-    u16 head_[kHandles];   // the arena offset + 1 of each handle's block, 0 when free
+    /// The arena offset + 1 of each handle's block, 0 when free.
+    u16 head_[kHandles];
+    /// Fixed storage for arena in storage and recall of drum step locks.
     u16 arena_[kArenaWords];
-    u16 scratch_[kBlockWords + 2 + kFields];   // a block, and one entry more while rebuilt
+    /// A block, and one entry more while rebuilt.
+    u16 scratch_[kBlockWords + 2 + kFields];
     // No initializers: pools are zero-initialized statics (the stock loader runs no
     // constructors); clear() or begin() resets one.
-    u32 used_, held_;
-    bool reading_, odd_, over_;
+    u32 used_, /**< Occupied extent of the available storage. */
+        held_; /**< Input retained until its matching release. */
+    bool reading_, /**< Tracks whether reading applies during storage and recall of drum step locks. */
+        odd_, /**< Tracks whether odd applies during storage and recall of drum step locks. */
+        over_; /**< Tracks whether over applies during storage and recall of drum step locks. */
 
+    /// @brief Check the room condition for storage and recall of drum step locks.
+    /// @param words Contiguous words in firmware order.
+    /// @return Whether the room check succeeded.
     bool room(u32 words) {
         if (used_ + words <= kArenaWords) return true;
         compact();
         return used_ + words <= kArenaWords;
     }
-    // A block's words, from its entries.
+    /// @brief A block's words, from its entries.
+    /// @param at Current position within the bounded range.
+    /// @return Extent available to the caller for storage and recall of drum step locks.
     u32 length(u32 at) const {
         u32 words = 2, count = arena_[at + 1];
         while (count--) words += 2 + popcount16(arena_[at + words]);
         return words;
     }
-    // The same for a block being read: 0 when it is malformed or runs past `left`.
+    /// @brief The same for a block being read: 0 when it is malformed or runs past left.
+    /// @param at Current position within the bounded range.
+    /// @param left Independent channel state retained across blocks.
+    /// @return Checked length with an explicit zero fallback.
     u32 checked_length(u32 at, u32 left) const {
         if (left < 2) return 0;
         const u32 count = arena_[at + 1];
@@ -258,6 +342,10 @@ private:
         }
         return words;
     }
+    /// @brief Record belonging to this lookup.
+    /// @param h Operand 1 in the stock calling convention.
+    /// @param key Key associated with the event.
+    /// @return Borrowed pointer, null if no matching record is available.
     const u16* entry(u32 h, u32 key) const {
         if (!has(h)) return nullptr;
         const u16* block = arena_ + head_[h] - 1;
@@ -266,14 +354,29 @@ private:
             if (block[at + 1] == key) return block + at;
         return nullptr;
     }
+    /// @brief Resolve mutable entry for storage and recall of drum step locks.
+    /// @param h Operand 1 in the stock calling convention.
+    /// @param key Key associated with the event.
+    /// @return Pointer into the storage used for storage and recall of drum step locks.
     u16* mutable_entry(u32 h, u32 key) { return const_cast<u16*>(entry(h, key)); }
+    /// @brief Check the pick condition for storage and recall of drum step locks.
+    /// @param e Backing storage borrowed for this call.
+    /// @param field Selected component of the packed record.
+    /// @param value Source value in the caller's representation.
+    /// @return False if `!e || !(e[0] >> field & 1u)` or a subsequent check fails.
     static bool pick(const u16* e, u32 field, i32& value) {
         if (!e || !(e[0] >> field & 1u)) return false;
         value = static_cast<i16>(e[2 + popcount16(e[0] & ((1u << field) - 1))]);
         return true;
     }
 
-    // Rebuilds h's block with `field` of `key`'s entry set (or removed), at the arena's end.
+    /// @brief Rebuilds h's block with field of key's entry set (or removed), at the arena's end.
+    /// @param h Operand 1 in the stock calling convention.
+    /// @param key Key associated with the event.
+    /// @param field Selected component of the packed record.
+    /// @param present Whether the caller supplied this optional field.
+    /// @param value Source value in the caller's representation.
+    /// @return False if `entries > kEntries` or a subsequent check fails.
     bool rebuild(u32 h, u32 key, u32 field, bool present, i32 value) {
         u32 out = 2, entries = 0;
         bool placed = false;

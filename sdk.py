@@ -4,7 +4,7 @@ import sys
 
 COMMANDS = '''Commands:
   definition  Upgrade definition.json or generate an editor header: python sdk.py definition --help
-  migrate     Preview a schema upgrade: python sdk.py migrate --machine <folder> --dry-run
+  migrate     Upgrade a definition and preview mechanical C++ edits: python sdk.py migrate --machine <folder> --dry-run
   profile   Hardware machine measurements: python sdk.py profile --help
   check     Contributor checks: python sdk.py check [--help]
   preview   Browser audition build: python sdk.py preview --machine ../mymachine --out local/preview-001

@@ -1,3 +1,4 @@
+/// @file
 #pragma once
 #include <opxy/core/Optional.hpp>
 #include <opxy/core/Types.hpp>
@@ -28,19 +29,22 @@ public:
     }
 
 private:
+    /// @brief Bind a validated track word to the current firmware layout.
+    /// @param index Zero-based position within the declared capacity.
     constexpr explicit TrackWord(u8 index) : index_(index)
     {
     }
+    /// Checked zero-based firmware index.
     u8 index_;
 };
 static_assert(sizeof(TrackWord) == 1);
 
 /// Strength of the evidence for a word meaning.
 enum class Confidence : u8 {
-    Verified,
-    Observed,
-    Inferred,
-    Unknown,
+    Verified, ///< Confirmed against the firmware contract.
+    Observed, ///< Recorded from a running device.
+    Inferred, ///< Derived from code and awaiting direct measurement.
+    Unknown, ///< No reliable interpretation established.
 };
 
 /// Describes instrument words. Auxiliary tracks can interpret them differently.
@@ -70,6 +74,7 @@ constexpr TrackWordInfo info(TrackWord word)
 
 namespace opxy {
 namespace control {
+/// Total number of instrument and auxiliary track slots.
 const u32 all_tracks = hardware::kAllTracks;
 }
 } // namespace opxy

@@ -1,3 +1,5 @@
+/// @file
+
 // Stock OS 1.2.1 drum-page encoder and key bridge. Each hook replaces a CALL
 // to the function it forwards to, so stock calls it with the ordinary C ABI;
 // the press and key hooks arrive through drum_page.s and sample_hooks.s.
@@ -12,71 +14,153 @@
 #include "barrier.hpp"
 
 extern "C" {
+/// @brief Resolve the stock base for the selected sample engine.
+/// @param engine Firmware engine assigned by this layout.
+/// @return Stock Drumline alias or the original engine for other pages.
 opxy::u32 sdk_sample_drum_alias(opxy::u32) __asm__("sdk_sample_drum_alias");
+/// @brief Resolve the instrument associated with the selected drum pad.
+/// @return Layout identifier for this selection.
 opxy::u32 sdk_sample_pad_key_engine(opxy::u32) __asm__("sdk_sample_pad_key_engine");
+/// @brief Retain the source pad's machine settings with the stock clipboard.
+/// @return Status returned by the clipboard operation.
 opxy::u32 sdk_sample_pad_copy(opxy::u32, opxy::u32) __asm__("sdk_sample_pad_copy");
+/// @brief Restore compatible parameter settings on the destination key.
+/// @return Status returned by the clipboard operation.
 opxy::u32 sdk_sample_pad_paste(opxy::u32, opxy::u32) __asm__("sdk_sample_pad_paste");
+/// @brief Offer an encoder gesture to the active multisampler page.
+/// @return Nonzero if the machine consumed this edit.
 opxy::u32 sdk_sample_multi_control(opxy::u32, opxy::u32, const opxy::u32*, opxy::u32) __asm__("sdk_sample_multi_control");
+/// @brief Offer an encoder gesture to the active multisampler page.
+/// @return Whether the gesture was handled by this path.
 opxy::u32 sdk_sample_multi_press(const opxy::u32*, opxy::u32, opxy::u32) __asm__("sdk_sample_multi_press");
+/// @brief Resolve the stock base for the selected sample engine.
+/// @param engine Firmware engine assigned by this layout.
+/// @return Stock page identifier used to route the sampler UI.
 opxy::u32 sdk_sample_alias(opxy::u32) __asm__("sdk_sample_alias");
+/// @brief Deliver a pad edit to the machine holding this sample.
+/// @param raw Representation supplied by the stock adapter.
+/// @param index Zero-based position in the selected table.
+/// @param direction Sign of the requested movement.
+/// @param engine Firmware engine assigned by this layout.
+/// @return Nonzero if the machine consumed this edit.
 opxy::u32 sdk_sample_edit(void*, opxy::u32, opxy::i32, opxy::u32) __asm__("sdk_sample_edit");
+/// @brief Resolve the machine currently shown on the sampler page.
+/// @return Layout identifier for this selection.
 opxy::u32 sdk_sample_ui_engine(opxy::u32) __asm__("sdk_sample_ui_engine");
+/// @brief Decide whether a machine should receive the current press.
+/// @return Engine or stock alias to receive the press, kNoEngine if unavailable.
 opxy::u32 sdk_sample_press_engine_owned(opxy::u32, opxy::u32) __asm__("sdk_sample_press_engine_owned");
+/// @brief Edit the active playback region through its assigned control.
+/// @return Nonzero if the machine consumed this edit.
 opxy::u32 sdk_sample_region_control(opxy::u32, opxy::u32, const opxy::u32*, opxy::u32) __asm__("sdk_sample_region_control");
+/// @brief Offer movement on a sample page to the registered control handler.
+/// @return Whether the gesture was handled by this path.
 opxy::u32 sdk_sample_page_turn(opxy::u32, opxy::u32, const opxy::u32*) __asm__("sdk_sample_page_turn");
 opxy::u32 sdk_sample_page_shift() __asm__("sdk_sample_page_shift");
+/// @brief Resolve the owner of a stored sampler parameter.
+/// @return Layout identifier for this selection.
 opxy::u32 sdk_sample_param_engine(opxy::u32) __asm__("sdk_sample_param_engine");
+/// @brief Resolve the underlying engine without machine-specific offsets.
+/// @return Layout identifier for this selection.
 opxy::u32 sdk_sample_neutral_engine(opxy::u32) __asm__("sdk_sample_neutral_engine");
+/// @brief Test whether this page can draw on the selected track.
+/// @return Whether the active screen can display this page.
 opxy::u32 sdk_screen_visible(opxy::u32) __asm__("sdk_screen_visible");
+/// @brief Resolve the sampler page associated with this engine.
+/// @return Sample page currently displayed by the active screen.
 opxy::u32 sdk_screen_sample_page() __asm__("sdk_screen_sample_page");
 opxy::u32 sdk_sample_selected_engine() __asm__("sdk_sample_selected_engine");
+/// @brief Select the pitch interpretation for live sample notes.
+/// @return Stock pitch handling mode for the selected sample engine.
 opxy::u32 sdk_sample_live_pitch_kind(opxy::u32) __asm__("sdk_sample_live_pitch_kind");
+/// @brief Resolve a path to its identifier in the stock sample cache.
+/// @return Key selected for this operation.
 opxy::u32 sdk_sample_key(opxy::u32, opxy::u32) __asm__("sdk_sample_key");
+/// @brief Begin a single forward pass over the frozen source interval.
+/// @return Result of the corresponding stock slice boundary edit.
 opxy::u32 sdk_sample_slice_start(void*, opxy::u32, opxy::u32, opxy::u32, const void*) __asm__("sdk_sample_slice_start");
+/// @brief End the audition and release the slice clock.
+/// @return Result of the corresponding stock slice boundary edit.
 opxy::u32 sdk_sample_slice_stop(void*, opxy::u32, opxy::u32, opxy::u32) __asm__("sdk_sample_slice_stop");
+/// @brief Determine source frames advanced per audition frame.
+/// @return Playback rate for the slice's source region.
 opxy::u32 sdk_sample_slice_rate(opxy::u32, opxy::u32) __asm__("sdk_sample_slice_rate");
+/// @brief Select the source key used for the next slice tap.
+/// @return Key selected for this operation.
 opxy::u32 sdk_sample_slice_note_key(opxy::u32, opxy::u32) __asm__("sdk_sample_slice_note_key");
+/// @brief Route keyboard taps while the slice clock is active.
+/// @return Zero if suppressed, otherwise the stock note routing result.
 opxy::u32 sdk_sample_slice_note_route(void*, unsigned char*, unsigned char*, opxy::u32) __asm__("sdk_sample_slice_note_route");
+/// @brief Publish the frozen audition parameters to the audio processor.
+/// @return Status from the original note sender.
 opxy::u32 sdk_sample_slice_send(opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u32) __asm__("sdk_sample_slice_send");
 void sdk_sample_slice_receive(void*, const unsigned char*) __asm__("sdk_sample_slice_receive");
 void sdk_sample_slice_config(opxy::platform::SamplePreviewRange*, opxy::u32, opxy::u32, const void*) __asm__("sdk_sample_slice_config");
 opxy::u32 sdk_sample_slice_clock_rate(opxy::u32, const opxy::platform::SamplePreviewRange*, opxy::u32) __asm__("sdk_sample_slice_clock_rate");
+/// @brief Construct a sample voice with the registered playback callbacks.
+/// @return Value returned by the stock voice constructor.
 opxy::u32 sdk_sample_create_voice(opxy::u32, void**, opxy::u32, opxy::u32) __asm__("sdk_sample_create_voice");
 }
 
 namespace {
+/// Local name for `__INT32_TYPE__` in selection and editing of individual kit pads.
 using opxy::i32;
+/// Local name for `__UINT32_TYPE__` in selection and editing of individual kit pads.
 using opxy::u32;
 using namespace opxy::platform;
+/// Stock address for not owned in this firmware profile.
 const u32 kNotOwned = 0xffffffffu;
-// The project stock's encoder handlers pass to its parameter editor (8c0b15a2).
+/// The project stock's encoder handlers pass to its parameter editor (8c0b15a2).
 const u32 kProject = 0x86bd027c;
-// An owned page-2 engine drawing its own screen: its controls are in the synth
-// control table (tooling/adapters.py), and its page's encoders edit them.
+/// @brief An owned page-2 engine drawing its own screen: its controls are in the synth control table
+///     (tooling/adapters.py), and its page's encoders edit them.
+/// @param id Identifier used to resolve the registered entry.
+/// @return Borrowed pointer, null if no matching record is available.
 const SynthControls* own_controls(u32 id) {
     if (sample_page(id) != 2) return nullptr;
     for (u32 i = 0; i < sdk_synth_control_count; ++i)
         if (sdk_synth_controls[i].engine() == id && !sdk_synth_controls[i].effect) return &sdk_synth_controls[i];
     return nullptr;
 }
+/// Engine that supplied the copied pad.
 u32 clipboard_engine = kNoEngine;
 // These are separate role-local objects. The stock note packet transports the
 // source snapshot from GUI to audio; module globals are not a cross-role bus.
-struct SliceSource { u32 serial, engine, track, key; SamplePreviewRange range; };
+/// These are separate role-local objects.
+struct SliceSource {
+    u32 serial, /**< Wrapping event counter used to distinguish updates. */
+        engine, /**< Firmware machine number in the current selection. */
+        track, /**< Stock track index for this operation. */
+        key; /**< Key associated with this event. */
+    SamplePreviewRange range; /**< Bounds checked before addressing this storage. */
+};
+/// Source region used while assigning slices.
 SliceSource slice_source;
 // A stopped source may still have a deferred factory when another source
 // starts. Keep each played track/key's snapshot until that note is replaced.
+/// A stopped source may still have a deferred factory when another source starts.
 volatile SliceSource audio_source[kTracks][128];
 // GUI-only context for the synchronous source note-on/off. Musical note
 // transforms must not change which sample the slicer auditions. Keeping this
 // scoped to the call leaves ordinary keys, sequencing and MIDI routing stock.
-struct SliceNote { u32 track, key; };
+/// GUI-only context for the synchronous source note-on/off.
+struct SliceNote {
+    u32 track, /**< Stock track index for this operation. */
+        key; /**< Key associated with this event. */
+};
+/// Reference to slice note used by selection and editing of individual kit pads.
 const SliceNote* slice_note;
-// Audio-role context, valid only during the synchronous stock factory call.
+/// Audio-role context, valid only during the synchronous stock factory call.
 const SliceSource* factory_source;
-const u32 kSliceMagic = 0x31504c53u; // "SLP1", followed by explicit LE words.
+/// "SLP1", followed by explicit LE words.
+const u32 kSliceMagic = 0x31504c53u;
+/// Slice words reserved for selection and editing of individual kit pads.
 const u32 kSliceWords = 20;
+/// Profile constant for slice payload in selection and editing of individual kit pads.
 const u32 kSlicePayload = 8 + 4 + 4 * kSliceWords;
+/// @brief Copy range during selection and editing of individual kit pads.
+/// @param to Live destination used by selection and editing of individual kit pads.
+/// @param from Read-only source borrowed for this call.
 template <class Destination, class Source> void copy_range(Destination& to, const Source& from) {
     to.begin = from.begin; to.end = from.end; to.frames = from.frames;
     to.processed = from.processed; to.bpm_x10 = from.bpm_x10;
@@ -84,14 +168,23 @@ template <class Destination, class Source> void copy_range(Destination& to, cons
     to.pitch_cents = from.pitch_cents; to.track_transpose = from.track_transpose;
     for (u32 i = 0; i < 8; ++i) to.parameters[i] = from.parameters[i];
 }
+/// @brief Handle put word during selection and editing of individual kit pads.
+/// @param bytes Extent in bytes.
+/// @param value Source value in the caller's representation.
 void put_word(unsigned char* bytes, u32 value) {
     for (u32 i = 0; i < 4; ++i) bytes[i] = static_cast<unsigned char>(value >> (8 * i));
 }
+/// @brief Resolve get word for selection and editing of individual kit pads.
+/// @param bytes Extent in bytes.
+/// @return Get word in the representation used by selection and editing of individual kit pads.
 u32 get_word(const unsigned char* bytes) {
     u32 value = 0;
     for (u32 i = 0; i < 4; ++i) value |= u32(bytes[i]) << (8 * i);
     return value;
 }
+/// @brief Encode source during selection and editing of individual kit pads.
+/// @param bytes Extent in bytes.
+/// @param source Read-only slice source borrowed for this call.
 void encode_source(unsigned char* bytes, const SliceSource& source) {
     const SamplePreviewRange& r = source.range;
     const u32 words[kSliceWords] = {source.engine, source.track, source.key,
@@ -102,6 +195,9 @@ void encode_source(unsigned char* bytes, const SliceSource& source) {
     put_word(bytes, kSliceMagic);
     for (u32 i = 0; i < kSliceWords; ++i) put_word(bytes + 4 + 4 * i, words[i]);
 }
+/// @brief Decode source during selection and editing of individual kit pads.
+/// @param bytes Extent in bytes.
+/// @return Computed slice source for this operation.
 SliceSource decode_source(const unsigned char* bytes) {
     u32 words[kSliceWords];
     for (u32 i = 0; i < kSliceWords; ++i) words[i] = get_word(bytes + 4 + 4 * i);
@@ -114,6 +210,9 @@ SliceSource decode_source(const unsigned char* bytes) {
     for (u32 i = 0; i < 8; ++i) r.parameters[i] = i32(words[12 + i]);
     return source;
 }
+/// @brief Publish audio source during selection and editing of individual kit pads.
+/// @param destination Live slice source used by selection and editing of individual kit pads.
+/// @param source Read-only slice source borrowed for this call.
 void publish_audio_source(volatile SliceSource& destination, const SliceSource* source) {
     const u32 serial = (destination.serial + 1u) | 1u;
     destination.serial = serial;
@@ -126,18 +225,29 @@ void publish_audio_source(volatile SliceSource& destination, const SliceSource* 
     barrier();
     destination.serial = serial + 1u;
 }
-// Stock region control: mutation for its own controls, then publication.
+/// @brief Stock region control: mutation for its own controls, then publication.
+/// @param key Key associated with the event.
+/// @param control Physical or mapped control being edited.
+/// @param event Incoming event borrowed until return.
+/// @param fine Fine pitch adjustment relative to the root key.
+/// @return Region control in the representation used by selection and editing of individual kit pads.
 u32 region_control(u32 key, u32 control, const u32* event, u32 fine) {
     return stock<u32(u32, u32, const u32*, u32)>(0x8d4dccd8)(key, control, event, fine);
 }
 // Publish through pitch with a zero delta: keeps stored tuning and machine
 // settings. Stock's fade handler would quantize even a zero delta.
+/// @brief Publish through pitch with a zero delta: keeps stored tuning and machine settings.
+/// @param key Key associated with the event.
+/// @return Publish in the representation used by selection and editing of individual kit pads.
 u32 publish(u32 key) {
     const u32 zero[3] = {0, 0, 0};
     return region_control(key, 5, zero, 0);
 }
-// The multi editor enumerates canonical pad indices; the region lookup and
-// publisher expect played notes and apply the track octave themselves.
+/// @brief The multi editor enumerates canonical pad indices; the region lookup and publisher expect played
+///     notes and apply the track octave themselves.
+/// @param track Zero-based stock track index.
+/// @param pad Drum key selected for this operation.
+/// @return Multi note in the representation used by selection and editing of individual kit pads.
 u32 multi_note(u32 track, u32 pad) {
     const i32 octave = stock<i32(u32)>(0x8d58f65c)(track);
     return stock<u32(u32, i32)>(0x8d5b89dc)(pad, octave);
@@ -146,6 +256,13 @@ u32 multi_note(u32 track, u32 pad) {
 
 // 8c0a5e34: the lazy-chop audition. Stock has installed the full source range
 // in this pad, but will replace it with cuts while the audition is playing.
+/// @brief 8c0a5e34: the lazy-chop audition.
+/// @param controller Active controller borrowed from stock.
+/// @param track Zero-based stock track index.
+/// @param key Key associated with the event.
+/// @param velocity Note attack intensity.
+/// @param extra Borrowed extra for this call.
+/// @return Result of the corresponding stock slice boundary edit.
 u32 sdk_sample_slice_start(void* controller, u32 track, u32 key, u32 velocity, const void* extra) {
     const u32 serial = (slice_source.serial + 1u) | 1u;
     slice_source.serial = serial;
@@ -177,6 +294,12 @@ u32 sdk_sample_slice_start(void* controller, u32 track, u32 key, u32 velocity, c
 
 // 8c0a5f48: stopping, completing, switching modes or leaving the slicer all
 // stop its audition here. Existing preview voices keep their frozen range.
+/// @brief 8c0a5f48: stopping, completing, switching modes or leaving the slicer all stop its audition here.
+/// @param controller Active controller borrowed from stock.
+/// @param track Zero-based stock track index.
+/// @param key Key associated with the event.
+/// @param fourth Additional field in the stock calling convention.
+/// @return Result of the corresponding stock slice boundary edit.
 u32 sdk_sample_slice_stop(void* controller, u32 track, u32 key, u32 fourth) {
     const SliceNote note{track, key};
     const bool owned = track < kTracks && key < 128 && sample_page(track_engine(track)) == 7;
@@ -196,6 +319,10 @@ u32 sdk_sample_slice_stop(void* controller, u32 track, u32 key, u32 fourth) {
 // note-on/off. Its drum predicate knows only IDs 3/4. Preserve the exact
 // source key for an owned slicer audition so audio preview matching and the
 // sample lookup use the same pad as the GUI's timestamp conversion.
+/// @brief 8d595a40 / 8d5955b8: stock transposes non-drum GUI notes before queuing note-on/off.
+/// @param track Zero-based stock track index.
+/// @param key Key associated with the event.
+/// @return Key selected for this operation.
 u32 sdk_sample_slice_note_key(u32 track, u32 key) {
     if (slice_note && slice_note->track == track && slice_note->key == key) return key;
     return stock<u32(u32, u32)>(0x8d58c418)(track, key);
@@ -204,6 +331,13 @@ u32 sdk_sample_slice_note_key(u32 track, u32 key) {
 // 8d5942cc / 8d5941e2: special keyboard routing can rewrite both argument
 // bytes before the transpose step. A source audition belongs to the selected
 // sample even in that mode. These callers discard the helper's return value.
+/// @brief 8d5942cc / 8d5941e2: special keyboard routing can rewrite both argument bytes before the transpose
+///     step.
+/// @param controller Active controller borrowed from stock.
+/// @param track Zero-based stock track index.
+/// @param key Key associated with the event.
+/// @param flag Bit or state controlling this operation.
+/// @return Zero if suppressed, otherwise the stock note routing result.
 u32 sdk_sample_slice_note_route(void* controller, unsigned char* track, unsigned char* key, u32 flag) {
     if (slice_note && track && key && *track == slice_note->track && *key == slice_note->key) return 0;
     return stock<u32(void*, unsigned char*, unsigned char*, u32)>(0x8d5940c6)(controller, track, key, flag);
@@ -212,6 +346,10 @@ u32 sdk_sample_slice_note_route(void* controller, unsigned char* track, unsigned
 // 8c0a5eb0: both arguments are IEEE float bits (file rate, saved pitch ratio).
 // Owned source auditions use their frozen machine clock when provided;
 // otherwise they play at file rate. Stock pads retain their multiply.
+/// @brief 8c0a5eb0: both arguments are IEEE float bits (file rate, saved pitch ratio).
+/// @param rate Source frames per second.
+/// @param pitch Note or increment provided by the caller.
+/// @return Playback rate for the slice's source region.
 u32 sdk_sample_slice_rate(u32 rate, u32 pitch) {
     if (slice_source.engine != kNoEngine && !(slice_source.serial & 1u))
         return sdk_sample_slice_clock_rate(slice_source.engine, &slice_source.range, rate);
@@ -221,6 +359,13 @@ u32 sdk_sample_slice_rate(u32 rate, u32 pitch) {
 // 8d595aa4: the explicit GUI note path's ordinary eight-byte note message.
 // Extend this one packet only while the matching slicer source call is scoped.
 // The stock sender copies its payload synchronously, including our snapshot.
+/// @brief 8d595aa4: the explicit GUI note path's ordinary eight-byte note message.
+/// @param track Zero-based stock track index.
+/// @param key Key associated with the event.
+/// @param packed Encoded control fields in storage order.
+/// @param manual Whether a physical gesture initiated the operation.
+/// @param fifth Additional field in the stock calling convention.
+/// @return Status from the original note sender.
 u32 sdk_sample_slice_send(u32 track, u32 key, u32 packed, u32 manual, u32 fifth) {
     if (!slice_note || slice_note->track != track || slice_note->key != key || !manual ||
         slice_source.engine == kNoEngine || slice_source.track != track || slice_source.key != key ||
@@ -242,6 +387,8 @@ u32 sdk_sample_slice_send(u32 track, u32 key, u32 packed, u32 manual, u32 fifth)
 // eligibility; a sequencer note cannot select it. Retain the snapshot across
 // note-off: stock can still create a pending machine after its note release.
 // The next matching ordinary manual note-on clears it before stock runs.
+/// @brief Runs at the audio message receiver entry, before stock reads the unchanged eight-byte note prefix.
+/// @param message Byte range for message.
 void sdk_sample_slice_receive(void*, const unsigned char* message) {
     if (!message) return;
     const u32 kind = message[2], size = message[3];
@@ -266,6 +413,12 @@ void sdk_sample_slice_receive(void*, const unsigned char* message) {
 // 8d51aeb6: output is the parent voice's machine pointer at +0x94. Its +0x56
 // byte is the manual-note flag carried by stock's note message, including a
 // pending restart. Sequencer voices never enter the source-preview path.
+/// @brief 8d51aeb6: output is the parent voice's machine pointer at +0x94.
+/// @param engine Firmware engine assigned by this layout.
+/// @param output Caller-owned destination.
+/// @param index Zero-based position in the selected table.
+/// @param track Zero-based stock track index.
+/// @return Value returned by the stock voice constructor.
 u32 sdk_sample_create_voice(u32 engine, void** output, u32 index, u32 track) {
     const unsigned char* parent = reinterpret_cast<const unsigned char*>(output) - 0x94;
     const volatile SliceSource* received = track < kTracks && parent[0x50] < 128 ?
@@ -290,6 +443,10 @@ u32 sdk_sample_create_voice(u32 engine, void** output, u32 index, u32 track) {
     return result;
 }
 
+/// @brief Audition the original source interval while placing slice boundaries.
+/// @param engine Firmware engine assigned by this layout.
+/// @param track Zero-based stock track index.
+/// @return Borrowed pointer, null if no matching record is available.
 const SamplePreviewRange* sdk_sample_slice_preview(u32 engine, u32 track) {
     return factory_source && factory_source->engine == engine && factory_source->track == track ?
         &factory_source->range : nullptr;
@@ -300,6 +457,10 @@ const SamplePreviewRange* sdk_sample_slice_preview(u32 engine, u32 track) {
 // sample engines borrow the branch of the stock engine whose payload they take
 // (sample_machines.cpp); the track keeps its real engine. A send track's ID is
 // its effect's, which may equal an SDK engine's number: leave it to stock.
+/// @brief 8c0b1316, the recorder's target selection, release and save completion, and the sample page's own
+///     engine checks ask which engine the track uses.
+/// @param track Zero-based stock track index.
+/// @return Layout identifier for this selection.
 u32 sdk_sample_ui_engine(u32 track) {
     const u32 id = track_engine(track);
     return track < kTracks ? sdk_sample_alias(id) : id;
@@ -314,6 +475,9 @@ u32 sdk_sample_ui_engine(u32 track) {
 // pad held M1..M4 scramble, copy, paste and reset it (table 0x8400e36c), each
 // through the SDK's kit versions where stock's would write Drumline's own
 // (drum_synthesis_stock.cpp sdk_drum_pad_scramble, sdk_drum_pad_reset).
+/// @brief 8c0b2e68 / 8c0b214e: paired key-down/key-up handlers.
+/// @param track Zero-based stock track index.
+/// @return Layout identifier for this selection.
 u32 sdk_sample_pad_key_engine(u32 track) {
     const u32 id = track_engine(track);
     if (track < kTracks && sdk_drum_machine(id)) return 4;
@@ -324,11 +488,20 @@ u32 sdk_sample_pad_key_engine(u32 track) {
 // canonical destination key, cache refresh and publication. Its fade word is
 // machine-specific: never give a stock sampler the SDK's tagged payload, or
 // interpret one SDK machine's settings as another's. Both calls are GUI-only.
+/// @brief Stock owns the clipboard's complete 128-byte region (including its path), canonical destination
+///     key, cache refresh and publication.
+/// @param track Zero-based stock track index.
+/// @param key Key associated with the event.
+/// @return Status returned by the clipboard operation.
 u32 sdk_sample_pad_copy(u32 track, u32 key) {
     const u32 result = stock<u32(u32, u32)>(0x8d581f34)(track, key);
     clipboard_engine = result ? track_engine(track) : kNoEngine;
     return result;
 }
+/// @brief Restore compatible parameter settings on the destination key.
+/// @param track Zero-based stock track index.
+/// @param key Key associated with the event.
+/// @return Status returned by the clipboard operation.
 u32 sdk_sample_pad_paste(u32 track, u32 key) {
     u32 (*const paste)(u32, u32) = stock<u32(u32, u32)>(0x8d581f90);
     if (track >= kTracks || word(0x8409fa2c) != 4) return paste(track, key);
@@ -355,6 +528,11 @@ u32 sdk_sample_pad_paste(u32 track, u32 key) {
 // drum page maps the note to its canonical pad with the track octave; the
 // GUI-side lookup has a valid project context, so it also publishes the
 // octave for audio. Returns kNotOwned to let stock continue.
+/// @brief Stock's key-to-region lookup (through sample_hooks.s): stock's sampler (2) keeps its one sample in
+///     region 0 for every key, the multisampler a region per key.
+/// @param track Zero-based stock track index.
+/// @param key Key associated with the event.
+/// @return Key selected for this operation.
 u32 sdk_sample_key(u32 track, u32 key) {
     if (track >= kTracks) return kNotOwned;
     const u32 engine = track_engine(track);
@@ -369,6 +547,9 @@ u32 sdk_sample_key(u32 track, u32 key) {
 // Stock checks parameter zero after this call and performs its own cents
 // stepping and lock publication. Keep the real engine ID and all other
 // parameter paths unchanged; a conflicting/unowned registration stays stock.
+/// @brief 8d5ad3aa: only the live/step parameter editor's pitch classification.
+/// @param id Identifier used to resolve the registered entry.
+/// @return Stock pitch handling mode for the selected sample engine.
 u32 sdk_sample_live_pitch_kind(u32 id) {
     if (sdk_drum_machine(id)) return 0;
     if (drum_controls(id)) return 1;
@@ -379,6 +560,10 @@ u32 sdk_sample_live_pitch_kind(u32 id) {
 // is the index minus six (4..7). With drum controls, main first/fourth and
 // Shift second/third go to the machine. Presses on a page whose pad records
 // hold machine settings never enter stock's mode cycle.
+/// @brief 8c0b2730 (through the stub in drum_page.s): an encoder press.
+/// @param track Zero-based stock track index.
+/// @param button Physical button involved in this event.
+/// @return Engine or stock alias to receive the press, kNoEngine if unavailable.
 u32 sdk_sample_press_engine_owned(u32 track, u32 button) {
     if (track >= kTracks) return kNoEngine;
     const u32 id = track_engine(track);
@@ -403,6 +588,12 @@ u32 sdk_sample_press_engine_owned(u32 track, u32 button) {
 // and all publication; the machine receives its own controls. Shift encoders
 // 2 and 3 (controls 5 and 6) edit the stock fade word, which holds the pad
 // settings of any machine declaring them, so they never reach stock then.
+/// @brief 8c0b1666: an encoder turn.
+/// @param key Key associated with the event.
+/// @param control Physical or mapped control being edited.
+/// @param event Incoming event borrowed until return.
+/// @param fine Fine pitch adjustment relative to the root key.
+/// @return Nonzero if the machine consumed this edit.
 u32 sdk_sample_region_control(u32 key, u32 control, const u32* event, u32 fine) {
     const u32 track = byte(kSelectedTrack);
     const u32 id = track < kTracks ? track_engine(track) : kNoEngine;
@@ -444,24 +635,46 @@ u32 sdk_sample_region_control(u32 key, u32 control, const u32* event, u32 fine) 
 // length and stops at the sample's ends. An encoder the map leaves out keeps
 // Shift's fine turn of the machine's own control; unshifted turns are always
 // the machine's.
-const u32 kInstrumentPage = 0x080238bc;  // 0 on the engine page, 1..3 on the others
+/// 0 on the engine page, 1..3 on the others.
+const u32 kInstrumentPage = 0x080238bc;
 namespace {
-bool replaying, replay_shifted;
-// One turn through stock's handler as its own encoder `stock_encoder`, with
-// Shift held or not as far as the handler's row is concerned.
+bool replaying, /**< Tracks whether replaying applies during selection and editing of individual kit pads. */
+    replay_shifted; /**< Tracks whether replay shifted applies during selection and editing of individual kit pads. */
+/// @brief One turn through stock's handler as its own encoder stock_encoder, with Shift held or not as far
+///     as the handler's row is concerned.
+/// @param object Borrowed object supplied by the current stock callback.
+/// @param encoder,stock_encoder Physical control position before parameter remapping.
+/// @param shifted Enable the shifted path for this call.
+/// @param event Incoming event borrowed until return.
 void replay(u32 object, u32 encoder, u32 stock_encoder, bool shifted, const u32* event) {
     replaying = true;
     replay_shifted = shifted;
     stock<u32(u32, u32, const u32*)>(0x8c0b12e4)(object, (encoder & ~3u) | stock_encoder, event);
     replaying = false;
 }
-// Two of the selected track's GUI region words, the markers a window moves:
-// the outer pair (start, end) or the loop pair (loop start, loop end).
-struct Pair { i32 a, b; bool operator!=(const Pair& o) const { return a != o.a || b != o.b; } };
+/// Two of the selected track's GUI region words, the markers a window moves: the outer pair (start, end) or
+///     the loop pair (loop start, loop end).
+struct Pair {
+    i32 a, /**< Start marker of the region or loop. */
+        b; /**< Corresponding end marker. */
+    /// @param o Other pad choice to compare.
+    /// @return True when the stored choices differ.
+    bool operator!=(const Pair& o) const { return a != o.a || b != o.b; }
+};
+/// @brief Resolve markers for selection and editing of individual kit pads.
+/// @param track Zero-based stock track index.
+/// @param first Endpoint of the selected range.
+/// @return Start and end markers for the requested window.
 Pair markers(u32 track, u32 first) {
     const i32* raw = static_cast<const i32*>(pad_region(track, 0));
     return raw ? Pair{raw[first], raw[first + 1]} : Pair{0, 0};
 }
+/// @brief Call the firmware implementation of shift turn through the current profile.
+/// @param object Borrowed object supplied by the current stock callback.
+/// @param encoder Physical control position before parameter remapping.
+/// @param code Firmware event or status code.
+/// @param track Zero-based stock track index.
+/// @param event Incoming event borrowed until return.
 void stock_shift_turn(u32 object, u32 encoder, opxy::u8 code, u32 track, const u32* event) {
     if (code < stock_shift::kWindow) {
         const u32 function = code - 1;
@@ -478,6 +691,11 @@ void stock_shift_turn(u32 object, u32 encoder, opxy::u8 code, u32 track, const u
     if (markers(track, first) != before) replay(object, encoder, later ? low : high, false, event);
 }
 }
+/// @brief Offer movement on a sample page to the registered control handler.
+/// @param object Borrowed object supplied by the current stock callback.
+/// @param encoder Physical control position before parameter remapping.
+/// @param event Incoming event borrowed until return.
+/// @return Whether the gesture was handled by this path.
 u32 sdk_sample_page_turn(u32 object, u32 encoder, const u32* event) {
     if (replaying) return stock<u32()>(0x8d5b7c28)();
     const u32 track = byte(kSelectedTrack);
@@ -509,6 +727,9 @@ u32 sdk_sample_page_turn(u32 object, u32 encoder, const u32* event) {
 // 8c0b13e6: the sample page's turn handler asks 8d51f184 whether Shift is
 // held, which picks its second row of functions. A replayed Shift turn
 // (sdk_sample_page_turn) answers for the row it replays; any other asks stock.
+/// @brief 8c0b13e6: the sample page's turn handler asks 8d51f184 whether Shift is held, which picks its
+///     second row of functions.
+/// @return The encoded result `replaying ? (replay_shifted ? 1 : 0) : stock<u32()>(0x8d51f184)()`.
 u32 sdk_sample_page_shift() {
     return replaying ? (replay_shifted ? 1 : 0) : stock<u32()>(0x8d51f184)();
 }
@@ -524,14 +745,20 @@ u32 sdk_sample_page_shift() {
 // word (8d587a20) and the stored one. An owned page-2 engine drawing its own
 // screen answers 0, which both classifiers reject, so its controls are saved
 // and played like a synth's.
+/// @brief 8d5acf3e: stock's parameter writer 8d5acf28 (project, track, index, value) asks the track's engine
+///     only to classify it (8d5b79c0, 8d5b79f0).
+/// @param track Zero-based stock track index.
+/// @return Layout identifier for this selection.
 u32 sdk_sample_param_engine(u32 track) {
     const u32 id = track_engine(track);
     return own_controls(id) ? 0 : id;
 }
 
-// 8d5214b0: whether the compositor paints `page` this frame, stock's answer
-// (8d51fc78: the selected page or its companion), and also a sample engine's
-// own screen while its stock sample page is selected.
+/// @brief 8d5214b0: whether the compositor paints page this frame, stock's answer (8d51fc78: the selected
+///     page or its companion), and also a sample engine's own screen while its stock sample page is
+///     selected.
+/// @param page Assigned firmware screen number.
+/// @return Whether the active screen can display this page.
 u32 sdk_screen_visible(u32 page) {
     if (stock<u32(u32)>(0x8d51fc78)(page)) return 1;
     return page && page == sdk_screen_sample_page();
@@ -544,6 +771,9 @@ u32 sdk_screen_visible(u32 page) {
 // sample engine, and on a yes set the track's eight words to neutral (0x40000000),
 // which a stock sampler's page doesn't use. An owned page-2 engine drawing its own
 // screen holds its controls in them, so it answers no, as a synth does.
+/// @brief Resolve the underlying engine without machine-specific offsets.
+/// @param id Identifier used to resolve the registered entry.
+/// @return The encoded result `own_controls(id) ? 0 : stock<u32(u32)>(0x8d5b79c0)(id)`.
 u32 sdk_sample_neutral_engine(u32 id) {
     return own_controls(id) ? 0 : stock<u32(u32)>(0x8d5b79c0)(id);
 }
@@ -551,6 +781,12 @@ u32 sdk_sample_neutral_engine(u32 id) {
 // 8c094710: stock's edit-multiple controller already iterates its selection
 // mask. Its separate drum mutator otherwise edits mode/pan/fade, bypassing
 // the sample-machine callback and corrupting the settings in the fade word.
+/// @brief 8c094710: stock's edit-multiple controller already iterates its selection mask.
+/// @param key Key associated with the event.
+/// @param control Physical or mapped control being edited.
+/// @param event Incoming event borrowed until return.
+/// @param fine Fine pitch adjustment relative to the root key.
+/// @return Nonzero if the machine consumed this edit.
 u32 sdk_sample_multi_control(u32 key, u32 control, const u32* event, u32 fine) {
     const u32 track = byte(kSelectedTrack);
     const u32 id = track < kTracks ? track_engine(track) : kNoEngine;
@@ -566,6 +802,11 @@ u32 sdk_sample_multi_control(u32 key, u32 control, const u32* event, u32 fine) {
 // Word two is its 24-pad
 // selection mask. Apply the same per-pad click as the ordinary sample page;
 // no stock mode-bit cycle is allowed on a machine that owns pad settings.
+/// @brief 8c0949e0 (through drum_page.s): encoder click in the same controller.
+/// @param controller Active controller borrowed from stock.
+/// @param track Zero-based stock track index.
+/// @param button Physical button involved in this event.
+/// @return Whether the gesture was handled by this path.
 u32 sdk_sample_multi_press(const u32* controller, u32 track, u32 button) {
     const u32 id = track < kTracks ? track_engine(track) : kNoEngine;
     if (!controller || !drum_controls(id) || button < 10 || button > 13) return id;
@@ -585,6 +826,8 @@ u32 sdk_sample_multi_press(const u32* controller, u32 track, u32 button) {
     return id;
 }
 
+/// @brief Resolve the machine currently shown on the sampler page.
+/// @return Layout identifier for this selection.
 u32 sdk_sample_selected_engine() {
     const u32 track = selected_track();
     return track < kTracks ? track_engine(track) : kNoEngine;

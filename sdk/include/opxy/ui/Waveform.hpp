@@ -11,6 +11,8 @@ namespace opxy::ui {
 struct Waveform {
     /// Use an even number of points. The upper edge goes forward, the lower
     /// edge returns. Empty or unavailable input clears the path.
+    /// @param path Card path available for the duration of this call.
+    /// @param sample Borrowed PCM view.
     template <u32 Points>
     static void outline(draw::CountedPath<Points>& path, const draw::SampleOverview& sample)
     {

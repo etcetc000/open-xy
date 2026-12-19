@@ -11,6 +11,7 @@ namespace opxy::music {
 class MidiNote {
 public:
     /// @param number MIDI key number. Out-of-range inputs return an empty optional.
+    /// @return Checked key or an empty optional outside 0 through 127.
     static constexpr core::Optional<MidiNote> fromNumber(u32 number)
     {
         if (number > kHighestNote) {
@@ -38,11 +39,16 @@ public:
     }
 
 private:
+    /// Largest MIDI note number accepted by the checked factory.
     static constexpr u32 kHighestNote = 127;
+    /// Semitones per octave.
     static constexpr u32 kOctave = 12;
+    /// @brief Note-on received from a MIDI input.
+    /// @param number Numeric input to validate.
     constexpr explicit MidiNote(u8 number) : number_(number)
     {
     }
+    /// Validated MIDI number from zero through 127.
     u8 number_;
 };
 } // namespace opxy::music

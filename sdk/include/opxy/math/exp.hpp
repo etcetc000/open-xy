@@ -8,6 +8,8 @@ namespace opxy::math {
 /// Clamp below -16 to one LSB and at +16 to UINT32_MAX. Across the
 /// interior the error is at most one output unit plus 0.93 parts per million.
 /// @see felt, thunder and weave for exponential control laws.
+/// @param exponent Fixed-point power of two.
+/// @return Result in unsigned Q16, saturated from 1 through the largest unsigned word.
 inline u32 exp2Q16(i32 exponent)
 {
     constexpr i32 kRange = 16 * 65536;

@@ -39,6 +39,7 @@ public:
     }
 
 private:
+    /// Tempo in tenths of one beat per minute.
     u32 tenths_;
 };
 static_assert(sizeof(Tempo) == sizeof(u32));

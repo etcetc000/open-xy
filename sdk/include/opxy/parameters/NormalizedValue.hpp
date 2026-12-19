@@ -71,6 +71,9 @@ public:
     }
 
     /// Interpolate a descriptor's uniformly spaced, scaled samples.
+    /// @param table Curve points spaced uniformly over the control range.
+    /// @param count Number of available curve points.
+    /// @return Interpolated value in scaled integer units.
     constexpr i32 fromSamples(const i32* table, u32 count) const
     {
         if (!table || count < 2 || count > 256) {
@@ -86,12 +89,17 @@ public:
     }
 
 private:
+    /// Upper endpoint of the normalized domain.
     static constexpr i32 kMax = 0x7fffffff;
+    /// Significant bits used to select a normalized position.
     static constexpr u32 kPositionBits = 31;
+    /// Scale factor for percentage conversion.
     static constexpr u32 kPercentScale = 100;
 
     // Divide by 2^31 - 1 without a 64-bit division runtime. Each high limb contributes
     // itself to the quotient and once again to the remainder. Two folds leave < 2D.
+    /// @param product Intermediate fixed-point product.
+    /// @return An integer ratio without depending on host floating point.
     static constexpr u32 quotient(i64 product)
     {
         const i64 high = product >> 31;
@@ -100,6 +108,11 @@ private:
         return static_cast<u32>(high + carry + ((rest & kMax) + carry >= kMax));
     }
 
+    /// @brief Blend neighboring control samples at a fractional position.
+    /// @param low Endpoint of the allowed interval.
+    /// @param high Endpoint of the allowed interval.
+    /// @param fraction Fractional interpolation position.
+    /// @return Nearest scaled value, rounding a tie toward the second point.
     static constexpr i32 interpolate(i32 low, i32 high, i32 fraction)
     {
         const i64 span = static_cast<i64>(high) - low;
@@ -108,6 +121,7 @@ private:
         return static_cast<i32>(low + (span < 0 ? -amount : amount));
     }
 
+    /// Nonnegative normalized Q31 position.
     i32 word_;
 };
 static_assert(sizeof(NormalizedValue) == sizeof(i32));

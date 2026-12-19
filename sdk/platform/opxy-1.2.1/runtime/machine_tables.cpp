@@ -1,3 +1,5 @@
+/// @file
+
 // The shared tables, built from the selected machines' records (machine_record.hpp)
 // into the space machine_records.o reserves for them. Each table holds a copy of
 // every record's row for it, in record order (by kind, then ID); the companion
@@ -28,7 +30,9 @@
 static_assert(sizeof(void*) != 4 || opxy::platform::kRecordTableBytes == 208,
               "tooling/records.py RECORD_TABLE_BYTES differs");
 
+/// Local name for `__UINT8_TYPE__` in binding machine IDs to firmware layout slots.
 using opxy::u8;
+/// Local name for `__UINT32_TYPE__` in binding machine IDs to firmware layout slots.
 using opxy::u32;
 using namespace opxy::platform;
 
@@ -42,40 +46,68 @@ static_assert(sizeof(SynthControls) + sizeof(LfoMachine) + sizeof(CompanionMachi
 static_assert(sizeof(SampleMachine) + sizeof(SynthControls) + sizeof(LfoMachine) + sizeof(CompanionMachine)
               <= kRecordTableBytes, "A sample engine's rows exceed kRecordTableBytes");
 
+/// Reference to SDK sample machines used by binding machine IDs to firmware layout slots.
 const SampleMachine* sdk_sample_machines = nullptr;
+/// Valid SDK sample machine entries in the adjacent storage.
 u32 sdk_sample_machine_count = 0;
+/// Reference to SDK synth controls used by binding machine IDs to firmware layout slots.
 const SynthControls* sdk_synth_controls = nullptr;
+/// Valid SDK synth control entries in the adjacent storage.
 u32 sdk_synth_control_count = 0;
+/// Reference to SDK LFO machines used by binding machine IDs to firmware layout slots.
 const LfoMachine* sdk_lfo_machines = nullptr;
+/// Valid SDK LFO machine entries in the adjacent storage.
 u32 sdk_lfo_machine_count = 0;
+/// Reference to SDK control machines used by binding machine IDs to firmware layout slots.
 const ControlMachine* sdk_control_machines = nullptr;
+/// Valid SDK control machine entries in the adjacent storage.
 u32 sdk_control_machine_count = 0;
+/// Reference to SDK players used by binding machine IDs to firmware layout slots.
 const PlayerEntry* sdk_players = nullptr;
+/// Valid SDK player entries in the adjacent storage.
 u32 sdk_player_count = 0;
+/// Reference to SDK drum machines used by binding machine IDs to firmware layout slots.
 const DrumMachine* sdk_drum_machines = nullptr;
+/// Valid SDK drum machine entries in the adjacent storage.
 u32 sdk_drum_machine_count = 0;
+/// Reference to SDK drum model edits used by binding machine IDs to firmware layout slots.
 const DrumModelEdit* sdk_drum_model_edits = nullptr;
+/// Valid SDK drum model edit entries in the adjacent storage.
 u32 sdk_drum_model_edit_count = 0;
+/// Reference to SDK drum kits used by binding machine IDs to firmware layout slots.
 const DrumKit* sdk_drum_kits = nullptr;
+/// Valid SDK drum kit entries in the adjacent storage.
 u32 sdk_drum_kit_count = 0;
+/// Reference to SDK drum send kits used by binding machine IDs to firmware layout slots.
 const DrumSendKit* sdk_drum_send_kits = nullptr;
+/// Valid SDK drum send kit entries in the adjacent storage.
 u32 sdk_drum_send_kit_count = 0;
+/// Reference to SDK track stages used by binding machine IDs to firmware layout slots.
 const track_stage::Stage* sdk_track_stages = nullptr;
+/// Valid SDK track stage entries in the adjacent storage.
 u32 sdk_track_stage_count = 0;
+/// Reference to SDK audio owners used by binding machine IDs to firmware layout slots.
 const telemetry::Owner* sdk_audio_owners = nullptr;
+/// Valid SDK audio owner entries in the adjacent storage.
 u32 sdk_audio_owner_count = 0;
 namespace {
-// The companion table before its first build: no machines.
+/// The companion table before its first build: no machines.
 const CompanionMachine kNoCompanions[1] = {};
 }
+/// Reference to SDK companion machines used by binding machine IDs to firmware layout slots.
 const CompanionMachine* sdk_companion_machines = kNoCompanions;
 
 namespace {
+/// Remaining capacity used to decide whether a record fits.
 struct Space {
+    /// Current position in the bounded input.
     u8* at;
+    /// Exclusive upper bound of the range.
     u8* end;
-    // `bytes` more of the reserved space, or null when it has run out (never, with
-    // the rows records hold: the table is then left as it was).
+    /// @brief Bytes more of the reserved space, or null when it has run out (never, with the rows records
+    ///     hold: the table is then left as it was).
+    /// @param bytes Extent in bytes.
+    /// @return Borrowed pointer, null if no matching record is available.
     u8* take(u32 bytes) {
         if (bytes > static_cast<u32>(end - at)) return nullptr;
         u8* taken = at;
@@ -84,11 +116,18 @@ struct Space {
     }
 };
 
+/// @brief Copy the current record for binding machine IDs to firmware layout slots.
+/// @param to Target position for the transfer.
+/// @param from Starting position or source record.
+/// @param bytes Extent in bytes.
 void copy(u8* to, const void* from, u32 bytes) {
     const u8* source = static_cast<const u8*>(from);
     for (u32 i = 0; i < bytes; ++i) to[i] = source[i];
 }
 
+/// @brief Resolve rows for binding machine IDs to firmware layout slots.
+/// @param row Read-only  borrowed for this call.
+/// @return Rows in the representation used by binding machine IDs to firmware layout slots.
 template <class T>
 u32 rows(const T* const MachineRecord::*row) {
     u32 count = 0;
@@ -97,6 +136,11 @@ u32 rows(const T* const MachineRecord::*row) {
     return count;
 }
 
+/// @brief Build the current record for binding machine IDs to firmware layout slots.
+/// @param space Live space used by binding machine IDs to firmware layout slots.
+/// @param row Read-only  borrowed for this call.
+/// @param table Read-only t borrowed for this call.
+/// @param count Number of valid elements.
 template <class T>
 void build(Space& space, const T* const MachineRecord::*row, const T*& table, u32& count) {
     const u32 total = rows(row);
@@ -111,13 +155,16 @@ void build(Space& space, const T* const MachineRecord::*row, const T*& table, u3
     count = total;
 }
 
-// Machine IDs in byte order, as tooling/adapters.py companion_table sorts them.
+/// @brief Machine IDs in byte order, as tooling/adapters.py companion_table sorts them.
+/// @param a,b Character range supplied by the caller.
+/// @return Whether the before check succeeded.
 bool before(const char* a, const char* b) {
     while (*a && *a == *b) ++a, ++b;
     return static_cast<u8>(*a) < static_cast<u8>(*b);
 }
 
-// Each row goes straight to its place in ID order, so a later build never moves one.
+/// @brief Each row goes straight to its place in ID order, so a later build never moves one.
+/// @param space Live space used by binding machine IDs to firmware layout slots.
 void build_companions(Space& space) {
     const u32 total = rows(&MachineRecord::companion);
     u8* to = space.take((total + 1) * sizeof(CompanionMachine));
@@ -138,10 +185,11 @@ void build_companions(Space& space) {
 }
 }
 
-// Set once the tables are built: later calls (the other role's startup, or a project
-// load or save, which may come first) return at once.
+/// Set once the tables are built: later calls (the other role's startup, or a project load or save, which
+///     may come first) return at once.
 static volatile u32 built = 0;
 
+/// @brief Install the registered machine records in their assigned layout slots.
 void sdk_machine_tables() {
     if (built) return;
     Space space{sdk_machine_record_space, sdk_machine_record_space + sdk_machine_record_space_bytes};

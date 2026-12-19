@@ -1,7 +1,7 @@
 #pragma once
 @SCHEMA2@ #include <opxy_generated/@ID@/parameters.hpp>
 @SCHEMA2@ #include <opxy/ui/ParameterHeader.hpp>
-#include <opxy/page_header.hpp>
+#include <opxy/ui/PageHeader.hpp>
 
 namespace @ID@ {
 @SCHEMA1@ // Matches resources.display in definition.json: paths, points, nodes, texts, palette.

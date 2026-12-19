@@ -1,19 +1,37 @@
+/// @file
+
 // Reuse stock's send popup and its animation on Aux 5 M1.
 #include "input_monitor.hpp"
 #include "../../common/extension/extension_runtime.hpp"
 #include "input_monitor_popup.hpp"
 extern "C" {
+/// @brief Identify the active bank of external audio controls.
+/// @return Page selected for live input controls.
 opxy::u32 sdk_live_input_page() __asm__("sdk_live_input_page");
+/// @brief Format the choice shown for an external audio control.
+/// @param encoder Physical control position before parameter remapping.
+/// @param label Text shown on the active page.
+/// @return Borrowed pointer, null if no matching record is available.
 const char* sdk_live_input_caption(opxy::u32, bool) __asm__("sdk_live_input_caption");
+/// @brief Read the prompt associated with the selected control bank.
+/// @return Borrowed pointer, null if no matching record is available.
 const char* sdk_live_input_page_hint() __asm__("sdk_live_input_page_hint");
 }
 using namespace opxy;
 using namespace opxy::platform;
 namespace {
 using input_monitor_popup::Popup;
+/// Active monitoring notification.
 Popup popup;
-bool constructed, bound, visible;
+bool constructed, /**< Tracks whether constructed applies during live input monitoring. */
+    bound, /**< Tracks whether bound applies during live input monitoring. */
+    visible; /**< Whether this artwork element currently participates in drawing. */
 
+/// @brief Handle caption during live input monitoring.
+/// @param row Current row of physical controls.
+/// @param label Text shown on the active page.
+/// @param value Source value in the caller's representation.
+/// @param hint Byte range for hint.
 void caption(u32 row, const char* label, const char* value, const char* hint = nullptr) {
     if (!popup.values[row] || !label || !value) return;
     char text[32];
@@ -34,6 +52,9 @@ void caption(u32 row, const char* label, const char* value, const char* hint = n
     set_text(popup.values[row], text);
 }
 }
+/// @brief Refresh the input overlay from the most recent activity.
+/// @param painted Whether the renderer applied the frame.
+/// @param selected Current selection observed by the host.
 void sdk_input_monitor_frame(u32 painted, u32 selected) {
     if (selected != 63) { visible = false; return; }
     const u32 page = sdk_live_input_page();

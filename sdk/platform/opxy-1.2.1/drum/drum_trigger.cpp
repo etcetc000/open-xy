@@ -1,3 +1,5 @@
+/// @file
+
 // GUI role. The played-pad snapshot of a drum kit's drawn screen (draw::Input
 // trigger_*, SDK 1.21): only a kit declaring 1.21 or later calls it
 // (screen_drawing.hpp), so it is the unit of the played_pad service, which a
@@ -6,6 +8,9 @@
 #include <opxy/draw.hpp>
 extern "C" void sdk_drum_trigger(opxy::u32, opxy::draw::Input*) __asm__("sdk_drum_trigger");
 
+/// @brief Capture the most recently played pad separately from GUI selection.
+/// @param track Zero-based stock track index.
+/// @param input Live input used by the most recently played drum pad.
 void sdk_drum_trigger(opxy::u32 track, opxy::draw::Input* input) {
     using namespace opxy;
     using namespace opxy::platform;

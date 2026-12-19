@@ -8,6 +8,8 @@ namespace opxy::math {
 /// Interpolate the shared quarter-wave table. Absolute error below 0.00000471
 /// of full scale. Peaks are symmetric about zero.
 /// @see ringmod and acidrain for phase-accumulator oscillators.
+/// @param phase Wrapping oscillator position.
+/// @return Bipolar sample on the Q31 scale.
 inline i32 sinQ31(u32 phase)
 {
     constexpr u32 kQuarter = 1u << 30;
@@ -24,6 +26,8 @@ inline i32 sinQ31(u32 phase)
 
 /// Truncate toward zero. Absolute error below 1.16 Q15 units.
 /// @see ringmod for fixed-point phase modulation.
+/// @param phase Wrapping oscillator position.
+/// @return Bipolar sample on the Q15 scale.
 inline i32 sinQ15(u32 phase)
 {
     return sinQ31(phase) / 65536;
@@ -31,6 +35,8 @@ inline i32 sinQ15(u32 phase)
 
 /// Table-free quadratic half waves, with at most 0.057 full-scale error.
 /// @see additive and chimes for polynomial sine approximations.
+/// @param phase Wrapping oscillator position.
+/// @return Bipolar sample on the Q31 scale.
 inline i32 sinParabolicQ31(u32 phase)
 {
     const i32 x = (static_cast<i32>(phase & 0x7fffffffu) - 0x40000000) * 2;
@@ -41,6 +47,8 @@ inline i32 sinParabolicQ31(u32 phase)
 
 /// Truncate toward zero. Absolute error below 0.057 of full scale.
 /// @see additive for a table-free oscillator.
+/// @param phase Wrapping oscillator position.
+/// @return Bipolar sample on the Q15 scale.
 inline i32 sinParabolicQ15(u32 phase)
 {
     return sinParabolicQ31(phase) / 65536;

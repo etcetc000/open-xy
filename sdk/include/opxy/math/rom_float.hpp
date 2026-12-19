@@ -1,3 +1,4 @@
+/// @file
 #pragma once
 
 // ROM float's maths functions (SDK 1.34, docs/api.md#rom-float). A machine that includes
@@ -20,10 +21,17 @@ namespace rom_float {
 // vendor's simulator (docs/api.md#rom-float). A host test of a declaring machine allows these
 // plus its host library's own error for one call. Over the same operands the device's add,
 // subtract, multiply, divide and integer conversions give correctly rounded results.
-constexpr u32 sqrtf_ulps = 1, sinf_ulps = 2, logf_ulps = 2, log10f_ulps = 3;
+constexpr u32 sqrtf_ulps = 1, ///< Maximum accepted error in units of the last place for sqrtf.
+    sinf_ulps = 2, ///< Maximum accepted error in units of the last place for sinf.
+    logf_ulps = 2, ///< Maximum accepted error in units of the last place for logf.
+    log10f_ulps = 3; ///< Maximum accepted error in units of the last place for log10f.
 
 // The distance between two finite floats in units in the last place: how many floats lie from
 // one to the other, 0 for equal values (+0 and -0 too).
+/// @brief Measure separation in representable single-precision values.
+/// @param a First operand.
+/// @param b Second operand.
+/// @return Distance measured in units of the last place.
 inline u32 ulps_apart(float a, float b)
 {
     u32 x, y;

@@ -41,7 +41,7 @@ def level_values(m):
         return dict(LEVEL_METHOD=DEFAULT_LEVEL, LEVEL_FUNCTION='')
     return dict(LEVEL_METHOD=f'reinterpret_cast<const void*>(&{m.prefix}_output_level)',
                 LEVEL_FUNCTION=f'// The level stock gives each voice after its render: its own engine level raised by\n'
-                               f'// outputGainDb, {gain:g} dB (docs/api.md#output-gain). Stock asks once a block.\n'
+                               f'// outputGainDb, {gain:g} dB (docs/machines/synth.md#output-gain). Stock asks once a block.\n'
                                f'static opxy::i32 {m.prefix}_output_level() {{ return {output_level(gain):#010x}; }}\n')
 
 

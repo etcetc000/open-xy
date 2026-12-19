@@ -1,3 +1,5 @@
+/// @file
+
 // Stock OS 1.2.1 side of note players. Stock dispatches player types 2..4
 // (Arpeggio, Hold, Maestro) from a branch tree and keeps one UI controller per
 // type in a five-entry table. A player of the collection is built by the stock
@@ -26,15 +28,16 @@ opxy::u32 sdk_player_ui_type() __asm__("sdk_player_ui_type");
 const char* sdk_player_name(opxy::u32 type) __asm__("sdk_player_name");
 opxy::u32 sdk_player_id(const void* name) __asm__("sdk_player_id");
 opxy::u32 sdk_player_substitute(opxy::u32 selected) __asm__("sdk_player_substitute");
-// SDK 1.44: the players' device-wide state, once a GUI frame (player_global.cpp); kit_absent
-// in a build without it (tooling/native.py service_fallbacks).
+/// @brief The players' device-wide state, once a GUI frame (player_global.cpp); kit_absent in a build
+///     without it (tooling/native.py service_fallbacks).
 void sdk_player_global_frame() __asm__("sdk_player_global_frame");
-// What the last project save left to say on screen (project_companion.cpp), once a GUI frame.
+/// @brief What the last project save left to say on screen (project_companion.cpp), once a GUI frame.
 void sdk_project_notice_frame() __asm__("sdk_project_notice_frame");
 opxy::u32 sdk_player_turn(opxy::u32 index, const opxy::i32* event) __asm__("sdk_player_turn");
 opxy::u32 sdk_player_click() __asm__("sdk_player_click");
+/// Dispatch SDK screen substitute through the registration for scheduling held chords on the player clock.
 extern opxy::u32 (*sdk_screen_substitute)(opxy::u32) __asm__("sdk_screen_substitute");
-// The one press dispatch (synth_controls.cpp): a click of encoder 0..3 on the player page.
+/// The one press dispatch (synth_controls.cpp): a click of encoder 0..3 on the player page.
 extern void (*sdk_player_press)(opxy::u32) __asm__("sdk_player_press");
 }
 
@@ -43,37 +46,53 @@ namespace {
 using registry::StockString;
 using opxy::player::Plan;
 
-const u32 kFactory = 0x8d57ee6c;       // (track, type, flag) -> object or null
-const u32 kSelectedType = 0x8d57efb8;  // the selected track's live or stored type
-const u32 kParameters = 0x8d5863d8;    // (track) -> the track's eight parameter words
-const u32 kArpeggio = 2, kMaestro = 4, kStockTypes = 5;
-const u32 kPlayers = 0x84efc768;       // each track's player object, or null
-const u32 kPlayerSlots = 16;           // one per track
+/// (track, type, flag) -> object or null.
+const u32 kFactory = 0x8d57ee6c;
+/// The selected track's live or stored type.
+const u32 kSelectedType = 0x8d57efb8;
+/// (track) -> the track's eight parameter words.
+const u32 kParameters = 0x8d5863d8;
+const u32 kArpeggio = 2, /**< Profile constant for arpeggio in scheduling held chords on the player clock. */
+    kMaestro = 4, /**< Profile constant for maestro in scheduling held chords on the player clock. */
+    kStockTypes = 5; /**< Profile constant for stock types in scheduling held chords on the player clock. */
+/// Each track's player object, or null.
+const u32 kPlayers = 0x84efc768;
+/// One per track.
+const u32 kPlayerSlots = 16;
+/// Stock address for continue in this firmware profile.
 const u32 kContinue = 0xffffffffu;
 
 // OS 1.2.1 Maestro object fields: chord records from +0x10c, count at +0x34c.
 // A record's tone plays when its delay, decremented every step, reaches zero;
 // release sends note-off for every played tone when the record's root matches.
+/// OS 1.2.1 Maestro object fields: chord records from +0x10c, count at +0x34c.
 typedef PlayerChord ChordRecord;
-const u32 kRecords = 0x10c, kHeld = 0x34c, kMaxHeld = 8;
+const u32 kRecords = 0x10c, /**< Profile layout value for records in scheduling held chords on the player clock. */
+    kHeld = 0x34c, /**< Profile layout value for held in scheduling held chords on the player clock. */
+    kMaxHeld = 8; /**< Upper bound on held for scheduling held chords on the player clock. */
 static_assert(kRecords + kMaxHeld * sizeof(ChordRecord) == kHeld, "Stock Maestro chord array layout");
-// Each track's player lives in its own 64 KiB slot; stock objects end below
-// 0x480, so the SDK state follows at a fixed offset.
+/// Each track's player lives in its own 64 KiB slot; stock objects end below 0x480, so the SDK state follows
+///     at a fixed offset.
 const u32 kStateOffset = 0x800;
 static_assert(kStateOffset + opxy::player::state_bytes <= 0x10000, "Player state exceeds the stock slot");
-// The GUI-written input (shift row, Shift turns, clicks) follows State.
+/// The GUI-written input (shift row, Shift turns, clicks) follows State.
 const u32 kInputOffset = kStateOffset + opxy::player::state_bytes;
 static_assert(kInputOffset + sizeof(PlayerInput) <= 0x10000, "Player input exceeds the stock slot");
 
-// Published by the GUI once per compositor frame (sdk_player_substitute):
-// whether Shift is held (and, players.hpp, the page stock selected).
+/// Published by the GUI once per compositor frame (sdk_player_substitute): whether Shift is held (and,
+///     players.hpp, the page stock selected).
 volatile u32 shift_published;
 
+/// @brief Size of the payload in bytes.
+/// @param object Borrowed object supplied by the current stock callback.
+/// @return Pointer into the storage used for scheduling held chords on the player clock.
 char* bytes(void* object) { return static_cast<char*>(object); }
 }
 
-// Stock builds and names players as it loads a project, which may come before startup
-// has built the machine tables: these lookups build them first (once).
+/// @brief Stock builds and names players as it loads a project, which may come before startup has built the
+///     machine tables: these lookups build them first (once).
+/// @param type Firmware type discriminator.
+/// @return Borrowed pointer, null if no matching record is available.
 const Player* player_owned(u32 type) {
     sdk_machine_tables();
     for (u32 i = 0; i < sdk_player_count; ++i) {
@@ -87,6 +106,7 @@ namespace {
 
 // The first parameter each track's page shows, 0 or 4. A player starts on its
 // first page whenever it is built.
+/// The first parameter each track's page shows, 0 or 4.
 u8 rows[kTracks];
 
 // The selected track's player when a press switches its page: a paged player
@@ -94,6 +114,10 @@ u8 rows[kTracks];
 // is free; one it did not place leaves stock's Maestro page, which shows only
 // the first four, so such a player keeps one page: its press switches nothing,
 // encoder 4's click stays stock's and its encoders edit the first four.
+/// @brief The selected track's player when a press switches its page: a paged player whose own page is in
+///     place.
+/// @param track Zero-based stock track index.
+/// @return Borrowed pointer, null if no matching record is available.
 const Player* paged(u32 track) {
     const Player* p = track < kTracks ? player_owned(stock<u32()>(kSelectedType)()) : nullptr;
     return p && p->paged && p->page_ready && p->page_ready() == 1 ? p : nullptr;
@@ -105,13 +129,17 @@ const Player* paged(u32 track) {
 // it there as a click the player never saw pressed (a player that clears on a click
 // lost its content to every menu switch). So no click counts on a track for
 // kSettleFrames GUI frames after a menu build there.
+/// The player menu's own encoder press must not reach a player as its click.
 const u32 kSettleFrames = 20;
-volatile u32 gui_frames;  // GUI frames so far (sdk_player_substitute)
+/// GUI frames so far (sdk_player_substitute).
+volatile u32 gui_frames;
+/// Fixed storage for settle until in scheduling held chords on the player clock.
 volatile u32 settle_until[kTracks];
 
-// Counts a click of encoder 0..3 (stock records only clicks released without a
-// turn and without Shift) for the selected track's player while the last frame
-// selected the Maestro page, which its own page replaces.
+/// @brief Counts a click of encoder 0..3 (stock records only clicks released without a turn and without
+///     Shift) for the selected track's player while the last frame selected the Maestro page, which its own
+///     page replaces.
+/// @param encoder Physical control position before parameter remapping.
 void count_click(u32 encoder) {
     if (encoder >= 4 || player_page_selected != kMaestroPage) return;
     const Player* p = player_owned(stock<u32()>(kSelectedType)());
@@ -129,12 +157,19 @@ void count_click(u32 encoder) {
 // dispatch: a paged player's press switches its page and is taken; any other
 // player's is counted in its clicks. Stock still receives the click (on encoder
 // 4, outside a paged player, its toggle of parameter 3: the click hook below).
+/// @brief A click of any encoder on the player page (synth_controls.cpp), the one press dispatch: a paged
+///     player's press switches its page and is taken; any other player's is counted in its clicks.
+/// @param encoder Physical control position before parameter remapping.
 void press(u32 encoder) {
     const u32 track = selected_track();
     if (paged(track)) rows[track] ^= 4;
     else count_click(encoder);
 }
 
+/// @brief Compare the fields required for reuse under this profile.
+/// @param string Read-only stock string borrowed for this call.
+/// @param name Stable lookup name.
+/// @return False if `string->length != length || string->capacity < length` or a subsequent check fails.
 bool equal(const StockString* string, const char* name) {
     u32 length = 0;
     while (name[length]) ++length;
@@ -148,13 +183,24 @@ bool equal(const StockString* string, const char* name) {
 }
 }
 
+/// Shared player page selected read at the point of use by scheduling held chords on the player clock.
 volatile u32 player_page_selected;
 
+/// @brief Resolve player state for scheduling held chords on the player clock.
+/// @param object Borrowed object supplied by the current stock callback.
+/// @return The encoded result `bytes(object) + kStateOffset`.
 void* player_state(void* object) { return bytes(object) + kStateOffset; }
+/// @brief Resolve player input for scheduling held chords on the player clock.
+/// @param object Borrowed object supplied by the current stock callback.
+/// @return Pointer into the storage used for scheduling held chords on the player clock.
 volatile PlayerInput* player_input(void* object) {
     return reinterpret_cast<volatile PlayerInput*>(bytes(object) + kInputOffset);
 }
 
+/// @brief Resolve player object for scheduling held chords on the player clock.
+/// @param track Zero-based stock track index.
+/// @param vtable Profile method slots in firmware order.
+/// @return Borrowed pointer, null if no matching record is available.
 void* player_object(u32 track, const void* const* vtable) {
     if (track >= kPlayerSlots) return nullptr;
     void* object = *reinterpret_cast<void* const volatile*>(kPlayers + 4 * track);
@@ -166,14 +212,24 @@ void* player_object(u32 track, const void* const* vtable) {
 // presses are installed whether or not the page was placed: every player's
 // Controls carry Shift and clicks, the substitute offers a page only once it is
 // ready, and a press pages only a page that is in place (paged()).
+/// @brief GUI startup registers every player's page (each player has one).
+/// @param record Read-only record borrowed for this call.
+/// @param screen Read-only screen borrowed for this call.
+/// @return Whether the layout accepted this registration.
 int register_player_page(const Record* record, const Screen* screen) {
     sdk_screen_substitute = sdk_player_substitute;
     sdk_player_press = press;
     return sdk_register_screen(record, screen);
 }
 
+/// @brief Resolve player row for scheduling held chords on the player clock.
+/// @param track Zero-based stock track index.
+/// @return The encoded result `track < kTracks ? rows[track] : 0`.
 u32 player_row(u32 track) { return track < kTracks ? rows[track] : 0; }
 
+/// @brief Resolve player controls for scheduling held chords on the player clock.
+/// @param object Borrowed object supplied by the current stock callback.
+/// @return Computed controls for this operation.
 opxy::player::Controls player_controls(void* object) {
     const u32 track = *reinterpret_cast<const u32*>(bytes(object) + 4);
     const i32* words = stock<const i32*(u32)>(kParameters)(track);
@@ -192,12 +248,18 @@ opxy::player::Controls player_controls(void* object) {
     return controls;
 }
 
-// Only a player declaring shiftButtons, or the track instrument, calls this one; every
-// other player's controls keep the direct path above.
+/// @brief Only a player declaring shiftButtons, or the track instrument, calls this one; every other
+///     player's controls keep the direct path above.
+/// @param object Borrowed object supplied by the current stock callback.
+/// @param into Borrowed into for this call.
 void player_base_controls(void* object, void* into) {
     *static_cast<opxy::player::Controls*>(into) = player_controls(object);
 }
 
+/// @brief Schedule a bounded chord relative to the incoming root.
+/// @param object Borrowed object supplied by the current stock callback.
+/// @param root Note that owns the scheduled chord.
+/// @param plan Read-only plan borrowed for this call.
 void play_plan(void* object, u32 root, const Plan& plan) {
     volatile u32& held = *reinterpret_cast<volatile u32*>(bytes(object) + kHeld);
     if (!plan.count) return;  // silent input must not alter an existing root
@@ -205,6 +267,9 @@ void play_plan(void* object, u32 root, const Plan& plan) {
         root, plan, false, false, [object](u32 note) { stock<void(void*, u32)>(kMaestroRelease)(object, note); });
 }
 
+/// @brief Apply a replacement or additive plan to an existing chord.
+/// @param object Borrowed object supplied by the current stock callback.
+/// @param update Read-only update borrowed for this call.
 void update_plan(void* object, const opxy::player::Update& update) {
     if (update.mode != opxy::player::Replace && update.mode != opxy::player::Add) return;
     volatile u32& held = *reinterpret_cast<volatile u32*>(bytes(object) + kHeld);
@@ -216,13 +281,20 @@ void update_plan(void* object, const opxy::player::Update& update) {
 // Stock's track flags in the current scene (8d584474: the scene record's flag byte for the
 // track), which its sequencer pass (8d593972) and its arpeggiator's note-on (8d57d020) take as
 // muted at 2. The decision is player_plans.hpp's player_mute_gate_at.
+/// Stock's track flags in the current scene (8d584474: the scene record's flag byte for the track), which
+///     its sequencer pass (8d593972) and its arpeggiator's note-on (8d57d020) take as muted at 2.
 const u32 kTrackSceneFlags = 0x8d584474;
 static_assert(kRecords == kPlayerRecordsAt && kHeld == kPlayerHeldAt && kTracks == kPlayerTracks,
               "The mute gate reads the records where stock keeps them");
+/// @brief Handle player mute gate during scheduling held chords on the player clock.
+/// @param object Borrowed object supplied by the current stock callback.
 void player_mute_gate(void* object) {
     player_mute_gate_at(object, [](u32 track) { return stock<u32(u32)>(kTrackSceneFlags)(track); });
 }
 
+/// @brief Handle player output during scheduling held chords on the player clock.
+/// @param object Borrowed object supplied by the current stock callback.
+/// @param display Live display used by scheduling held chords on the player clock.
 void player_output(void* object, opxy::player::Display& display) {
     const u32 held = *reinterpret_cast<const volatile u32*>(bytes(object) + kHeld);
     player_activity(reinterpret_cast<const volatile PlayerChord*>(bytes(object) + kRecords), held, display.played);
@@ -231,10 +303,15 @@ void player_output(void* object, opxy::player::Display& display) {
 }}
 
 using namespace opxy::platform;
+/// Local name for `__UINT32_TYPE__` in scheduling held chords on the player clock.
 using opxy::u32;
 
-// An owned type becomes a stock Maestro without the selection flag, which
-// would reset the track's recorded Maestro chord, then takes its own methods.
+/// @brief An owned type becomes a stock Maestro without the selection flag, which would reset the track's
+///     recorded Maestro chord, then takes its own methods.
+/// @param track Zero-based stock track index.
+/// @param type Firmware type discriminator.
+/// @param flag Bit or state controlling this operation.
+/// @return Pointer into the storage used for scheduling held chords on the player clock.
 void* sdk_player_build(u32 track, u32 type, u32 flag) {
     if (flag && track < kTracks) settle_until[track] = gui_frames + kSettleFrames;  // a menu build
     const Player* p = player_owned(type);
@@ -258,11 +335,15 @@ void* sdk_player_build(u32 track, u32 type, u32 flag) {
     return object;
 }
 
-// Stock replaces a loaded type of 1 or at least 5 with Arpeggio.
+/// @brief Stock replaces a loaded type of 1 or at least 5 with Arpeggio.
+/// @param type Firmware type discriminator.
+/// @return Value of `player_owned(type) != nullptr` on completion.
 u32 sdk_player_keep(u32 type) { return player_owned(type) != nullptr; }
 
 // An owned type uses Maestro's controller. Any other type outside the stock
 // table uses Arpeggio's, as a loaded project would.
+/// @brief An owned type uses Maestro's controller.
+/// @return Layout identifier for this selection.
 u32 sdk_player_ui_type() {
     const u32 type = stock<u32()>(kSelectedType)();
     if (type < kStockTypes) return type;
@@ -284,12 +365,16 @@ u32 sdk_player_ui_type() {
 // the turn edits that shift control and adds its detents to its shift_turns
 // word, in the input beside State. Whether stock's Maestro controller reaches
 // this hook while Shift is held has not been observed on a device. Without a
-// shift row, or without Shift, turns are handled as before, and (SDK 1.44)
+// shift row, or without Shift, turns are handled as before, and
 // each adds its detents to turns[row + k] in the counts after the input (players.hpp
 // PlayerTurns), whatever its control
 // does (an enum's word stops at its ends, the wrapping count never does; an
 // absent slot's encoder counts too), with one more turn event: Controls.turns
 // for a player declaring encoderTurns.
+/// @brief Apply the encoder gesture and update relative player counters.
+/// @param index Zero-based position in the selected table.
+/// @param event Incoming event borrowed until return.
+/// @return Whether the gesture was handled by this path.
 u32 sdk_player_turn(u32 index, const opxy::i32* event) {
     if (index >= 8 || !event) return 0;
     const Player* p = player_owned(stock<u32()>(kSelectedType)());
@@ -343,6 +428,8 @@ u32 sdk_player_turn(u32 index, const opxy::i32* event) {
 // has only the click (press counted it): stock's toggle would also flip the
 // control under encoder 4 and undo what the player does with the click.
 // Nonzero skips the toggle.
+/// @brief Maestro's key handler toggles parameter 3 and runs its hold-mode callback on an encoder 4 click.
+/// @return One when the player handles encoder clicks.
 u32 sdk_player_click() {
     const u32 track = selected_track();
     if (paged(track)) return 1;
@@ -350,11 +437,17 @@ u32 sdk_player_click() {
     return p && p->clicks ? 1 : 0;
 }
 
+/// @brief Look up the display title for a player type.
+/// @param type Firmware type discriminator.
+/// @return Text associated with the selected entry.
 const char* sdk_player_name(u32 type) {
     const Player* p = player_owned(type);
     return p ? p->name : nullptr;
 }
 
+/// @brief Resolve the layout assignment for a registered player.
+/// @param name Stable lookup name.
+/// @return Layout identifier for this selection.
 u32 sdk_player_id(const void* name) {
     sdk_machine_tables();
     for (u32 i = 0; i < sdk_player_count; ++i) {
@@ -364,8 +457,10 @@ u32 sdk_player_id(const void* name) {
     return kContinue;
 }
 
-// The compositor's substitute for the selected page: the own page of the
-// selected track's player while the stock Maestro page is selected, else 0.
+/// @brief The compositor's substitute for the selected page: the own page of the selected track's player
+///     while the stock Maestro page is selected, else 0.
+/// @param selected Current selection observed by the host.
+/// @return Address of the replacement page, zero to use stock.
 u32 sdk_player_substitute(u32 selected) {
     // The compositor calls once per GUI frame, even when the player page is
     // hidden. Sequenced players on unselected tracks need fresh octaves too,

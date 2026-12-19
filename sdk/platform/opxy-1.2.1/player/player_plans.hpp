@@ -1,7 +1,12 @@
+/// @file
+
 // Bounded edits to the records consumed by the stock player scheduler.
 #pragma once
 #include "player_activity.hpp"
 namespace opxy { namespace platform {
+/// @brief Validate the number of tones and their note ranges before scheduling.
+/// @param plan Read-only plan borrowed for this call.
+/// @return False if `plan.count > player::max_tones` or a subsequent check fails.
 inline bool valid_player_plan(const player::Plan& plan) {
     if (plan.count > player::max_tones) return false;
     for (u32 i = 0; i < plan.count; ++i)
@@ -13,14 +18,22 @@ inline bool valid_player_plan(const player::Plan& plan) {
 // weeks to reach zero, and stock's release ends only tones at or below zero, so a parked tone
 // is never started and never ended: the note is dropped, as stock's arpeggiator drops its
 // notes on a muted track. Its record, and the root it keeps, stay.
+/// Track mute (players.cpp player_mute_gate): a tone due while the track is muted is parked at this delay
+///     instead of sounding.
 const i32 kPlayerParked = 0x7fffffff;
-// Whether a tone is parked: stock counts a parked delay down every step, and a plan's delays
-// are at most 0xffff, so any delay past 2^30 is one.
+/// @brief Whether a tone is parked: stock counts a parked delay down every step, and a plan's delays are at
+///     most 0xffff, so any delay past 2^30 is one.
+/// @param delay Interval to wait before the next event.
+/// @return True when `delay > 0x40000000`.
 inline bool player_parked(i32 delay) { return delay > 0x40000000; }
 // Parks every tone of the records that stock's next step would start (delay 0: the step
 // starts a tone whose delay it finds at zero, then counts it down). Tones already sounding
 // (negative) or still queued (positive) are left: the first end at their own release, the
 // second are parked in turn if they come due while the track stays muted.
+/// @brief Parks every tone of the records that stock's next step would start (delay 0: the step starts a
+///     tone whose delay it finds at zero, then counts it down).
+/// @param records Live player chord used by scheduling held chords on the player clock.
+/// @param held Whether the original press is still active.
 inline void player_park_due(PlayerChord* records, u32 held) {
     if (held > kPlayerChords) held = kPlayerChords;
     for (u32 i = 0; i < held; ++i) {
@@ -34,9 +47,19 @@ inline void player_park_due(PlayerChord* records, u32 held) {
 // (8d584474) and host tests with their own: the object's track (its word at +4, as stock's
 // factory stores it), muted when its flags are exactly 2 (stock's own test after that getter),
 // then the object's records (from +0x10c, their count at +0x34c, players.cpp kRecords and kHeld).
-const u32 kPlayerTrackAt = 4, kPlayerRecordsAt = 0x10c, kPlayerHeldAt = 0x34c, kPlayerTracks = 8;
+const u32 kPlayerTrackAt = 4, /**< Profile constant for player track at in scheduling held chords on the player clock. */
+    kPlayerRecordsAt = 0x10c, /**< Profile layout value for player records at in scheduling held chords on the player clock. */
+    kPlayerHeldAt = 0x34c, /**< Profile layout value for player held at in scheduling held chords on the player clock. */
+    kPlayerTracks = 8; /**< Profile constant for player tracks in scheduling held chords on the player clock. */
+/// Profile constant for track muted in scheduling held chords on the player clock.
 const u32 kTrackMuted = 2;
+/// @brief Check the player track muted condition for scheduling held chords on the player clock.
+/// @param scene_flags Stock scene options to preserve.
+/// @return True when `scene_flags == kTrackMuted`.
 inline bool player_track_muted(u32 scene_flags) { return scene_flags == kTrackMuted; }
+/// @brief Handle player mute gate at during scheduling held chords on the player clock.
+/// @param object Borrowed object supplied by the current stock callback.
+/// @param scene_flags Stock scene options to preserve.
 template <class SceneFlags> void player_mute_gate_at(void* object, SceneFlags scene_flags) {
     char* at = static_cast<char*>(object);
     const u32 track = *reinterpret_cast<const volatile u32*>(at + kPlayerTrackAt);
@@ -44,6 +67,9 @@ template <class SceneFlags> void player_mute_gate_at(void* object, SceneFlags sc
     player_park_due(reinterpret_cast<PlayerChord*>(at + kPlayerRecordsAt),
                     *reinterpret_cast<const volatile u32*>(at + kPlayerHeldAt));
 }
+/// @brief Handle player append during scheduling held chords on the player clock.
+/// @param record Live player chord used by scheduling held chords on the player clock.
+/// @param plan Read-only plan borrowed for this call.
 inline void player_append(PlayerChord& record, const player::Plan& plan) {
     u32 count = record.count;
     for (u32 i = 0; i < plan.count && count < player::max_tones; ++i) {
@@ -68,6 +94,14 @@ inline void player_append(PlayerChord& record, const player::Plan& plan) {
 }
 // Release is the stock note-off boundary. Reuse cleared records immediately,
 // including when all eight slots were occupied before a chord replacement.
+/// @brief Release is the stock note-off boundary.
+/// @param records Live player chord used by scheduling held chords on the player clock.
+/// @param held Whether the original press is still active.
+/// @param root Note that owns the scheduled chord.
+/// @param plan Read-only plan borrowed for this call.
+/// @param existing_only Enable the existing only path for this call.
+/// @param add Enable the add path for this call.
+/// @param release Stored envelope position in the stock control range.
 template<class Release> void player_store(PlayerChord* records, volatile u32& held,
         u32 root, const player::Plan& plan, bool existing_only, bool add, Release release) {
     if (root > 127 || held > kPlayerChords || !valid_player_plan(plan)) return;

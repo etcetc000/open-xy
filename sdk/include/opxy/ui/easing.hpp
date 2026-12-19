@@ -5,6 +5,8 @@
 
 namespace opxy::draw::page_header_detail {
 // Retain the original curve for callers such as Weave that handle settling themselves.
+/// @param elapsed Time since the last display update.
+/// @return The fraction of the animation still outstanding.
 static constexpr u32 remaining(u32 elapsed)
 {
     constexpr u32 kFraction = 12;
@@ -22,6 +24,8 @@ namespace opxy::ui::easing {
 /// Fraction of the initial distance left, Q16, after elapsed ticks of 1/1024 s.
 /// Half life is about 21 ms. A full page transition settles at 154 ticks.
 /// @see mmens for timed displays.
+/// @param elapsed Time since the last display update.
+/// @return The fraction of the animation still outstanding.
 constexpr u32 remaining(u32 elapsed)
 {
     constexpr u32 kSettle = 154;

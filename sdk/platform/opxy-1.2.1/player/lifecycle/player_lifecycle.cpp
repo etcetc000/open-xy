@@ -1,4 +1,6 @@
-// Note players' lifecycle (SDK 1.38): the player_lifecycle service, linked only with a
+/// @file
+
+// Note players' lifecycle: the player_lifecycle service, linked only with a
 // player declaring resources.controlUpdates, lifecycle or saveShift (tooling/native.py).
 // Every other build links neither this unit nor its hooks, and compiles players.cpp and
 // every player's own unit as it is without them.
@@ -48,69 +50,111 @@ void* sdk_life_build(opxy::u32 track, opxy::u32 type, opxy::u32 flag) __asm__("s
 opxy::u32 sdk_life_turn(opxy::u32 index, const opxy::i32* event) __asm__("sdk_life_turn");
 void sdk_life_menu_parameter(opxy::u32 track, opxy::u32 k, opxy::i32 value) __asm__("sdk_life_menu_parameter");
 opxy::u32 sdk_life_project() __asm__("sdk_life_project");
-// Players' project state (player_project.cpp, SDK 1.41), through startup.cpp: nothing
-// in a build without a player declaring projectState.
+/// @brief Players' project state (player_project.cpp, SDK 1.41), through startup.cpp: nothing in a build
+///     without a player declaring projectState.
+/// @param project Current project binding, invalidated on project change.
 void sdk_project_players_publish(opxy::u32 project) __asm__("sdk_project_players_publish");
+/// @brief Copy a retained payload into the newly active instance (player state).
+/// @param track Zero-based stock track index.
+/// @param type Firmware type discriminator.
+/// @param object Borrowed object supplied by the current stock callback.
 void sdk_project_players_restore(opxy::u32 track, opxy::u32 type, void* object) __asm__("sdk_project_players_restore");
-// The published project's kept copies, installed once the old ones are forgotten.
+/// @brief The published project's kept copies, installed once the old ones are forgotten.
 void sdk_project_players_install() __asm__("sdk_project_players_install");
 }
 
 namespace opxy { namespace platform {
 namespace {
-const u32 kSelectedType = 0x8d57efb8;  // the selected track's live or stored type
-const u32 kParameters = 0x8d5863d8;    // (track) -> the track's eight parameter words
-const u32 kSetParameter = 0x8d586474;  // (track, slot, word): live parameter and pattern
+/// The selected track's live or stored type.
+const u32 kSelectedType = 0x8d57efb8;
+/// (track) -> the track's eight parameter words.
+const u32 kParameters = 0x8d5863d8;
+/// (track, slot, word): live parameter and pattern.
+const u32 kSetParameter = 0x8d586474;
+/// Stock address for continue in this firmware profile.
 const u32 kContinue = 0xffffffffu;
-const u32 kPlayerSlots = 16;           // one per track
+/// One per track.
+const u32 kPlayerSlots = 16;
 // players.cpp's layout of a track's slot: the stock object below 0x480, State at
 // 0x800, the input after it, the turn counts (PlayerTurns, 0x1048..0x107c, SDK 1.44);
 // then the lifecycle words (0x1080..0x10fc) and, from 0x1100, one kept copy of State
 // and input per owned type (6..31, the profile's player range; the counts are not kept).
+/// Profile layout value for state offset in player activation and reset.
 const u32 kStateOffset = 0x800;
+/// Profile constant for input end in player activation and reset.
 const u32 kInputEnd = kStateOffset + opxy::player::state_bytes + sizeof(PlayerInput);
 static_assert(kInputEnd <= kPlayerLifeOffset, "Player lifecycle words overlap the input");
-// Each copy ends with the eight parameter words the menu's defaults overwrote.
+/// Each copy ends with the eight parameter words the menu's defaults overwrote.
 const u32 kWords = 8;
-const u32 kKeptOffset = 0x1100, kKeptBytes = opxy::player::state_bytes + sizeof(PlayerInput) + kWords * 4;
-const u32 kKeptStride = (kKeptBytes + 15) & ~15u, kFirstOwned = 6, kOwnedTypes = 26;
+const u32 kKeptOffset = 0x1100, /**< Profile layout value for kept offset in player activation and reset. */
+    kKeptBytes = opxy::player::state_bytes + sizeof(PlayerInput) + kWords * 4; /**< Byte budget for kept in player activation and reset. */
+const u32 kKeptStride = (kKeptBytes + 15) & ~15u, /**< Profile constant for kept stride in player activation and reset. */
+    kFirstOwned = 6, /**< Profile constant for first owned in player activation and reset. */
+    kOwnedTypes = 26; /**< Profile constant for owned types in player activation and reset. */
 static_assert(kPlayerLifeOffset + sizeof(PlayerLife) <= kKeptOffset, "Player lifecycle words overlap the kept copies");
 static_assert(kKeptOffset + kOwnedTypes * kKeptStride <= 0x10000, "Kept player states exceed the stock slot");
-const u32 kRemove = 0x8d57ed9a;         // (track): stock's removal, all-notes-off and reset first
-const u32 kActiveProject = 0x8d584210;  // () -> the active project
-// (track): stock's track update, which builds the pattern's player when the track has
-// none and the player is on there (8d57f004, which stock ran just before publishing).
+/// (track): stock's removal, all-notes-off and reset first.
+const u32 kRemove = 0x8d57ed9a;
+/// () -> the active project.
+const u32 kActiveProject = 0x8d584210;
+/// (track): stock's track update, which builds the pattern's player when the track has none and the player
+///     is on there (8d57f004, which stock ran just before publishing).
 const u32 kTrackUpdate = 0x8d57f004;
 // Which types' copies hold this boot's state, per track (zero at boot), and which
 // of them hold the parameter words the player menu overwrote.
-u32 kept[kPlayerSlots], kept_words[kPlayerSlots];
+u32 kept[kPlayerSlots], /**< Fixed storage for kept in player activation and reset. */
+    kept_words[kPlayerSlots]; /**< 32-bit slots used by kept. */
 // Per track: the lifecycle type (plus one) whose copy the last reset or all-notes-off
 // kept, until the next build; the menu build's leaving and arriving types (plus one);
 // and the slot, which never moves.
-u8 leaving[kPlayerSlots], menu_from[kPlayerSlots], menu_to[kPlayerSlots];
+u8 leaving[kPlayerSlots], /**< Fixed storage for leaving in player activation and reset. */
+    menu_from[kPlayerSlots], /**< Fixed storage for menu from in player activation and reset. */
+    menu_to[kPlayerSlots]; /**< Fixed storage for menu to in player activation and reset. */
+/// Reference to slot of used by player activation and reset.
 void* slot_of[kPlayerSlots];
 // Per track: 1 while a build entered here is in players.cpp. players.cpp builds an owned
 // type as a stock Maestro through stock's factory, whose entry is this service's hook, so
 // that inner build (type 4, no flag) enters sdk_life_build again from inside the outer
 // one; it must leave the outer build's notes, count and restores alone.
+/// Per track: 1 while a build entered here is in players.cpp.
 u8 building[kPlayerSlots];
-// Each track's slot: stock's factory builds every player of the track at this address.
+/// Each track's slot: stock's factory builds every player of the track at this address.
 const u32 kSlotBase = 0x84efc7a8;
+/// @brief Resolve slot base for player activation and reset.
+/// @param track Zero-based stock track index.
+/// @return The encoded result `stock<char>(kSlotBase + (track << 16))`.
 char* slot_base(u32 track) { return stock<char>(kSlotBase + (track << 16)); }
+/// Byte displacement to pool in the stock record.
 const u32 kPoolOffset = kKeptOffset + kOwnedTypes * kKeptStride;
 static_assert(kPoolOffset <= 0x10000 && (kPoolOffset & 3) == 0, "No room for a project's copies past the kept ones");
 // What tooling/definitions.py KEPT_POOL_BYTES holds every collection's projectState players within.
 static_assert(0x10000 - kPoolOffset == 5024, "tooling/definitions.py KEPT_POOL_BYTES");
 
+/// @brief Check the keepable condition for player activation and reset.
+/// @param track Zero-based stock track index.
+/// @param type Firmware type discriminator.
+/// @return Whether the keepable check succeeded.
 bool keepable(u32 track, u32 type) {
     return track < kPlayerSlots && type >= kFirstOwned && type - kFirstOwned < kOwnedTypes;
 }
+/// @brief Resolve kept area for player activation and reset.
+/// @param object Borrowed object supplied by the current stock callback.
+/// @param type Firmware type discriminator.
+/// @return Pointer into the storage used for player activation and reset.
 char* kept_area(void* object, u32 type) {
     return static_cast<char*>(object) + kKeptOffset + (type - kFirstOwned) * kKeptStride;
 }
+/// @brief Resolve kept word for player activation and reset.
+/// @param object Borrowed object supplied by the current stock callback.
+/// @param type Firmware type discriminator.
+/// @param k Key or position being inspected.
+/// @return Pointer into the storage used for player activation and reset.
 opxy::i32* kept_word(void* object, u32 type, u32 k) {
     return reinterpret_cast<opxy::i32*>(kept_area(object, type) + opxy::player::state_bytes + sizeof(PlayerInput)) + k;
 }
+/// @brief Resolve owned for player activation and reset.
+/// @param type Firmware type discriminator.
+/// @return Borrowed pointer, null if no matching record is available.
 const Player* owned(u32 type) {
     sdk_machine_tables();
     for (u32 i = 0; i < sdk_player_count; ++i) {
@@ -121,6 +165,12 @@ const Player* owned(u32 type) {
 }
 }
 
+/// @brief Check the player kept condition for player activation and reset.
+/// @param track Zero-based stock track index.
+/// @param type Firmware type discriminator.
+/// @param state Bookkeeping preserved between calls.
+/// @param words Contiguous words in firmware order.
+/// @return Whether the player kept check succeeded.
 bool player_kept(u32 track, u32 type, const void** state, const i32** words) {
     *state = nullptr;
     *words = nullptr;
@@ -131,6 +181,10 @@ bool player_kept(u32 track, u32 type, const void** state, const i32** words) {
     return *state || *words;
 }
 
+/// @brief Resolve player kept install for player activation and reset.
+/// @param track Zero-based stock track index.
+/// @param type Firmware type discriminator.
+/// @return Borrowed pointer, null if no matching record is available.
 void* player_kept_install(u32 track, u32 type) {
     const Player* p = owned(type);
     if (!keepable(track, type) || !p) return nullptr;
@@ -146,6 +200,10 @@ void* player_kept_install(u32 track, u32 type) {
     return area;
 }
 
+/// @brief Handle player kept install words during player activation and reset.
+/// @param track Zero-based stock track index.
+/// @param type Firmware type discriminator.
+/// @param words Contiguous words in firmware order.
 void player_kept_install_words(u32 track, u32 type, const i32* words) {
     if (!keepable(track, type)) return;
     char* slot = slot_base(track);
@@ -154,13 +212,23 @@ void player_kept_install_words(u32 track, u32 type, const i32* words) {
     slot_of[track] = slot;
 }
 
+/// @brief Resolve player track slot for player activation and reset.
+/// @param track Zero-based stock track index.
+/// @return The encoded result `track < kTracks ? slot_base(track) : nullptr`.
 void* player_track_slot(u32 track) { return track < kTracks ? slot_base(track) : nullptr; }
 
+/// @brief Resolve player kept pool for player activation and reset.
+/// @param track Zero-based stock track index.
+/// @param size Extent of the supplied storage.
+/// @return Borrowed pointer, null if no matching record is available.
 u8* player_kept_pool(u32 track, u32& size) {
     size = track < kTracks ? 0x10000 - kPoolOffset : 0;
     return size ? reinterpret_cast<u8*>(slot_base(track) + kPoolOffset) : nullptr;
 }
 
+/// @brief Handle player keep state during player activation and reset.
+/// @param object Borrowed object supplied by the current stock callback.
+/// @param type Firmware type discriminator.
 void player_keep_state(void* object, u32 type) {
     const u32 track = *reinterpret_cast<const u32*>(static_cast<const char*>(object) + 4);
     if (!keepable(track, type)) return;
@@ -174,10 +242,16 @@ void player_keep_state(void* object, u32 type) {
 }}
 
 using namespace opxy::platform;
+/// Local name for `__UINT32_TYPE__` in player activation and reset.
 using opxy::u32;
 
 u32 sdk_life_routing(void*) { return 0; }
 
+/// @brief Carry eligible player state across a rebuild.
+/// @param track Zero-based stock track index.
+/// @param type Firmware type discriminator.
+/// @param flag Bit or state controlling this operation.
+/// @return Borrowed pointer, null if no matching record is available.
 void* sdk_life_build(u32 track, u32 type, u32 flag) {
     // players.cpp's own Maestro build, inside an owned type's: straight to players.cpp,
     // which continues stock. Only the outer build notes the menu's players (else the
@@ -221,9 +295,12 @@ void* sdk_life_build(u32 track, u32 type, u32 flag) {
     return object;
 }
 
-// The player menu's store of default word k for the track it just built (8c0af380):
-// a leaving lifecycle player's word k is kept with its copy first; an arriving one
-// whose words a menu switch kept gets its own word back instead of the default.
+/// @brief The player menu's store of default word k for the track it just built (8c0af380): a leaving
+///     lifecycle player's word k is kept with its copy first; an arriving one whose words a menu switch kept
+///     gets its own word back instead of the default.
+/// @param track Zero-based stock track index.
+/// @param k Key or position being inspected.
+/// @param value Source value in the caller's representation.
 void sdk_life_menu_parameter(u32 track, u32 k, opxy::i32 value) {
     void* slot = track < kTracks && k < kWords ? slot_of[track] : nullptr;
     if (slot) {
@@ -246,6 +323,8 @@ void sdk_life_menu_parameter(u32 track, u32 k, opxy::i32 value) {
 // such track's update runs again and builds its player from zero for this project. Stock
 // would not run it again until the pattern's player changes or the player button builds
 // one, so without it every SDK player stayed off after boot or a project load.
+/// @brief Update player ownership after a project change.
+/// @return Value of `project` on completion.
 u32 sdk_life_project() {
     sdk_machine_tables();
     // What was loaded for this project waits for each track's next build before any
@@ -276,6 +355,11 @@ u32 sdk_life_project() {
 // players.cpp's Shift branch, for a saveShift player (one page, so row 0): the turn
 // adds its detents to shift_turns as there, and edits entry k's word 4 + k one
 // choice a detent through stock's setter. Every other turn is players.cpp's.
+/// @brief Players.cpp's Shift branch, for a saveShift player (one page, so row 0): the turn adds its detents
+///     to shift_turns as there, and edits entry k's word 4 + k one choice a detent through stock's setter.
+/// @param index Zero-based position in the selected table.
+/// @param event Incoming event borrowed until return.
+/// @return Whether the gesture was handled by this path.
 u32 sdk_life_turn(u32 index, const opxy::i32* event) {
     if (index < 8 && event && shift_held()) {
         const u32 track = selected_track();

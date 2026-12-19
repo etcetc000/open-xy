@@ -165,7 +165,7 @@ SDK_1_25 = (1, 25)
 # history (tooling/machines.py) and the "1.31" text in the docs and fixtures.
 TRACK_INSTRUMENT_SDK = (1, 31)
 # SDK 1.38: a note player's lifecycle options, each 0 or 1 (the player_lifecycle service,
-# docs/api.md#a-players-lifecycle-sdk-138): controlUpdates, update() reads control changes
+# docs/machines/player.md#a-players-lifecycle): controlUpdates, update() reads control changes
 # with nothing held; lifecycle, all-notes-off clears the chord records, an optional running()
 # and State kept per track across a switch to another player and back (menu or pattern); saveShift, the shift row saved with
 # the pattern in parameter words 4..7 (a one-page player). A renumber changes this line,
@@ -175,13 +175,13 @@ PLAYER_LIFECYCLE_OPTIONS = ('controlUpdates', 'lifecycle', 'saveShift')
 # SDK 1.39: shiftButtons, the buttons a note player takes while Shift is held, by name, in
 # opxy::player's button order (minus_button, plus_button): their presses on its page count in
 # Controls.shift_presses and never reach stock (the player_buttons service,
-# docs/api.md#a-players-shift-buttons-sdk-139). A renumber changes this line, SDK_VERSION and its
+# docs/machines/player.md#a-players-shift-buttons). A renumber changes this line, SDK_VERSION and its
 # history (tooling/machines.py) and the "1.39" text in the docs, the headers and tests.
 PLAYER_BUTTONS_SDK = (1, 39)
 SHIFT_BUTTONS = ('minus', 'plus')
 # SDK 1.41: projectState, 0 or 1, for a note player declaring lifecycle that keeps its own bytes
 # with the project (its save and load, opxy/player.hpp; the player_project service,
-# docs/api.md#a-players-project-state-sdk-141). 1.40 is unused: the numbering skips it. A
+# docs/machines/player.md#a-players-project-state). 1.40 is unused: the numbering skips it. A
 # renumber changes this line, SDK_VERSION and its history (tooling/machines.py) and the "1.41"
 # text in the docs, the headers and tests.
 PLAYER_PROJECT_STATE_SDK = (1, 41)
@@ -195,33 +195,33 @@ PLAYER_TIMED_STEP_SDK = (1, 42)
 # SDK 1.44: patternLoop, 0 or 1, for a note player declaring lifecycle that defines
 # void loop(State&) in its State's namespace: run on the sequencer before the first sequenced
 # note of each new pass through its track's pattern, and of each transport start (the
-# player_loops service, docs/api.md#a-players-pattern-loop-sdk-144). A renumber changes this
+# player_loops service, docs/machines/player.md#a-players-pattern-loop). A renumber changes this
 # line, SDK_VERSION and its history (tooling/machines.py) and the "1.44" text in the docs,
 # the headers and tests.
 PLAYER_LOOP_SDK = (1, 44)
 # SDK 1.44 too: globalState, 0 or 1, for a note player declaring projectState that keeps
 # device-wide bytes in user storage (its save_global and load_global, opxy/player.hpp; the
-# player_global service, docs/api.md#a-players-global-state-sdk-144).
+# player_global service, docs/machines/player.md#a-players-global-state).
 # SDK 1.44 too: runAfterReset, 0 or 1, for a note player declaring lifecycle that defines
 # running(): stock's reset and all-notes-off do not stop it stepping while it stays on its
-# track (docs/api.md#a-players-lifecycle-sdk-138).
+# track (docs/machines/player.md#a-players-lifecycle).
 # SDK 1.44 too: encoderTurns, 0 or 1, for a note player that reads Controls.turns, the wrapping
 # detent sums of its page's turns without Shift, which never stop at a control's ends
-# (docs/api.md#a-players-encoder-turns-sdk-144).
+# (docs/machines/player.md#a-players-encoder-turns).
 PLAYER_TURNS_SDK = (1, 44)
 # SDK 1.44 too: projectStateBytes, for a note player declaring projectState: the most its save
 # may write, 1 to PROJECT_STATE_MOST, in place of the default opxy::player::project_state_bytes
 # (1024). Only that player's capacity and the player_project service of a build with it change
 # (tooling/native.py project_state_sizes); every other player gets 1024 as before
-# (docs/api.md#a-players-project-state-sdk-141).
+# (docs/machines/player.md#a-players-project-state).
 PROJECT_STATE_DEFAULT = 1024
 PROJECT_STATE_MOST = 4096
 # SDK 1.46: noteSource, 0 or 1, for a note player whose press reads where its note came from
 # (Controls.note_source: the track's pattern, the OP-XY's keyboard, MIDI in or other; the
-# player_source service, docs/api.md#a-players-note-source-sdk-146); and tonePitch, 0 or 1, for a
+# player_source service, docs/machines/player.md#a-players-note-source); and tonePitch, 0 or 1, for a
 # note player whose plans move a tone's sound by a number of semitones while the instrument
 # still chooses the sound by the tone's pitch (Plan.offset; the tone_pitch service,
-# docs/api.md#a-players-tone-pitch-sdk-146). A renumber changes these lines, SDK_VERSION and its
+# docs/machines/player.md#a-players-tone-pitch). A renumber changes these lines, SDK_VERSION and its
 # history (tooling/machines.py) and the "1.46" text in the docs, the headers and tests. A drum kit
 # may declare tonePitch too (SDK 1.46): it reads each voice's offset (opxy/tone.hpp) for the rates
 # it computes from its key; without a declaring player in the build it reads 0 (native.service_fallbacks).
@@ -229,7 +229,7 @@ NOTE_SOURCE_SDK = (1, 46)
 TONE_PITCH_SDK = (1, 46)
 # SDK 1.47: outputGainDb, a number from 0 to OUTPUT_GAIN_MOST, for a synth, drum kit or sample
 # engine: dB added to the level stock multiplies each of its voices by after the render, in place
-# of stock's own engine level (docs/api.md#output-gain). A voice's samples stay in the render's
+# of stock's own engine level (docs/machines/synth.md#output-gain). A voice's samples stay in the render's
 # Q31 format; the gain acts after it, where stock mixes voices far below full scale. The method
 # returns STOCK_VOICE_LEVEL x 10^(dB / 20) as a Q31 word, so the most is the gain that takes it to
 # unity, 30.1 dB. A machine without the key, or with 0, keeps stock's method and its adapter
@@ -251,7 +251,7 @@ def output_level(gain):
 # whose State cannot hold all it keeps: the SDK keeps that many more bytes for it on each
 # instrument track, beside State, which opxy::player::state_extra(&state) gives (player.hpp). They
 # go where State goes: the player's save on the SDK's copy of State sees the copy's, a kept copy's
-# and a restored State's are the track's (docs/api.md#extra-state).
+# and a restored State's are the track's (docs/machines/player.md#extra-state).
 STATE_EXTRA_MOST = 4096
 # What a project load stages each track's kept copies in (player_lifecycle.cpp kPoolOffset to the
 # slot's end, held there by a static_assert), and what each copy takes besides its bytes
@@ -672,7 +672,7 @@ def shift_preset_params(definition, values=None):
     eight 7-bit fields of the row at its defaults (or at `values[id]`, normalized), first
     entry lowest, 15 bits a word, as stock's preset writer exports a Drumline key's four
     parameter words (sdk/platform/opxy-1.2.1/drum/drum_storage.hpp drum_pack, model 0). The
-    region names `"model": "fm slap"`; see docs/api.md#a-synths-shift-row."""
+    region names `"model": "fm slap"`; see docs/machines/synth.md#a-synths-shift-row."""
     shift = synth_shift(definition)
     fields = [shift_field(p, (values or {}).get(p['id'], p['default'])) for p in shift]
     fields += [0] * (SYNTH_SHIFT_ENTRIES - len(fields))
@@ -775,7 +775,7 @@ def extended_display(display):
 
 def validate_display(display, kind=None):
     require(not (isinstance(display, dict) and 'kind' in display),
-            'This display uses a contract from before SDK 1.0: see docs/display.md#migrating-from-before-sdk-10')
+            'This display uses a contract from before SDK 1.0: see docs/migration/v1-to-v2.md')
     optional = tuple(k for k in EXTENDED_KEYS if isinstance(display, dict) and k in display)
     keys(display, (*DISPLAY_FIELDS, *optional), 'display')
     for name in optional:

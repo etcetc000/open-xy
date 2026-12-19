@@ -139,7 +139,18 @@ def build(compiler, source, out, overwrite=False):
     require(compiler, 'Clang++ with wasm32/wasm-ld required; run python sdk.py doctor --preview')
     compiler = Path(compiler).resolve()
     out = fresh_output(out, overwrite, [source])
-    compile_preview(compiler, definition, out, source)
+    # Source-only previews can lack a manifest. A v2 starter still needs the
+    # same typed drawing adapter as a machine preview, independent of its schema.
+    machine = None
+    if 'machine.json' in files:
+        from .machines.versions import sdk_version
+        record = json.loads(files['machine.json'])
+        if 'sdk' in record and sdk_version(record['sdk'])[0] == 2:
+            from .machines import machine_at
+            machine = machine_at(source)
+            require(machine.kind == 'synth' and not machine.modules and not machine.sources and not machine.includes,
+                    'Use preview --machine for a multi-file machine')
+    compile_preview(compiler, definition, out, source, machine=machine)
     require(source_hashes(source_files(source)) == before, 'Sources changed during preview build')
     (out / 'panel.svg').write_bytes(files['panel.svg.fragment'])
     variant = grayscale_source(files)
@@ -180,7 +191,7 @@ STARTERS = ('synth', 'effect')
 QA_PARTS = ('setup', 'listed', 'playing', 'lfo', 'presets')
 
 
-def scaffold(out, identity, name, kind='synth', repository=False, controls=None, overwrite=False, schema=1):
+def scaffold(out, identity, name, kind='synth', repository=False, controls=None, overwrite=False, schema=2):
     require(kind in STARTERS, 'sdk.py new starts a ' + ' or '.join(STARTERS))
     controls = 4 if controls is None else controls
     require(type(controls) is int and 4 <= controls <= 8 and (kind == 'synth' or controls == 4),
@@ -202,6 +213,12 @@ def scaffold(out, identity, name, kind='synth', repository=False, controls=None,
     # placeholder's line: a part the kind lacks leaves the line out.
     qa = {part: (ROOT / 'sdk/templates/qa' / kind / (part + '.md')) for part in QA_PARTS}
     qa = {part: path.read_text(encoding='utf-8') if path.is_file() else '' for part, path in qa.items()}
+    def control(match):
+        index, name = int(match[1]), match[2]
+        if schema == 1:
+            return f'parameters[{index}]'
+        return f'controls.{name}().toQ31()' if index < controls else '0'
+
     for starter in starters:
         for template in sorted(starter.rglob('*.in')):
             text = template.read_text(encoding='utf-8').replace('@AUDITION@', audition)
@@ -209,6 +226,7 @@ def scaffold(out, identity, name, kind='synth', repository=False, controls=None,
                 text = text.replace('@QA_' + part.upper() + '@\n', part_text)
             text = re.sub(r'^@SCHEMA([12])@ ?(.*\n)', lambda m: m[2] if int(m[1]) == schema else '',
                           text, flags=re.M)
+            text = re.sub(r'@CONTROL_([0-7])_([a-z]+)@', control, text)
             text = text.replace('@KIND@', kind)
             text = text.replace('@ID@', identity).replace('@NAME@', name)
             text = text.replace('@CONTROLS@', str(controls))
@@ -220,11 +238,12 @@ def scaffold(out, identity, name, kind='synth', repository=False, controls=None,
         shutil.copyfile(ROOT / 'LICENSE', out / 'LICENSE')
         print('Repository-ready source: README.md, AGENTS.md, QA.md and CI included; Git is not initialized.')
     from .machines import SDK_VERSION
+    target = '^2.0' if schema == 2 else '%d.%d' % SDK_VERSION
     python = 'python3' if Path(sys.executable).name.startswith('python3') else 'python'
     if kind == 'effect':
         from .machines import machine_at
         # The send's dry level follows the Dry control (docs/api.md, effects).
-        record = {'schema': 1, 'sdk': '%d.%d' % SDK_VERSION, 'kind': 'effect', 'description': name,
+        record = {'schema': 1, 'sdk': target, 'kind': 'effect', 'description': name,
                   'dryParameter': 'dry'}
         (out / 'machine.json').write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8', newline='\n')
         if schema == 2:
@@ -261,7 +280,7 @@ def scaffold(out, identity, name, kind='synth', repository=False, controls=None,
     artwork.append('</g>')
     (out / 'panel.svg.fragment').write_text('\n'.join(artwork) + '\n', encoding='utf-8', newline='\n')
     # For a device build of this folder (sdk.py build --machine), which gives its numbers.
-    record = {'schema': 1, 'sdk': '%d.%d' % SDK_VERSION, 'kind': 'synth', 'description': name}
+    record = {'schema': 1, 'sdk': target, 'kind': 'synth', 'description': name}
     (out / 'machine.json').write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8', newline='\n')
     if schema == 2:
         from .migrate import migrate
@@ -290,7 +309,7 @@ def main(argv=None):
     parser.add_argument('--id', required=True, help='lower-case machine ID, also its stock name and artwork prefix')
     parser.add_argument('--name', required=True, help='name shown on the OP-XY')
     parser.add_argument('--kind', choices=STARTERS, default='synth', help='machine kind to start (default: synth)')
-    parser.add_argument('--schema', type=int, choices=(1, 2), default=1, help='definition version')
+    parser.add_argument('--schema', type=int, choices=(1, 2), default=2, help='starter contract and definition version (default 2)')
     parser.add_argument('--controls', type=int, choices=range(4, 9),
                         help='control count (default: 4); synths with 5..8 use two pages; effects use 4')
     parser.add_argument('--out', required=True, type=Path, help='new source folder, such as ../mymachine')

@@ -1,4 +1,4 @@
-/* Sample Studio (docs/sample-studio.md): the stubs.
+/* Sample Studio (docs/extensions/sample-studio.md): the stubs.
  *
  * Five sites are entry branches, as the sequence page's are: the build writes
  * an absolute jump over the first eight bytes of the sample library

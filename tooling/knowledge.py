@@ -119,7 +119,8 @@ def constants(data):
 
 
 def enum(name, rows, key='value', width='unsigned char'):
-    body = ''.join(f"    {row['name']} = {row[key]},\n" for row in rows)
+    body = ''.join(f"    {row['name']} = {row[key]}, ///< {row.get('label', row['description'])}\n"
+                   for row in rows)
     return f'/// Profile identifiers for {name}.\nenum class {name} : {width} {{\n{body}}};\n'
 
 
@@ -137,7 +138,17 @@ def cpp(data):
         enum('StockPage', [r for r in engines if 'page' in r], 'page'),
         enum('TrackParameter', [r for r in data['track_parameters'] if r['name']]),
     ]
-    items.append(''.join(f'constexpr unsigned k{name} = {value};\n' for name, value in constants(data).items()))
+    docs = {row['name']: row['description'] for group in ('limits', 'timing', 'audio_format')
+            for row in data[group]}
+    docs.update(BlockRateMilliHz='Audio callbacks per second scaled by 1000, rounded to nearest.',
+                InstrumentTracks='Track slots that can play instruments.',
+                AllTracks='Total track slots, including auxiliary tracks.',
+                TrackWords='Parameter words in one live track snapshot.')
+    for row in data['track_parameters']:
+        if 'drum' in row:
+            docs['DrumHit' + row['drum'] + 'Word'] = 'Drum hit overlay slot. ' + row['description']
+    items.append(''.join(f'/// {docs[name]}\nconstexpr unsigned k{name} = {value};\n'
+                         for name, value in constants(data).items()))
     return ('// ' + NOTICE + '\n#pragma once\n\nnamespace opxy::hardware {\n\n' +
             '\n'.join(items) + '} // namespace opxy::hardware\n')
 

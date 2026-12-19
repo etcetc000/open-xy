@@ -64,7 +64,9 @@ public:
     }
 
 private:
+    /// Inline buffer including space for the terminator.
     char bytes_[Capacity + 1] = {};
+    /// Number of elements currently in use.
     unsigned size_ = 0;
 };
 

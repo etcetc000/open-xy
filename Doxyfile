@@ -1,11 +1,11 @@
 # The SDK reference: python sdk.py docs (tooling/docs.py), which also sets the output
-# folder, the version and, with --internal, the platform sources. Doxygen 1.9 or later.
+# folder, the version and, with --internal, the platform sources. Doxygen 1.18.0.
 PROJECT_NAME           = "Open-XY SDK"
 PROJECT_BRIEF          = "Machines for the OP-XY"
 INPUT                  = sdk/include/opxy
 FILE_PATTERNS          = *.hpp *.h
 RECURSIVE              = YES
-STRIP_FROM_PATH        = sdk/include
+STRIP_FROM_PATH        = sdk/include sdk/platform
 STRIP_FROM_INC_PATH    = sdk/include
 FULL_PATH_NAMES        = YES
 JAVADOC_AUTOBRIEF      = YES
@@ -21,7 +21,12 @@ WARN_NO_PARAMDOC       = YES
 WARN_AS_ERROR          = NO
 QUIET                  = YES
 ENABLE_PREPROCESSING   = YES
-MACRO_EXPANSION        = NO
+MACRO_EXPANSION        = YES
+EXPAND_ONLY_PREDEF     = YES
+PREDEFINED             = OPXY_SDK_V2=1 OPXY_PLAYER_TONE_PITCH=1 OPXY_PLAYER_STATE_EXTRA=4096 "__attribute__(x)=" "OPXY_RESTRICT=" "OPXY_ALWAYS_INLINE=inline"
+EXCLUDE                = sdk/include/opxy/detail sdk/include/opxy/v1
+EXCLUDE_SYMBOLS        = opxy::detail::* opxy::player::v1::*
+WARN_IF_UNDOC_ENUM_VAL = YES
 SEARCH_INCLUDES        = YES
 INCLUDE_PATH           = sdk/include
 GENERATE_HTML          = YES

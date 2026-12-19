@@ -1,3 +1,5 @@
+/// @file
+
 // GUI-side snapshot and clock. Audio receives this snapshot in the source
 // note's stock transport packet; no GUI global is read by the audio role.
 #include "sample_slice_clock.hpp"
@@ -5,10 +7,17 @@
 #include "stock_sample.hpp"
 #include "stock.hpp"
 
+/// Local name for `__UINT32_TYPE__` in the source clock for slice audition.
 using opxy::u32;
+/// Local name for `__INT32_TYPE__` in the source clock for slice audition.
 using opxy::i32;
 using namespace opxy::platform;
 
+/// @brief Freeze region bounds and control values for a slice audition.
+/// @param source Live sample preview range used by the source clock for slice audition.
+/// @param engine Firmware engine assigned by this layout.
+/// @param track Zero-based stock track index.
+/// @param raw Representation supplied by the stock adapter.
 void sdk_sample_slice_config(SamplePreviewRange* source, u32 engine, u32 track, const void* raw) {
     const SampleMachine* machine = sdk_sample_machine(engine);
     if (!source || !raw || track >= kTracks || !machine || !machine->slice_clock) return;
@@ -25,6 +34,11 @@ void sdk_sample_slice_config(SamplePreviewRange* source, u32 engine, u32 track, 
     source->track_transpose = sample_track_transpose(parameter(0x86bd027c, track, 52, 1));
 }
 
+/// @brief Determine source frames advanced per audition frame.
+/// @param engine Firmware engine assigned by this layout.
+/// @param source Read-only sample preview range borrowed for this call.
+/// @param file_bits Encoded field retained in the saved record.
+/// @return Value of `file_bits` on completion.
 u32 sdk_sample_slice_clock_rate(u32 engine, const SamplePreviewRange* source, u32 file_bits) {
     const SampleMachine* machine = sdk_sample_machine(engine);
     const u32 rate = slice_file_rate(file_bits);

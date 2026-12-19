@@ -1,5 +1,10 @@
 # Firmware extensions
 
+Use `<opxy/extension/extension.hpp>` and [symbolic hook points](architecture.md).
+Treat extension contracts separately from the machine version range. Check
+the hook and firmware profile when updating an extension. See the
+[prototype workflow](#local-platform-extensions) for unmerged SDK changes.
+
 Extensions change how the OP-XY itself behaves: recording, controls, the
 sequencer. Extensions observe firmware events and act through stock. Dedicated
 audio adapters can also process monitored input or the master mix. Like
@@ -22,7 +27,7 @@ Three layers, kept apart:
    site, each exactly once; the build rejects two edits that overlap. No
    extension or machine patches the firmware.
 2. **Events** are public and outlive an OS release: the callbacks of
-   [`Hooks`](../sdk/include/opxy/extension.hpp). Each extension hook in the
+   [`Hooks`](../sdk/include/opxy/extension/extension.hpp). Each extension hook in the
    profile lists the events it feeds (`events`); the build checks every hook
    names known events and every event has a site. An OS port moves the sites;
    the events stay.
@@ -117,7 +122,7 @@ Passing `nullptr` clears both input-activity callbacks.
 
 Experimental, OS 1.2.1 only. The stock host stack matches each enumerated device against a
 list of class drivers; an extension that takes `usb_host_ready` adds drivers to that list
-([`opxy/usb_host.hpp`](../sdk/include/opxy/usb_host.hpp)). A `Driver` has a name, a table of
+([`opxy/extension/usb_host.hpp`](../sdk/include/opxy/extension/usb_host.hpp)). A `Driver` has a name, a table of
 `Match` entries (the fields the stack compares: device or interface class, subclass and
 protocol, vendor and product ID), a `probe` and an optional `remove`. At most two drivers
 are added per build.
@@ -165,7 +170,7 @@ SDK's claims and actions. Each extension's `extension.json` lists those it uses.
   the `key` it governs. One owner per build; two extensions with the same claim
   cannot be built together, and the site will not offer both. The owner
   recognizes its gesture itself; the shared
-  [`DoubleTap`](../sdk/include/opxy/double_tap.hpp) helper handles taps, holds,
+  [`DoubleTap`](../sdk/include/opxy/extension/DoubleTap.hpp) helper handles taps, holds,
   repeats and timeouts on any key without delaying stock controls.
   `record_double_tap` is capture's.
   A claim may declare `chords`, the queued keys used with its `key` as a
@@ -408,7 +413,7 @@ are not linked. The sites, and why each is where it is, are in
 
 ## Master processor
 
-A [master-processor extension](master-filter.md) supplies a stereo audio transform
+A [master-processor extension](extensions/master-filter.md) supplies a stereo audio transform
 and an authored panel through the SDK's shared master-processor capability, with one active processor at a time.
 It uses the stock selector and the project companion service; it does not
 intercept the controller recording events listed above.
@@ -430,7 +435,7 @@ functions in `opxy::extensions::<id>`:
   borrowed for the callback.
 
 To expose controls, declare `"live_input": {"controls": true}`, include
-`<opxy/live_input.hpp>`, and export `extern constexpr live_input::Controls
+`<opxy/extension/live_input.hpp>`, and export `extern constexpr live_input::Controls
 input_controls`. On Aux 5 M1, hold Shift to reach the first three rows on
 encoders 2–4. The first encoder remains available to the monitor extension.
 The last four rows are optional and use encoders 1–4 on a second page.
@@ -457,14 +462,14 @@ input uses its own path.
 
 ## Drumline page
 
-A [Drumline-page extension](drumline-page.md) gives stock Drumline a second page
+A [Drumline-page extension](extensions/drumline-page.md) gives stock Drumline a second page
 of one to four per-key parameters, with step locks, and processes each hit's
 voice through the SDK's `drumline_page` capability. One extension per build owns
 it; the builder offers it like a claim.
 
 ## Sample Studio
 
-A [Sample Studio extension](sample-studio.md) puts an editor in stock's sample
+A [Sample Studio extension](extensions/sample-studio.md) puts an editor in stock's sample
 library: `"sample_studio": {}` in `extension.json`, an editor and a player
 exported from `extension.cpp`, and its artwork, `sample_studio.svg`. One
 extension per build owns it. Beside a master processor, one handler runs both
@@ -612,3 +617,22 @@ Rebase when the baseline changes. Only the temporary compiler tree receives
 changes. [Protected inputs](../sdk/protected.json), including the validation
 code and profiles, remain under SDK control. Native code is trusted and
 unsandboxed. A successful build gives no hardware or recovery guarantee.
+
+### Hand a prototype to the SDK team
+
+From the machine repository, run
+`python ../open-xy/sdk.py test --machine . --allow-local-platform-extensions`.
+Keep a regression test that shows the missing behavior. A local manifest
+can declare a new service before the SDK has a feature name for it. The
+`experimental` list is for features already recognized by this SDK.
+
+Use the [SDK request form](https://github.com/etcetc000/open-xy/issues/new?template=sdk-request.yml).
+Include the smallest public call site, SDK revision, target profile, test
+command and observed result. Attach only redistributable sources and diffs.
+Keep firmware, private machine code and device data out of the request.
+
+Open a separate SDK PR against `staging` for the shared API, implementation,
+adapter, tests and documentation. Reviewers can reproduce the local prototype
+from its pinned inputs. After adoption, replace the experimental includes and
+remove the local manifest entry, patches and units. Build again without the flag
+and recheck sound, graphics, memory, saves and CPU before submission.

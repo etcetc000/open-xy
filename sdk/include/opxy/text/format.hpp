@@ -1,9 +1,14 @@
+/// @file
 #pragma once
 #include <opxy/ui/drawing.hpp>
 
 namespace opxy {
 namespace draw {
 // Rounded 0..100 caption without a percent sign. The underlying Q31 is unchanged.
+/// @brief Write a bounded numeric caption from a normalized control word.
+/// @param out Caller-owned destination.
+/// @param capacity Storage available to the caller, including any terminator.
+/// @param value Source word before conversion.
 static inline void header_amount(char* out, u32 capacity, i32 value)
 {
     const u32 n = value < 0 ? 0 : ((static_cast<u32>(value) >> 10) * 100 + (1u << 20)) >> 21;

@@ -20,6 +20,22 @@ See [Cloudflare deployment](docs/builder.md#cloudflare-deployment).
 
 ## Where changes belong
 
+Read [the architecture guide](docs/architecture.md) and [coding conventions](docs/style.md).
+New machines use the [v2 templates](docs/first-machine.md). For an existing
+machine, keep the saved layout and use the [migration guide](docs/migration/v1-to-v2.md).
+If a machine needs a service the SDK lacks, try a protected
+[local platform extension](docs/extensions.md#local-platform-extensions) and
+[request the API](.github/ISSUE_TEMPLATE/sdk-request.yml) with a minimal reproduction.
+Keep the platform change in its own SDK review.
+
+Document public and internal declarations with their units, lifetime and
+callback restrictions. Both reference builds must pass with Doxygen 1.18.0.
+
+```sh
+python sdk.py docs --strict
+python sdk.py docs --strict --internal
+```
+
 Start with [Your first machine](docs/first-machine.md), then the
 [engine API](docs/api.md) and the [core machines](https://github.com/etcetc000/open-xy-core-machines). Keep changes
 in the layer that owns the behavior:
@@ -115,15 +131,11 @@ is tagged `v<milestone>` with generated release notes, and closes its milestone.
 Before it merges, the [catalog canary](docs/catalog.md#catalog-canary) passes on
 the commit it ships, and each encrypted bundle's owner reports theirs.
 
-The SDK version (`tooling/machines/versions.py` `SDK_VERSION`) and the drawing ABI
-(`draw::Input`, `sdk/browser/display.mjs`) are numbered at merge: a pull request
-takes the next free number on `staging` when it lands, never one reserved for
-another open pull request, and every other open pull request that claimed the
-same number renumbers when it rebases (its author does, or the maintainers
-when they rebase it), together with its "From SDK 1.x" documentation and
-version gates. Each drawing ABI appends to `draw::Input`
-after the previous one's last field, at the previous input's size, and its
-`PreviewDisplay.tick` argument follows the previous last argument.
+Assign the next available SDK and drawing ABI versions at merge. When
+rebasing, update the version gates and [changelog](CHANGELOG.md) together.
+Append fields at the previous ABI size and append corresponding arguments
+to `PreviewDisplay.tick` in `sdk/browser/display.mjs`. Keep the machine's
+typed views independent of the transport layout.
 
 SDK 2.0 follows [Semantic Versioning](https://semver.org) for the machine
 contract: a minor version adds API and only appends to ABI structures, a patch

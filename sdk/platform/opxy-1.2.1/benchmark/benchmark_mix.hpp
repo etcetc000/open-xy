@@ -1,3 +1,5 @@
+/// @file
+
 // The mixed workload (opxy-synth-mix-v1, docs/profiling.md#synths-together): several of
 // the build's synths render two held notes each in the same blocks, to show what they
 // cost together, beside each one alone in the same harness. Part of benchmark.cpp in a
@@ -30,44 +32,68 @@
 
 namespace {
 namespace mix {
-const u32 kNotes = 2, kParts = 5, kSynths = 24, kMetric = 3, kFirstMetric = 10, kFirstIndex = 192;
-const u32 kPassMetric = 0, kPaddingMetric = 1, kFallbackMetric = 2, kPhaseMetric = 4, kWhereMetric = 15;
+const u32 kNotes = 2, /**< Profile constant for notes in on-device block measurements. */
+    kParts = 5, /**< Profile constant for parts in on-device block measurements. */
+    kSynths = 24, /**< Profile constant for synths in on-device block measurements. */
+    kMetric = 3, /**< Profile constant for metric in on-device block measurements. */
+    kFirstMetric = 10, /**< Profile constant for first metric in on-device block measurements. */
+    kFirstIndex = 192; /**< Profile constant for first index in on-device block measurements. */
+const u32 kPassMetric = 0, /**< Profile constant for pass metric in on-device block measurements. */
+    kPaddingMetric = 1, /**< Profile constant for padding metric in on-device block measurements. */
+    kFallbackMetric = 2, /**< Profile constant for fallback metric in on-device block measurements. */
+    kPhaseMetric = 4, /**< Profile constant for phase metric in on-device block measurements. */
+    kWhereMetric = 15; /**< Profile constant for where metric in on-device block measurements. */
 #ifdef OPXY_BENCHMARK_L2
 const u32 kPasses = 2;  // first fit, then cache-aware placement
 extern "C" u32 sdk_l2_mix_load(const u32* numbers, u32 count, u32 spread, u32* where, u32* fallbacks)
     __asm__("sdk_l2_mix_load");
 #else
-const u32 kPasses = 1;  // no loader: members run wherever their code is
+/// No loader: members run wherever their code is.
+const u32 kPasses = 1;
 #endif
 static_assert(kPhaseMetric + kParts <= kFirstMetric && kWhereMetric + kParts <= 20 && kFallbackMetric < kMetric,
               "A report's status records stay clear of its timings");
 // Stock's audio-side track records (audio_telemetry.hpp synth_audio_track): eight, 0xe8 bytes apart; a voice's
 // render takes its track's as its parameters. Stock's prepared amplitude for the voice it renders: 64 Q31 words.
-const Address kTrackRecords = 0x84eab39c, kTrackStride = 0xe8, kAmplitude = 0x11903400;
+const Address kTrackRecords = 0x84eab39c, /**< Stock address for track records in this firmware profile. */
+    kTrackStride = 0xe8, /**< Byte distance between adjacent stock track objects. */
+    kAmplitude = 0x11903400; /**< Stock address for amplitude in this firmware profile. */
+/// Control words reserved for on-device block measurements.
 const u32 kControlWords = 8;
+/// Profile constant for sizes in on-device block measurements.
 constexpr u32 kSizes[] = {3, 5};
+/// Number of size entries in this layout.
 const u32 kSizeCount = sizeof(kSizes) / sizeof(kSizes[0]);
 static_assert(kSizes[kSizeCount - 1] <= kParts && kFirstMetric + kParts <= 20 && kFirstIndex + kParts * kNotes <= 256,
               "A group's records and voice indices fit stock's report and the adapter's handles");
-// Phase increments, as stock fills them for a voice it renders (stock.hpp kPitchIncrements):
-// A4 and E5 at 44.1 kHz.
+/// Phase increments, as stock fills them for a voice it renders (stock.hpp kPitchIncrements): A4 and E5 at
+///     44.1 kHz.
 const u32 kPitch[kNotes] = {42852281u, 64205876u};
 // Stock's engine record (registration.hpp, 48 bytes): word 0 is the registered factory
 // (a pointer: a word on the device).
-const u32 kRecordWords = 12, kEngineLimit = OPXY_ENGINE_LIMIT;
+const u32 kRecordWords = 12, /**< Record words reserved for on-device block measurements. */
+    kEngineLimit = OPXY_ENGINE_LIMIT; /**< Profile constant for engine limit in on-device block measurements. */
+/// Local name for `void *(*)` in on-device block measurements.
 typedef void* (*Factory)(u32);
+/// Local name for `int(*)` in on-device block measurements.
 typedef int (*Method)(void*);
+/// Local name for `int(*)` in on-device block measurements.
 typedef int (*Render)(void*, i32*, const i32*);
 
-// The build's synths with runs, in record order: at most kSynths.
+/// @brief The build's synths with runs, in record order: at most kSynths.
+/// @param found Borrowed found for this call.
+/// @return Synths in the representation used by on-device block measurements.
 u32 synths(const MachineRecord* (&found)[kSynths]) {
     u32 count = 0;
     for (u32 r = 0; r < sdk_machine_record_count && count < kSynths; ++r)
         if (record(r).kind == machine_kind::kSynth && record(r).run_count) found[count++] = &record(r);
     return count;
 }
-// The group sizes for `count` synths, ascending and distinct: each of kSizes, or `count`
-// when it is fewer.
+/// @brief The group sizes for count synths, ascending and distinct: each of kSizes, or count when it is
+///     fewer.
+/// @param count Number of valid elements.
+/// @param chosen Borrowed chosen for this call.
+/// @return Sizes in the representation used by on-device block measurements.
 u32 sizes(u32 count, u32 (&chosen)[kSizeCount]) {
     u32 n = 0;
     for (u32 i = 0; i < kSizeCount; ++i) {
@@ -76,7 +102,9 @@ u32 sizes(u32 count, u32 (&chosen)[kSizeCount]) {
     }
     return n;
 }
-// How many reports one pass sends for `count` synths: none below two.
+/// @brief How many reports one pass sends for count synths: none below two.
+/// @param count Number of valid elements.
+/// @return Reports with an explicit zero fallback.
 u32 reports(u32 count) {
     if (count < 2) return 0;
     u32 chosen[kSizeCount];
@@ -84,7 +112,11 @@ u32 reports(u32 count) {
     for (u32 i = 0, n = sizes(count, chosen); i < n; ++i) total += (count + chosen[i] - 1) / chosen[i];
     return total;
 }
-// Report `index`'s members, as places in record order; returns how many (0 past the last).
+/// @brief Report index's members, as places in record order; returns how many (0 past the last).
+/// @param count Number of valid elements.
+/// @param index Zero-based position in the selected table.
+/// @param members Borrowed members for this call.
+/// @return Group with an explicit zero fallback.
 u32 group(u32 count, u32 index, u32 (&members)[kParts]) {
     if (count < 2) return 0;
     if (index < count) {
@@ -103,8 +135,10 @@ u32 group(u32 count, u32 index, u32 (&members)[kParts]) {
     }
     return 0;
 }
-// A synth's factory as stock registered it for its engine number, or null when it is
-// not registered and owned now (its readiness, as every run checks).
+/// @brief A synth's factory as stock registered it for its engine number, or null when it is not registered
+///     and owned now (its readiness, as every run checks).
+/// @param m Read-only machine record borrowed for this call.
+/// @return Computed factory for this operation.
 Factory factory(const MachineRecord& m) {
     const u32 engine = static_cast<u32>(reinterpret_cast<Address>(m.runs[0].id));
     if (m.runs[0].ready() != 1 || engine >= kEngineLimit) return nullptr;
@@ -121,7 +155,9 @@ void count_at(u32 metric, u32 value) {
     record[8] = cycles; record[9] = 0; record[10] = 1;
 }
 #endif
-// A run's figures at a stock timing record, as callback_report writes them.
+/// @brief A run's figures at a stock timing record, as callback_report writes them.
+/// @param metric Requested measurement for the readout.
+/// @param value Read-only stats borrowed for this call.
 void publish(u32 metric, const opxy::benchmark::Stats& value) {
     volatile u32* record = timing_record(metric);
     record[4] = value.maximum; record[5] = 0;
@@ -129,7 +165,12 @@ void publish(u32 metric, const opxy::benchmark::Stats& value) {
     record[8] = value.total_low; record[9] = value.total_high;
     record[10] = value.count;
 }
+/// @brief Dispatch table associated with this engine.
+/// @param object Borrowed object supplied by the current stock callback.
+/// @return Pointer into the storage used for on-device block measurements.
 const void* const* methods(void* object) { return *static_cast<const void* const* const*>(object); }
+/// @brief Release the stock object after the final callback.
+/// @param voice Currently assigned voice instance.
 void destroy(void* voice) { reinterpret_cast<Method>(const_cast<void*>(methods(voice)[0]))(voice); }
 
 // One group: each member's factory gives kNotes voices (indices from kFirstIndex, which
@@ -141,6 +182,11 @@ void destroy(void* voice) { reinterpret_cast<Method>(const_cast<void*>(methods(v
 // voice's render, interrupts masked; each member's share is its own voices'. Stock's
 // envelope, filter and mixing are not included. A member that can't be measured now
 // leaves the run empty, which the host flags.
+/// @brief Advance on-device block measurements for one service pass.
+/// @param members Read-only machine record borrowed for this call.
+/// @param count Number of valid elements.
+/// @param each Borrowed each for this call.
+/// @return Computed stats for this operation.
 opxy::benchmark::Stats run(const MachineRecord* const* members, u32 count, opxy::benchmark::Stats (&each)[kParts]) {
     using opxy::benchmark::Stats;
     Stats total = {};
@@ -202,9 +248,9 @@ opxy::benchmark::Stats run(const MachineRecord* const* members, u32 count, opxy:
     return total;
 }
 
-// Every group's report, after every machine's runs: exactly kPasses * reports() of them,
-// each pass every group in order, each report empty when its group could not run, so the
-// host's count always matches.
+/// @brief Every group's report, after every machine's runs: exactly kPasses * reports() of them, each pass
+///     every group in order, each report empty when its group could not run, so the host's count always
+///     matches.
 void run_all() {
     const MachineRecord* found[kSynths];
     const u32 count = synths(found);
@@ -249,7 +295,8 @@ void run_all() {
             stock<void(u32)>(0x8c0c796c)(opxy::benchmark::blocks);
         }
 }
-// How many reports run_all sends.
+/// @brief How many reports run_all sends.
+/// @return Extent available to the caller for on-device block measurements.
 u32 report_count() {
     const MachineRecord* found[kSynths];
     return kPasses * reports(synths(found));
