@@ -15,6 +15,17 @@ python tools/style_check.py --fix      # format them in place
 python tools/style_check.py <file>...  # check given files
 ```
 
+Git can report an SDK 1 header split as a set of new files because the old
+path now forwards to the new one. For the splits listed in `tools/style_check.py`,
+CI formats each whole file and applies clang-tidy to lines with new code.
+A split must also change or remove the original file. To inspect inherited
+declarations too, pass the file path explicitly. The removed segments header
+contains only a migration error and has no compilable declarations.
+
+For platform files that moved into domain folders, the check recognizes
+same-name Git renames with at least 20% similarity. The lower threshold
+accounts for the added API comments. New files still require both checks.
+
 ## Formatting
 
 - Four-space indentation, no tabs, at most 100 columns.
