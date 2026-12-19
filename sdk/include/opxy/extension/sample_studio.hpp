@@ -326,8 +326,11 @@ void* pool_allocate(u32 bytes);
 void pool_free(void* block);
 /// @return Current usage of the shared sample pool.
 u32 pool_in_use();
-const u32 pool_capacity = 0x03f00000u, ///< Total bytes in the shared audio sample pool.
-    pool_headroom = 8u << 20; ///< Bytes reserved to leave space for other sample users.
+/// Total bytes in the shared audio sample pool.
+const u32 pool_capacity = 0x03f00000u, pool_headroom = 8u << 20;
+
+/// @var pool_headroom
+/// Bytes reserved to leave space for other sample users.
 // A cached sample held while it plays (pin), by its key.
 /// @brief Keep a cache entry resident for playback until unpin.
 /// @param key Key reported by the host.
