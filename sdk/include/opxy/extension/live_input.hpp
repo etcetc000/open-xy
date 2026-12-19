@@ -7,18 +7,18 @@ namespace live_input {
 
 // Rows 0–2 are encoders 2–4 on page one. Rows 3–6 are encoders
 // 1–4 on page two. An empty row has no label or choices.
-constexpr u32 first_rows = 3, ///< Available encoder positions in this bank.
-    second_rows = 4, ///< Available encoder positions in this bank.
+constexpr u32 first_rows = 3,             ///< Available encoder positions in this bank.
+    second_rows = 4,                      ///< Available encoder positions in this bank.
     row_count = first_rows + second_rows; ///< Total controls across both pages.
-constexpr u32 choice_bits = 18, ///< Combined bit budget for the saved selections.
-    max_choices = 32; ///< Maximum number of choices in one control.
+constexpr u32 choice_bits = 18,           ///< Combined bit budget for the saved selections.
+    max_choices = 32;                     ///< Maximum number of choices in one control.
 /// One row of external audio encoder assignments.
 struct Row {
     /// Short name shown above the control.
     const char* label;
     /// Display strings in saved choice order.
     const char* const* labels;
-    u32 count, ///< Valid elements in the active prefix.
+    u32 count,   ///< Valid elements in the active prefix.
         initial; ///< Choice index to use before any edits.
 };
 /// Both rows of the external audio page, including the optional Brain control.

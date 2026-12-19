@@ -10,11 +10,11 @@ namespace extensions {
 // Positions and lengths use stock pattern ticks (480 per step at scale 1).
 /// Recording eligibility and timing for the current track.
 struct RecordingContext {
-    u32 project, ///< Opaque identity. Compare for equality only.
-        pattern, ///< Opaque identity. Compare for equality only.
-        track, ///< Zero-based target of the incoming event or edit.
-        length, ///< Pattern duration in stock ticks.
-        scale, ///< Pattern step scale used by the selected track.
+    u32 project,      ///< Opaque identity. Compare for equality only.
+        pattern,      ///< Opaque identity. Compare for equality only.
+        track,        ///< Zero-based target of the incoming event or edit.
+        length,       ///< Pattern duration in stock ticks.
+        scale,        ///< Pattern step scale used by the selected track.
         quantization; ///< Recording grid of the selected pattern.
     /// The selected track's pattern can be edited: a project, an instrument track, a pattern, a
     ///     length and a supported scale.
@@ -46,13 +46,13 @@ struct Note {
     i32 position;
     /// Pattern duration in stock ticks.
     u32 length;
-    u8 pitch, ///< Integer note identifier received from stock.
+    u8 pitch,     ///< Integer note identifier received from stock.
         velocity; ///< Note intensity, zero on release.
 };
 /// Note to insert with a tolerance window for existing pattern events.
 struct LiveNote {
-    u32 track, ///< Zero-based target of the incoming event or edit.
-        pitch, ///< Integer note identifier received from stock.
+    u32 track,    ///< Zero-based target of the incoming event or edit.
+        pitch,    ///< Integer note identifier received from stock.
         velocity; ///< Note intensity, zero on release.
     /// Stock pattern ticks relative to the pattern origin.
     i32 position;
@@ -69,8 +69,8 @@ struct NoteOff {
 // Releases carry velocity 0. This is not a sequencer or voice-start event.
 /// Note edge before stock processing. A release carries zero velocity.
 struct InputActivity {
-    u32 track, ///< Zero-based target of the incoming event or edit.
-        pitch, ///< Integer note identifier received from stock.
+    u32 track,    ///< Zero-based target of the incoming event or edit.
+        pitch,    ///< Integer note identifier received from stock.
         velocity; ///< Note intensity, zero on release.
     /// True on a down transition, false on release.
     bool pressed;
@@ -97,7 +97,8 @@ struct Control {
     bool unmodified;
     /// Controller event timestamp.
     Time time;
-    /// A claimed chord bypassed stock; its modifier was deferred by the SDK. Ordinary stock controls
+    /// A claimed chord bypassed stock; its modifier was deferred by the SDK. Ordinary stock
+    /// controls
     ///     have keys::none here.
     u32 modifier;
     /// @brief Capture one input transition and its modifier state.
@@ -116,17 +117,17 @@ struct Control {
 
 /// Requested operation on the current scene snapshot.
 enum class CheckpointCommand {
-    store, ///< Capture the active scene for later recall.
+    store,   ///< Capture the active scene for later recall.
     restore, ///< Apply the previously captured scene.
-    undo, ///< Revert the previous checkpoint operation.
+    undo,    ///< Revert the previous checkpoint operation.
 };
 /// Outcome of an attempted scene snapshot operation.
 enum class CheckpointResult {
-    success, ///< Requested operation completed.
-    empty, ///< No stored snapshot to recall.
+    success,     ///< Requested operation completed.
+    empty,       ///< No stored snapshot to recall.
     wrong_scene, ///< The saved scene does not match the active one.
-    busy, ///< Defer while the host is processing another operation.
-    changed, ///< The edit context changed before the operation completed.
+    busy,        ///< Defer while the host is processing another operation.
+    changed,     ///< The edit context changed before the operation completed.
     unavailable, ///< The requested service cannot run in the current context.
 };
 
@@ -332,8 +333,8 @@ struct Motion {
 };
 /// Settings for displaying incoming controller activity.
 struct InputMonitor {
-    bool active, ///< Whether the host is currently capturing input.
-        owned, ///< The current handler claimed this input.
+    bool active,   ///< Whether the host is currently capturing input.
+        owned,     ///< The current handler claimed this input.
         available; ///< True when the host supplied this snapshot.
 };
 /// Actions permitted during motion delivery.

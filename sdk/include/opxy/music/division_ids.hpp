@@ -4,13 +4,13 @@
 namespace opxy::music {
 /// Profile identifiers for Division.
 enum class Division : unsigned char {
-    ThirtySecond = 0, ///< 1/32
+    ThirtySecond = 0,       ///< 1/32
     DottedThirtySecond = 1, ///< 1/32 dotted
-    Sixteenth = 2, ///< 1/16
-    DottedSixteenth = 3, ///< 1/16 dotted
-    Eighth = 4, ///< 1/8
-    DottedEighth = 5, ///< 1/8 dotted
-    Quarter = 6, ///< 1/4
-    Half = 7, ///< 1/2
+    Sixteenth = 2,          ///< 1/16
+    DottedSixteenth = 3,    ///< 1/16 dotted
+    Eighth = 4,             ///< 1/8
+    DottedEighth = 5,       ///< 1/8 dotted
+    Quarter = 6,            ///< 1/4
+    Half = 7,               ///< 1/2
 };
 } // namespace opxy::music

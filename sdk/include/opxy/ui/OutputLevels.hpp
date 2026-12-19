@@ -12,9 +12,9 @@ namespace draw {
 struct OutputLevels {
     /// True when the host supplied this snapshot.
     u32 available;
-    i32 output_left, ///< Latest signed Q31 meter word, without perceptual scaling.
+    i32 output_left,  ///< Latest signed Q31 meter word, without perceptual scaling.
         output_right, ///< Latest signed Q31 meter word, without perceptual scaling.
-        input; ///< Latest signed Q31 meter word, without perceptual scaling.
+        input;        ///< Latest signed Q31 meter word, without perceptual scaling.
 };
 // The input the display would take otherwise, then the levels.
 /// Frame input extended with the latest stock meter words.

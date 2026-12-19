@@ -8,7 +8,7 @@ namespace opxy::ui {
 /// to obtain drawing coordinates. An unavailable input gives three empty bars.
 /// @see weave for per-frame level indicators.
 struct LevelMeter {
-    i32 left, ///< Q10 fraction of full meter length.
+    i32 left,  ///< Q10 fraction of full meter length.
         right, ///< Q10 fraction of full meter length.
         input; ///< Q10 fraction of full meter length.
 

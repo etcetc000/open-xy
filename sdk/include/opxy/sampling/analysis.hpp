@@ -30,8 +30,8 @@ enum class PrepareStatus : u32 {
 #else
 enum PrepareStatus : u32 {
 #endif
-    prepare_failed = 0, ///< Stop preparation and discard incomplete analysis.
-    prepare_done = 1, ///< Publish the completed analysis for playback.
+    prepare_failed = 0,  ///< Stop preparation and discard incomplete analysis.
+    prepare_done = 1,    ///< Publish the completed analysis for playback.
     prepare_running = 2, ///< Keep the workspace for the next bounded step.
 };
 // A machine declaring sampleAnalysis implements, in its namespace:

@@ -65,13 +65,13 @@ inline namespace v1 {
 /// Whether newly scheduled tones replace or join the existing chord.
 enum UpdateMode {
     Replace, ///< Release the old tones before scheduling this plan.
-    Add, ///< Keep the old tones and schedule additional ones.
+    Add,     ///< Keep the old tones and schedule additional ones.
 };
 /// Compatibility update for a root that is still held.
 struct Update {
-    u32 root; ///< Original note identifying the held chord.
+    u32 root;        ///< Original note identifying the held chord.
     UpdateMode mode; ///< Release or keep existing tones.
-    Plan plan; ///< Additional tones to schedule.
+    Plan plan;       ///< Additional tones to schedule.
 };
 } // namespace v1
 #if defined(OPXY_SDK_V2)
@@ -79,7 +79,7 @@ inline namespace v2 {
 /// How to change a previously accepted note.
 enum class UpdateMode : u32 {
     Replace, ///< Release the old tones before scheduling this plan.
-    Add  ///< Keep the old tones and schedule additional ones.
+    Add,     ///< Keep the old tones and schedule additional ones.
 };
 /// Change to the tones already associated with one held root.
 struct Update {
@@ -165,12 +165,13 @@ struct Update {
 // counted now: their controls are not edited (e.g. a jog sharing a setting's
 // encoder). The GUI asks it on each such turn, before the next tick, with the
 // Controls that tick will read (a Shift-row turn not yet applied to State is
-// in shift_value), so a mode entered from the Shift row answers at once. Check hasEncoderTurns() before using those counters.
+// in shift_value), so a mode entered from the Shift row answers at once. Check hasEncoderTurns()
+// before using those counters.
 //
 // note_source says, in press, where the note came from
-// (docs/machines/player.md#a-players-note-source): SequencedNote for a note the track's pattern plays;
-// KeyboardNote for a key of the OP-XY's own keyboard (and for a held key stock plays again: an
-// octave change or a track switch while keys are held, even of a held MIDI note); MidiNote for a
+// (docs/machines/player.md#a-players-note-source): SequencedNote for a note the track's pattern
+// plays; KeyboardNote for a key of the OP-XY's own keyboard (and for a held key stock plays again:
+// an octave change or a track switch while keys are held, even of a held MIDI note); MidiNote for a
 // note-on from MIDI in (USB or the MIDI port), on the selected track or another; OtherNote for
 // anything else that reaches a player. update and display see OtherNote. Check hasNoteSource().
 #if defined(OPXY_SDK_V2)
@@ -178,17 +179,17 @@ inline namespace v2 {
 /// Origin of the current press when note source tracking is declared.
 enum class NoteSource : u32 {
     SequencedNote, ///< Note played back by the stock pattern.
-    KeyboardNote, ///< Physical key or replay of a held key.
-    MidiNote, ///< Note-on received from a MIDI input.
-    OtherNote  ///< Unavailable origin or a callback outside press.
+    KeyboardNote,  ///< Physical key or replay of a held key.
+    MidiNote,      ///< Note-on received from a MIDI input.
+    OtherNote,     ///< Unavailable origin or a callback outside press.
 };
 /// Stock classification used to choose drum or melodic note behavior.
 enum class InstrumentKind : u32 {
     OtherInstrument, ///< Melodic, empty or unclassified track.
-    DrumInstrument  ///< Drum synth, drum sampler or SDK drum kit.
+    DrumInstrument,  ///< Drum synth, drum sampler or SDK drum kit.
 };
 constexpr u32 minus_button = 0, ///< Slot in the Shift button counter array.
-    plus_button = 1; ///< Slot in the Shift button counter array.
+    plus_button = 1;            ///< Slot in the Shift button counter array.
 /// The wire flag is private, even though its four bytes belong to the fixed prefix.
 class ShiftFlag {
     friend struct Controls;
@@ -200,7 +201,7 @@ struct Controls {
     /// Eight normalized words in project order.
     i32 value[8];
     u32 lowest_key, ///< Lowest key currently mapped to the physical keyboard.
-        bpm_x10; ///< Tempo in tenths of BPM, zero when unavailable.
+        bpm_x10;    ///< Tempo in tenths of BPM, zero when unavailable.
     /// Modifier storage read through isShiftHeld().
     ShiftFlag shift;
     i32 shift_value[8], ///< Normalized controls on the Shift row.
@@ -211,14 +212,17 @@ struct Controls {
     InstrumentKind instrument;
     /// Button press counters for claimed Shift chords.
     u8 shift_presses[4];
-    i32 turns[8], ///< Wrapping detent totals by slot for encoderTurns.
+    i32 turns[8],  ///< Wrapping detent totals by slot for encoderTurns.
         turned[8]; ///< Signed detent changes since the last delivered update.
     /// Origin of the current press when noteSource is requested.
     NoteSource note_source;
 
     /// @brief Read the Shift modifier captured with the controls.
     /// @return True when the Shift modifier was held.
-    bool isShiftHeld() const { return shift.word_ != 0; }
+    bool isShiftHeld() const
+    {
+        return shift.word_ != 0;
+    }
 };
 static_assert(sizeof(Controls) == 188 && __builtin_offsetof(Controls, instrument) == 112 &&
                   __builtin_offsetof(Controls, note_source) == 184,
@@ -261,26 +265,26 @@ inline namespace v1 {
 /// Origin of the current press when note source tracking is declared.
 enum NoteSource : u32 {
     SequencedNote = 0, ///< Note played back by the stock pattern.
-    KeyboardNote = 1, ///< Physical key or replay of a held key.
-    MidiNote = 2, ///< Note-on received from a MIDI input.
-    OtherNote = 3, ///< Unavailable origin or a callback outside press.
+    KeyboardNote = 1,  ///< Physical key or replay of a held key.
+    MidiNote = 2,      ///< Note-on received from a MIDI input.
+    OtherNote = 3,     ///< Unavailable origin or a callback outside press.
 };
 /// Stock classification used to choose drum or melodic note behavior.
 enum Instrument : u32 {
     OtherInstrument = 0, ///< Melodic, empty or unclassified track.
-    DrumInstrument = 1, ///< Drum synth, drum sampler or SDK drum kit.
+    DrumInstrument = 1,  ///< Drum synth, drum sampler or SDK drum kit.
 };
 const u32 minus_button = 0, ///< Slot in the Shift button counter array.
-    plus_button = 1; ///< Slot in the Shift button counter array.
+    plus_button = 1;        ///< Slot in the Shift button counter array.
 /// Legacy prefix followed by the services requested by this player.
 struct Controls {
-    i32 value[8]; ///< Normalized words in project order.
-    u32 lowest_key; ///< Lowest keyboard note at the selected octave.
-    u32 bpm_x10; ///< Tempo in tenths of a BPM, zero if unknown.
-    u32 shift; ///< Published modifier, zero when released.
+    i32 value[8];       ///< Normalized words in project order.
+    u32 lowest_key;     ///< Lowest keyboard note at the selected octave.
+    u32 bpm_x10;        ///< Tempo in tenths of a BPM, zero if unknown.
+    u32 shift;          ///< Published modifier, zero when released.
     i32 shift_value[8]; ///< Values of the second bank.
     i32 shift_turns[8]; ///< Relative movement of the secondary controls.
-    u8 clicks[4]; ///< Wrapping press counts for the four knobs.
+    u8 clicks[4];       ///< Wrapping press counts for the four knobs.
 #if OPXY_PLAYER_INSTRUMENT
     u32 instrument;
 #endif

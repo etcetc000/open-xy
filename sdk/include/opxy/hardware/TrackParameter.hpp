@@ -44,7 +44,7 @@ enum class Confidence : u8 {
     Verified, ///< Confirmed against the firmware contract.
     Observed, ///< Recorded from a running device.
     Inferred, ///< Derived from code and awaiting direct measurement.
-    Unknown, ///< No reliable interpretation established.
+    Unknown,  ///< No reliable interpretation established.
 };
 
 /// Describes instrument words. Auxiliary tracks can interpret them differently.
@@ -76,5 +76,5 @@ namespace opxy {
 namespace control {
 /// Total number of instrument and auxiliary track slots.
 const u32 all_tracks = hardware::kAllTracks;
-}
+} // namespace control
 } // namespace opxy

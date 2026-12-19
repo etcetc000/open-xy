@@ -22,9 +22,9 @@ namespace rom_float {
 // plus its host library's own error for one call. Over the same operands the device's add,
 // subtract, multiply, divide and integer conversions give correctly rounded results.
 constexpr u32 sqrtf_ulps = 1, ///< Maximum accepted error in units of the last place for sqrtf.
-    sinf_ulps = 2, ///< Maximum accepted error in units of the last place for sinf.
-    logf_ulps = 2, ///< Maximum accepted error in units of the last place for logf.
-    log10f_ulps = 3; ///< Maximum accepted error in units of the last place for log10f.
+    sinf_ulps = 2,            ///< Maximum accepted error in units of the last place for sinf.
+    logf_ulps = 2,            ///< Maximum accepted error in units of the last place for logf.
+    log10f_ulps = 3;          ///< Maximum accepted error in units of the last place for log10f.
 
 // The distance between two finite floats in units in the last place: how many floats lie from
 // one to the other, 0 for equal values (+0 and -0 too).

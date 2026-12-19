@@ -47,7 +47,7 @@ const u32 turn_capacity = 16;
 const u32 input_note_capacity = 32;
 /// Note edge observed in the current GUI tick.
 struct InputNote {
-    u8 pitch, ///< Note or playback pitch supplied by the current event.
+    u8 pitch,     ///< Note or playback pitch supplied by the current event.
         velocity; ///< Note intensity, zero on release.
     /// True on a down transition, false on release.
     bool pressed;
@@ -68,7 +68,7 @@ const u32 saved_capacity = hardware::kTrackSavedBytes;
 // One parameter of an instrument track: an overlay entry or a stored write.
 /// One track word targeted by the control overlay.
 struct Entry {
-    u8 track, ///< Track identity for this callback, independent of the selected page.
+    u8 track,  ///< Track identity for this callback, independent of the selected page.
         index; ///< Zero-based position within the current record.
     /// Reserved for the binary layout. Leave unchanged.
     u16 reserved;
@@ -79,8 +79,8 @@ struct Entry {
 // velocity 1..127, sounding for length_us.
 /// Scheduled instrument note with a duration in microseconds.
 struct Note {
-    u8 track, ///< Track identity for this callback, independent of the selected page.
-        pitch, ///< Note or playback pitch supplied by the current event.
+    u8 track,     ///< Track identity for this callback, independent of the selected page.
+        pitch,    ///< Note or playback pitch supplied by the current event.
         velocity, ///< Note intensity, zero on release.
         reserved; ///< Reserved for the binary layout. Leave unchanged.
     /// Duration in microseconds.
@@ -91,7 +91,7 @@ struct Note {
 // detent, up to 8 either way when turned fast.
 /// Signed movement of one captured encoder since the last tick.
 struct Turn {
-    u8 slot, ///< Destination parameter position.
+    u8 slot,      ///< Destination parameter position.
         reserved; ///< Reserved for the binary layout. Leave unchanged.
     /// Signed encoder movement.
     i16 direction;

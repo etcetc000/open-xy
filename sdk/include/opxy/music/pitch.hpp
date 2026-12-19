@@ -1,7 +1,7 @@
 /// @file
 #pragma once
-#include <opxy/detail/music/octave_q16.hpp>
 #include <opxy/core/Types.hpp>
+#include <opxy/detail/music/octave_q16.hpp>
 
 namespace opxy {
 // 2^(semitones / 12) in Q16 (65536 is 1.0), for -48..48 (held there): 4096 at -48, 1048576 at +48,
@@ -16,9 +16,11 @@ inline u32 tone_ratio_q16(i32 semitones)
     if (semitones > 48) {
         semitones = 48;
     }
+    constexpr u32 kSemitonesPerOctave = 12u;
     const u32 up = static_cast<u32>(semitones + 48);
-    const u32 octaves = (up * 683u) >> 13;                       // up / 12 for 0..96
-    return ((music::octave_q16[up - octaves * 12u] << octaves) + 8u) >> 4; // rounded
+    const u32 octaves = (up * 683u) >> 13; // up / 12 for 0..96
+    return ((music::octave_q16[up - octaves * kSemitonesPerOctave] << octaves) + 8u) >>
+           4; // rounded
 }
 } // namespace opxy
 

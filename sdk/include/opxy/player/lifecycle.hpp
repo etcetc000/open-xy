@@ -40,8 +40,8 @@ namespace player {
 //   saved with the pattern; shift_value[k] is value[4 + k].
 //
 // projectState: 1 in resources, with lifecycle
-// (docs/machines/player.md#a-players-project-state): the player on each instrument track keeps its own
-// bytes with the project. It defines
+// (docs/machines/player.md#a-players-project-state): the player on each instrument track keeps its
+// own bytes with the project. It defines
 //   u32 save(const State&, u8* out, u32 capacity);
 //   bool load(State&, const u8* in, u32 size);
 // save writes at most `capacity` (project_state_bytes) bytes and returns how many it

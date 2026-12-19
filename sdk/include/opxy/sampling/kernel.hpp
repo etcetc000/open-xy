@@ -17,19 +17,19 @@ namespace opxy {
 struct SampleTaps {
     /// The region's first frame in playback order (its last frame when reverse);.
     const i16* origin;
-                       // any i16 address: a stereo origin that is not 4-byte aligned is read in
-                       // 16-bit halves (a little slower), never with a faulting 32-bit load
+    // any i16 address: a stereo origin that is not 4-byte aligned is read in
+    // 16-bit halves (a little slower), never with a faulting 32-bit load
     /// Fraction bits in source positions, from 11 through 31.
-    u32 shift;         // positions are frame numbers << shift plus a fraction; 11 <= shift <= 31
+    u32 shift; // positions are frame numbers << shift plus a fraction; 11 <= shift <= 31
     /// (frames - 1) << shift: at or past it, the next frame is the region's first;.
     u32 last;
-                  // every position must be below frames << shift (nothing checks it)
+    // every position must be below frames << shift (nothing checks it)
     /// Read toward lower source indices when set.
-    u32 reverse;  // 1: frame n is read n frames before origin
+    u32 reverse; // 1: frame n is read n frames before origin
     /// Number of interleaved channels, one or two.
     u32 channels; // 1 or 2 (interleaved)
     /// Unsigned Q27 gain applied to interpolated samples.
-    u32 level;    // unsigned Q27 gain; sample_unity_level leaves words as v << 15
+    u32 level; // unsigned Q27 gain; sample_unity_level leaves words as v << 15
 };
 
 // One word of the level stage: v << 15 scaled by level / 2^27, truncated toward
@@ -89,9 +89,9 @@ inline void sample_interpolate_reference(i32* output, const u32* positions, u32 
 /// Crossfade between two sample positions at a playback boundary.
 struct SampleFade {
     /// Playback positions on the two sides of the fade.
-    const u32* from;    // the outgoing playhead's positions
+    const u32* from; // the outgoing playhead's positions
     /// Playback positions on the two sides of the fade.
-    const u32* to;      // the incoming playhead's positions
+    const u32* to; // the incoming playhead's positions
     /// The incoming share, 0 to 16384 (16384 is all incoming).
     const u16* weights;
 };

@@ -10,7 +10,8 @@ namespace q15 {
 // table entry times an amplitude's top half, say. GCC tends to widen such
 // products into 32-bit multiplies, which cost more on the Blackfin; this is
 // always the one 16 x 16 multiply.
-/// @brief The product of two 16-bit values held in the low halves of words: a sine table entry times an
+/// @brief The product of two 16-bit values held in the low halves of words: a sine table entry
+/// times an
 ///     amplitude's top half, say.
 /// @param a,b Signed fixed-point input in Q15.
 /// @return Fixed-point result in the declared word width.
@@ -18,7 +19,8 @@ inline i32 product(i32 a, i32 b)
 {
     return static_cast<i32>(static_cast<i16>(a)) * static_cast<i16>(b);
 }
-/// @brief The top half of a word as a 16-bit value: what product() takes for an amplitude held in Q31.
+/// @brief The top half of a word as a 16-bit value: what product() takes for an amplitude held in
+/// Q31.
 /// @param word 32-bit field in firmware order.
 /// @return Fixed-point result in the declared word width.
 inline i32 top(i32 word)
@@ -30,7 +32,8 @@ inline i32 top(i32 word)
 // the same results on the host. The device forms update the arithmetic flags,
 // as any add or multiply does, but never read, write or save ASTAT, so none of
 // them changes the rounding mode (see multiply_nearest).
-/// Saturating 1.15 arithmetic: one or two instructions each on the device, and the same results on the host.
+/// Saturating 1.15 arithmetic: one or two instructions each on the device, and the same results on
+/// the host.
 const i16 maximum = 32767;
 /// Observed bound for the current measurement window.
 const i16 minimum = -32767 - 1;
@@ -61,7 +64,8 @@ inline i16 subtract(i16 a, i16 b)
 
 // The value shifted left past its redundant sign bits, so its magnitude fills
 // the word: 1 becomes 16384, -1 becomes -32768 and 0 stays 0. Any 1.15 value.
-/// @brief The value shifted left past its redundant sign bits, so its magnitude fills the word: 1 becomes
+/// @brief The value shifted left past its redundant sign bits, so its magnitude fills the word: 1
+/// becomes
 ///     16384, -1 becomes -32768 and 0 stays 0.
 /// @param value Signed fixed-point input in Q15.
 /// @return Fixed-point result in the declared word width.

@@ -15,10 +15,10 @@ template <u32 Words, u32 Mode, bool Reset, u32 Prefix = 1> struct HostTelemetryB
     /// Storage owned by the host and borrowed for this callback.
     volatile u32 words[8][Words];
     volatile u32 requested[8], ///< Most recent reset token submitted by the display.
-        applied[8], ///< Last reset token acknowledged by the producer.
-        targets[8]; ///< Reset destinations by instrument track.
-    u32 sequences[8], ///< Delivery generations by instrument track.
-        commands; ///< Ordered geometry operations starting with a move.
+        applied[8],            ///< Last reset token acknowledged by the producer.
+        targets[8];            ///< Reset destinations by instrument track.
+    u32 sequences[8],          ///< Delivery generations by instrument track.
+        commands;              ///< Ordered geometry operations starting with a move.
     /// @brief Bind a test render to the specified track's publication bank.
     /// @param track Track receiving this operation.
     /// @param frame Host audio block shared by all active voices.

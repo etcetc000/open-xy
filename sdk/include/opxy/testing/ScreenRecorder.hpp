@@ -190,7 +190,8 @@ private:
     void node(const draw::Node& item)
     {
         put('[');
-        numbers(item.x, item.y, item.scale, item.cos, item.sin, item.shade, static_cast<u32>(item.paint));
+        numbers(item.x, item.y, item.scale, item.cos, item.sin, item.shade,
+                static_cast<u32>(item.paint));
         put(']');
     }
 
@@ -199,7 +200,8 @@ private:
     void node(const draw::AffineNode& item)
     {
         put('[');
-        numbers(item.a, item.b, item.c, item.d, item.x, item.y, item.shade, static_cast<u32>(item.paint));
+        numbers(item.a, item.b, item.c, item.d, item.x, item.y, item.shade,
+                static_cast<u32>(item.paint));
         put(']');
     }
 

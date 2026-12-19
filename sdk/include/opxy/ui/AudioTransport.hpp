@@ -23,10 +23,10 @@ static_assert(sizeof(AudioInput) == sizeof(Input) + 4 * telemetry_capacity + 4,
 struct TelemetryInput : Input {
     /// Audio payload borrowed for the current display call.
     u32 audio_words[audio_transport_capacity];
-    u32 audio_count, ///< Valid words in this snapshot, zero without a delivery.
-        audio_sequence, ///< Producer generation identifying a newly delivered snapshot.
+    u32 audio_count,             ///< Valid words in this snapshot, zero without a delivery.
+        audio_sequence,          ///< Producer generation identifying a newly delivered snapshot.
         audio_requested_command, ///< Most recent reset token submitted by the display.
-        audio_applied_command; ///< Last reset token acknowledged by the producer.
+        audio_applied_command;   ///< Last reset token acknowledged by the producer.
     /// True when the machine declared a reset consumer.
     u32 audio_reset_supported;
     /// Mailbox for the next reset token.

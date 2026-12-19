@@ -12,10 +12,10 @@ namespace draw {
 /// Per-display animation history for the two four-knob rows.
 struct PageHeader {
     u32 initialized, ///< A previous snapshot exists for comparison.
-        track, ///< Track identity for this callback, independent of the selected page.
-        page; ///< Active bank of four parameter positions.
-    i32 position, ///< Offset within the current timeline.
-        elapsed; ///< Q10 seconds since the previous display update.
+        track,       ///< Track identity for this callback, independent of the selected page.
+        page;        ///< Active bank of four parameter positions.
+    i32 position,    ///< Offset within the current timeline.
+        elapsed;     ///< Q10 seconds since the previous display update.
     /// @brief Restart header animation on the next valid input.
     void reset()
     {
@@ -23,7 +23,7 @@ struct PageHeader {
     }
 };
 const u32 page_header_nodes = 8, ///< Number of nodes reserved for both parameter rows.
-    page_header_texts = 16; ///< Number of texts reserved for both parameter rows.
+    page_header_texts = 16;      ///< Number of texts reserved for both parameter rows.
 /// Number of slots reserved for both parameter rows.
 const u8 page_header_slots[2][4] = {{0, 1, 2, 3}, {4, 5, 6, 7}};
 

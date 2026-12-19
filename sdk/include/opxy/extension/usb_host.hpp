@@ -48,13 +48,13 @@ const u16 product = 1u << 7;
 // A table ends with an all-zero entry.
 /// USB device or interface criteria used to select a driver.
 struct Match {
-    u16 flags, ///< Descriptor fields enabled for this match.
-        vendor_id, ///< USB descriptor field for the vendor id.
-        product_id; ///< USB descriptor field for the product id.
-    u8 device_class, ///< USB descriptor field for the device class.
-        device_subclass, ///< USB descriptor field for the device subclass.
-        device_protocol; ///< USB descriptor field for the device protocol.
-    u8 interface_class, ///< USB descriptor field for the interface class.
+    u16 flags,              ///< Descriptor fields enabled for this match.
+        vendor_id,          ///< USB descriptor field for the vendor id.
+        product_id;         ///< USB descriptor field for the product id.
+    u8 device_class,        ///< USB descriptor field for the device class.
+        device_subclass,    ///< USB descriptor field for the device subclass.
+        device_protocol;    ///< USB descriptor field for the device protocol.
+    u8 interface_class,     ///< USB descriptor field for the interface class.
         interface_subclass, ///< USB descriptor field for the interface subclass.
         interface_protocol; ///< USB descriptor field for the interface protocol.
 };
@@ -65,19 +65,19 @@ static_assert(sizeof(Match) == 12, "The stack reads 12-byte match entries");
 // configuration being tried.
 /// Host enumeration details valid for the attached USB device.
 struct Device {
-    u8 speed, ///< Negotiated USB bus rate.
-        address; ///< USB bus address valid until removal.
-    u16 vendor_id, ///< USB descriptor field for the vendor id.
-        product_id; ///< USB descriptor field for the product id.
-    u8 device_class, ///< USB descriptor field for the device class.
+    u8 speed,            ///< Negotiated USB bus rate.
+        address;         ///< USB bus address valid until removal.
+    u16 vendor_id,       ///< USB descriptor field for the vendor id.
+        product_id;      ///< USB descriptor field for the product id.
+    u8 device_class,     ///< USB descriptor field for the device class.
         device_subclass, ///< USB descriptor field for the device subclass.
         device_protocol; ///< USB descriptor field for the device protocol.
     /// Configurations advertised by the device.
     u8 configuration_count; // bNumConfigurations
     // The configuration being tried: its value, interface count and bMaxPower.
     u8 configuration_value, ///< USB configuration identifier chosen for this probe.
-        interface_count, ///< Number of interfaces in the configuration.
-        max_power; ///< Power requirement reported by the configuration.
+        interface_count,    ///< Number of interfaces in the configuration.
+        max_power;          ///< Power requirement reported by the configuration.
     /// The value of the configuration the device is set to, or -1 before any.
     i16 current_configuration;
     /// The stack's device pointer, which the services use.

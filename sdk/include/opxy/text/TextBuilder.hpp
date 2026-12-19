@@ -8,7 +8,7 @@ namespace opxy::text {
 /// Accidental to use when spelling chromatic pitches.
 enum class NoteStyle : u8 {
     Sharp, ///< Use sharps for the black keys.
-    Flat, ///< Use flats for the black keys.
+    Flat,  ///< Use flats for the black keys.
 };
 
 /// A bounded ASCII writer. Overflow retains the longest prefix and a trailing zero.

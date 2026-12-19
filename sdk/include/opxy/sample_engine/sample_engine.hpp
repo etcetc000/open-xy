@@ -45,9 +45,9 @@ struct SampleAssignment {
     /// Path length in bytes, independent of termination.
     u32 filename_bytes;
     /// Frame count, independent of channel count.
-    u32 frames;  // loaded frames
+    u32 frames; // loaded frames
     /// Sampling frequency in frames per second.
-    u32 rate;    // source sample rate
+    u32 rate; // source sample rate
     /// Tempo in tenths of BPM, zero when unavailable.
     u32 bpm_x10; // project tempo, as Transport::bpm_x10
     /// Whether the pad already held a sample with saved settings, which the machine may keep.
@@ -85,13 +85,13 @@ struct DrumControl {
 /// Borrowed controls for editing the drum sampler page.
 struct DrumPanel {
     /// Live transposition in hundredths of a semitone.
-    i32 pitch_cents;     // live offset in cents; the SDK adds the pad's saved pitch
+    i32 pitch_cents; // live offset in cents; the SDK adds the pad's saved pitch
     /// Loop the region while active.
-    bool repeat;         // loop (true) or play once (false)
+    bool repeat; // loop (true) or play once (false)
     /// Read toward lower source indices when set.
-    bool reverse;        // the direction the pad plays in
+    bool reverse; // the direction the pad plays in
     /// Q31 multiplier relative to the saved pad level.
-    u32 level;           // Q31 scale of the pad's saved volume; 0x7fffffff leaves it unchanged
+    u32 level; // Q31 scale of the pad's saved volume; 0x7fffffff leaves it unchanged
     /// Two terminated captions, at most 15 visible characters each.
     char shifted[2][16]; // two NUL-terminated Shift captions of at most 15 characters
 };
@@ -102,8 +102,8 @@ struct DrumPanel {
 // GUI-side timing callback.
 /// Frozen assignment and controls for one forward lazy-chop audition.
 struct SampleSlice {
-    u32 frames, ///< Frame count, independent of channel count.
-        rate, ///< Sampling frequency in frames per second.
+    u32 frames,  ///< Frame count, independent of channel count.
+        rate,    ///< Sampling frequency in frames per second.
         bpm_x10; ///< Tempo in tenths of BPM, zero when unavailable.
     /// Source bounds and playback settings captured for this block.
     SampleRegion region;
@@ -120,9 +120,9 @@ struct SampleSlice {
 // into source frames per elapsed second.
 /// Rational conversion between playback and source frames.
 struct SampleSliceRate {
-    u32 numerator, ///< Ratio converting output time to source frames.
+    u32 numerator,   ///< Ratio converting output time to source frames.
         denominator, ///< Ratio converting output time to source frames.
-        tuning; ///< Fine pitch adjustment supplied by the sample assignment.
+        tuning;      ///< Fine pitch adjustment supplied by the sample assignment.
 };
 
 // One audio block. All pointers are borrowed for this call. Analysis is
@@ -131,7 +131,7 @@ struct SampleSliceRate {
 /// One playback block with borrowed region, pitch, parameters and output.
 struct SampleBlock {
     /// Writable output for all 64 frames.
-    Output output;         // 64 words, or 64 interleaved L/R frames when output_channels is 2
+    Output output; // 64 words, or 64 interleaved L/R frames when output_channels is 2
     /// Normalized control words for the current callback.
     Parameters parameters; // the track's eight live Q31 parameters
     /// Borrowed per-frame playback increments.
@@ -145,9 +145,9 @@ struct SampleBlock {
     /// Packed per-pad options saved with the assignment.
     PadSettings settings; // the pad's saved settings or sample_defaults(); 0 without padSettings
     /// Number of interleaved channels, one or two.
-    u32 output_channels;  // 1 or 2 (stereoOutput)
+    u32 output_channels; // 1 or 2 (stereoOutput)
     /// Semitone adjustment supplied by stock at playback.
-    i32 track_transpose;  // track settings transpose, -36..36 semitones
+    i32 track_transpose; // track settings transpose, -36..36 semitones
     // Page 7: semitones from the note's canonical pad to the played note (a
     // multiple of 12), captured at note start. 0 on page 2.
     /// Semitone adjustment supplied by stock at playback.

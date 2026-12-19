@@ -10,14 +10,15 @@ namespace draw {
 /// Changes since the previous valid snapshot of this track.
 struct NoteEvents {
     bool hold_started, ///< First held note after an idle interval.
-        hold_ended, ///< Last held note released since the previous snapshot.
+        hold_ended,    ///< Last held note released since the previous snapshot.
         note_released; ///< At least one note ended since the previous snapshot.
 };
 /// Detect note edges across GUI frames without replaying a previous track's events.
 struct NoteTracker {
     u32 initialized, ///< A previous snapshot exists for comparison.
-        track, ///< Previous track used to reject unrelated transitions.
-        held_notes, ///< Number of keys currently down, with values above 128 indicating unavailable data.
+        track,       ///< Previous track used to reject unrelated transitions.
+        held_notes, ///< Number of keys currently down, with values above 128 indicating unavailable
+                    ///< data.
         note_off_serial; ///< Wrapping release counter for the current track.
     /// @brief Forget the previous track and establish a fresh baseline next frame.
     void reset()

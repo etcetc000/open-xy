@@ -39,6 +39,6 @@ struct Buffer {
     /// Storage owned by the host and borrowed for this callback.
     i32* words; // null outside a send slot
     /// Valid elements in the active prefix.
-    u32 count;  // words: bufferBytes / 4, or 0
+    u32 count; // words: bufferBytes / 4, or 0
 };
 } // namespace opxy

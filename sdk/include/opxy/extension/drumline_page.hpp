@@ -7,7 +7,7 @@
 
 namespace opxy {
 namespace drumline {
-const u32 frames = block_frames, ///< Frame count, independent of channel count.
+const u32 frames = block_frames,         ///< Frame count, independent of channel count.
     sample_rate = hardware::kSampleRate; ///< Sampling frequency in frames per second.
 /// Maximum controls on the Drumline secondary page.
 const u32 max_parameters = 4;

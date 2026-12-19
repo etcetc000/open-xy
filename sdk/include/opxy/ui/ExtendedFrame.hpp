@@ -45,8 +45,8 @@ enum class PathVerb : u32 {
 #else
 enum PathVerb : u32 {
 #endif
-    move_to = 1, ///< Start a new contour without painting.
-    line_to = 2, ///< Connect the last endpoint with a straight line.
+    move_to = 1,      ///< Start a new contour without painting.
+    line_to = 2,      ///< Connect the last endpoint with a straight line.
     quadratic_to = 3, ///< Bend the segment through a single control point.
 };
 /// One move, line or quadratic segment in the retained outline.
@@ -54,11 +54,11 @@ struct QuadraticCommand {
     /// Operation to apply at this step.
     PathVerb kind;
     Point control, ///< Bend point for a quadratic segment.
-        end; ///< Final point of the current segment.
+        end;       ///< Final point of the current segment.
 };
 /// Bounded path starting with a move and followed by line or curve commands.
 template <u32 Commands> struct QuadraticPath {
-    u32 key, ///< Nonzero renderer cache key. Change it when geometry changes.
+    u32 key,   ///< Nonzero renderer cache key. Change it when geometry changes.
         count; ///< Valid elements in the active prefix.
     /// Ordered geometry operations starting with a move.
     QuadraticCommand commands[Commands];
@@ -66,7 +66,7 @@ template <u32 Commands> struct QuadraticPath {
 // A counted path draws the first count of its reserved points.
 /// Variable-length polyline in fixed frame storage.
 template <u32 Points> struct CountedPath {
-    u32 key, ///< Nonzero renderer cache key. Change it when geometry changes.
+    u32 key,   ///< Nonzero renderer cache key. Change it when geometry changes.
         count; ///< Valid elements in the active prefix.
     /// Local coordinates relative to the node origin.
     Point points[Points];
@@ -99,7 +99,7 @@ template <> struct NodeKind<true> {
 // Extended path budgets: up to 32 paths and 256 points (coordinate pairs) in
 // all; counted paths reserve at most 2816 bytes of path storage.
 const u32 extended_paths = 32, ///< Total geometry budget for extended frames.
-    extended_points = 256, ///< Total geometry budget for extended frames.
+    extended_points = 256,     ///< Total geometry budget for extended frames.
     counted_path_bytes = 2816; ///< Storage reserved for paths with variable active lengths.
 // Affine and cubic path coordinates, and affine translations: +/- 8192 pixels.
 /// Coordinate bound for extended outlines.
@@ -113,16 +113,16 @@ template <u32 Paths, u32 Points, u32 Nodes, u32 Texts, u32 Palette, bool Affine,
 struct ExtendedFrame {
     /// Selects the extended renderer.
     static const bool extended = true;
-    static const bool affine = Affine, ///< True for a full Q10 matrix transform.
-        cubic = Cubic, ///< Enables cubic path geometry.
-        quadratic = Quadratic, ///< Enables command streams with quadratic segments.
-        counted = Counted, ///< Uses only the active prefix of each path.
-        rgba = false; ///< Use packed colors in place of palette indices.
+    static const bool affine = Affine,       ///< True for a full Q10 matrix transform.
+        cubic = Cubic,                       ///< Enables cubic path geometry.
+        quadratic = Quadratic,               ///< Enables command streams with quadratic segments.
+        counted = Counted,                   ///< Uses only the active prefix of each path.
+        rgba = false;                        ///< Use packed colors in place of palette indices.
     static const u32 open_paths = OpenPaths, ///< Outlines left open by the renderer.
-        segment_paths = SegmentPaths; ///< Paths reserved for segment artwork.
-    static const u32 glyph_count = 0, ///< Glyph instances available to the frame.
-        glyph_definition_count = 0, ///< Number of reusable glyph outlines in the artwork.
-        glyph_start = 0; ///< First slot reserved for a glyph.
+        segment_paths = SegmentPaths;        ///< Paths reserved for segment artwork.
+    static const u32 glyph_count = 0,        ///< Glyph instances available to the frame.
+        glyph_definition_count = 0,          ///< Number of reusable glyph outlines in the artwork.
+        glyph_start = 0;                     ///< First slot reserved for a glyph.
     static_assert(Paths <= extended_paths && Points <= extended_points &&
                       (Counted ? Paths * (8 + 8 * Points) <= counted_path_bytes
                                : Paths * Points * (Quadratic ? 2 : 1) <= extended_points),
@@ -206,21 +206,22 @@ template <class Base, u32 Instances, u32 Definitions, u32 Start> struct GlyphFra
     /// Selects the extended renderer.
     static const bool extended = true;
     static const bool rgba = Base::rgba, ///< Use packed colors in place of palette indices.
-        affine = Base::affine, ///< True for a full Q10 matrix transform.
-        cubic = Base::cubic, ///< Enables cubic path geometry.
-                      quadratic = Base::quadratic, ///< Enables command streams with quadratic segments.
-                          counted = Base::counted; ///< Uses only the active prefix of each path.
+        affine = Base::affine,           ///< True for a full Q10 matrix transform.
+        cubic = Base::cubic,             ///< Enables cubic path geometry.
+        quadratic = Base::quadratic,     ///< Enables command streams with quadratic segments.
+        counted = Base::counted;         ///< Uses only the active prefix of each path.
     static const u32 open_paths = Base::open_paths, ///< Outlines left open by the renderer.
-        segment_paths = Base::segment_paths; ///< Paths reserved for segment artwork.
-    static const u32 path_count = Base::path_count, ///< Number of mutable outlines reserved by the definition.
+        segment_paths = Base::segment_paths;        ///< Paths reserved for segment artwork.
+    static const u32
+        path_count = Base::path_count,   ///< Number of mutable outlines reserved by the definition.
         point_count = Base::point_count, ///< Points reserved per path.
-                     command_capacity = Base::command_capacity, ///< Maximum commands reserved for one path.
-                         node_count = Base::node_count, ///< Number of mutable artwork elements.
-                     text_count = Base::text_count, ///< Available dynamic text leaves.
-                         palette_count = Base::palette_count; ///< Palette entries available to a shade selector.
+        command_capacity = Base::command_capacity, ///< Maximum commands reserved for one path.
+        node_count = Base::node_count,             ///< Number of mutable artwork elements.
+        text_count = Base::text_count,             ///< Available dynamic text leaves.
+        palette_count = Base::palette_count;  ///< Palette entries available to a shade selector.
     static const u32 glyph_count = Instances, ///< Glyph instances available to the frame.
         glyph_definition_count = Definitions, ///< Number of reusable glyph outlines in the artwork.
-        glyph_start = Start; ///< First slot reserved for a glyph.
+        glyph_start = Start;                  ///< First slot reserved for a glyph.
     static_assert(Base::extended && Base::glyph_count == 0 && affine && Instances > 0 &&
                       Instances <= 64 && Definitions > 0 && Definitions <= 16 &&
                       Start >= path_count && Start <= node_count &&
@@ -246,23 +247,23 @@ template <class Base, u32 Instances, u32 Definitions, u32 Start> struct GlyphFra
 #else
 // Keep original linkage for frozen v1 objects, including machine-owned display helpers.
 inline namespace v1 {
+using opxy::draw::AffineCountedFrame;
+using opxy::draw::AffineCubicFrame;
+using opxy::draw::AffineFrame;
 using opxy::draw::AffineNode;
+using opxy::draw::AffineQuadraticFrame;
+using opxy::draw::CountedPath;
+using opxy::draw::CubicFrame;
+using opxy::draw::ExtendedFrame;
+using opxy::draw::GlyphFrame;
+using opxy::draw::LargeFrame;
 using opxy::draw::Matrix;
+using opxy::draw::NodeKind;
+using opxy::draw::PathStorage;
 using opxy::draw::PathVerb;
 using opxy::draw::QuadraticCommand;
 using opxy::draw::QuadraticPath;
-using opxy::draw::CountedPath;
-using opxy::draw::PathStorage;
-using opxy::draw::NodeKind;
-using opxy::draw::ExtendedFrame;
-using opxy::draw::AffineFrame;
-using opxy::draw::CubicFrame;
-using opxy::draw::AffineCubicFrame;
-using opxy::draw::AffineQuadraticFrame;
-using opxy::draw::AffineCountedFrame;
-using opxy::draw::LargeFrame;
 using opxy::draw::RgbaFrame;
-using opxy::draw::GlyphFrame;
 } // namespace v1
 #endif
 } // namespace draw

@@ -7,6 +7,7 @@ import argparse
 import json
 from pathlib import Path
 import re
+import textwrap
 
 from .formats import require
 
@@ -119,8 +120,10 @@ def constants(data):
 
 
 def enum(name, rows, key='value', width='unsigned char'):
-    body = ''.join(f"    {row['name']} = {row[key]}, ///< {row.get('label', row['description'])}\n"
-                   for row in rows)
+    entries = [f"    {row['name']} = {row[key]}," for row in rows]
+    column = max(map(len, entries))
+    body = ''.join(f"{entry:<{column}} ///< {row.get('label', row['description'])}\n"
+                   for entry, row in zip(entries, rows))
     return f'/// Profile identifiers for {name}.\nenum class {name} : {width} {{\n{body}}};\n'
 
 
@@ -147,7 +150,9 @@ def cpp(data):
     for row in data['track_parameters']:
         if 'drum' in row:
             docs['DrumHit' + row['drum'] + 'Word'] = 'Drum hit overlay slot. ' + row['description']
-    items.append(''.join(f'/// {docs[name]}\nconstexpr unsigned k{name} = {value};\n'
+    items.append(''.join(textwrap.fill(docs[name], width=100, break_on_hyphens=False,
+                                       initial_indent='/// ', subsequent_indent='/// ') +
+                         f'\nconstexpr unsigned k{name} = {value};\n'
                          for name, value in constants(data).items()))
     return ('// ' + NOTICE + '\n#pragma once\n\nnamespace opxy::hardware {\n\n' +
             '\n'.join(items) + '} // namespace opxy::hardware\n')

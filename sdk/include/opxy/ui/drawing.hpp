@@ -229,7 +229,8 @@ static inline Matrix matrix(const AffineNode& node)
 /// @param shade Palette index or packed color.
 /// @param paint How to apply the new color.
 template <class F>
-static inline void affine(F& frame, u32 index, Matrix value, u32 shade = 0, Paint paint = Paint::keep)
+static inline void affine(F& frame, u32 index, Matrix value, u32 shade = 0,
+                          Paint paint = Paint::keep)
 {
     if (index >= F::node_count) {
         return;

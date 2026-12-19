@@ -1,8 +1,8 @@
 /// @file
-// Sample Studio's capability (docs/extensions/sample-studio.md): one extension per build supplies an editor
-// for stock's sample library (main board) and a player beside the master bus (audio board). The
-// SDK owns every firmware site and offers the services below; the extension holds no firmware
-// address. Experimental and source-level, as the other extension interfaces.
+// Sample Studio's capability (docs/extensions/sample-studio.md): one extension per build supplies
+// an editor for stock's sample library (main board) and a player beside the master bus (audio
+// board). The SDK owns every firmware site and offers the services below; the extension holds no
+// firmware address. Experimental and source-level, as the other extension interfaces.
 #pragma once
 #include <opxy/core/Types.hpp>
 #include <opxy/hardware/Key.hpp>
@@ -154,12 +154,12 @@ void release(void* block);
 void popup(const char* text);
 // The library.
 /// @return Whether the sample library owns the visible screen.
-bool library_on_top();        // the library is the screen, with nothing over it
+bool library_on_top(); // the library is the screen, with nothing over it
 /// @brief Detect a rename or deletion prompt before changing the library.
 /// @return True while renaming or confirming deletion.
-bool library_busy();          // renaming or a delete prompt is up
+bool library_busy(); // renaming or a delete prompt is up
 /// @return The selected instrument index, eight or above when unavailable.
-u32 selected_track();         // 0..7, or 8 and up for none
+u32 selected_track(); // 0..7, or 8 and up for none
 /// @param track Track receiving this operation.
 /// @return Which sampler page owns this track.
 u32 sample_engine(u32 track); // the sample page's engine: sampler, drum, multi or other
@@ -176,20 +176,20 @@ bool shift_held();
 u32 project_bpm_x10();
 /// @param track Track receiving this operation.
 /// @return The machine occupying the requested track, including sends.
-u32 track_engine(u32 track);           // a track's machine (FX I is track 14, FX II 15)
+u32 track_engine(u32 track); // a track's machine (FX I is track 14, FX II 15)
 /// @brief Copy the full path of the highlighted library file.
 /// @param out Caller-owned destination.
 /// @param size Available storage in bytes.
 /// @return True when the highlighted path was available.
 bool highlighted(char* out, u32 size); // the library's highlighted file, as a full path
 /// @return Whether a file has been highlighted since the library opened.
-bool highlight_seen();                 // the library has highlighted a file since it opened
+bool highlight_seen(); // the library has highlighted a file since it opened
 /// @brief Stop the library's own file preview.
-void stop_audition();                  // stop the library's own audition of a file
+void stop_audition(); // stop the library's own audition of a file
 /// @brief Refresh the current directory after a file operation.
-void relist_library();                 // the library lists its folder again (after files change)
+void relist_library(); // the library lists its folder again (after files change)
 /// @brief Ask the stock preset browser to discover newly written files.
-void rescan_presets();                 // stock's preset browser learns of new presets
+void rescan_presets(); // stock's preset browser learns of new presets
 // The track's notes.
 /// @param track Track receiving this operation.
 /// @return The track's wrapping note-start counter.
@@ -200,7 +200,7 @@ u32 note_serial(u32 track); // counts note starts on the track
 bool note_held(u32 track, u32 note);
 // A key's sample: stock's region entry, entry_bytes long, read and written in place.
 const u32 entry_bytes = 128, ///< Byte budget of a stock region entry or its path field.
-    path_bytes = 96; ///< Byte budget of a stock region entry or its path field.
+    path_bytes = 96;         ///< Byte budget of a stock region entry or its path field.
 /// @param track Track receiving this operation.
 /// @param key Key reported by the host.
 /// @return The editable region for a key. Null means no assignment.
@@ -245,15 +245,15 @@ void set_entry_whole(unsigned char* entry, u32 frames); // the markers at 0 and 
 /// @param root Root key in semitones, 60 neutral.
 /// @return True when the assignment succeeded.
 bool put_file(u32 track, u32 engine, u32 key, const char* path, u32 frames,
-              u32 root);                    // as stock's library loads one
+              u32 root); // as stock's library loads one
 /// @brief Publish edited region entries to the track's voices.
 /// @param track Track receiving this operation.
 /// @param changed Whether the assignment changed.
 void send_regions(u32 track, bool changed); // after entries change: stock's table to the voices
 /// @brief Ask stock to collect assigned files again.
-void samples_changed();                     // stock gathers the keys' files again
+void samples_changed(); // stock gathers the keys' files again
 /// @return Whether stock completed file collection.
-bool samples_gathered();                    // ...and has
+bool samples_gathered(); // ...and has
 // Stock's sample cache.
 /// @brief Look up the cache key associated with a card path.
 /// @param path Card path available for the duration of this call.
@@ -286,10 +286,10 @@ void send(u32 channel, i32 value);
 // The drawing surface over the library, from the extension's artwork
 // (content/display/sample_studio.svg).
 const u32 surface_paths = 32, ///< Upper bound for paths in the editor drawing budget.
-    surface_points = 64, ///< Upper bound for points in the editor drawing budget.
-    surface_nodes = 96, ///< Upper bound for nodes in the editor drawing budget.
-    surface_texts = 32, ///< Upper bound for texts in the editor drawing budget.
-    surface_palette = 8; ///< Upper bound for palette in the editor drawing budget.
+    surface_points = 64,      ///< Upper bound for points in the editor drawing budget.
+    surface_nodes = 96,       ///< Upper bound for nodes in the editor drawing budget.
+    surface_texts = 32,       ///< Upper bound for texts in the editor drawing budget.
+    surface_palette = 8;      ///< Upper bound for palette in the editor drawing budget.
 /// Retained drawing storage sized for the sample editor.
 typedef draw::Frame<surface_paths, surface_points, surface_nodes, surface_texts, surface_palette>
     Surface;
@@ -313,7 +313,7 @@ void surface_present(const Surface& frame);
 /// @brief Clear the editor area while its artwork loads.
 void surface_blank(); // the stage's area cleared, while the artwork loads
 /// @brief Render the stock library from the editor frame callback.
-void stock_frame();   // stock's library frame, now (inside frame() only)
+void stock_frame(); // stock's library frame, now (inside frame() only)
 
 // ---------------------------------------------------------------- audio board
 // The sample pool stock loads samples into.

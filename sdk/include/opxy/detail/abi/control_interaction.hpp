@@ -15,7 +15,7 @@ struct Record {
 };
 /// Storage shared across callbacks. Readers observe only completed publications.
 struct Bank {
-    u32 serial, /**< Wrapping event counter used to distinguish updates. */
+    u32 serial,    /**< Wrapping event counter used to distinguish updates. */
         available; /**< Whether the producer supplied current data. */
     /// Fixed storage for tracks in last-touch display feedback.
     Record tracks[8];
@@ -25,7 +25,8 @@ struct Bank {
     /// @param physical Physical control position before parameter remapping.
     /// @param parameter Slot in saved parameter order.
     /// @param value Source value in the caller's representation.
-    /// @return False if `!engine || track >= 8 || physical >= 4 || parameter >= 8 || value < 0` or a
+    /// @return False if `!engine || track >= 8 || physical >= 4 || parameter >= 8 || value < 0` or
+    /// a
     ///     subsequent check fails.
     OPXY_ALWAYS_INLINE bool publish(u32 engine, u32 track, u32 physical, u32 parameter, i32 value)
     {

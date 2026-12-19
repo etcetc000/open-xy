@@ -17,40 +17,40 @@ enum class InstrumentId : unsigned char {
 
 /// Profile identifiers for AuxId.
 enum class AuxId : unsigned char {
-    Brain = 8, ///< Brain auxiliary track.
-    PunchInFx = 9, ///< Punch-in FX auxiliary track.
-    ExternalMidi = 10, ///< External MIDI auxiliary track.
-    ExternalCv = 11, ///< External CV auxiliary track.
+    Brain = 8,          ///< Brain auxiliary track.
+    PunchInFx = 9,      ///< Punch-in FX auxiliary track.
+    ExternalMidi = 10,  ///< External MIDI auxiliary track.
+    ExternalCv = 11,    ///< External CV auxiliary track.
     ExternalAudio = 12, ///< External audio auxiliary track.
-    Tape = 13, ///< Tape auxiliary track.
-    FxI = 14, ///< FX I auxiliary track.
-    FxII = 15, ///< FX II auxiliary track.
+    Tape = 13,          ///< Tape auxiliary track.
+    FxI = 14,           ///< FX I auxiliary track.
+    FxII = 15,          ///< FX II auxiliary track.
 };
 
 /// Profile identifiers for Encoder.
 enum class Encoder : unsigned char {
-    DarkGray = 0, ///< Encoder 1 from the left, OP-XY guide section 2.14.
-    MidGray = 1, ///< Encoder 2 from the left, OP-XY guide section 2.14.
+    DarkGray = 0,  ///< Encoder 1 from the left, OP-XY guide section 2.14.
+    MidGray = 1,   ///< Encoder 2 from the left, OP-XY guide section 2.14.
     LightGray = 2, ///< Encoder 3 from the left, OP-XY guide section 2.14.
-    White = 3, ///< Encoder 4 from the left, OP-XY guide section 2.14.
+    White = 3,     ///< Encoder 4 from the left, OP-XY guide section 2.14.
 };
 
 /// Profile identifiers for Key.
 enum class Key : unsigned short {
-    Metronome = 1, ///< Tempo button.
-    M1 = 6, ///< Module 1 press or release.
-    M2 = 7, ///< Module 2 press or release.
-    M3 = 8, ///< Module 3 press or release.
-    M4 = 9, ///< Module 4 press or release.
-    ClickDarkGray = 10, ///< Encoder 1 press.
-    ClickMidGray = 11, ///< Encoder 2 press.
+    Metronome = 1,       ///< Tempo button.
+    M1 = 6,              ///< Module 1 press or release.
+    M2 = 7,              ///< Module 2 press or release.
+    M3 = 8,              ///< Module 3 press or release.
+    M4 = 9,              ///< Module 4 press or release.
+    ClickDarkGray = 10,  ///< Encoder 1 press.
+    ClickMidGray = 11,   ///< Encoder 2 press.
     ClickLightGray = 12, ///< Encoder 3 press.
-    ClickWhite = 13, ///< Encoder 4 press.
-    Sample = 23, ///< Sample button.
-    Record = 50, ///< Record button.
-    Minus = 53, ///< Minus button.
-    Plus = 54, ///< Plus button.
-    None = 256, ///< SDK sentinel for no modifier.
+    ClickWhite = 13,     ///< Encoder 4 press.
+    Sample = 23,         ///< Sample button.
+    Record = 50,         ///< Record button.
+    Minus = 53,          ///< Minus button.
+    Plus = 54,           ///< Plus button.
+    None = 256,          ///< SDK sentinel for no modifier.
 };
 
 /// Profile identifiers for Module.
@@ -63,43 +63,43 @@ enum class Module : unsigned char {
 
 /// Profile identifiers for StockEngine.
 enum class StockEngine : unsigned char {
-    Sampler = 2, ///< Single-sample engine.
-    DrumSampler = 3, ///< Drum sample engine.
+    Sampler = 2,       ///< Single-sample engine.
+    DrumSampler = 3,   ///< Drum sample engine.
     Multisampler = 30, ///< Multisample engine.
 };
 
 /// Profile identifiers for StockPage.
 enum class StockPage : unsigned char {
-    Sampler = 2, ///< Single-sample engine.
+    Sampler = 2,     ///< Single-sample engine.
     DrumSampler = 7, ///< Drum sample engine.
 };
 
 /// Profile identifiers for TrackParameter.
 enum class TrackParameter : unsigned char {
-    EngineControl1 = 0, ///< First engine control. On external CV this sets voltage.
-    EngineControl2 = 1, ///< Engine control 2.
-    EngineControl3 = 2, ///< Engine control 3.
-    EngineControl4 = 3, ///< Engine control 4.
-    EngineControl5 = 4, ///< Engine control 5 on the alternate row.
-    EngineControl6 = 5, ///< Engine control 6 on the alternate row.
-    EngineControl7 = 6, ///< Engine control 7 on the alternate row.
-    EngineControl8 = 7, ///< Engine control 8 on the alternate row.
-    AmpAttack = 8, ///< Amp attack.
-    AmpDecay = 9, ///< Amp decay.
-    AmpSustain = 10, ///< Amp sustain.
-    AmpRelease = 11, ///< Amp release. Higher positions shorten the release.
-    PlayMode = 12, ///< Play mode read at drum note on and off.
-    EngineVolume = 15, ///< Engine output volume.
-    FilterCutoff = 16, ///< Filter cutoff.
-    FilterResonance = 17, ///< Filter resonance.
+    EngineControl1 = 0,        ///< First engine control. On external CV this sets voltage.
+    EngineControl2 = 1,        ///< Engine control 2.
+    EngineControl3 = 2,        ///< Engine control 3.
+    EngineControl4 = 3,        ///< Engine control 4.
+    EngineControl5 = 4,        ///< Engine control 5 on the alternate row.
+    EngineControl6 = 5,        ///< Engine control 6 on the alternate row.
+    EngineControl7 = 6,        ///< Engine control 7 on the alternate row.
+    EngineControl8 = 7,        ///< Engine control 8 on the alternate row.
+    AmpAttack = 8,             ///< Amp attack.
+    AmpDecay = 9,              ///< Amp decay.
+    AmpSustain = 10,           ///< Amp sustain.
+    AmpRelease = 11,           ///< Amp release. Higher positions shorten the release.
+    PlayMode = 12,             ///< Play mode read at drum note on and off.
+    EngineVolume = 15,         ///< Engine output volume.
+    FilterCutoff = 16,         ///< Filter cutoff.
+    FilterResonance = 17,      ///< Filter resonance.
     FilterEnvelopeAmount = 18, ///< Filter envelope amount.
-    FilterKeyAmount = 19, ///< Filter key amount.
-    FxISend = 22, ///< FX I send position.
-    FxIISend = 23, ///< FX II send position.
-    FilterAttack = 32, ///< Filter attack.
-    FilterDecay = 33, ///< Filter decay.
-    FilterSustain = 34, ///< Filter sustain.
-    FilterRelease = 35, ///< Filter release.
+    FilterKeyAmount = 19,      ///< Filter key amount.
+    FxISend = 22,              ///< FX I send position.
+    FxIISend = 23,             ///< FX II send position.
+    FilterAttack = 32,         ///< Filter attack.
+    FilterDecay = 33,          ///< Filter decay.
+    FilterSustain = 34,        ///< Filter sustain.
+    FilterRelease = 35,        ///< Filter release.
 };
 
 /// State bytes without a separate buffer.
@@ -136,7 +136,8 @@ constexpr unsigned kBlockFrames = 64;
 constexpr unsigned kMiddleC = 60;
 /// Q31 default engine level from method 11, about 1/32.
 constexpr unsigned kStockVoiceLevel = 67108863;
-/// Stock shifts normal samples or drum level down by three bits. With the default level this is about -48 dB at full velocity. Up to 30.1 dB of output gain raises the engine level to unity.
+/// Stock shifts normal samples or drum level down by three bits. With the default level this is
+/// about -48 dB at full velocity. Up to 30.1 dB of output gain raises the engine level to unity.
 constexpr unsigned kVoiceShift = 3;
 /// Audio callbacks per second scaled by 1000, rounded to nearest.
 constexpr unsigned kBlockRateMilliHz = 689063;

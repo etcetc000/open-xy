@@ -77,10 +77,10 @@ private:
     static const u32 hold_limit = 250000;
     Time pressed_at_, ///< Controller timestamp in microseconds used to reject long gestures.
         released_at_; ///< Controller timestamp in microseconds used to reject long gestures.
-    bool down_, ///< A press has not yet been released.
-        clean_, ///< No chord or repeat has invalidated this gesture.
-        pending_, ///< A completed first tap can still match the next press.
-        second_; ///< Current down event belongs to a candidate pair.
+    bool down_,       ///< A press has not yet been released.
+        clean_,       ///< No chord or repeat has invalidated this gesture.
+        pending_,     ///< A completed first tap can still match the next press.
+        second_;      ///< Current down event belongs to a candidate pair.
 };
 
 } // namespace extensions

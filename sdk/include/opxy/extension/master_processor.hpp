@@ -4,7 +4,7 @@
 #include <opxy/hardware/audio_format.hpp>
 namespace opxy {
 namespace master {
-const u32 frames = block_frames, ///< Frame count, independent of channel count.
+const u32 frames = block_frames,         ///< Frame count, independent of channel count.
     sample_rate = hardware::kSampleRate; ///< Sampling frequency in frames per second.
 /// Extension callbacks for stereo master blocks. Audio callbacks must stay bounded.
 struct Processor {

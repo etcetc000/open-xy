@@ -1,9 +1,9 @@
 /// @file
 // A drum kit's tone offsets (resources.tonePitch on a drum kit;
-// docs/machines/drum.md#a-kits-tone-offsets). A note player declaring tonePitch moves a tone's sound
-// by Plan.offset semitones while the kit still chooses the sound by the tone's key. Stock's drum
-// voice already scales `pitch` (render's last argument) by 2^(offset/12); a kit that computes its
-// rates from its key instead reads the offset its voice started with here and multiplies those
+// docs/machines/drum.md#a-kits-tone-offsets). A note player declaring tonePitch moves a tone's
+// sound by Plan.offset semitones while the kit still chooses the sound by the tone's key. Stock's
+// drum voice already scales `pitch` (render's last argument) by 2^(offset/12); a kit that computes
+// its rates from its key instead reads the offset its voice started with here and multiplies those
 // rates by tone_ratio_q16(offset) / 65536. A kit that uses `pitch` must not apply it again. Only a
 // kit declaring tonePitch may call these: with a player declaring tonePitch its build links the
 // tone_voices service, which defines sdk_tone_voice_offset; without one the call resolves to a stub

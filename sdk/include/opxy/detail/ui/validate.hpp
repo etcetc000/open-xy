@@ -121,7 +121,8 @@ template <u32 Points> static inline bool path_valid(const Path<Points>& path, bo
 }
 /// @brief Check the path valid condition for validate.
 /// @param path Read-only quadratic path< commands > borrowed for this call.
-/// @return False if `!path.key || path.count < 2 || path.count > Commands` or a subsequent check fails.
+/// @return False if `!path.key || path.count < 2 || path.count > Commands` or a subsequent check
+/// fails.
 template <u32 Commands> static inline bool path_valid(const QuadraticPath<Commands>& path, bool)
 {
     if (!path.key || path.count < 2 || path.count > Commands) {
@@ -129,12 +130,14 @@ template <u32 Commands> static inline bool path_valid(const QuadraticPath<Comman
     }
     for (u32 i = 0; i < path.count; ++i) {
         const QuadraticCommand& command = path.commands[i];
-        if ((i == 0 ? command.kind != PathVerb::move_to
-                    : command.kind != PathVerb::line_to && command.kind != PathVerb::quadratic_to) ||
+        if ((i == 0
+                 ? command.kind != PathVerb::move_to
+                 : command.kind != PathVerb::line_to && command.kind != PathVerb::quadratic_to) ||
             !point_valid(command.end, extended_extent)) {
             return false;
         }
-        if (command.kind == PathVerb::quadratic_to && !point_valid(command.control, extended_extent)) {
+        if (command.kind == PathVerb::quadratic_to &&
+            !point_valid(command.control, extended_extent)) {
             return false;
         }
     }
@@ -142,7 +145,8 @@ template <u32 Commands> static inline bool path_valid(const QuadraticPath<Comman
 }
 /// @brief Check the path valid condition for validate.
 /// @param path Read-only counted path< points > borrowed for this call.
-/// @return False if `!path.key || path.count < 2 || path.count > Points` or a subsequent check fails.
+/// @return False if `!path.key || path.count < 2 || path.count > Points` or a subsequent check
+/// fails.
 template <u32 Points> static inline bool path_valid(const CountedPath<Points>& path, bool)
 {
     if (!path.key || path.count < 2 || path.count > Points) {
@@ -170,7 +174,8 @@ template <class P> static inline u32 active_points(const P&)
 }
 /// @brief Check the extended valid condition for validate.
 /// @param frame Read-only f borrowed for this call.
-/// @return False if `!path_valid(frame.paths[p], F::affine || F::cubic)` or a subsequent check fails.
+/// @return False if `!path_valid(frame.paths[p], F::affine || F::cubic)` or a subsequent check
+/// fails.
 template <class F> static inline bool extended_valid(const F& frame)
 {
     u32 active = 0;
@@ -192,8 +197,9 @@ template <class F> static inline bool extended_valid(const F& frame)
                 return false;
             }
         } else if (F::rgba) {
-            if (node.paint == Paint::keep ? node.shade != 0
-                                   : node.paint < Paint::rgba_stroke || node.paint > Paint::rgba_fill) {
+            if (node.paint == Paint::keep
+                    ? node.shade != 0
+                    : node.paint < Paint::rgba_stroke || node.paint > Paint::rgba_fill) {
                 return false;
             }
         } else if (node.paint > Paint::fill_and_stroke ||

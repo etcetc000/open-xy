@@ -63,7 +63,8 @@ inline i32 half(i32 value)
     return value / 2 - (value < 0 && value % 2 != 0);
 }
 
-/// Like the helpers above, these update the arithmetic flags on the device but never read, write or save
+/// Like the helpers above, these update the arithmetic flags on the device but never read, write or
+/// save
 ///     ASTAT.
 const i32 minimum = -maximum - 1;
 
@@ -88,7 +89,8 @@ inline i32 subtract(i32 a, i32 b)
 // Arithmetic right shift: value / 2^count rounded toward minus infinity, as a
 // sign-filling shift does; count 0..31. Other counts are undefined and differ
 // between host and device.
-/// @brief Arithmetic right shift: value / 2^count rounded toward minus infinity, as a sign-filling shift
+/// @brief Arithmetic right shift: value / 2^count rounded toward minus infinity, as a sign-filling
+/// shift
 ///     does; count 0..31.
 /// @param value Signed fixed-point input in Q31.
 /// @param count Shift distance in bits within the word width.

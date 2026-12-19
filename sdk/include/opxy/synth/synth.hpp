@@ -36,6 +36,7 @@ namespace draw {
 /// Read a synth Shift row by instrument button, only during display rendering.
 /// @param track Track receiving this operation.
 /// @return The Shift bank corresponding to the current synth page.
+// NOLINTNEXTLINE(readability-identifier-naming) Keep both overloads under the v1 name.
 inline const ShiftRow& shift_row(hardware::InstrumentTrack track)
 {
     return *opxy_synth_shift(track.number() - 1);

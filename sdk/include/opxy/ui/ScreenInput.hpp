@@ -10,8 +10,8 @@ namespace draw {
 // gain. These are control positions, not times; stock uses only word >> 24.
 /// Stock amplitude controls in Q31. Release runs in the opposite direction to attack.
 struct Envelope {
-    i32 attack, ///< Attack control position. Higher values take longer.
-        decay, ///< Decay control position. Higher values take longer.
+    i32 attack,  ///< Attack control position. Higher values take longer.
+        decay,   ///< Decay control position. Higher values take longer.
         sustain, ///< Linear sustain gain in Q31.
         release; ///< Mirrored release position. Higher values fade sooner.
 };
@@ -22,7 +22,7 @@ struct Input {
     /// Q10 seconds since the previous display update.
     i32 elapsed; // Q10 seconds; the author clamps late/invalid frames.
     /// Track identity for this callback, independent of the selected page.
-    u32 track;   // Track identity, not a device address.
+    u32 track; // Track identity, not a device address.
     /// Alternate spellings for the same note-start counter.
     union {
         /// Wrapping start counter for the current track.
@@ -37,7 +37,7 @@ struct Input {
     /// Parameter words in saved order, independent of the visible row.
     i32 slots[parameter_slots]; // Every declared parameter's value, 0 beyond the declared ones.
     /// Number of keys currently down, with values above 128 indicating unavailable data.
-    u32 held_notes;      // Distinct gated MIDI pitches, 0..128; notes_unavailable if unknown.
+    u32 held_notes; // Distinct gated MIDI pitches, 0..128; notes_unavailable if unknown.
     /// Wrapping release counter for the current track.
     u32 note_off_serial; // Gate closures, excluding duplicate releases and audio release tails.
     // While Shift is held: 1, and each Shift control's choice, 0 beyond the
@@ -81,7 +81,7 @@ struct Input {
     // Played pad on a drum kit (drawing ABI 7); zero otherwise.
     // Latest played drum pad; zero when unavailable. Read when note_serial changes.
     // Controls reflect the GUI snapshot and current offsets, not past step locks.
-    u32 trigger_key, ///< Most recent played pad, 53 through 76 or zero if unavailable.
+    u32 trigger_key,   ///< Most recent played pad, 53 through 76 or zero if unavailable.
         trigger_model; ///< Model resolved for the played pad.
     /// Eight controls captured for the latest played pad.
     i32 trigger_controls[parameter_slots];

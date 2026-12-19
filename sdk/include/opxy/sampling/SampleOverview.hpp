@@ -39,10 +39,10 @@ struct SampleOverview {
     /// Number of interleaved channels, one or two.
     u32 channels;
     u32 begin, ///< First included source frame.
-        end; ///< Exclusive end of the active range.
+        end;   ///< Exclusive end of the active range.
     /// Read toward lower source indices when set.
     u32 reverse;
-    i16 low[overview_bins], ///< Waveform extrema for the overview bins.
+    i16 low[overview_bins],  ///< Waveform extrema for the overview bins.
         high[overview_bins]; ///< Waveform extrema for the overview bins.
     /// Stock sample gain in whole steps.
     i32 gain;

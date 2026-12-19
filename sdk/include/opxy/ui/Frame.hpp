@@ -20,15 +20,15 @@ const i32 unit = q10_unit;
 // 480 x 220 screen: only an element reaching further both left and up still shows.
 /// Maximum absolute local coordinate in pixels.
 const i32 path_extent = 64;
-const i32 node_left = -64, ///< Pixel limit of the renderer's safe margin.
-    node_right = 640, ///< Pixel limit of the renderer's safe margin.
-    node_top = -64, ///< Pixel limit of the renderer's safe margin.
-    node_bottom = 320; ///< Pixel limit of the renderer's safe margin.
+const i32 node_left = -64,       ///< Pixel limit of the renderer's safe margin.
+    node_right = 640,            ///< Pixel limit of the renderer's safe margin.
+    node_top = -64,              ///< Pixel limit of the renderer's safe margin.
+    node_bottom = 320;           ///< Pixel limit of the renderer's safe margin.
 const i32 hidden_x = node_right, ///< Off-screen parking coordinate in pixels.
-    hidden_y = node_bottom; ///< Off-screen parking coordinate in pixels.
+    hidden_y = node_bottom;      ///< Off-screen parking coordinate in pixels.
 // Terminated text: a text slot holds at most 23 characters, a header value 7.
 const u32 text_capacity = 24, ///< Character storage including the final zero byte.
-    header_capacity = 8; ///< Character storage including the final zero byte.
+    header_capacity = 8;      ///< Character storage including the final zero byte.
 // The rgba_* paints and hidden belong to extended frames only (see "Extended
 // drawing" below); a Frame refuses them.
 #if defined(OPXY_SDK_V2)
@@ -40,13 +40,13 @@ enum class Paint : u32 {
 #else
 enum Paint : u32 {
 #endif
-    keep = 0, ///< Preserve the artwork's original paint.
-    stroke = 1, ///< Draw only the outline with a palette color.
-    fill_and_stroke = 2, ///< Use the palette for both outline and interior.
-    rgba_stroke = 3, ///< Use a packed color for the outline only.
+    keep = 0,                 ///< Preserve the artwork's original paint.
+    stroke = 1,               ///< Draw only the outline with a palette color.
+    fill_and_stroke = 2,      ///< Use the palette for both outline and interior.
+    rgba_stroke = 3,          ///< Use a packed color for the outline only.
     rgba_fill_and_stroke = 4, ///< Use a packed color for the whole shape.
-    rgba_fill = 5, ///< Use a packed color for the interior only.
-    hidden = 6, ///< Skip this node on the current frame.
+    rgba_fill = 5,            ///< Use a packed color for the interior only.
+    hidden = 6,               ///< Skip this node on the current frame.
 };
 /// Q10 pixel coordinates relative to the artwork origin.
 struct Point {
@@ -73,11 +73,11 @@ template <u32 Points> struct Path {
 // keep leaves the paint as it is.
 /// Complete Q10 transform and paint applied to one artwork element.
 struct Node {
-    i32 x, ///< Horizontal offset in Q10 pixels.
-        y, ///< Vertical offset in Q10 pixels.
+    i32 x,     ///< Horizontal offset in Q10 pixels.
+        y,     ///< Vertical offset in Q10 pixels.
         scale, ///< Uniform zoom in Q10, with 1024 at authored size.
-        cos, ///< Horizontal component of the Q10 rotation vector.
-        sin; ///< Vertical component of the Q10 rotation vector.
+        cos,   ///< Horizontal component of the Q10 rotation vector.
+        sin;   ///< Vertical component of the Q10 rotation vector.
     /// Palette index, or packed color in RGBA mode.
     u32 shade;
     /// How to repaint the authored element this frame.
@@ -86,8 +86,8 @@ struct Node {
 // A text slot: its characters, placed like a node without turning.
 /// Upright text leaf with a bounded, terminated character buffer.
 struct Text {
-    i32 x, ///< Horizontal offset in Q10 pixels.
-        y, ///< Vertical offset in Q10 pixels.
+    i32 x,     ///< Horizontal offset in Q10 pixels.
+        y,     ///< Vertical offset in Q10 pixels.
         scale; ///< Uniform zoom in Q10, with 1024 at authored size.
     /// Terminated display text, at most 23 visible characters.
     char chars[text_capacity];
@@ -126,13 +126,13 @@ static_assert(sizeof(Node) == 28 && sizeof(Text) == 36, "Drawing frame layout (d
 #else
 // Keep original linkage for frozen v1 objects, including machine-owned display helpers.
 inline namespace v1 {
-using opxy::draw::Paint;
-using opxy::draw::Point;
-using opxy::draw::Turn;
-using opxy::draw::Path;
-using opxy::draw::Node;
-using opxy::draw::Text;
 using opxy::draw::Frame;
+using opxy::draw::Node;
+using opxy::draw::Paint;
+using opxy::draw::Path;
+using opxy::draw::Point;
+using opxy::draw::Text;
+using opxy::draw::Turn;
 } // namespace v1
 #endif
 } // namespace draw

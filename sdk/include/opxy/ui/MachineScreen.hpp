@@ -14,7 +14,7 @@ struct ScreenAccess;
 // or a reset establishes a baseline even when the first serial is non-zero.
 /// Per-page history retained only while the same track owns the display.
 struct ScreenHistory {
-    u32 track, ///< Previous firmware track number.
+    u32 track,  ///< Previous firmware track number.
         serial; ///< Last note-start counter on that track.
     /// The preceding snapshot can be used for comparison.
     bool initialized;
@@ -37,9 +37,9 @@ inline namespace v2 {
 struct ScreenAudio {
     /// Audio payload borrowed for the current display call.
     core::Span<const u32> words;
-    u32 sequence, ///< Read the generation of the most recent delivery.
+    u32 sequence,  ///< Read the generation of the most recent delivery.
         requested, ///< Most recent reset token submitted by the display.
-        applied; ///< Last reset token acknowledged by the producer.
+        applied;   ///< Last reset token acknowledged by the producer.
 
     /// @return Whether this frame accepted a reset request.
     /// @param target Requested reset destination.
@@ -96,7 +96,7 @@ struct ScreenEncoders {
 struct ScreenLevels {
     /// True when the host supplied this snapshot.
     bool available;
-    i32 left, ///< Latest signed Q31 meter word, without perceptual scaling.
+    i32 left,  ///< Latest signed Q31 meter word, without perceptual scaling.
         right, ///< Latest signed Q31 meter word, without perceptual scaling.
         input; ///< Latest signed Q31 meter word, without perceptual scaling.
 };
@@ -224,7 +224,10 @@ struct SynthScreenInput final : ScreenInput {
 struct SampleScreenInput final : ScreenInput {
     /// @brief Read the selected sample on the GUI thread.
     /// @return A borrowed overview valid during this display callback.
-    const draw::SampleOverview& sampleOverview() const { return *opxy_sample_overview(); }
+    const draw::SampleOverview& sampleOverview() const
+    {
+        return *opxy_sample_overview();
+    }
 
     using ScreenInput::ScreenInput;
 };
@@ -287,23 +290,23 @@ public:
 namespace synth {
 /// Display snapshot passed to the synth callback.
 using ScreenInput = SynthScreenInput;
-}
+} // namespace synth
 namespace sample {
 /// Display snapshot passed to the sample callback.
 using ScreenInput = SampleScreenInput;
-}
+} // namespace sample
 namespace effect {
 /// Display snapshot passed to the effect callback.
 using ScreenInput = EffectScreenInput;
-}
+} // namespace effect
 namespace player {
 /// Display snapshot passed to the player callback.
 using ScreenInput = PlayerScreenInput;
-}
+} // namespace player
 namespace drum {
 /// Display snapshot passed to the drum callback.
 using ScreenInput = KitScreenInput;
-}
+} // namespace drum
 
 namespace detail::abi {
 /// Friend bridge for adapters that still consume the wire representation.
