@@ -227,6 +227,8 @@ class Extension:
     live_input: bool = False
     live_input_controls: bool = False
     motion: bool = False
+    hooks: tuple = ()
+    prototype: Path = None
 
     @property
     def master_filter(self):
@@ -249,17 +251,21 @@ def extension_at(folder):
     root = Path(folder).resolve()
     require((root / 'extension.json').is_file(), f'{root}: an extension folder holds extension.json')
     data = document(root / 'extension.json')
+    from . import hook_points, local_platform
+    local_platform.declarations(root, data)
     linked = (root / 'extension.cpp').is_file()
     keys = {'id', 'claims', 'actions', 'name', 'description'}
     require(isinstance(data, dict) and
             keys <= set(data) <= keys | {'note', 'master_filter', 'master_processor', 'drumline_page', 'sample_studio', 'capabilities',
-                                    'settings', 'live_input', 'motion', 'sdk', 'experimental'},
+                                    'settings', 'live_input', 'motion', 'sdk', 'experimental', 'hooks', 'platformExtensions'},
             f'{root}: extension.json fields are id, name, description, claims, actions and optional note, '
             'master_processor, drumline_page, sample_studio, capabilities, settings, live_input, motion, sdk and experimental')
     from .machines.features import opt_ins
     from .machines.versions import sdk_version
     version = sdk_version(data.get('sdk', '1.0'))
     experimental = opt_ins(data, version, {'usbHost'})
+    hooks = hook_points.subscriptions(data.get('hooks', []))
+    require(not hooks or linked, 'Named subscriptions need extension.cpp')
     name = data['id']
     input_spec = data.get('live_input')
     input_controls = isinstance(input_spec, dict) and input_spec == {'controls': True} and input_spec['controls'] is True
@@ -316,7 +322,8 @@ def extension_at(folder):
     for action in data['actions']:
         event = actions[action].get('event')
         if event:
-            require(motion if event == 'motion' else 'with_' + event + '(' in (root / 'extension.cpp').read_text(),
+            require(motion if event == 'motion' else event in {h[0] for h in hooks} or
+                    'with_' + event + '(' in (root / 'extension.cpp').read_text(),
                     f'{name}: {action} needs a {event} subscription')
     declared = data.get('capabilities', [])
     known = capabilities()
@@ -346,6 +353,8 @@ def extension_at(folder):
                 f'{name}: an extension without extension.cpp is a settings extension: capabilities only, '
                 'and no other files than README.md and LICENSE')
     for path in root.rglob('*'):
+        if local_platform.private_source(path):
+            continue
         if path.is_file() and path.suffix in SOURCE_SUFFIXES and '.git' not in path.relative_to(root).parts:
             text = path.read_text(encoding='utf-8')
             validate_source_boundary(text, f'{name}/{path.relative_to(root).as_posix()}')
@@ -362,7 +371,7 @@ def extension_at(folder):
     return Extension(name, root, tuple(data['claims']), tuple(data['actions']),
                      {k: data[k] for k in TEXT_LIMITS if k in data}, master_filter, drumline_page,
                      sample_studio, tuple(declared), linked, dict(settings),
-                     input_spec is True or input_controls, input_controls, motion)
+                     input_spec is True or input_controls, input_controls, motion, hooks)
 
 
 def drumline_page_of(name, value):
@@ -572,12 +581,15 @@ def generate_collection(folder, extensions, control=False, samples=False, *, inp
 def generate_extension(folder, extension):
     """Stable C accessor; an omitted browser object resolves it to kit_absent."""
     target = folder / ('extension_' + extension.id + '.cpp')
-    source = (extension.root / 'extension.cpp').as_posix()
+    from .hook_points import bindings
+    source = (extension.prototype or extension.root / 'extension.cpp').as_posix()
+    extra = bindings(extension.id, extension.hooks, extend=not extension.prototype) if extension.hooks else ''
+    table = 'subscribed_hooks' if extra else 'opxy::extensions::' + extension.id + '::hooks'
     symbol = 'sdk_extension_' + extension.id + '_hooks'
-    target.write_text('#include "' + source + '"\n'
+    target.write_text('#include "' + source + '"\n' + extra +
                       'extern "C" const opxy::extensions::Hooks* ' + symbol + '() __asm__("' + symbol + '");\n'
                       'extern "C" const opxy::extensions::Hooks* ' + symbol + '() {\n'
-                      '    return &opxy::extensions::' + extension.id + '::hooks;\n}\n', encoding='utf-8')
+                      '    return &' + table + ';\n}\n', encoding='utf-8')
     if extension.motion:
         namespace = 'opxy::extensions::' + extension.id
         symbol = 'sdk_extension_' + extension.id + '_motion'

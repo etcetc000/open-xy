@@ -323,6 +323,9 @@ def plan(machines, profile=None):
     services = active_services(profile or config(), service_users(machines))
     units += sdk_plan(services, [h for h in UNIT_HEADERS.values() if includes_header(machines, h)],
                       linked_extensions(machines), master_shared(machines))
+    from ..local_platform import ACTIVE
+    if stage := ACTIVE.get():
+        units += [(f'sdk/{step}.o', None, step) for step in stage.units]
     names = [name for name, _m, _step in units]
     require(len(names) == len(set(names)), 'Duplicate object name')
     return units
@@ -533,6 +536,14 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
     extension_defines = tuple(defines) + (() if input_features else ('-DOPXY_PLAIN_EXTENSIONS',))
 
     def source(folder, step):
+        from .. import local_platform
+        stage = local_platform.ACTIVE.get()
+        if stage and step in stage.units:
+            path, item = stage.units[step]
+            if path.suffix == '.s':
+                return 'as', str(path)
+            return 'cxx', str(path), includes() + stage.paths(item), defines
+
         def cxx(path):
             return 'cxx', str(path), includes(), defines
         if split and step in SPLIT_UNITS:
@@ -560,7 +571,10 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
         if step.startswith('extension:'):
             chosen = step.removeprefix('extension:')
             extension = next(e for e in extensions_of(machines) if e.id == chosen)
-            return ('cxx', str(extensions.generate_extension(folder, extension)), includes() + [str(extension.root)],
+            extra = [str(p) for p in local_platform.headers(extension.root)]
+            if extension.prototype:
+                extra = stage.paths(next(item for item in stage.items if item.name == chosen))
+            return ('cxx', str(extensions.generate_extension(folder, extension)), includes() + [str(extension.root), *extra],
                     () if input_features else ('-DOPXY_PLAIN_EXTENSIONS',))
         if step == 'master_filter_collection':
             return cxx(extensions.generate_master_collection(folder, extensions_of(machines)))
@@ -615,6 +629,9 @@ def build_sdk_unit(gcc, tools, how, obj, assembler_flags=()):
     """Compile or assemble one SDK unit into `obj` as sdk_unit_source says (`assembler_flags`: an assembly
     unit's, HOT_CODE_ASM in a collection offering hot_code)."""
     from . import compile_cxx, execute
+    from ..local_platform import ACTIVE
+    if stage := ACTIVE.get():
+        how = stage.compile_input(how)
     if how[0] == 'as':
         return execute([tools['as'], '-mcpu=bf707', *assembler_flags, '-I', ROOT, *(how[2] if len(how) > 2 else ()),
                         '-o', obj, ROOT / how[1]])

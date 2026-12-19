@@ -552,3 +552,63 @@ data, every hook's events, stale-context and unauthorized edits, and the
 adapter end to end with stock boundary doubles and the SDK's probe extension
 ([`tests/fixtures/extension_probe`](../tests/fixtures/extension_probe/extension.cpp)). Device scheduling still requires
 testing the exact built image.
+
+## Named hook points
+
+Declare `"hooks": [{"site":"player.note_on","to":"observe"}]` in `extension.json`.
+Declare `constexpr Hooks hooks{};` and the named function in the extension's usual
+namespace. The SDK checks its type and adds it to the extension's table. A table
+must not subscribe twice to the same event. Dispatch follows collection order.
+The existing claim and action checks still apply.
+
+| Site | Function pointer type in `opxy::extensions` |
+| --- | --- |
+| `player.note_on` | `OnRecordableNoteOn` |
+| `player.note_off` | `OnSelectedNoteOff` |
+| `recorder.tick` | `OnRecordingTick` |
+
+Each profile entry in [hooks.json](../profiles/opxy-1.2.1/hooks.json) references
+the authenticated stock preimages and the existing dispatcher. Several subscribers
+share one dispatcher at each site.
+
+## Local platform extensions
+
+To prototype a missing service, add `"platformExtensions": ["platform/demo"]` to
+a local machine or extension and put this in `platform/demo/platform-extension.json`.
+
+```json
+{
+  "schema": 1,
+  "id": "demo",
+  "status": "prototype",
+  "sdk": {"version": "2.0.0"},
+  "profile": "opxy-1.2.1",
+  "headers": "include",
+  "units": [{"source": "service.cpp", "role": "gui"}],
+  "requires": []
+}
+```
+
+Keep public prototypes under `include/opxy/experimental/demo/`. Only the owner
+can include them. Omit `headers` for an implementation-only service. List each
+C++ or assembly unit with a `gui`, `audio`, `sequencer` or `hook` role. The role
+documents the callback restrictions. Named subscriptions use one C++ hook unit
+with the target functions in the global namespace. A dependency names another
+declared prototype ID. Missing dependencies and cycles fail.
+
+Pass `--allow-local-platform-extensions` explicitly to `sdk.py test`,
+`compile` or `build`. Supply `--stock-os` for local address hooks. These hooks
+require `at`, four stock bytes in `expect`, `kind` (call or jump), a bounded
+function symbol in `to` and a `reason`. The same instruction, range, loader,
+reservation and reconstruction checks apply. Supply the flag again to verify
+a development package. Output package directories must end in `-dev`. Startup
+uses `DEV`. The compile report and manifest record prototype identities and
+file hashes. The catalog, browser builder and site distribution reject prototypes.
+
+For a necessary change to an existing platform source, list `patches` with
+a relative unified diff `file` and a `baseline` mapping one SDK path to its
+original SHA-256. An optional `sdk.commit` pins the exact checkout for patches.
+Rebase when the baseline changes. Only the temporary compiler tree receives
+changes. [Protected inputs](../sdk/protected.json), including the validation
+code and profiles, remain under SDK control. Native code is trusted and
+unsandboxed. A successful build gives no hardware or recovery guarantee.

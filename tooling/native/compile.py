@@ -20,6 +20,7 @@ from ..contributors import validate_source_boundary
 from ..firmware import active_services
 from ..formats import require, sha
 from ..machines import tree
+from .. import hook_points, local_platform
 from ..memory import EXPANDED, memory_of
 from ..pipeline import (
     NO_WINDOW, PROFILE, ROOT, child, config, execute, host_pins, host_platform, read, save_json,
@@ -36,7 +37,7 @@ from .units import (
 def sdk_sources():
     """The SDK's own inputs to every build, by path: profiles, linker script, headers, platform
     sources and tooling (which pins the compiler)."""
-    paths = {PROFILE, LINKER, extensions.PROFILE}
+    paths = {PROFILE, LINKER, extensions.PROFILE, hook_points.SITES, local_platform.POLICY}
     folders = ('sdk/include', 'sdk/src', 'sdk/platform', 'tooling')
     # A checkout's tracked files alone, so a stray local file changes nothing (.gitattributes
     # keeps their line endings LF); a release archive, which holds only those, is read whole.
@@ -90,6 +91,8 @@ def compiler_paths(directory):
 def check_sources(machines):
     for m in machines:
         for path in tree(m.root):
+            if local_platform.private_source(path):
+                continue
             if path.suffix in ('.cpp', '.cc', '.h', '.hpp', '.inc') and 'vendor' not in path.relative_to(m.root).parts:
                 source = path.read_text(encoding='utf-8')
                 name = m.source(path.relative_to(m.root).as_posix())
@@ -286,7 +289,7 @@ def includes(m=None):
     support = 'sdk/platform/blackfin/freestanding'
     if m is None:
         return ['.', 'sdk/include', 'sdk/platform', *[str(p.relative_to(ROOT)) for p in platform_files.INCLUDES], support]
-    return MachineIncludes(m, ['sdk/include', m.source(), support, *(m.source(extra) for extra in m.includes)])
+    return MachineIncludes(m, ['sdk/include', m.source(), support, *local_platform.headers(m.root), *(m.source(extra) for extra in m.includes)])
 
 
 class MachineIncludes(list):
@@ -489,8 +492,12 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
               if loader_on else None)
     module, sizes, patch_profile, hooks, stack, usage = check_module(directory, tools, profile, linked, profiling,
                                                                    runtime_members)
+    if benchmark.probe_manifest():
+        require(all(m in linked for m in machines if benchmark.fixed_runs(m)), 'Fixed drum probe missing from link')
+    if stage := local_platform.ACTIVE.get():
+        stage.verify()
     require(provenance(machines) == before, 'Sources changed during compilation')
-    report = dict(schema=1, target=TARGET, status='experimental-unqualified', sources=before,
+    report = dict(schema=1, target=TARGET, **local_platform.evidence(), status='experimental-unqualified', sources=before,
                   host=host_platform(), tools=host_pins('tools')[0], compiler=host_pins('compiler')[0],
                   cxx_flags=[*CXX_FLAGS, *defines], profiling=profiling, benchmark_cases=benchmark.cases(linked, sweep, mix, loader_on),
                   **({'benchmark_sweep': True} if sweep else {}), **({'benchmark_mix': True} if mix else {}),

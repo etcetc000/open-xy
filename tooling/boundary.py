@@ -27,6 +27,8 @@ def violation(message, strict):
 
 def warn_qualified(source, name, strict=False):
     code = re.sub(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"', '', source, flags=re.S)
+    if strict and re.search(r'^\s*#\s*include\s*[<"]opxy/(?:detail/|v1/|extension/|(?:[^>"]*/)?(?:segments|master_filter)\.hpp)', source, re.M):
+        violation(f'{name} includes a private or v1-only SDK header', strict)
     if INTERNAL_NAMES.search(code):
         violation(f'{name} names an SDK implementation namespace', strict)
 
@@ -56,6 +58,10 @@ def check_edges(trace, source, root, generated=(), compiler_headers=None, *, str
         path = (source.parent / match[2]).resolve()
         parent = stack[-1]
         stack.append(path)
+        from . import local_platform
+        if parent.is_relative_to(root) and local_platform.private_source(path):
+            require(any(path.is_relative_to(folder) for folder in local_platform.headers(root)),
+                    f'{parent} cannot include private prototype code')
         if not parent.is_relative_to(root) or path.is_relative_to(root):
             continue
         if compiler_headers and path.is_relative_to(compiler_headers):

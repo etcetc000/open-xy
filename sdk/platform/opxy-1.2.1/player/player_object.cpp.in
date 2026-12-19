@@ -205,7 +205,11 @@ void apply_updates(void* object) {
     const u32 events = opxy::platform::player_turns(object)->events;
 #endif
     auto controls = OPXY_PLAYER_CONTROLS(object);
+#if defined(OPXY_SDK_V2)
+    opxy::player::Update change{};
+#else
     opxy::player::Update change;
+#endif
     for (u32 i = 0; i < 8; ++i) {
 #if OPXY_PLAYER_TONE_PITCH
         no_offsets(change.plan);

@@ -15,6 +15,12 @@ struct NoteTracker {
     {
         initialized = 0;
     }
+#if defined(OPXY_SDK_V2)
+    NoteEvents update(const ScreenInput& input)
+    {
+        return update(opxy::detail::abi::ScreenAccess::snapshot(input));
+    }
+#endif
     NoteEvents update(const Input& input)
     {
         NoteEvents events = {};

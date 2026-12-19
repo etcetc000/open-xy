@@ -77,7 +77,16 @@ def main(argv=None, command=None):
                             help='module memory: standard (2 MiB), or expanded, the experimental 3.84 MiB the browser '
                                  'builder offers, which shrinks the stock application heap and may be unstable under '
                                  'heavy use (default: what --layout records, else standard)')
+    if command == 'build':
+        parser.add_argument('--drum-probe', action='append', default=[], metavar='KIT:MODEL:LEVEL',
+                            help='repeatable fixed full-polyphony test, with and without M3 (profiling only)')
+    from .. import benchmark, local_platform
+    from contextlib import ExitStack
+    local_platform.declare(parser)
+    if command == 'compile':
+        parser.add_argument('--stock-os', type=Path, help='authenticated stock for a local address hook')
     args = parser.parse_args(argv)
+    stack = ExitStack()
     # A failed command removes only the --out folder it created itself.
     created = command != 'verify' and not args.out.exists()
     try:
@@ -94,6 +103,7 @@ def main(argv=None, command=None):
                     f'(a copy of the device\'s /content): {args.stock_content}')
         # A package records the collection it was built from.
         entries = package_collection(args.package) if command == 'verify' else selected_collection(args)
+        stack.enter_context(local_platform.session(entries, args.allow_local_platform_extensions, args.stock_os))
         layout = read_layout(args.layout) if command != 'verify' and args.layout else None
         # An explicit --memory wins; otherwise a layout's build keeps the memory it used.
         memory = (package_memory(args.package) if command == 'verify' else
@@ -104,6 +114,11 @@ def main(argv=None, command=None):
                 command == 'build' and (args.late or args.profiling) == 'on')
         require(command != 'build' or args.profiling == 'on' or not late, 'The late-block counter needs --profiling on')
         profile, machines, definitions = configuration(entries, layout, memory, late)
+        if command == 'build':
+            stack.enter_context(benchmark.drum_probes(args.drum_probe, machines, args.profiling == 'on'))
+        elif command == 'verify':
+            manifest = document(args.package / 'manifest.json')
+            stack.enter_context(benchmark.drum_probes(manifest.get('drum_probes', []), machines, manifest['profiling']))
         if memory == EXPANDED:
             print('Experimental: ' + memory_label(profile))
         tools = resolve_toolchain(args.toolchain, args.compiler)
@@ -150,3 +165,5 @@ def main(argv=None, command=None):
         if created and args.out.exists():
             shutil.rmtree(args.out)
         return 1
+    finally:
+        stack.close()

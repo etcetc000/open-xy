@@ -8,6 +8,7 @@
 
 namespace opxy {
 namespace detail::abi {
+struct ScreenAccess;
 // Each generated page owns its history alongside its retained frame. A new track
 // or a reset establishes a baseline even when the first serial is non-zero.
 struct ScreenHistory {
@@ -156,6 +157,11 @@ public:
         const u32 slot = static_cast<u32>(id);
         return parameters::NormalizedValue{slot < parameter_slots ? raw_.slots[slot] : 0};
     }
+    /// @return All eight slot positions, including the currently hidden page.
+    core::Span<const i32> slots() const
+    {
+        return raw_.slots;
+    }
     /// @return The stock envelope when the host provides it.
     core::Optional<draw::Envelope> ampEnvelope() const
     {
@@ -172,6 +178,7 @@ public:
 
 private:
     friend class KitScreenInput;
+    friend struct detail::abi::ScreenAccess;
     const draw::Input& raw_;
     bool started_;
 };
@@ -248,6 +255,13 @@ using ScreenInput = KitScreenInput;
 }
 
 namespace detail::abi {
+struct ScreenAccess {
+    static const draw::Input& snapshot(const ScreenInput& view)
+    {
+        return view.raw_;
+    }
+};
+
 // Flags have the same values as the native and browser display extension mask.
 template <class Kind, unsigned Flags, class Raw>
 inline Kind screen(const Raw& raw, ScreenHistory& history)

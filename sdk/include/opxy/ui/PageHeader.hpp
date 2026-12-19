@@ -131,5 +131,14 @@ page_header(PageHeader& state, const Input& input, F& frame, const char* const (
     }
     page_header(state, row_input, frame, shift_titles, shift_values, first_node);
 }
+#if defined(OPXY_SDK_V2)
+/// @brief Draw a two-row header from a typed screen snapshot.
+template <class F, class... Args>
+static inline void page_header(PageHeader& state, const ScreenInput& input, F& frame,
+                               const Args&... args)
+{
+    page_header(state, opxy::detail::abi::ScreenAccess::snapshot(input), frame, args...);
+}
+#endif
 } // namespace draw
 } // namespace opxy

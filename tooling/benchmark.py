@@ -1,5 +1,8 @@
 """Generate diagnostic workloads from the same collection as the firmware."""
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
+import re
 import struct
 
 from . import track_stage
@@ -46,6 +49,40 @@ def benchmarked(machines):
 DRUM_LEVELS = (64, 0, 127)
 
 
+_PROBES = ContextVar('drum_probes', default=())
+
+
+@contextmanager
+def drum_probes(specs, machines, profiling):
+    """Additional *fixed* stress cases for comparisons. The normal adaptive runs stay intact."""
+    require(isinstance(specs, list) and len(specs) <= 16 and (not specs or profiling),
+            'Use up to 16 drum probes with profiling on')
+    probes = []
+    for text in specs:
+        require(isinstance(text, str) and re.fullmatch(r'[a-z][a-z0-9_]*:[0-9]{1,3}:(0|64|127)', text),
+                'Expected --drum-probe kit:model:level (0, 64 or 127)')
+        name, model, level = text.split(':')
+        key = (name, int(model), int(level))
+        require(key not in probes and any(m.id == name and m.kind == 'drum' and
+                key[1] < m.definition['resources']['modelCount'] for m in machines),
+                'Duplicate or unavailable drum probe: ' + text)
+        probes.append(key)
+    token = _PROBES.set(tuple(probes))
+    try:
+        yield
+    finally:
+        _PROBES.reset(token)
+
+
+def probe_manifest():
+    probes = [f'{kit}:{model}:{level}' for kit, model, level in _PROBES.get()]
+    return {'drum_probes': probes} if probes else {}
+
+
+def fixed_runs(m):
+    return [(model, level) for kit, model, level in _PROBES.get() if kit == m.id]
+
+
 def drum_cases(m):
     """A kit's runs in order, each a report: the kit's own keys at full polyphony; one
     voice of every model at each level; retriggers on one key (the same-key choke) with
@@ -58,7 +95,11 @@ def drum_cases(m):
     for model in range(count):
         for level in DRUM_LEVELS:
             runs.append(dict(run='voice', voices=1, model=model, level=level))
-    return runs + [dict(run='choke', voices=2), dict(run='ceiling', voices=voices), dict(run='filter', voices=voices)]
+    runs += [dict(run='choke', voices=2), dict(run='ceiling', voices=voices), dict(run='filter', voices=voices)]
+    for model, level in fixed_runs(m):
+        for filtered in (False, True):
+            runs.append(dict(run='fixed', voices=voices, model=model, level=level, filtered=filtered))
+    return runs
 
 
 def sweep_settings(m):
@@ -169,6 +210,9 @@ def combined_label(positions):
 
 def drum_label(run):
     """A drum run as people read it."""
+    if run['run'] == 'fixed':
+        return (f"model {run['model']} at {run['level']}, {run['voices']} voices" +
+                (', M3 on (ladder)' if run['filtered'] else ''))
     if run['run'] == 'voice':
         return f"model {run['model']} at {run['level']}"
     return {'kit': f"the kit's keys, {run['voices']} voices", 'choke': 'same-key retriggers, the heaviest model',
@@ -415,6 +459,12 @@ def append_callback(path, m):
         source = (source.replace('@PREFIX@', m.prefix).replace('@NAMESPACE@', m.definition['id'])
                   .replace('@CAPACITY@', str(resources['voiceCapacity']))
                   .replace('@MODEL_COUNT@', str(resources['modelCount'])))
+        extra = []
+        for index, (model, level) in enumerate(fixed_runs(m)):
+            first = 4 + index * 2
+            extra.append(f'    if (run == single + {first} || run == single + {first + 1}) {{ '
+                         f'model = {model}; level = {DRUM_LEVELS.index(level)}; filtered = run == single + {first + 1}; }}')
+        source = source.replace('@FIXED_RUNS@', '\n'.join(extra))
         with Path(path).open('a', encoding='utf-8', newline='\n') as output:
             output.write(source)
         return path

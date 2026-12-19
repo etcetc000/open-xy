@@ -201,7 +201,8 @@ def in_parallel(groups, work, jobs=None):
         for group in groups:
             run(group)
         return
+    from contextvars import copy_context
     with ThreadPoolExecutor(max_workers=min(jobs, len(groups))) as pool:
-        futures = [pool.submit(run, group) for group in groups]
+        futures = [pool.submit(copy_context().run, run, group) for group in groups]
     for future in futures:
         future.result()

@@ -137,6 +137,8 @@ def machine_at(root, identity=None):
     require(path.is_file() and path.resolve() == path.absolute() and root.resolve() == root,
             'Unknown or redirected machine: ' + str(identity or root))
     value = json.loads(path.read_text(encoding='utf-8'))
+    from ..local_platform import declarations
+    declarations(root, value)
     if identity is None:
         source = root / 'definition.json'
         try:
@@ -146,7 +148,7 @@ def machine_at(root, identity=None):
         identity = named.get('id') if isinstance(named, dict) else None
         stock_name(identity)
     require(isinstance(value, dict) and value.get('schema') == 1 and
-            set(value) <= FIELDS,
+            set(value) <= FIELDS | {'platformExtensions'},
             'Unexpected machine.json fields: ' + identity)
     version = sdk_version(value.get('sdk'))
     kind = value.get('kind')
@@ -313,6 +315,8 @@ def machine_at(root, identity=None):
     # a stock page, and other players the SDK's dot page.
     drawn = kind in ('synth', 'drum') or 'display' in definition['resources']
     display = 'drawing' if drawn else 'player' if kind == 'player' else 'stock'
+    if version[0] == 2 and display == 'player':
+        require(definition.get('schema') == 2, 'SDK 2.x player captions require schema 2 descriptors')
     if kind == 'effect' and display == 'drawing':
         require_sdk(version, (1, 7), "An effect's own page (resources.display)")
     if kind == 'player' and display == 'drawing':

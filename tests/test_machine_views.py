@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 from test_cpp_modules import PREVIEW
+from browser_kit_export_support import KitExport, needs_tools
 from tooling import native, preview
 from test_service_links import TOOLS, run
 from v2_fixtures import FOLDER, PORTS, port
@@ -47,3 +48,16 @@ class MachineViews(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout[-1000:] + result.stderr[-3000:])
             report = json.loads((out / 'compile-report.json').read_text(encoding='utf-8'))
             self.assertCountEqual(report['linked'], [m.id for m in v2] + v1)
+
+
+@needs_tools
+class BrowserContracts(KitExport, unittest.TestCase):
+    def test_mixed_kit_matches_native(self):
+        root = self.work()
+        folders = [port(root, name).root for name in PORTS]
+        folders.extend(FOLDER / name for name in ('probesynth', 'probefx', 'probepads', 'probekit16', 'probesample'))
+        kit = self.export(*folders)
+        package = self.build(*folders, profiling='off')
+        module, firmware = self.link(kit, package, [], {}, 'off')
+        self.assertEqual(module, (package / 'analysis/module.bin').read_bytes())
+        self.assertEqual(firmware, (package / 'candidate/os.ldr').read_bytes())

@@ -171,11 +171,17 @@ struct Update {
 inline namespace v2 {
 enum class NoteSource : u32 { SequencedNote, KeyboardNote, MidiNote, OtherNote };
 enum class InstrumentKind : u32 { OtherInstrument, DrumInstrument };
+constexpr u32 minus_button = 0, plus_button = 1;
+/// The wire flag is private, even though its four bytes belong to the fixed prefix.
+class ShiftFlag {
+    friend struct Controls;
+    u32 word_;
+};
 /// The control snapshot always has the same size. Unrequested services leave zeros.
 struct Controls {
     i32 value[8];
     u32 lowest_key, bpm_x10;
-    u32 shift;
+    ShiftFlag shift;
     i32 shift_value[8], shift_turns[8];
     u8 clicks[4];
     InstrumentKind instrument;
@@ -183,7 +189,7 @@ struct Controls {
     i32 turns[8], turned[8];
     NoteSource note_source;
 
-    bool isShiftHeld() const { return shift != 0; }
+    bool isShiftHeld() const { return shift.word_ != 0; }
 };
 static_assert(sizeof(Controls) == 188 && __builtin_offsetof(Controls, instrument) == 112 &&
                   __builtin_offsetof(Controls, note_source) == 184,
@@ -210,8 +216,10 @@ static constexpr bool hasNoteSource()
 {
     return (OPXY_PLAYER_FEATURES & 8) != 0;
 }
+namespace v1 {
 #else
 inline namespace v1 {
+#endif
 enum NoteSource : u32 {
     SequencedNote = 0,
     KeyboardNote = 1,
@@ -234,19 +242,18 @@ struct Controls {
 #if OPXY_PLAYER_INSTRUMENT
     u32 instrument;
 #endif
-#if OPXY_PLAYER_BUTTONS
+#if !defined(OPXY_SDK_V2) && OPXY_PLAYER_BUTTONS
     u8 shift_presses[4];
 #endif
-#if OPXY_PLAYER_TURNS
+#if !defined(OPXY_SDK_V2) && OPXY_PLAYER_TURNS
     i32 turns[8];
     i32 turned[8];
 #endif
-#if OPXY_PLAYER_NOTE_SOURCE
+#if !defined(OPXY_SDK_V2) && OPXY_PLAYER_NOTE_SOURCE
     u32 note_source;
 #endif
 };
 } // namespace v1
-#endif
 
 // A player with its own page draws it from State on the GUI side, once per
 // frame, while the sequencer may be changing State:

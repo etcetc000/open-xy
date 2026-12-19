@@ -2,6 +2,7 @@
 import json
 import tempfile
 from pathlib import Path
+from .. import benchmark, local_platform
 from .. import hot_code, l2_loader, object_cache, runtime, startup_label
 from ..firmware import active_services, assemble, patch_active
 from ..formats import require, sha
@@ -100,6 +101,10 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
     from . import compile_collection, configuration, package_collection, package_layout
     manifest = document(package / 'manifest.json')
     require(manifest.get('schema') == 1 and manifest.get('target') == TARGET, 'Unexpected manifest')
+    require(manifest.get('platformExtensions') == local_platform.evidence().get('platformExtensions'),
+            'Local platform extension provenance differs from manifest')
+    require(manifest.get('drum_probes') == benchmark.probe_manifest().get('drum_probes'),
+            'Fixed drum probe configuration differs from manifest')
     profiling = manifest.get('profiling')
     require(type(profiling) is bool, 'Manifest profiling must be a boolean')
     sweep = manifest.get('benchmark_sweep', False)
@@ -175,6 +180,8 @@ def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layou
     require(type(profiling) is bool, 'Profiling must be a boolean')
     require(profiling or not late, 'The late-block counter needs a profiling build')
     entries = [] if entries is None else entries
+    if local_platform.ACTIVE.get():
+        require(Path(out).name.endswith('-dev'), 'A local platform extension package must end in -dev')
     profile, machines, definitions = configuration(entries, layout, memory, late)
     require(not any(m.contains(out) for m in machines), 'Keep build output outside every machine folder')
     stock = read(stock_os)
@@ -203,6 +210,7 @@ def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layou
         (output / 'runtime.LICENSE').write_bytes(read(ROOT / 'sdk/platform/blackfin/runtime.LICENSE'))
         tracked.append('runtime.LICENSE')
     save_json(output / 'manifest.json', dict(schema=1, target=TARGET, version=version, collection=entries, profiling=profiling,
+                                             **local_platform.evidence(), **benchmark.probe_manifest(),
                                              **({'benchmark_sweep': True} if sweep else {}),
                                              **({'late_blocks': True} if late else {}),
                                              **({'benchmark_mix': True} if mix else {}),

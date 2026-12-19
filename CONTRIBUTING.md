@@ -149,3 +149,13 @@ Document interfaces, invariants and commands once, at their owning layer. Link
 to source examples instead of narrating each implementation. Keep research
 chronology, abandoned approaches, generated reports and empty qualification
 forms out of the public SDK. Git history retains implementation history.
+
+## Choosing an integration point
+
+Use the public SDK for hardware knowledge or a facility needed by two or more
+machines. Keep a family-specific implementation in a machine module. Use a
+reviewed [hook point](docs/extensions.md#named-hook-points) for firmware integration.
+Prototype an unavailable service locally. Keep any feature without a confirmed
+public or registered private user experimental until it has a user and a review.
+Review [the protected inputs](sdk/protected.json) with every validation change.
+Only the unmodified SDK may verify firmware.

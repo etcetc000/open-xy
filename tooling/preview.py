@@ -93,7 +93,9 @@ def run_check(script, *arguments):
 
 
 def link_machine(compiler, out, units, paths, exports, machine, defines=()):
-    from . import machine_modules
+    from . import machine_modules, local_platform
+    if machine:
+        paths = [*paths, *local_platform.headers(machine.root)]
     if getattr(machine, 'sdk', (1,))[0] == 2 and machine.kind != 'player':
         defines = (*defines, '-DOPXY_SDK_V2=1')
     link_wasm(compiler, out, [*units, *machine_modules.sources(machine)], paths, exports,
