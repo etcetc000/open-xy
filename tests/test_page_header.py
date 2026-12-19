@@ -71,6 +71,10 @@ int main() {
         if ((seed & 127) == 0) ++input.track;
         page_header(state, input, frame, labels, captions, 1, solar);
         if (!valid(frame) || state.position < 0 || state.position > unit) return 13;
+        for (i32 bar = 0; bar < 8; ++bar) {
+            const auto& node = frame.nodes[1 + bar];
+            if (node.x != bar * 60 * unit || node.y != 18 * state.position) return 16;
+        }
     }
     char amount[header_capacity];
     header_amount(amount, header_capacity, 0x7fffffff);

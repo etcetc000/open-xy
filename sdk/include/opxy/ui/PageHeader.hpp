@@ -98,8 +98,11 @@ static inline void page_header(PageHeader& state, const Input& input, F& frame,
     state.page = page;
     const i32 p = state.position;
     const u32 bright = p >= unit / 2 ? 1 : 0;
+    constexpr i32 kBarSpacingPixels = 60;
+    constexpr i32 kRowTravelPixels = 18;
     for (u32 i = 0; i < page_header_nodes; ++i) {
-        place(frame, first_node + i, i * 60 * unit, 18 * p, unit, 0, Paint::keep);
+        place(frame, first_node + i, i * kBarSpacingPixels * unit, kRowTravelPixels * p, unit, 0,
+              Paint::keep);
     }
     for (u32 row = 0; row < 2; ++row) {
         const i32 title_y =
