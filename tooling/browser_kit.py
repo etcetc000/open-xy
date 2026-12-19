@@ -484,7 +484,7 @@ def write_builder(kit, output):
     if 'stockCatalog' in kit:
         catalog = base64.b64decode(kit['stockCatalog'], validate=True)
         require(sha(catalog) == kit['profile']['stock_catalog_sha256'], 'Bundled stock catalog hash mismatch')
-    template = read(ROOT / 'builder/index.html').decode('utf-8')
+    template = read(ROOT / 'builder/install.html').decode('utf-8')
     script = read(ROOT / 'builder/core.mjs').decode('utf-8')
     preset_import = "import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };\n"
     require(preset_import in script, 'Unexpected core imports')

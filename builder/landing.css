@@ -1,0 +1,345 @@
+/* The site's one face: Helvetica Neue UltraLight, named by the installed face itself.
+   By weight alone, browsers give Helvetica Neue's Thin face for both 200 and 300 and
+   UltraLight only for 100. It serves every weight, so no text is drawn bolder.
+   Without it, Helvetica Neue, Helvetica or Arial stand in at --weight. */
+@font-face { font-family:"Open-XY Sans"; src:local("HelveticaNeue-UltraLight"),local("Helvetica Neue UltraLight"); font-weight:100 900; }
+:root {
+  color-scheme:dark;
+  --paper:#0b0b0b; --panel:#151515; --ink:#eee; --muted:#999; --line:#3d3d3d;
+  --soft:#262626; --screen:#080808; --bar:#000;
+  /* The eight greys of the OP–XY screen's header (sdk/browser/display.mjs headerSvg):
+     the site header steps through them, and the block buttons take theirs from it. */
+  --step-1:#000; --step-2:#323232; --step-3:#4b4b4b; --step-4:#646464;
+  --step-5:#7d7d7d; --step-6:#969696; --step-7:#afafaf; --step-8:#cdcdcd;
+  /* Two corner radii: controls, and the panels and dialogs. A machine's screen, as
+     a thumbnail or in a player, has square corners. */
+  --radius:5px; --radius-panel:8px;
+  /* The site's one weight (style.css as well): UltraLight. */
+  --weight:100;
+  font:var(--weight) 15px/1.55 "Open-XY Sans","Helvetica Neue",Helvetica,Arial,sans-serif;
+  /* Text keeps the face's own spacing, with its kerning at every size: tracking it
+     tighter crowds UltraLight's narrow letters and, in Chrome, drops its ligatures. */
+  font-kerning:normal;
+  color:var(--ink); background:var(--paper);
+}
+* { box-sizing:border-box; }
+*,*::before,*::after { -webkit-user-select:none; user-select:none; }
+html { scrollbar-gutter:stable; scrollbar-color:var(--line) var(--paper); scroll-padding-top:clamp(48px,4.2vw,84px); }
+/* The page is laid out on the header's grid: eight blocks across the window
+   (--block), each as tall as --bar-height. Content keeps half a block clear on
+   either side. Sizes are in the body's width (cqw), so the scroll bar is left out. */
+body { margin:0; container-type:inline-size;
+  --block:12.5cqw; --bar-height:clamp(48px,4.2cqw,84px); --gutter:max(20px,calc(var(--block) / 2));
+  --type-block:clamp(15px,1.5cqw,30px); }
+a { color:inherit; text-underline-offset:4px; }
+a,button { -webkit-tap-highlight-color:transparent; }
+a:focus-visible,button:focus-visible { outline:2px solid var(--ink); outline-offset:5px; }
+button { font:inherit; cursor:pointer; }
+button:disabled { opacity:.4; cursor:not-allowed; }
+h1,h2,h3,p { margin:0; }
+/* Every text takes the page's one weight, headings and elements bold by default included. */
+h1,h2,h3,h4,b,strong,th { font-weight:inherit; }
+h1,h2,h3 { line-height:1.12; text-wrap:balance; }
+p { color:var(--muted); }
+[hidden] { display:none!important; }
+main,.site-footer { width:calc(100% - 2 * var(--gutter)); margin-inline:auto; }
+/* The header is the screen's header bar: the wordmark on black, five steps of
+   grey, then Source and OS builder on the lightest two. It stays at the top. */
+.site-header { display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); height:var(--bar-height); position:sticky; top:0; z-index:10; background:var(--bar); }
+.site-header nav { grid-column:span 2; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+.site-header :is(.wordmark,nav a),.block-button {
+  display:flex; align-items:flex-end; min-width:0; padding:0 .62em .4em; font-size:var(--type-block);
+  line-height:1.1; text-decoration:none; white-space:nowrap; }
+.site-header a:focus-visible,.block-button:focus-visible { outline:2px solid currentColor; outline-offset:-5px; }
+.site-header .wordmark { background:var(--step-1); color:#fff; }
+.header-step:nth-of-type(1) { background:var(--step-2); }
+.header-step:nth-of-type(2) { background:var(--step-3); }
+.header-step:nth-of-type(3) { background:var(--step-4); }
+.header-step:nth-of-type(4) { background:var(--step-5); }
+.header-step:nth-of-type(5) { background:var(--step-6); }
+.site-header nav a { background:var(--step-7); color:#111; }
+.site-header nav a:hover { background:#c4c4c4; }
+.skip-link { position:absolute; top:12px; left:12px; padding:12px; background:var(--ink); color:var(--paper); z-index:11; transform:translateY(-160%); }
+.skip-link:focus { transform:none; }
+/* A button is a block of the header's grid: a block wide (or half, for an icon),
+   a bar tall, its label at the bottom left as in the header. */
+.block-button { display:inline-flex; justify-content:flex-start; flex:none; min-width:var(--block); height:var(--bar-height); border:0; border-radius:0; }
+.site-header nav .nav-install,.block-button.light { background:var(--step-8); color:#111; }
+.site-header nav .nav-install:hover,.block-button.light:hover { background:#e4e4e4; }
+.block-button.mid { background:var(--step-3); color:var(--ink); }
+.block-button.mid:hover { background:var(--step-4); }
+.block-button.dark { background:var(--step-2); color:var(--ink); }
+.block-button.dark:not(:disabled):hover { background:var(--step-3); }
+/* A compact button (go to os builder, see all machines and shuffle) keeps a block's width and its labels' inset
+   from the block's left and foot, with a smaller label: more of the block is left open. */
+.block-button.compact { font-size:max(13px,calc(var(--type-block) * .75)); padding:0 calc(var(--type-block) * .62) calc(var(--type-block) * .4); }
+/* The hero: the introduction in the first two and a half blocks (--copy), the
+   spotlight's screen across the rest. The introduction is as tall as the screen
+   (the rest of the width, at the screen's 480:220), not its caption, so its
+   button ends level with the screen's foot. */
+.hero { --copy:calc(var(--block) * 2.5); display:grid; grid-template-columns:var(--copy) minmax(0,1fr); padding:var(--bar-height) 0 0; }
+.hero-copy { min-width:0; display:flex; flex-direction:column; padding-right:max(20px,2cqw); align-self:start;
+  min-height:calc((100cqw - 2 * var(--gutter) - var(--copy)) * 220 / 480); }
+/* At this size UltraLight's own spacing sets some pairs touching (X and Y in OP–XY),
+   so the title is tracked a little open. */
+.hero-copy h1 { margin-top:-.08em; font-size:clamp(34px,4cqw,88px); line-height:1; letter-spacing:.02em; }
+.hero-copy h1>span { display:block; }
+.hero-copy>p { max-width:14em; margin-top:clamp(20px,2cqw,44px); font-size:var(--type-block); line-height:1.38; }
+.hero-copy .name { white-space:nowrap; }
+/* UltraLight's X and Y reach into each other (about .05em): the X carries the space
+   that sets them apart, at the gap of the title's other straight-sided pairs. */
+.hero-copy .name .x { letter-spacing:.09em; }
+.hero-actions { margin-top:auto; padding-top:32px; }
+/* A phone or tablet can't run the installer, so its hero leads to the machines
+   instead and says where installing happens. */
+.hero-explore,.hero-touch-note { display:none; }
+.hero-touch-note { margin-top:14px; font-size:14px; }
+@media (hover:none) and (pointer:coarse) {
+  .hero-build { display:none; }
+  .hero-explore { display:inline-flex; }
+  .hero-touch-note { display:block; }
+}
+.machine-screen { display:grid; place-items:center; background:var(--screen); aspect-ratio:480/220; border:1px solid var(--line); overflow:hidden; }
+.machine-screen>:is(img,svg) { display:block; width:100%; height:100%; object-fit:contain; }
+.screen-placeholder { text-align:center; font-size:14px; padding:16px; }
+/* The hero's spotlight: a machine's screen, as large as the column allows, as a
+   button that opens its preview like a card's (cards.mjs showSpotlight), then
+   its name and author. */
+.hero-spotlight { min-width:0; }
+/* A machine's name and author on a row: under the spotlight's screen, and at the
+   top of the player. */
+.spotlight-caption,.player-caption { display:flex; align-items:baseline; flex-wrap:wrap; gap:6px 12px; }
+.spotlight-name,.player-caption h2 { min-width:0; overflow-wrap:anywhere; }
+.spotlight-author,.player-author { max-width:100%; color:var(--muted); line-height:1.4; overflow-wrap:anywhere; }
+.spotlight-caption { margin-top:14px; }
+.spotlight-name { font-size:18px; }
+.spotlight-author { font-size:13px; text-decoration:none; }
+a.spotlight-author:hover { color:var(--ink); text-decoration:underline; }
+/* The machine player (machine-player.mjs), which the preview dialog holds: a bar
+   with its label and close button, the machine's name and author, its screen,
+   the encoders and keyboard, then the toolbar. */
+.machine-player {
+  --player-pad:clamp(16px,2vw,24px);
+  min-width:0; padding:var(--player-pad); border:1px solid var(--line); border-radius:var(--radius-panel);
+  background:var(--panel); container-type:inline-size;
+}
+.player-top {
+  display:flex; justify-content:space-between; align-items:center; gap:16px; min-height:44px;
+  /* A bar across the panel's top, edge to edge, above the machine's name: darker
+     than the page as well as the panel, so it stands apart from both. Its corners
+     follow the panel's, inside its 1px border. */
+  margin:calc(-1 * var(--player-pad)) calc(-1 * var(--player-pad)) var(--player-pad);
+  padding:8px var(--player-pad); border-radius:calc(var(--radius-panel) - 1px) calc(var(--radius-panel) - 1px) 0 0;
+  background:var(--bar); color:var(--muted); font-size:12px;
+}
+.player-caption h2 { font-size:24px; }
+.player-author { font-size:14px; }
+/* The control being turned, at the end of the caption row: its name, then its value as the screen shows it. */
+.player-readout { display:flex; align-items:baseline; gap:8px; margin-left:auto; font-size:15px; }
+.player-readout .readout-name { color:var(--muted); }
+.player-readout .readout-value { min-width:3ch; font-size:22px; color:var(--ink); font-variant-numeric:tabular-nums; }
+/* Messages sit above the screen. */
+.player-status { font-size:14px; line-height:1.45; margin-top:12px; }
+.player-status:empty { display:none; }
+/* The machine's screen across the player, then the playable parts of the OP–XY as
+   drawn strips (device.mjs deviceStripsSvg): the encoders, which turn the
+   machine's controls, beside the whole keyboard, which plays notes. They share
+   one scale: their columns keep their view boxes' widths. */
+.player-device { position:relative; display:grid; grid-template-columns:332fr 572fr; gap:12px; margin-top:16px; color:var(--ink); }
+.player-screen { grid-column:1/-1; }
+.player-device>.device { display:block; width:100%; height:auto; overflow:visible; fill:none; stroke:currentColor; stroke-width:1; }
+.player-device>.device-octave,.octave-shift .range-narrow { display:none; }
+/* What does not play stays dim, so the encoders and keys stand out at full strength. */
+.device-body { stroke-opacity:.2; }
+.device-panel { stroke-opacity:.1; }
+.device-encoder circle,.device-key circle { fill:transparent; }
+.device-key-hit { fill:transparent; stroke:none; }
+.device-encoder-mark { stroke-width:2; stroke-linecap:round; }
+.device-key.black circle { fill:currentColor; fill-opacity:.12; }
+.device-encoder[data-live] { cursor:ns-resize; touch-action:none; }
+.device-key[data-live] { cursor:pointer; touch-action:none; }
+/* A faint fill marks a key that plays. */
+.device-key[data-live] circle { fill:currentColor; fill-opacity:.07; }
+.device-key.black[data-live] circle { fill-opacity:.18; }
+.device-key[data-live]:hover circle { fill:currentColor; fill-opacity:.3; }
+.device-key[data-down=true] circle { fill:currentColor; fill-opacity:.65; }
+.device-encoder.dragging circle:first-child { stroke-width:2; }
+/* SVG parts show focus on their outer ring rather than an outline box. */
+.device [data-live]:focus-visible { outline:none; }
+.machine-player.keyboard-focus .device [data-live]:focus-visible circle:first-of-type { stroke-width:3; }
+/* A narrow player stacks the screen, the encoders and the keyboard's first
+   octave, each drawn larger, and the octave readout gives that octave's range.
+   A touch screen needs larger keys than a mouse, so it switches at a wider
+   player: both blocks hold the same rules. */
+@container (max-width:440px) {
+  .player-device { grid-template-columns:none; gap:10px; }
+  .player-device>.device-keyboard,.octave-shift .range-full { display:none; }
+  .player-device>.device-octave { display:block; }
+  .player-device>.device { justify-self:center; max-width:420px; }
+  .octave-shift .range-narrow { display:inline; }
+}
+@media (pointer:coarse) {
+  @container (max-width:600px) {
+    .player-device { grid-template-columns:none; gap:10px; }
+    .player-device>.device-keyboard,.octave-shift .range-full { display:none; }
+    .player-device>.device-octave { display:block; }
+    .player-device>.device { justify-self:center; max-width:420px; }
+    .octave-shift .range-narrow { display:inline; }
+  }
+}
+/* A machine the browser can't play: its screen alone, then what it does and where to hear it. */
+.screen-only .player-device>.device { display:none; }
+.player-note { margin-top:16px; }
+.player-note>p { max-width:64ch; font-size:15px; line-height:1.6; color:var(--ink); }
+.player-note a { display:inline-flex; align-items:center; min-height:44px; margin-top:16px; padding:10px 16px; border:1px solid var(--line); border-radius:var(--radius); color:var(--ink); font-size:13px; text-decoration:none; }
+.player-note a:hover { background:var(--soft); }
+/* How to play, once the machine can be played: a pointer clicks and types, a
+   touch screen (no hover) taps. */
+.player-hint { margin-top:12px; font-size:13px; line-height:1.5; }
+.player-hint .hint-touch { display:none; }
+@media (hover:none) and (pointer:coarse) {
+  .player-hint .hint-pointer { display:none; }
+  .player-hint .hint-touch { display:inline; }
+}
+.knob-range,.sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+/* Volume on the left; octave, polyphony and stop on the right, wrapping to further right-aligned rows. */
+.player-toolbar { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:12px; margin-top:16px; font-size:12px; color:var(--muted); }
+.player-toolbar label { display:flex; align-items:center; gap:8px; min-width:0; margin-right:auto; }
+.sound-actions { display:flex; gap:12px; }
+.player-toolbar input { min-width:0; width:clamp(48px,14cqi,88px); max-width:100%; accent-color:var(--ink); }
+.player-toolbar button { min-height:40px; padding:8px 10px; border:1px solid var(--line); border-radius:var(--radius); background:transparent; color:var(--ink); white-space:nowrap; }
+.player-toolbar button:hover { background:var(--soft); }
+.player-toolbar button:disabled:hover { background:transparent; }
+/* A toggle: the dot is filled while polyphony is on. */
+.polyphony { display:inline-flex; align-items:center; gap:7px; }
+.polyphony::before { content:""; width:8px; height:8px; border:1.5px solid currentColor; border-radius:50%; }
+.polyphony[aria-pressed="true"]::before { background:currentColor; }
+.octave-shift { display:flex; align-items:center; gap:8px; }
+.octave-shift output { min-width:5.5em; text-align:center; color:var(--ink); font-variant-numeric:tabular-nums; }
+/* Rings show in the player only while Tab or the arrow keys are in use (createMachinePlayer),
+   so playing notes on the computer keyboard does not light the last control clicked. */
+.machine-player:not(.keyboard-focus) :focus-visible { outline:none; }
+@container (max-width:340px) {
+  .player-caption { gap:6px 8px; }
+  .player-caption h2 { font-size:22px; }
+}
+.machines-section { padding:var(--bar-height) 0 64px; }
+/* The heading and its buttons share a top edge: the heading's box is trimmed to
+   the top of its tallest letters, so they, not the line's leading, meet the buttons' top. */
+.section-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:24px; margin-bottom:max(20px,calc(var(--bar-height) / 2)); }
+.section-heading h2 { font-size:clamp(26px,2.1cqw,44px); line-height:1; text-box:trim-both cap alphabetic; }
+.install-section h2 { font-size:32px; }
+/* Icon only, half a block: its name is in aria-label and its tooltip. */
+/* Its icon is drawn like the labels' letters: its lines, 16 of its view box's 24
+   units tall, span their x-height (.514em), and its strokes are their stems' width
+   (.02em) at any size. They start at the labels' left edge (3 units in) and stand
+   on their baseline, .6em above the foot (4 units up). */
+.block-button.shuffle { --icon:calc(.514em * 24 / 16); min-width:max(44px,calc(var(--block) / 2)); align-items:flex-end; }
+.shuffle .icon { width:var(--icon); height:var(--icon); flex:none;
+  margin:0 0 calc(.2em + .01em - var(--icon) * 4 / 24) calc(.01em - var(--icon) * 3 / 24);
+  fill:none; stroke:currentColor; stroke-width:.02em; stroke-linecap:round; stroke-linejoin:round; }
+.shuffle .icon path { vector-effect:non-scaling-stroke; }
+.machine-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:28px max(20px,2.1cqw); }
+.machine-card { min-width:0; }
+.machine-kind { display:block; font-size:12px; color:var(--muted); margin:22px 0 7px; }
+.machine-card h3 { font-size:22px; margin-bottom:4px; overflow-wrap:anywhere; }
+.machine-card p { font-size:14px; line-height:1.6; max-width:48ch; }
+/* A card's screen is a button that opens the machine in a preview dialog. */
+.machine-screen-button { display:block; width:100%; padding:0; border:0; border-radius:0; background:none; color:inherit; text-align:inherit; }
+.machine-screen-button:hover .machine-screen { border-color:var(--muted); }
+.machine-preview { width:min(100% - 32px,760px); max-height:calc(100dvh - 32px); padding:0; border:0; border-radius:var(--radius-panel); background:transparent; color:var(--ink); overflow:auto; overscroll-behavior:contain; }
+.machine-preview::backdrop { background:rgb(0 0 0 / .72); }
+.preview-close { display:grid; place-items:center; width:40px; height:40px; margin:-6px -8px -6px 0; padding:0; border:0; border-radius:var(--radius); background:transparent; color:var(--ink); font-size:24px; line-height:1; }
+.preview-close:hover { background:var(--soft); }
+html:has(.machine-preview[open]) { overflow:hidden; }
+.machine-preview:focus { outline:none; }
+.machine-source { text-decoration:none; display:flex; width:fit-content; align-items:center; min-height:32px; color:var(--muted); font-size:12px; margin-bottom:10px; }
+.showcase-status { font-size:14px; margin-bottom:20px; }
+.section-actions { display:flex; flex-wrap:wrap; }
+.catalog-heading h1:focus { outline:none; }
+.catalog-heading .showcase-status { margin-bottom:0; }
+/* All machines aims to fit its heading, two rows of three cards and the page links in one
+   screen. A card's screen is 220/480 as tall as the card is wide, and everything else on
+   the page takes about --catalog-rest, so the height left for the two screens gives the
+   column's width: on shorter windows the column narrows (not below 720px). */
+.catalog { --catalog-rest:560px; --catalog-gap:24px;
+  width:min(100%,max(720px,calc((100dvh - var(--catalog-rest)) / 2 * 480 / 220 * 3 + 2 * var(--catalog-gap))));
+  margin-inline:auto; padding:20px 0 24px; }
+.catalog-heading { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:4px 24px; margin-bottom:20px; }
+.catalog-heading h1 { font-size:clamp(32px,3.2vw,44px); }
+.catalog .machine-grid { gap:20px var(--catalog-gap); }
+.catalog .machine-kind { margin:12px 0 4px; }
+.catalog .machine-source { min-height:28px; margin-bottom:2px; }
+.catalog .machine-card p { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; overflow:hidden; line-height:1.5; min-height:3em; }
+/* Every card is the same height on every page: one-line names and a two-line description space. */
+.catalog .machine-card h3 { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.pagination { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:8px; margin-top:24px; }
+.page-gap { min-width:24px; text-align:center; color:var(--muted); }
+.page-link { display:inline-flex; align-items:center; justify-content:center; min-width:44px; min-height:44px; padding:10px 14px; border:1px solid var(--line); border-radius:var(--radius); font-size:13px; text-decoration:none; color:var(--ink); }
+a.page-link:hover { background:var(--soft); }
+.page-link[aria-current="page"] { background:var(--ink); border-color:var(--ink); color:var(--paper); }
+.page-link[aria-disabled="true"] { opacity:.4; }
+.page-step { padding-inline:16px; }
+/* What installing takes, before the button that starts it: the three steps in
+   order, what it needs, and the risk the installer states. */
+.install-section { display:grid; gap:32px; padding:44px; margin-bottom:64px; background:var(--panel); border-radius:var(--radius-panel); }
+.install-intro p { max-width:56ch; margin-top:12px; font-size:15px; }
+.install-steps { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:32px; margin:0; padding:0; list-style:none; counter-reset:step; }
+.install-steps li { counter-increment:step; display:grid; gap:8px; align-content:start; }
+.install-steps strong { display:flex; align-items:baseline; gap:10px; font-size:17px; color:var(--ink); }
+.install-steps strong::before { content:counter(step); flex:none; color:var(--muted); font-size:13px; font-variant-numeric:tabular-nums; }
+.install-steps span { color:var(--muted); font-size:14px; line-height:1.6; }
+.install-action { display:flex; align-items:center; justify-content:space-between; gap:32px; padding-top:28px; border-top:1px solid var(--soft); }
+.install-action p { max-width:64ch; font-size:13px; line-height:1.6; }
+.install-action .block-button { flex:none; }
+.site-footer { display:grid; grid-template-columns:1fr 2fr 1fr; align-items:start; gap:32px; border-top:1px solid var(--line); padding-block:30px 40px; }
+.site-footer .wordmark { font-size:22px; line-height:1.2; text-decoration:none; white-space:nowrap; }
+.site-footer p { max-width:72ch; font-size:12px; line-height:1.7; }
+.site-footer p+p { margin-top:8px; }
+.site-footer>a:last-child { text-align:right; font-size:12px; color:var(--muted); min-height:32px; }
+/* With page links, a short last page keeps the height of both rows, so the links stay where they were. */
+@media (min-width:701px) { .catalog:has(.pagination:not([hidden])) .machine-grid { grid-template-rows:repeat(2,1fr); } }
+@media (max-width:1000px) {
+  .machine-grid { gap:20px; }
+  .install-section { padding:32px; }
+  .site-footer { grid-template-columns:1fr 2fr; }
+  .site-footer>a:last-child { grid-column:2; text-align:left; }
+}
+/* Narrower, the introduction stacks above the spotlight, and the header keeps
+   four blocks: the wordmark, one step of grey, Source and OS builder. */
+@media (max-width:900px) {
+  .hero { grid-template-columns:minmax(0,1fr); gap:32px; padding-top:calc(var(--bar-height) * .75); }
+  .hero-copy { min-height:0; padding-right:0; }
+  .hero-copy h1 { font-size:clamp(36px,9cqw,72px); }
+  .hero-copy>p { max-width:22em; }
+  .block-button { min-width:max(150px,calc(var(--block) * 2)); }
+  .site-header { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  .header-step:not(:first-of-type) { display:none; }
+}
+@media (max-width:700px) {
+  .hero-actions { padding-top:26px; }
+  .machine-player { --player-pad:16px; }
+  .machines-section { padding-top:32px; padding-bottom:40px; }
+  .section-heading { display:block; margin-bottom:28px; }
+  .section-heading h2,.install-section h2 { font-size:29px; }
+  .machine-grid { grid-template-columns:1fr; gap:36px; }
+  .machine-kind { margin-top:16px; }
+  .machine-card h3 { font-size:24px; }
+  .machine-card p { max-width:65ch; }
+  .section-heading .section-actions { margin-top:20px; }
+  .catalog { padding-top:24px; padding-bottom:40px; }
+  .pagination { margin-top:40px; }
+  .pagination>a.page-link:not(.page-step),.page-gap { display:none; }
+  .install-section { gap:28px; padding:28px; margin-bottom:40px; }
+  .install-steps { grid-template-columns:1fr; gap:20px; }
+  .install-action { display:grid; gap:20px; padding-top:24px; }
+  .install-action .block-button { justify-self:start; }
+  .site-footer { grid-template-columns:1fr; gap:22px; padding-bottom:28px; }
+  .site-footer>a:last-child { grid-column:auto; }
+}
+@media (max-height:650px) {
+  .machine-player { --player-pad:12px; }
+  .player-device { margin-top:12px; }
+  .player-toolbar { margin-top:8px; }
+  .player-toolbar button { min-height:36px; }
+}

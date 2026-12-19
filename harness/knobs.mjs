@@ -28,6 +28,11 @@ export function releaseSlidersAfterPointer(doc) {
 export function bindKnob(knob, range, onGesture = () => {}) {
   const min = Number(range.min), max = Number(range.max), step = Number(range.step);
   let drag = null;
+  const listeners = [];
+  const listen = (target, type, handler) => {
+    target.addEventListener(type, handler);
+    listeners.push(() => target.removeEventListener(type, handler));
+  };
   function setValue(value, gesture) {
     const clamped = Math.min(max, Math.max(min, value));
     range.value = String(Math.min(max, Math.max(min, min + Math.round((clamped - min) / step) * step)));
@@ -41,7 +46,7 @@ export function bindKnob(knob, range, onGesture = () => {}) {
     knob.classList.remove('dragging');
     if (knob.hasPointerCapture(pointerId)) knob.releasePointerCapture(pointerId);
   }
-  knob.addEventListener('pointerdown', event => {
+  listen(knob, 'pointerdown', event => {
     if (event.button !== 0 || drag) return;
     event.preventDefault();
     // Pointer editing must not leave a keyboard focus ring behind.
@@ -51,7 +56,7 @@ export function bindKnob(knob, range, onGesture = () => {}) {
     knob.classList.add('dragging');
     onGesture(event);
   });
-  knob.addEventListener('pointermove', event => {
+  listen(knob, 'pointermove', event => {
     if (!drag || event.pointerId !== drag.pointerId) return;
     event.preventDefault();
     const sensitivity = (max - min) / (event.shiftKey ? 2000 : 200);
@@ -59,12 +64,12 @@ export function bindKnob(knob, range, onGesture = () => {}) {
     drag.y = event.clientY;
     setValue(drag.value, event);
   });
-  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) knob.addEventListener(type, endDrag);
-  knob.addEventListener('blur', () => endDrag());
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) listen(knob, type, endDrag);
+  listen(knob, 'blur', () => endDrag());
   const doc = knob.ownerDocument;
-  doc.defaultView.addEventListener('blur', () => endDrag());
-  doc.addEventListener('visibilitychange', () => { if (doc.hidden) endDrag(); });
-  knob.addEventListener('keydown', event => {
+  listen(doc.defaultView, 'blur', () => endDrag());
+  listen(doc, 'visibilitychange', () => { if (doc.hidden) endDrag(); });
+  listen(knob, 'keydown', event => {
     const direction = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[event.key];
     let value = Number(range.value);
     if (direction) value += direction * step * (event.shiftKey ? 1 : 10);
@@ -78,4 +83,5 @@ export function bindKnob(knob, range, onGesture = () => {}) {
     endDrag();
     setValue(value, event);
   });
+  return () => { endDrag(); listeners.splice(0).forEach(remove => remove()); };
 }

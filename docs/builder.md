@@ -317,7 +317,70 @@ npm run dev        # http://127.0.0.1:8918/
 npm run test:web
 ```
 
-Open `http://127.0.0.1:8918/#preview/machines` to browse and audition the machine
+The website root is the landing page. Its header is the OP–XY screen's header
+bar: eight blocks stepping through the screen's greys, with **source** and
+**os builder** on the lightest two. The hero's **go to os builder** opens `install.html`,
+which retains the browser check and risk acknowledgement. Before its last
+**go to os builder**, the landing page lists the install steps, the browsers it
+needs and the risk. On a phone or tablet, which can't run the installer, the
+hero's button is **explore machines** instead, with a note that installing needs
+a desktop browser. The landing page
+randomly features up to four machines with custom artwork from the configured
+collection: one in the spotlight and three as cards. The spotlight picks one of
+the featured machines listed in `FEATURED` in `builder/showcase.mjs` that the collection has
+with a synth or drum browser preview; without one, it picks any such machine.
+The cards can also show static artwork. The shuffle button picks three other
+cards; the spotlight stays as it is.
+
+**see all machines** opens `machines.html`, which lists every machine with the
+same card, sorted by name, six to a page in three columns
+(`machines.html?page=2`), sized so a page fits one laptop screen. On both
+pages, clicking a machine's screen, the spotlight's or a card's, opens that
+machine's player in a dialog. A
+machine the browser can't play (an effect, sample engine or note player) is
+marked **Screen preview** on its card; its dialog shows the screen alone, with
+the machine's description and **Go to OS builder**, where it can be chosen to
+hear it on the OP–XY.
+
+The landing page's spotlight is the machine's screen, larger than a card's,
+beside the introduction, with its name and author below it. It plays a silent,
+looping demo of the machine's animations that the visitor only watches: a
+melody, chords, then an arpeggio while each of its first four controls sweeps up
+and down in turn, then a rest. The demo pauses while the screen is out of view,
+the page is hidden or a preview is open, and a visitor who asks for reduced
+motion sees the still screen instead. Clicking it opens the machine's preview.
+
+In the preview dialog the player is the machine's screen with the OP–XY's
+encoders and keyboard drawn below it, and a line below them says how to play
+once the machine can be played. The encoder last pointed at, focused or turned
+has its control's name and value repeated at the end of the caption row, larger
+than the screen's own header shows them.
+To try a machine, drag its four encoders up or down (Shift for fine control);
+clicking an encoder, as pressing it on the device, moves it to its other
+control or page. Press the drawn keys, F3–E5, or use the computer-keyboard keys
+A W S E D F T G Y H U J K for C4–C5. **Oct −**
+and **Oct +** (or Z and X) move every key an octave, up to three either way.
+Arrow keys adjust a focused encoder and Enter presses it; Space or Enter plays a
+focused key. A narrow player, on a phone, shows the screen at full width, then
+the encoders and one octave of the keyboard, F to E, drawn larger to tap; the
+octave buttons move it. Audio starts on a key press, with volume and **Stop
+sound** controls. **Polyphony**, on by default, lets held keys sound together, up to
+the machine's voices; turned off, the newest key plays alone. Escape, leaving
+the page or losing focus stops playback. The player's screen updates with the
+controls and notes; the cards' screens remain frozen snapshots. Auditions use
+the SDK preview gate, without device envelopes or effects, and require no
+device access.
+
+Both pages read the public `showcase.json`, which lists every machine's name,
+kind, author and description. Artwork and browser modules load from
+`showcase/<id>.json`, only for the machines a page shows. These files exclude
+firmware objects and stock content. Release builds derive them from the
+installer's verified kit.
+For landing-page styling without a kit, set `OPEN_XY_SHOWCASE` in `.env.local`
+to a JSON file containing a `machines` array of these public preview fields;
+this development-only override is ignored by builds.
+
+Open `http://127.0.0.1:8918/install.html#preview/machines` to browse and audition the machine
 collection without uploading an OS file. Append a machine ID, for example
 `#preview/machines/fm2op`, to open its details directly. Installation stays disabled;
 the **OS** button returns to the normal builder entry. A configured collection is
@@ -330,7 +393,7 @@ The extension picker has a direct preview at `#preview/extensions`, with no OS
 file required. Building remains disabled in preview mode.
 
 Installation screens have direct preview links, such as
-`http://127.0.0.1:8918/#preview/mac/transfer`, `#preview/mac/restart-com`
+`http://127.0.0.1:8918/install.html#preview/mac/transfer`, `#preview/mac/restart-com`
 and `#preview/mac/write-os`. The original-OS flow uses
 `#preview/source/mac/close-field-kit` and `#preview/source/mac/transfer`.
 Use `#preview/source/mac/missing-os` to preview the recovery side path.
