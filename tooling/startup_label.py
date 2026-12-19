@@ -34,7 +34,9 @@ def checked(version):
 
 def label(version):
     """The boot label's terminated text: the release and the stock OS it extends."""
-    return f'OPEN {checked(version)}-1.2.1'.encode('ascii') + b'\0'
+    from .local_platform import ACTIVE
+    prefix = 'DEV' if ACTIVE.get() else 'OPEN'
+    return f'{prefix} {checked(version)}-1.2.1'.encode('ascii') + b'\0'
 
 
 def generate(directory, version):

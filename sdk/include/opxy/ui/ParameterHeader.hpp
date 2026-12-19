@@ -9,6 +9,13 @@ public:
     explicit ParameterHeader(draw::PageHeader& state) : state_(state)
     {
     }
+#if defined(OPXY_SDK_V2)
+    template <class Frame, class... Args>
+    void draw(const ScreenInput& input, Frame& frame, const Args&... args) const
+    {
+        draw(opxy::detail::abi::ScreenAccess::snapshot(input), frame, args...);
+    }
+#endif
     template <class Id> void setCaption(Id id, const char* value)
     {
         const u32 slot = static_cast<u32>(id);

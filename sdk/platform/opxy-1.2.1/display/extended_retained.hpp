@@ -99,11 +99,11 @@ template <class Frame> struct ExtendedRetained {
         PathNode* node = o->nodes[i];
         if (!node || !o->base.svg) return;
         bool changed = false;
-        if (mode != draw::rgba_fill && rgba_detail::unique(o->nodes, node_count, i, false)) {
+        if (mode != draw::Paint::rgba_fill && rgba_detail::unique(o->nodes, node_count, i, false)) {
             const Vector& v = o->base.svg->strokes;
             changed = rgba_detail::set_color(v.begin, v.end, v.capacity, 20, node->stroke, color);
         }
-        if (mode != draw::rgba_stroke && static_cast<__INT16_TYPE__>(node->fill) > 0 &&
+        if (mode != draw::Paint::rgba_stroke && static_cast<__INT16_TYPE__>(node->fill) > 0 &&
             rgba_detail::unique(o->nodes, node_count, i, true)) {
             const Vector& v = o->base.svg->fills;
             changed = rgba_detail::set_color(v.begin, v.end, v.capacity, 4, node->fill, color) || changed;
@@ -114,10 +114,10 @@ template <class Frame> struct ExtendedRetained {
     static void apply_node(Object* o, const Frame& frame, u32 i) {
         const typename Frame::node_type& node = frame.nodes[i];
         if (!o->nodes[i]) return;
-        reinterpret_cast<u8*>(o->nodes[i])[visibility_byte] = node.paint == draw::hidden ? 0 : o->authored_visibility[i];
-        if (node.paint == draw::hidden) return;
-        if (Frame::rgba && node.paint >= draw::rgba_stroke) apply_rgba(o, i, node.shade, node.paint);
-        else if (node.paint != draw::keep) paint(o->nodes[i], o->palette[node.shade], node.paint == draw::fill_and_stroke);
+        reinterpret_cast<u8*>(o->nodes[i])[visibility_byte] = node.paint == draw::Paint::hidden ? 0 : o->authored_visibility[i];
+        if (node.paint == draw::Paint::hidden) return;
+        if (Frame::rgba && node.paint >= draw::Paint::rgba_stroke) apply_rgba(o, i, node.shade, node.paint);
+        else if (node.paint != draw::Paint::keep) paint(o->nodes[i], o->palette[node.shade], node.paint == draw::Paint::fill_and_stroke);
         const draw::Matrix m = draw::matrix(node);
         const u32 at[6] = {0, 1, 3, 4, 6, 7};
         const i32 value[6] = {m.a, m.b, m.c, m.d, m.x, m.y};

@@ -97,10 +97,22 @@ def screen_bytes(m):
     return 76 + 4 * words
 
 
+def screen_arguments(machine, definition, kind, raw):
+    """Only the callback sees a kind-specific view. Renderers keep the ABI 7 snapshot."""
+    if getattr(machine, 'sdk', (1,))[0] != 2:
+        return dict(HISTORY='', RESET_HISTORY='', SCREEN=raw)
+    target = {'synth': 'Synth', 'drum': 'Kit', 'effect': 'Effect', 'sample': 'Sample', 'player': 'Player'}[kind]
+    flags = display_extension(definition)
+    return dict(HISTORY='namespace { opxy::detail::abi::ScreenHistory screen_history; }\n',
+                RESET_HISTORY='screen_history = {}; ',
+                SCREEN=f'opxy::detail::abi::screen<opxy::{target}ScreenInput, {flags}>({raw}, screen_history)')
+
+
 def generate_display(directory, *, machine=None, definition=None, kind="synth", namespace=None, symbol_prefix=None, binding_namespace="binding"):
     """Same authored display callback for host, WebAssembly and native wrappers."""
     if definition is None:
         definition, assignment = machine.definition, stock_identity(machine)
+        kind = getattr(machine, 'kind', kind)
     else:
         validate_definition(definition, kind)
         assignment = {'symbol_prefix': 'local_preview'}
@@ -108,7 +120,7 @@ def generate_display(directory, *, machine=None, definition=None, kind="synth", 
     display = definition['resources']['display']
     if extended_display(display):
         effect = (machine.kind if machine is not None else kind) == 'effect'
-        return generate_extended_display(Path(directory), definition, namespace, prefix, effect)
+        return generate_extended_display(Path(directory), definition, namespace, prefix, effect, machine, kind)
     layout = drawing_layout(display)
     frame = 'opxy::draw::Frame<{PATHS}, {POINTS}, {NODES}, {TEXTS}, {PALETTE}>'.format(**layout)
     header = render('display_binding',
@@ -118,6 +130,7 @@ def generate_display(directory, *, machine=None, definition=None, kind="synth", 
         STATEALIGNMENT=display['stateAlignment'],
         PREFIX=prefix) + '\n'
     source = render('display_body',
+        **screen_arguments(machine, definition, kind, '*input'),
         FRAME_BYTES=layout['FRAME_BYTES'],
         PATH_BYTES=layout['PATH_BYTES'],
         FRAME_NODES_AT=layout['FRAME_NODES_AT'],
@@ -132,7 +145,7 @@ def generate_display(directory, *, machine=None, definition=None, kind="synth", 
     (directory / 'display_binding.cpp').write_text(source, encoding='utf-8', newline='\n')
 
 
-def generate_extended_display(directory, definition, namespace, prefix, effect=False):
+def generate_extended_display(directory, definition, namespace, prefix, effect=False, machine=None, kind="synth"):
     """An extended display's binding (docs/display.md#extended-drawing): its frame and input
     types, and the audio and encoder snapshots the renderer gives its input."""
     display = definition['resources']['display']
@@ -151,6 +164,7 @@ def generate_extended_display(directory, definition, namespace, prefix, effect=F
               if display.get('glyphs') else '')
     member = 'commands' if display.get('quadratic') else 'points'
     source = render('extended_body',
+        **screen_arguments(machine, definition, kind, '*input'),
         FRAME_BYTES=layout['FRAME_BYTES'],
         PATH_BYTES=layout['PATH_BYTES'],
         NODE_BYTES=layout['NODE_BYTES'],

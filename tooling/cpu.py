@@ -16,6 +16,7 @@ device than here, and pipeline stalls add cycles to instructions.
 """
 import os
 from pathlib import Path
+from . import local_platform
 import subprocess
 
 from .definitions import shift_field, shift_q31, shift_words, synth_shift
@@ -243,7 +244,7 @@ def block_cost(m, host_cxx, scratch):
     (folder / 'bench.cpp').write_text(source, encoding='utf-8')
     binary = folder / ('bench.exe' if os.name == 'nt' else 'bench')
     from .parameters import paths
-    includes = [ROOT / 'sdk/include', *paths(folder, m.definition, m.kind), m.root, *(m.root / extra for extra in m.includes)]
+    includes = [ROOT / 'sdk/include', *local_platform.headers(m.root), *paths(folder, m.definition, m.kind), m.root, *(m.root / extra for extra in m.includes)]
     from . import machine_modules
     command = [host_cxx, PORTABLE_STD, '-O2', *machine_modules.flags(m), *('-I' + str(path) for path in includes),
                *map(str, machine_modules.sources(m)),

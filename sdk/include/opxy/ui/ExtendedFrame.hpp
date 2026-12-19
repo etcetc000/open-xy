@@ -11,6 +11,9 @@ namespace draw {
 // An affine node carries a whole 2 x 3 matrix, Q10, as SVG matrix(a,b,c,d,x,y):
 // non-uniform scale, shear and reflection. With rgba, shade is a packed colour
 // (color()); with a palette, a palette entry as for Node.
+#if defined(OPXY_SDK_V2)
+inline namespace v2 {
+#endif
 struct AffineNode {
     i32 a, b, c, d, x, y;
     u32 shade;
@@ -21,7 +24,11 @@ struct Matrix {
 };
 // A quadratic path is a command stream: a move, then lines and quadratic
 // curves; the first count of its reserved commands are drawn.
+#if defined(OPXY_SDK_V2)
+enum class PathVerb : u32 {
+#else
 enum PathVerb : u32 {
+#endif
     move_to = 1,
     line_to = 2,
     quadratic_to = 3,
@@ -151,5 +158,29 @@ template <class Base, u32 Instances, u32 Definitions, u32 Start> struct GlyphFra
     char header[page_controls][header_capacity];
     u32 glyphs[Instances];
 };
+#if defined(OPXY_SDK_V2)
+} // namespace v2
+#else
+// Keep original linkage for frozen v1 objects, including machine-owned display helpers.
+inline namespace v1 {
+using opxy::draw::AffineNode;
+using opxy::draw::Matrix;
+using opxy::draw::PathVerb;
+using opxy::draw::QuadraticCommand;
+using opxy::draw::QuadraticPath;
+using opxy::draw::CountedPath;
+using opxy::draw::PathStorage;
+using opxy::draw::NodeKind;
+using opxy::draw::ExtendedFrame;
+using opxy::draw::AffineFrame;
+using opxy::draw::CubicFrame;
+using opxy::draw::AffineCubicFrame;
+using opxy::draw::AffineQuadraticFrame;
+using opxy::draw::AffineCountedFrame;
+using opxy::draw::LargeFrame;
+using opxy::draw::RgbaFrame;
+using opxy::draw::GlyphFrame;
+} // namespace v1
+#endif
 } // namespace draw
 } // namespace opxy

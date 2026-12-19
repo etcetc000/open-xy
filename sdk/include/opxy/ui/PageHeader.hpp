@@ -75,7 +75,7 @@ static inline void page_header(PageHeader& state, const Input& input, F& frame,
     const i32 p = state.position;
     const u32 bright = p >= unit / 2 ? 1 : 0;
     for (u32 i = 0; i < page_header_nodes; ++i) {
-        place(frame, first_node + i, i * 60 * unit, 18 * p, unit, 0, keep);
+        place(frame, first_node + i, i * 60 * unit, 18 * p, unit, 0, Paint::keep);
     }
     for (u32 row = 0; row < 2; ++row) {
         const i32 title_y =
@@ -131,5 +131,14 @@ page_header(PageHeader& state, const Input& input, F& frame, const char* const (
     }
     page_header(state, row_input, frame, shift_titles, shift_values, first_node);
 }
+#if defined(OPXY_SDK_V2)
+/// @brief Draw a two-row header from a typed screen snapshot.
+template <class F, class... Args>
+static inline void page_header(PageHeader& state, const ScreenInput& input, F& frame,
+                               const Args&... args)
+{
+    page_header(state, opxy::detail::abi::ScreenAccess::snapshot(input), frame, args...);
+}
+#endif
 } // namespace draw
 } // namespace opxy

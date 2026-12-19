@@ -75,7 +75,11 @@ template <class Machine> struct PlayerDrawing {
         platform::amp_envelope(track, input.amp);
         input.reduced_motion = 0;
         // Shift as Controls.shift has it; the shift row's values are in Controls.
+#if defined(OPXY_SDK_V2)
+        input.shift = controls.isShiftHeld();
+#else
         input.shift = controls.shift;
+#endif
         for (u32 i = 0; i < 4; ++i) input.choices[i] = 0;
         input.model = 0;
         input.pan = input.level = 0;

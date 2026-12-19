@@ -27,7 +27,8 @@ def idle_values(m, drum, idle, output_frames='opxy::block_frames', voice_of_held
     # settled() is SDK 1.22 API (machines.IDLE_SDK): a machine declaring an older SDK is
     # never asked, whatever its namespace happens to define.
     from ..machines import IDLE_SDK, SDK_VERSION
-    asked = getattr(m, 'sdk', SDK_VERSION) >= IDLE_SDK
+    version = getattr(m, 'sdk', SDK_VERSION)
+    asked = version >= IDLE_SDK and (version[0] == 1 or 'settled' in m.experimental)
     settles = 'sdk_settles::has<Voice, Shared>::value' if asked else 'false'
     if not asked:
         # Not even instantiated: the engine's own settled, whatever it returns, is never named.

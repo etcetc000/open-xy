@@ -227,7 +227,12 @@ def controls_defines(m):
     stateExtraBytes (adapters.player_state_extra, SDK 1.44); Controls.note_source for one declaring
     noteSource and Plan.offset for one declaring tonePitch (adapters.player_note_source,
     player_tone_pitch, SDK 1.46); none otherwise."""
-    return (((PLAYER_INSTRUMENT_DEFINE,) if player_instrument(m) else ()) +
+    contract = ()
+    if getattr(m, 'sdk', (1,))[0] == 2:
+        features = (int(player_instrument(m)) | (bool(player_buttons(m)) << 1) |
+                    (bool(player_turns(m)) << 2) | (bool(player_note_source(m)) << 3))
+        contract = ('-DOPXY_SDK_V2=1', f'-DOPXY_PLAYER_FEATURES={features}')
+    return contract + (((PLAYER_INSTRUMENT_DEFINE,) if player_instrument(m) else ()) +
             ((PLAYER_BUTTONS_DEFINE,) if player_buttons(m) else ()) +
             ((PLAYER_TURNS_DEFINE,) if player_turns(m) else ()) +
             ((PLAYER_NOTE_SOURCE_DEFINE,) if player_note_source(m) else ()) +
@@ -242,7 +247,8 @@ def own_unit_defines(m):
     lifecycle = tuple(PLAYER_LIFECYCLE_DEFINES[k] % len(shift_parameters(m.definition)) if k == 'saveShift'
                       else PLAYER_LIFECYCLE_DEFINES[k] for k in player_lifecycle(m))
     # A lifecycle player's step(State&) (SDK 1.42) runs once per sequencer step.
-    if PLAYER_LIFECYCLE_DEFINES['lifecycle'] in lifecycle and m.sdk >= PLAYER_TIMED_STEP_SDK:
+    if (PLAYER_LIFECYCLE_DEFINES['lifecycle'] in lifecycle and m.sdk >= PLAYER_TIMED_STEP_SDK
+            and (m.sdk[0] == 1 or 'step' in m.experimental)):
         lifecycle += ('-DOPXY_PLAYER_TIMED_STEP=1',)
     # projectState (SDK 1.41): its adapter marks each change of State for the project save.
     saved = ('-DOPXY_PLAYER_PROJECT_STATE=1',) if player_project_state(m) else ()
@@ -317,6 +323,9 @@ def plan(machines, profile=None):
     services = active_services(profile or config(), service_users(machines))
     units += sdk_plan(services, [h for h in UNIT_HEADERS.values() if includes_header(machines, h)],
                       linked_extensions(machines), master_shared(machines))
+    from ..local_platform import ACTIVE
+    if stage := ACTIVE.get():
+        units += [(f'sdk/{step}.o', None, step) for step in stage.units]
     names = [name for name, _m, _step in units]
     require(len(names) == len(set(names)), 'Duplicate object name')
     return units
@@ -527,6 +536,14 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
     extension_defines = tuple(defines) + (() if input_features else ('-DOPXY_PLAIN_EXTENSIONS',))
 
     def source(folder, step):
+        from .. import local_platform
+        stage = local_platform.ACTIVE.get()
+        if stage and step in stage.units:
+            path, item = stage.units[step]
+            if path.suffix == '.s':
+                return 'as', str(path)
+            return 'cxx', str(path), includes() + stage.paths(item), defines
+
         def cxx(path):
             return 'cxx', str(path), includes(), defines
         if split and step in SPLIT_UNITS:
@@ -554,7 +571,10 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
         if step.startswith('extension:'):
             chosen = step.removeprefix('extension:')
             extension = next(e for e in extensions_of(machines) if e.id == chosen)
-            return ('cxx', str(extensions.generate_extension(folder, extension)), includes() + [str(extension.root)],
+            extra = [str(p) for p in local_platform.headers(extension.root)]
+            if extension.prototype:
+                extra = stage.paths(next(item for item in stage.items if item.name == chosen))
+            return ('cxx', str(extensions.generate_extension(folder, extension)), includes() + [str(extension.root), *extra],
                     () if input_features else ('-DOPXY_PLAIN_EXTENSIONS',))
         if step == 'master_filter_collection':
             return cxx(extensions.generate_master_collection(folder, extensions_of(machines)))
@@ -590,7 +610,7 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
         if step == 'output_slack' and LATE_BLOCKS in services:
             return 'cxx', TEMPLATES + 'runtime/output_slack.cpp', includes(), (*defines, LATE_BLOCKS_DEFINE)
         if step == 'player_project' and project_state_sizes(machines):
-            return 'cxx', TEMPLATES + 'player/player_project.cpp', includes(), (*defines, *project_state_sizes(machines))
+            return 'cxx', TEMPLATES + 'player/lifecycle/player_project.cpp', includes(), (*defines, *project_state_sizes(machines))
         if step == 'l2_loader' and data:
             return 'cxx', str(l2_data_unit(folder, machines)), includes(), (
                 *defines, L2_WIDE_DEFINE, *((L2_PLACEMENT_DEFINE,) if mix else ()), *data)
@@ -609,6 +629,9 @@ def build_sdk_unit(gcc, tools, how, obj, assembler_flags=()):
     """Compile or assemble one SDK unit into `obj` as sdk_unit_source says (`assembler_flags`: an assembly
     unit's, HOT_CODE_ASM in a collection offering hot_code)."""
     from . import compile_cxx, execute
+    from ..local_platform import ACTIVE
+    if stage := ACTIVE.get():
+        how = stage.compile_input(how)
     if how[0] == 'as':
         return execute([tools['as'], '-mcpu=bf707', *assembler_flags, '-I', ROOT, *(how[2] if len(how) > 2 else ()),
                         '-o', obj, ROOT / how[1]])

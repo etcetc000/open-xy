@@ -20,13 +20,13 @@ static_assert(sizeof(Frame) == @FRAME_BYTES@ &&
               __builtin_offsetof(opxy::draw::Node, paint) == 24 &&
               __builtin_offsetof(opxy::draw::Text, chars) == 12,
               "Drawing frame layout differs from the declared display");
-extern "C" void @PREFIX@_display_reset(opxy::binding::DisplayState* state, Frame* frame) {
-    @NAMESPACE@::display_reset(*state);
+@HISTORY@extern "C" void @PREFIX@_display_reset(opxy::binding::DisplayState* state, Frame* frame) {
+    @RESET_HISTORY@@NAMESPACE@::display_reset(*state);
     for (opxy::u32 i = 0; i < Frame::path_count; ++i) frame->paths[i].key = 0;
 }
 extern "C" void @PREFIX@_display_render(opxy::binding::DisplayState* state,
                                        const opxy::draw::Input* input, Frame* frame) {
-    @NAMESPACE@::display(*state, *input, *frame);
+    @NAMESPACE@::display(*state, @SCREEN@, *frame);
 }
 extern "C" unsigned @PREFIX@_display_validate(const Frame* frame) {
     return opxy::draw::valid(*frame);

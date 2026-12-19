@@ -32,7 +32,7 @@ const opxy::platform::Player* @PREFIX@_player() __asm__("@PREFIX@_player");
 extern const char @PREFIX@_player_id[] __asm__("@PREFIX@_player_id");
 @PAGE_DECLARATIONS@
 }
-#if OPXY_PLAYER_BUTTONS || OPXY_PLAYER_TURNS || OPXY_PLAYER_NOTE_SOURCE
+#if defined(OPXY_SDK_V2) || OPXY_PLAYER_BUTTONS || OPXY_PLAYER_TURNS || OPXY_PLAYER_NOTE_SOURCE
 #define OPXY_PLAYER_BASE_CONTROLS(object) opxy::platform::controls_with_presses(object)
 #else
 #define OPXY_PLAYER_BASE_CONTROLS(object) opxy::platform::player_controls(object)
@@ -205,7 +205,11 @@ void apply_updates(void* object) {
     const u32 events = opxy::platform::player_turns(object)->events;
 #endif
     auto controls = OPXY_PLAYER_CONTROLS(object);
+#if defined(OPXY_SDK_V2)
+    opxy::player::Update change{};
+#else
     opxy::player::Update change;
+#endif
     for (u32 i = 0; i < 8; ++i) {
 #if OPXY_PLAYER_TONE_PITCH
         no_offsets(change.plan);
@@ -220,7 +224,13 @@ void apply_updates(void* object) {
         }
 #endif
         if (!more) break;
+#if defined(OPXY_SDK_V2)
+        const opxy::player::v1::Update wire{change.root, static_cast<opxy::player::v1::UpdateMode>(change.mode),
+                                            change.plan};
+        OPXY_PLAYER_UPDATE(object, wire);
+#else
         OPXY_PLAYER_UPDATE(object, change);
+#endif
     }
 #if OPXY_PLAYER_CONTROL_UPDATES
     note_read(object, controls);
@@ -255,7 +265,7 @@ static u32 press(void* object, u32 note, u32, u32, u32 velocity) {
 #if OPXY_PLAYER_NOTE_SOURCE
     // noteSource: where this note came from, as the service's stub found it in stock's note start.
     auto controls = OPXY_PLAYER_CONTROLS(object);
-    controls.note_source = opxy::platform::sdk_player_note_source;
+    controls.note_source = static_cast<decltype(controls.note_source)>(opxy::platform::sdk_player_note_source);
 #else
     const auto controls = OPXY_PLAYER_CONTROLS(object);
 #endif

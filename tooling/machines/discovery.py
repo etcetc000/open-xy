@@ -137,6 +137,8 @@ def machine_at(root, identity=None):
     require(path.is_file() and path.resolve() == path.absolute() and root.resolve() == root,
             'Unknown or redirected machine: ' + str(identity or root))
     value = json.loads(path.read_text(encoding='utf-8'))
+    from ..local_platform import declarations
+    declarations(root, value)
     if identity is None:
         source = root / 'definition.json'
         try:
@@ -146,7 +148,7 @@ def machine_at(root, identity=None):
         identity = named.get('id') if isinstance(named, dict) else None
         stock_name(identity)
     require(isinstance(value, dict) and value.get('schema') == 1 and
-            set(value) <= FIELDS,
+            set(value) <= FIELDS | {'platformExtensions'},
             'Unexpected machine.json fields: ' + identity)
     version = sdk_version(value.get('sdk'))
     kind = value.get('kind')
@@ -183,8 +185,10 @@ def machine_at(root, identity=None):
             'A note player defining running(const State&) declares resources.lifecycle (SDK %d.%d)' % PLAYER_LIFECYCLE_SDK)
     # step() (SDK 1.42) runs only in its one form, only with lifecycle; before 1.42 the SDK never calls
     # it, so a player's own step is its own business there.
-    if kind == 'player' and version >= PLAYER_TIMED_STEP_SDK:
-        check_player_steps(root, definition['id'], definition['resources'].get('lifecycle', 0) == 1)
+    timed_step = (kind == 'player' and version >= PLAYER_TIMED_STEP_SDK and
+                  check_player_steps(root, definition['id'], definition['resources'].get('lifecycle', 0) == 1))
+    from .features import machine_features
+    experimental = machine_features(value, version, definition, timed_step)
     # A player's Shift buttons (SDK 1.39): the declaration itself.
     if kind == 'player' and 'shiftButtons' in definition['resources']:
         require_sdk(version, PLAYER_BUTTONS_SDK, "A note player's Shift buttons (shiftButtons)")
@@ -311,6 +315,8 @@ def machine_at(root, identity=None):
     # a stock page, and other players the SDK's dot page.
     drawn = kind in ('synth', 'drum') or 'display' in definition['resources']
     display = 'drawing' if drawn else 'player' if kind == 'player' else 'stock'
+    if version[0] == 2 and display == 'player':
+        require(definition.get('schema') == 2, 'SDK 2.x player captions require schema 2 descriptors')
     if kind == 'effect' and display == 'drawing':
         require_sdk(version, (1, 7), "An effect's own page (resources.display)")
     if kind == 'player' and display == 'drawing':
@@ -414,7 +420,7 @@ def machine_at(root, identity=None):
                    identity=requested, preset_defaults=defaults,
                    root=root, icon=icon, dry_parameter=dry_parameter, dry_level=dry_level, presets=presets, samples=samples,
                    grayscale=grayscale, grayscale_include=grayscale_include, native=native, sdk=version,
-                   title=title, modules=modules)
+                   title=title, modules=modules, experimental=experimental)
     if grayscale:
         from ..native import validate_panel
         validate_panel(result)

@@ -14,6 +14,31 @@ The [first-machine walkthrough](first-machine.md) creates a standalone synth
 and previews it without native integration. SDK adapters own allocation,
 C linkage and stock registration.
 
+## Choosing an SDK contract
+
+The machine manifest selects the C++ contract independently of the definition schema.
+A version such as `1.47` keeps the original headers, callback signatures and optional
+player fields. The beta accepts `"sdk": "^2.0"` or `"sdk": ">=2.0 <3"` for the
+v2 contract. Both kinds of unit can link in one image. Use the ordinary public include
+paths. The SDK supplies the right defines for each compilation.
+
+In v2 the display callback receives a borrowed `opxy::SynthScreenInput`,
+`KitScreenInput`, `SampleScreenInput`, `EffectScreenInput` or `PlayerScreenInput`.
+The shared `ScreenInput` exposes `track()`, `noteStarted()`, `normalized(id)`,
+`ampEnvelope()`, `isShiftHeld()` and the `audio`, `encoders` and `levels` members.
+The first frame after reset or a track change establishes a baseline. Use the typed
+`track_control::Input` and `track_control::Overlay` for control callbacks. Use
+scoped paint, path, preparation, instrument, note source and update enumerators.
+The old segments and master filter headers remain available to v1 only.
+
+Features move from experimental through stable and deprecated to removed.
+Opt in by listing only the names you use in the manifest, for example
+`"experimental": ["romFloat"]`. Experimental APIs may change without a major
+version bump. The v2 machine names are `romFloat`, `hidePages`, `step`,
+`globalState`, `ampEnvelope` (the kit resource) and `settled`. Extensions use
+`usbHost`. For kit editing use `modelEdit` in place of `parameterEdit`.
+See [player lifecycle](player-lifecycle.md) and [local prototypes](extensions.md#local-platform-extensions).
+
 ## Platform rules
 
 These come from the stock firmware, not from SDK convention. Breaking one
@@ -2947,6 +2972,8 @@ which copies them and reads a published byte per track, and each GUI frame asks
 stock for eight tracks' engines; neither is timed on a device ([firmware](abi-1.2.1.md#players-track-instrument)).
 
 ### A player's lifecycle (SDK 1.38)
+
+For the v2 contract see [Player lifecycle](player-lifecycle.md).
 
 Three options in `resources`, each 0 or 1, for a note player only; the keys
 themselves, even as 0, need `"sdk": "1.38"` or later. A player declaring one

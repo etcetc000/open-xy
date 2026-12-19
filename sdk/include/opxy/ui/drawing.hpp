@@ -54,7 +54,7 @@ static inline void place(F& frame, u32 node, i32 x, i32 y, i32 scale, u32 shade,
 // Positive unit scale avoids singular matrices in the stock renderer.
 template <class F> static inline void hide(F& frame, u32 node)
 {
-    place(frame, node, hidden_x * unit, hidden_y * unit, unit, 0, keep);
+    place(frame, node, hidden_x * unit, hidden_y * unit, unit, 0, Paint::keep);
 }
 // Paints a node without moving it.
 template <class F> static inline void shade(F& frame, u32 node, u32 shade, Paint paint)
@@ -113,7 +113,7 @@ namespace extended_helpers {
 template <class F> static inline void conceal(F& frame, u32 index)
 {
     if (index < F::node_count) {
-        frame.nodes[index].paint = hidden;
+        frame.nodes[index].paint = Paint::hidden;
         frame.nodes[index].shade = 0;
     }
 }
@@ -130,7 +130,7 @@ static inline u32 color(u8 red, u8 green, u8 blue, u8 alpha = 255)
     return u32(red) | u32(green) << 8 | u32(blue) << 16 | u32(alpha) << 24;
 }
 template <class F>
-static inline void rgba(F& frame, u32 index, u32 packed, Paint paint = rgba_stroke)
+static inline void rgba(F& frame, u32 index, u32 packed, Paint paint = Paint::rgba_stroke)
 {
     if (index < F::node_count) {
         frame.nodes[index].shade = packed;
@@ -149,7 +149,7 @@ static inline Matrix matrix(const AffineNode& node)
     return m;
 }
 template <class F>
-static inline void affine(F& frame, u32 index, Matrix value, u32 shade = 0, Paint paint = keep)
+static inline void affine(F& frame, u32 index, Matrix value, u32 shade = 0, Paint paint = Paint::keep)
 {
     if (index >= F::node_count) {
         return;

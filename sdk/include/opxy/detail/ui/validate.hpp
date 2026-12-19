@@ -44,7 +44,7 @@ template <class F> static inline bool valid(const F& frame)
     for (u32 i = 0; i < F::node_count; ++i) {
         const Node& node = frame.nodes[i];
         if (!placement(node.x, node.y, node.scale) || !rotation_valid(node.cos, node.sin) ||
-            node.shade >= F::palette_count || node.paint > fill_and_stroke) {
+            node.shade >= F::palette_count || node.paint > Paint::fill_and_stroke) {
             return false;
         }
     }
@@ -100,12 +100,12 @@ template <u32 Commands> static inline bool path_valid(const QuadraticPath<Comman
     }
     for (u32 i = 0; i < path.count; ++i) {
         const QuadraticCommand& command = path.commands[i];
-        if ((i == 0 ? command.kind != move_to
-                    : command.kind != line_to && command.kind != quadratic_to) ||
+        if ((i == 0 ? command.kind != PathVerb::move_to
+                    : command.kind != PathVerb::line_to && command.kind != PathVerb::quadratic_to) ||
             !point_valid(command.end, extended_extent)) {
             return false;
         }
-        if (command.kind == quadratic_to && !point_valid(command.control, extended_extent)) {
+        if (command.kind == PathVerb::quadratic_to && !point_valid(command.control, extended_extent)) {
             return false;
         }
     }
@@ -147,18 +147,18 @@ template <class F> static inline bool extended_valid(const F& frame)
         if (!node_valid(node)) {
             return false;
         }
-        if (node.paint == hidden) {
+        if (node.paint == Paint::hidden) {
             if (node.shade != 0) {
                 return false;
             }
         } else if (F::rgba) {
-            if (node.paint == keep ? node.shade != 0
-                                   : node.paint < rgba_stroke || node.paint > rgba_fill) {
+            if (node.paint == Paint::keep ? node.shade != 0
+                                   : node.paint < Paint::rgba_stroke || node.paint > Paint::rgba_fill) {
                 return false;
             }
-        } else if (node.paint > fill_and_stroke ||
+        } else if (node.paint > Paint::fill_and_stroke ||
                    (F::palette_count ? node.shade >= F::palette_count
-                                     : node.paint != keep || node.shade != 0)) {
+                                     : node.paint != Paint::keep || node.shade != 0)) {
             return false;
         }
     }

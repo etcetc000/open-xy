@@ -20,10 +20,17 @@ TRACE = re.compile(r'^(\.+) (.+)$')
 DISPLAY = ('opxy_sample_overview', 'opxy_synth_shift', 'sdk_control_copies', 'sdk_control_display')
 
 
-def warn_qualified(source, name):
+def violation(message, strict):
+    require(not strict, message)
+    print('warning: ' + message, file=sys.stderr)
+
+
+def warn_qualified(source, name, strict=False):
     code = re.sub(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"', '', source, flags=re.S)
+    if strict and re.search(r'^\s*#\s*include\s*[<"]opxy/(?:detail/|v1/|extension/|(?:[^>"]*/)?(?:segments|master_filter)\.hpp)', source, re.M):
+        violation(f'{name} includes a private or v1-only SDK header', strict)
     if INTERNAL_NAMES.search(code):
-        print(f'warning: {name} names an SDK implementation namespace', file=sys.stderr)
+        violation(f'{name} names an SDK implementation namespace', strict)
 
 
 def public_header(path):
@@ -34,7 +41,7 @@ def public_header(path):
             not ((len(parts) == 1 or parts[0] == 'v1') and path.stem in EXTENSIONS))
 
 
-def check_edges(trace, source, root, generated=(), compiler_headers=None):
+def check_edges(trace, source, root, generated=(), compiler_headers=None, *, strict=False):
     """Generated adapters may include platform headers, even before including a machine .cpp."""
     root = Path(root).resolve()
     source = Path(source).resolve()
@@ -51,13 +58,20 @@ def check_edges(trace, source, root, generated=(), compiler_headers=None):
         path = (source.parent / match[2]).resolve()
         parent = stack[-1]
         stack.append(path)
+        from . import local_platform
+        if parent.is_relative_to(root) and local_platform.private_source(path):
+            require(any(path.is_relative_to(folder) for folder in local_platform.headers(root)),
+                    f'{parent} cannot include private prototype code')
         if not parent.is_relative_to(root) or path.is_relative_to(root):
             continue
         if compiler_headers and path.is_relative_to(compiler_headers):
             continue
-        if public_header(path) or path.is_relative_to(FREESTANDING) or path in generated:
+        public = public_header(path)
+        if strict and (path.is_relative_to(PUBLIC / 'v1') or path.name in ('segments.hpp', 'master_filter.hpp')):
+            public = False
+        if public or path.is_relative_to(FREESTANDING) or path in generated:
             continue
-        print(f'warning: {parent} includes {path} outside the public machine SDK', file=sys.stderr)
+        violation(f'{parent} includes {path} outside the public machine SDK', strict)
 
 
 @lru_cache(maxsize=1)

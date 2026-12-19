@@ -13,7 +13,16 @@ struct SampleAnalysis {
     u32 word_count;
     u32 info;
 };
+#if defined(OPXY_SDK_V2)
+inline namespace v2 {
+#else
+inline namespace v1 {
+#endif
+#if defined(OPXY_SDK_V2)
+enum class PrepareStatus : u32 {
+#else
 enum PrepareStatus : u32 {
+#endif
     prepare_failed = 0,
     prepare_done = 1,
     prepare_running = 2,
@@ -25,4 +34,5 @@ enum PrepareStatus : u32 {
 //   PrepareStatus prepare_step(Preparation&, u32 frames, u32& cursor);
 //       processes at most `frames` source frames; cursor reports progress.
 //   bool prepared(const Preparation&, SampleAnalysis&);  // words is the storage
+} // inline namespace
 } // namespace opxy

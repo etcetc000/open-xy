@@ -192,7 +192,10 @@ def generate_control(directory, m):
     """A synth's track control callbacks behind C entry points, with its state."""
     control, namespace, p = track_control(m), m.definition['id'], m.prefix
     copies = 1 if control.get('unique') else 16  # a copy per track, aux tracks included
+    v2 = m.sdk[0] == 2
     source = render('track_control',
+        PREPARE='    opxy::track_control::Overlay writes{*overlay};\n' if v2 else '',
+        ARGUMENTS='opxy::track_control::Input{*input}, writes' if v2 else '*input, *overlay',
         NATIVE_NAME=m.native_name,
         NAMESPACE=namespace,
         STATEBYTES=control['stateBytes'],

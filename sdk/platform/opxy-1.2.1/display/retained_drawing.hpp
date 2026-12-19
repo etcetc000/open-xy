@@ -62,8 +62,8 @@ template <class Frame> struct RetainedDrawing {
     // Each node's matrix is its scale times its turn, at (x, y).
     static void apply_node(Object *o, const Frame &frame, u32 i) {
         const draw::Node &node = frame.nodes[i];
-        if (node.paint != draw::keep)
-            paint(o->nodes[i], o->palette[node.shade], node.paint == draw::fill_and_stroke);
+        if (node.paint != draw::Paint::keep)
+            paint(o->nodes[i], o->palette[node.shade], node.paint == draw::Paint::fill_and_stroke);
         if (!o->nodes[i])
             return;
         const i32 a = draw::floor_q10(node.scale * node.cos), b = draw::floor_q10(node.scale * node.sin);

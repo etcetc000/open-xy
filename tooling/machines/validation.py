@@ -410,13 +410,15 @@ def check_player_steps(root, namespace, lifecycle):
     a step of another form, or in another namespace (an unnamed one inside its own included),
     would never run, and is refused; and a player without lifecycle, which the SDK never steps,
     defines none."""
-    for scope, declaration in player_steps(root):
+    steps = player_steps(root)
+    for scope, declaration in steps:
         require(scope == (namespace,) and TIMED_STEP.fullmatch(declaration) is not None,
                 'A note player targeting SDK %d.%d names step at namespace scope only for its once-per-step '
                 'callback, exactly void step(State&) in namespace %s; the SDK would never call this one: %s'
                 % (*PLAYER_TIMED_STEP_SDK, namespace, declaration))
         require(lifecycle, 'A note player defining step(State&) declares resources.lifecycle (SDK %d.%d): '
                 'without it the SDK never calls step' % PLAYER_TIMED_STEP_SDK)
+    return bool(steps)
 
 
 # The device identity's reader by name: code that declares it itself, without the header.

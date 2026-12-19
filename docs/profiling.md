@@ -428,3 +428,28 @@ The other loops insert a dependent utility call, including any seed or input
 conversion, between the addition and the store. The difference includes
 changes to the generated loop and measurement quantization. Use the actual
 machine sweep to assess a port.
+
+## Comparing physical CPU captures
+
+For a regression comparison, use the same CPU extension, L2 loader, ordered
+collection, profiler options, collector and sweep on both builds. Add
+`--drum-probe kit_id:0:64` to both profiling builds to measure model 0 at
+level 64 with full polyphony, once with M3 off and again with the ladder
+filter. Repeat for other zero-based model numbers at 0, 64 or 127.
+
+```text
+python -m tooling.cpu_compare --baseline BEFORE --candidate AFTER --baseline-capture BEFORE_CAPTURE --candidate-capture AFTER_CAPTURE --mean-limit 0.25 --peak-limit 1 --out comparison.json
+```
+
+Each capture argument names a complete hardware `capture.json` and can repeat.
+The example limits are percentage points of the block budget. Choose them
+before running the comparison. The report uses the median mean and largest
+observed peak per workload. A nonzero exit signals a review threshold, deadline
+miss or invalid input.
+
+Adaptive drum stress runs choose their model and level from that run's voice
+sweep. Combined synth runs pick the costliest setting of each control. Changes
+in those choices, or ties after encoding, leave the pair unscored. Review the
+selection list and compare fixed workloads. An over-budget candidate still
+gets flagged. Placement observations describe synth mixes only. Inspect the
+linked audio objects and L2 tables before attributing a difference to the API.

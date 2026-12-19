@@ -106,3 +106,13 @@ files beside it. The docs use %LOCALAPPDATA%/OPXY-SDK/private/ (Windows),
 ~/Library/Application Support/OPXY-SDK/private/ (macOS) or
 ~/.local/share/OPXY-SDK/private/ (Linux); pass external
 input/output paths to build commands. Never force-add these files or bypass the commit/push guards.
+
+## Choosing an integration point
+
+Use the public SDK for hardware knowledge or a facility needed by two or more
+machines. Keep a family-specific implementation in a machine module. Use a
+reviewed [hook point](docs/extensions.md#named-hook-points) for firmware integration.
+Prototype an unavailable service locally. Keep any feature without a confirmed
+public or registered private user experimental until it has a user and a review.
+Review [the protected inputs](sdk/protected.json) with every validation change.
+Only the unmodified SDK may verify firmware.

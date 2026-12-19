@@ -114,8 +114,9 @@ def configuration(entries=None, layout=None, memory=STANDARD, late=False):
     rom_float.check_profile(profile)
     check_unit_sources()
     require([p['kind'] for p in profile['patches']].count('startup') == 1, 'Expected one startup label edit')
+    from .. import local_platform
     machines = Collection(collection(entries, layout), extensions.check_collection(
-        [extensions.extension_at(e['extension']) for e in entries or () if 'extension' in e]),
+        [extensions.extension_at(e['extension']) for e in entries or () if 'extension' in e] + local_platform.subscribers()),
         {**{key: e[key] for e in entries or () for key in COLLECTION_INPUTS if key in e},
          **({LATE_BLOCKS: True} if late else {})})
     extensions.check_coverage(profile, machines.extensions)
@@ -149,6 +150,8 @@ def configuration(entries=None, layout=None, memory=STANDARD, late=False):
     # With it, a heap synth keeps its voices in module memory (voice_heap.on_heap), as the
     # builder's larger-memory option links its units built for it (builder/core.mjs memoryKit).
     profile = memory_profile(profile, memory)
+    if stage := local_platform.ACTIVE.get():
+        profile = stage.profile(profile)
     definitions = dict(DEFINITIONS)
     if audio_telemetry.users(machines):
         definitions.update(TELEMETRY_DEFINITIONS)

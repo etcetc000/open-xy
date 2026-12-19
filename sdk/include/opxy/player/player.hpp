@@ -44,6 +44,11 @@ struct Plan {
 #endif
 };
 
+#if defined(OPXY_SDK_V2)
+namespace v1 {
+#else
+inline namespace v1 {
+#endif
 enum UpdateMode {
     Replace,
     Add,
@@ -53,6 +58,18 @@ struct Update {
     UpdateMode mode;
     Plan plan;
 };
+} // namespace v1
+#if defined(OPXY_SDK_V2)
+inline namespace v2 {
+/// How to change a previously accepted note.
+enum class UpdateMode : u32 { Replace, Add };
+struct Update {
+    u32 root;
+    UpdateMode mode;
+    Plan plan;
+};
+} // namespace v2
+#endif
 
 // The player page's four encoders, Q31 0..1. Declared enums with 2..255 choices
 // move one choice per detent. Other mappings retain stock editing: encoder 1
@@ -150,6 +167,59 @@ struct Update {
 // a player declaring resources.noteSource: the SDK compiles that player's own units with
 // OPXY_PLAYER_NOTE_SOURCE and links the player_source service. Every other player keeps its
 // Controls and its code.
+#if defined(OPXY_SDK_V2)
+inline namespace v2 {
+enum class NoteSource : u32 { SequencedNote, KeyboardNote, MidiNote, OtherNote };
+enum class InstrumentKind : u32 { OtherInstrument, DrumInstrument };
+constexpr u32 minus_button = 0, plus_button = 1;
+/// The wire flag is private, even though its four bytes belong to the fixed prefix.
+class ShiftFlag {
+    friend struct Controls;
+    u32 word_;
+};
+/// The control snapshot always has the same size. Unrequested services leave zeros.
+struct Controls {
+    i32 value[8];
+    u32 lowest_key, bpm_x10;
+    ShiftFlag shift;
+    i32 shift_value[8], shift_turns[8];
+    u8 clicks[4];
+    InstrumentKind instrument;
+    u8 shift_presses[4];
+    i32 turns[8], turned[8];
+    NoteSource note_source;
+
+    bool isShiftHeld() const { return shift.word_ != 0; }
+};
+static_assert(sizeof(Controls) == 188 && __builtin_offsetof(Controls, instrument) == 112 &&
+                  __builtin_offsetof(Controls, note_source) == 184,
+              "Fixed v2 control snapshot");
+} // namespace v2
+
+#ifndef OPXY_PLAYER_FEATURES
+#define OPXY_PLAYER_FEATURES 0
+#endif
+// Internal linkage keeps capability answers specific to this player's translation units.
+static constexpr bool hasTrackInstrument()
+{
+    return (OPXY_PLAYER_FEATURES & 1) != 0;
+}
+static constexpr bool hasShiftButtons()
+{
+    return (OPXY_PLAYER_FEATURES & 2) != 0;
+}
+static constexpr bool hasEncoderTurns()
+{
+    return (OPXY_PLAYER_FEATURES & 4) != 0;
+}
+static constexpr bool hasNoteSource()
+{
+    return (OPXY_PLAYER_FEATURES & 8) != 0;
+}
+namespace v1 {
+#else
+inline namespace v1 {
+#endif
 enum NoteSource : u32 {
     SequencedNote = 0,
     KeyboardNote = 1,
@@ -172,6 +242,8 @@ struct Controls {
 #if OPXY_PLAYER_INSTRUMENT
     u32 instrument;
 #endif
+#if !defined(OPXY_SDK_V2)
+// Only legacy controls append optional fields. The v2 adapter copies the prefix above.
 #if OPXY_PLAYER_BUTTONS
     u8 shift_presses[4];
 #endif
@@ -182,7 +254,9 @@ struct Controls {
 #if OPXY_PLAYER_NOTE_SOURCE
     u32 note_source;
 #endif
+#endif
 };
+} // namespace v1
 
 // A player with its own page draws it from State on the GUI side, once per
 // frame, while the sequencer may be changing State:
