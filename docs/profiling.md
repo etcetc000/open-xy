@@ -436,6 +436,8 @@ collection, profiler options, collector and sweep on both builds. Add
 `--drum-probe kit_id:0:64` to both profiling builds to measure model 0 at
 level 64 with full polyphony, once with M3 off and again with the ladder
 filter. Repeat for other zero-based model numbers at 0, 64 or 127.
+The report validates and lists these fixed probes. Only the standard runs
+contribute to the catalog CPU figures.
 
 ```text
 python -m tooling.cpu_compare --baseline BEFORE --candidate AFTER --baseline-capture BEFORE_CAPTURE --candidate-capture AFTER_CAPTURE --mean-limit 0.25 --peak-limit 1 --out comparison.json
