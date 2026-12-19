@@ -12,7 +12,7 @@ struct Page {
     static bool display(opxy::u32 track, opxy::player::Display& shown) {
         void* object = opxy::platform::player_object(track, @PREFIX@_player_vtable);
         if (!object) return false;
-        @NAMESPACE@::display(state(object), opxy::platform::player_controls(object), shown);
+        @NAMESPACE@::display(state(object), OPXY_PLAYER_CONTROLS(object), shown);
         opxy::platform::player_output(object, shown);
         return true;
     }

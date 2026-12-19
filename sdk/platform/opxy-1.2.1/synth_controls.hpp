@@ -21,8 +21,8 @@ struct SynthShift {
 // and a slot no position reaches maps to itself. A paged synth's press moves
 // all four positions, switching between its two pages. steps[s] is an enum
 // slot's choice count (2..255; 0 for other slots and larger enums): each
-// detent moves one choice. In a browser kit an unselected machine's ready
-// resolves to a function returning 0.
+// detent moves one choice. The table holds the selected machines' rows, copied
+// from their records at startup (machine_tables.cpp).
 struct SynthControls {
     const char* id;  // absolute symbol: the engine or effect ID, supplied at link time
     int (*ready)();
@@ -81,8 +81,9 @@ void control_division(char* text, i32 value);
 }}
 
 extern "C" {
-extern const opxy::platform::SynthControls sdk_synth_controls[] __asm__("sdk_synth_controls");
-extern const opxy::u32 sdk_synth_control_count __asm__("sdk_synth_control_count");
+// The table startup builds from the selected machines' records (machine_tables.cpp).
+extern const opxy::platform::SynthControls* sdk_synth_controls __asm__("sdk_synth_controls");
+extern opxy::u32 sdk_synth_control_count __asm__("sdk_synth_control_count");
 // The parameter slot each of a track's four page positions edits and shows:
 // 0..3 unless an owned synth's encoder press selected an alternate. GUI only.
 void sdk_synth_shown(opxy::u32 track, opxy::u8* shown) __asm__("sdk_synth_shown");
@@ -139,6 +140,8 @@ extern bool (*sdk_control_turn)(opxy::u32 track, opxy::u32 slot, const opxy::i32
 // page registers (players.cpp), null in builds without a player. It switches a
 // paged player's page or counts another player's click.
 extern void (*sdk_player_press)(opxy::u32 encoder) __asm__("sdk_player_press");
+// Optional live-input consumer, installed by the track-control GUI service.
+extern void (*sdk_control_activity)(opxy::u32, opxy::u32, opxy::u32, bool) __asm__("sdk_control_activity");
 // The send page's title for position `index` of the effect on the selected send
 // track: the name of the slot it shows, which a press may have moved to an alternate.
 const char* sdk_fx_title(opxy::u32 effect, opxy::u32 index) __asm__("sdk_fx_title");

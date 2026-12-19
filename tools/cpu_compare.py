@@ -15,7 +15,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from tooling.benchmark import case_key, decode  # noqa: E402
+from tooling.benchmark import case_key, decode, mix_stages  # noqa: E402
 from tooling.formats import require, sha  # noqa: E402
 from tooling.profile_report import package_data  # noqa: E402
 
@@ -28,9 +28,11 @@ def medians(package, runs):
     """{(case, stage index): median budget percent} over the runs, a case named by its machine
     and, for a synth's runs, what it ran (a sweep build runs each synth many times). Each capture must be a
     benchmark of exactly this package, used once (as tooling.profile_report requires). A case is
-    kept only where every run sounded it, and a stage only where every run recorded it."""
+    kept only where every run sounded it, and a stage only where every run recorded it. Also
+    whether it is a sweep build and each mixed workload report's stage names (mix_stages)."""
     _, report, identity = package_data(package)
     expected, seen, values = report['benchmark_cases'], set(), {}
+    stages = {case_key(c): mix_stages(c) for c in expected if c.get('kind') == 'mix'}
     for run in runs:
         capture = json.loads((Path(run) / 'capture.json').read_text(encoding='utf-8'))
         fingerprint = sha(json.dumps(capture, sort_keys=True).encode())
@@ -47,7 +49,7 @@ def medians(package, runs):
                              else metric['average_budget_percent'])
     kept = {key: statistics.median(v) for key, v in values.items() if len(v) == len(runs) and None not in v}
     require(kept, 'No stage was recorded by every run')
-    return kept, report.get('benchmark_sweep', False)
+    return kept, report.get('benchmark_sweep', False), stages
 
 
 def main(argv=None):
@@ -57,19 +59,21 @@ def main(argv=None):
     parser.add_argument('--all', action='store_true', help='every stage index, not only whole voice and block total')
     args = parser.parse_args(argv)
     require(len(args.a) > 1 and len(args.b) > 1, 'Give each side a package and at least one run')
-    (a, swept_a), (b, swept_b) = medians(args.a[0], args.a[1:]), medians(args.b[0], args.b[1:])
+    (a, swept_a, mixes), (b, swept_b, mixes_b) = medians(args.a[0], args.a[1:]), medians(args.b[0], args.b[1:])
+    mixes.update(mixes_b)
     if swept_a != swept_b:
         print('Note: only one side is a sweep build; its voices also check the sweep override, '
               'so shared runs differ slightly by build, not by machine.')
     shared = sorted(set(a) & set(b), key=lambda k: (k[0], k[1]))
-    stages = sorted({i for _, i in shared}) if args.all else sorted(NAMED)
+    every = sorted({i for _, i in shared})
     width = max([12] + [len(n) for n, _ in shared])
     print(f'{"case":{width}} {"stage":14} {"A %":>8} {"B %":>8} {"change":>9}')
     for name in dict.fromkeys(n for n, _ in shared):
-        for stage in stages:
+        named = mixes.get(name, NAMED)  # a mixed workload report: its total and each member's share
+        for stage in every if args.all else sorted(named):
             if (name, stage) in a and (name, stage) in b:
                 x, y = a[(name, stage)], b[(name, stage)]
-                print(f'{name:{width}} {NAMED.get(stage, str(stage)):14} {x:8.3f} {y:8.3f} {100 * (y - x) / x:+8.1f}%')
+                print(f'{name:{width}} {named.get(stage, str(stage)):14} {x:8.3f} {y:8.3f} {100 * (y - x) / x:+8.1f}%')
     only = sorted({n for n, _ in a} ^ {n for n, _ in b})
     if only:
         print('Not on both sides: ' + ', '.join(only))

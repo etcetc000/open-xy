@@ -130,8 +130,8 @@ static int destroy(void* self) {
     slot->analysis = nullptr;
     return 0;
 }
-void* @PREFIX@_factory(opxy::u32 index, opxy::u32 track) {
-    if (index >= @CAPACITY@) return nullptr;
+@REFUSAL_DEFINITIONS@void* @PREFIX@_factory(opxy::u32 index, opxy::u32 track) {
+    if (index >= @CAPACITY@) return @REFUSED@;
     Slot* slot = &voices[index];
     clear_owner(slot);
     slot->track = track < 8 ? static_cast<unsigned char>(track) : 255;
@@ -199,7 +199,7 @@ static int render(void* self, opxy::i32* output, const opxy::i32* parameters) {
     @NAMESPACE@::render_sample(slot->voice, block);
     return 0;
 }
-static int zero() { return 0; }
+@LEVEL_FUNCTION@static int zero() { return 0; }
 // Stock sampler +32 selects the interleaved stereo mix path.
 static int stereo() { return @STEREO@; }
 static void noop() {}
@@ -214,6 +214,6 @@ const void* const @PREFIX@_vtable[11] = {
     reinterpret_cast<const void*>(&start), reinterpret_cast<const void*>(&noop),
     reinterpret_cast<const void*>(&zero), reinterpret_cast<const void*>(&noop),
     reinterpret_cast<const void*>(&stereo), reinterpret_cast<const void*>(&zero),
-    reinterpret_cast<const void*>(opxy::platform::kVoiceDefaultMethod)
+    @LEVEL_METHOD@
 };
 }

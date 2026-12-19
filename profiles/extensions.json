@@ -1,14 +1,29 @@
 {
   "schema": 4,
   "claims": {
-    "record_double_tap": {"label": "Record double-tap", "key": 50}
+    "record_double_tap": {"label": "Record double-tap", "key": 50},
+    "metronome_checkpoint": {"label": "Metronome + plus/minus/Record", "key": 1, "chords": [50, 53, 54]}
   },
   "actions": {
     "edit_notes": {"requires": "record_double_tap"},
-    "notify": {}
+    "notify": {},
+    "monitor_input": {"event": "motion", "exclusive": true},
+    "checkpoint": {}
   },
   "capabilities": {
     "long_samples": {},
-    "release_floor": {"setting": {"label": "Idle threshold", "unit": "dB", "minimum": -66, "maximum": -20, "default": -48}}
+    "release_floor": {"setting": {"label": "Idle threshold", "unit": "dB", "minimum": -66, "maximum": -20, "default": -48}},
+    "load_governor": {"build": true},
+    "idle": {"build": true, "adapters": true},
+    "block_trims": {"build": true},
+    "output_slack": {"build": true},
+    "aux_brain": {"build": true},
+    "fast_helpers": {"build": true, "units": ["divide", "memory"]},
+    "pitch_constants": {"build": true},
+    "hot_code": {"build": true, "step": true},
+    "l2_loader": {"build": true, "switch": true},
+    "l2_wide": {"build": true, "switch": true},
+    "l2_data": {"build": true, "adapters": true},
+    "fast_memory": {"build": true}
   }
 }

@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bindKnob } from '../harness/knobs.mjs';
+import { bindKnob, releaseSlidersAfterPointer, takesTyping } from '../harness/knobs.mjs';
 
-function fixture(value = 0.5) {
+function fixture(value = 0.5, onGesture) {
   const knob = new EventTarget(), range = new EventTarget(), doc = new EventTarget();
   doc.defaultView = new EventTarget();
   knob.ownerDocument = doc;
@@ -16,7 +16,7 @@ function fixture(value = 0.5) {
   Object.assign(range, { min: '0', max: '1', step: '0.001', value: String(value) });
   const edits = [];
   range.addEventListener('input', () => edits.push(Number(range.value)));
-  bindKnob(knob, range);
+  bindKnob(knob, range, onGesture);
   function pointer(type, clientY = 100, extra = {}) {
     knob.dispatchEvent(Object.assign(new Event(type, { cancelable: true }),
       { pointerId: 1, button: 0, clientY, shiftKey: false, ...extra }));
@@ -26,6 +26,20 @@ function fixture(value = 0.5) {
   }
   return { knob, range, doc, edits, classes, pointer, key };
 }
+
+test('gesture callback receives the original event after the parameter is updated', () => {
+  const seen = [];
+  const f = fixture(0.5, event => seen.push({event, value:Number(f.range.value)}));
+  f.pointer('pointerdown');
+  f.pointer('pointermove', 80);
+  f.key('End');
+  assert.deepEqual(seen.map(x => [x.event.type, x.value]),
+    [['pointerdown',0.5],['pointermove',0.6],['keydown',1]]);
+  assert.ok(seen.every(x => x.event.isTrusted === false), 'synthetic gestures must never become trusted');
+  f.range.value = '0.2';
+  f.range.dispatchEvent(new Event('input'));
+  assert.equal(seen.length, 3, 'automation does not emit a physical gesture');
+});
 
 test('relative dragging uses the existing range input without a jump and releases capture', () => {
   const f = fixture(0.25);
@@ -97,4 +111,34 @@ test('keyboard adjustments share the range value and right-click does not start 
   f.key('Home'); assert.equal(Number(f.range.value), 0);
   f.key('End'); assert.equal(Number(f.range.value), 1);
   f.key('ArrowRight'); assert.equal(Number(f.range.value), 1);
+});
+
+test('a focused slider leaves the computer keyboard playing notes; text fields keep their keys', () => {
+  const element = (tagName, type, extra = {}) => ({ tagName, type, isContentEditable: false, ...extra });
+  for (const type of ['range', 'checkbox', 'radio', 'button', 'color']) assert.equal(takesTyping(element('INPUT', type)), false, type);
+  assert.equal(takesTyping(element('BUTTON')), false);
+  assert.equal(takesTyping({ tagName: 'svg' }), false);
+  assert.equal(takesTyping(null), false);
+  for (const type of ['text', 'number', 'search', '']) assert.equal(takesTyping(element('INPUT', type)), true, type || 'no type');
+  assert.equal(takesTyping(element('SELECT')), true);
+  assert.equal(takesTyping(element('TEXTAREA')), true);
+  assert.equal(takesTyping(element('DIV', undefined, { isContentEditable: true })), true);
+});
+
+test('a slider let go of with the pointer gives up focus, so no focus ring follows; one reached by keyboard keeps it', () => {
+  const doc = new EventTarget();
+  const slider = (type = 'range') => ({ type, tagName: 'INPUT', focused: true, blur() { this.focused = false; } });
+  const pointer = (name, target) => Object.defineProperty(new Event(name), 'target', { value: target });
+  releaseSlidersAfterPointer(doc);
+  const dragged = slider();
+  doc.dispatchEvent(pointer('pointerdown', dragged));
+  doc.dispatchEvent(pointer('pointerup', { tagName: 'BODY' }));
+  assert.equal(dragged.focused, false, 'released outside the slider');
+  const tabbed = slider();
+  doc.dispatchEvent(pointer('pointerup', tabbed));
+  assert.equal(tabbed.focused, true, 'no pointer press began on it');
+  const box = slider('number');
+  doc.dispatchEvent(pointer('pointerdown', box));
+  doc.dispatchEvent(pointer('pointerup', box));
+  assert.equal(box.focused, true, 'a typing field keeps focus');
 });

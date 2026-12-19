@@ -4,7 +4,7 @@ from pathlib import Path
 import statistics
 
 from .benchmark import case_label, combined_label, combined_positions, decode, drum_label, position
-from .cpu_measurement import BENCHMARKS, RECOMMENDED_PERCENT, above_recommended, validate
+from .cpu_measurement import BENCHMARKS, RECOMMENDED_PERCENT, above_recommended, track_cost, validate
 from .formats import require, sha
 
 
@@ -21,8 +21,12 @@ def measured_peak(metric, case):
     return metric['maximum_budget_percent']
 
 
-def package_data(package):
+def package_data(package, source_sdk=None):
     package = Path(package)
+    if (package / 'collection.json').is_file():
+        from .collection_profile import run
+        result = run('inspect', source_sdk, package)
+        return result['manifest'], result['report'], result['identity']
     manifest_bytes = (package / 'manifest.json').read_bytes()
     manifest = json.loads(manifest_bytes)
     require(manifest.get('profiling') is True, 'Benchmark requires a profiling-enabled package')
@@ -43,7 +47,7 @@ def aggregate(captures, expected, identity, name, commit, url):
     the heaviest swept setting beside it. Returns the record, the published run's
     per-capture values, the machine's standard case, every run's (case, median, peak), the
     positions each capture's combined run used and the swept settings left out as
-    silent."""
+    silent. A synth with a track stage adds its stage run's median and worst block."""
     # One capture is enough (docs/profiling.md); more publish their median.
     require(1 <= len(captures) <= 100, 'Collect 1 to 100 independent runs')
     seen, collectors = set(), set()
@@ -52,6 +56,10 @@ def aggregate(captures, expected, identity, name, commit, url):
     case = own[0]
     if case['kind'] == 'drum':
         return aggregate_drum(captures, expected, identity, name, commit, url, own)
+    # The stage run is the stage's alone: kept out of the voice runs, published beside them.
+    stage = next((c for c in own if c.get('stage')), None)
+    own = [c for c in own if not c.get('stage')]
+    stage_values, stage_peaks = [], []
     swept = own[1:]
     require(case['kind'] != 'synth' or swept,
             'A synth record is a control sweep: rebuild the package with --sweep on (the default with profiling); '
@@ -69,7 +77,18 @@ def aggregate(captures, expected, identity, name, commit, url):
         require(capture.get('mode') == 'benchmark' and capture.get('package') == identity and
                 capture.get('expected_cases') == expected, 'Capture belongs to a different build or workload')
         collectors.add(capture.get('collector_sha256'))
-        results = [r for r in decode(capture, expected) if r['machine'] in own]
+        decoded = decode(capture, expected)
+        results = [r for r in decoded if r['machine'] in own]
+        if stage is not None:
+            result = next(r for r in decoded if r['machine'] == stage)
+            metric = result['metrics'][stage['metric']]
+            require(metric['encoded_average'] < 65535,
+                    f'{name} saturated the block budget (track stage): it is above the whole budget there, '
+                    'so no CPU number can be published; make that path lighter')
+            require(metric['encoded_average'] > 0 and not result['insufficient_voice_activity'],
+                    'Inactive or failed track stage run; do not publish a CPU number')
+            stage_peaks.append(measured_peak(metric, stage))
+            stage_values.append(metric['average_budget_percent'])
         for index, result in enumerate(results):
             metric = result['metrics'][case['metric']]
             require(metric['encoded_average'] < 65535,
@@ -110,8 +129,13 @@ def aggregate(captures, expected, identity, name, commit, url):
         worst = max((index for index in settings if index in medians), key=lambda index: (medians[index], -index))
         measurement.update(midpoint_percent=medians[0], combined_percent=medians[combined],
                            worst_setting=own[worst]['setting'])
+    if stage is not None:
+        measurement.update(stage_percent=round(statistics.median(stage_values), 6),
+                           stage_peak_percent=round(max(stage_peaks), 6))
     if url is not None:
         measurement['report'] = url
+    if 'collection_sha256' in identity:
+        measurement['collection_sha256'] = identity['collection_sha256']
     validate(measurement, case['kind'], commit, legacy=False)
     return (measurement, values[heaviest], case, [(own[index], medians.get(index), maxima[index]) for index in values],
             combinations, silent)
@@ -162,27 +186,33 @@ def aggregate_drum(captures, expected, identity, name, commit, url, own):
         measurement.update(filter_percent=medians[filtered[0]], filter_peak_percent=maxima[filtered[0]])
     if url is not None:
         measurement['report'] = url
+    if 'collection_sha256' in identity:
+        measurement['collection_sha256'] = identity['collection_sha256']
     validate(measurement, case['kind'], commit, legacy=False)
     return measurement, values[worst], case, [(own[index], medians[index], maxima[index]) for index in values], [], []
 
 
-def create(package, paths, name, url, out):
+def create(package, paths, name, url, out, source_sdk=None):
     from . import native, catalog
-    manifest, report, identity = package_data(package)
-    _, machines, _ = native.configuration(native.package_collection(package), native.package_layout(package))
-    machine = next((m for m in machines if m.id == name), None)
-    require(machine is not None, 'Unknown package machine')
-    # Publication binds the tested source tree, not an arbitrary user-supplied SHA.
-    commit = catalog.git('rev-parse', 'HEAD', cwd=machine.root).strip()
-    require(not catalog.git('status', '--porcelain', '--untracked-files=all', '--', '.', cwd=machine.root).strip(),
-            'Commit the machine before building and profiling it')
-    files = machine.files()
-    prefix = 'external/' + name + '/'
-    actual = {key: sha(path.read_bytes()) for key, path in files.items()}
-    require(actual == {k: v for k, v in report['sources'].items() if k.startswith(prefix)},
-            'Machine source differs from the measured build')
-    for path in files.values():
-        catalog.git('ls-files', '--error-unmatch', '--', str(path.relative_to(machine.root)), cwd=machine.root)
+    manifest, report, identity = package_data(package, source_sdk=source_sdk)
+    if 'collection_sha256' in identity:
+        from .collection_profile import run
+        commit = run('source', source_sdk, package, machine=name)['commit']
+    else:
+        _, machines, _ = native.configuration(native.package_collection(package), native.package_layout(package))
+        machine = next((m for m in machines if m.id == name), None)
+        require(machine is not None, 'Unknown package machine')
+        # Publication binds the tested source tree, not an arbitrary user-supplied SHA.
+        commit = catalog.git('rev-parse', 'HEAD', cwd=machine.root).strip()
+        require(not catalog.git('status', '--porcelain', '--untracked-files=all', '--', '.', cwd=machine.root).strip(),
+                'Commit the machine before building and profiling it')
+        files = machine.files()
+        prefix = 'external/' + name + '/'
+        actual = {key: sha(path.read_bytes()) for key, path in files.items()}
+        require(actual == {k: v for k, v in report['sources'].items() if k.startswith(prefix)},
+                'Machine source differs from the measured build')
+        for path in files.values():
+            catalog.git('ls-files', '--error-unmatch', '--', str(path.relative_to(machine.root)), cwd=machine.root)
     captures = [json.loads(Path(path).read_text()) for path in paths]
     measurement, values, case, runs, combinations, silent = aggregate(captures, report['benchmark_cases'],
                                                                       identity, name, commit, url)
@@ -248,6 +278,13 @@ def create(package, paths, name, url, out):
                   "the maximum across every measured setting/workload and every supplied capture. "
                   "Peaks are never averaged or reduced to a median. This is an observed spike, "
                   "not a proven worst-case bound for untested settings or live projects.")
+    if 'stage_percent' in measurement:
+        published += (f"\n\nTrack stage, run once per block on each track that holds the synth, whatever its "
+                      f"voices: mean **{measurement['stage_percent']:.3f}%**, worst block "
+                      f"**{measurement['stage_peak_percent']:.3f}%**. A track playing the synth costs its voices "
+                      f"plus one stage: one voice with its stage, mean {track_cost(measurement, 'block_percent'):.3f}%, "
+                      f"worst block {track_cost(measurement, 'peak_percent'):.3f}%, the figures the "
+                      "recommendation and the builder's CPU-high label use.")
     advice = f'**Warning: {warning}.**' if warning else 'Within it.'
     text = (f"# {name}: hardware CPU measurement\n\n"
             f"Machine commit: `{commit}`. Benchmark: `{measurement['benchmark']}`. Scope: {scope}.\n\n"
@@ -263,6 +300,8 @@ def create(package, paths, name, url, out):
             f"Compile report SHA-256: `{identity['compile_report_sha256']}`.\n\n"
             "Attribution uses the user-confirmed installed package, expected case order and exact report count; "
             "the device does not attest its firmware hash. Raw captures remain private because they contain device identity.\n")
+    if 'collection_sha256' in identity:
+        text += f"\nLoaded collection SHA-256: `{identity['collection_sha256']}`. Firmware SHA-256 above identifies its resident kernel.\n"
     if warning:
         print('WARNING: ' + name + ': ' + warning)
     if silent:
