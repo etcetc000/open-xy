@@ -47,8 +47,8 @@ struct ScreenAudio {
     {
         ScreenAudio audio{};
         if constexpr (Flags & 3) {
-            constexpr unsigned capacity = sizeof(raw.audio_words) / sizeof(u32);
-            if (raw.audio_count <= capacity) {
+            constexpr unsigned kCapacity = sizeof(raw.audio_words) / sizeof(u32);
+            if (raw.audio_count <= kCapacity) {
                 audio.words = {raw.audio_words, raw.audio_count};
             }
         }
