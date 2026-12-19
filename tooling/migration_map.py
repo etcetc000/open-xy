@@ -13,6 +13,7 @@ GUIDE = ROOT / 'docs/migration/api-map.md'
 TOKEN = re.compile(
     r'(?P<include>^[ \t]*\#[ \t]*include[ \t]*<[^>\n]+>[ \t]*(?://(?:[^\n\\]|\\(?:\r?\n|.))*)?\r?$)'
     r'|(?P<directive>\#)'
+    r'|(?P<using>\busing\b)|(?P<end>;)'
     r'|//(?:[^\n\\]|\\(?:\r?\n|.))*|/\*.*?(?:\*/|\Z)'
     r'|(?:u8|u|U|L)?R"(?P<tag>[^\s()\\]{0,16})\(.*?(?:\)(?P=tag)"|\Z)'
     r"|[0-9][0-9A-Za-z']*"
@@ -26,9 +27,10 @@ def rewrite(text):
     # Keep scanning inside directives for literals and comments that span
     # physical lines. A directive can continue after one of those tokens.
     directive_end = 0
+    in_using = False
 
     def substitute(match):
-        nonlocal directive_end
+        nonlocal directive_end, in_using
         token = match[0]
         if match.start() < directive_end or match['directive']:
             if match.end() >= directive_end:
@@ -42,6 +44,10 @@ def rewrite(text):
                     if not text[max(0, end - 2):end].endswith(('\\', '\\\r')):
                         break
             return token
+        if match['using'] or match['end']:
+            # One declaration can import several names, with intervening comments.
+            in_using = bool(match['using'])
+            return token
         if match['include']:
             include = INCLUDE.fullmatch(token)
             if include:
@@ -51,7 +57,7 @@ def rewrite(text):
         if match['symbol']:
             key = token.removeprefix('::')
             # Importing a scoped enumerator in a using-declaration needs C++20.
-            if key in TABLE['symbols'] and re.search(r'\busing\s*$', text[:match.start()]):
+            if in_using:
                 return token
             if key in TABLE['symbols']:
                 return token[:-len(key)] + TABLE['symbols'][key]

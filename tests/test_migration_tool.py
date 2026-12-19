@@ -17,6 +17,12 @@ class Migration(unittest.TestCase):
         code = 'using\n ::opxy::player::Add;\nconst auto value = opxy::player::Add;'
         self.assertEqual(rewrite(code), code.replace('= opxy::player::Add', '= opxy::player::UpdateMode::Add'))
 
+    def test_commented_and_multiple_imports_stay_manual(self):
+        code = ('using /* event */ opxy::player::Add, opxy::player::Replace;\n'
+                'using // source\n ::opxy::player::MidiNote;\n')
+        self.assertEqual(rewrite(code + 'auto a = opxy::player::Add;'),
+                         code + 'auto a = opxy::player::UpdateMode::Add;')
+
     def test_guide_and_headers_share_the_table(self):
         self.assertEqual(GUIDE.read_text(encoding='utf-8'), markdown())
         for old, new in TABLE['headers'].items():
