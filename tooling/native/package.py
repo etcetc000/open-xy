@@ -19,9 +19,13 @@ def linked_in(machines, report):
     return subset(machines, [m for m in machines if m.id in report['linked']])
 
 
-def package_collection(package):
-    """The collection a package was built from, as its manifest records it."""
-    entries = document(Path(package) / 'manifest.json').get('collection')
+def package_collection(package, *, for_builder=False):
+    """Read the collection and its distribution policy together, before loading any sources."""
+    manifest = document(Path(package) / 'manifest.json')
+    if for_builder:
+        require(not local_platform.ACTIVE.get() and 'platformExtensions' not in manifest,
+                'Local platform extensions cannot be exported to the browser builder')
+    entries = manifest.get('collection')
     require(isinstance(entries, list) and entries, 'Invalid package collection')
     return entries
 

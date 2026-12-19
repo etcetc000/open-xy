@@ -330,10 +330,7 @@ def unit_sources(output, tools, compiler, profile, machines, objects):
 
 
 def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, personal=False, compiler=None):
-    from .local_platform import ACTIVE
-    require(not ACTIVE.get() and 'platformExtensions' not in document(package / 'manifest.json'),
-            'Local platform extensions cannot be exported to the browser builder')
-    profile, machines, definitions = native.configuration(native.package_collection(package))
+    profile, machines, definitions = native.configuration(native.package_collection(package, for_builder=True))
     refuse_adapter_capabilities(native.extensions_of(machines))
     # A kit carries the reviewed profile; the builder derives its experimental memory itself.
     require(native.package_memory(package) == native.STANDARD, 'Export a kit from a standard-memory package')
