@@ -40,7 +40,11 @@ for name, folders in plan.items():
             path = native.adapter_source(folder, m, step, False, native.selected_services(profile, machines))
             # Only the checkout prefix differs between the two temporary trees.
             root = Path.cwd()
-            prefix = Path(os.path.relpath(root, folder)).as_posix()
+            try:
+                prefix = Path(os.path.relpath(root, folder)).as_posix()
+            except ValueError:
+                # Like boundary.internal_includes, use the absolute SDK path across Windows drives.
+                prefix = root.as_posix()
             sources[n] = Path(path).read_text(encoding='utf-8').replace('"' + prefix + '/sdk/', '"sdk/')
     for profiling in (False, True):
         sites = sorted((p['address'], p.get('after', p.get('symbol', ''))) for p in profile['patches']
