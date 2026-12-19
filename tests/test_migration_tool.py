@@ -42,6 +42,17 @@ auto dsp = opxy::tone_ratio_q16(x) + sine(x) + (x >> 16);
         self.assertEqual(rewrite(code), code)
         self.assertEqual(rewrite(code + '::opxy::player::Add'), code + '::opxy::player::UpdateMode::Add')
 
+    def test_directives_containing_multiline_tokens(self):
+        code = r"""#define X /* comment
+opxy::player::Add */ opxy::player::Add
+#define Y R"tag(
+#include <opxy/q31.hpp>
+)tag"
+ /* leading comment */ #define Z opxy::player::Add
+"""
+        self.assertEqual(rewrite(code), code)
+        self.assertEqual(rewrite(code + 'opxy::player::Add'), code + 'opxy::player::UpdateMode::Add')
+
     def test_cli_dry_run_rollback_and_second_pass(self):
         with TemporaryDirectory() as folder, redirect_stdout(io.StringIO()) as output:
             root = shutil.copytree(fixture('probesynth').root, Path(folder) / 'trial')

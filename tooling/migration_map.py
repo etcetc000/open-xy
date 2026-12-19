@@ -11,7 +11,8 @@ GUIDE = ROOT / 'docs/migration/api-map.md'
 # Scan whole tokens. Consume preprocessor directives including continuations without
 # rewriting macro bodies. A quoted header might deliberately resolve inside a machine.
 TOKEN = re.compile(
-    r'(?P<directive>^[ \t]*\#(?:[^\n\\]|\\(?:\r?\n|.))*)'
+    r'(?P<include>^[ \t]*\#[ \t]*include[ \t]*<[^>\n]+>[ \t]*(?://(?:[^\n\\]|\\(?:\r?\n|.))*)?\r?$)'
+    r'|(?P<directive>\#)'
     r'|//(?:[^\n\\]|\\(?:\r?\n|.))*|/\*.*?(?:\*/|\Z)'
     r'|(?:u8|u|U|L)?R"(?P<tag>[^\s()\\]{0,16})\(.*?(?:\)(?P=tag)"|\Z)'
     r"|[0-9][0-9A-Za-z']*"
@@ -22,9 +23,26 @@ INCLUDE = re.compile(r'([ \t]*#[ \t]*include[ \t]*<)(opxy/(?:v1/)?\w+\.hpp)(>[ \
 
 def rewrite(text):
     """No expression transformation. Leave ambiguous names and context to the author."""
+    # Keep scanning inside directives for literals and comments that span
+    # physical lines. A directive can continue after one of those tokens.
+    directive_end = 0
+
     def substitute(match):
+        nonlocal directive_end
         token = match[0]
-        if match['directive']:
+        if match.start() < directive_end or match['directive']:
+            if match.end() >= directive_end:
+                directive_end = match.end()
+                while True:
+                    end = text.find('\n', directive_end)
+                    if end < 0:
+                        directive_end = len(text)
+                        break
+                    directive_end = end + 1
+                    if not text[max(0, end - 2):end].endswith(('\\', '\\\r')):
+                        break
+            return token
+        if match['include']:
             include = INCLUDE.fullmatch(token)
             if include:
                 key = include[2].replace('opxy/v1/', 'opxy/')
