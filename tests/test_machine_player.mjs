@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {OCTAVE_RANGE, createNoteInput, keyNote, noteName, shiftOctave} from '../builder/machine-player.mjs';
+import {DEMO_LENGTH, DEMO_SWEEP, DEMO_SWEEPS_AT, OCTAVE_RANGE, createNoteInput, demoState, keyNote, noteName, shiftOctave} from '../builder/machine-player.mjs';
 import {NoteActivity} from '../sdk/browser/display.mjs';
 
 // Mono notes replace whatever sounds ('on'); polyphonic ones join it ('poly').
@@ -85,4 +85,29 @@ test('a polyphonic note released during audio setup cancels the pending start', 
   const {input,calls} = fixture(false,true);
   input.press('a',60); input.release('a');
   assert.deepEqual(calls,[['poly',60],['off',60],['stop']]);
+});
+
+test('the demo plays a melody, chords, then an arpeggio while each control sweeps, and rests', () => {
+  const FULL = 0x7fffffff, half = Math.round(FULL / 2), defaults = [half, half, half, half, 7];
+  const at = time => demoState(time, defaults, 4);
+  assert.deepEqual(at(0).notes, [60]);
+  assert.deepEqual(at(.45).notes, []);  // a gap between melody notes retriggers each one
+  assert.deepEqual(at(4.2).notes, [60, 63, 67]);
+  assert.deepEqual(at(5.2).notes, [56, 60, 63]);
+  assert.equal(at(8.1).notes.length, 1);
+  assert.deepEqual(at(15).notes, []);
+  // Outside the sweeps every control keeps its default value.
+  assert.deepEqual([DEMO_SWEEPS_AT, DEMO_SWEEP, DEMO_LENGTH], [8, 1.5, 16]);
+  for (const time of [0, 5, 15]) assert.deepEqual(at(time).parameters, [...defaults, 0, 0, 0]);
+  // Each of the first four controls in turn rises near the top, falls near the bottom and returns.
+  for (let knob = 0; knob < 4; knob++) {
+    const start = DEMO_SWEEPS_AT + DEMO_SWEEP * knob;
+    assert.ok(at(start + .5).parameters[knob] > .9 * FULL);
+    assert.ok(at(start + 1).parameters[knob] < .1 * FULL);
+    assert.ok(Math.abs(at(start + 1.49).parameters[knob] - half) < .01 * FULL);
+    assert.deepEqual(at(start + .5).parameters.filter((_, slot) => slot !== knob), [half, half, half, 7, 0, 0, 0]);
+  }
+  // A machine with two controls sweeps only those; the loop repeats.
+  assert.deepEqual(demoState(DEMO_SWEEPS_AT + 2.5 * DEMO_SWEEP, defaults, 2).parameters, [...defaults, 0, 0, 0]);
+  assert.deepEqual(demoState(DEMO_LENGTH + 4.2, defaults).notes, at(4.2).notes);
 });

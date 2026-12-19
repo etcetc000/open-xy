@@ -118,6 +118,89 @@ function liveScreen(machine, module, document) {
   return {canvas, draw};
 }
 
+// The landing page's demo: a looped, silent performance that shows off a
+// machine's animations. A melody, then chords, then an arpeggio while each of
+// the first four controls sweeps up, down and back in turn, then a rest for the
+// notes to fade. Times are in seconds; each phase starts where the last ends.
+const MELODY = {notes:[60,63,67,70,72,70,67,63], step:.5, held:.4};
+const CHORDS = {notes:[[60,63,67],[56,60,63],[58,62,65],[55,59,62]], step:1, held:.85};
+const ARPEGGIO = {notes:[48,55,60,63], step:.375, held:.3};
+const SWEEPS = 4, REST = 2;
+export const DEMO_SWEEP = 1.5;
+const CHORDS_AT = MELODY.notes.length * MELODY.step;
+export const DEMO_SWEEPS_AT = CHORDS_AT + CHORDS.notes.length * CHORDS.step;
+const REST_AT = DEMO_SWEEPS_AT + SWEEPS * DEMO_SWEEP;
+export const DEMO_LENGTH = REST_AT + REST;
+// The notes of the step `u` seconds into a phase, while that step is held: the
+// gap before the next step retriggers the machine's note animation.
+const stepNotes = ({notes, step, held}, u) => u % step < held ? [notes[Math.floor(u / step) % notes.length]].flat() : [];
+const ease = u => u * u * (3 - 2 * u);
+const between = (from, to, u) => from + (to - from) * ease(Math.min(1, Math.max(0, u)));
+// A control's sweep from its default value: up near the top, down near the
+// bottom, then back, over one turn (u from 0 to 1).
+const sweep = (start, u) => u < 1 / 3 ? between(start, .95, 3 * u) : u < 2 / 3 ? between(.95, .05, 3 * u - 1) : between(.05, start, 3 * u - 2);
+// The notes held and the control values at `time`, from the machine's default
+// values; `controls` is how many controls it has, of which up to four sweep.
+export function demoState(time, defaults = [], controls = SWEEPS) {
+  const t = (time % DEMO_LENGTH + DEMO_LENGTH) % DEMO_LENGTH;
+  const parameters = Object.assign(Array(8).fill(0), defaults);
+  if (t < CHORDS_AT) return {notes:stepNotes(MELODY, t), parameters};
+  if (t < DEMO_SWEEPS_AT) return {notes:stepNotes(CHORDS, t - CHORDS_AT), parameters};
+  if (t >= REST_AT) return {notes:[], parameters};
+  const u = t - DEMO_SWEEPS_AT, knob = Math.floor(u / DEMO_SWEEP);
+  if (knob < Math.min(SWEEPS, controls)) parameters[knob] = Math.round(sweep(parameters[knob] / FULL, u / DEMO_SWEEP - knob) * FULL);
+  return {notes:stepNotes(ARPEGGIO, u), parameters};
+}
+
+// Plays demoState on a machine's screen in `host`, in place of its snapshot:
+// silent, with nothing to press, so the page's visitor only watches. Its clock
+// runs only while it is watched (the screen in view, the page shown and no
+// dialog open), so it resumes where it paused, and not at all for a visitor who
+// asks for reduced motion. `ready` tells whether it started; stop() ends it.
+export function startMachineDemo(machine, host, {document = globalThis.document} = {}) {
+  const win = document.defaultView;
+  let handle, stopped = false, observer;
+  const stop = () => { stopped = true; win.cancelAnimationFrame(handle); observer?.disconnect(); };
+  const ready = (async () => {
+    if (!isPlayable(machine) || win.matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+    const module = await compiled(machine.preview);
+    if (stopped) return false;
+    const {canvas, draw} = liveScreen(machine, module, document);
+    canvas.setAttribute('aria-hidden', 'true');
+    const shown = [0,1,2,3], activity = new NoteActivity();
+    let clock = 0, previous;
+    const play = elapsed => {
+      clock += elapsed;
+      const {notes, parameters} = demoState(clock / 1000, machine.preview.defaults, machine.controls?.length);
+      for (const note of [...activity.held]) if (!notes.includes(note)) activity.noteOff(note);
+      for (const note of notes) activity.held.has(note) || activity.noteOn(note);
+      draw(parameters, shown, ticks(elapsed), activity);
+    };
+    play(0);
+    host.replaceChildren(canvas);
+    const animate = time => {
+      const elapsed = time - (previous ?? time);
+      if (previous === undefined || elapsed >= FRAME_MS) {
+        // A long gap (a hidden tab) counts as one step, not as time watched.
+        if (previous !== undefined && !document.hidden && !document.querySelector('dialog[open]')) play(Math.min(elapsed, 100));
+        previous = time;
+      }
+      handle = win.requestAnimationFrame(animate);
+    };
+    // Out of view, no frames are requested at all.
+    const run = on => {
+      win.cancelAnimationFrame(handle); previous = undefined;
+      if (on && !stopped) handle = win.requestAnimationFrame(animate);
+    };
+    if (win.IntersectionObserver) {
+      observer = new win.IntersectionObserver(entries => run(entries.at(-1).isIntersecting));
+      observer.observe(host);
+    } else run(true);
+    return true;
+  })().catch(() => false);
+  return {stop, ready};
+}
+
 // The player's markup: a label (and a close button), the machine's name and
 // author, a status line, the machine's screen, then the playable parts of the
 // OP–XY as drawn strips (device.mjs): the encoders, the whole keyboard, and its

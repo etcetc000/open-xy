@@ -343,8 +343,12 @@ the machine's description and **Go to OS builder**, where it can be chosen to
 hear it on the OP–XY.
 
 The landing page's spotlight is the machine's screen, larger than a card's,
-beside the introduction, with its name and author below it. Clicking it opens
-the machine's preview.
+beside the introduction, with its name and author below it. It plays a silent,
+looping demo of the machine's animations that the visitor only watches: a
+melody, chords, then an arpeggio while each of its first four controls sweeps up
+and down in turn, then a rest. The demo pauses while the screen is out of view,
+the page is hidden or a preview is open, and a visitor who asks for reduced
+motion sees the still screen instead. Clicking it opens the machine's preview.
 
 In the preview dialog the player is the machine's screen with the OP–XY's
 encoders and keyboard drawn below it, and a line below them says how to play
@@ -363,7 +367,7 @@ octave buttons move it. Audio starts on a key press, with volume and **Stop
 sound** controls. **Polyphony**, on by default, lets held keys sound together, up to
 the machine's voices; turned off, the newest key plays alone. Escape, leaving
 the page or losing focus stops playback. The player's screen updates with the
-controls and notes; the spotlight's and cards' screens remain frozen snapshots. Auditions use
+controls and notes; the cards' screens remain frozen snapshots. Auditions use
 the SDK preview gate, without device envelopes or effects, and require no
 device access.
 

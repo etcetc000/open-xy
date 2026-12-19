@@ -2,11 +2,15 @@ import {createSnapshotService} from './machine-snapshots.mjs';
 import {CARD_COUNT, sampleCards, sampleSpotlight} from './showcase.mjs';
 import {SHOWCASE_UNAVAILABLE, createScreens, loadShowcase, previewFetcher, showCards, showSpotlight} from './cards.mjs';
 import {createPreviewDialog} from './preview-dialog.mjs';
+import {startMachineDemo} from './machine-player.mjs';
 
 const $ = id => document.getElementById(id);
 const fetchPreview = previewFetcher(import.meta.env.BASE_URL);
 const snapshots = createSnapshotService();
-// The spotlight's screen is drawn apart from the cards', so shuffling them never clears it.
+// The spotlight's screen is drawn apart from the cards', so shuffling them never
+// clears it. Once drawn it plays a silent demo of the machine's animations,
+// which takes the place of the drawn snapshot.
+let demo;
 const spotlightScreens = createScreens({snapshots, fetchPreview});
 const screens = createScreens({snapshots, fetchPreview});
 // The spotlight's and the cards' screens open that machine's player, in a dialog.
@@ -16,7 +20,12 @@ if (location.hash.startsWith('#preview/')) location.replace('./install.html' + l
 try {
   const machines = await loadShowcase(import.meta.env.BASE_URL);
   const featured = sampleSpotlight(machines);
-  showSpotlight($('spotlight'), featured, {screens:spotlightScreens, onPreview:preview.open});
+  showSpotlight($('spotlight'), featured, {screens:spotlightScreens, onPreview:preview.open})
+    .then(shown => {
+      if (!shown) return;
+      demo = startMachineDemo(shown.machine, shown.screen);
+      demo.ready.then(playing => { if (playing) spotlightScreens.clear(); });
+    });
   const deal = () => showCards($('machine-grid'), sampleCards(machines, featured.id), {screens, onPreview:preview.open});
   deal();
   // Shuffling changes the cards only when there are more machines than the spotlight and its cards.
@@ -29,5 +38,5 @@ try {
 }
 window.addEventListener('pagehide', event => {
   preview.close();
-  if (!event.persisted) { spotlightScreens.clear(); screens.clear(); }
+  if (!event.persisted) { demo?.stop(); spotlightScreens.clear(); screens.clear(); }
 });
