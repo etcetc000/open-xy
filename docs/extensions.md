@@ -612,3 +612,22 @@ Rebase when the baseline changes. Only the temporary compiler tree receives
 changes. [Protected inputs](../sdk/protected.json), including the validation
 code and profiles, remain under SDK control. Native code is trusted and
 unsandboxed. A successful build gives no hardware or recovery guarantee.
+
+### Hand a prototype to the SDK team
+
+From the machine repository, run
+`python ../open-xy/sdk.py test --machine . --allow-local-platform-extensions`.
+Keep a regression test that shows the missing behavior. A local manifest
+can declare a new service before the SDK has a feature name for it. The
+`experimental` list is for features already recognized by this SDK.
+
+Use the [SDK request form](https://github.com/etcetc000/open-xy/issues/new?template=sdk-request.yml).
+Include the smallest public call site, SDK revision, target profile, test
+command and observed result. Attach only redistributable sources and diffs.
+Keep firmware, private machine code and device data out of the request.
+
+Open a separate SDK PR against `staging` for the shared API, implementation,
+adapter, tests and documentation. Reviewers can reproduce the local prototype
+from its pinned inputs. After adoption, replace the experimental includes and
+remove the local manifest entry, patches and units. Build again without the flag
+and recheck sound, graphics, memory, saves and CPU before submission.

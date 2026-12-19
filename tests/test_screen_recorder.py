@@ -13,13 +13,14 @@ from tooling.language import PORTABLE_STD
 from tooling.pipeline import NO_WINDOW, ROOT
 
 
-def render(folder, controls):
+def render(folder, controls, schema=1):
     source = folder / 'snapshot'
     with contextlib.redirect_stdout(io.StringIO()):
-        scaffold(source, 'snapshot', 'Snapshot', controls=controls)
+        scaffold(source, 'snapshot', 'Snapshot', controls=controls, schema=schema)
     binary = folder / ('screen.exe' if os.name == 'nt' else 'screen')
     compiler = os.environ.get('OPXY_TEST_HOST_CXX') or os.environ.get('CXX') or 'c++'
-    subprocess.run([compiler, PORTABLE_STD, '-Wall', '-Werror', '-I', str(ROOT / 'sdk/include'), '-I', str(source),
+    flags = ['-DOPXY_SDK_V2=1', '-I', str(source / '.opxy/generated')] if schema == 2 else []
+    subprocess.run([compiler, PORTABLE_STD, *flags, '-Wall', '-Werror', '-I', str(ROOT / 'sdk/include'), '-I', str(source),
                     str(ROOT / 'tests/fixtures/screen_snapshot.cpp'), '-o', str(binary)],
                    check=True, timeout=180, creationflags=NO_WINDOW)
     result = subprocess.run([str(binary)], text=True, capture_output=True, timeout=20, check=True,
@@ -39,3 +40,15 @@ class ScreenRecorder(unittest.TestCase):
                 self.assertNotEqual(frames[0]['nodes'][0], frames[1]['nodes'][0])
                 self.assertEqual(frames[1]['nodes'][0][0], 208 * 1024)
                 self.assertEqual(frames, json.loads(expected.read_bytes()))
+                with tempfile.TemporaryDirectory() as target:
+                    upgraded = render(Path(target), controls, schema=2)
+                for frame in frames:
+                    # Schema 2 supplies two-digit amounts, including the stock header.
+                    if controls == 4:
+                        frame['header'] = ['00', '00', '00', '75']
+                    else:
+                        frame['header'] = [s.zfill(2) for s in frame['header']]
+                        for text in frame['texts']:
+                            if text[-1] == '0':
+                                text[-1] = '00'
+                self.assertEqual(upgraded, frames)

@@ -171,14 +171,14 @@ private:
     void node(const draw::Node& item)
     {
         put('[');
-        numbers(item.x, item.y, item.scale, item.cos, item.sin, item.shade, item.paint);
+        numbers(item.x, item.y, item.scale, item.cos, item.sin, item.shade, static_cast<u32>(item.paint));
         put(']');
     }
 
     void node(const draw::AffineNode& item)
     {
         put('[');
-        numbers(item.a, item.b, item.c, item.d, item.x, item.y, item.shade, item.paint);
+        numbers(item.a, item.b, item.c, item.d, item.x, item.y, item.shade, static_cast<u32>(item.paint));
         put(']');
     }
 
@@ -218,7 +218,7 @@ private:
         for (u32 i = 0; i < item.count; ++i) {
             const auto& cmd = item.commands[i];
             put(',');
-            numbers(cmd.kind, cmd.control.x, cmd.control.y, cmd.end.x, cmd.end.y);
+            numbers(static_cast<u32>(cmd.kind), cmd.control.x, cmd.control.y, cmd.end.x, cmd.end.y);
         }
         put(']');
     }

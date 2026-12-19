@@ -21,13 +21,21 @@ int main()
     }
     char output[16384];
     opxy::testing::ScreenRecorder recorder(output);
-    if (!recorder.render(display, state, input, frame)) {
+#ifdef OPXY_SDK_V2
+    opxy::detail::abi::ScreenHistory history{};
+    auto drawFrame = [&](DisplayState& s, const opxy::draw::Input& raw, Frame& f) {
+        display(s, opxy::detail::abi::screen<opxy::SynthScreenInput, 0>(raw, history), f);
+    };
+#else
+    auto drawFrame = display;
+#endif
+    if (!recorder.render(drawFrame, state, input, frame)) {
         return 1;
     }
     puts(recorder.json());
     input.reduced_motion = 1;
     input.shown[0] = 4;
-    if (!recorder.render(display, state, input, frame)) {
+    if (!recorder.render(drawFrame, state, input, frame)) {
         return 2;
     }
     puts(recorder.json());
