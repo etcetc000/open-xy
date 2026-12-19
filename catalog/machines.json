@@ -2971,6 +2971,19 @@
           "value": 268435455
         }
       }
+    },
+    {
+      "id": "omniharp",
+      "kind": "player",
+      "maintainer": "kristapskristaps",
+      "status": "published",
+      "repository": "https://github.com/kristapskristaps/xy-machines",
+      "tag": "omniharp-v1.0.1",
+      "commit": "0259b3d4f3deaff6d0af4778a439774fdee9f2c3",
+      "path": "machines/omniharp",
+      "keywords": [
+        "chord"
+      ]
     }
   ]
 }
