@@ -2626,7 +2626,7 @@
       "id": "oread",
       "kind": "effect",
       "maintainer": "michinger",
-      "status": "draft",
+      "status": "published",
       "repository": "https://github.com/michinger/open-xy-oread",
       "tag": "v1.0.0",
       "commit": "5acc1c21a885412381fd0d236c4d0eec4fc1cde9",
