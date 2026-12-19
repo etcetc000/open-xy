@@ -15,11 +15,20 @@ class StyleCheck(unittest.TestCase):
         self.assertEqual(style.new_ranges(before, after), [[4, 5]])
         self.assertEqual(style.new_ranges('void old_name();', 'void old_name_extra();'), [[1, 1]])
 
-    def test_omitted_callback_parameter_name_keeps_the_same_type(self):
+    def test_omitted_callback_parameter_name_checks_the_changed_declaration(self):
         old = 'void old_name(int (*callback)(int owner));'
         new = 'void old_name(int (*callback)(int));'
-        self.assertEqual(style.new_ranges(old, new), [])
+        self.assertEqual(style.new_ranges(old, new), [[1, 1]])
         self.assertEqual(style.new_ranges(old, new.replace('(int)', '(long)')), [[1, 1]])
+
+    def test_callback_type_changes_are_checked(self):
+        for before, after in (('unsigned char', 'unsigned long'), ('const Foo', 'const Bar'),
+                              ('long long', 'long'), ('int const', 'int')):
+            with self.subTest(before=before, after=after):
+                declaration = 'void old_name(int (*callback)({}));'
+                old, new = declaration.format(before), declaration.format(after)
+                self.assertEqual(style.new_ranges(old, new), [[1, 1]])
+                self.assertEqual(style.new_ranges(new, old), [[1, 1]])
 
     def test_new_headers_and_explicit_paths_use_all_checks(self):
         path = 'sdk/include/opxy/ui/Frame.hpp'

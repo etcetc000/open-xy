@@ -215,6 +215,35 @@ int main() {
                 shutil.copyfile(published, path)
                 migrate(root, True, against=published)
 
+    def test_converted_choices_still_match_a_legacy_baseline(self):
+        with tempfile.TemporaryDirectory() as folder, redirect_stdout(io.StringIO()):
+            root = Path(folder) / 'probe'
+            shutil.copytree(fixture('probeshift').root, root)
+            path = root / 'definition.json'
+            published = Path(folder) / 'published.json'
+            template = json.loads(path.read_bytes())
+            for group in ('parameters', 'shift'):
+                for labels in (['1', '2'], ['A-B', 'A B']):
+                    with self.subTest(group=group, labels=labels):
+                        original = deepcopy(template)
+                        original[group][0].update(mapping=dict(kind='enum', labels=labels), display='enum')
+                        published.write_text(json.dumps(original), encoding='utf-8')
+                        upgraded = definition_v2.upgrade(original)
+                        path.write_text(json.dumps(upgraded), encoding='utf-8')
+                        migrate(root, True, against=published)
+                        # A separate upgrade after a reorder can recreate the original positional IDs.
+                        reordered = deepcopy(original)
+                        reordered[group][0]['mapping']['labels'].reverse()
+                        path.write_text(json.dumps(definition_v2.upgrade(reordered)), encoding='utf-8')
+                        before = path.read_bytes()
+                        with self.assertRaisesRegex(ValueError, '/savedOrder'):
+                            migrate(root, False, against=published)
+                        self.assertEqual(path.read_bytes(), before)
+                        published.write_text(json.dumps(upgraded), encoding='utf-8')
+                        upgraded[group][0]['mapping']['labels'][0]['label'] = 'First'
+                        path.write_text(json.dumps(upgraded), encoding='utf-8')
+                        migrate(root, True, against=published)
+
     def test_upgrade_is_repeatable_and_safe(self):
         with tempfile.TemporaryDirectory() as folder, redirect_stdout(io.StringIO()):
             root = Path(folder) / 'probe'

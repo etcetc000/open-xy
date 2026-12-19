@@ -66,8 +66,7 @@ ORIGINS['sdk/platform/opxy-1.2.1/player/player_controls.hpp'] = 'sdk/platform/op
 def new_ranges(before, after):
     """Which lines have code that the original header did not contain? Ignore wrapping and Doxygen."""
     def tokens(line):
-        # A split can omit the argument name in a callback type, e.g. (*fn)(u32 owner).
-        line = re.sub(r'(\(\*\w+\)\(\w+)\s+\w+\)', r'\1)', line)
+        # Keep every callback token. A second word can be part of the type.
         result = re.findall(r'"(?:\\.|[^"\\])*"|//.*|\w+|\S', line)
         if result and result[-1].startswith('//'):
             result.pop()
