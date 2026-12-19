@@ -1,0 +1,406 @@
+import {decode64, sha256, requireThat} from './core.mjs';
+import {PreviewDisplay, SvgDisplay, NoteActivity, headerSvg} from '../sdk/browser/display.mjs';
+import {pressedShown, shownControls} from '../sdk/browser/controls.mjs';
+import {bindKnob, takesTyping} from '../harness/knobs.mjs';
+import {createScreens, node} from './cards.mjs';
+import {isPlayable} from './showcase.mjs';
+import {DEVICE_ENCODERS, STRIP_KEYS, deviceStripsSvg} from './device.mjs';
+
+// Pointer, focused-button and computer-keyboard inputs may hold the same note.
+// Mono (polyphonic false): one note sounds, the newest held; releasing it returns
+// to the previous held note. Polyphonic: every held note sounds, each ending on
+// its own release, up to the machine's voices (the engine steals the oldest).
+export function createNoteInput(audio, activity, onChange, {polyphonic = false} = {}) {
+  const held = new Map();
+  const newest = () => [...held.values()].at(-1);
+  const holding = note => [...held.values()].includes(note);
+  const input = {
+    polyphonic,
+    isDown: holding,
+    press(source, note) {
+      if (held.has(source)) return;
+      const before = newest(), alreadyHeld = holding(note);
+      held.set(source, note);
+      if (!alreadyHeld) activity.noteOn(note);
+      onChange();
+      if (input.polyphonic) { if (!alreadyHeld) audio.play(note, {exclusive:false}); }
+      else if (before !== note) audio.play(note);
+    },
+    release(source) {
+      if (!held.has(source)) return;
+      const before = newest(), note = held.get(source);
+      held.delete(source);
+      const ended = !holding(note);
+      if (ended) activity.noteOff(note);
+      if (input.polyphonic) {
+        if (ended) audio.release(note);
+      } else {
+        const after = newest();
+        if (before !== after) {
+          if (after !== undefined) audio.play(after);
+          else audio.release(before);
+        }
+      }
+      // Cancel a pending first-note start, so releasing during worklet setup
+      // cannot sound a late note after the gesture has ended.
+      if (!held.size && !audio.playing) audio.stop();
+      onChange();
+    },
+    stop() { held.clear(); activity.panic(); audio.stop(); onChange(); },
+    // Switching modes ends every held note first, so none is left sounding.
+    setPolyphonic(value) { input.stop(); input.polyphonic = value; },
+  };
+  return input;
+}
+
+const NS = 'http://www.w3.org/2000/svg';
+const KEYBOARD = ['a','w','s','e','d','f','t','g','y','h','u','j','k'];
+const NOTE_NAMES = ['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'];
+// The drawn keyboard runs F to E over two octaves, F3–E5 at octave 0; the octave
+// buttons move every key by up to three octaves either way.
+export const DEVICE_LOWEST = 53;
+export const OCTAVE_RANGE = [-3, 3];
+export const deviceNote = (semitone, octave) => DEVICE_LOWEST + 12 * octave + semitone;
+// The 13 computer keys play C4–C5 at octave 0: A plays the drawn keyboard's eighth key.
+const FIRST_SHORTCUT = 60 - DEVICE_LOWEST;
+export const keyNote = (offset, octave) => deviceNote(FIRST_SHORTCUT + offset, octave);
+export const shortcutOf = semitone => KEYBOARD[semitone - FIRST_SHORTCUT];
+export const shiftOctave = (octave, step) => Math.min(OCTAVE_RANGE[1], Math.max(OCTAVE_RANGE[0], octave + step));
+export const noteName = note => NOTE_NAMES[note % 12] + (Math.floor(note / 12) - 1);
+
+// A verified, compiled preview module, kept with its preview so that showing a
+// machine again does not compile it again.
+const modules = new WeakMap();
+function compiled(preview) {
+  if (!modules.has(preview)) {
+    const module = (async () => {
+      const bytes = decode64(preview.wasm);
+      requireThat(await sha256(bytes) === preview.sha256, 'Preview module hash mismatch');
+      return WebAssembly.compile(bytes);
+    })();
+    module.catch(() => modules.delete(preview));
+    modules.set(preview, module);
+  }
+  return modules.get(preview);
+}
+
+const FULL = 0x7fffffff;
+// Screens redraw about 30 times a second; the machine's clock counts 1/1024 s.
+const FRAME_MS = 32;
+const ticks = ms => Math.min(100, Math.round(ms * 1024 / 1000));
+
+// A machine's live screen: an <svg> its preview module draws into, under the
+// header that names the four controls shown. draw() advances the machine's
+// animation by `elapsed` ticks and returns the header's titles and values.
+function liveScreen(machine, module, document) {
+  const display = new PreviewDisplay(module);
+  const renderer = new SvgDisplay(machine.artwork, machine.preview.graphics);
+  const canvas = document.createElementNS(NS, 'svg'), header = document.createElementNS(NS, 'g');
+  canvas.setAttribute('viewBox', '0 0 480 220');
+  canvas.append(header, renderer.root);
+  const controls = machine.controls ?? [];
+  let headerText, warned = false;
+  function draw(parameters, shown, elapsed, activity, reducedMotion = false) {
+    // A frame the machine draws wrong (the SDK rejects it) is skipped: the screen
+    // holds its last frame and carries on, and the console says so once.
+    try { renderer.apply(display.tick(shownControls(parameters, shown), elapsed, activity.note_on_serial, 0, reducedMotion, activity)); }
+    catch (error) {
+      if (!warned) console.warn(machine.name + ' drew a frame that was skipped.', error);
+      warned = true;
+    }
+    const titles = shown.map(slot => (controls[slot] ?? '').toLowerCase());
+    const values = shown.map((slot, i) => renderer.header[i] || String(Math.round(parameters[slot] / FULL * 100)));
+    // The header is rebuilt only when a title or value changed, not on every frame.
+    const text = headerSvg(titles, values);
+    if (text !== headerText) header.innerHTML = headerText = text;
+    return {titles, values};
+  }
+  return {canvas, draw};
+}
+
+// The player's markup: a label (and a close button), the machine's name and
+// author, a status line, the machine's screen, then the playable parts of the
+// OP–XY as drawn strips (device.mjs): the encoders, the whole keyboard, and its
+// first octave, which a narrow player shows instead of the keyboard
+// (landing.css). The toolbar is built once with the rest, so the volume, octave
+// readout and polyphony choice carry over from one machine to the next. The
+// parts are found by their data-part.
+const playerMarkup = () => `<div class="player-top"><span data-part="label"></span></div>
+<div class="player-caption"><h2 data-part="name"></h2><span class="player-author" data-part="author" hidden></span><span class="player-readout" data-part="readout" aria-hidden="true"></span></div>
+<p class="player-status" data-part="status" role="status"></p>
+<div class="player-device" data-part="device"><div class="machine-screen player-screen" data-part="screen"></div>${deviceStripsSvg()}</div>
+<div class="player-note" data-part="note" hidden><p data-part="description"></p><a href="./install.html">Go to OS builder</a></div>
+<p class="player-hint" data-part="hint" hidden><span class="hint-pointer">Click the keys or type A to K. Drag a knob to turn it; click it for its other control.</span><span class="hint-touch">Tap the keys. Drag a knob to turn it; tap it for its other control.</span></p>
+<div class="player-toolbar" data-part="toolbar" hidden>
+  <label>Volume <input data-part="volume" type="range" min="0" max="100" value="50"></label>
+  <div class="octave-shift" role="group" aria-label="Octave">
+    <button data-part="octave-down" type="button" title="Octave down (Z)" aria-keyshortcuts="Z">Oct −</button>
+    <output data-part="octave" aria-live="polite"><span class="range-full" data-part="range-full"></span><span class="range-narrow" data-part="range-narrow"></span></output>
+    <button data-part="octave-up" type="button" title="Octave up (X)" aria-keyshortcuts="X">Oct +</button>
+  </div>
+  <div class="sound-actions">
+    <button class="polyphony" data-part="polyphony" type="button" aria-pressed="true" title="Play several notes at once">Polyphony</button>
+    <button data-part="stop" type="button">Stop sound</button>
+  </div>
+</div>`;
+
+// The machine player in `root`, which the machine preview dialog holds. `label`
+// names the player; `headingId` lets the dialog be named by the machine's
+// heading; `onClose` adds a close button that calls it. show(machine) draws the
+// machine's screen, then makes it playable where the browser can play it: the
+// drawn encoders turn its controls, as on the device, and the drawn keys play
+// notes. Audition is passed in because its worklet sources load through Vite,
+// which the Node tests of this module do not have.
+export function createMachinePlayer({root, label, headingId, onClose, Audition, snapshots, fetchPreview, document = globalThis.document}) {
+  const win = document.defaultView;
+  root.classList.add('machine-player');
+  root.innerHTML = playerMarkup();
+  const part = name => root.querySelector(`[data-part="${name}"]`);
+  const screen = part('screen'), status = part('status'), toolbar = part('toolbar'), device = part('device'), hint = part('hint'), note = part('note'), readout = part('readout');
+  for (const strip of device.querySelectorAll('svg')) { strip.setAttribute('role', 'group'); strip.setAttribute('aria-label', 'Machine controls'); }
+  const encoders = [0,1,2,3].map(i => device.querySelector(`[data-device="encoder"][data-index="${i}"]`));
+  const marks = encoders.map(encoder => encoder.querySelector('line'));
+  // A key of the first octave is drawn twice, in the whole keyboard and in the
+  // narrow player's octave; only one shows, and both play the same way.
+  const keys = [...device.querySelectorAll('[data-device="key"]')].map(element => ({element, semitone:Number(element.dataset.semitone)}));
+  part('label').textContent = label;
+  if (headingId) part('name').id = headingId;
+  if (onClose) {
+    const close = node(document, 'button', '×', 'preview-close');
+    close.type = 'button'; close.setAttribute('aria-label', 'Close preview');
+    close.addEventListener('click', onClose);
+    part('label').after(close);
+  }
+  const volume = part('volume'), stop = part('stop'), polyphony = part('polyphony');
+  const octaveDown = part('octave-down'), octaveUp = part('octave-up');
+  // The keys' range: the whole keyboard's, and the narrow player's one octave; the stylesheet shows the one in use.
+  const rangeFull = part('range-full'), rangeNarrow = part('range-narrow');
+  const screens = createScreens({snapshots, fetchPreview, document});
+  // Notes are played on the computer keyboard, which would otherwise light the
+  // focus ring of the last control clicked. Rings show once Tab or an arrow key
+  // moves focus or turns a knob, and hide again on the next click.
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Tab' || event.key?.startsWith('Arrow')) root.classList.add('keyboard-focus');
+  });
+  document.addEventListener('pointerdown', () => root.classList.remove('keyboard-focus'));
+  let revision = 0, dispose = () => {};
+  const unload = () => {
+    revision++;
+    dispose(); dispose = () => {};
+    toolbar.hidden = true; hint.hidden = true; note.hidden = true;
+    readout.replaceChildren();
+    root.classList.remove('screen-only');
+    status.textContent = '';
+  };
+  // Stops the sound and frees the player and its screen.
+  const reset = () => { unload(); screens.clear(); };
+  function show(machine) {
+    reset();
+    part('name').textContent = machine.name;
+    const author = machine.source?.maintainer;
+    part('author').textContent = author ? 'by ' + author : '';
+    part('author').hidden = !author;
+    screen.replaceChildren(node(document, 'p', 'Loading screen…', 'screen-placeholder'));
+    // A reset or another machine meanwhile leaves this render null.
+    screens.render(machine, screen).then(full => full && load(full));
+  }
+  async function load(machine) {
+    unload();
+    // A machine the browser can't play shows its screen alone, without encoders
+    // and keys that would do nothing, and says where to hear it.
+    if (!isPlayable(machine)) {
+      root.classList.add('screen-only');
+      part('description').textContent = machine.description ?? '';
+      part('description').hidden = !machine.description;
+      status.textContent = machine.name + ' can’t be played in the browser. Choose it in the OS builder to hear it on your OP–XY.';
+      note.hidden = false;
+      return;
+    }
+    const ticket = revision;
+    try {
+      const module = await compiled(machine.preview);
+      if (ticket !== revision) return;
+      const {canvas, draw} = liveScreen(machine, module, document);
+      canvas.setAttribute('role','img'); canvas.setAttribute('aria-label',machine.name + ' live machine screen');
+      const parameters = Object.assign(Array(8).fill(0), machine.preview.defaults);
+      // Each encoder turns the control its position shows; a press moves it to
+      // another (pressedShown), as on the device.
+      const positions = machine.positions ?? machine.controls.map((_,i) => i % 4), pages = machine.pages ?? false;
+      let shown = [0,1,2,3], handle, previous;
+      const reduced = win.matchMedia('(prefers-reduced-motion: reduce)');
+      const activity = new NoteActivity(), removers = [];
+      let octave = 0, header = {titles:[], values:[]};
+      // The encoder last touched, whose control the readout repeats beside the
+      // machine's name: the screen's own header is small, more so on a phone.
+      let active, readoutText = '';
+      const paintReadout = () => {
+        const text = active === undefined ? '' : header.titles[active] + '\n' + header.values[active];
+        if (text === readoutText) return;
+        readoutText = text;
+        readout.replaceChildren(...(active === undefined ? [] :
+          [node(document,'span',header.titles[active],'readout-name'),node(document,'span',header.values[active],'readout-value')]));
+      };
+      const frame = (elapsed = 0) => { header = draw(parameters,shown,elapsed,activity,reduced.matches); paintReadout(); };
+      const touch = position => { if (active !== position) { active = position; paintReadout(); } };
+      const paintKeys = () => {
+        for (const {element,semitone} of keys) element.dataset.down = String(input.isDown(deviceNote(semitone,octave)));
+      };
+      const audio = new Audition(module,parameters,(_playing,error) => {
+        if (ticket !== revision) return;
+        status.textContent = error ? 'Audio unavailable: ' + error : '';
+      });
+      const input = createNoteInput(audio,activity,() => { paintKeys(); frame(); },
+        {polyphonic:polyphony.getAttribute('aria-pressed') === 'true'});
+      const listen = (target,type,handler) => {
+        target.addEventListener(type,handler);
+        removers.push(() => target.removeEventListener(type,handler));
+      };
+      // Makes a drawn part playable; unloading returns it to a plain drawing.
+      const arm = (element,attributes) => {
+        for (const [name,value] of Object.entries(attributes)) element.setAttribute(name,value);
+        removers.push(() => Object.keys(attributes).forEach(name => element.removeAttribute(name)));
+      };
+      const add = (parent,child) => { parent.append(child); removers.push(() => child.remove()); return child; };
+      // Register cleanup before arming any controls, including failure paths.
+      dispose = () => {
+        win.cancelAnimationFrame(handle);
+        removers.splice(0).forEach(remove => remove());
+        audio.destroy(); activity.panic();
+      };
+      const ranges = [];
+      const paintEncoder = position => {
+        const range = ranges[position];
+        if (!range) return;
+        const slot = shown[position], value = parameters[slot] / FULL, percent = Math.round(value * 100);
+        const {x,y} = DEVICE_ENCODERS[position], encoder = encoders[position];
+        range.value = String(value);
+        encoder.setAttribute('aria-label',(machine.controls[slot] ?? '') + ' (encoder ' + (position + 1) + ')');
+        encoder.setAttribute('aria-valuenow',String(percent)); encoder.setAttribute('aria-valuetext',percent + '%');
+        marks[position].setAttribute('transform',`rotate(${-135 + 270 * value} ${x} ${y})`);
+      };
+      const press = position => {
+        shown = pressedShown(shown,positions,position,pages);
+        shown.forEach((_,p) => paintEncoder(p)); frame();
+      };
+      encoders.forEach((encoder,position) => {
+        if (!positions.includes(position)) return;
+        // Another control to press to: the other page, or an alternate on this position.
+        const alternates = pages || positions.filter(p => p === position).length > 1;
+        const range = add(device,node(document,'input',undefined,'knob-range'));
+        range.type = 'range'; range.min = '0'; range.max = '1'; range.step = '.001';
+        range.tabIndex = -1; range.setAttribute('aria-hidden','true');
+        ranges[position] = range;
+        listen(range,'input',() => {
+          active = position;
+          parameters[shown[position]] = Math.round(Number(range.value) * FULL);
+          paintEncoder(position); audio.setParameters(parameters); frame();
+        });
+        arm(encoder,{'data-live':'',role:'slider',tabindex:'0','aria-valuemin':'0','aria-valuemax':'100','aria-orientation':'vertical'});
+        // paintEncoder's label, value and mark go with it.
+        removers.push(() => {
+          for (const name of ['aria-label','aria-valuenow','aria-valuetext']) encoder.removeAttribute(name);
+          marks[position].removeAttribute('transform');
+        });
+        const tip = add(encoder,document.createElementNS(NS,'title'));
+        tip.textContent = 'Drag up or down to adjust. Hold Shift for fine control.' + (alternates ? ' Click, or press Enter, for its other control.' : '');
+        removers.push(bindKnob(encoder,range));
+        // A click that barely moves is a press, not a turn.
+        let start;
+        for (const type of ['pointerenter','focus']) listen(encoder,type,() => touch(position));
+        listen(encoder,'pointerdown',event => { start = event.clientY; touch(position); });
+        listen(encoder,'pointerup',event => {
+          if (alternates && event.button === 0 && start !== undefined && Math.abs(event.clientY - start) < 3) press(position);
+          start = undefined;
+        });
+        listen(encoder,'keydown',event => {
+          if (!alternates || (event.key !== 'Enter' && event.key !== ' ')) return;
+          event.preventDefault(); press(position);
+        });
+        paintEncoder(position);
+      });
+      const labelKeys = () => {
+        for (const {element,semitone} of keys) {
+          const shortcut = shortcutOf(semitone);
+          element.setAttribute('aria-label',noteName(deviceNote(semitone,octave)) + (shortcut ? ' (' + shortcut.toUpperCase() + ')' : ''));
+        }
+        rangeFull.textContent = noteName(deviceNote(0,octave)) + '–' + noteName(deviceNote(23,octave));
+        rangeNarrow.textContent = noteName(deviceNote(0,octave)) + '–' + noteName(deviceNote(STRIP_KEYS - 1,octave));
+        octaveDown.disabled = octave === OCTAVE_RANGE[0];
+        octaveUp.disabled = octave === OCTAVE_RANGE[1];
+      };
+      // Held notes keep sounding until released; new presses use the new octave.
+      const shift = step => {
+        const focused = document.activeElement;
+        octave = shiftOctave(octave,step); labelKeys(); frame();
+        // A button that turns itself off at the end of the range hands focus to the other one.
+        if (focused?.disabled) (focused === octaveUp ? octaveDown : octaveUp).focus();
+        paintKeys();
+      };
+      for (const {element:key,semitone} of keys) {
+        arm(key,{'data-live':'',role:'button',tabindex:'0','data-down':'false'});
+        removers.push(() => key.removeAttribute('aria-label'));
+        const pitch = () => deviceNote(semitone,octave);
+        listen(key,'pointerdown',event => {
+          if (event.button !== 0) return;
+          event.preventDefault();
+          if (document.activeElement?.dataset?.device === 'key') document.activeElement.blur();
+          key.setPointerCapture(event.pointerId);
+          input.press('pointer-' + event.pointerId,pitch());
+        });
+        for (const type of ['pointerup','pointercancel','lostpointercapture']) listen(key,type,event => input.release('pointer-' + event.pointerId));
+        listen(key,'keydown',event => {
+          if (event.key === ' ' || event.key === 'Enter') { event.preventDefault(); if (!event.repeat) input.press('button-' + semitone,pitch()); }
+        });
+        listen(key,'keyup',event => { if (event.key === ' ' || event.key === 'Enter') input.release('button-' + semitone); });
+        listen(key,'blur',() => input.release('button-' + semitone));
+      }
+      labelKeys();
+      listen(octaveDown,'click',() => shift(-1));
+      listen(octaveUp,'click',() => shift(1));
+      listen(polyphony,'click',() => {
+        const on = polyphony.getAttribute('aria-pressed') !== 'true';
+        polyphony.setAttribute('aria-pressed',String(on));
+        input.setPolyphonic(on);
+      });
+      listen(win,'keydown',event => {
+        if (event.key === 'Escape') { input.stop(); return; }
+        if (event.ctrlKey || event.altKey || event.metaKey || takesTyping(event.target)) return;
+        if (event.repeat) return;
+        const step = {z:-1,x:1}[event.key.toLowerCase()];
+        if (step) { event.preventDefault(); shift(step); return; }
+        const offset = KEYBOARD.indexOf(event.key.toLowerCase());
+        if (offset < 0) return;
+        event.preventDefault(); input.press('key-' + KEYBOARD[offset],keyNote(offset,octave));
+      });
+      listen(win,'keyup',event => input.release('key-' + event.key.toLowerCase()));
+      listen(win,'blur',() => input.stop());
+      listen(document,'visibilitychange',() => { if (document.hidden) input.stop(); });
+      listen(win,'pagehide',() => input.stop());
+      listen(stop,'click',() => input.stop());
+      listen(volume,'input',() => audio.setVolume(Number(volume.value) / 100));
+      audio.setVolume(Number(volume.value) / 100);
+      audio.setParameters(parameters);
+      screen.replaceChildren(canvas); toolbar.hidden = false; hint.hidden = false;
+      frame();
+      const animate = time => {
+        if (ticket !== revision) return;
+        const elapsed = previous === undefined ? 0 : time - previous;
+        if (!document.hidden && elapsed >= FRAME_MS) { frame(ticks(elapsed)); previous = time; }
+        previous ??= time;
+        handle = win.requestAnimationFrame(animate);
+      };
+      const motionChanged = () => {
+        win.cancelAnimationFrame(handle); previous = undefined;
+        if (!reduced.matches) handle = win.requestAnimationFrame(animate);
+        else frame();
+      };
+      listen(reduced,'change',motionChanged);
+      motionChanged();
+    } catch (error) {
+      if (ticket !== revision) return;
+      unload();
+      status.textContent = 'Playable preview unavailable: ' + error.message;
+    }
+  }
+  return {show,reset};
+}

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#111111">
+  <meta name="theme-color" content="#000000">
   <meta name="description" content="Discover community-built instruments and effects for your OP–XY. Choose your machines and make a custom OS with the Open-XY browser installer.">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <title>open-xy · Custom firmware for OP–XY</title>
@@ -15,43 +15,50 @@
   <a class="skip-link" href="#main">Skip to content</a>
   <header class="site-header">
     <a class="wordmark" href="./" aria-label="open-xy home">open-xy</a>
+    <span class="header-step" aria-hidden="true"></span><span class="header-step" aria-hidden="true"></span><span class="header-step" aria-hidden="true"></span><span class="header-step" aria-hidden="true"></span><span class="header-step" aria-hidden="true"></span>
     <nav aria-label="Main navigation">
-      <a href="https://github.com/etcetc000/open-xy" target="_blank" rel="noopener noreferrer">Source</a>
-      <a class="nav-install" href="./install.html">OS Builder</a>
+      <a href="https://github.com/etcetc000/open-xy" target="_blank" rel="noopener noreferrer">source</a>
+      <a class="nav-install" href="./install.html">os builder</a>
     </nav>
   </header>
   <main id="main">
     <section class="hero" aria-labelledby="hero-title">
       <div class="hero-copy">
         <h1 id="hero-title">
-          <span>Custom firmware</span>
-          <span>for <span class="name">OP–XY</span></span>
+          <span>custom firmware</span>
+          <span>for <span class="name">OP–<span class="x">X</span>Y</span></span>
         </h1>
-        <p>Give your OP–XY more to play with. Discover instruments and effects made by the community, then build and install <span class="name">Open-XY</span>.</p>
-        <a class="primary" href="./install.html">Go to OS builder</a>
-      </div>
-      <div id="spotlight" class="hero-instrument">
-        <div class="instrument-top"><span>Machine spotlight</span></div>
-        <div class="instrument-caption"><h2 data-part="name">Made for your next idea.</h2><span class="spotlight-author" data-part="author" hidden></span></div>
-        <p class="spotlight-status" data-part="status" role="status"></p>
-        <div class="spotlight-console">
-          <div class="machine-screen hero-screen" data-part="screen"><p class="screen-placeholder">Community-made sounds.<br>A character of their own.</p></div>
-          <div class="spotlight-controls" data-part="controls" role="group" aria-label="Machine knobs"></div>
-          <div class="spotlight-player" data-part="player" hidden></div>
+        <p>give your <span class="name">OP–<span class="x">X</span>Y</span> more to play with. discover instruments and effects made by the community.</p>
+        <div class="hero-actions">
+          <a class="block-button light compact hero-build" href="./install.html">go to os builder</a>
+          <a class="block-button light compact hero-explore" href="#machines">explore machines</a>
+          <p class="hero-touch-note">installing open-xy needs a desktop browser.</p>
         </div>
       </div>
+      <div id="spotlight" class="hero-spotlight"><div class="machine-screen"></div></div>
     </section>
-    <section class="machines-section" aria-labelledby="machines-title">
-      <div class="section-heading"><h2 id="machines-title">Explore community machines</h2><div class="section-actions"><button id="shuffle" class="secondary shuffle" type="button" aria-label="Shuffle machines" title="Shuffle machines" disabled><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 7h3.2c1.7 0 3.2.9 4 2.3l3.6 5.4c.8 1.4 2.3 2.3 4 2.3H21"/><path d="M3 17h3.2c1.7 0 3.2-.9 4-2.3l1.08-1.62"/><path d="M12.72 10.92l1.08-1.62c.8-1.4 2.3-2.3 4-2.3H21"/><path d="M18 4l3 3-3 3M18 14l3 3-3 3"/></svg></button><a class="secondary" href="./machines.html">See all machines</a></div></div>
+    <section id="machines" class="machines-section" aria-labelledby="machines-title">
+      <div class="section-heading"><h2 id="machines-title">explore community machines</h2><div class="section-actions"><button id="shuffle" class="block-button dark compact shuffle" type="button" aria-label="Shuffle machines" title="Shuffle machines" disabled><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 7h3.2c1.7 0 3.2.9 4 2.3l3.6 5.4c.8 1.4 2.3 2.3 4 2.3H21"/><path d="M3 17h3.2c1.7 0 3.2-.9 4-2.3l1.08-1.62"/><path d="M12.72 10.92l1.08-1.62c.8-1.4 2.3-2.3 4-2.3H21"/><path d="M18 4l3 3-3 3M18 14l3 3-3 3"/></svg></button><a class="block-button mid compact" href="./machines.html">see all machines</a></div></div>
       <p id="showcase-status" class="showcase-status" role="status" hidden></p>
       <div id="machine-grid" class="machine-grid"></div>
       <noscript><p>Open the installer to explore the machine collection. JavaScript enables the screen previews here.</p></noscript>
     </section>
     <section class="install-section" aria-labelledby="install-title">
-      <h2 id="install-title">Install Open-XY</h2>
-      <a class="primary" href="./install.html">Go to OS builder</a>
+      <div class="install-intro">
+        <h2 id="install-title">install open-xy</h2>
+        <p>The OS builder makes an OS with the machines you choose, then guides you through putting it on your OP–XY.</p>
+      </div>
+      <ol class="install-steps">
+        <li><strong>Start from OS 1.2.1</strong><span>Open-XY builds from your OP–XY’s own OS file, so it must be on teenage engineering’s OS 1.2.1.</span></li>
+        <li><strong>Choose your machines</strong><span>Pick instruments and effects, and the builder makes your OS in the browser.</span></li>
+        <li><strong>Copy and install</strong><span>Copy the files to your OP–XY over USB, then install the OS from its dev menu.</span></li>
+      </ol>
+      <div class="install-action">
+        <p>Needs desktop Chrome, Edge or Opera. This is experimental: back up anything on your OP–XY you want to keep. Modified firmware can make a device unusable, and recovery isn’t guaranteed.</p>
+        <a class="block-button light compact" href="./install.html">go to os builder</a>
+      </div>
     </section>
   </main>
-  <footer class="site-footer"><a class="wordmark" href="./">open-xy</a><div><p>An independent, open-source community project. Not affiliated with, endorsed, or supported by teenage engineering.</p><p>Experimental software, provided as is. Read the risks in the installer before modifying your device.</p></div><a href="https://github.com/etcetc000/open-xy" target="_blank" rel="noopener noreferrer">Source</a></footer>
+  <footer class="site-footer"><a class="wordmark" href="./">open-xy</a><div><p>An independent, open-source community project. Not affiliated with, endorsed, or supported by teenage engineering.</p><p>Experimental software, provided as is. Read the risks in the installer before modifying your device.</p></div><a href="https://github.com/etcetc000/open-xy" target="_blank" rel="noopener noreferrer">source</a></footer>
 </body>
 </html>

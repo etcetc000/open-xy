@@ -38,10 +38,17 @@ export function showcaseFiles(collection) {
   ]);
 }
 
-// The spotlight's machine: a playable one when there is any, undefined for no machines.
-export function sampleSpotlight(machines, random = Math.random) {
+// The machines the landing page's hero may feature, by catalog ID: it picks one
+// at random on each visit. Edit this list to change them.
+export const FEATURED = ['ether', 'ohmonk', 'nightdrive', 'reaction', 'barcode', 'gem', 'nexus', 'twist'];
+
+// The spotlight's machine: one of the featured IDs in the collection the browser
+// can play; without one, any playable machine; without that, any machine;
+// undefined for no machines.
+export function sampleSpotlight(machines, random = Math.random, featured = FEATURED) {
   const playable = machines.filter(machine => machine.playable);
-  return sampleMachines(playable.length ? playable : machines, 1, random)[0];
+  const chosen = playable.filter(machine => featured.includes(machine.id));
+  return sampleMachines(chosen.length ? chosen : playable.length ? playable : machines, 1, random)[0];
 }
 
 // The cards under the spotlight: a fresh sample of the other machines on every shuffle.

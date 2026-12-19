@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createScreens, machineCard, previewFetcher, showCards} from '../builder/cards.mjs';
+import {createScreens, machineCard, previewFetcher, showCards, showSpotlight} from '../builder/cards.mjs';
 
 class Element {
   constructor(tagName) { this.tagName = tagName; this.children = []; this.attributes = {}; this.textContent = ''; }
@@ -48,6 +48,15 @@ test('a card shows its kind, name, author and description, and its screen opens 
   assert.equal(find(local, e => e.className === 'machine-kind').textContent, 'Effect');
 });
 
+test('a machine the browser cannot play is a screen preview, not a Play button', () => {
+  const {article} = machineCard({...machine, kind:'effect', playable:false}, {document, onPreview() {}});
+  assert.equal(find(article, e => e.tagName === 'button').attributes['aria-label'], 'Preview the screen of 2op FM');
+  assert.equal(find(article, e => e.className === 'machine-kind').textContent, 'Effect · Screen preview');
+  const playable = machineCard({...machine, playable:true}, {document, onPreview() {}}).article;
+  assert.equal(find(playable, e => e.tagName === 'button').attributes['aria-label'], 'Play 2op FM');
+  assert.equal(find(playable, e => e.className === 'machine-kind').textContent, 'Synthesizer');
+});
+
 test('a thumbnail that resolves after its screens were cleared is left out', async () => {
   const pending = deferred();
   const screens = createScreens({document, snapshots:{render:async () => '<svg/>'}, fetchPreview:() => pending.promise});
@@ -74,6 +83,46 @@ test('a grid shows one card per machine and draws each screen, dropping the card
   assert.deepEqual(rendered, [['fm2op', 'machine-screen'], ['other', 'machine-screen']]);
   // The screens before are forgotten first, so a late one cannot land in a new card.
   assert.deepEqual(cleared, [0]);
+});
+
+test('the spotlight is a thumbnail: its screen opens the preview, with the name and author below', async () => {
+  const opened = [], rendered = [];
+  const screens = {render:async (shown, screen) => { rendered.push([shown.id, screen.className]); return {...shown, preview:{}}; }};
+  const root = new Element('div');
+  root.append(new Element('div'));
+  const drawn = await showSpotlight(root, machine, {document, screens, onPreview:shown => opened.push(shown)});
+  const [button, caption] = root.children;
+  assert.equal(root.children.length, 2);
+  assert.equal(button.tagName, 'button');
+  assert.equal(button.attributes['aria-label'], 'Play 2op FM');
+  assert.equal(button.children[0].className, 'machine-screen');
+  assert.deepEqual(rendered, [['fm2op', 'machine-screen']]);
+  // Once drawn, it resolves to the full machine and its screen, for the demo to play on.
+  assert.deepEqual(drawn.machine.preview, {});
+  assert.equal(drawn.screen, button.children[0]);
+  button.onclick();
+  assert.deepEqual(opened, [machine]);
+  assert.equal(find(caption, e => e.className === 'spotlight-name').textContent, '2op FM');
+  // The author credit opens the machine's repository in a new tab.
+  const author = find(caption, e => e.className === 'spotlight-author');
+  assert.equal(author.tagName, 'a');
+  assert.equal(author.textContent, 'by example');
+  assert.equal(author.href, 'https://github.com/example/fm2op');
+  assert.equal(author.target, '_blank');
+  assert.equal(author.rel, 'noopener noreferrer');
+  const later = async (source, render = async () => null) => {
+    const root = new Element('div');
+    // A screen that could not be drawn resolves to null.
+    assert.equal(await showSpotlight(root, {...machine, source}, {document, screens:{render}, onPreview() {}}), null);
+    return find(root, e => e.className === 'spotlight-author');
+  };
+  // A repository without a maintainer is credited to its owner.
+  assert.equal((await later({repository:'https://github.com/owner/repo'})).textContent, 'by owner');
+  // Without a public repository the maintainer is plain text; without either there is no credit.
+  const plain = await later({repository:'file:///private', maintainer:'example'});
+  assert.equal(plain.tagName, 'span');
+  assert.equal(plain.href, undefined);
+  assert.equal(await later({}), undefined);
 });
 
 test('a preview that cannot load says so on its screen', async () => {

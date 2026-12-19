@@ -9,21 +9,31 @@ export const node = (document, tag, text, className) => {
   return element;
 };
 
-// A card whose screen shows a placeholder until createScreens draws it.
-export function machineCard(machine, {onPreview, document = globalThis.document}) {
-  const article = node(document, 'article', undefined, 'machine-card');
+// A machine's screen as a button that opens its preview, showing a placeholder
+// until createScreens draws it. A machine the browser can't play (showcase.json's
+// playable: false: effects, sample engines, note players) opens a preview of the
+// screen alone.
+export function screenButton(machine, {onPreview, document = globalThis.document}) {
   const screen = node(document, 'div', undefined, 'machine-screen');
   screen.append(node(document, 'p', 'Loading screen…', 'screen-placeholder'));
   const play = node(document, 'button', undefined, 'machine-screen-button');
-  play.type = 'button'; play.setAttribute('aria-label', 'Play ' + machine.name);
+  play.type = 'button'; play.setAttribute('aria-label', (machine.playable === false ? 'Preview the screen of ' : 'Play ') + machine.name);
   play.onclick = () => onPreview(machine);
   play.append(screen);
-  article.append(play, node(document, 'span', KINDS[machine.kind] ?? 'Machine', 'machine-kind'), node(document, 'h3', machine.name));
-  if (machine.source?.repository?.startsWith('https://github.com/')) {
-    const source = node(document, 'a', 'by ' + (machine.source.maintainer || machine.source.repository.split('/')[3]), 'machine-source');
-    source.href = machine.source.repository; source.target = '_blank'; source.rel = 'noopener noreferrer';
-    article.append(source);
-  } else article.append(node(document, 'span', '', 'machine-source')); // keeps every card the same height
+  return {play, screen};
+}
+
+// A card: its screen button, then its kind (marked when only its screen can be
+// previewed), name, author and description.
+export function machineCard(machine, {onPreview, document = globalThis.document}) {
+  const screenOnly = machine.playable === false;
+  const article = node(document, 'article', undefined, 'machine-card');
+  const {play, screen} = screenButton(machine, {onPreview, document});
+  const kind = KINDS[machine.kind] ?? 'Machine';
+  article.append(play, node(document, 'span', screenOnly ? kind + ' · Screen preview' : kind, 'machine-kind'), node(document, 'h3', machine.name));
+  const source = sourceLink(machine, 'machine-source', document);
+  if (source) article.append(source);
+  else article.append(node(document, 'span', '', 'machine-source')); // keeps every card the same height
   article.append(node(document, 'p', machine.description));
   return {article, screen};
 }
@@ -36,6 +46,32 @@ export function showCards(grid, machines, {screens, onPreview, document = global
     screens.render(machine, screen);
     return article;
   }));
+}
+
+// "by <author>", linking to the machine's public repository in a new tab: the
+// maintainer, or the repository's owner. Without a repository on GitHub it is
+// undefined, or with `plain` the maintainer's name as text.
+function sourceLink(machine, className, document, {plain = false} = {}) {
+  const {repository, maintainer} = machine.source ?? {};
+  if (!repository?.startsWith('https://github.com/')) return plain && maintainer ? node(document, 'span', 'by ' + maintainer, className) : undefined;
+  const link = node(document, 'a', 'by ' + (maintainer || repository.split('/')[3]), className);
+  link.href = repository; link.target = '_blank'; link.rel = 'noopener noreferrer';
+  return link;
+}
+
+// The landing page's spotlight: one machine's screen, larger, as a button that
+// opens its preview like a card's, with its name and author below; the author
+// links to the machine's repository, as on a card. Resolves to
+// the full machine and its screen once the screen is drawn, or null.
+export async function showSpotlight(root, machine, {screens, onPreview, document = globalThis.document}) {
+  const {play, screen} = screenButton(machine, {onPreview, document});
+  const caption = node(document, 'p', undefined, 'spotlight-caption');
+  caption.append(node(document, 'span', machine.name, 'spotlight-name'));
+  const author = sourceLink(machine, 'spotlight-author', document, {plain:true});
+  if (author) caption.append(author);
+  root.replaceChildren(play, caption);
+  const full = await screens.render(machine, screen);
+  return full ? {machine:full, screen} : null;
 }
 
 export async function fetchJson(url) {

@@ -34,12 +34,12 @@ test('dev server serves browser sources and rejects private paths and writes', a
     assert.match(html,/href="\.\/machines.html"/);
     const catalog = await (await fetch(url+'/machines.html')).text();
     assert.match(catalog,/src="\/machines.mjs"/);
-    assert.match(catalog,/All community machines/);
+    assert.match(catalog,/all community machines/);
     const installer = await (await fetch(url+'/install.html')).text();
     assert.match(installer,/src="\/entry.mjs"/);
     assert.match(installer,/id="risk-gate"/);
     assert.deepEqual(await (await fetch(url+'/showcase.json')).json(),{machines:[]});
-    for (const path of ['/landing.mjs','/landing.css','/showcase.mjs','/spotlight.mjs','/machines.mjs','/cards.mjs','/pagination.mjs','/preview-dialog.mjs','/entry.mjs','/style.css','/app.mjs','/graphics-configuration.mjs','/machine-snapshots.mjs','/graphics-dialog.mjs','/browser.mjs','/wizard.mjs','/ferret.mjs','/mtp.mjs','/visuals.mjs','/audition.mjs','/site-bundle.mjs','/hot_code.mjs']) {
+    for (const path of ['/landing.mjs','/landing.css','/showcase.mjs','/machine-player.mjs','/device.mjs','/machines.mjs','/cards.mjs','/pagination.mjs','/preview-dialog.mjs','/entry.mjs','/style.css','/app.mjs','/graphics-configuration.mjs','/machine-snapshots.mjs','/graphics-dialog.mjs','/browser.mjs','/wizard.mjs','/ferret.mjs','/mtp.mjs','/visuals.mjs','/audition.mjs','/site-bundle.mjs','/hot_code.mjs']) {
       const response = await fetch(url+path); assert.equal(response.status,200,path);
     }
     // Vite's client and the shared renderers load through /@fs/ on every platform.
@@ -48,7 +48,7 @@ test('dev server serves browser sources and rejects private paths and writes', a
       fileURLToPath(new URL('../../sdk/browser/' + name, import.meta.url))),
       // core.mjs imports the init preset template it shares with the tooling.
       fileURLToPath(new URL('../../tooling/default_preset.json', import.meta.url)),
-      // The landing page's spotlight shares the workbench's knobs.
+      // The machine player shares the workbench's knobs.
       fileURLToPath(new URL('../../harness/knobs.mjs', import.meta.url))];
     const fsPath = file => '/@fs/' + file.replaceAll('\\', '/').replace(/^\//, '');
     for (const file of [clientEnv, ...shared]) {
@@ -73,8 +73,8 @@ test('public UI build works without a collection; release build requires one', a
     const html = await readFile(join(directory,'index.html'),'utf8');
     assert.doesNotMatch(html,/@vite\/client|ws:\/\//);
     assert.match(html,/assets\//);
-    assert.match(html,/Custom firmware/);
-    assert.match(await readFile(join(directory,'machines.html'),'utf8'),/All community machines/);
+    assert.match(html,/custom firmware/);
+    assert.match(await readFile(join(directory,'machines.html'),'utf8'),/all community machines/);
     const installer = await readFile(join(directory,'install.html'),'utf8');
     assert.match(installer,/id="risk-gate"/);
     assert.deepEqual(JSON.parse(await readFile(join(directory,'showcase.json'),'utf8')),{machines:[]});

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {OCTAVE_RANGE, createNoteInput, keyNote, noteName, ownsKeyboard, shiftOctave} from '../builder/spotlight.mjs';
+import {OCTAVE_RANGE, createNoteInput, keyNote, noteName, shiftOctave} from '../builder/machine-player.mjs';
 import {NoteActivity} from '../sdk/browser/display.mjs';
 
 // Mono notes replace whatever sounds ('on'); polyphonic ones join it ('poly').
@@ -38,14 +38,6 @@ test('a key released during audio initialization cancels the pending start', () 
   const {input,calls} = fixture(false);
   input.press('a',60); input.release('a');
   assert.deepEqual(calls,[['on',60],['off',60],['stop']]);
-});
-test('computer keys play only the player in front: an open preview dialog takes them from the page', () => {
-  const page = {}, inDialog = {};
-  const dialog = {contains:element => element === inDialog};
-  const closed = {querySelector:() => null}, open = {querySelector:selector => selector === 'dialog[open]' ? dialog : null};
-  assert.equal(ownsKeyboard(page,closed),true);
-  assert.equal(ownsKeyboard(page,open),false);
-  assert.equal(ownsKeyboard(inDialog,open),true);
 });
 test('octave buttons move the 13 keys by 12 semitones, within C1 to C8', () => {
   assert.deepEqual(OCTAVE_RANGE, [-3, 3]);

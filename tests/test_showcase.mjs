@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {CARD_COUNT, DESCRIPTION_LIMIT, cardDescription, isPlayable, sampleCards, sampleMachines, sampleSpotlight, showcaseFromCollection, showcaseFiles} from '../builder/showcase.mjs';
+import {CARD_COUNT, DESCRIPTION_LIMIT, FEATURED, cardDescription, isPlayable, sampleCards, sampleMachines, sampleSpotlight, showcaseFromCollection, showcaseFiles} from '../builder/showcase.mjs';
 
 test('the public showcase contains custom screens and excludes installation data', () => {
   const preview = {wasm:'public-browser-module', sha256:'hash', defaults:[], graphics:{}};
@@ -37,9 +37,21 @@ test('a long description is shortened at a word for its card, so showcase files 
 
 test('the spotlight picks a playable machine when there is one, and any machine otherwise', () => {
   const machines = [{id:'static',artwork:true},{id:'live',artwork:true,playable:true},{id:'other',artwork:true}];
-  for (const random of [() => 0, () => .999]) assert.equal(sampleSpotlight(machines,random).id,'live');
-  assert.equal(sampleSpotlight([{id:'static',artwork:true}]).id,'static');
-  assert.equal(sampleSpotlight([]),undefined);
+  for (const random of [() => 0, () => .999]) assert.equal(sampleSpotlight(machines,random,[]).id,'live');
+  assert.equal(sampleSpotlight([{id:'static',artwork:true}],Math.random,[]).id,'static');
+  assert.equal(sampleSpotlight([],Math.random,[]),undefined);
+});
+
+test('the spotlight picks among the featured machines the browser can play', () => {
+  const machines = [{id:'a',artwork:true,playable:true},{id:'b',artwork:true,playable:true},
+    {id:'c',artwork:true,playable:true},{id:'still',artwork:true}];
+  const featured = ['b','c','still','gone'];
+  const picked = new Set([0,.3,.6,.999].map(n => sampleSpotlight(machines,() => n,featured).id));
+  assert.deepEqual([...picked].sort(),['b','c']);
+  // With none of the featured machines playable here, any playable machine stands in.
+  assert.ok(['a','b','c'].includes(sampleSpotlight(machines,Math.random,['still','gone']).id));
+  // By default the hero features the machines of FEATURED.
+  assert.equal(sampleSpotlight([...machines,{id:FEATURED[0],artwork:true,playable:true}]).id,FEATURED[0]);
 });
 
 test('samples contain distinct graphic machines, change with randomness, and leave input intact', () => {
