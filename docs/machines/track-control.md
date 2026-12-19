@@ -4,8 +4,6 @@ Read [the machine contract](../api.md), [parameters](../parameters.md) and [feat
 For a custom page, accept `const opxy::SynthScreenInput&` in the drawing callback.
 See the [display guide](../display.md) for the generated frame and borrowed inputs.
 
-## Track control
-
 A synth can steer other tracks. A build without such a machine (or
 one with [hidden pages](../parameters.md#alternate-controls)) applies none of track control's
 firmware edits and links none of its code. Such a synth runs on an
@@ -30,7 +28,7 @@ its first call and whenever it arrives on a track.
 
 | `Input` field | Contract |
 | --- | --- |
-| `track()` | The aux track the machine holds, zero-based |
+| `track()` | The typed auxiliary track the machine holds |
 | `value(track, word)` | Every track's 58 live parameter words (`all_tracks`, 16; aux tracks are 8..15), as stock sets them (edits, parameter locks, sequencing), without any machine's overlay. Indices 0..7 are the engine's controls; the rest are stock's own track parameters, in stock's units. The machine's own engine controls are the values its page shows, including its LFO |
 | `elapsedMicroseconds()` | Microseconds since the previous tick, from the core clock: 0 on the first tick after a reset, at most one second |
 | `transport()` | The project's tempo in tenths of BPM (0 when unknown), the song position in 96ths of a quarter note, which advances only while playing, and whether the sequencer plays |
@@ -45,8 +43,8 @@ value or measured sounding frequency. Earlier stock input processing may have
 transformed the note. A machine receives no events for other tracks, after it
 is no longer selected, or after a project change; a bounded queue can drop
 events on overflow. The events alone do not sound notes. To forward them, set
-`overlay.route(target)` each tick to an instrument track number 1..8; 0 disables
-routing. The SDK forwards presses and releases through stock's live note
+`overlay.route(target)` each tick with an `opxy::hardware::InstrumentTrack`.
+Call `overlay.clearRoute()` to stop forwarding. The SDK forwards presses and releases through stock's live note
 service, without recording them. It releases routed notes when the selection,
 route, machine, project or mute changes, or if input overflows. Routed notes
 share the existing output capacity and may be dropped when it is full. This
@@ -88,7 +86,7 @@ plays no notes, and its sounding notes end. Notes start on GUI ticks, so a
 machine that follows `transport()` plays each when the first tick after its
 time arrives.
 
-Setting `overlay.captureTurns(true)` to 1 asks for the machine's own encoders
+Calling `overlay.captureTurns(true)` asks for the machine's own encoders
 for the next tick: while it does, a turn of its track's encoders on its page
 edits nothing and arrives in `turns` instead, so the machine can give its pages
 controls of its own (with `hidePages`, the pages it hides can be its own).
@@ -116,7 +114,7 @@ project's, through every pattern change.
 
 A machine's control and display are compiled separately, so they share no
 variables. The control can pass sixteen words to its display each tick in
-`overlay.display`, which the display reads with
+`overlay.display()`, which the display reads with
 `opxy::control::from_control(index)`: the words of the copy on the selected
 track, 0 when it did not run, and always 0 in browser previews.
 
@@ -130,7 +128,7 @@ A track control machine reaches instrument tracks 1-8 (indices 0..7) through the
 | To | Use | Lasts |
 | --- | --- | --- |
 | Get a value | `input.value(track, word)`: the live word, as stock sets it, without any overlay | Read each tick |
-| Read it stored | `input.stored(track, word)`: read a saved parameter of the current instrument pattern into an `i32` | During `control()`, before this callback’s queued writes apply |
+| Read it stored | `input.stored(track, word)`: read an optional signed word from the current instrument pattern | During `control()`, before this callback’s queued writes apply |
 | Set it live | `overlay.add(track, word, value)` | This tick only: stock's value comes back when the machine stops adding it, and the project never saves it |
 | Set it stored | `overlay.store(track, word, value)` | Until something else sets it: the track's current pattern keeps it, the project saves it and the page shows it, as an encoder edit would |
 

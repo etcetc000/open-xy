@@ -1,6 +1,6 @@
 # Optional synth release callback
 
-Declare `"sdk": "1.12"` in `machine.json` and add `"releaseCallback": 1` inside a synth definition's `resources` to receive
+Declare `"sdk": "^2.0"` in `machine.json` and add `"releaseCallback": 1` inside a synth definition's `resources` to receive
 the stock voice-release event:
 
 ```cpp

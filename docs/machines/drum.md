@@ -250,7 +250,7 @@ none is free, a voice already fading goes before the oldest note's. Without the
 flag, notes on one key layer, up to `voiceCapacity`. This is separate from the
 choke groups Shift chooses, which stock applies to keys sharing a group. A
 synth or an effect cannot declare it; sample engines have their own
-`chokeSameKey` (see [Services](sample-engine.md#services)). With `ampEnvelope` (below) a cut
+`chokeSameKey` (see [Services](../parameters.md#services)). With `ampEnvelope` (below) a cut
 voice fades over one block (64 frames, 1.45 ms) instead, and the note that cut
 it waits that block out: it renders silence for that block and starts with the
 next, so a retrigger sounds 64 frames late, and a note cut again while it waits

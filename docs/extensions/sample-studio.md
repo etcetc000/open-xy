@@ -45,7 +45,7 @@ extern const studio::Player player = {receive, mixer_begin, voice, track_gain, t
 
 One extension per build declares it, and it can sit beside a master processor:
 the two share the master EQ call and the B3 receiver through one handler (see
-[Sites](#sites)). The build also needs a sample-family machine or a
+[firmware sites](#firmware-it-uses)). The build also needs a sample-family machine or a
 `drumline_page` extension, for the samples service.
 
 ## The editor

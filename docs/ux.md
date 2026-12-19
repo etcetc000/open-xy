@@ -94,7 +94,7 @@ is the reference for each of them.
   size and sits on the stepped bar; the other is smaller and grey. Cover the
   stock header ([artwork](display.md#artwork)), which hides its bar too, and
   draw the header yourself: the bar's eight 60 × 20 px steps as nodes, and
-  sixteen [text slots](display.md#frame) (`"sdk": "1.3"`) on the header's
+  sixteen [text slots](display.md#frame) on the header's
   columns, titles at x `5 + 120 i` and values at `65 + 120 i`. A text slot
   keeps its authored fill, so use a bright set that follows the page being
   edited and a grey set that follows the other. This takes every text slot.

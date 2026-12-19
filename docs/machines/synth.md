@@ -23,10 +23,13 @@ of four controls may have four entries and a paged synth eight. An entry may be
 ```json
 "press": "page",
 "shift": [
-  {"id": "noise", "label": "Noise", "default": 0, "display": "percent",
+  {"id": "noise", "label": "Noise", "default": 0, "caption": "stock00to99",
    "mapping": {"kind": "linear", "minimum": 0, "maximum": 1}},
-  {"id": "octave", "label": "Octave", "default": 0.5, "display": "enum",
-   "mapping": {"kind": "enum", "labels": ["-2", "-1", "0", "+1", "+2"]}}
+  {"id": "octave", "label": "Octave", "default": 0.5, "caption": "enumLabel",
+   "mapping": {"kind": "enum", "labels": [
+     {"id": "downTwo", "label": "-2"}, {"id": "downOne", "label": "-1"},
+     {"id": "centre", "label": "0"}, {"id": "upOne", "label": "+1"},
+     {"id": "upTwo", "label": "+2"}]}}
 ]
 ```
 
@@ -34,8 +37,9 @@ of four controls may have four entries and a paged synth eight. An entry may be
 word, in the same Q31 form as the controls, 0 beyond the row:
 
 ```cpp
-const opxy::i32 noise = parameters[8];
-const opxy::u32 octave = ((static_cast<opxy::u32>(parameters[9]) >> 16) * 5) >> 15;
+const params::Values controls{parameters};
+const opxy::i32 noise = controls.noise().toQ31();
+const auto octave = controls.octave();
 ```
 
 - **Steps.** A continuous entry moves in whole steps from 0 to 100, one a
@@ -198,9 +202,7 @@ changes, and a machine without it links none of the idle cut. Only a build that
 selects the `idle` capability ([CPU capabilities](../cpu-capabilities.md#idle); deprecated,
 not in the `cpu` extension, `sdk.py build` only) asks
 `settled` at all: without it the voice adapters carry none of the idle cut's
-state or calls, whatever the engine defines. A machine declaring an SDK before 1.22
-is never asked, even if its namespace defines a `settled`. The browser preview does
-not model it.
+state or calls, whatever the engine defines. The browser preview does not model it.
 
 ### Track stage
 

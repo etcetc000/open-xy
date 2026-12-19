@@ -26,7 +26,7 @@ class DocumentationTests(unittest.TestCase):
     def test_current_guides_use_public_contract(self):
         table = json.loads((ROOT / 'sdk/migration/v1_to_v2.json').read_text(encoding='utf-8'))
         legacy = set(table['headers']) | set(table['symbols']) | set(table['review'])
-        legacy.update(('display_parameter_reset', 'opxy::v1', 'opxy/v1'))
+        legacy.update(('display_parameter_reset', 'opxy::v1', 'opxy/v1', 'draw::Input', 'draw::EncoderInput'))
         pattern = re.compile(r'(?<!\w)(?:' + '|'.join(map(re.escape, sorted(legacy))) + r')\b')
         guides = [ROOT / name for name in ('README.md', 'AGENTS.md', 'CONTRIBUTING.md')]
         guides.extend(path for path in (ROOT / 'docs').rglob('*.md')
@@ -35,5 +35,7 @@ class DocumentationTests(unittest.TestCase):
             text = path.read_text(encoding='utf-8')
             with self.subTest(guide=path.relative_to(ROOT)):
                 self.assertEqual(pattern.findall(text), [])
+                self.assertNotRegex(text, r'"sdk"\s*:\s*"1\.')
+                self.assertNotRegex(text, r'"display"\s*:\s*"(?:enum|percent)"')
                 for header in re.findall(r'<(opxy/[\w/]+\.hpp)>', text):
                     self.assertTrue((ROOT / 'sdk/include' / header).is_file(), header)

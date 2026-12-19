@@ -8,15 +8,22 @@ import subprocess
 import tempfile
 import unittest
 
+from tooling import definitions, parameters
 from tooling.custom_preview import scaffold
 from tooling.language import PORTABLE_STD
 from tooling.pipeline import NO_WINDOW, ROOT
 
 
-def render(folder, controls, schema=1):
+def render(folder, controls, schema=1, *, first_label=None):
     source = folder / 'snapshot'
     with contextlib.redirect_stdout(io.StringIO()):
         scaffold(source, 'snapshot', 'Snapshot', controls=controls, schema=schema)
+    if first_label is not None:
+        path = source / 'definition.json'
+        definition = json.loads(path.read_bytes())
+        definition['parameters'][0]['label'] = first_label
+        path.write_text(json.dumps(definition), encoding='utf-8')
+        parameters.editor_copy(source, definitions.validate_definition(definition, 'synth'), 'synth')
     binary = folder / ('screen.exe' if os.name == 'nt' else 'screen')
     compiler = os.environ.get('OPXY_TEST_HOST_CXX') or os.environ.get('CXX') or 'c++'
     flags = ['-DOPXY_SDK_V2=1', '-I', str(source / '.opxy/generated')] if schema == 2 else []
@@ -29,6 +36,15 @@ def render(folder, controls, schema=1):
 
 
 class ScreenRecorder(unittest.TestCase):
+    def test_one_definition_edit_renames_both_views_of_a_control(self):
+        with tempfile.TemporaryDirectory() as folder:
+            frames = render(Path(folder), 8, schema=2, first_label='Mix')
+        self.assertEqual(len(frames), 2)
+        for frame in frames:
+            titles = [item[-1] for item in frame['texts']]
+            self.assertEqual(titles.count('mix'), 1)
+            self.assertNotIn('blend', titles)
+
     def test_starter_frames(self):
         for controls in (4, 8):
             with self.subTest(controls=controls), tempfile.TemporaryDirectory() as folder:

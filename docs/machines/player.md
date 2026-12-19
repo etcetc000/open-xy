@@ -108,10 +108,9 @@ SDK adds the [two-page header](../display.md#two-page-header) as the first nodes
 of the artwork's root `<g>` and draws it: keep the player's own artwork below
 y=38. `lit` shows the 24 `<id>_dot_0..23`
 circles or filled paths; `text` replaces the centered `<id>_text` text leaf.
-`display` receives a zeroed `Display` every frame, so a string it leaves
-alone (a value it does not write, such as `values[4..7]` of a one-page
-player) is empty; every string it writes must terminate within its fixed
-array. The SDK then fills `played[4]` from emitted, still-held stock chord records, ignoring queued
+For v2, the SDK pre-fills the declared controls' `values` with formatted captions.
+Override just the entries that need custom text. Terminate every string within its
+fixed array. The SDK then fills `played[4]` from emitted, still-held stock chord records, ignoring queued
 strum tones, and supplies `lowest_key` for the output keyboard.
 
 The output keyboard is optional: omit all its key and activity nodes for an
@@ -143,15 +142,12 @@ it reads `State` directly: the same advisory GUI read as `display(const State&, 
 above, while the sequencer may be changing it. The frame, its validation and its
 artwork bindings are a synth's ([display](../display.md#frame)); the dot page's
 `<id>_dot_*`, `<id>_text`, keyboard and output-keyboard nodes are not used, and
-the SDK fills no `played` notes. `ScreenInput` carries the player's eight controls
-in `slots`, the page shown in `shown` and `parameters` (slots 4..7 on a paged
-player's second page, `line` 1 there), `elapsed`, `track`, the track's
-`note_serial` and [note activity](../display.md#note-activity), its
-[amp envelope](../display.md#amp-envelope), and `shift` as `Controls.shift`;
-the shift row's values and turns are in `Controls`. `reduced_motion` is 0, the
-drum fields 0. The display resets when its page is shown again or the track
-changes, as a synth's does. With `encoderActivity` the input is
-`draw::EncoderInput`, which `display` takes in place of `ScreenInput`.
+the SDK fills no `played` notes. `PlayerScreenInput` supplies `slots()` for saved controls, `shown(i)`
+and `position(i)` for visible encoders, and `line()` for the active page.
+Use `elapsed()`, `track()`, `noteStarted()`, `noteSerial()`, [note activity](../display.md#note-activity),
+`ampEnvelope()` and `isShiftHeld()` for animation. Read encoder activity from
+`input.encoders` when available. Shift values and turns come from `Controls`.
+The display resets on a new visit or a track change.
 
 A one-page player keeps the stock header: its labels, and each value the frame's
 `header` caption or else the amount 0..100. A paged player draws the
@@ -200,7 +196,7 @@ centre word, 0 beyond the row; read it with
 A press with Shift held does not reach a player, so Shift and a press do not
 switch pages (on a synth they do): let go of Shift, press, and hold it again.
 
-Every player also receives `Controls.shift` (1 while Shift is held, published
+Every player also receives `Controls.isShiftHeld()` (true while Shift is held, published
 once per GUI frame) and `Controls.clicks[k]` (a wrapping count of encoder k's
 clicks, a press released without a turn and without Shift, while the player's
 page is shown). `clicks` counts only the presses the SDK does not take: a

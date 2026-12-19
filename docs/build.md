@@ -95,7 +95,7 @@ your own copy.
 
 Start from [your first machine](first-machine.md); `sdk.py new` needs no
 preview tools. A machine is a folder that can live anywhere, such as its own
-repository. Its `machine.json` names the SDK version it targets (`"sdk": "1.5"`)
+repository. Its `machine.json` names the SDK version it targets (`"sdk": "^2.0"`)
 and, for a sample engine, the stock sampler it forks; the build gives its
 numbers ([identity](rules.md#identity), [fields](rules.md#registration-boundary)).
 Names are saved in presets and never change once published.

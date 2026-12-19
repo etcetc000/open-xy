@@ -157,8 +157,8 @@ presets, projects and the catalog's defaults store each one. The selection is
 per track, starts on the position's own parameter and is not saved. The track
 menu's scramble randomizes alternates along with the first four; an empty
 placeholder among the alternates keeps its value. Display
-inputs carry each position's shown value, its parameter index (`shown`) and
-every parameter's value (`slots`), so a [header value](display.md#frame)
+inputs carry each position's shown value, its parameter index (`shown(i)`) and
+every parameter’s value (`slots()`), so a [header value](display.md#frame)
 can format whichever is shown while dials follow their own parameters.
 Browser previews show the parameter last edited at each position.
 
@@ -196,7 +196,7 @@ pages and receive their page keys directly; see [aux tracks](machines/track-cont
 
 A synth may leave a slot empty yet keep later parameters at their indices
 (projects save by index): declare it
-`{"id": ..., "label": "", "default": 0, "mapping": {"kind": "linear", "minimum": 0, "maximum": 1}, "display": "percent", "absent": true}`,
+`{"id": ..., "label": "", "default": 0, "mapping": {"kind": "linear", "minimum": 0, "maximum": 1}, "caption": "stock00to99", "absent": true}`,
 with no preset entry. It belongs to no position, so no press selects it; an
 empty own slot still starts its position's cycle, so the press reaches the
 position's alternates. Its title is empty and a turn on it changes nothing; a

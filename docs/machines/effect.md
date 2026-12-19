@@ -82,13 +82,15 @@ control's chosen word, read as any enum control:
 
 ```json
 "shift": [
-  {"id": "order", "label": "Order", "default": 0, "display": "enum",
-   "mapping": {"kind": "enum", "labels": ["TPES", "TEPS", "PTES"]}}
+  {"id": "order", "label": "Order", "default": 0, "caption": "enumLabel",
+   "mapping": {"kind": "enum", "labels": [
+     {"id": "tpes", "label": "TPES"}, {"id": "teps", "label": "TEPS"},
+     {"id": "ptes", "label": "PTES"}]}}
 ]
 ```
 
 ```cpp
-const opxy::u32 order = ((static_cast<opxy::u32>(parameters[8]) >> 16) * 3) >> 15;
+const auto order = params::Values{parameters}.order();
 ```
 
 Its `State` is then 4 bytes smaller than otherwise (the slot keeps the send's

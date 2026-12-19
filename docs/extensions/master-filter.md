@@ -53,7 +53,7 @@ Both reset and processing must have bounded cost and use preallocated state.
 ## Display
 
 Use `display.h`, `display.cpp`, `DisplayState`, `display_reset` and `display`
-with the existing [`draw::Frame` and `draw::Input`](../display.md). The normal display
+with the [display frame and input snapshot](../display.md). The normal display
 binding validates sizes and frame layout; the same retained renderer binds and
 applies paths, nodes, text and palettes for instruments and master processors.
 The master host loads the authored standalone 480×222 SVG in unregistered mode
