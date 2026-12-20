@@ -154,9 +154,19 @@ def stubs(sources):
     """Every machine symbol the records name (their own objects define them), as host data."""
     # Asm-labelled names, and a padMix kit's method table, which keeps its C name.
     pattern = r'__asm__\("([A-Za-z0-9_]+)"\)|extern const void\* const ([A-Za-z0-9_]+)\[\];'
-    names = sorted({a or b for source in sources for a, b in re.findall(pattern, source)
-                    if not (a or b).endswith('_record') and not (a or b).startswith('sdk_')})
-    return ''.join(f'__asm__(".globl {n}\\n.data\\n.balign 4\\n{n}:\\n.long 0\\n");\n' for n in names) + '''
+    matches = {pair for source in sources for pair in re.findall(pattern, source)}
+    # Let the compiler choose data sections and apply its C prefix only to unlabelled tables.
+    stubs = []
+    for label, table in sorted(matches):
+        name = label or table
+        if name.endswith('_record') or name.startswith('sdk_'):
+            continue
+        if table:
+            stubs.append(f'extern "C" const void* const {table}[] = {{nullptr}};')
+        else:
+            stubs.append(f'extern "C" unsigned int stub_{label} __asm__("{label}");')
+            stubs.append(f'unsigned int stub_{label} = 0;')
+    return '\n'.join(stubs) + '''
 #include "synth_controls.hpp"
 namespace opxy { namespace platform {
 void control_tenths(char* text, u32, const char*) { text[0] = 0; }
