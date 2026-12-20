@@ -114,10 +114,10 @@ export class PreviewDisplay {
     this.hasMix = abi >= 6;
     this.hasTrigger = abi >= 7;
     this.stateBytes = integer(e.opxy_display_state_bytes(), 4, e.memory.buffer.byteLength, 'display state size');
-    // Largest declared frame: 4 paths of 64 points, 512 nodes, 32 texts and the header;
-    // an extended one: 2816 bytes of paths, 512 affine nodes, 32 texts, the header and 64 glyphs.
+    // A large-text player may declare 256 text slots; the frame layout is unchanged.
+    // All storage ranges are checked below, and SvgDisplay checks the exact binding layout.
     const frameBytes = integer(e.opxy_display_frame_bytes(), 32,
-      extension || e.opxy_display_extension ? 2816 + 512 * 32 + 32 * 36 + 32 + 64 * 4 : 4 * 516 + 512 * 28 + 32 * 36 + 32,
+      extension || e.opxy_display_extension ? 2816 + 512 * 32 + 256 * 36 + 32 + 64 * 4 : 4 * 516 + 512 * 28 + 256 * 36 + 32,
       'drawing frame size');
     this.memory = e.memory.buffer;
     const ranges = [
@@ -347,7 +347,9 @@ export class SvgDisplay {
     if (!Array.isArray(nodes) || !Array.isArray(texts) || !Array.isArray(palette) ||
         !Number.isInteger(paths) || paths < 0 || paths > (this.extended ? 32 : 4) || paths > nodes.length ||
         !Number.isInteger(points) || (this.extended ? false : paths ? points < 2 || points > 64 : points !== 0) ||
-        nodes.length < 1 || nodes.length > 512 || texts.length > 32 || palette.length < (this.extended ? 0 : 1) ||
+        ('largeTexts' in bindings && bindings.largeTexts !== 1) ||
+        nodes.length < 1 || nodes.length > 512 || texts.length > (bindings.largeTexts === 1 ? 256 : 32) ||
+        palette.length < (this.extended ? 0 : 1) ||
         palette.length > 16) {
       throw new Error('Unsupported retained asset bindings');
     }

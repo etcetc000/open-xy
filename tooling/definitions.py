@@ -74,6 +74,9 @@ DISPLAY_FIELDS = ('stateBytes', 'stateAlignment', 'paths', 'points', 'nodes', 't
 DISPLAY_LIMITS = dict(paths=(0, 4), points=(0, 64), nodes=(1, 512), texts=(0, 32), palette=(1, 16))
 # More text slots than these need SDK 1.3 and 1.7 (tooling.machines).
 SDK_1_2_TEXTS, SDK_1_6_TEXTS = 4, 16
+# Provisional SDK revision, assigned by the maintainer at merge.
+LARGE_PLAYER_TEXTS_SDK = (1, 45)
+LARGE_PLAYER_TEXTS = 256
 # Nodes a display could hold before SDK 1.8.
 SDK_1_7_NODES = 256
 # Extended drawing (SDK 1.20, docs/display.md#extended-drawing): optional display
@@ -776,7 +779,12 @@ def validate_display(display, kind=None):
     require(not (isinstance(display, dict) and 'kind' in display),
             'This display uses a contract from before SDK 1.0: see docs/display.md#migrating-from-before-sdk-10')
     optional = tuple(k for k in EXTENDED_KEYS if isinstance(display, dict) and k in display)
-    keys(display, (*DISPLAY_FIELDS, *optional), 'display')
+    large_texts = isinstance(display, dict) and 'largeTexts' in display
+    keys(display, (*DISPLAY_FIELDS, *optional, *(('largeTexts',) if large_texts else ())), 'display')
+    if large_texts:
+        require(kind == 'player', 'largeTexts is for a note player screen')
+        require(type(display['largeTexts']) is int and display['largeTexts'] == 1,
+                'Display largeTexts must be 1')
     for name in optional:
         high = EXTENDED_RANGES.get(name, 1)
         require(type(display[name]) is int and 0 <= display[name] <= high, 'Display %s must be 0..%d' % (name, high))
@@ -784,6 +792,8 @@ def validate_display(display, kind=None):
     require(not extended or kind in EXTENDED_KINDS, 'Extended drawing is for synth, effect, drum kit and note player screens')
     for name, (low, high) in DISPLAY_LIMITS.items():
         high = EXTENDED_LIMITS.get(name, high) if extended else high
+        if name == 'texts' and large_texts:
+            high = LARGE_PLAYER_TEXTS
         low = 0 if name == 'palette' and display.get('affine') else low
         require(type(display[name]) is int and low <= display[name] <= high,
                 'Display %s must be %d..%d' % (name, low, high))
