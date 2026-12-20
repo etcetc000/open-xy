@@ -393,6 +393,22 @@ named for the stock calls they replace; they are adapter entry points, not
 extension APIs. Capture ([open-xy-core-machines](https://github.com/etcetc000/open-xy-core-machines/tree/main/extensions/capture)) is the first
 subscriber: it owns the bounded current-track ghost pattern and the Record gesture.
 
+Project Rename and Save As call the same name-editor key handler at
+`8d572378`. User Sample Rename calls it at `8c0a2a5e`; the hook starts at
+`8c0a2a56` to replay the argument loads. The handler at `8c095568` leaves
+encoder clicks 12 and 13 unhandled. The project controller consumes them
+without a draft edit. The SDK offers those clicks to the registered callback.
+While the editor active byte at `+0x40` is set, the SDK offers the unmodified
+white click (key 13) and light-gray click (key 12) to the callback. An accepted draft replaces the string at `+0x04`, moves
+the cursor at `+0x3c` to the end of the draft and refreshes the stock field with `8c095198`. The cancel
+snapshot at `+0x20` stays in stock's ownership. The optional prefix uses the
+same stock calendar fields at `08010e88` as the log filenames.
+
+When a light-gray date toggle returns a valid draft, the SDK consumes the click
+instead of forwarding it to the stock handler, so the name editor remains open.
+When a name editor first appears, the adapter briefly shows `WHITE: ROLL   GRAY: DATE ON/OFF`
+in the stock notification overlay. The hint is shown once per editor opening.
+
 The same controller-update wrapper samples motion after forwarding stock and
 dispatches the `motion` event once, including while stopped. No sensor patch is
 added. Keyboard-controller message `0x45` carries signed big-endian 16-bit

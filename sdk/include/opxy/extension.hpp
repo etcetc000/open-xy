@@ -88,6 +88,23 @@ using OnInputActivityDetails = void (*)(const InputActivity&);
 using OnQueuedControl = void (*)(const Context&, const Control&, const Actions&);
 using OnUsbHostReady = usb::OnUsbHostReady;
 
+// A command inside the stock project or user-sample name editor. A single
+// extension may return a replacement draft. A zero length leaves stock in charge.
+enum class NameTarget { project, sample };
+enum class NameCommand { suggest, toggle_date };
+struct NameDate { u32 year, month, day; };  // Zero year when unavailable.
+struct NameRequest {
+    NameTarget target;
+    NameCommand command;
+    const char* draft;
+    NameDate date;
+    u32 entropy;
+};
+constexpr u32 name_capacity = 15;
+enum class NameFeedback { none, date_on, date_off, date_unavailable };
+struct NameDraft { char text[name_capacity + 1]; u32 length; NameFeedback feedback; };
+using OnNameEditorCommand = NameDraft (*)(const NameRequest&);
+
 // One callback per event, named for what it delivers. Each event lists its
 // firmware sites in the profile ("events"); docs/extensions.md says how to
 // widen one or propose another. An extension names the events it takes:
@@ -122,42 +139,47 @@ struct Hooks {
     // Unlike the others this event is not on the controller path, and its
     // drivers' probe and remove run on the host stack's task.
     OnUsbHostReady usb_host_ready;
+    OnNameEditorCommand name_editor_command;
 
-    constexpr Hooks() : Hooks(nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr) {}
+    constexpr Hooks() : Hooks(nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr) {}
     // Every callback in order; prefer the with_ builders below.
     constexpr Hooks(OnContext a, OnRecordableNoteOn b, OnSelectedNoteOff c, OnRecordingTick d,
                     OnInputActivity e, OnQueuedControl f, OnUsbHostReady g,
-                    OnInputActivityDetails h = nullptr)
+                    OnInputActivityDetails h = nullptr, OnNameEditorCommand editor = nullptr)
         : context(a), recordable_note_on(b), selected_note_off(c), recording_tick(d),
-          input_activity(e), input_activity_details(h), queued_control(f), usb_host_ready(g) {}
+          input_activity(e), input_activity_details(h), queued_control(f), usb_host_ready(g), name_editor_command(editor) {}
 
     constexpr Hooks with_context(OnContext f) const {
-        return Hooks(f, recordable_note_on, selected_note_off, recording_tick, input_activity, queued_control, usb_host_ready, input_activity_details);
+        return Hooks(f, recordable_note_on, selected_note_off, recording_tick, input_activity, queued_control, usb_host_ready, input_activity_details, name_editor_command);
     }
     constexpr Hooks with_recordable_note_on(OnRecordableNoteOn f) const {
-        return Hooks(context, f, selected_note_off, recording_tick, input_activity, queued_control, usb_host_ready, input_activity_details);
+        return Hooks(context, f, selected_note_off, recording_tick, input_activity, queued_control, usb_host_ready, input_activity_details, name_editor_command);
     }
     constexpr Hooks with_selected_note_off(OnSelectedNoteOff f) const {
-        return Hooks(context, recordable_note_on, f, recording_tick, input_activity, queued_control, usb_host_ready, input_activity_details);
+        return Hooks(context, recordable_note_on, f, recording_tick, input_activity, queued_control, usb_host_ready, input_activity_details, name_editor_command);
     }
     constexpr Hooks with_recording_tick(OnRecordingTick f) const {
-        return Hooks(context, recordable_note_on, selected_note_off, f, input_activity, queued_control, usb_host_ready, input_activity_details);
+        return Hooks(context, recordable_note_on, selected_note_off, f, input_activity, queued_control, usb_host_ready, input_activity_details, name_editor_command);
     }
     constexpr Hooks with_input_activity(OnInputActivity f) const {
-        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, f, queued_control, usb_host_ready, input_activity_details);
+        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, f, queued_control, usb_host_ready, input_activity_details, name_editor_command);
     }
     constexpr Hooks with_input_activity(OnInputActivityDetails f) const {
-        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity, queued_control, usb_host_ready, f);
+        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity, queued_control, usb_host_ready, f, name_editor_command);
     }
     // Preserve clearing this event without choosing a callback signature.
     constexpr Hooks with_input_activity(decltype(nullptr)) const {
-        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, nullptr, queued_control, usb_host_ready, nullptr);
+        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, nullptr, queued_control, usb_host_ready, nullptr, name_editor_command);
     }
     constexpr Hooks with_queued_control(OnQueuedControl f) const {
-        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity, f, usb_host_ready, input_activity_details);
+        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity, f, usb_host_ready, input_activity_details, name_editor_command);
     }
     constexpr Hooks with_usb_host_ready(OnUsbHostReady f) const {
-        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity, queued_control, f, input_activity_details);
+        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity, queued_control, f, input_activity_details, name_editor_command);
+    }
+    constexpr Hooks with_name_editor_command(OnNameEditorCommand f) const {
+        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity, queued_control,
+                     usb_host_ready, input_activity_details, f);
     }
 };
 

@@ -456,6 +456,9 @@ def check_collection(extensions):
     require(len(assets) == len(set(assets)), 'Master processor assets must be unique')
     pages = [e.id for e in extensions if e.drumline_page is not None]
     require(len(pages) <= 1, f'{DRUMLINE_PAGE_LABEL} has multiple owners: ' + ', '.join(pages))
+    name_editors = [e.id for e in extensions if e.linked and
+                    re.search(r'\.with_name_editor_command\s*\(', (e.root / 'extension.cpp').read_text(encoding='utf-8'))]
+    require(len(name_editors) <= 1, 'Name editor has multiple owners: ' + ', '.join(name_editors))
     studios = [e.id for e in extensions if e.sample_studio]
     require(len(studios) <= 1, 'Sample Studio has multiple owners: ' + ', '.join(studios))
     return extensions

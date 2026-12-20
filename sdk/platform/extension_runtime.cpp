@@ -56,12 +56,16 @@ bool ready() {
 #else
     u32 claimed = 0, monitor_owners = 0;
 #endif
-    bool checkpoint_owner = false;
+    bool checkpoint_owner = false, name_editor_owner = false;
     for (u32 i = 0; i < count; ++i) {
         const ExtensionEntry& entry = list[i];
         if (!entry.id || !*entry.id || !entry.hooks || (entry.claims & claimed) ||
             (entry.claims & ~bits(known.claim_count)) || (entry.actions & ~bits(known.action_count)) ||
             (entry.claims && !entry.hooks->queued_control)) return false;
+        if (entry.hooks->name_editor_command) {
+            if (name_editor_owner) return false;
+            name_editor_owner = true;
+        }
         for (u32 a = 0; a < known.action_count; ++a) {
             if (!(entry.actions & (1u << a))) continue;
 #ifndef OPXY_PLAIN_EXTENSIONS
@@ -275,6 +279,19 @@ void extensions_recording_tick(u32 delta) {
         if (entries[i].hooks->recording_tick) entries[i].hooks->recording_tick(current, tick);
     dispatching = false;
 }
+extensions::NameDraft extensions_name_editor_command(const extensions::NameRequest& request) {
+    if (dispatching || !ready()) return {};
+    for (u32 i = 0; i < entry_count; ++i) {
+        const auto command = entries[i].hooks->name_editor_command;
+        if (!command) continue;
+        dispatching = true;
+        const auto draft = command(request);
+        dispatching = false;
+        return draft;
+    }
+    return {};
+}
+
 void extensions_queued_control(const extensions::Control& control) {
     if (dispatching) return;
     extensions_sync();
