@@ -5,7 +5,7 @@
 @font-face { font-family:"Open-XY Sans"; src:local("HelveticaNeue-UltraLight"),local("Helvetica Neue UltraLight"); font-weight:100 900; }
 :root {
   color-scheme:dark;
-  --paper:#0b0b0b; --panel:#151515; --ink:#eee; --muted:#999; --line:#3d3d3d;
+  --paper:#000; --panel:#151515; --ink:#eee; --muted:#999; --line:#3d3d3d;
   --soft:#262626; --screen:#080808; --bar:#000;
   /* The eight greys of the OP–XY screen's header (sdk/browser/display.mjs headerSvg):
      the site header steps through them, and the block buttons take theirs from it. */
@@ -50,6 +50,9 @@ main,.site-footer { width:calc(100% - 2 * var(--gutter)); margin-inline:auto; }
 .site-header :is(.wordmark,nav a),.block-button {
   display:flex; align-items:flex-end; min-width:0; padding:0 .62em .4em; font-size:var(--type-block);
   line-height:1.1; text-decoration:none; white-space:nowrap; }
+/* The header's larger labels sit as far from their block's left and foot as the
+   buttons' labels do, measured to the letters rather than to their line. */
+.site-header :is(.wordmark,nav a) { padding:0 .61em .355em; }
 .site-header a:focus-visible,.block-button:focus-visible { outline:2px solid currentColor; outline-offset:-5px; }
 .site-header .wordmark { background:var(--step-1); color:#fff; }
 .header-step:nth-of-type(1) { background:var(--step-2); }
@@ -125,9 +128,9 @@ a.spotlight-author:hover { color:var(--ink); text-decoration:underline; }
 }
 .player-top {
   display:flex; justify-content:space-between; align-items:center; gap:16px; min-height:44px;
-  /* A bar across the panel's top, edge to edge, above the machine's name: darker
-     than the page as well as the panel, so it stands apart from both. Its corners
-     follow the panel's, inside its 1px border. */
+  /* A bar across the panel's top, edge to edge, above the machine's name: black
+     like the page, so it stands apart from the panel. Its corners follow the
+     panel's, inside its 1px border. */
   margin:calc(-1 * var(--player-pad)) calc(-1 * var(--player-pad)) var(--player-pad);
   padding:8px var(--player-pad); border-radius:calc(var(--radius-panel) - 1px) calc(var(--radius-panel) - 1px) 0 0;
   background:var(--bar); color:var(--muted); font-size:12px;
