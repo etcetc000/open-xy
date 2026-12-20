@@ -143,9 +143,13 @@ def _stat(path):
 
 
 def file_identity(path):
-    """A file's contents' SHA-256, hashed once per process while its size and time stay the same."""
+    """Reuse a file digest only after the file system can distinguish a later write."""
     path = os.path.realpath(path)
     stamp = _stat(path)
+    # Two same-size writes can share a timestamp. As in Reads.record, allow
+    # one second for coarse file clocks before remembering the digest.
+    if stamp[1] >= time.time_ns() - 1_000_000_000:
+        return file_digest(path)
     with _lock:
         known = _identities.get(('file', path))
         if known and known[0] == stamp:
