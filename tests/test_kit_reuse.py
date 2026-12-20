@@ -70,13 +70,15 @@ class Preprocessed(unittest.TestCase):
             self.assertEqual(len(trace.pending), 1)
             # Without its text the export is not kept.
             self.assertIn('1 preprocessed units whose text never came', trace.report()['refusals'][0])
+            # report() also records modules already loaded by the test runner.
+            before = set(trace.files)
             header = str(work / 'a b.hpp').replace('\\', '\\\\').encode()
             text = b'# 1 "unit.cpp"\n# 1 "<built-in>"\n# 1 "' + header + b'" 1\nint x;\n'
             with mock.patch.object(kit_reuse.shutil, 'which', lambda name, path=None: name):
                 trace.preprocessed(command, work, text)
             self.assertEqual(trace.pending, set())
-            self.assertEqual({Path(p).name for p in trace.files if 'tooling' not in p and not p.endswith('.py')},
-                             {'unit.cpp', 'a b.hpp'})
+            expected = {kit_reuse.normal(work / name) for name in ('unit.cpp', 'a b.hpp')}
+            self.assertEqual(set(trace.files), before | expected)
             # The compile after it asks nothing more.
             with mock.patch.object(kit_reuse.subprocess, 'run') as run:
                 trace.compile('g++', ['g++', '-O2', '-S', 'unit.cpp', '-o', 'unit.s'], str(work), None)

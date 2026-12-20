@@ -21,6 +21,7 @@ int fake_register = 0;
 volatile i32 sdk_track_octaves[8] = {};
 extern "C" {
 u32 sdk_instrument_next(platform::ScreenCursor* cursor, u32 selected) __asm__("sdk_instrument_next");
+u32 sdk_screen_next(platform::ScreenCursor*, u32) __asm__("sdk_screen_next");
 #define KIT(prefix)                                                                                             \
     extern const char prefix##_engine_id[] __asm__(#prefix "_engine_id");                                        \
     int prefix##_record_ready() __asm__(#prefix "_record_ready");                                                \
@@ -45,8 +46,10 @@ u32 probekit25_drum_edit_model(u32, u32, u32, i32, u32) { return 0; }
 static const platform::PlayerEntry sdk_players_rows[] = {{nullptr}};
 const platform::PlayerEntry* sdk_players = sdk_players_rows;
 u32 sdk_player_count = 0;
-u32 (*sdk_screen_substitute)(u32) = nullptr;
-void (*sdk_player_press)(u32) = nullptr;
+u32 (*sdk_screen_substitute)(u32) __asm__("sdk_screen_substitute") = nullptr;
+void (*sdk_player_press)(u32) __asm__("sdk_player_press") = nullptr;
+void sdk_player_global_frame() __asm__("sdk_player_global_frame");
+void sdk_project_notice_frame() __asm__("sdk_project_notice_frame");
 void sdk_machine_tables() __asm__("sdk_machine_tables");
 void sdk_machine_tables() {}
 u32 sdk_screen_next(platform::ScreenCursor*, u32) { return 7; }

@@ -336,8 +336,7 @@ static unsigned interleaved;
 // Taking the lock, this caller finds the other caller has reserved in between.
 static void racing_lock() {
     if (interleaved++ == 0) {
-        const opxy::platform::voice_heap::Heap other = {stock_gui_role, host_exists, host_lock, host_allocate, host_unlock};
-        voice_arena.reserve(other);
+        voice_arena.reserve(host_heap);
     }
     ++heap_locks;
 }
