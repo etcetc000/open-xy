@@ -90,6 +90,8 @@ void sdk_input_monitor_startup() {
     u32 choice = 0;
     if (input_monitor::preference(false, choice)) input_monitor::automatic = choice;
 }
+bool sdk_input_monitor_present() { return true; }
+
 bool sdk_input_monitor_menu() {
     if (!extensions_monitor_available()) return false;
     const auto* text = extensions_monitor_text();

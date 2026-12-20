@@ -22,7 +22,8 @@ constexpr u32 gui_parameters = 0x86bd027c;
 constexpr u32 selected_page = 0x0801eae4;
 u32 selected[live_input::row_count];
 u32 automatic_scale;
-bool initialized, extra_page;
+bool initialized, extra_page, was_playing;
+u32 resends;
 
 const live_input::Controls* shift_controls() {
     const auto* controls = sdk_live_input_controls();
@@ -115,7 +116,26 @@ void sdk_live_input_publish() {
     const u32 options = sdk_live_input_option_bits();
     const u32 address = gui_parameters + 0x4080 + (track * words + slot) * 4;
     const u32 previous = word(address);
-    const u32 value = (monitoring(previous) ? previous & ~option_mask : tag) | options;
-    if (previous != value)
-        stock<void(u32, u32, u32, i32)>(0x8d5acea8)(gui_parameters, track, slot, static_cast<i32>(value));
+    // Only an input monitor writes the monitored forms; without one, a value of stock's with the mark's top bits
+    // is replaced, not kept.
+    const bool monitored = sdk_input_monitor_present() && monitoring(previous);
+    const u32 value = (monitored ? previous & ~option_mask : tag) | options;
+    // Stock publishes the track's live values again when the sequencer starts
+    // or stops, which can leave the audio copy of this word stale while the
+    // GUI copy still holds ours. The setter publishes only a changed value, so
+    // on the tick the play state changes and the next, an unchanged word is
+    // first written as a stand-in the audio side reads alike, then as itself.
+    // A tagged word's stand-in flips bit 0, which a tagged word does not use;
+    // a monitored word's carries the tag instead of the monitor mark, which
+    // keeps its choices and which the monitor envelope holds through as a
+    // brief live-value reset.
+    const bool playing = byte(kPlaying) || byte(kPlaying + 1);
+    if (playing != was_playing) resends = 2;
+    was_playing = playing;
+    const auto set = [](u32 v) {
+        stock<void(u32, u32, u32, i32)>(0x8d5acea8)(gui_parameters, track, slot, static_cast<i32>(v));
+    };
+    if (previous == value && resends) set(monitoring(value) ? (value & ~input_monitor::mask) | tag : value ^ 1u);
+    if (previous != value || resends) set(value);
+    if (resends) --resends;
 }
