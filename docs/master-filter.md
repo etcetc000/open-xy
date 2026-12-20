@@ -3,14 +3,24 @@
 An extension may replace the master EQ with one stereo processor. Stock EQ
 remains a choice in the shared stock `filter` selector, opened with
 Shift+M2 on MIX page 2. Left-encoder navigation and left/white click confirmation
-reuse the stock selector adapter. The chooser lists all included, registered
-processor extensions; only one processor is active at a time. Adding another
-processor requires an extension entry, not a change to the SDK menu.
+reuse the stock selector adapter. The chooser lists processors assigned to M2.
 
 Declare `"master_processor": {"artwork": "artwork/my_processor.svg"}` in
-`extension.json`. Optional `state_id` keeps project identity stable across an
-extension rename; it defaults to the extension ID and cannot be `eq`.
-DSP and artwork live in the extension repository, not in the SDK.
+`extension.json`. The optional `page` field defaults to `"m2"`. An optional
+`state_id` keeps project identity stable across a rename. It defaults to
+the extension ID and cannot be `eq`.
+
+## Independent insert
+
+Set `"page": "m3"` inside `master_processor` to run a single insert ahead
+of the M2 processor or stock EQ. The insert runs once before both sides
+of an M2 crossfade. Press M3 a second time to show the insert and again
+to return to the stock controls. On an eight-control insert, clicking
+any encoder switches the entire row without changing its audio settings.
+
+The insert's persistent ID names its parameter object alongside the M2
+fields in `open-xy.master-filter`. This ID cannot be `version`, `processor`,
+`parameters` or `sweep`. Keep it stable when renaming the extension.
 
 ## Parameters and audio
 
@@ -18,7 +28,7 @@ Supply `definition.json` using the shared definition schema: `schema`, `id`,
 `name`, `parameters`, `presets`, and `resources.display`. There are 1–8 parameters,
 using the same IDs, normalized defaults, mapping, display formats and optional
 alternate `control` positions as effects. There are four encoder positions;
-clicking a position with alternates selects its next parameter, otherwise it
+on M2, clicking a position with alternates selects its next parameter, otherwise it
 resets the shown parameter to its declared default. Enum turns select one choice
 per detent. A project change resets alternate selection to its first positions.
 
@@ -37,14 +47,14 @@ only after a matching commit. The SDK owns the 20 ms stock/extension crossfade.
 No sweep, neutral position, filter algorithm or control count is built into the
 processor interface. The old sweep encoding is accepted only for `.oxy` migration.
 
-A switch fades the current processor to stock EQ over 20 ms, discards its state
+An M2 switch fades the current processor to stock EQ over 20 ms, discards its state
 with `reset()`, then starts the selected processor with a fresh `reset()` and a
 20 ms fade from EQ. A project activation does the same even when it selects the
 same processor. Controls on the outgoing processor stay frozen during fade-out;
 the incoming one uses the latest complete snapshot. Ordinary parameter edits do
 not reset audio. Inactive processors do not run or retain a tail. This policy
 intentionally cuts tails after fade-out, preventing old project audio from
-replaying on reselection; processors never overlap or form an effect chain.
+replaying on reselection; only one M2 processor runs at a time.
 Reset requests survive intervening parameter updates before the next block.
 Both reset and processing must have bounded cost and use preallocated state.
 
@@ -92,7 +102,7 @@ parameter defaults, preserving stock EQ's own values. Identity is resolved by
 `state_id`, never a saved menu index, so changing collection order does not change
 the selected processor. State IDs and artwork filenames must be unique within
 a collection. Controls are remembered separately while switching processors in
-the current project; only the active processor's controls are persisted.
+the current project; the project saves the active M2 controls and the independent M3 insert controls.
 
 The saved section name `open-xy.master-filter`, versions 1 and 2, and existing
 state IDs (including `dj`) are unchanged. For source compatibility, legacy

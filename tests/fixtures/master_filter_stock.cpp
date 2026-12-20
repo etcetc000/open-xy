@@ -66,9 +66,14 @@ static void show_browser(void *object, browser_abi::Catalog *data, i32 selected,
                          browser_abi::Delegate *delegate, u32 mode) {
     require(object == browser_storage && mode == 0 && data->filesystem == 0,
             "Stock non-filesystem browser API");
-    require(data->rows.end - data->rows.begin == 3 && data->rows.capacity == data->rows.end,
+#ifdef OPXY_M3_ALT_OWNER
+    constexpr u32 rows=2;
+#else
+    constexpr u32 rows=3;
+#endif
+    require(data->rows.end - data->rows.begin == rows && data->rows.capacity == data->rows.end,
             "Registered processors plus EQ");
-    for (u32 i = 0; i < 3; ++i) {
+    for (u32 i = 0; i < rows; ++i) {
         const browser_abi::Row &row = data->rows.begin[i];
         require(row.id == static_cast<i32>(i) && row.flags == 0 && row.name.allocator == 0 &&
                     row.name.capacity == 15,
@@ -110,6 +115,8 @@ u32 sdk_master_stock_buttons(void *c, const u32 *e) {
     ++stock_buttons;
     if (c && e && e[0] == 7)
         static_cast<u32 *>(c)[0x88 / 4] = 1;
+    if (c && e && e[0] == 8)
+        static_cast<u32 *>(c)[0x88 / 4] = 2;
     return 42;
 }
 u32 sdk_master_stock_shift_buttons(void *, const u32 *) {
@@ -244,9 +251,13 @@ u32 parameter_count=1;
 u32 processor_count(){return 2;}
 Registration registration(u32 type){
     static const Parameter p[]={{"sweep","filter",0x40000000,0,0},{"gain","gain",100,1,0},{"mix","mix",200,2,0},{"mode","mode",0,3,3},{"alternate","alt",300,0,0}};
-    static const Parameter second[]={{"depth","depth",1234,0,0},{"speed","speed",4321,1,0}};
+    static const Parameter second[8]={{"depth","depth",1234,0,0},{"speed","speed",4321,1,0}};
     if(type==1)return {"probe",&probe_processor,p,parameter_count,nullptr};
+#ifdef OPXY_M3_ALT_OWNER
+    if(type==2)return {"second",&second_processor,second,8,nullptr};
+#else
     if(type==2)return {"second",&second_processor,second,2,nullptr};
+#endif
     return {};
 }
 }}} // namespace opxy::platform::master_filter
@@ -268,6 +279,44 @@ int main() {
     u32 controller[35] = {};
     u32 key[1] = {7};
     i32 turn[3] = {256, 1, 0};
+#ifdef OPXY_M3_ALT_OWNER
+    {
+        menu.reset();
+        controller[34]=1;
+        sdk_master_shift_buttons(controller,key);
+        browser_highlight_id(0,1);browser_click_encoder(0);
+        require(menu.type==1,"M2 filter selected");
+        const auto initial=menu.signature();
+        key[0]=8;
+        sdk_master_buttons(controller,key);
+        require(controller[34]==2,"First M3 opens saturator");
+        sdk_master_buttons(controller,key);
+        require(controller[34]==1 && visible_menu().type==2,"Second M3 opens insert");
+        sdk_master_turn(controller,0,turn);
+        const auto saved=insert_menu.signature();
+        for (u32 click=10;click<=13;++click) {
+            key[0]=click;
+            sdk_master_buttons(controller,key);
+            for (u32 i=0;i<4;++i)
+                require(insert_menu.shown[i]==i+(click%2 ? 0 : 4),"Whole row toggles");
+            require(insert_menu.signature()==saved,"Page switch leaves audio intact");
+        }
+        require(insert_menu.values[0]>1234 && menu.signature()==initial,"Independent editing");
+        key[0]=7;
+        sdk_master_buttons(controller,key);
+        require(visible_menu().type==1,"M2 returns to filter");
+        i32 left[64]={},right[64]={};
+        for(u32 n=0;n<20;++n)sdk_master_process(nullptr,left,right);
+        require(audio_processes[0]==20 && audio_processes[1]==20,"Both run once per block");
+        require(prepared_values[1][0]==insert_menu.values[0],"Insert retains edits");
+        pending_insert=insert_state;
+        loaded_state(23,audio_state);
+        require(restore_state(23).type==1 && insert_menu.values[0]>1234,"Both restored");
+        restore_state(24);
+        require(insert_menu.values[0]==1234,"No stale insert on next project");
+        return 0;
+    }
+#endif
     shifted = false;
     require(press(controller, key) == 42 && controller[34] == 1, "Shortcut outside EQ delegates");
     sdk_master_frame(nullptr, 16);
@@ -464,5 +513,4 @@ int main() {
     require(audio_processes[0]==inactive_a && audio_processes[1]==inactive_b,"EQ stops all extension processing after transition");
     choose(2);blocks(1,0);
     require(!retained[1] && l[63]==0,"Reselection cannot replay old audio");
-
 }
