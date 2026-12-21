@@ -481,10 +481,12 @@ Include `"modules/osc/wave.hpp"` in the machine and call `osc::sample(phase)`.
 Use literal quoted includes for private headers below the including folder
 and angle brackets for public SDK headers. Native compilation gives each
 module its own namespace based on its declaration, transitive inputs and
-compiler settings. Two revisions coexist. A machine-local parameter header,
-ROM float substitution or machine-specific define cannot configure a shared
-unit. Module objects with writable storage or exports outside their namespace
-fail the native build.
+compiler settings. SDK v2 applies the same feature permissions to a module
+as to its machine. Machines with different SDK compiler settings use separate
+copies. For example, a kit must declare `tonePitch` even when a shared
+module reads the pitch offset. Module code cannot depend on a machine's
+generated parameter header or ROM float substitutions. The native build
+rejects writable module storage and exports outside the module namespace.
 
 The native linker and browser keep one copy for the selected users. The
 builder's **Shared** allocation includes this code, referenced SDK tables and

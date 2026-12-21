@@ -1,6 +1,8 @@
 """Sharing machine code must neither merge unrelated inputs nor share mutable state."""
 from dataclasses import replace
+import json
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -51,6 +53,54 @@ class Modules(unittest.TestCase):
         self.assertEqual(next(iter(shared.values()))[2], ['a', 'b'])
         self.assertEqual(list(shared), list(modules.selection([b])))
         self.assertEqual(modules.selection([SimpleNamespace(id='legacy')]), {})
+
+    def pitch_module(self):
+        from tooling.machines import machine_at
+        from v2_fixtures import port
+        kit = port(self.root, 'probekit25')
+        source = self.machine(kit.id).modules[0].directory / 'osc.cpp'
+        source.write_text('#include <opxy/drum/Drum.hpp>\n' +
+                          source.read_text().replace('return kLevel;', 'return opxy::tone_offset(1);'))
+        engine = kit.root / 'engine.cpp'
+        engine.write_text('#include "modules/pulse/osc.hpp"\n' + engine.read_text().replace(
+            'voice.phase += pitch[i];', 'voice.phase += pitch[i] + static_cast<opxy::u32>(pulse::level());'))
+        manifest = kit.root / 'machine.json'
+        manifest.write_text(json.dumps(dict(json.loads(manifest.read_bytes()), modules=[self.declaration])))
+        return machine_at(kit.root)
+
+    def grant_pitch(self, kit):
+        from tooling.machines import machine_at
+        path = kit.root / 'definition.json'
+        value = json.loads(path.read_bytes())
+        value['resources']['tonePitch'] = 1
+        path.write_text(json.dumps(value))
+        return machine_at(kit.root)
+
+    def test_module_sharing_requires_the_same_sdk_permissions(self):
+        from tooling.machines import machine_at
+        kit = self.pitch_module()
+        granted = self.grant_pitch(kit)
+        same = machine_at(kit.root)
+        self.assertEqual(len(modules.selection([granted, same])), 1)
+        self.assertEqual(len(modules.selection([kit, granted])), 2)
+        self.assertEqual(list(modules.selection([kit, granted])), list(modules.selection([granted, kit])))
+        self.assertNotIn('-DOPXY_KIT_TONE_PITCH=1', kit.modules[0].flags)
+        self.assertIn('-DOPXY_KIT_TONE_PITCH=1', granted.modules[0].flags)
+
+    @unittest.skipUnless((COMPILER / 'bin').is_dir(), 'Blackfin compiler required')
+    def test_native_module_cannot_borrow_pitch_from_a_player(self):
+        from test_service_links import run
+        from v2_fixtures import FOLDER
+        kit = self.pitch_module()
+        for enabled in (False, True):
+            if enabled:
+                kit = self.grant_pitch(kit)
+            result = run([sys.executable, 'sdk.py', 'compile', '--compiler', COMPILER,
+                          '--toolchain', COMPILER / 'bin', '--machine', kit.root,
+                          '--machine', FOLDER / 'probetones', '--out', self.root / f'pitch-{enabled}'])
+            self.assertEqual(result.returncode == 0, enabled, result.stderr[-2000:])
+            if not enabled:
+                self.assertIn('resources.tonePitch', result.stdout + result.stderr)
 
     def test_transitive_inputs_repository_and_flags_separate_versions(self):
         a = self.machine('a')

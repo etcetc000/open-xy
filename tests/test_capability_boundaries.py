@@ -256,6 +256,19 @@ class Roles(unittest.TestCase):
                         self.assertIn('resources.tonePitch', result.stdout + result.stderr)
 
     @unittest.skipUnless(shutil.which(HOST[0]), 'Host compiler required')
+    def test_host_probes_can_use_a_declared_device_seed(self):
+        from tooling import cpu, machine_test
+        for name, probe in [('probekit25', machine_test.drum_storage), ('probefloat', cpu.block_cost)]:
+            with self.subTest(machine=name):
+                m = port(self.root, name)
+                update(m.root / 'definition.json', resources=dict(m.definition['resources'], deviceSeed=1))
+                path = m.root / 'engine.cpp'
+                engine = path.read_text().replace('voice.phase = 0;', 'voice.phase = 0; opxy::deviceSeed(voice.phase);', 1)
+                self.assertIn('opxy::deviceSeed', engine)
+                path.write_text('#include <opxy/system/DeviceSeed.hpp>\n' + engine)
+                self.assertGreater(probe(machine_at(m.root), HOST[0], self.root), 0)
+
+    @unittest.skipUnless(shutil.which(HOST[0]), 'Host compiler required')
     def test_seed_is_stable_and_does_not_grant_identity(self):
         m = port(self.root, 'probefloat')
         engine = m.root / 'engine.cpp'

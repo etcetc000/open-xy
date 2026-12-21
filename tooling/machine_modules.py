@@ -16,6 +16,7 @@ class Module:
     sources: tuple
     headers: tuple
     digest: str
+    sdk_defines: tuple = ()
 
     @property
     def namespace(self):
@@ -24,6 +25,10 @@ class Module:
     @property
     def define(self):
         return '-DOPXY_MODULE_' + self.name + '=' + self.namespace
+
+    @property
+    def flags(self):
+        return (self.define, *self.sdk_defines)
 
     def objects(self):
         for i, source in enumerate(self.sources):
@@ -69,7 +74,7 @@ def _inputs(directory, paths):
     return seen
 
 
-def read(root, entries, sources):
+def read(root, entries, sources, *, sdk_defines=()):
     from .native.settings import CXX_FLAGS
     require(isinstance(entries, list) and 0 < len(entries) <= 16, 'Expected a nonempty modules list')
     result = {}
@@ -88,10 +93,9 @@ def read(root, entries, sources):
         headers = _files(folder, row['headers'], ('.hpp', '.h'))
         require(not any(s.startswith(f'modules/{name}/') for s in sources), 'Module sources are compiled separately')
         inputs = _inputs(folder, units + headers)
-        # Native modules always have the same SDK flags. No owner-specific defines,
-        # generated parameter headers, include paths or ROM substitutions.
-        payload = json.dumps([row, inputs, CXX_FLAGS], sort_keys=True).encode()
-        result[name] = Module(name, folder, units, headers, hashlib.sha256(payload).hexdigest())
+        # Different SDK contracts must never share a compiled object. Preserve v1 names.
+        payload = json.dumps([row, inputs, [*CXX_FLAGS, *sdk_defines]], sort_keys=True).encode()
+        result[name] = Module(name, folder, units, headers, hashlib.sha256(payload).hexdigest(), sdk_defines)
     return tuple(result.values())
 
 

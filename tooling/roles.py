@@ -29,17 +29,18 @@ def manifest(record, version):
 def check_role(value, role, sdk):
     """Check both schemas. Without a manifest, allow legacy synth definitions for conversion."""
     require(role in (*KINDS, 'master'), 'Unknown machine kind: ' + str(role))
-    v2 = sdk is not None and sdk[0] == 2
+    major = sdk[0] if sdk is not None else None
+    require(major in (None, 1, 2), 'Unsupported SDK major. Select SDK 1.x or 2.x.')
     resources = value.get('resources')
     require(isinstance(resources, dict), 'Expected a resources object')
     control = resources.get('trackControl')
-    if sdk is not None and not v2:
+    if major == 1:
         require('deviceSeed' not in resources, 'deviceSeed needs SDK 2.x')
         display = resources.get('display')
         if role not in ('synth', 'effect') and isinstance(display, dict):
             require(not set(display).intersection(GLYPH_KEYS), 'SDK 1.x glyphs are for synth and effect screens')
     if role == 'controller':
-        require(sdk is None or v2, 'A controller needs SDK 2.x')
+        require(major in (None, 2), 'A controller needs SDK 2.x')
         require(isinstance(control, dict) and control.get('aux'),
                 'A controller needs resources.trackControl.aux for its auxiliary track')
         for field in ('trackStage', 'stereoOutput', 'releaseCallback', 'outputGainDb'):
@@ -49,7 +50,7 @@ def check_role(value, role, sdk):
         if isinstance(display, dict):
             require(not set(display).intersection(AUDIO_KEYS), 'A controller has no instrument audio for its display')
     elif 'trackControl' in resources:
-        require(role == 'synth' and not v2, 'Only an Aux controller can declare trackControl in SDK 2.x')
+        require(role == 'synth' and major in (None, 1), 'Only an Aux controller can declare trackControl in SDK 2.x')
     if isinstance(control, dict) and 'writes' in control:
         require(role == 'controller' or sdk is None, 'Only SDK 2.x controllers declare trackControl.writes')
         writes = control['writes']
