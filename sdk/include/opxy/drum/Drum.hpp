@@ -22,4 +22,21 @@ inline i32 tone_offset(u32 owner)
 {
     return detail::tone_offset(owner);
 }
+
+namespace drum {
+/// @brief Encode the result of a kit's edit_model_parameter callback.
+/// @param model Zero-based model index, 0..63. The kit must contain this model.
+/// @param value New control value, 0..127.
+/// @return A position or an ignored result if either input exceeds the encoding range.
+/// @note Safe in any callback. The editor checks the kit's model count and slot.
+constexpr u32 modelPosition(u32 model, u32 value)
+{
+    constexpr u32 kValuesPerModel = 128;
+    constexpr u32 kMaxModels = 64;
+    if (model >= kMaxModels || value >= kValuesPerModel) {
+        return kMaxModels * kValuesPerModel;
+    }
+    return model * kValuesPerModel + value;
+}
+} // namespace drum
 } // namespace opxy

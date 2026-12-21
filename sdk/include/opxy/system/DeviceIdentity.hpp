@@ -28,4 +28,24 @@ static inline bool device_identity(u8* output, u32 size)
 {
     return detail::device_identity(output, size);
 }
+
+/// @brief Derive a repeatable local variation seed from the device identity.
+/// @param seed Destination for the 32-bit FNV-1a result. Any value, including zero, is valid.
+/// @return True on success. If the identity is unavailable, leave the destination unchanged.
+/// @note Safe in any callback. Cache a successful result. Never save or transmit it.
+static inline bool deviceSeed(u32& seed)
+{
+    u8 bytes[device_identity_bytes];
+    if (!device_identity(bytes, device_identity_bytes)) {
+        return false;
+    }
+    constexpr u32 kOffsetBasis = 2166136261u;
+    constexpr u32 kPrime = 16777619u;
+    u32 hash = kOffsetBasis;
+    for (const u8 byte : bytes) {
+        hash = (hash ^ byte) * kPrime;
+    }
+    seed = hash;
+    return true;
+}
 } // namespace opxy
