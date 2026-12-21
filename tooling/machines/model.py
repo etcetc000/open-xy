@@ -5,18 +5,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..hardware import SAMPLE_BASES
+from ..roles import KINDS, implementation_kind
 
 
 # trackEnvelope kits whose own presets keep the template's release, warned about once a process.
 _WARNED_RELEASE = set()
-
-KINDS = ('synth', 'drum', 'sample', 'effect', 'player', 'controller')
-
-
-def implementation_kind(kind):
-    """Controllers share the synth record, engine allocation, page and compiler."""
-    return 'synth' if kind == 'controller' else kind
-
 
 FIELDS = {'schema', 'sdk', 'kind', 'description', 'identity', 'base', 'sources', 'includes', 'icon', 'presetDefaults',
           'presets', 'samples', 'dryParameter', 'dryLevel', 'graphics', 'title', 'modules', 'experimental'}

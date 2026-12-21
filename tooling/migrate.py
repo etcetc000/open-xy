@@ -7,10 +7,11 @@ import re
 import sys
 from tempfile import NamedTemporaryFile
 
-from . import definition_v2, definitions, parameters
+from . import definition_v2, definitions, parameters, roles
 from .formats import require
-from .machines import tree
-from .machines.model import implementation_kind
+from .machines import check_player_steps, tree
+from .machines.features import machine_features
+from .machines.versions import sdk_version
 from .migration_map import TABLE, rewrite
 
 CHECKS = {
@@ -69,12 +70,18 @@ def migrate(root, dry_run, *, generate_only=False, against=None, suggestions=Tru
     root = Path(root).resolve()
     path = root / 'definition.json'
     require(path.resolve() == path, 'Refusing a redirected definition')
-    kind = implementation_kind(json.loads((root / 'machine.json').read_bytes())['kind'])
+    record = json.loads((root / 'machine.json').read_bytes())
+    version = sdk_version(record.get('sdk'))
+    role = roles.manifest(record, version)
+    kind = roles.implementation_kind(role)
     before = path.read_bytes()
-    old = definition_v2.read(path, kind)
+    old = definition_v2.read(path, role, sdk=version)
     raw = json.loads(before)
     new = definition_v2.upgrade(raw)
-    checked = definitions.validate_definition(new, kind)
+    checked = definitions.validate_definition(new, role, sdk=version)
+    if version[0] == 2:
+        timed_step = role == 'player' and check_player_steps(root, checked['id'], checked['resources'].get('lifecycle') == 1)
+        machine_features(record, version, checked, timed_step)
     if against:
         previous = json.loads(Path(against).read_bytes())
         definitions.validate_definition(previous, kind)

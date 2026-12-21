@@ -1069,6 +1069,26 @@ test('call relocation uses the instruction start and rejects odd or out-of-range
   k.definitions.target++; assert.throws(()=>linkKit(k,['a']),/relative branch/);
   k.definitions.target=1; assert.throws(()=>linkKit(k,['a']),/relative branch/);
 });
+test('v2 roles must agree with the sealed implementation and Aux services', async () => {
+  const k = fixture();
+  k.format = 'opxy-browser-kit/1';
+  k.profileSource = profileBytes.toString('base64');
+  k.objects = [{name:'a.o', owner:'a', bytes:Buffer.from(elf()).toString('base64'), sha256:await sha256(elf())}];
+  k.stockCatalog = '';
+  k.screenTemplate = readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg', import.meta.url), 'utf8');
+  const m = k.machines[0];
+  Object.assign(m, {role:'controller', features:['trackControl','auxTrack'], catalog:''});
+  await openKit(k);
+  for (const change of [{role:'synth'}, {features:['trackControl']}, {role:'player'},
+    {role:'synth', features:['controlNotes']},
+    ...['trackStage', 'audioTransport', 'hidePages'].map(key => ({features:[...m.features, key]})),
+    {presetDefaults:{volume:1000}}, {presets:{}}]) {
+    await assert.rejects(openKit({...k, machines:[{...m,...change},...k.machines.slice(1)]}), /role conflicts/);
+  }
+  delete m.role;
+  await openKit(k);
+});
+
 test('curated profile and object authentication reject modified input', async () => {
   const k=fixture(); k.format='opxy-browser-kit/1'; k.profileSource=profileBytes.toString('base64');
   k.objects=[{name:'a.o',owner:'a',bytes:Buffer.from(elf()).toString('base64'),sha256:await sha256(elf())}];

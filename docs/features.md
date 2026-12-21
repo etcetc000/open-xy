@@ -11,6 +11,15 @@ until the announced removal boundary. Experimental interfaces can change
 without a major release. A new feature starts experimental unless it already
 has a confirmed machine user. See the [feature registry](../tooling/machines/features.py).
 
+## Machine roles
+
+A machine's kind determines which services it can request. Declare each
+resource on the machine that uses it, even in a shared build. Only an
+[Aux controller](machines/track-control.md) can request cross-track control
+in SDK 2.x. A player can change playback and save its own state. It cannot
+write recorded notes. These rules apply to the public SDK. They do not
+isolate native code in a sandbox.
+
 ## Experimental opt-in
 
 Put `"experimental": ["romFloat"]` in `machine.json` if the machine uses

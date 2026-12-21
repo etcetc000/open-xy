@@ -33,7 +33,7 @@ RESERVED = {'runtime', 'collection', 'stock', *'''alignas alignof and and_eq asm
 TEXT_LIMITS = {'name': 32, 'description': 140, 'note': 100}
 MAX_EXTENSIONS = 16
 HEADER = 'sdk/include/opxy/extension/Extension.hpp'
-DEVICE_IDENTITY_INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]opxy/(?:(?:v1/)?device_identity|system/(?:DeviceIdentity|device_identity))\.hpp[>"]|\bopxy_device_identity\b', re.M)
+DEVICE_IDENTITY_INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]opxy/(?:(?:v1/)?device_identity|system/(?:DeviceSeed|DeviceIdentity|device_identity))\.hpp[>"]|\bopxy_device_identity\b', re.M)
 RUNTIME = 'sdk/platform/common/extension/ExtensionRuntime.hpp'
 SOURCE_SUFFIXES = ('.cpp', '.cc', '.h', '.hpp', '.inc')
 
@@ -229,6 +229,7 @@ class Extension:
     motion: bool = False
     hooks: tuple = ()
     prototype: Path = None
+    note_edit_claim: str = None
 
     @property
     def master_filter(self):
@@ -257,9 +258,9 @@ def extension_at(folder):
     keys = {'id', 'claims', 'actions', 'name', 'description'}
     require(isinstance(data, dict) and
             keys <= set(data) <= keys | {'note', 'master_filter', 'master_processor', 'drumline_page', 'sample_studio', 'capabilities',
-                                    'settings', 'live_input', 'motion', 'sdk', 'experimental', 'hooks', 'platformExtensions'},
+                                    'settings', 'live_input', 'motion', 'sdk', 'experimental', 'hooks', 'platformExtensions', 'noteEditClaim'},
             f'{root}: extension.json fields are id, name, description, claims, actions and optional note, '
-            'master_processor, drumline_page, sample_studio, capabilities, settings, live_input, motion, sdk and experimental')
+            'master_processor, drumline_page, sample_studio, capabilities, settings, live_input, motion, sdk, noteEditClaim and experimental')
     from .machines.features import opt_ins
     from .machines.versions import sdk_version
     version = sdk_version(data.get('sdk', '1.0'))
@@ -314,8 +315,12 @@ def extension_at(folder):
         require(isinstance(values, list) and len(set(values)) == len(values) and
                 all(isinstance(v, str) and v in known for v in values),
                 f'{name}: unknown or repeated {field[:-1]}; the SDK declares them in {PROFILE} and {RUNTIME}')
+    note_edit_claim = data.get('noteEditClaim')
+    if 'noteEditClaim' in data:
+        require(version[0] == 2 and 'edit_notes' in data['actions'] and note_edit_claim in data['claims'],
+                f'{name}: noteEditClaim needs SDK 2.x, edit_notes and a claim held by this extension')
     for action in data['actions']:
-        needed = actions[action].get('requires')
+        needed = note_edit_claim if action == 'edit_notes' and note_edit_claim else actions[action].get('requires')
         require(needed is None or needed in data['claims'], f'{name}: {action} requires the {needed} claim')
     require(data['claims'] or all('event' in actions[a] for a in data['actions']),
             f'{name}: control actions are granted through a claim it holds')
@@ -371,7 +376,7 @@ def extension_at(folder):
     return Extension(name, root, tuple(data['claims']), tuple(data['actions']),
                      {k: data[k] for k in TEXT_LIMITS if k in data}, master_filter, drumline_page,
                      sample_studio, tuple(declared), linked, dict(settings),
-                     input_spec is True or input_controls, input_controls, motion, hooks)
+                     input_spec is True or input_controls, input_controls, motion, hooks, note_edit_claim=note_edit_claim)
 
 
 def drumline_page_of(name, value):
@@ -517,6 +522,14 @@ def generate_collection(folder, extensions, control=False, samples=False, *, inp
     action_bit = {name: 1 << i for i, name in enumerate(actions)}
     mask = lambda table, names: '0x%xu' % sum(table[n] for n in names)
     table = lambda values: ', '.join(values) or '0'
+    # Claims have one owner per collection. The runtime intersects this mask with
+    # the current extension's own fired claims and its explicit action grants.
+    def required_claims(action, rule):
+        if action == 'edit_notes':
+            owners = [e.note_edit_claim or rule['requires'] for e in extensions if action in e.actions]
+            if owners:
+                return set(owners)
+        return [rule['requires']] if 'requires' in rule else []
     lines = ['#include "ExtensionRuntime.hpp"']
     if input_features:
         tick = 'sdk_live_input_gui_tick'
@@ -554,7 +567,7 @@ def generate_collection(folder, extensions, control=False, samples=False, *, inp
                   '0x%xull' % sum(1 << k for k in c.get('chords', [])) for c in claims.values()]) + '};',
               '// ' + ', '.join(actions) if actions else '// no actions',
               'const u32 action_claims[] = {' + table(
-                  [mask(claim_bit, [a['requires']] if 'requires' in a else []) for a in actions.values()]) + '};',
+                  [mask(claim_bit, required_claims(name, rule)) for name, rule in actions.items()]) + '};',
               *(['const ActionScope action_scopes[] = {' + table(
                   ['ActionScope::motion' if a.get('event') == 'motion' else 'ActionScope::claimed_control'
                    for a in actions.values()]) + '};'] if input_features else []),

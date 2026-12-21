@@ -72,7 +72,7 @@ def controller(directory):
     path = root / 'definition.json'
     definition = json.loads(path.read_bytes())
     definition.update(id='probeaux', name='Aux probe')
-    definition['resources']['trackControl'] = dict(stateBytes=4, stateAlignment=4, unique=True, aux=['externalCv'])
+    definition['resources']['trackControl'] = dict(stateBytes=4, stateAlignment=4, unique=True, aux=['externalCv'], writes=['modulate'])
     path.write_text(json.dumps(definition), encoding='utf-8')
     (root / 'engine.cpp').write_text("""#include "core.h"
 namespace probeaux {

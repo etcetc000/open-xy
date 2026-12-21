@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 
 from .formats import require
-from . import stock_content
+from . import roles, stock_content
 from .hardware import AUX_TRACKS, EFFECT_BUFFER_BYTES, STOCK_TYPES, STOCK_VOICE_LEVEL, TRACK_SAVED_BYTES
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -95,8 +95,7 @@ EXTENDED_RANGES = dict(openPaths=0xffffffff, segmentPaths=0xffffffff, commands=1
 # stock's levels. A renumber changes this line, SDK_VERSION and its history
 # (tooling/machines.py) and the "1.27" text in the docs and fixtures.
 AUDIO_SDK = (1, 27)
-AUDIO_SDK_KEYS = ('glyphs', 'glyphDefinitions', 'glyphStart', 'audioWords', 'audioTransport', 'audioMode', 'audioReset',
-                  'audioAccumulators', 'outputLevels')
+AUDIO_SDK_KEYS = roles.GLYPH_KEYS + roles.AUDIO_KEYS
 EXTENDED_LIMITS = dict(paths=32, points=256)
 # Path storage: coordinate pairs in all, and a counted display's reserved bytes.
 EXTENDED_POINTS, COUNTED_PATH_BYTES = 256, 2816
@@ -291,7 +290,7 @@ EFFECT_BUFFER_LIMIT = EFFECT_BUFFER_BYTES
 # A synth's optional GUI-side track control (opxy/track_control.hpp): its state.
 CONTROL_FIELDS = ('stateBytes', 'stateAlignment')
 # Optional: whether only one copy runs, and the data kept with a project.
-CONTROL_OPTIONS = ('unique', 'savedBytes', 'aux', 'sharedLfo', 'inputNotes')
+CONTROL_OPTIONS = ('unique', 'savedBytes', 'aux', 'sharedLfo', 'inputNotes', 'writes')
 # The most a track control machine keeps with a project (opxy::control::saved_capacity).
 SAVED_CAPACITY = TRACK_SAVED_BYTES
 DISPLAY_FORMATS = ('ratio', 'percent', 'bipolar', 'duration', 'semitones', 'enum', 'division')
@@ -349,15 +348,16 @@ def paged(definition):
     return definition.get('press') == 'page'
 
 
-def validate_definition(value, kind):
+def validate_definition(value, kind, *, sdk=None):
     require(isinstance(value, dict), 'Expected a definition object')
     if value.get('schema') == 2:
         from .definition_v2 import validate
-        return validate(value, kind)
-    return validate_legacy(value, kind)
+        return validate(value, kind, sdk=sdk)
+    return validate_legacy(value, kind, sdk=sdk)
 
 
-def validate_legacy(value, kind):
+def validate_legacy(value, kind, *, sdk=None):
+    kind = roles.check_role(value, kind, sdk)
     optional = tuple(k for k in ('press', 'hidePages', 'shift') if k in value)
     keys(value, ('schema', 'id', 'name', 'parameters', 'presets', 'resources', *optional), 'definition')
     require(type(value['schema']) is int and value['schema'] == 1, 'Unknown definition schema')
@@ -373,7 +373,7 @@ def validate_legacy(value, kind):
     options = {'sample': SAMPLE_OPTIONS, 'effect': EFFECT_OPTIONS, 'drum': DRUM_OPTIONS,
                'synth': ('trackControl', 'stereoOutput', 'releaseCallback', 'trackStage'), 'player': ('display', *PLAYER_OPTIONS)}.get(kind, ())
     if kind != 'master':
-        options = (*options, 'deviceIdentity', 'romFloat')
+        options = (*options, 'deviceIdentity', 'deviceSeed', 'romFloat')
     if kind in ('synth', 'drum', 'sample'):
         options = (*options, 'outputGainDb')
     optional = tuple(k for k in options if isinstance(resources, dict) and k in resources)
@@ -424,6 +424,9 @@ def validate_legacy(value, kind):
                     len(set(buttons)) == len(buttons),
                     'shiftButtons lists the buttons a player takes with Shift, each once: ' + ', '.join(SHIFT_BUTTONS))
     require(resources.get('deviceIdentity', 0) in (0, 1), 'deviceIdentity must be 0 or 1')
+    require(resources.get('deviceSeed', 0) in (0, 1), 'deviceSeed must be 0 or 1')
+    require(not (resources.get('deviceSeed') and resources.get('deviceIdentity')),
+            'Choose deviceSeed for local variation or deviceIdentity for the raw identifier')
     require(resources.get('romFloat', 0) in (0, 1), 'romFloat must be 0 or 1')
     if 'outputGainDb' in resources:
         gain = resources['outputGainDb']
@@ -804,10 +807,8 @@ def validate_extended(display, kind):
     """The extended keys' combinations (draw.hpp ExtendedFrame, RgbaFrame and GlyphFrame)."""
     def get(key):
         return display.get(key, 0)
-    # Glyphs, audio snapshots and output levels are a synth's or an effect's screen's only: the
-    # two kinds whose audio the transport carries (tooling/audio_telemetry.py).
-    require(kind in ('synth', 'effect') or not any(k in display for k in AUDIO_SDK_KEYS),
-            "Glyph atlases, a screen's own audio and output levels are for synth and effect screens")
+    require(kind in ('synth', 'effect') or not set(display).intersection(roles.AUDIO_KEYS),
+            "Audio snapshots and output levels are for synth and effect screens")
     paths, points, commands = display['paths'], display['points'], get('commands')
     if get('quadratic'):
         require(get('affine') and paths > 0 and points == 0 and commands >= 2 and

@@ -244,6 +244,16 @@ global function in `.text`, the manifest's symbol. These are cheap checks of a
 routine's shape, not proof of what it computes: that is the reference's, and
 the machine's tests'.
 
+## Device seed
+
+For repeatable local variation in SDK 2.x, declare `"deviceSeed": 1` in
+`resources` and include [DeviceSeed.hpp](../sdk/include/opxy/system/DeviceSeed.hpp).
+Call `opxy::deviceSeed(seed)` with an `opxy::u32`. On failure it leaves the
+value unchanged. Use a default until it succeeds, then cache the result.
+This interface returns a stable 32-bit value without exposing the raw bytes.
+It can identify a unit. Keep it local and out of saved projects. Choose
+either `deviceSeed` or `deviceIdentity`.
+
 ## Device identity
 
 A machine of any kind may read the device identity: 18 bytes that

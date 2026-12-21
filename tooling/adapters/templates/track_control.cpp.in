@@ -13,4 +13,4 @@ extern "C" void @PREFIX@_control(opxy::u32, const opxy::control::Input*, opxy::c
 extern "C" void @PREFIX@_control_reset(opxy::u32 copy) { @NAMESPACE@::control_reset(states[copy]); }
 extern "C" void @PREFIX@_control(opxy::u32 copy, const opxy::control::Input* input, opxy::control::Overlay* overlay) {
 @PREPARE@    @NAMESPACE@::control(states[copy], @ARGUMENTS@);
-}
+@FILTER@}
