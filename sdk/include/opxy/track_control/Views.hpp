@@ -130,7 +130,8 @@ public:
     /// @return True if the write fit the queue and the target was accepted.
     bool store(hardware::InstrumentTrack track, hardware::TrackWord parameter, i32 word)
     {
-        return permissions_.store && control::store(raw_, track.number() - 1, parameter.index(), word);
+        return permissions_.store &&
+               control::store(raw_, track.number() - 1, parameter.index(), word);
     }
     /// @brief Schedule a bounded note on the target instrument.
     /// @param track Track receiving this operation.

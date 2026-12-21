@@ -21,7 +21,8 @@ namespace opxy {
 #if defined(OPXY_SDK_V2) && !defined(OPXY_KIT_TONE_PITCH)
 template <class Owner> static inline i32 tone_offset(Owner owner)
 {
-    static_assert(sizeof(Owner) == 0, "Only a drum kit declaring resources.tonePitch can read tone_offset");
+    static_assert(sizeof(Owner) == 0,
+                  "Only a drum kit declaring resources.tonePitch can read tone_offset");
 #else
 inline i32 tone_offset(u32 owner)
 {
