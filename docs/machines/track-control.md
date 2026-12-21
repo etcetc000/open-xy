@@ -4,11 +4,22 @@ Read [the machine contract](../api.md), [parameters](../parameters.md) and [feat
 For a custom page, accept `const opxy::SynthScreenInput&` in the drawing callback.
 See the [display guide](../display.md) for the generated frame and borrowed inputs.
 
-A synth can steer other tracks. A build without such a machine (or
-one with [hidden pages](../parameters.md#alternate-controls)) applies none of track control's
-firmware edits and links none of its code. Such a synth runs on an
-[aux track](#aux-tracks), never in an instrument track's place. It declares
-`"trackControl": {"stateBytes": n, "stateAlignment": a, "unique": true, "aux": ["externalCv"]}`
+Use `"kind": "controller"` with `"sdk": "^2.0"` in `machine.json` for a machine
+that steers other tracks from an [Aux track](#aux-tracks). Use an
+[extension](../extensions.md) for firmware behavior that runs without a track assignment.
+
+Controllers share the synth engine and display interfaces. Supply a silent voice.
+Omit instrument output settings, release callbacks, instrument page hiding, audio
+telemetry and track stages. Existing SDK 1.x `"kind": "synth"`
+machines with an Aux assignment keep their IDs, presets and project layout.
+The builder lists both forms under **Controllers**. On the device, select
+track 12 (CV) and press Shift + M1. Instrument tracks 1–8 exclude both forms.
+
+Put controller presets in `definition.json`. The instrument preset folder in
+`machine.json` does not apply to controllers.
+
+A schema 2 definition declares
+`"trackControl": {"stateBytes": n, "stateAlignment": a, "unique": true, "aux": ["externalCv"], "writes": ["modulate"]}`
 in `resources`, and supplies
 `control.cpp` with:
 
@@ -17,6 +28,19 @@ struct ControlState { ... };  // trivial, standard-layout; starts zeroed
 void control_reset(ControlState& state);
 void control(ControlState& state, const opxy::track_control::Input& input, opxy::track_control::Overlay& overlay);
 ```
+
+In SDK 2.x, omit `writes` for a read-only controller. List only the operations you need.
+
+| Operation | Permission |
+| --- | --- |
+| `modulate` | Apply temporary parameter overlays |
+| `play` | Send live notes or route live input to instruments. Routing also needs `inputNotes` |
+| `store` | Save parameter edits on the target track |
+
+The adapter discards requests without permission before the host applies them.
+Live input (`inputNotes`) and controller state (`savedBytes`) are independent.
+None of these permissions writes sequencer notes. SDK 1.x Aux synths keep their
+existing access.
 
 [TrackControl.hpp](../../sdk/include/opxy/track_control/TrackControl.hpp) defines the types.
 `control` runs on the GUI side once per stock GUI tick while its machine holds
@@ -48,7 +72,7 @@ Call `overlay.clearRoute()` to stop forwarding. The SDK forwards presses and rel
 service, without recording them. It releases routed notes when the selection,
 route, machine, project or mute changes, or if input overflows. Routed notes
 share the existing output capacity and may be dropped when it is full. This
-routing is available only to machines that declare `inputNotes`.
+routing requires `inputNotes`. SDK 2.x controllers also need `"play"` in `writes`.
 
 `overlay` arrives empty; `overlay.add` appends up to 64 entries, each a
 track, parameter index and value for this tick. Entries for the machine's own

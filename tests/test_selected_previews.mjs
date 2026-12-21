@@ -178,6 +178,14 @@ test('a drum kit renders its first key as the kit sets it up, with its model, ch
   assert.ok((await h.artwork(0)).includes(headerSvg(['PTCH', 'DEC', 'RAMP', ''], ['64', 'WIDE', '0', ''])));
 });
 
+test('Aux controller snapshots use the CV track without an instrument note', async () => {
+  const h = await harness({machines:[{...machine, kind:'synth', features:['trackControl', 'auxTrack']}]});
+  h.open(); await h.dialog.settled();
+  assert.equal(h.ticks.length, 1);
+  assert.equal(h.ticks[0].track, 11);
+  assert.equal(h.ticks[0].serial, 0);
+});
+
 test('bulk install actions reset selected exceptions, retain unselected exceptions, and reuse snapshots', async () => {
   const machines = [machine, {...machine, id:'second', name:'Second'}, {id:'stock', name:'Stock'}];
   const h = await harness({machines}); h.defaultGraphics('grayscale'); h.open();

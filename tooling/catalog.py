@@ -33,12 +33,13 @@ from .definitions import stock_name
 from . import cpu_measurement, stock_content, track_stage
 from .formats import require
 from .machines import machine_at, relative_path
+from .machines.model import KINDS as MACHINE_KINDS, implementation_kind
 from .pipeline import NO_WINDOW, ROOT
 
 CATALOG = ROOT / 'catalog/machines.json'
 EXTENSION_CATALOG = ROOT / 'catalog/extensions.json'
 # Each catalog file's list and the kinds its entries may have.
-KINDS = {'machines': ('synth', 'drum', 'sample', 'effect', 'player'), 'extensions': ('extension',)}
+KINDS = {'machines': MACHINE_KINDS, 'extensions': ('extension',)}
 # Fetched machine sources: third-party code, never firmware, so it may live in local/.
 CACHE = ROOT / 'local/catalog'
 STATUSES = ('reserved', 'draft', 'published', 'retired')
@@ -88,7 +89,7 @@ def validate(value, listed='machines'):
         if 'cpu' in entry:
             require(listed == 'machines' and entry.get('kind') != 'player', f'{name}: extensions and players carry no audio cpu measurement')
             require('commit' in entry and status != 'reserved', f'{name}: cpu needs a pinned release')
-            cpu_measurement.validate(entry['cpu'], entry.get('kind'))
+            cpu_measurement.validate(entry['cpu'], implementation_kind(entry.get('kind')))
             required = required | {'cpu'}
         if 'keywords' in entry:
             keywords = entry['keywords']
@@ -155,15 +156,37 @@ def audio_changes(entry, previous, allow_carried_cpu=False):
     # Carrying a record over takes the record exactly as it was, evidence link included.
     carried = allow_carried_cpu and entry['cpu'] == earlier
     # Fresh measurements include peaks and synth control sweeps; unchanged records may predate them.
-    cpu_measurement.validate(entry['cpu'], entry['kind'], legacy=unchanged)
+    cpu_measurement.validate(entry['cpu'], implementation_kind(entry['kind']), legacy=unchanged)
     require(carried or entry['cpu']['commit'] == entry['commit'],
             f"{entry['id']}: cpu must measure the pinned commit; remeasure when updating "
             "(a catalog maintainer can approve keeping the previous measurement)")
 
 
-def changes(before, after, allow_carried_cpu=False):
-    """An updated catalog keeps every machine it held, with its kind, and only moves a
-    status forward. A catalog maintainer may let an update keep its previous cpu record.
+def controller_transition(old, new, cache):
+    """Check both pinned sources before allowing an existing Aux synth to change its role."""
+    if not (old['kind'] == 'synth' and new['kind'] == 'controller'
+            and old['status'] == new['status'] == 'published'
+            and old['commit'] != new['commit'] and old['repository'] == new['repository']
+            and old['maintainer'] == new['maintainer']):
+        return False
+    first, second = fetch(old, cache), fetch(new, cache)
+    left, right = first.definition, second.definition
+    a = left['resources'].get('trackControl', {})
+    b = right['resources'].get('trackControl', {})
+    if not (first.sdk[0] == 1 and second.sdk[0] == 2 and first.id == second.id == old['id']
+            and first.identity == second.identity and a.get('aux')
+            and a['aux'] == b.get('aux') and a.get('savedBytes') == b.get('savedBytes')):
+        return False
+    for group in ('parameters', 'shift'):
+        x, y = left.get(group, ()), right.get(group, ())
+        if len(x) != len(y) or control_changes(x, y)[0]:
+            return False
+    return True
+
+
+def changes(before, after, allow_carried_cpu=False, *, cache=CACHE):
+    """An update keeps every ID and only moves a status forward. Only compatible
+    Aux synths can change kind. A catalog maintainer may let an update keep its previous cpu record.
     A new or updated machine lists at least one keyword."""
     current = {e['id']: e for e in after}
     previous = {e['id']: e for e in before}
@@ -181,7 +204,8 @@ def changes(before, after, allow_carried_cpu=False):
         name = entry['id']
         require(name in current, f'{name}: catalog entries are never removed; retire the machine instead')
         now = current[name]
-        require(now['kind'] == entry['kind'], f'{name}: a published ID keeps its kind; release a new machine instead')
+        require(now['kind'] == entry['kind'] or controller_transition(entry, now, cache),
+                f'{name}: a published ID keeps its kind. Only a compatible Aux synth can migrate to controller.')
         # A new repository or maintainer is a handover, which a maintainer of the
         # catalog approves on its own, never as part of an update.
         for key in ('repository', 'maintainer'):
@@ -259,7 +283,7 @@ def stage_records(before, after, cache=CACHE):
     previous = {e['id']: e for e in before}
     for entry in after:
         cpu = entry.get('cpu')
-        if entry.get('kind') != 'synth' or not isinstance(cpu, dict) or 'commit' not in entry:
+        if implementation_kind(entry.get('kind')) != 'synth' or not isinstance(cpu, dict) or 'commit' not in entry:
             continue
         old = previous.get(entry['id'], {})
         moved = entry['commit'] != old.get('commit')
@@ -587,7 +611,7 @@ def fetched(entry, cache, repositories):
         require(e.id == entry['id'], f"{entry['id']}: the extension at the pinned commit differs from its catalog entry")
         return e
     m = machine_at(folder / entry['path'])
-    require(m.id == entry['id'] and m.kind == entry['kind'],
+    require(m.id == entry['id'] and m.manifest_kind == entry['kind'],
             f"{entry['id']}: the machine at the pinned commit differs from its catalog entry")
     return m
 
@@ -743,7 +767,7 @@ def main(argv=None):
             for listed, path, entries in catalogs:
                 if args.base:
                     before = base_entries(args.base, listed, path)
-                    changes(before, entries, args.allow_carried_cpu)
+                    changes(before, entries, args.allow_carried_cpu, cache=args.cache)
                     # A moved release is fetched at both commits to compare its controls.
                     if listed == 'machines':
                         for line in release_controls(before, entries, args.cache, args.allow_control_changes):

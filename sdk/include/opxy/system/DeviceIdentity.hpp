@@ -1,5 +1,8 @@
 /// @file
 #pragma once
+#if defined(OPXY_DEVICE_SEED)
+#error "A seed-only machine cannot read the device identity"
+#endif
 #include <opxy/core/Types.hpp>
 
 // The device identity (SDK 1.30): eighteen bytes that the OP-XY's boot

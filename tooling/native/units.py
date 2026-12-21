@@ -1,8 +1,8 @@
 """Open-XY native / units."""
 from pathlib import Path
-from .. import benchmark, extensions, hot_code, l2_loader, platform_files, rom_float, startup_label
+from .. import benchmark, extensions, hot_code, l2_loader, platform_files, roles, rom_float, startup_label
 from ..adapters import (
-    generate_registration_stock, generate_screen_order, model_edit, player_buttons,
+    generate_registration_stock, generate_screen_order, kit_tone_pitch, model_edit, player_buttons,
     player_global_state, player_instrument, player_lifecycle, player_note_source,
     player_pattern_loop, player_project_bytes, player_project_state, player_run_after_reset,
     player_state_extra, player_tone_pitch, player_turns, track_control
@@ -232,6 +232,10 @@ def controls_defines(m):
         features = (int(player_instrument(m)) | (bool(player_buttons(m)) << 1) |
                     (bool(player_turns(m)) << 2) | (bool(player_note_source(m)) << 3))
         contract = ('-DOPXY_SDK_V2=1', f'-DOPXY_PLAYER_FEATURES={features}')
+        if roles.grants(m, 'deviceSeed'):
+            contract += ('-DOPXY_DEVICE_SEED=1',)
+        if kit_tone_pitch(m):
+            contract += ('-DOPXY_KIT_TONE_PITCH=1',)
     return contract + (((PLAYER_INSTRUMENT_DEFINE,) if player_instrument(m) else ()) +
             ((PLAYER_BUTTONS_DEFINE,) if player_buttons(m) else ()) +
             ((PLAYER_TURNS_DEFINE,) if player_turns(m) else ()) +

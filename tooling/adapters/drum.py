@@ -1,6 +1,7 @@
 """Open-XY adapters / drum."""
 import json
 from pathlib import Path
+from ..roles import pitch_service
 from ..definitions import KIT_CONTROLS_SDK
 from .common import DEFAULT_PRESET_TEMPLATE, Row, host_tables
 from .render import render, template
@@ -48,7 +49,7 @@ def kit_tone_pitch(m):
     opxy/tone.hpp): the kit's own code calls sdk_tone_voice_offset, the tone_voices service's when
     a player declaring tonePitch is linked, else kit_absent (native.service_fallbacks, the kit_tone
     service). False for every other kind."""
-    return getattr(m, 'kind', 'synth') == 'drum' and bool(m.definition['resources'].get('tonePitch', 0))
+    return pitch_service(m) == 'kitTonePitch'
 
 
 def model_edit(m):

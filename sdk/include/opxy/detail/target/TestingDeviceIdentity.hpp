@@ -1,7 +1,11 @@
 /// @file
 
 #pragma once
+#if defined(OPXY_DEVICE_SEED)
+#include <opxy/system/DeviceSeed.hpp>
+#else
 #include <opxy/system/DeviceIdentity.hpp>
+#endif
 
 namespace opxy {
 namespace testing {

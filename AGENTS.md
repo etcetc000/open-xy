@@ -8,10 +8,10 @@
   See [first machine](docs/first-machine.md), [UX](docs/ux.md) and the
   [core machines](https://github.com/etcetc000/open-xy-core-machines).
   Keep code, definitions, sound tests and artwork in that repository.
-- **Controller or sequencer behavior**
+- **Firmware-wide controller or sequencer behavior**
   Use an [extension](docs/extensions.md)
   in its own repository. Reuse an event before requesting another. See Capture
-  in the core repository.
+  in the core repository. Use a [controller machine](docs/machines/track-control.md) for an Aux track assignment.
 - **Catalog**
   Submit only the applicable catalog entry to `main`, or to
   `staging` if it depends on unreleased SDK work. Follow the [submission

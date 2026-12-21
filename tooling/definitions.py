@@ -5,7 +5,8 @@ from pathlib import Path
 import re
 
 from .formats import require
-from . import stock_content
+from .roles import DRUM_KIT_CONTROLS, PLAYER_LIFECYCLE_OPTIONS, SAMPLE_FLAGS
+from . import roles, stock_content
 from .hardware import AUX_TRACKS, EFFECT_BUFFER_BYTES, STOCK_TYPES, STOCK_VOICE_LEVEL, TRACK_SAVED_BYTES
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,15 +57,6 @@ def control_label(value):
             'Control labels are at most eight letters, digits or spaces')
 
 
-# Resources each kind declares; the SDK owns everything else about its storage.
-RESOURCES = {
-    'synth': ('voiceBytes', 'voiceAlignment', 'voiceCapacity', 'sharedBytes', 'outputPeakQ31', 'display'),
-    'drum': ('voiceBytes', 'voiceAlignment', 'voiceCapacity', 'sharedBytes', 'outputPeakQ31', 'display', 'modelCount'),
-    'sample': ('voiceCapacity',),
-    'effect': (),
-    'master': ('display',),
-    'player': (),
-}
 # A synth's own screen: one drawing contract (opxy/draw.hpp); the machine
 # declares its frame's budget within these limits.
 DISPLAY_FIELDS = ('stateBytes', 'stateAlignment', 'paths', 'points', 'nodes', 'texts', 'palette')
@@ -85,18 +77,16 @@ EXTENDED_SDK = (1, 20)
 # number when it merges: a renumber changes this line, SDK_VERSION and its history
 # (tooling/machines.py) and the "1.28" text in the docs and fixtures.
 EXTENDED_SCREENS_SDK = (1, 28)
-EXTENDED_KINDS = ('synth', 'effect', 'drum', 'player')
+
 EXTENDED_KEYS = ('affine', 'fullCanvas', 'rgba', 'cubic', 'openPaths', 'segmentPaths', 'quadratic', 'commands',
-                 'countedPaths', 'glyphs', 'glyphDefinitions', 'glyphStart', 'encoderActivity',
-                 'audioWords', 'audioTransport', 'audioMode', 'audioReset', 'audioAccumulators', 'outputLevels')
+                 'countedPaths', *roles.GLYPH_KEYS, 'encoderActivity', *roles.AUDIO_KEYS)
 EXTENDED_RANGES = dict(openPaths=0xffffffff, segmentPaths=0xffffffff, commands=128, glyphs=64, glyphDefinitions=16,
                        glyphStart=255, audioWords=256, audioMode=2, audioAccumulators=24)
 # The keys SDK 1.27 adds to extended drawing: glyph atlases, a screen's own audio and
 # stock's levels. A renumber changes this line, SDK_VERSION and its history
 # (tooling/machines.py) and the "1.27" text in the docs and fixtures.
 AUDIO_SDK = (1, 27)
-AUDIO_SDK_KEYS = ('glyphs', 'glyphDefinitions', 'glyphStart', 'audioWords', 'audioTransport', 'audioMode', 'audioReset',
-                  'audioAccumulators', 'outputLevels')
+AUDIO_SDK_KEYS = roles.GLYPH_KEYS + roles.AUDIO_KEYS
 EXTENDED_LIMITS = dict(paths=32, points=256)
 # Path storage: coordinate pairs in all, and a counted display's reserved bytes.
 EXTENDED_POINTS, COUNTED_PATH_BYTES = 256, 2816
@@ -104,10 +94,6 @@ EXTENDED_POINTS, COUNTED_PATH_BYTES = 256, 2816
 # stock samples. A machine's budget is at most this much, and on the device all
 # machines' analyses together hold at most this much (SampleCache.cpp).
 ANALYSIS_HEAP_LIMIT = 2 * 1024 * 1024
-# A sample engine's optional services: integer 0/1 flags and the analysis budget.
-SAMPLE_FLAGS = ('chokeSameKey', 'padSettings', 'drumControls', 'stereoOutput', 'sliceTiming')
-# display: its own screen; stockShift: what Shift and each encoder edit there.
-SAMPLE_OPTIONS = ('sampleAnalysis', *SAMPLE_FLAGS, 'display', 'stockShift')
 # The stock sampler page's turns a stockShift entry names, as the SDK's codes
 # (SynthControls.hpp): its encoders 1..4 unshifted, then with Shift, then the
 # two windows. An empty name keeps Shift's fine turn of the machine's control.
@@ -122,7 +108,7 @@ STOCK_SHIFT = {'': 0, 'start': 1, 'loopStart': 2, 'loopEnd': 3, 'end': 4,
 # before process and lowers the result by N, rounded, after it (SendBus.hpp).
 # tailFrames: how long, in frames, the effect can still sound once its input stops,
 # or "unbounded"; the idle capability's send hold (adapters.send_hold) follows it.
-EFFECT_OPTIONS = ('bufferBytes', 'transport', 'display', 'busShift', 'tailFrames')
+
 # The longest tailFrames a number may give: 2^24 frames, 6.3 minutes.
 EFFECT_TAIL_LIMIT = 1 << 24
 # The largest busShift: 12 bits (72 dB) lifts a bus 2^-12 under Q31 full scale to it.
@@ -145,7 +131,7 @@ TRACK_STAGE_OPTIONS = ('audio',)
 # start, attack, hold and decay kept per key and played by the adapter; trackEnvelope (SDK 1.44,
 # TRACK_ENVELOPE_SDK; not with ampEnvelope), M2 as the synth ADSR page, the track's amp envelope
 # on every voice.
-DRUM_KIT_CONTROLS = ('padVolume', 'padRandom', 'ampEnvelope', 'trackEnvelope')
+
 # The SDK of the drum-kit controls and of a kit screen's selected key. A renumber changes
 # this line, the 1.23 line of SDK_VERSION's history (tooling/machines.py) and the "1.23" text in the
 # docs and fixtures.
@@ -171,7 +157,7 @@ TRACK_INSTRUMENT_SDK = (1, 31)
 # the pattern in parameter words 4..7 (a one-page player). A renumber changes this line,
 # SDK_VERSION and its history (tooling/machines.py) and the "1.38" text in the docs and tests.
 PLAYER_LIFECYCLE_SDK = (1, 38)
-PLAYER_LIFECYCLE_OPTIONS = ('controlUpdates', 'lifecycle', 'saveShift')
+
 # SDK 1.39: shiftButtons, the buttons a note player takes while Shift is held, by name, in
 # opxy::player's button order (minus_button, plus_button): their presses on its page count in
 # Controls.shift_presses and never reach stock (the player_buttons service,
@@ -266,11 +252,6 @@ KEPT_RECORD_BYTES = 44
 # a collection's worst case within them, so a save never leaves anything out.
 COMPANION_LIMIT = 64 * 1024
 PLAYERS_PART_LIMIT = 256 * 1024
-PLAYER_OPTIONS = ('trackInstrument', *PLAYER_LIFECYCLE_OPTIONS, 'shiftButtons', 'projectState', 'patternLoop',
-                  'globalState', 'runAfterReset', 'encoderTurns', 'projectStateBytes', 'stateExtraBytes',
-                  'noteSource', 'tonePitch')
-DRUM_OPTIONS = ('modelGroups', 'chokeSameKey', 'padMix', 'padControls', 'parameterEdit', 'modelEdit',
-                *DRUM_KIT_CONTROLS, 'tonePitch')
 # SDK 1.30: deviceIdentity, 0 or 1, for a machine of any kind that reads the device identity
 # (opxy/device_identity.hpp, the device_identity service). A renumber changes this line,
 # SDK_VERSION and its history (tooling/machines.py) and the "1.30" text in the docs,
@@ -291,7 +272,7 @@ EFFECT_BUFFER_LIMIT = EFFECT_BUFFER_BYTES
 # A synth's optional GUI-side track control (opxy/track_control.hpp): its state.
 CONTROL_FIELDS = ('stateBytes', 'stateAlignment')
 # Optional: whether only one copy runs, and the data kept with a project.
-CONTROL_OPTIONS = ('unique', 'savedBytes', 'aux', 'sharedLfo', 'inputNotes')
+CONTROL_OPTIONS = ('unique', 'savedBytes', 'aux', 'sharedLfo', 'inputNotes', 'writes')
 # The most a track control machine keeps with a project (opxy::control::saved_capacity).
 SAVED_CAPACITY = TRACK_SAVED_BYTES
 DISPLAY_FORMATS = ('ratio', 'percent', 'bipolar', 'duration', 'semitones', 'enum', 'division')
@@ -349,15 +330,17 @@ def paged(definition):
     return definition.get('press') == 'page'
 
 
-def validate_definition(value, kind):
+def validate_definition(value, kind, *, sdk=None):
     require(isinstance(value, dict), 'Expected a definition object')
     if value.get('schema') == 2:
         from .definition_v2 import validate
-        return validate(value, kind)
-    return validate_legacy(value, kind)
+        return validate(value, kind, sdk=sdk)
+    return validate_legacy(value, kind, sdk=sdk)
 
 
-def validate_legacy(value, kind):
+def validate_legacy(value, kind, *, sdk=None):
+    role = kind
+    kind = roles.check_role(value, role, sdk)
     optional = tuple(k for k in ('press', 'hidePages', 'shift') if k in value)
     keys(value, ('schema', 'id', 'name', 'parameters', 'presets', 'resources', *optional), 'definition')
     require(type(value['schema']) is int and value['schema'] == 1, 'Unknown definition schema')
@@ -370,14 +353,6 @@ def validate_legacy(value, kind):
         stock_content.check_identity(value['id'])
     label(value['name'])
     resources = value['resources']
-    options = {'sample': SAMPLE_OPTIONS, 'effect': EFFECT_OPTIONS, 'drum': DRUM_OPTIONS,
-               'synth': ('trackControl', 'stereoOutput', 'releaseCallback', 'trackStage'), 'player': ('display', *PLAYER_OPTIONS)}.get(kind, ())
-    if kind != 'master':
-        options = (*options, 'deviceIdentity', 'romFloat')
-    if kind in ('synth', 'drum', 'sample'):
-        options = (*options, 'outputGainDb')
-    optional = tuple(k for k in options if isinstance(resources, dict) and k in resources)
-    keys(resources, (*RESOURCES[kind], *optional), 'resources')
     require(all(type(v) is int for k, v in resources.items() if k not in ('display', 'modelGroups', 'trackControl', 'stockShift', 'padControls',
                                                                    'tailFrames', 'trackStage', 'shiftButtons', 'outputGainDb')),
             'Numeric resource requirements must be integers')
@@ -424,6 +399,9 @@ def validate_legacy(value, kind):
                     len(set(buttons)) == len(buttons),
                     'shiftButtons lists the buttons a player takes with Shift, each once: ' + ', '.join(SHIFT_BUTTONS))
     require(resources.get('deviceIdentity', 0) in (0, 1), 'deviceIdentity must be 0 or 1')
+    require(resources.get('deviceSeed', 0) in (0, 1), 'deviceSeed must be 0 or 1')
+    require(not (resources.get('deviceSeed') and resources.get('deviceIdentity')),
+            'Choose deviceSeed for local variation or deviceIdentity for the raw identifier')
     require(resources.get('romFloat', 0) in (0, 1), 'romFloat must be 0 or 1')
     if 'outputGainDb' in resources:
         gain = resources['outputGainDb']
@@ -454,8 +432,6 @@ def validate_legacy(value, kind):
                 'drumControls edits pad settings: it needs padSettings')
         require(resources.get('drumControls', 0) or not resources.get('sliceTiming', 0),
                 'sliceTiming needs drumControls')
-        if 'display' in resources:
-            validate_display(resources['display'], kind)
         if 'stockShift' in resources:
             validate_stock_shift(resources)
     if kind == 'effect' and 'bufferBytes' in resources:
@@ -470,15 +446,10 @@ def validate_legacy(value, kind):
             tail = resources['tailFrames']
             require(tail == 'unbounded' or (type(tail) is int and 0 <= tail <= EFFECT_TAIL_LIMIT),
                     'tailFrames is a whole number of frames, at most %d, or "unbounded"' % EFFECT_TAIL_LIMIT)
-        if 'display' in resources:
-            validate_display(resources['display'], kind)
-    # A note player's own drawn page (SDK 1.26, tooling.machines).
-    if kind == 'player' and 'display' in resources:
-        validate_display(resources['display'], kind)
+    if 'display' in resources:
+        validate_display(resources['display'], role)
     if kind in ('synth', 'drum'):
-        validate_synth_resources(resources, kind)
-    if kind == 'master':
-        validate_display(resources['display'], kind)
+        validate_synth_resources(resources)
     if kind == 'drum':
         require(2 <= resources['modelCount'] <= 64, 'A drum kit has 2..64 models')
         require(resources.get('chokeSameKey', 0) in (0, 1), 'chokeSameKey must be 0 or 1')
@@ -564,7 +535,7 @@ def validate_legacy(value, kind):
     # Stock instrument pages a synth or drum kit hides: M2 (envelope) and M3 (filter).
     if 'hidePages' in value:
         pages = value['hidePages']
-        require(kind in ('synth', 'drum') and isinstance(pages, list) and pages and len(set(pages)) == len(pages) and
+        require(isinstance(pages, list) and pages and len(set(pages)) == len(pages) and
                 all(p in HIDDEN_PAGES for p in pages), '"hidePages" lists "envelope" and/or "filter" for a synth or drum kit')
     require(isinstance(value['presets'], dict) and len(value['presets']) <= 64, 'Invalid presets')
     present = {p['id'] for p in parameters if not p.get('absent')}
@@ -717,7 +688,7 @@ def shift_parameters(definition):
     return [] if 'voiceBytes' in definition['resources'] else definition.get('shift', [])
 
 
-def validate_synth_resources(resources, kind='synth'):
+def validate_synth_resources(resources):
     # Sizes are bounded by the shared module memory, checked when the collection links.
     require(4 <= resources['voiceBytes'] and resources['voiceBytes'] % 4 == 0,
             'Voice state must occupy at least one whole word')
@@ -726,7 +697,6 @@ def validate_synth_resources(resources, kind='synth'):
     require(0 <= resources['sharedBytes'] and resources['sharedBytes'] % 4 == 0,
             'Shared state must occupy whole words')
     require(0 < resources['outputPeakQ31'] <= 0x7fffffff, 'Invalid oscillator output headroom')
-    validate_display(resources['display'], kind)
     if 'trackControl' in resources:
         control = resources['trackControl']
         present = tuple(k for k in CONTROL_OPTIONS if isinstance(control, dict) and k in control)
@@ -782,7 +752,8 @@ def validate_display(display, kind=None):
         high = EXTENDED_RANGES.get(name, 1)
         require(type(display[name]) is int and 0 <= display[name] <= high, 'Display %s must be 0..%d' % (name, high))
     extended = extended_display(display)
-    require(not extended or kind in EXTENDED_KINDS, 'Extended drawing is for synth, effect, drum kit and note player screens')
+    require(not extended or (kind in roles.KINDS and roles.ROLES[kind].extended),
+            'Extended drawing is for synth, controller, effect, drum kit and note player screens')
     for name, (low, high) in DISPLAY_LIMITS.items():
         high = EXTENDED_LIMITS.get(name, high) if extended else high
         low = 0 if name == 'palette' and display.get('affine') else low
@@ -804,10 +775,7 @@ def validate_extended(display, kind):
     """The extended keys' combinations (draw.hpp ExtendedFrame, RgbaFrame and GlyphFrame)."""
     def get(key):
         return display.get(key, 0)
-    # Glyphs, audio snapshots and output levels are a synth's or an effect's screen's only: the
-    # two kinds whose audio the transport carries (tooling/audio_telemetry.py).
-    require(kind in ('synth', 'effect') or not any(k in display for k in AUDIO_SDK_KEYS),
-            "Glyph atlases, a screen's own audio and output levels are for synth and effect screens")
+    roles.check_display(display, kind)
     paths, points, commands = display['paths'], display['points'], get('commands')
     if get('quadratic'):
         require(get('affine') and paths > 0 and points == 0 and commands >= 2 and

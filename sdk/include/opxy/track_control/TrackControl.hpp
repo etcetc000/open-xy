@@ -1,7 +1,6 @@
 /// @file
-// Track control: a synth that declares resources.trackControl runs
-// control() on the GUI side once per stock GUI tick while it is on an
-// instrument track, or on an aux track it took over (resources.trackControl.aux).
+// A controller runs control() once per GUI tick while it owns the Aux track
+// in resources.trackControl.aux. Legacy synth declarations use the same service.
 // It reads every track's live parameters and may overlay other instrument
 // tracks' values for that tick. A step's parameter lock always plays as written:
 // no overlay is written over a parameter a lock holds.
@@ -9,10 +8,8 @@
 // parameter the machine stops overlaying returns to them. A stored write
 // (store) changes stock's own value instead, as an encoder edit does.
 //
-// Every track control machine on tracks 0..7, then on the aux tracks, runs in
-// track order, each copy with its own state. A machine that declares
-// "unique": true runs only while one track holds it; one that keeps data with
-// projects, or takes over an aux track, must be unique.
+// Controllers require "unique": true. Only the active controller on the
+// supported Aux track (CV) receives ticks. It has one copy of its state.
 #pragma once
 #include <opxy/core/Types.hpp>
 #include <opxy/detail/abi/TrackControl.hpp>

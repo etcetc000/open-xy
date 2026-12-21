@@ -2,6 +2,7 @@
 import json
 import math
 from pathlib import Path
+from ..roles import pitch_service
 from ..definitions import (
     PLAYER_LIFECYCLE_OPTIONS, SDK_1_25, SHIFT_BUTTONS, TRACK_INSTRUMENT_SDK, extended_display,
     paged, shift_parameters
@@ -56,7 +57,7 @@ def player_tone_pitch(m):
     """Whether a note player gives its tones offsets in semitones (resources.tonePitch, SDK 1.46): its
     own units compile with OPXY_PLAYER_TONE_PITCH and its build links the tone_pitch service
     (native.py). False for every other kind."""
-    return getattr(m, 'kind', 'synth') == 'player' and bool(m.definition['resources'].get('tonePitch', 0))
+    return pitch_service(m) == 'tonePitch'
 
 
 def player_turns(m):
@@ -131,7 +132,8 @@ def generate_player_object(directory, m):
             page = (TEMPLATES / 'player/player_drawing.cpp.in').read_text(encoding='utf-8')
             ids = display_ids(p, display)
             extended, encoders = extended_display(display), bool(display.get('encoderActivity'))
-            from .display import screen_arguments
+            from .display import glyph_tables, screen_arguments
+            fields['GLYPH_DECLARATION'], fields['GLYPH_IDS'] = glyph_tables(m, 'Page')
             fields.update(screen_arguments(m, m.definition, 'player', 'input'))
             fields.update(FRAME=player_frame(display), INPUT=display_input_type(m.definition),
                           RETAINED='ExtendedRetained' if extended else 'RetainedDrawing',

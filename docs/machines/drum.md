@@ -460,8 +460,7 @@ A kit that uses `pitch` must not apply the offset again. The tone pitch services
 build without one, a declaring kit's `tone_offset` resolves at link time to a stub
 that answers 0, and the kit costs no hooks or memory. On the audio processor
 `tone_offset` is one call and a table read, about 10 instructions. A kit that doesn't declare it keeps its code and
-build exactly as without it. Declare it before calling `tone_offset`: without the
-declaration a device build links the call only when another machine of the
-build declares `tonePitch`.
+build exactly as without it. In SDK 2.x each kit that calls `tone_offset` must declare
+`tonePitch`, even when a player in the same build provides the service.
 
 Not verified on a device.

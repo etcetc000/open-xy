@@ -411,6 +411,7 @@ class LeftOutTests(unittest.TestCase):
     READERS = {
         'tooling/cpu.py': 'a link printed in advice',
         'vite.config.mjs': 'emits fresh Doxygen output at docs/api, never reads the Markdown guides',
+        'tooling/role_tables.py': 'tests compare the generated guide in process and never start the generator',
         'tooling/migration_map.py': 'guide generation runs separately, tests check the guide in process',
         'tools/os_port.py': 'scans docs for stock addresses; tests import it, never start it',
         'tooling/check_cache.py': 'names them to leave them out',

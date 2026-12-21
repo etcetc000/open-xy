@@ -34,6 +34,15 @@ effect and page numbers are not the catalog's: each firmware's
 
 ## Entries
 
+For a new [Aux controller](machines/track-control.md), use the same `controller` kind in both manifests.
+Keep the synth CPU sweep for the underlying engine. It does not measure GUI control work.
+A published ID keeps its kind with one exception. A published SDK 1.x Aux
+synth can move to an SDK 2.x controller. Keep the same repository, maintainer,
+ID, Aux assignment, saved byte count and saved controls. The catalog checks
+both pinned sources. Test old and new project saves in both directions.
+The catalog cannot check the meaning of custom bytes. An SDK 1.x Aux synth
+can also keep `synth` in both files.
+
 ```json
 {"id": "mymachine", "kind": "synth", "maintainer": "your-github-name", "status": "reserved"}
 ```

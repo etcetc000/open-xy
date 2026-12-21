@@ -2,6 +2,11 @@
 
 ## 2.0 beta
 
+- Declare [Aux controller permissions](docs/machines/track-control.md) and
+  kit pitch access per machine. Use glyphs on kit and player screens.
+- Request a [device seed](docs/api.md#device-seed) for local variation.
+  Extensions can select an owned claim for note edits.
+
 - Select the new contract per machine. Existing machines can share the same build.
 - Define mappings, units, captions and display budgets in schema 2. Generated
   headers supply parameter IDs, descriptors and the display frame.

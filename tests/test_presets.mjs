@@ -140,12 +140,36 @@ test("a padMix kit's init preset has stock's filter, M3 off", () => {
   assert.equal(preset.fx.active, false);
 });
 
-// Placeholder pending #234, which defines trackControl's real shape.
 test('an aux track-control machine keeps no instrument preset folder', () => {
   // An aux machine has no catalog entry (tooling.browser_kit); its presets are aux presets.
   const aux = {...machines[0], catalog: ''};
   assert.equal(presetPath(aux), null);
   assert.deepEqual(presetFiles(aux), {});
+});
+
+test('an SDK 2 controller installs only Aux files and never appears in the instrument list', async () => {
+  const path = 'content/aux_presets/morph/soft.json';
+  const preset = {params:Array(8).fill(1234), platform:'OP-XY', type:'morph', version:1};
+  const auxPresets = {[path]:JSON.stringify(preset)};
+  const controller = {id:'morph', kind:'synth', role:'controller', features:['trackControl','auxTrack'],
+    catalog:'', auxPresets};
+  const instrument = {...machines[0], role:'synth'};
+  const {kit, catalog} = await fixture([instrument, controller]);
+  const files = await buildAssets(kit, [instrument.id, controller.id], catalog, numbers);
+  const read = path => JSON.parse(new TextDecoder().decode(files[path]));
+  assert.deepEqual(read(path), preset);
+  assert.deepEqual(read('content/op1_factory.json').engine_types.map(m => m.type), ['existing', instrument.id]);
+  assert.equal(presetPath(controller), null);
+  assert(!Object.keys(files).some(p => p.startsWith('content/presets/morph/')));
+  const legacy = {...controller};
+  delete legacy.role;
+  assert.deepEqual(presetFiles(legacy), presetFiles(controller));
+  for (const bad of [{...controller, catalog:instrument.catalog}, {...controller, presets:{}},
+    {...instrument, auxPresets}, {...instrument, catalog:''}, {...legacy, catalog:instrument.catalog}])
+    assert.throws(() => presetFiles(bad), /role conflicts|Invalid preset instrument/);
+  for (const change of [{version:4}, {params:[1]}, {params:Array(8).fill(32768)}, {type:'other'}])
+    assert.throws(() => presetFiles({...controller, auxPresets:{[path]:JSON.stringify({...preset, ...change})}}),
+      /Invalid aux preset/);
 });
 
 test('drum presets retain all 24 sample-free pads and reject sample paths and malformed pad words', async () => {

@@ -185,7 +185,10 @@ SDK's claims and actions. Each extension's `extension.json` lists those it uses.
   extension's actions inside its `queued_control` callback for a key it claims,
   once stock accepted the event; an action's `requires` limits that to one
   claim, and without it any claim its holder owns grants it.
-  - `edit_notes` (requires `record_double_tap`) unlocks `Actions::insert_notes`
+  - `edit_notes` uses the `record_double_tap` claim by default. In SDK 2.x,
+    set `noteEditClaim` in `extension.json` to select another claim in your
+    `claims` list. Only its owner can edit notes when that claim fires.
+    Include `edit_notes` in `actions` to use `Actions::insert_notes`
     (add beside the existing notes) and `Actions::replace_notes` (clear the
     track's notes, then add), on any instrument track whose pattern is
     editable. The SDK checks the caller's context is still current, validates

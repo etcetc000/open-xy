@@ -1,10 +1,11 @@
 """Open-XY machines / discovery."""
+from dataclasses import replace
 import json
 import os
 import re
 import sys
 from pathlib import Path
-from .. import track_stage, voice_heap
+from .. import roles, track_stage, voice_heap
 from ..definitions import (
     AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK,
     EXTENDED_SDK, KIT_CONTROLS_SDK, NOTE_SOURCE_SDK, OUTPUT_GAIN_SDK, PLAYER_BUTTONS_SDK,
@@ -15,7 +16,7 @@ from ..definitions import (
 )
 from ..formats import require
 from ..pipeline import config
-from .model import FIELDS, ICON, KINDS, Machine, SAMPLE_BASES, _WARNED_RELEASE
+from .model import FIELDS, ICON, Machine, SAMPLE_BASES, _WARNED_RELEASE, implementation_kind
 from .versions import IDLE_SDK, MACHINE_TITLE_SDK, PLAYER_DRAWING_SDK, require_sdk, sdk_version
 
 
@@ -47,9 +48,9 @@ def graphics_variant(record):
     newer `sdk`: an SDK before 1.45 refuses the declaration, and the machine keeps its own SDK's rules."""
     if 'graphics' not in record:
         return None, None
-    kind = record.get('kind')
+    kind = implementation_kind(record.get('kind'))
     graphics = record['graphics']
-    require(kind in KINDS and isinstance(graphics, dict) and set(graphics) == {'grayscale'},
+    require(kind in roles.KINDS and isinstance(graphics, dict) and set(graphics) == {'grayscale'},
             'graphics declares exactly one grayscale design, {"grayscale": ...}, on a synth, effect, drum kit, '
             'sample engine or note player with its own drawn page')
     value, include = graphics['grayscale'], None
@@ -151,8 +152,10 @@ def machine_at(root, identity=None):
             set(value) <= FIELDS | {'platformExtensions'},
             'Unexpected machine.json fields: ' + identity)
     version = sdk_version(value.get('sdk'))
-    kind = value.get('kind')
-    require(kind in KINDS, 'Unknown machine kind: ' + str(kind))
+    declared = roles.manifest(value, version)
+    from ..definition_v2 import read as read_definition
+    definition = read_definition(root / 'definition.json', declared, sdk=version)
+    kind = implementation_kind(declared)
     if kind == 'drum':
         require_sdk(version, (1, 8), 'A synthesis drum kit')
     require(isinstance(value.get('description'), str) and 0 < len(value['description']) <= 160,
@@ -162,8 +165,6 @@ def machine_at(root, identity=None):
     require(all(s.endswith(('.cc', '.cpp')) for s in sources), 'Extra sources must be C++ translation units')
     icon = value.get('icon', '')
     require(icon == '' or isinstance(icon, str) and ICON.fullmatch(icon), 'icon is SVG path data')
-    from ..definition_v2 import read as read_definition
-    definition = read_definition(root / 'definition.json', kind)
     if kind == 'drum' and any(definition['resources'].get(k) for k in ('padMix', 'padControls')):
         # One gate for a kit's per-key mixer: pan, level, pad controls and sends.
         require_sdk(version, (1, 10), "A drum kit's per-key mixer (padMix, padControls)")
@@ -340,6 +341,9 @@ def machine_at(root, identity=None):
             '(SDK %d.%d)' % TRACK_INSTRUMENT_SDK)
     if reads_sample_overview(root, 'sample_kernel'):
         require_sdk(version, (1, 17), 'The sample kernel (opxy/sample_kernel.hpp)')
+    if reads_sample_overview(root, 'system/DeviceSeed'):
+        require(definition['resources'].get('deviceSeed') == 1,
+                'A machine using opxy/system/DeviceSeed.hpp must declare deviceSeed')
     # Only a firmware with a machine declaring it links the identity's device code.
     if reads_sample_overview(root, 'device_identity') or reads_device_identity(root):
         require(definition['resources'].get('deviceIdentity', 0) == 1,
@@ -381,7 +385,7 @@ def machine_at(root, identity=None):
     presets = None
     if 'presets' in value:
         require_sdk(version, (1, 3), "A machine's own presets")
-        require(kind in ('synth', 'drum', 'sample') and isinstance(value['presets'], str), 'presets names an instrument preset folder')
+        require(isinstance(value['presets'], str), 'presets names an instrument preset folder')
         presets = read_presets(root, value['presets'], identity, samples, shift=bool(synth_shift(definition)), kind=kind,
                                pad_mix=kind == 'drum' and bool(definition['resources'].get('padMix', 0)))
         if kind == 'drum' and any(preset['regions'] for preset in presets.values()):
@@ -412,15 +416,20 @@ def machine_at(root, identity=None):
         require_sdk(version, MACHINE_TITLE_SDK, 'A builder title (title)')
         require(isinstance(title, str) and 0 < len(title) <= 40 and title == title.strip() and title.isprintable(),
                 'title is the builder\'s name for the machine: 1 to 40 printable characters, no surrounding spaces')
-    from .. import machine_modules
-    modules = machine_modules.read(root, value['modules'], sources) if 'modules' in value else ()
     result = Machine(id=identity, kind=kind, name=definition['name'], description=value['description'],
                    display=display, sources=sources, includes=includes,
                    definition=definition,
                    identity=requested, preset_defaults=defaults,
                    root=root, icon=icon, dry_parameter=dry_parameter, dry_level=dry_level, presets=presets, samples=samples,
                    grayscale=grayscale, grayscale_include=grayscale_include, native=native, sdk=version,
-                   title=title, modules=modules, experimental=experimental)
+                   title=title, experimental=experimental, manifest_kind=declared)
+    if 'modules' in value:
+        from .. import machine_modules
+        from ..native import own_unit_defines
+        # Capture the SDK contract before adding the module namespace bindings.
+        contract = own_unit_defines(result) if version[0] == 2 else ()
+        modules = machine_modules.read(root, value['modules'], sources, sdk_defines=contract)
+        result = replace(result, modules=modules)
     if grayscale:
         from ..native import validate_panel
         validate_panel(result)

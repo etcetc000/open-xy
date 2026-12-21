@@ -99,9 +99,18 @@ private:
 /// Only instrument tracks can receive changes and notes. The adapter owns the storage.
 class Overlay {
 public:
+    /// Host grants for one callback. Missing grants leave the corresponding queue empty.
+    struct Permissions {
+        bool modulate; ///< Temporary parameter overlays.
+        bool play;     ///< Live notes and routing.
+        bool store;    ///< Parameter edits saved with the pattern.
+    };
+
     /// @brief Borrow the queue of edits for this control tick.
     /// @param raw Host record backing the borrowed view.
-    explicit Overlay(detail::abi::TrackOverlay& raw) : raw_(raw)
+    /// @param permissions Operations declared by this controller.
+    explicit Overlay(detail::abi::TrackOverlay& raw, Permissions permissions)
+        : raw_(raw), permissions_(permissions)
     {
     }
     /// @brief Queue an instrument word overlay for the current tick.
@@ -110,7 +119,9 @@ public:
     /// @param word 32-bit value in the host representation.
     void add(hardware::InstrumentTrack track, hardware::TrackWord parameter, i32 word)
     {
-        control::add(raw_, track.number() - 1, parameter.index(), word);
+        if (permissions_.modulate) {
+            control::add(raw_, track.number() - 1, parameter.index(), word);
+        }
     }
     /// @brief Request a persistent edit to one track word.
     /// @param track Track receiving this operation.
@@ -119,7 +130,7 @@ public:
     /// @return True if the write fit the queue and the target was accepted.
     bool store(hardware::InstrumentTrack track, hardware::TrackWord parameter, i32 word)
     {
-        return control::store(raw_, track.number() - 1, parameter.index(), word);
+        return permissions_.store && control::store(raw_, track.number() - 1, parameter.index(), word);
     }
     /// @brief Schedule a bounded note on the target instrument.
     /// @param track Track receiving this operation.
@@ -128,13 +139,17 @@ public:
     /// @param microseconds Requested duration in microseconds.
     void play(hardware::InstrumentTrack track, u32 pitch, u32 velocity, u32 microseconds)
     {
-        control::play(raw_, track.number() - 1, pitch, velocity, microseconds);
+        if (permissions_.play) {
+            control::play(raw_, track.number() - 1, pitch, velocity, microseconds);
+        }
     }
     /// @brief Forward live notes to the selected instrument.
     /// @param track Track receiving this operation.
     void route(hardware::InstrumentTrack track)
     {
-        raw_.input_route = track.number();
+        if (permissions_.play) {
+            raw_.input_route = track.number();
+        }
     }
     /// @brief Stop forwarding live input to another instrument.
     void clearRoute()
@@ -156,6 +171,8 @@ public:
 private:
     /// Backing record borrowed until this callback returns.
     detail::abi::TrackOverlay& raw_;
+    /// Operations this controller can request during this callback.
+    const Permissions permissions_;
 };
 } // namespace track_control
 } // namespace v2

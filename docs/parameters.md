@@ -256,8 +256,9 @@ A synth declares:
 | `stereoOutput` | Optional integer 0/1: write 64 interleaved left/right frames, 128 words |
 | `releaseCallback` | Optional integer 0/1: receive the [voice release event](machines/synth-release.md) |
 | `display` | The screen's frame budget; see the [display API](display.md) |
-| `trackControl` | Optional: the [track control](machines/track-control.md#track-control) state's `stateBytes` and `stateAlignment`, and optionally `unique`, `savedBytes`, `aux` and `sharedLfo` |
+| `trackControl` | Required for [Aux controllers](machines/track-control.md). Declare state size, alignment, `unique`, `aux` and any `writes`. SDK 1.x Aux synths omit `writes`. |
 | `trackStage` | Optional: the [track stage](machines/synth.md#track-stage)'s `stateBytes`, `stateAlignment` and `tailFrames`, and an optional `audio` |
+| `deviceSeed` | SDK 2.x only. Set to 1 for a [stable local seed](api.md#device-seed). Omit `deviceIdentity`. |
 | `deviceIdentity` | Optional integer 0/1: read the [device identity](api.md#device-identity); any kind may declare it |
 | `romFloat` | Optional integer 0/1: the machine's own single-precision float add, subtract, multiply, divide and integer conversions, and four maths functions, run in the chip's [boot ROM](api.md#rom-float); any kind may declare it |
 | `outputGainDb` | Optional number of dB, 0 to 30.1: raise the level stock gives each voice after `render` ([output gain](machines/synth.md#output-gain)); drum kits and sample engines may declare it too |

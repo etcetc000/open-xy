@@ -177,6 +177,12 @@ threshold if its boundary differs from that rule.
 
 ### Track control
 
+For an Aux synth, change the machine and catalog kind to `controller`.
+Keep the same Aux assignment and saved layout. Declare the required
+[write permissions](../machines/track-control.md) in `trackControl.writes`.
+For the example below, include `"modulate"`. SDK 2.x instrument synths
+cannot request `trackControl`.
+
 Use `opxy::track_control::Input` and `opxy::track_control::Overlay`.
 Replace `opxy::control::add(overlay, 4, 16, value)` with the following.
 

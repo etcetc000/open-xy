@@ -139,6 +139,70 @@ class Definitions(unittest.TestCase):
         self.assertEqual(files, {f'content/presets/{synth.id}/default.json': own,
                                  f'content/presets/{synth.id}/warm.json': other})
 
+    def test_track_control_depends_on_the_declared_role_and_sdk_major(self):
+        from tooling.definition_v2 import upgrade
+        self.engine['resources']['trackControl'] = dict(stateBytes=4, stateAlignment=4, unique=True, aux=[12])
+        for value in (self.engine, upgrade(self.engine)):
+            with self.subTest(schema=value['schema']):
+                validate_definition(value, 'synth', sdk=(1, 47))
+                validate_definition(value, 'controller', sdk=(2, 0))
+                with self.assertRaisesRegex(ValueError, 'trackControl'):
+                    validate_definition(value, 'synth', sdk=(2, 0))
+                with self.assertRaisesRegex(ValueError, 'Unsupported SDK major'):
+                    validate_definition(value, 'synth', sdk=(3, 0))
+
+    def test_controller_manifest_and_legacy_synth_share_the_aux_contract(self):
+        from tooling import definition_v2, native
+        from tooling.adapters import aux_preset_files
+        from tooling.machines import machine_at
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve() / 'probesynth'
+            shutil.copytree(FOLDER / 'probesynth', root)
+            path = root / 'machine.json'
+            manifest = json.loads(path.read_bytes())
+            del manifest['identity']
+            manifest.update(kind='controller', sdk='1.47')
+            path.write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(ValueError, 'SDK 2.x'):
+                machine_at(root)
+            manifest['sdk'] = '^2.0'
+            path.write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(ValueError, 'trackControl.aux'):
+                machine_at(root)
+            definition = definition_v2.upgrade(self.engine)
+            control = dict(stateBytes=4, stateAlignment=4, unique=True, aux=['externalCv'])
+            definition['resources']['trackControl'] = control
+            source = root / 'definition.json'
+            source.write_text(json.dumps(definition))
+            with self.assertRaisesRegex(ValueError, 'control.cpp'):
+                machine_at(root)
+            (root / 'control.cpp').write_text('// Discovery only')
+            path.write_text(json.dumps(dict(manifest, presets='bank')))
+            with self.assertRaisesRegex(ValueError, 'controller presets in definition'):
+                machine_at(root)
+            path.write_text(json.dumps(manifest))
+            controller = machine_at(root)
+            self.assertEqual((controller.manifest_kind, controller.kind), ('controller', 'synth'))
+            self.assertIn('auxTrack', native.service_users([controller]))
+            self.assertEqual(catalog_entry(controller), '')
+            self.assertIsNone(preset_path(controller))
+            self.assertIn('content/aux_presets/cv/init.json', aux_preset_files(controller))
+            for invalid in ([], [1], [12, 12]):
+                control['aux'] = invalid
+                source.write_text(json.dumps(definition))
+                with self.assertRaisesRegex(ValueError, 'aux'):
+                    machine_at(root)
+            legacy = copy.deepcopy(self.engine)
+            legacy['resources']['trackControl'] = dict(control, aux=[12])
+            source.write_text(json.dumps(legacy))
+            path.write_text(json.dumps(dict(manifest, kind='synth', sdk='1.9')))
+            old = machine_at(root)
+            self.assertEqual(old.manifest_kind, 'synth')
+            self.assertEqual(old.identity, controller.identity)
+            self.assertEqual(native.service_users([old]), native.service_users([controller]))
+            self.assertEqual(aux_preset_files(old), aux_preset_files(controller))
+
     def test_an_aux_track_control_machine_keeps_no_instrument_preset_folder(self):
         synth = fixture('probesynth')
         resources = {**synth.definition['resources'], 'trackControl': {'stateBytes': 8, 'stateAlignment': 4,

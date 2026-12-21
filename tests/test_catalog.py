@@ -68,6 +68,16 @@ class Validation(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'only machines'):
             catalog.validate({'schema': 1, 'extensions': [extension]}, 'extensions')
 
+    def test_a_controller_preserves_cpu_and_kind_checks(self):
+        controller = dict(PUBLISHED, kind='controller')
+        catalog.validate(document(controller))
+        with self.assertRaisesRegex(ValueError, 'cpu'):
+            catalog.changes([], [controller])
+        with self.assertRaisesRegex(ValueError, 'benchmark'):
+            catalog.validate(document(dict(controller, cpu={'benchmark': 'unknown'})))
+        with self.assertRaisesRegex(ValueError, 'keeps its kind'):
+            catalog.changes([controller], [dict(controller, kind='player')])
+
     def test_player_catalog_has_no_audio_render_cpu_record(self):
         player = dict(PUBLISHED, kind='player')
         catalog.validate(document(player))

@@ -347,8 +347,8 @@ the optional keys below. Any of them, declared even as 0, makes the display
 *extended*: it uses
 `draw::ExtendedFrame` (or one of its aliases) instead of `draw::Frame`, and is
 drawn by a separate renderer. A display that uses none of them keeps
-`draw::Frame`, its renderer and its generated code exactly as before. The glyph,
-audio and level keys are for synth and effect screens.
+`draw::Frame`, its renderer and its generated code exactly as before. SDK 2.x kit and player screens can also use glyphs.
+Only instrument synths and effects can request audio and level keys in SDK 2.x.
 A kit's extended screen gets the same input as its plain one: its selected key,
 Shift choices and played-pad snapshot.
 

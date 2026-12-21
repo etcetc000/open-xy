@@ -96,7 +96,8 @@ int main() {{
     includes = [ROOT / 'sdk/include', *local_platform.headers(m.root), *parameter_paths(m, scratch), m.root,
                 *(m.root / extra for extra in getattr(m, 'includes', ()))]
     from . import machine_modules
-    command = [host_cxx, PORTABLE_STD, '-O2', *machine_modules.flags(m), *('-I' + str(path) for path in includes),
+    from .native import own_unit_defines
+    command = [host_cxx, PORTABLE_STD, '-O2', *own_unit_defines(m), *('-I' + str(path) for path in includes),
                str(probe), *map(str, machine_modules.sources(m)),
                *(str(m.root / source) for source in m.sources), '-o', str(binary)]
     result = subprocess.run(command, capture_output=True, text=True, timeout=300, creationflags=NO_WINDOW)
