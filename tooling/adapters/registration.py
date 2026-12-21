@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 from ..definitions import shift_parameters
 from ..formats import require
+from ..roles import PresetKind, preset_kind
 from ..stock_tables import REGISTRATION as RELOCATED
 from ..voice_heap import STANDARD, on_heap
 from .common import DEFAULT_PRESET_TEMPLATE
@@ -102,16 +103,17 @@ def aux_preset_files(m):
     them, an `init` for the stock role of each of its tracks, without controls: it
     gives the track back to that role, so the role is listed for those who only
     choose presets."""
-    if not (track_control(m) and track_control(m).get('aux')):
+    if preset_kind(m) != PresetKind.AUX:
         return {}
+    tracks = track_control(m).get('aux', ())
     parameters = m.definition['parameters']
     # The device lists at most 64 aux presets (AuxTracks.cpp kPresets), the role's init among them.
     names = [name.lower() for name in m.definition['presets']]
     require(len(set(names)) == len(names), 'A machine that takes over aux tracks names its presets apart, ignoring case')
-    require(len(names) + len(track_control(m)['aux']) <= AUX_PRESETS,
+    require(len(names) + len(tracks) <= AUX_PRESETS,
             f'A machine that takes over aux tracks has at most {AUX_PRESETS - 1} presets')
     files = {}
-    for track in track_control(m)['aux']:
+    for track in tracks:
         role = AUX_ROLES[track]
         document = {'platform': 'OP-XY', 'type': role, 'version': 1}
         files[f'content/aux_presets/{role}/init.json'] = (json.dumps(document, indent=2) + '\n').encode()
@@ -137,7 +139,7 @@ def catalog_defaults(definition):
 def catalog_entry(m):
     """The stock catalog text inserted for a machine, in the reviewed byte layout. A machine
     that takes over aux tracks has none: it is chosen there, never in tracks 1-8's engine list."""
-    if track_control(m) and track_control(m).get('aux'):
+    if preset_kind(m) == PresetKind.AUX:
         return ''
     if m.kind in ('effect', 'player'):
         return (',\n        {\n            "type": ' + json.dumps(m.native_name) +
@@ -152,8 +154,7 @@ def preset_path(m):
     player or a machine on an aux track (builder/core.mjs presetPath). An aux machine
     has no catalog entry and keeps its presets under content/aux_presets/ instead
     (aux_preset_files)."""
-    return (None if m.kind in ('effect', 'player') or track_control(m).get('aux')
-            else f'content/presets/{m.id}/default.json')
+    return f'content/presets/{m.id}/default.json' if preset_kind(m) == PresetKind.INSTRUMENT else None
 
 
 def default_preset(m):

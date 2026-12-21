@@ -1,4 +1,5 @@
 """Independent expectations for the SDK role table and its generated copies."""
+from dataclasses import replace
 import unittest
 
 from tooling import role_tables, roles
@@ -10,6 +11,15 @@ class RolePolicy(unittest.TestCase):
             with self.subTest(file=path.name):
                 self.assertTrue(path.read_text(encoding='utf-8') == expected,
                                 f'Run python -m tooling.role_tables to update {path.name}')
+
+    def test_preset_family_is_independent_of_track_control(self):
+        expected = dict(synth='instrument', drum='instrument', sample='instrument',
+                        player=None, effect=None, controller='aux')
+        self.assertEqual({name: rule.presets for name, rule in roles.ROLES.items()}, expected)
+        other = replace(roles.ROLES['effect'], presets=roles.PresetKind.AUX)
+        self.assertEqual(other.kit_permissions()['presets'], 'aux')
+        self.assertNotIn('trackControl', other.resources(2))
+        self.assertNotIn('auxTrack', other.kit_permissions()['services'])
 
     def test_resource_permissions_by_role_and_sdk(self):
         # SDK 1 and SDK 2 share storage rules. SDK 2 moves trackControl to its own role.

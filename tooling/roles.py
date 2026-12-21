@@ -3,6 +3,7 @@
 Edit the role table here. Run python -m tooling.role_tables to update the builder and guide.
 """
 from dataclasses import dataclass
+from enum import StrEnum
 
 from .formats import require
 
@@ -26,6 +27,12 @@ OVERLAY_PERMISSIONS = {
 CONTROL_WRITES = tuple(dict.fromkeys(OVERLAY_PERMISSIONS.values()))
 
 
+class PresetKind(StrEnum):
+    """The files a machine can install. This choice grants no control operations."""
+    INSTRUMENT = 'instrument'
+    AUX = 'aux'
+
+
 @dataclass(frozen=True)
 class Role:
     """Resource names describe declarations. Each machine still has to request its options."""
@@ -38,7 +45,7 @@ class Role:
     derived: tuple = ()
     # The same tonePitch resource selects a different service for readers and writers.
     pitch: str | None = None
-    instrument: bool = False
+    presets: PresetKind | None = None
     extended: bool = False
 
     @property
@@ -58,13 +65,11 @@ class Role:
         allowed = set(self.required + self.optional + self.linked)
         if self.pitch:
             allowed.add('tonePitch')
-        if self.instrument:
-            allowed.add('outputGainDb')
         if self.kind != 'master':
             allowed.update(COMMON_SERVICES)
             if major != 1:
                 allowed.add('deviceSeed')
-        if major != 2 and self.kind == 'synth' and self.instrument:
+        if major != 2 and self.kind == 'synth':
             allowed.add('trackControl')
         return allowed
 
@@ -74,28 +79,30 @@ class Role:
         services = [*COMMON_SERVICES, *self.linked, *self.derived, *required]
         if self.pitch:
             services.append(self.pitch)
-        return dict(kind=self.kind, instrument=self.instrument, required=required, services=sorted(services))
+        return dict(kind=self.kind, presets=self.presets, required=required, services=sorted(services))
 
 
 ROLES = {
-    'synth': Role('synth', VOICE, optional=('stereoOutput', 'releaseCallback'),
+    'synth': Role('synth', VOICE, optional=('stereoOutput', 'releaseCallback', 'outputGainDb'),
                   linked=('trackStage',), derived=('hidePages', 'synthShift', 'audioTransport'),
-                  instrument=True, extended=True),
+                  presets=PresetKind.INSTRUMENT, extended=True),
     'drum': Role('drum', (*VOICE, 'modelCount'),
                  optional=('modelGroups', 'chokeSameKey', 'padControls', 'parameterEdit', 'modelEdit',
-                           *PAD_CONTROLS),
+                           *PAD_CONTROLS, 'outputGainDb'),
                  linked=('padMix', *ENVELOPES),
                  derived=('hidePages', 'playedPad', 'kitControls'), pitch='kitTonePitch',
-                 instrument=True, extended=True),
-    'sample': Role('sample', ('voiceCapacity',), optional=('sampleAnalysis', *SAMPLE_FLAGS, 'display', 'stockShift'),
-                   instrument=True),
+                 presets=PresetKind.INSTRUMENT, extended=True),
+    'sample': Role('sample', ('voiceCapacity',),
+                   optional=('sampleAnalysis', *SAMPLE_FLAGS, 'display', 'stockShift', 'outputGainDb'),
+                   presets=PresetKind.INSTRUMENT),
     'effect': Role('effect', optional=('bufferBytes', 'transport', 'display', 'busShift', 'tailFrames'),
                    derived=('audioTransport',), extended=True),
     'player': Role('player', optional=('display', 'runAfterReset', 'encoderTurns', 'projectStateBytes', 'stateExtraBytes'),
                    linked=('trackInstrument', *PLAYER_LIFECYCLE_OPTIONS, 'shiftButtons', 'projectState',
                            'patternLoop', 'globalState', 'noteSource'), pitch='tonePitch', extended=True),
     # Controllers share the synth record and compiler. They have no instrument output.
-    'controller': Role('synth', (*VOICE, 'trackControl'), derived=('controlNotes',), extended=True),
+    'controller': Role('synth', (*VOICE, 'trackControl'), derived=('controlNotes',),
+                       presets=PresetKind.AUX, extended=True),
 }
 KINDS = tuple(ROLES)
 # An extension's master processor uses the definition schema but is never a machine.
@@ -118,9 +125,11 @@ def manifest(record, version):
     policy = ROLES[role]
     if policy.aux:
         require(version[0] == 2, 'A controller needs SDK 2.x. Use "sdk": "^2.0".')
-        require('presets' not in record, 'Put controller presets in definition.json. Remove the presets folder from machine.json.')
-    if version[0] == 2 and not policy.instrument:
-        require('presetDefaults' not in record, f'Remove presetDefaults. A {role} has no instrument preset.')
+    if policy.presets != PresetKind.INSTRUMENT:
+        require('presets' not in record, f'Put {role} presets in definition.json.' if policy.presets == PresetKind.AUX
+                else 'presets names an instrument preset folder')
+        if version[0] == 2:
+            require('presetDefaults' not in record, f'Remove presetDefaults. A {role} has no instrument preset.')
     return role
 
 
@@ -170,6 +179,18 @@ def check_display(display, role, major=None):
 def machine_role(machine):
     """Read the declared role before falling back to a legacy firmware kind."""
     return ROLES.get(getattr(machine, 'manifest_kind', None) or getattr(machine, 'kind', None))
+
+
+def preset_kind(machine):
+    """SDK 1 represents Aux machines as synths. SDK 2 declares the role directly."""
+    policy = machine_role(machine)
+    require(policy is not None, 'Unknown machine role for presets')
+    control = machine.definition['resources'].get('trackControl', {})
+    if machine.sdk[0] == 1 and machine.kind == 'synth' and control.get('aux'):
+        return PresetKind.AUX
+    require(not control.get('aux') or policy.presets == PresetKind.AUX,
+            'An Aux assignment cannot install instrument presets')
+    return policy.presets
 
 
 def pitch_service(machine):

@@ -82,6 +82,25 @@ class Roles(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'instrument pages'):
             machine_at(m.root)
 
+    def test_aux_presets_do_not_need_writes_or_create_instrument_files(self):
+        machine = port(self.root, 'probeaux')
+        path = machine.root / 'definition.json'
+        value = json.loads(path.read_bytes())
+        del value['resources']['trackControl']['writes']
+        value['presets'] = {'Soft': {p['id']: 0.5 for p in value['parameters']}}
+        update(path, **value)
+        controller = machine_at(machine.root)
+        self.assertEqual(adapters.catalog_entry(controller), '')
+        self.assertEqual(adapters.preset_files(controller), {})
+        files = adapters.aux_preset_files(controller)
+        self.assertEqual(set(files), {'content/aux_presets/cv/init.json', 'content/aux_presets/probeaux/soft.json'})
+        preset = json.loads(files['content/aux_presets/probeaux/soft.json'])
+        self.assertEqual(preset['params'][0], 16384)
+        self.assertEqual(preset['type'], controller.id)
+        self.assertEqual(adapters.aux_preset_files(port(self.root, 'probeplayer')), {})
+        with self.assertRaisesRegex(ValueError, 'Aux assignment'):
+            adapters.preset_files(replace(controller, manifest_kind='synth'))
+
     def test_controller_host_filters_each_queue(self):
         m = port(self.root, 'probeaux')
         grants = m.definition['resources']['trackControl']

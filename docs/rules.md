@@ -30,6 +30,7 @@ Declare each optional resource in `definition.json`. A shared firmware service g
 | Permission | synth | drum | sample | effect | player | controller |
 | --- | --- | --- | --- | --- | --- | --- |
 | Instrument presets | Yes | Yes | Yes | - | - | - |
+| Aux presets | - | - | - | - | - | Yes |
 | Hide instrument pages | Yes | Yes | - | - | - | - |
 | Extended drawing and glyphs | Yes | Yes | - | Yes | Yes | Yes |
 | Audio snapshots and output levels | Yes | - | - | Yes | - | - |
@@ -162,6 +163,11 @@ An effect's optional `dryParameter` field names the control used by the stock
 source dry mixer, as described under [effects](machines/effect.md#effects).
 
 ### Presets
+
+An [Aux controller](machines/track-control.md) lists its presets in `definition.json`.
+The native and browser builders install them in `content/aux_presets/<id>/`.
+The controller stays out of the instrument list. Its presets do not grant track writes.
+SDK 1 synths with an Aux assignment use the same preset format and folder.
 
 The [builder](builder.md) installs an init preset for each instrument,
 `content/presets/<id>/default.json`, from its control defaults and

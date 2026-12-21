@@ -1087,7 +1087,8 @@ test('v2 roles must agree with the sealed implementation and Aux services', asyn
   for (const change of [{role:'synth'}, {features:['trackControl']}, {role:'player'},
     {role:'synth', features:['controlNotes']},
     ...['trackStage', 'audioTransport', 'hidePages'].map(key => ({features:[...m.features, key]})),
-    {presetDefaults:{volume:1000}}, {presets:{}}]) {
+    {presetDefaults:{volume:1000}}, {presets:{}}, {catalog:'instrument'},
+    {role:'synth', features:[], catalog:'instrument', auxPresets:{}}]) {
     await assert.rejects(openKit({...k, machines:[{...m,...change},...k.machines.slice(1)]}), /role conflicts/);
   }
   delete m.role;
@@ -1115,7 +1116,7 @@ test('each v2 role accepts only its own machine services', async () => {
     const base = role === 'controller' ? ['trackControl', 'auxTrack'] : [];
     for (const key of names) {
       const features = [...new Set([...base, key])];
-      const entry = {...k.machines[0], kind, role, features, identity, catalog:''};
+      const entry = {...k.machines[0], kind, role, features, identity, catalog:role === 'controller' ? '' : 'listed'};
       const load = openKit({...k, machines:[entry]});
       if (services.includes(key) || common.includes(key)) await load;
       else await assert.rejects(load, /role conflicts/, role + ' accepted ' + key);

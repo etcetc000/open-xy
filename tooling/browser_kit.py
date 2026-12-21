@@ -16,7 +16,7 @@ import subprocess
 import sys
 import tempfile
 
-from .adapters import aux_preset_files, catalog_entry
+from .adapters import aux_preset_files, catalog_entry, preset_path
 from .catalog import commit_date, official
 from .definitions import KIT_CONTROLS_SDK, control_positions, paged, shift_words, synth_shift
 from .formats import require, sha
@@ -145,7 +145,7 @@ def machine_entry(m, profile, sources, output, preview_cxx):
     if aux_presets:
         entry['auxPresets'] = {path: data.decode('utf-8') for path, data in aux_presets.items()}
     # An aux machine is never an instrument, so it has no instrument presets (core.mjs presetPath).
-    presets = None if aux_presets else kit_presets(m)
+    presets = kit_presets(m) if preset_path(m) else None
     if presets:
         entry['presets'] = presets
     if m.icon:

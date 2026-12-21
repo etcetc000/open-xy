@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-from .roles import CONTROL_WRITES, ROLES
+from .roles import CONTROL_WRITES, ROLES, PresetKind
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -18,7 +18,8 @@ def guide():
     yield '| Permission | ' + ' | '.join(ROLES) + ' |'
     yield '| --- |' + ' --- |' * len(ROLES)
     rows = {
-        'Instrument presets': lambda p: p.instrument,
+        'Instrument presets': lambda p: p.presets == PresetKind.INSTRUMENT,
+        'Aux presets': lambda p: p.presets == PresetKind.AUX,
         'Hide instrument pages': lambda p: p.hide_pages,
         'Extended drawing and glyphs': lambda p: p.extended,
         'Audio snapshots and output levels': lambda p: p.audio,
