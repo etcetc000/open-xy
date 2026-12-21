@@ -200,12 +200,10 @@ def generate_control(directory, m):
         require(roles.grants(m, 'trackControl'), 'Only an Aux controller can declare trackControl in SDK 2.x')
         grants = control.get('writes', ())
         prepare = '    opxy::track_control::Overlay::Permissions permissions{};\n'
-        for operation, fields in roles.CONTROL_WRITES.items():
-            if operation in grants:
-                prepare += f'    permissions.{operation} = true;\n'
-            else:
-                discard += ''.join(f'    overlay->{field} = 0;\n' for field in fields)
+        prepare += ''.join(f'    permissions.{op} = true;\n' for op in roles.CONTROL_WRITES if op in grants)
         prepare += '    opxy::track_control::Overlay writes{*overlay, permissions};\n'
+        discard = ''.join(f'    overlay->{field} = 0;\n'
+                          for field, op in roles.OVERLAY_PERMISSIONS.items() if op not in grants)
     source = render('track_control',
         PREPARE=prepare,
         FILTER=discard,

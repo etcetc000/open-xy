@@ -16,12 +16,14 @@ PLAYER_LIFECYCLE_OPTIONS = ('controlUpdates', 'lifecycle', 'saveShift')
 GLYPH_KEYS = ('glyphs', 'glyphDefinitions', 'glyphStart')
 AUDIO_KEYS = ('audioWords', 'audioTransport', 'audioMode', 'audioReset', 'audioAccumulators', 'outputLevels')
 
-# Each write grants access to exactly these fields in the host overlay.
-CONTROL_WRITES = {
-    'modulate': ('count',),
-    'play': ('note_count', 'input_route'),
-    'store': ('stored_count',),
+# The host clears ungranted overlay fields in this order. Keep the emitted code stable.
+OVERLAY_PERMISSIONS = {
+    'count': 'modulate',
+    'note_count': 'play',
+    'stored_count': 'store',
+    'input_route': 'play',
 }
+CONTROL_WRITES = tuple(dict.fromkeys(OVERLAY_PERMISSIONS.values()))
 
 
 @dataclass(frozen=True)
@@ -161,7 +163,8 @@ def check_display(display, role, major=None):
         return
     if major == 1:
         require(not display.keys() & set(GLYPH_KEYS), 'SDK 1.x glyphs are for synth and effect screens')
-    require(not display.keys() & set(AUDIO_KEYS), 'Display audio is for synth and effect screens')
+    require(not display.keys() & set(AUDIO_KEYS),
+            'Display audio snapshots and output levels are for synth and effect screens')
 
 
 def machine_role(machine):
