@@ -166,6 +166,10 @@ class Definitions(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'control.cpp'):
                 machine_at(root)
             (root / 'control.cpp').write_text('// Discovery only')
+            path.write_text(json.dumps(dict(manifest, presets='bank')))
+            with self.assertRaisesRegex(ValueError, 'controller presets in definition'):
+                machine_at(root)
+            path.write_text(json.dumps(manifest))
             controller = machine_at(root)
             self.assertEqual((controller.manifest_kind, controller.kind), ('controller', 'synth'))
             self.assertIn('auxTrack', native.service_users([controller]))

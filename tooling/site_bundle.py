@@ -545,7 +545,9 @@ def unmet(kit, requires):
 
 def listed(m):
     """One machine as the listing shows it before unlocking."""
-    row = dict(id=m['id'], name=text(m['name'], TEXT_LIMITS['name'], 'machine name'), kind=m['kind'],
+    # The public listing carries the role. The sealed payload keeps the native record kind.
+    kind = 'controller' if m['kind'] == 'synth' and 'auxTrack' in m.get('features', ()) else m['kind']
+    row = dict(id=m['id'], name=text(m['name'], TEXT_LIMITS['name'], 'machine name'), kind=kind,
                description=text(m['description'], TEXT_LIMITS['description'], 'machine description', empty=True))
     if 'title' in m:
         row['title'] = text(m['title'], TEXT_LIMITS['machine_title'], 'machine title')

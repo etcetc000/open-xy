@@ -168,6 +168,7 @@ def machine_at(root, identity=None):
     from ..definition_v2 import read as read_definition
     definition = read_definition(root / 'definition.json', kind)
     if declared == 'controller':
+        require('presets' not in value, 'Put controller presets in definition.json. Remove the presets folder from machine.json.')
         require(definition['resources'].get('trackControl', {}).get('aux'),
                 'A controller needs resources.trackControl.aux for its auxiliary track')
     if kind == 'drum' and any(definition['resources'].get(k) for k in ('padMix', 'padControls')):

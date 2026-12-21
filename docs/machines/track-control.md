@@ -14,6 +14,9 @@ machines with an Aux assignment keep their IDs, presets and project layout.
 The builder lists both forms under **Controllers**. On the device, select
 track 12 (CV) and press Shift + M1. Instrument tracks 1–8 exclude both forms.
 
+Put controller presets in `definition.json`. The instrument preset folder in
+`machine.json` does not apply to controllers.
+
 A schema 2 definition declares
 `"trackControl": {"stateBytes": n, "stateAlignment": a, "unique": true, "aux": ["externalCv"]}`
 in `resources`, and supplies
