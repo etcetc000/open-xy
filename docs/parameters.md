@@ -252,7 +252,7 @@ A synth declares:
 | `voiceBytes`, `voiceAlignment` | `Voice` size (whole words) and alignment, checked against the compiled type |
 | `voiceCapacity` | Notes that sound at once, 1..256. Stock plays at most 8 notes per track and fades a note it takes, so 8 keeps a machine on one track within its own voices; allow 8 for each track it plays on at once. Values above 27, stock's voice slots, keep 27 voices plus the spare (28). Every voice index the adapter answers, 0 to 255, shares these voices and one spare ([synth voices](abi-1.2.1.md#synth-voices)) |
 | `sharedBytes` | `Shared` size, or 0 when `Shared` is empty |
-| `outputPeakQ31` | Positive declared oscillator peak; the preview uses it for audition gain |
+| `outputPeakQ31` | The preview uses this positive peak for audition gain. A peak of 2147483647 permits the full Q31 range, including ?2147483648. Smaller peaks limit both signs equally. |
 | `stereoOutput` | Optional integer 0/1: write 64 interleaved left/right frames, 128 words |
 | `releaseCallback` | Optional integer 0/1: receive the [voice release event](machines/synth-release.md) |
 | `display` | The screen's frame budget; see the [display API](display.md) |

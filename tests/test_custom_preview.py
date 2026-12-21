@@ -191,6 +191,25 @@ class CustomPreviewTests(unittest.TestCase):
             preview_bundle(out)
 
     @unittest.skipUnless(shutil.which('clang++') and shutil.which('node'), 'Clang with wasm-ld and Node are required')
+    def test_preview_accepts_both_q31_endpoints_only_at_full_scale(self):
+        path = self.source / 'engine.cpp'
+        engine = path.read_text()
+        definition = self.source / 'definition.json'
+        data = json.loads(definition.read_text())
+        for name, sample in [('both', 'i & 1 ? 2147483647 : (-2147483647 - 1)'),
+                             ('negative', '(-2147483647 - 1)'), ('positive', '2147483647')]:
+            with self.subTest(name=name), redirect_stdout(io.StringIO()):
+                path.write_text(engine.replace('voice.phase += pitch[i];',
+                                               f'output[i] = {sample};\n        voice.phase += pitch[i];'))
+                data['resources']['outputPeakQ31'] = 2147483647 if name == 'both' else 2147483646
+                definition.write_text(json.dumps(data))
+                if name == 'both':
+                    custom.build('clang++', self.source, self.root / name)
+                else:
+                    with self.assertRaisesRegex(ValueError, 'Declared output peak'):
+                        custom.build('clang++', self.source, self.root / name)
+
+    @unittest.skipUnless(shutil.which('clang++') and shutil.which('node'), 'Clang with wasm-ld and Node are required')
     def test_wavetable_larger_than_old_browser_allowance_builds_without_growth(self):
         # Retained constant data alone exceeds the old 512 KiB allowance.
         path = self.source / 'engine.cpp'
