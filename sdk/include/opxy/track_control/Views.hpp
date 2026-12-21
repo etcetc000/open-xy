@@ -171,6 +171,7 @@ public:
 private:
     /// Backing record borrowed until this callback returns.
     detail::abi::TrackOverlay& raw_;
+    /// Operations this controller can request during this callback.
     const Permissions permissions_;
 };
 } // namespace track_control
