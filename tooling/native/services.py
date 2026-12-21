@@ -82,7 +82,8 @@ def service_users(machines):
             ['tonePitch' for m in machines if player_tone_pitch(m)] +
             ['kitTonePitch' for m in machines if kit_tone_pitch(m)] +
             ['audioTransport' for m in audio_telemetry.users(machines)] +
-            ['deviceIdentity' for m in machines if declares_device_identity(m.definition)] +
+            ['deviceIdentity' for m in machines if declares_device_identity(m.definition) or
+             m.definition['resources'].get('deviceSeed')] +
             [rom_float.KEY for m in rom_float.users(machines)] +
             (['master_filter'] if any(e.master_processor is not None for e in extensions_of(machines)) else []) +
             (['drumline_page'] if any(e.drumline_page is not None for e in extensions_of(machines)) else []) +

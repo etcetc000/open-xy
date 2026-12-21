@@ -120,6 +120,8 @@ def machine_entry(m, profile, sources, output, preview_cxx):
     # The builder's name for it where machine.json gives one (SDK 1.32); `name` is the OP-XY's.
     if m.title and m.title != m.name:
         entry['title'] = m.title
+    if m.sdk[0] == 2:
+        entry['role'] = m.manifest_kind
     entry['catalog'] = catalog_entry(m)
     # Where the machine comes from, for the builder to show (core.mjs validOrigin): a
     # catalog machine is Open-XY's own only when maintainers list it (catalog.OFFICIAL).

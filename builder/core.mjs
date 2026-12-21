@@ -829,6 +829,21 @@ export async function openKit(kit) {
   for (const m of kit.machines) checkStockId(kit.profile, m.id, machineLabel(m));
   check(kit.machines.every(validOrigin), 'Invalid machine origin or source');
   check(kit.machines.every(validKeywords), 'Invalid machine keywords');
+  // Legacy kits keep the synth + Aux representation. A v2 role must match the sealed record.
+  for (const m of kit.machines) {
+    if (!Object.hasOwn(m, 'role')) continue;
+    check(m.features === undefined || Array.isArray(m.features), 'Invalid machine features');
+    const services = new Set(m.features);
+    const control = services.has('trackControl');
+    const aux = services.has('auxTrack');
+    const controller = m.role === 'controller';
+    check(KIND_ORDER.includes(m.role) && m.kind === (controller ? 'synth' : m.role) &&
+      control === controller && aux === controller && (controller || !services.has('controlNotes')) &&
+      (!controller || m.catalog === '' && !m.presets &&
+        !['trackStage', 'audioTransport', 'hidePages'].some(key => services.has(key))) &&
+      (!['controller', 'effect', 'player'].includes(m.role) || !Object.keys(m.presetDefaults ?? {}).length),
+      'Machine role conflicts with its declared services or presets');
+  }
   // grayscaleCode (SDK 1.45): the machine's grayscale design carries its own display units (kit.graphicsObjects).
   check(kit.machines.every(m => m.grayscaleCode === undefined || m.grayscaleCode === true && Object.hasOwn(m, 'grayscaleArtwork')),
     'Invalid grayscale design');

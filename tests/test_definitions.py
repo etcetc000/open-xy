@@ -139,6 +139,18 @@ class Definitions(unittest.TestCase):
         self.assertEqual(files, {f'content/presets/{synth.id}/default.json': own,
                                  f'content/presets/{synth.id}/warm.json': other})
 
+    def test_track_control_depends_on_the_declared_role_and_sdk_major(self):
+        from tooling.definition_v2 import upgrade
+        self.engine['resources']['trackControl'] = dict(stateBytes=4, stateAlignment=4, unique=True, aux=[12])
+        for value in (self.engine, upgrade(self.engine)):
+            with self.subTest(schema=value['schema']):
+                validate_definition(value, 'synth', sdk=(1, 47))
+                validate_definition(value, 'controller', sdk=(2, 0))
+                with self.assertRaisesRegex(ValueError, 'trackControl'):
+                    validate_definition(value, 'synth', sdk=(2, 0))
+                with self.assertRaisesRegex(ValueError, 'Unsupported SDK major'):
+                    validate_definition(value, 'synth', sdk=(3, 0))
+
     def test_controller_manifest_and_legacy_synth_share_the_aux_contract(self):
         from tooling import definition_v2, native
         from tooling.adapters import aux_preset_files

@@ -441,7 +441,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
         obj = directory / name
         if name in modules:
             module, source, _users = modules[name]
-            compile_cxx(gcc['cxx'], tools['as'], source, obj, ['sdk/include'], [module.define])
+            compile_cxx(gcc['cxx'], tools['as'], source, obj, ['sdk/include'], module.flags)
             machine_modules.check_object(read(obj), module.namespace)
         elif m is None:
             build_sdk_unit(gcc, tools, sdk_how[name], obj, sdk_asm)

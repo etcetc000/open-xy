@@ -131,7 +131,8 @@ def generate_player_object(directory, m):
             page = (TEMPLATES / 'player/player_drawing.cpp.in').read_text(encoding='utf-8')
             ids = display_ids(p, display)
             extended, encoders = extended_display(display), bool(display.get('encoderActivity'))
-            from .display import screen_arguments
+            from .display import glyph_tables, screen_arguments
+            fields['GLYPH_DECLARATION'], fields['GLYPH_IDS'] = glyph_tables(m, 'Page')
             fields.update(screen_arguments(m, m.definition, 'player', 'input'))
             fields.update(FRAME=player_frame(display), INPUT=display_input_type(m.definition),
                           RETAINED='ExtendedRetained' if extended else 'RetainedDrawing',

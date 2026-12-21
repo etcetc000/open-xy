@@ -255,18 +255,24 @@ def generate_screen(directory, m):
     return destination
 
 
+def glyph_tables(m, owner):
+    """Declare and bind the renderer's immutable outline IDs only for glyph frames."""
+    from ..native import glyph_ids
+    glyphs = glyph_ids(m.prefix, m.definition['resources']['display'])
+    if not glyphs:
+        return '', ''
+    names = ', '.join(json.dumps(name) for name in glyphs)
+    return (f'    static const char* const glyph_ids[{len(glyphs)}];\n',
+            f'const char* const {owner}::glyph_ids[{len(glyphs)}] = {{{names}}};\n')
+
+
 def generate_extended_screen(directory, m, ids, table):
     """An extended display's renderer (ExtendedDrawing.hpp), with its glyph outlines' IDs: a
     synth's, an effect's or, from SDK 1.28, a drum kit's, which keeps a kit's played-pad
     snapshot, selected key and Shift cells."""
     flag = lambda value: 'true' if value else 'false'
     drum = getattr(m, 'kind', 'synth') == 'drum'
-    from ..native import glyph_ids
-    glyphs = glyph_ids(m.prefix, m.definition['resources']['display'])
-    # Only a frame with glyphs names its outlines.
-    names = ', '.join(json.dumps(name) for name in glyphs)
-    declare = f'    static const char* const glyph_ids[{len(glyphs)}];\n' if glyphs else ''
-    define = f'const char* const Machine::glyph_ids[{len(glyphs)}] = {{{names}}};\n' if glyphs else ''
+    declare, define = glyph_tables(m, 'Machine')
     source = render('extended_screen',
         NATIVE_NAME=m.native_name,
         COUNT=len(ids),

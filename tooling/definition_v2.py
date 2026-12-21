@@ -3,7 +3,7 @@ from copy import deepcopy
 import json
 import re
 
-from . import definitions as v1, parameter_math
+from . import definitions as v1, parameter_math, roles
 from .formats import require
 from .hardware import AUX_TRACKS
 
@@ -177,7 +177,9 @@ def samples(p):
     return list(parameter_math.integer_table(mapping, scale)), scale
 
 
-def validate(value, kind):
+def validate(value, kind, *, sdk=None):
+    role = kind
+    kind = roles.check_role(value, role, sdk)
     if isinstance(value, Definition):
         return value
     check(type(value['schema']) is int, '/schema', 'invalid version', 'Use the integer 2')
@@ -207,7 +209,7 @@ def validate(value, kind):
         if group in value:
             legacy[group] = [parameter(p, f'/{group}/{i}', i, kind, group == 'shift')
                              for i, p in enumerate(value[group])]
-    v1.validate_legacy(legacy, kind)
+    v1.validate_legacy(legacy, role, sdk=sdk)
     if order is not None:
         check(identity(value) == order, '/savedOrder', 'saved slots or choices would change',
               'Restore the IDs and order or migrate saved data first')
@@ -274,10 +276,10 @@ def line_of(text, pointer):
     return lines[pointer]
 
 
-def read(path, kind):
+def read(path, kind, *, sdk=None):
     text = path.read_text(encoding='utf-8')
     try:
-        return v1.validate_definition(json.loads(text), kind)
+        return v1.validate_definition(json.loads(text), kind, sdk=sdk)
     except json.JSONDecodeError as error:
         raise ValueError(f'{path}:{error.lineno}: /: {error.msg}. Fix the JSON syntax') from error
     except (ValueError, TypeError, KeyError) as error:

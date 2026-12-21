@@ -97,7 +97,8 @@ def link_machine(compiler, out, units, paths, exports, machine, defines=()):
     if machine:
         paths = [*paths, *local_platform.headers(machine.root)]
     if getattr(machine, 'sdk', (1,))[0] == 2 and machine.kind != 'player':
-        defines = (*defines, '-DOPXY_SDK_V2=1')
+        from .native import controls_defines
+        defines = (*defines, *controls_defines(machine))
     link_wasm(compiler, out, [*units, *machine_modules.sources(machine)], paths, exports,
               (*defines, *machine_modules.flags(machine)))
 
@@ -325,7 +326,7 @@ def preview_facts(m, compiler, version, compiler_sha):
     node = shutil.which('node')
     return dict(kind='preview', id=m.id, machine_kind=m.kind, definition=m.definition, sources=list(m.sources),
                 includes=list(m.includes), grayscale=m.grayscale, display=m.display,
-                defines=list(controls_defines(m)) if m.kind == 'player' else [],
+                defines=list(controls_defines(m)) if m.kind == 'player' or m.sdk[0] == 2 else [],
                 machine=object_cache.machine_identity(m), sdk=object_cache.sdk_identity(),
                 compiler=dict(version=version, sha256=compiler_sha),
                 wasm_ld=object_cache.file_identity(beside) if beside else None,

@@ -50,7 +50,7 @@ int main()
     detail::abi::TrackInput tick{};
     detail::abi::TrackOverlay writes{};
     track_control::Input input{tick};
-    track_control::Overlay out{writes};
+    track_control::Overlay out{writes, {true, true, true}};
     const hardware::InstrumentTrack target{hardware::InstrumentId::Track5};
     constexpr auto cutoff = hardware::TrackParameter::FilterCutoff;
     tick.values[4][16] = 123;
@@ -60,5 +60,16 @@ int main()
     OPXY_REQUIRE(writes.entries[0].track == 4 && writes.entries[0].index == 16);
     OPXY_REQUIRE(writes.entries[0].value == 123 && writes.stored[0].value == 456);
     OPXY_REQUIRE(writes.notes[0].track == 4 && writes.notes[0].pitch == 60);
+    for (u32 flags = 0; flags < 8; ++flags) {
+        detail::abi::TrackOverlay queued{};
+        track_control::Overlay view{queued, {bool(flags & 1), bool(flags & 2), bool(flags & 4)}};
+        view.add(target, cutoff, 1);
+        view.play(target, 62, 90, 1000);
+        view.route(target);
+        OPXY_REQUIRE(queued.input_route == ((flags & 2) ? target.number() : 0));
+        OPXY_REQUIRE(view.store(target, cutoff, 2) == bool(flags & 4));
+        OPXY_REQUIRE(queued.count == (flags & 1) && queued.note_count == ((flags >> 1) & 1));
+        OPXY_REQUIRE(queued.stored_count == (flags >> 2));
+    }
     return 0;
 }
