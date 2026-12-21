@@ -202,7 +202,21 @@ opxy::u32 edit_model_parameter(opxy::u32 model, opxy::u32 slot,
                                opxy::u32 value, opxy::i32 delta, opxy::u32 speed);
 ```
 
-It returns the key's position after the turn, `model * 128 + value`: the key's model
+Use `opxy::drum::modelPosition(model, value)` from `<opxy/drum/Drum.hpp>`
+to return a selection. For example, a two-model kit can switch sounds with one encoder.
+
+```cpp
+// In edit_model_parameter, select the second sound on a clockwise turn.
+if (slot == 0 && delta != 0) {
+    return opxy::drum::modelPosition(delta > 0 ? 1u : 0u, value);
+}
+return opxy::drum::modelPosition(model, value);
+```
+
+The editor ignores a model above 63 or a value above 127 from this helper.
+A value of 128 cannot accidentally select the next model.
+
+The callback returns the key's position after the turn, `model * 128 + value`: the key's model
 and this control's new value. Return `model * 128 + value` of the input for no
 change; a position at or past `modelCount * 128`, or in a model that does not use
 this control (below its count and named), is ignored. A new model keeps the

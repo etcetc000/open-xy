@@ -169,5 +169,10 @@ machines. Keep a family-specific implementation in a machine module. Use a
 reviewed [hook point](docs/extensions.md#named-hook-points) for firmware integration.
 Prototype an unavailable service locally. Keep any feature without a confirmed
 public or registered private user experimental until it has a user and a review.
+In an SDK pull request, describe the operation another machine could reuse.
+Give an example or a small test of that operation. Keep the sound, gestures
+and preset choices in the machine. If reuse is uncertain, explain the
+constraint and keep the prototype local. A second machine is optional.
+
 Review [the protected inputs](sdk/protected.json) with every validation change.
 Only the unmodified SDK may verify firmware.

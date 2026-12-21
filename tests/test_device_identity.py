@@ -279,6 +279,9 @@ class Host(unittest.TestCase):
         source = '''#include <cstdio>
 #include <opxy/device_identity.hpp>
 int main() {
+    opxy::u32 seed = 0;
+    if (!opxy::deviceSeed(seed) || seed != 916718858u) return 6;
+    const opxy::u32 initial = seed;
     opxy::u8 out[20] = {};
     if (!opxy::device_identity(out, 20)) return 1;
     for (unsigned i = 0; i < 18; ++i) if (out[i] != 0xa0 + i) return 2;
@@ -286,7 +289,12 @@ int main() {
     const opxy::u8 mine[18] = {1, 2, 3};
     opxy::u8 two[2] = {};
     if (!opxy::configure_preview_device_identity(mine) || !opxy::device_identity(two, 2) || two[0] != 1 || two[1] != 2) return 4;
+    if (!opxy::deviceSeed(seed) || seed == initial) return 7;
+    const opxy::u32 changed = seed;
     if (!opxy::configure_preview_device_identity(nullptr) || opxy::device_identity(two, 2) || two[0] != 1) return 5;
+    if (opxy::deviceSeed(seed) || seed != changed) return 8;
+    if (!opxy::configure_preview_device_identity(opxy::preview_device_identity) ||
+        !opxy::deviceSeed(seed) || seed != initial) return 9;
     std::printf("ok\\n");
     return 0;
 }

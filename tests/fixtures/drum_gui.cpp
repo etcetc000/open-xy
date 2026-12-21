@@ -16,6 +16,11 @@
 #endif
 #if OPXY_MODEL_EDIT
 #include "DrumModelEdit.hpp"
+#include <opxy/drum/Drum.hpp>
+static_assert(opxy::drum::modelPosition(0, 0) == 0);
+static_assert(opxy::drum::modelPosition(63, 127) == 8191);
+static_assert(opxy::drum::modelPosition(0, 128) >= 8192);
+static_assert(opxy::drum::modelPosition(0xffffffffu, 0) >= 8192);
 #endif
 // Built without a drumline_page extension: the generated startup's accessor answers null.
 const void* sdk_drumline_get() { return nullptr; }
@@ -84,9 +89,9 @@ u32 dial_answer;
 u32 dial_edit(u32 model, u32 slot, u32 value, i32 delta, u32 speed) {
     ++dial_calls; dial_model = model; dial_slot = slot; dial_value = value; dial_delta = delta; dial_speed = speed;
     if (dial_override) return dial_answer;
-    const i32 here = static_cast<i32>(model * 128 + value);
-    const i32 low = slot ? static_cast<i32>(model * 128) : 0;
-    const i32 high = slot ? static_cast<i32>(model * 128 + 127) : static_cast<i32>(dial_models * 128 - 1);
+    const i32 here = static_cast<i32>(opxy::drum::modelPosition(model, value));
+    const i32 low = slot ? static_cast<i32>(opxy::drum::modelPosition(model, 0)) : 0;
+    const i32 high = static_cast<i32>(opxy::drum::modelPosition(slot ? model : dial_models - 1, 127));
     const i32 next = here + (slot ? delta : delta * (speed ? 16 : 8));
     return static_cast<u32>(next < low ? low : next > high ? high : next);
 }

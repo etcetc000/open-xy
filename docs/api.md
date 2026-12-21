@@ -280,6 +280,20 @@ looking after 600 looks, at least 100 ms apart (a minute or more), and sends the
 boot information is not in place, or an audio processor that misses every
 message, never has it. A machine must still work then.
 
+For repeatable variation, declare the same resource and use `opxy::deviceSeed`.
+It applies 32-bit FNV-1a to all 18 bytes. Use a local default until the identity arrives.
+Cache the result on success. For example, a sequencer can choose one of eight variations at a pattern boundary.
+
+```cpp
+opxy::u32 seed = 0;
+if (opxy::deviceSeed(seed)) {
+    // Select a variation with seed % 8.
+}
+```
+
+The seed can identify a unit. Keep it on the device and out of saved projects.
+It provides neither secrecy nor proof of identity.
+
 The identity is not secret, but it identifies the unit, like a serial number.
 A machine that declares `deviceIdentity` reads data that can tell one OP-XY
 from another, and its users have only the machine's word for what it does
