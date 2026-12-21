@@ -77,9 +77,11 @@ helpers gain no runtime objects. A machine declaring
 chip's boot ROM instead; everything else, such as its comparisons and any
 `double` or 64-bit arithmetic, still needs these members.
 
-The Windows compiler profile includes this archive. The current macOS
-profile does not, so a native build needing these helpers fails with
-`no authenticated arithmetic runtime`. Other macOS builds are unaffected.
+All three compiler profiles pin the Blackfin arithmetic archive. The macOS
+and Linux scripts compile it with the Blackfin compiler. They remove debug
+paths and normalize archive timestamps and owner IDs for reproducible builds.
+The SDK checks the archive before compilation, even when the selected machines
+need no arithmetic helpers.
 
 These helpers are part of GCC, licensed under GPL-3.0-or-later with the GCC
 Runtime Library Exception. The toolchain download includes the license
@@ -98,8 +100,9 @@ hash are part of the host's reviewed pins (`download` in
 `profiles/toolchains.json`). `linux-x86_64` has no release archive yet: build
 its tools into `local/toolchain` ([on Linux](build.md#on-linux)).
 
-Each downloadable host's tools are published as assets of this repository's
-`toolchain-1` GitHub release:
+The Windows bundle is in the `toolchain-1` release. The macOS bundle with
+the arithmetic runtime is in `toolchain-2`. Each release includes these files
+for the hosts it supplies.
 
 | Asset | Contents |
 | --- | --- |
@@ -144,9 +147,8 @@ Each of these has failed a build that passed somewhere else first.
 - **Avoid 64-bit and bit-count helpers.** A 64-bit multiply or divide,
   including a widening `(long long)a * b`, and `__builtin_clz` call libgcc
   helpers (`__muldi3`, `__divdi3`, `__clzsi2`). They come from the
-  [arithmetic runtime](#hosts), so they are slow
-  ([CPU](api.md#cpu)), and a build with the macOS compiler profile fails with
-  `no authenticated arithmetic runtime`. 32-bit `/` and `%` link from the
+  [arithmetic runtime](#hosts) and cost extra [CPU time](api.md#cpu).
+  32-bit `/` and `%` link from the
   SDK's [own helpers](../sdk/platform/blackfin/divide.s) but are slow too.
   Keep products in 32 bits or split them, as
   [`q31.hpp`](../sdk/include/opxy/math/Q31.hpp) does, and find a top bit with a

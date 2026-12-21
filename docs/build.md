@@ -24,9 +24,13 @@ python sdk.py toolchain fetch
 
 It downloads the pinned [toolchain](toolchain.md) for this computer, checks it
 and installs it in `local/toolchain`, which every native command uses when
-`--toolchain` and `--compiler` are omitted. If you downloaded the zip from the
-`toolchain-1` release yourself, install it with
+`--toolchain` and `--compiler` are omitted. To install the matching
+[release archive](toolchain.md#release-downloads) from disk, run
 `python sdk.py toolchain fetch --archive <zip>`.
+
+If your macOS or Linux compiler predates the arithmetic runtime, move the old
+`local/toolchain` directory aside first. On macOS, fetch the updated bundle.
+On Linux, use a fresh output directory for the rebuild below.
 
 ### On Linux
 

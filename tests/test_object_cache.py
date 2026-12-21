@@ -330,6 +330,15 @@ class Reads(unittest.TestCase):
         self.header.write_text('two', encoding='utf-8')
         self.assertIsNone(self.reads().key())
 
+    def test_same_size_edit_within_one_clock_tick_changes_the_key(self):
+        stamp = self.header.stat().st_mtime_ns
+        with mock.patch.object(time, 'time_ns', return_value=stamp):
+            self.reads().record('k', [str(self.header)], time.time() + 5)
+            self.assertEqual(self.reads().key(), 'k')
+            self.header.write_text('two', encoding='utf-8')
+            os.utime(self.header, ns=(stamp, stamp))
+            self.assertIsNone(self.reads().key())
+
     def test_a_new_file_in_an_include_folder_drops_it(self):
         self.reads().record('k', [str(self.header)], time.time() + 5)
         (self.work / 'inc' / 'b.hpp').write_text('', encoding='utf-8')
