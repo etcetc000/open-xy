@@ -11,12 +11,13 @@ kinds never share a key.
 from pathlib import Path
 
 from .definitions import ROOT
+from .roles import ROLES
 from .formats import require
 
 # Set in an effect's wire key (AudioTransportNative.hpp effect_key); synth engine and
 # effect numbers are both below it.
 EFFECT_KEY = 0x8000
-KINDS = ('synth', 'effect')
+KINDS = tuple(name for name, role in ROLES.items() if role.audio)
 
 
 def display(definition):

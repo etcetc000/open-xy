@@ -7,7 +7,7 @@ from ..definitions import (
     shift_field, shift_parameters, stock_shift_codes, synth_shift
 )
 from ..formats import require
-from ..roles import CONTROL_WRITES
+from .. import roles
 from .common import Row, SHIFT_SLOT, host_tables
 from .render import render, template
 
@@ -194,16 +194,19 @@ def generate_control(directory, m):
     control, namespace, p = track_control(m), m.definition['id'], m.prefix
     copies = 1 if control.get('unique') else 16  # a copy per track, aux tracks included
     v2 = m.sdk[0] == 2
-    grants = control.get('writes', ())
-    permissions = ', '.join('true' if key in grants else 'false' for key in CONTROL_WRITES)
-    # The host adapter also discards ungranted queues before the platform can consume them.
-    queues = dict(modulate='count', play='note_count', store='stored_count')
-    discard = ''.join(f'    overlay->{field} = 0;\n' for key, field in queues.items() if key not in grants)
-    if 'play' not in grants:
-        discard += '    overlay->input_route = 0;\n'
+    prepare = discard = ''
+    if v2:
+        # Use named fields so a change to the C++ struct order cannot grant another operation.
+        require(roles.grants(m, 'trackControl'), 'Only an Aux controller can declare trackControl in SDK 2.x')
+        grants = control.get('writes', ())
+        prepare = '    opxy::track_control::Overlay::Permissions permissions{};\n'
+        prepare += ''.join(f'    permissions.{op} = true;\n' for op in roles.CONTROL_WRITES if op in grants)
+        prepare += '    opxy::track_control::Overlay writes{*overlay, permissions};\n'
+        discard = ''.join(f'    overlay->{field} = 0;\n'
+                          for field, op in roles.OVERLAY_PERMISSIONS.items() if op not in grants)
     source = render('track_control',
-        PREPARE='    opxy::track_control::Overlay writes{*overlay, {' + permissions + '}};\n' if v2 else '',
-        FILTER=discard if v2 else '',
+        PREPARE=prepare,
+        FILTER=discard,
         ARGUMENTS='opxy::track_control::Input{*input}, writes' if v2 else '*input, *overlay',
         NATIVE_NAME=m.native_name,
         NAMESPACE=namespace,

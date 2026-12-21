@@ -1,6 +1,7 @@
 """The declared role determines machine permissions before shared adapters run."""
 from copy import deepcopy
 from dataclasses import replace
+from itertools import product
 import json
 from pathlib import Path
 import shutil
@@ -81,15 +82,40 @@ class Roles(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'instrument pages'):
             machine_at(m.root)
 
+    def test_aux_presets_do_not_need_writes_or_create_instrument_files(self):
+        machine = port(self.root, 'probeaux')
+        path = machine.root / 'definition.json'
+        value = json.loads(path.read_bytes())
+        del value['resources']['trackControl']['writes']
+        value['presets'] = {'Soft': {p['id']: 0.5 for p in value['parameters']}}
+        update(path, **value)
+        controller = machine_at(machine.root)
+        self.assertEqual(adapters.catalog_entry(controller), '')
+        self.assertEqual(adapters.preset_files(controller), {})
+        files = adapters.aux_preset_files(controller)
+        self.assertEqual(set(files), {'content/aux_presets/cv/init.json', 'content/aux_presets/probeaux/soft.json'})
+        preset = json.loads(files['content/aux_presets/probeaux/soft.json'])
+        self.assertEqual(preset['params'][0], 16384)
+        self.assertEqual(preset['type'], controller.id)
+        self.assertEqual(adapters.aux_preset_files(port(self.root, 'probeplayer')), {})
+        with self.assertRaisesRegex(ValueError, 'Aux assignment'):
+            adapters.preset_files(replace(controller, manifest_kind='synth'))
+
     def test_controller_host_filters_each_queue(self):
         m = port(self.root, 'probeaux')
         grants = m.definition['resources']['trackControl']
-        for op, queue in [('modulate', 'count'), ('play', 'note_count'),
-                          ('play', 'input_route'), ('store', 'stored_count')]:
-            for enabled in (False, True):
-                grants['writes'] = [op] if enabled else []
+        for modulate, play, store in product((False, True), repeat=3):
+            enabled = dict(modulate=modulate, play=play, store=store)
+            grants['writes'] = [key for key in enabled if enabled[key]]
+            with self.subTest(grants=grants['writes']):
                 source = adapters.generate_control(self.root, m).read_text()
-                self.assertEqual(f'overlay->{queue} = 0;' in source, not enabled)
+                for key, granted in enabled.items():
+                    self.assertEqual(f'permissions.{key} = true;' in source, granted)
+                for field, granted in [('count', modulate), ('note_count', play),
+                                       ('input_route', play), ('stored_count', store)]:
+                    self.assertEqual(f'overlay->{field} = 0;' in source, not granted)
+        with self.assertRaisesRegex(ValueError, 'trackControl'):
+            adapters.generate_control(self.root, replace(m, manifest_kind='synth'))
         self.assertNotIn('overlay->', adapters.generate_control(self.root, replace(m, sdk=(1, 47))).read_text())
 
     def test_player_state_and_pattern_editing_are_independent(self):
@@ -200,6 +226,8 @@ class Roles(unittest.TestCase):
             self.assertIn(f'"{name}_glyph_1_1"', source.read_text())
             display = dict(m.definition['resources']['display'], audioWords=1, audioMode=0, audioTransport=1)
             update(m.root / 'definition.json', resources=dict(m.definition['resources'], display=display))
+            with self.assertRaisesRegex(ValueError, 'synth and effect'):
+                definitions.validate_display(display, m.manifest_kind)
             with self.assertRaisesRegex(ValueError, 'synth and effect'):
                 machine_at(m.root)
 

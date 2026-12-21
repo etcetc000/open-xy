@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT))
 
 from tooling import definitions as D  # noqa: E402
 from tooling.formats import require  # noqa: E402
-from tooling.machines.model import implementation_kind  # noqa: E402
+from tooling import roles  # noqa: E402
 
 MACHINE_FIELDS = ('identity', 'base', 'sources', 'includes', 'icon', 'presetDefaults', 'presets', 'samples',
                   'dryParameter', 'dryLevel', 'graphics', 'title')
@@ -117,12 +117,13 @@ def declared(kind, machine, definition):
     parameters = definition.get('parameters', [])
     if any(isinstance(p, dict) and p.get('absent') for p in parameters):
         out.append('definition.absent')
-    if kind in ('synth', 'effect') and len(parameters) > D.SYNTH_POSITIONS:
+    if roles.implementation_kind(kind) in ('synth', 'effect') and len(parameters) > D.SYNTH_POSITIONS:
         out.append('definition.alternates')
-    required = set(D.RESOURCES.get(kind, ()))
+    policy = roles.definition_role(kind)
+    required = policy.required if policy else ()
     for key, value in definition.get('resources', {}).items():
         if key == 'display':
-            if kind not in ('synth', 'drum', 'master'):
+            if 'display' not in required:
                 out.append('resources.display')
             out += [f'display.{k}' for k in D.EXTENDED_KEYS if value.get(k)]
             continue
@@ -146,7 +147,7 @@ def machine_record(folder, population):
               if '__error__' in document]
     kind = machine.get('kind', '?')
     text = source_text(folder)
-    features = [] if errors else declared(implementation_kind(kind), machine, definition)
+    features = [] if errors else declared(kind, machine, definition)
     features += [name for name, pattern in CALLBACKS.items() if re.search(pattern, text)]
     return {'population': population, 'id': definition.get('id', folder.name), 'folder': str(folder), 'kind': kind,
             'sdk': machine.get('sdk'), 'features': sorted(features), 'errors': errors}

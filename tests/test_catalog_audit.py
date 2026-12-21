@@ -25,6 +25,15 @@ class CatalogAudit(unittest.TestCase):
         self.assertNotIn('resources.romFloat', records['probesynth']['features'])
         self.assertTrue(all(not r['errors'] for r in records.values()))
 
+    def test_controller_reports_aux_services_without_inheriting_instrument_features(self):
+        from v2_fixtures import port
+        with tempfile.TemporaryDirectory() as folder:
+            controller = port(Path(folder).resolve(), 'probeaux')
+            record = catalog_audit.machine_record(controller.root, 'fixtures')
+            self.assertEqual(record['kind'], 'controller')
+            self.assertIn('trackControl.writes', record['features'])
+            self.assertNotIn('resources.display', record['features'])
+
     def test_a_collection_file_names_its_machines_relative_to_itself(self):
         with tempfile.TemporaryDirectory(prefix='audit-') as folder:
             collection = Path(folder) / 'collection.json'
