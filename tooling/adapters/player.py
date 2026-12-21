@@ -2,6 +2,7 @@
 import json
 import math
 from pathlib import Path
+from ..roles import pitch_service
 from ..definitions import (
     PLAYER_LIFECYCLE_OPTIONS, SDK_1_25, SHIFT_BUTTONS, TRACK_INSTRUMENT_SDK, extended_display,
     paged, shift_parameters
@@ -56,7 +57,7 @@ def player_tone_pitch(m):
     """Whether a note player gives its tones offsets in semitones (resources.tonePitch, SDK 1.46): its
     own units compile with OPXY_PLAYER_TONE_PITCH and its build links the tone_pitch service
     (native.py). False for every other kind."""
-    return getattr(m, 'kind', 'synth') == 'player' and bool(m.definition['resources'].get('tonePitch', 0))
+    return pitch_service(m) == 'tonePitch'
 
 
 def player_turns(m):

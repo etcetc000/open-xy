@@ -1,6 +1,7 @@
 """The declared role determines machine permissions before shared adapters run."""
 from copy import deepcopy
 from dataclasses import replace
+from itertools import product
 import json
 from pathlib import Path
 import shutil
@@ -84,12 +85,18 @@ class Roles(unittest.TestCase):
     def test_controller_host_filters_each_queue(self):
         m = port(self.root, 'probeaux')
         grants = m.definition['resources']['trackControl']
-        for op, queue in [('modulate', 'count'), ('play', 'note_count'),
-                          ('play', 'input_route'), ('store', 'stored_count')]:
-            for enabled in (False, True):
-                grants['writes'] = [op] if enabled else []
+        for modulate, play, store in product((False, True), repeat=3):
+            enabled = dict(modulate=modulate, play=play, store=store)
+            grants['writes'] = [key for key in enabled if enabled[key]]
+            with self.subTest(grants=grants['writes']):
                 source = adapters.generate_control(self.root, m).read_text()
-                self.assertEqual(f'overlay->{queue} = 0;' in source, not enabled)
+                for key, granted in enabled.items():
+                    self.assertEqual(f'permissions.{key} = true;' in source, granted)
+                for field, granted in [('count', modulate), ('note_count', play),
+                                       ('input_route', play), ('stored_count', store)]:
+                    self.assertEqual(f'overlay->{field} = 0;' in source, not granted)
+        with self.assertRaisesRegex(ValueError, 'trackControl'):
+            adapters.generate_control(self.root, replace(m, manifest_kind='synth'))
         self.assertNotIn('overlay->', adapters.generate_control(self.root, replace(m, sdk=(1, 47))).read_text())
 
     def test_player_state_and_pattern_editing_are_independent(self):
@@ -200,6 +207,8 @@ class Roles(unittest.TestCase):
             self.assertIn(f'"{name}_glyph_1_1"', source.read_text())
             display = dict(m.definition['resources']['display'], audioWords=1, audioMode=0, audioTransport=1)
             update(m.root / 'definition.json', resources=dict(m.definition['resources'], display=display))
+            with self.assertRaisesRegex(ValueError, 'synth and effect'):
+                definitions.validate_display(display, m.manifest_kind)
             with self.assertRaisesRegex(ValueError, 'synth and effect'):
                 machine_at(m.root)
 
