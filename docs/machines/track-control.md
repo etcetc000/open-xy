@@ -4,10 +4,17 @@ Read [the machine contract](../api.md), [parameters](../parameters.md) and [feat
 For a custom page, accept `const opxy::SynthScreenInput&` in the drawing callback.
 See the [display guide](../display.md) for the generated frame and borrowed inputs.
 
-A synth can steer other tracks. A build without such a machine (or
-one with [hidden pages](../parameters.md#alternate-controls)) applies none of track control's
-firmware edits and links none of its code. Such a synth runs on an
-[aux track](#aux-tracks), never in an instrument track's place. It declares
+Use `"kind": "controller"` with `"sdk": "^2.0"` in `machine.json` for a machine
+that steers other tracks from an [Aux track](#aux-tracks). Use an
+[extension](../extensions.md) for firmware behavior that runs without a track assignment.
+
+Controllers use the synth engine and display interfaces. Keep the synth files and
+resource declarations, including a silent voice. Existing `"kind": "synth"`
+machines with an Aux assignment keep their IDs, presets and project layout.
+The builder lists both forms under **Controllers**. On the device, select
+track 12 (CV) and press Shift + M1. Instrument tracks 1–8 exclude both forms.
+
+A schema 2 definition declares
 `"trackControl": {"stateBytes": n, "stateAlignment": a, "unique": true, "aux": ["externalCv"]}`
 in `resources`, and supplies
 `control.cpp` with:

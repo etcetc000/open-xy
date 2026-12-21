@@ -34,6 +34,10 @@ effect and page numbers are not the catalog's: each firmware's
 
 ## Entries
 
+For a new [Aux controller](machines/track-control.md), use the same `controller` kind in both manifests.
+Keep the synth CPU sweep for the underlying engine. It does not measure GUI control work.
+A published ID keeps its original kind. Existing Aux machines can keep `synth` in both files.
+
 ```json
 {"id": "mymachine", "kind": "synth", "maintainer": "your-github-name", "status": "reserved"}
 ```

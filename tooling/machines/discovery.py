@@ -15,7 +15,7 @@ from ..definitions import (
 )
 from ..formats import require
 from ..pipeline import config
-from .model import FIELDS, ICON, KINDS, Machine, SAMPLE_BASES, _WARNED_RELEASE
+from .model import FIELDS, ICON, KINDS, Machine, SAMPLE_BASES, _WARNED_RELEASE, implementation_kind
 from .versions import IDLE_SDK, MACHINE_TITLE_SDK, PLAYER_DRAWING_SDK, require_sdk, sdk_version
 
 
@@ -47,7 +47,7 @@ def graphics_variant(record):
     newer `sdk`: an SDK before 1.45 refuses the declaration, and the machine keeps its own SDK's rules."""
     if 'graphics' not in record:
         return None, None
-    kind = record.get('kind')
+    kind = implementation_kind(record.get('kind'))
     graphics = record['graphics']
     require(kind in KINDS and isinstance(graphics, dict) and set(graphics) == {'grayscale'},
             'graphics declares exactly one grayscale design, {"grayscale": ...}, on a synth, effect, drum kit, '
@@ -151,8 +151,11 @@ def machine_at(root, identity=None):
             set(value) <= FIELDS | {'platformExtensions'},
             'Unexpected machine.json fields: ' + identity)
     version = sdk_version(value.get('sdk'))
-    kind = value.get('kind')
-    require(kind in KINDS, 'Unknown machine kind: ' + str(kind))
+    declared = value.get('kind')
+    require(declared in KINDS, 'Unknown machine kind: ' + str(declared))
+    if declared == 'controller':
+        require(version[0] == 2, 'A controller needs SDK 2.x. Use "sdk": "^2.0".')
+    kind = implementation_kind(declared)
     if kind == 'drum':
         require_sdk(version, (1, 8), 'A synthesis drum kit')
     require(isinstance(value.get('description'), str) and 0 < len(value['description']) <= 160,
@@ -164,6 +167,9 @@ def machine_at(root, identity=None):
     require(icon == '' or isinstance(icon, str) and ICON.fullmatch(icon), 'icon is SVG path data')
     from ..definition_v2 import read as read_definition
     definition = read_definition(root / 'definition.json', kind)
+    if declared == 'controller':
+        require(definition['resources'].get('trackControl', {}).get('aux'),
+                'A controller needs resources.trackControl.aux for its auxiliary track')
     if kind == 'drum' and any(definition['resources'].get(k) for k in ('padMix', 'padControls')):
         # One gate for a kit's per-key mixer: pan, level, pad controls and sends.
         require_sdk(version, (1, 10), "A drum kit's per-key mixer (padMix, padControls)")
@@ -420,7 +426,7 @@ def machine_at(root, identity=None):
                    identity=requested, preset_defaults=defaults,
                    root=root, icon=icon, dry_parameter=dry_parameter, dry_level=dry_level, presets=presets, samples=samples,
                    grayscale=grayscale, grayscale_include=grayscale_include, native=native, sdk=version,
-                   title=title, modules=modules, experimental=experimental)
+                   title=title, modules=modules, experimental=experimental, manifest_kind=declared)
     if grayscale:
         from ..native import validate_panel
         validate_panel(result)

@@ -1177,6 +1177,19 @@ test('a kit with a machine named after stock content is refused when it opens', 
     await assert.rejects(openKit(k), new RegExp(`Machine ${id}: its ID names the OP-XY’s own ${stock}\\. `), id);
   }
 });
+test('Aux controllers have their own filter without changing instrument records', () => {
+  const machines = [
+    {id:'pad', name:'Pad', kind:'synth', features:['hidePages']},
+    {id:'mod', name:'Mod', kind:'synth', features:['trackControl', 'auxTrack']},
+  ];
+  const ids = options => browseMachines(machines, options).map(({m}) => m.id);
+  assert.deepEqual(ids({kind:'controller'}), ['mod']);
+  assert.deepEqual(ids({kind:'synth'}), ['pad']);
+  assert.deepEqual(ids({query:'aux controller cv'}), ['mod']);
+  assert.deepEqual(ids({query:'synth'}), ['pad']);
+  assert.deepEqual(ids({sort:'kind'}), ['pad', 'mod']);
+  assert.equal(machines[1].kind, 'synth');
+});
 test('machines are found by name, author, kind, description and keyword, in a chosen order', () => {
   const by = (maintainer, name = 'x') => ({repository:'https://github.com/' + maintainer + '/' + name, tag:'v1', commit:'a'.repeat(40), maintainer});
   const machines = [

@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT))
 
 from tooling import definitions as D  # noqa: E402
 from tooling.formats import require  # noqa: E402
+from tooling.machines.model import implementation_kind  # noqa: E402
 
 MACHINE_FIELDS = ('identity', 'base', 'sources', 'includes', 'icon', 'presetDefaults', 'presets', 'samples',
                   'dryParameter', 'dryLevel', 'graphics', 'title')
@@ -145,7 +146,7 @@ def machine_record(folder, population):
               if '__error__' in document]
     kind = machine.get('kind', '?')
     text = source_text(folder)
-    features = [] if errors else declared(kind, machine, definition)
+    features = [] if errors else declared(implementation_kind(kind), machine, definition)
     features += [name for name, pattern in CALLBACKS.items() if re.search(pattern, text)]
     return {'population': population, 'id': definition.get('id', folder.name), 'folder': str(folder), 'kind': kind,
             'sdk': machine.get('sdk'), 'features': sorted(features), 'errors': errors}

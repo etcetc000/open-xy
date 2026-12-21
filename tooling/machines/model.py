@@ -10,7 +10,14 @@ from ..hardware import SAMPLE_BASES
 # trackEnvelope kits whose own presets keep the template's release, warned about once a process.
 _WARNED_RELEASE = set()
 
-KINDS = ('synth', 'drum', 'sample', 'effect', 'player')
+KINDS = ('synth', 'drum', 'sample', 'effect', 'player', 'controller')
+
+
+def implementation_kind(kind):
+    """Controllers share the synth record, engine allocation, page and compiler."""
+    return 'synth' if kind == 'controller' else kind
+
+
 FIELDS = {'schema', 'sdk', 'kind', 'description', 'identity', 'base', 'sources', 'includes', 'icon', 'presetDefaults',
           'presets', 'samples', 'dryParameter', 'dryLevel', 'graphics', 'title', 'modules', 'experimental'}
 # Builder card glyph: SVG path data in a 46 x 48 box, drawn as a stroke.
@@ -83,6 +90,8 @@ class Machine:
     title: str = None  # the builder's name, machine.json `title` (SDK 1.32); `name` where absent
 
     experimental: tuple = ()
+    # Preserve the manifest spelling for exact catalog checks. Native records use kind.
+    manifest_kind: str = None
 
     @property
     def sample_page(self):

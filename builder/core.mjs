@@ -557,7 +557,11 @@ export function keywordsByUse(machines) {
   return [...counts].map(([keyword, count]) => ({keyword, count}))
     .sort((a, b) => b.count - a.count || a.keyword.localeCompare(b.keyword));
 }
-const KIND_ORDER = ['synth', 'drum', 'sample', 'effect', 'player'];
+// Both manifest spellings use synth records. The Aux service identifies their role in existing kits.
+export function browseKind(m) {
+  return m.kind === 'synth' && m.features?.includes('auxTrack') ? 'controller' : m.kind;
+}
+const KIND_ORDER = ['synth', 'drum', 'sample', 'effect', 'player', 'controller'];
 // By the name the builder shows: a machine's title (SDK 1.32) or else its name.
 const byName = (a, b) => (a.title ?? a.name).localeCompare(b.title ?? b.name, undefined, {sensitivity: 'base', numeric: true});
 const SORTS = {
@@ -566,7 +570,7 @@ const SORTS = {
   name: (a, b) => byName(a.m, b.m) || a.index - b.index,
   author: (a, b) => machineAuthor(a.m).localeCompare(machineAuthor(b.m), undefined, {sensitivity: 'base'}) ||
     byName(a.m, b.m) || a.index - b.index,
-  kind: (a, b) => KIND_ORDER.indexOf(a.m.kind) - KIND_ORDER.indexOf(b.m.kind) || byName(a.m, b.m) || a.index - b.index,
+  kind: (a, b) => KIND_ORDER.indexOf(browseKind(a.m)) - KIND_ORDER.indexOf(browseKind(b.m)) || byName(a.m, b.m) || a.index - b.index,
   // The latest release first (machineUpdated); machines without a date after, each group by name.
   updated: (a, b) => machineUpdated(b.m).localeCompare(machineUpdated(a.m)) || byName(a.m, b.m) || a.index - b.index,
 };
@@ -604,7 +608,7 @@ export function machineNews(machines, seen, now) {
 export const MACHINE_SORTS = Object.keys(SORTS);
 // The words people use for each kind, as the builder's filters and details name them.
 const KIND_WORDS = {synth: 'synth synths synthesizer', drum: 'drum drums drum kit', sample: 'sample sampler samplers sample engine',
-  effect: 'effect effects fx send effect', player: 'player players note player'};
+  effect: 'effect effects fx send effect', player: 'player players note player', controller: 'controller controllers aux auxiliary cv track 12'};
 // The machines to list, each with its collection index (which keeps its memory-map
 // colour), in the chosen order. Every word of `query` must appear in the machine's name,
 // ID, description, maintainer, repository (owner/name, which names a collection), kind
@@ -612,13 +616,13 @@ const KIND_WORDS = {synth: 'synth synths synthesizer', drum: 'drum drums drum ki
 export function browseMachines(machines, {query = '', kind = 'all', keywords = [], favorites = null, sort = 'featured'} = {}) {
   const words = query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
   return machines.map((m, index) => ({m, index}))
-    .filter(({m}) => kind === 'all' || m.kind === kind)
+    .filter(({m}) => kind === 'all' || browseKind(m) === kind)
     .filter(({m}) => !favorites || favorites.has(m.id))
     .filter(({m}) => keywords.every(keyword => m.keywords?.includes(keyword)))
     .filter(({m}) => {
       if (!words.length) return true;
       const text = [m.title ?? '', m.name, m.id, m.description, machineAuthor(m), m.source ? sourceName(m.source) : '',
-        KIND_WORDS[m.kind] ?? m.kind, ...(m.keywords ?? [])].join('\n').toLocaleLowerCase();
+        KIND_WORDS[browseKind(m)] ?? m.kind, ...(m.keywords ?? [])].join('\n').toLocaleLowerCase();
       return words.every(word => text.includes(word));
     })
     .sort(SORTS[sort] ?? SORTS.featured);

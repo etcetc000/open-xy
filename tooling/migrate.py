@@ -10,6 +10,7 @@ from tempfile import NamedTemporaryFile
 from . import definition_v2, definitions, parameters
 from .formats import require
 from .machines import tree
+from .machines.model import implementation_kind
 from .migration_map import TABLE, rewrite
 
 CHECKS = {
@@ -68,7 +69,7 @@ def migrate(root, dry_run, *, generate_only=False, against=None, suggestions=Tru
     root = Path(root).resolve()
     path = root / 'definition.json'
     require(path.resolve() == path, 'Refusing a redirected definition')
-    kind = json.loads((root / 'machine.json').read_bytes())['kind']
+    kind = implementation_kind(json.loads((root / 'machine.json').read_bytes())['kind'])
     before = path.read_bytes()
     old = definition_v2.read(path, kind)
     raw = json.loads(before)

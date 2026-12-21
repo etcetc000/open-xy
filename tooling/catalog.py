@@ -33,12 +33,13 @@ from .definitions import stock_name
 from . import cpu_measurement, stock_content, track_stage
 from .formats import require
 from .machines import machine_at, relative_path
+from .machines.model import KINDS as MACHINE_KINDS, implementation_kind
 from .pipeline import NO_WINDOW, ROOT
 
 CATALOG = ROOT / 'catalog/machines.json'
 EXTENSION_CATALOG = ROOT / 'catalog/extensions.json'
 # Each catalog file's list and the kinds its entries may have.
-KINDS = {'machines': ('synth', 'drum', 'sample', 'effect', 'player'), 'extensions': ('extension',)}
+KINDS = {'machines': MACHINE_KINDS, 'extensions': ('extension',)}
 # Fetched machine sources: third-party code, never firmware, so it may live in local/.
 CACHE = ROOT / 'local/catalog'
 STATUSES = ('reserved', 'draft', 'published', 'retired')
@@ -88,7 +89,7 @@ def validate(value, listed='machines'):
         if 'cpu' in entry:
             require(listed == 'machines' and entry.get('kind') != 'player', f'{name}: extensions and players carry no audio cpu measurement')
             require('commit' in entry and status != 'reserved', f'{name}: cpu needs a pinned release')
-            cpu_measurement.validate(entry['cpu'], entry.get('kind'))
+            cpu_measurement.validate(entry['cpu'], implementation_kind(entry.get('kind')))
             required = required | {'cpu'}
         if 'keywords' in entry:
             keywords = entry['keywords']
@@ -155,7 +156,7 @@ def audio_changes(entry, previous, allow_carried_cpu=False):
     # Carrying a record over takes the record exactly as it was, evidence link included.
     carried = allow_carried_cpu and entry['cpu'] == earlier
     # Fresh measurements include peaks and synth control sweeps; unchanged records may predate them.
-    cpu_measurement.validate(entry['cpu'], entry['kind'], legacy=unchanged)
+    cpu_measurement.validate(entry['cpu'], implementation_kind(entry['kind']), legacy=unchanged)
     require(carried or entry['cpu']['commit'] == entry['commit'],
             f"{entry['id']}: cpu must measure the pinned commit; remeasure when updating "
             "(a catalog maintainer can approve keeping the previous measurement)")
@@ -259,7 +260,7 @@ def stage_records(before, after, cache=CACHE):
     previous = {e['id']: e for e in before}
     for entry in after:
         cpu = entry.get('cpu')
-        if entry.get('kind') != 'synth' or not isinstance(cpu, dict) or 'commit' not in entry:
+        if implementation_kind(entry.get('kind')) != 'synth' or not isinstance(cpu, dict) or 'commit' not in entry:
             continue
         old = previous.get(entry['id'], {})
         moved = entry['commit'] != old.get('commit')
@@ -587,7 +588,7 @@ def fetched(entry, cache, repositories):
         require(e.id == entry['id'], f"{entry['id']}: the extension at the pinned commit differs from its catalog entry")
         return e
     m = machine_at(folder / entry['path'])
-    require(m.id == entry['id'] and m.kind == entry['kind'],
+    require(m.id == entry['id'] and m.manifest_kind == entry['kind'],
             f"{entry['id']}: the machine at the pinned commit differs from its catalog entry")
     return m
 

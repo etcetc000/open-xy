@@ -114,11 +114,11 @@ names the stock file and asks for a rename. An extension's artwork file in
 | --- | --- |
 | `schema` | 1 |
 | `sdk` | A supported [contract range](features.md), such as `"^2.0"`. Existing major 1 manifests keep their original minor version. |
-| `kind` | `synth`, `drum`, `sample`, `effect` or `player` |
+| `kind` | `synth`, `drum`, `sample`, `effect`, `player` or [`controller`](machines/track-control.md) (SDK 2.x) |
 | `description` | Plain text of at most 160 characters, shown by the builder and preview |
 | `title` | Optional: the machine's name in the builder, 1 to 40 printable characters with no surrounding spaces, where it should differ from the name the OP-XY shows (`definition.json` `name`). The builder lists and searches it, and its details name what the OP-XY shows. Without it the builder shows `name` |
 | `base` | Sample engines only, and required for them: the stock sampler it forks, `"sampler"` or `"drumSampler"` ([sample engines](machines/sample-engine.md#sample-engines)) |
-| `sources`, `includes` | Optional extra translation units and include folders inside the machine folder; synths only, since the native plan compiles one source for the other kinds |
+| `sources`, `includes` | Optional extra translation units and include folders inside the machine folder; synths, controllers and drum kits |
 | `icon` | Optional builder glyph: SVG path data in a 46 × 48 box, drawn as a stroke. The kind's glyph is used otherwise |
 | `presetDefaults` | Optional `{"amp": {...}, "volume": n}` overriding generated factory preset values: the envelope's `attack`, `decay`, `release` and `sustain`, and the track `volume` (16384 by default; 32767 is full), each 0..32767. It does not rewrite existing projects or presets. A drum kit declaring `trackEnvelope` must set `amp.release` |
 | `presets` | Optional folder inside the machine folder holding the machine's own [presets](#presets) for instruments only |

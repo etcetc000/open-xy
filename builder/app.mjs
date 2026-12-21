@@ -451,12 +451,12 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       ' · ', link(core.sourceName(source), source.repository),
       ' · ', link('Source at ' + source.tag, core.sourceUrl(source))];
   }
-  const KIND_TITLES = {synth: 'Synthesizer', effect: 'Send effect', drum: 'Synthesis drum kit', sample: 'Sample engine', player: 'Note player'};
-  const KIND_NAMES = {synth: 'Synth', effect: 'Effect', drum: 'Drum kit', sample: 'Sample', player: 'Player'};
+  const KIND_TITLES = {synth: 'Synthesizer', effect: 'Send effect', drum: 'Synthesis drum kit', sample: 'Sample engine', player: 'Note player', controller: 'Controller · Aux 12 (CV)'};
+  const KIND_NAMES = {synth: 'Synth', effect: 'Effect', drum: 'Drum kit', sample: 'Sample', player: 'Player', controller: 'Aux controller'};
   function describeMachine(target, m) {
     const part = name => target.querySelector('.' + name);
     // A builder title (SDK 1.32) names the machine here; the OP–XY shows its name.
-    part('detail-kind').textContent = KIND_TITLES[m.kind] +
+    part('detail-kind').textContent = KIND_TITLES[core.browseKind(m)] +
       (m.title ? ' · “' + m.name + '” on the OP–XY' : '');
     part('detail-name').textContent = m.title ?? m.name; part('detail-description').textContent = m.description;
     // Each catalog keyword lists every machine that shares it.
@@ -515,7 +515,10 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('art-preview').replaceChildren();
     $('audition-controls').replaceChildren();
     stopAudio = () => {};
-    if (m.preview) {
+    const controller = core.browseKind(m) === 'controller';
+    if (controller) {
+      $('art-caption').textContent = 'Select this controller on Aux track 12 (CV) with Shift + M1. The browser cannot control other tracks.';
+    } else if (m.preview) {
       $('art-caption').textContent = m.preview.kit
         ? 'Play the kit’s keys: each plays its own machine, one hit at a time, and shows it on the screen. The OP–XY’s own effects aren’t included.'
         : m.preview.player ? 'Play keys to see the player’s page. The preview plays no sound.'
@@ -613,7 +616,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         level.type = 'range'; level.min = '0'; level.max = '100'; level.value = '50'; level.setAttribute('aria-label', 'Preview volume');
         volume.append(level);
         const silent = {play() {}, release() {}, stop() {}, destroy() {}, setVolume() {}, setParameters() {}, setModel() {}};
-        const audio = player ? silent : new audition(compiled, voiceWords(), (playing, error) => {
+        const audio = player || controller ? silent : new audition(compiled, voiceWords(), (playing, error) => {
           if (!cancelled) frame(0);
           if (error && ticket === previewRevision) $('art-caption').textContent = 'Audio unavailable: ' + error;
         });
@@ -679,17 +682,19 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
           if (note === undefined) return;
           typed.delete(event.code); keyActions.get(note).lift(`typed:${event.code}`);
         };
-        document.addEventListener('keydown', onTypedDown);
-        document.addEventListener('keyup', onTypedUp);
         $('audition-controls').classList.toggle('kit', Boolean(kit));
-        $('audition-controls').append(keyboard, ...(kit ? [model] : []), ...(player ? [] : [volume]));
+        if (!controller) {
+          document.addEventListener('keydown', onTypedDown);
+          document.addEventListener('keyup', onTypedUp);
+          $('audition-controls').append(keyboard, ...(kit ? [model] : []), ...(player ? [] : [volume]));
+        }
         const reduced = matchMedia('(prefers-reduced-motion: reduce)');
         // An audio or levels display's frame waits for the worklet; elapsed time accumulates meanwhile.
         let framePending = false, pendingElapsed = 0;
         function frame(dt = 34) {
           pendingElapsed = Math.min(8192, pendingElapsed + dt);
           if (framePending || cancelled) return;
-          if (!display.audioWords && !display.outputLevels) return draw(null);
+          if (controller || (!display.audioWords && !display.outputLevels)) return draw(null);
           framePending = true;
           audio.takeAudio(display.audioResetRequested(), display.audioResetTarget() || 1).then(draw).catch(error => { if (!cancelled) $('art-caption').textContent = error.message; })
             .finally(() => { framePending = false; });
@@ -837,8 +842,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   // Kinds and keywords this kit has: the others are not offered as filters.
   function renderBrowsing() {
     document.querySelectorAll('[data-filter]').forEach(b =>
-      b.hidden = b.dataset.filter !== 'all' && !kit.machines.some(m => m.kind === b.dataset.filter));
-    if (!kit.machines.some(m => m.kind === browsing.kind)) browsing.kind = 'all';
+      b.hidden = b.dataset.filter !== 'all' && !kit.machines.some(m => core.browseKind(m) === b.dataset.filter));
+    if (!kit.machines.some(m => core.browseKind(m) === browsing.kind)) browsing.kind = 'all';
     const counts = new Map(core.MACHINE_KEYWORDS.map(keyword => [keyword, kit.machines.filter(m => m.keywords?.includes(keyword)).length]));
     const offered = core.MACHINE_KEYWORDS.filter(keyword => counts.get(keyword));
     browsing.keywords = browsing.keywords.filter(keyword => offered.includes(keyword));
@@ -891,7 +896,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     element.replaceChildren(image); element.dataset.drawn = 'true';
   }
   function lazyScreen(element, m) {
-    element.append(visuals.icon(m.kind, m.icon));
+    element.append(visuals.icon(core.browseKind(m), m.icon));
     if (!m.preview) return;
     const artwork = core.selectArtwork(m, graphicsConfiguration.modeFor(m)), kept = screens.get(m);
     if (kept?.artwork === artwork) return showScreen(element, m, kept.url);
@@ -919,11 +924,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     face.setAttribute('aria-pressed', 'false');
     const screen = node('span', undefined, 'card-screen'); screen.setAttribute('aria-hidden', 'true');
     if (locked) {
-      screen.append(visuals.icon(m.kind));
+      screen.append(visuals.icon(core.browseKind(m)));
       const lock = node('span', undefined, 'card-lock'); lock.append(visuals.icon('lock', LOCK)); screen.append(lock);
     } else lazyScreen(screen, m);
     const meta = node('span', undefined, 'card-meta');
-    meta.append(...[core.machineAuthor(m), KIND_NAMES[m.kind], size].filter(Boolean).map(text => node('span', text)));
+    meta.append(...[core.machineAuthor(m), KIND_NAMES[core.browseKind(m)], size].filter(Boolean).map(text => node('span', text)));
     const tags = node('span', undefined, 'card-tags');
     tags.append(node('span', bundle ? Bundles.bundleTag(bundle) : SOURCE_NAMES[sourceOf(m)], 'tag card-origin'));
     const status = !locked && news.get(m.id);
@@ -1171,7 +1176,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const words = browsing.query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
     const everyLocked = Bundles.lockedMachines(siteBundles, unlockedBundles);
     const locked = everyLocked.filter(m => !browsing.favoritesOnly && !browsing.keywords.length &&
-      (browsing.kind === 'all' || browsing.kind === m.kind) && showsSource('bundle:' + m.bundle.id) &&
+      (browsing.kind === 'all' || browsing.kind === core.browseKind(m)) && showsSource('bundle:' + m.bundle.id) &&
       words.every(word => [m.title ?? '', m.name, m.description, m.bundle.listing.title, Bundles.bundleTag(m.bundle)]
         .join('\n').toLocaleLowerCase().includes(word)));
     const filtered = Boolean(words.length || browsing.kind !== 'all' || browsing.keywords.length || browsing.favoritesOnly || shownSources.length);
@@ -1221,7 +1226,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     stopPreview(); ++previewRevision; stopAudio(); stopAudio = () => {};
     inspectedLocked = bundle.id + '/' + m.id;
     const part = name => $('machine-summary').querySelector('.' + name);
-    $('detail-kind').textContent = KIND_TITLES[m.kind];
+    $('detail-kind').textContent = KIND_TITLES[core.browseKind(m)];
     $('detail-name').textContent = m.title ?? m.name; $('detail-description').textContent = m.description;
     $('detail-keywords').hidden = true; $('detail-keywords').replaceChildren();
     part('detail-cpu-high').hidden = true; $('community-notice').hidden = true;
