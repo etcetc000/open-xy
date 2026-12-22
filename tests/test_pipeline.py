@@ -12,7 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tooling.formats import elf32, header, ldr, mapped_offset, sha
-from tooling import pipeline
+from tooling import pipeline, runtime
 from tooling.pipeline import ROOT, PROTECTED, check_patch_boundaries, child, config, fresh_output
 
 
@@ -114,7 +114,7 @@ class Services(unittest.TestCase):
                                           ('checkpoint', 'checkpoint_control', 'control', 'aux', 'players', 'master_filter', 'aux_menu', 'motion_runtime', 'input_monitor', 'input_audio', 'input_overlay', 'live_input', 'mixer', 'drum_sends', 'track_stage', 'drum_locks',
                                            'drumline', 'synth_shift', 'played_pad', 'idle', 'block_trims',
                                            'output_slack', 'late_blocks', 'aux_brain', 'kit_controls', 'amp_envelope', 'track_envelope', 'device_identity',
-                                           'host_message', 'telemetry', 'sample_studio', 'master_bus', 'track_instrument', 'player_lifecycle', 'player_buttons', 'player_project', 'player_loops', 'player_global', 'player_source', 'tone_pitch', 'tone_voices', 'rom_float', 'l2_loader', 'fast_memory')])
+                                           'telemetry', 'sample_studio', 'master_bus', 'track_instrument', 'player_lifecycle', 'player_buttons', 'player_project', 'player_loops', 'player_global', 'player_source', 'tone_pitch', 'tone_voices', 'rom_float', 'l2_loader', 'fast_memory')])
         self.assertEqual(active_services(profile, ['drum', 'kitControls']), {'samples', 'octaves', 'drums', 'kit_controls'})
         self.assertEqual(active_services(profile, ['drum', 'kitControls', 'ampEnvelope']),
                          {'samples', 'octaves', 'drums', 'kit_controls', 'amp_envelope'})
@@ -137,7 +137,7 @@ class Services(unittest.TestCase):
         self.assertEqual(steps(paged), [u for u in units if native.UNIT_SERVICES.get(u) not in
                                         ('checkpoint', 'checkpoint_control', 'control', 'aux', 'players', 'master_filter', 'aux_menu', 'motion_runtime', 'input_monitor', 'input_audio', 'input_overlay', 'live_input', 'track_stage', 'synth_shift', 'played_pad',
                                          'idle', 'block_trims', 'output_slack', 'late_blocks', 'aux_brain', 'kit_controls', 'amp_envelope', 'track_envelope',
-                                         'device_identity', 'host_message', 'telemetry', 'sample_studio', 'master_bus', 'track_instrument', 'player_lifecycle', 'player_buttons', 'player_project', 'player_loops', 'player_global', 'player_source', 'tone_pitch', 'tone_voices', 'rom_float', 'l2_loader', 'fast_memory')])
+                                         'device_identity', 'telemetry', 'sample_studio', 'master_bus', 'track_instrument', 'player_lifecycle', 'player_buttons', 'player_project', 'player_loops', 'player_global', 'player_source', 'tone_pitch', 'tone_voices', 'rom_float', 'l2_loader', 'fast_memory')])
         self.assertEqual(native.subset(paged, paged[:1]).extensions, (page,))
         without = [m for m in machines if m.kind not in ('sample', 'drum')]  # nor any extension
         self.assertEqual(steps(without), [u for u in units if u not in native.UNIT_SERVICES])
@@ -252,6 +252,12 @@ class SourceContracts(unittest.TestCase):
         with mock.patch.object(pipeline, 'read', return_value=b'{}'), self.assertRaises(ValueError):
             pipeline.toolchains()
 
+    def test_every_host_pins_the_blackfin_arithmetic_runtime(self):
+        # Run even when this checkout has no compiler for the native link tests.
+        for host, profile in pipeline.toolchains()['hosts'].items():
+            with self.subTest(host=host):
+                self.assertRegex(profile['compiler'].get(runtime.ARCHIVE, ''), r'^[0-9a-f]{64}$')
+
     def test_msys_python_is_a_windows_host(self):
         for system in ('MSYS_NT-10.0-26200', 'CYGWIN_NT-10.0', 'MINGW64_NT-10.0'):
             with self.subTest(system=system), mock.patch('platform.system', return_value=system),                     mock.patch('platform.machine', return_value='x86_64'):
@@ -288,7 +294,7 @@ class DrumNoteStart(unittest.TestCase):
         self.assertEqual(hooks[0]['symbol'], 'extensions_drum_note_region')
         self.assertEqual(hooks[0]['service'], 'drums')
         self.assertEqual(hooks[0]['before'], '22601008')  # R2 = 4; CC = R0 == R2
-        stub = (ROOT / 'sdk/platform/opxy-1.2.1/drum_hooks.s').read_text()
+        stub = (ROOT / 'sdk/platform/opxy-1.2.1/drum/drum_hooks.s').read_text()
         self.assertIn('extensions_drum_note_region:', stub)
 
     def test_project_load_gives_owned_kits_neutral_track_offsets(self):
@@ -299,7 +305,7 @@ class DrumNoteStart(unittest.TestCase):
         self.assertEqual(hooks[0]['symbol'], 'extensions_drum_load_parameters')
         self.assertEqual(hooks[0]['service'], 'drums')
         self.assertEqual(hooks[0]['before'], '88a10808')  # R0 = [P1 + 0x18]; CC = R0 == R1
-        stub = (ROOT / 'sdk/platform/opxy-1.2.1/drum_hooks.s').read_text()
+        stub = (ROOT / 'sdk/platform/opxy-1.2.1/drum/drum_hooks.s').read_text()
         self.assertIn('extensions_drum_load_parameters:', stub)
 
 

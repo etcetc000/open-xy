@@ -1,0 +1,30 @@
+{
+  "id": "bloom",
+  "kind": "synth",
+  "maintainer": "mmockett",
+  "status": "published",
+  "repository": "https://github.com/mmockett/OP-XY-Hexagon",
+  "tag": "v1.8.0",
+  "commit": "ce2a3dccdb20f34e1f08050d3efcd76af5164bc7",
+  "path": "bloom",
+  "keywords": [
+    "additive",
+    "pad",
+    "vocal"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "ce2a3dccdb20f34e1f08050d3efcd76af5164bc7",
+    "firmware_sha256": "bbe061b4525b36bbee79acd17b0e5bcd292a8fc6887093a6e89f84643ba477dd",
+    "runs": 3,
+    "block_percent": 6.968795,
+    "peak_percent": 7.359426,
+    "midpoint_percent": 3.781186,
+    "combined_percent": 3.997864,
+    "worst_setting": {
+      "control": 2,
+      "label": "Stretch",
+      "value": 1610612735
+    }
+  }
+}

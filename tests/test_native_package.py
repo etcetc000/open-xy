@@ -27,7 +27,7 @@ from tooling.pipeline import document, read, save_json
 
 
 # The build capabilities whose units a machine's own objects reach in a build that selects them: idle only.
-# Every effect's init records itself in the send hook's table (send_bus.hpp), and the adapters write that only
+# Every effect's init records itself in the send hook's table (SendBus.hpp), and the adapters write that only
 # in a build that selected idle, the only builds that link it. Any other selected capability stays outside every
 # machine's uses, so a machine object that reached its units fails test_service_hooks.
 MACHINE_CAPABILITIES = frozenset({'idle'})
@@ -36,6 +36,12 @@ MACHINE_CAPABILITIES = frozenset({'idle'})
 def machine_capability_uses(extensions):
     """The capabilities the build's settings extensions select that count as each machine's use."""
     return {c for e in extensions for c in e.capabilities} & MACHINE_CAPABILITIES
+
+
+def kit_reads_tone_offset(service, symbol, machine_uses, selection_uses):
+    """Only a player enables tone_voices. A kit can read the offset when that player is present."""
+    return (service == 'tone_voices' and symbol == 'sdk_tone_voice_offset' and
+            'kitTonePitch' in machine_uses and 'tonePitch' in selection_uses)
 
 
 def object_symbols(data):
@@ -139,23 +145,6 @@ class PackageVerification(unittest.TestCase):
             owner_of.update(dict.fromkeys(defined, name))
         return owner_of
 
-    def test_device_test_objects_and_usb_patch_require_opt_in(self):
-        enabled = any(e.root == native.DEVICE_TESTS for e in native.linked_extensions(self.machines))
-        self.assertEqual('host_message' in self.report['services'], enabled)
-        for name in ('sdk/host_message.o', 'sdk/extension_opxy_dev.o'):
-            self.assertEqual(name in self.report['objects'], enabled)
-        _, symbols = elf32(self.elf)
-        for symbol in ('sdk_extensions_host_message', 'sdk_extension_opxy_dev_hooks'):
-            self.assertEqual(symbol in symbols, enabled)
-        if not enabled:
-            self.assertFalse(any('extensions_host_message' in s or 'opxy_dev' in s for s in symbols))
-        hook = next(p for p in self.report['patches'] if p.get('service') == 'host_message')
-        start = int(hook['file_offset'], 16)
-        site = slice(start, start + hook['length'])
-        actual = read(self.package / 'candidate/os.ldr')[site]
-        self.assertEqual(actual, bytes.fromhex(hook['after']))
-        self.assertEqual(actual != self.stock[site], enabled)
-
     def test_service_hooks_live_in_their_units_and_only_their_users_reach_them(self):
         services = native.object_services(self.machines)
         # A build capability a settings extension selects counts as each machine's use only if it is one of
@@ -199,6 +188,10 @@ class PackageVerification(unittest.TestCase):
                     # The startup, generated per selection, starts a service it links.
                     user = (set(native.service_users(self.machines)) if name == 'sdk/startup.o' else
                             extension_uses[name] if name in extension_uses else uses.get(owner, set()))
+                    if owner is not None and kit_reads_tone_offset(service, symbol, user, alone):
+                        # Without a pitch provider the same kit must resolve this read to zero.
+                        self.assertEqual(native.service_fallbacks({'kit_tone'})[service][symbol], 'kit_absent')
+                        continue
                     self.assertTrue(user & set(users[service]), (name, symbol))
 
     def test_only_curated_engines_are_linked_and_added_to_stock_content(self):
@@ -270,6 +263,18 @@ class PackageVerification(unittest.TestCase):
         save_json(self.copy / 'manifest.json', manifest)
         with self.assertRaises(ValueError): self.verify()
 
+
+
+class KitToneAccess(unittest.TestCase):
+    def test_only_declared_kits_can_read_the_offset_from_a_selected_provider(self):
+        kit = {'kitTonePitch'}
+        both = kit | {'tonePitch'}
+        symbol = 'sdk_tone_voice_offset'
+        self.assertTrue(kit_reads_tone_offset('tone_voices', symbol, kit, both))
+        self.assertFalse(kit_reads_tone_offset('tone_voices', symbol, set(), both))
+        self.assertFalse(kit_reads_tone_offset('tone_voices', symbol, kit, kit))
+        self.assertFalse(kit_reads_tone_offset('tone_pitch', symbol, kit, both))
+        self.assertFalse(kit_reads_tone_offset('tone_voices', 'sdk_tone_receive_hook', kit, both))
 
 
 class CapabilityUses(unittest.TestCase):

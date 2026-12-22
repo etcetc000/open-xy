@@ -1,0 +1,29 @@
+{
+  "id": "mmnois",
+  "kind": "synth",
+  "maintainer": "mmockett",
+  "status": "published",
+  "repository": "https://github.com/mmockett/OP-XY-MNMD",
+  "tag": "v1.3.1",
+  "commit": "b717ea4cfbce3e372c3bd661b14d7c3aa9408aff",
+  "path": "machines/mmnois",
+  "keywords": [
+    "emulation",
+    "noise"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "41537f549d7be0e10a1699401bae3aeed631bc52",
+    "firmware_sha256": "59084923b710496f85cbf298906fb4ddbf712c988d21d44db5fe5c5a9fa930c9",
+    "runs": 2,
+    "block_percent": 2.691691,
+    "peak_percent": 2.84123,
+    "midpoint_percent": 2.583352,
+    "combined_percent": 2.644388,
+    "worst_setting": {
+      "control": 7,
+      "label": "RES",
+      "value": 1342177279
+    }
+  }
+}

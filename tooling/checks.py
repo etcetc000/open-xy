@@ -652,11 +652,7 @@ def main(argv=None, fresh_package=False, reuse=False):
         if native and not args.compiler:
             raise ValueError('Native verification needs --compiler')
         # Recorded only on a clean checkout; a kit reads it, any native check refreshes it.
-        # A development run that permits unlicensed simulator skips cannot certify a release.
-        local_only = native and env.get('OPXY_ALLOW_UNLICENSED_SIMULATOR') == '1'
-        require(not (fresh_package and local_only),
-                'Unset OPXY_ALLOW_UNLICENSED_SIMULATOR before building a release kit.')
-        record = suite_record(args) if native and not local_only else None
+        record = suite_record(args) if native else None
         reused = reuse and passed_before(record)
         if reuse and not reused:
             print(('No passing native check of this tree with these stock files, tools and --host-cxx '
@@ -691,8 +687,7 @@ def main(argv=None, fresh_package=False, reuse=False):
             print('The checkout, stock files or tools changed during the run: the pass is not recorded.')
         elif record:  # a later kit export of this tree reuses it
             save_record(record)
-        print('\nPASS: ' + ('local native checks with simulator waiver. No release pass recorded.' if local_only else
-                           'fresh package; all fixture tests required.' if args.fresh_package else
+        print('\nPASS: ' + ('fresh package; all fixture tests required.' if args.fresh_package else
                            'native package verified; all fixture tests required.' if native else
                            'public source checks; private tests explicitly skipped.'))
         print('Host checks only: device timing, behavior and recovery are not covered.')

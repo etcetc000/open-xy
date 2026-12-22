@@ -1,10 +1,10 @@
-// Stock Drumline's second page (drumline.hpp), built twice: with a
+// Stock Drumline's second page (Drumline.hpp), built twice: with a
 // drumline_page extension (DRUMLINE_ON: the generated startup's
 // sdk_drumline_get answers the service) and without (null). The real shared
 // hooks run against host doubles of stock 1.2.1: the per-key editor call
 // (sdk_drum_edit), the generic turn (sdk_synth_turn) and its step count
 // (sdk_param_steps), scramble and the frame's refresh, note start's payload
-// builder and its publication (drum_locks.cpp), project load's track check,
+// builder and its publication (DrumLocks.cpp), project load's track check,
 // the dbox page's texts and the dbox render wrapper. The extension's part, its
 // page table (sdk_drumline_page_extension) and processor, is this fixture's:
 // MD KIT's shape (FILTER, SRR, FX I, FX II) as tooling/extensions.py lays it
@@ -16,11 +16,11 @@
 #include <cstring>
 #include <initializer_list>
 #include <opxy/audio.hpp>
-#include "stock.hpp"
-#include "drumline.hpp"
-#include "drum_locks.hpp"
-#include "lock_handles.hpp"
-#include "synth_controls.hpp"
+#include "Stock.hpp"
+#include "Drumline.hpp"
+#include "DrumLocks.hpp"
+#include "LockHandles.hpp"
+#include "SynthControls.hpp"
 
 extern "C" {
 opxy::u32 sdk_drum_lock_note(opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u32)
@@ -36,9 +36,9 @@ extern const DboxRender sdk_dbox_methods[4] __asm__("sdk_dbox_methods");
 const void* sdk_drumline_service() __asm__("sdk_drumline_service");
 }
 
-// drum_send.cpp's, which this fixture does not link.
+// DrumSend.cpp's, which this fixture does not link.
 opxy::u16 sdk_drum_send_dbox[opxy::platform::kDboxVoices];
-// The step-lock handles (lock_handles.cpp), which this fixture does not link:
+// The step-lock handles (LockHandles.cpp), which this fixture does not link:
 // a double over the real pool, a handle for each held step it locks, and the
 // handle the next note start takes (as the sequencer's step hook notes it).
 namespace {
@@ -67,8 +67,8 @@ bool opxy::platform::step_locks::held_set(opxy::u32, opxy::u32 key, opxy::u32 fi
     ++held_sets;
     return true;
 }
-// The calls every build links from startup (lock_handles.hpp), which the kit
-// paths of synth_controls.cpp and drum_values_stock.cpp make: here through the
+// The calls every build links from startup (LockHandles.hpp), which the kit
+// paths of SynthControls.cpp and DrumValuesStock.cpp make: here through the
 // double, as the drum_locks service would answer them.
 extern "C" opxy::u32 sdk_project_locks_held_value(opxy::u32 track, opxy::u32 key, opxy::u32 field, opxy::i32* value) {
     return value && opxy::platform::step_locks::held_value(track, key, field, *value) ? 1 : 0;
@@ -124,7 +124,7 @@ u32 count(u32) { return 8; }
 bool format(u32, i32, char*) { return false; }
 
 u32 get_engine(u32 track) { return track < 16 ? engines[track] : 0; }
-// The key stock edits (stock.hpp drum_edit_key): the one it holds for editing
+// The key stock edits (Stock.hpp drum_edit_key): the one it holds for editing
 // (0x8400dfc8, -1 none), else the last played (8d4d6cb0), `key`. The track's
 // "selected" key (8d4d6c98) is another byte nothing may read.
 u32 edit_latch = 0xffffffffu;
@@ -193,7 +193,7 @@ u32 builder(u32 project, u32 track, u32 note, u32, u32, u32, u32) {
     return sdk_drum_lock_publish(project, track, note - 53, payload);
 }
 // 8d5acb9c: the tick's flush of a track's changed live words, which a padMix
-// kit's note start runs before its payload (drum_locks.cpp); nothing to flush here.
+// kit's note start runs before its payload (DrumLocks.cpp); nothing to flush here.
 void flush(u32 project, u32) { CHECK(project == kProject); }
 void note(u32 track, u32 note) { sdk_drum_lock_note(kProject, track, note, engines[track], 0, 0, 0); }
 void neutral_live() { for (u32 i = 0; i < 8 * 58; ++i) live[i] = 0x40000000; }
@@ -356,7 +356,7 @@ opxy::drumline::Choices choices_of_word(u32 word) {
     drumline_unpack(line_page, drumline_codes_of(line_page, word), c);
     return c;
 }
-// A send pair of two old 3-bit codes, and of two amounts (drum_send.hpp).
+// A send pair of two old 3-bit codes, and of two amounts (DrumSend.hpp).
 u32 old_pair(u32 fx1, u32 fx2) { return drum_send_pair(drum_send_index_of_code(fx1), drum_send_index_of_code(fx2)); }
 u32 amounts(u32 fx1, u32 fx2) { return drum_send_pair(drum_send_index_of_amount(fx1), drum_send_index_of_amount(fx2)); }
 // Whether a payload carries these choices, a send as its 3-bit code (drum_send_shown).
@@ -481,7 +481,7 @@ void packing() {
     CHECK(!drumline_lock_choice(p.parameters[2], 9, choice) && drumline_lock_choice(p.parameters[2], 8, choice) && choice == 7);
     {
         // A kit's fields (0..5) lock nothing of Drumline's; the page's put their choices
-        // in place, a send's its index in the pair (either lock form, drum_locks.hpp).
+        // in place, a send's its index in the pair (either lock form, DrumLocks.hpp).
         i32 values[step_locks::kFields] = {50, -3, 7, 2, 4, 5};
         opxy::drumline::Choices c = make_choices(12, 5, 3, 0);
         u32 pair = old_pair(3, 0);

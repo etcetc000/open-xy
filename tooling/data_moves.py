@@ -15,7 +15,7 @@ bank B (plain SRAM in stock, never cached) takes their lines out of the cache. A
   stock's BSS fill; L1 is uninitialised SRAM) after the module, before the loader's
   FINAL record, so it is zero before any code of either board runs;
 - leaves the old range unused. SDK code names an address in a block only through a
-  link-time symbol (SYMBOLS, sdk/platform/opxy-1.2.1/stock.hpp): every link
+  link-time symbol (SYMBOLS, sdk/platform/opxy-1.2.1/runtime/Stock.hpp): every link
   defines it, at stock's address without SERVICE and at the moved one with it, so one
   object serves both and a build without SERVICE links the same as one without the capability.
 
@@ -148,7 +148,7 @@ ENGINE_STATE = Block('engine_state', 0x84c6899c, 0x84c69aa4, 0x11906d9c, (
 ))
 
 BLOCKS = {b.name: b for b in (MIX_BUSES, ENGINE_STATE)}
-# The link-time symbols SDK code names block data through (stock.hpp; assembly uses the two
+# The link-time symbols SDK code names block data through (Stock.hpp; assembly uses the two
 # blocks' own with an offset), each at a stock address inside a block.
 SYMBOLS = {
     'stock_mix_buses': MIX_BUSES.start,
@@ -158,7 +158,7 @@ SYMBOLS = {
     'stock_audio_tempo': 0x84c69824,
     'stock_fx1_bus': 0x84caa140,
     'stock_fx2_bus': 0x84caa340,
-    # The l2_loader capability's read of stock's voice wrappers (sdk/platform/opxy-1.2.1/l2_loader.cpp).
+    # The l2_loader capability's read of stock's voice wrappers (sdk/platform/opxy-1.2.1/runtime/L2Loader.cpp).
     'stock_voice_wrappers': 0x84c69838,
 }
 

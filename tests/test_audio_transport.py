@@ -10,6 +10,7 @@ from tooling import audio_telemetry, definitions, native, preview
 from tooling.machines import machine_at
 import test_display_extension as fixture
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -34,14 +35,23 @@ def write_fixture(folder, words=256, mode=0, reset=1):
 class AudioTransport(unittest.TestCase):
     run_command=fixture.DisplayExtension.run_command
 
+    def test_wide_display_emits_the_requested_reset_flag(self):
+        from tooling.adapters import audio_binding
+        for reset in (0, 1):
+            with self.subTest(reset=reset), tempfile.TemporaryDirectory() as temp:
+                machine = write_fixture(Path(temp), reset=reset)
+                source = audio_binding(machine.definition, machine.prefix)
+                self.assertIn(f'input.audio_reset_supported = {reset};', source)
+
+
     @unittest.skipUnless(HOST_CXX,'No working host C++ compiler')
     def test_wire_loss_duplicates_switch_lease_versions_and_queue(self):
         with tempfile.TemporaryDirectory() as temp:
             folder=Path(temp)
             for optimization in ('-O0','-O2'):
                 binary=folder/('protocol'+optimization[1:]+('.exe' if os.name=='nt' else ''))
-                self.run_command([HOST_CXX,'-std=c++11',optimization,'-Wall','-Wextra','-Werror','-pedantic',
-                                  ROOT/'sdk/platform/opxy-1.2.1/telemetry/protocol.cpp',
+                self.run_command([HOST_CXX,PORTABLE_STD,optimization,'-Wall','-Wextra','-Werror','-pedantic',
+                                  ROOT/'sdk/platform/opxy-1.2.1/telemetry/Protocol.cpp',
                                   ROOT/'tests/telemetry_protocol.cpp','-o',binary])
                 self.run_command([binary])
 
@@ -79,10 +89,10 @@ class AudioTransport(unittest.TestCase):
             for key in ('audioTransport','audioMode','audioReset'): plain['resources']['display'].pop(key,None)
             with self.assertRaises(ValueError): definitions.validate_definition(plain,'synth')
             # The receive hook consumes only a full SDK header, forwards the rest, and returns 0 when it consumes.
-            receive=(ROOT/'sdk/platform/opxy-1.2.1/telemetry_native.cpp').read_text(encoding='utf-8')
+            receive=(ROOT/'sdk/platform/opxy-1.2.1/telemetry/TelemetryNative.cpp').read_text(encoding='utf-8')
             body=receive[receive.index('bool receive('):]
             self.assertTrue(body.split('\n')[1].strip().startswith('if (!wire::extension(bytes, length)) return false;'))
-            hooks_s=(ROOT/'sdk/platform/opxy-1.2.1/telemetry_hooks.s').read_text(encoding='utf-8')
+            hooks_s=(ROOT/'sdk/platform/opxy-1.2.1/telemetry/telemetry_hooks.s').read_text(encoding='utf-8')
             self.assertIn('IF CC JUMP .Lforward_stock;\n    R0 = 0;\n    HOOK_RESULT R0\n    HOOK_RESTORE;\n    RTS;',hooks_s)
 
     @unittest.skipUnless(HOST_CXX,'No working host C++ compiler')
@@ -115,7 +125,7 @@ int main() {
         with tempfile.TemporaryDirectory() as temp:
             folder=Path(temp); p=folder/'test.cpp';p.write_text(source)
             binary=folder/('test.exe' if os.name=='nt' else 'test')
-            self.run_command([HOST_CXX,'-std=c++11','-O2','-Wall','-Werror','-I'+str(ROOT/'sdk/include'),p,'-o',binary])
+            self.run_command([HOST_CXX,PORTABLE_STD,'-O2','-Wall','-Werror','-I'+str(ROOT/'sdk/include'),p,'-o',binary])
             self.run_command([binary])
 
     @unittest.skipUnless(shutil.which('clang++') and shutil.which('node'),'WASM and Node required')

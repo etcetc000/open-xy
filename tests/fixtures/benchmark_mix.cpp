@@ -1,4 +1,4 @@
-// The diagnostic runner with the mixed workload (benchmark_mix.hpp): six synths and an
+// The diagnostic runner with the mixed workload (BenchmarkMix.hpp): six synths and an
 // effect. After the machines' runs, every synth alone and then the groups the host lists
 // (tooling/benchmark.py mix_groups) render together, each report with the whole and each
 // member's share; a member that is not registered leaves its groups' reports empty. It
@@ -13,7 +13,7 @@
 #define OPXY_BENCHMARK_MIX 1
 #define OPXY_ENGINE_RECORDS 0x080394fcu
 #define OPXY_ENGINE_LIMIT 256
-#include <benchmark.cpp>
+#include <Benchmark.cpp>
 
 namespace {
 const u32 kSynthCount = 6;

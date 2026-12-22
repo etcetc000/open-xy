@@ -1,0 +1,17 @@
+{
+  "id": "hwander",
+  "kind": "synth",
+  "maintainer": "colorsinspace1",
+  "status": "published",
+  "repository": "https://github.com/colorsinspace1/halcyon-wander",
+  "tag": "1.6",
+  "commit": "577d387776a2e3753ebc3cfc9c38e3f07a828789",
+  "path": ".",
+  "cpu": {
+    "benchmark": "opxy-synth-c8-v1",
+    "commit": "577d387776a2e3753ebc3cfc9c38e3f07a828789",
+    "firmware_sha256": "94314bd510c151188c8298b5d4846184f88ae0abedaadb951b7a9a2247b624a9",
+    "runs": 3,
+    "block_percent": 3.454643
+  }
+}

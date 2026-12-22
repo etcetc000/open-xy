@@ -1,4 +1,4 @@
-#include <checkpoint.cpp>
+#include <Checkpoint.cpp>
 #include <cstdlib>
 
 namespace opxy { namespace benchmark {

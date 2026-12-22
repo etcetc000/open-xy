@@ -1,6 +1,6 @@
-// Host checks for the preset-scan hook (presets.cpp) with the stock type reader
+// Host checks for the preset-scan hook (Presets.cpp) with the stock type reader
 // and the installed-engine check standing in.
-#include <presets.cpp>
+#include <Presets.cpp>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
