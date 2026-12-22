@@ -230,7 +230,9 @@ The heap starts at the first 64 KiB boundary after the module, so module and hea
 size into the stock heap setup. A build stops if the module would reach the stock bootloader
 at `0x88000000`. Samples always leave 21 MiB for the OS: its 20 MiB main heap and 1 MiB for
 the C library. The two buffers stock keeps for converting old projects (11 MiB) come from the
-heap when a project needs them.
+heap when a project needs them. What the [startup loader](loadable.md#heap-budgets)'s synths hold is kept besides the
+21 MiB. Below the moved stock image, `800c0000` holds the addresses of the two conversion buffers and `800c1000` the
+loader's crash record.
 
 The relocation map, `profiles/opxy-1.2.1-full-memory.json`, lists the moved ranges, every
 stock instruction, word and fill that holds a moved address, and the edits for the shared

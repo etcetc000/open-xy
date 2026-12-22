@@ -4,7 +4,7 @@ import re
 import struct
 from pathlib import Path
 from .. import (
-    extensions, l2_loader, object_cache, records, rom_float, runtime, startup_label, stock_tables,
+    extensions, l2_loader, loadable, object_cache, records, rom_float, runtime, startup_label, stock_tables,
     track_stage
 )
 from ..firmware import active_services, hook_instruction, hook_symbol, hook_target
@@ -13,7 +13,7 @@ from ..pipeline import check_patch_boundaries, config, execute, read
 from .compile import compile_cxx, finish_machine_object
 from .layout import audio_entries
 from .settings import ALLOWED_SECTIONS, build_settings, fixed_after
-from .units import plan
+from .units import base_plan, built_in
 
 
 def module_bytes(profile):
@@ -39,8 +39,11 @@ def memory_by_owner(directory, machines, profile=None, runtime_members=(), *, va
     from . import active_services, object_owners, service_users
     usage = {}
     variants = variants or {}
-    loader = {l2_loader.RECORDS_OBJECT: None} if l2_loader.SERVICE in active_services(profile or config(), service_users(machines)) else {}
-    for name, owner in {**object_owners(machines, profile, runtime_members), records.OBJECT: None, **loader}.items():
+    active = active_services(profile or config(), service_users(machines))
+    loader = {l2_loader.RECORDS_OBJECT: None} if l2_loader.SERVICE in active else {}
+    loader_records = {loadable.RECORDS_OBJECT: None} if 'loadable' in active else {}
+    for name, owner in {**object_owners(machines, profile, runtime_members), records.OBJECT: None, **loader_records,
+                        **loader}.items():
         initialized, state = object_memory(read(Path(directory) / variants.get(name, name)))
         share = usage.setdefault(owner or 'sdk', dict(initialized_bytes=0, state_bytes=0))
         share['initialized_bytes'] += initialized
@@ -58,8 +61,9 @@ def memory_summary(usage, total, limit):
 
 
 def object_owners(machines, profile=None, runtime_members=()):
-    """Object name -> owning machine ID (None for the SDK's shared objects), in link order."""
-    return {**{name: (m.id if m else None) for name, m, _step in plan(machines, profile)},
+    """Object name -> owning machine ID (None for the SDK's shared objects), in link order. A synth loaded from its
+    own file has none: nothing of it is in the module."""
+    return {**{name: (m.id if m else None) for name, m, _step in base_plan(machines, profile)},
             **{runtime.object_name(name): None for name in runtime_members}}
 
 
@@ -67,7 +71,7 @@ def selected_members(directory, machines, profile, members):
     """A kit can contain a library member only another selection imports."""
     if not runtime.LIBRARY.keys() & set(members):
         return members
-    objects = (read(Path(directory) / name) for name, _m, _step in plan(machines, profile))
+    objects = (read(Path(directory) / name) for name, _m, _step in base_plan(machines, profile))
     needed = runtime.library_needed(objects)
     return [m for m in members if m not in runtime.LIBRARY or m in needed]
 
@@ -533,7 +537,8 @@ def check_module(directory, tools, profile, machines, profiling=True, runtime_me
     rom = rom_float.stack_bytes(profile)
     require(all((entry in symbols) == bool(rom_float.users(machines)) for entry in rom),
             'Expected the ROM float entries exactly when a machine declares romFloat')
-    stack = audio_stack_bounds(disassembly, module, low, symbols, machines, native_entries(machines, symbols),
+    built = built_in(machines)
+    stack = audio_stack_bounds(disassembly, module, low, symbols, built, native_entries(built, symbols),
                                {symbols[e]['value']: n for e, n in rom.items() if e in symbols})
     sizes = dict(initialized_bytes=len(module), bss_bytes=allocated['.bss']['size'],
                  allocated_span_bytes=intervals[-1][1] - low)

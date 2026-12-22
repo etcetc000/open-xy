@@ -10,6 +10,8 @@
   Extensions can select an owned claim for note edits.
 - Build OS 1.2.1 with opt-in [full memory](docs/abi-1.2.1.md#full-memory): the module and one
   heap share about 220 MiB per processor.
+- Load synths from [`.xymod` files](docs/loadable.md) at startup, experimental: a base built with
+  `--loader-base` runs the enabled files, so changing synths needs no new `os.ldr`.
 
 - Select the new contract per machine. Existing machines can share the same build.
 - Define mappings, units, captions and display budgets in schema 2. Generated

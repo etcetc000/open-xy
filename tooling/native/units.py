@@ -1,7 +1,8 @@
 """Open-XY native / units."""
 from pathlib import Path
 from .. import (
-    benchmark, extensions, full_memory, hot_code, l2_loader, platform_files, roles, rom_float, startup_label
+    benchmark, extensions, full_memory, hot_code, l2_loader, loadable, platform_files, roles, rom_float,
+    startup_label
 )
 from ..adapters import (
     generate_registration_stock, generate_screen_order, kit_tone_pitch, model_edit, player_buttons,
@@ -184,6 +185,27 @@ L2_WIDE_DEFINE = '-DOPXY_L2_WIDE=1'
 LATE_BLOCKS = 'late_blocks'
 LATE_BLOCKS_USER = 'lateBlocks'
 LATE_BLOCKS_DEFINE = '-DOPXY_LATE_BLOCKS=1'
+# A loader base (--loader-base): the startup loader (loadable/loadable.cpp.in), its records and every base
+# service a loaded synth can need (LOADER_BASE_USERS), whichever machines the build names.
+LOADABLE_BASE = 'loadable_base'
+LOADER_BASE_USERS = ('loadable', 'trackControl', 'auxTrack', 'controlNotes', 'synthShift')
+
+
+def is_loader_base(machines):
+    """Whether this build was explicitly requested as a reusable --loader-base."""
+    return bool(collection_inputs(machines).get(LOADABLE_BASE))
+
+
+def has_loader(machines):
+    """Whether this build includes the startup loader (a loader base, or any --loadable synth)."""
+    return is_loader_base(machines) or any(loadable.loaded(m) for m in machines)
+
+
+def built_in(machines):
+    """The machines a build compiles into the base: all but those loaded from their files."""
+    return [m for m in machines if not loadable.loaded(m)]
+
+
 # The l2_loader unit of a profiling build with the mixed workload: its cache-aware placement and the workload's loads
 # (L2Loader.hpp spread_place, L2Loader.cpp sdk_l2_mix_load), off except while the workload loads a group. Every other
 # build compiles the loader without them.
@@ -274,13 +296,13 @@ def own_unit_defines(m):
 def sdk_defines(machines):
     """The SDK 1.25 define a build's machines ask for, or its site declares (site_features): none for a build
     without a modelEdit kit."""
-    return (MODEL_EDIT_DEFINE,) if any(model_edit(m) for m in machines) or 'model_edit' in site_features() else ()
+    return (MODEL_EDIT_DEFINE,) if any(model_edit(m) for m in built_in(machines)) or 'model_edit' in site_features() else ()
 
 
 def shared_headers(machines):
     """The header-tied units and shared-unit forms a build's machines include (SHARED_HEADERS), and the last control
     touched where its site declares it (site_features): synth_controls is then always built with it captured."""
-    return [h for h in SHARED_HEADERS if includes_header(machines, h) or
+    return [h for h in SHARED_HEADERS if includes_header(built_in(machines), h) or
             h == 'control_interaction' and 'control_interaction' in site_features()]
 
 
@@ -288,6 +310,11 @@ def includes_header(machines, header):
     """Whether a machine's own C++ (its tests and tools aside) includes opxy/<header>.hpp."""
     from ..machines import reads_sample_overview
     return any(reads_sample_overview(m.root, header) for m in machines if getattr(m, 'root', None))
+
+
+def base_plan(machines, profile=None):
+    """The plan's units a base links: all but those of a synth loaded from its own file (tooling/native/loaded.py)."""
+    return [unit for unit in plan(machines, profile) if unit[1] is None or not loadable.in_file(*unit[1:])]
 
 
 def host_units(m):
@@ -310,8 +337,14 @@ def plan(machines, profile=None):
     """
     from . import active_services, service_users
     units = []
+    from ..machine_modules import selection
     for m in machines:
-        if m.kind in ('synth', 'drum'):
+        if loadable.loaded(m):  # its audio part, then its GUI part (display); the base holds nothing of it
+            require(loadable.draws_part(m) or not track_control(m),
+                    f'{m.id}: a loadable machine with track control needs a display the runtime draws')
+            steps = ('voice', *('source:' + s for s in m.sources), *(('display',) if loadable.draws_part(m) else ()),
+                     *(('control',) if track_control(m) else ()))
+        elif m.kind in ('synth', 'drum'):
             steps = ('voice', *('source:' + s for s in m.sources), 'display', 'screen', 'registration',
                      *(('control',) if track_control(m) else ()))
         elif m.kind == 'player':
@@ -320,14 +353,16 @@ def plan(machines, profile=None):
             steps = ('registration', 'fx_object', *(('display', 'screen') if m.display != 'stock' else ()))
         else:
             steps = ('registration', 'sample_voice', *(('display', 'screen') if m.display != 'stock' else ()))
-        steps += ('record',)
+        if not loadable.loaded(m):  # the runtime registers a loadable machine from its file
+            steps += ('record',)
         units += [(f'{m.id}/{Path(step.removeprefix("source:")).stem}.o', m, step) for step in steps]
         # A machine's own routines (native/<name>.s), assembled into it alone.
         units += [(f'{m.id}/native_{unit.name}.o', m, 'native:' + unit.name) for unit in m.native]
-    from ..machine_modules import selection
-    units += [(name, None, 'module:' + name) for name in selection(machines)]
+        if loadable.loaded(m):  # its modules go into its own file, never the base's shared copies
+            units += [(f'{m.id}/module_{Path(name).name}', m, 'module:' + name) for name in selection([m])]
+    units += [(name, None, 'module:' + name) for name in selection(built_in(machines))]
     services = active_services(profile or config(), service_users(machines))
-    units += sdk_plan(services, [h for h in UNIT_HEADERS.values() if includes_header(machines, h)],
+    units += sdk_plan(services, [h for h in UNIT_HEADERS.values() if includes_header(built_in(machines), h)],
                       linked_extensions(machines), master_shared(machines))
     from ..local_platform import ACTIVE
     if stage := ACTIVE.get():
@@ -372,7 +407,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'device_identity_hooks', 'sample_studio_host', 'sample_studio_hooks', 'sample_studio_audio', 'master_bus',
              'track_instrument', 'track_instrument_hooks', 'player_lifecycle', 'player_lifecycle_hooks', 'player_buttons', 'player_project', 'player_loops', 'player_global',
              'player_source_hooks', 'tone_pitch', 'tone_pitch_hooks', 'tone_voices', 'tone_voices_hooks',
-             rom_float.UNIT, 'l2_loader', 'l2_loader_hooks', *full_memory.UNITS)
+             rom_float.UNIT, 'loadable', 'l2_loader', 'l2_loader_hooks', *full_memory.UNITS)
 # SDK units that exist only for a profile service, linked when a machine needs it.
 UNIT_SERVICES = dict.fromkeys(('sample_machines', 'sample_hooks', 'sample_callbacks', 'sample_cache',
                                'sample_cache_stock', 'sample_cache_hooks', 'sample_progress',
@@ -384,6 +419,8 @@ UNIT_SERVICES['keyboard_octaves'] = 'octaves'
 # (tooling/l2_loader.py).
 UNIT_SERVICES.update(dict.fromkeys(('l2_loader', 'l2_loader_hooks'), l2_loader.SERVICE))
 UNIT_SERVICES.update(dict.fromkeys(full_memory.UNITS, full_memory.SERVICE))
+# The startup loader of synths kept in their own files (tooling/loadable.py).
+UNIT_SERVICES['loadable'] = 'loadable'
 # SDK units that patch nothing, each linked only when a machine's own C++ includes
 # the header it implements (opxy/<header>.hpp); other builds are unchanged.
 UNIT_HEADERS = {'sample_kernel': 'sample_kernel'}
@@ -572,7 +609,7 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
             path = (control_interaction_unit(folder) if 'control_interaction' in headers
                     else TEMPLATES + platform_files.relative('SynthControls.cpp'))
             # Keep v1-only builds unchanged. A browser kit shares this unit across selections.
-            if any(m.kind != 'player' and m.definition.get('schema') == 2 for m in machines):
+            if any(m.kind != 'player' and m.definition.get('schema') == 2 for m in built_in(machines)):
                 return 'cxx', str(path), includes(), (*defines, '-DOPXY_DESCRIPTOR_CAPTIONS')
             return cxx(path)
         if step.startswith('extension:'):
@@ -613,7 +650,9 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
                                         locks='drum_locks' in services, drumline='drumline' in services,
                                         extensions='extensions' in services,
                                         monitor=input_features and 'input_monitor' in services, aux_menu=overlay,
-                                        checkpoint='checkpoint' in services))
+                                        checkpoint='checkpoint' in services, loadable='loadable' in services))
+        if step == 'loadable':
+            return cxx(loadable.generate(folder))
         if step == 'output_slack' and LATE_BLOCKS in services:
             return 'cxx', TEMPLATES + 'runtime/OutputSlack.cpp', includes(), (*defines, LATE_BLOCKS_DEFINE)
         if step == 'player_project' and project_state_sizes(machines):

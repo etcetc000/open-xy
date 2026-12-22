@@ -32,3 +32,8 @@ extern "C" opxy::u32 sdk_project_kept(void* file) __asm__("sdk_project_kept");
 // set by the companion writer (ProjectCompanion.cpp) while it writes, 0 otherwise.
 /// @return Linker-supplied address for project companion serialization.
 extern "C" opxy::u32 sdk_companion_reserved __asm__("sdk_companion_reserved");
+// What the last project load made of its companion (ProjectCompanion.cpp apply_companion), for the machine
+// loader's log. All but 4 leave the machine numbers as saved.
+/// @return 0 none, 1 ignored (invalid, or nothing in it for this firmware), 2 stale (the project was saved since
+///     without it, by stock or another tool), 3 matched but its machines section is for other firmware, 4 applied.
+extern "C" opxy::u32 sdk_companion_outcome __asm__("sdk_companion_outcome");

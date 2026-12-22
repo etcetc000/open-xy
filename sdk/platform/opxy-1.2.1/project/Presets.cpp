@@ -23,6 +23,11 @@ void sdk_preset_type(StockString* type, const StockString* path, u32 flags) __as
 /// @param name Stable lookup name.
 /// @return Whether the selected entry can be dispatched.
 int sdk_engine_installed(const void* name) __asm__("sdk_engine_installed");
+/// @brief Types a preset the machine loader's overlay serves from a .xymod, without reading it (loadable.cpp.in).
+/// @param type Receives the preset's type.
+/// @param path The preset's path.
+/// @return 1 when it did, else 0; kit_absent answers in a build without the loader (service_fallbacks).
+int sdk_loader_preset_type(StockString* type, const StockString* path) __asm__("sdk_loader_preset_type");
 }
 
 namespace {
@@ -36,6 +41,7 @@ const u32 kFactoryPass = 1;
 /// @param path Read-only stock string borrowed for this call.
 /// @param flags Bit mask controlling the optional paths in this record.
 void sdk_preset_type(StockString* type, const StockString* path, u32 flags) {
+    if ((flags & kFactoryPass) && sdk_loader_preset_type(type, path)) return;
     stock<void(StockString*, const StockString*)>(OPXY_STOCK(8d4eead6))(type, path);
     if (!(flags & kFactoryPass) || !type->length || sdk_engine_installed(type)) return;
     // Empty, keeping the capacity and any heap storage, which stock frees.

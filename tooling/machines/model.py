@@ -85,6 +85,8 @@ class Machine:
     experimental: tuple = ()
     # Preserve the manifest spelling for exact catalog checks. Native records use kind.
     manifest_kind: str = None
+    # Linked apart and loaded at run time: its place in --loadable, from 1 (tooling/loadable.py).
+    loadable: int = False
 
     @property
     def sample_page(self):

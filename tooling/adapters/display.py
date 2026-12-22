@@ -4,7 +4,7 @@ from pathlib import Path
 from .. import audio_telemetry
 from ..definitions import extended_display, validate_definition
 from ..stock_tables import REGISTRATION as RELOCATED
-from .common import stock_identity
+from .common import loaded, stock_identity
 from .drum import kit_controls, played_pad, selected_key
 from .render import render, template
 
@@ -118,6 +118,8 @@ def generate_display(directory, *, machine=None, definition=None, kind="synth", 
         assignment = {'symbol_prefix': 'local_preview'}
     namespace, prefix = namespace or definition['id'], symbol_prefix or assignment['symbol_prefix']
     display = definition['resources']['display']
+    if machine is not None and loaded(machine):
+        return generate_loaded_display(Path(directory), machine, namespace, prefix)
     if extended_display(display):
         effect = (machine.kind if machine is not None else kind) == 'effect'
         return generate_extended_display(Path(directory), definition, namespace, prefix, effect, machine, kind)
@@ -142,6 +144,24 @@ def generate_display(directory, *, machine=None, definition=None, kind="synth", 
     header = header.replace('namespace binding', 'namespace '+binding_namespace).replace('opxy::binding', 'opxy::'+binding_namespace)
     source = source.replace('opxy::binding', 'opxy::'+binding_namespace)
     (directory / 'display_binding.hpp').write_text(header, encoding='utf-8', newline='\n')
+    (directory / 'display_binding.cpp').write_text(source, encoding='utf-8', newline='\n')
+
+
+def generate_loaded_display(directory, m, namespace, prefix):
+    """A loaded synth's display unit (its GUI part's first entries, tooling/loadable.py GUI_ENTRIES): its own
+    display_reset and display behind C entry points. The base clears the frame's path keys on a reset and checks every
+    frame before applying it (loadable.cpp.in display_reset, frame_valid), so a fix there reaches the file without a
+    rebuild."""
+    display = m.definition['resources']['display']
+    layout = drawing_layout(display)
+    source = render('loaded_display',
+        **screen_arguments(m, m.definition, m.kind, '*input'),
+        **{key: layout[key] for key in ('FRAME_BYTES', 'PATH_BYTES', 'FRAME_NODES_AT', 'FRAME_TEXTS_AT', 'FRAME_HEADER_AT')},
+        FRAME=player_frame(display),
+        STATE_BYTES=display['stateBytes'],
+        STATE_ALIGNMENT=display['stateAlignment'],
+        PREFIX=prefix,
+        NAMESPACE=namespace) + '\n'
     (directory / 'display_binding.cpp').write_text(source, encoding='utf-8', newline='\n')
 
 

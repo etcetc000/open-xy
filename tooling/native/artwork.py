@@ -2,15 +2,15 @@
 import json
 import re
 import xml.etree.ElementTree as ET
-from .. import extensions, screen, stock_content
+from .. import extensions, loadable, screen, stock_content
 from ..adapters import aux_preset_files, catalog_entry, check_aux_presets, preset_files
 from ..definitions import extended_display, paged
 from ..formats import require, sha
 from ..machines import by_kind, sample_path
 from ..pipeline import read
 from ..svg_safety import ARTWORK_LIMIT, NUMBER, validate_nodes, validate_xml
-from .settings import extensions_of
-from .units import SAMPLE_STUDIO_ASSET
+from .settings import extensions_of, subset
+from .units import SAMPLE_STUDIO_ASSET, built_in, has_loader
 
 
 def player_page_ids(prefix):
@@ -287,8 +287,13 @@ def extend_catalog(catalog, profile, machines):
 
 
 def prepare_assets(catalog, profile, machines):
+    """The files below content/ a build installs: stock's catalog with the built-in machines' entries, and their
+    artwork and presets. A synth loaded from its own file adds none: its .xymod carries them (loadable_files), and the
+    base serves them from there, the generic page's artwork included."""
     from . import extend_catalog
     require(sha(catalog) == profile['stock_catalog_sha256'], 'Stock catalog hash mismatch')
+    loader = has_loader(machines)
+    machines = subset(machines, built_in(machines))
     outputs = {'content/op1_factory.json': extend_catalog(catalog, profile, machines)}
     owners = {}  # every file a machine or extension adds, by who adds it
     for m in machines:
@@ -317,6 +322,9 @@ def prepare_assets(catalog, profile, machines):
             require(SAMPLE_STUDIO_ASSET not in outputs, 'Display asset collision: ' + SAMPLE_STUDIO_ASSET)
             outputs[SAMPLE_STUDIO_ASSET] = read(e.root / extensions.SAMPLE_STUDIO_ARTWORK)
             owners[SAMPLE_STUDIO_ASSET] = 'Extension ' + e.id
+    # The generic page is the base's own (loadable.cpp.in kGenericPage): an installed file of its name would hide it.
+    require(not loader or 'content/display/' + loadable.GENERIC_ASSET not in outputs,
+            'Display asset collision: ' + loadable.GENERIC_ASSET)
     # Stock's own content is never replaced (tooling.stock_content). The menu file is the
     # one stock file a build writes: stock's, extended.
     for path, owner in owners.items():

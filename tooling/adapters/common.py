@@ -34,6 +34,11 @@ def expand(template, values, destination, root=TEMPLATES):
 DEFAULT_LEVEL = 'opxy::platform::kVoiceDefaultMethod.pointer()'
 
 
+def loaded(m):
+    """Whether a synth is linked apart and loaded from its own file (tooling/loadable.py)."""
+    return bool(getattr(m, 'loadable', False))
+
+
 def level_values(m):
     """A voice adapter's LEVEL_METHOD and LEVEL_FUNCTION for the machine's outputGainDb."""
     gain = output_gain(m.definition['resources'])

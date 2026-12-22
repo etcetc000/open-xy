@@ -2,10 +2,12 @@
 // Unified memory pool for OP-XY 1.2.1 full-memory layout: main heap (C++ new/delete),
 // sample allocations and the C-library malloc all share one dlmalloc mspace under the
 // main heap's mutex. Linked only when the full-memory layout option is enabled.
+#include "SharedPool.hpp"
 #include "Stock.hpp"
 
 using opxy::u32;
 using opxy::platform::Address;
+using opxy::platform::poolBlockBytes;
 using opxy::platform::stock;
 
 namespace {
@@ -129,12 +131,10 @@ inline void* romMemcpy(void* to, const void* from, u32 n)
     return reinterpret_cast<void* (*)(void*, const void*, u32)>(kStockMemcpy)(to, from, n);
 }
 
-/// Read the allocator header of a live block.
-/// @param p Block pointer.
-/// @return Chunk size in bytes, including allocator overhead.
-inline u32 chunkSize(void* p)
+/// @return Heap bytes samples must leave alone: the OS guarantee, besides what loaded synths hold.
+inline u32 reserve()
 {
-    return reinterpret_cast<u32*>(p)[-1] & ~7u;
+    return kGuarantee + sdk_pool_state.loadedUsed;
 }
 /// @return Pool capacity in bytes, or zero for an invalid base.
 inline u32 poolSize()
@@ -165,24 +165,8 @@ inline void unlockPool()
 
 extern "C" {
 
-/// @brief Runtime accounting for the unified memory pool (diagnostic inspection).
-struct PoolState {
-    /// Live system allocation bytes, including C library blocks.
-    u32 heapUsed;
-    /// Live sample allocation bytes.
-    u32 sampleUsed;
-    /// Highest observed system allocation total in bytes.
-    u32 heapPeak;
-    /// Highest observed sample allocation total in bytes.
-    u32 samplePeak;
-    /// Number of failed reserve probes.
-    u32 refused;
-    /// Live C library allocation bytes in the shared heap.
-    u32 cUsed;
-};
-
 /// @return Heap counters exported for inspection through the assembly symbol.
-PoolState sdk_pool_state __asm__("sdk_pool_state");
+PoolState sdk_pool_state;
 
 /// Allocate through the original C library entry point during startup.
 /// @param heap Stock C library heap identifier.
@@ -209,7 +193,6 @@ int sdkPoolConvertStock(void* file, u32 major, u32 minor,
                         void* project) __asm__("sdk_pool_convert_stock");
 
 u32 sdkPoolScreenStart(u32 r0) __asm__("sdk_pool_screen_start");
-void* sdkPoolHMalloc(void* ms, u32 n) __asm__("sdk_pool_h_malloc");
 void* sdkPoolHMemalign(void* ms, u32 align, u32 n) __asm__("sdk_pool_h_memalign");
 void sdkPoolHFree(void* ms, void* p) __asm__("sdk_pool_h_free");
 void* sdkPoolSMutex() __asm__("sdk_pool_s_mutex");
@@ -230,7 +213,7 @@ namespace {
 /// @param p Block pointer.
 inline void addHeap(void* p)
 {
-    sdk_pool_state.heapUsed += chunkSize(p);
+    sdk_pool_state.heapUsed += poolBlockBytes(p);
     if (sdk_pool_state.heapUsed > sdk_pool_state.heapPeak) {
         sdk_pool_state.heapPeak = sdk_pool_state.heapUsed;
     }
@@ -286,7 +269,7 @@ void* sdkPoolHMemalign(void* ms, u32 align, u32 n)
 void sdkPoolHFree(void* ms, void* p)
 {
     if (p) {
-        sdk_pool_state.heapUsed -= chunkSize(p);
+        sdk_pool_state.heapUsed -= poolBlockBytes(p);
     }
     msFree(ms, p);
 }
@@ -322,7 +305,7 @@ u32 sdkPoolSLimit(void* ms, u32 n)
 void* sdkPoolSMemalign(void* ms, u32 align, u32 n)
 {
     const u32 keep =
-        kGuarantee > sdk_pool_state.heapUsed ? kGuarantee - sdk_pool_state.heapUsed : 0;
+        reserve() > sdk_pool_state.heapUsed ? reserve() - sdk_pool_state.heapUsed : 0;
     const u32 total = poolSize();
     if (n > total) {
         return nullptr;
@@ -335,7 +318,7 @@ void* sdkPoolSMemalign(void* ms, u32 align, u32 n)
     msFree(ms, probe);
     void* p = msMemalign(ms, align, n);
     if (p) {
-        sdk_pool_state.sampleUsed += chunkSize(p);
+        sdk_pool_state.sampleUsed += poolBlockBytes(p);
         if (sdk_pool_state.sampleUsed > sdk_pool_state.samplePeak) {
             sdk_pool_state.samplePeak = sdk_pool_state.sampleUsed;
         }
@@ -349,7 +332,7 @@ void* sdkPoolSMemalign(void* ms, u32 align, u32 n)
 void sdkPoolSFree(void* ms, void* p)
 {
     if (p) {
-        sdk_pool_state.sampleUsed -= chunkSize(p);
+        sdk_pool_state.sampleUsed -= poolBlockBytes(p);
     }
     msFree(ms, p);
 }
@@ -373,7 +356,7 @@ Info sdkPoolSInfo(void* ms)
 u32 sdkPoolSCapacity()
 {
     const u32 total = poolSize();
-    const u32 floor = sdk_pool_state.heapUsed > kGuarantee ? sdk_pool_state.heapUsed : kGuarantee;
+    const u32 floor = sdk_pool_state.heapUsed > reserve() ? sdk_pool_state.heapUsed : reserve();
     return total > floor ? total - floor : 0u;
 }
 
@@ -389,7 +372,7 @@ void* sdkPoolCMalloc(u32 heap, u32 n)
     lockPool();
     void* p = sdkPoolHMalloc(mainHeap().ms, n);
     if (p) {
-        sdk_pool_state.cUsed += chunkSize(p);
+        sdk_pool_state.cUsed += poolBlockBytes(p);
     }
     unlockPool();
     return p;
@@ -408,7 +391,7 @@ void sdkPoolCFree(u32 heap, void* p)
         return;
     }
     lockPool();
-    sdk_pool_state.cUsed -= chunkSize(p);
+    sdk_pool_state.cUsed -= poolBlockBytes(p);
     sdkPoolHFree(mainHeap().ms, p);
     unlockPool();
 }
@@ -430,7 +413,7 @@ void* sdkPoolCRealloc(u32 heap, void* p, u32 n)
         sdkPoolCFree(heap, p);
         return nullptr;
     }
-    const u32 have = chunkSize(p) - 4u;
+    const u32 have = poolBlockBytes(p) - 4u;
     if (n <= have) {
         return p;
     }

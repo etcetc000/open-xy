@@ -159,6 +159,70 @@ class Benchmark(unittest.TestCase):
         self.assertIn('- probestage: its track stage run failed or was silent', text)
         self.assertIn('- probestage: heaviest 1.526% at midpoint (stock) in this run.', text)
 
+    def test_a_preloaded_synth_runs_once_after_the_built_in_ones_and_joins_the_mix(self):
+        from tooling.benchmark import MIX, case_key, mix_synths
+        synth = fixture('probesynth')
+        built = replace(synth, id='built', identity=dict(engine=46, page=91))
+        filed = replace(synth, id='filed', identity=dict(engine=77, page=92), loadable=1)
+        # Without preloading, a loaded synth has no run, and one synth makes no mix.
+        plain = cases([filed, built], sweep=True, mix=True)
+        self.assertEqual({c['name'] for c in plain[9:]}, {'built'})
+        own = cases([filed, built], sweep=True, mix=True, preload=True)[9:]
+        # After every record's runs, the loaded synth's standard run only: its file has no sweep.
+        runs = [c for c in own if c['source'] == 'sdk']
+        self.assertEqual(runs[-1], dict(name='filed', engine=77, source='sdk', kind='synth',
+                                        benchmark='opxy-synth-c8-v1', metric=5, loaded=True))
+        self.assertEqual([c['name'] for c in runs[:-1]], ['built'] * (len(runs) - 1))
+        # The mix plays it after the built-in synths: each alone, then both, the loaded one marked.
+        mixed = own[len(runs):]
+        self.assertTrue(all(c['source'] == 'mix' and c['benchmark'] == MIX for c in mixed))
+        self.assertEqual([case_key(c) for c in mixed], ['mixed: built', 'mixed: filed', 'mixed: built+filed'])
+        self.assertEqual(mixed[2]['mix'], [dict(name='built', metric=10), dict(name='filed', metric=11, loaded=True)])
+        # Loaded synths follow the bytewise ID order the runtime gives their slots.
+        later = replace(filed, id='later', identity=dict(engine=78, page=93), loadable=2)
+        self.assertEqual([m.id for m in mix_synths([later, built, filed], preload=True)], ['built', 'filed', 'later'])
+        self.assertEqual([c['name'] for c in cases([later, filed], preload=True)[9:]], ['filed', 'later'])
+
+    def test_the_readout_marks_a_loaded_run_and_the_mix_lists_it_beside_built_in(self):
+        from tools.benchmark import readout, results_of
+        synth = fixture('probesynth')
+        built = replace(synth, id='built', identity=dict(engine=46, page=91))
+        filed = replace(synth, id='filed', identity=dict(engine=77, page=92), loadable=1)
+        expected = cases([built, filed], mix=True, preload=True)
+        def frame(averages):
+            return dict(command=0x94, route=0x12, payload_hex=b''.join(
+                struct.pack('>HHH', 2 * averages.get(i, 1000), averages.get(i, 1000), 1451) for i in range(20)).hex())
+        frames = ([frame({}) for _ in expected[:-3]] +
+                  [frame({3: 2000, 10: 2000}), frame({3: 4000, 10: 4000}), frame({3: 6600, 10: 2200, 11: 4400})])
+        decoded = decode(dict(complete=True, errors=[], frames=frames), expected)
+        engines = [item for item in decoded if item['machine'].get('kind') != 'mix']
+        self.assertIn('| filed | whole voice, loaded | midpoint (stock) | 1.526% | 3.052% |', '\n'.join(readout(engines)))
+        results, lines = results_of(decoded, dict(firmware_sha256='c' * 64))
+        together = results['mixes'][2]
+        self.assertEqual(together['members'], ['built', 'filed'])
+        self.assertEqual(together['change_percent'], {'built': 10.0, 'filed': 10.0})
+        self.assertIn('| | filed | 6.714% | 13.428% | 6.104% | +10.0% |', '\n'.join(lines))
+
+    def test_placement_reads_the_compile_report_and_the_gui_log(self):
+        from tooling.benchmark import loaded_addresses, placement_lines
+        log = ('index slots=3 (gui)\n'
+               'gui slot 0 bloom engine=207 page=104 ms=9 name=bloom bytes=1 parameters=4 display=generic reason=no-part '
+               'audio-at=00a40000 audio-bytes=81920 screen=1 registered=1\n'
+               'gui slot 1 macroosc engine=40 page=41 ms=4 name=macroosc bytes=1 parameters=8 display=part reason=ok '
+               'at=8c100000 heap=1 part=1 imports=1 veneers=0 audio-at=00a54000 audio-bytes=20480 screen=1 registered=1\n'
+               'gui slot 2 sift engine=41 page=42 ms=1 failed reason=17 shows=sift: does not fit in memory '
+               'display=generic reason=failed screen=1 registered=1\n')
+        self.assertEqual(loaded_addresses(log), {'bloom': ['0x00a40000'], 'macroosc': ['0x00a54000']})
+        report = dict(benchmark_placement={
+            'fm2op': dict(placement='built in', factory=dict(address='0x00a01000', bytes=40),
+                          render=dict(address='0x00a01100', bytes=300)),
+            'bloom': dict(placement='loaded', slot=0, used_bytes=81920, image_bytes=70000, align=32)})
+        self.assertEqual(placement_lines(report, log),
+                         ['fm2op: built in, factory at 0x00a01000 (40 bytes), render at 0x00a01100 (300 bytes)',
+                          'bloom: loaded, slot 0, 81920 bytes placed, at 0x00a40000'])
+        self.assertIn('at the address in its GUI loader log', placement_lines(report)[1])
+        self.assertEqual(placement_lines({}), [])
+
     def test_a_profiling_builds_mixed_workload_comes_last_and_leaves_the_rest_alone(self):
         from tooling.benchmark import MIX, MIX_SYNTHS, case_key, case_label, mix_groups
         synth = fixture('probesynth')

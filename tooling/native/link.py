@@ -3,18 +3,18 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
-from .. import full_memory, l2_loader, object_cache, records, rom_float, runtime
+from .. import full_memory, l2_loader, loadable, object_cache, records, rom_float, runtime
 from ..firmware import active_services
 from ..formats import require
 from ..memory import EXPANDED_SCRIPT, FULL, FULL_SCRIPT, STANDARD, linker_text, memory_of
 from ..pipeline import NO_WINDOW, ROOT, config, execute, read
 from .objects import memory_by_owner, memory_summary, module_bytes, normalize_object, selected_members
 from .services import (
-    absent_extension_symbols, absent_numbers, data_symbols, selection_variants, service_fallbacks,
+    absent_extension_symbols, absent_numbers, data_symbols, number_suffixes, selection_variants, service_fallbacks,
     stock_imports, stock_symbols
 )
 from .settings import LINKER, extensions_of, subset
-from .units import master_shared, plan
+from .units import base_plan, built_in, has_loader, master_shared
 
 
 def records_object(directory, tools, machines):
@@ -24,9 +24,24 @@ def records_object(directory, tools, machines):
     directory = Path(directory)
     source = (directory / records.OBJECT).with_suffix('.s')
     source.parent.mkdir(exist_ok=True)
-    source.write_text(records.assembly(machines), encoding='utf-8', newline='\n')
+    source.write_text(records.assembly(built_in(machines), has_loader(machines)), encoding='utf-8', newline='\n')
     execute([tools['as'], '-mcpu=bf707', '-o', directory / records.OBJECT, source])
     obj = directory / records.OBJECT
+    obj.write_bytes(normalize_object(read(obj)))
+
+
+def loadable_records_object(directory, tools, profile, machines, services):
+    """The selection's loader records object (loadable.RECORDS_OBJECT, tooling/loadable.py), assembled
+    into `directory` with the pinned assembler."""
+    from . import execute
+    directory = Path(directory)
+    source = (directory / loadable.RECORDS_OBJECT).with_suffix('.s')
+    source.parent.mkdir(exist_ok=True)
+    source.write_text(loadable.records_assembly(
+        machines, services=services, l2=l2_loader.SERVICE in services, rules=profile['identities']),
+        encoding='utf-8', newline='\n')
+    execute([tools['as'], '-mcpu=bf707', '-o', directory / loadable.RECORDS_OBJECT, source])
+    obj = directory / loadable.RECORDS_OBJECT
     obj.write_bytes(normalize_object(read(obj)))
 
 
@@ -77,6 +92,8 @@ def link(directory, tools, profile, definitions, machines, selected, name='modul
     # included) call into but this selection doesn't link, as the builder resolves them.
     used = active_services(profile, service_users(chosen))
     services = active_services(profile, service_users(machines))
+    if 'loadable' in used:
+        loadable_records_object(directory, tools, profile, chosen, used)
     variants = selection_variants(services, used)
     for service, fallbacks in service_fallbacks(services, master_shared(machines)).items():
         if service not in used:
@@ -84,11 +101,15 @@ def link(directory, tools, profile, definitions, machines, selected, name='modul
     # The data symbols SDK code names stock data through (data_symbols): every link defines them, at stock's
     # addresses or where fast_memory moves them.
     definitions = {**definitions, **absent_numbers(absent), **data_symbols(profile, used)}
+    # A loadable machine is numbered by the device's index, never by the base.
+    numbered = {m.prefix + suffix for m in machines if loadable.loaded(m) for suffix in number_suffixes(m.kind)}
+    definitions = {k: v for k, v in definitions.items() if k not in numbered}
     # The l2_loader capability's records are the module's last initialised data (tooling/l2_loader.py): their object
     # is the link's last, so nothing of code or constant data moves when they grow.
     loader = [l2_loader.RECORDS_OBJECT] if l2_loader.SERVICE in used else []
-    units = [(variants.get(obj, obj), step) for obj, _machine, step in plan(chosen, profile)]
-    link_inputs = [*(obj for obj, _ in units), records.OBJECT,
+    loadable_records = [loadable.RECORDS_OBJECT] if 'loadable' in used else []
+    units = [(variants.get(obj, obj), step) for obj, _machine, step in base_plan(chosen, profile)]
+    link_inputs = [*(obj for obj, _ in units), records.OBJECT, *loadable_records,
                    *(runtime.object_name(member) for member in runtime_members), *loader]
     # Only platform units and generated adapters need stock addresses. Leave missing inputs to ld.
     imports = set()
@@ -140,15 +161,21 @@ def linked_machines(directory, tools, profile, machines, definitions, runtime_me
     overflow = link(directory, tools, profile, definitions, machines, machines, runtime_members=runtime_members)
     if overflow is None:
         return machines
-    core = [m for m in machines if m.id in OFFICIAL]
+    # A loadable machine is linked apart, never dropped.
+    core = [m for m in machines if m.id in OFFICIAL or loadable.loaded(m)]
     require(core and (len(core) < len(machines) or extensions_of(machines)),
             'Machines exceed the shared module memory, ' + overflow)
     for m in machines:
         if m not in core:
-            alone = link(directory, tools, profile, definitions, machines, [m], FIT, runtime_members, ())
+            # Beside the loaded machines: shared units (startup's included) call their runtime.
+            alone = link(directory, tools, profile, definitions, machines,
+                         [x for x in machines if x is m or loadable.loaded(x)], FIT, runtime_members, ())
             require(alone is None, f'{m.id} exceeds the shared module memory on its own, ' + str(alone))
     for e in extensions_of(machines):
-        beside = link(directory, tools, profile, definitions, machines, core, FIT, runtime_members, (e,))
+        beside_machines = core
+        if e.sample_studio and not any(m.kind in ('sample', 'drum') for m in core):
+            beside_machines = core + [m for m in machines if m.kind in ('sample', 'drum')][:1]
+        beside = link(directory, tools, profile, definitions, machines, beside_machines, FIT, runtime_members, (e,))
         require(beside is None, f'The {e.id} extension does not fit beside the official machines, ' + str(beside))
     for leftover in ('fit.elf', 'fit.map'):
         (directory / leftover).unlink(missing_ok=True)

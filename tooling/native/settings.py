@@ -92,16 +92,18 @@ def subset(machines, chosen, chosen_extensions=None):
                       collection_inputs(machines))
 
 
-def configuration(entries=None, layout=None, memory=STANDARD, late=False):
+def configuration(entries=None, layout=None, memory=STANDARD, late=False, loader_base=False):
     """The profile for the chosen memory (memory.memory_profile), the collection's machines
     numbered by the layout (a Collection, carrying its extensions), and their link-time IDs.
     Entries are machines.read_collection's. `late`: a hardware-profiling package's late-block
-    counter (the late_blocks service), which the manifest records."""
+    counter (the late_blocks service), which the manifest records. `loader_base`: include the
+    startup loader (docs/loadable.md) even when the collection names no machine to load."""
     from . import (
-        CPU_EXTENSION, LATE_BLOCKS, active_services, check_unit_sources, service_users,
+        CPU_EXTENSION, LATE_BLOCKS, LOADABLE_BASE, active_services, check_unit_sources, service_users,
         shipped_hot_code_plan
     )
     require(type(late) is bool, 'Late blocks must be a boolean')
+    require(type(loader_base) is bool, 'Loader base must be a boolean')
     profile = config()
     knowledge.check_profile(include_docs=False)
     stock_tables.check_profile(profile)
@@ -115,10 +117,11 @@ def configuration(entries=None, layout=None, memory=STANDARD, late=False):
     check_unit_sources()
     require([p['kind'] for p in profile['patches']].count('startup') == 1, 'Expected one startup label edit')
     from .. import local_platform
-    machines = Collection(collection(entries, layout), extensions.check_collection(
+    machines = Collection(collection(entries, layout, allow_empty=loader_base), extensions.check_collection(
         [extensions.extension_at(e['extension']) for e in entries or () if 'extension' in e] + local_platform.subscribers()),
         {**{key: e[key] for e in entries or () for key in COLLECTION_INPUTS if key in e},
-         **({LATE_BLOCKS: True} if late else {})})
+         **({LATE_BLOCKS: True} if late else {}),
+         **({LOADABLE_BASE: True} if loader_base else {})})
     extensions.check_coverage(profile, machines.extensions)
     # The deprecated idle's send hook (SendFx.cpp) reads stock data fast_memory moves at its stock addresses.
     require(not {'idle', data_moves.SERVICE} <= {c for e in machines.extensions for c in e.capabilities},
