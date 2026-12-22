@@ -29,6 +29,17 @@ def changed_lines(before, after):
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
 
 
+def chord_storage_layout():
+    """Read the actual Maestro layout even with documentation between declarations."""
+    source = (PLATFORM / 'player/Players.cpp').read_text(encoding='utf-8')
+    code = re.sub(r'/\*.*?\*/|//[^\n]*', ' ', source, flags=re.S)
+    layout = re.search(r'\bkRecords\s*=\s*(0x[0-9a-f]+)\s*,\s*kHeld\s*=\s*(0x[0-9a-f]+)\s*,'
+                       r'\s*kMaxHeld\s*=\s*(\d+)\s*;', code)
+    if layout is None:
+        raise AssertionError('Cannot read kRecords, kHeld and kMaxHeld in Players.cpp')
+    return tuple(int(value, 0) for value in layout.groups())
+
+
 def vtable():
     """The template's method table as a player declaring none of the lifecycle options (SDK 1.38)
     has it: +0x0c and +0x2c are macros, whose last definitions (the #else branches) are its."""
@@ -74,6 +85,10 @@ class PlayerNativeLink(unittest.TestCase):
 
 
 class PlayerContracts(unittest.TestCase):
+    def test_chord_array_ends_at_held_count_without_stock_firmware(self):
+        records, held, limit = chord_storage_layout()
+        self.assertEqual(records + limit * 72, held)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -2525,9 +2540,7 @@ class StockPlayer(unittest.TestCase):
         from tooling.formats import sha
         data = Path(os.environ['OPXY_TEST_STOCK_OS']).read_bytes()
         self.assertEqual(sha(data), config()['stock_sha256'])
-        records, held, limit = (int(value, 0) for value in re.search(
-            r'kRecords = (0x[0-9a-f]+), kHeld = (0x[0-9a-f]+), kMaxHeld = (\d+)',
-            (PLATFORM / 'player/Players.cpp').read_text(encoding='utf-8')).groups())
+        records, held, limit = chord_storage_layout()
         self.assertEqual(held - records, limit * 72)
 
         def instruction(address, opcode, immediate):
