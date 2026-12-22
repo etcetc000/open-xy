@@ -1,0 +1,6 @@
+        // The idle cut: the engine's own output, before any gain, against the hit's
+        // peak; once it may go it fades out as a choked voice does.
+        if (kSettles && !slot->fade &&
+            opxy::platform::idle_cut::follow(slot->follow, opxy::platform::idle_cut::peak(output, opxy::block_frames),
+                                             sdk_settles::query(slot->voice, shared), IdleLinks<kSettles>::floor()))
+            slot->fade = kChokeFrames;

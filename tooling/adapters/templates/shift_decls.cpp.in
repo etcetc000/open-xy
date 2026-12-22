@@ -1,0 +1,11 @@
+static const opxy::u8 kShiftChoices[{count}] = {{{choices}}};
+static void shift_words(opxy::u32 slot, const opxy::i32* parameters, opxy::i32* words) {{
+    namespace row = opxy::platform::shift_row;
+    for (opxy::u32 i = 0; i < 8; ++i) words[i] = parameters[i];
+    const opxy::i32 packed = slot == 14 || slot == 15
+        ? static_cast<opxy::i32>(opxy::platform::word(row::kAudioWords + slot * row::kTrackBytes + row::kWord * 4)) : 0;
+    opxy::u32 fields[{count}];
+    row::decode(packed, kShiftChoices, {count}, fields);
+    for (opxy::u32 i = 0; i < row::kControls; ++i)
+        words[8 + i] = i < {count} ? row::midpoint(fields[i], kShiftChoices[i]) : 0;
+}}

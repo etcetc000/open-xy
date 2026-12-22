@@ -4,7 +4,7 @@
 #define OPXY_SCREEN_KIT 1
 #endif
 // Exercise the actual native renderer's activation/reset/cache boundary.
-#include <screen_drawing.hpp>
+#include <ScreenDrawing.hpp>
 #include <cstdio>
 #include <cstdlib>
 #define require(value) do { if (!(value)) { std::fprintf(stderr, "line %d\n", __LINE__); std::abort(); } } while (0)

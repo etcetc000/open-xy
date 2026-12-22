@@ -1,5 +1,5 @@
-// The track instrument (track_instrument.cpp, linked with the track_instrument service) over
-// the SDK's own drum-kit registry (drum_machines.cpp, with the callbacks the build generates for
+// The track instrument (TrackInstrument.cpp, linked with the track_instrument service) over
+// the SDK's own drum-kit registry (DrumMachines.cpp, with the callbacks the build generates for
 // four fixture kits: tests/fixtures/machines/probekit16, probekit21, probekit23, probekit25),
 // compiled as a player declaring resources.trackInstrument compiles its own units. Stock's
 // drum predicate (8d5b79f0) is modelled as the drums service's hook leaves it: the engine
@@ -10,9 +10,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include "players.hpp"
-#include "screen_order.hpp"
-#include "drum_machines.hpp"
+#include "Players.hpp"
+#include "ScreenOrder.hpp"
+#include "DrumMachines.hpp"
 #define require(x) do { if (!(x)) { std::fprintf(stderr, "line %d\n", __LINE__); std::abort(); } } while (0)
 using namespace opxy;
 u32 fake_track = 0;

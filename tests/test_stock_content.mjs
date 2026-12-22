@@ -15,7 +15,7 @@ const refused = (stock, folder = false) =>
 async function fixture(...machines) {
   const text = '{"engine_types":[{"type":"stock"}\n],"fx_types":[],"seq_types":[]}';
   const catalog = new TextEncoder().encode(text);
-  const screenTemplate = read('sdk/platform/opxy-1.2.1/screen.svg');
+  const screenTemplate = read('sdk/platform/opxy-1.2.1/display/screen.svg');
   const kit = {machines, screenTemplate, extensions:[], profile:{stock_catalog_sha256:await sha256(catalog),
     screen_template_sha256:await sha256(new TextEncoder().encode(screenTemplate)),
     stock_catalog_inserts:{engine_types:text.indexOf('\n]'), fx_types:text.indexOf('],"seq_types"'), seq_types:text.lastIndexOf(']')},

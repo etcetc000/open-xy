@@ -1,12 +1,12 @@
 // Host boundary double for players' pattern loops (SDK 1.44): the real player_loops service
-// (player_loops.cpp), the song position on a host word, stock's lock pass as a recorder, and
+// (PlayerLoops.cpp), the song position on a host word, stock's lock pass as a recorder, and
 // two players: alpha tells loops, beta does not. Prints, for each sequenced note it plays
 // through the service's hook entry, "<track>:<position>:<ticks>" and then "loop:<track>"
 // whenever the service called alpha's loop on that track for a new pass, "start:<track>" for
 // a transport start.
 #include <cstdio>
 #include <cstdlib>
-#include <player_loops.cpp>
+#include <PlayerLoops.cpp>
 
 using opxy::platform::Address;
 using opxy::u32;

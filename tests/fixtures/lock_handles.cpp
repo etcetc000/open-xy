@@ -1,19 +1,19 @@
-// Step-lock handles (lock_handles.cpp, lock_pool.hpp) inside a host model of stock
+// Step-lock handles (LockHandles.cpp, LockPool.hpp) inside a host model of stock
 // 1.2.1's lock data: two project buffers of stock's pattern layout, the step and
 // pattern clipboards, the recorder's snapshot and the GUI's live words, with stock's
 // lock writer (8d586f40), union (8d5843ec), current pattern (8d586014), held step and
 // lock pass (8d5936c0) as traced. Stock's step operations are replayed as the traced
 // code moves a step's row: its 42 values (0x54 bytes) and its 64-bit mask together.
-// The real project companion (project_companion.cpp) writes and reads open-xy.locks
+// The real project companion (ProjectCompanion.cpp) writes and reads open-xy.locks
 // through stock's save and deserialize, modelled as a disk image of the project.
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
-#include <project_companion.cpp>
+#include <ProjectCompanion.cpp>
 #include "project_master.hpp"
-#include "lock_handles.hpp"
+#include "LockHandles.hpp"
 
 extern "C" opxy::u32 sdk_project_kept(void*) { return 0; }
 extern "C" void sdk_project_loaded(const char*) {}
@@ -688,6 +688,6 @@ full:
 extern "C" void sdk_machine_tables() __asm__("sdk_machine_tables");
 void sdk_machine_tables() {}
 
-// lock_handles.cpp's step entry tells players' pattern loops after its pass (player_loops.cpp);
+// LockHandles.cpp's step entry tells players' pattern loops after its pass (PlayerLoops.cpp);
 // none here.
 extern "C" void sdk_player_loop_note(opxy::u32, opxy::u32) {}

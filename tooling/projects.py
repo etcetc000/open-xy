@@ -41,14 +41,14 @@ PLAYER_STATE_BYTES = 1024
 AUX_KEYS = {str(i) for i in range(16)}
 # owner.name: the owner is a GitHub user or organisation, lowercased; `open-xy` is the SDK's.
 SECTION_NAME = re.compile(r'[a-z0-9][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)+')
-# The machine IDs a companion may list, the firmware reader's rule (project_companion.cpp
+# The machine IDs a companion may list, the firmware reader's rule (ProjectCompanion.cpp
 # machine_name): a lowercase letter, then lowercase letters, digits or _, at most 15.
 MACHINE_ID = re.compile(r'[a-z][a-z0-9_]{0,14}')
 # Distinct machines one section may list, as many as the firmware reader holds: more
 # than one firmware numbers (test_stock_tables), so it reads every companion it writes.
 MACHINE_LIMIT = 256
 # Engine and effect numbers a pattern can hold registered, the relocated tables' counts
-# (project_companion.cpp kNumbers and kEffectNumbers); others are never mapped.
+# (ProjectCompanion.cpp kNumbers and kEffectNumbers); others are never mapped.
 NUMBERS, EFFECT_NUMBERS = ENGINE_COUNT, EFFECT_COUNT
 # What a listed machine missing here, or a number two listed machines claim, becomes:
 # Prism on an instrument track, no effect on a send.
@@ -63,7 +63,7 @@ def companion_path(project):
 
 # A companion whose players did not fit beside its step locks names its players' part
 # (song@players.oxy: the same envelope, binding the same project, holding open-xy.players) by the
-# part's size and CRC-32 (project_companion.cpp write_part), so a part from another save is never
+# part's size and CRC-32 (ProjectCompanion.cpp write_part), so a part from another save is never
 # read with it; or says "unwritten" when the save could not write it.
 PARTS = 'open-xy.parts'
 PART_NAME = '@players.oxy'
@@ -192,7 +192,7 @@ def aux_kept(document, data):
     section = document['sections'].get(CONTROL)
     if not describes(document, data) or not section or section['version'] > CONTROL_VERSION:
         return {}
-    # As the firmware reads it (track_control_project.cpp): an entry that is not a
+    # As the firmware reads it (TrackControlProject.cpp): an entry that is not a
     # track and pattern index with eight words of base64 is skipped, as are early
     # test builds' per-track entries ("machine", "controls").
     def controls(value):
@@ -213,14 +213,14 @@ def aux_kept(document, data):
     return result
 
 
-# Whole groups of four, '=' only to pad the last (project_companion.cpp Parser::base64).
+# Whole groups of four, '=' only to pad the last (ProjectCompanion.cpp Parser::base64).
 PLAYER_STATE_BASE64 = re.compile(r'(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?')
 
 
 def player_states(document, data, rooms=None, project=None):
     """What each instrument track's note player kept with these project bytes, by track
-    index: (player ID, bytes). As the firmware reads it (project_companion.cpp,
-    player_project.cpp), an entry is kept whole or not at all: a track key "0".."7", a
+    index: (player ID, bytes). As the firmware reads it (ProjectCompanion.cpp,
+    PlayerProject.cpp), an entry is kept whole or not at all: a track key "0".."7", a
     valid machine ID and 1..PLAYER_STATE_BYTES bytes of base64, or up to the room `rooms`
     gives that ID (a player declaring projectStateBytes, SDK 1.44); anything else is skipped,
     never cut short. A newer section version gives nothing. Given the `project` path, players
@@ -278,8 +278,10 @@ def companion(data, layout, previous=None, profile=None, kept=None, aux=None):
     sections = {}
     if previous and describes(previous, data):
         sections = {name: section for name, section in previous['sections'].items() if name != MACHINES}
+    # Match companion_row on the device. Players keep state in their own section.
+    numbers = check_layout_numbers(layout, 'the layout')
     sections[MACHINES] = {'version': MACHINES_VERSION, 'profile': profile or config()['id'],
-                          'machines': check_layout_numbers(layout, 'the layout')}
+                          'machines': {name: row for name, row in numbers.items() if 'player' not in row}}
     if kept or aux:
         sections[CONTROL] = {'version': CONTROL_VERSION}
     if kept:

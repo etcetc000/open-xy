@@ -1,0 +1,9 @@
+extern "C" opxy::u32 @PREFIX@_control_save(opxy::u8*) __asm__("@PREFIX@_control_save");
+extern "C" void @PREFIX@_control_load(const opxy::u8*, opxy::u32) __asm__("@PREFIX@_control_load");
+extern "C" opxy::u32 @PREFIX@_control_save(opxy::u8* data) {
+    const opxy::u32 bytes = @NAMESPACE@::control_save(states[0], data, @SAVEDBYTES@);
+    return bytes <= @SAVEDBYTES@ ? bytes : 0;
+}
+extern "C" void @PREFIX@_control_load(const opxy::u8* data, opxy::u32 bytes) {
+    @NAMESPACE@::control_load(states[0], data, bytes);
+}

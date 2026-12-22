@@ -33,12 +33,13 @@ from .definitions import stock_name
 from . import cpu_measurement, stock_content, track_stage
 from .formats import require
 from .machines import machine_at, relative_path
+from .machines.model import KINDS as MACHINE_KINDS, implementation_kind
 from .pipeline import NO_WINDOW, ROOT
 
 CATALOG = ROOT / 'catalog/machines.json'
 EXTENSION_CATALOG = ROOT / 'catalog/extensions.json'
 # Each catalog file's list and the kinds its entries may have.
-KINDS = {'machines': ('synth', 'drum', 'sample', 'effect', 'player'), 'extensions': ('extension',)}
+KINDS = {'machines': MACHINE_KINDS, 'extensions': ('extension',)}
 # Fetched machine sources: third-party code, never firmware, so it may live in local/.
 CACHE = ROOT / 'local/catalog'
 STATUSES = ('reserved', 'draft', 'published', 'retired')
@@ -88,7 +89,7 @@ def validate(value, listed='machines'):
         if 'cpu' in entry:
             require(listed == 'machines' and entry.get('kind') != 'player', f'{name}: extensions and players carry no audio cpu measurement')
             require('commit' in entry and status != 'reserved', f'{name}: cpu needs a pinned release')
-            cpu_measurement.validate(entry['cpu'], entry.get('kind'))
+            cpu_measurement.validate(entry['cpu'], implementation_kind(entry.get('kind')))
             required = required | {'cpu'}
         if 'keywords' in entry:
             keywords = entry['keywords']
@@ -155,15 +156,37 @@ def audio_changes(entry, previous, allow_carried_cpu=False):
     # Carrying a record over takes the record exactly as it was, evidence link included.
     carried = allow_carried_cpu and entry['cpu'] == earlier
     # Fresh measurements include peaks and synth control sweeps; unchanged records may predate them.
-    cpu_measurement.validate(entry['cpu'], entry['kind'], legacy=unchanged)
+    cpu_measurement.validate(entry['cpu'], implementation_kind(entry['kind']), legacy=unchanged)
     require(carried or entry['cpu']['commit'] == entry['commit'],
             f"{entry['id']}: cpu must measure the pinned commit; remeasure when updating "
             "(a catalog maintainer can approve keeping the previous measurement)")
 
 
-def changes(before, after, allow_carried_cpu=False):
-    """An updated catalog keeps every machine it held, with its kind, and only moves a
-    status forward. A catalog maintainer may let an update keep its previous cpu record.
+def controller_transition(old, new, cache):
+    """Check both pinned sources before allowing an existing Aux synth to change its role."""
+    if not (old['kind'] == 'synth' and new['kind'] == 'controller'
+            and old['status'] == new['status'] == 'published'
+            and old['commit'] != new['commit'] and old['repository'] == new['repository']
+            and old['maintainer'] == new['maintainer']):
+        return False
+    first, second = fetch(old, cache), fetch(new, cache)
+    left, right = first.definition, second.definition
+    a = left['resources'].get('trackControl', {})
+    b = right['resources'].get('trackControl', {})
+    if not (first.sdk[0] == 1 and second.sdk[0] == 2 and first.id == second.id == old['id']
+            and first.identity == second.identity and a.get('aux')
+            and a['aux'] == b.get('aux') and a.get('savedBytes') == b.get('savedBytes')):
+        return False
+    for group in ('parameters', 'shift'):
+        x, y = left.get(group, ()), right.get(group, ())
+        if len(x) != len(y) or control_changes(x, y)[0]:
+            return False
+    return True
+
+
+def changes(before, after, allow_carried_cpu=False, *, cache=CACHE):
+    """An update keeps every ID and only moves a status forward. Only compatible
+    Aux synths can change kind. A catalog maintainer may let an update keep its previous cpu record.
     A new or updated machine lists at least one keyword."""
     current = {e['id']: e for e in after}
     previous = {e['id']: e for e in before}
@@ -181,7 +204,8 @@ def changes(before, after, allow_carried_cpu=False):
         name = entry['id']
         require(name in current, f'{name}: catalog entries are never removed; retire the machine instead')
         now = current[name]
-        require(now['kind'] == entry['kind'], f'{name}: a published ID keeps its kind; release a new machine instead')
+        require(now['kind'] == entry['kind'] or controller_transition(entry, now, cache),
+                f'{name}: a published ID keeps its kind. Only a compatible Aux synth can migrate to controller.')
         # A new repository or maintainer is a handover, which a maintainer of the
         # catalog approves on its own, never as part of an update.
         for key in ('repository', 'maintainer'):
@@ -206,7 +230,14 @@ def control_changes(before, after):
             else:
                 changed.append(f'{name}: removed')
             continue
-        if new['mapping'] != old['mapping']:
+        if bool(old.get('absent')) != bool(new.get('absent')):
+            changed.append(f'{name}: slot availability changed')
+        if 'savedChoices' in old and 'savedChoices' in new:
+            if old['savedChoices'] != new['savedChoices']:
+                changed.append(f'{name}: saved choice IDs changed')
+            elif old['mapping']['labels'] != new['mapping']['labels']:
+                notes.append(f'{name}: choice labels changed')
+        elif new['mapping'] != old['mapping']:
             changed.append(f"{name}: mapping changed from {json.dumps(old['mapping'])} to {json.dumps(new['mapping'])}")
         if new.get('control') != old.get('control'):
             changed.append(f"{name}: control position changed from {old.get('control')} to {new.get('control')}")
@@ -228,8 +259,11 @@ def release_controls(before, after, cache=CACHE, allow=False):
         if (entry['kind'] == 'extension' or entry['status'] != 'published' or old is None or
                 old['commit'] == entry['commit']):
             continue
-        changed, notes = control_changes(fetch(old, cache).definition['parameters'],
-                                         fetch(entry, cache).definition['parameters'])
+        source, target = fetch(old, cache).definition, fetch(entry, cache).definition
+        changed, notes = control_changes(source['parameters'], target['parameters'])
+        shift, info = control_changes(source.get('shift', []), target.get('shift', []))
+        changed.extend('Shift ' + line for line in shift)
+        notes.extend('Shift ' + line for line in info)
         release = f"{entry['id']} {old['tag']} -> {entry['tag']}"
         report += [f'{release}: {line}' for line in changed + notes]
         refused += [f'{release}: {line}' for line in changed]
@@ -249,7 +283,7 @@ def stage_records(before, after, cache=CACHE):
     previous = {e['id']: e for e in before}
     for entry in after:
         cpu = entry.get('cpu')
-        if entry.get('kind') != 'synth' or not isinstance(cpu, dict) or 'commit' not in entry:
+        if implementation_kind(entry.get('kind')) != 'synth' or not isinstance(cpu, dict) or 'commit' not in entry:
             continue
         old = previous.get(entry['id'], {})
         moved = entry['commit'] != old.get('commit')
@@ -577,32 +611,38 @@ def fetched(entry, cache, repositories):
         require(e.id == entry['id'], f"{entry['id']}: the extension at the pinned commit differs from its catalog entry")
         return e
     m = machine_at(folder / entry['path'])
-    require(m.id == entry['id'] and m.kind == entry['kind'],
+    require(m.id == entry['id'] and m.manifest_kind == entry['kind'],
             f"{entry['id']}: the machine at the pinned commit differs from its catalog entry")
     return m
 
 
-def fetch_all(entries, cache=CACHE, repositories=None, tags=False, jobs=FETCH_JOBS):
+def fetch_all(entries, cache=CACHE, repositories=None, tags=False, jobs=FETCH_JOBS, keep_going=False):
     """fetch() of each entry, in their order; with `tags`, first confirms each release tag still names its commit
     (one ls-remote per repository). Repositories are read side by side, each one's entries one after another;
-    the first failure in entry order is raised once all have run, so the message does not depend on timing."""
+    the first failure in entry order is raised once all have run. With keep_going each failed entry returns
+    its exception in place of its folder, and later entries in that repository are checked too."""
     groups = {}
     for index, entry in enumerate(entries):
         groups.setdefault(entry['repository'], []).append(index)
 
     def repository(indexes):
-        results, i = {}, indexes[0]
-        try:
-            if tags:
-                named = tag_commits(entries[i]['repository'], sorted({entries[j]['tag'] for j in indexes}))
-            for i in indexes:
-                entry = entries[i]
+        results = {}
+        if tags:
+            try:
+                named = tag_commits(entries[indexes[0]]['repository'], sorted({entries[j]['tag'] for j in indexes}))
+            except Exception as error:
+                return dict.fromkeys(indexes, error)
+        for i in indexes:
+            entry = entries[i]
+            try:
                 if tags:
                     require(named[entry['tag']] == entry['commit'],
                             f"{entry['id']}: tag {entry['tag']} no longer names the catalog's commit")
                 results[i] = fetch(entry, cache, repositories)
-        except Exception as error:  # every failure, so the first in entry order is the one raised
-            results[i] = error
+            except Exception as error:
+                results[i] = error
+                if not keep_going:
+                    break
         return results
 
     found = {}
@@ -610,7 +650,7 @@ def fetch_all(entries, cache=CACHE, repositories=None, tags=False, jobs=FETCH_JO
         for results in pool.map(repository, groups.values()):
             found.update(results)
     failed = [found[i] for i in sorted(found) if isinstance(found[i], BaseException)]
-    if failed:
+    if failed and not keep_going:
         raise failed[0]
     return [found[i] for i in range(len(entries))]
 
@@ -711,12 +751,15 @@ def main(argv=None):
                          help='keep each catalog repository in this folder between fetches and take a pinned commit '
                               f'over the network only when it lacks it (default: ${REPOSITORIES_VARIABLE}, else none)')
     testing.add_argument('--cxx', default='clang++', help='Clang++ with wasm32/wasm-ld, for synth previews')
-    testing.add_argument('--host-cxx', default='c++', help="host C++11 compiler for each machine's tests")
+    testing.add_argument('--host-cxx', default='c++', help="host C++17 compiler for each machine's tests")
     testing.add_argument('--changed-from', metavar='REVISION',
                          help='test only the entries that differ from the catalog at this git revision '
                               '(every entry is still fetched and in the collection)')
     testing.add_argument('--jobs', type=int, default=1, help='folders checked at once (default: 1)')
     testing.add_argument('--no-cpu', action='store_true', help='skip the CPU estimates')
+    testing.add_argument('--keep-going', action='store_true',
+                         help='test every entry even after one fails, then fail if any did (the catalog canary)')
+    testing.add_argument('--report', type=Path, help="write each entry's result to this JSON file")
     args = parser.parse_args(argv)
     try:
         catalogs = (('machines', CATALOG, load()), ('extensions', EXTENSION_CATALOG, load_extensions()))
@@ -724,7 +767,7 @@ def main(argv=None):
             for listed, path, entries in catalogs:
                 if args.base:
                     before = base_entries(args.base, listed, path)
-                    changes(before, entries, args.allow_carried_cpu)
+                    changes(before, entries, args.allow_carried_cpu, cache=args.cache)
                     # A moved release is fetched at both commits to compare its controls.
                     if listed == 'machines':
                         for line in release_controls(before, entries, args.cache, args.allow_control_changes):
@@ -744,22 +787,29 @@ def main(argv=None):
                 print(f'PASS: {len(entries)} {listed[:-1]} entr{"y" if len(entries) == 1 else "ies"}; '
                       'IDs are unique.')
             return 0
-        found, tested = {}, {}
+        found, tested, failures = {}, {}, []
+        keep_going = args.command == 'test' and args.keep_going
         for listed, path, entries in catalogs:
             found[listed], tested[listed] = [], []
             earlier = ({e['id']: e for e in base_entries(args.changed_from, listed, path)}
                        if getattr(args, 'changed_from', None) else {})
             published = [e for e in entries if e['status'] == 'published']
-            for entry, fetched in zip(published, fetch_all(published, args.cache, args.repositories, args.tags)):
+            folders = fetch_all(published, args.cache, args.repositories, args.tags, keep_going=keep_going)
+            for entry, fetched in zip(published, folders):
+                if isinstance(fetched, Exception):
+                    failures.append(dict(kind=listed[:-1], id=entry['id'], root=entry['path'], status='fail',
+                                         error=f"{entry['id']}: {fetched}"))
+                    continue
                 found[listed].append(fetched.root)
                 # An entry whose keywords alone changed builds as before, so it needs no test of its own.
                 if not earlier or release_fields(earlier.get(entry['id'])) != release_fields(entry):
                     tested[listed].append(fetched.root)
                 print(f"Fetched {fetched.id} {entry['tag']} ({entry['commit'][:12]}): {fetched.root}")
         # Every published machine and extension, in catalog order: a collection for any build command.
-        collection = write_collection(args.cache, found['machines'], found['extensions'])
-        print(f'Collection: {collection} (pass it to build, compile or kit with --collection)')
-        if args.prune:
+        if not failures:
+            collection = write_collection(args.cache, found['machines'], found['extensions'])
+            print(f'Collection: {collection} (pass it to build, compile or kit with --collection)')
+        if args.prune and not failures:
             for name in prune(args.cache, [f for folders in found.values() for f in folders]):
                 print(f'Removed {name}: the catalog no longer pins it')
         if args.command != 'test':
@@ -768,12 +818,14 @@ def main(argv=None):
             # For a change to the catalog alone: the other entries passed against this same SDK.
             print(f"Testing {len(tested['machines'])} machine and {len(tested['extensions'])} extension "
                   f'entries that differ from {args.changed_from}')
-        if tested['machines'] or tested['extensions']:
+        if tested['machines'] or tested['extensions'] or failures:
             from .machine_test import main as test
             return test([*(f'--machine={folder}' for folder in tested['machines']),
                          *(f'--extension={folder}' for folder in tested['extensions']),
                          '--cxx', args.cxx, '--host-cxx', args.host_cxx, '--jobs', str(args.jobs),
-                         *(['--no-cpu'] if args.no_cpu else [])])
+                         *(['--no-cpu'] if args.no_cpu else []),
+                         *(['--keep-going'] if args.keep_going else []),
+                         *(['--report', str(args.report)] if args.report else [])], fetch_failures=failures)
         return 0
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         print('FAIL: ' + str(error), file=sys.stderr)
