@@ -1,13 +1,13 @@
 // The runtime and the 1.2.1 adapter end to end, with stock doubles at their mapped
 // addresses and the SDK's probe extension (tests/fixtures/extension_probe) subscribed.
-#include <extension_runtime.cpp>
+#include <ExtensionRuntime.cpp>
 #include <extension_probe.cpp>
 #include <extension_collection.cpp>
-#include <extension_stock.cpp>
-#include <input_monitor_stock.cpp>
+#include <ExtensionStock.cpp>
+#include <InputMonitorStock.cpp>
 opxy::u32 sdk_live_input_option_bits() { return 0; }
 // A selection without the bend_keys capability resolves the router's two bend calls to
-// kit_absent (tooling/native.py service_fallbacks): 0 is "not taken" and "no tick".
+// kit_absent (tooling.native.service_fallbacks): 0 is "not taken" and "no tick".
 extern "C" int sdk_bend_latch_take(const opxy::u32*) { return 0; }
 extern "C" int sdk_bend_latch_tick() { return 0; }
 

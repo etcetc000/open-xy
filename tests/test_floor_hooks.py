@@ -1,6 +1,7 @@
 """Stock work every block pays, done exactly with less: the LFO evaluator's pass check
 without its two DDR calls (sdk_lfo_pass) and the tape track while the tape is silent
 (sdk_tape_play, sdk_tape_tail), all in floor_hooks.s."""
+from tooling import platform_files
 import functools
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ from tooling import data_moves, native
 from tooling.formats import ldr
 from tooling.pipeline import config
 from test_divide import blackfin_compiler
+from tooling.language import DEVICE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
@@ -62,7 +64,7 @@ def stock_bytes(regions, address, count):
 
 class FloorHooks(unittest.TestCase):
     def test_block_trims_jumps_to_the_three_hooks(self):
-        source = (PLATFORM / 'floor_hooks.s').read_text()
+        source = (PLATFORM / 'runtime/floor_hooks.s').read_text()
         for symbol, (address, length, before, backs) in HOOKS.items():
             found = [p for p in config()['patches'] if p.get('symbol') == symbol]
             self.assertEqual(len(found), 1, symbol)
@@ -114,7 +116,7 @@ def run_simulator(stock_os, out=None):
     compiler = blackfin_compiler()
     def tool(name):
         return compiler.with_name('bfin-elf-' + name + compiler.suffix)
-    flags = ['-mcpu=bf707', '-O2', '-std=gnu++11', '-ffreestanding', '-fno-exceptions', '-fno-rtti',
+    flags = ['-mcpu=bf707', '-O2', DEVICE_STD, '-ffreestanding', '-fno-exceptions', '-fno-rtti',
              '-fno-threadsafe-statics', '-fno-use-cxa-atexit', '-fno-asynchronous-unwind-tables', '-fno-unwind-tables',
              '-fno-common', '-fno-tree-loop-distribute-patterns', '-fomit-frame-pointer', '-nostdinc++',
              '-ffunction-sections', '-fdata-sections']
@@ -149,14 +151,14 @@ def run_simulator(stock_os, out=None):
             while len(data) % 4:
                 data += b'\0'
             (folder / f'img_{start:08x}.bin').write_bytes(bytes(data))
-        hooks = (PLATFORM / 'floor_hooks.s').read_text()
+        hooks = (PLATFORM / 'runtime/floor_hooks.s').read_text()
         hooks = hooks.replace('    P1 = 0x11a0451c;\n    JUMP (P1);', '    JUMP.L lfo_return;')
         (folder / 'floor_hooks.s').write_text(hooks)
-        run([compiler, *flags, f'-I{SIM}', f'-I{PLATFORM}', '-S', SIM / 'harness.cpp', '-o', 'harness.gs'])
+        run([compiler, *flags, f'-I{SIM}', *platform_files.FLAGS, '-S', SIM / 'harness.cpp', '-o', 'harness.gs'])
         for source, obj in (('harness.gs', 'harness.o'), ('floor_hooks.s', 'hooks.o'), (SIM / 'harness.s', 'glue.o')):
             run([tool('as'), '-mcpu=bf707', '-I', ROOT, source, '-o', obj])
         (folder / 'native.ld').write_text(
-            # The hooks name stock data through the data symbols (stock.hpp): stock's addresses here.
+            # The hooks name stock data through the data symbols (Stock.hpp): stock's addresses here.
             ''.join(f'{name} = {value:#x};\n' for name, value in data_moves.symbols(config(), set()).items()) +
             f'OUTPUT_ARCH(bfin)\nENTRY(_sim_probe)\nSECTIONS {{ .text {MODULE:#x} : {{ *(.text.sim_probe) *(.text*) }} '
             '.rodata : { *(.rodata*) } .data : { *(.data*) } .bss : { __sim_bss_start = .; *(.bss*) *(COMMON) . = ALIGN(4); '

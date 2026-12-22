@@ -1,6 +1,6 @@
 // Exercise selection -> stored Q31 value -> audio destination with the real
 // routing code. Boundary doubles fail if the audio path asks a GUI getter.
-#include "lfo.hpp"
+#include "Lfo.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <initializer_list>

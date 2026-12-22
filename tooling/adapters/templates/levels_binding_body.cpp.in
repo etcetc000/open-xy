@@ -1,0 +1,8 @@
+#if defined(__bfin__)
+#include "OutputLevels.hpp"
+namespace opxy { namespace binding {
+inline void snapshot_levels(DisplayInput& input) { input.levels = platform::output_levels(); }
+}}
+#else
+namespace opxy { namespace binding { inline void snapshot_levels(DisplayInput&) {} }}
+#endif

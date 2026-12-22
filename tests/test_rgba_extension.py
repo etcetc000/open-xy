@@ -1,4 +1,5 @@
 """Opt-in RGBA paint: bounded native records and real WASM/browser flow."""
+from tooling import platform_files
 import copy
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ import unittest
 from tooling import definitions, native, preview
 import test_display_extension as display_fixture
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -53,7 +55,7 @@ class RgbaExtension(unittest.TestCase):
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
     def test_native_palette_bounds_canaries_and_frame_capability(self):
         source = r'''#include <opxy/draw.hpp>
-#include "rgba_palette.hpp"
+#include "RgbaPalette.hpp"
 int main() {
     using namespace opxy; using namespace opxy::screen::rgba_detail;
     u32 records[] = {0xabcdef01u, 1, 1024, 2, 3, 4, 5, 2048, 6, 7, 8, 0x12345678u};
@@ -81,8 +83,8 @@ int main() {
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp); path = folder / 'test.cpp'; path.write_text(source)
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
-            self.run_command([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
-                              '-I'+str(ROOT/'sdk/include'), '-I'+str(ROOT/'sdk/platform/opxy-1.2.1'), path, '-o', binary])
+            self.run_command([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
+                              '-I'+str(ROOT/'sdk/include'), *platform_files.FLAGS, path, '-o', binary])
             self.run_command([binary])
 
     @unittest.skipUnless(shutil.which('clang++') and shutil.which('node'), 'WASM compiler and Node required')

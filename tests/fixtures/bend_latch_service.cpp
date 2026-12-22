@@ -1,16 +1,16 @@
-// Bend mode (sdk/platform/opxy-1.2.1/bend_latch.cpp) against doubles of stock: the Shift
+// Bend mode (sdk/platform/opxy-1.2.1/extension/BendLatch.cpp) against doubles of stock: the Shift
 // double tap counted from Shift's live state, which queued key events it takes while the
 // latch is set, what it tells stock's pitch contact while a taken key is held, and where
 // the message goes.
 //
 // Stock's addresses reach these doubles through host_stock_address: tests/test_bend_latch.py
-// builds this fixture with a stock.hpp whose `at` maps them, as the other host fixtures do.
+// builds this fixture with a Stock.hpp whose `at` maps them, as the other host fixtures do.
 // Prints "ok".
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include "bend_latch.hpp"
-#include "stock.hpp"  // the mapped one: its `at` reaches the doubles below
+#include "BendLatch.hpp"
+#include "Stock.hpp"  // the mapped one: its `at` reaches the doubles below
 
 using opxy::u32;
 using opxy::i32;
@@ -70,7 +70,7 @@ void fake_popup(const char* text, u32 line, u32, u32) {
 }
 
 namespace opxy { namespace platform {
-// stock.hpp's hook: the stock functions this unit uses, as host doubles.
+// Stock.hpp's hook: the stock functions this unit uses, as host doubles.
 Address host_stock_address(Address address) {
     if (address == 0x8d51f184) return reinterpret_cast<Address>(&fake_shift);
     if (address == 0x8d4d6f14) return reinterpret_cast<Address>(&fake_track);

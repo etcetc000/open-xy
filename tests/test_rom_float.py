@@ -4,7 +4,7 @@ single-precision float operations and maths functions served by the chip's boot 
 The build renames the references in that machine's objects to the entries of rom_float.s, which
 jump to the ROM addresses of the profile's boot_rom record. Other machines' objects and every
 build without such a machine are unchanged. The browser preview computes the maths functions
-itself (sdk/host/float_maths.cpp)."""
+itself (sdk/host/FloatMaths.cpp)."""
 import base64
 import copy
 import json
@@ -28,6 +28,7 @@ from machine_fixtures import FOLDER, fixture
 from test_native_stack import BASE, SYMBOLS, MACHINE, disassembly, image
 from test_sample_services import HOST_CXX
 from test_service_links import TOOLS, run, symbols
+from tooling.language import PORTABLE_STD
 
 HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
 HAS_TOOLS = (TOOLS / ('bfin-elf-g++' + ('.exe' if os.name == 'nt' else ''))).is_file()
@@ -60,7 +61,7 @@ class Declaration(unittest.TestCase):
         self.assertEqual(m.sdk, ROM_FLOAT_SDK)
         self.assertEqual(m.definition['resources']['romFloat'], 1)
         self.assertGreaterEqual(SDK_VERSION, ROM_FLOAT_SDK)
-        for path in (rom_float.SOURCE, 'tooling/rom_float.py', 'sdk/include/opxy/rom_float.hpp',
+        for path in (rom_float.SOURCE, 'tooling/rom_float.py', 'sdk/include/opxy/math/RomFloat.hpp',
                      preview.FLOAT_MATHS):
             self.assertIn('SDK 1.34', (ROOT / path).read_text(encoding='utf-8'), path)
 
@@ -206,7 +207,7 @@ class AudioStack(unittest.TestCase):
 @unittest.skipUnless(HOST_CXX, 'No host C++11 compiler')
 class PreviewMaths(unittest.TestCase):
     def test_the_previews_functions_give_the_expected_results(self):
-        """float_maths.cpp built for the host (the preview builds it for wasm): exact square
+        """FloatMaths.cpp built for the host (the preview builds it for wasm): exact square
         roots, the others' values at known points and the special cases."""
         probe = r'''
 #include <stdio.h>
@@ -230,7 +231,7 @@ int main() {
         with tempfile.TemporaryDirectory(prefix='float-maths-') as folder:
             source, binary = Path(folder) / 'probe.cpp', Path(folder) / ('probe.exe' if os.name == 'nt' else 'probe')
             source.write_text(probe, encoding='utf-8')
-            built = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', str(source), '-o', str(binary)],
+            built = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', str(source), '-o', str(binary)],
                                    capture_output=True, text=True, timeout=120, **HIDDEN)
             self.assertEqual(built.returncode, 0, built.stderr)
             lines = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60, **HIDDEN).stdout.split('\n')
@@ -259,7 +260,7 @@ int main() {
         with tempfile.TemporaryDirectory(prefix='rom-float-host-') as folder:
             source, binary = Path(folder) / 'probe.cpp', Path(folder) / ('probe.exe' if os.name == 'nt' else 'probe')
             source.write_text(probe, encoding='utf-8')
-            built = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
+            built = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
                                     str(source), '-o', str(binary)], capture_output=True, text=True, timeout=120, **HIDDEN)
             self.assertEqual(built.returncode, 0, built.stderr)
             lines = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60, **HIDDEN).stdout.split('\n')
@@ -325,7 +326,7 @@ class Links(unittest.TestCase):
                        for name, owner in owners.items()]
             entries = [browser_kit.machine_entry(m, profile, {}, Path(folder), 'clang++') for m in machines]
             self.assertEqual(entries[1].get('features'), ['romFloat'])
-            # Each entry built the machine's browser preview (wasm), probefloat's with float_maths.cpp.
+            # Each entry built the machine's browser preview (wasm), probefloat's with FloatMaths.cpp.
             self.assertTrue(list(Path(folder).rglob('preview-probefloat')))
             # The fallbacks and reserved numbers the export writes (browser_kit.write): a site that declares
             # kit_controls (site_features) builds the shared drum units calling the kit controls in every build,

@@ -32,12 +32,12 @@ RESERVED = {'runtime', 'collection', 'stock', *'''alignas alignof and and_eq asm
 # optional note for its one limit. Short on purpose: people scan, not read.
 TEXT_LIMITS = {'name': 32, 'description': 140, 'note': 100}
 MAX_EXTENSIONS = 16
-HEADER = 'sdk/include/opxy/extension.hpp'
-DEVICE_IDENTITY_INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]opxy/device_identity\.hpp[>"]|\bopxy_device_identity\b', re.M)
-RUNTIME = 'sdk/platform/extension_runtime.hpp'
+HEADER = 'sdk/include/opxy/extension/Extension.hpp'
+DEVICE_IDENTITY_INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]opxy/(?:(?:v1/)?device_identity|system/(?:DeviceSeed|DeviceIdentity|device_identity))\.hpp[>"]|\bopxy_device_identity\b', re.M)
+RUNTIME = 'sdk/platform/common/extension/ExtensionRuntime.hpp'
 SOURCE_SUFFIXES = ('.cpp', '.cc', '.h', '.hpp', '.inc')
 
-# Stock Drumline's second page (docs/drumline-page.md): 1-4 parameters packed into
+# Stock Drumline's second page (docs/extensions/drumline-page.md): 1-4 parameters packed into
 # 16 code bits of a pad's word +0x00; a send's choices are the SDK's per-key codes.
 DRUMLINE_PAGE_LABEL = 'Drumline page 2'
 DRUMLINE_SEND_CHOICES = ('TRK', '0', '17', '33', '50', '67', '83', '100')
@@ -228,6 +228,9 @@ class Extension:
     live_input: bool = False
     live_input_controls: bool = False
     motion: bool = False
+    hooks: tuple = ()
+    prototype: Path = None
+    note_edit_claim: str = None
 
     @property
     def master_filter(self):
@@ -250,13 +253,21 @@ def extension_at(folder):
     root = Path(folder).resolve()
     require((root / 'extension.json').is_file(), f'{root}: an extension folder holds extension.json')
     data = document(root / 'extension.json')
+    from . import hook_points, local_platform
+    local_platform.declarations(root, data)
     linked = (root / 'extension.cpp').is_file()
     keys = {'id', 'claims', 'actions', 'name', 'description'}
     require(isinstance(data, dict) and
             keys <= set(data) <= keys | {'note', 'master_filter', 'master_processor', 'drumline_page', 'sample_studio', 'capabilities',
-                                    'settings', 'live_input', 'motion'},
+                                    'settings', 'live_input', 'motion', 'sdk', 'experimental', 'hooks', 'platformExtensions', 'noteEditClaim'},
             f'{root}: extension.json fields are id, name, description, claims, actions and optional note, '
-            'master_processor, drumline_page, sample_studio, capabilities, settings, live_input and motion')
+            'master_processor, drumline_page, sample_studio, capabilities, settings, live_input, motion, sdk, noteEditClaim and experimental')
+    from .machines.features import opt_ins
+    from .machines.versions import sdk_version
+    version = sdk_version(data.get('sdk', '1.0'))
+    experimental = opt_ins(data, version, {'usbHost'})
+    hooks = hook_points.subscriptions(data.get('hooks', []))
+    require(not hooks or linked, 'Named subscriptions need extension.cpp')
     name = data['id']
     input_spec = data.get('live_input')
     input_controls = isinstance(input_spec, dict) and input_spec == {'controls': True} and input_spec['controls'] is True
@@ -268,6 +279,8 @@ def extension_at(folder):
     for key in TEXT_LIMITS:
         require(key not in data or (isinstance(data[key], str) and 0 < len(data[key]) <= TEXT_LIMITS[key]),
                 f'{name}: {key} is 1-{TEXT_LIMITS[key]} characters')
+    if version[0] == 2:
+        require('master_filter' not in data, 'Use master_processor in SDK 2.x')
     require(not ('master_filter' in data and 'master_processor' in data), 'Declare master_processor only once')
     master_filter = data.get('master_processor', data.get('master_filter'))
     if master_filter is not None:
@@ -288,7 +301,7 @@ def extension_at(folder):
     drumline_page = drumline_page_of(name, data['drumline_page']) if 'drumline_page' in data else None
     require(drumline_page is None or linked and re.search(r'\bdrumline_processor\b', (root / 'extension.cpp').read_text(encoding='utf-8')),
             f'{name}: a drumline_page extension exports opxy::extensions::{name}::drumline_processor from extension.cpp')
-    # Sample Studio (docs/sample-studio.md): the extension's editor and player on the SDK's library and
+    # Sample Studio (docs/extensions/sample-studio.md): the extension's editor and player on the SDK's library and
     # master-bus sites, with its own artwork; it takes no options yet.
     sample_studio = 'sample_studio' in data
     require(not sample_studio or data['sample_studio'] == {}, f'{name}: sample_studio takes no fields: {{}}')
@@ -303,15 +316,20 @@ def extension_at(folder):
         require(isinstance(values, list) and len(set(values)) == len(values) and
                 all(isinstance(v, str) and v in known for v in values),
                 f'{name}: unknown or repeated {field[:-1]}; the SDK declares them in {PROFILE} and {RUNTIME}')
+    note_edit_claim = data.get('noteEditClaim')
+    if 'noteEditClaim' in data:
+        require(version[0] == 2 and 'edit_notes' in data['actions'] and note_edit_claim in data['claims'],
+                f'{name}: noteEditClaim needs SDK 2.x, edit_notes and a claim held by this extension')
     for action in data['actions']:
-        needed = actions[action].get('requires')
+        needed = note_edit_claim if action == 'edit_notes' and note_edit_claim else actions[action].get('requires')
         require(needed is None or needed in data['claims'], f'{name}: {action} requires the {needed} claim')
     require(data['claims'] or all('event' in actions[a] for a in data['actions']),
             f'{name}: control actions are granted through a claim it holds')
     for action in data['actions']:
         event = actions[action].get('event')
         if event:
-            require(motion if event == 'motion' else 'with_' + event + '(' in (root / 'extension.cpp').read_text(),
+            require(motion if event == 'motion' else event in {h[0] for h in hooks} or
+                    'with_' + event + '(' in (root / 'extension.cpp').read_text(),
                     f'{name}: {action} needs a {event} subscription')
     declared = data.get('capabilities', [])
     known = capabilities()
@@ -341,9 +359,17 @@ def extension_at(folder):
                 f'{name}: an extension without extension.cpp is a settings extension: capabilities only, '
                 'and no other files than README.md and LICENSE')
     for path in root.rglob('*'):
+        if local_platform.private_source(path):
+            continue
         if path.is_file() and path.suffix in SOURCE_SUFFIXES and '.git' not in path.relative_to(root).parts:
             text = path.read_text(encoding='utf-8')
             validate_source_boundary(text, f'{name}/{path.relative_to(root).as_posix()}')
+            if version[0] == 2:
+                code = re.sub(r'/\*.*?\*/|//[^\n]*', '', text, flags=re.S)
+                if re.search(r'\b(?:with_usb_host_ready|usb_host_ready|OnUsbHostReady)\b|\busb\s*::', code):
+                    require('usbHost' in experimental, 'add "usbHost" to experimental in extension.json')
+                require(not re.search(r'#\s*include\s*[<"]opxy/(?:v1/|(?:extension/)?master_filter\.hpp)', code),
+                        'Use opxy/master_processor.hpp in SDK 2.x')
             # Only a machine can declare the device identity (docs/api.md#device-identity).
             require(not DEVICE_IDENTITY_INCLUDE.search(text),
                     f'{name}/{path.relative_to(root).as_posix()}: an extension cannot read the device identity '
@@ -351,7 +377,7 @@ def extension_at(folder):
     return Extension(name, root, tuple(data['claims']), tuple(data['actions']),
                      {k: data[k] for k in TEXT_LIMITS if k in data}, master_filter, drumline_page,
                      sample_studio, tuple(declared), linked, dict(settings),
-                     input_spec is True or input_controls, input_controls, motion)
+                     input_spec is True or input_controls, input_controls, motion, hooks, note_edit_claim=note_edit_claim)
 
 
 def drumline_page_of(name, value):
@@ -410,7 +436,7 @@ def generate_drumline_page(extension):
     own object (one drumline_page extension per build)."""
     rows = extension.drumline_page
     quote = lambda text: '"' + text.replace('\\', '\\\\').replace('"', '\\"') + '"'
-    lines = ['#include "' + (ROOT / 'sdk/platform/opxy-1.2.1/drumline_page.hpp').as_posix() + '"', 'namespace {']
+    lines = ['#include "' + (ROOT / 'sdk/platform/opxy-1.2.1/drum/DrumlinePage.hpp').as_posix() + '"', 'namespace {']
     for i, r in enumerate(rows):
         lines.append('const char* const sdk_drumline_choices_%d[] = {%s};' % (i, ', '.join(quote(c) for c in r['choices'])))
     lines.append('const opxy::platform::DrumlinePageParameter sdk_drumline_parameters[] = {' + ', '.join(
@@ -497,7 +523,15 @@ def generate_collection(folder, extensions, control=False, samples=False, *, inp
     action_bit = {name: 1 << i for i, name in enumerate(actions)}
     mask = lambda table, names: '0x%xu' % sum(table[n] for n in names)
     table = lambda values: ', '.join(values) or '0'
-    lines = ['#include "extension_runtime.hpp"']
+    # Claims have one owner per collection. The runtime intersects this mask with
+    # the current extension's own fired claims and its explicit action grants.
+    def required_claims(action, rule):
+        if action == 'edit_notes':
+            owners = [e.note_edit_claim or rule['requires'] for e in extensions if action in e.actions]
+            if owners:
+                return set(owners)
+        return [rule['requires']] if 'requires' in rule else []
+    lines = ['#include "ExtensionRuntime.hpp"']
     if input_features:
         tick = 'sdk_live_input_gui_tick'
         publish = 'sdk_live_input_publish'
@@ -509,9 +543,9 @@ def generate_collection(folder, extensions, control=False, samples=False, *, inp
             lines.append(f'void {tick}() {{}}')
     checkpoint = any('checkpoint' in e.actions for e in extensions)
     if checkpoint:
-        lines += ['#include "checkpoint.hpp"']
+        lines += ['#include "Checkpoint.hpp"']
         if samples:
-            lines += ['#include "sample_machines.hpp"']
+            lines += ['#include "SampleMachines.hpp"']
         lines += ['namespace opxy { namespace platform { namespace checkpoint {',
                   'bool sample_engine(u32 engine) { ' + ('return sdk_sample_machine(engine) != nullptr;' if samples else '(void)engine; return false;') + ' }',
                   'const Support& support() {',
@@ -534,7 +568,7 @@ def generate_collection(folder, extensions, control=False, samples=False, *, inp
                   '0x%xull' % sum(1 << k for k in c.get('chords', [])) for c in claims.values()]) + '};',
               '// ' + ', '.join(actions) if actions else '// no actions',
               'const u32 action_claims[] = {' + table(
-                  [mask(claim_bit, [a['requires']] if 'requires' in a else []) for a in actions.values()]) + '};',
+                  [mask(claim_bit, required_claims(name, rule)) for name, rule in actions.items()]) + '};',
               *(['const ActionScope action_scopes[] = {' + table(
                   ['ActionScope::motion' if a.get('event') == 'motion' else 'ActionScope::claimed_control'
                    for a in actions.values()]) + '};'] if input_features else []),
@@ -561,12 +595,15 @@ def generate_collection(folder, extensions, control=False, samples=False, *, inp
 def generate_extension(folder, extension):
     """Stable C accessor; an omitted browser object resolves it to kit_absent."""
     target = folder / ('extension_' + extension.id + '.cpp')
-    source = (extension.root / 'extension.cpp').as_posix()
+    from .hook_points import bindings
+    source = (extension.prototype or extension.root / 'extension.cpp').as_posix()
+    extra = bindings(extension.id, extension.hooks, extend=not extension.prototype) if extension.hooks else ''
+    table = 'subscribed_hooks' if extra else 'opxy::extensions::' + extension.id + '::hooks'
     symbol = 'sdk_extension_' + extension.id + '_hooks'
-    target.write_text('#include "' + source + '"\n'
+    target.write_text('#include "' + source + '"\n' + extra +
                       'extern "C" const opxy::extensions::Hooks* ' + symbol + '() __asm__("' + symbol + '");\n'
                       'extern "C" const opxy::extensions::Hooks* ' + symbol + '() {\n'
-                      '    return &opxy::extensions::' + extension.id + '::hooks;\n}\n', encoding='utf-8')
+                      '    return &' + table + ';\n}\n', encoding='utf-8')
     if extension.motion:
         namespace = 'opxy::extensions::' + extension.id
         symbol = 'sdk_extension_' + extension.id + '_motion'
@@ -606,8 +643,8 @@ def generate_extension(folder, extension):
         with target.open('a', encoding='utf-8') as out:
             out.write(generate_drumline_page(extension))
     if extension.sample_studio:
-        # The editor and player the SDK's library and master-bus sites call (sample_studio_host.cpp,
-        # sample_studio_audio.cpp); one sample_studio extension per build.
+        # The editor and player the SDK's library and master-bus sites call (SampleStudioHost.cpp,
+        # SampleStudioAudio.cpp); one sample_studio extension per build.
         with target.open('a', encoding='utf-8') as out:
             for part, kind in (('editor', 'Editor'), ('player', 'Player')):
                 symbol = 'sdk_sample_studio_' + part
@@ -681,7 +718,7 @@ def validate_master_artwork(path, definition=None):
 def generate_master_collection(folder, entries):
     """Immutable registration accessors: omitted extension objects return nullptr."""
     entries = [e for e in entries if e.master_processor is not None]
-    lines = ['#include "master_processor.hpp"']
+    lines = ['#include "MasterProcessor.hpp"']
     for e in entries:
         symbol='sdk_extension_'+e.id
         lines += ['extern "C" const opxy::master::Processor* '+symbol+'_processor() __asm__("'+symbol+'_processor");',
@@ -722,7 +759,7 @@ def generate_processor_panel(folder, extension):
     source+='static const char* const master_display_ids[] = {'+','.join('"'+i+'"' for i in ids)+'};\n'
     source+='static const char* const master_header_ids[] = {'+','.join('"'+i+'"' for i in header_ids(e.id))+'};\n'
     source+='#define OPXY_MASTER_ASSET "'+Path(e.master_processor['artwork']).name+'"\n'
-    source+='#include "'+(ROOT/'sdk/platform/opxy-1.2.1/master_processor_panel.hpp').as_posix()+'"\n'
+    source+='#include "'+(ROOT/'sdk/platform/opxy-1.2.1/extension/MasterProcessorPanel.hpp').as_posix()+'"\n'
     symbol='sdk_extension_'+e.id+'_panel'
     source+='extern "C" const opxy::platform::master_processor::Display* '+symbol+'() __asm__("'+symbol+'");\n'
     source+='extern "C" const opxy::platform::master_processor::Display* '+symbol+'() {\n'

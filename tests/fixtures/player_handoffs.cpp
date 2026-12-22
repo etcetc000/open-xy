@@ -1,5 +1,5 @@
-#include <player_handoffs.hpp>
-#include <player_lifetimes.hpp>
+#include <PlayerHandoffs.hpp>
+#include <PlayerLifetimes.hpp>
 #if __STDC_HOSTED__
 #include <cstdio>
 #include <cstdlib>
