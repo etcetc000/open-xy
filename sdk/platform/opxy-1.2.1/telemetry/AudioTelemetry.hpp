@@ -12,7 +12,8 @@ namespace opxy { namespace platform {
 /// @return Synth audio track in the representation used by cross-processor delivery of audio snapshots.
 inline u32 synth_audio_track(const i32* parameters) {
     const Address address = reinterpret_cast<Address>(parameters);
-    const Address base = 0x84eab39c, stride = 0xe8;
+    OPXY_STOCK_AT(base, 84eab39c);
+    const Address stride = 0xe8;
     return address >= base && address < base + 8 * stride && (address - base) % stride == 0
         ? static_cast<u32>((address - base) / stride) : 8;
 }

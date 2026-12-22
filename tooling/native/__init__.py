@@ -86,9 +86,9 @@ from .jobs import (
 from .services import (
     COMPANION_FIXED_BYTES, COMPANION_MACHINE_BYTES, COMPANION_PARTS_BYTES, KIT_CONTROLS_CALLS,
     LOCKS_SECTION_MOST, MASTER_PROCESSOR_BUS, MASTER_STUDIO_BUS, MIXER_SENDS, MIXER_STUDIO,
-    PLAYER_PROJECT_FALLBACKS, absent_extension_symbols, absent_numbers, check_companion_room,
+    PLAYER_PROJECT_FALLBACKS, STOCK_SYMBOL, absent_extension_symbols, absent_numbers, check_companion_room,
     data_symbols, number_suffixes, object_services, plain_extension_variants, project_state_sizes,
-    selected_services, selection_variants, service_fallbacks, service_users,
+    selected_services, selection_variants, service_fallbacks, service_users, stock_symbols,
     supports_plain_extension
 )
 from .objects import (

@@ -24,9 +24,9 @@ using platform::stock;
 typedef u32 __attribute__((may_alias)) word;
 
 /// Vtable of a stock SVG path leaf.
-const u32 kPathLeaf = 0x840c4d74;
+OPXY_STOCK_AT(kPathLeaf, 840c4d74);
 /// Vtable stored by the stock text constructor 0x8d600e20.
-const u32 kTextLeaf = 0x840c5158;
+OPXY_STOCK_AT(kTextLeaf, 840c5158);
 
 /// A stock vector of records.
 struct Vector {
@@ -110,14 +110,14 @@ static_assert(sizeof(Base) == 76 && __builtin_offsetof(Base, values) == 24, "Sto
 /// @param page Assigned firmware screen number.
 /// @param asset Byte range for asset.
 inline void base_construct(Base* o, u32 page, const char* asset) {
-    stock<void(Base*, u32, const char*)>(0x8d520844)(o, page, asset);
+    stock<void(Base*, u32, const char*)>(OPXY_STOCK(8d520844))(o, page, asset);
 }
 /// @brief Release the stock object after the final callback.
 /// @param o Live base used by binding the visible machine page.
-inline void base_destroy(Base* o) { stock<void(Base*)>(0x8d51fdb8)(o); }
+inline void base_destroy(Base* o) { stock<void(Base*)>(OPXY_STOCK(8d51fdb8))(o); }
 /// @brief Binds child i of the template's values group to values[i] and of titles to titles[i].
 /// @param o Live base used by binding the visible machine page.
-inline void bind_controls(Base* o) { stock<void(Leaf**, Base*, u32)>(0x8d521704)(o->values, o, 0); }
+inline void bind_controls(Base* o) { stock<void(Leaf**, Base*, u32)>(OPXY_STOCK(8d521704))(o->values, o, 0); }
 /// @brief Resolve find for binding the visible machine page.
 /// @param o Live base used by binding the visible machine page.
 /// @param id Identifier used to resolve the registered entry.
@@ -125,7 +125,7 @@ inline void bind_controls(Base* o) { stock<void(Leaf**, Base*, u32)>(0x8d521704)
 inline void* find(Base* o, const char* id) { return platform::find_node(o, id); }
 /// @brief Draw the current record for binding the visible machine page.
 /// @param o Live base used by binding the visible machine page.
-inline void draw(Base* o) { stock<void(Base*, u32)>(0x8d51fe1c)(o, 0); }
+inline void draw(Base* o) { stock<void(Base*, u32)>(OPXY_STOCK(8d51fe1c))(o, 0); }
 /// @brief Stock track index for this operation.
 /// @return Index of the track currently selected in the UI.
 inline u32 selected_track() { return platform::selected_track(); }
@@ -146,16 +146,16 @@ inline const Parameters* parameters(u32 track) { return platform::track_paramete
 /// @param track Zero-based stock track index.
 /// @param p Read-only parameters borrowed for this call.
 inline void update_controls(Base* o, u32 track, const Parameters* p) {
-    stock<void(Leaf**, u32, const Parameters*)>(0x8d5466ac)(o->values, track, p);
+    stock<void(Leaf**, u32, const Parameters*)>(OPXY_STOCK(8d5466ac))(o->values, track, p);
 }
 /// @brief Read the track's wrapping note-start counter.
 /// @param track Zero-based stock track index.
 /// @return Note serial in the representation used by binding the visible machine page.
-inline u32 note_serial(u32 track) { return stock<u32(u32)>(0x8d4d6c08)(track); }
+inline u32 note_serial(u32 track) { return stock<u32(u32)>(OPXY_STOCK(8d4d6c08))(track); }
 /// @brief Set matrix during binding the visible machine page.
 /// @param node Live leaf used by binding the visible machine page.
 /// @param matrix Borrowed matrix for this call.
-inline void set_matrix(Leaf* node, const i32* matrix) { stock<void(Leaf*, const i32*)>(0x8d5f06a6)(node, matrix); }
+inline void set_matrix(Leaf* node, const i32* matrix) { stock<void(Leaf*, const i32*)>(OPXY_STOCK(8d5f06a6))(node, matrix); }
 /// @brief Set text during binding the visible machine page.
 /// @param node Live leaf used by binding the visible machine page.
 /// @param text Character input for this operation.
@@ -173,14 +173,14 @@ inline void anchor_middle(Leaf* node) {
 /// @brief Set fill during binding the visible machine page.
 /// @param node Live path node used by binding the visible machine page.
 /// @param id Identifier used to resolve the registered entry.
-inline void set_fill(PathNode* node, u32 id) { stock<void(PathNode*, u32)>(0x8d5fa986)(node, id); }
+inline void set_fill(PathNode* node, u32 id) { stock<void(PathNode*, u32)>(OPXY_STOCK(8d5fa986))(node, id); }
 /// @brief Set stroke during binding the visible machine page.
 /// @param node Live path node used by binding the visible machine page.
 /// @param id Identifier used to resolve the registered entry.
-inline void set_stroke(PathNode* node, u32 id) { stock<void(PathNode*, u32)>(0x8d5fa966)(node, id); }
+inline void set_stroke(PathNode* node, u32 id) { stock<void(PathNode*, u32)>(OPXY_STOCK(8d5fa966))(node, id); }
 /// @brief Handle invalidate during binding the visible machine page.
 /// @param node Live path node used by binding the visible machine page.
-inline void invalidate(PathNode* node) { stock<void(PathNode*)>(0x8d5fa9c4)(node); }
+inline void invalidate(PathNode* node) { stock<void(PathNode*)>(OPXY_STOCK(8d5fa9c4))(node); }
 
 /// @brief Only stock leaves of the expected kind are ever passed to their setters.
 /// @param node Retained artwork element.
@@ -550,6 +550,10 @@ template <class Renderer> struct VTable {
     /// Uninterpreted bytes preserving the stock field offsets.
     const void* stock20;
 };
+/// Stock screen vtable slot +8.
+OPXY_STOCK_AT(kStock8, 8d51fcd4);
+/// Stock screen vtable slot +20.
+OPXY_STOCK_AT(kStock20, 8c0867f0);
 }}} // namespace opxy::screen::<unnamed>
 
 /// A machine's exported screen: `<prefix>`_screen_ctor (object, page ID -> the object or 0), _screen_vtable,
@@ -565,8 +569,8 @@ template <class Renderer> struct VTable {
     const char opxy_screen_asset[] = ASSET;                                                                \
     const opxy::screen::VTable<Renderer> opxy_screen_vtable = {                                            \
         &opxy::screen::destroy<Renderer::Object>, &opxy::screen::destroy<Renderer::Object>,                \
-        reinterpret_cast<const void*>(0x8d51fcd4), &Renderer::frame, &Renderer::init,                      \
-        reinterpret_cast<const void*>(0x8c0867f0)};                                                        \
+        opxy::screen::kStock8.pointer(), &Renderer::frame, &Renderer::init,                                \
+        opxy::screen::kStock20.pointer()};                                                                 \
     Renderer::Object* opxy_screen_ctor(Renderer::Object* o, opxy::u32 page) {                              \
         return opxy::screen::construct(o, page, PAGE_LIMIT, opxy_screen_asset, &opxy_screen_vtable);       \
     }                                                                                                      \

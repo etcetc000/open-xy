@@ -114,8 +114,8 @@ class TrackCall(unittest.TestCase):
         # The instruction it replaces calls the voice loop, which the shared handler calls in its place.
         self.assertEqual(decode_branch(int(SITE, 16), bytes.fromhex(patch['before'])), (LOOP, True))
         handler = (PLATFORM / 'track/track_call.s').read_text(encoding='utf-8')
-        self.assertIn('P0.H = 0x%04x; P0.L = 0x%04x;\n    CALL (P0);' % (LOOP >> 16, LOOP & 0xffff), handler)
-        self.assertIn('P0.H = 0x8d51; P0.L = 0xc708;\n    JUMP (P0);', (PLATFORM / 'audio/mixer_hooks.s').read_text(encoding='utf-8'))
+        self.assertIn('P0.H = stock_%08x; P0.L = stock_%08x;\n    CALL (P0);' % (LOOP, LOOP), handler)
+        self.assertIn('P0.H = stock_8d51c708; P0.L = stock_8d51c708;\n    JUMP (P0);', (PLATFORM / 'audio/mixer_hooks.s').read_text(encoding='utf-8'))
 
     def test_the_shared_handler_runs_the_sends_reset_the_loop_and_the_stage_in_order(self):
         handler = (PLATFORM / 'track/track_call.s').read_text(encoding='utf-8')
@@ -488,7 +488,7 @@ def run_simulator(out=None):
 
         # The handler as built, its call of stock's loop sent to the stub.
         handler = (PLATFORM / 'track/track_call.s').read_text(encoding='utf-8')
-        loop = '    P0.H = 0x8d51; P0.L = 0xc708;\n'
+        loop = '    P0.H = stock_8d51c708; P0.L = stock_8d51c708;\n'
         if handler.count(loop) != 1:
             raise AssertionError('track_call.s no longer loads the loop address this probe replaces')
         (folder / 'track_call.s').write_text(handler.replace(loop, '    P0.H = stub_loop; P0.L = stub_loop;\n'))
@@ -498,6 +498,7 @@ def run_simulator(out=None):
                             (SIM / 'harness.s', 'glue.o')):
             run([tool('as'), '-mcpu=bf707', '-I', ROOT, source, '-o', obj])
         (folder / 'native.ld').write_text(
+            test_floor_hooks.stock_definitions(folder, ('harness.o', 'stage.o', 'call.o', 'glue.o')) +
             'OUTPUT_ARCH(bfin)\nENTRY(_sim_probe)\nSECTIONS { .text 0x08050000 : { *(.text*) } .rodata : { *(.rodata*) } '
             '.data : { *(.data*) } .bss : { *(.bss*) *(COMMON) } /DISCARD/ : { *(.comment .note* .eh_frame*) } }\n')
         libgcc = next(compiler.parent.parent.glob('lib/gcc/bfin-elf/*/libgcc.a'))

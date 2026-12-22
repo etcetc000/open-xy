@@ -47,16 +47,16 @@ using registry::StockString;
 using opxy::player::Plan;
 
 /// (track, type, flag) -> object or null.
-const u32 kFactory = 0x8d57ee6c;
+OPXY_STOCK_AT(kFactory, 8d57ee6c);
 /// The selected track's live or stored type.
-const u32 kSelectedType = 0x8d57efb8;
+OPXY_STOCK_AT(kSelectedType, 8d57efb8);
 /// (track) -> the track's eight parameter words.
-const u32 kParameters = 0x8d5863d8;
+OPXY_STOCK_AT(kParameters, 8d5863d8);
 const u32 kArpeggio = 2, /**< Profile constant for arpeggio in scheduling held chords on the player clock. */
     kMaestro = 4, /**< Profile constant for maestro in scheduling held chords on the player clock. */
     kStockTypes = 5; /**< Profile constant for stock types in scheduling held chords on the player clock. */
 /// Each track's player object, or null.
-const u32 kPlayers = 0x84efc768;
+OPXY_STOCK_AT(kPlayers, 84efc768);
 /// One per track.
 const u32 kPlayerSlots = 16;
 /// Stock address for continue in this firmware profile.
@@ -283,7 +283,7 @@ void update_plan(void* object, const opxy::player::Update& update) {
 // muted at 2. The decision is PlayerPlans.hpp's player_mute_gate_at.
 /// Stock's track flags in the current scene (8d584474: the scene record's flag byte for the track), which
 ///     its sequencer pass (8d593972) and its arpeggiator's note-on (8d57d020) take as muted at 2.
-const u32 kTrackSceneFlags = 0x8d584474;
+OPXY_STOCK_AT(kTrackSceneFlags, 8d584474);
 static_assert(kRecords == kPlayerRecordsAt && kHeld == kPlayerHeldAt && kTracks == kPlayerTracks,
               "The mute gate reads the records where stock keeps them");
 /// @brief Handle player mute gate during scheduling held chords on the player clock.
@@ -413,10 +413,10 @@ u32 sdk_player_turn(u32 index, const opxy::i32* event) {
     const u32 inherited[8] = {128, 8, 0, 4}; // stock's doubled buckets; the second page is continuous
     const u32 choices = p->steps[slot] >= 2 ? p->steps[slot] : inherited[slot];
     if (!choices) {
-        stock<void(u32, u32, const opxy::i32*)>(0x8d586538)(track, slot, event);
+        stock<void(u32, u32, const opxy::i32*)>(OPXY_STOCK(8d586538))(track, slot, event);
     } else if (event[1]) {
         const opxy::i32 value = stock<const opxy::i32*(u32)>(kParameters)(track)[slot];
-        stock<void(u32, u32, opxy::i32)>(0x8d586474)(track, slot,
+        stock<void(u32, u32, opxy::i32)>(OPXY_STOCK(8d586474))(track, slot,
             player_enum_turn(value, choices, event[1]));
     }
     return 1;

@@ -29,7 +29,7 @@ sdk_drum_send_track:
     HOOK_SAVE
     CALL sdk_mixer_begin;
     HOOK_RESTORE
-    P0.H = 0x8d51; P0.L = 0xc708;
+    P0.H = stock_8d51c708; P0.L = stock_8d51c708;
     JUMP (P0);
 .size sdk_drum_send_track, .-sdk_drum_send_track
 

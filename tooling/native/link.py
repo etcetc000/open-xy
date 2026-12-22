@@ -9,7 +9,8 @@ from ..memory import EXPANDED_SCRIPT, STANDARD, linker_text, memory_of
 from ..pipeline import ROOT, config, execute, read
 from .objects import memory_by_owner, memory_summary, module_bytes, normalize_object, selected_members
 from .services import (
-    absent_extension_symbols, absent_numbers, data_symbols, selection_variants, service_fallbacks
+    absent_extension_symbols, absent_numbers, data_symbols, selection_variants, service_fallbacks,
+    stock_symbols
 )
 from .settings import LINKER, extensions_of, subset
 from .units import master_shared, plan
@@ -67,13 +68,16 @@ def link(directory, tools, profile, definitions, machines, selected, name='modul
     # The l2_loader capability's records are the module's last initialised data (tooling/l2_loader.py): their object
     # is the link's last, so nothing of code or constant data moves when they grow.
     loader = [l2_loader.RECORDS_OBJECT] if l2_loader.SERVICE in used else []
+    link_inputs = [*(variants.get(object_name, object_name) for object_name, _m, _step in plan(chosen, profile)),
+                   records.OBJECT, *(runtime.object_name(member) for member in runtime_members), *loader]
+    # The stock symbols the inputs import (runtime/StockSymbol.hpp OPXY_STOCK); a missing input is ld's to report.
+    imports = (runtime.symbols(read(Path(directory) / i))[1] for i in link_inputs if (Path(directory) / i).is_file())
+    definitions = {**definitions, **stock_symbols(set().union(*imports))}
     # GNU ld synthesizes FILE symbols from object arguments; relative names keep
     # independent rebuilds byte-identical.
     command = [tools['ld'], '-T', script or linker_script(directory, profile), f'-Map={name}.map', '-o', f'{name}.elf',
                *(f'--defsym={key}={value:#x}' for key, value in definitions.items()),
-               *(f'--defsym={key}={value}' for key, value in aliases.items()),
-               *(variants.get(object_name, object_name) for object_name, _m, _step in plan(chosen, profile)), records.OBJECT,
-               *(runtime.object_name(member) for member in runtime_members), *loader]
+               *(f'--defsym={key}={value}' for key, value in aliases.items()), *link_inputs]
     def linked():
         try:
             subprocess.check_output([str(arg) for arg in command], cwd=directory, stderr=subprocess.STDOUT, text=True,

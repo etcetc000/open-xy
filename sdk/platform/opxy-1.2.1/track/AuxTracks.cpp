@@ -116,7 +116,7 @@ namespace control = opxy::control;
 namespace browser = opxy::platform::stock_browser;
 
 /// Stock address for project in this firmware profile.
-const u32 kProject = 0x86bd027c;
+OPXY_STOCK_AT(kProject, 86bd027c);
 /// Stock address for aux tab in this firmware profile.
 const u32 kAuxTab = 0x0801eae4;
 /// First firmware track index reserved for an auxiliary role.
@@ -163,7 +163,7 @@ u32 releasing[control::all_tracks];
 ///     holds a machine (one the build lacks).
 bool loaded;
 /// Nonzero while stock loads a project.
-const u32 kProjectLoading = 0x840a0528;
+OPXY_STOCK_AT(kProjectLoading, 840a0528);
 // Each aux track's current pattern block as the last GUI tick saw it. In song
 // mode, stock's scene change between two patterns holding the same machine
 // leaves the track's live values as they were until the next change; manual
@@ -185,7 +185,7 @@ bool takeable(u32 track) { return track < control::all_tracks && (kTakeable >> t
 /// @param pattern Pattern belonging to the selected project.
 /// @return The encoded result `word(0x840a0524) + 0xd7c + track * 0x53f44 + pattern * 0x53f4`.
 u32 pattern_block(u32 track, u32 pattern) {
-    return word(0x840a0524) + 0xd7c + track * 0x53f44 + pattern * 0x53f4;
+    return word(OPXY_STOCK(840a0524)) + 0xd7c + track * 0x53f44 + pattern * 0x53f4;
 }
 /// @brief Number of patterns visible to the current track.
 /// @param track Zero-based stock track index.
@@ -197,7 +197,7 @@ u32 pattern_count(u32 track) {
 /// @brief The current pattern's block, and its index.
 /// @param track Zero-based stock track index.
 /// @return Current block in the representation used by auxiliary track selection and retained assignments.
-u32 current_block(u32 track) { return stock<u32(u32)>(0x8d587708)(track); }
+u32 current_block(u32 track) { return stock<u32(u32)>(OPXY_STOCK(8d587708))(track); }
 /// @brief Resolve current pattern for auxiliary track selection and retained assignments.
 /// @param track Zero-based stock track index.
 /// @return The encoded result `(current_block(track) - pattern_block(track, 0)) / 0x53f4`.
@@ -225,7 +225,7 @@ const ControlMachine* holder(u32 track) {
 /// @param index Zero-based position in the selected table.
 /// @return Base in the representation used by auxiliary track selection and retained assignments.
 i32 base(u32 track, u32 index) {
-    return static_cast<i32>(word(stock<u32(u32)>(0x8d587708)(track) + 0x3864 + index * 4));
+    return static_cast<i32>(word(stock<u32(u32)>(OPXY_STOCK(8d587708))(track) + 0x3864 + index * 4));
 }
 /// @brief A held track control as its pattern's first step sets it (seen_block, above).
 /// @param track Zero-based stock track index.
@@ -242,7 +242,7 @@ i32 first_step_value(u32 track, u32 block, u32 index) {
 /// @param index Zero-based position in the selected table.
 /// @param value Source value in the caller's representation.
 void param_set(u32 track, u32 index, i32 value) {
-    stock<void(u32, u32, u32, i32)>(0x8d5acf28)(kProject, track, index, value);
+    stock<void(u32, u32, u32, i32)>(OPXY_STOCK(8d5acf28))(kProject, track, index, value);
 }
 /// @brief Resolve live for auxiliary track selection and retained assignments.
 /// @param track Zero-based stock track index.
@@ -256,7 +256,7 @@ i32 live(u32 track, u32 index) {
 /// @param index Zero-based position in the selected table.
 /// @param value Source value in the caller's representation.
 void live_set(u32 track, u32 index, i32 value) {
-    stock<void(u32, u32, u32, i32)>(0x8d5acea8)(kProject, track, index, value);
+    stock<void(u32, u32, u32, i32)>(OPXY_STOCK(8d5acea8))(kProject, track, index, value);
 }
 
 /// @brief Publishes a held track's mark before anything else reaches the audio side, so the role stays
@@ -300,7 +300,7 @@ void take(u32 track, u32 choice) {
     if (m == before) {
         // A machine number this build can't run gives way to the role, keeping the controls.
         if (!m && word(current_block(track) + 0x18) != kRoleEngine)
-            stock<void(u32, u32)>(0x8d5877e4)(track, kRoleEngine);
+            stock<void(u32, u32)>(OPXY_STOCK(8d5877e4))(track, kRoleEngine);
         return;
     }
     sdk_synth_queue_page_key(control::all_tracks, 0);
@@ -312,7 +312,7 @@ void take(u32 track, u32 choice) {
         for (u32 i = 0; i < kControls; ++i) kept->values[p][i] = base(track, i);
         kept->patterns |= bit;
     }
-    stock<void(u32, u32)>(0x8d5877e4)(track, m ? m->engine() : kRoleEngine);
+    stock<void(u32, u32)>(OPXY_STOCK(8d5877e4))(track, m ? m->engine() : kRoleEngine);
     if (m) {
         mark(track);
         for (u32 i = 0; i < kControls; ++i) param_set(track, i, m->defaults[i]);
@@ -382,32 +382,32 @@ bool open_chooser(u32 track) {
 /// @brief Start a directory traversal through the stock file service.
 /// @param path Storage path valid for this operation.
 /// @return Pointer into the storage used for auxiliary track selection and retained assignments.
-void* folder_open(const char* path) { return stock<void*(const char*)>(0x8c0be54a)(path); }
+void* folder_open(const char* path) { return stock<void*(const char*)>(OPXY_STOCK(8c0be54a))(path); }
 /// @brief Advance to the next entry while the directory remains open.
 /// @param folder Borrowed folder for this call.
 /// @return Borrowed pointer, null if no matching record is available.
 const char* folder_next(void* folder) {
-    const char* entry = stock<const char*(void*)>(0x8c0be6a4)(folder);
+    const char* entry = stock<const char*(void*)>(OPXY_STOCK(8c0be6a4))(folder);
     return entry ? entry + 0xb : nullptr;
 }
 /// @brief Release directory traversal state after the last entry.
 /// @param folder Borrowed folder for this call.
-void folder_close(void* folder) { stock<void(void*)>(0x8c0be7b2)(folder); }
+void folder_close(void* folder) { stock<void(void*)>(OPXY_STOCK(8c0be7b2))(folder); }
 /// @brief Acquire a stock file handle on the storage path.
 /// @param path Storage path valid for this operation.
 /// @return Pointer into the storage used for auxiliary track selection and retained assignments.
-void* file_open(const char* path) { return stock<void*(const char*, const char*)>(0x8fed0348)(path, "rb"); }
+void* file_open(const char* path) { return stock<void*(const char*, const char*)>(OPXY_STOCK(8fed0348))(path, "rb"); }
 /// @brief Read a bounded range through the stock file service.
 /// @param data Storage valid for the current call.
 /// @param bytes Extent in bytes.
 /// @param file Open stream owned by the caller.
 /// @return Whole elements transferred before EOF or an error.
 u32 file_read(void* data, u32 bytes, void* file) {
-    return stock<u32(void*, u32, u32, void*)>(0x8fed05bc)(data, 1, bytes, file);
+    return stock<u32(void*, u32, u32, void*)>(OPXY_STOCK(8fed05bc))(data, 1, bytes, file);
 }
 /// @brief Release the file handle after the last operation.
 /// @param file Open stream owned by the caller.
-void file_close(void* file) { stock<int(void*)>(0x8fed00ae)(file); }
+void file_close(void* file) { stock<int(void*)>(OPXY_STOCK(8fed00ae))(file); }
 
 const u32 kFolders = 16, /**< Profile constant for folders in auxiliary track selection and retained assignments. */
     kPresets = 64, /**< Profile constant for presets in auxiliary track selection and retained assignments. */
@@ -640,7 +640,7 @@ bool open_presets(u32 track) {
 /// @brief The audio side's copy of a track's words, as stock's audio loop reads them.
 /// @param track Zero-based stock track index.
 /// @return The encoded result `at<const volatile i32>(0x84eab39c + track * 0xe8)`.
-const volatile i32* audio_words(u32 track) { return at<const volatile i32>(0x84eab39c + track * 0xe8); }
+const volatile i32* audio_words(u32 track) { return at<const volatile i32>(OPXY_STOCK(84eab39c) + track * 0xe8); }
 // Audio side: CV output calls (one per audio block) since the CV track's mark
 // was last seen, capped; it counts as held for kHeldCalls of them, far longer
 // than the GUI takes to publish the mark again after a stock reset, unless the
@@ -717,7 +717,7 @@ const u32 kAuxController = 0x08014db4;
 void sdk_aux_machine_menu() {
     const u32 track = byte(kSelectedTrack);
     if (takeable(track)) open_chooser(track);
-    else if (track == 14 || track == 15) stock<void(u32, u32)>(0x8c08f60c)(kAuxController, track);
+    else if (track == 14 || track == 15) stock<void(u32, u32)>(OPXY_STOCK(8c08f60c))(kAuxController, track);
 }
 
 // 8c08f610: Shift + track key on an aux track. On one a machine holds, its
@@ -764,7 +764,7 @@ u32 sdk_aux_key(u32 controller, const u32* event) {
     const u32 key = event[0];
     if (key >= 6 && key <= 9) {
         if (key == 9 && m->shared_lfo) return 0;
-        if (key == 6) stock<void(u32, u32)>(0x8c08f74c)(controller, 0);
+        if (key == 6) stock<void(u32, u32)>(OPXY_STOCK(8c08f74c))(controller, 0);
         sdk_synth_queue_page_key(track, key - 5);
         return 1;
     }
@@ -794,7 +794,7 @@ u32 sdk_aux_machine_turn(u32, u32 encoder, u32 event) {
 /// @return Borrowed pointer, null if no matching record is available.
 const char* sdk_aux_lfo_label(u32 track, u32 slot) {
     const ControlMachine* m = slot < opxy::page_controls ? holder(track) : nullptr;
-    return m ? stock<const char*(u32, u32)>(0x8d506c4c)(m->engine(), slot) : nullptr;
+    return m ? stock<const char*(u32, u32)>(OPXY_STOCK(8d506c4c))(m->engine(), slot) : nullptr;
 }
 
 /// @brief Audio-side LFO telemetry belongs to the aux service that installs its hook.
@@ -803,13 +803,13 @@ const char* sdk_aux_lfo_label(u32 track, u32 slot) {
 /// @param wave Selected source waveform.
 /// @param depth Current nesting or traversal level.
 extern "C" void sdk_lfo_aux_publish(u32 track, u32 slot, i32 wave, i32 depth) {
-    stock<void(u32, u32, i32, i32)>(0x8d4d68b8)(track, slot, wave, depth);
+    stock<void(u32, u32, i32, i32)>(OPXY_STOCK(8d4d68b8))(track, slot, wave, depth);
     if (track != kCv) return;
     // Q15 x Q15, doubled: -1 x -1 would be 2^31, so it saturates. The product
     // fits 32 bits (at most 2^30), so no 64-bit multiply needs the runtime.
     const i32 product = (depth >> 16) * (wave >> 16);
     const i32 amount = product >= 0x40000000 ? 0x7fffffff : product * 2;
-    stock<u32(u32, u32)>(0x8d4d666a)(25, (0xa0000000u | kCv << 24) | (slot & 0xff) << 16 | static_cast<u32>(amount) >> 16);
+    stock<u32(u32, u32)>(OPXY_STOCK(8d4d666a))(25, (0xa0000000u | kCv << 24) | (slot & 0xff) << 16 | static_cast<u32>(amount) >> 16);
 }
 
 /// @brief 8d512214, audio side: CV output, unless a machine holds the CV track.
@@ -817,12 +817,12 @@ extern "C" void sdk_lfo_aux_publish(u32 track, u32 slot, i32 wave, i32 depth) {
 void sdk_cv_output(u32 argument) {
     if (!cv_held()) {
         cv_silenced = false;
-        stock<void(u32)>(0x8d50f1cc)(argument);
+        stock<void(u32)>(OPXY_STOCK(8d50f1cc))(argument);
         return;
     }
     if (cv_silenced) return;
-    stock<void()>(0x8d5b59a0)();
-    stock<void(u32)>(0x8d5b5f78)(0);
+    stock<void()>(OPXY_STOCK(8d5b59a0))();
+    stock<void(u32)>(OPXY_STOCK(8d5b5f78))(0);
     cv_silenced = true;
 }
 
@@ -832,7 +832,7 @@ void sdk_cv_output(u32 argument) {
 /// @param c Character or code from the current record.
 void sdk_cv_gate_on(u32 a, u32 b, u32 c) {
     if (cv_missing >= kHeldCalls && audio_words(kCv)[kMarkWord] != kAuxMark)
-        stock<void(u32, u32, u32)>(0x8d5b5fe0)(a, b, c);
+        stock<void(u32, u32, u32)>(OPXY_STOCK(8d5b5fe0))(a, b, c);
 }
 
 namespace {

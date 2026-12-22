@@ -1,5 +1,6 @@
 """Open-XY native / services."""
 from pathlib import Path
+import re
 from .. import audio_telemetry, data_moves, extensions, rom_float, track_stage
 from ..adapters import (
     kit_controls, kit_tone_pitch, pad_mix, played_pad, player_buttons, player_global_state,
@@ -127,6 +128,17 @@ def data_symbols(profile, services):
     every link, at stock's address, or where the fast_memory capability moves its blocks when `services` has it
     (tooling/data_moves.py symbols, builder/core.mjs dataSymbols). An object naming one is the same in every build."""
     return data_moves.symbols(profile, services)
+
+
+# The link-time symbols SDK code names stock addresses in SDRAM through (runtime/StockSymbol.hpp OPXY_STOCK):
+# stock_<the address, eight lowercase hex digits>.
+STOCK_SYMBOL = re.compile(r'stock_([0-9a-f]{8})')
+
+
+def stock_symbols(names, place=lambda address: address):
+    """Each stock symbol among `names` (what a link's objects import), defined at its stock address, or where
+    `place` puts that address (builder/core.mjs stockSymbols)."""
+    return {name: place(int(m.group(1), 16)) for name in sorted(names) if (m := STOCK_SYMBOL.fullmatch(name))}
 
 
 def number_suffixes(kind, own_screen=False):

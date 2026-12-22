@@ -166,8 +166,8 @@ bool sdk_drum_kit_edit(const DrumMachine& machine, u32 track, u32 key, void* reg
     record[24] = drum_mark(record[24]);
     if (shift == kKitVolume) record[kDrumLevel] = static_cast<unsigned char>(static_cast<signed char>(level));
     else *pad_word = pad;
-    stock<void()>(0x8d585ee8)();
-    stock<void(u32)>(0x8d4d5f18)(key);
+    stock<void()>(OPXY_STOCK(8d585ee8))();
+    stock<void(u32)>(OPXY_STOCK(8d4d5f18))(key);
     return true;
 }
 
@@ -184,7 +184,7 @@ bool sdk_drum_kit_edit(const DrumMachine& machine, u32 track, u32 key, void* reg
 // 8..11 stay stock's.
 namespace {
 /// Stock address for project in this firmware profile.
-const u32 kProject = 0x86bd027c;
+OPXY_STOCK_AT(kProject, 86bd027c);
 /// Profile constant for amp word in selection and editing of individual kit pads.
 const u32 kAmpWord = 8;
 /// Keeps the stock amplitude envelope aligned with the currently edited pad.
@@ -230,7 +230,7 @@ void sdk_drum_amp_tick() {
     const u32 key = drum_edit_key(track);
     i32* words = static_cast<i32*>(pad_region(track, key));
     // The track's current pattern (8d587708) holds its words from +0x3864.
-    const Address pattern = stock<Address(u32)>(0x8d587708)(track);
+    const Address pattern = stock<Address(u32)>(OPXY_STOCK(8d587708))(track);
     if (!words || !pattern) { sync.region = nullptr; return; }
     words += 1;
     const volatile i32* base = at<const volatile i32>(pattern + 0x3864 + 4 * kAmpWord);
@@ -258,6 +258,6 @@ void sdk_drum_amp_tick() {
         words[i] = kit_amp_store(words[i], sync.written[i]);
         sync.seen[i] = words[i];
     }
-    stock<void()>(0x8d585ee8)();
-    stock<void(u32)>(0x8d4d5f18)(key);
+    stock<void()>(OPXY_STOCK(8d585ee8))();
+    stock<void(u32)>(OPXY_STOCK(8d4d5f18))(key);
 }

@@ -36,7 +36,7 @@ const u32 kFactoryPass = 1;
 /// @param path Read-only stock string borrowed for this call.
 /// @param flags Bit mask controlling the optional paths in this record.
 void sdk_preset_type(StockString* type, const StockString* path, u32 flags) {
-    stock<void(StockString*, const StockString*)>(0x8d4eead6)(type, path);
+    stock<void(StockString*, const StockString*)>(OPXY_STOCK(8d4eead6))(type, path);
     if (!(flags & kFactoryPass) || !type->length || sdk_engine_installed(type)) return;
     // Empty, keeping the capacity and any heap storage, which stock frees.
     char* text = type->capacity >= 16 ? *reinterpret_cast<char**>(type->text) : type->text;

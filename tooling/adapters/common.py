@@ -31,7 +31,7 @@ def expand(template, values, destination, root=TEMPLATES):
 # The method-table entry stock calls each block for the level it multiplies a voice by after the
 # render (voice.cpp.in, drum_voice.cpp.in, sample_voice.cpp.in). Without an output gain the entry
 # stays stock's own method, so the adapter's text, and its object, are as before.
-DEFAULT_LEVEL = 'reinterpret_cast<const void*>(opxy::platform::kVoiceDefaultMethod)'
+DEFAULT_LEVEL = 'opxy::platform::kVoiceDefaultMethod.pointer()'
 
 
 def level_values(m):

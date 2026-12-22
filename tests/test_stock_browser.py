@@ -25,7 +25,7 @@ class StockBrowser(unittest.TestCase):
                 stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                                       'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
             (folder / 'Stock.hpp').write_text(stock)
-            for name in ('StockBrowser.hpp', 'StockBrowser.cpp'):
+            for name in ('StockBrowser.hpp', 'StockBrowser.cpp', 'StockSymbol.hpp'):
                 copy_unit(folder, name)
             binary = folder / ('fixture.exe' if os.name == 'nt' else 'fixture')
             command = [services.HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',

@@ -528,17 +528,17 @@ class StockAddresses(unittest.TestCase):
     edit's `before` is checked against the image's bytes, not only the profile's own copy."""
     # address -> (unit source, the text that must name the decoded stock address there)
     TARGETS = {
-        '0x8d5116a0': ('SendFx.cpp', 'const u32 kProcessSend = {:#x};'),
-        '0x8d511908': ('SendFx.cpp', 'const u32 kProcessSend = {:#x};'),
-        '0x8d51c7a6': ('IdleCut.cpp', 'stock<int(unsigned char*, i32*)>({:#x})(voice, output);'),
-        '0x8d503878': ('floor_hooks.s', 'P2.L = 0x{0:04x}; P2.H = 0x{1:04x};\n    CALL (P2);'),
-        '0x8d50fac4': ('floor_hooks.s', 'P1.L = 0x{0:04x}; P1.H = 0x{1:04x};'),
-        '0x8c0c6ffe': ('dsp_block_hooks.s', 'P1 = {:#x};\n    CALL (P1);'),
+        '0x8d5116a0': ('SendFx.cpp', 'OPXY_STOCK_AT(kProcessSend, {address:08x});'),
+        '0x8d511908': ('SendFx.cpp', 'OPXY_STOCK_AT(kProcessSend, {address:08x});'),
+        '0x8d51c7a6': ('IdleCut.cpp', 'stock<int(unsigned char*, i32*)>(OPXY_STOCK({address:08x}))(voice, output);'),
+        '0x8d503878': ('floor_hooks.s', 'P2.L = stock_{address:08x}; P2.H = stock_{address:08x};\n    CALL (P2);'),
+        '0x8d50fac4': ('floor_hooks.s', 'P1.L = 0x{low:04x}; P1.H = 0x{high:04x};'),
+        '0x8c0c6ffe': ('dsp_block_hooks.s', 'P1 = {address:#x};\n    CALL (P1);'),
     }
     # address -> (unit source, the text that resumes stock at the address right after the replaced bytes)
     RESUMES = {
-        '0x8d503878': ('floor_hooks.s', 'P1.L = 0x{0:04x}; P1.H = 0x{1:04x};\n    JUMP (P1);'),
-        '0x8d50fac4': ('floor_hooks.s', 'P2.L = 0x{0:04x}; P2.H = 0x{1:04x};'),
+        '0x8d503878': ('floor_hooks.s', 'P1.L = stock_{address:08x}; P1.H = stock_{address:08x};\n    JUMP (P1);'),
+        '0x8d50fac4': ('floor_hooks.s', 'P2.L = stock_{address:08x}; P2.H = stock_{address:08x};'),
     }
 
     @staticmethod
@@ -554,7 +554,7 @@ class StockAddresses(unittest.TestCase):
 
     @staticmethod
     def text(form, address):
-        return form.format(address) if '{:' in form else form.format(address & 0xffff, address >> 16)
+        return form.format(address=address, low=address & 0xffff, high=address >> 16)
 
     def test_each_hook_names_the_stock_address_it_replaces(self):
         hooks = {p['address']: p for p in config()['patches'] if p.get('service') in CPU and p['kind'] == 'hook'}

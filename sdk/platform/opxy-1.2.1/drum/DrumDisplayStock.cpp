@@ -46,7 +46,7 @@ u32& field(Node* node, u32 offset) { return *reinterpret_cast<u32*>(node + offse
 /// @return Pointer into the storage used for selection and editing of individual kit pads.
 Node* child(Node* node, u32 offset) { return reinterpret_cast<Node*>(field(node, offset)); }
 /// Stock address for text vtable in this firmware profile.
-const u32 kTextVtable = 0x840c5158;
+OPXY_STOCK_AT(kTextVtable, 840c5158);
 /// @brief Test whether the current selection is text.
 /// @param node Live node used by selection and editing of individual kit pads.
 /// @return True when `node && field(node, 0) == kTextVtable`.
@@ -114,7 +114,7 @@ void caption(Node* node, u32 center, const char* text) {
     field(node, 96) = 1;
     field(node, 28) = center << 10;
     set_text(node, text);
-    while (stock<i32(u32, Node*, i32)>(0x8d5ffe74)(field(node, 100), node + 112, spacing(node)) > 110 &&
+    while (stock<i32(u32, Node*, i32)>(OPXY_STOCK(8d5ffe74))(field(node, 100), node + 112, spacing(node)) > 110 &&
            spacing(node) > -6)
         node[156] = static_cast<unsigned char>(spacing(node) - 1);
 }
@@ -161,7 +161,7 @@ i32 sdk_sample_drum_fade_word(const void* region) {
 /// @param end Boundary of the selected range.
 /// @return Whether the region or sample header provided usable bounds.
 u32 sdk_sample_drum_range(const i32* region, void* start, void* end) {
-    u32 (*const range)(const i32*, void*, void*) = stock<u32(const i32*, void*, void*)>(0x8d4d6f34);
+    u32 (*const range)(const i32*, void*, void*) = stock<u32(const i32*, void*, void*)>(OPXY_STOCK(8d4d6f34));
     if (!sdk_sample_drum_owned() || !region || region[pad_record::kFrames] <= 0) return range(region, start, end);
     const opxy::SampleRegion outer = sample_gui_region(region);
     const i32 header[3] = {region[pad_record::kFrames], i32(outer.begin), i32(outer.end)};
@@ -212,7 +212,7 @@ void sdk_sample_drum_display(Node* page, const void* region, u32 third, u32 four
         }
         else owned = false;
     }
-    stock<void(Node*, const void*, u32, u32, u32)>(0x8d534000)(page, painted, third, fourth, fifth);
+    stock<void(Node*, const void*, u32, u32, u32)>(OPXY_STOCK(8d534000))(page, painted, third, fourth, fifth);
     if (!owned || !region || !shift_held()) return;
     Node* shifted = static_cast<Node*>(find_node(page, "shifted"));
     if (!shifted || !is_text(child(page, 104)) || !is_text(child(page, 156))) return;

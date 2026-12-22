@@ -10,7 +10,7 @@ opxy::control_interaction::detail::Bank interaction_bank;
 bool interaction_pattern_ready(opxy::u32 track) {
     using namespace opxy::platform;
     if(track>=8)return false;
-    const opxy::u32 project=word(0x840a0524u);
+    const opxy::u32 project=word(OPXY_STOCK(840a0524));
     if(!project)return false;
     const opxy::u32 count=word(project+0x54cbcu+track*0x53f44u);
     if(!count)return false;
@@ -23,7 +23,7 @@ void capture_interaction(opxy::u32 project,opxy::u32 track,opxy::u32 engine,
     using namespace opxy::platform;
     if(track>=8 || physical>=4 || parameter>=8 || !opxy::platform::gui_role())return;
     // Stock's displayed-value getter, as SynthControls.cpp shown_value calls it.
-    const opxy::i32 value=stock<opxy::i32(opxy::u32,opxy::u32,opxy::u32,opxy::u32)>(0x8d5ac9dcu)(project,track,parameter,1);
+    const opxy::i32 value=stock<opxy::i32(opxy::u32,opxy::u32,opxy::u32,opxy::u32)>(OPXY_STOCK(8d5ac9dc))(project,track,parameter,1);
     interaction_bank.available=1;
     interaction_bank.publish(engine,track,physical,parameter,value);
 }

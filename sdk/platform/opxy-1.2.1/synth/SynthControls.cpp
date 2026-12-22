@@ -60,14 +60,14 @@ using namespace opxy::platform;
 // Tracks 0..7 show the instrument track controller (GUI screen 0); its page
 // word is 0 on the engine page and 1..3 on the other three pages.
 /// Its vtable.
-const u32 kInstrumentController = 0x8400dff8;
+OPXY_STOCK_AT(kInstrumentController, 8400dff8);
 /// Stock address for instrument page in this firmware profile.
 const u32 kInstrumentPage = 0x080238bc;
 /// The auxiliary-track controller, which shows a send track's FX page: its vtable, laid out as the
 ///     instrument controller's (its turn handler at entry 6).
 const u32 kAuxController = 0x0803fb6c;
 /// The player controller, which shows a track's note-player page: its vtable.
-const u32 kPlayerController = 0x8400d320;
+OPXY_STOCK_AT(kPlayerController, 8400d320);
 /// Send tracks 14 and 15.
 const u32 kSendTracks = 14;
 /// Total track slots in the active profile.
@@ -78,7 +78,7 @@ const u32 kAllTracks = 16;
 u32 aux_engine(u32 track) { return sdk_aux_engine ? sdk_aux_engine(track) : 0; }
 /// @brief The controller on top of the GUI stack, which receives key events.
 /// @return Top controller vtable in the representation used by the active synth control bank.
-u32 top_controller_vtable() { return *stock<const u32*()>(0x8c0944b0)(); }
+u32 top_controller_vtable() { return *stock<const u32*()>(OPXY_STOCK(8c0944b0))(); }
 
 /// @brief Resolve owned for the active synth control bank.
 /// @param engine Firmware engine assigned by this layout.
@@ -174,7 +174,7 @@ const DrumMachine* pad_kit(u32 track) {
 }
 /// @brief Whether a step is held for parameter locks (8d5b7e34: its step word is not -1).
 /// @return True when `stock<u32()>(0x8d5b7e34)() != 0`.
-bool step_held() { return stock<u32()>(0x8d5b7e34)() != 0; }
+bool step_held() { return stock<u32()>(OPXY_STOCK(8d5b7e34))() != 0; }
 /// @brief What the selected key's send send plays, as a send lock starts from: its index in lock form
 ///     (DrumLocks.hpp drum_send_lock_of).
 /// @param track Zero-based stock track index.
@@ -244,13 +244,13 @@ const SynthControls* send_effect(u32 track, Track*& t) {
 /// @param slot Slot within the owning table.
 /// @return Current value in the representation used by the active synth control bank.
 opxy::i32 current_value(u32 track, u32 slot) {
-    return *reinterpret_cast<const volatile opxy::i32*>(stock<u32(u32)>(0x8d587708)(track) + 0x3864 + slot * 4);
+    return *reinterpret_cast<const volatile opxy::i32*>(stock<u32(u32)>(OPXY_STOCK(8d587708))(track) + 0x3864 + slot * 4);
 }
 /// The GUI's project, as the send page's controller passes it to stock's editor (8c08fad6), and a track's
 ///     stored word in it: what a project saves.
-const u32 kProject = 0x86bd027c;
+OPXY_STOCK_AT(kProject, 86bd027c);
 /// Nonzero while stock loads a project.
-const u32 kProjectLoading = 0x840a0528;
+OPXY_STOCK_AT(kProjectLoading, 840a0528);
 /// @brief Resolve stored value for the active synth control bank.
 /// @param track Zero-based stock track index.
 /// @param slot Slot within the owning table.
@@ -269,7 +269,7 @@ opxy::i32 stored_value(u32 track, u32 slot) {
 /// @param slot Slot within the owning table.
 /// @return Shown value in the representation used by the active synth control bank.
 opxy::i32 shown_value(u32 track, u32 slot) {
-    return stock<opxy::i32(u32, u32, u32, u32)>(0x8d5ac9dc)(kProject, track, slot, 1);
+    return stock<opxy::i32(u32, u32, u32, u32)>(OPXY_STOCK(8d5ac9dc))(kProject, track, slot, 1);
 }
 
 /// @brief A detent the track's machine takes as its own (track control), which then edits nothing.
@@ -379,8 +379,8 @@ u32 shift_turn(u32 project, u32 track, const SynthShift& s, const Track& t, u32 
     if (held) return sdk_project_locks_held_set(track, kStepWide, entry, next != own, next) ? 1 : 0;
     const u32 index = row::word_of(entry);
     const opxy::i32 value = row::with(current_value(track, index), entry, static_cast<u32>(next), s.defaults);
-    *reinterpret_cast<volatile opxy::i32*>(stock<u32(u32)>(0x8d587708)(track) + 0x3864 + index * 4) = value;
-    stock<void(u32, u32, u32, opxy::i32)>(0x8d5acea8)(project, track, index, value);
+    *reinterpret_cast<volatile opxy::i32*>(stock<u32(u32)>(OPXY_STOCK(8d587708))(track) + 0x3864 + index * 4) = value;
+    stock<void(u32, u32, u32, opxy::i32)>(OPXY_STOCK(8d5acea8))(project, track, index, value);
     return 1;
 }
 // While Shift shows the row on the selected track, its title for a page
@@ -441,7 +441,7 @@ u32 sdk_synth_title_slot(u32 engine, u32 index) {
 const char* sdk_synth_title(u32 engine, u32 index) {
     if (const u32 held = aux_engine(byte(kSelectedTrack))) engine = held;
     if (const char* title = shift_title(engine, index)) return title;
-    return stock<const char*(u32, u32)>(0x8d506c4c)(engine, sdk_synth_title_slot(engine, index));
+    return stock<const char*(u32, u32)>(OPXY_STOCK(8d506c4c))(engine, sdk_synth_title_slot(engine, index));
 }
 
 // 8c0b5b72: the GUI's key dispatcher records the click of encoder 0..3 (key
@@ -453,7 +453,7 @@ const char* sdk_synth_title(u32 engine, u32 index) {
 /// @brief Route an encoder click to its alternate parameter or page.
 /// @param encoder Physical control position before parameter remapping.
 void sdk_synth_press(u32 encoder) {
-    stock<void(u32)>(0x8d51f1fc)(encoder);
+    stock<void(u32)>(OPXY_STOCK(8d51f1fc))(encoder);
     Track* t;
     const SynthControls* m;
     if (encoder >= opxy::page_controls) return;
@@ -540,7 +540,7 @@ bool sdk_drum_shift_press(u32 track, u32 encoder) {
 /// @param code Firmware event or status code.
 /// @param last Endpoint of the selected range.
 void sdk_synth_shift_press(u32 track, u32 code, u32 last) {
-    stock<void(u32, u32, u32)>(0x8c0b270e)(track, code, last);
+    stock<void(u32, u32, u32)>(OPXY_STOCK(8c0b270e))(track, code, last);
     const u32 encoder = code - 10;
     Track* t;
     const SynthControls* m;
@@ -577,7 +577,7 @@ u32 sdk_param_steps(u32 track, u32 index, u32* scale) {
     // "continuous" (-1) with scale left at its preset (tested on hardware).
     if (m && index >= opxy::page_controls && (track == kSendTracks || track == kSendTracks + 1))
         return 0xffffffffu;
-    return stock<u32(u32, u32, u32*)>(0x8c0b2468)(track, index, scale);
+    return stock<u32(u32, u32, u32*)>(OPXY_STOCK(8c0b2468))(track, index, scale);
 }
 
 // 8c0b15aa: the instrument controller's encoder turn edits parameter `index`
@@ -630,7 +630,7 @@ u32 sdk_synth_turn(u32 project, u32 track, u32 index, u32 event) {
         // An absent slot (an empty placeholder) turns nothing: stock gets a turn of no detents.
         if (event && index < opxy::parameter_slots && (m->absent & (1u << index))) {
             const opxy::i32 still[3] = {0, 0, 0};
-            return stock<u32(u32, u32, u32, const opxy::i32*)>(0x8d5ad5bc)(project, track, index, still);
+            return stock<u32(u32, u32, u32, const opxy::i32*)>(OPXY_STOCK(8d5ad5bc))(project, track, index, still);
         }
         if (event && (m->continuous & (1u << index)) && fine_turn) {
             // Stock consumes all three words synchronously; keep detents and
@@ -638,20 +638,20 @@ u32 sdk_synth_turn(u32 project, u32 track, u32 index, u32 event) {
             const opxy::i32* source = reinterpret_cast<const opxy::i32*>(event);
             const opxy::i32 fine[3] = {source[0] / 10, source[1], source[2]};
 #if OPXY_CONTROL_INTERACTION
-            const u32 result = stock<u32(u32, u32, u32, const opxy::i32*)>(0x8d5ad5bc)(project, track, index, fine);
+            const u32 result = stock<u32(u32, u32, u32, const opxy::i32*)>(OPXY_STOCK(8d5ad5bc))(project, track, index, fine);
             capture_interaction(project, track, m->engine(), physical, index);
             return result;
 #else
-            return stock<u32(u32, u32, u32, const opxy::i32*)>(0x8d5ad5bc)(project, track, index, fine);
+            return stock<u32(u32, u32, u32, const opxy::i32*)>(OPXY_STOCK(8d5ad5bc))(project, track, index, fine);
 #endif
         }
     } else index = original_index;
 #if OPXY_CONTROL_INTERACTION
-    const u32 result = stock<u32(u32, u32, u32, u32)>(0x8d5ad5bc)(project, track, index, event);
+    const u32 result = stock<u32(u32, u32, u32, u32)>(OPXY_STOCK(8d5ad5bc))(project, track, index, event);
     if (m && event && word(kInstrumentPage) == 0) capture_interaction(project, track, m->engine(), physical, index);
     return result;
 #else
-    return stock<u32(u32, u32, u32, u32)>(0x8d5ad5bc)(project, track, index, event);
+    return stock<u32(u32, u32, u32, u32)>(OPXY_STOCK(8d5ad5bc))(project, track, index, event);
 #endif
 }
 
@@ -679,7 +679,7 @@ u32 sdk_effect_turn(u32 project, u32 track, u32 index, u32 event) {
         shift_row::decode(current_value(track, shift_row::kWord), m->shift_choices, m->shift, fields);
         if (delta > 0 && fields[index] + 1 < m->shift_choices[index]) ++fields[index];
         if (delta < 0 && fields[index] > 0) --fields[index];
-        stock<void(u32, u32, u32, opxy::i32)>(0x8d5acf28)(project, track, shift_row::kWord,
+        stock<void(u32, u32, u32, opxy::i32)>(OPXY_STOCK(8d5acf28))(project, track, shift_row::kWord,
                                                           shift_row::encode(fields, m->shift_choices, m->shift));
         return 1;
     }
@@ -687,14 +687,14 @@ u32 sdk_effect_turn(u32 project, u32 track, u32 index, u32 event) {
     // On an aux track, as on tracks 1-8, an absent slot turns nothing.
     if (m && event && aux_engine(track) && index < opxy::parameter_slots && (m->absent & (1u << index))) {
         const opxy::i32 still[3] = {0, 0, 0};
-        return stock<u32(u32, u32, u32, const opxy::i32*)>(0x8d5ad5bc)(project, track, index, still);
+        return stock<u32(u32, u32, u32, const opxy::i32*)>(OPXY_STOCK(8d5ad5bc))(project, track, index, still);
     }
     if (m && event && (m->continuous & (1u << index)) && shift_held()) {
         const opxy::i32* source = reinterpret_cast<const opxy::i32*>(event);
         const opxy::i32 fine[3] = {source[0] / 10, source[1], source[2]};
-        return stock<u32(u32, u32, u32, const opxy::i32*)>(0x8d5ad5bc)(project, track, index, fine);
+        return stock<u32(u32, u32, u32, const opxy::i32*)>(OPXY_STOCK(8d5ad5bc))(project, track, index, fine);
     }
-    return stock<u32(u32, u32, u32, u32)>(0x8d5ad5bc)(project, track, index, event);
+    return stock<u32(u32, u32, u32, u32)>(OPXY_STOCK(8d5ad5bc))(project, track, index, event);
 }
 
 // 8d53b636: the send page sets each position's value text (stock's "%02i" of
@@ -754,7 +754,7 @@ u32 sdk_fx_value_text(u32 widget, const char* text, u32 index, opxy::i32 value) 
         if (index < m->shift)
             m->format(8 + index, shift_row::midpoint(fields[index], m->shift_choices[index]), caption);
         // The stub takes a nonzero result as the vector, so never the text call's own.
-        stock<u32(u32, const char*)>(0x8d6011f0)(widget, caption);
+        stock<u32(u32, const char*)>(OPXY_STOCK(8d6011f0))(widget, caption);
         return stand_in;
     }
     if (m) {
@@ -772,7 +772,7 @@ u32 sdk_fx_value_text(u32 widget, const char* text, u32 index, opxy::i32 value) 
             text = caption;
         }
     }
-    stock<u32(u32, const char*)>(0x8d6011f0)(widget, text);
+    stock<u32(u32, const char*)>(OPXY_STOCK(8d6011f0))(widget, text);
     return stand_in;
 }
 
@@ -790,7 +790,7 @@ const char* sdk_fx_title(u32 effect, u32 index) {
     const SynthControls* m = index < opxy::page_controls ? send_effect(selected_track(), t) : nullptr;
     if (m && m->engine() == effect && m->shift && shift_held()) return index < m->shift ? m->shift_titles[index] : "";
     if (m && m->engine() == effect) index = t->slots[index];
-    return stock<const char*(u32, u32)>(0x8d506c90)(effect, index);
+    return stock<const char*(u32, u32)>(OPXY_STOCK(8d506c90))(effect, index);
 }
 
 /// @brief Send view during the active synth control bank.
@@ -817,7 +817,7 @@ bool sdk_send_view(u32 track, SendView* view) {
             if (i < m->shift) m->format(8 + i, shift_row::midpoint(fields[i], m->shift_choices[i]), text);
             continue;
         }
-        view->titles[i] = stock<const char*(u32, u32)>(0x8d506c90)(m->engine(), slot);
+        view->titles[i] = stock<const char*(u32, u32)>(OPXY_STOCK(8d506c90))(m->engine(), slot);
         if (!m->format(slot, view->values[i], text)) {
             // Stock's caption: the word as 00..99.
             const opxy::i32 value = view->values[i];
@@ -853,7 +853,7 @@ u32 sdk_synth_scramble(u32 project, u32 track, u32 index, opxy::i32 value) {
     if (!m) return result;
     for (u32 s = opxy::page_controls; s < opxy::parameter_slots; ++s)
         if (m->next[s] != s && !(m->absent & (1u << s)))
-            set_parameter(project, track, s, stock<opxy::i32(u32, u32)>(0x8c0b5230)(s, 0));
+            set_parameter(project, track, s, stock<opxy::i32(u32, u32)>(OPXY_STOCK(8c0b5230))(s, 0));
     return result;
 }
 
@@ -977,7 +977,7 @@ u32 sdk_synth_shift_export(u32 engine, u32 object) {
 /// @return False if `track >= kTracks` or a subsequent check fails.
 bool sdk_synth_shift_import(u32 track) {
     if (track >= kTracks) return false;
-    const Address pattern = stock<Address(u32)>(0x8d587708)(track);
+    const Address pattern = stock<Address(u32)>(OPXY_STOCK(8d587708))(track);
     const SynthShift* s = pattern_shift(pattern);
     if (!s) return false;
     const unsigned char* record = shift_record(pattern);
@@ -989,7 +989,7 @@ bool sdk_synth_shift_import(u32 track) {
             value = row::with(value, w * row::kPerWord + i, row::bounded(fields[w * row::kPerWord + i], s->choices[w * row::kPerWord + i]), s->defaults);
         const u32 index = row::kFirstWord + w;
         *at<volatile opxy::i32>(pattern + kDrumLockBase + index * 4) = value;
-        stock<void(u32, u32, u32, opxy::i32)>(0x8d5acea8)(kProject, track, index, value);
+        stock<void(u32, u32, u32, opxy::i32)>(OPXY_STOCK(8d5acea8))(kProject, track, index, value);
     }
     return true;
 }
@@ -1008,7 +1008,7 @@ bool sdk_synth_shift_import(u32 track) {
 /// @param values Words in slot order.
 void sdk_synth_shift_play(u32 project, u32 track, u32 mask, const opxy::i32* values) {
     if (track >= kTracks) return;
-    const Address pattern = stock<Address(u32)>(0x8d587708)(track);
+    const Address pattern = stock<Address(u32)>(OPXY_STOCK(8d587708))(track);
     const SynthShift* s = pattern_shift(pattern);
     if (!s) return;
     const volatile opxy::i32* stored = at<const volatile opxy::i32>(pattern + kDrumLockBase);
@@ -1018,7 +1018,7 @@ void sdk_synth_shift_play(u32 project, u32 track, u32 mask, const opxy::i32* val
         for (u32 i = w * row::kPerWord; i < (w + 1) * row::kPerWord; ++i)
             if (mask >> i & 1u)
                 value = row::with(value, i, row::bounded(values[i] < 0 ? 0u : static_cast<u32>(values[i]), s->choices[i]), s->defaults);
-        stock<void(u32, u32, u32, opxy::i32)>(0x8d5acea8)(project, track, index, value);
+        stock<void(u32, u32, u32, opxy::i32)>(OPXY_STOCK(8d5acea8))(project, track, index, value);
     }
 }
 

@@ -42,11 +42,11 @@ static_assert(__builtin_offsetof(Slot, voice) == 4, "Native header offset mismat
 static const opxy::u32* const increments = reinterpret_cast<const opxy::u32*>(opxy::platform::kPitchIncrements);
 static opxy::u32 engine_id() { return static_cast<opxy::u32>(reinterpret_cast<__UINTPTR_TYPE__>(@PREFIX@_engine_id)); }
 static const void* published_sample() {
-    return *reinterpret_cast<const void* const volatile*>(opxy::platform::kCurrentSample);
+    return *opxy::platform::at<const void* const volatile>(opxy::platform::kCurrentSample);
 }
 
 // Audio-role globals.
-static const opxy::u32 kTrackParameters = 0x84eab39c;  // per-track words, stride 0xe8 (stock 8d518d94)
+OPXY_STOCK_AT(kTrackParameters, 84eab39c);  // per-track words, stride 0xe8 (stock 8d518d94)
 static const opxy::u32 kTransposeParameter = 0xd0;
 static const opxy::u32 kVoiceRegion = 0x0803b9c4;      // region record of the voice being rendered
 

@@ -1233,6 +1233,10 @@ export function dataSymbols(profile, services) {
     return [name, m ? address - Number(m.address) + Number(m.to) : address];
   }));
 }
+// The stock symbols among `names` (a link's imports; tooling/native/services.py stock_symbols):
+// stock_<eight hex digits>, defined at that stock address, or where `place` puts it.
+export const stockSymbols = (names, place = address => address) => Object.fromEntries([...new Set(names)].sort()
+  .flatMap(name => /^stock_[0-9a-f]{8}$/.test(name) ? [[name, place(parseInt(name.slice(6), 16))]] : []));
 // The loader zero-fill records a build's data moves add after its module (tooling.data_moves.build_fills).
 const dataFills = (profile, services) => (profile.data_moves ?? []).filter(m => services.has(m.service));
 
@@ -1652,6 +1656,7 @@ export function linkModule(kit, selection, layout = null, extensionIds = [], set
     objects.push({name:RECORDS_OBJECT, owner:null, elf:records, ...readObject(records)});
   }
   objects.push(...selectRuntime(objects, kit.objects.filter(o => o.runtime), definitions));
+  Object.assign(definitions, stockSymbols(objects.flatMap(o => o.symbols.filter(s => s.binding && !s.section).map(s => s.name))));
   // hot_code at 1: the code each block's audio runs first, as sdk.py build's placed link puts it.
   const base = kit.profile.module_base;
   const hotEnabled = hotCodeOn(services, switched);

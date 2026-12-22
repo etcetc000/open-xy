@@ -360,7 +360,7 @@ const Player* saved_player(u32 track, void** object) {
 /// @param size Extent of the supplied storage.
 /// @param file Open stream owned by the caller.
 void file_write(const void* data, u32 size, void* file) {
-    stock<u32(const void*, u32, u32, void*)>(0x8fed0780)(data, size, 1, file);
+    stock<u32(const void*, u32, u32, void*)>(OPXY_STOCK(8fed0780))(data, size, 1, file);
 }
 
 /// Streams the section through a small buffer.

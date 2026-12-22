@@ -31,19 +31,20 @@
 // The pure parts are here, with no stock addresses touched, and run in a host test (tests/test_late_blocks.py).
 #pragma once
 #include <opxy/types.hpp>
+#include "StockSymbol.hpp"
 
 namespace opxy { namespace platform { namespace late_blocks {
 
 /// Byte: stock's late flag for the block just run.
-const u32 kLateFlag = 0x840106c9;
+OPXY_STOCK_AT(kLateFlag, 840106c9);
 /// Byte: nonzero, the block function wrote no flag.
-const u32 kOtherPath = 0x840106ca;
+OPXY_STOCK_AT(kOtherPath, 840106ca);
 /// Stock's block timer (metric 14): this block's cycles, low then high word.
 const u32 kBlockRun = 0x080351ac;
 /// CCLK in Hz, or -1 for the default below.
-const u32 kClockSet = 0x840c59b8;
+OPXY_STOCK_AT(kClockSet, 840c59b8);
 /// CCLK in Hz (low word).
-const u32 kClockDefault = 0x84010948;
+OPXY_STOCK_AT(kClockDefault, 84010948);
 /// A FreeRTOS queue's uxMessagesWaiting (8c03e738 reads it).
 const u32 kWaiting = 0x38;
 /// The voice manager: the audio engine + 0x13c.

@@ -15,7 +15,7 @@
 sdk_identity_gui_tick:
     LINK 0;
     SP += -12;
-    P0.H = 0x8d57; P0.L = 0xc0f8;
+    P0.H = stock_8d57c0f8; P0.L = stock_8d57c0f8;
     CALL (P0);
     SP += 12;
     HOOK_SAVE

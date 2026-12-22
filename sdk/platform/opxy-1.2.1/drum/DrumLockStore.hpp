@@ -109,12 +109,12 @@ inline void drum_lock_store_neutral_words(volatile i32* stored) {
 /// @param project Current project binding, invalidated on project change.
 /// @param track Zero-based stock track index.
 inline void drum_lock_store_neutral(u32 project, u32 track) {
-    volatile i32* stored = at<volatile i32>(stock<u32(u32)>(0x8d587708)(track) + kDrumLockBase);
+    volatile i32* stored = at<volatile i32>(stock<u32(u32)>(OPXY_STOCK(8d587708))(track) + kDrumLockBase);
     for (u32 index = kDrumHitMixWord; index <= kDrumHitPanWord; ++index) {
         const i32 neutral = index == kDrumHitPanWord ? kDrumPanTermNeutral : 0;
         if (stored[index] == neutral) continue;
         stored[index] = neutral;
-        stock<void(u32, u32, u32, i32)>(0x8d5acea8)(project, track, index, neutral);
+        stock<void(u32, u32, u32, i32)>(OPXY_STOCK(8d5acea8))(project, track, index, neutral);
     }
 }
 }}

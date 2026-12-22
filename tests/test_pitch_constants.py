@@ -187,6 +187,7 @@ def run_simulator(stock_os, out=None):
         run([tool('as'), '-mcpu=bf707', 'harness.gs', '-o', 'harness.o'])
         module = test_floor_hooks.MODULE
         (folder / 'native.ld').write_text(
+            test_floor_hooks.stock_definitions(folder, ('harness.o',)) +
             f'OUTPUT_ARCH(bfin)\nENTRY(_sim_probe)\nSECTIONS {{ .text {module:#x} : {{ *(.text.sim_probe) *(.text*) }} '
             '.rodata : { *(.rodata*) } .data : { *(.data*) } .bss : { __sim_bss_start = .; *(.bss*) *(COMMON) . = ALIGN(4); '
             '__sim_bss_end = .; } /DISCARD/ : { *(.comment .note* .eh_frame*) } }\n')

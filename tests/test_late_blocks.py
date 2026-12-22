@@ -19,11 +19,11 @@ from tooling.language import PORTABLE_STD
 
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
 # Site -> (the wrapper the hook enters, the stock function the replaced call reached, which the wrapper calls).
-SITES = {'0x8d4d247e': ('sdk_late_wait', 0x8c03e6f4, 'const u32 kTake = 0x8c03e6f4;'),
-         '0x8d51e5b2': ('sdk_late_cut', 0x8d51cf3c, 'const u32 kCutKill = 0x8d51cf3c;'),
-         '0x8d51e5d2': ('sdk_late_tails', 0x8d51e3fc, 'const u32 kTailKill = 0x8d51e3fc;'),
+SITES = {'0x8d4d247e': ('sdk_late_wait', 0x8c03e6f4, 'OPXY_STOCK_AT(kTake, 8c03e6f4);'),
+         '0x8d51e5b2': ('sdk_late_cut', 0x8d51cf3c, 'OPXY_STOCK_AT(kCutKill, 8d51cf3c);'),
+         '0x8d51e5d2': ('sdk_late_tails', 0x8d51e3fc, 'OPXY_STOCK_AT(kTailKill, 8d51e3fc);'),
          '0x8c0c7b80': ('sdk_late_send', 0x11a00ec0, 'stock_whole<Send, 0x11a00ec0>()'),
-         '0x8d5aee38': ('sdk_late_subscribe', 0x8d5ae858, 'const u32 kSubscribe = 0x8d5ae858;')}
+         '0x8d5aee38': ('sdk_late_subscribe', 0x8d5ae858, 'OPXY_STOCK_AT(kSubscribe, 8d5ae858);')}
 
 
 class Machines(list):

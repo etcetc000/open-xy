@@ -16,6 +16,7 @@
 // tail. On every other track the count and the sum are stock's own.
 #pragma once
 #include <opxy/types.hpp>
+#include "../runtime/StockSymbol.hpp"
 
 namespace opxy { namespace platform { namespace track_stage {
 /// The instrument tracks stock's mixer runs.
@@ -33,7 +34,7 @@ const u32 kUnbounded = 0xffffffffu;
 /// @param track Zero-based stock track index.
 /// @return Pointer into the storage used for post-voice track processing.
 inline const i32* words(u32 track) {
-    return reinterpret_cast<const i32*>(static_cast<__UINTPTR_TYPE__>(0x84eab39cu + track * 0xe8u));
+    return reinterpret_cast<const i32*>(static_cast<__UINTPTR_TYPE__>(OPXY_STOCK(84eab39c) + track * 0xe8u));
 }
 
 /// One synth's stage, as its voice adapter defines it (voice.cpp.in TRACK_STAGE) and its record holds it for

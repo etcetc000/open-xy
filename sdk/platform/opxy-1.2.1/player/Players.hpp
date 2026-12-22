@@ -5,6 +5,7 @@
 // clocked step plays the chord records note-on appends, and releases them.
 #pragma once
 #include <opxy/player.hpp>
+#include "../runtime/StockSymbol.hpp"
 
 namespace opxy { namespace platform {
 // A player's shift row: its enums' choice counts and default words.
@@ -283,17 +284,17 @@ void tone_update(void* object, const opxy::player::v1::Update& update);
 void tone_step(void* object);
 #endif
 /// Stock Maestro methods a player keeps.
-const u32 kMaestroVtable = 0x8409f6d0;
+OPXY_STOCK_AT(kMaestroVtable, 8409f6d0);
 /// +0x18 (object, note).
-const u32 kMaestroRelease = 0x8d57d744;
+OPXY_STOCK_AT(kMaestroRelease, 8d57d744);
 /// +0x1c (object).
-const u32 kMaestroReset = 0x8d57d9a2;
+OPXY_STOCK_AT(kMaestroReset, 8d57d9a2);
 /// +0x28 (object).
-const u32 kMaestroAllOff = 0x8d57d414;
+OPXY_STOCK_AT(kMaestroAllOff, 8d57d414);
 /// +0x2c (object): whether it holds a chord record.
-const u32 kMaestroActive = 0x8d57d464;
+OPXY_STOCK_AT(kMaestroActive, 8d57d464);
 /// +0x34 (object), sequencer role.
-const u32 kMaestroStep = 0x8d57d8cc;
+OPXY_STOCK_AT(kMaestroStep, 8d57d8cc);
 
 // SDK 1.38, the player_lifecycle service (PlayerLifecycle.cpp), linked only with a
 // player declaring controlUpdates, lifecycle or saveShift: these words follow the
