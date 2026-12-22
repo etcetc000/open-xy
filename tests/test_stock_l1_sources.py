@@ -1,13 +1,13 @@
 """Every SDK source names a stock L1 code address (the profile's l1_code) only in a whole form.
 
 tests/test_stock_l1_loads.py compiles the SDK units whose source is a fixed file and reads their objects; headers
-and the units that only some builds link (the users of telemetry/xy_stock.hpp, for one) are read here, at the
+and the units that only some builds link (the users of telemetry/XyStock.hpp, for one) are read here, at the
 source, so that no SDK source can bring a split load back: every
 integer literal in l1_code, in any file under sdk/, must be the address argument of `stock_whole<Function,
 address>()` (C++) or the immediate of a whole register load `Rn = address;` (assembly), and no assembly loads an
 L1 page as a high half (`Rn.H = page`). Comments are not read. The old forms stay only as the `.else` of `.ifdef
 OPXY_HOT_CODE` in assembly (profiling.s) and the `#else` of `#if defined(OPXY_HOT_CODE)` in C++
-(telemetry/xy_stock.hpp), which builds without the hot_code capability compile as before; the whole form is the
+(telemetry/XyStock.hpp), which builds without the hot_code capability compile as before; the whole form is the
 other side, read as any line. (In C++ stock_whole itself compiles as before without OPXY_HOT_CODE.)
 """
 import json
@@ -102,7 +102,7 @@ class StockL1Sources(unittest.TestCase):
             if hits:
                 found[path.relative_to(ROOT).as_posix()] = hits
         self.assertEqual(found, {}, 'SDK sources name a stock L1 code address in a split form (load it whole: '
-                                    'stock.hpp stock_whole<Function, address>(), or Pn = imm32 in assembly): %s' % found)
+                                    'Stock.hpp stock_whole<Function, address>(), or Pn = imm32 in assembly): %s' % found)
 
 
 if __name__ == '__main__':

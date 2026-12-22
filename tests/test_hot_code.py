@@ -382,9 +382,9 @@ class Facts(unittest.TestCase):
         self.assertEqual(struct.unpack('<11I', stock.read(facts.jump_table, 44)), facts.jump_entries)
         for pc, target in facts.near_calls.items():
             self.assertEqual(hot_code.call_target(pc, stock.read(pc, 4)), target)
-        # The method slot's entry is the render drumline.cpp loads whole, the load the step points at its new place.
+        # The method slot's entry is the render Drumline.cpp loads whole, the load the step points at its new place.
         self.assertEqual(facts.method_entry, 0x11a06d28)
-        self.assertIn('stock_whole<Render, 0x11a06d28>()', (ROOT / 'sdk/platform/opxy-1.2.1/drumline.cpp').read_text(encoding='utf-8'))
+        self.assertIn('stock_whole<Render, 0x11a06d28>()', (ROOT / 'sdk/platform/opxy-1.2.1/drum/Drumline.cpp').read_text(encoding='utf-8'))
 
 
 class Pin(unittest.TestCase):

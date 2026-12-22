@@ -142,7 +142,7 @@ python sdk.py profile report --package <private>/cpu-build-001 --machine mymachi
 ```
 
 Copy the `cpu` member from `catalog-cpu.json` into your machine's entry in
-`catalog/machines.json`. To link evidence as well, publish the generated
+`catalog/machines/<id>.json`. To link evidence as well, publish the generated
 `report.md` (an issue, PR comment or file in your repository) and pass its URL
 with `--report-url`; if you only learn a comment's permalink after posting,
 rerun the offline report command into a new directory with it. No new device
@@ -163,7 +163,7 @@ firmware-containing packages.
 | `midpoint_percent` | Synths: the midpoint run's median, stock's own workload |
 | `combined_percent` | Synths: the median of the run with every control at its heaviest position |
 | `worst_setting` | Synths: the heaviest swept setting: `control` (0-7), its `label`, and its Q31 `value` |
-| `stage_percent`, `stage_peak_percent` | Synths with a [track stage](api.md#track-stage), written by `profile report`: the stage run's mean (the median across captures) and its worst block, in the same budget units. Together or not at all; the worst at least the mean |
+| `stage_percent`, `stage_peak_percent` | Synths with a [track stage](machines/synth.md#track-stage), written by `profile report`: the stage run's mean (the median across captures) and its worst block, in the same budget units. Together or not at all; the worst at least the mean |
 | `report` | Optional: public HTTPS evidence URL containing the generated readout |
 
 A synth's track stage runs once per block on each track that holds the synth,
@@ -206,7 +206,7 @@ when interpreting it; a whole-kit peak is not a per-voice cost.
 
 Those runs play the kit as it starts: the track's M3 off, as a kit's init preset
 has it and as a synth's runs have it, so the adapter skips the
-[track filter](api.md#synthesis-drum-kits) as it does on the device. One more run repeats the ceiling with M3 on, stock's ladder
+[track filter](machines/drum.md#synthesis-drum-kits) as it does on the device. One more run repeats the ceiling with M3 on, stock's ladder
 (its costliest type) on every voice: `filter_percent` is its mean and
 `filter_peak_percent` its worst block, which `peak_percent` leaves out. Their
 difference from `ceiling_percent` is what switching M3 on costs the kit at full
@@ -321,9 +321,9 @@ the audio core during normal project playback. Every block is 64 samples.
 | --- | --- |
 | Synths together / `opxy-synth-mix-v1` | After every machine's runs ([synths together](#synths-together)): each of the build's first 24 synths alone, then groups of 3 and of 5, each through its own factory, two held notes each at the phase increments of A4 and E5, controls at midpoint, rendered together for 1,500 blocks with interrupts masked. Member *p* renders with track *p*'s record as parameters. Record 3 is the block's total, records 10 onwards each member's share; with the on-chip loader every group runs once with first-fit and once with cache-aware placement, its members loaded into L2, and records 0-2, 4-8 and 15-19 carry the loader's counts. Excludes stock's envelope, filter and mixing. |
 | Synth / `opxy-synth-c8-sweep-v1` | Stock whole-voice timer, including oscillator and filter, with the track's M3 off ([firmware](abi-1.2.1.md#what-a-build-changes)). Stock diagnostic plays note 60 at velocity 127 for 1,000 blocks and releases for 500, first with controls 0-3 at midpoint (stock's own run, `opxy-synth-c8-v1`), then once per swept setting: one control at a time through nine positions from 0 to full scale (each option of a list), the others at their defaults, as the SDK's host estimate sweeps them, then once with every control at the position that ran heaviest in that capture (the firmware picks them from stock's timing totals; the readout names them from the same capture's reports). The voice adapter renders with the swept controls while a sweep run is active. Other combinations of controls are not run. |
-| Effect / `opxy-effect-callback-v2` | One stereo `process` callback at declared defaults for 1,500 blocks. Deterministic triangle/impulse input, separate initialized state, zeroed private scratch buffer when declared, 120 BPM transport. Includes the wet algorithm, not the stock send/mix path, and not a declared `busShift`'s raise and lower ([bus shift](api.md#bus-shift)). |
+| Effect / `opxy-effect-callback-v2` | One stereo `process` callback at declared defaults for 1,500 blocks. Deterministic triangle/impulse input, separate initialized state, zeroed private scratch buffer when declared, 120 BPM transport. Includes the wet algorithm, not the stock send/mix path, and not a declared `busShift`'s raise and lower ([bus shift](machines/effect.md#bus-shift)). |
 | Drum kit / `opxy-drum-callback-v3` | The kit's voices through the SDK's drum adapter (+20 start and +12 render), with a stored key's unpacking, offsets, amplitude and same-key choke, on 1,500 blocks each, a note's start timed with its block. One voice of every model with all its controls at 64, 0 and 127; the kit's own keys at `voiceCapacity` voices, saved at their defaults, as a project's are, struck every 100 blocks; two voices retriggering one key every 8 blocks with the heaviest of those; and `voiceCapacity` voices of the heaviest, each on a key of its own. Those runs have the track's M3 off. Then the last again with M3 on: stock's ladder on every voice, cutoff, resonance, envelope and key amounts at a resonant middle. Excludes stock's drum renderer, envelope and mixing, so it isn't a whole-voice figure as a synth's is. `opxy-drum-callback-v1` ran the ladder in every run; `opxy-drum-callback-v2` is this workload with interrupts enabled |
-| Synth track stage / `opxy-synth-stage-v1` | After a synth's runs, when it declares a [track stage](api.md#track-stage): its `track_process` alone, timed per block with interrupts masked, for 1,500 blocks on a state of its own (zeroed, then `track_reset`, as a track that takes the synth; never a track's). The track's words at the controls' defaults (a Shift row's at its defaults); the sum a deterministic stereo triangle/impulse, the 16-bit fixture scaled to an eighth of full scale (about one voice, as stock keeps it) with one voice for 1,000 blocks, then silent with none for 500, as a tail. `track_reset` and each `track_process` run with interrupts masked; they get the synth's live `Shared` as track 0, as its voice runs do. Excludes the voices, stock's mixing and the SDK's per-track check. A stage declaring `audio` publishes into scratch words no screen reads, with one reset pending in its first block when the display declares `audioReset`. The stage must sound, or the run is refused as failed |
+| Synth track stage / `opxy-synth-stage-v1` | After a synth's runs, when it declares a [track stage](machines/synth.md#track-stage): its `track_process` alone, timed per block with interrupts masked, for 1,500 blocks on a state of its own (zeroed, then `track_reset`, as a track that takes the synth; never a track's). The track's words at the controls' defaults (a Shift row's at its defaults); the sum a deterministic stereo triangle/impulse, the 16-bit fixture scaled to an eighth of full scale (about one voice, as stock keeps it) with one voice for 1,000 blocks, then silent with none for 500, as a tail. `track_reset` and each `track_process` run with interrupts masked; they get the synth's live `Shared` as track 0, as its voice runs do. Excludes the voices, stock's mixing and the SDK's per-track check. A stage declaring `audio` publishes into scratch words no screen reads, with one reset pending in its first block when the display declares `audioReset`. The stage must sound, or the run is refused as failed |
 | Sample / `opxy-sample-callback-v2` | One `render_sample` callback at declared defaults for 1,500 blocks. A generated two-second, mono 44.1 kHz PCM triangle/impulse sample, full region, unity level, forward playback, C4 pitch, 120 BPM, no transpose; note restarts every 500 blocks. Declared sample analysis and assignment run before timing. Output uses the machine's mono/stereo contract. |
 
 Sample and effect tests allocate their own buffers during setup, outside audio
@@ -395,3 +395,76 @@ ready, generate the report, explain both mean and peak and their measured scope,
 and add the complete `cpu` member to the catalog entry. If hardware or valid
 captures are unavailable, leave the entry reserved and report profiling pending;
 do not fabricate evidence or weaken the catalog check.
+
+## Fixed-point utility costs
+
+Two sweeps of the same OP-XY 1.2.1 build gave the following estimated
+incremental cycles per sample. Both runs agreed to the precision shown.
+These are measurements of specific compiled loops. Inlining, code placement,
+input range and surrounding work can change them.
+
+| Expression | Cycles per sample |
+| --- | ---: |
+| `XorShift32::nextU32` | 6.02 |
+| `Lcg32::nextU32` | 3.11 |
+| `WhiteNoise::nextQ31` | 8.16 |
+| `sinQ31` | 31.27 |
+| `sinQ15` | 28.50 |
+| `sinParabolicQ31` | 16.19 |
+| `sinParabolicQ15` | 14.04 |
+| `exp2Q16` | 31.27 |
+
+Generate a fresh collection with
+`python tests/utility_cycles.py --generate local/utility-probes`.
+Include its nine machines in a profiling build with `--sweep on --mix on`.
+After an authorized hardware run, use
+`python tests/utility_cycles.py --read PACKAGE CAPTURE.json`.
+Both commands run offline.
+
+The reader uses each single-machine, two-voice mix. It subtracts the
+reference loop's mean cycles per block and divides by 128 voice samples.
+The reference adds pitch to the previous result and writes output.
+The other loops insert a dependent utility call, including any seed or input
+conversion, between the addition and the store. The difference includes
+changes to the generated loop and measurement quantization. Use the actual
+machine sweep to assess a port.
+
+## Comparing physical CPU captures
+
+For a regression comparison, use the same CPU extension, L2 loader, ordered
+collection, profiler options, collector and sweep on both builds. Add
+`--drum-probe kit_id:0:64` to both profiling builds to measure model 0 at
+level 64 with full polyphony, once with M3 off and again with the ladder
+filter. Repeat for other zero-based model numbers at 0, 64 or 127.
+The report validates and lists these fixed probes. Only the standard runs
+contribute to the catalog CPU figures.
+
+```text
+python -m tooling.cpu_compare --baseline BEFORE --candidate AFTER --baseline-capture BEFORE_CAPTURE --candidate-capture AFTER_CAPTURE --mean-limit 0.25 --peak-limit 1 --out comparison.json
+```
+
+Each capture argument names a complete hardware `capture.json` and can repeat.
+The example limits are percentage points of the block budget. Choose them
+before running the comparison. The report uses the median mean and largest
+observed peak per workload. A nonzero exit signals a review threshold, deadline
+miss or invalid input.
+
+Adaptive drum stress runs choose their model and level from that run's voice
+sweep. Combined synth runs pick the costliest setting of each control. Changes
+in those choices, or ties after encoding, leave the pair unscored. Review the
+selection list and compare fixed workloads. An over-budget candidate still
+gets flagged. Placement observations describe synth mixes only. Inspect the
+linked audio objects and L2 tables before attributing a difference to the API.
+
+## Accounting for helper costs
+
+| Helper | Cost to include | Measurement |
+| --- | --- | --- |
+| Parameter caption | Formatting once per visible control | Compare GUI frames separately from the audio workload |
+| Fixed-point multiply | A target operation inside the sample loop | Compare the same voice count and patch over the same blocks |
+| Audio snapshot | Publication per voice and copy per delivery | Compare transport enabled and disabled with the page visible |
+| Shared module | One code allocation plus per-call execution | Check the link map and rerun the same workload with the production loader |
+
+A host duration cannot predict target cycles. Keep compiler options, loader,
+voice selection and machine order fixed. If the linked addresses move,
+repeat with controlled placement before attributing the change to an API.

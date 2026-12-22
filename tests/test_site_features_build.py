@@ -27,7 +27,7 @@ with mock.patch('tooling.machines.BUNDLE_CATALOG', Path(sys.argv[2])):
 # played-pad snapshot (SDK 1.21), and a synth with a Shift row (which links the step locks' unit, as a padMix kit does).
 MACHINES = ('probesynth', 'probesample', 'probefx', 'probekit21', 'probeshift')
 # Every SDK unit each feature compiles in another form (docs/catalog.md#site-features); every other object of the
-# build stays byte for byte the same. drum_values.hpp's unpack (OPXY_KIT_CONTROLS) reaches the played-pad snapshot
+# build stays byte for byte the same. DrumValues.hpp's unpack (OPXY_KIT_CONTROLS) reaches the played-pad snapshot
 # (drum_trigger) and the step locks' note-start pad payload (drum_locks).
 FEATURE_UNITS = {'kit_controls': ('drum_locks', 'drum_synthesis_stock', 'drum_trigger', 'drum_values_stock',
                                   'sample_cache'),

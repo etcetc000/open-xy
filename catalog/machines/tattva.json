@@ -1,0 +1,22 @@
+{
+  "id": "tattva",
+  "kind": "synth",
+  "maintainer": "colorsinspace1",
+  "status": "published",
+  "repository": "https://github.com/colorsinspace1/tattva",
+  "tag": "1.02",
+  "commit": "0892a707b15a27a1434bcb32f8986323e545a105",
+  "path": ".",
+  "keywords": [
+    "ambient",
+    "bell",
+    "noise"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-v1",
+    "commit": "0892a707b15a27a1434bcb32f8986323e545a105",
+    "firmware_sha256": "c84878f43bf420c52a479e7823789f5c54e96cd0fbf7447dc06fc0ba7a288143",
+    "runs": 3,
+    "block_percent": 3.02739
+  }
+}

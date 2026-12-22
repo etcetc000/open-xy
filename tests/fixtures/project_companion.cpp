@@ -4,9 +4,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
-#include <project_companion.cpp>
+#include <ProjectCompanion.cpp>
 #include "project_master.hpp"
-#include <track_control_project.cpp>
+#include <TrackControlProject.cpp>
 extern "C" void sdk_control_forget() {}
 void opxy::platform::control_loaded(const opxy::platform::ControlMachine&) {}
 
@@ -81,7 +81,7 @@ const opxy::platform::ControlMachine* sdk_control_machines = sdk_control_machine
 opxy::u32 sdk_control_machine_count = 2;
 }
 
-// Aux tracks (aux_tracks.cpp): a machine may hold patterns of track 11, with
+// Aux tracks (AuxTracks.cpp): a machine may hold patterns of track 11, with
 // the stock role's eight controls kept aside for each; when HOLD is set, the
 // fixture holds patterns 0 and 10, whose keys sort apart ("0", "10").
 namespace {

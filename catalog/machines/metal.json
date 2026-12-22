@@ -1,0 +1,10 @@
+{
+  "id": "metal",
+  "kind": "synth",
+  "maintainer": "johnnywagner",
+  "status": "retired",
+  "repository": "https://github.com/johnnywagner/open-xy-metal",
+  "tag": "v1.1.0",
+  "commit": "f09f84ad237786e1cf0c39cf509f0cb26e519486",
+  "path": "machines/metal"
+}

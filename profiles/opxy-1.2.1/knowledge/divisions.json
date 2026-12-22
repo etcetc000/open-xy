@@ -1,0 +1,10 @@
+[
+  {"name": "ThirtySecond", "value": 0, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#audio-and-sequencer-units", "description": "Delay time in sixteenths of a quarter note.", "since": "1.2.1", "label": "1/32", "units": 2},
+  {"name": "DottedThirtySecond", "value": 1, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#audio-and-sequencer-units", "description": "Delay time in sixteenths of a quarter note.", "since": "1.2.1", "label": "1/32 dotted", "units": 3},
+  {"name": "Sixteenth", "value": 2, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#audio-and-sequencer-units", "description": "Delay time in sixteenths of a quarter note.", "since": "1.2.1", "label": "1/16", "units": 4},
+  {"name": "DottedSixteenth", "value": 3, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#audio-and-sequencer-units", "description": "Delay time in sixteenths of a quarter note.", "since": "1.2.1", "label": "1/16 dotted", "units": 6},
+  {"name": "Eighth", "value": 4, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#audio-and-sequencer-units", "description": "Delay time in sixteenths of a quarter note.", "since": "1.2.1", "label": "1/8", "units": 8},
+  {"name": "DottedEighth", "value": 5, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#audio-and-sequencer-units", "description": "Delay time in sixteenths of a quarter note.", "since": "1.2.1", "label": "1/8 dotted", "units": 12},
+  {"name": "Quarter", "value": 6, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#audio-and-sequencer-units", "description": "Delay time in sixteenths of a quarter note.", "since": "1.2.1", "label": "1/4", "units": 16},
+  {"name": "Half", "value": 7, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#audio-and-sequencer-units", "description": "Delay time in sixteenths of a quarter note.", "since": "1.2.1", "label": "1/2", "units": 32}
+]

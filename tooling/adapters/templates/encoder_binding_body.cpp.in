@@ -1,0 +1,8 @@
+#if defined(__bfin__)
+#include "EncoderActivity.hpp"
+namespace opxy { namespace binding {
+inline void snapshot_encoders(DisplayInput& input) { input.encoders = platform::encoder_activity(); }
+}}
+#else
+namespace opxy { namespace binding { inline void snapshot_encoders(DisplayInput&) {} }}
+#endif

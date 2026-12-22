@@ -6,7 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <project_companion.cpp>
+#include <ProjectCompanion.cpp>
 #include "project_master.hpp"
 
 // What startup.cpp gives a build without the control service.

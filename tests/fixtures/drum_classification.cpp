@@ -1,5 +1,5 @@
 #include <cstdlib>
-#include "drum_machines.hpp"
+#include "DrumMachines.hpp"
 
 namespace {
 int record_state = 1, screen_state = 0;

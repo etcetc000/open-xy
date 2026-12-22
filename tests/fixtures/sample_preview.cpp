@@ -2,7 +2,7 @@
 #include <cstdint>
 #include <vector>
 #include <initializer_list>
-#include "sample_preview.hpp"
+#include "SamplePreview.hpp"
 using namespace opxy;
 using namespace opxy::platform;
 static void check(bool value) { if (!value) std::abort(); }

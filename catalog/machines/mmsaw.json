@@ -1,0 +1,29 @@
+{
+  "id": "mmsaw",
+  "kind": "synth",
+  "maintainer": "mmockett",
+  "status": "published",
+  "repository": "https://github.com/mmockett/OP-XY-MNMD",
+  "tag": "v1.3.5",
+  "commit": "2b66fbfbecc6e7ef5c39da8ee2ffd19a60c41022",
+  "path": "machines/mmsaw",
+  "keywords": [
+    "emulation",
+    "analog",
+    "bass"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "5c5310144ae74bcb7f61c51c899b28269d65e5e8",
+    "firmware_sha256": "8ec03a90061980a153e2179b0ca862ec8b761936bf2519d7222334a101dd50f6",
+    "runs": 1,
+    "block_percent": 2.476539,
+    "midpoint_percent": 2.322423,
+    "combined_percent": 2.221714,
+    "worst_setting": {
+      "control": 6,
+      "label": "SUB2",
+      "value": 1073741823
+    }
+  }
+}
