@@ -6,6 +6,10 @@
 #include <ExtensionStock.cpp>
 #include <InputMonitorStock.cpp>
 opxy::u32 sdk_live_input_option_bits() { return 0; }
+// A selection without the bend_keys capability resolves the router's two bend calls to
+// kit_absent (tooling.native.service_fallbacks): 0 is "not taken" and "no tick".
+extern "C" int sdk_bend_latch_take(const opxy::u32*) { return 0; }
+extern "C" int sdk_bend_latch_tick() { return 0; }
 
 void (*sdk_control_activity)(opxy::u32, opxy::u32, opxy::u32, bool) = nullptr;
 

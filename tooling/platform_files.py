@@ -32,7 +32,8 @@ DOMAINS = {
         'LockHandles.hpp', 'LockPool.hpp', 'pad_assignment.s', 'PadAssignmentStock.cpp',
     ),
     'extension': (
-        'ExtensionStock.cpp', 'InputMonitor.hpp', 'InputMonitorAbsent.cpp', 'InputMonitorAudio.cpp',
+        'BendLatch.cpp', 'BendLatch.hpp', 'ExtensionStock.cpp', 'InputMonitor.hpp',
+        'InputMonitorAbsent.cpp', 'InputMonitorAudio.cpp',
         'input_monitor_hooks.s', 'InputMonitorPopup.hpp', 'InputMonitorStock.cpp', 'InputMonitorUi.cpp',
         'live_input_hooks.s', 'LiveInputMenu.cpp', 'LiveInputStock.cpp', 'LiveInputTransport.hpp',
         'MasterFilter.hpp', 'master_filter_hooks.s', 'MasterFilterPanel.cpp', 'MasterFilterState.cpp',
