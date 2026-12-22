@@ -402,18 +402,28 @@
       "maintainer": "Hecedu",
       "status": "published",
       "repository": "https://github.com/Hecedu/open-xy-troupe",
-      "tag": "v1.0.1",
-      "commit": "0361d821264a42fb765511b3f355f1eb129626cc",
+      "tag": "v1.1.0",
+      "commit": "62835121cf8a974d162ae0fe0cf6420fc32a6d4a",
       "path": ".",
       "keywords": [
         "vocal"
       ],
       "cpu": {
-        "benchmark": "opxy-synth-c8-v1",
-        "commit": "453ff5288aa0000ecbb7f1c01654935560bbdd65",
-        "firmware_sha256": "39d61231d10ae2074d7ca285412f8874e38a54f55c66b68b6f60e1b8d2066ba0",
-        "runs": 3,
-        "block_percent": 2.569619
+        "benchmark": "opxy-synth-c8-sweep-v1",
+        "commit": "62835121cf8a974d162ae0fe0cf6420fc32a6d4a",
+        "firmware_sha256": "5701b817ef1229b54f0c646c02b2c4f8dbd8fd56797158fecf14610f599133b3",
+        "runs": 1,
+        "block_percent": 1.643397,
+        "peak_percent": 2.55436,
+        "midpoint_percent": 1.608301,
+        "combined_percent": 1.570153,
+        "worst_setting": {
+          "control": 3,
+          "label": "Effort",
+          "value": 268435455
+        },
+        "stage_percent": 0.581369,
+        "stage_peak_percent": 0.970474
       }
     },
     {
