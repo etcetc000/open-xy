@@ -1,0 +1,23 @@
+{
+  "id": "breadboard",
+  "kind": "synth",
+  "maintainer": "lowlevelgamedev",
+  "status": "published",
+  "repository": "https://github.com/meemknight/OPXY-breadboard",
+  "tag": "v1.1.0",
+  "commit": "4a5f90abd751164af85abfd850bc791df0c3ba8e",
+  "path": ".",
+  "keywords": [
+    "lofi",
+    "noise",
+    "emulation"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-v1",
+    "commit": "4a5f90abd751164af85abfd850bc791df0c3ba8e",
+    "firmware_sha256": "e279bff69e22d10570c972e60125127f0ec3a2b476632ed3c971e32e46c538f4",
+    "runs": 3,
+    "block_percent": 2.171,
+    "report": "https://github.com/meemknight/OPXY-breadboard/blob/4a5f90abd751164af85abfd850bc791df0c3ba8e/CPU_PROFILE.md"
+  }
+}

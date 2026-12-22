@@ -1,0 +1,36 @@
+{
+  "id": "galileo",
+  "kind": "drum",
+  "maintainer": "mmockett",
+  "status": "published",
+  "repository": "https://github.com/mmockett/OP-XY-Tetragon",
+  "tag": "v1.1.1",
+  "commit": "ae0a9c8b06f5c82916cdb1063bde10afcde43344",
+  "path": "galileo",
+  "keywords": [
+    "physical",
+    "percussion",
+    "experimental"
+  ],
+  "cpu": {
+    "benchmark": "opxy-drum-callback-v2",
+    "commit": "8dd9db49a318f9e8ab6d5bacfbbe2fab8e06f540",
+    "firmware_sha256": "06fc10c69772ffdd6098576ef6e0cc263d7f55639986a5446d84333ed9314f20",
+    "runs": 3,
+    "block_percent": 2.111849,
+    "peak_percent": 44.158083,
+    "voice_peak_percent": 8.039979,
+    "midpoint_percent": 1.886015,
+    "kit_percent": 22.845808,
+    "choke_percent": 3.149462,
+    "ceiling_percent": 37.392233,
+    "worst_model": {
+      "run": "voice",
+      "voices": 1,
+      "model": 1,
+      "level": 127
+    },
+    "filter_percent": 47.23125,
+    "filter_peak_percent": 54.757
+  }
+}

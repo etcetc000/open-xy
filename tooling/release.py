@@ -63,7 +63,7 @@ def main(argv=None):
     parser.add_argument('--deploy', choices=sorted(TARGETS), help='publish the site to this Cloudflare environment')
     parser.add_argument('--dry-run', action='store_true', help='build and check the deployment without publishing')
     parser.add_argument('--preview-cxx', default='clang++', help='Clang++ with wasm32/wasm-ld')
-    parser.add_argument('--host-cxx', default='g++', help='host C++11 compiler for the release fixtures')
+    parser.add_argument('--host-cxx', default='g++', help='host C++17 compiler for the release fixtures')
     parser.add_argument('--toolchain', help='pinned binutils directory (default: local/toolchain/bin)')
     parser.add_argument('--compiler', help='pinned Blackfin GCC bundle root (default: local/toolchain)')
     parser.add_argument('--reuse-check', action='store_true',

@@ -1,5 +1,10 @@
 # Open-XY browser builder
 
+The builder uses the same C++17 contract, SDK library units and shared
+[machine modules](api.md#sharing-a-machine-module) as the native build.
+Review the [linkage rules](toolchain.md) before exporting a kit.
+The public [C++ reference](https://open-xy.com/docs/api/) ships with the site.
+
 Open-XY builds OP-XY firmware in the browser. It runs as a website or from a
 single `opxy-builder.html` file, including offline from `file://`. Firmware never
 leaves the browser.
@@ -198,8 +203,8 @@ The ZIP contains:
 | --- | --- |
 | `os.ldr` | Device root, replacing the existing file |
 | `content/op1_factory.json` | Replaces the menu file |
-| `content/display/*.svg` | New screens for the selected machines; keep the stock files. Never replace a stock screen: stock halts at boot when one lacks an element it looks up, so the builder refuses a machine named after stock content ([Registration boundary](api.md#registration-boundary)) |
-| `content/presets/<machine>/*.json` | Each selected instrument's init preset, `default.json`, and its own [presets](api.md#presets), in the instrument's folder |
+| `content/display/*.svg` | New screens for the selected machines; keep the stock files. Never replace a stock screen: stock halts at boot when one lacks an element it looks up, so the builder refuses a machine named after stock content ([Registration boundary](rules.md#registration-boundary)) |
+| `content/presets/<machine>/*.json` | Each selected instrument's init preset, `default.json`, and its own [presets](rules.md#presets), in the instrument's folder |
 | `layout.json`, hashes | Keep `layout.json`: it holds your machines' numbers, and loading it into the builder next time keeps them for your projects |
 
 The ZIP and direct transfer use the same prepared files. `build.json` records
@@ -243,7 +248,7 @@ an explicit click and USB permission, and releases the connection afterwards.
 The firmware reserves **2 MiB** of the application heap: 2032 KiB that every
 selected machine shares for code, data and state, and 16 KiB for relocated stock
 tables. The memory meter shows each machine's share; see
-[memory and limits](api.md#memory-and-limits). CPU headroom is not measured.
+[memory and limits](rules.md#memory-and-limits). CPU headroom is not measured.
 
 Below the meter, **Use 3.84 MiB for machines** is an experimental option, on by
 default in a browser with no saved selection; a saved selection keeps its own
@@ -266,7 +271,7 @@ build's reason, not as the site opens with a saved selection. The stock OS needs
 presets, file browsing and MTP, and running out of it is fatal, so this build
 may be unstable under heavy use. A synth that keeps a large voice pool in
 the stock heap with standard memory keeps it in module memory with this
-option, where the meter counts it ([memory and limits](api.md#memory-and-limits)).
+option, where the meter counts it ([memory and limits](rules.md#memory-and-limits)).
 The selection summary shows the choice,
 `build.json` and `layout.json` record it (`reserved_bytes`, and
 `"memory": "expanded"` in the layout). Loading an open-xy OS sets the option to what that OS
@@ -283,7 +288,7 @@ selection, with profiling on or off, a large voice pool kept in module memory as
 `sdk.py project write` accepts it.
 
 Projects save each track's machine by number, so a machine keeps its numbers
-in your firmware for good ([layouts](api.md#identity)). The builder remembers
+in your firmware for good ([layouts](rules.md#identity)). The builder remembers
 your layout in this browser and writes it to `layout.json` in every download;
 load that file under the machine list to build from another browser or
 computer. A layout from a build for OS 1.2.0 still loads. Numbers given to a machine you drop stay held, so its projects never
@@ -357,6 +362,13 @@ server and build reject checkout-local paths, including through symlinks,
 junctions and other worktrees. UI changes need no native rebuild; machine source
 changes need a new export.
 
+Install Doxygen 1.18.0 for the release build and web tests. Set `DOXYGEN`
+to its executable when it is outside PATH. Set `PYTHON` to the interpreter
+used for SDK checks if necessary. Run `npm run build -- --mode reference`
+to check the public reference locally without a kit. A release generates
+`docs/api/` afresh from public headers and stops on documentation warnings.
+The internal reference stays in the development checkout.
+
 `npm run build:release` writes the site to `OPEN_XY_OUT_DIR` (or `--outDir`),
 which must be a fresh directory; `npm run preview` serves it at
 http://127.0.0.1:8919/. Asset URLs are relative, so the site can be hosted at a
@@ -409,12 +421,12 @@ Domains & Routes → Add → Custom Domain**; see the
 
 ## Export a kit
 
-SDK 1.35 removed machine packs (`sdk.py kit --machine-pack` and the builder's machine ZIP import):
+The builder no longer accepts machine packs (`sdk.py kit --machine-pack` and the builder's machine ZIP import):
 unused, and every capability had to carry pack agreement. A personal kit is the way to build custom
 machines in the browser.
 
 A site can also list machines it does not publish, unlocked in the browser by a file the person owns
-and then selectable like its own (SDK 1.36, [encrypted site bundles](catalog.md#encrypted-site-bundles)).
+and then selectable like its own ([encrypted site bundles](catalog.md#encrypted-site-bundles)).
 A site whose catalog lists none exports the kit it did before.
 
 With the [pinned native tools](build.md) and Clang++ for wasm32:
@@ -586,7 +598,7 @@ The export checks that:
 
 - selecting the machines the native package links, with every extension, reproduces
   its `os.ldr` byte for byte: every machine, or Open-XY's own when the collection
-  doesn't fit at once ([memory](api.md#memory-and-limits));
+  doesn't fit at once ([memory](rules.md#memory-and-limits));
 - checked machine selections fit with extensions off. The checked selections
   are the linked machines and each machine alone; `OPXY_ALL_SELECTIONS=1` adds
   every combination of Open-XY's own machines and each other machine beside

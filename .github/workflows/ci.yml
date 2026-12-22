@@ -36,9 +36,9 @@ jobs:
           if { [ "$HEAD_REF" = staging ] || [[ "$HEAD_REF" == release/* ]]; } && [ "$HEAD_REPO" = "$GITHUB_REPOSITORY" ]; then
             exit 0
           fi
-          changed=$(git diff --name-only origin/main...HEAD)
-          if [ -z "$changed" ] || grep -vqxE 'catalog/(machines|extensions)\.json' <<<"$changed"; then
-            echo "::error::Only catalog/machines.json and catalog/extensions.json changes and release merges (staging or release/<version>) go into main; open other pull requests against staging. Changed: $(echo $changed)"
+          changed=$(git diff --no-renames --name-only origin/main...HEAD)
+          if [ -z "$changed" ] || grep -vqxE 'catalog/(machines|extensions)/[a-z0-9_]+\.json' <<<"$changed"; then
+            echo "::error::Only catalog entry changes and release merges (staging or release/<version>) go into main; open other pull requests against staging. Changed: $(echo $changed)"
             exit 1
           fi
       - uses: actions/setup-python@v5
@@ -55,6 +55,15 @@ jobs:
       - run: python -m pip install numpy==2.3.5
       - name: Source checks
         run: python sdk.py check
+      - name: Style of new SDK C++ files
+        # docs/style.md: files a pull request adds under sdk/ are formatted and pass clang-tidy;
+        # existing files keep their style until they are rewritten.
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          python -m pip install clang-format==22.1.8 clang-tidy==22.1.8
+          python tools/style_check.py --base "origin/$BASE"
       - name: First machine
         timeout-minutes: 5
         # The first-machine walkthrough end to end: scaffold, C++/Wasm preview,
@@ -66,6 +75,18 @@ jobs:
             sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y clang lld
           fi
           python tools/check_first_machine.py --cxx clang++
+      - name: C++ reference
+        run: |
+          archive=doxygen-1.18.0.linux.bin.tar.gz
+          curl -fsSL --retry 3 --max-time 120 "https://github.com/doxygen/doxygen/releases/download/Release_1_18_0/$archive" -o "$RUNNER_TEMP/$archive"
+          cd "$RUNNER_TEMP"
+          echo "14fa81bdc34171edb5f1f02b1d60e74802f0439b77fa44e592565d517d72df90  $archive" | sha256sum -c -
+          tar -xzf "$archive" doxygen-1.18.0/bin/doxygen
+          export DOXYGEN="$RUNNER_TEMP/doxygen-1.18.0/bin/doxygen"
+          echo "DOXYGEN=$DOXYGEN" >> "$GITHUB_ENV"
+          cd "$GITHUB_WORKSPACE"
+          python sdk.py docs --strict
+          python sdk.py docs --strict --internal
       - name: Web
         run: |
           npm ci

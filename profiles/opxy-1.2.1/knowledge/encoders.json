@@ -1,0 +1,6 @@
+[
+  {"name": "DarkGray", "value": 0, "confidence": "observed", "provenance": "docs/abi-1.2.1.md#alternate-controls", "description": "Encoder 1 from the left, OP-XY guide section 2.14.", "since": "1.2.1"},
+  {"name": "MidGray", "value": 1, "confidence": "observed", "provenance": "docs/abi-1.2.1.md#alternate-controls", "description": "Encoder 2 from the left, OP-XY guide section 2.14.", "since": "1.2.1"},
+  {"name": "LightGray", "value": 2, "confidence": "observed", "provenance": "docs/abi-1.2.1.md#alternate-controls", "description": "Encoder 3 from the left, OP-XY guide section 2.14.", "since": "1.2.1"},
+  {"name": "White", "value": 3, "confidence": "observed", "provenance": "docs/abi-1.2.1.md#alternate-controls", "description": "Encoder 4 from the left, OP-XY guide section 2.14.", "since": "1.2.1"}
+]

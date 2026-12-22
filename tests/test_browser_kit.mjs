@@ -2,9 +2,10 @@ import test from 'node:test';
 import {createGraphicsConfiguration} from '../builder/graphics-configuration.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {machineEntries} from './catalog_entries.mjs';
 import {allocatedOrRefused} from '../tools/browser_link_reference.mjs';
 import {KIT_KEYS, kitChoices, kitGroup, kitHeader, kitKey, kitMix, kitModel, kitSelectedKey, kitWord} from '../builder/core.mjs';
-import {l2Lookup, recoveryLooks, RECOVERABLE_LOOK_OWNERS} from '../builder/core.mjs';
+import {l2Lookup, recoveryLooks, recoverySteps, RECOVERABLE_LOOK_OWNERS} from '../builder/core.mjs';
 import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineNews, NEWS_LIMIT, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, bundleSelection, reservationName, offeredMachines, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, LAYOUT_STEP, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, hookSymbol, machineTitle, machineLabel, audioSections, graphicsKit} from '../builder/core.mjs';
 
 // Tiny authored ELF fixture, independent of firmware and toolchains: one global per name in
@@ -45,6 +46,23 @@ function fixture() {
   return {version:'0.0.2',profile:JSON.parse(profileBytes),definitions:{},fixed:{a:{engine:34,page:82}},machines:[machine('a',34,82)],objects:[object]};
 }
 
+test('shared modules link once for any user and disappear with the last user', () => {
+  const kit = fixture();
+  kit.machines.push(machine('b',35,83), machine('c',36,84));
+  kit.fixed.b = {engine:35,page:83};
+  kit.fixed.c = {engine:36,page:84};
+  kit.objects.push({...readObject(elf('other')), name:'c.o', owner:'c'});
+  kit.objects.push({...readObject(elf('pulse')), name:'sdk/modules/pulse_12345678_0.o',
+    owner:null, moduleUsers:['a','b']});
+  for (const selected of [['a'], ['b'], ['a','b'], ['c']]) {
+    const linked = linkKit(kit, selected);
+    assert.equal(linked.globals.has('pulse'), !selected.includes('c'));
+    const library = linked.segments.filter(s => s.library);
+    assert.equal(library.reduce((n,s) => n+s.size, 0), selected.includes('c') ? 0 : 4);
+    assert.ok(library.every(s => s.owner === null));
+  }
+});
+
 async function capsuleOf(name, owner, symbol, imports = []) {
   const bytes = elf(symbol, imports);
   return {name, owner, bytes:Buffer.from(bytes).toString('base64'), sha256:await sha256(bytes)};
@@ -54,7 +72,7 @@ async function capsuleOf(name, owner, symbol, imports = []) {
 async function siteFixture() {
   const k = fixture();
   Object.assign(k, {format:'opxy-browser-kit/1', profileSource:profileBytes.toString('base64'), notices:'SDK',
-    stockCatalog:'', screenTemplate:readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg', import.meta.url), 'utf8')});
+    stockCatalog:'', screenTemplate:readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg', import.meta.url), 'utf8')});
   k.objects = [await capsuleOf('a/voice.o', 'a', 'entry'), await capsuleOf('sdk/memory.o', null, 'share'),
     await capsuleOf('sdk/startup.o', null, 'start')];
   return k;
@@ -187,7 +205,7 @@ const capsule = (name, bytes, extra = {}) => ({name, owner:null, ...extra, bytes
 test('a kit carries a capability only with what the browser needs for it', async () => {
   const k = fixture();
   Object.assign(k, {format:'opxy-browser-kit/1', profileSource:profileBytes.toString('base64'), notices:'SDK',
-    stockCatalog:'', screenTemplate:readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg', import.meta.url), 'utf8')});
+    stockCatalog:'', screenTemplate:readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg', import.meta.url), 'utf8')});
   const objects = [capsule('a.o', elf(), {owner:'a'})];
   for (const o of objects) o.sha256 = await sha256(Buffer.from(o.bytes, 'base64'));
   k.objects = objects;
@@ -863,7 +881,7 @@ test('one selected extension owns Sample Studio, beside a master processor if ch
     {id:'filter', claims:[], master_processor:{state_id:'filter'}}, {id:'observer', claims:[]}]};
   assert.equal(sharedClaim([k.extensions[0], k.extensions[3]]), null);
   assert.equal(sharedClaim([k.extensions[0], k.extensions[1]]), 'sample_studio');
-  assert.equal(sharedClaim([k.extensions[0], k.extensions[2]]), null);   // one handler runs both (master_bus.cpp)
+  assert.equal(sharedClaim([k.extensions[0], k.extensions[2]]), null);   // one handler runs both (MasterBus.cpp)
   assert.equal(claimLabel(k.extensions, 'sample_studio'), 'Sample Studio');
   assert.throws(() => extensionSelection(k, ['studio','other']), /both use Sample Studio\. Choose only one\./);
   assert.deepEqual(extensionSelection(k, ['filter','studio']), ['studio','filter']);
@@ -1052,10 +1070,65 @@ test('call relocation uses the instruction start and rejects odd or out-of-range
   k.definitions.target++; assert.throws(()=>linkKit(k,['a']),/relative branch/);
   k.definitions.target=1; assert.throws(()=>linkKit(k,['a']),/relative branch/);
 });
+async function roleKit() {
+  const k = fixture();
+  k.format = 'opxy-browser-kit/1';
+  k.profileSource = profileBytes.toString('base64');
+  k.objects = [{name:'a.o', owner:'a', bytes:Buffer.from(elf()).toString('base64'), sha256:await sha256(elf())}];
+  k.stockCatalog = '';
+  k.screenTemplate = readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg', import.meta.url), 'utf8');
+  return k;
+}
+
+test('v2 roles must agree with the sealed implementation and Aux services', async () => {
+  const k = await roleKit();
+  const m = k.machines[0];
+  Object.assign(m, {role:'controller', features:['trackControl','auxTrack'], catalog:''});
+  await openKit(k);
+  for (const change of [{role:'synth'}, {features:['trackControl']}, {role:'player'},
+    {role:'synth', features:['controlNotes']},
+    ...['trackStage', 'audioTransport', 'hidePages'].map(key => ({features:[...m.features, key]})),
+    {presetDefaults:{volume:1000}}, {presets:{}}, {catalog:'instrument'},
+    {role:'synth', features:[], catalog:'instrument', auxPresets:{}}]) {
+    await assert.rejects(openKit({...k, machines:[{...m,...change},...k.machines.slice(1)]}), /role conflicts/);
+  }
+  delete m.role;
+  await openKit(k);
+});
+
+test('each v2 role accepts only its own machine services', async () => {
+  const k = await roleKit();
+  k.fixed = {};
+  const allowed = {
+    synth: ['hidePages', 'synthShift', 'trackStage', 'audioTransport'],
+    drum: ['hidePages', 'padMix', 'playedPad', 'kitControls', 'ampEnvelope', 'trackEnvelope', 'kitTonePitch'],
+    sample: [],
+    effect: ['audioTransport'],
+    player: ['trackInstrument', 'controlUpdates', 'lifecycle', 'saveShift', 'shiftButtons',
+      'projectState', 'patternLoop', 'globalState', 'noteSource', 'tonePitch'],
+    controller: ['trackControl', 'auxTrack', 'controlNotes'],
+  };
+  const common = ['deviceIdentity', 'romFloat'];
+  const names = new Set([...Object.values(allowed).flat(), ...common, 'edit_notes', 'unknown']);
+  for (const [role, services] of Object.entries(allowed)) {
+    const kind = role === 'controller' ? 'synth' : role;
+    const slot = ['player', 'effect'].includes(kind) ? kind : 'engine';
+    const identity = {[slot]:null, page:null};
+    const base = role === 'controller' ? ['trackControl', 'auxTrack'] : [];
+    for (const key of names) {
+      const features = [...new Set([...base, key])];
+      const entry = {...k.machines[0], kind, role, features, identity, catalog:role === 'controller' ? '' : 'listed'};
+      const load = openKit({...k, machines:[entry]});
+      if (services.includes(key) || common.includes(key)) await load;
+      else await assert.rejects(load, /role conflicts/, role + ' accepted ' + key);
+    }
+  }
+});
+
 test('curated profile and object authentication reject modified input', async () => {
   const k=fixture(); k.format='opxy-browser-kit/1'; k.profileSource=profileBytes.toString('base64');
   k.objects=[{name:'a.o',owner:'a',bytes:Buffer.from(elf()).toString('base64'),sha256:await sha256(elf())}];
-  k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg',import.meta.url),'utf8');
+  k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg',import.meta.url),'utf8');
   await openKit(k);
   const template=k.screenTemplate;
   for(const changed of [template.replace('id="values"','id="wrong"'),null,'']) {
@@ -1076,7 +1149,7 @@ test('curated profile and object authentication reject modified input', async ()
 test('a Sample Studio extension carries its artwork, checked by its hash, and is never a master processor', async () => {
   const k=fixture(); k.format='opxy-browser-kit/1'; k.profileSource=profileBytes.toString('base64');
   k.objects=[{name:'a.o',owner:'a',bytes:Buffer.from(elf()).toString('base64'),sha256:await sha256(elf())}];
-  k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg',import.meta.url),'utf8');
+  k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg',import.meta.url),'utf8');
   const artwork=Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>');
   const studio={asset:'sample_studio.svg', artwork:artwork.toString('base64'), sha256:await sha256(artwork)};
   k.extensions=[{id:'studio', name:'Sample Studio', description:'An editor.', origin:'personal', claims:[], actions:[],
@@ -1094,7 +1167,7 @@ test('a Sample Studio extension carries its artwork, checked by its hash, and is
 test('SDK 1.5 machines ask for no numbers and the selection gives them', async () => {
   const k=fixture(); k.format='opxy-browser-kit/1'; k.profileSource=profileBytes.toString('base64');
   k.objects=[{name:'a.o',owner:'a',bytes:Buffer.from(elf()).toString('base64'),sha256:await sha256(elf())}];
-  k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg',import.meta.url),'utf8');
+  k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg',import.meta.url),'utf8');
   // a has fixed numbers yet asks for none; a sample engine names only its base's page.
   k.machines=[{...machine('a',null,null)},{...machine('b',null,null)},
     {id:'d',prefix:'d',kind:'sample',identity:{engine:null,page:7},origin:'personal'},
@@ -1131,7 +1204,7 @@ test('a machine says where it comes from: a catalog release or a personal folder
   // Community machines start unselected; Open-XY's own and the user's start selected.
   assert.deepEqual(['official', 'catalog', 'personal'].map(origin => chosenByDefault({origin})), [true, false, true]);
   const k=fixture(); k.format='opxy-browser-kit/1'; k.profileSource=profileBytes.toString('base64');
-  k.objects=[]; k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg',import.meta.url),'utf8');
+  k.objects=[]; k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg',import.meta.url),'utf8');
   Object.assign(k.machines[0], {origin:'catalog', source}); k.fixed={}; await openKit(k);
   // A machine with fixed numbers (kit.fixed), from wherever it comes, uses exactly those.
   k.fixed={a:{engine:34,page:82}}; await openKit(k);
@@ -1148,7 +1221,7 @@ test('a machine says where it comes from: a catalog release or a personal folder
 });
 test('a kit with a machine named after stock content is refused when it opens', async () => {
   const k=fixture(); k.format='opxy-browser-kit/1'; k.profileSource=profileBytes.toString('base64');
-  k.objects=[]; k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg',import.meta.url),'utf8');
+  k.objects=[]; k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg',import.meta.url),'utf8');
   k.fixed={}; await openKit(k);
   // A kit exported before the profile listed stock's names carries that older profile.
   const older = JSON.parse(profileBytes); delete older.stock_content;
@@ -1159,6 +1232,19 @@ test('a kit with a machine named after stock content is refused when it opens', 
     k.machines[0] = machine(id, 34, 82);
     await assert.rejects(openKit(k), new RegExp(`Machine ${id}: its ID names the OP-XY’s own ${stock}\\. `), id);
   }
+});
+test('Aux controllers have their own filter without changing instrument records', () => {
+  const machines = [
+    {id:'pad', name:'Pad', kind:'synth', features:['hidePages']},
+    {id:'mod', name:'Mod', kind:'synth', features:['trackControl', 'auxTrack']},
+  ];
+  const ids = options => browseMachines(machines, options).map(({m}) => m.id);
+  assert.deepEqual(ids({kind:'controller'}), ['mod']);
+  assert.deepEqual(ids({kind:'synth'}), ['pad']);
+  assert.deepEqual(ids({query:'aux controller cv'}), ['mod']);
+  assert.deepEqual(ids({query:'synth'}), ['pad']);
+  assert.deepEqual(ids({sort:'kind'}), ['pad', 'mod']);
+  assert.equal(machines[1].kind, 'synth');
 });
 test('machines are found by name, author, kind, description and keyword, in a chosen order', () => {
   const by = (maintainer, name = 'x') => ({repository:'https://github.com/' + maintainer + '/' + name, tag:'v1', commit:'a'.repeat(40), maintainer});
@@ -1248,7 +1334,7 @@ test('the CPU-high label follows the reported peak, or the average when no peak 
   for (const m of [{}, {cpu:null}, {cpu:'5'}, {cpu:{block_percent:'9'}}, {cpu:{block_percent:NaN}}]) assert.equal(cpuHigh(m), null, JSON.stringify(m));
   assert.deepEqual(cpuWorstCase({cpu:{block_percent:5, peak_percent:'x'}}), {percent:5, metric:'average'});
   // Derived from every catalog entry's record, so it changes only when a report does.
-  const catalog = JSON.parse(readFileSync(new URL('../catalog/machines.json', import.meta.url), 'utf8')).machines;
+  const catalog = machineEntries();
   for (const entry of catalog.filter(e => e.cpu)) {
     // A kit's worst single sound: its single-voice peak, else its heaviest voice's average;
     // anything else, its peak or else its average.
@@ -1457,6 +1543,18 @@ function audioFixture() {
   return k;
 }
 
+test('recovery considers a hot link even when the placement step left out the move', () => {
+  const kit = audioFixture();
+  kit.extensions = [{id: 'cpu', claims: [], actions: [], linked: false, capabilities: ['hot_code']}];
+  kit.hotCode = {};
+  assert.deepEqual(recoverySteps(kit, ['cpu'], false), [{hot_code: 0}, {hot_code: 1}]);
+  assert.deepEqual(recoverySteps(kit, ['cpu'], true), [{hot_code: 1}]);
+  assert.deepEqual(recoverySteps(kit, [], false), [{}]);
+  assert.deepEqual(recoverySteps(kit, [], true), []);
+  delete kit.hotCode;
+  assert.deepEqual(recoverySteps(kit, ['cpu'], false), [{}]);
+});
+
 test('with hot code and on-chip L2 both on, the audio code is placed first and the loader finalizes from that link', () => {
   const k = audioFixture();
   k.extensions = [{id: 'cpu', claims: [], actions: [], linked: false, capabilities: ['hot_code', 'l2_loader'],
@@ -1571,7 +1669,7 @@ test('a machine is named to people by its title, else its name, and by both titl
   assert.equal(machineLabel({id:'pad', name:'pad'}), 'pad');
   // An error that needs the exact ID names the machine by both.
   const k=fixture(); k.format='opxy-browser-kit/1'; k.profileSource=profileBytes.toString('base64');
-  k.objects=[]; k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg',import.meta.url),'utf8');
+  k.objects=[]; k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg',import.meta.url),'utf8');
   k.machines[0].title = 'Alpha Synth'; k.fixed={a:{engine:35,page:83}};
   await assert.rejects(openKit(k), /^Error: Fixed machine numbers differ: Alpha Synth \(a\)$/);
   // So does a layout conflict; a machine without a title, or one not in the kit, keeps its ID alone.

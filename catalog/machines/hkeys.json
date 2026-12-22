@@ -1,0 +1,17 @@
+{
+  "id": "hkeys",
+  "kind": "synth",
+  "maintainer": "colorsinspace1",
+  "status": "published",
+  "repository": "https://github.com/colorsinspace1/halcyon-keys",
+  "tag": "1.4",
+  "commit": "a7b53ab7facb600e087996c2878c9a81f7cd3028",
+  "path": ".",
+  "cpu": {
+    "benchmark": "opxy-synth-c8-v1",
+    "commit": "a7b53ab7facb600e087996c2878c9a81f7cd3028",
+    "firmware_sha256": "94314bd510c151188c8298b5d4846184f88ae0abedaadb951b7a9a2247b624a9",
+    "runs": 3,
+    "block_percent": 3.736934
+  }
+}

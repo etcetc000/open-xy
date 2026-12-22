@@ -1,6 +1,7 @@
-"""A track stage's audio snapshots (trackStage audio, SDK 1.27; docs/api.md#track-stage):
+"""A track stage's audio snapshots (trackStage audio, SDK 1.27; docs/machines/synth.md#track-stage):
 track_process takes the synth's AudioContext for its track, so the stage publishes to the
 synth's own screen as its voices do. A stage without it keeps its adapter's text."""
+from tooling import platform_files
 import copy
 import json
 from dataclasses import replace
@@ -18,6 +19,7 @@ from tooling.machines import machine_at
 from tooling.pipeline import ROOT
 from machine_fixtures import FOLDER, fixture
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
 HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
@@ -137,26 +139,26 @@ class TrackStageAudio(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
             # The platform beside the adapter, with only stock's addresses substituted, so every
-            # header's own "stock.hpp" is the substituted one.
+            # header's own "Stock.hpp" is the substituted one.
             platform = folder / 'platform'
             shutil.copytree(PLATFORM, platform)
-            stock = (platform / 'stock.hpp').read_text(encoding='utf-8')
+            stock = (platform / platform_files.relative('Stock.hpp')).read_text(encoding='utf-8')
             self.assertEqual(stock.count('typedef __UINTPTR_TYPE__ Address;'), 1)
             stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                   'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             for pointer in ('T*', 'const volatile u32*'):
                 stock = stock.replace(f'reinterpret_cast<{pointer}>(address)',
                                       f'reinterpret_cast<{pointer}>(host_stock_address(address))')
-            (platform / 'stock.hpp').write_text(stock, encoding='utf-8')
+            (platform / platform_files.relative('Stock.hpp')).write_text(stock, encoding='utf-8')
             generate_voice(folder, fixture('probestagemeter'))
             for name in ('core.h', 'engine.cpp'):
                 shutil.copy(FOLDER / 'probestagemeter' / name, folder / name)
             shutil.copy(ROOT / 'tests/fixtures/track_stage_audio.cpp', folder / 'test.cpp')
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             for level in ('-O0', '-O2'):
-                command = [HOST_CXX, '-std=c++11', level, '-Wall', '-Werror', '-Wno-unused-function',
-                           '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), '-I' + str(platform),
-                           str(folder / 'test.cpp'), str(platform / 'telemetry/protocol.cpp'), '-o', str(binary)]
+                command = [HOST_CXX, PORTABLE_STD, level, '-Wall', '-Werror', '-Wno-unused-function',
+                           '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), *('-I' + str(platform / d) for d in ('', *platform_files.DOMAINS)),
+                           str(folder / 'test.cpp'), str(platform / 'telemetry/Protocol.cpp'), '-o', str(binary)]
                 result = subprocess.run(command, capture_output=True, text=True, timeout=120, **HIDDEN)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60, **HIDDEN)

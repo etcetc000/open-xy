@@ -1,5 +1,5 @@
 """A small model of the Blackfin instructions the SDK's hand-written runtime helpers use
-(sdk/platform/blackfin/divide_fast.s and memory_fast.cpp, the fast_helpers capability's units;
+(sdk/platform/blackfin/divide_fast.s and MemoryFast.cpp, the fast_helpers capability's units;
 divide.s's ___udivsi3 too), for host tests.
 
 It reads the helpers' own assembly text and runs it, so a test exercises the code that

@@ -1,4 +1,5 @@
 """Affine/full-canvas and per-track audio telemetry integration."""
+from tooling import platform_files
 import copy
 import json
 import os
@@ -12,6 +13,7 @@ from tooling import adapters, definitions, native, preview, screen
 from tooling.machines import machine_at
 from machine_fixtures import fixture
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
@@ -88,7 +90,7 @@ class DisplayExtension(unittest.TestCase):
     def test_affine_validation_and_audio_track_mapping(self):
         source = r'''
 #include <opxy/draw.hpp>
-#include "audio_telemetry.hpp"
+#include "AudioTelemetry.hpp"
 int main() {
     opxy::draw::AffineFrame<0, 0, 1, 0, 0> f = {};
     opxy::draw::affine(f, 0, opxy::draw::Matrix{-1024, 4, -8, 0, 6000000, -6000000});
@@ -110,8 +112,8 @@ int main() {
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp); path = folder / 'test.cpp'; path.write_text(source)
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
-            self.run_command([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
-                              '-I' + str(ROOT / 'sdk/include'), '-I' + str(ROOT / 'sdk/platform/opxy-1.2.1'),
+            self.run_command([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
+                              '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                               path, '-o', binary])
             self.run_command([binary])
 
@@ -120,6 +122,10 @@ int main() {
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp); machine = write_fixture(folder / 'machine')
             out = folder / 'preview'; out.mkdir()
+            source = machine.root / 'engine.cpp'
+            source.write_text(source.read_text().replace(
+                'context.add_packed16(0, 0x01000001u);',
+                'if (context.frame_valid) context.add_packed16(0, 0x01000001u + context.frame_id);'))
             preview.compile_preview('clang++', machine.definition, out, machine.root)
             self.run_command(['node', ROOT / 'tools/check_display_extension.mjs', out / 'engine.wasm'])
 
