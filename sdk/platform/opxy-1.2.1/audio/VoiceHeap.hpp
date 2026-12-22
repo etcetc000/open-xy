@@ -70,7 +70,16 @@ template <class Voice, u32 Count> struct Arena {
     ///     starts; a heap stock has not created yet refuses.
     /// @param heap Read-only heap borrowed for this call.
     /// @return Reserve in the representation used by per-voice audio storage.
+    // Never cloned: only the standard layout has an arena, and a clone here would take
+    // a number from the counter GCC shares across the unit's clones, renaming the voice
+    // pool's own clones in that layout alone. The on-chip L2 plan names them, and the
+    // kit carries one plan for both layouts (tooling/native/loader.py l2_loader_layout). GCC's attribute;
+    // the host traces' compiler has no such clones.
+#ifdef __clang__
     u32 reserve(const Heap& heap) {
+#else
+    __attribute__((noclone)) u32 reserve(const Heap& heap) {
+#endif
         static_assert(alignof(Voice) >= 4 && sizeof(Voice) % 4 == 0, "A voice is cleared in whole words");
         if (status != kPending || heap.gui_role()) return status;
         if (!heap.exists()) return status = kRefused;

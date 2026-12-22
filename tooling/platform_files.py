@@ -9,7 +9,7 @@ DOMAINS = {
         'AmpEnvelope.hpp', 'AudioOwner.hpp', 'DspBlock.cpp', 'dsp_block_hooks.s', 'fx_object.cpp.in',
         'IdleCut.cpp', 'IdleCut.hpp', 'MasterBus.cpp', 'Mixer.cpp', 'mixer_hooks.s', 'SendBus.hpp',
         'SendFade.hpp', 'SendFx.cpp', 'Settles.hpp', 'voice.cpp.in', 'voice_clock.s', 'VoiceHeap.hpp',
-        'voice_heap_arena.cpp.in', 'VoiceZero.hpp',
+        'voice_heap_arena.cpp.in', 'VoicePool.hpp', 'VoiceZero.hpp',
     ),
     'benchmark': (
         'Benchmark.cpp', 'Benchmark.hpp', 'benchmark_clock.s', 'benchmark_drum.cpp.in',
