@@ -1,14 +1,19 @@
 # Firmware extensions
 
+Use `<opxy/extension/Extension.hpp>` and [symbolic hook points](architecture.md).
+Treat extension contracts separately from the machine version range. Check
+the hook and firmware profile when updating an extension. See the
+[prototype workflow](#local-platform-extensions) for unmerged SDK changes.
+
 Extensions change how the OP-XY itself behaves: recording, controls, the
 sequencer. Extensions observe firmware events and act through stock. Dedicated
 audio adapters can also process monitored input or the master mix. Like
 machines, extensions live in repositories of
 their own and reach builds through the catalog
-([`catalog/extensions.json`](../catalog/extensions.json)). Capture is the first,
+in `catalog/extensions/` (see [Capture](../catalog/extensions/capture.json)). Capture is the first,
 in [open-xy-core-machines](https://github.com/etcetc000/open-xy-core-machines/tree/main/extensions/capture), and the worked example for the next.
 
-An extension is ordinary C++11 compiled into the firmware. It has no firmware
+An extension is ordinary C++17 compiled into the firmware. It has no firmware
 addresses, assembly, platform conditionals or OS headers. The SDK installs each
 authenticated hook once and forwards stock input unchanged. This interface is
 experimental and source-level; it is not a dynamic loader or binary ABI.
@@ -22,7 +27,7 @@ Three layers, kept apart:
    site, each exactly once; the build rejects two edits that overlap. No
    extension or machine patches the firmware.
 2. **Events** are public and outlive an OS release: the callbacks of
-   [`Hooks`](../sdk/include/opxy/extension.hpp). Each extension hook in the
+   [`Hooks`](../sdk/include/opxy/extension/Extension.hpp). Each extension hook in the
    profile lists the events it feeds (`events`); the build checks every hook
    names known events and every event has a site. An OS port moves the sites;
    the events stay.
@@ -35,7 +40,7 @@ Three layers, kept apart:
 
 | Stage | Happens when | Event |
 | --- | --- | --- |
-| Input | A key or MIDI note arrives, before recording and the sequencer | `recordable_note_on` and `selected_note_off` (selected track only); `input_activity` (any track, but without the note) |
+| Input | A key or MIDI note arrives, before recording and the sequencer | `recordable_note_on` and `selected_note_off` (selected track only); `input_activity` (any track, optionally with note details) |
 | Sequencer | A pattern step plays | Not exposed |
 | Track | Live and sequenced notes reach a track, before its instrument | Not exposed |
 | Voice | The instrument starts a voice | A machine's voice callbacks |
@@ -94,7 +99,7 @@ only for the callback. The SDK does not sandbox native code.
 | `recordable_note_on` | A live onset stock accepted for recording, on the selected recordable instrument track, while playing; with stock's pickup position and collision radius | Live onset, accepted-note bookkeeping |
 | `selected_note_off` | A live release on the selected track, playing or not; may have no preceding onset | Live release |
 | `recording_tick` | The selected track's scaled Q8 recording time, while playing and recordable; a discontinuity asks the subscriber to discard timing | Recorder tick |
-| `input_activity` | Any live note input, accepted or not, on any track; for cancelling gestures | Live onset |
+| `input_activity` | Any live note input, accepted or not, on any track; for cancelling gestures. A detailed subscriber receives track, integer note number, velocity and press/release, including while stopped | Live onset and release |
 | `queued_control` | A queued key (not keyboard keys 26–49) after stock handled it or the SDK consumed a registered chord, with a microsecond time. `accepted`: stock took it as input, or the chord was accepted; `unmodified`: no other key or Shift held. `modifier` is the chord's modifier key, otherwise `keys::none`. Key numbers are in `keys` | Key queue |
 | `motion` | Three signed stock motion channels and a monotonic microsecond time, plus live input-monitor status and scoped actions; once after each stock controller update, playing or stopped | Existing controller update |
 | `usb_host_ready` | Once, while the stock USB host stack starts and before any device is enumerated: add USB host class drivers to the `Registry` ([USB host drivers](#usb-host-drivers)). Not on the controller path | Host stack start |
@@ -105,11 +110,19 @@ pattern zero. Quantization belongs to stock playback; subscribers must not
 invent a second grid conversion. Sequenced notes and step entry are not live
 onsets.
 
+`with_input_activity` accepts either the existing `void()` callback or
+`void(const InputActivity&)`. The detailed form reports the note identifier
+passed into the stock live-input path; release velocity is zero. It does not
+read a pitch-wheel value or report the sounding frequency, and does not promise
+that an earlier stock input stage has not transformed the note. It observes
+input even when stock later rejects it. It cannot suppress or reroute the note.
+Passing `nullptr` clears both input-activity callbacks.
+
 ## USB host drivers
 
 Experimental, OS 1.2.1 only. The stock host stack matches each enumerated device against a
 list of class drivers; an extension that takes `usb_host_ready` adds drivers to that list
-([`opxy/usb_host.hpp`](../sdk/include/opxy/usb_host.hpp)). A `Driver` has a name, a table of
+([`opxy/extension/UsbHost.hpp`](../sdk/include/opxy/extension/UsbHost.hpp)). A `Driver` has a name, a table of
 `Match` entries (the fields the stack compares: device or interface class, subclass and
 protocol, vendor and product ID), a `probe` and an optional `remove`. At most two drivers
 are added per build.
@@ -157,7 +170,7 @@ SDK's claims and actions. Each extension's `extension.json` lists those it uses.
   the `key` it governs. One owner per build; two extensions with the same claim
   cannot be built together, and the site will not offer both. The owner
   recognizes its gesture itself; the shared
-  [`DoubleTap`](../sdk/include/opxy/double_tap.hpp) helper handles taps, holds,
+  [`DoubleTap`](../sdk/include/opxy/extension/DoubleTap.hpp) helper handles taps, holds,
   repeats and timeouts on any key without delaying stock controls.
   `record_double_tap` is capture's.
   A claim may declare `chords`, the queued keys used with its `key` as a
@@ -172,7 +185,10 @@ SDK's claims and actions. Each extension's `extension.json` lists those it uses.
   extension's actions inside its `queued_control` callback for a key it claims,
   once stock accepted the event; an action's `requires` limits that to one
   claim, and without it any claim its holder owns grants it.
-  - `edit_notes` (requires `record_double_tap`) unlocks `Actions::insert_notes`
+  - `edit_notes` uses the `record_double_tap` claim by default. In SDK 2.x,
+    set `noteEditClaim` in `extension.json` to select another claim in your
+    `claims` list. Only its owner can edit notes when that claim fires.
+    Include `edit_notes` in `actions` to use `Actions::insert_notes`
     (add beside the existing notes) and `Actions::replace_notes` (clear the
     track's notes, then add), on any instrument track whose pattern is
     editable. The SDK checks the caller's context is still current, validates
@@ -286,7 +302,7 @@ An extension is a folder in a repository of its own, beside this SDK checkout:
 Check it with `python ../open-xy/sdk.py test --extension <folder>`, and build it
 into your own firmware with `--extension <folder>` beside `--machine` on
 `compile`, `build` and `kit`. To offer it in the builder, tag a release and open
-a pull request that adds its entry to `catalog/extensions.json`: the same
+a pull request that adds its entry to `catalog/extensions/<id>.json`: the same
 format as [machines](catalog.md#entries), with `"kind": "extension"` and no
 `cpu`. Origin follows the catalog: Open-XY's own (`catalog.OFFICIAL_EXTENSIONS`)
 show as Core, others as Community, and folders outside the catalog as Yours.
@@ -297,8 +313,9 @@ A build's collection lists its extensions after its machines; that order is the
 callback order. Native builds include the whole collection. The site's Extensions step follows
 Machines, starts with none selected, saves choices with the layout and omits
 unselected extensions entirely. The SDK's extension hooks form the profile's
-`extensions` service: a build with no extension selected links none of the
-runtime and leaves every one of its stock call sites unchanged.
+`extensions` service: a build with no extension selected and no track-control
+machine subscribing to input notes links none of the runtime and leaves every
+one of its stock call sites unchanged.
 
 ## Settings extensions
 
@@ -318,8 +335,10 @@ runtime out. An extension with code may declare capabilities too.
 
 A capability may have one whole-number **setting** (a label, unit, range and
 default in the registry). An extension chooses its value with
-`"settings": {"<capability>": <value>}` in `extension.json`; the builder shows a
-slider for it beside the extension's description and writes the chosen value.
+`"settings": {"<capability>": <value>}` in `extension.json`; the builder shows no
+slider for it and writes the extension's own value (`sdk.py settings apply --set`
+can change it in an image). Only `release_floor` has a setting; a build capability
+has none (a value given for one is ignored with a warning).
 Each value has its own reviewed bytes in the profile edit's `choices`, so the
 builder reads a setting back from an image exactly. Two extensions in one build
 may not declare the same capability that has a setting, whether or not they write a
@@ -330,9 +349,10 @@ value (one without a value chooses the default); a capability without a setting,
 | --- | --- | --- |
 | `long_samples` | | A file loads up to 1,048,575 frames (2^20 - 1, 23.78 s at 44.1 kHz), the most a stock sample object holds, instead of stock's 882,000 (20 s). Recording still stops at 20 s. |
 | `release_floor` | Idle threshold, -66..-20 dB (default -48) | A released note stops, and frees its voice, once its amplitude envelope falls below the threshold, fading over one block; stock stops at -66 dB. The level is the envelope's own, before velocity, filter and track volume. Held notes, stolen-voice fades and drum kits are unchanged; the filter envelope's release stops at the same level. It works on its own. With [`idle`](cpu-capabilities.md#idle) (deprecated, not in `cpu`) the idle cut also stops voices at this threshold. |
-| `hot_code` | Hot code, 0 off or 1 on (default 0) | Copies the stock code regions of the collection's plan into L1 code memory and links each machine's audio code first ([CPU capabilities](cpu-capabilities.md#hot_code)). Experimental, never measured on a device; a build capability: `sdk.py build` and the builder (with a kit that carries the collection's plan), never `settings apply`. |
+| `hot_code` | | Copies the stock code regions of the collection's plan into L1 code memory and links each machine's audio code first ([CPU capabilities](cpu-capabilities.md#hot_code)). Experimental, never measured on a device; a build capability: `sdk.py build` and the builder (with the SDK's shipped plan for `cpu`, otherwise the collection's plan or the shipped one; a build that cannot apply it stops), never `settings apply`. |
 | `fast_memory` | | Stock's mix buses and engine state in L1 data memory instead of cached DDR ([CPU capabilities](cpu-capabilities.md#fast_memory)). Experimental; a build capability: chosen by `sdk.py build` or the builder, never by `settings apply`. |
-| `fast_helpers` | Fast helpers, 0 off or 1 on (default 0) | The faster fill, copy and divide routines every native machine calls ([CPU capabilities](cpu-capabilities.md#fast_helpers)): at 1 the build links hand-written versions in place of the plain ones. Experimental; a build capability with no image site: chosen by `sdk.py build` or the builder, never by `settings apply`, and `settings show` cannot read it. |
+| `aux_brain` | | The Brain also transposes and snaps the notes of the MIDI and CV aux tracks, as it does an instrument track's: sequenced steps, keys and MIDI in, at each note's start ([Aux Brain](#aux-brain)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
+| `fast_helpers` | | The faster fill, copy and divide routines every native machine calls ([CPU capabilities](cpu-capabilities.md#fast_helpers)): on, the build links hand-written versions in place of the plain ones. Experimental; a build capability with no image site: chosen by `sdk.py build` or the builder, never by `settings apply`, and `settings show` cannot read it. |
 
 `python sdk.py settings show --image os.ldr` lists the capabilities an OS image
 has on; `python sdk.py settings apply --image os.ldr --extension <folder>
@@ -347,7 +367,8 @@ by a settings extension naming it, but only when the firmware is built
 the build's; every limit edit of a build capability carries that mark; for
 `fast_memory`, data moves, an edit kind only a build capability has), or,
 for `fast_helpers`,
-it has no edit and its setting chooses which source two SDK units compile from.
+it has no edit and, on, chooses which source two SDK units compile from. A build
+capability has no setting: declared by a selected extension, it is on.
 So it cannot be written into an existing image (`settings apply` refuses it;
 `settings show` reports whether an image was built with it, except for
 `fast_helpers`, which no image site shows). The builder offers every build
@@ -358,15 +379,44 @@ Off, every one of its sites stays stock and the SDK units of its service are not
 linked (`load_governor` and `pitch_constants` have none). `fast_helpers` has no site and no unit of its
 own: its two units, `divide` and `memory`, are linked in every native build, off
 (0, the default) from the plain `divide.s` and `memory.cpp` and on (1) from
-`divide_fast.s` and `memory_fast.cpp`, under the same object names. Each
+`divide_fast.s` and `MemoryFast.cpp`, under the same object names. Each
 is listed, with what it changes, saves and risks and the firmware versions it has
 addresses for, in
 [CPU capabilities](cpu-capabilities.md). Selecting a capability that has no sites
 in the build's firmware profile fails the build with a message naming it.
 
+## Aux Brain
+
+The `aux_brain` build capability gives the MIDI aux track and the CV aux track the
+Brain that stock gives the eight instrument tracks. Every note that starts on either
+aux track, a sequenced step, a key, MIDI in or a preview, goes through stock's own Brain
+map before stock's project transpose, as stock's remap of the instrument tracks' notes
+orders them: the Brain's key transposes it, then its chord or scale snaps it. With no
+Brain set, notes pass unchanged. There is no per-track switch: selecting an extension
+that names it turns it on for both aux tracks.
+
+A note keeps the pitch it started with. Its release, and stock's cut of it when the same
+key starts again, send the pitch its start sent, so a chord change while a note is held
+never leaves a MIDI or CV note on; held notes do not follow the new chord, as stock's
+MIDI instrument's do not. The SDK keeps one byte per aux track and source pitch (256
+bytes) for this. If two notes of the same source pitch overlap on one aux track and the
+chord changed between their starts, the first one's release sends the second one's pitch.
+
+A settings extension turns it on:
+
+```json
+{"id": "aux_brain", "name": "Aux Brain",
+ "description": "The Brain also transposes and snaps notes on the MIDI and CV aux tracks.",
+ "claims": [], "actions": [], "capabilities": ["aux_brain"]}
+```
+
+Off, its three sites keep stock's bytes and its units (`aux_brain`, `aux_brain_hooks`)
+are not linked. The sites, and why each is where it is, are in
+[the firmware contract](abi-1.2.1.md#aux-brain). OS 1.2.1 only.
+
 ## Master processor
 
-A [master-processor extension](master-filter.md) supplies a stereo audio transform
+A [master-processor extension](extensions/master-filter.md) supplies a stereo audio transform
 and an authored panel through the SDK's shared master-processor capability, with one active processor at a time.
 It uses the stock selector and the project companion service; it does not
 intercept the controller recording events listed above.
@@ -388,7 +438,7 @@ functions in `opxy::extensions::<id>`:
   borrowed for the callback.
 
 To expose controls, declare `"live_input": {"controls": true}`, include
-`<opxy/live_input.hpp>`, and export `extern constexpr live_input::Controls
+`<opxy/extension/LiveInput.hpp>`, and export `extern constexpr live_input::Controls
 input_controls`. On Aux 5 M1, hold Shift to reach the first three rows on
 encoders 2–4. The first encoder remains available to the monitor extension.
 The last four rows are optional and use encoders 1–4 on a second page.
@@ -415,18 +465,18 @@ input uses its own path.
 
 ## Drumline page
 
-A [Drumline-page extension](drumline-page.md) gives stock Drumline a second page
+A [Drumline-page extension](extensions/drumline-page.md) gives stock Drumline a second page
 of one to four per-key parameters, with step locks, and processes each hit's
 voice through the SDK's `drumline_page` capability. One extension per build owns
 it; the builder offers it like a claim.
 
 ## Sample Studio
 
-A [Sample Studio extension](sample-studio.md) puts an editor in stock's sample
+A [Sample Studio extension](extensions/sample-studio.md) puts an editor in stock's sample
 library: `"sample_studio": {}` in `extension.json`, an editor and a player
 exported from `extension.cpp`, and its artwork, `sample_studio.svg`. One
 extension per build owns it. Beside a master processor, one handler runs both
-on the master bus's sites (`master_bus.cpp`): the master processor's stage, then
+on the master bus's sites (`MasterBus.cpp`): the master processor's stage, then
 the studio's player.
 
 ## Change the SDK for an extension
@@ -474,7 +524,7 @@ least one has no `choices` and differs from stock: that edit tells the builder a
 `sdk.py settings` from an image whether the capability is on, even when a setting's
 bytes equal stock's. Each capability also brings an audit module (like
 [`tooling/release_floor.py`](../tooling/release_floor.py)) that checks its sites and
-encodings, called from `configuration()` in `tooling/native.py`. A build capability
+encodings, called from `configuration()` in `tooling/native/settings.py`. A build capability
 whose service changes the code generated for every machine (as `idle` changes the
 voice and effect adapters) says so with `"adapters": true`: a test compares every
 fixture machine's generated sources with and without each build capability against
@@ -482,10 +532,10 @@ that mark, and browser kits refuse such a capability ([builder](builder.md#capab
 
 **Add an action** with a registry entry (and its `requires`, if one claim must
 grant it), a bit in
-[`extension_runtime.hpp`](../sdk/platform/extension_runtime.hpp) in registry
+[`ExtensionRuntime.hpp`](../sdk/platform/common/extension/ExtensionRuntime.hpp) in registry
 order (a test keeps them in step), its function appended to `Actions`, and its
 stock work in the version adapter,
-[`extension_stock.cpp`](../sdk/platform/opxy-1.2.1/extension_stock.cpp), never
+[`ExtensionStock.cpp`](../sdk/platform/opxy-1.2.1/extension/ExtensionStock.cpp), never
 in the extension. The runtime already decides when it is granted. An action that drives a stock path the SDK hooks (playing a
 note reaches the live-note sites) says how it avoids re-entry: events raised
 during a callback are dropped. An action that changes stock state uses one
@@ -510,3 +560,82 @@ data, every hook's events, stale-context and unauthorized edits, and the
 adapter end to end with stock boundary doubles and the SDK's probe extension
 ([`tests/fixtures/extension_probe`](../tests/fixtures/extension_probe/extension.cpp)). Device scheduling still requires
 testing the exact built image.
+
+## Named hook points
+
+Declare `"hooks": [{"site":"player.note_on","to":"observe"}]` in `extension.json`.
+Declare `constexpr Hooks hooks{};` and the named function in the extension's usual
+namespace. The SDK checks its type and adds it to the extension's table. A table
+must not subscribe twice to the same event. Dispatch follows collection order.
+The existing claim and action checks still apply.
+
+| Site | Function pointer type in `opxy::extensions` |
+| --- | --- |
+| `player.note_on` | `OnRecordableNoteOn` |
+| `player.note_off` | `OnSelectedNoteOff` |
+| `recorder.tick` | `OnRecordingTick` |
+
+Each profile entry in [hooks.json](../profiles/opxy-1.2.1/hooks.json) references
+the authenticated stock preimages and the existing dispatcher. Several subscribers
+share one dispatcher at each site.
+
+## Local platform extensions
+
+To prototype a missing service, add `"platformExtensions": ["platform/demo"]` to
+a local machine or extension and put this in `platform/demo/platform-extension.json`.
+
+```json
+{
+  "schema": 1,
+  "id": "demo",
+  "status": "prototype",
+  "sdk": {"version": "2.0.0"},
+  "profile": "opxy-1.2.1",
+  "headers": "include",
+  "units": [{"source": "service.cpp", "role": "gui"}],
+  "requires": []
+}
+```
+
+Keep public prototypes under `include/opxy/experimental/demo/`. Only the owner
+can include them. Omit `headers` for an implementation-only service. List each
+C++ or assembly unit with a `gui`, `audio`, `sequencer` or `hook` role. The role
+documents the callback restrictions. Named subscriptions use one C++ hook unit
+with the target functions in the global namespace. A dependency names another
+declared prototype ID. Missing dependencies and cycles fail.
+
+Pass `--allow-local-platform-extensions` explicitly to `sdk.py test`,
+`compile` or `build`. Supply `--stock-os` for local address hooks. These hooks
+require `at`, four stock bytes in `expect`, `kind` (call or jump), a bounded
+function symbol in `to` and a `reason`. The same instruction, range, loader,
+reservation and reconstruction checks apply. Supply the flag again to verify
+a development package. Output package directories must end in `-dev`. Startup
+uses `DEV`. The compile report and manifest record prototype identities and
+file hashes. The catalog, browser builder and site distribution reject prototypes.
+
+For a necessary change to an existing platform source, list `patches` with
+a relative unified diff `file` and a `baseline` mapping one SDK path to its
+original SHA-256. An optional `sdk.commit` pins the exact checkout for patches.
+Rebase when the baseline changes. Only the temporary compiler tree receives
+changes. [Protected inputs](../sdk/protected.json), including the validation
+code and profiles, remain under SDK control. Native code is trusted and
+unsandboxed. A successful build gives no hardware or recovery guarantee.
+
+### Hand a prototype to the SDK team
+
+From the machine repository, run
+`python ../open-xy/sdk.py test --machine . --allow-local-platform-extensions`.
+Keep a regression test that shows the missing behavior. A local manifest
+can declare a new service before the SDK has a feature name for it. The
+`experimental` list is for features already recognized by this SDK.
+
+Use the [SDK request form](https://github.com/etcetc000/open-xy/issues/new?template=sdk-request.yml).
+Include the smallest public call site, SDK revision, target profile, test
+command and observed result. Attach only redistributable sources and diffs.
+Keep firmware, private machine code and device data out of the request.
+
+Open a separate SDK PR against `staging` for the shared API, implementation,
+adapter, tests and documentation. Reviewers can reproduce the local prototype
+from its pinned inputs. After adoption, replace the experimental includes and
+remove the local manifest entry, patches and units. Build again without the flag
+and recheck sound, graphics, memory, saves and CPU before submission.

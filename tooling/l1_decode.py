@@ -306,7 +306,10 @@ def walk(read, start, span=0x4000):
 
 def constants(read, start, span=0x4000):
     """Every address the code reachable from `start` (walk) names: LDIMM .H/.L pairs of one register within
-    16 bytes of each other (as code builds an address), 64-bit immediates and absolute or long transfers."""
+    16 bytes of each other (as code builds an address), 64-bit immediates and absolute or long transfers. A half
+    pairs only with a half of the other kind that no load of the same half of that register overwrites between
+    them: `P2.L = a; P2.H = b; ...; P2.L = c; P2.H = d` names b:a, b:c and d:c, never d:a, which the code
+    cannot hold (and which, as a SDK symbol's low half moves with the build's layout, could land anywhere)."""
     highs, lows, out = [], [], set()
     for pc in walk(read, start, span):
         n, k, a, b, hws = decode(read, pc)
@@ -317,8 +320,11 @@ def constants(read, start, span=0x4000):
                 lows.append((pc, hws[0] & 0x1f, hws[1]))
         elif k in ('imm64', 'jumpa', 'calla', 'jumpl', 'call', 'jumps') and a is not None:
             out.add(a)
+    def between(loads, reg, a, b):
+        return any(r == reg and min(a, b) < pc < max(a, b) for pc, r, _v in loads)
     for ph, reg, h in highs:
-        out.update((h << 16) | lo for pl, r, lo in lows if r == reg and abs(pl - ph) <= 16)
+        out.update((h << 16) | lo for pl, r, lo in lows if r == reg and abs(pl - ph) <= 16 and
+                   not between(lows, reg, pl, ph) and not between(highs, reg, pl, ph))
     return out
 
 

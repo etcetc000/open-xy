@@ -2,7 +2,8 @@
 with the CPU capabilities taken out of it.
 
 `without_capabilities` copies this checkout and removes from the copy everything the CPU capabilities
-(CPU_CAPABILITIES: the ones extensions/cpu names and the deprecated idle) add: their registry entries (profiles/extensions.json), their firmware profile services and
+(CPU_CAPABILITIES: the ones extensions/cpu names and the deprecated idle), and the other build capabilities
+(OTHER_CAPABILITIES: aux_brain), add: their registry entries (profiles/extensions.json), their firmware profile services and
 edits (profiles/opxy-1.2.1.json; for fast_memory also its data_moves, but not the data symbols every build
 defines), the SDK units of their services and the sources a unit capability chooses, the
 template placeholders their code generation fills (@IDLE_*@), the places tooling/native.py names them
@@ -52,11 +53,14 @@ IGNORED = shutil.ignore_patterns('.git', 'node_modules', 'local', 'tests', 'docs
 
 # The CPU capabilities, in the order extensions/cpu names them; idle, deprecated, is no longer in it
 # (docs/cpu-capabilities.md#idle) but its code is still the SDK's.
-CPU_CAPABILITIES = ('boot_log_fix', 'idle', 'block_trims', 'output_slack', 'load_governor', 'pitch_constants',
+CPU_CAPABILITIES = ('idle', 'block_trims', 'output_slack', 'load_governor', 'pitch_constants',
                     'fast_helpers', 'hot_code', 'l2_loader', 'l2_wide',
                     'fast_memory')
 # The capabilities a collection selects with a settings extension of its own: not in extensions/cpu.
 OUTSIDE_CPU_EXTENSION = ('idle',)
+# Build capabilities that are not CPU capabilities but whose code is the SDK's all the same: the copy takes them
+# out too, so a build that does not select one is checked against the checkout without it.
+OTHER_CAPABILITIES = ('aux_brain',)
 
 
 def cpu_capabilities(root):
@@ -64,6 +68,13 @@ def cpu_capabilities(root):
     (tests/test_off_path_code.py checks that they are what extensions/cpu names, and idle, once it exists)."""
     registry = json.loads((Path(root) / 'profiles/extensions.json').read_text(encoding='utf-8'))['capabilities']
     return [name for name in CPU_CAPABILITIES if name in registry]
+
+
+def removed_capabilities(root):
+    """What without_capabilities takes out of the checkout at `root`: its CPU capabilities and those of
+    OTHER_CAPABILITIES in its registry."""
+    registry = json.loads((Path(root) / 'profiles/extensions.json').read_text(encoding='utf-8'))['capabilities']
+    return cpu_capabilities(root) + [name for name in OTHER_CAPABILITIES if name in registry]
 
 
 def _replace(path, old, new, step):
@@ -75,10 +86,10 @@ def _replace(path, old, new, step):
 
 
 def without_capabilities(root, target):
-    """A copy of the checkout at `root` in `target` with every CPU capability it has taken out (see this
-    module's docstring). Returns `target`."""
+    """A copy of the checkout at `root` in `target` with every CPU capability it has, and the other build
+    capabilities (OTHER_CAPABILITIES), taken out (see this module's docstring). Returns `target`."""
     root, target = Path(root), Path(target)
-    names = set(cpu_capabilities(root))
+    names = set(removed_capabilities(root))
     shutil.copytree(root, target, ignore=IGNORED)
     registry_path = target / 'profiles/extensions.json'
     registry = json.loads(registry_path.read_text(encoding='utf-8'))
@@ -113,14 +124,15 @@ def without_capabilities(root, target):
     core.write_text(text, encoding='utf-8', newline='\n')
     sys.path.insert(0, str(root))
     try:
-        from tooling import native
+        from tooling import native, platform_files
     finally:
         sys.path.pop(0)
     # The SDK units of their services, and the sources a unit capability chooses.
     unit_sources = getattr(native, 'UNIT_SOURCES', {})
     for unit, service in native.UNIT_SERVICES.items():
         if service in names:
-            found = [f for f in (target / 'sdk/platform').rglob(unit + '.*') if f.suffix in ('.cpp', '.s')]
+            found = [f for name in (unit + '.s', platform_files.cpp_stem(unit) + '.cpp')
+                     for f in (target / 'sdk/platform').rglob(name)]
             if not found:
                 raise AssertionError(f'without_capabilities: no source for the {service} unit {unit}')
             for f in found:
@@ -140,10 +152,10 @@ def without_capabilities(root, target):
             template.write_text(bare, encoding='utf-8', newline='\n')
     if 'idle' in names and not found:
         raise AssertionError('without_capabilities: no template has an @IDLE_*@ placeholder')
-    native_py = target / 'tooling/native.py'
+    native_py = target / 'tooling/native/settings.py'
     if 'fast_helpers' in names:
-        _replace(native_py, "UNIT_SOURCES = {'fast_helpers': {'divide': 'sdk/platform/blackfin/divide_fast.s',\n"
-                            "                                 'memory': 'sdk/platform/blackfin/memory_fast.cpp'}}\n",
+        _replace(target / 'tooling/native/units.py', "UNIT_SOURCES = {'fast_helpers': {'divide': 'sdk/platform/blackfin/divide_fast.s',\n"
+                            "                                 'memory': 'sdk/platform/blackfin/MemoryFast.cpp'}}\n",
                  'UNIT_SOURCES = {}\n', 'UNIT_SOURCES')
     if 'load_governor' in names:
         _replace(native_py, "    load_governor.check_profile(profile, document(ROOT / extensions.PROFILE)['capabilities'])\n",
@@ -200,7 +212,7 @@ bool release(State& state, opxy::u32) { if (state.held) --state.held; return fal
 void display(const State&, const opxy::player::Controls&, opxy::player::Display&) {}
 }
 '''
-# A public settings extension that links code: a second Drumline page (docs/drumline-page.md), which turns on
+# A public settings extension that links code: a second Drumline page (docs/extensions/drumline-page.md), which turns on
 # the drum, sample and Drumline services in a build.
 PAGE = {'id': 'probepage', 'name': 'Probe page', 'description': 'Test fixture: a second Drumline page.',
         'claims': [], 'actions': [],

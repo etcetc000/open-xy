@@ -1,19 +1,19 @@
-// Execute the track instrument (track_instrument.cpp, linked with the track_instrument
-// service) beside the player bridge (players.cpp, compiled as every build compiles it),
+// Execute the track instrument (TrackInstrument.cpp, linked with the track_instrument
+// service) beside the player bridge (Players.cpp, compiled as every build compiles it),
 // with stock calls replaced by fakes. This file is compiled as a player declaring
 // resources.trackInstrument compiles its own units, with OPXY_PLAYER_INSTRUMENT: its
-// player_controls is the declaring player's (players.hpp). Each instrument track's kind of
+// player_controls is the declaring player's (Players.hpp). Each instrument track's kind of
 // instrument, published by the GUI at each compositor frame's first slot and read into
 // Controls.instrument, for a drum sampler, a drum synth, an SDK kit, a synth, a sampler, a
 // sample engine and an empty track, a track changing its instrument, and tracks outside the
-// eight instrument tracks; the rest of Controls is players.cpp's.
+// eight instrument tracks; the rest of Controls is Players.cpp's.
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
-#include "players.hpp"
-#include "screen_order.hpp"
+#include "Players.hpp"
+#include "ScreenOrder.hpp"
 #define require(x) do { if (!(x)) { std::fprintf(stderr,"line %d\n",__LINE__); std::abort(); } } while(0)
 using namespace opxy;
 u32 fake_track=0;
@@ -65,8 +65,10 @@ extern "C" {
 static const platform::PlayerEntry sdk_players_rows[]={{nullptr}};
 const platform::PlayerEntry* sdk_players = sdk_players_rows;
 u32 sdk_player_count =0;
-u32 (*sdk_screen_substitute)(u32)=nullptr;
-void (*sdk_player_press)(u32)=nullptr;
+u32 (*sdk_screen_substitute)(u32) __asm__("sdk_screen_substitute")=nullptr;
+void (*sdk_player_press)(u32) __asm__("sdk_player_press")=nullptr;
+void sdk_player_global_frame() __asm__("sdk_player_global_frame");
+void sdk_project_notice_frame() __asm__("sdk_project_notice_frame");
 void sdk_machine_tables() __asm__("sdk_machine_tables");
 void sdk_machine_tables() {}
 // The compositor's step (screen_order.cpp.in), which the track instrument's entry goes on to.
@@ -98,12 +100,12 @@ int main() {
     const u32 expected[8]={1,1,1,0,0,0,0,1};
     for(u32 t=0;t<8;++t) require(kind(t)==expected[t]);
     require(engine_calls==8 && predicate_calls==8);   // reading Controls asks stock nothing
-    // The rest of Controls is players.cpp's, Shift as its substitute publishes it.
+    // The rest of Controls is Players.cpp's, Shift as its substitute publishes it.
     values[3]=0x12345678;
     require(on(0).value[3]==0x12345678 && on(0).lowest_key==53 && on(0).bpm_x10==1200 && on(0).shift==0);
     fake_shift=true;
     require(sdk_player_substitute(10)==0 && on(0).shift==1 && on(0).instrument==player::DrumInstrument);
-    require(engine_calls==8 && predicate_calls==8);   // players.cpp asks stock nothing about it
+    require(engine_calls==8 && predicate_calls==8);   // Players.cpp asks stock nothing about it
 
     // A track changing its instrument: the callbacks see the old kind until the next
     // frame, the new one from it. A synth becomes a drum sampler, a kit a synth.
@@ -130,3 +132,7 @@ int main() {
     std::puts("player instrument kind published per track passed");
     return 0;
 }
+
+// Players.cpp calls the device-wide state service once a GUI frame (PlayerGlobal.cpp).
+extern "C" void sdk_player_global_frame() {}
+extern "C" void sdk_project_notice_frame() {}

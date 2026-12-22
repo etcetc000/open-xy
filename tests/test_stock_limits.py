@@ -49,7 +49,7 @@ class Profile(unittest.TestCase):
             limits.check_profile(altered)
 
     def test_sdk_mirrors_the_raised_cap(self):
-        text = (ROOT / 'sdk/platform/opxy-1.2.1/stock_sample.hpp').read_text(encoding='utf-8')
+        text = (ROOT / 'sdk/platform/opxy-1.2.1/sample/StockSample.hpp').read_text(encoding='utf-8')
         self.assertRegex(text, r'const u32 kLoaderFrames = \(1u << 20\) - 1;')
         self.assertNotIn('882000', text)
 

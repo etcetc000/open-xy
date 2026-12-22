@@ -1,9 +1,9 @@
-// Host model of the track stage runtime (sdk/platform/opxy-1.2.1/track_stage.hpp):
+// Host model of the track stage runtime (sdk/platform/opxy-1.2.1/synth/TrackStage.hpp):
 // the block a track's stage gets after stock's voice loop, with stages that
 // record their calls. tests/test_track_stage.py builds and runs it.
 #include <cstdio>
 #include <cstring>
-#include "track_stage.hpp"
+#include "TrackStage.hpp"
 
 using namespace opxy;
 namespace stage = opxy::platform::track_stage;

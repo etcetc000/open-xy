@@ -27,7 +27,7 @@ from tooling.pipeline import document, read, save_json
 
 
 # The build capabilities whose units a machine's own objects reach in a build that selects them: idle only.
-# Every effect's init records itself in the send hook's table (send_bus.hpp), and the adapters write that only
+# Every effect's init records itself in the send hook's table (SendBus.hpp), and the adapters write that only
 # in a build that selected idle, the only builds that link it. Any other selected capability stays outside every
 # machine's uses, so a machine object that reached its units fails test_service_hooks.
 MACHINE_CAPABILITIES = frozenset({'idle'})
@@ -36,6 +36,12 @@ MACHINE_CAPABILITIES = frozenset({'idle'})
 def machine_capability_uses(extensions):
     """The capabilities the build's settings extensions select that count as each machine's use."""
     return {c for e in extensions for c in e.capabilities} & MACHINE_CAPABILITIES
+
+
+def kit_reads_tone_offset(service, symbol, machine_uses, selection_uses):
+    """Only a player enables tone_voices. A kit can read the offset when that player is present."""
+    return (service == 'tone_voices' and symbol == 'sdk_tone_voice_offset' and
+            'kitTonePitch' in machine_uses and 'tonePitch' in selection_uses)
 
 
 def object_symbols(data):
@@ -68,7 +74,10 @@ class PackageVerification(unittest.TestCase):
         cls.module = read(cls.package / 'analysis/module.bin')
         cls.report = document(cls.package / 'analysis/compile-report.json')
         cls.elf = read(cls.package / 'analysis/module.elf')
-        cls.patch_profile, cls.machines, _definitions = native.configuration(native.package_collection(cls.package))
+        # A hardware-profiling package's late-block counter, as its manifest records it (native.verification).
+        late = document(cls.package / 'manifest.json').get('late_blocks', False)
+        cls.patch_profile, cls.machines, _definitions = native.configuration(native.package_collection(cls.package),
+                                                                             late=late)
         # A collection larger than the module links only what fits (native.linked_machines).
         cls.linked = native.linked_in(cls.machines, cls.report)
         cls.patch_profile['patches'] = cls.report['patches']
@@ -142,6 +151,12 @@ class PackageVerification(unittest.TestCase):
         # MACHINE_CAPABILITIES (idle); no other service is added to a machine's uses.
         chosen = machine_capability_uses(native.extensions_of(self.machines))
         uses = {m.id: set(native.service_users([m])) | chosen for m in self.machines}
+        # A linked extension's own object (sdk/extension_<id>.o, no machine owner) uses what that extension adds to
+        # the build's users: 'extension' and the capabilities it declares (sampleStudio, master_filter, ...).
+        alone = set(native.service_users(native.subset(self.machines, list(self.machines), [])))
+        extension_uses = {f'sdk/extension_{e.id}.o':
+                          set(native.service_users(native.subset(self.machines, list(self.machines), [e]))) - alone
+                          for e in native.linked_extensions(self.machines)}
         owner_of, needs = {}, {}
         for name, owner in self.report['objects'].items():
             defined, undefined = object_symbols(read(self.package / 'analysis' / name))
@@ -172,7 +187,11 @@ class PackageVerification(unittest.TestCase):
                         continue
                     # The startup, generated per selection, starts a service it links.
                     user = (set(native.service_users(self.machines)) if name == 'sdk/startup.o' else
-                            uses.get(owner, set()))
+                            extension_uses[name] if name in extension_uses else uses.get(owner, set()))
+                    if owner is not None and kit_reads_tone_offset(service, symbol, user, alone):
+                        # Without a pitch provider the same kit must resolve this read to zero.
+                        self.assertEqual(native.service_fallbacks({'kit_tone'})[service][symbol], 'kit_absent')
+                        continue
                     self.assertTrue(user & set(users[service]), (name, symbol))
 
     def test_only_curated_engines_are_linked_and_added_to_stock_content(self):
@@ -199,8 +218,10 @@ class PackageVerification(unittest.TestCase):
         presets |= {path for m in self.linked for path in aux_preset_files(m)}
         # A sample engine's own samples (SDK 1.10), as its collection folder declares them; nothing else.
         samples = {sample_path(m.id, name) for m in self.linked for name in (m.samples or {})}
+        # A Sample Studio extension's screen artwork (native.prepare_assets).
+        studio = {native.SAMPLE_STUDIO_ASSET} if any(e.sample_studio for e in native.extensions_of(self.linked)) else set()
         self.assertEqual(files, {'os.ldr', 'content/op1_factory.json'} | {f'content/display/{n}.svg' for n in displays} |
-                         presets | samples)
+                         presets | samples | studio)
 
     def test_changed_os_elf_module_and_asset_fail_even_with_new_hash(self):
         names = ['candidate/os.ldr', 'analysis/module.elf', 'analysis/module.bin', 'candidate/content/op1_factory.json',
@@ -208,6 +229,8 @@ class PackageVerification(unittest.TestCase):
         names += ['candidate/content/display/' + Path(e.master_filter['artwork']).name
                   for e in native.extensions_of(self.linked) if e.master_filter]
         names += [f'candidate/{path}' for m in self.linked for path in preset_files(m)]
+        if any(e.sample_studio for e in native.extensions_of(self.linked)):
+            names.append('candidate/' + native.SAMPLE_STUDIO_ASSET)
         for name in names:
             with self.subTest(name=name):
                 path = self.copy / name
@@ -240,6 +263,18 @@ class PackageVerification(unittest.TestCase):
         save_json(self.copy / 'manifest.json', manifest)
         with self.assertRaises(ValueError): self.verify()
 
+
+
+class KitToneAccess(unittest.TestCase):
+    def test_only_declared_kits_can_read_the_offset_from_a_selected_provider(self):
+        kit = {'kitTonePitch'}
+        both = kit | {'tonePitch'}
+        symbol = 'sdk_tone_voice_offset'
+        self.assertTrue(kit_reads_tone_offset('tone_voices', symbol, kit, both))
+        self.assertFalse(kit_reads_tone_offset('tone_voices', symbol, set(), both))
+        self.assertFalse(kit_reads_tone_offset('tone_voices', symbol, kit, kit))
+        self.assertFalse(kit_reads_tone_offset('tone_pitch', symbol, kit, both))
+        self.assertFalse(kit_reads_tone_offset('tone_voices', 'sdk_tone_receive_hook', kit, both))
 
 
 class CapabilityUses(unittest.TestCase):

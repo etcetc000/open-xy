@@ -1,10 +1,12 @@
 """Track control: the definition resource, the generated table and the reviewed GUI-tick hook."""
+from tooling import platform_files
 import copy
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from platform_fixture import copy_unit
 
 from tooling import native, records
 from tooling.adapters import control_callbacks, generate_control, generate_track_controls
@@ -13,6 +15,7 @@ from tooling.formats import ldr, mapped_offset, sha
 from tooling.pipeline import ROOT, config
 from test_sample_services import HOST_CXX
 from machine_fixtures import fixture
+from tooling.language import PORTABLE_STD
 
 
 def with_control(definition, control):
@@ -30,10 +33,15 @@ class TrackControl(unittest.TestCase):
         for shared in (True, False):
             validate_definition(with_control(synth, {'stateBytes': 8, 'stateAlignment': 4, **aux,
                                                      'sharedLfo': shared}), 'synth')
+            validate_definition(with_control(synth, {'stateBytes': 8, 'stateAlignment': 4, **aux,
+                                                     'inputNotes': shared}), 'synth')
         for shared in (1, 'true', None, []):
             with self.subTest(shared=shared), self.assertRaises(ValueError):
                 validate_definition(with_control(synth, {'stateBytes': 8, 'stateAlignment': 4, **aux,
                                                          'sharedLfo': shared}), 'synth')
+            with self.subTest(inputNotes=shared), self.assertRaises(ValueError):
+                validate_definition(with_control(synth, {'stateBytes': 8, 'stateAlignment': 4, **aux,
+                                                         'inputNotes': shared}), 'synth')
         validate_definition(with_control(synth, {'stateBytes': 8, 'stateAlignment': 4, **aux,
                                                  'savedBytes': 8192}), 'synth')
         for control in ({'stateBytes': 6, 'stateAlignment': 4, **aux}, {'stateBytes': 0, 'stateAlignment': 4, **aux},
@@ -65,6 +73,18 @@ class TrackControl(unittest.TestCase):
         self.assertIn('opxy::u32 sdk_control_machine_count = 0;', table)
         self.assertNotIn('probesynth', table)
         self.assertFalse(any('control_row' in records.render(m) for m in machines))
+
+    def test_live_input_is_opt_in_and_links_the_existing_extension_hooks(self):
+        synth = copy.deepcopy(fixture('probesynth'))
+        synth.definition['resources']['trackControl'] = {'stateBytes': 8, 'stateAlignment': 4,
+                                                         'unique': True, 'aux': [12]}
+        self.assertNotIn('extensions', native.active_services(config(), native.service_users([synth])))
+        synth.definition['resources']['trackControl']['inputNotes'] = True
+        self.assertIn('extensions', native.active_services(config(), native.service_users([synth])))
+        self.assertIn('extension_stock', {step for _name, _m, step in native.plan([synth])})
+        with tempfile.TemporaryDirectory(prefix='track-control-') as folder:
+            self.assertIn(', false, true}', generate_track_controls(folder, [synth]).read_text(encoding='utf-8'))
+        self.assertIn(', false, true}', records.render(synth))
 
     def test_only_the_machines_record_names_its_track_control_callbacks(self):
         synth = copy.deepcopy(fixture('probesynth'))
@@ -292,18 +312,18 @@ class TrackControl(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='track-control-') as directory:
             folder = Path(directory)
             # Substitute only the stock-address boundary, as other SDK fixtures do.
-            stock = (platform / 'stock.hpp').read_text(encoding='utf-8')
+            stock = (platform / platform_files.relative('Stock.hpp')).read_text(encoding='utf-8')
             stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                   'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
                 stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                                       'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
-            (folder / 'stock.hpp').write_text(stock, encoding='utf-8')
-            (folder / 'track_control.cpp').write_bytes((platform / 'track_control.cpp').read_bytes())
+            (folder / 'Stock.hpp').write_text(stock, encoding='utf-8')
+            (folder / 'TrackControl.cpp').write_bytes((platform / platform_files.relative('TrackControl.cpp')).read_bytes())
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            result = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
-                '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), '-I' + str(platform),
+            result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
+                '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                 str(ROOT / 'tests/fixtures/track_control.cpp'), '-o', str(binary)],
                 capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -316,19 +336,19 @@ class TrackControl(unittest.TestCase):
         for unit in ('synth_pages', 'aux_tracks'):
             with self.subTest(unit=unit), tempfile.TemporaryDirectory(prefix='page-dispatch-') as directory:
                 folder = Path(directory)
-                stock = (platform / 'stock.hpp').read_text(encoding='utf-8')
+                stock = (platform / platform_files.relative('Stock.hpp')).read_text(encoding='utf-8')
                 stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                       'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
                 for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
                     stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                                           'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
-                (folder / 'stock.hpp').write_text(stock, encoding='utf-8')
-                (folder / (unit + '.cpp')).write_bytes((platform / (unit + '.cpp')).read_bytes())
-                (folder / 'stock_browser.hpp').write_bytes((platform / 'stock_browser.hpp').read_bytes())
+                (folder / 'Stock.hpp').write_text(stock, encoding='utf-8')
+                (folder / (platform_files.cpp_stem(unit) + '.cpp')).write_bytes((platform / platform_files.relative(unit + '.cpp')).read_bytes())
+                copy_unit(folder, 'StockBrowser.hpp')
                 binary = folder / ('test.exe' if os.name == 'nt' else 'test')
                 hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-                result = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
-                    '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), '-I' + str(platform),
+                result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
+                    '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                     str(ROOT / 'tests/fixtures' / (unit + '.cpp')), '-o', str(binary)],
                     capture_output=True, text=True, timeout=120, **hidden)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

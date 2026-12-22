@@ -6,7 +6,8 @@ track stages both need that call, so it has one record, the track call: a build 
 per-key sends alone enters their own handler (sdk_drum_send_track), unchanged, and a build
 with a track stage enters the shared one (sdk_track_call, track_call.s), which resets the
 per-key sends, runs stock's loop and then the stage. A build without either leaves the site
-stock. The host fixtures drive the runtime's block (track_stage.hpp) and the probe's stage."""
+stock. The host fixtures drive the runtime's block (TrackStage.hpp) and the probe's stage."""
+from tooling import platform_files
 import copy
 import json
 import os
@@ -27,9 +28,12 @@ from tooling.firmware import active_services, decode_branch, hook_symbol, patch_
 from tooling.machines import machine_at
 from tooling.pipeline import ROOT, check_patch_boundaries, config
 from machine_fixtures import FOLDER, fixture
+from test_site_bundle import site_kit_controls
 from test_divide import blackfin_compiler
 from test_sample_services import HOST_CXX
+import test_floor_hooks
 import test_service_links
+from tooling.language import DEVICE_STD, PORTABLE_STD
 
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
 HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
@@ -109,12 +113,12 @@ class TrackCall(unittest.TestCase):
         self.assertEqual(list(patch['symbols'].items()), [('track_stage', 'sdk_track_call'), ('mixer', 'sdk_drum_send_track')])
         # The instruction it replaces calls the voice loop, which the shared handler calls in its place.
         self.assertEqual(decode_branch(int(SITE, 16), bytes.fromhex(patch['before'])), (LOOP, True))
-        handler = (PLATFORM / 'track_call.s').read_text(encoding='utf-8')
+        handler = (PLATFORM / 'track/track_call.s').read_text(encoding='utf-8')
         self.assertIn('P0.H = 0x%04x; P0.L = 0x%04x;\n    CALL (P0);' % (LOOP >> 16, LOOP & 0xffff), handler)
-        self.assertIn('P0.H = 0x8d51; P0.L = 0xc708;\n    JUMP (P0);', (PLATFORM / 'mixer_hooks.s').read_text(encoding='utf-8'))
+        self.assertIn('P0.H = 0x8d51; P0.L = 0xc708;\n    JUMP (P0);', (PLATFORM / 'audio/mixer_hooks.s').read_text(encoding='utf-8'))
 
     def test_the_shared_handler_runs_the_sends_reset_the_loop_and_the_stage_in_order(self):
-        handler = (PLATFORM / 'track_call.s').read_text(encoding='utf-8')
+        handler = (PLATFORM / 'track/track_call.s').read_text(encoding='utf-8')
         body = handler[handler.index('sdk_track_call:\n'):handler.index('.size sdk_track_call')]
         calls = re.findall(r'CALL (\S+);', body)
         self.assertEqual(calls, ['sdk_mixer_begin', '(P0)', 'sdk_track_stage'])   # the mixer: the studio's block and the sends' reset
@@ -146,11 +150,15 @@ class TrackCall(unittest.TestCase):
         # Every other hook enters its own symbol, whatever is linked, but the compositor's loop
         # advance, which the track instrument's entry replaces (tests/test_players.py), and the
         # global parameter receiver's call, which the device identity shares (test_device_identity.py), and the
-        # background service's tick, which the on-chip loader shares (test_l2_loader.py).
-        everything = set(profile['services']) - {'track_instrument'}
+        # background service's tick, which the on-chip loader shares (test_l2_loader.py), and the player
+        # factory and turn hooks, which the player lifecycle's entries replace (test_players.py), and the
+        # queued key dispatch, which players' Shift buttons share with the extensions (test_players.py).
+        everything = set(profile['services']) - {'track_instrument', 'player_lifecycle', 'player_buttons'}
+        lifecycle = ('extensions_player_build', 'extensions_player_turn', 'sdk_extensions_key_queue')
         for p in profile['patches']:
-            if p['kind'] == 'hook' and p['address'] not in (SITE, '0x8d5b145e', '0x8c0ba4f4'):
-                if p['symbol'] != 'sdk_screen_advance':
+            # The sequencer's lock pass, which players' pattern loops share with the step-lock handles.
+            if p['kind'] == 'hook' and p['address'] not in (SITE, '0x8d5b145e', '0x8c0ba4f4', '0x8d5939aa'):
+                if p['symbol'] != 'sdk_screen_advance' and p['symbol'] not in lifecycle:
                     self.assertTrue(all(symbol == p['symbol'] for symbol in p.get('symbols', {}).values()))
                 self.assertEqual(hook_symbol(p, everything), p['symbol'])
 
@@ -211,8 +219,10 @@ class TrackCall(unittest.TestCase):
                                 capture_output=True, text=True, cwd=ROOT, timeout=60, check=True)
         self.assertEqual(json.loads(result.stdout), [True] * len(edits) + [False] * len(bad))
         # The track call, the compositor's loop advance, the global parameter receiver's call, the background
-        # service's tick and the two shared aux menu hooks.
-        self.assertEqual(len(edits), 6)
+        # service's tick, the two shared aux menu hooks, the player factory and turn hooks and the queued key
+        # dispatch (extensions and players' Shift buttons), and the sequencer's lock pass (step-lock
+        # handles and players' pattern loops).
+        self.assertEqual(len(edits), 10)
 
     def test_the_browser_enters_the_same_handler(self):
         profile = config()
@@ -244,7 +254,8 @@ class Plan(unittest.TestCase):
     def test_without_per_key_sends_the_handler_resets_nothing(self):
         profile = config()
         self.assertEqual(native.service_fallbacks(active_services(profile, ['synth', 'trackStage'])),
-                         {'mixer': {'sdk_mixer_begin': 'kit_absent'}})
+                         {'mixer': {'sdk_mixer_begin': 'kit_absent'}, **site_kit_controls(),
+                          'player_project': native.PLAYER_PROJECT_FALLBACKS})
         # with per-key sends the mixer is linked, so its begin needs no fallback
         self.assertNotIn('mixer', native.service_fallbacks(active_services(profile, ['drum', 'padMix'])))
 
@@ -262,7 +273,7 @@ class Adapter(unittest.TestCase):
     def test_a_synth_without_a_stage_keeps_its_adapter(self):
         m = SimpleNamespace(kind='synth', definition=fixture('probesynth').definition, prefix='probe',
                             native_name='probe', identity=dict(engine=5, page=85), sdk=(1, 1))
-        template = (PLATFORM / 'voice.cpp.in').read_text(encoding='utf-8')
+        template = (PLATFORM / 'audio/voice.cpp.in').read_text(encoding='utf-8')
         self.assertTrue(template.endswith('};\n}@TRACK_STAGE@\n'))
         with tempfile.TemporaryDirectory() as directory:
             text = generate_voice(Path(directory), m).read_text(encoding='utf-8')
@@ -311,8 +322,8 @@ class Adapter(unittest.TestCase):
 
 def host_run(test, folder, sources, includes=()):
     binary = Path(folder) / ('test.exe' if os.name == 'nt' else 'test')
-    command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-Wno-unused-function',
-               *('-I' + str(path) for path in (ROOT / 'sdk/include', PLATFORM, *includes)), *map(str, sources),
+    command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-function',
+               *('-I' + str(path) for path in (ROOT / 'sdk/include', *platform_files.INCLUDES, *includes)), *map(str, sources),
                '-o', str(binary)]
     built = subprocess.run(command, capture_output=True, text=True, timeout=120, **HIDDEN)
     test.assertEqual(built.returncode, 0, built.stdout + built.stderr)
@@ -321,7 +332,7 @@ def host_run(test, folder, sources, includes=()):
     return result.stdout
 
 
-# The probe's generated adapter, driven as track_stage.cpp drives it: reset, then blocks of
+# The probe's generated adapter, driven as TrackStage.cpp drives it: reset, then blocks of
 # a known sum with the track's words. Prints every word of each processed block.
 # The diagnostic's own services, as tests/fixtures/benchmark_callbacks.cpp gives them: a
 # clock that advances 100 cycles a reading, and counted heap blocks.
@@ -439,6 +450,7 @@ int main() {
                              ['1500', '100', '100', '150000', '1', '1'])
 
 
+@unittest.skipIf(test_floor_hooks.cces_unlicensed(), test_floor_hooks.SIMULATOR_UNLICENSED)
 @unittest.skipUnless(blackfin_compiler() and (CCES / 'System/chipfactory.exe').is_file(),
                      'Needs the Blackfin compiler and CCES')
 class Simulator(unittest.TestCase):
@@ -460,10 +472,10 @@ def run_simulator(out=None):
 
     def tool(name):
         return compiler.with_name('bfin-elf-' + name + compiler.suffix)
-    flags = ['-mcpu=bf707', '-O2', '-std=gnu++11', '-ffreestanding', '-fno-exceptions', '-fno-rtti',
+    flags = ['-mcpu=bf707', '-O2', DEVICE_STD, '-ffreestanding', '-fno-exceptions', '-fno-rtti',
              '-fno-threadsafe-statics', '-fno-use-cxa-atexit', '-fno-asynchronous-unwind-tables', '-fno-unwind-tables',
              '-fno-common', '-fno-tree-loop-distribute-patterns', '-fomit-frame-pointer', '-nostdinc++',
-             '-ffunction-sections', '-fdata-sections', f'-I{ROOT / "sdk/include"}', f'-I{PLATFORM}']
+             '-ffunction-sections', '-fdata-sections', f'-I{ROOT / "sdk/include"}', *platform_files.FLAGS]
     with tempfile.TemporaryDirectory(prefix='track-call-sim-') as scratch:
         folder = Path(out or scratch)
         folder.mkdir(parents=True, exist_ok=True)
@@ -475,13 +487,13 @@ def run_simulator(out=None):
             return r.stdout + r.stderr
 
         # The handler as built, its call of stock's loop sent to the stub.
-        handler = (PLATFORM / 'track_call.s').read_text(encoding='utf-8')
+        handler = (PLATFORM / 'track/track_call.s').read_text(encoding='utf-8')
         loop = '    P0.H = 0x8d51; P0.L = 0xc708;\n'
         if handler.count(loop) != 1:
             raise AssertionError('track_call.s no longer loads the loop address this probe replaces')
         (folder / 'track_call.s').write_text(handler.replace(loop, '    P0.H = stub_loop; P0.L = stub_loop;\n'))
         run([compiler, *flags, '-S', SIM / 'harness.cpp', '-o', 'harness_cpp.s'])
-        run([compiler, *flags, '-S', PLATFORM / 'track_stage.cpp', '-o', 'track_stage.s'])
+        run([compiler, *flags, '-S', PLATFORM / 'synth/TrackStage.cpp', '-o', 'track_stage.s'])
         for source, obj in (('harness_cpp.s', 'harness.o'), ('track_stage.s', 'stage.o'), ('track_call.s', 'call.o'),
                             (SIM / 'harness.s', 'glue.o')):
             run([tool('as'), '-mcpu=bf707', '-I', ROOT, source, '-o', obj])

@@ -5,23 +5,25 @@ Published kits come from the release host after release verification;
 delivered HTML needs neither Python nor a server.
 Object ownership comes from the native build; presentation from machine.json.
 """
+from concurrent.futures import ThreadPoolExecutor
 import argparse
 import base64
 import json
 import re
+import shutil
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 
-from .adapters import aux_preset_files, catalog_entry
-from .catalog import official
+from .adapters import aux_preset_files, catalog_entry, preset_path
+from .catalog import commit_date, official
 from .definitions import KIT_CONTROLS_SDK, control_positions, paged, shift_words, synth_shift
 from .formats import require, sha
 from .machines import FIXED_NUMBERS, check_request, site_reserved
 from .pipeline import (ROOT, add_overwrite_argument, child, document, fresh_output, read, require_release_host,
                        resolve_toolchain, tool_paths)
-from . import extensions, hot_code, native, preview, rom_float, screen, voice_heap
+from . import checks, extensions, hot_code, kit_reuse, l2_loader, native, preview, rom_float, screen, voice_heap
 
 
 def notices(machines, runtime=False):
@@ -41,8 +43,10 @@ def catalog_sources(machines, personal, entries=None):
     published kit holds reviewed ones only: those. A personal kit may hold any folder."""
     from .catalog import load, pinned
     entries = load() if entries is None else entries
-    sources = {m.id: next(e for e in entries if e['id'] == m.id) for m in machines
-               if pinned(m, entries)}
+    # Each folder's git state, side by side (a few short git reads per folder).
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        held = list(pool.map(lambda m: pinned(m, entries), machines))
+    sources = {m.id: next(e for e in entries if e['id'] == m.id) for m, at in zip(machines, held) if at}
     require(personal or all(m.id in sources for m in machines),
             'A published kit holds catalog machines and extensions at their pinned commits '
             '(sdk.py catalog fetch); build other folders into a --personal kit')
@@ -116,6 +120,8 @@ def machine_entry(m, profile, sources, output, preview_cxx):
     # The builder's name for it where machine.json gives one (SDK 1.32); `name` is the OP-XY's.
     if m.title and m.title != m.name:
         entry['title'] = m.title
+    if m.sdk[0] == 2:
+        entry['role'] = m.manifest_kind
     entry['catalog'] = catalog_entry(m)
     # Where the machine comes from, for the builder to show (core.mjs validOrigin): a
     # catalog machine is Open-XY's own only when maintainers list it (catalog.OFFICIAL).
@@ -123,6 +129,8 @@ def machine_entry(m, profile, sources, output, preview_cxx):
                        else 'official' if official(sources[m.id]) else 'catalog')
     if m.id in sources:
         entry['source'] = {key: sources[m.id][key] for key in ('repository', 'tag', 'commit', 'maintainer')}
+        # When its release was made, for the builder's newest-first sort (core.mjs machineUpdated).
+        entry['updated'] = commit_date(m)
         if 'cpu' in sources[m.id]:
             entry['cpu'] = sources[m.id]['cpu']
         # The catalog's words for browsing it in the builder (catalog.KEYWORDS).
@@ -137,7 +145,7 @@ def machine_entry(m, profile, sources, output, preview_cxx):
     if aux_presets:
         entry['auxPresets'] = {path: data.decode('utf-8') for path, data in aux_presets.items()}
     # An aux machine is never an instrument, so it has no instrument presets (core.mjs presetPath).
-    presets = None if aux_presets else kit_presets(m)
+    presets = kit_presets(m) if preset_path(m) else None
     if presets:
         entry['presets'] = presets
     if m.icon:
@@ -146,6 +154,10 @@ def machine_entry(m, profile, sources, output, preview_cxx):
         entry['artwork'] = native.page_artwork(m).decode('utf-8')
         if m.grayscale:
             entry['grayscaleArtwork'] = read(m.root / m.grayscale).decode('utf-8')
+            # A design with its own display headers (SDK 1.45): the builder links its units (kit.graphicsObjects)
+            # whenever it uses this artwork, and keeps the artwork's bindings, not their origins.
+            if m.grayscale_include:
+                entry['grayscaleCode'] = True
         entry['asset'] = m.native_name + '.svg'
         # A whole-screen canvas: its display file has no stock header (core.mjs buildAssets).
         if m.definition['resources'].get('display', {}).get('fullCanvas'):
@@ -158,6 +170,16 @@ def machine_entry(m, profile, sources, output, preview_cxx):
         entry['preview'] = dict(wasm=base64.b64encode(wasm).decode('ascii'), sha256=sha(wasm),
                                 graphics=preview.graphics_metadata(m),
                                 defaults=[round(p['default'] * 0x7fffffff) for p in m.definition['parameters']])
+        # A grayscale design with its own display headers (SDK 1.45): its preview runs its own display code, which the
+        # builder shows under the design's artwork (core.previewModule).
+        if m.grayscale_include:
+            with tempfile.TemporaryDirectory(prefix='opxy-grayscale-preview-') as work:
+                grey = native.machine_copy(m, Path(work) / 'machine' / m.id, True)
+                grey_dir = output / ('preview-' + m.id + '-grayscale')
+                preview.build(preview_cxx, grey, grey_dir)
+                preview.preview_bundle(grey_dir, require_reference=True)
+                data = read(grey_dir / 'engine.wasm')
+            entry['preview']['grayscale'] = dict(wasm=base64.b64encode(data).decode('ascii'), sha256=sha(data))
         # A synth's Shift row (SDK 1.13): the eight words its preview renders after the controls.
         if synth_shift(m.definition):
             entry['preview']['shift'] = shift_words(m.definition)
@@ -173,7 +195,7 @@ def machine_entry(m, profile, sources, output, preview_cxx):
     if m.kind == 'synth' and synth_shift(m.definition):
         entry['shiftRow'] = True
     # A synth with heap voices (SDK 1.19): the stock heap it reserves at boot with standard
-    # memory. The experimental 4 MiB layout shrinks that heap and keeps the voices in module
+    # memory. The experimental larger layout shrinks that heap and keeps the voices in module
     # memory instead (kit.layoutObjects, core.mjs memoryKit); one without them is refused with that
     # layout (core.mjs linkKit).
     if voice_heap.on_heap(m):
@@ -181,18 +203,18 @@ def machine_entry(m, profile, sources, output, preview_cxx):
     return entry
 
 
-def layout_objects(output, tools, compiler, profile, machines, objects, sweep):
-    """kit.layoutObjects: {'expanded': objects} the builder's experimental 4 MiB layout links in place
+def layout_objects(output, tools, compiler, profile, machines, objects, sweep, work):
+    """kit.layoutObjects: {'expanded': objects} the builder's experimental larger layout links in place
     of the native build's, by name (builder/core.mjs memoryKit): each synth's units whose voices that
     layout keeps in module memory rather than the stock heap (native.layout_objects, voice_heap.py).
     None for a kit without any. The objects are also written under objects/layouts/expanded/ for the
-    GNU ld reference links (tools/check_browser_kit.mjs)."""
+    GNU ld reference links (tools/check_browser_kit.mjs). They are built in `work`, a folder the caller
+    keeps: the on-chip loader's export reads their assembly there (native.l2_loader_layout)."""
     if 'experimental_memory' not in profile or not any(voice_heap.moves(m) for m in machines):
         return None
-    require(compiler is not None, 'A kit with heap voices needs the compiler to build them for the 4 MiB layout')
+    require(compiler is not None, 'A kit with heap voices needs the compiler to build them for the larger layout')
     owners = native.object_owners(machines, profile)
-    with tempfile.TemporaryDirectory(prefix='opxy-layout-objects-') as work:
-        built = native.layout_objects(Path(work), tools, compiler, profile, machines, objects, sweep)
+    built = native.layout_objects(Path(work), tools, compiler, profile, machines, objects, sweep)
     entries = []
     for name, data in built.items():
         destination = child(output / 'objects/layouts', 'expanded/' + name)
@@ -202,9 +224,78 @@ def layout_objects(output, tools, compiler, profile, machines, objects, sweep):
     return dict(expanded=entries)
 
 
+def graphics_objects(output, tools, compiler, profile, machines, objects, sweep, work, layout=()):
+    """kit.graphicsObjects: {'grayscale': objects} the builder links in place of the native build's, by name, for a
+    machine set to grayscale whose grayscale design carries its own display headers (native.graphics_objects,
+    builder/core.mjs graphicsKit). None for a kit without any. Also written under objects/graphics/grayscale/, and
+    built in `work`, a folder the caller keeps: the on-chip loader's export reads their assembly there
+    (native.l2_loader_graphics). `layout`: the names of the units the larger layout replaces (layout_objects), which a
+    design's headers may not change: the builder has no unit for both choices at once."""
+    if not any(getattr(m, 'grayscale_include', None) for m in machines):
+        return None
+    require(compiler is not None, 'A kit with a grayscale design carrying its own headers needs the compiler to build it')
+    owners = native.object_owners(machines, profile)
+    built = native.graphics_objects(Path(work), tools, compiler, profile, machines, objects, sweep)
+    both = sorted(set(built) & set(layout))
+    require(not both, "A grayscale design's headers change units the larger memory layout also replaces (heap voices), "
+                      'so no unit serves both choices: keep its headers to display code, out of ' + ', '.join(both))
+    entries = []
+    for name, data in built.items():
+        destination = child(output / 'objects/graphics', native.GRAYSCALE + '/' + name)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(data)
+        entries.append(dict(name=name, owner=owners[name], bytes=base64.b64encode(data).decode('ascii'), sha256=sha(data)))
+    return {native.GRAYSCALE: entries} if entries else None
+
+
+def loader_objects(package, tools, compiler, profile, machines, objects, object_dir, layout_dir, graphics_dir=None):
+    """The on-chip loader (a switch, l2_loader) in a kit: carried off; its units and every machine's plan let the
+    builder turn it on (builder/core.mjs linkKit). Inserts its units into `objects` (the kit's, in link order) where a
+    native build with it on links them (native.sdk_plan, loader_position) and returns (kit.l2 or None,
+    kit.switchUnits). `layout_dir`: the larger layout's units with their assembly (layout_objects), or None;
+    `graphics_dir` the grayscale designs' own (graphics_objects), or None."""
+    declared = {c for e in native.extensions_of(machines) for c in e.capabilities}
+    if 'l2_loader' not in declared:
+        return None, {}
+    switch_units = {}
+    with tempfile.TemporaryDirectory(prefix='kit-l2-') as scratch:
+        units, l2, wide = native.l2_loader_kit(package, Path(scratch) / 'analysis', tools, compiler, profile,
+                                               machines, native.package_version(package),
+                                               wide=l2_loader.WIDE_SERVICE in declared, layout_dir=layout_dir,
+                                               graphics_dir=graphics_dir)
+    # l2_wide (a switch beside it, docs/cpu-capabilities.md#l2_wide): the loader unit a native build with it on
+    # compiles, which the builder links in place of the kit's own of that name (kit.switchUnits, core.mjs
+    # linkKit). Also written under objects/switch-units/l2_wide/.
+    for name, data in wide.items():
+        destination = child(object_dir / 'switch-units', l2_loader.WIDE_SERVICE + '/' + name)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(data)
+        switch_units.setdefault(l2_loader.WIDE_SERVICE, []).append(
+            dict(name=name, bytes=base64.b64encode(data).decode('ascii'), sha256=sha(data)))
+    # A package built with the loader on lists its units already, built at its own settings (l2_wide's too):
+    # the kit carries the ones built as above instead, where a package with it off would put them.
+    objects[:] = [o for o in objects if o['name'] not in units]
+    at = loader_position(objects)
+    for name, data in units.items():
+        destination = child(object_dir, name)
+        destination.write_bytes(data)
+        objects.insert(at, dict(name=name, owner=None, bytes=base64.b64encode(data).decode('ascii'), sha256=sha(data),
+                                service='l2_loader'))
+        at += 1
+    return l2, switch_units
+
+
+def loader_position(objects):
+    """Where the on-chip loader's units go among a kit's objects (each a dict in link order), as native.sdk_plan
+    links them with it on: before the first linked extension's object (marked `extension`) or arithmetic runtime
+    member (marked `runtime`), else last. By mark, never by name: the SDK's own extension units
+    (sdk/extension_runtime.o and the like) are SDK units the loader follows."""
+    return next((i for i, o in enumerate(objects) if o.get('extension') is not None or o.get('runtime')), len(objects))
+
+
 def refuse_adapter_capabilities(extensions_):
     """A browser kit's objects are compiled once for every selection, so it cannot carry a capability
-    that changes every machine's generated code (extensions.adapter_capabilities: idle). Every other
+    that changes every machine's generated code (extensions.adapter_capabilities: idle, l2_data). Every other
     capability it carries: image edits, and SDK units it links with the capability
     (docs/builder.md#capabilities)."""
     adapters = sorted({c for e in extensions_ for c in e.capabilities} & set(extensions.adapter_capabilities()))
@@ -241,7 +332,7 @@ def unit_sources(output, tools, compiler, profile, machines, objects):
 
 
 def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, personal=False, compiler=None):
-    profile, machines, definitions = native.configuration(native.package_collection(package))
+    profile, machines, definitions = native.configuration(native.package_collection(package, for_builder=True))
     refuse_adapter_capabilities(native.extensions_of(machines))
     # A kit carries the reviewed profile; the builder derives its experimental memory itself.
     require(native.package_memory(package) == native.STANDARD, 'Export a kit from a standard-memory package')
@@ -250,7 +341,9 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
     runtime_members = document(package / 'analysis/compile-report.json').get('runtime', [])
     owners, services = native.object_owners(machines, profile, runtime_members), native.object_services(machines, profile)
     runtime_names = {native.runtime.object_name(member) for member in runtime_members}
-    kit_machines = [machine_entry(m, profile, sources, output, preview_cxx) for m in machines]
+    # Each machine's entry (and its preview, built in its own folder) side by side, in collection order.
+    with ThreadPoolExecutor(max_workers=native.build_jobs()) as pool:
+        kit_machines = list(pool.map(lambda m: machine_entry(m, profile, sources, output, preview_cxx), machines))
     # The native build's own objects, in its link order.
     object_dir = output / 'objects'
     object_dir.mkdir()
@@ -260,12 +353,16 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
     mixed_aux = {'aux', 'input_overlay'} <= active
     aux_objects = {'sdk/aux_tracks.o', 'sdk/aux_hooks.o'} if mixed_aux else set()
     plain_objects = native.plain_extension_variants(active)
+    from .machine_modules import selection
+    modules = selection(machines)
     for name, owner in owners.items():
         data = read(child(package / 'analysis', name))
         destination = child(object_dir, name)
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(data)
         entry = dict(name=name, owner=owner, bytes=base64.b64encode(data).decode('ascii'), sha256=sha(data))
+        if name in modules:
+            entry['moduleUsers'] = modules[name][2]
         if name in services:
             entry['service'] = services[name]
         if name in runtime_names:
@@ -293,23 +390,24 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
             child(object_dir, absent_name).write_bytes(absent)
             objects.append(dict(name=absent_name, owner=None, service='motion_runtime', unlessService='input_monitor',
                                 bytes=base64.b64encode(absent).decode('ascii'), sha256=sha(absent)))
-    # The on-chip loader (a switch, l2_loader): carried off; its units and every machine's plan let the builder
-    # turn it on (builder/core.mjs linkKit). Its units go where a native build with it on links them: after
-    # the SDK's other units, before the extensions' and the arithmetic runtime's objects.
+    # Heap voice synths' units for the larger layout, which keeps their voices in module memory (before the on-chip
+    # loader's, whose verdicts cover these units too).
+    sweep = document(package / 'analysis/compile-report.json').get('benchmark_sweep', False)
+    # Grayscale designs' own units too (before the loader's, whose verdicts cover them as well).
+    layout_work = Path(tempfile.mkdtemp(prefix='opxy-layout-objects-'))
+    graphics_work = Path(tempfile.mkdtemp(prefix='opxy-graphics-objects-'))
+    try:
+        native_objects = {o['name']: base64.b64decode(o['bytes']) for o in objects}
+        moved = layout_objects(output, tools, compiler, profile, machines, native_objects, sweep, layout_work)
+        looks = graphics_objects(output, tools, compiler, profile, machines, native_objects, sweep, graphics_work,
+                                 [o['name'] for o in (moved or {}).get('expanded', [])])
+        l2, switch_units = loader_objects(package, tools, compiler, profile, machines, objects, object_dir,
+                                          layout_work / native.EXPANDED if moved else None,
+                                          graphics_work / native.GRAYSCALE / 'objects' if looks else None)
+    finally:
+        shutil.rmtree(layout_work, ignore_errors=True)
+        shutil.rmtree(graphics_work, ignore_errors=True)
     declared = {c for e in native.extensions_of(machines) for c in e.capabilities}
-    l2 = None
-    if 'l2_loader' in declared:
-        with tempfile.TemporaryDirectory(prefix='kit-l2-') as scratch:
-            units, l2 = native.l2_loader_kit(package, Path(scratch) / 'analysis', tools, compiler, profile, machines,
-                                             native.package_version(package))
-        at = next((i for i, o in enumerate(objects) if o['name'].startswith('sdk/extension_') or o.get('runtime')),
-                  len(objects))
-        for name, data in units.items():
-            destination = child(object_dir, name)
-            destination.write_bytes(data)
-            objects.insert(at, dict(name=name, owner=None, bytes=base64.b64encode(data).decode('ascii'), sha256=sha(data),
-                                    service='l2_loader'))
-            at += 1
     # Stock addresses only: each selection's machine numbers are the builder's. Every kit
     # carries the same stock calls (native.DEFINITIONS, the audio transport's included), whatever
     # its collection links; a collection with a romFloat machine also carries the boot ROM's
@@ -324,26 +422,22 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
                profile=profile,
                profileSource=base64.b64encode(read(ROOT / ('profiles/' + profile['id'] + '.json'))).decode('ascii'),
                definitions=stock, fixed=FIXED_NUMBERS, linked=linked,
-               machines=kit_machines, objects=objects, notices=notices(machines, bool(runtime_members)),
+               machines=kit_machines, objects=objects, notices=notices(machines, native.runtime.uses_archive(runtime_members)),
                extensions=extensions.metadata(native.extensions_of(machines),
                                               extension_origins(native.extensions_of(machines), personal)),
                stockCatalog=base64.b64encode(stock_catalog).decode('ascii'),
                screenTemplate=screen.template().decode('utf-8'))
     # The hot-code plan the collection supplies (docs/cpu-capabilities.md#hot_code): the builder runs the step
-    # with it at hot_code 1 (builder/hot_code.mjs). A kit without one does not offer the setting (it stays 0,
-    # and the builder refuses 1).
+    # with it whenever a selected extension declares hot_code (builder/hot_code.mjs). A kit without one builds
+    # without the step, as sdk.py build of its collection does.
     plan = native.collection_inputs(machines).get(hot_code.SERVICE)
-    if plan is not None:
+    if plan is not None and native.hot_code_offered(machines, profile):
         kit['hotCode'] = hot_code.read_plan(plan, profile)
         # What each capability keeps in the free tail at run time, which the step's home avoids while it is active.
         claims = {s: [list(r) for r in claimed(profile)] for s, claimed in native.TAIL_CLAIMS.items()}
         if claims:
             kit['tailClaims'] = claims
-    else:
-        for row in kit['extensions']:
-            row.get('settings', {}).pop(hot_code.SERVICE, None)
-            if row.get('settings') == {}:
-                del row['settings']
+
     services = native.active_services(profile, native.service_users(machines))
     fallbacks = native.service_fallbacks(services | ({'l2_loader'} if l2 is not None else set()),
                                          native.master_shared(machines))
@@ -354,15 +448,25 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
         kit['switches'] = switches
     if l2 is not None:
         kit['l2'] = l2
+    if switch_units:
+        kit['switchUnits'] = switch_units
     built = {o['name']: base64.b64decode(o['bytes']) for o in objects}
     chosen_units = unit_sources(output, tools, compiler, profile, machines, built)
     if chosen_units:
         kit['unitSources'] = chosen_units
-    sweep = document(package / 'analysis/compile-report.json').get('benchmark_sweep', False)
-    # Heap voice synths' units for the 4 MiB layout, which keeps their voices in module memory.
-    moved = layout_objects(output, tools, compiler, profile, machines, built, sweep)
+        # The kit's own copy of each such unit is the plain one (value 0), as a package built without the capability
+        # links it, though a package with it on (the cpu extension) links the fast one: no selection links that copy
+        # (linkKit takes every unit from unitSources), and the kit's SDK objects, which a site bundle's requirements
+        # name by hash, stay those of every earlier kit.
+        plain = {o['name']: o for entries in (v['0'] for v in chosen_units.values()) for o in entries}
+        for o in objects:
+            if o['name'] in plain and o['sha256'] != plain[o['name']]['sha256']:
+                o.update(bytes=plain[o['name']]['bytes'], sha256=plain[o['name']]['sha256'])
+                child(object_dir, o['name']).write_bytes(base64.b64decode(o['bytes']))
     if moved:
         kit['layoutObjects'] = moved
+    if looks:
+        kit['graphicsObjects'] = looks
     list_bundles(kit, personal)
     kit_path = output / 'kit.json'
     kit_path.write_text(json.dumps(kit, separators=(',', ':')), encoding='utf-8')
@@ -371,10 +475,12 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
     # The native package's layout numbers the selection that reproduces it: the package
     # numbers its whole collection, so a machine it leaves out can still hold a number
     # one it links asked for.
-    subprocess.run(['node', str(ROOT / 'tools/check_browser_kit.mjs'), str(kit_path),
-                    str(object_dir), str(tools['ld']), str(tools['objcopy']), str(package / 'layout.json')],
-                   cwd=ROOT, check=True)
-    write_builder(kit, output)
+    kit_reuse.check(['node', str(ROOT / 'tools/check_browser_kit.mjs'), str(kit_path),
+                     str(object_dir), str(tools['ld']), str(tools['objcopy']), str(package / 'layout.json')],
+                    cwd=ROOT, check=True)
+    # The page comes from builder/, not from the build: a reused kit writes it again (kit_reuse).
+    with kit_reuse.untraced():
+        write_builder(kit, output)
     return kit
 
 
@@ -389,11 +495,11 @@ def write_builder(kit, output):
     preset_import = "import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };\n"
     require(preset_import in script, 'Unexpected core imports')
     preset_json = read(ROOT / 'tooling/default_preset.json').decode('utf-8')
-    hot_import = "import {hotCodeStep, sha256Sync, unplace} from './hot_code.mjs';\n"
+    hot_import = "import {Facts, homeAddress, hotCodeStep, sha256Sync, unplace} from './hot_code.mjs';\n"
     require(hot_import in script, 'Unexpected core imports')
     script = script.replace(preset_import, 'const DEFAULT_PRESET_TEMPLATE = ' + preset_json + ';\n').replace(
         "import * as Graphics from '../sdk/browser/graphics.mjs';\n", '').replace(
-        hot_import, 'const {hotCodeStep, sha256Sync, unplace} = HotCode;\n').replace('export ', '')
+        hot_import, 'const {Facts, homeAddress, hotCodeStep, sha256Sync, unplace} = HotCode;\n').replace('export ', '')
     app = read(ROOT / 'builder/app.mjs').decode('utf-8')
     imports = ("import {createGraphicsConfiguration} from './graphics-configuration.mjs';\n"
                "import {createSnapshotService} from './machine-snapshots.mjs';\n"
@@ -401,22 +507,22 @@ def write_builder(kit, output):
                "import * as Core from './core.mjs';\nimport * as Wizard from './wizard.mjs';\n"
                "import * as Retained from '../sdk/browser/display.mjs';\n"
                "import * as Visuals from './visuals.mjs';\n"
-               "import {editedShown, shownControls} from '../sdk/browser/controls.mjs';\n"
+               "import {HARDWARE, editedShown, shownControls} from '../sdk/browser/controls.mjs';\n"
                "import {supportsDeviceApis} from './browser.mjs';\n"
                "import * as Bundles from './site-bundle.mjs';\n")
     require(app.startswith(imports), 'Unexpected browser imports')
     # Keep the public source as ES modules; inline a closed namespace for file://.
-    exports = ('requireThat decode64 sha256 equal readObject readLayout readSelection assignNumbers chosenByDefault moduleBytes heapBytes offersExpandedMemory memoryKit openKit linkKit readLdr '
+    exports = ('requireThat decode64 sha256 equal readObject readLayout readSelection bundleSelection offeredMachines assignNumbers chosenByDefault moduleBytes heapBytes offersExpandedMemory memoryKit graphicsKit previewModule openKit linkKit readLdr '
                'patchFirmware recoverFirmware stepSettings extensionSelection sharedClaim claimLabel presetFiles artworkForGraphics selectArtwork graphicsForMachine buildAssets zipFiles sourceUrl sourceName '
                'KIT_KEYS kitWord kitKey kitModel kitGroup kitChoices kitSelectedKey kitMix kitHeader '
-               'MACHINE_KEYWORDS keywordsByUse browseMachines machineAuthor CPU_HIGH_PERCENT cpuWorstCase cpuHigh PRESET_NAME_LIMIT readPresets savePreset deletePreset presetMatches applyPreset').split()
+               'MACHINE_KEYWORDS keywordsByUse browseKind browseMachines machineNews machineAuthor machineTitle machineLabel CPU_HIGH_PERCENT cpuWorstCase cpuHigh PRESET_NAME_LIMIT readPresets savePreset deletePreset presetMatches applyPreset RECOVERABLE_LOOK_OWNERS').split()
     bundled = 'const Graphics = (() => {\n' + read(ROOT / 'sdk/browser/graphics.mjs').decode(
         'utf-8').replace('export ', '') + '\nreturn {artworkForGraphics,selectArtwork};\n})();\n'
     bundled += 'const HotCode = (() => {\n' + read(ROOT / 'builder/hot_code.mjs').decode('utf-8').replace(
-        'export ', '') + '\nreturn {hotCodeStep, sha256Sync, unplace};\n})();\n'
+        'export ', '') + '\nreturn {Facts, homeAddress, hotCodeStep, sha256Sync, unplace};\n})();\n'
     bundled += 'const Core = (() => {\n' + script + '\nreturn {' + ','.join(exports) + '};\n})();\n'
-    bundled += 'const {editedShown, shownControls, inputWords} = (() => {\n' + read(ROOT / 'sdk/browser/controls.mjs').decode(
-        'utf-8').replace('export ', '') + '\nreturn {editedShown, shownControls, inputWords};\n})();\n'
+    bundled += 'const {HARDWARE, editedShown, shownControls, inputWords} = (() => {\n' + read(ROOT / 'sdk/browser/controls.mjs').decode(
+        'utf-8').replace('export ', '') + '\nreturn {HARDWARE, editedShown, shownControls, inputWords};\n})();\n'
     controls_import = "import { inputWords } from './controls.mjs';\n"
     for namespace, file, classes in (('Retained', 'display.mjs', 'PreviewDisplay,SvgDisplay,headerSvg,NoteActivity'),):
         source = read(ROOT / 'sdk/browser' / file).decode('utf-8')
@@ -456,10 +562,12 @@ def write_builder(kit, output):
     modules = [
         ('graphics-configuration.mjs', "import {graphicsForMachine} from './core.mjs';\n",
          'const {graphicsForMachine} = Core;', 'createGraphicsConfiguration'),
-        ('machine-snapshots.mjs', "import {decode64, kitChoices, kitHeader, kitKey, kitMix, kitModel, kitWord, requireThat, sha256} from './core.mjs';\n"
+        ('machine-snapshots.mjs', "import {browseKind, decode64, kitChoices, kitHeader, kitKey, kitMix, kitModel, kitWord, previewModule, requireThat, sha256} "
+         "from './core.mjs';\n"
          "import * as Retained from '../sdk/browser/display.mjs';\n"
-         "import {shownControls} from '../sdk/browser/controls.mjs';\n",
-         'const {decode64, kitChoices, kitHeader, kitKey, kitMix, kitModel, kitWord, requireThat, sha256} = Core;', 'createSnapshotService'),
+         "import {HARDWARE, shownControls} from '../sdk/browser/controls.mjs';\n",
+         'const {browseKind, decode64, kitChoices, kitHeader, kitKey, kitMix, kitModel, kitWord, previewModule, requireThat, sha256} = Core;',
+         'createSnapshotService'),
         ('graphics-dialog.mjs', "import {selectArtwork} from '../sdk/browser/graphics.mjs';\n",
          'const {selectArtwork} = Graphics;', 'createGraphicsDialog'),
     ]
@@ -482,20 +590,35 @@ def write_builder(kit, output):
 
 
 def list_bundles(kit, personal, catalog=None):
-    """The site's reserved numbers (kit.reserved) and identity (kit.site), and the encrypted site bundles it lists
-    for this release (kit.bundles, tooling/site_bundle.py). The identity is of everything else, so a bundle made
-    against this kit (whose identity site_bundle.site_identity works out from the kit alone) names it; a personal
-    kit lists no bundles. A site whose catalog reserves no numbers and lists no bundles exports the kit it did
-    before."""
+    """The site's reserved numbers (kit.reserved) and the encrypted site bundles it lists for this release
+    (kit.bundles, tooling/site_bundle.py), each of which the builder checks against the parts of this kit it
+    requires; a personal kit lists no bundles. A site whose catalog reserves no numbers and lists no bundles exports
+    the kit it did before."""
     from . import site_bundle
     reserved = site_reserved(*([catalog] if catalog else []))
     if reserved:
         kit['reserved'] = reserved
     listed = [] if personal else site_bundle.release_bundles(kit['version'], *([catalog] if catalog else []))
     if listed:
-        kit['site'] = site_bundle.site_identity(kit)
         kit['bundles'] = listed
     return kit
+
+
+def reuse_arguments(args):
+    """The export's arguments as a kept export is matched on: --out, --overwrite and --reuse aside, each path made
+    absolute (a bare --preview-cxx as PATH finds it)."""
+    def placed(value):
+        if isinstance(value, (str, Path)) and value and Path(value).exists():
+            return str(Path(value).resolve())
+        return str(value) if isinstance(value, Path) else value
+    facts = {}
+    for name, value in sorted(vars(args).items()):
+        if name in ('out', 'overwrite', 'reuse'):
+            continue
+        if name == 'preview_cxx' and value:
+            value = shutil.which(str(value)) or value
+        facts[name] = [placed(v) for v in value] if isinstance(value, list) else placed(value)
+    return facts
 
 
 def main(argv=None):
@@ -508,11 +631,32 @@ def main(argv=None):
     parser.add_argument('--toolchain', help='pinned binutils directory (default: local/toolchain/bin)')
     parser.add_argument('--compiler', help='pinned Blackfin GCC bundle root (default: local/toolchain)')
     parser.add_argument('--preview-cxx', default='clang++', help='Clang++ with wasm32/wasm-ld')
-    parser.add_argument('--host-cxx', default='g++', help='host C++11 compiler for the release fixtures')
+    parser.add_argument('--host-cxx', default='g++', help='host C++17 compiler for the release fixtures')
+    parser.add_argument('--reuse-check', action='store_true',
+                        help='if the native check last passed on this clean tree with the same stock files, '
+                             'Blackfin tools and --host-cxx, run only the package tests; you vouch that nothing '
+                             'else the tests use on this host has changed since (not with --personal)')
+    parser.add_argument('--fail-fast', action='store_true',
+                        help='stop the release checks at the first failing test module (sdk.py check --fail-fast)')
+    parser.add_argument('--full-check', action='store_true',
+                        help='run every release test module, reusing no earlier module pass (sdk.py check --full)')
+    parser.add_argument('--check-report', type=Path,
+                        help='write which release test modules ran and which were reused (JSON)')
     parser.add_argument('--personal', action='store_true',
                         help='a kit for your own collection on any pinned host, without release verification')
+    parser.add_argument('--reuse', type=Path, nargs='?', const=kit_reuse.home(), metavar='FOLDER',
+                        help='with --personal: keep the finished export in this folder (default: the local app data '
+                             "folder's OPXY-SDK/kit-reuse) and copy a kept one instead of building when every input it "
+                             'read is unchanged (docs/builder.md#reuse)')
     native.add_collection_arguments(parser)
     args = parser.parse_args(argv)
+    if args.reuse is not None and not args.personal:
+        parser.error('--reuse applies to personal kits; a release kit is always built and checked in full')
+    if args.personal and args.reuse_check:
+        parser.error('--reuse-check applies to release kits; a personal kit runs no release check')
+    if args.personal and (args.fail_fast or args.full_check or args.check_report):
+        parser.error('--fail-fast, --full-check and --check-report apply to release kits; a personal kit runs no '
+                     'release check')
     try:
         if not args.personal:
             require_release_host()
@@ -529,6 +673,32 @@ def main(argv=None):
         parser.exit(1, 'ERROR: ' + str(error) + '\n')
     out = fresh_output(args.out, args.overwrite, [args.stock_os, args.stock_content, args.toolchain, args.compiler,
                                                   *(m.root for m in machines)])
+    store = None
+    if args.reuse is not None:
+        roots = [m.root for m in machines] + [e.root for e in native.extensions_of(machines)]
+        store = kit_reuse.Store(args.reuse, reuse_arguments(args), roots)
+        try:
+            kept = store.lookup()
+            entry = None
+            if kept is not None:
+                try:
+                    entry = store.restore(kept, out)
+                except (kit_reuse.Damaged, OSError, ValueError) as damaged:
+                    print(f'Not reused: {damaged}; removed it, building afresh')
+                    shutil.rmtree(kept, ignore_errors=True)
+                    for leftover in out.iterdir():
+                        shutil.rmtree(leftover) if leftover.is_dir() else leftover.unlink()
+            if entry is not None:
+                write_builder(json.loads((out / 'kit.json').read_text(encoding='utf-8')), out)
+                kit_reuse.run_checks(entry, out)
+                (out / 'builder.pending.html').rename(out / 'opxy-builder.html')
+                print(f"Reused the export of {entry['made']}: every input it read is unchanged ({kept})")
+                print('Browser builder: ' + str(out / 'opxy-builder.html'))
+                print('Personal kit: for your own collection and device; published kits come from release verification.')
+                return 0
+        except (ValueError, OSError, subprocess.CalledProcessError) as error:
+            parser.exit(1, f'ERROR: {error}\nIncomplete export left in {out}; use a new --out or --overwrite to retry.\n')
+        store.start(out)
     try:
         package = out / 'source'
         native.build(package, Path(args.toolchain), Path(args.compiler),
@@ -536,17 +706,29 @@ def main(argv=None):
         options = []
         for name in ('toolchain', 'compiler', 'stock_os', 'stock_content'):
             options += ['--' + name.replace('_', '-'), str(Path(getattr(args, name)).resolve())]
-        if not args.personal:  # independent rebuild against the reference bytes
-            subprocess.run([sys.executable, str(ROOT / 'sdk.py'), 'check', '--native-package', str(package), *options,
-                            '--host-cxx', args.host_cxx], cwd=ROOT, check=True)
+        if not args.personal:  # the package's tests, and this tree's native suite unless it already passed
+            try:
+                status = checks.main(['--native-package', str(package), *options, '--host-cxx', args.host_cxx,
+                                      *(['--fail-fast'] if args.fail_fast else []),
+                                      *(['--full'] if args.full_check else []),
+                                      *(['--report', str(args.check_report)] if args.check_report else [])],
+                                     fresh_package=True, reuse=args.reuse_check)
+            except SystemExit as error:  # its argument parser refused the options
+                status = error.code
+            require(status == 0, 'The release checks failed (above)')
         export(package, out, tool_paths(args.toolchain), args.preview_cxx, compiler=Path(args.compiler),
                stock_catalog=read(Path(args.stock_content) / 'op1_factory.json'), personal=args.personal)
         # Validate firmware and content output against the independent Python writer.
-        subprocess.run([sys.executable, str(ROOT / 'tools/check_browser_firmware.py'), str(out),
-                        args.stock_os, args.stock_content], cwd=ROOT, check=True)
+        kit_reuse.check([sys.executable, str(ROOT / 'tools/check_browser_firmware.py'), str(out),
+                         args.stock_os, args.stock_content], cwd=ROOT, check=True)
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
+        if store is not None:
+            store.stop()
         # The unnamed builder and its inputs stay in --out for inspection.
         parser.exit(1, f'ERROR: {error}\nIncomplete export left in {out}; use a new --out or --overwrite to retry.\n')
+    if store is not None:
+        why = store.keep(out, store.stop())
+        print('Kept for reuse' if why is None else f'Not kept for reuse: {why}')
     (out / 'builder.pending.html').rename(out / 'opxy-builder.html')
     print('Browser builder: ' + str(out / 'opxy-builder.html'))
     if args.personal:

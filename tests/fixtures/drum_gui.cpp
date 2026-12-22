@@ -1,21 +1,26 @@
 #include <cstdio>
-#include "stock.hpp"
-#include "drum_machines.hpp"
-#include "drum_storage.hpp"
-#include "synth_controls.hpp"
-#include "drum_locks.hpp"
-#include "drum_lock_store.hpp"
-#include "lock_pool.hpp"
+#include "Stock.hpp"
+#include "DrumMachines.hpp"
+#include "DrumStorage.hpp"
+#include "SynthControls.hpp"
+#include "DrumLocks.hpp"
+#include "DrumLockStore.hpp"
+#include "LockPool.hpp"
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
-#include "drumline.hpp"
+#include "Drumline.hpp"
 #if OPXY_KIT_CONTROLS
-#include "drum_kit_controls.hpp"
-#include "drum_values.hpp"
+#include "DrumKitControls.hpp"
+#include "DrumValues.hpp"
 #endif
 #if OPXY_MODEL_EDIT
-#include "drum_model_edit.hpp"
+#include "DrumModelEdit.hpp"
+#include <opxy/drum/Drum.hpp>
+static_assert(opxy::drum::modelPosition(0, 0) == 0);
+static_assert(opxy::drum::modelPosition(63, 127) == 8191);
+static_assert(opxy::drum::modelPosition(0, 128) >= 8192);
+static_assert(opxy::drum::modelPosition(0xffffffffu, 0) >= 8192);
 #endif
 // Built without a drumline_page extension: the generated startup's accessor answers null.
 const void* sdk_drumline_get() { return nullptr; }
@@ -84,9 +89,9 @@ u32 dial_answer;
 u32 dial_edit(u32 model, u32 slot, u32 value, i32 delta, u32 speed) {
     ++dial_calls; dial_model = model; dial_slot = slot; dial_value = value; dial_delta = delta; dial_speed = speed;
     if (dial_override) return dial_answer;
-    const i32 here = static_cast<i32>(model * 128 + value);
-    const i32 low = slot ? static_cast<i32>(model * 128) : 0;
-    const i32 high = slot ? static_cast<i32>(model * 128 + 127) : static_cast<i32>(dial_models * 128 - 1);
+    const i32 here = static_cast<i32>(opxy::drum::modelPosition(model, value));
+    const i32 low = slot ? static_cast<i32>(opxy::drum::modelPosition(model, 0)) : 0;
+    const i32 high = static_cast<i32>(opxy::drum::modelPosition(slot ? model : dial_models - 1, 127));
     const i32 next = here + (slot ? delta : delta * (speed ? 16 : 8));
     return static_cast<u32>(next < low ? low : next > high ? high : next);
 }
@@ -94,7 +99,7 @@ u32 dial_edit(u32 model, u32 slot, u32 value, i32 delta, u32 speed) {
 bool format(u32, i32, char*) { return false; }
 // The send tracks (14, 15) hold no owned effect.
 u32 get_engine(u32 selected) { if (selected >= 8) return 0; require(selected == track); return engine; }
-// Per-hit locks (drum_lock_store.hpp): whether a step is held, the step-lock
+// Per-hit locks (DrumLockStore.hpp): whether a step is held, the step-lock
 // handles' held-step calls (a double over the real pool: a handle for each step
 // it locks), the selected track's stored words (its track object at a
 // stand-in address) and its live words as 8d5acea8 sets them.
@@ -156,7 +161,7 @@ void narrow(u32, u32 slot, u8* low, u8* high) {
     if (slot == 2) { *low = 40; *high = 50; }
 }
 u32 stock_steps(u32, u32, u32* scale) { ++steps_asked; *scale = 2; return 0xffffffffu; }
-// A kit's key (stock.hpp drum_edit_key): the key stock holds for editing
+// A kit's key (Stock.hpp drum_edit_key): the key stock holds for editing
 // (0x8400dfc8, -1 for none), else the track's selected key, `key`. The last
 // played key (8d4d6cb0), which stock's turn falls back on and latches, only a
 // track without an owned kit reads.
@@ -213,7 +218,7 @@ void shown_at(u32 a, u32 b, u32 c, u32 d, int line) {
 
 extern "C" {
 // A drum kit's press pages its whole row, as the generated table marks it, on a
-// key that has a second row (synth_controls.cpp second_row).
+// key that has a second row (SynthControls.cpp second_row).
 // Engine 37 groups its five models as two and three; engine 38 has 33, so it
 // stores its keys in the prefix code.
 static const opxy::u8 group_sizes[] = {2, 3};
@@ -235,13 +240,13 @@ static const opxy::platform::DrumMachine sdk_drum_machines_rows[] = {
     {reinterpret_cast<const char*>(42), ready, 2, defaults, label, name, count, 0, nullptr, nullptr,
      0, 0, nullptr, 0, nullptr, nullptr, nullptr, custom_edit},
 #if OPXY_KIT_CONTROLS
-    // The drum-kit controls (drum_kit_controls.hpp): engine 43 with padVolume and
-    // padRandom, engine 44 with all three and groups.
+    // The drum-kit controls (DrumKitControls.hpp): engine 43 with padVolume,
+    // padRandom and trackEnvelope, engine 44 with padVolume, padRandom, ampEnvelope and groups.
     {reinterpret_cast<const char*>(43), ready, 2, defaults, label, name, count},
     {reinterpret_cast<const char*>(44), ready, 5, defaults, label, name, count, 2, group_sizes, group_names},
 #endif
 #if OPXY_MODEL_EDIT
-    // modelEdit (drum_model_edit.hpp): engine 45, three models, its first control one dial over them.
+    // modelEdit (DrumModelEdit.hpp): engine 45, three models, its first control one dial over them.
     {reinterpret_cast<const char*>(45), ready, 3, defaults, label, name, count},
 #endif
 };
@@ -261,7 +266,7 @@ opxy::u32 sdk_drum_model_edit_count = sizeof(sdk_drum_model_edits_rows) / sizeof
 #if OPXY_KIT_CONTROLS
 static const opxy::i32 kit_amp_words[] = {128 << 16, 8192 << 16, 0x7fff0000, 0x7fff0000};
 static const opxy::platform::DrumKit sdk_drum_kits_rows[] = {
-    {reinterpret_cast<const char*>(43), 3, nullptr},
+    {reinterpret_cast<const char*>(43), kKitVolume | kKitRandom | kKitTrack, nullptr},
     {reinterpret_cast<const char*>(44), 7, kit_amp_words},
 };
 const opxy::platform::DrumKit* sdk_drum_kits = sdk_drum_kits_rows;
@@ -511,11 +516,17 @@ void kit_controls_checks() {
     require(drum_marked(pad_bytes(63)[24]) && kit_amp(regions[10][4], -1) == (100 << 16) && regions[10][5] == 0);
     require(kit_amp(regions[10][2], -1) == kit_amp_words[1]);
     require(sdk_drum_values(0, &model, raw) && model == 0 && raw[7] == 63);
-    // Engine 43 has no amp envelope: M2 stays stock's.
+    // Engine 43's trackEnvelope keeps no amp values in its keys: M2's words 8..11 stay
+    // the track's, and its keys' words read as plain controls.
     engine = 43; key = 60;
-    m2(9) = 55;
+    for (u32 i = 0; i < 4; ++i) m2(8 + i) = 55 + static_cast<i32>(i);
+    before = publications;
     sdk_drum_amp_tick();
-    require(m2(9) == 55);
+    sdk_drum_amp_tick();
+    for (u32 i = 0; i < 4; ++i) require(m2(8 + i) == 55 + static_cast<i32>(i));
+    require(publications == before);
+    for (u32 i = 0; i < sdk_drum_machine_count; ++i)
+        if (sdk_drum_machines[i].engine() == 43) require(!sdk_drum_kit_unpack(sdk_drum_machines[i], regions[7], &model, raw));
     engine = saved_engine; key = saved_key; shifted = saved_shift;
 }
 }
@@ -1029,10 +1040,10 @@ int main() {
     }
 
     {
-        // Per-hit locks of a padMix kit's Shift fields (drum_locks.hpp). Stock
+        // Per-hit locks of a padMix kit's Shift fields (DrumLocks.hpp). Stock
         // routes Shift's turns to sdk_drum_edit unless a step is held; then
         // here, where they lock the held step's hits for the selected key in
-        // the step-lock handles' pool (drum_lock_store.hpp), PAN included.
+        // the step-lock handles' pool (DrumLockStore.hpp), PAN included.
         engine = 41; key = 57; shifted = true;
         u32 project = 0x86bd027c;
         const u32 event = 0x1000;
@@ -1079,7 +1090,7 @@ int main() {
         require(shown.offset[kHitPad1] == 2 && shown.offset[kHitPad2] == -1 && shown.offset[kHitLevel] == -30);
         // A send lock starts from what the key plays: key 57, set up, plays FX I
         // at its old code 3 (33), so a detent up locks 34; FX II from TRK, 0. A send
-        // lock is kDrumSendLockBase + its index (drum_locks.hpp).
+        // lock is kDrumSendLockBase + its index (DrumLocks.hpp).
         u8* pad = reinterpret_cast<u8*>(regions[4]);
         pad[24] = drum_mark(0x20);
         regions[4][5] = static_cast<i32>((3u << 25) | kDrumPadReady);
@@ -1333,7 +1344,7 @@ int main() {
         imported[2] = kit_regions[2];
         imported[4] = ImportedRegion{0x43, {0x0abc, 0, 0, 0}, 0x7a5a, -6, 0, true};   // a stock Drumline pad
         // A kit region naming no `random`: stock's import leaves the word the
-        // preset reader gave it, 0 (drum_storage.hpp).
+        // preset reader gave it, 0 (DrumStorage.hpp).
         imported[5] = ImportedRegion{drum_mark(0x00), {7770, 18334, 24578, 10243}, 0, -3, 0, true};
         // A key the preset has no region for: stock's default kit's whole
         // entry, here its last key's (8403a7b4: 0x26660000), with a stock model

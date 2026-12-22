@@ -26,6 +26,7 @@ from tooling.formats import require
 from tooling.native import CXX_FLAGS
 from test_divide import blackfin_compiler
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
 R = r'R[0-7]'
@@ -183,7 +184,7 @@ class Host(unittest.TestCase):
     def test_the_host_forms_match_independent_references(self):
         with tempfile.TemporaryDirectory(prefix='fixed-point-') as folder:
             binary = Path(folder) / ('fixed_point' + ('.exe' if os.name == 'nt' else ''))
-            build = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Wextra', '-Werror',
+            build = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Wextra', '-Werror',
                                     '-I' + str(ROOT / 'sdk/include'), str(ROOT / 'tests/fixtures/fixed_point.cpp'),
                                     '-o', str(binary)], capture_output=True, text=True, timeout=300, **HIDDEN)
             self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
@@ -226,7 +227,7 @@ class Device(unittest.TestCase):
         # multiply, none since it was added).
         found = []
         for header in ('q15', 'q31'):
-            text = (ROOT / f'sdk/include/opxy/{header}.hpp').read_text()
+            text = (ROOT / f'sdk/include/opxy/detail/target/blackfin/{header.upper()}.hpp').read_text()
             for match in re.finditer(r'\b(?:__asm__|asm)\b(?:\s+(?:__volatile__|volatile))?\s*\("((?:[^"\\]|\\.)*)"\s*((?:"[^"]*"|[^;])*?)\);', text):
                 if not match[2].strip():
                     continue  # a register variable's name, not a statement

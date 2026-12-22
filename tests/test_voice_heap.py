@@ -1,8 +1,9 @@
 """Heap voices: a synth whose voice pool exceeds the static limit keeps its voices in an
-arena reserved from the stock heap at boot (tooling/voice_heap.py, voice_heap.hpp).
+arena reserved from the stock heap at boot (tooling/voice_heap.py, VoiceHeap.hpp).
 
 Placement follows the declared voice size and capacity alone. The host traces drive the
 generated adapter both ways and require the same notes, steals, fades and releases."""
+from tooling import platform_files
 import copy
 import json
 import os
@@ -24,6 +25,7 @@ from machine_fixtures import FOLDER, fixture
 from test_sample_services import HOST_CXX
 import test_synth_release
 import test_voices
+from tooling.language import PORTABLE_STD
 
 HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
 TOOLS = Path(os.environ.get('OPXY_TEST_COMPILER') or ROOT / TOOLCHAIN_HOME) / 'bin'
@@ -139,13 +141,13 @@ class Placement(unittest.TestCase):
 
 
 class Layouts(unittest.TestCase):
-    """The builder's experimental 4 MiB layout keeps every synth's voices in module memory."""
-    def test_the_4_mib_layout_places_every_pool_in_module_memory(self):
+    """The builder's experimental larger layout keeps every synth's voices in module memory."""
+    def test_the_larger_memory_layout_places_every_pool_in_module_memory(self):
         heap, small = synth(dict(voiceBytes=65536, voiceCapacity=8)), synth(dict(voiceBytes=1024, voiceCapacity=8))
         older = synth(dict(voiceBytes=65536, voiceCapacity=8), sdk=(1, 17))
         self.assertEqual([voice_heap.on_heap(m, voice_heap.EXPANDED) for m in (heap, small, older)], [False] * 3)
         self.assertEqual([voice_heap.on_heap(m, voice_heap.STANDARD) for m in (heap, small, older)], [True, False, False])
-        # Only a synth the standard layout puts on the heap moves, so only it has units for the 4 MiB layout.
+        # Only a synth the standard layout puts on the heap moves, so only it has units for the larger layout.
         self.assertEqual([voice_heap.moves(m) for m in (heap, small, older)], [True, False, False])
         self.assertTrue(voice_heap.moves(fixture('voiceheap')))
         with self.assertRaisesRegex(ValueError, 'Unknown memory layout'):
@@ -161,7 +163,7 @@ class Layouts(unittest.TestCase):
             self.assertEqual(registration, text(generate_registration, memory=voice_heap.STANDARD))
             self.assertIn('voice_arena.reserve', voice)
             expanded = text(generate_voice, memory=voice_heap.EXPANDED), text(generate_registration, memory=voice_heap.EXPANDED)
-            # The 4 MiB layout's units are the static adapter's, word for word.
+            # The larger layout's units are the static adapter's, word for word.
             with mock.patch.object(voice_heap, 'STATIC_VOICE_LIMIT', 1 << 30):
                 self.assertFalse(voice_heap.on_heap(m))
                 self.assertEqual(expanded, (text(generate_voice), text(generate_registration)))
@@ -226,8 +228,8 @@ class HostTraces(unittest.TestCase):
             (folder / 'engine.cpp').write_text(engine, encoding='utf-8')
             (folder / 'test.cpp').write_text(with_prelude(source, prelude), encoding='utf-8')
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
-            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-Wno-unused-function',
-                       *('-I' + str(path) for path in (ROOT / 'sdk/include', ROOT / 'sdk/platform/opxy-1.2.1', folder)),
+            command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-function',
+                       *('-I' + str(path) for path in (ROOT / 'sdk/include', *platform_files.INCLUDES, folder)),
                        str(folder / 'test.cpp'), '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **HIDDEN)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -334,8 +336,7 @@ static unsigned interleaved;
 // Taking the lock, this caller finds the other caller has reserved in between.
 static void racing_lock() {
     if (interleaved++ == 0) {
-        const opxy::platform::voice_heap::Heap other = {stock_gui_role, host_exists, host_lock, host_allocate, host_unlock};
-        voice_arena.reserve(other);
+        voice_arena.reserve(host_heap);
     }
     ++heap_locks;
 }
@@ -507,7 +508,7 @@ class NativeLink(unittest.TestCase):
             self.assertNotIn('probesynth_voice_heap', symbols)
 
 
-    def test_the_4_mib_layout_builds_its_voices_into_module_memory(self):
+    def test_the_larger_memory_layout_builds_its_voices_into_module_memory(self):
         # native.layout_objects: the heap synth's voice and registration units, rebuilt for the standard
         # layout to the compiled objects and built again with the voices as module state.
         from tooling import native
@@ -540,7 +541,7 @@ class NativeLink(unittest.TestCase):
             pool = voice_heap.pool_bytes(fixture('voiceheap').definition['resources'])
             bss = lambda data: sum(int(line.split()[2], 16) for line in listing(data, '-h').splitlines()
                                    if len(line.split()) > 2 and line.split()[1].startswith('.bss'))
-            # The voices are module state with the 4 MiB layout, and nothing reserves heap.
+            # The voices are module state with the larger layout, and nothing reserves heap.
             self.assertGreaterEqual(bss(built['voiceheap/voice.o']), pool)
             self.assertLess(bss(objects['voiceheap/voice.o']), pool // 10)
             for name, data in built.items():
@@ -552,9 +553,9 @@ class NativeLink(unittest.TestCase):
             self.assertEqual(native.layout_objects(Path(folder) / 'none2', tool_paths(TOOLS), TOOLS.parent, plain,
                                                    machines_, objects), {})
 
-    def test_sdk_py_builds_the_4_mib_layout_with_the_builders_units(self):
+    def test_sdk_py_builds_the_larger_memory_layout_with_the_builders_units(self):
         # sdk.py compile --memory expanded keeps a heap synth's voices in module memory, compiling its voice and
-        # registration units exactly as a browser kit carries them for the builder's 4 MiB option
+        # registration units exactly as a browser kit carries them for the builder's larger-memory option
         # (native.layout_objects, builder/core.mjs memoryKit); every other object is the standard build's.
         from tooling import native
         from tooling.pipeline import tool_paths
@@ -575,7 +576,7 @@ class NativeLink(unittest.TestCase):
             self.assertNotIn('module_memory', before)
             self.assertEqual(before['heap_voices'], {'voiceheap': pool + 3})
             self.assertLess(before['memory']['voiceheap']['state_bytes'], pool // 10)
-            # With the 4 MiB layout they are module state, and nothing reserves stock heap.
+            # With the larger layout they are module state, and nothing reserves stock heap.
             self.assertEqual(report['module_memory'], 'expanded')
             self.assertNotIn('heap_voices', report)
             self.assertNotIn('Heap voices, reserved from the stock heap', stdout)
@@ -584,7 +585,7 @@ class NativeLink(unittest.TestCase):
             symbols = subprocess.run([str(objdump), '-t', str(expanded / 'module.elf')], capture_output=True, text=True,
                                      **HIDDEN).stdout
             self.assertNotIn('voice_heap', symbols)
-            # The moved units are the kit's 4 MiB units; every other object is the standard build's.
+            # The moved units are the kit's larger-layout units; every other object is the standard build's.
             profile, collection, _definitions = native.configuration([{'path': str(m)} for m in machines_])
             objects = {name: (standard / name).read_bytes() for name in before['objects']}
             built = native.layout_objects(Path(folder) / 'layout', tool_paths(TOOLS), TOOLS.parent, profile, collection,
@@ -604,7 +605,7 @@ class NativeLink(unittest.TestCase):
         from tooling.pipeline import tool_paths
         data = {'schema': 1, 'machines': [{'path': str(m)} for m in (FOLDER / 'probesynth', *machines_)]}
         if hot_plan is not None:
-            data['extensions'] = [{'path': str(settings_extension(self, ['hot_code'], {'hot_code': 0}))}]
+            data['extensions'] = [{'path': str(settings_extension(self, ['hot_code']))}]
             (Path(folder) / 'plan.json').write_text(json.dumps(hot_plan), encoding='utf-8')
             data['hot_code'] = 'plan.json'
         collection = Path(folder) / 'collection.json'
@@ -644,9 +645,9 @@ class NativeLink(unittest.TestCase):
             f.write(engine)
         return copy_
 
-    def test_the_4_mib_layout_rebuilds_a_collection_offering_hot_code(self):
+    def test_the_larger_memory_layout_rebuilds_a_collection_offering_hot_code(self):
         # A collection offering hot_code compiles each machine's own units with one section per function, its
-        # listed hot functions' renamed (native.compile_machine_cxx): the 4 MiB layout's rebuild does too, or a
+        # listed hot functions' renamed (native.compile_machine_cxx): the larger layout's rebuild does too, or a
         # kit of the collection is refused.
         from test_hot_code import PLAN
         from tooling import native
@@ -664,8 +665,8 @@ class NativeLink(unittest.TestCase):
                                          **HIDDEN).stdout
                 self.assertIn(native.HOT_SECTION + hot, headers, memory)
 
-    def test_the_4_mib_layout_rebuilds_a_rom_float_heap_synth(self):
-        # A romFloat machine's objects call the ROM's float entries (native.finish_machine_object): the 4 MiB
+    def test_the_larger_memory_layout_rebuilds_a_rom_float_heap_synth(self):
+        # A romFloat machine's objects call the ROM's float entries (native.finish_machine_object): the larger
         # layout's rebuilt ones do too.
         with tempfile.TemporaryDirectory(prefix='voice-layout-float-') as folder:
             synth = self.heap_synth_copy(folder, 'voiceheapf', {'romFloat': 1}, (

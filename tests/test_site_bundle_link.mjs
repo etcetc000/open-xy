@@ -44,7 +44,7 @@ async function site() {
   return {format:'opxy-browser-kit/1', version:'0.0.2', profile:JSON.parse(profileBytes),
     profileSource:profileBytes.toString('base64'), definitions:{}, fixed:{a:{engine:34, page:82}, w:{engine:35, page:83}},
     machines:[machine('a', 34, 82)], notices:'SDK', stockCatalog:'',
-    screenTemplate:readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg', import.meta.url), 'utf8'),
+    screenTemplate:readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg', import.meta.url), 'utf8'),
     objects:[await capsule('a/voice.o', 'a', 'entry'), await capsule('sdk/memory.o', null, 'share'),
       await capsule('sdk/startup.o', null, 'start')]};
 }
@@ -52,8 +52,8 @@ async function site() {
 // member nothing of the site calls.
 async function payload() {
   return {machines:[machine('w', 35, 83, {features:['trackInstrument']})], objects:[await capsule('w/voice.o', 'w', 'w_entry')],
-    notices:'', shared:[{at:2, object:await capsule('sdk/track_instrument.o', null, 'sdk_track_instrument',
-      {service:'track_instrument'})}, {at:4, object:await capsule('sdk/runtime/_muldf3.o', null, '__muldf3', {runtime:true})}]};
+    notices:'', shared:[{at:0, object:await capsule('sdk/track_instrument.o', null, 'sdk_track_instrument',
+      {service:'track_instrument'})}, {at:2, object:await capsule('sdk/runtime/_muldf3.o', null, '__muldf3', {runtime:true})}]};
 }
 
 test('a selection of site machines alone links byte for byte the same module after an unlock', async () => {
@@ -66,6 +66,22 @@ test('a selection of site machines alone links byte for byte the same module aft
   assert.deepEqual(moduleBytes(b), moduleBytes(a));
   // With the bundle machine selected, its service's unit links too.
   assert.ok(linkKit(after, ['a', 'w']).objects.some(o => o.name === 'sdk/track_instrument.o'));
+});
+
+test('a bundle made against one site release links into a later one that changed only parts it does not use', async () => {
+  // Another site machine, and an SDK unit for a service no bundle machine turns on, before the SDK's other objects.
+  const later = await site();
+  later.fixed.v = {engine:36, page:84};
+  later.machines.push(machine('v', 36, 84));
+  later.objects.splice(1, 0, await capsule('v/voice.o', 'v', 'v_entry'),
+    await capsule('sdk/drums.o', null, 'sdk_drums', {service:'drums'}));
+  const before = await openKit(later), after = await openKit(spliceBundle(later, await payload()));
+  // The bundle's SDK units keep their places counted from the first SDK object.
+  assert.deepEqual(after.objects.map(o => o.name), ['a/voice.o', 'v/voice.o', 'w/voice.o', 'sdk/track_instrument.o',
+    'sdk/drums.o', 'sdk/runtime/_muldf3.o', 'sdk/memory.o', 'sdk/startup.o']);
+  assert.deepEqual(moduleBytes(linkKit(after, ['a', 'v'])), moduleBytes(linkKit(before, ['a', 'v'])));
+  const linked = linkKit(after, ['a', 'v', 'w']).objects.map(o => o.name);
+  assert.ok(linked.includes('w/voice.o') && linked.includes('sdk/track_instrument.o'));
 });
 
 // The shared table of bundles both splices refuse, each with its message (tests/test_site_bundle.py runs it against

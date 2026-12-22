@@ -1,5 +1,6 @@
 """Build capabilities (docs/cpu-capabilities.md): the registry, coverage, and that each CPU
 capability is exactly its own edits and units, with every site stock while it is off."""
+import contextlib
 import copy
 import hashlib
 import io
@@ -9,6 +10,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from tooling import platform_files
 from unittest import mock
 
 from tooling import extensions, native, settings as image_settings
@@ -48,9 +50,17 @@ def folder(test, capabilities, **fields):
 
 
 class Machines(list):
-    def __init__(self, *extensions_):
+    def __init__(self, *extensions_, inputs=None):
         super().__init__()
         self.extensions = extensions_
+        self.inputs = inputs or {}
+
+
+def firmware_with(profile):
+    """Replace only the firmware profile, even in a checkout named opxy-sdk."""
+    def read(path):
+        return profile if path == ROOT / extensions.FIRMWARE_PROFILE else document(path)
+    return mock.patch.object(extensions, 'document', read)
 
 
 def registry_with(**capabilities):
@@ -88,8 +98,7 @@ class Registry(unittest.TestCase):
             if marked:
                 extra['build'] = True
             profile['patches'].append(extra)
-            with mock.patch.object(extensions, 'document',
-                                   lambda path: profile if 'opxy-' in str(path) else document(path)):
+            with firmware_with(profile):
                 if marked:
                     extensions.capabilities()
                 else:
@@ -104,17 +113,15 @@ class Registry(unittest.TestCase):
 
 
 class UnitCapability(unittest.TestCase):
-    """fast_helpers: a build capability with no edit whose setting (0 off, the default, or 1) chooses SDK units'
-    sources (tooling/native.py UNIT_SOURCES)."""
+    """fast_helpers: a build capability with no edit and no setting: declared, it chooses SDK units' sources
+    (tooling/native.py UNIT_SOURCES)."""
     REAL = REGISTRY['fast_helpers']
 
     def test_the_registry_entry_and_the_tooling_agree(self):
-        self.assertEqual(self.REAL, {'build': True, 'units': ['divide', 'memory'],
-                                     'setting': {'label': 'Fast helpers', 'unit': '0 off, 1 on',
-                                                 'minimum': 0, 'maximum': 1, 'default': 0}})
+        self.assertEqual(self.REAL, {'build': True, 'units': ['divide', 'memory']})
         self.assertEqual(extensions.unit_capabilities(), {'fast_helpers': ('divide', 'memory')})
         self.assertEqual(native.UNIT_SOURCES, {'fast_helpers': {'divide': 'sdk/platform/blackfin/divide_fast.s',
-                                                                'memory': 'sdk/platform/blackfin/memory_fast.cpp'}})
+                                                                'memory': 'sdk/platform/blackfin/MemoryFast.cpp'}})
         self.assertEqual((native.RUNTIME_ASM, native.RUNTIME_CXX),
                          ('sdk/platform/blackfin/divide.s', 'sdk/platform/blackfin/memory.cpp'))
         self.assertEqual(edits_of(config(), 'fast_helpers'), {})
@@ -122,15 +129,12 @@ class UnitCapability(unittest.TestCase):
         native.check_unit_sources()  # configuration() runs it on every build
 
     def test_the_registry_refuses_other_shapes(self):
-        setting = self.REAL['setting']
-        for shape in ({'build': True, 'units': ['divide']},                                # no setting
-                      {'build': True, 'units': [], 'setting': setting},                    # no unit
-                      {'build': True, 'units': ['divide', 'divide'], 'setting': setting},
-                      {'build': True, 'units': ['divide'], 'setting': dict(setting, default=1)},   # on by default
-                      {'build': True, 'units': ['divide'], 'setting': dict(setting, maximum=2)},
-                      {'build': True, 'units': ['divide'], 'setting': dict(setting, minimum=-1)},
-                      {'build': True, 'units': ['divide'], 'setting': setting, 'extra': 1},
-                      {'units': ['divide'], 'setting': setting}):                          # not a build capability
+        setting = {'label': 'Fast helpers', 'unit': '0 off, 1 on', 'minimum': 0, 'maximum': 1, 'default': 0}
+        for shape in ({'build': True, 'units': ['divide'], 'setting': setting},            # a setting
+                      {'build': True, 'units': []},                                         # no unit
+                      {'build': True, 'units': ['divide', 'divide']},
+                      {'build': True, 'units': ['divide'], 'extra': 1},
+                      {'units': ['divide']}):                                               # not a build capability
             with self.subTest(shape=shape), registry_with(fast_helpers=shape), self.assertRaises(ValueError):
                 extensions.capabilities()
         # A unit capability has no edit: one in the profile is refused.
@@ -139,16 +143,16 @@ class UnitCapability(unittest.TestCase):
                                   and 'choices' not in p))
         edit.update(service='fast_helpers', address='0x8d51e4f2')
         profile['patches'].append(edit)
-        with mock.patch.object(extensions, 'document', lambda path: profile if 'opxy-' in str(path) else document(path)):
+        with firmware_with(profile):
             with self.assertRaisesRegex(ValueError, 'Invalid build capability: fast_helpers'):
                 extensions.capabilities()
 
     def test_the_tooling_refuses_sources_the_registry_does_not_name(self):
         for sources in ({'fast_helpers': {'divide': native.UNIT_SOURCES['fast_helpers']['divide']}},
-                        {**native.UNIT_SOURCES, 'other': {'memory': 'sdk/platform/blackfin/memory_fast.cpp'}},
+                        {**native.UNIT_SOURCES, 'other': {'memory': 'sdk/platform/blackfin/MemoryFast.cpp'}},
                         {'fast_helpers': {**native.UNIT_SOURCES['fast_helpers'],
                                           'divide': 'sdk/platform/blackfin/nothing.s'}},
-                        {'fast_helpers': {'memory': 'sdk/platform/blackfin/memory_fast.cpp',
+                        {'fast_helpers': {'memory': 'sdk/platform/blackfin/MemoryFast.cpp',
                                           'nounit': 'sdk/platform/blackfin/divide_fast.s'}}):
             with self.subTest(sources=sources), mock.patch.object(native, 'UNIT_SOURCES', sources):
                 with self.assertRaisesRegex(ValueError, 'The unit capabilities and their sources differ'):
@@ -172,25 +176,26 @@ class UnitCapability(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'The unit capabilities and their sources differ'):
                 native.configuration(entries)
 
-    def test_only_setting_1_chooses_the_fast_sources(self):
+    def test_declaring_it_chooses_the_fast_sources(self):
+        # No setting: declared, the fast sources; a build without it, the plain ones.
         self.assertEqual(native.unit_sources(Machines(), config()), {})
-        for settings, expected in (({}, {}), ({'fast_helpers': 0}, {}),
-                                   ({'fast_helpers': 1}, native.UNIT_SOURCES['fast_helpers'])):
-            with self.subTest(settings=settings):
-                e = extension_at(folder(self, ['fast_helpers'], **({'settings': settings} if settings else {})))
-                self.assertEqual(native.unit_sources(Machines(e), config()), expected)
-        # The SDK's own extension: off unless its setting is changed.
+        e = extension_at(folder(self, ['fast_helpers']))
+        self.assertEqual(native.unit_sources(Machines(e), config()), native.UNIT_SOURCES['fast_helpers'])
         cpu = extension_at(ROOT / 'extensions' / 'cpu')
-        self.assertEqual(native.unit_sources(Machines(cpu), config()), {})
-        # A setting for a capability the extension does not declare, or out of range, is refused.
-        with self.assertRaises(ValueError):
-            extension_at(folder(self, ['idle'], settings={'fast_helpers': 1}))
-        for value in (2, -1, True, '1'):
-            with self.subTest(value=value), self.assertRaises(ValueError):
-                extension_at(folder(self, ['fast_helpers'], settings={'fast_helpers': value}))
+        self.assertEqual(native.unit_sources(Machines(cpu), config()), native.UNIT_SOURCES['fast_helpers'])
+        # An extension.json written when it had a setting still loads: the value is ignored, with a warning, so
+        # even 0 cannot turn it off.
+        for value in (0, 1, 2, '1'):
+            with self.subTest(value=value):
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    old = extension_at(folder(self, ['fast_helpers'], settings={'fast_helpers': value}))
+                self.assertIn('ignoring settings for fast_helpers', err.getvalue())
+                self.assertEqual(old.settings, {})
+                self.assertEqual(native.unit_sources(Machines(old), config()), native.UNIT_SOURCES['fast_helpers'])
 
     def test_an_image_cannot_take_it_and_cannot_be_read_for_it(self):
-        e = extension_at(folder(self, ['fast_helpers'], settings={'fast_helpers': 1}))
+        e = extension_at(folder(self, ['fast_helpers']))
         with self.assertRaisesRegex(ValueError, 'Chosen when the firmware is built.*fast_helpers'):
             image_settings.apply(b'', [e])
         # A browser kit carries it: its units' objects for each value (tooling/browser_kit.py unit_sources).
@@ -251,16 +256,19 @@ class Switches(unittest.TestCase):
 
     def test_a_browser_kit_refuses_only_what_changes_machines_code(self):
         # A kit's objects serve every selection, so it cannot carry a capability that changes every
-        # machine's generated code: the registry marks those (`"adapters": true`, idle alone).
+        # machine's generated code: the registry marks those (`"adapters": true`: idle, and l2_data, whose effect
+        # adapters take their buffer from the on-chip loader).
         from tooling import browser_kit
-        self.assertEqual(extensions.adapter_capabilities(), ('idle',))
+        self.assertEqual(extensions.adapter_capabilities(), ('idle', 'l2_data'))
         for shape in ({'adapters': True}, {'build': True, 'adapters': False}, {'build': True, 'units': ['divide'],
-                      'setting': REGISTRY['fast_helpers']['setting'], 'adapters': True}):
+                      'adapters': True}):
             with self.subTest(shape=shape), registry_with(fast_helpers=shape, idle=shape), self.assertRaises(ValueError):
                 extensions.capabilities()
         browser_kit.refuse_adapter_capabilities([extension_at(folder(self, ['long_samples', 'block_trims', 'fast_helpers']))])
         with self.assertRaisesRegex(ValueError, "change every machine's generated code.*sdk.py build.*: idle"):
             browser_kit.refuse_adapter_capabilities([extension_at(folder(self, ['idle', 'block_trims']))])
+        with self.assertRaisesRegex(ValueError, "change every machine's generated code.*: l2_data"):
+            browser_kit.refuse_adapter_capabilities([extension_at(folder(self, ['l2_loader', 'l2_wide', 'l2_data']))])
         # The SDK's cpu extension declares none of them, so a kit carries it whole.
         browser_kit.refuse_adapter_capabilities([extension_at(ROOT / 'extensions' / 'cpu')])
 
@@ -294,10 +302,17 @@ class Switches(unittest.TestCase):
     def test_only_the_registry_mark_changes_generated_adapters(self):
         # For every fixture machine, the generated adapter sources with a build capability's service
         # differ from those without it exactly when the registry marks it `adapters` (idle): the mark
-        # that keeps it out of browser kits is the code generation's own behavior.
+        # that keeps it out of browser kits is the code generation's own behavior. The effect declares a buffer
+        # (l2_data changes only a buffered effect's init).
+        from dataclasses import replace
         entries = [{'path': str(FIXTURES / name)} for name in
                    ('probesynth', 'probefx', 'probesample', 'probeshift', 'probesources', 'probekit21', 'probecanvas')]
         profile, machines, _definitions = native.configuration(entries)
+        def buffered(m):
+            definition = copy.deepcopy(m.definition)
+            definition['resources']['bufferBytes'] = 65536
+            return replace(m, definition=definition)
+        machines = [buffered(m) if m.kind == 'effect' else m for m in machines]
         base = native.selected_services(profile, machines)
 
         def sources(services):
@@ -349,7 +364,7 @@ class Switches(unittest.TestCase):
             if p.get('service') == 'long_samples':
                 p['kind'] = 'hook'
                 break
-        with mock.patch.object(extensions, 'document', lambda path: profile if 'opxy-' in str(path) else document(path)):
+        with firmware_with(profile):
             with self.assertRaisesRegex(ValueError, 'Invalid capability: long_samples'):
                 extensions.capabilities()
 
@@ -409,54 +424,57 @@ class Built(unittest.TestCase):
 class Extensions(unittest.TestCase):
     def test_one_cpu_extension_labelled_experimental(self):
         # One CPU extension, labelled experimental, always; it carries the
-        # load governor (a switch: named, it is on), and the fast helpers, hot code and the on-chip loader at 0, off.
+        # load governor (a switch: named, it is on), the fast helpers, hot code and the on-chip loader: no settings,
+        # every capability it names is on.
         self.assertEqual(sorted(p.name for p in (ROOT / 'extensions').iterdir() if p.is_dir()), ['cpu'])
         cpu = extension_at(ROOT / 'extensions' / 'cpu')
         # idle is deprecated: not shipped in cpu (docs/cpu-capabilities.md#idle), still in the registry.
         self.assertEqual((cpu.id, cpu.text['name'], cpu.capabilities, cpu.linked, cpu.settings),
                          ('cpu', 'CPU (experimental)',
-                          ('boot_log_fix', 'block_trims', 'output_slack', 'load_governor', 'pitch_constants',
+                          ('block_trims', 'output_slack', 'load_governor', 'pitch_constants',
                            'fast_helpers', 'hot_code', 'l2_loader', 'l2_wide', 'fast_memory'),
-                          False, {'fast_helpers': 0, 'hot_code': 0, 'l2_loader': 0, 'l2_wide': 0}))
+                          False, {}))
+        self.assertNotIn('settings', document(ROOT / 'extensions/cpu/extension.json'))
         for key in ('description', 'note'):
             self.assertIn('experimental', cpu.text[key].lower(), key)
             self.assertNotIn('idle', cpu.text[key].lower(), key)
-        for words in ('Governor on', 'Fast helpers, hot code off; 1 on'):
-            self.assertIn(words, cpu.text['note'])
-        self.assertIn('fast helpers and hot code (off)', cpu.text['description'])
-        self.assertIn('on-chip L2 (off)', cpu.text['description'])
+            self.assertNotIn('(off)', cpu.text[key], key)
+        self.assertIn('Governor on', cpu.text['note'])
+        for words in ('fast helpers', 'hot code', 'on-chip L2', 'all on'):
+            self.assertIn(words, cpu.text['description'])
         self.assertNotIn('release_floor', cpu.capabilities)
         services = active_services(config(), native.service_users(Machines(cpu)))
-        self.assertEqual(services, set(CPU) - {'idle'} | {'boot_log_fix', 'load_governor', 'pitch_constants', 'fast_helpers',
-                                                          'hot_code'})
+        self.assertEqual(services, set(CPU) - {'idle'} | {'load_governor', 'pitch_constants', 'fast_helpers',
+                                                          'hot_code', 'l2_loader', 'l2_wide',
+                                                          'audio_tick'})   # the loader's tick shares its site
+        # Without a plan the hot-code step cannot run (sdk.py build warns); with the collection's plan it does.
         self.assertFalse(native.hot_code_on(Machines(cpu), config()))
+        self.assertTrue(native.hot_code_on(Machines(cpu, inputs={'hot_code': 'plan.json'}), config()))
         self.assertFalse({'send_fx', 'idle_cut'} & {step for _n, _m, step in native.plan(Machines(cpu))})
 
     def test_a_collection_may_select_a_subset_with_its_own_extension(self):
         # A collection's own settings extension in place of cpu: only what it names is on.
-        subset = extension_at(folder(self, ('boot_log_fix', 'idle', 'block_trims')))
+        subset = extension_at(folder(self, ('idle', 'block_trims')))
         services = active_services(config(), native.service_users(Machines(subset)))
-        self.assertEqual(services & (set(CPU) | {'boot_log_fix', 'load_governor', 'fast_helpers', 'pitch_constants'}),
-                         {'boot_log_fix', 'idle', 'block_trims'})
+        self.assertEqual(services & (set(CPU) | {'load_governor', 'fast_helpers', 'pitch_constants'}),
+                         {'idle', 'block_trims'})
 
-    def test_the_boot_log_fix_is_its_own_image_capability(self):
-        # One data byte, fixed bytes: an image setting, separate from idle.
+    def test_every_build_stops_the_gui_log_forwarding(self):
+        # One data byte, in every build whatever it selects: no capability turns it on or off.
         profile = config()
-        self.assertEqual(edits_of(profile, 'boot_log_fix'), {'0x8400ea65': 'limit'})
-        self.assertNotIn('boot_log_fix', extensions.build_capabilities())
-        self.assertIn('boot_log_fix', extensions.capabilities())
-        self.assertNotIn('0x8400ea65', edits_of(profile, 'idle'))
-        idle_only = active_services(profile, native.service_users(Machines(extension_at(folder(self, ['idle'])))))
-        self.assertFalse(any(patch_active(p, idle_only, True) for p in profile['patches']
-                             if p.get('service') == 'boot_log_fix'))
+        edit = next(p for p in profile['patches'] if p['address'] == '0x8400ea65')
+        self.assertEqual((edit['kind'], edit['before'], edit['after']), ('limit', '01', '00'))
+        self.assertNotIn('service', edit)
+        self.assertNotIn('boot_log_fix', extensions.capabilities())
+        self.assertTrue(patch_active(edit, set(), True) and patch_active(edit, set(), False))
 
 
 @unittest.skipUnless(off_path_code.toolchain(), 'No Blackfin toolchain')
 class FastHelpersLink(unittest.TestCase):
-    """What each build links as its divide and memory units: the plain helpers without fast_helpers or with its
-    setting at 0, the fast files with 1, under the same object names and the same global symbols; the compile
-    report names the fast sources only then. Nothing here pins the plain helpers' own bytes or sizes: a change to
-    them that keeps their symbols passes."""
+    """What each build links as its divide and memory units: the plain helpers without fast_helpers, the fast files
+    with it (even from an extension.json that still sets it to 0, which is ignored), under the same object names and
+    the same global symbols; the compile report names the fast sources only then. Nothing here pins the plain
+    helpers' own bytes or sizes: a change to them that keeps their symbols passes."""
     def test_off_links_the_public_helpers_and_on_the_fast_ones(self):
         import re, subprocess, sys
         out = Path(tempfile.mkdtemp())
@@ -482,10 +500,10 @@ class FastHelpersLink(unittest.TestCase):
             module = functions(out / case / 'module.elf')
             found[case] = (objects, module, document(out / case / 'compile-report.json').get('unit_sources'),
                            {unit: (out / case / 'sdk' / (unit + '.o')).read_bytes() for unit in units})
-        # Off and setting 0: the very same objects, and no unit sources in the report; 1: the fast sources.
-        self.assertEqual(found['none'][3], found['zero'][3], 'setting 0 links the very objects of a build without it')
+        # Off: no unit sources in the report. Declared, with or without an old setting of 0: the fast sources.
+        self.assertEqual(found['zero'][3], found['one'][3], 'an old setting of 0 links the very objects of one of 1')
         self.assertIsNone(found['none'][2])
-        self.assertIsNone(found['zero'][2])
+        self.assertEqual(found['zero'][2], native.UNIT_SOURCES['fast_helpers'])
         self.assertEqual(found['one'][2], native.UNIT_SOURCES['fast_helpers'])
         for unit in units:
             with self.subTest(unit=unit):
@@ -510,9 +528,9 @@ class StockAddresses(unittest.TestCase):
     edit's `before` is checked against the image's bytes, not only the profile's own copy."""
     # address -> (unit source, the text that must name the decoded stock address there)
     TARGETS = {
-        '0x8d5116a0': ('send_fx.cpp', 'const u32 kProcessSend = {:#x};'),
-        '0x8d511908': ('send_fx.cpp', 'const u32 kProcessSend = {:#x};'),
-        '0x8d51c7a6': ('idle_cut.cpp', 'stock<int(unsigned char*, i32*)>({:#x})(voice, output);'),
+        '0x8d5116a0': ('SendFx.cpp', 'const u32 kProcessSend = {:#x};'),
+        '0x8d511908': ('SendFx.cpp', 'const u32 kProcessSend = {:#x};'),
+        '0x8d51c7a6': ('IdleCut.cpp', 'stock<int(unsigned char*, i32*)>({:#x})(voice, output);'),
         '0x8d503878': ('floor_hooks.s', 'P2.L = 0x{0:04x}; P2.H = 0x{1:04x};\n    CALL (P2);'),
         '0x8d50fac4': ('floor_hooks.s', 'P1.L = 0x{0:04x}; P1.H = 0x{1:04x};'),
         '0x8c0c6ffe': ('dsp_block_hooks.s', 'P1 = {:#x};\n    CALL (P1);'),
@@ -542,13 +560,13 @@ class StockAddresses(unittest.TestCase):
         hooks = {p['address']: p for p in config()['patches'] if p.get('service') in CPU and p['kind'] == 'hook'}
         checked = set()
         for address, (unit, form) in self.TARGETS.items():
-            source = (ROOT / 'sdk/platform/opxy-1.2.1' / unit).read_text(encoding='utf-8')
+            source = (ROOT / 'sdk/platform/opxy-1.2.1' / platform_files.relative(unit)).read_text(encoding='utf-8')
             want = self.text(form, self.stock_target(hooks[address]))
             with self.subTest(address=address):
                 self.assertIn(want, source)
             checked.add(address)
         for address, (unit, form) in self.RESUMES.items():
-            source = (ROOT / 'sdk/platform/opxy-1.2.1' / unit).read_text(encoding='utf-8')
+            source = (ROOT / 'sdk/platform/opxy-1.2.1' / platform_files.relative(unit)).read_text(encoding='utf-8')
             after = int(address, 16) + hooks[address]['length']
             with self.subTest(resume=address):
                 self.assertIn(self.text(form, after), source)
@@ -559,7 +577,7 @@ class StockAddresses(unittest.TestCase):
     @unittest.skipUnless(os.environ.get('OPXY_TEST_STOCK_OS'), 'Stock OS image not supplied')
     def test_every_edit_replaces_the_stock_image_bytes(self):
         data = Path(os.environ['OPXY_TEST_STOCK_OS']).read_bytes()
-        names = set(CPU) | {'boot_log_fix', 'load_governor', 'pitch_constants'}
+        names = set(CPU) | {'load_governor', 'pitch_constants'}
         edits = [p for p in config()['patches'] if p.get('service') in names]
         self.assertGreaterEqual(len(edits), 10)
         for p in edits:
@@ -599,7 +617,7 @@ class DataLayout(unittest.TestCase):
                 self.assertEqual(len(records), 5 + len(fills))
 
     def test_every_link_defines_the_data_symbols_where_its_selection_keeps_the_data(self):
-        # The SDK names stock data through link-time symbols (sdk/platform/opxy-1.2.1/stock.hpp): a
+        # The SDK names stock data through link-time symbols (sdk/platform/opxy-1.2.1/runtime/Stock.hpp): a
         # link with fast_memory places them where the moves put the data, any other at stock's addresses.
         from tooling import data_moves
         for capabilities, moved in (([], False), (['block_trims'], False), (['fast_memory'], True)):
@@ -615,7 +633,7 @@ class DataLayout(unittest.TestCase):
                 self.assertEqual(defined['stock_fx1_bus'], '0x11906140' if moved else '0x84caa140')
 
     def test_the_deprecated_idle_is_refused_beside_it(self):
-        # idle's send hook (send_fx.cpp) reads moved data at stock's addresses.
+        # idle's send hook (SendFx.cpp) reads moved data at stock's addresses.
         e = extension_at(folder(self, ['idle', 'fast_memory']))
         with self.assertRaisesRegex(ValueError, 'fast_memory and the deprecated idle cannot be built together'):
             native.configuration([{'path': str(FIXTURES / 'probesynth')}, {'extension': str(e.root)}])

@@ -1,10 +1,12 @@
 import test from 'node:test';
+import {createGraphicsConfiguration} from '../builder/graphics-configuration.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {machineEntries} from './catalog_entries.mjs';
 import {allocatedOrRefused} from '../tools/browser_link_reference.mjs';
 import {KIT_KEYS, kitChoices, kitGroup, kitHeader, kitKey, kitMix, kitModel, kitSelectedKey, kitWord} from '../builder/core.mjs';
-import {l2Lookup} from '../builder/core.mjs';
-import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, hookSymbol} from '../builder/core.mjs';
+import {l2Lookup, recoveryLooks, recoverySteps, RECOVERABLE_LOOK_OWNERS} from '../builder/core.mjs';
+import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineNews, NEWS_LIMIT, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, bundleSelection, reservationName, offeredMachines, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, LAYOUT_STEP, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, hookSymbol, machineTitle, machineLabel, audioSections, graphicsKit} from '../builder/core.mjs';
 
 // Tiny authored ELF fixture, independent of firmware and toolchains: one global per name in
 // `symbol` (a name or a list), all at the start of the same four code bytes, then one undefined
@@ -36,12 +38,30 @@ function elf(symbol = 'entry', imports = []) {
   return bytes;
 }
 function machine(id, engine, page, origin='personal') { return {id, prefix:id, kind:'synth', identity:{engine,page}, origin}; }
-const FOUR_MIB = 4 * 1024 ** 2;
+// The experimental larger reservation: 3936 KiB, about 3.84 MiB (profile experimental_memory).
+const EXPANDED_BYTES = 3936 * 1024, FOUR_MIB = 4 * 1024 ** 2;
 const profileBytes = readFileSync(new URL('../profiles/opxy-1.2.1.json',import.meta.url));
 function fixture() {
   const object = {...readObject(elf()), name:'a.o',owner:'a'};
   return {version:'0.0.2',profile:JSON.parse(profileBytes),definitions:{},fixed:{a:{engine:34,page:82}},machines:[machine('a',34,82)],objects:[object]};
 }
+
+test('shared modules link once for any user and disappear with the last user', () => {
+  const kit = fixture();
+  kit.machines.push(machine('b',35,83), machine('c',36,84));
+  kit.fixed.b = {engine:35,page:83};
+  kit.fixed.c = {engine:36,page:84};
+  kit.objects.push({...readObject(elf('other')), name:'c.o', owner:'c'});
+  kit.objects.push({...readObject(elf('pulse')), name:'sdk/modules/pulse_12345678_0.o',
+    owner:null, moduleUsers:['a','b']});
+  for (const selected of [['a'], ['b'], ['a','b'], ['c']]) {
+    const linked = linkKit(kit, selected);
+    assert.equal(linked.globals.has('pulse'), !selected.includes('c'));
+    const library = linked.segments.filter(s => s.library);
+    assert.equal(library.reduce((n,s) => n+s.size, 0), selected.includes('c') ? 0 : 4);
+    assert.ok(library.every(s => s.owner === null));
+  }
+});
 
 async function capsuleOf(name, owner, symbol, imports = []) {
   const bytes = elf(symbol, imports);
@@ -52,7 +72,7 @@ async function capsuleOf(name, owner, symbol, imports = []) {
 async function siteFixture() {
   const k = fixture();
   Object.assign(k, {format:'opxy-browser-kit/1', profileSource:profileBytes.toString('base64'), notices:'SDK',
-    stockCatalog:'', screenTemplate:readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg', import.meta.url), 'utf8')});
+    stockCatalog:'', screenTemplate:readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg', import.meta.url), 'utf8')});
   k.objects = [await capsuleOf('a/voice.o', 'a', 'entry'), await capsuleOf('sdk/memory.o', null, 'share'),
     await capsuleOf('sdk/startup.o', null, 'start')];
   return k;
@@ -68,6 +88,25 @@ test('a machine title names it in the builder: searched and sorted by it', () =>
 
 // An authored loader with two diagnostic hooks and one ordinary hook. No stock
 // instructions or firmware bytes are needed to exercise full reconstruction.
+// One 32-byte code section per object, its last word a return: distinct code for each seed.
+function elfCode(symbol, code) {
+  const n = code.length, symtab = 52 + n + ((4 - n % 4) % 4), strtab = symtab + 32;
+  const strings = Buffer.from('\0' + symbol + '\0'), names = Buffer.from('\0.text\0.symtab\0.strtab\0.shstrtab\0');
+  const at = strtab + strings.length, table = (at + names.length + 3) & ~3;
+  const bytes = new Uint8Array(table + 5 * 40), d = new DataView(bytes.buffer);
+  const w16 = (o, v) => d.setUint16(o, v, true), w32 = (o, v) => d.setUint32(o, v, true);
+  bytes.set([127, 69, 76, 70, 1, 1, 1]); w16(16, 1); w16(18, 106); w32(20, 1); w32(32, table);
+  w16(40, 52); w16(46, 40); w16(48, 5); w16(50, 4);
+  bytes.set(code, 52);
+  w32(symtab + 16, 1); w32(symtab + 24, n); bytes[symtab + 28] = 0x12; w16(symtab + 30, 1);
+  bytes.set(strings, strtab); bytes.set(names, at);
+  const section = (i, f) => f.forEach((v, j) => w32(table + i * 40 + j * 4, v));
+  section(1, [1, 1, 6, 0, 52, n, 0, 0, 4, 0]); section(2, [7, 2, 0, 0, symtab, 32, 3, 1, 4, 16]);
+  section(3, [15, 3, 0, 0, strtab, strings.length, 0, 0, 1, 0]); section(4, [23, 3, 0, 0, at, names.length, 0, 0, 1, 0]);
+  return bytes;
+}
+const seededCode = seed => Array.from({length: 32}, (_, i) => i >= 30 ? [16, 0][i - 30] : (seed * 37 + i * 11 + 1) & 0xff);
+
 async function profilingFixture(extra = 0) {
   const kit = fixture(), stock = new Uint8Array(96 + extra), d = new DataView(stock.buffer);
   const record = (at, flags, address, size, argument = 0) => {
@@ -166,7 +205,7 @@ const capsule = (name, bytes, extra = {}) => ({name, owner:null, ...extra, bytes
 test('a kit carries a capability only with what the browser needs for it', async () => {
   const k = fixture();
   Object.assign(k, {format:'opxy-browser-kit/1', profileSource:profileBytes.toString('base64'), notices:'SDK',
-    stockCatalog:'', screenTemplate:readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg', import.meta.url), 'utf8')});
+    stockCatalog:'', screenTemplate:readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg', import.meta.url), 'utf8')});
   const objects = [capsule('a.o', elf(), {owner:'a'})];
   for (const o of objects) o.sha256 = await sha256(Buffer.from(o.bytes, 'base64'));
   k.objects = objects;
@@ -176,9 +215,9 @@ test('a kit carries a capability only with what the browser needs for it', async
     k.extensions = [{...meta, id:'faster', capabilities:[capability]}];
     return openKit(k);
   };
-  // Image edits: long_samples, boot_log_fix, and load_governor's and pitch_constants' fixed bytes,
+  // Image edits: long_samples, and load_governor's and pitch_constants' fixed bytes,
   // which the profile marks as the build's: the browser writes them.
-  for (const capability of ['long_samples', 'boot_log_fix', 'load_governor', 'pitch_constants']) await opens(capability);
+  for (const capability of ['long_samples', 'load_governor', 'pitch_constants']) await opens(capability);
   // Hooks into SDK code: only with that service's own objects in the kit, which the export compiles
   // (block_trims, output_slack). idle changes every machine's generated code, so a kit never holds
   // its objects (the export refuses it: tooling.browser_kit.refuse_adapter_capabilities);
@@ -220,33 +259,36 @@ test('a unit capability links its chosen value\'s objects in place of the build\
   kit.profile.services = {...kit.profile.services, fast_helpers:['fast_helpers']};
   const variant = (value, bytes) => [{...readObject(bytes), name:'sdk/divide.o', owner:null, path:`unit-sources/fast_helpers/${value}/sdk/divide.o`}];
   kit.unitSources = {fast_helpers:{'0':variant(0, plain), '1':variant(1, fast)}};
-  const setting = {label:'Fast helpers', unit:'0 off, 1 on', minimum:0, maximum:1, default:0};
-  kit.extensions = [{id:'faster', claims:[], actions:[], capabilities:['fast_helpers'], linked:false, settings:{fast_helpers:{...setting, value:0}}}];
-  const without = linkKit(kit, ['a']), own = linkKit(kit, ['a'], null, ['faster']);
-  const on = linkKit(kit, ['a'], null, ['faster'], {fast_helpers:1});
+  // No setting: the extension that declares it turns it on (core.mjs chosenSettings), as the cpu extension does.
+  kit.extensions = [{id:'faster', claims:[], actions:[], capabilities:['fast_helpers'], linked:false}];
+  const without = linkKit(kit, ['a']), on = linkKit(kit, ['a'], null, ['faster']);
+  // Only recovery of an OS made when it had a setting links it off beside the extension.
+  const off = linkKit(kit, ['a'], null, ['faster'], {fast_helpers:0});
   // Without the extension a chosen value is ignored: every build without it links the plain sources.
   assert.deepEqual(linkKit(kit, ['a'], null, [], {fast_helpers:1}).module, without.module);
-  assert.deepEqual(own.module, without.module);
-  assert.deepEqual([without.units, own.units, on.units], [{fast_helpers:0}, {fast_helpers:0}, {fast_helpers:1}]);
-  assert.deepEqual(unitSettings(kit, ['faster'], {fast_helpers:1}), {fast_helpers:1});
+  assert.deepEqual(off.module, without.module);
+  assert.deepEqual([without.units, on.units, off.units], [{fast_helpers:0}, {fast_helpers:1}, {fast_helpers:0}]);
+  assert.deepEqual(unitSettings(kit, ['faster']), {fast_helpers:1});
+  assert.deepEqual(unitSettings(kit, []), {fast_helpers:0});
   // The same names in the same place: only the helper's bytes differ.
   assert.deepEqual(on.objects.map(o => o.name), without.objects.map(o => o.name));
   assert.equal(on.objects[1].path, 'unit-sources/fast_helpers/1/sdk/divide.o');
   assert.deepEqual([...on.module].map((b, i) => b === without.module[i] ? 0 : i).filter(Boolean), [4]);
   assert.deepEqual(on.globals, without.globals);
-  // The extension's own value is the default; a value outside the kit's is refused.
-  kit.extensions[0].settings.fast_helpers.value = 1;
-  assert.deepEqual(linkKit(kit, ['a'], null, ['faster']).module, on.module);
+  // An old kit's row with a setting at 0 (an earlier cpu extension) is on too: the setting is not read.
+  const setting = {label:'Fast helpers', unit:'0 off, 1 on', minimum:0, maximum:1, default:0, value:0};
+  assert.deepEqual(linkKit({...kit, extensions:[{...kit.extensions[0], settings:{fast_helpers:setting}}]}, ['a'], null,
+    ['faster']).module, on.module);
   assert.throws(() => linkKit(kit, ['a'], null, ['faster'], {fast_helpers:2}), /outside its range/);
-  kit.extensions[0].settings.fast_helpers.value = 0;
   // The OS is patched for the values the module was linked with.
-  await assert.rejects(patchFirmware(kit, on, stock), /linked for other capability settings/);
-  const image = await patchFirmware(kit, on, stock, {settings:{fast_helpers:1}});
+  await assert.rejects(patchFirmware(kit, off, stock), /linked for other capability settings/);
+  const image = await patchFirmware(kit, on, stock);
   // No image site shows the value: recovery tries each and reports the one that rebuilds it.
   assert.deepEqual(imageSettings(kit, image), {});
   assert.deepEqual(await recoverFirmware(kit, image), {stock, selected:['a'], extensions:['faster'], memory:'standard', settings:{fast_helpers:1}});
-  // At 0 the image is the one without the extension, which recovery tries first.
-  assert.deepEqual(await recoverFirmware(kit, await patchFirmware(kit, own, stock)), {stock, selected:['a'], extensions:[], memory:'standard'});
+  // Off, the image is the one without the extension, which recovery tries first.
+  assert.deepEqual(await recoverFirmware(kit, await patchFirmware(kit, off, stock, {settings:{fast_helpers:0}})),
+    {stock, selected:['a'], extensions:[], memory:'standard'});
 });
 
 test('a capability setting writes the reviewed bytes of its value and is recovered with it', async () => {
@@ -350,21 +392,23 @@ test('an earlier release whose module loads elsewhere recovers stock OS 1.2.1', 
   assert.deepEqual(await recoverFirmware(kit, exact), {stock, selected:null, earlier:true, memory:'standard'});
 });
 
-test('the experimental 4 MiB layout moves only the module base and the heap immediates', () => {
+test('the experimental 3.84 MiB layout moves only the module base and the heap immediates', () => {
   const profile = JSON.parse(profileBytes), expanded = expandedProfile(profile);
   assert.equal(offersExpandedMemory(profile), true);
-  assert.equal(expanded.reserved_bytes, FOUR_MIB);
-  assert.equal(expanded.module_base, 0x8d0d0380);  // the same end as the reviewed reservation
+  assert.equal(expanded.reserved_bytes, EXPANDED_BYTES);
+  assert.equal(expanded.module_base, 0x8d0f8380);  // the same end as the reviewed reservation
   assert.equal(expanded.module_base + expanded.reserved_bytes, profile.module_base + profile.reserved_bytes);
-  assert.equal(moduleBytes(expanded), 4080 * 1024);
+  // The same offset within 16 KiB as the standard base (LAYOUT_STEP).
+  assert.equal(expanded.module_base % LAYOUT_STEP, profile.module_base % LAYOUT_STEP);
+  assert.equal(moduleBytes(expanded), 3920 * 1024);
   for (const [i, edit] of expanded.patches.entries()) {
     const reviewed = profile.patches[i];
     if (edit.kind !== 'heap') { assert.equal(edit, reviewed); continue; }
-    // 20 MiB -> 16 MiB: the heap ends where the larger module begins.
+    // 20 MiB -> 16544 KiB: the heap ends where the larger module begins.
     assert.deepEqual({...edit, name:undefined, after:undefined}, {...reviewed, name:undefined, after:undefined});
-    assert.equal(edit.after, '01da000100000000');
-    assert.equal(edit.name, 'IN-MEMORY application heap 0x1400000 -> 0x1000000 (4 MiB module reservation, experimental)');
-    assert.equal(profile.heap_fill_base + 16 * 1024 ** 2, expanded.module_base);
+    assert.equal(edit.after, '01da020100800000');
+    assert.equal(edit.name, 'IN-MEMORY application heap 0x1400000 -> 0x1028000 (3936 KiB module reservation, experimental)');
+    assert.equal(profile.heap_fill_base + 16544 * 1024, expanded.module_base);
   }
   assert.deepEqual(profile, JSON.parse(profileBytes));  // the reviewed profile is untouched
   assert.equal(Object.hasOwn(expanded, 'experimental_memory'), false);  // the layout offers no further one
@@ -388,9 +432,9 @@ test('the experimental 4 MiB layout moves only the module base and the heap imme
       p.patches.filter(e => e.kind === 'heap').forEach(e => Object.assign(e, {before:'01da400200000000', after:'01da200200000000'})); },
     // Lowercase hex only, as patching decodes it.
     p => { p.experimental_memory.heap_after = '01DA000100000000'; },
-    // Sizes are whole MiB, as the builder names them.
-    p => { p.experimental_memory.module_base += 0x4000; p.experimental_memory.reserved_bytes -= 0x4000;
-      p.experimental_memory.heap_after = '01da000100400000'; },  // 16 MiB + 16 KiB, consistent otherwise
+    // Sizes are whole 16 KiB steps (LAYOUT_STEP).
+    p => { p.experimental_memory.module_base += 0x2000; p.experimental_memory.reserved_bytes -= 0x2000;
+      p.experimental_memory.heap_after = '01da020100a00000'; },  // 16544 KiB + 8 KiB, consistent otherwise
     // A reservation larger than the heap fill would leave no heap at all.
     p => Object.assign(p.experimental_memory, {module_base:p.heap_fill_base - 0x10000,
       reserved_bytes:p.module_base + p.reserved_bytes - p.heap_fill_base + 0x10000})]) {
@@ -400,7 +444,7 @@ test('the experimental 4 MiB layout moves only the module base and the heap imme
 });
 
 // An authored loader whose heap fill holds the reservation, with the two heap
-// edits and one hook, so a 4 MiB build is patched and recovered end to end.
+// edits and one hook, so a larger-memory build is patched and recovered end to end.
 async function heapFixture() {
   const kit = fixture(), stock = new Uint8Array(112), d = new DataView(stock.buffer);
   const record = (at, flags, address, size, argument = 0) => {
@@ -417,7 +461,7 @@ async function heapFixture() {
   record(96, 0x8004, 0, 0);
   Object.assign(kit.profile, {stock_bytes:stock.length, stock_sha256:await sha256(stock), stock_records:4,
     module_base:base + heap - reserved, reserved_bytes:reserved, table_bytes:0, heap_fill_base:base, heap_fill_bytes:heap,
-    experimental_memory:{module_base:base + heap - FOUR_MIB, reserved_bytes:FOUR_MIB, heap_after:load(heap - FOUR_MIB).toString('hex')},
+    experimental_memory:{module_base:base + heap - EXPANDED_BYTES, reserved_bytes:EXPANDED_BYTES, heap_after:load(heap - EXPANDED_BYTES).toString('hex')},
     patches:[{kind:'hook', call:true, symbol:'entry', length:8, address:0x1000, file_offset:32,
       before:Buffer.from(stock.subarray(32, 40)).toString('hex')},
       ...[16, 32].map(offset => ({kind:'heap', name:'heap', length:8, address:0x1000 + offset, file_offset:32 + offset,
@@ -425,15 +469,15 @@ async function heapFixture() {
   return {kit, stock, load};
 }
 
-test('a 4 MiB build loads its module lower, shrinks the heap and restores its selection', async () => {
+test('a larger-memory build loads its module lower, shrinks the heap and restores its selection', async () => {
   const {kit, stock, load} = await heapFixture();
   const standard = await patchFirmware(kit, linkKit(kit, ['a']), stock, {profiling:false});
   assert.deepEqual(await recoverFirmware(kit, standard), {stock, selected:['a'], extensions:[], memory:'standard'});
   const expanded = memoryKit(kit, true), linked = linkKit(expanded, ['a']);
-  assert.equal(linked.sizes.available, FOUR_MIB - linked.sizes.allocated);
+  assert.equal(linked.sizes.available, EXPANDED_BYTES - linked.sizes.allocated);
   const image = await patchFirmware(expanded, linked, stock, {profiling:false});
   const module = readLdr(image).at(-2);
-  assert.equal(module.target, kit.profile.module_base + kit.profile.reserved_bytes - FOUR_MIB);
+  assert.equal(module.target, kit.profile.module_base + kit.profile.reserved_bytes - EXPANDED_BYTES);
   const heap = module.target - kit.profile.heap_fill_base;
   for (const at of [48, 64]) assert.deepEqual(Buffer.from(image.subarray(at, at + 8)), load(heap));
   assert.notDeepEqual(image, standard);
@@ -443,21 +487,40 @@ test('a 4 MiB build loads its module lower, shrinks the heap and restores its se
   view.setUint32(at + 4, kit.profile.module_base, true);
   moved[at + 2] = 0; moved[at + 2] = moved.subarray(at, at + 16).reduce((a, b) => a ^ b, 0);
   assert.deepEqual(await recoverFirmware(kit, moved), {stock, selected:null, earlier:true});
-  // A 4 MiB build this kit cannot rebuild still reports its memory choice.
+  // A larger-memory build this kit cannot rebuild still reports its memory choice.
   const other = image.slice(); other[module.offset + 16] ^= 1;
   assert.deepEqual(await recoverFirmware(kit, other), {stock, selected:null, earlier:true, memory:'expanded'});
-  // A module at the 4 MiB base whose heap edits still write the standard size is no 4 MiB build.
+  // A module at the larger base whose heap edits still write the standard size is no larger-memory build.
   const standardHeap = other.slice();
   for (const at of [48, 64]) standardHeap.set(load(kit.profile.module_base - kit.profile.heap_fill_base), at);
   assert.deepEqual(await recoverFirmware(kit, standardHeap), {stock, selected:null, earlier:true});
-  // A module linked for 4 MiB never patches into the standard layout.
+  // An image from an earlier experimental size, the first one's 4 MiB or the 3888 KiB (3.8 MiB) after it, recovers
+  // stock OS 1.2.1 only: neither its module base nor its heap edits match a layout this kit offers, so its machines are
+  // chosen again and the memory choice is left alone.
+  for (const size of [FOUR_MIB, 3888 * 1024]) {
+    const first = structuredClone(kit.profile), firstHeap = first.heap_fill_bytes - size;
+    first.experimental_memory = {module_base:first.heap_fill_base + firstHeap, reserved_bytes:size, heap_after:load(firstHeap).toString('hex')};
+    const firstKit = memoryKit({...kit, profile:first}, true);
+    const old = await patchFirmware(firstKit, linkKit(firstKit, ['a']), stock, {profiling:false});
+    assert.equal(readLdr(old).at(-2).target, first.heap_fill_base + firstHeap);
+    assert.deepEqual(await recoverFirmware(kit, old), {stock, selected:null, earlier:true});
+  }
+  // A module linked for the larger layout never patches into the standard layout.
   await assert.rejects(patchFirmware(kit, linked, stock), /Hook destination outside module/);
-  // State that fits only the 4 MiB layout is refused by the standard one.
+  // State that fits only the larger layout is refused by the standard one.
   const large = {...kit, objects:[...kit.objects, {...readObject(elf()), name:'b.o', owner:'a', symbols:[],
     relocations:[], sections:[{index:1, name:'.bss', group:'bss', type:8, alignment:4, size:3 * 1024 ** 2, data:new Uint8Array()}]}]};
   assert.throws(() => linkKit(large, ['a']), e => e.capacity === true && /need more than the 2048 KiB available/.test(e.message));
   const big = linkKit(memoryKit(large, true), ['a']);
   assert.ok(big.sizes.allocated > kit.profile.reserved_bytes);
+  // The refusal carries the whole selection's sizes, placed past the limit as the larger layout places them, for the
+  // builder's memory bar: what it needs, the limit, how far over, and each owner's segments.
+  const refused = (() => { try { linkKit(large, ['a']); } catch (error) { return error; } })();
+  assert.deepEqual(refused.sizes, {allocated:big.sizes.allocated, limit:moduleBytes(kit.profile),
+    over:big.sizes.allocated - moduleBytes(kit.profile)});
+  const owned = segments => segments.filter(s => s.owner === 'a').reduce((n, s) => n + s.size, 0);
+  assert.equal(owned(refused.segments), owned(big.segments));
+  assert.ok(owned(refused.segments) >= 3 * 1024 ** 2);
   await assert.rejects(patchFirmware(kit, big, stock), /Module exceeds its profile/);
   assert.equal(readLdr(await patchFirmware(memoryKit(large, true), big, stock)).at(-2).target, module.target);
   // Recovery's search skips selections that cannot fit, here 'b' tried before 'a'.
@@ -466,13 +529,18 @@ test('a 4 MiB build loads its module lower, shrinks the heap and restores its se
   const small = await patchFirmware(order, linkKit(order, ['a']), stock, {profiling:false});
   assert.deepEqual(await recoverFirmware(order, small), {stock, selected:['a'], extensions:[], memory:'standard'});
   // Layouts record the choice; readLayout reports whether this site offers it.
-  const size = FOUR_MIB, layoutOf = extra => ({format:'opxy-layout/1', profile:kit.profile.id, machines:{}, ...extra});
+  const size = EXPANDED_BYTES, layoutOf = extra => ({format:'opxy-layout/1', profile:kit.profile.id, machines:{}, ...extra});
   assert.deepEqual(readLayout(kit, layoutOf({memory:'expanded', reserved_bytes:size})), {machines:{}, selected:null, expanded:true});
   // A layout from another experimental size is not taken for this one.
   assert.deepEqual(readLayout(kit, layoutOf({memory:'expanded', reserved_bytes:2 * 1024 ** 2})), {machines:{}, selected:null, memoryUnavailable:2 * 1024 ** 2});
   assert.deepEqual(readLayout(kit, layoutOf({memory:'expanded', reserved_bytes:6 * 1024 ** 2})), {machines:{}, selected:null, memoryUnavailable:6 * 1024 ** 2});
+  // One from the first experimental size, 4 MiB, is reported as unavailable too.
+  assert.deepEqual(readLayout(kit, layoutOf({memory:'expanded', reserved_bytes:FOUR_MIB})), {machines:{}, selected:null, memoryUnavailable:FOUR_MIB});
+  // And one from the 3888 KiB (3.8 MiB) size that followed it.
+  assert.deepEqual(readLayout(kit, layoutOf({memory:'expanded', reserved_bytes:3888 * 1024})), {machines:{}, selected:null, memoryUnavailable:3888 * 1024});
   for (const bad of [{memory:'expanded'}, {reserved_bytes:size}, {memory:'expanded', reserved_bytes:'4'},
-    {memory:'expanded', reserved_bytes:5}, {memory:'expanded', reserved_bytes:0}, {memory:'expanded', reserved_bytes:size + 4}])
+    {memory:'expanded', reserved_bytes:5}, {memory:'expanded', reserved_bytes:0}, {memory:'expanded', reserved_bytes:size + 4},
+    {memory:'expanded', reserved_bytes:size + 0x2000}])
     assert.throws(() => readLayout(kit, layoutOf(bad)), /Invalid memory/);
   assert.deepEqual(readLayout(kit, {format:'opxy-layout/1', profile:kit.profile.id, machines:{}}), {machines:{}, selected:null});
   assert.throws(() => readLayout(kit, {format:'opxy-layout/1', profile:kit.profile.id, machines:{}, memory:'large'}), /Invalid memory/);
@@ -483,7 +551,7 @@ test('a 4 MiB build loads its module lower, shrinks the heap and restores its se
   assert.throws(() => memoryKit(plain, true), /cannot offer more memory/);
 });
 
-test('heap voices without units built for the 4 MiB layout link with standard memory only', async () => {
+test('heap voices without units built for the larger layout link with standard memory only', async () => {
   const {kit} = await heapFixture();
   const heavy = {...kit, machines:kit.machines.map(m => m.id === 'a' ? {...m, heapVoices:147567} : m)};
   assert.ok(linkKit(heavy, ['a']).sizes.allocated > 0);
@@ -495,7 +563,7 @@ test('heap voices without units built for the 4 MiB layout link with standard me
   assert.equal(kit.experimental, undefined);
 });
 
-// A heap synth's unit as the 4 MiB layout builds it (tooling.native.layout_objects): its voices are
+// A heap synth's unit as the larger layout builds it (tooling.native.layout_objects): its voices are
 // module state, here `pool` bytes of BSS beside the fixture's code.
 function moduleVoices(pool) {
   const own = readObject(elf());
@@ -503,9 +571,9 @@ function moduleVoices(pool) {
     {index:own.sections.length, name:'.bss', group:'bss', type:8, alignment:4, size:pool, data:new Uint8Array()}]};
 }
 
-test('the 4 MiB layout keeps heap voices in module memory, counted there', async () => {
+test('the larger layout keeps heap voices in module memory, counted there', async () => {
   const {kit, stock} = await heapFixture();
-  const pool = 147564, heavy = {...kit, machines:kit.machines.map(m => ({...m, name:'Heavy', heapVoices:pool + 3})),
+  const pool = 147564, heavy = {...kit, machines:kit.machines.map(m => ({...m, name:'Heavy', title:'Heavy Pad', heapVoices:pool + 3})),
     layoutObjects:{expanded:[moduleVoices(pool)]}};
   // Standard memory links the kit's own units, as a kit without the layout's would.
   const {layoutObjects: _, ...without} = heavy;
@@ -514,28 +582,29 @@ test('the 4 MiB layout keeps heap voices in module memory, counted there', async
   assert.deepEqual(standard.sizes, linkKit(without, ['a']).sizes);
   assert.deepEqual(await patchFirmware(heavy, standard, stock, {profiling:false}), await patchFirmware(without, linkKit(without, ['a']), stock, {profiling:false}));
   assert.equal(standard.objects[0].path, undefined);
-  // The 4 MiB layout links the module-memory units in their place, and counts the voices.
+  // The larger layout links the module-memory units in their place, and counts the voices.
   const expanded = memoryKit(heavy, true), linked = linkKit(expanded, ['a']);
   assert.deepEqual(linked.objects.map(o => o.name), standard.objects.map(o => o.name));
   assert.equal(linked.objects[0].path, 'layouts/expanded/a.o');
   assert.equal(linked.sizes.bss, pool);
   assert.equal(linked.sizes.allocated, standard.sizes.allocated + pool);
-  assert.equal(linked.sizes.available, FOUR_MIB - standard.sizes.allocated - pool);
+  assert.equal(linked.sizes.available, EXPANDED_BYTES - standard.sizes.allocated - pool);
   // The reviewed kit is unchanged, and the image is recovered with its memory.
   assert.equal(heavy.objects[0].path, undefined);
   const image = await patchFirmware(expanded, linked, stock, {profiling:false});
   assert.deepEqual(await recoverFirmware(heavy, image), {stock, selected:['a'], extensions:[], memory:'expanded'});
-  // Voices that do not fit the larger module memory either are refused, and the message says why.
-  const huge = {...heavy, layoutObjects:{expanded:[moduleVoices(FOUR_MIB)]}};
+  // Voices that do not fit the larger module memory either are refused, and the message says why, naming the machine
+  // by its title.
+  const huge = {...heavy, layoutObjects:{expanded:[moduleVoices(EXPANDED_BYTES)]}};
   assert.throws(() => linkKit(memoryKit(huge, true), ['a']), e => e.capacity === true && e.heapVoices === undefined &&
-    /need more than the 4096 KiB available: a 4096\.0 KiB, voices included: with the experimental memory, Heavy keeps its voices here rather than in the stock heap$/.test(e.message));
+    /need more than the 3936 KiB available: Heavy Pad 3936\.0 KiB, voices included: with the experimental memory, Heavy Pad keeps its voices here rather than in the stock heap$/.test(e.message));
   // A synth with heap voices and no units built for the layout is still refused.
   assert.throws(() => linkKit(memoryKit(without, true), ['a']), e => e.heapVoices === true);
 });
 
-test('a 4 MiB image of a kit too large to search is recovered from its heap synth\'s module-memory code', async () => {
+test('a larger-memory image of a kit too large to search is recovered from its heap synth\'s module-memory code', async () => {
   // More machines than recovery searches exhaustively: the selection is guessed from the code the
-  // module holds, which for the heap synth is its 4 MiB units' code, not the standard units'.
+  // module holds, which for the heap synth is its larger-layout units' code, not the standard units'.
   const {kit, stock} = await heapFixture();
   const code = (seed, extra = []) => ({name:'a/voice.o', owner:'a', symbols:[], relocations:[], sections:[
     {index:1, name:'.text', group:'text', type:1, alignment:4, size:32, data:Uint8Array.from({length:32}, (_, i) => i * 7 + seed)}, ...extra]});
@@ -622,7 +691,7 @@ test('truncated sections, wrong architectures, merge flags, constructors and COM
 test('exact deterministic section placement and immutable input capsules', () => {
   const k=fixture(), linked=linkKit(k,['a']);
   assert.equal(linked.globals.get('entry'),k.profile.module_base);
-  assert.deepEqual(linked.sizes,{initialized:4,bss:0,allocated:4,available:moduleBytes(k.profile)-4});
+  assert.deepEqual(linked.sizes,{initialized:4,bss:0,allocated:4,available:moduleBytes(k.profile)-4,limit:moduleBytes(k.profile)});
   assert.deepEqual(linkKit(k,['a']).module,linked.module);
 });
 
@@ -812,7 +881,7 @@ test('one selected extension owns Sample Studio, beside a master processor if ch
     {id:'filter', claims:[], master_processor:{state_id:'filter'}}, {id:'observer', claims:[]}]};
   assert.equal(sharedClaim([k.extensions[0], k.extensions[3]]), null);
   assert.equal(sharedClaim([k.extensions[0], k.extensions[1]]), 'sample_studio');
-  assert.equal(sharedClaim([k.extensions[0], k.extensions[2]]), null);   // one handler runs both (master_bus.cpp)
+  assert.equal(sharedClaim([k.extensions[0], k.extensions[2]]), null);   // one handler runs both (MasterBus.cpp)
   assert.equal(claimLabel(k.extensions, 'sample_studio'), 'Sample Studio');
   assert.throws(() => extensionSelection(k, ['studio','other']), /both use Sample Studio\. Choose only one\./);
   assert.deepEqual(extensionSelection(k, ['filter','studio']), ['studio','filter']);
@@ -894,6 +963,17 @@ test('track control and hidden pages use the control service, whose entry points
   k.serviceFallbacks={control:{sdk_control_kept_write:'undefined_fallback'}}; delete k.machines[0].features;
   assert.throws(()=>linkKit(k,['a']),/Invalid service fallback/);
 });
+test("a machine's own import of a service entry point falls back while the selection does not use the service", () => {
+  // A drum kit reading its voice's tone offset with no tone-pitch player selected (tone_voices -> kit_absent),
+  // as the native link's --defsym aliases resolve it.
+  const k=fixture(), o=k.objects[0];
+  k.definitions.kit_absent=k.profile.module_base;
+  o.symbols.push({name:'sdk_tone_voice_offset',section:0,value:0,size:0,binding:1,type:0});
+  o.relocations.push({section:1,offset:0,type:18,symbol:o.symbols.length-1,addend:0});
+  assert.throws(()=>linkKit(k,['a']),/Unresolved import: sdk_tone_voice_offset/);
+  k.serviceFallbacks={tone_voices:{sdk_tone_voice_offset:'kit_absent'}};
+  assert.doesNotThrow(()=>linkKit(k,['a']));
+});
 test('empty, unknown, repeated selections, duplicate globals and memory exhaustion are rejected', () => {
   const k=fixture(); for(const s of [[],['missing'],['a','a']]) assert.throws(()=>linkKit(k,s),/Choose each machine once/);
   k.definitions.entry=42; assert.throws(()=>linkKit(k,['a']),/Duplicate global/); delete k.definitions.entry;
@@ -915,6 +995,23 @@ test('machine numbering cases shared with tooling.machines', () => {
     if (c.error) { assert.throws(run,new RegExp(c.error),c.name); continue; }
     assert.deepEqual(Object.fromEntries(Object.entries(run()).filter(([id])=>!fixed.has(id))),c.numbers,c.name);
   }
+});
+// A layout saved before the site reserved a number keeps it: the person's projects name that machine by it.
+test('a layout from before a reservation keeps its numbers, and the reserved machine is numbered around them', () => {
+  const k=fixture(), effect=id=>({id, prefix:id, kind:'effect', identity:{effect:null,page:null}, origin:'catalog'});
+  k.machines.push(effect('lint'), effect('glint'));
+  k.reserved=[{machine:reservationName('glint'), numbers:{effect:55,page:225}}];
+  const layout=readLayout(k, {format:'opxy-layout/1', profile:k.profile.id, machines:{lint:{effect:55,page:234}}}).machines;
+  assert.deepEqual(assignNumbers(k,['a','lint'],layout).lint,{effect:55,page:234});
+  const both=assignNumbers(k,['a','lint','glint'],layout);
+  assert.deepEqual(both.lint,{effect:55,page:234});
+  assert.notEqual(both.glint.effect,55);
+  assert.equal(both.glint.page,225);
+  // The next build, from the layout after, gives both the same numbers again.
+  assert.deepEqual(assignNumbers(k,['a','lint','glint'],both),both);
+  // Without that layout the reservation holds as before.
+  assert.deepEqual(assignNumbers(k,['a','lint','glint']).glint,{effect:55,page:225});
+  assert.notEqual(assignNumbers(k,['a','lint']).lint.effect,55);
 });
 test('numbers follow the layout, not the selection order, and unselected machines link as 0', () => {
   const k=fixture(); k.machines.push(machine('b',34,82,'personal'),machine('c',34,82,'personal'));
@@ -973,10 +1070,65 @@ test('call relocation uses the instruction start and rejects odd or out-of-range
   k.definitions.target++; assert.throws(()=>linkKit(k,['a']),/relative branch/);
   k.definitions.target=1; assert.throws(()=>linkKit(k,['a']),/relative branch/);
 });
+async function roleKit() {
+  const k = fixture();
+  k.format = 'opxy-browser-kit/1';
+  k.profileSource = profileBytes.toString('base64');
+  k.objects = [{name:'a.o', owner:'a', bytes:Buffer.from(elf()).toString('base64'), sha256:await sha256(elf())}];
+  k.stockCatalog = '';
+  k.screenTemplate = readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg', import.meta.url), 'utf8');
+  return k;
+}
+
+test('v2 roles must agree with the sealed implementation and Aux services', async () => {
+  const k = await roleKit();
+  const m = k.machines[0];
+  Object.assign(m, {role:'controller', features:['trackControl','auxTrack'], catalog:''});
+  await openKit(k);
+  for (const change of [{role:'synth'}, {features:['trackControl']}, {role:'player'},
+    {role:'synth', features:['controlNotes']},
+    ...['trackStage', 'audioTransport', 'hidePages'].map(key => ({features:[...m.features, key]})),
+    {presetDefaults:{volume:1000}}, {presets:{}}, {catalog:'instrument'},
+    {role:'synth', features:[], catalog:'instrument', auxPresets:{}}]) {
+    await assert.rejects(openKit({...k, machines:[{...m,...change},...k.machines.slice(1)]}), /role conflicts/);
+  }
+  delete m.role;
+  await openKit(k);
+});
+
+test('each v2 role accepts only its own machine services', async () => {
+  const k = await roleKit();
+  k.fixed = {};
+  const allowed = {
+    synth: ['hidePages', 'synthShift', 'trackStage', 'audioTransport'],
+    drum: ['hidePages', 'padMix', 'playedPad', 'kitControls', 'ampEnvelope', 'trackEnvelope', 'kitTonePitch'],
+    sample: [],
+    effect: ['audioTransport'],
+    player: ['trackInstrument', 'controlUpdates', 'lifecycle', 'saveShift', 'shiftButtons',
+      'projectState', 'patternLoop', 'globalState', 'noteSource', 'tonePitch'],
+    controller: ['trackControl', 'auxTrack', 'controlNotes'],
+  };
+  const common = ['deviceIdentity', 'romFloat'];
+  const names = new Set([...Object.values(allowed).flat(), ...common, 'edit_notes', 'unknown']);
+  for (const [role, services] of Object.entries(allowed)) {
+    const kind = role === 'controller' ? 'synth' : role;
+    const slot = ['player', 'effect'].includes(kind) ? kind : 'engine';
+    const identity = {[slot]:null, page:null};
+    const base = role === 'controller' ? ['trackControl', 'auxTrack'] : [];
+    for (const key of names) {
+      const features = [...new Set([...base, key])];
+      const entry = {...k.machines[0], kind, role, features, identity, catalog:role === 'controller' ? '' : 'listed'};
+      const load = openKit({...k, machines:[entry]});
+      if (services.includes(key) || common.includes(key)) await load;
+      else await assert.rejects(load, /role conflicts/, role + ' accepted ' + key);
+    }
+  }
+});
+
 test('curated profile and object authentication reject modified input', async () => {
   const k=fixture(); k.format='opxy-browser-kit/1'; k.profileSource=profileBytes.toString('base64');
   k.objects=[{name:'a.o',owner:'a',bytes:Buffer.from(elf()).toString('base64'),sha256:await sha256(elf())}];
-  k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg',import.meta.url),'utf8');
+  k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg',import.meta.url),'utf8');
   await openKit(k);
   const template=k.screenTemplate;
   for(const changed of [template.replace('id="values"','id="wrong"'),null,'']) {
@@ -997,7 +1149,7 @@ test('curated profile and object authentication reject modified input', async ()
 test('a Sample Studio extension carries its artwork, checked by its hash, and is never a master processor', async () => {
   const k=fixture(); k.format='opxy-browser-kit/1'; k.profileSource=profileBytes.toString('base64');
   k.objects=[{name:'a.o',owner:'a',bytes:Buffer.from(elf()).toString('base64'),sha256:await sha256(elf())}];
-  k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg',import.meta.url),'utf8');
+  k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg',import.meta.url),'utf8');
   const artwork=Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>');
   const studio={asset:'sample_studio.svg', artwork:artwork.toString('base64'), sha256:await sha256(artwork)};
   k.extensions=[{id:'studio', name:'Sample Studio', description:'An editor.', origin:'personal', claims:[], actions:[],
@@ -1015,7 +1167,7 @@ test('a Sample Studio extension carries its artwork, checked by its hash, and is
 test('SDK 1.5 machines ask for no numbers and the selection gives them', async () => {
   const k=fixture(); k.format='opxy-browser-kit/1'; k.profileSource=profileBytes.toString('base64');
   k.objects=[{name:'a.o',owner:'a',bytes:Buffer.from(elf()).toString('base64'),sha256:await sha256(elf())}];
-  k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg',import.meta.url),'utf8');
+  k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg',import.meta.url),'utf8');
   // a has fixed numbers yet asks for none; a sample engine names only its base's page.
   k.machines=[{...machine('a',null,null)},{...machine('b',null,null)},
     {id:'d',prefix:'d',kind:'sample',identity:{engine:null,page:7},origin:'personal'},
@@ -1052,7 +1204,7 @@ test('a machine says where it comes from: a catalog release or a personal folder
   // Community machines start unselected; Open-XY's own and the user's start selected.
   assert.deepEqual(['official', 'catalog', 'personal'].map(origin => chosenByDefault({origin})), [true, false, true]);
   const k=fixture(); k.format='opxy-browser-kit/1'; k.profileSource=profileBytes.toString('base64');
-  k.objects=[]; k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg',import.meta.url),'utf8');
+  k.objects=[]; k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg',import.meta.url),'utf8');
   Object.assign(k.machines[0], {origin:'catalog', source}); k.fixed={}; await openKit(k);
   // A machine with fixed numbers (kit.fixed), from wherever it comes, uses exactly those.
   k.fixed={a:{engine:34,page:82}}; await openKit(k);
@@ -1069,7 +1221,7 @@ test('a machine says where it comes from: a catalog release or a personal folder
 });
 test('a kit with a machine named after stock content is refused when it opens', async () => {
   const k=fixture(); k.format='opxy-browser-kit/1'; k.profileSource=profileBytes.toString('base64');
-  k.objects=[]; k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg',import.meta.url),'utf8');
+  k.objects=[]; k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg',import.meta.url),'utf8');
   k.fixed={}; await openKit(k);
   // A kit exported before the profile listed stock's names carries that older profile.
   const older = JSON.parse(profileBytes); delete older.stock_content;
@@ -1080,6 +1232,19 @@ test('a kit with a machine named after stock content is refused when it opens', 
     k.machines[0] = machine(id, 34, 82);
     await assert.rejects(openKit(k), new RegExp(`Machine ${id}: its ID names the OP-XY’s own ${stock}\\. `), id);
   }
+});
+test('Aux controllers have their own filter without changing instrument records', () => {
+  const machines = [
+    {id:'pad', name:'Pad', kind:'synth', features:['hidePages']},
+    {id:'mod', name:'Mod', kind:'synth', features:['trackControl', 'auxTrack']},
+  ];
+  const ids = options => browseMachines(machines, options).map(({m}) => m.id);
+  assert.deepEqual(ids({kind:'controller'}), ['mod']);
+  assert.deepEqual(ids({kind:'synth'}), ['pad']);
+  assert.deepEqual(ids({query:'aux controller cv'}), ['mod']);
+  assert.deepEqual(ids({query:'synth'}), ['pad']);
+  assert.deepEqual(ids({sort:'kind'}), ['pad', 'mod']);
+  assert.equal(machines[1].kind, 'synth');
 });
 test('machines are found by name, author, kind, description and keyword, in a chosen order', () => {
   const by = (maintainer, name = 'x') => ({repository:'https://github.com/' + maintainer + '/' + name, tag:'v1', commit:'a'.repeat(40), maintainer});
@@ -1099,6 +1264,9 @@ test('machines are found by name, author, kind, description and keyword, in a ch
   assert.deepEqual(ids({sort:'author'}), ['mine', 'beta2', 'zeta', 'alpha', 'core']);
   assert.deepEqual(ids({sort:'kind'}), ['beta2', 'core', 'zeta', 'mine', 'alpha']);
   assert.deepEqual(ids({sort:'unknown'}), ids());
+  // Newest release first; a machine without a release date (or a malformed one) after, by name.
+  const dated = machines.map(m => ({...m, updated: {zeta:'2026-01-02', alpha:'2026-11-30', core:'2026-05-05', beta2:'May 5'}[m.id]}));
+  assert.deepEqual(browseMachines(dated, {sort:'updated'}).map(({m}) => m.id), ['alpha', 'core', 'zeta', 'beta2', 'mine']);
   assert.deepEqual(ids({query:'BOB'}), ['beta2', 'zeta']);
   assert.deepEqual(ids({query:'  tape   delay '}), ['alpha']);
   assert.deepEqual(ids({query:'pad bob'}), ['zeta']);
@@ -1166,7 +1334,7 @@ test('the CPU-high label follows the reported peak, or the average when no peak 
   for (const m of [{}, {cpu:null}, {cpu:'5'}, {cpu:{block_percent:'9'}}, {cpu:{block_percent:NaN}}]) assert.equal(cpuHigh(m), null, JSON.stringify(m));
   assert.deepEqual(cpuWorstCase({cpu:{block_percent:5, peak_percent:'x'}}), {percent:5, metric:'average'});
   // Derived from every catalog entry's record, so it changes only when a report does.
-  const catalog = JSON.parse(readFileSync(new URL('../catalog/machines.json', import.meta.url), 'utf8')).machines;
+  const catalog = machineEntries();
   for (const entry of catalog.filter(e => e.cpu)) {
     // A kit's worst single sound: its single-voice peak, else its heaviest voice's average;
     // anything else, its peak or else its average.
@@ -1231,19 +1399,23 @@ test('firmware recovery rejects malformed and foreign loader layouts without pri
   await assert.rejects(recoverFirmware(kit, final), /Only OP–XY OS 1\.2\.1 is supported/);
 });
 
-test('the release checks the linked machines, each other machine beside the official ones, and their subsets', () => {
+test('the release checks the linked machines and each machine alone; every subset only when asked', () => {
   const machines = [machine('a',34,82,'official'), machine('b',35,82,'official'), machine('c',36,82), machine('d',37,82)];
   // Everything fits: the native package links all four.
-  assert.deepEqual(checkedSelections(machines), [1n, 2n, 3n, 7n, 11n, 15n]);
+  assert.deepEqual(checkedSelections(machines), [1n, 2n, 4n, 8n, 15n]);
   // Not all at once: the native package links the official machines.
-  assert.deepEqual(checkedSelections(machines, ['a', 'b']), [1n, 2n, 3n, 7n, 11n]);
+  assert.deepEqual(checkedSelections(machines, ['a', 'b']), [1n, 2n, 3n, 4n, 8n]);
+  // The full sweep adds the official machines' subsets and each other machine beside them.
+  assert.deepEqual(checkedSelections(machines, undefined, true), [1n, 2n, 3n, 4n, 7n, 8n, 11n, 15n]);
+  assert.deepEqual(checkedSelections(machines, ['a', 'b'], true), [1n, 2n, 3n, 4n, 7n, 8n, 11n]);
   // More machines than a 32-bit mask holds, with official ones past bit 31.
   const many = Array.from({length: 40}, (_, i) => machine('m' + i, 34, 82, i === 33 || i === 39 ? 'official' : undefined));
   const core = (1n << 33n) | (1n << 39n);
-  const selections = checkedSelections(many, ['m33', 'm39']);
-  assert.deepEqual(selections.slice(0, 3), [1n << 33n, 1n << 39n, core]);
-  assert.equal(selections.length, 3 + 38);
-  assert.ok(selections.slice(3).every(mask => (mask & core) === core));
+  assert.equal(checkedSelections(many, ['m33', 'm39']).length, 40 + 1);
+  const selections = checkedSelections(many, ['m33', 'm39'], true);
+  assert.ok(selections.includes(core) && selections.includes(1n << 33n) && selections.includes(1n << 39n));
+  assert.equal(selections.length, 40 + 1 + 38);
+  assert.ok(selections.filter(mask => (mask & core) !== mask && mask !== core && (mask & (mask - 1n))).every(mask => (mask & core) === core));
 });
 
 
@@ -1268,6 +1440,24 @@ test('saved selections retain empty choices and available entries after catalog 
   assert.deepEqual(readSelection(kit,{...saved,selected:[],extensions:[]}), {selected:[],extensions:[]});
   for (const invalid of [null, {...saved,profile:'other'}, {...saved,selected:'a'}, {...saved,extensions:[null]}])
     assert.throws(() => readSelection(kit,invalid), /Invalid saved selection/);
+});
+
+test('an opened bundle takes the machines a saved selection holds and those it adds since', () => {
+  // A bundle whose release adds 'added' to the three a browser saved its selection with.
+  const bundle = ['added', 'first', 'second', 'third'], other = ['elsewhere'];
+  const saved = {format:'opxy-selection/1', profile:'test', selected:['core', 'first', 'second', 'third'], extensions:[]};
+  // A save from before offered was kept: a bundle it holds machines of takes the rest, one it holds none of nothing.
+  assert.deepEqual(bundleSelection(saved, [bundle, other]), bundle);
+  assert.deepEqual(bundleSelection({...saved, selected:['core']}, [bundle]), []);
+  // With offered kept: a machine new since joins, one offered and left unselected stays so.
+  const offered = offeredMachines(null, [bundle.slice(1)]);
+  assert.deepEqual(bundleSelection({...saved, offered}, [bundle]), bundle);
+  assert.deepEqual(bundleSelection({...saved, selected:['first'], offered}, [bundle]), ['added', 'first']);
+  assert.deepEqual(bundleSelection({...saved, selected:['core'], offered}, [bundle]), []);
+  // No save, as in a fresh browser: an unlock selects none of a bundle's machines.
+  assert.deepEqual(bundleSelection(null, [bundle, other]), []);
+  // Offered carries what was offered before, whatever is unlocked now.
+  assert.deepEqual(offeredMachines({offered:['gone', 3]}, [['first']]), ['gone', 'first']);
 });
 
 test('new extension conflicts preserve saved machines and remain visible until resolved', () => {
@@ -1330,7 +1520,7 @@ test("the on-chip loader's kit data is read by own key, so a machine ID like con
   assert.deepEqual(l2Lookup(own, 'constructor').plan, {owner: 'constructor'});
 });
 
-test('with hot code and on-chip L2 both on, the audio code is placed first and the loader finalizes from that link', () => {
+function audioFixture() {
   // The SDK's cold code comes first in the kit's order; machine a's render (its vtable's audio slot) after it.
   // hot_code at 1 puts a's render first (audioSections), in both of the loader's links, and the loader's blob for a
   // names the render where that placed link put it (tooling/native.py l2_loader_step with the placed script).
@@ -1350,6 +1540,23 @@ test('with hot code and on-chip L2 both on, the audio code is placed first and t
     {name: 'a_cold', value: 0, size: 32, binding: 1, type: 2, section: 1}],
   relocations: [{section: 3, offset: 8, type: 18, symbol: 1, addend: 0}]};
   k.objects = [cold, render];
+  return k;
+}
+
+test('recovery considers a hot link even when the placement step left out the move', () => {
+  const kit = audioFixture();
+  kit.extensions = [{id: 'cpu', claims: [], actions: [], linked: false, capabilities: ['hot_code']}];
+  kit.hotCode = {};
+  assert.deepEqual(recoverySteps(kit, ['cpu'], false), [{hot_code: 0}, {hot_code: 1}]);
+  assert.deepEqual(recoverySteps(kit, ['cpu'], true), [{hot_code: 1}]);
+  assert.deepEqual(recoverySteps(kit, [], false), [{}]);
+  assert.deepEqual(recoverySteps(kit, [], true), []);
+  delete kit.hotCode;
+  assert.deepEqual(recoverySteps(kit, ['cpu'], false), [{}]);
+});
+
+test('with hot code and on-chip L2 both on, the audio code is placed first and the loader finalizes from that link', () => {
+  const k = audioFixture();
   k.extensions = [{id: 'cpu', claims: [], actions: [], linked: false, capabilities: ['hot_code', 'l2_loader'],
     settings: {hot_code: {value: 0}, l2_loader: {value: 0}}}];
   k.switches = ['l2_loader'];
@@ -1372,4 +1579,258 @@ test('with hot code and on-chip L2 both on, the audio code is placed first and t
   }
   // Code and data stand where the placed link alone put them; only the records follow.
   assert.deepEqual(both.module.slice(0, 100), placed.module.slice(0, 100));
+});
+
+test('machine capacity includes the moved log ring and aligned Drumline copy before generation', () => {
+  const k = audioFixture();
+  k.extensions = [{id: 'cpu', claims: [], actions: [], linked: false, capabilities: ['hot_code', 'l2_loader']}];
+  k.hotCode = {regions: []};
+  k.switches = ['l2_loader'];
+  k.l2 = {left: {a: 'no plan'}};
+  k.tailClaims = {l2_loader: [[0x8d4bc354, 0x8d4cc354]]};
+  const link = (kit, settings) => linkKit(kit, ['a'], null, ['cpu'], settings);
+  const state = {index: 1, name: '.bss', group: 'bss', type: 8, alignment: 4, size: 0, data: new Uint8Array()};
+  k.objects.push({name: 'state.o', owner: 'a', symbols: [], relocations: [], sections: [state]});
+  const limit = 0x8d4b9340 - k.profile.module_base;
+  state.size = limit - link(k).sizes.allocated;
+  assert.equal(link(k).sizes.available, 0);
+  for (const over of [1, 1928, moduleBytes(k.profile) - limit + 1]) {
+    state.size += over;
+    assert.throws(() => link(k), error => error.capacity && error.sizes.limit === limit &&
+      error.sizes.over === over && error.segments.some(s => s.name === '.bss'));
+    state.size -= over;
+  }
+  state.size += 1928;
+  assert.ok(link(k, {hot_code: 0}).sizes.available > 0);
+  assert.ok(link(k, {l2_loader: 0}).sizes.available > 0);
+  assert.equal(linkKit(k, ['a']).sizes.limit, moduleBytes(k.profile));
+  const expanded = memoryKit(k, true);
+  assert.equal(link(expanded).sizes.limit, 0x8d4b9340 - expanded.profile.module_base);
+});
+
+test("l2_wide at 1 links the kit's wide loader unit in place of its own and records the second range; at 0 nothing changes", () => {
+  // The kit's loader unit (service l2_loader) and the one a native build with l2_wide compiles (kit.switchUnits,
+  // tooling/browser_kit.py export), told apart by the symbol each defines.
+  const k = fixture();
+  const render = {name: 'a/voice.o', owner: 'a', sections: [{index: 0, name: '', size: 0},
+    {index: 1, name: '.text.a_render', group: 'text', type: 1, flags: 6, alignment: 4, size: 4, data: new Uint8Array([0, 0, 0, 0])},
+    {index: 2, name: '.data', group: 'data', type: 1, flags: 3, alignment: 4, size: 12, data: new Uint8Array(12)},
+    {index: 3, name: '.data.number', group: 'data', type: 1, flags: 3, alignment: 4, size: 4, data: new Uint8Array(4)}],
+  symbols: [{name: '', value: 0, size: 0, binding: 0, type: 0, section: 0},
+    {name: 'a_render', value: 0, size: 4, binding: 1, type: 2, section: 1},
+    {name: '_a_vtable', value: 0, size: 12, binding: 1, type: 1, section: 2},
+    {name: 'a_number', value: 0, size: 4, binding: 1, type: 1, section: 3}],
+  relocations: [{section: 2, offset: 8, type: 18, symbol: 1, addend: 0}]};
+  const unit = symbol => ({...readObject(elf(symbol)), name: 'sdk/l2_loader.o', owner: null, service: 'l2_loader'});
+  k.objects = [render, unit('loader_own')];
+  k.extensions = [{id: 'cpu', claims: [], actions: [], linked: false, capabilities: ['l2_loader', 'l2_wide'],
+    settings: {l2_loader: {value: 0}, l2_wide: {value: 0}}}];
+  k.switches = ['l2_loader', 'l2_wide'];
+  k.l2 = {left: {}, verdicts: {}, plans: {a: {cls: 0, code: [['a/voice.o', '.text.a_render']], number: 'a_number',
+    owner: 'a', slots: [8], tables: [], vtable: ['a/voice.o', '.data', 0, '_a_vtable']}}};
+  const without = {...k};
+  k.switchUnits = {l2_wide: [unit('loader_wide')]};
+  const link = (kit, loader, wide) => linkKit(kit, ['a'], null, ['cpu'], {l2_loader: loader, l2_wide: wide});
+  const words = linked => {
+    const at = linked.l2.records - k.profile.module_base, d = new DataView(linked.module.buffer, linked.module.byteOffset);
+    return Array.from({length: 5}, (_, n) => d.getUint32(at + 4 * n, true));
+  };
+  // At 0 the kit's own unit and one range, exactly as a kit without the wide unit links.
+  for (const loader of [0, 1]) {
+    const off = link(k, loader, 0);
+    assert.deepEqual(off.module, link(without, loader, 0).module);
+    assert.ok(!off.globals.has('loader_wide') && off.globals.has('loader_own') === Boolean(loader));
+    assert.ok(!off.services.has('l2_wide'));
+  }
+  assert.deepEqual(words(link(k, 1, 0)).slice(0, 3), [1, 0x08025000, 0x08034c00 - 0x08025000]);
+  // At 1 the wide unit, the records' second range and the page-table edits' service.
+  const wide = link(k, 1, 1);
+  assert.ok(wide.globals.has('loader_wide') && !wide.globals.has('loader_own') && wide.services.has('l2_wide'));
+  assert.deepEqual(words(wide), [1, 0x08025000, 0x08034c00 - 0x08025000, 0x08040000, 0x40000]);
+  assert.equal(wide.l2.blobs.length, 1);
+  // The records object as a relocatable file for the GNU ld reference link: the same section bytes and table symbol.
+  const records = wide.objects.at(-1), elfRecords = readObject(records.elf);
+  assert.equal(records.name, 'sdk/l2_loader_records.o');
+  assert.deepEqual(elfRecords.sections.filter(x => x.group).map(x => [x.name, x.group, x.flags, x.alignment, [...x.data]]),
+    records.sections.filter(x => x.group).map(x => [x.name, x.group, x.flags, x.alignment, [...x.data]]));
+  assert.deepEqual(elfRecords.symbols.filter(x => x.binding === 1).map(x => [x.name, x.value, x.size, x.type, x.section]),
+    [['sdk_l2_table', 0, records.sections[1].size, 1, 1]]);
+  assert.deepEqual(elfRecords.relocations, []);
+  // Without the loader it would edit stock's page tables for nothing; a kit without the wide unit cannot build it.
+  assert.throws(() => link(k, 0, 1), /needs On-chip L2/);
+  assert.throws(() => link(without, 1, 1), /Export it again/);
+});
+
+test('a machine is named to people by its title, else its name, and by both title and ID where the ID matters', async () => {
+  assert.equal(machineTitle({id:'pad', name:'pad1', title:'Pad One'}), 'Pad One');
+  assert.equal(machineTitle({id:'pad', name:'pad1'}), 'pad1');
+  assert.equal(machineTitle({id:'pad'}), 'pad');
+  assert.equal(machineLabel({id:'pad', name:'pad1', title:'Pad One'}), 'Pad One (pad)');
+  assert.equal(machineLabel({id:'pad', name:'pad'}), 'pad');
+  // An error that needs the exact ID names the machine by both.
+  const k=fixture(); k.format='opxy-browser-kit/1'; k.profileSource=profileBytes.toString('base64');
+  k.objects=[]; k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg',import.meta.url),'utf8');
+  k.machines[0].title = 'Alpha Synth'; k.fixed={a:{engine:35,page:83}};
+  await assert.rejects(openKit(k), /^Error: Fixed machine numbers differ: Alpha Synth \(a\)$/);
+  // So does a layout conflict; a machine without a title, or one not in the kit, keeps its ID alone.
+  const n=fixture(); n.machines.push({...machine('b',null,null,'personal'),title:'Bee Pad'},machine('c',null,null,'personal'));
+  assert.throws(() => assignNumbers(n,['b','c'],{b:{engine:80,page:100},c:{engine:80,page:101}}),
+    /^Error: c and Bee Pad \(b\) both hold engine 80 in this layout$/);
+  // So do a missing method table and an audio slot that is not a relocated word.
+  const pad={id:'pad',prefix:'pad',kind:'synth',title:'Pad One'};
+  assert.throws(() => audioSections([], [pad]), /^Error: No method table for Pad One \(pad\)$/);
+  const table={symbols:[{name:'_pad_vtable',binding:1,section:1,value:0}],relocations:[]};
+  assert.throws(() => audioSections([table], [pad]), /^Error: Pad One \(pad\): an audio slot is not a relocated word$/);
+});
+
+test('cards say New or Updated for two weeks after a release this browser had not seen', () => {
+  const release = c => ({repository:'https://github.com/a/b', tag:'v1', commit:c.repeat(40), maintainer:'a'});
+  const day = 24 * 60 * 60 * 1000;
+  const machines = [{id:'synth', source:release('1')}, {id:'pack'}];
+  // The first visit marks nothing; nor does anything stored that isn't this format.
+  for (const stored of [null, {}, {format:'other', machines:{}}, 'x']) assert.deepEqual([...machineNews(machines, stored, 0).news], []);
+  let {seen} = machineNews(machines, null, 0);
+  // Unchanged: nothing.
+  assert.deepEqual([...machineNews(machines, seen, day).news], []);
+  // A new release of a listed machine, and a machine never seen.
+  const later = [{id:'synth', source:release('2')}, {id:'pack'}, {id:'fresh'}];
+  ({seen} = machineNews(later, seen, 10 * day));
+  assert.deepEqual([...machineNews(later, seen, 11 * day).news], [['synth', 'updated'], ['fresh', 'new']]);
+  // Two weeks after it was first seen so, a tag goes.
+  assert.deepEqual([...machineNews(later, seen, 24 * day - 1).news].length, 2);
+  assert.deepEqual([...machineNews(later, seen, 24 * day).news], []);
+  // A machine updated while still new stays New; one without a release (a bundle's) is never Updated.
+  ({seen} = machineNews([{id:'fresh', source:release('3')}, {id:'pack'}], seen, 12 * day));
+  assert.deepEqual([...machineNews([{id:'fresh', source:release('3')}, {id:'pack'}], seen, 13 * day).news], [['fresh', 'new']]);
+  // A machine missing from a visit (a locked bundle's) is remembered, so it isn't New when it is back.
+  ({seen} = machineNews([{id:'synth', source:release('2')}], seen, 30 * day));
+  assert.deepEqual([...machineNews(later, seen, 31 * day).news], []);
+  // Malformed records are dropped and the memory is bounded, the oldest going first.
+  const crowd = Array.from({length: NEWS_LIMIT + 5}, (_, i) => ({id: 'm' + i}));
+  const kept = machineNews(crowd, {format:'opxy-seen/1', machines:{bad:{at:'x'}, 'Not an id':{release:null, at:0, status:'new'}}}, 0).seen;
+  assert.equal(Object.keys(kept.machines).length, NEWS_LIMIT);
+  assert.ok(!('bad' in kept.machines) && !('Not an id' in kept.machines));
+});
+
+test('recovery rebuilds an OS with or without a grayscale design\'s own units and says which look it was built in', async () => {
+  const {kit, stock} = await profilingFixture();
+  const code = elf(); code.set([0, 0, 16, 0], 52);  // the design's own unit: other code under the same name
+  kit.machines[0] = {...kit.machines[0], artwork:'<g/>', grayscaleArtwork:'<g/>', grayscaleCode:true};
+  kit.graphicsObjects = {grayscale:[{...readObject(code), name:'a.o', owner:'a', path:'graphics/grayscale/a.o'}]};
+  const grey = graphicsKit(kit, {graphics:'grayscale'});
+  assert.notDeepEqual(linkKit(grey, ['a']).module, linkKit(kit, ['a']).module);
+  for (const [built, graphics] of [[kit, 'colorful'], [grey, 'grayscale']]) {
+    const image = await patchFirmware(built, linkKit(built, ['a']), stock, {profiling:false});
+    const recovered = await recoverFirmware(kit, image);
+    assert.deepEqual(recovered, {stock, selected:['a'], extensions:[], memory:'standard', graphics:{a:graphics}});
+    // The builder's choices follow, whatever they were, so the next build is this OS.
+    for (const before of ['colorful', 'grayscale']) {
+      const configuration = createGraphicsConfiguration();
+      configuration.setAll(kit.machines, before);
+      configuration.recovered(kit.machines, recovered.graphics);
+      assert.equal(configuration.modeFor(kit.machines[0]), graphics);
+      assert.deepEqual(linkKit(graphicsKit(kit, configuration.settings(kit.machines)), ['a']).module, linkKit(built, ['a']).module);
+    }
+  }
+  // A kit with no design units in the selection says nothing of its look.
+  const plain = {...kit, graphicsObjects:undefined};
+  const image = await patchFirmware(plain, linkKit(plain, ['a']), stock, {profiling:false});
+  assert.equal('graphics' in await recoverFirmware(plain, image), false);
+});
+
+test('recovery finds each mix of looks, and sets only the design machines\' choices', async () => {
+  // Two machines whose designs carry their own units, and one without a design. With code recovery can find in the
+  // module, each design machine's look is read from it, whatever the mix; with code too small to find, only the
+  // search of every selection is left, which tries all-colour and all-grey only.
+  for (const findable of [true, false]) {
+    const {kit, stock} = await profilingFixture(256);
+    const unit = (symbol, seed) => {
+      if (findable) return readObject(elfCode(symbol, seededCode(seed)));
+      const code = elf(symbol); code.set([0, 0, seed, 0], 52); return readObject(code);
+    };
+    kit.machines = [{...kit.machines[0], artwork:'<g/>', grayscaleArtwork:'<g/>', grayscaleCode:true},
+      {...machine('b', 35, 83), artwork:'<g/>', grayscaleArtwork:'<g/>', grayscaleCode:true}, {...machine('c', 36, 84), artwork:'<g/>'}];
+    kit.fixed = {a:{engine:34, page:82}, b:{engine:35, page:83}, c:{engine:36, page:84}};
+    kit.objects = [{...unit('entry', 7), name:'a.o', owner:'a'}, {...unit('bentry', 8), name:'b.o', owner:'b'},
+      {...unit('centry', 9), name:'c.o', owner:'c'}];
+    kit.graphicsObjects = {grayscale:[{...unit('entry', 16), name:'a.o', owner:'a', path:'graphics/grayscale/a.o'},
+      {...unit('bentry', 24), name:'b.o', owner:'b', path:'graphics/grayscale/b.o'}]};
+    const selected = ['a', 'b', 'c'];
+    for (const looks of [{a:'colorful', b:'colorful'}, {a:'grayscale', b:'grayscale'}, {a:'grayscale', b:'colorful'}, {a:'colorful', b:'grayscale'}]) {
+      const built = graphicsKit(kit, {graphics:'colorful', graphicsOverrides:looks});
+      const image = await patchFirmware(built, linkKit(built, selected), stock, {profiling:false});
+      const recovered = await recoverFirmware(kit, image);
+      if (!findable && looks.a !== looks.b) {
+        assert.deepEqual([recovered.selected, recovered.earlier, 'looksUnmatched' in recovered], [null, true, false]);
+        continue;
+      }
+      assert.deepEqual([recovered.selected, recovered.graphics], [selected, looks], JSON.stringify({findable, looks}));
+      // Only the design machines follow; the switch for all and the other machine's choice stay.
+      const configuration = createGraphicsConfiguration();
+      configuration.setAll(kit.machines, 'grayscale');
+      configuration.setMachine(kit.machines[2], 'colorful');
+      configuration.recovered(kit.machines, recovered.graphics);
+      assert.deepEqual(kit.machines.map(m => configuration.modeFor(m)), [looks.a, looks.b, 'colorful']);
+      assert.equal(configuration.settings(kit.machines).graphics, 'grayscale');
+      assert.deepEqual(linkKit(graphicsKit(kit, configuration.settings(kit.machines)), selected).module, linkKit(built, selected).module);
+    }
+  }
+});
+
+test('recovery finds a grey OS in a kit too large to search whose design replaces the largest code', async () => {
+  // More than RECOVERABLE_MACHINES machines: only machines whose code the module holds are tried, which must
+  // include the code of a design's own units (here the unit holding its machine's largest code).
+  const {kit, stock} = await profilingFixture(256);
+  const ids = Array.from({length: 12}, (_, i) => 'm' + i);
+  kit.machines = ids.map((id, i) => machine(id, 34 + i, 82 + i));
+  kit.machines[0] = {...kit.machines[0], artwork:'<g/>', grayscaleArtwork:'<g/>', grayscaleCode:true};
+  kit.fixed = Object.fromEntries(kit.machines.map((m, i) => [m.id, {engine:34 + i, page:82 + i}]));
+  kit.objects = ids.map((id, i) => ({...readObject(elfCode(i ? 'sym' + i : 'entry', seededCode(i + 1))), name:id + '.o', owner:id}));
+  kit.graphicsObjects = {grayscale:[{...readObject(elfCode('entry', seededCode(99))), name:'m0.o', owner:'m0', path:'graphics/grayscale/m0.o'}]};
+  for (const graphics of ['colorful', 'grayscale']) {
+    const built = graphicsKit(kit, {graphics});
+    const image = await patchFirmware(built, linkKit(built, ['m0']), stock, {profiling:false});
+    const recovered = await recoverFirmware(kit, image);
+    assert.deepEqual([recovered.selected, recovered.graphics], [['m0'], {m0:graphics}]);
+  }
+});
+
+test('recovery reads each design machine\'s look from the module, and mixes only those it cannot tell', () => {
+  const unit = (symbol, seed) => readObject(elfCode(symbol, seededCode(seed)));
+  const ids = ['a', 'b', 'c', 'd', 'e'];
+  const kit = {machines: ids.map((id, i) => ({...machine(id, 34 + i, 82 + i), grayscaleCode: true})),
+    objects: ids.map((id, i) => ({...unit('s' + id, 8 + i), name: id + '.o', owner: id})),
+    graphicsObjects: {grayscale: ids.map((id, i) => ({...unit('s' + id, 40 + i), name: id + '.o', owner: id}))}};
+  const mixes = n => recoveryLooks(kit, ids.slice(0, n));
+  // Without a module to read, every mix up to RECOVERABLE_LOOK_OWNERS machines, none first and all second.
+  assert.equal(RECOVERABLE_LOOK_OWNERS, 4);
+  for (const n of [1, 2, 4]) assert.deepEqual([mixes(n).looks.length, mixes(n).unmixed], [2 ** n, false]);
+  assert.deepEqual(mixes(2).looks.slice(0, 2).map(o => o.graphicsOverrides), [{a: 'colorful', b: 'colorful'}, {a: 'grayscale', b: 'grayscale'}]);
+  // Beyond, none and all only, and said so (recoverFirmware's looksUnmatched).
+  assert.deepEqual([mixes(5).looks.length, mixes(5).unmixed], [2, true]);
+  // A module holding a's grey code and b's own: one look, read from it; c stays open.
+  const text = o => o.sections.find(s => s.group === 'text').data;
+  const payload = new Uint8Array([...text(kit.graphicsObjects.grayscale[0]), ...text(kit.objects[1]), 0, 0]);
+  const read = recoveryLooks(kit, ['a', 'b', 'c'], payload);
+  assert.deepEqual(read.looks.map(o => o.graphicsOverrides), [{a: 'grayscale', b: 'colorful', c: 'colorful'}, {a: 'grayscale', b: 'colorful', c: 'grayscale'}]);
+});
+
+test('recovery says a mix of more than four design machines\' looks could not be matched', async () => {
+  // Five machines, each found in the module by a large unit both looks share, and with a small design unit whose
+  // code says nothing of its look: more open looks than are mixed.
+  const {kit, stock} = await profilingFixture(512);
+  const ids = ['a', 'b', 'c', 'd', 'e'];
+  const small = (symbol, last) => { const code = elf(symbol); code.set([0, 0, last, 0], 52); return readObject(code); };
+  kit.machines = ids.map((id, i) => ({...machine(id, 34 + i, 82 + i), artwork:'<g/>', grayscaleArtwork:'<g/>', grayscaleCode:true}));
+  kit.fixed = Object.fromEntries(ids.map((id, i) => [id, {engine:34 + i, page:82 + i}]));
+  kit.objects = ids.flatMap((id, i) => [{...readObject(elfCode(i ? 'big' + id : 'entry', seededCode(i + 1))), name:id + '/big.o', owner:id},
+    {...small('small' + id, 8 + i), name:id + '/small.o', owner:id}]);
+  kit.graphicsObjects = {grayscale: ids.map((id, i) => ({...small('small' + id, 40 + i), name:id + '/small.o', owner:id,
+    path:'graphics/grayscale/' + id + '/small.o'}))};
+  const uniform = graphicsKit(kit, {graphics:'grayscale'});
+  const image = look => patchFirmware(look, linkKit(look, ids), stock, {profiling:false});
+  assert.deepEqual((await recoverFirmware(kit, await image(uniform))).graphics, Object.fromEntries(ids.map(id => [id, 'grayscale'])));
+  const mixed = graphicsKit(kit, {graphics:'colorful', graphicsOverrides:{a:'grayscale'}});
+  const recovered = await recoverFirmware(kit, await image(mixed));
+  assert.deepEqual([recovered.selected, recovered.earlier, recovered.looksUnmatched], [null, true, true]);
 });

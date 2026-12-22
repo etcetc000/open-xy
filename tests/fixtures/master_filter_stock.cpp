@@ -2,10 +2,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include "stock.hpp"
+#include "Stock.hpp"
 #include <opxy/draw.hpp>
-#include "master_filter.hpp"
-#include "stock_browser.hpp"
+#include "MasterFilter.hpp"
+#include "StockBrowser.hpp"
 using namespace opxy;
 using namespace opxy::platform;
 // Match production asm labels before any host definition or call (Clang/GCC).

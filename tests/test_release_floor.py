@@ -19,7 +19,7 @@ from tooling.formats import header, ldr
 from tooling.pipeline import ROOT, check_patch_boundaries, config, document
 from tooling.stock_tables import decode
 
-# Image capabilities this SDK has beside these two (such as boot_log_fix); each is off.
+# Image capabilities this SDK has beside these two; each is off.
 IMAGE_CAPABILITIES = tuple(c for c in capabilities() if c not in extensions.build_capabilities())
 OTHER_IMAGE_CAPABILITIES = {c: None for c in IMAGE_CAPABILITIES if c not in ('long_samples', 'release_floor')}
 
@@ -75,18 +75,9 @@ class Profile(unittest.TestCase):
                 floor.floor(value)
 
     def test_registry_setting(self):
-        # The capabilities with a setting: this one; fast_helpers, whose setting chooses SDK units' sources and
-        # has no edit (test_cpu_capabilities); hot_code, a post-link step with no edit (test_hot_code); and l2_loader
-        # and l2_wide, switches whose edits apply only at 1 (test_l2_loader).
-        self.assertEqual(capability_settings(), {'release_floor': floor.SPEC,
-                                                 'fast_helpers': dict(label='Fast helpers', unit='0 off, 1 on',
-                                                                      minimum=0, maximum=1, default=0),
-                                                 'hot_code': dict(label='Hot code', unit='0 off, 1 on',
-                                                                  minimum=0, maximum=1, default=0),
-                                                 'l2_loader': dict(label='On-chip L2', unit='0 off, 1 on',
-                                                                   minimum=0, maximum=1, default=0),
-                                                 'l2_wide': dict(label='On-chip L2 above 256 KB', unit='0 off, 1 on',
-                                                                 minimum=0, maximum=1, default=0)})
+        # The only capability with a setting: a build capability (fast_helpers, hot_code, l2_loader, l2_wide and
+        # the rest) has none, and is on wherever it is declared.
+        self.assertEqual(capability_settings(), {'release_floor': floor.SPEC})
         self.assertEqual(setting_edits(config(), {'release_floor': -40}),
                          {'0x8d50e226': floor_edits(config())[0]['choices']['-40']})
         self.assertEqual(setting_edits(config(), {}), {'0x8d50e226': floor_edits(config())[0]['after']})

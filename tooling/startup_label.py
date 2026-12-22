@@ -13,7 +13,7 @@ DRAW = 0x8c0b7078
 BEFORE = bytes.fromhex('32e412000207ffe34bf5')
 OBJECT = 'sdk/startup_label.o'
 SYMBOL = 'kit_startup_label'
-TEMPLATE = 'sdk/platform/opxy-1.2.1/startup_label.s.in'
+TEMPLATE = 'sdk/platform/opxy-1.2.1/runtime/startup_label.s.in'
 # Packages built before releases were versioned showed this label's version.
 UNVERSIONED = '0.0.1'
 
@@ -34,7 +34,9 @@ def checked(version):
 
 def label(version):
     """The boot label's terminated text: the release and the stock OS it extends."""
-    return f'OPEN {checked(version)}-1.2.1'.encode('ascii') + b'\0'
+    from .local_platform import ACTIVE
+    prefix = 'DEV' if ACTIVE.get() else 'OPEN'
+    return f'{prefix} {checked(version)}-1.2.1'.encode('ascii') + b'\0'
 
 
 def generate(directory, version):

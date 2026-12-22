@@ -103,7 +103,7 @@ class DrawNames(unittest.TestCase):
 
     def test_the_setters_are_nominated_not_declared_in_draw(self):
         # The using-directive is what keeps them out of argument-dependent lookup.
-        text = (Path(__file__).resolve().parents[1] / 'sdk/include/opxy/draw.hpp').read_text(encoding='utf-8')
+        text = (Path(__file__).resolve().parents[1] / 'sdk/include/opxy/ui/Drawing.hpp').read_text(encoding='utf-8')
         body = text[text.index('namespace extended_helpers {'):text.index('using namespace extended_helpers;')]
         before = text[:text.index('namespace extended_helpers {')]
         for name in ('conceal', 'color', 'rgba', 'matrix', 'affine'):

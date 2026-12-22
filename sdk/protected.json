@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "protected": [
+    "profiles/",
+    "linker/",
+    "tooling/",
+    "tools/",
+    "sdk.py",
+    "sdk/protected.json",
+    "sdk/platform/blackfin/",
+    "sdk/platform/opxy-1.2.1/runtime/",
+    "sdk/platform/opxy-1.2.1/project/",
+    "sdk/include/opxy/detail/",
+    "sdk/platform/opxy-1.2.1/display/Registration.cpp",
+    "sdk/platform/opxy-1.2.1/display/Registration.hpp",
+    "builder/",
+    ".github/"
+  ],
+  "editable": [
+    "sdk/platform/opxy-1.2.1/",
+    "sdk/platform/common/extension/"
+  ]
+}

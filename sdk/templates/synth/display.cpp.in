@@ -3,12 +3,19 @@
 namespace @ID@ {
 inline void display_reset(DisplayState& state) { state.phase = 0; }
 
-inline void display(DisplayState& state, const opxy::draw::Input& input, Frame& frame) {
+@SCHEMA1@ inline void display(DisplayState& state, const opxy::draw::Input& input, Frame& frame) {
+@SCHEMA2@ inline void display(DisplayState& state, const opxy::SynthScreenInput& input, Frame& frame) {
     using namespace opxy::draw;
-    if (!input.reduced_motion)
-        state.phase = (state.phase + static_cast<opxy::u32>(clamp(input.elapsed, 0, 102))) & 8191u;
-    const opxy::i32 motion = input.reduced_motion ? 0
-        : (static_cast<opxy::i32>(state.phase >> 7) - 32) * (input.parameters[3] >> 26) / 32;
+@SCHEMA2@     opxy::draw::PageHeader header{};
+@SCHEMA2@     opxy::ui::ParameterHeader<params::kTable>(header).draw(input, frame);
+@SCHEMA1@     if (!input.reduced_motion)
+@SCHEMA2@     if (!input.reducedMotion())
+@SCHEMA1@         state.phase = (state.phase + static_cast<opxy::u32>(clamp(input.elapsed, 0, 102))) & 8191u;
+@SCHEMA2@         state.phase = (state.phase + static_cast<opxy::u32>(clamp(input.elapsed(), 0, 102))) & 8191u;
+@SCHEMA1@     const opxy::i32 motion = input.reduced_motion ? 0
+@SCHEMA2@     const opxy::i32 motion = input.reducedMotion() ? 0
+@SCHEMA1@         : (static_cast<opxy::i32>(state.phase >> 7) - 32) * (input.parameters[3] >> 26) / 32;
+@SCHEMA2@         : (static_cast<opxy::i32>(state.phase >> 7) - 32) * (input.normalized(params::Id::Motion).toQ31() >> 26) / 32;
     for (opxy::u32 p = 0; p < Frame::path_count; ++p) {
         Frame::path_type& path = frame.paths[p];
         path.key = 1;
@@ -18,7 +25,7 @@ inline void display(DisplayState& state, const opxy::draw::Input& input, Frame& 
             path.points[i].y = (i < 16 ? -32 : i < 32 ? -32 + step : i < 48 ? 32 : 32 - step) * unit;
         }
     }
-    place(frame, 0, (208 + motion) * unit, 120 * unit, unit, 15, stroke);
-    place(frame, 1, (272 - motion) * unit, 120 * unit, unit, 10, stroke);
+    place(frame, 0, (208 + motion) * unit, 120 * unit, unit, 15, Paint::stroke);
+    place(frame, 1, (272 - motion) * unit, 120 * unit, unit, 10, Paint::stroke);
 }
 }

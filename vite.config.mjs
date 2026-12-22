@@ -1,24 +1,54 @@
 import {createHash} from 'node:crypto';
-import {existsSync, readFileSync, readdirSync, realpathSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
+import {mkdirSync, mkdtempSync, rmSync, existsSync, readFileSync, readdirSync, realpathSync} from 'node:fs';
 import {basename, dirname, posix, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {gzipSync} from 'node:zlib';
 import {defineConfig, loadEnv, normalizePath} from 'vite';
-import {openKit} from './builder/core.mjs';
+import {KIT_JSON_KEYS, openKit} from './builder/core.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
+// A new public build for each release. Never package a previous or internal reference.
+function emitReference(plugin) {
+  const local = resolve(root, 'local');
+  mkdirSync(local, {recursive:true});
+  const out = mkdtempSync(resolve(local, 'api-'));
+  try {
+    const result = spawnSync(process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3'),
+      ['sdk.py', 'docs', '--strict', '--out', out],
+      {cwd:root, stdio:'inherit', windowsHide:true, timeout:620000});
+    if (result.error) throw result.error;
+    if (result.status !== 0) throw new Error('Public C++ reference failed. Check DOXYGEN and documentation warnings.');
+    const html = resolve(out, 'html');
+    if (!existsSync(resolve(html, 'index.html'))) throw new Error('Missing reference index.');
+    function emit(directory, prefix) {
+      for (const entry of readdirSync(directory, {withFileTypes:true})) {
+        const path = resolve(directory, entry.name);
+        const fileName = prefix + '/' + entry.name;
+        if (entry.isDirectory()) emit(path, fileName);
+        else if (entry.isFile()) plugin.emitFile({type:'asset', fileName, source:readFileSync(path)});
+        else throw new Error('Unexpected reference entry ' + entry.name);
+      }
+    }
+    emit(html, 'docs/api');
+  } finally {
+    if (dirname(out) === local && basename(out).startsWith('api-')) rmSync(out, {recursive:true, force:true});
+  }
+}
+
 const browserRoot = resolve(root, 'builder');
 const renderers = ['controls.mjs', 'display.mjs', 'encoder_activity.mjs', 'engine.mjs', 'processor.mjs', 'graphics.mjs'].map(name => resolve(root, 'sdk/browser', name));
 // Data core.mjs shares with the tooling: the init preset template (tooling.adapters.default_preset).
 const sharedData = [resolve(root, 'tooling/default_preset.json')];
 // Published unbundled at /sdk/<kit version>/ with the kit, so other sites can load the builder that matches it.
-const kitModules = ['builder/core.mjs', 'sdk/browser/graphics.mjs', 'tooling/default_preset.json'];
+const kitModules = ['builder/core.mjs', 'builder/hot_code.mjs', 'sdk/browser/graphics.mjs', 'tooling/default_preset.json'];
 const crossOrigin = '  Access-Control-Allow-Origin: https://xy-forever.trappar.com';
-const browserFiles = ['index.html', 'entry.mjs', 'style.css', 'app.mjs', 'graphics-configuration.mjs', 'machine-snapshots.mjs', 'graphics-dialog.mjs', 'core.mjs', 'browser.mjs', 'wizard.mjs', 'ferret.mjs', 'mtp.mjs', 'visuals.mjs', 'audition.mjs', 'site-bundle.mjs'];
+const browserFiles = ['index.html', 'entry.mjs', 'style.css', 'app.mjs', 'graphics-configuration.mjs', 'machine-snapshots.mjs', 'graphics-dialog.mjs', 'core.mjs', 'browser.mjs', 'wizard.mjs', 'ferret.mjs', 'mtp.mjs', 'visuals.mjs', 'audition.mjs', 'site-bundle.mjs', 'hot_code.mjs'];
 // Vite's /@fs/ URLs: C:/x becomes /@fs/C:/x and /x becomes /@fs/x.
 const fsUrl = path => posix.join('/@fs/', normalizePath(path));
 const fsFile = url => { const path = url.slice(5); return /^[A-Za-z]:\//.test(path) ? path : '/' + path; };
-const kitKeys = new Set(['format','version','profile','profileSource','definitions','fixed','linked','machines','extensions','objects','notices','stockCatalog','screenTemplate','serviceFallbacks','unitSources','sdk','build','reserved','site','bundles']);
+// Every key the kit export writes (builder/core.mjs KIT_JSON_KEYS, checked against each export by the export tests).
+const kitKeys = new Set(KIT_JSON_KEYS);
 
 // Check both the supplied path and its physical destination, including a new
 // directory below an existing symlink/junction. Worktrees have a .git file.
@@ -167,6 +197,7 @@ export default defineConfig(async ({command, mode}) => {
         } else server.config.logger.info('UI-only mode: set OPEN_XY_KIT in .env.local to use a verified machine collection.');
       },
       generateBundle() {
+        if (mode === 'release' || mode === 'reference') emitReference(this);
         this.emitFile({type:'asset', fileName:'_headers', source:[
           '/*',
           '  X-Content-Type-Options: nosniff',

@@ -54,6 +54,19 @@ def relocated(offset=0, kind=18, symbol=1, target=1, link=2):
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_library_is_selected_once_by_reference_and_never_from_archive(self):
+        member, (_, symbol) = next(iter(runtime.LIBRARY.items()))
+        screen = object_bytes(imports=[symbol])
+        table = object_bytes(exports=[symbol], section='.rodata', flags=2)
+        self.assertEqual(runtime.library_needed([screen, screen]), [member])
+        self.assertEqual(runtime.select([screen, screen], {member: table}), [member])
+        self.assertEqual(runtime.library_needed([object_bytes()]), [])
+        self.assertEqual(runtime.select([object_bytes()], {member: table}), [])
+        self.assertFalse(runtime.uses_archive([member]))
+        self.assertNotIn(member[:-2], runtime.MEMBERS)
+        with self.assertRaisesRegex(ValueError, 'replaces SDK table'):
+            runtime.library_needed([table])
+
     def test_archive_short_and_long_names(self):
         data = b'!<arch>\n' + member('/', b'index') + member('//', b'_floatundidf.o/\n')
         data += member('_muldi3.o/', b'one') + member('/0', b'two')

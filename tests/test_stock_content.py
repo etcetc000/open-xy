@@ -54,7 +54,8 @@ class StockContentNames(unittest.TestCase):
         value['id'] = 'monitor'
         with self.refused('content/display/monitor.svg'):
             definitions.validate_definition(value, 'synth')
-        with self.refused('content/display/monitor.svg'):
+        with self.assertRaisesRegex(ValueError, r"definition\.json:3: /id: Machine monitor: its ID names the "
+                                               r"OP-XY's own content/display/monitor\.svg\. .*Rename it"):
             machines.machine_at(renamed_fixture(self.directory, 'monitor'))
 
     def test_a_preset_or_sample_folder_named_after_stock_is_refused(self):
@@ -152,7 +153,7 @@ class StockContentNames(unittest.TestCase):
         catalog.validate({'schema': 1, 'machines': [dict(entry, status='retired')]})
 
     def test_every_buildable_machine_in_the_catalog_passes(self):
-        entries = json.loads((ROOT / 'catalog/machines.json').read_text(encoding='utf-8'))['machines']
+        entries = catalog.load()
         catalog.validate({'schema': 1, 'machines': entries})
         colliding = set()
         for entry in entries:

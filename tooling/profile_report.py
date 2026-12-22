@@ -173,10 +173,13 @@ def aggregate_drum(captures, expected, identity, name, commit, url, own):
     maxima = {index: round(max(runs), 6) for index, runs in peaks.items()}
     of = lambda kind: [index for index, c in enumerate(own) if c['drum']['run'] == kind]
     voices, filtered = of('voice'), of('filter')
+    # Fixed probes are optional comparisons. Validate and list them without
+    # changing the standard catalog workload or mixing in M3-on peaks.
+    diagnostic = set(of('fixed'))
     worst = max(voices, key=lambda index: (medians[index], -index))
     measurement = dict(benchmark=case['benchmark'], commit=commit, firmware_sha256=identity['firmware_sha256'],
                        runs=len(captures), block_percent=medians[worst],
-                       peak_percent=max(maxima[i] for i in maxima if i not in filtered),
+                       peak_percent=max(maxima[i] for i in maxima if i not in filtered and i not in diagnostic),
                        # The worst single sound's spike, for the builder's CPU-high label.
                        voice_peak_percent=max(maxima[i] for i in voices),
                        midpoint_percent=max(medians[i] for i in voices if own[i]['drum']['level'] == 64),

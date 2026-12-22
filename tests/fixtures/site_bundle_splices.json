@@ -9,7 +9,8 @@
      "synth"
     ],
     "wisp_service": [
-     "wispFeature"
+     "wispFeature",
+     "wispShared"
     ]
    }
   },
@@ -203,7 +204,7 @@
   },
   "shared": [
    {
-    "at": 4,
+    "at": 1,
     "object": {
      "name": "sdk/wisp_service.o",
      "owner": null,
@@ -218,7 +219,7 @@
     }
    },
    {
-    "at": 7,
+    "at": 4,
     "object": {
      "name": "sdk/runtime/_mul_df.o",
      "owner": null,
@@ -357,6 +358,25 @@
    ]
   },
   {
+   "name": "a grayscale design unit of a site machine",
+   "message": "Unsupported site bundle objects",
+   "edits": [
+    [
+     "set",
+     [
+      "payload",
+      "graphicsObjects"
+     ],
+     [
+      {
+       "name": "pluck/display.o",
+       "owner": "pluck"
+      }
+     ]
+    ]
+   ]
+  },
+  {
    "name": "plans for a site without them",
    "message": "This bundle carries on-chip loader plans, which this site does not.",
    "edits": [
@@ -450,7 +470,7 @@
    ]
   },
   {
-   "name": "a unit before machine objects",
+   "name": "a unit before the SDK's objects",
    "message": "Unsupported site bundle objects",
    "edits": [
     [
@@ -461,7 +481,7 @@
       0,
       "at"
      ],
-     0
+     -1
     ]
    ]
   },
@@ -477,6 +497,24 @@
       0,
       "object",
       "service"
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "a unit a site machine also uses",
+   "message": "Unsupported site bundle objects",
+   "edits": [
+    [
+     "set",
+     [
+      "site",
+      "machines",
+      0,
+      "features"
+     ],
+     [
+      "wispShared"
      ]
     ]
    ]
@@ -527,7 +565,7 @@
       1,
       "at"
      ],
-     4
+     1
     ]
    ]
   },
