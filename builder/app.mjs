@@ -117,7 +117,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   // No hint while an OS is being checked: it sets the option itself.
   const sentence = message => /[.!?]$/.test(message) ? message : message + '.';
   const largerHint = (then, target = 'expanded') => target === 'full'
-    ? ` Turn on “Use full memory (${fullTotalSize()} unified pool)” (experimental) ${then}.`
+    ? ` Turn on “Use full memory (${fullTotalSize()})” (experimental) ${then}.`
     : ` Turn on “Use ${expandedSize()} for machines” (experimental) ${then}.`;
   // A selection over the limit in one short line, from the failed link's sizes when it says them (core.linkKit's own
   // message, naming every machine's size, is for the tools); any other capacity error as it is.
@@ -365,7 +365,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     facts($('build-selection'), {
       Machines: selectedMachines().map(m => m.title ?? m.name).join(', ') || 'None',
       Extensions: (kit.extensions ?? []).filter(e => selectedExtensions.includes(e.id)).map(e => e.name).join(', ') || 'None',
-      ...(expandedKit || fullKit ? {Memory: fullMemory() ? fullTotalSize() + ' unified pool (experimental)'
+      ...(expandedKit || fullKit ? {Memory: fullMemory() ? 'Full, ' + fullTotalSize() + ' (experimental)'
         : expandedMemory() ? expandedSize() + ' (experimental)' : 'Standard'} : {}),
       'Machine graphics': (grayscale ? 'Grayscale' : 'Original designs') + (count ? ' · ' + count + ' customized' : ''),
     });
@@ -1415,7 +1415,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   function setMachineLimit(limit) {
     machineLimit = limit;
     $('capacity-foot').textContent = fullMemory()
-      ? fullTotalSize() + ' shared between machines and unified pool (experimental); CPU load is not measured'
+      ? fullTotalSize() + ' shared by machines, samples and the OS (experimental); CPU load is not measured'
       : kib(limit) + ' for machines' + (expandedMemory() ? ' (experimental)' : '') + '; CPU load is not measured';
   }
   function recalculate() {
@@ -1435,12 +1435,12 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       if (fullMemory()) {
         const {poolSize} = fullPoolFor(memory, linked);
         const guarantee = memory.profile.full_memory.guarantee_bytes;
-        $('room-value').textContent = kib(linked.sizes.allocated) + ' used · ' + mib(poolSize) + ' unified pool';
+        $('room-value').textContent = kib(linked.sizes.allocated) + ' used · ' + mib(poolSize) + ' left';
         $('extension-memory').textContent = $('room-value').textContent;
-        $('capacity-foot').textContent = 'Dynamic module + ' + mib(poolSize) + ' unified pool (' + mib(guarantee) + ' OS reserve); CPU load is not measured';
+        $('capacity-foot').textContent = mib(poolSize) + ' left for samples and the OS (' + mib(guarantee) + ' kept for the OS); CPU load is not measured';
         facts($('capacity-details'), {'Code and data': kib(linked.sizes.initialized),
           'Working memory': kib(linked.sizes.bss),
-          'Unified pool': mib(poolSize),
+          'Samples and OS': mib(poolSize),
           'Sample room': mib(Math.max(0, poolSize - guarantee))});
       } else {
         $('room-value').textContent = kib(linked.sizes.allocated) + ' of ' + kib(machineLimit) + ' used';
@@ -1507,7 +1507,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       $('download').href = $('flow-download').href = downloadUrl;
       const modes = new Set(kit.machines.filter(machine => selection.includes(machine.id) && machine.artwork).map(machine => core.graphicsForMachine(machine, settings)));
       $('download-summary').textContent = selectionNames().concat(modes.has('grayscale') ? ['Grayscale machine graphics'] : [],
-        mode === 'full' ? ['Full memory (' + mib(pool.poolSize) + ' unified pool, experimental)']
+        mode === 'full' ? ['Full memory, ' + fullTotalSize() + ' (experimental)']
           : mode === 'expanded' ? [expandedSize() + ' experimental memory (may be unstable)'] : []).join(' + ');
       $('download-graphics').textContent = modes.size > 1 ? 'Machine graphics: per-machine settings' : modes.has('grayscale')
         ? 'Machine graphics: grayscale' : modes.size ? 'Machine graphics: original designs' : 'Machine graphics: stock screens unchanged';
@@ -1577,7 +1577,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const after = memoryMode();
     setMachineLimit(core.moduleBytes(chosenKit().profile));
     if (after === before) return '';
-    if (after === 'full') return 'it uses full memory (' + fullTotalSize() + ' unified pool, experimental), now turned on';
+    if (after === 'full') return 'it uses full memory (' + fullTotalSize() + ', experimental), now turned on';
     if (after === 'expanded') return 'it uses ' + expandedSize() + ' experimental memory, now turned on';
     if (before === 'full') return fullKit ? 'it uses standard memory, so full memory is turned off' : '';
     return expandedKit ? 'it uses standard memory, so ' + expandedSize() + ' is turned off' : '';
@@ -1732,7 +1732,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       const unbuildable = !linked && selected.length ? ' ' + $('extension-memory').textContent : '';
       // A layout from an experimental size this site lacks gets one message, not two.
       const unavailable = loaded.memoryUnavailable && loaded.selected;
-      const wantedName = wanted === 'full' ? `full memory (${fullTotalSize()} unified pool)` : `experimental ${expandedSize()}`;
+      const wantedName = wanted === 'full' ? `full memory (${fullTotalSize()})` : `experimental ${expandedSize()}`;
       status('Layout loaded: your machines keep their numbers.' +
         (unavailable ? ` It used ${unavailableLabel}, which this site doesn’t offer; it ${
             wanted !== 'standard' ? `uses this site’s ${wantedName}` : 'builds with standard memory'}.`
@@ -1952,8 +1952,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('expanded-memory-option').hidden = !expandedKit;
     if (expandedKit) $('expanded-memory-size').textContent = expandedSize();
     fullMemoryInput.disabled = !fullKit;
-    $('full-memory-option').hidden = !fullKit;
-    if (fullKit) $('full-memory-pool').textContent = fullTotalSize();
+    $('full-memory-option').hidden = $('full-memory-note').hidden = !fullKit;
+    $('memory-warning').hidden = !expandedKit && !fullKit;
+    if (fullKit) $('full-memory-size').textContent = fullTotalSize();
     setMemoryMode('standard');
     selected = kit.machines.filter(core.chosenByDefault).map(machine => machine.id);
     try {

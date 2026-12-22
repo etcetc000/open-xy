@@ -287,12 +287,12 @@ selection, with profiling on or off, a large voice pool kept in module memory as
 `layout.json` turns it on there too (one from 4 MiB is refused there: pass `--memory`);
 `sdk.py project write` accepts it.
 
-**Use full memory (220 MiB unified pool)** is a second experimental option, off by default and
+**Use full memory (220 MiB)** is a second experimental option, off by default and
 for OS 1.2.1 only. It replaces the 3.84 MiB option: turning either on turns the other off. The
 stock OS moves to low memory, and the module and one heap for samples, the OS and the C library
 share the rest, so the heap gets what the selection leaves
-([full memory](abi-1.2.1.md#full-memory)). The meter shows the module's use and the heap's size
-for the selection. The choice is saved with the selection, `layout.json` records it as
+([full memory](abi-1.2.1.md#full-memory)). The meter shows what the machines use and what is left
+for samples and the OS. The choice is saved with the selection, `layout.json` records it as
 `"memory": "full"`, and `build.json` adds the heap's address and size (`pool_base`,
 `pool_bytes`). Loading an open-xy OS or a `layout.json` that used it turns it on, and recovering
 such an OS gives back stock OS 1.2.1. `sdk.py build --memory full` builds the same module and OS.
