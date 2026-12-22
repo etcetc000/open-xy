@@ -1,9 +1,9 @@
-// The shared track call handler (sdk/platform/opxy-1.2.1/track_call.s) and the track
-// stage runtime (track_stage.cpp) on the BF707 Functional-Sim, against a direct call
+// The shared track call handler (sdk/platform/opxy-1.2.1/track/track_call.s) and the track
+// stage runtime (TrackStage.cpp) on the BF707 Functional-Sim, against a direct call
 // of the voice loop as the engine makes it at 8d510bea. The loop is a stub with stock's
 // frame and argument-area stores (harness.s stub_loop); the engine words it reads are
 // stock's own address (0x11b01d48). Freestanding.
-#include "track_stage.hpp"
+#include "TrackStage.hpp"
 using opxy::u32; using opxy::i32;
 namespace stage = opxy::platform::track_stage;
 

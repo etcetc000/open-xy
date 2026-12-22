@@ -266,6 +266,16 @@ class Trace(check_cache.Trace):
         finally:
             self.local.busy = busy
 
+    def read_through(self, cwd, files):
+        """A kept unit's reads, which gave its key instead of its preprocessed text (object_cache.Reads): each file."""
+        busy = getattr(self.local, 'busy', False)
+        self.local.busy = True
+        try:
+            for name in files:
+                self.dependency(name)
+        finally:
+            self.local.busy = busy
+
     def assemble(self, argv, cwd):
         folders, sources, skip = [cwd], [], False
         for index, argument in enumerate(argv[1:], 1):
@@ -334,7 +344,8 @@ class Trace(check_cache.Trace):
                 placed = self.place(path)
                 if placed and placed not in report['files']:
                     report['files'][placed] = check_cache.file_state(placed)
-        report['gits'] = [[list(argv), cwd, git_output(argv, cwd)] for (argv, cwd) in sorted(self.gits)]
+        asked = sorted(self.gits)
+        report['gits'] = [[list(argv), cwd, answer] for (argv, cwd), answer in zip(asked, git_outputs(asked))]
         report['drivers'] = {k: v for k, v in sorted(self.drivers.items())}
         report['checks'] = list(self.checks)
         return report
@@ -385,6 +396,14 @@ def git_output(argv, cwd):
         return [result.returncode, hashlib.sha256(result.stdout).hexdigest()]
     except (OSError, subprocess.SubprocessError) as error:
         return f'unreadable: {type(error).__name__}'
+
+
+def git_outputs(commands):
+    """git_output of each (argv, cwd), side by side (each is a short read of one folder), in order."""
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        return [answer if isinstance(answer, str) else list(answer)
+                for answer in pool.map(lambda command: git_output(*command), commands)]
 
 
 @contextlib.contextmanager
@@ -481,11 +500,13 @@ class Store:
         if any(check_cache.driver_identity(d, os.environ.get('PATH')) != identity
                for d, identity in entry['drivers'].items()):
             return False
-        if not all(check_cache.file_state(p) == s for p, s in entry['files'].items()):
+        files = sorted(entry['files'])
+        if states(files) != [entry['files'][p] for p in files]:
             return False
         if not all(check_cache.listing_state(p) == s for p, s in entry['folders'].items()):
             return False
-        return all(git_output(tuple(argv), cwd) == answer for argv, cwd, answer in entry['gits'])
+        return git_outputs([(tuple(argv), cwd) for argv, cwd, _answer in entry['gits']]) == \
+            [answer for _argv, _cwd, answer in entry['gits']]
 
     def lookup(self):
         """The newest kept export whose inputs all match, or None."""
@@ -527,6 +548,7 @@ class Store:
         with _lock:
             _active = self.trace
         object_cache.observers.append(self.trace.preprocessed)
+        object_cache.read_observers.append(self.trace.read_through)
         self.trace.start()
 
     def stop(self):
@@ -539,6 +561,8 @@ class Store:
         trace.stopped = True
         if trace.preprocessed in object_cache.observers:
             object_cache.observers.remove(trace.preprocessed)
+        if trace.read_through in object_cache.read_observers:
+            object_cache.read_observers.remove(trace.read_through)
         return trace.report()
 
     def keep(self, out, report):
@@ -575,15 +599,22 @@ class Store:
         return None
 
 
+def states(paths):
+    """check_cache.file_state of each path, in order, hashed side by side (reading a file waits on the disk, not on
+    Python)."""
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        return list(pool.map(check_cache.file_state, paths))
+
+
 def tree_digest(folder, skipped_top=()):
     """Every file under folder, by relative path and contents (but the named top-level files)."""
     digest = hashlib.sha256()
     folder = Path(folder)
-    for path in sorted(p for p in folder.rglob('*') if p.is_file()):
-        relative = path.relative_to(folder).as_posix()
-        if relative in skipped_top:
-            continue
-        digest.update(f'{relative}\0{check_cache.file_state(path)}\n'.encode('utf-8'))
+    found = [(path.relative_to(folder).as_posix(), path) for path in sorted(p for p in folder.rglob('*') if p.is_file())]
+    found = [(relative, path) for relative, path in found if relative not in skipped_top]
+    for (relative, _path), state in zip(found, states([path for _relative, path in found])):
+        digest.update(f'{relative}\0{state}\n'.encode('utf-8'))
     return digest.hexdigest()
 
 

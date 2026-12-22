@@ -7,6 +7,7 @@ from tooling import definitions, preview
 from test_audio_transport import write_fixture
 from test_sample_services import HOST_CXX
 import test_display_extension as display_fixture
+from tooling.language import PORTABLE_STD
 ROOT=Path(__file__).resolve().parents[1]
 
 class MixedTelemetry(unittest.TestCase):
@@ -28,8 +29,8 @@ class MixedTelemetry(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             for level in ('-O0','-O2'):
                 binary=Path(t)/('mixed'+level[1:]+('.exe' if os.name=='nt' else ''))
-                self.run_command([HOST_CXX,'-std=c++11',level,'-Wall','-Wextra','-Werror',
-                    ROOT/'tests/mixed_telemetry.cpp',ROOT/'sdk/platform/opxy-1.2.1/telemetry/protocol.cpp','-o',binary])
+                self.run_command([HOST_CXX,PORTABLE_STD,level,'-Wall','-Wextra','-Werror',
+                    ROOT/'tests/mixed_telemetry.cpp',ROOT/'sdk/platform/opxy-1.2.1/telemetry/Protocol.cpp','-o',binary])
                 self.run_command([binary])
 
     def test_actual_mixed_wasm_consumes_prefix_and_retains_wave(self):

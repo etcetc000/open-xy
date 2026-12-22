@@ -1,0 +1,28 @@
+{
+  "id": "additive",
+  "kind": "synth",
+  "maintainer": "johnnywagner",
+  "status": "published",
+  "repository": "https://github.com/johnnywagner/open-xy-additive",
+  "tag": "v1.1.1",
+  "commit": "fafcca0a04e6708ee24662e1970cc42fb8409cbb",
+  "path": ".",
+  "keywords": [
+    "additive"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "fafcca0a04e6708ee24662e1970cc42fb8409cbb",
+    "firmware_sha256": "b1efe67b099fb340503018b078e5d1c702f2e187784bd2556d0963b1bfbe1369",
+    "runs": 2,
+    "block_percent": 1.815061,
+    "peak_percent": 3.083848,
+    "midpoint_percent": 1.435874,
+    "combined_percent": 1.489281,
+    "worst_setting": {
+      "control": 2,
+      "label": "twin",
+      "value": 2147483647
+    }
+  }
+}

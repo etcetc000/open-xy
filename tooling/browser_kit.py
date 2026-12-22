@@ -16,7 +16,7 @@ import subprocess
 import sys
 import tempfile
 
-from .adapters import aux_preset_files, catalog_entry
+from .adapters import aux_preset_files, catalog_entry, preset_path
 from .catalog import commit_date, official
 from .definitions import KIT_CONTROLS_SDK, control_positions, paged, shift_words, synth_shift
 from .formats import require, sha
@@ -43,8 +43,10 @@ def catalog_sources(machines, personal, entries=None):
     published kit holds reviewed ones only: those. A personal kit may hold any folder."""
     from .catalog import load, pinned
     entries = load() if entries is None else entries
-    sources = {m.id: next(e for e in entries if e['id'] == m.id) for m in machines
-               if pinned(m, entries)}
+    # Each folder's git state, side by side (a few short git reads per folder).
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        held = list(pool.map(lambda m: pinned(m, entries), machines))
+    sources = {m.id: next(e for e in entries if e['id'] == m.id) for m, at in zip(machines, held) if at}
     require(personal or all(m.id in sources for m in machines),
             'A published kit holds catalog machines and extensions at their pinned commits '
             '(sdk.py catalog fetch); build other folders into a --personal kit')
@@ -118,6 +120,8 @@ def machine_entry(m, profile, sources, output, preview_cxx):
     # The builder's name for it where machine.json gives one (SDK 1.32); `name` is the OP-XY's.
     if m.title and m.title != m.name:
         entry['title'] = m.title
+    if m.sdk[0] == 2:
+        entry['role'] = m.manifest_kind
     entry['catalog'] = catalog_entry(m)
     # Where the machine comes from, for the builder to show (core.mjs validOrigin): a
     # catalog machine is Open-XY's own only when maintainers list it (catalog.OFFICIAL).
@@ -141,7 +145,7 @@ def machine_entry(m, profile, sources, output, preview_cxx):
     if aux_presets:
         entry['auxPresets'] = {path: data.decode('utf-8') for path, data in aux_presets.items()}
     # An aux machine is never an instrument, so it has no instrument presets (core.mjs presetPath).
-    presets = None if aux_presets else kit_presets(m)
+    presets = kit_presets(m) if preset_path(m) else None
     if presets:
         entry['presets'] = presets
     if m.icon:
@@ -328,7 +332,7 @@ def unit_sources(output, tools, compiler, profile, machines, objects):
 
 
 def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, personal=False, compiler=None):
-    profile, machines, definitions = native.configuration(native.package_collection(package))
+    profile, machines, definitions = native.configuration(native.package_collection(package, for_builder=True))
     refuse_adapter_capabilities(native.extensions_of(machines))
     # A kit carries the reviewed profile; the builder derives its experimental memory itself.
     require(native.package_memory(package) == native.STANDARD, 'Export a kit from a standard-memory package')
@@ -349,12 +353,16 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
     mixed_aux = {'aux', 'input_overlay'} <= active
     aux_objects = {'sdk/aux_tracks.o', 'sdk/aux_hooks.o'} if mixed_aux else set()
     plain_objects = native.plain_extension_variants(active)
+    from .machine_modules import selection
+    modules = selection(machines)
     for name, owner in owners.items():
         data = read(child(package / 'analysis', name))
         destination = child(object_dir, name)
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(data)
         entry = dict(name=name, owner=owner, bytes=base64.b64encode(data).decode('ascii'), sha256=sha(data))
+        if name in modules:
+            entry['moduleUsers'] = modules[name][2]
         if name in services:
             entry['service'] = services[name]
         if name in runtime_names:
@@ -414,7 +422,7 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
                profile=profile,
                profileSource=base64.b64encode(read(ROOT / ('profiles/' + profile['id'] + '.json'))).decode('ascii'),
                definitions=stock, fixed=FIXED_NUMBERS, linked=linked,
-               machines=kit_machines, objects=objects, notices=notices(machines, bool(runtime_members)),
+               machines=kit_machines, objects=objects, notices=notices(machines, native.runtime.uses_archive(runtime_members)),
                extensions=extensions.metadata(native.extensions_of(machines),
                                               extension_origins(native.extensions_of(machines), personal)),
                stockCatalog=base64.b64encode(stock_catalog).decode('ascii'),
@@ -487,11 +495,11 @@ def write_builder(kit, output):
     preset_import = "import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };\n"
     require(preset_import in script, 'Unexpected core imports')
     preset_json = read(ROOT / 'tooling/default_preset.json').decode('utf-8')
-    hot_import = "import {hotCodeStep, sha256Sync, unplace} from './hot_code.mjs';\n"
+    hot_import = "import {Facts, homeAddress, hotCodeStep, sha256Sync, unplace} from './hot_code.mjs';\n"
     require(hot_import in script, 'Unexpected core imports')
     script = script.replace(preset_import, 'const DEFAULT_PRESET_TEMPLATE = ' + preset_json + ';\n').replace(
         "import * as Graphics from '../sdk/browser/graphics.mjs';\n", '').replace(
-        hot_import, 'const {hotCodeStep, sha256Sync, unplace} = HotCode;\n').replace('export ', '')
+        hot_import, 'const {Facts, homeAddress, hotCodeStep, sha256Sync, unplace} = HotCode;\n').replace('export ', '')
     app = read(ROOT / 'builder/app.mjs').decode('utf-8')
     imports = ("import {createGraphicsConfiguration} from './graphics-configuration.mjs';\n"
                "import {createSnapshotService} from './machine-snapshots.mjs';\n"
@@ -499,7 +507,7 @@ def write_builder(kit, output):
                "import * as Core from './core.mjs';\nimport * as Wizard from './wizard.mjs';\n"
                "import * as Retained from '../sdk/browser/display.mjs';\n"
                "import * as Visuals from './visuals.mjs';\n"
-               "import {editedShown, shownControls} from '../sdk/browser/controls.mjs';\n"
+               "import {HARDWARE, editedShown, shownControls} from '../sdk/browser/controls.mjs';\n"
                "import {supportsDeviceApis} from './browser.mjs';\n"
                "import * as Bundles from './site-bundle.mjs';\n")
     require(app.startswith(imports), 'Unexpected browser imports')
@@ -507,14 +515,14 @@ def write_builder(kit, output):
     exports = ('requireThat decode64 sha256 equal readObject readLayout readSelection bundleSelection offeredMachines assignNumbers chosenByDefault moduleBytes heapBytes offersExpandedMemory memoryKit graphicsKit previewModule openKit linkKit readLdr '
                'patchFirmware recoverFirmware stepSettings extensionSelection sharedClaim claimLabel presetFiles artworkForGraphics selectArtwork graphicsForMachine buildAssets zipFiles sourceUrl sourceName '
                'KIT_KEYS kitWord kitKey kitModel kitGroup kitChoices kitSelectedKey kitMix kitHeader '
-               'MACHINE_KEYWORDS keywordsByUse browseMachines machineNews machineAuthor machineTitle machineLabel CPU_HIGH_PERCENT cpuWorstCase cpuHigh PRESET_NAME_LIMIT readPresets savePreset deletePreset presetMatches applyPreset RECOVERABLE_LOOK_OWNERS').split()
+               'MACHINE_KEYWORDS keywordsByUse browseKind browseMachines machineNews machineAuthor machineTitle machineLabel CPU_HIGH_PERCENT cpuWorstCase cpuHigh PRESET_NAME_LIMIT readPresets savePreset deletePreset presetMatches applyPreset RECOVERABLE_LOOK_OWNERS').split()
     bundled = 'const Graphics = (() => {\n' + read(ROOT / 'sdk/browser/graphics.mjs').decode(
         'utf-8').replace('export ', '') + '\nreturn {artworkForGraphics,selectArtwork};\n})();\n'
     bundled += 'const HotCode = (() => {\n' + read(ROOT / 'builder/hot_code.mjs').decode('utf-8').replace(
-        'export ', '') + '\nreturn {hotCodeStep, sha256Sync, unplace};\n})();\n'
+        'export ', '') + '\nreturn {Facts, homeAddress, hotCodeStep, sha256Sync, unplace};\n})();\n'
     bundled += 'const Core = (() => {\n' + script + '\nreturn {' + ','.join(exports) + '};\n})();\n'
-    bundled += 'const {editedShown, shownControls, inputWords} = (() => {\n' + read(ROOT / 'sdk/browser/controls.mjs').decode(
-        'utf-8').replace('export ', '') + '\nreturn {editedShown, shownControls, inputWords};\n})();\n'
+    bundled += 'const {HARDWARE, editedShown, shownControls, inputWords} = (() => {\n' + read(ROOT / 'sdk/browser/controls.mjs').decode(
+        'utf-8').replace('export ', '') + '\nreturn {HARDWARE, editedShown, shownControls, inputWords};\n})();\n'
     controls_import = "import { inputWords } from './controls.mjs';\n"
     for namespace, file, classes in (('Retained', 'display.mjs', 'PreviewDisplay,SvgDisplay,headerSvg,NoteActivity'),):
         source = read(ROOT / 'sdk/browser' / file).decode('utf-8')
@@ -554,11 +562,11 @@ def write_builder(kit, output):
     modules = [
         ('graphics-configuration.mjs', "import {graphicsForMachine} from './core.mjs';\n",
          'const {graphicsForMachine} = Core;', 'createGraphicsConfiguration'),
-        ('machine-snapshots.mjs', "import {decode64, kitChoices, kitHeader, kitKey, kitMix, kitModel, kitWord, previewModule, requireThat, sha256} "
+        ('machine-snapshots.mjs', "import {browseKind, decode64, kitChoices, kitHeader, kitKey, kitMix, kitModel, kitWord, previewModule, requireThat, sha256} "
          "from './core.mjs';\n"
          "import * as Retained from '../sdk/browser/display.mjs';\n"
-         "import {shownControls} from '../sdk/browser/controls.mjs';\n",
-         'const {decode64, kitChoices, kitHeader, kitKey, kitMix, kitModel, kitWord, previewModule, requireThat, sha256} = Core;',
+         "import {HARDWARE, shownControls} from '../sdk/browser/controls.mjs';\n",
+         'const {browseKind, decode64, kitChoices, kitHeader, kitKey, kitMix, kitModel, kitWord, previewModule, requireThat, sha256} = Core;',
          'createSnapshotService'),
         ('graphics-dialog.mjs', "import {selectArtwork} from '../sdk/browser/graphics.mjs';\n",
          'const {selectArtwork} = Graphics;', 'createGraphicsDialog'),
@@ -623,7 +631,7 @@ def main(argv=None):
     parser.add_argument('--toolchain', help='pinned binutils directory (default: local/toolchain/bin)')
     parser.add_argument('--compiler', help='pinned Blackfin GCC bundle root (default: local/toolchain)')
     parser.add_argument('--preview-cxx', default='clang++', help='Clang++ with wasm32/wasm-ld')
-    parser.add_argument('--host-cxx', default='g++', help='host C++11 compiler for the release fixtures')
+    parser.add_argument('--host-cxx', default='g++', help='host C++17 compiler for the release fixtures')
     parser.add_argument('--reuse-check', action='store_true',
                         help='if the native check last passed on this clean tree with the same stock files, '
                              'Blackfin tools and --host-cxx, run only the package tests; you vouch that nothing '

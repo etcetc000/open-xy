@@ -1,7 +1,7 @@
-// The device identity's service on the host (device_identity.cpp): the GUI
+// The device identity's service on the host (DeviceIdentity.cpp): the GUI
 // processor's read and sends, and the audio processor's receiver, against
 // stock-shaped boot information, clock, sender and setter. Stock addresses map
-// to host memory through host_stock_address: the test writes a host stock.hpp
+// to host memory through host_stock_address: the test writes a host Stock.hpp
 // beside a copy of the unit, device_identity_unit.cpp. One processor per run:
 // "gui", "torn" (the boot information changes while it is read), "giveup" (it
 // never is in place), "lastlook" (in place on the last look) or "audio".
@@ -34,7 +34,7 @@ unsigned long long now_us;
 std::vector<Call> sent, set, master;
 u32 clock_calls;
 
-void clock(u32* time) {
+void fake_clock(u32* time) {
     ++clock_calls;
     time[0] = static_cast<u32>(now_us);
     time[1] = static_cast<u32>(now_us >> 32);
@@ -57,7 +57,7 @@ const bool kMaster = true;
 
 Address opxy::platform::host_stock_address(Address address) {
     if (address == 0x86c05ca4) return reinterpret_cast<Address>(&role);
-    if (address == 0x8d5be3a0) return reinterpret_cast<Address>(&clock);
+    if (address == 0x8d5be3a0) return reinterpret_cast<Address>(&fake_clock);
     if (address == 0x8d4dc84c) return reinterpret_cast<Address>(&stock_send);
     if (address == 0x8d50eb8c) return reinterpret_cast<Address>(&stock_set);
     if (address == 0x08010e68 && ++marker_reads == torn_at) return reinterpret_cast<Address>(&torn_marker);

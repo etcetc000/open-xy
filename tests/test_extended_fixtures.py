@@ -18,6 +18,7 @@ from tooling.pipeline import ROOT
 from machine_fixtures import FOLDER, fixture
 from test_divide import blackfin_compiler
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 EXTENDED = ('probecanvas', 'probecurves', 'probelarge', 'probekitcanvas', 'probeplayer', 'probescope', 'probemeter',
             'probestagemeter')
@@ -44,7 +45,7 @@ class ExtendedFixtures(unittest.TestCase):
                 binding = (Path(temp) / 'display_binding.hpp').read_text(encoding='utf-8')
                 self.assertIn('ExtendedFrame', binding)
                 screen = adapters.generate_screen(Path(temp), m).read_text(encoding='utf-8')
-                self.assertIn('extended_drawing', screen)
+                self.assertIn('#include "ExtendedDrawing.hpp"', screen)
         self.assertEqual(kinds, dict(probecanvas='synth', probecurves='effect', probelarge='synth',
                                      probekitcanvas='drum', probeplayer='player', probescope='synth',
                                      probemeter='effect', probestagemeter='synth'))
@@ -74,7 +75,7 @@ class ExtendedFixtures(unittest.TestCase):
             m = fixture(name)
             with self.subTest(name=name), tempfile.TemporaryDirectory() as temp:
                 adapters.generate_display(Path(temp), machine=m)
-                command = [HOST_CXX, '-std=c++11', '-fsyntax-only', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
+                command = [HOST_CXX, PORTABLE_STD, '-fsyntax-only', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
                            '-I' + str(m.root), '-I' + temp, str(Path(temp) / 'display_binding.cpp')]
                 result = subprocess.run(command, capture_output=True, text=True, timeout=120, **HIDDEN)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

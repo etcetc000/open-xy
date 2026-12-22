@@ -8,6 +8,7 @@ const paths = {
   settings: 'M18 4h8l1 6 5 3 6-2 4 7-5 4v5l5 4-4 7-6-2-5 3-1 6h-8l-1-6-5-3-6 2-4-7 5-4v-5l-5-4 4-7 6 2 5-3z M29 25a7 7 0 1 0-14 0 7 7 0 0 0 14 0',
   controls: 'M8 10h30 M8 24h30 M8 38h30 M17 5v10 M29 19v10 M20 33v10',
   install: 'M22 3v26 M13 20l9 9 9-9 M6 33v10h32V33',
+  controller: 'M8 5v16m0 8v14M23 5v5m0 8v25M38 5v23m0 8v7M3 21h10v8H3zM18 10h10v8H18zM33 28h10v8H33z',
   synth: 'M2 24c8-27 13 27 21 0s13 27 21 0',
   effect: 'M3 34h10V24h10V14h10v20h10',
   sample: 'M35 14a16 16 0 1 0 0 20 M35 4v11H24',
@@ -163,7 +164,7 @@ export function guide(stage, {install, computer, files, disabling = false, recov
   }
   if (stage === 'close-field-kit') return bootGuide('mtp', null, 'Your OP–XY stays in file transfer mode.');
   if (stage === 'transfer') return bootGuide('mtp', null, 'Keep file transfer open until copying finishes.');
-  if (stage === 'exit-transfer') return press('mtp', 2);
+  if (stage === 'restart-com') return bootGuide('boot', 3, 'After switching on with COM held, press track 3.');
   if (stage === 'write-os') return press('factory', 5);
   if (stage === 'write-result') return bootGuide('written', null, 'Once “firmware written ok!” appears, it’s safe to power cycle.', {highlight: 'firmware written ok!'});
   if (stage === 'write-help') return bootGuide('writing', null, '“looking for /os.ldr” alone doesn’t confirm a completed write.', {highlight: 'looking for /os.ldr'});

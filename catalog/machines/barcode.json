@@ -1,0 +1,28 @@
+{
+  "id": "barcode",
+  "kind": "synth",
+  "maintainer": "johnnywagner",
+  "status": "published",
+  "repository": "https://github.com/johnnywagner/open-xy-barcode",
+  "tag": "v1.0.0",
+  "commit": "b3f3f816f9626869ec93ea317db39b10dfe85828",
+  "path": ".",
+  "keywords": [
+    "fm"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "b3f3f816f9626869ec93ea317db39b10dfe85828",
+    "firmware_sha256": "03ccbcbd036b77a03cc68d11179aee1ba9bda0ae80b1d1b7d4b1b97faf2b5b88",
+    "runs": 1,
+    "block_percent": 2.458228,
+    "peak_percent": 3.033494,
+    "midpoint_percent": 2.343786,
+    "combined_percent": 2.446021,
+    "worst_setting": {
+      "control": 1,
+      "label": "depth",
+      "value": 805306367
+    }
+  }
+}

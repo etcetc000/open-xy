@@ -1,6 +1,6 @@
 // A player's drawn page (SDK 1.26): the real renderer over host doubles; from SDK 1.28 also a
 // whole-screen one, which has no stock header, and one whose input appends the encoders.
-#include <screen_player_drawing.hpp>
+#include <ScreenPlayerDrawing.hpp>
 #include <cstdio>
 #include <cstdlib>
 #define require(x) do { if (!(x)) { std::fprintf(stderr, "line %d\n", __LINE__); std::abort(); } } while (0)

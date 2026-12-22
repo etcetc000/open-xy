@@ -1,0 +1,9 @@
+int @PREFIX@_release(void* self) {
+    Handle* handle = static_cast<Handle*>(self);
+    // Remembered either way: a note that waits, or whose voice is freed while stock still
+    // renders it, gets its release when it takes a voice (begin).
+    if (Slot* slot = held(handle))
+        @ID@::release(@VOICE_OF_HELD@, shared, slot->owner);
+    handle->released = 1;
+    return 0;
+}

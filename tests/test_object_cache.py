@@ -59,9 +59,25 @@ class Keys(unittest.TestCase):
         self.assertNotEqual(seen.unit(assembler='other-as').key, key)
         with mock.patch.dict(os.environ, {'GCC_EXEC_PREFIX': 'elsewhere'}):
             self.assertNotEqual(seen.unit().key, key)
-        # A header's change, a macro or a path the unit expands: the preprocessor's text differs.
+        # A header's change, a macro or a path the unit expands: the preprocessor's text differs (with no reads kept,
+        # as Reads tells unchanged units apart: Reads below).
         seen.text = b'int unit = 1;\n'
+        for record in (seen.folder / object_cache.READS).rglob('*.json'):
+            record.unlink()
         self.assertNotEqual(seen.unit().key, key)
+
+    def test_verification_preprocesses_despite_recorded_reads(self):
+        seen = Seen(self)
+        key = seen.unit().key
+        calls = []
+        real = seen.run
+        seen.run = lambda command, **options: (calls.append(command), real(command, **options))[1]
+        with mock.patch.object(object_cache.subprocess, 'run', seen.run):
+            self.assertEqual(seen.unit().key, key)
+            self.assertEqual(calls, [])  # its reads gave the key
+            with object_cache.verifying():
+                self.assertEqual(seen.unit().key, key)
+            self.assertEqual(len(calls), 1)
 
     def test_an_unreviewed_compiler_or_a_failed_preprocess_keeps_nothing(self):
         seen = Seen(self)
@@ -111,7 +127,8 @@ class Keys(unittest.TestCase):
         with object_cache.verifying(), self.assertRaisesRegex(ValueError, 'one|One'):
             with object_cache.verifying():
                 pass
-        source = Path(native.__file__).read_text(encoding='utf-8')
+        import inspect
+        source = inspect.getsource(native.verification)
         self.assertIn("object_cache.verifying() as tally:", source)
 
     def test_the_reviewed_compiler_files_are_its_identity(self):
@@ -244,6 +261,150 @@ class WithTheCompiler(unittest.TestCase):
             self.assertNotEqual(changed['unit.o'], fresh['unit.o'])
             self.assertEqual(changed, compiled('changed-fresh', False))
             self.assertEqual(len(list((work / 'cache').glob('*/*/meta.json'))), 2)
+
+    def test_reads_give_the_key_until_an_include_could_change(self):
+        compiler = toolchain()
+        gcc, tools = native.compiler_paths(compiler), tool_paths(compiler / 'bin')
+        with tempfile.TemporaryDirectory() as temporary:
+            work = Path(temporary)
+            source, headers = work / 'src' / 'unit.cpp', work / 'inc'
+            source.parent.mkdir()
+            headers.mkdir()
+            (headers / 'value.hpp').write_text('#define VALUE 3\n', encoding='utf-8')
+            source.write_text('#include "value.hpp"\nint read_value(int x) { return x * VALUE; }\n', encoding='utf-8')
+            for path in (source, headers / 'value.hpp'):  # older than the build: not edited as it ran (Reads.record)
+                os.utime(path, (time.time() - 60, time.time() - 60))
+            real, preprocessed = subprocess.run, []
+
+            def run(command, *arguments, **options):
+                if '-E' in command:
+                    preprocessed.append(command)
+                return real(command, *arguments, **options)
+
+            def compiled(name, cache=True):
+                folder = work / name
+                folder.mkdir()
+                preprocessed.clear()
+                with mock.patch.dict(os.environ, {object_cache.VARIABLE: str(work / 'cache') if cache else ''}), \
+                        mock.patch.object(object_cache.subprocess, 'run', run):
+                    native.compile_cxx(gcc['cxx'], tools['as'], str(source), folder / 'unit.o', [headers])
+                return (folder / 'unit.o').read_bytes(), len(preprocessed)
+
+            first, ran = compiled('first')
+            self.assertEqual(ran, 1)
+            # Nothing it read changed: its key comes from its reads, without the preprocessor.
+            self.assertEqual(compiled('again'), (first, 0))
+            # A header beside the unit now shadows the included one: the folder's names changed, so it preprocesses.
+            (source.parent / 'value.hpp').write_text('#define VALUE 7\n', encoding='utf-8')
+            shadowed, ran = compiled('shadowed')
+            self.assertEqual(ran, 1)
+            self.assertNotEqual(shadowed, first)
+            self.assertEqual(shadowed, compiled('shadowed-fresh', cache=False)[0])
+            # An included header's contents changed.
+            (source.parent / 'value.hpp').write_text('#define VALUE 9\n', encoding='utf-8')
+            changed, ran = compiled('changed')
+            self.assertEqual(ran, 1)
+            self.assertEqual(changed, compiled('changed-fresh', cache=False)[0])
+
+
+class Reads(unittest.TestCase):
+    """A unit's reads (object_cache.Reads): its key while every file it read and every folder an include is looked up in
+    are unchanged; never recorded when a source changed as the preprocessor ran."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.work = Path(temporary.name)
+        (self.work / 'src').mkdir()
+        (self.work / 'inc').mkdir()
+        self.header = self.work / 'inc' / 'a.hpp'
+        self.header.write_text('one', encoding='utf-8')
+        self.reads = lambda: object_cache.Reads(self.work / 'cache', {'flags': []}, self.work / 'src',
+                                                ['-I' + str(self.work / 'inc')])
+        object_cache._names.clear()
+        self.addCleanup(object_cache._names.clear)
+
+    def test_a_recorded_key_comes_back_while_reads_and_names_stand(self):
+        self.reads().record('k', [str(self.header)], time.time() + 5)
+        self.assertEqual(self.reads().key(), 'k')
+        self.header.write_text('two', encoding='utf-8')
+        self.assertIsNone(self.reads().key())
+
+    def test_same_size_edit_within_one_clock_tick_changes_the_key(self):
+        stamp = self.header.stat().st_mtime_ns
+        with mock.patch.object(time, 'time_ns', return_value=stamp):
+            self.reads().record('k', [str(self.header)], time.time() + 5)
+            self.assertEqual(self.reads().key(), 'k')
+            self.header.write_text('two', encoding='utf-8')
+            os.utime(self.header, ns=(stamp, stamp))
+            self.assertIsNone(self.reads().key())
+
+    def test_a_new_file_in_an_include_folder_drops_it(self):
+        self.reads().record('k', [str(self.header)], time.time() + 5)
+        (self.work / 'inc' / 'b.hpp').write_text('', encoding='utf-8')
+        object_cache._names.clear()  # a new process lists the folders again
+        self.assertIsNone(self.reads().key())
+        # The unit's own folder is listed each time, but for the files a compile writes there.
+        self.reads().record('k', [str(self.header)], time.time() + 5)
+        (self.work / 'src' / 'unit.o').write_bytes(b'')
+        self.assertEqual(self.reads().key(), 'k')
+        (self.work / 'src' / 'a.hpp').write_text('', encoding='utf-8')
+        self.assertIsNone(self.reads().key())
+
+    def test_a_source_edited_while_it_was_read_is_not_recorded(self):
+        self.reads().record('k', [str(self.header)], began=os.stat(self.header).st_mtime)
+        self.assertIsNone(self.reads().key())
+
+    def test_observers_hear_the_reads(self):
+        heard = []
+        self.reads().record('k', [str(self.header)], time.time() + 5)
+        with mock.patch.object(object_cache, 'read_observers', [lambda cwd, files: heard.append(files)]):
+            self.reads().key()
+        self.assertEqual(heard, [[os.path.normpath(str(self.header))]])
+
+
+class Known(unittest.TestCase):
+    def test_a_check_known_passed_is_known_until_trimmed(self):
+        with tempfile.TemporaryDirectory() as cache, mock.patch.dict(os.environ, {object_cache.VARIABLE: cache}):
+            self.assertFalse(object_cache.known('check', 'a'))
+            object_cache.learn('check', 'a')
+            self.assertTrue(object_cache.known('check', 'a'))
+            self.assertFalse(object_cache.known('check', 'b'))
+            object_cache.trim(cache, max_age=0, now=time.time() + 10)
+            self.assertFalse(object_cache.known('check', 'a'))
+        with mock.patch.dict(os.environ, {object_cache.VARIABLE: ''}):
+            object_cache.learn('check', 'a')
+            self.assertFalse(object_cache.known('check', 'a'))
+
+
+class Remembered(unittest.TestCase):
+    def test_a_result_is_kept_by_its_facts_and_files(self):
+        with tempfile.TemporaryDirectory() as cache, tempfile.TemporaryDirectory() as folder, \
+                mock.patch.dict(os.environ, {object_cache.VARIABLE: cache}):
+            (Path(folder) / 'in').write_text('one', encoding='utf-8')
+            calls = []
+
+            def compute():
+                calls.append(1)
+                return {'plan': (1, 2), 'calls': len(calls)}
+            first = object_cache.remembered({'kind': 'x'}, folder, ['in'], compute)
+            self.assertEqual(object_cache.remembered({'kind': 'x'}, folder, ['in'], compute), first)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(first['plan'], (1, 2))  # pickled: tuples stay tuples
+            object_cache.remembered({'kind': 'y'}, folder, ['in'], compute)
+            (Path(folder) / 'in').write_text('two', encoding='utf-8')
+            object_cache.remembered({'kind': 'x'}, folder, ['in'], compute)
+            self.assertEqual(len(calls), 3)
+            # A damaged result is computed again.
+            for result in Path(cache).rglob(object_cache.RESULT):
+                result.write_bytes(b'damaged')
+            object_cache.remembered({'kind': 'x'}, folder, ['in'], compute)
+            self.assertEqual(len(calls), 4)
+            # A kept result that no longer stands is computed again and replaces it.
+            stands = lambda kept: kept['calls'] != 4
+            self.assertEqual(object_cache.remembered({'kind': 'x'}, folder, ['in'], compute, stands)['calls'], 5)
+            self.assertEqual(object_cache.remembered({'kind': 'x'}, folder, ['in'], compute, stands)['calls'], 5)
+            self.assertEqual(len(calls), 5)
 
 
 if __name__ == '__main__':
