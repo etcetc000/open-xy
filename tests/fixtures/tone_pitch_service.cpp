@@ -1,9 +1,9 @@
-// Execute the tone pitch service (tone_pitch.cpp, linked with the tone_pitch service) with
+// Execute the tone pitch service (TonePitch.cpp, linked with the tone_pitch service) with
 // stock's calls replaced by models, as a player declaring resources.tonePitch compiles it
-// (OPXY_PLAYER_TONE_PITCH). The test puts its own stock.hpp first on the include path.
+// (OPXY_PLAYER_TONE_PITCH). The test puts its own Stock.hpp first on the include path.
 //
-// GUI: a press's and an update's plan stored as players.cpp stores them (play_plan and
-// update_plan below run player_plans.hpp's player_store, as players.cpp does), each new
+// GUI: a press's and an update's plan stored as Players.cpp stores them (play_plan and
+// update_plan below run PlayerPlans.hpp's player_store, as Players.cpp does), each new
 // tone's offset kept in its record's spare byte (Replace, Add keeping a tone already there,
 // Add re-arming a parked tone); stock's step modelled as Maestro's (8d57d8cc calling
 // 8d57d5e8 per record: each tone whose delay is 0 starts through note start, then every
@@ -134,7 +134,7 @@ i8 offset_of(u32 root, u32 pitch) {
 }
 }
 
-// players.cpp's play_plan and update_plan, as it defines them.
+// Players.cpp's play_plan and update_plan, as it defines them.
 namespace opxy { namespace platform {
 void play_plan(void* self, u32 root, const player::Plan& plan) {
     if (!plan.count) return;

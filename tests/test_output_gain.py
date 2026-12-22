@@ -1,6 +1,7 @@
 """A machine's output gain (SDK 1.47, resources.outputGainDb): the level stock gives each voice after
 its render, answered by the SDK's own method in place of stock's. The declaration's range and SDK,
 the word the adapter returns, and an unchanged adapter for every machine that declares none."""
+from tooling import platform_files
 import copy
 import json
 import shutil
@@ -92,7 +93,7 @@ class OutputGain(unittest.TestCase):
     def test_templates_keep_the_old_text(self):
         # Substituting the no-gain values gives back each template's text from before the option.
         for template in ('voice.cpp.in', 'drum_voice.cpp.in', 'sample_voice.cpp.in'):
-            text = (adapters.TEMPLATES / template).read_text(encoding='utf-8')
+            text = (adapters.TEMPLATES / platform_files.relative(template)).read_text(encoding='utf-8')
             self.assertEqual(text.count('@LEVEL_METHOD@'), 1, template)
             self.assertEqual(text.count('@LEVEL_FUNCTION@'), 1, template)
             self.assertIn('    @LEVEL_METHOD@\n};', text, template)

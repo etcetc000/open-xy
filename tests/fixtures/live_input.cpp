@@ -1,6 +1,6 @@
-#include <live_input_menu.cpp>
-#include <live_input_stock.cpp>
-#include <aux_menu.cpp>
+#include <LiveInputMenu.cpp>
+#include <LiveInputStock.cpp>
+#include <AuxMenu.cpp>
 #include <cstring>
 
 #define CHECK(value) do { if (!(value)) return __LINE__; } while (false)

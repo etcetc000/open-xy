@@ -545,7 +545,9 @@ def unmet(kit, requires):
 
 def listed(m):
     """One machine as the listing shows it before unlocking."""
-    row = dict(id=m['id'], name=text(m['name'], TEXT_LIMITS['name'], 'machine name'), kind=m['kind'],
+    # The public listing carries the role. The sealed payload keeps the native record kind.
+    kind = 'controller' if m['kind'] == 'synth' and 'auxTrack' in m.get('features', ()) else m['kind']
+    row = dict(id=m['id'], name=text(m['name'], TEXT_LIMITS['name'], 'machine name'), kind=kind,
                description=text(m['description'], TEXT_LIMITS['description'], 'machine description', empty=True))
     if 'title' in m:
         row['title'] = text(m['title'], TEXT_LIMITS['machine_title'], 'machine title')
@@ -693,6 +695,10 @@ def differences(a, b, path=''):
 def carve(site, combined):
     """The payload a bundle carries: what the combined kit has beyond the site kit, for the machines it adds after
     the site's. Refused unless splice(site, payload) is the combined kit (IGNORED_KEYS and UNSIGNED_KEYS aside)."""
+    for kit in (site, combined):
+        require('platformExtensions' not in kit and
+                all('platformExtensions' not in item for item in (*kit['machines'], *kit.get('extensions', []))),
+                'Local platform extensions cannot be sealed in a site bundle')
     count = len(site['machines'])
     ids = [m['id'] for m in combined['machines'][count:]]
     require(ids, 'The combined kit adds no machines to the site kit')

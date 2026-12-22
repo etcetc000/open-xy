@@ -1,0 +1,12 @@
+const bool kSettles = @SETTLES@;
+static bool idle_asked;
+// The idle cut's own symbols (IdleCut.cpp), reached only by a machine whose engine
+// settles: the others reference nothing.
+template <bool On> struct IdleLinks {
+    static opxy::i32 floor() { return 0; }
+    static bool add(const void*, int (*)(void*)) { return true; }
+};
+template <> struct IdleLinks<true> {
+    static opxy::i32 floor() { return sdk_idle_floor(); }
+    static bool add(const void* methods, int (*settled)(void*)) { return sdk_idle_register(methods, settled); }
+};

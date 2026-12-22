@@ -1,5 +1,5 @@
 // Host boundary double for players' project state (SDK 1.41): the real companion writer and
-// reader (project_companion.cpp) and the real player_project service (player_project.cpp),
+// reader (ProjectCompanion.cpp) and the real player_project service (PlayerProject.cpp),
 // stock's newlib file calls on host stdio, stock's save and deserialize as known bytes, and
 // three players: alpha and gamma keep their state with the project, beta does not.
 //
@@ -40,12 +40,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <utility>
-#include <project_companion.cpp>
+#include <ProjectCompanion.cpp>
 #include "project_master.hpp"
-// The sequencer's turn in the middle of the save's copy (player_project.cpp copy_state).
+// The sequencer's turn in the middle of the save's copy (PlayerProject.cpp copy_state).
 void preempt(unsigned point);
 #define OPXY_PLAYER_PROJECT_POINT(n) preempt(n)
-#include <player_project.cpp>
+#include <PlayerProject.cpp>
 #ifdef FIXTURE_ALPHA_ROOM
 // alpha's adapter's buffers for its big room (player_object.cpp.in, OPXY_PLAYER_PROJECT_ROOM).
 alignas(4) opxy::u8 alpha_project_room[opxy::player::project_room_bytes(FIXTURE_ALPHA_ROOM)];
@@ -68,7 +68,7 @@ opxy::u8* alpha_state_extra_bank(opxy::u32 index) {
 extern "C" opxy::u32 sdk_project_kept(void*) { return 0; }
 extern "C" void sdk_project_loaded(const char*) {}
 // With FIXTURE_LOCKS (the worst mode), open-xy.locks at its most: the step-lock pool's whole
-// saved form (lock_pool.hpp kSavedBytes, 24 KiB), as lock_handles.cpp writes it, given its budget.
+// saved form (LockPool.hpp kSavedBytes, 24 KiB), as LockHandles.cpp writes it, given its budget.
 #ifdef FIXTURE_LOCKS
 const char kLocksOpen[] = "    \"open-xy.locks\": {\n      \"pool\": \"";
 const char kLocksClose[] = "\",\n      \"version\": 1\n    },\n";
@@ -77,7 +77,7 @@ const opxy::u32 kLocksSection = (sizeof kLocksOpen - 1) + (sizeof kLocksClose - 
 opxy::u32 locks_written, locks_read, locks_valid = 2;
 bool no_locks;  // the worst mode's "small" and "grow": projects without step locks
 extern "C" opxy::u32 sdk_project_locks_size(void*, opxy::u32 budget) {
-    locks_written = !no_locks && budget >= kLocksSection ? kLocksSection : 0;  // whole, or (as lock_handles.cpp) less
+    locks_written = !no_locks && budget >= kLocksSection ? kLocksSection : 0;  // whole, or (as LockHandles.cpp) less
     return locks_written;
 }
 extern "C" void sdk_project_locks_write(void* file) {
@@ -171,10 +171,10 @@ u32 stock_deserialize(void*, const char*) { return 1; }
 // count its save answers and whose bytes from 4 on are what it saves.
 const void* tables[4][16];
 const void* const* live[opxy::platform::kTracks];
-// Each track's 64 KiB slot, State at 0x800 and the lifecycle words at 0x1080, as players.cpp lays it out.
+// Each track's 64 KiB slot, State at 0x800 and the lifecycle words at 0x1080, as Players.cpp lays it out.
 alignas(16) u8 slots[opxy::platform::kTracks][0x10000];
 u8* state_of(u32 track) { return slots[track] + 0x800; }
-// Kept copies of other players, as player_lifecycle.cpp lays them out in the slot.
+// Kept copies of other players, as PlayerLifecycle.cpp lays them out in the slot.
 u32 kept_bits[opxy::platform::kTracks], kept_word_bits[opxy::platform::kTracks];
 const u32 kKeptOffset = 0x1100,
           kKeptStride = (opxy::player::state_bytes + sizeof(opxy::platform::PlayerInput) + 32 + 15) & ~15u;
@@ -218,7 +218,7 @@ u32 save_alpha(const void* state, u8* out, u32 capacity) {
 #else
 u32 save_alpha(const void* state, u8* out, u32 capacity) { return save(state, out, capacity); }
 #endif
-// alpha's calls, with its buffers and banks when compiled with them (players.hpp PlayerSavedMore).
+// alpha's calls, with its buffers and banks when compiled with them (Players.hpp PlayerSavedMore).
 const opxy::platform::PlayerSavedMore alpha_more = {{"alpha", save_alpha, load_alpha}, FIXTURE_ALPHA_BUFFERS, FIXTURE_ALPHA_BANKS};
 const opxy::platform::PlayerSaved& alpha_saved = alpha_more.saved;
 // The worst mode's "grow": after gamma's first save (the companion measuring its kept copies),
@@ -350,7 +350,7 @@ void preempt(unsigned point) {
     if (sequencer_action == kChange) {
         change(0, sequenced);
     } else if (sequencer_action == kRebuild) {
-        // The same player built again on the slot (player_lifecycle.cpp sdk_life_build): the
+        // The same player built again on the slot (PlayerLifecycle.cpp sdk_life_build): the
         // bracket around stock's factory, which here writes over the whole slot, count too.
         const u32 base = opxy::platform::player_rebuild_begin(slots[0]);
         std::memset(slots[0], 0, sizeof slots[0]);

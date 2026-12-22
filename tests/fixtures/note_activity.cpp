@@ -2,7 +2,7 @@
 // frame-to-frame event contract. No oscillator or machine behavior is tested.
 #include <cstdio>
 #include <cstdlib>
-#include <note_activity.cpp>
+#include <NoteActivity.cpp>
 
 namespace {
 unsigned char gates[16 * 128];

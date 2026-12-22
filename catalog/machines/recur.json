@@ -1,0 +1,21 @@
+{
+  "id": "recur",
+  "kind": "sample",
+  "maintainer": "mmockett",
+  "status": "published",
+  "repository": "https://github.com/mmockett/OP-XY-Nonagon",
+  "tag": "v0.9.0",
+  "commit": "aca55181a3230c1d0d58510dfb87ff505f53a264",
+  "path": "recur",
+  "keywords": [
+    "experimental",
+    "percussion"
+  ],
+  "cpu": {
+    "benchmark": "opxy-sample-callback-v1",
+    "commit": "809d3ca74fae24f504fdcc063f61e2d3bb323146",
+    "firmware_sha256": "b0d8783ad5e6905f8745b46ad114e511dbd20032f8448427396a5376bbd92f4c",
+    "runs": 3,
+    "block_percent": 1.228351
+  }
+}

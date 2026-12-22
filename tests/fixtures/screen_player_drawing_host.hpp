@@ -1,5 +1,5 @@
 // Host doubles for the stock objects around a player's drawn page; the real
-// renderer (screen_player_drawing.hpp) is included. Copied in place of each
+// renderer (ScreenPlayerDrawing.hpp) is included. Copied in place of each
 // header it includes, so it guards itself.
 #ifndef SCREEN_PLAYER_DRAWING_HOST
 #define SCREEN_PLAYER_DRAWING_HOST

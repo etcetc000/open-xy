@@ -16,11 +16,13 @@ device than here, and pipeline stalls add cycles to instructions.
 """
 import os
 from pathlib import Path
+from . import local_platform
 import subprocess
 
 from .definitions import shift_field, shift_q31, shift_words, synth_shift
 from .formats import require
 from .pipeline import NO_WINDOW, ROOT
+from .language import PORTABLE_STD
 
 GUIDE = 'docs/api.md#cpu'
 # Estimated Blackfin instructions per 64-sample block: the cost to aim under, and
@@ -159,7 +161,7 @@ def reference_cost(host_cxx, scratch):
         folder.mkdir(parents=True, exist_ok=True)
         (folder / 'reference.cpp').write_text(REFERENCE, encoding='utf-8')
         binary = folder / ('reference.exe' if os.name == 'nt' else 'reference')
-        result = subprocess.run([host_cxx, '-std=c++11', '-O2', '-I' + str(ROOT / 'sdk/include'),
+        result = subprocess.run([host_cxx, PORTABLE_STD, '-O2', '-I' + str(ROOT / 'sdk/include'),
                                  str(folder / 'reference.cpp'), '-o', str(binary)],
                                 capture_output=True, text=True, timeout=600, creationflags=NO_WINDOW)
         require(result.returncode == 0, 'The CPU reference does not compile:\n' + result.stdout + result.stderr)
@@ -212,9 +214,10 @@ def block_cost(m, host_cxx, scratch):
         audio_storage = (f'    static volatile opxy::u32 audio_words[{audio}] = {{}}, audio_handshake[3] = {{}};\n'
                          f'    const opxy::AudioContext audio_context(14, audio_words, {audio}, {handshake});\n')
     else:
-        audio_storage = ('    static opxy::HostTelemetryBank<%s> audio;\n'
-                         '    const opxy::AudioContext audio_context = audio.context(0);\n' % contract) if audio else ''
-    audio_argument = ', audio_context' if audio else ''
+        audio_storage = f'    static opxy::HostTelemetryBank<{contract}> audio;\n' if audio else ''
+    audio_argument = ''
+    if audio:
+        audio_argument = ', audio_context' if m.kind == 'effect' else ', audio.context(0, b, true)'
     positions = [sweep(p) for p in parameters]
     counts = [len(values) for values in positions] + [0] * (8 - len(positions))
     # A synth's Shift row (SDK 1.13) renders as parameters 8..15, swept as the device
@@ -241,8 +244,12 @@ def block_cost(m, host_cxx, scratch):
     folder.mkdir(parents=True, exist_ok=True)
     (folder / 'bench.cpp').write_text(source, encoding='utf-8')
     binary = folder / ('bench.exe' if os.name == 'nt' else 'bench')
-    includes = [ROOT / 'sdk/include', m.root, *(m.root / extra for extra in m.includes)]
-    command = [host_cxx, '-std=c++11', '-O2', *('-I' + str(path) for path in includes),
+    from .parameters import paths
+    includes = [ROOT / 'sdk/include', *local_platform.headers(m.root), *paths(folder, m.definition, m.kind), m.root, *(m.root / extra for extra in m.includes)]
+    from . import machine_modules
+    from .native import own_unit_defines
+    command = [host_cxx, PORTABLE_STD, '-O2', *own_unit_defines(m), *('-I' + str(path) for path in includes),
+               *map(str, machine_modules.sources(m)),
                str(folder / 'bench.cpp'), *(str(m.root / s) for s in m.sources), '-o', str(binary)]
     result = subprocess.run(command, capture_output=True, text=True, timeout=600, creationflags=NO_WINDOW)
     require(result.returncode == 0, f'{m.id}: the CPU estimate does not compile:\n{result.stdout}{result.stderr}')

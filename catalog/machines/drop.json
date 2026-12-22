@@ -1,0 +1,29 @@
+{
+  "id": "drop",
+  "kind": "synth",
+  "maintainer": "mmockett",
+  "status": "published",
+  "repository": "https://github.com/mmockett/OP-XY-Nonagon",
+  "tag": "v0.10.0",
+  "commit": "be646ec42674da7bd8ad1721edb82d2cb93e111e",
+  "path": "drop",
+  "keywords": [
+    "experimental",
+    "physical"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "be646ec42674da7bd8ad1721edb82d2cb93e111e",
+    "firmware_sha256": "bbe061b4525b36bbee79acd17b0e5bcd292a8fc6887093a6e89f84643ba477dd",
+    "runs": 3,
+    "block_percent": 5.597009,
+    "peak_percent": 6.384375,
+    "midpoint_percent": 2.55436,
+    "combined_percent": 1.823453,
+    "worst_setting": {
+      "control": 7,
+      "label": "Crackle",
+      "value": 2147483647
+    }
+  }
+}
