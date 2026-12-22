@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {allocatedOrRefused} from '../tools/browser_link_reference.mjs';
 import {KIT_KEYS, kitChoices, kitGroup, kitHeader, kitKey, kitMix, kitModel, kitSelectedKey, kitWord} from '../builder/core.mjs';
-import {l2Lookup, recoveryLooks, RECOVERABLE_LOOK_OWNERS} from '../builder/core.mjs';
+import {l2Lookup, recoveryLooks, recoverySteps, RECOVERABLE_LOOK_OWNERS} from '../builder/core.mjs';
 import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineNews, NEWS_LIMIT, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, bundleSelection, reservationName, offeredMachines, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, LAYOUT_STEP, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, hookSymbol, machineTitle, machineLabel, audioSections, graphicsKit} from '../builder/core.mjs';
 
 // Tiny authored ELF fixture, independent of firmware and toolchains: one global per name in
@@ -1541,6 +1541,18 @@ function audioFixture() {
   k.objects = [cold, render];
   return k;
 }
+
+test('recovery considers a hot link even when the placement step left out the move', () => {
+  const kit = audioFixture();
+  kit.extensions = [{id: 'cpu', claims: [], actions: [], linked: false, capabilities: ['hot_code']}];
+  kit.hotCode = {};
+  assert.deepEqual(recoverySteps(kit, ['cpu'], false), [{hot_code: 0}, {hot_code: 1}]);
+  assert.deepEqual(recoverySteps(kit, ['cpu'], true), [{hot_code: 1}]);
+  assert.deepEqual(recoverySteps(kit, [], false), [{}]);
+  assert.deepEqual(recoverySteps(kit, [], true), []);
+  delete kit.hotCode;
+  assert.deepEqual(recoverySteps(kit, ['cpu'], false), [{}]);
+});
 
 test('with hot code and on-chip L2 both on, the audio code is placed first and the loader finalizes from that link', () => {
   const k = audioFixture();

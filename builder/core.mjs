@@ -2139,6 +2139,14 @@ export function stepSettings(kit, extensionIds, settings = {}) {
   return carries ? {hot_code: chosenSettings(kit, {extensions: extensionIds}, settings).hot_code ?? 0} : {};
 }
 
+// A placement record proves the step ran. Without one, try the legacy off setting first.
+// hotCodeStep can leave a move out for safety after the linker has already reordered the audio code.
+// These are candidates only. Recovery must reproduce the entire original image.
+export function recoverySteps(kit, extensions, stepped) {
+  if (stepSettings(kit, extensions).hot_code === undefined) return stepped ? [] : [{}];
+  return stepped ? [{hot_code: 1}] : [{hot_code: 0}, {hot_code: 1}];
+}
+
 export async function recoverFirmware(kit, input, layout = null) {
   // Whether a selection tried had more design machines than recoveryLooks mixes (only all and none tried).
   let unmixed = false;
@@ -2216,15 +2224,14 @@ export async function recoverFirmware(kit, input, layout = null) {
       return false;
     };
     const rebuildsAs = async (built, selected, extensions) => {
-      // Nor a step capability's: hot_code is 1 when the step was undone above, else 0, wherever the kit offers it.
-      const steps = stepSettings(built, extensions).hot_code === undefined ? {} : {hot_code: stepped ? 1 : 0};
-      if (stepped && steps.hot_code === undefined) return false;
-      for (const units of carriedUnits(built, extensions).reduce((all, c) => all.flatMap(chosen =>
-        Object.keys(built.unitSources[c]).map(value => ({...chosen, [c]: Number(value)}))), [{}])) {
+      const steps = recoverySteps(built, extensions, stepped);
+      const choices = carriedUnits(built, extensions).reduce((all, c) => all.flatMap(chosen =>
+        Object.keys(built.unitSources[c]).map(value => ({...chosen, [c]: Number(value)}))), [{}]);
+      for (const step of steps) for (const units of choices) {
         // A selection that does not fit is not this build, so the exhaustive search
         // below goes on; any other link or patch error is a real defect and reported.
         // The link takes the image's switch settings too (l2_loader at 1 links its units and records).
-        const chosen = {...settings, ...units, ...steps};
+        const chosen = {...settings, ...units, ...step};
         let linked;
         try { linked = linkKit(built, selected, layout, extensions, chosen); }
         catch (error) { if (error.capacity === true) continue; throw error; }
