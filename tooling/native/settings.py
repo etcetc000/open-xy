@@ -2,8 +2,8 @@
 import sys
 from pathlib import Path
 from .. import (
-    audio_telemetry, data_moves, extensions, hot_code, knowledge, l2_loader, load_governor, release_floor,
-    rom_float, runtime, stock_limits, stock_tables
+    audio_telemetry, data_moves, extensions, hot_code, knowledge, l2_loader, load_governor, odd_meter,
+    release_floor, rom_float, runtime, stock_limits, stock_tables
 )
 from ..firmware import active_services, patch_active
 from ..formats import require
@@ -108,6 +108,7 @@ def configuration(entries=None, layout=None, memory=STANDARD, late=False):
     stock_limits.check_profile(profile)
     release_floor.check_profile(profile, document(ROOT / extensions.PROFILE)['capabilities'])
     load_governor.check_profile(profile, document(ROOT / extensions.PROFILE)['capabilities'])
+    odd_meter.check_profile(profile, document(ROOT / extensions.PROFILE)['capabilities'])
     data_moves.check_profile(profile)
     l2_loader.check_profile(profile)
     extensions.check_profile(profile)

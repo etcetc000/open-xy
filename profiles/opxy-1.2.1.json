@@ -420,6 +420,9 @@
     ],
     "l2_data": [
       "l2_data"
+    ],
+    "odd_meter": [
+      "odd_meter"
     ]
   },
   "patches": [
@@ -5686,6 +5689,96 @@
       "symbol": "sdk_tone_pitch",
       "call": true,
       "service": "tone_voices"
+    },
+    {
+      "kind": "hook",
+      "address": "0x8d5ab800",
+      "file_offset": "0x1e2a58",
+      "length": 6,
+      "before": "083200e80300",
+      "symbol": "sdk_odd_meter_clock",
+      "call": false,
+      "service": "odd_meter"
+    },
+    {
+      "kind": "hook",
+      "address": "0x8d5ab82c",
+      "file_offset": "0x1e2a84",
+      "length": 6,
+      "before": "00e805001030",
+      "symbol": "sdk_odd_meter_advance",
+      "call": false,
+      "service": "odd_meter"
+    },
+    {
+      "kind": "hook",
+      "address": "0x8d5ac630",
+      "file_offset": "0x1e3888",
+      "length": 4,
+      "before": "fee390d2",
+      "symbol": "sdk_odd_meter_scale",
+      "call": true,
+      "service": "odd_meter"
+    },
+    {
+      "kind": "hook",
+      "address": "0x8d592f8c",
+      "file_offset": "0x1ca1e8",
+      "length": 4,
+      "before": "ffe3e29d",
+      "symbol": "sdk_odd_meter_scale",
+      "call": true,
+      "service": "odd_meter"
+    },
+    {
+      "kind": "hook",
+      "address": "0x11a0ac16",
+      "file_offset": "0xe2a6",
+      "length": 8,
+      "before": "00de588d506b0000",
+      "symbol": "sdk_odd_meter_scale",
+      "call": true,
+      "service": "odd_meter"
+    },
+    {
+      "kind": "hook",
+      "address": "0x11a0ada0",
+      "file_offset": "0xe430",
+      "length": 8,
+      "before": "00de588d506b0000",
+      "symbol": "sdk_odd_meter_scale",
+      "call": true,
+      "service": "odd_meter"
+    },
+    {
+      "kind": "hook",
+      "address": "0x11a0af46",
+      "file_offset": "0xe5d6",
+      "length": 8,
+      "before": "00de588d506b0000",
+      "symbol": "sdk_odd_meter_scale",
+      "call": true,
+      "service": "odd_meter"
+    },
+    {
+      "kind": "hook",
+      "address": "0x11a0b05e",
+      "file_offset": "0xe6ee",
+      "length": 8,
+      "before": "00de588d506b0000",
+      "symbol": "sdk_odd_meter_scale",
+      "call": true,
+      "service": "odd_meter"
+    },
+    {
+      "kind": "hook",
+      "address": "0x11a0a770",
+      "file_offset": "0xde00",
+      "length": 8,
+      "before": "00de588d14600000",
+      "symbol": "sdk_odd_meter_record",
+      "call": true,
+      "service": "odd_meter"
     }
   ],
   "compiler": "bfin-elf-gcc 8.0.0 (deanm1278/blackfin-plus-gnu e4408a1) + toolchain/gcc patches",

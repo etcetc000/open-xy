@@ -44,7 +44,8 @@ DOMAINS = {
         'PlayerGlobal.cpp',
     ),
     'player': (
-        'NoteActivity.cpp', 'NoteActivity.hpp', 'NoteContainer.hpp', 'PlayerActivity.hpp',
+        'NoteActivity.cpp', 'NoteActivity.hpp', 'NoteContainer.hpp', 'OddMeter.cpp', 'OddMeter.hpp',
+        'PlayerActivity.hpp',
         'PlayerButtons.cpp', 'PlayerControls.hpp', 'player_drawing.cpp.in',
         'PlayerHandoffs.hpp', 'player_hooks.s',
         'PlayerLifetimes.hpp', 'player_object.cpp.in', 'player_page.cpp.in',
