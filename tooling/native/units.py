@@ -369,7 +369,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'telemetry_protocol', 'telemetry_native', 'telemetry_hooks', 'telemetry_registry', 'device_identity',
              'device_identity_hooks', 'sample_studio_host', 'sample_studio_hooks', 'sample_studio_audio', 'master_bus',
              'track_instrument', 'track_instrument_hooks', 'player_lifecycle', 'player_lifecycle_hooks', 'player_buttons', 'player_project', 'player_loops', 'player_global',
-             'player_source_hooks', 'tone_pitch', 'tone_pitch_hooks', 'tone_voices', 'tone_voices_hooks',
+             'player_source_hooks', 'tone_pitch', 'tone_pitch_hooks', 'tone_voices', 'tone_voices_hooks', 'odd_meter',
              rom_float.UNIT, 'l2_loader', 'l2_loader_hooks')
 # SDK units that exist only for a profile service, linked when a machine needs it.
 UNIT_SERVICES = dict.fromkeys(('sample_machines', 'sample_hooks', 'sample_callbacks', 'sample_cache',
@@ -421,6 +421,10 @@ UNIT_SERVICES.update(dict.fromkeys(('player_lifecycle', 'player_lifecycle_hooks'
 # A note player's Shift buttons (SDK 1.39, PlayerButtons.cpp): the queued key dispatch's entry,
 # only with a player declaring shiftButtons.
 UNIT_SERVICES['player_buttons'] = 'player_buttons'
+# Drop steps in odd meter (OddMeter.cpp): playback note filter, position jump over dropped
+# steps and the default eighth-note scale for 5/4 and 12/8. Only a build with the odd_meter
+# capability links it.
+UNIT_SERVICES['odd_meter'] = 'odd_meter'
 # Players' project state (SDK 1.41, PlayerProject.cpp): what each track's player keeps in the
 # companion's open-xy.players, only with a player declaring projectState.
 UNIT_SERVICES['player_project'] = 'player_project'
