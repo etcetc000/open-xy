@@ -1,7 +1,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <drum_trigger.cpp>
+#include <DrumTrigger.cpp>
 
 using namespace opxy;
 using namespace opxy::platform;

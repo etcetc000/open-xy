@@ -1,14 +1,18 @@
 # Project companions
 
+A player must declare its [lifecycle and project state](player-lifecycle.md)
+before relying on companion storage. Test loading projects saved before the
+player was installed and keep the saved parameter order stable.
+
 Projects save each track's machine by engine, effect and page number, and those
-numbers come from the [layout](api.md#identity) of the firmware that saved them.
+numbers come from the [layout](rules.md#identity) of the firmware that saved them.
 A **companion** is a small JSON file beside the project, recording what those
 numbers meant by machine ID, so firmware with another layout, or another
 user's firmware, can open the project with the right machines. Sections let
 other firmware features keep their own data in the same file.
 
 Open-XY firmware writes a companion after every project save, listing its
-machines and what its [track control](api.md#track-control) machines keep with
+machines and what its [track control](machines/track-control.md#track-control) machines keep with
 the project, and reads it whenever it opens a project, the workspace at startup
 included ([firmware](abi-1.2.1.md#project-companions)).
 [`tooling/projects.py`](../tooling/projects.py) is the reference reader and
@@ -156,7 +160,7 @@ otherwise.
 
 `aux` holds, by track index (`"11"` for track 12) and then by pattern index
 (`"0"` to `"15"`), the stock role's eight controls kept aside for each pattern
-a machine [took over](api.md#aux-tracks), as base64 of eight little-endian
+a machine [took over](machines/track-control.md#aux-tracks), as base64 of eight little-endian
 32-bit words. The project itself holds which machine each pattern runs, in its
 engine number. After a load, a pattern whose machine the firmware lacks is the
 stock role again and gets those controls back. Early test builds of aux tracks wrote one entry per
@@ -187,9 +191,9 @@ sized before `open-xy.control`, which gets the room it leaves.
 
 Version 1. `tracks` holds, by instrument track index (`"0"` to `"7"`), what the
 note player on that track kept with the project
-([projectState](api.md#a-players-project-state-sdk-141)): `player`, its machine
+([projectState](machines/player.md#a-players-project-state)): `player`, its machine
 ID, and `state`, its bytes as base64, 1 to 1024 of them (or 1 to the room a player
-declares, [up to 4096](api.md#more-room)). Only the player's own code knows what
+declares, [up to 4096](machines/player.md#more-room)). Only the player's own code knows what
 they mean.
 
 ```json

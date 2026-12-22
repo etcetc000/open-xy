@@ -1,0 +1,4 @@
+opxy::u32 @PREFIX@_drum_edit_model(opxy::u32, opxy::u32, opxy::u32, opxy::i32, opxy::u32) __asm__("@PREFIX@_drum_edit_model");
+opxy::u32 @PREFIX@_drum_edit_model(opxy::u32 model, opxy::u32 slot, opxy::u32 value, opxy::i32 delta, opxy::u32 speed) {
+    return @ID@::edit_model_parameter(model, slot, value, delta, speed);
+}

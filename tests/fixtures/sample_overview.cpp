@@ -2,7 +2,7 @@
 // asks and copies, only the worker reads PCM, borrowed and released through the
 // cache; and the copy follows the sample through replacement, eviction and reload.
 extern "C" void host_barrier();
-#include <sample_overview.cpp>
+#include <SampleOverview.cpp>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>

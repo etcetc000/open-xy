@@ -1,0 +1,13 @@
+{
+  "id": "scales",
+  "kind": "player",
+  "maintainer": "MartinfraDD",
+  "status": "published",
+  "repository": "https://github.com/MartinfraDD/scales",
+  "tag": "v1.1.0",
+  "commit": "47986121f401f7c95722626f5eae591918002d92",
+  "path": ".",
+  "keywords": [
+    "chord"
+  ]
+}

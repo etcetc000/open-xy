@@ -30,6 +30,107 @@ def document(*entries):
     return {'schema': 1, 'machines': list(entries)}
 
 
+class EntryFiles(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.folder = self.root / 'catalog/machines'
+        self.folder.mkdir(parents=True)
+        self.snapshot = self.folder.parent / 'initial-order.json'
+        self.snapshot.write_text('{"machines": ["probe"]}', encoding='utf-8')
+        self.add_entry('probe')
+
+    def add_entry(self, name):
+        entry = dict(PUBLISHED, id=name)
+        (self.folder / (name + '.json')).write_text(json.dumps(entry), encoding='utf-8')
+
+    def git(self, *args):
+        return catalog.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', '-c', 'commit.gpgsign=false',
+                           *args, cwd=self.root).strip()
+
+    def commit(self, msg):
+        self.git('add', 'catalog')
+        self.git('commit', '-q', '-m', msg)
+
+    def test_independent_submissions_merge_and_compare_with_both_catalog_formats(self):
+        self.git('init', '-q', '-b', 'base')
+        legacy = self.folder.with_suffix('.json')
+        legacy.write_text(json.dumps(document(PUBLISHED)), encoding='utf-8')
+        self.git('add', 'catalog/machines.json')
+        self.git('commit', '-q', '-m', 'legacy')
+        legacy.unlink()
+        self.commit('split')
+        self.git('checkout', '-q', '-b', 'left')
+        self.add_entry('beta')
+        self.commit('beta')
+        self.git('checkout', '-q', '-b', 'right', 'base')
+        self.add_entry('alpha')
+        self.commit('alpha')
+        self.git('merge', '-q', '--no-edit', 'left')
+        merged = catalog.load(self.folder)
+        self.assertEqual([e['id'] for e in merged], ['probe', 'alpha', 'beta'])
+        with mock.patch.object(catalog, 'ROOT', self.root):
+            def previous(ref):
+                return catalog.base_entries(ref, 'machines', self.folder)
+            self.assertEqual(previous('base^'), [PUBLISHED])
+            self.assertEqual(previous('base'), [PUBLISHED])
+            self.assertCountEqual(previous('HEAD'), merged)
+            self.assertCountEqual(previous('left'), [PUBLISHED, dict(PUBLISHED, id='beta')])
+
+    def test_refuse_mismatched_names_and_unexpected_files(self):
+        for name in ('other.json', 'probe.txt', 'Probe.json'):
+            if name == 'Probe.json' and (self.folder / name).exists():
+                continue  # A case-insensitive host cannot create both spellings.
+            file = self.folder / name
+            file.write_text(json.dumps(PUBLISHED), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'filename|JSON file'):
+                catalog.load(self.folder)
+            file.unlink()
+
+    def test_ignore_only_regular_desktop_metadata(self):
+        for name in ('.DS_Store', 'Thumbs.db'):
+            file = self.folder / name
+            file.write_bytes(b'not JSON')
+            self.assertEqual(catalog.load(self.folder), [PUBLISHED])
+            file.unlink()
+            file.mkdir()
+            with self.assertRaisesRegex(ValueError, 'regular catalog file'):
+                catalog.load(self.folder)
+            file.rmdir()
+
+    def test_reject_windows_device_names_on_every_host(self):
+        # Check the parser directly. Never open a device on Windows.
+        for kind in ('extension', 'synth'):
+            for name in ('con', 'aux', 'prn', 'nul', 'com1', 'lpt9'):
+                entry = dict(id=name, kind=kind, maintainer='someone', status='reserved')
+                with self.subTest(kind=kind, name=name), self.assertRaisesRegex(ValueError, 'Windows reserves'):
+                    catalog._entry(name + '.json', json.dumps(entry))
+        self.add_entry('aux_control')
+        self.assertEqual(catalog.load(self.folder)[-1]['id'], 'aux_control')
+
+    def test_no_silent_reordering_or_ignored_combined_file(self):
+        legacy = self.folder.with_suffix('.json')
+        legacy.write_text(json.dumps(document(PUBLISHED)), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'combined'):
+            catalog.load(self.folder)
+        legacy.unlink()
+        for order in (['missing'], ['probe', 'probe'], 'probe'):
+            self.snapshot.write_text(json.dumps({'machines': order}), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'order'):
+                catalog.load(self.folder)
+
+    def test_extensions_have_their_own_namespace(self):
+        extensions = self.folder.parent / 'extensions'
+        extensions.mkdir()
+        self.snapshot.write_text('{"machines":["probe"],"extensions":[]}', encoding='utf-8')
+        entry = dict(PUBLISHED, kind='extension')
+        entry.pop('keywords')
+        (extensions / 'probe.json').write_text(json.dumps(entry), encoding='utf-8')
+        self.assertEqual(catalog.load_extensions(extensions), [entry])
+        self.assertEqual(catalog.load(self.folder), [PUBLISHED])
+
+
 class Validation(unittest.TestCase):
     def test_the_repository_catalog_is_valid(self):
         entries = catalog.load()
@@ -67,6 +168,16 @@ class Validation(unittest.TestCase):
         extension = dict(PUBLISHED, id='probe_extension', kind='extension', keywords=['fm'])
         with self.assertRaisesRegex(ValueError, 'only machines'):
             catalog.validate({'schema': 1, 'extensions': [extension]}, 'extensions')
+
+    def test_a_controller_preserves_cpu_and_kind_checks(self):
+        controller = dict(PUBLISHED, kind='controller')
+        catalog.validate(document(controller))
+        with self.assertRaisesRegex(ValueError, 'cpu'):
+            catalog.changes([], [controller])
+        with self.assertRaisesRegex(ValueError, 'benchmark'):
+            catalog.validate(document(dict(controller, cpu={'benchmark': 'unknown'})))
+        with self.assertRaisesRegex(ValueError, 'keeps its kind'):
+            catalog.changes([controller], [dict(controller, kind='player')])
 
     def test_player_catalog_has_no_audio_render_cpu_record(self):
         player = dict(PUBLISHED, kind='player')
@@ -359,19 +470,21 @@ class KeptRepositories(Fetching):
         slept.assert_not_called()  # a timeout is not tried again
         self.assertIn('http.lowSpeedTime=30', catalog.GIT_SETTINGS)
         # Every git command, local ones too, fits in what is left of the deadline, and none starts after it.
-        calls = []
-        def answer(argv, **options):
-            calls.append(argv)
-            return real([sys.executable, '-c', 'pass'] if argv[0] == 'git' else argv, **options)
+        # The real process timeout is exercised above. Test the deadline arithmetic without
+        # assuming a second Python interpreter starts within one second on a busy build host.
         with mock.patch.dict(os.environ, {'OPXY_CATALOG_FETCH_DEADLINE': '1'}), \
-                mock.patch.object(catalog.subprocess, 'Popen', answer):
+                mock.patch.object(catalog, 'time') as clock, mock.patch.object(catalog.subprocess, 'Popen') as launch:
+            clock.monotonic.return_value = 10
+            launch.return_value.returncode = 0
             with catalog.fetch_deadline():
+                clock.monotonic.return_value = 10.25
                 catalog.git('status')
-                time.sleep(1.1)
+                launch.return_value.wait.assert_called_once_with(timeout=0.75)
+                clock.monotonic.return_value = 11.1
                 with self.assertRaisesRegex(catalog.Timeout, 'ran past its 1 s deadline'):
                     catalog.git('status')
             self.assertIsNone(catalog.time_left())
-        self.assertEqual(len(calls), 1)
+            launch.assert_called_once()
         for value in ('0', 'soon'):
             with mock.patch.dict(os.environ, {'OPXY_CATALOG_FETCH_DEADLINE': value}), \
                     self.assertRaisesRegex(ValueError, 'OPXY_CATALOG_FETCH_DEADLINE'):
@@ -413,6 +526,16 @@ class FetchingAll(unittest.TestCase):
         self.assertEqual({m.via for m in found}, {'kept'})
         self.assertEqual(sorted(listed), [('https://github.com/someone/one', ['v1']),
                                           ('https://github.com/someone/two', ['v2', 'v3'])])
+
+    def test_keep_going_checks_later_entries_in_the_same_repository(self):
+        def fetched(entry, cache, repositories):
+            if entry['id'] == 'a':
+                raise ValueError('bad records')
+            return entry['id']
+        with mock.patch.object(catalog, 'fetch', fetched):
+            results = catalog.fetch_all(self.ENTRIES, 'cache', keep_going=True)
+        self.assertIsInstance(results[0], ValueError)
+        self.assertEqual(results[1:], ['b', 'c', 'd'])
 
     def test_the_first_failure_in_entry_order_is_raised(self):
         moved = {'v1': 'a' * 40, 'v2': 'b' * 40, 'v3': 'e' * 40}
@@ -535,6 +658,32 @@ class Controls(unittest.TestCase):
                                                    'probe v1.0.0 -> v1.1.0: parameter 0 (shape): default 0.3333333333333333 -> 0.5'])
         # A release that keeps its commit is not fetched.
         self.assertEqual(catalog.release_controls([self.before], [dict(self.before, repository='file:///missing')]), [])
+
+    def test_saved_choice_ids_and_shift_slots(self):
+        def compare(old, new, allow=False):
+            releases = [SimpleNamespace(definition=d) for d in (old, new)]
+            entry = dict(self.before, commit='1' * 40, tag='v1.1.0')
+            with mock.patch.object(catalog, 'fetch', side_effect=releases):
+                return catalog.release_controls([self.before], [entry], self.cache, allow)
+
+        choice = dict(self.parameters[0], mapping=dict(kind='enum', labels=['1', '2']),
+                      savedChoices=['one', 'two'])
+        for group in ('parameters', 'shift'):
+            old = dict(parameters=[])
+            old[group] = [choice]
+            new = copy.deepcopy(old)
+            new[group][0]['savedChoices'].reverse()
+            with self.assertRaisesRegex(ValueError, 'choice IDs'):
+                compare(old, new)
+            self.assertTrue(compare(old, new, allow=True))
+            new = copy.deepcopy(old)
+            new[group][0]['mapping']['labels'] = ['One', 'Two']
+            self.assertIn('choice labels', compare(old, new)[0])
+            new[group][0]['absent'] = True
+            with self.assertRaisesRegex(ValueError, 'availability'):
+                compare(old, new)
+        with self.assertRaisesRegex(ValueError, 'Shift parameter 0'):
+            compare(old, dict(parameters=[]))
 
     def test_an_appended_parameter_passes(self):
         report = self.update(self.parameters + [self.alternate('depth')])

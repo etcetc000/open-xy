@@ -25,3 +25,12 @@ test('arithmetic members cannot silently replace definitions or introduce weak s
   weak.symbols[0].binding = 2;
   assert.throws(() => selectRuntime([], [weak]), /Weak object symbols/);
 });
+
+test('two screens share one table and an unused SDK table allocates nothing', () => {
+  const symbol = '__ZN4opxy4draw8sine_q10E';
+  const table = object('sdk/runtime/_opxy_sine_q10.o', [symbol]);
+  const screens = ['one.o', 'two.o'].map(name => object(name, [], [symbol]));
+  assert.deepEqual(selectRuntime(screens, [table]), [table]);
+  assert.deepEqual(selectRuntime([object('unused.o')], [table]), []);
+  assert.throws(() => selectRuntime([object('forged.o', [symbol])], [table]), /replaces SDK table/);
+});

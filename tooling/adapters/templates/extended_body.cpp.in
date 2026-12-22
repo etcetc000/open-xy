@@ -1,0 +1,29 @@
+// Generated translation unit. One display implementation, bounded SDK frame.
+#include "display_binding.hpp"
+#include "display.cpp"
+using opxy::binding::Frame;
+static_assert(sizeof(opxy::binding::DisplayState) == opxy::binding::display_bytes,
+              "Declared display size differs from C++ type");
+static_assert(alignof(opxy::binding::DisplayState) == opxy::binding::display_alignment,
+              "Declared display alignment differs from C++ type");
+static_assert(__is_trivial(opxy::binding::DisplayState) && __is_standard_layout(opxy::binding::DisplayState),
+              "Display state must be trivial standard-layout data");
+static_assert(sizeof(Frame) == @FRAME_BYTES@ &&
+              sizeof(Frame::path_type) == @PATH_BYTES@ && sizeof(Frame::node_type) == @NODE_BYTES@ &&
+              __builtin_offsetof(Frame::path_type, @MEMBER@) == @POINTS_AT@ &&
+              __builtin_offsetof(Frame, nodes) == @FRAME_NODES_AT@ &&
+              __builtin_offsetof(Frame, texts) == @FRAME_TEXTS_AT@ &&
+              __builtin_offsetof(Frame, header) == @FRAME_HEADER_AT@ &&
+@GLYPHS@              __builtin_offsetof(opxy::draw::Text, chars) == 12,
+              "Drawing frame layout differs from the declared display");
+@HISTORY@extern "C" void @PREFIX@_display_reset(opxy::binding::DisplayState* state, Frame* frame) {
+    @RESET_HISTORY@@NAMESPACE@::display_reset(*state);
+    for (opxy::u32 i = 0; i < Frame::path_count; ++i) frame->paths[i].key = 0;
+}
+extern "C" void @PREFIX@_display_render(opxy::binding::DisplayState* state,
+                                       const opxy::binding::DisplayInput* input, Frame* frame) {
+    @NAMESPACE@::display(*state, @SCREEN@, *frame);
+}
+extern "C" unsigned @PREFIX@_display_validate(const Frame* frame) {
+    return opxy::draw::valid(*frame);
+}

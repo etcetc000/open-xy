@@ -1,0 +1,13 @@
+{
+  "id": "halcyon_player",
+  "kind": "player",
+  "maintainer": "akadanieljoshua",
+  "status": "published",
+  "repository": "https://github.com/akadanieljoshua/Halcyon-Player",
+  "tag": "v1.1.0",
+  "commit": "1288f1f67c60d217a735dd640bf77492554e3aae",
+  "path": ".",
+  "keywords": [
+    "ambient"
+  ]
+}
