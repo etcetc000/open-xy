@@ -1,6 +1,7 @@
 """A drum kit's value editing across models (resources.modelEdit, SDK 1.25): its declaration,
 what it generates, and that a build without such a kit generates and compiles what it did.
 The shared editor's turns run in tests/fixtures/drum_gui.cpp (test_drum_services)."""
+from tooling import platform_files
 import copy
 import json
 import re
@@ -78,7 +79,7 @@ class Generation(unittest.TestCase):
         self.assertIn(wrapper, voice)
         self.assertNotIn('_drum_edit_model', old_voice)
         # An older kit's adapter is the template's expansion with the placeholder empty.
-        template = (PLATFORM / 'drum_voice.cpp.in').read_text(encoding='utf-8')
+        template = (PLATFORM / 'drum/drum_voice.cpp.in').read_text(encoding='utf-8')
         self.assertEqual(template.count('@MODEL_EDIT@'), 1)
         self.assertIn('#endif\n@MODEL_EDIT@void @PREFIX@_drum_scramble_range', template)
         self.assertIn('opxy::u32 probekit25_drum_edit_model(opxy::u32, opxy::u32, opxy::u32, opxy::i32, '
@@ -100,10 +101,10 @@ class Generation(unittest.TestCase):
         self.assertEqual(native.sdk_defines([old, new]), (native.MODEL_EDIT_DEFINE,))
         # A player reading its track instrument adds no SDK unit define (native.own_unit_defines).
         self.assertEqual(native.sdk_defines([new, fixture('probepads')]), (native.MODEL_EDIT_DEFINE,))
-        source = (PLATFORM / 'drum_synthesis_stock.cpp').read_text(encoding='utf-8')
+        source = (PLATFORM / 'drum/DrumSynthesisStock.cpp').read_text(encoding='utf-8')
         # One include and one arm of the editor's chain, both under the define.
         self.assertEqual(source.count('#if OPXY_MODEL_EDIT'), 2)
-        self.assertIn('#if OPXY_MODEL_EDIT\n#include "drum_model_edit.hpp"\n#endif\n', source)
+        self.assertIn('#if OPXY_MODEL_EDIT\n#include "DrumModelEdit.hpp"\n#endif\n', source)
         arm = source[source.index('#if OPXY_MODEL_EDIT\n    } else if'):]
         arm = arm[:arm.index('#endif\n') + len('#endif\n')]
         self.assertIn('drum_model_turn(*machine, *across, slot, delta, static_cast<i32>(event[2]), model, controls)',
@@ -119,12 +120,12 @@ def without(source, define):
 class ZeroCost(unittest.TestCase):
     @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
     def test_without_the_defines_the_shared_units_compile_as_without_the_additions(self):
-        # A build without a modelEdit kit compiles drum_synthesis_stock.cpp to the same object
+        # A build without a modelEdit kit compiles DrumSynthesisStock.cpp to the same object
         # as its text with the blocks removed.
         compiler = blackfin_compiler()
         assembler = compiler.with_name('bfin-elf-as' + compiler.suffix)
-        for unit, define in (('drum_synthesis_stock.cpp', 'OPXY_MODEL_EDIT'),):
-            text = (PLATFORM / unit).read_text(encoding='utf-8')
+        for unit, define in (('DrumSynthesisStock.cpp', 'OPXY_MODEL_EDIT'),):
+            text = (PLATFORM / platform_files.relative(unit)).read_text(encoding='utf-8')
             self.assertIn('#if ' + define, text)
             objects = []
             with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:

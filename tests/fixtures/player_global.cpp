@@ -1,5 +1,5 @@
 // Host boundary double for players' device-wide state (SDK 1.44): the real player_global
-// service (player_global.cpp) on host stdio, run in a folder holding user/, and two tracks of
+// service (PlayerGlobal.cpp) on host stdio, run in a folder holding user/, and two tracks of
 // one declaring player ("probeglobal"), whose State's first word is how many bytes its
 // save_global answers and whose bytes from 4 on are what it saves; load_global writes them
 // back there. Each run prints what it saw, a line each:
@@ -9,7 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <player_global.cpp>
+#include <PlayerGlobal.cpp>
 
 using opxy::platform::Address;
 using opxy::u32;

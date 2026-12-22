@@ -35,7 +35,7 @@ FIELDS = {'benchmark', 'commit', 'firmware_sha256', 'runs', 'block_percent'}
 SWEEP_FIELDS = FIELDS | {'midpoint_percent', 'combined_percent', 'worst_setting'}
 DRUM_FIELDS = FIELDS | {'midpoint_percent', 'kit_percent', 'choke_percent', 'ceiling_percent', 'worst_model'}
 FILTER_FIELDS = DRUM_FIELDS | {'filter_percent'}
-# A synth with a track stage (docs/api.md#track-stage) adds its stage run to its sweep
+# A synth with a track stage (docs/machines/synth.md#track-stage) adds its stage run to its sweep
 # record: stage_percent the run's mean, stage_peak_percent its worst block. The stage runs
 # once per block for each track that holds the synth, whatever its voices, so a track
 # playing the synth costs its voices plus one stage: the record's worst case and its

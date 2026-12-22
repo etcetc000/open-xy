@@ -1,0 +1,22 @@
+{
+  "id": "grains",
+  "kind": "sample",
+  "maintainer": "mmockett",
+  "status": "published",
+  "repository": "https://github.com/mmockett/OP-XY-Grains",
+  "tag": "v1.2.1",
+  "commit": "6bd2085ab6ef01bf8eab69050209ebf0afa4dff6",
+  "path": ".",
+  "keywords": [
+    "granular",
+    "chord"
+  ],
+  "cpu": {
+    "benchmark": "opxy-sample-callback-v1",
+    "commit": "6bd2085ab6ef01bf8eab69050209ebf0afa4dff6",
+    "firmware_sha256": "f83a7b5489ca44cd881b51366dc4d194432f51191d6dd383db0595b2c03ea4d9",
+    "runs": 3,
+    "block_percent": 1.919585,
+    "peak_percent": 4.492256
+  }
+}

@@ -42,7 +42,7 @@ import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-FORMAT = 1
+FORMAT = 2  # Domain-qualified SDK paths and generated dependencies.
 MAX_AGE = 21 * 24 * 3600
 PER_MODULE = 4
 MAX_BYTES = 128 << 20

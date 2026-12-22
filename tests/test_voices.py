@@ -1,4 +1,5 @@
 """The synth voice adapter: every stock voice index gets an object, whatever the capacity."""
+from tooling import platform_files
 import copy
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ from tooling.adapters import generate_voice
 from tooling.definitions import validate_definition
 from test_sample_services import HOST_CXX
 from machine_fixtures import fixture
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 # A machine whose voices remember their owner and render it (scaled, so a fade shows).
@@ -68,8 +70,8 @@ class SynthVoices(unittest.TestCase):
             (folder / 'test.cpp').write_text(source, encoding='utf-8')
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-Wno-unused-function',
-                       *('-I' + str(path) for path in (ROOT / 'sdk/include', ROOT / 'sdk/platform/opxy-1.2.1', folder)),
+            command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-function',
+                       *('-I' + str(path) for path in (ROOT / 'sdk/include', *platform_files.INCLUDES, folder)),
                        str(folder / 'test.cpp'), '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
