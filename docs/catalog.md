@@ -1,14 +1,60 @@
 # Catalog
 
+Set `sdk` in `machine.json` per machine. A range such as `^2.0` selects
+the new interface. Machines that specify an existing 1.x minor can share
+the same collection. Check [feature stability and experimental opt-ins](features.md)
+and [migration steps](migration/v1-to-v2.md) before submitting. Local platform
+extensions cannot enter a catalog build.
+
+## SDK 2 transition
+
+Use the date of the stable SDK 2.0 release for both deadlines. A beta or
+release candidate does not start the clock.
+
+| When | Catalog policy |
+| --- | --- |
+| Beta through release | SDK 1.x receives fixes only. Test the existing pins and a mixed collection. |
+| Three months after release | New or updated submissions must target SDK 2.x. Existing pins still build. |
+| Six months after release | End SDK 1.x support after maintainers migrate the remaining published machines. |
+
+Before the cutoff, identify each remaining 1.x machine and contact its
+maintainer. Follow the [migration guide](migration/v1-to-v2.md) for each
+port. Verify its saved controls, projects, presets, sound, display and CPU
+results before changing a pin. If a published machine still needs a port,
+keep the compatibility layer and report the blocker before removing support.
+
+
 Machines published from their own repositories reach the Open-XY builder
-through [`catalog/machines.json`](../catalog/machines.json). The catalog pins
+through `catalog/machines/` (see [2op FM](../catalog/machines/fm2op.json)). The catalog pins
 one tagged commit of each; nothing is copied into this repository. Each
 machine's ID is held for good, so no two machines ever share one. Engine,
 effect and page numbers are not the catalog's: each firmware's
-[layout](api.md#identity) gives them. Authors follow the
+[layout](rules.md#identity) gives them. Authors follow the
 [submission workflow below](#submit-a-machine).
 
 ## Entries
+
+Use one file for each ID. For example, put the entry for `mymachine` in
+`catalog/machines/mymachine.json`. The file contains one JSON object.
+Use the same ID in the filename and the object. Two submissions for different
+IDs can merge independently. CI checks all entries together.
+Windows reserves the filenames for `con`, `prn`, `aux`, `nul`, `com1` through
+`com9` and `lpt1` through `lpt9`. Use a different ID on all platforms.
+
+Leave `catalog/initial-order.json` unchanged. It preserves the build order of
+the original entries. New entries follow them in ID order. Keep retired IDs
+in their files. When the target branch still uses the combined files, follow
+the submission instructions on that branch.
+
+
+For a new [Aux controller](machines/track-control.md), use the same `controller` kind in both manifests.
+Keep the synth CPU sweep for the underlying engine. It does not measure GUI control work.
+A published ID keeps its kind with one exception. A published SDK 1.x Aux
+synth can move to an SDK 2.x controller. Keep the same repository, maintainer,
+ID, Aux assignment, saved byte count and saved controls. The catalog checks
+both pinned sources. Test old and new project saves in both directions.
+The catalog cannot check the meaning of custom bytes. An SDK 1.x Aux synth
+can also keep `synth` in both files.
 
 ```json
 {"id": "mymachine", "kind": "synth", "maintainer": "your-github-name", "status": "reserved"}
@@ -16,7 +62,7 @@ effect and page numbers are not the catalog's: each firmware's
 
 | Field | Contract |
 | --- | --- |
-| `id`, `kind` | As in the machine's `definition.json` and `machine.json` ([identity rules](api.md#identity)) |
+| `id`, `kind` | As in the machine's `definition.json` and `machine.json` ([identity rules](rules.md#identity)) |
 | `maintainer` | The GitHub user who maintains it |
 | `status` | `reserved`: the ID is held for a machine being written. `draft`: its release is pinned for review but not built into kits or firmware. `published`: built from its release. `retired`: no longer built; its ID stays held |
 | `repository`, `tag`, `commit`, `path` | A draft or published machine's release: `https://github.com/<owner>/<repo>`, the tag, its full commit SHA, and the machine's folder in the repository (`.` at the root). A retired entry may keep them |
@@ -81,7 +127,7 @@ The builder labels a machine **CPU-high** when its reported worst case is above
 [`tooling/cpu_measurement.py`](../tooling/cpu_measurement.py), which
 `builder/core.mjs` repeats as `CPU_HIGH_PERCENT`). The worst case is the record's
 `peak_percent`, or its `block_percent` average when it reports no peak, and for a
-synth with a [track stage](api.md#track-stage) that figure plus its stage's
+synth with a [track stage](machines/synth.md#track-stage) that figure plus its stage's
 (`stage_peak_percent`, or `stage_percent`): one voice and its track's stage; the
 label immediately explains on hover or keyboard focus that higher CPU usage may reduce the number of simultaneous voices. A drum kit is judged by its
 worst single sound, never its whole-kit, choke or ceiling runs: its
@@ -97,7 +143,7 @@ IDs are unique across the catalog. Open-XY's own machines are entries like
 any other, published from the [core machines](https://github.com/etcetc000/open-xy-core-machines).
 
 [Firmware extensions](extensions.md) have a catalog of their own,
-`catalog/extensions.json`, in the same format under `"extensions"`: `kind` is
+`catalog/extensions/<id>.json`, in the same format: `kind` is
 `extension`, and `path` is the extension's folder. The `cpu` field belongs to
 the machine catalog. Include hardware timing evidence in the pull request
 for an extension that runs on the audio path. Extension IDs are unique among
@@ -111,7 +157,7 @@ show a short notice about support and possible instability or unexpected audio.
 
 ## Encrypted site bundles
 
-SDK 1.36. A site can list machines it does not publish: the builder shows them in a
+A site can list machines it does not publish: the builder shows them in a
 section of their own on its machines page, greyed out and not selectable, under
 one banner naming the file that unlocks them. Once someone drops that file on
 the section (or chooses it there), the machines become ordinary machines of the
@@ -151,7 +197,7 @@ does.
 A machine that changes an SDK object the site already has cannot go in a
 bundle, and a site change that makes the site build such an object needs every
 affected bundle resealed. For example, a note player declaring
-[`projectStateBytes`](api.md#more-room) or [`stateExtraBytes`](api.md#extra-state) changes the shared `player_project`
+[`projectStateBytes`](machines/player.md#more-room) or [`stateExtraBytes`](machines/player.md#extra-state) changes the shared `player_project`
 object. A bundle with one seals only against a site without a `projectState`
 player, and adding such a player to the site means resealing the bundle.
 
@@ -367,7 +413,7 @@ declaring the features in `catalog/bundles.json` `"features"`:
 |---|---|
 | `kit_controls` | The drum units' calls into the [drum-kit controls](api.md) (`OPXY_KIT_CONTROLS`) |
 | `model_edit` | The shared drum editor's call into a kit's model editor (`OPXY_MODEL_EDIT`) |
-| `control_interaction` | `synth_controls` with the last control touched captured (`opxy/control_interaction.hpp`) |
+| `control_interaction` | `synth_controls` with the last control touched captured (`opxy/ui/ControlInteraction.hpp`) |
 
 Each is a declared opt-in, and a selection without a machine using it behaves
 exactly as in a collection with such a machine:
@@ -388,7 +434,7 @@ selection it checks lacks a user of that feature.
 With an empty list a site builds as before, byte for byte. With a feature on,
 every image the site builds changes once, in GUI paths only (the drum units'
 edit and key handling, the GUI tick, a synth's control turn, the played-pad
-snapshot of SDK 1.21 kits, and the step locks' note-start pad payload of
+snapshot of played drum pads, and the step locks' note-start pad payload of
 `padMix` kits, which runs on every drum hit); that cost is unmeasured.
 
 **The list applies to every build from this checkout**, not only the site's:
@@ -406,7 +452,7 @@ naming its machine by the first 16 hex digits of the SHA-256 of its ID:
 {"machine": "<16 hex digits>", "numbers": {"engine": 250, "page": 250}}
 ```
 
-Reserved numbers are held like [fixed numbers](api.md#identity): in every build,
+Reserved numbers are held like [fixed numbers](rules.md#identity): in every build,
 native or in the builder, whether or not it holds the machine. The machine whose
 ID they name takes them; every other machine is numbered around them. A layout
 comes first, since projects store its numbers: a reservation yields to a layout
@@ -485,7 +531,7 @@ reload.
 | --- | --- |
 | `python sdk.py catalog check [--base <ref>] [--allow-control-changes]` | Validates the catalog. With `--base`, also against an earlier catalog: every entry stays, with its kind, and its status only moves forward, except published back to draft; a published machine whose commit moved is fetched at both commits and its [controls compared](#controls); and each new or moved synth release, and each new or changed sweep record's release, is fetched to check that it has [stage fields](profiling.md#add-the-catalog-field) exactly when the release declares a track stage |
 | `python sdk.py catalog fetch [--tags] [--prune] [--repositories <folder>]` | Fetches every published machine at exactly its commit into `local/catalog/`, checks it matches its entry and writes `local/catalog/collection.json`: every published machine, in catalog order. Repositories are read side by side, and a failed network read is tried twice more; each read gives up after 3 minutes without an answer (or 30 s below 1 KB/s) and is not tried again, stopping every process it started (a lock it left is removed once older than any command lives), and every git command of a fetch finishes within 20 minutes of that fetch's start (each `fetch` run, and each machine `catalog check` fetches) (`OPXY_CATALOG_FETCH_DEADLINE`, seconds). `--tags` also confirms each tag still names its commit (one listing per repository); `--prune` then deletes fetched folders the catalog no longer pins; `--repositories` (or `OPXY_CATALOG_REPOSITORIES`) keeps each repository in that folder between fetches, so a pinned commit crosses the network only when that folder lacks it, and every folder is made from it and checked as before (`catalog check` does not use it) |
-| `python sdk.py catalog test [--tags] [--repositories <folder>] [--changed-from <revision>] [--jobs <n>] [--no-cpu]` | Fetches (as `fetch`), then runs [`sdk.py test`](first-machine.md#what-you-own) on every published machine. `--changed-from` tests only the entries that differ from the catalog at that git revision, as CI does for a pull request that changes only the catalog; `--jobs` checks several folders at once |
+| `python sdk.py catalog test [--tags] [--repositories <folder>] [--changed-from <revision>] [--jobs <n>] [--no-cpu] [--keep-going] [--report <file>]` | Fetches (as `fetch`), then runs [`sdk.py test`](first-machine.md#what-you-own) on every published machine. `--changed-from` tests only the entries that differ from the catalog at that git revision, as CI does for a pull request that changes only the catalog; `--jobs` checks several folders at once; `--keep-going` checks every entry even after one fails, then fails if any did; `--report` writes each entry's result to a JSON file ([canary](#catalog-canary)) |
 
 A fetched folder that changed is refused; delete it to fetch again. Pass the
 collection to any build command:
@@ -493,6 +539,33 @@ collection to any build command:
 ```sh
 python sdk.py compile --collection local/catalog/collection.json --out <folder>
 ```
+
+### Catalog canary
+
+The `Catalog canary` workflow checks every published machine and extension
+against `staging` each night and on demand. It runs `catalog test --keep-going
+--report` and a firmware compile with all of them, and publishes a pass/fail
+matrix in the run summary and as the `catalog-canary-report` artifact. A
+release needs a passing canary on the commit it ships.
+
+Owners of [encrypted site bundles](#encrypted-site-bundles) run the same check
+on their private machines for each release candidate and report the result on
+the release pull request:
+
+```sh
+python sdk.py test --machine <folder> [--machine <folder> ...] --keep-going --report canary.json --firmware
+```
+
+Check the exit code and the report's overall `status`. The `passed` and
+`failed` counts cover individual folders. With `--firmware`, the separate
+`firmware` result is `pass`, `fail` or `skipped` (a folder failed first).
+The report also records the selected module memory. The default is
+`standard`. For a bundle built with the browser's experimental expanded
+memory, add `--memory expanded` to the command above. This layout reduces
+the stock application heap.
+
+A failed fetch counts as a failed folder. A partial fetch never writes a
+collection.
 
 ## Submit a machine
 
@@ -531,7 +604,7 @@ python sdk.py compile --collection local/catalog/collection.json --out <folder>
    the readout does not change the machine commit after measurement.
 6. **Validate the catalog PR.** From a checkout of the SDK, run
    `python sdk.py catalog check --base origin/main`. The PR targets `main`
-   and changes only your entry in `catalog/machines.json`. A machine that needs
+   and changes only your entry in `catalog/machines/<id>.json`. A machine that needs
    SDK changes not yet released targets `staging` instead (`--base origin/staging`)
    and reaches `main` with the next release. CI fetches the pinned
    source and checks the entry; maintainer review follows below.
@@ -541,14 +614,14 @@ update `tag`, `commit` and `cpu` together. For a change that cannot affect CPU
 cost, a catalog maintainer can approve keeping the previous `cpu` record unchanged
 (still naming the commit it measured) by adding the `cpu-carried` label; the
 workflow runs again and passes `--allow-carried-cpu`. A release that adds a
-[track stage](api.md#track-stage) can't carry its record: the stage was never
+[track stage](machines/synth.md#track-stage) can't carry its record: the stage was never
 measured, so it is remeasured. Preserve the published
 [control contract](#controls). Removal marks an entry `retired`; its ID is never
 reused, and retirement needs no new measurement.
 
 ## Pull requests
 
-A machine submission from a fork changes only `catalog/machines.json`; CI
+A machine submission from a fork changes only `catalog/machines/<id>.json`; CI
 refuses one that changes anything else. Changes the SDK needs for a machine are
 a separate pull request. A pull request that changes only the catalog files is
 labelled `catalog` automatically, and loses the label if it later changes anything
@@ -580,7 +653,7 @@ A maintainer then reviews a new machine once, in full:
 - It uses only the public headers: no assembly, raw addresses or platform code.
 - Its audio callbacks never allocate, block, log or do I/O.
 - Its name is sensible, and its licence allows redistribution.
-- A sample engine's [own samples](api.md#own-samples) are audio its maintainer
+- A sample engine's [own samples](rules.md#own-samples) are audio its maintainer
   made or may redistribute under the machine's licence, never stock OP-XY content
   or commercial or library sounds, and the samples folder's `README.md` states
   each one's provenance and licence.
@@ -591,7 +664,7 @@ A maintainer then reviews a new machine once, in full:
 
 An update moves `tag` and `commit` and is reviewed as a diff. A sample engine's
 update keeps each sample an earlier release shipped and gives new audio a new
-name, since projects load [its own samples](api.md#own-samples) by name. The
+name, since projects load [its own samples](rules.md#own-samples) by name. The
 workflow compares the catalog with the pull request's target branch: a change of `kind`
 is refused, and a removed machine becomes `retired`, never deleted.
 A new `repository` or `maintainer` is a handover: it fails the check, and a

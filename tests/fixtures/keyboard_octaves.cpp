@@ -1,7 +1,7 @@
 #include <cstdio>
 #include <cstdlib>
 static void host_barrier() {}
-#include <keyboard_octaves.cpp>
+#include <KeyboardOctaves.cpp>
 #define require(x) do { if (!(x)) { std::fprintf(stderr,"line %d\n",__LINE__); std::abort(); } } while(0)
 using namespace opxy;
 using namespace opxy::platform;

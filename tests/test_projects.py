@@ -1,4 +1,5 @@
 """Project companions: what each saved machine number meant, by machine ID."""
+from tooling import platform_files
 import base64
 import json
 import zlib
@@ -9,6 +10,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from platform_fixture import copy_unit
 
 from tooling.machines import LAYOUT_FORMAT
 from tooling import native, projects
@@ -17,6 +19,7 @@ from tooling.pipeline import ROOT, config
 from machine_fixtures import NAMES, fixture
 from tooling.projects import (FALLBACK, LIMIT, MACHINE_LIMIT, MACHINES, aux_kept, binding, canonical, companion,
                               companion_path, kept_data, main, parse, saved_numbers, translation)
+from tooling.language import PORTABLE_STD
 
 PROJECT = bytes(range(256)) * 4
 SAVED = {'karplus': {'engine': 36, 'page': 84}, 'pingpong': {'effect': 40, 'page': 21},
@@ -32,6 +35,17 @@ class Companions(unittest.TestCase):
         document = parse(companion(PROJECT, SAVED))
         self.assertEqual(saved_numbers(document, PROJECT), SAVED)
         self.assertEqual(document['sections'][MACHINES]['profile'], config()['id'])
+
+    def test_player_layout_keeps_separate_player_state(self):
+        layout = dict(SAVED, sequencer={'player': 21, 'page': 201})
+        previous = parse(companion(PROJECT, SAVED))
+        tracks = {'0': {'player': 'sequencer', 'state': 'AQID'}}
+        previous['sections'][projects.PLAYERS] = {'version': 1, 'tracks': tracks}
+        saved = parse(companion(PROJECT, layout, previous))
+        self.assertEqual(saved_numbers(saved, PROJECT), SAVED)
+        self.assertEqual(projects.player_states(saved, PROJECT), {0: ('sequencer', bytes([1, 2, 3]))})
+        with self.assertRaisesRegex(ValueError, 'invalid numbers'):
+            companion(PROJECT, dict(SAVED, sequencer={'player': 21}))
 
     def test_writers_emit_one_canonical_form(self):
         raw = companion(PROJECT, SAVED)
@@ -99,18 +113,18 @@ def host_writer(folder, fixture='project_companion.cpp', flags=()):
     """The real firmware writer and reader built for the host, its stock file calls on host stdio."""
     from test_sample_services import HOST_CXX
     platform = ROOT / 'sdk/platform/opxy-1.2.1'
-    stock = (platform / 'stock.hpp').read_text(encoding='utf-8')
+    stock = (platform / platform_files.relative('Stock.hpp')).read_text(encoding='utf-8')
     stock = stock.replace('typedef __UINTPTR_TYPE__ Address;', 'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
     for pointer in ('T*', 'const volatile u32*'):
         stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                               'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
-    (folder / 'stock.hpp').write_text(stock, encoding='utf-8')
-    for name in ('project_companion.cpp', 'track_control_project.cpp', 'project_files.hpp', 'player_project.cpp',
-                 'player_loops.cpp', 'player_global.cpp'):
-        (folder / name).write_bytes((platform / name).read_bytes())
+    (folder / 'Stock.hpp').write_text(stock, encoding='utf-8')
+    for name in ('ProjectCompanion.cpp', 'TrackControlProject.cpp', 'ProjectFiles.hpp', 'PlayerProject.cpp',
+                 'PlayerLoops.cpp', 'PlayerGlobal.cpp'):
+        copy_unit(folder, name)
     binary = folder / (Path(fixture).stem + ('.exe' if os.name == 'nt' else ''))
-    result = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(folder),
-                             '-I' + str(ROOT / 'sdk/include'), '-I' + str(platform),
+    result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
+                             '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                              '-I' + str(ROOT / 'tests/fixtures'), *flags,
                              str(ROOT / 'tests/fixtures' / fixture), '-o', str(binary)],
                             capture_output=True, text=True, timeout=120)
@@ -845,7 +859,7 @@ class PlayerProjectWorstCase(unittest.TestCase):
 
     def test_notices_fit_the_screen(self):
         # Each notice no longer than the longest text stock's popup shows (21 characters).
-        source = (ROOT / 'sdk/platform/opxy-1.2.1/project_companion.cpp').read_text(encoding='utf-8')
+        source = (ROOT / 'sdk/platform/opxy-1.2.1/project/ProjectCompanion.cpp').read_text(encoding='utf-8')
         texts = re.findall(r'const char k(?:PlayersNotSaved|OtherPlayersLost)\[\] = "([^"]*)";', source)
         self.assertEqual(texts, ['players not saved', 'players overwritten'])
         for text in texts:

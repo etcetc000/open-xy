@@ -5,7 +5,7 @@ import * as Core from './core.mjs';
 import * as Wizard from './wizard.mjs';
 import * as Retained from '../sdk/browser/display.mjs';
 import * as Visuals from './visuals.mjs';
-import {editedShown, shownControls} from '../sdk/browser/controls.mjs';
+import {HARDWARE, editedShown, shownControls} from '../sdk/browser/controls.mjs';
 import {supportsDeviceApis} from './browser.mjs';
 import * as Bundles from './site-bundle.mjs';
 
@@ -46,8 +46,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   $('risk-acknowledgement').disabled = !browserAllowed;
   $('risk-continue').disabled = true;
   const colors = ['var(--machine-1)', 'var(--machine-2)', 'var(--machine-3)', 'var(--machine-4)'];
-  // MiB to one decimal: the experimental 3981312 bytes read as 3.8 MiB, an earlier 4194304 as 4 MiB (tooling.memory.mib_name).
-  const kib = n => (n / 1024).toFixed(1) + ' KiB', amount = n => n < 1024 ? n + ' bytes' : kib(n), mib = n => Number((n / 1024 ** 2).toFixed(1)) + ' MiB';
+  // MiB to two decimals, trailing zeros dropped: the experimental 4030464 bytes read as 3.84 MiB, the earlier
+  // 3981312 as 3.8 MiB and 4194304 as 4 MiB (tooling.memory.mib_name).
+  const kib = n => (n / 1024).toFixed(1) + ' KiB', amount = n => n < 1024 ? n + ' bytes' : kib(n), mib = n => Number((n / 1024 ** 2).toFixed(2)) + ' MiB';
   const cpuWarning = 'Uses more CPU than usual. This may reduce the total number of voices you can play at once.';
   let cpuTooltip;
   function cpuBadge(badge, high) {
@@ -77,7 +78,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   document.addEventListener('scroll', () => { if (cpuTooltip) cpuTooltip.hidden = true; }, true);
 
   const graphicsConfiguration = createGraphicsConfiguration();
-  // Experimental larger module memory (about 3.8 MiB) (core.memoryKit), chosen on the machines page.
+  // Experimental larger module memory (about 3.84 MiB) (core.memoryKit), chosen on the machines page.
   // On for a browser with no saved selection; a saved selection keeps its own choice,
   // and restoring a build or its layout sets it. The checkbox is the state; expandedKit is derived once per
   // collection, null when not offered.
@@ -103,6 +104,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   // No hint while an OS is being checked: it sets the option itself.
   const sentence = message => /[.!?]$/.test(message) ? message : message + '.';
   const largerHint = then => ` Turn on “Use ${expandedSize()} for machines” (experimental) ${then}.`;
+  // A selection over the limit in one short line, from the failed link's sizes when it says them (core.linkKit's own
+  // message, naming every machine's size, is for the tools); any other capacity error as it is.
+  const brief = error => error.sizes ? 'Over the memory limit by ' + amount(error.sizes.over) + '.' : error.message;
   const roomHint = (message, then, ...selection) => sentence(message) + (!checkingOs && fitsLarger(...selection) ? largerHint(then) : '');
   let kit, stock, catalog, selected = [], selectedExtensions = [], inspected, inspectedLocked = null, inspectedExtension, linked, downloadUrl, built, layout, revision = 0;
   // Encrypted site bundles (site-bundle.mjs): the site's kit as served, which unlocked bundles are spliced into;
@@ -447,12 +451,12 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       ' · ', link(core.sourceName(source), source.repository),
       ' · ', link('Source at ' + source.tag, core.sourceUrl(source))];
   }
-  const KIND_TITLES = {synth: 'Synthesizer', effect: 'Send effect', drum: 'Synthesis drum kit', sample: 'Sample engine', player: 'Note player'};
-  const KIND_NAMES = {synth: 'Synth', effect: 'Effect', drum: 'Drum kit', sample: 'Sample', player: 'Player'};
+  const KIND_TITLES = {synth: 'Synthesizer', effect: 'Send effect', drum: 'Synthesis drum kit', sample: 'Sample engine', player: 'Note player', controller: 'Controller · Aux 12 (CV)'};
+  const KIND_NAMES = {synth: 'Synth', effect: 'Effect', drum: 'Drum kit', sample: 'Sample', player: 'Player', controller: 'Aux controller'};
   function describeMachine(target, m) {
     const part = name => target.querySelector('.' + name);
     // A builder title (SDK 1.32) names the machine here; the OP–XY shows its name.
-    part('detail-kind').textContent = KIND_TITLES[m.kind] +
+    part('detail-kind').textContent = KIND_TITLES[core.browseKind(m)] +
       (m.title ? ' · “' + m.name + '” on the OP–XY' : '');
     part('detail-name').textContent = m.title ?? m.name; part('detail-description').textContent = m.description;
     // Each catalog keyword lists every machine that shares it.
@@ -511,7 +515,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('art-preview').replaceChildren();
     $('audition-controls').replaceChildren();
     stopAudio = () => {};
-    if (m.preview) {
+    const controller = core.browseKind(m) === 'controller';
+    const track = controller ? HARDWARE.tracks.ExternalCv : HARDWARE.tracks.Track1;
+    if (controller) {
+      $('art-caption').textContent = 'Select this controller on Aux track 12 (CV) with Shift + M1. The browser cannot control other tracks.';
+    } else if (m.preview) {
       $('art-caption').textContent = m.preview.kit
         ? 'Play the kit’s keys: each plays its own machine, one hit at a time, and shows it on the screen. The OP–XY’s own effects aren’t included.'
         : m.preview.player ? 'Play keys to see the player’s page. The preview plays no sound.'
@@ -609,7 +617,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         level.type = 'range'; level.min = '0'; level.max = '100'; level.value = '50'; level.setAttribute('aria-label', 'Preview volume');
         volume.append(level);
         const silent = {play() {}, release() {}, stop() {}, destroy() {}, setVolume() {}, setParameters() {}, setModel() {}};
-        const audio = player ? silent : new audition(compiled, voiceWords(), (playing, error) => {
+        const audio = player || controller ? silent : new audition(compiled, voiceWords(), (playing, error) => {
           if (!cancelled) frame(0);
           if (error && ticket === previewRevision) $('art-caption').textContent = 'Audio unavailable: ' + error;
         });
@@ -675,17 +683,19 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
           if (note === undefined) return;
           typed.delete(event.code); keyActions.get(note).lift(`typed:${event.code}`);
         };
-        document.addEventListener('keydown', onTypedDown);
-        document.addEventListener('keyup', onTypedUp);
         $('audition-controls').classList.toggle('kit', Boolean(kit));
-        $('audition-controls').append(keyboard, ...(kit ? [model] : []), ...(player ? [] : [volume]));
+        if (!controller) {
+          document.addEventListener('keydown', onTypedDown);
+          document.addEventListener('keyup', onTypedUp);
+          $('audition-controls').append(keyboard, ...(kit ? [model] : []), ...(player ? [] : [volume]));
+        }
         const reduced = matchMedia('(prefers-reduced-motion: reduce)');
         // An audio or levels display's frame waits for the worklet; elapsed time accumulates meanwhile.
         let framePending = false, pendingElapsed = 0;
         function frame(dt = 34) {
           pendingElapsed = Math.min(8192, pendingElapsed + dt);
           if (framePending || cancelled) return;
-          if (!display.audioWords && !display.outputLevels) return draw(null);
+          if (controller || (!display.audioWords && !display.outputLevels)) return draw(null);
           framePending = true;
           audio.takeAudio(display.audioResetRequested(), display.audioResetTarget() || 1).then(draw).catch(error => { if (!cancelled) $('art-caption').textContent = error.message; })
             .finally(() => { framePending = false; });
@@ -712,7 +722,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
           // An audio display's snapshot and levels follow every other argument (docs/display.md#audio-snapshots).
           const rest = display.audioWords || display.outputLevels ? [...(kit ? drum : [...(row.length ? row : [0, 0, [0, 0, 0, 0],
             null, {pan:0, level:0}, 0, null]), null, null, 0]), taken?.snapshot ?? null, taken?.levels ?? null] : [...row, ...drum];
-          renderer.apply(display.tick(input, dt, serial, 0, reduced.matches, noteActivity, ...rest));
+          renderer.apply(display.tick(input, dt, serial, track, reduced.matches, noteActivity, ...rest));
           // A whole-screen canvas has no header, nor a paged player's page, which draws its own.
           if (renderer.fullCanvas || player && m.pages) { header.innerHTML = ''; return; }
           // The machine's header text, or the stock header: a synth's percentage of the shown
@@ -757,12 +767,13 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         if (kit) syncControls();
         $('controls').replaceChildren(...controls);
         const trigger = () => { serial = serial + 1 >>> 0; frame(0); };
-        // A player's page sees notes only from its keys, as on the device: its screen triggers nothing.
-        if (!player) {
+        // Controllers receive no instrument note events. Players take notes only from keys.
+        const canTrigger = !player && !controller;
+        if (canTrigger) {
           canvas.setAttribute('role', 'button'); canvas.setAttribute('tabindex', '0'); canvas.setAttribute('aria-label', 'Trigger ' + core.machineTitle(m) + ' display preview');
           canvas.onclick = trigger; canvas.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); trigger(); } };
         }
-        frame(0); if (!player) trigger();
+        frame(0); if (canTrigger) trigger();
         function animate(time) {
           if (cancelled) return;
           if (time - previous >= 32 && !document.hidden && !document.querySelector('[data-page="2"]').hidden) {
@@ -832,9 +843,10 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   }
   // Kinds and keywords this kit has: the others are not offered as filters.
   function renderBrowsing() {
+    const kinds = new Set([...kit.machines, ...Bundles.lockedMachines(siteBundles, unlockedBundles)].map(core.browseKind));
     document.querySelectorAll('[data-filter]').forEach(b =>
-      b.hidden = b.dataset.filter !== 'all' && !kit.machines.some(m => m.kind === b.dataset.filter));
-    if (!kit.machines.some(m => m.kind === browsing.kind)) browsing.kind = 'all';
+      b.hidden = b.dataset.filter !== 'all' && !kinds.has(b.dataset.filter));
+    if (!kinds.has(browsing.kind)) browsing.kind = 'all';
     const counts = new Map(core.MACHINE_KEYWORDS.map(keyword => [keyword, kit.machines.filter(m => m.keywords?.includes(keyword)).length]));
     const offered = core.MACHINE_KEYWORDS.filter(keyword => counts.get(keyword));
     browsing.keywords = browsing.keywords.filter(keyword => offered.includes(keyword));
@@ -887,7 +899,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     element.replaceChildren(image); element.dataset.drawn = 'true';
   }
   function lazyScreen(element, m) {
-    element.append(visuals.icon(m.kind, m.icon));
+    element.append(visuals.icon(core.browseKind(m), m.icon));
     if (!m.preview) return;
     const artwork = core.selectArtwork(m, graphicsConfiguration.modeFor(m)), kept = screens.get(m);
     if (kept?.artwork === artwork) return showScreen(element, m, kept.url);
@@ -915,11 +927,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     face.setAttribute('aria-pressed', 'false');
     const screen = node('span', undefined, 'card-screen'); screen.setAttribute('aria-hidden', 'true');
     if (locked) {
-      screen.append(visuals.icon(m.kind));
+      screen.append(visuals.icon(core.browseKind(m)));
       const lock = node('span', undefined, 'card-lock'); lock.append(visuals.icon('lock', LOCK)); screen.append(lock);
     } else lazyScreen(screen, m);
     const meta = node('span', undefined, 'card-meta');
-    meta.append(...[core.machineAuthor(m), KIND_NAMES[m.kind], size].filter(Boolean).map(text => node('span', text)));
+    meta.append(...[core.machineAuthor(m), KIND_NAMES[core.browseKind(m)], size].filter(Boolean).map(text => node('span', text)));
     const tags = node('span', undefined, 'card-tags');
     tags.append(node('span', bundle ? Bundles.bundleTag(bundle) : SOURCE_NAMES[sourceOf(m)], 'tag card-origin'));
     const status = !locked && news.get(m.id);
@@ -998,6 +1010,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       return dropped ? unlockBundle(bundle, dropped) : undefined;
     };
   }
+  const PIRACY_NOTE = 'Open-XY does not condone piracy. Use only files from a device you own.';
   function unlockZone(bundle, variant, statuses = galleryStatus) {
     const label = bundle.listing.unlock.label, tag = Bundles.bundleTag(bundle);
     // A bundle with generated content asks for a folder: the chooser picks one, and only the files it needs are read.
@@ -1116,7 +1129,12 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     }
     // A folded locked bundle still takes its file, dropped on its heading; how to get the file sits open under the
     // heading's divider, folded or not.
-    if (closed.length) { acceptUnlockDrop(section, bundle); section.append(...unlockHelp(bundle, true)); }
+    if (closed.length) {
+      acceptUnlockDrop(section, bundle);
+      // A bundle unlocked with files copied from a device says, under its heading, whose files they must be.
+      if (bundle.listing.unlock.folder !== undefined) section.append(node('p', PIRACY_NOTE, 'unlock-disclaimer'));
+      section.append(...unlockHelp(bundle, true));
+    }
     if (!open) return section;
     if (closed.length) section.append(unlockZone(bundle, 'banner'));
     const grid = node('div', undefined, 'machine-grid');
@@ -1161,8 +1179,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const words = browsing.query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
     const everyLocked = Bundles.lockedMachines(siteBundles, unlockedBundles);
     const locked = everyLocked.filter(m => !browsing.favoritesOnly && !browsing.keywords.length &&
-      (browsing.kind === 'all' || browsing.kind === m.kind) && showsSource('bundle:' + m.bundle.id) &&
-      words.every(word => [m.title ?? '', m.name, m.description, m.bundle.listing.title, Bundles.bundleTag(m.bundle)]
+      (browsing.kind === 'all' || browsing.kind === core.browseKind(m)) && showsSource('bundle:' + m.bundle.id) &&
+      words.every(word => [m.title ?? '', m.name, m.description, KIND_TITLES[core.browseKind(m)], m.bundle.listing.title, Bundles.bundleTag(m.bundle)]
         .join('\n').toLocaleLowerCase().includes(word)));
     const filtered = Boolean(words.length || browsing.kind !== 'all' || browsing.keywords.length || browsing.favoritesOnly || shownSources.length);
     const hiddenSelected = selected.filter(id => !rows.some(({m}) => m.id === id)).length;
@@ -1211,7 +1229,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     stopPreview(); ++previewRevision; stopAudio(); stopAudio = () => {};
     inspectedLocked = bundle.id + '/' + m.id;
     const part = name => $('machine-summary').querySelector('.' + name);
-    $('detail-kind').textContent = KIND_TITLES[m.kind];
+    $('detail-kind').textContent = KIND_TITLES[core.browseKind(m)];
     $('detail-name').textContent = m.title ?? m.name; $('detail-description').textContent = m.description;
     $('detail-keywords').hidden = true; $('detail-keywords').replaceChildren();
     part('detail-cpu-high').hidden = true; $('community-notice').hidden = true;
@@ -1331,7 +1349,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     if (warning.textContent !== selectionError) warning.textContent = warning.title = selectionError;
     if (Boolean(selectionError) !== overLimit) {
       overLimit = Boolean(selectionError);
-      $('selection-announcement').textContent = overLimit ? 'This selection does not fit in memory; how far over, and what would make room, is shown beside the memory bar.' : '';
+      $('selection-announcement').textContent = overLimit ? 'This selection does not fit in memory; why is shown beside the memory bar.' : '';
     }
   }
   // Overflow past the limit, hatched in the site's own greys (style.css .memory-overflow).
@@ -1344,6 +1362,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const limit = machineLimit, over = Math.max(0, allocated - limit);
     const system = memory.profile.table_bytes + core.moduleBytes(memory.profile) - limit;
     const total = Math.max(allocated, limit) + system;
+    // Included in Shared once, even when several machines use the same table or module.
+    const library = segments.reduce((sum, segment) => sum + (segment.library ? segment.size : 0), 0);
     const allocations = kit.machines.filter(m => selected.includes(m.id)).map(m => ({name: core.machineTitle(m),
       size: segments.filter(s => s.owner === m.id).reduce((n, s) => n + s.size, 0),
       color: colors[kit.machines.indexOf(m) % colors.length]}));
@@ -1353,10 +1373,13 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const share = n => n / total * 100 + '%';
     for (const a of allocations) {
       const segment = node('div', undefined, 'memory-segment'); segment.style.width = share(a.size);
-      segment.style.background = a.color; segment.title = a.name + ': ' + kib(a.size); $('memory-map').append(segment);
+      segment.style.background = a.color; segment.title = a.name + ': ' + kib(a.size);
+      if (library && a.name === 'Shared') segment.title += ' (includes ' + kib(library) + ' of SDK tables and machine modules)';
+      $('memory-map').append(segment);
       const legend = node('span', a.name + ' ' + kib(a.size)); legend.style.setProperty('--swatch', a.color); $('memory-legend').append(legend);
     }
     let label = allocations.map(a => a.name + ': ' + kib(a.size)).join(', ');
+    if (library) label += ', Shared includes ' + kib(library) + ' of SDK tables and machine modules';
     if (over) {
       const overflow = node('div', undefined, 'memory-overflow');
       overflow.style.left = share(limit); overflow.style.width = share(over);
@@ -1370,53 +1393,6 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('memory-map').setAttribute('aria-label', label);
     return {limit, over};
   }
-  // Links tried for the suggestions, at most: one in-browser link each (two with the on-chip loader).
-  const FIX_TRIALS = 8;
-  // What would make a selection that does not fit build: removing one selected machine whose removal alone makes the
-  // selection link, by what it frees (its own memory and any shared code only it needs), largest first, at most three;
-  // or the larger memory when this site offers it, it is off, and the selection fits it. Machines are tried largest
-  // first by their own share of the failed link.
-  function capacityFixes(segments, allocated, larger) {
-    const fixes = $('capacity-fixes'), buttons = [];
-    const ownSize = id => segments.filter(s => s.owner === id).reduce((n, s) => n + s.size, 0);
-    const trials = selected.length < 2 ? [] : [...selected].sort((a, b) => ownSize(b) - ownSize(a)).slice(0, FIX_TRIALS);
-    const freed = [];
-    for (const id of trials) {
-      const rest = selected.filter(other => other !== id);
-      try { freed.push({id, size: allocated - core.linkKit(kitFor(expandedMemory(), rest), rest, numbers, selectedExtensions).sizes.allocated}); }
-      catch { /* still does not fit, or cannot be built without it */ }
-    }
-    for (const {id, size} of freed.sort((a, b) => b.size - a.size).slice(0, 3)) {
-      const name = core.machineTitle(kit.machines.find(m => m.id === id));
-      const button = node('button', 'Remove ' + name + ' (−' + amount(size) + ')', 'capacity-fix'); button.type = 'button';
-      button.onclick = () => applyFix(() => setSelected([id], false), 'Removed ' + name + '.');
-      buttons.push(button);
-    }
-    const machineFixes = buttons.length;
-    if (larger) {
-      const button = node('button', 'Use expanded memory (' + expandedSize() + ', experimental)', 'capacity-fix'); button.type = 'button';
-      button.onclick = () => applyFix(() => { memoryInput.checked = true; memoryInput.onchange(); },
-        'Turned on ' + expandedSize() + ' experimental memory.');
-      buttons.push(button);
-    }
-    const parts = [];
-    if (buttons.length) {
-      const row = node('div', undefined, 'capacity-fix-buttons'); row.append(...buttons);
-      parts.push(node('p', buttons.length === 1 ? 'This makes room:' : 'Any one of these makes room:', 'capacity-fixes-title'), row);
-    }
-    if (!machineFixes) parts.push(node('p', selected.length < 2 ? 'This machine does not fit on its own.'
-      : trials.length < selected.length ? 'None of the ' + trials.length + ' largest machines frees enough alone: remove two or more.'
-      : 'No single machine frees enough: remove two or more.', 'capacity-fixes-note'));
-    fixes.replaceChildren(...parts);
-    fixes.hidden = false;
-  }
-  // A suggestion's button goes with the list it was in: focus moves to the memory heading (not the bar, whose focus
-  // opens its breakdown), and the result is announced.
-  function applyFix(act, done) {
-    act();
-    $('room-value').focus();
-    $('selection-announcement').textContent = done + ' ' + (linked ? 'The selection fits now.' : 'It still does not fit.');
-  }
   function setMachineLimit(limit) {
     machineLimit = limit;
     $('capacity-foot').textContent = kib(limit) + ' for machines' +
@@ -1429,7 +1405,6 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     linked = null; $('selection-count').textContent = selected.length + ' selected';
     $('extension-memory').textContent = '';
     $('memory-map').replaceChildren(); $('memory-legend').replaceChildren();
-    $('capacity-fixes').replaceChildren(); $('capacity-fixes').hidden = true;
     $('selection-capacity').dataset.over = 'false';
     try {
       if (!selected.length) { $('room-value').textContent = 'Choose at least one machine'; $('capacity-details').replaceChildren(); warnSelection(); ready(); return; }
@@ -1446,14 +1421,16 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     } catch (error) {
       // A selection that does not fit standard memory points to the larger option this site offers.
       const larger = error.capacity === true && !expandedMemory() && !checkingOs && fitsLarger(selected, numbers, selectedExtensions);
-      // Beside the bar, a failed link that says its sizes has the expanded-memory button (capacityFixes) in place of the
-      // hint; the hint stays in the message said elsewhere (the status at the top, on other pages).
-      const beside = error.capacity === true && error.sizes && error.segments ? error.message : null;
-      if (error.capacity === true && !expandedMemory()) error.message = sentence(error.message) + (larger ? largerHint('to make room') : '');
-      selectionError = beside === null ? error.message : sentence(beside); $('capacity-details').replaceChildren();
+      // A failed link that says its sizes is said in one short line, how far over (the bar shows each machine's share),
+      // with the larger memory's hint when it would make room: beside the bar, in the build's reason and at the top of
+      // the extensions page alike. core.linkKit's own message, naming every machine's size, is for the tools.
+      const sized = error.capacity === true && error.sizes && error.segments;
+      if (sized) error.message = brief(error) + (larger ? largerHint('to make room') : '');
+      else if (error.capacity === true && !expandedMemory()) error.message = sentence(error.message) + (larger ? largerHint('to make room') : '');
+      selectionError = error.message; $('capacity-details').replaceChildren();
       $('room-value').textContent = 'Selection cannot be built'; $('extension-memory').textContent = selectionError;
-      // The failed link's sizes, when it says them: the bar as it would be, how far over, and what would make room.
-      if (error.capacity === true && error.sizes && error.segments) {
+      // The failed link's sizes, when it says them: the bar as it would be, and how far over.
+      if (sized) {
         setMachineLimit(error.sizes.limit);
         const {limit, over} = drawMemory(chosenKit(), error.segments, error.sizes.allocated);
         $('room-value').textContent = kib(error.sizes.allocated) + ' of ' + kib(limit) + ' · ' + amount(over) + ' over (' +
@@ -1461,10 +1438,13 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
           Math.max(101, Math.round(error.sizes.allocated / limit * 100)) + '%)';
         $('selection-capacity').dataset.over = 'true';
         facts($('capacity-details'), {'Needed': kib(error.sizes.allocated), 'Limit': kib(limit), 'Over by': amount(over)});
-        capacityFixes(error.segments, error.sizes.allocated, larger);
       }
-      // On the machines page, not fitting is said beside the memory bar alone, not again at the top.
-      if (error.capacity === true && !document.querySelector('[data-page="2"]').hidden) status(); else fail(error);
+      // Not fitting is said where the memory bar is: beside it alone on the machines page, and at the top too on the
+      // extensions page. Anywhere else (a saved selection restored as the site opens, an OS loaded on the first page)
+      // it stays quiet, and clears what the top said before (Loading machines…): the bar and its warning are ready for
+      // the machines page, and the build says it (ready).
+      const onPage = n => !document.querySelector(`[data-page="${n}"]`).hidden;
+      if (error.capacity !== true || onPage(3)) fail(error); else status();
     }
     warnSelection();
     ready();
@@ -1681,11 +1661,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         catch (error) {
           if (error.capacity !== true) throw error;
           if (wanted || !expandedKit || !expandedMemory()) {
-            error.message = context + (wanted ? error.message
-              : roomHint(error.message, 'and load the layout again', loaded.selected, loaded.machines, extensions));
+            error.message = context + (wanted ? brief(error)
+              : roomHint(brief(error), 'and load the layout again', loaded.selected, loaded.machines, extensions));
             throw error;
           }
-          try { link(true); } catch (larger) { if (larger.capacity === true) larger.message = context + larger.message; throw larger; }
+          try { link(true); } catch (larger) { if (larger.capacity === true) larger.message = context + brief(larger); throw larger; }
           wanted = grown = true;
         }
       }
@@ -1894,7 +1874,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
           useBundledKit(value, opened); say(); return;
         } catch (error) { if (epoch !== bundleEpoch) return; notes.push(error.message || String(error)); }
       }
-      say(); renderMachines(); renderBundles();
+      say(); renderBrowsing(); renderMachines(); renderBundles();
     });
   }
   async function loadCollectionData(data) {

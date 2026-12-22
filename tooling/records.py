@@ -1,10 +1,10 @@
-"""Machine records (sdk/platform/opxy-1.2.1/machine_record.hpp).
+"""Machine records (sdk/platform/opxy-1.2.1/runtime/MachineRecord.hpp).
 
 Each machine's generated record.cpp defines <prefix>_record: its registration
 entry points, its numbers and its row in every shared table it takes part in.
 A build's one selection-specific object, machine_records.o, lists the selected
 machines' records by kind, then ID (machines.record_order), and reserves the space
-startup builds the shared tables in (machine_tables.cpp). No other object depends
+startup builds the shared tables in (MachineTables.cpp). No other object depends
 on which machines a build holds, so a machine's objects link unchanged beside any
 others: the browser builder writes the same object for its selection
 (builder/core.mjs recordsObject).
@@ -18,24 +18,24 @@ from .formats import require
 from .machines import RECORD_KINDS, record_order
 from .stock_tables import EFFECT_COUNT, ENGINE_COUNT
 
-# The most table bytes one record's rows take (machine_record.hpp kRecordTableBytes):
+# The most table bytes one record's rows take (MachineRecord.hpp kRecordTableBytes):
 # machine_records.o reserves this much per selected machine, and once more for the
 # companion table's ending row. builder/core.mjs RECORD_TABLE_BYTES is the same.
 RECORD_TABLE_BYTES = 208
 OBJECT = 'sdk/machine_records.o'
 # Each record member a table row fills, the row function, its C++ type and its header.
-TABLES = (('sample', sample_row, 'opxy::platform::SampleMachine', 'sample_machines.hpp'),
-          ('controls', synth_control_row, 'opxy::platform::SynthControls', 'synth_controls.hpp'),
-          ('lfo', lfo_row, 'opxy::platform::LfoMachine', 'lfo.hpp'),
-          ('companion', companion_row, 'opxy::platform::CompanionMachine', 'project_companion.hpp'),
-          ('control', track_control_row, 'opxy::platform::ControlMachine', 'track_control.hpp'),
-          ('player', player_row, 'opxy::platform::PlayerEntry', 'players.hpp'),
-          ('drum', drum_row, 'opxy::platform::DrumMachine', 'drum_machines.hpp'),
-          ('model_edit', model_edit_row, 'opxy::platform::DrumModelEdit', 'drum_model_edit.hpp'),
-          ('kit', kit_row, 'opxy::platform::DrumKit', 'drum_kit_controls.hpp'),
-          ('send', send_row, 'opxy::platform::DrumSendKit', 'drum_send.hpp'),
-          ('stage', track_stage.stage_row, 'opxy::platform::track_stage::Stage', 'track_stage.hpp'),
-          ('audio', audio_telemetry.owner_row, 'opxy::platform::telemetry::Owner', 'audio_owner.hpp'))
+TABLES = (('sample', sample_row, 'opxy::platform::SampleMachine', 'SampleMachines.hpp'),
+          ('controls', synth_control_row, 'opxy::platform::SynthControls', 'SynthControls.hpp'),
+          ('lfo', lfo_row, 'opxy::platform::LfoMachine', 'Lfo.hpp'),
+          ('companion', companion_row, 'opxy::platform::CompanionMachine', 'ProjectCompanion.hpp'),
+          ('control', track_control_row, 'opxy::platform::ControlMachine', 'TrackControl.hpp'),
+          ('player', player_row, 'opxy::platform::PlayerEntry', 'Players.hpp'),
+          ('drum', drum_row, 'opxy::platform::DrumMachine', 'DrumMachines.hpp'),
+          ('model_edit', model_edit_row, 'opxy::platform::DrumModelEdit', 'DrumModelEdit.hpp'),
+          ('kit', kit_row, 'opxy::platform::DrumKit', 'DrumKitControls.hpp'),
+          ('send', send_row, 'opxy::platform::DrumSendKit', 'DrumSend.hpp'),
+          ('stage', track_stage.stage_row, 'opxy::platform::track_stage::Stage', 'TrackStage.hpp'),
+          ('audio', audio_telemetry.owner_row, 'opxy::platform::telemetry::Owner', 'AudioOwner.hpp'))
 
 
 def symbol(m):
@@ -44,7 +44,7 @@ def symbol(m):
 
 
 def startup_entries(m):
-    """The record's startup members (machine_record.hpp) in order, with the symbols they name."""
+    """The record's startup members (MachineRecord.hpp) in order, with the symbols they name."""
     p, kind = m.prefix, m.kind
     own_screen = m.display != 'stock'
     if kind == 'player':
@@ -97,7 +97,7 @@ def render(m, sweep=False):
     else:
         run_declarations, run_rows, settings, defaults = runs
         declarations += run_declarations
-        headers.append('benchmark.hpp')
+        headers.append('Benchmark.hpp')
         data.append('const opxy::benchmark::Run benchmark_runs[] = {\n' + ''.join(f'    {r},\n' for r in run_rows) + '};')
         if settings:
             data.append('const opxy::benchmark::Setting benchmark_settings[] = {\n' + ''.join(f'    {s},\n' for s in settings) + '};')
@@ -109,9 +109,9 @@ def render(m, sweep=False):
         if d not in unique:
             unique.append(d)
     kind = RECORD_KINDS.index(m.kind)
-    source = (f"// Generated: {m.id}'s record (machine_record.hpp): its registration and its rows in the SDK's\n"
-              "// shared tables, which startup copies into them (machine_tables.cpp).\n" +
-              ''.join(f'#include "{h}"\n' for h in ['machine_record.hpp', *dict.fromkeys(headers)]) +
+    source = (f"// Generated: {m.id}'s record (MachineRecord.hpp): its registration and its rows in the SDK's\n"
+              "// shared tables, which startup copies into them (MachineTables.cpp).\n" +
+              ''.join(f'#include "{h}"\n' for h in ['MachineRecord.hpp', *dict.fromkeys(headers)]) +
               'extern "C" {\n' + ''.join(d + '\n' for d in unique) +
               f'extern const opxy::platform::MachineRecord {symbol(m)} __asm__("{symbol(m)}");\n}}\n' +
               ''.join(f'using {u};\n' for u in dict.fromkeys(usings)) + ''.join(d + '\n' for d in definitions) +
@@ -143,7 +143,7 @@ def assembly(machines):
     require(sum(m.kind in ('synth', 'drum', 'sample') for m in ordered) <= ENGINE_COUNT and
             sum(m.kind == 'effect' for m in ordered) <= EFFECT_COUNT, 'More machines than the firmware registers')
     space = space_bytes(len(ordered))
-    lines = ['/* Generated: the selected machines\' records (machine_record.hpp), by kind then ID. */',
+    lines = ['/* Generated: the selected machines\' records (MachineRecord.hpp), by kind then ID. */',
              '.section .rodata', '.p2align 2',
              '.global sdk_machine_record_count', 'sdk_machine_record_count:', f'    .long {len(ordered)}',
              '.global sdk_machine_record_space_bytes', 'sdk_machine_record_space_bytes:', f'    .long {space}',

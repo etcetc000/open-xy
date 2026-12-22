@@ -1,5 +1,10 @@
 # Machine UX
 
+Use the [parameter definition](parameters.md) as the source of each header.
+The default `stock00to99` caption always has two digits, from `00` to `99`.
+Choose a mapped unit or enum caption when it tells the musician more.
+Use `opxy::ui::ParameterHeader` for both pages.
+
 How a machine looks and behaves on the OP-XY, so every machine plays like part
 of one instrument. Catalog review checks machines against these conventions.
 [Macro Osc](https://github.com/etcetc000/open-xy-core-machines/tree/main/machines/macroosc)
@@ -52,7 +57,7 @@ is the reference for each of them.
 ## More than four controls
 
 - **Two pages.** A synth with five to eight parameters uses
-  [`"press": "page"`](api.md#alternate-controls): page 1 holds
+  [`"press": "page"`](parameters.md#alternate-controls): page 1 holds
   what is played most, page 2 the rest. A press of any encoder switches all
   four, so a press means the same thing everywhere. If a position has no
   alternate, repeat its first-page control in the second row; both edit the
@@ -61,11 +66,11 @@ is the reference for each of them.
   between the key's first four controls and its last four when its model uses
   any of the last four (below its count and named), and always on a `padMix`
   kit. A
-  [note player](api.md#note-players) with five to eight parameters pages the
+  [note player](machines/player.md#note-players) with five to eight parameters pages the
   same way; the SDK draws its header, unless the player
-  [draws its own page](api.md#a-players-own-drawn-page-sdk-126) (SDK 1.26).
+  [draws its own page](machines/player.md#a-players-own-drawn-page).
 - **A Shift row for more.** A synth that needs more than eight controls
-  declares a [Shift row](api.md#a-synths-shift-row) (SDK 1.13): up to four
+  declares a [Shift row](machines/synth.md#a-synths-shift-row): up to four
   more under each page, which Shift and that page's encoders turn. Holding
   Shift turns both rows of the header into the Shift controls, page 1's on
   top and page 2's under them, the page the encoders are on bright, as on a
@@ -74,13 +79,13 @@ is the reference for each of them.
   so the player reaches the other page's entries without letting go. Presets
   and step locks keep the row as they keep the pages.
 - **A note player's Shift row is not a synth's.** A
-  [player's shift row](api.md#a-players-shift-layer-sdk-116) (SDK 1.16) uses
+  [player's shift row](machines/player.md#a-players-shift-layer) uses
   the same encoders, but the SDK's header shows no Shift captions for it (the
   player's own page names the row's choices), a press with Shift held does
   not switch a paged player's page (let go of Shift, press, hold it again),
   and the row's values are not saved with the project.
 - **Use the shared header.** New synths with five to eight controls use
-  [`opxy/page_header.hpp`](display.md#two-page-header), already wired up by
+  [`opxy/ui/ParameterHeader.hpp`](display.md#two-page-header), already wired up by
   `sdk.py new` when `--controls` is 5, 6, 7 or 8. Choose the actual parameter
   count; the default is four controls with the stock header. Macro Osc remains
   the two-page visual reference.
@@ -89,7 +94,7 @@ is the reference for each of them.
   size and sits on the stepped bar; the other is smaller and grey. Cover the
   stock header ([artwork](display.md#artwork)), which hides its bar too, and
   draw the header yourself: the bar's eight 60 × 20 px steps as nodes, and
-  sixteen [text slots](display.md#frame) (`"sdk": "1.3"`) on the header's
+  sixteen [text slots](display.md#frame) on the header's
   columns, titles at x `5 + 120 i` and values at `65 + 120 i`. A text slot
   keeps its authored fill, so use a bright set that follows the page being
   edited and a grey set that follows the other. This takes every text slot.
@@ -110,7 +115,7 @@ is the reference for each of them.
 
 ## Aux tracks
 
-A machine that [takes over an aux track](api.md#aux-tracks) is chosen and
+A machine that [takes over an aux track](machines/track-control.md#aux-tracks) is chosen and
 played there as an engine is on tracks 1-8, so the same keys mean the same
 things everywhere.
 
@@ -150,7 +155,7 @@ How a screen looks is the machine's own. These hold whatever it draws.
   closer than about 3 px, text under about 8 px, and a difference shown only by
   a slightly dimmer grey. Prefer fewer, larger, higher-contrast parts.
 - **Measure captions.** The device draws text in Univers Next Pro Light, the
-  font the [screen template](../sdk/platform/opxy-1.2.1/screen.svg) names.
+  font the [screen template](../sdk/platform/opxy-1.2.1/display/screen.svg) names.
   Check every caption a control can show by its width in that font, not by
   counting characters: a 20 px header value has about 53 px before the next
   column, and `5.5mm` needs 64.
@@ -254,4 +259,4 @@ Projects and presets store all eight parameter slots, and older sounds can
 hold 0 in a slot the machine did not declare when they were saved. When a
 released machine gains a parameter, make 0 sound as the machine did before, or say in its README which older sounds change and
 how to restore them. Existing parameters keep their order and mapping
-([definition](api.md#definition)).
+([definition](parameters.md#definition)).

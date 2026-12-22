@@ -1,4 +1,5 @@
 """Diagnostic collection generation, ABI forwarding and strict report attribution."""
+from tooling import platform_files
 from dataclasses import replace
 import json
 from pathlib import Path
@@ -10,6 +11,7 @@ import unittest
 from tooling import records
 from tooling.benchmark import cases, decode
 from machine_fixtures import fixture
+from tooling.language import PORTABLE_STD
 
 
 def generate(folder, machines, sweep=False):
@@ -101,7 +103,7 @@ class Benchmark(unittest.TestCase):
             self.assertIn(f'benchmark_runs, 1, benchmark_settings, {len(settings)}, benchmark_defaults\n', source)
             self.assertNotIn('benchmark_settings', generate(folder, [effect], sweep=True).read_text(encoding='utf-8'))
             self.assertNotIn('benchmark_settings', generate(folder, [synth]).read_text(encoding='utf-8'))
-        runtime = (Path(__file__).resolve().parents[1] / 'sdk/platform/opxy-1.2.1/benchmark.cpp').read_text(encoding='utf-8')
+        runtime = (Path(__file__).resolve().parents[1] / 'sdk/platform/opxy-1.2.1/benchmark/Benchmark.cpp').read_text(encoding='utf-8')
         self.assertIn('sdk_benchmark_parameters = controls;', runtime)
 
     def test_a_synth_with_a_track_stage_runs_its_stage_after_its_voice_runs(self):
@@ -281,12 +283,12 @@ class Benchmark(unittest.TestCase):
         from tooling import native
         with tempfile.TemporaryDirectory() as folder:
             plain = native.sdk_unit_source([], (), (), set(), '0.0.0')(folder, 'benchmark')
-            self.assertEqual(plain[1], 'sdk/platform/opxy-1.2.1/benchmark.cpp')
+            self.assertEqual(plain[1], 'sdk/platform/opxy-1.2.1/benchmark/Benchmark.cpp')
             mixed = native.sdk_unit_source([], (), (), set(), '0.0.0', mix=True)(folder, 'benchmark')
             source = Path(mixed[1]).read_text(encoding='utf-8')
             self.assertIn('#define OPXY_BENCHMARK_MIX 1', source)
             self.assertIn('#define OPXY_ENGINE_RECORDS 0x', source)
-            self.assertTrue(source.endswith('#include "benchmark.cpp"\n'))
+            self.assertTrue(source.endswith('#include "Benchmark.cpp"\n'))
             self.assertNotIn('OPXY_BENCHMARK_L2', source)
             # With the on-chip loader: the runner loads each group, and the loader unit has the placement; neither
             # without the mix, so a build without profiling compiles the loader as before.
@@ -303,7 +305,7 @@ class Benchmark(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'mixed workload needs a profiling build'):
             native.compile_collection(folder, None, None, {}, [], {}, '0.0.0', profiling=False, mix=True)
         # The runner keeps its mixed workload behind the build's define.
-        runtime = (Path(__file__).resolve().parents[1] / 'sdk/platform/opxy-1.2.1/benchmark.cpp').read_text(encoding='utf-8')
+        runtime = (Path(__file__).resolve().parents[1] / 'sdk/platform/opxy-1.2.1/benchmark/Benchmark.cpp').read_text(encoding='utf-8')
         self.assertEqual(runtime.count('#ifdef OPXY_BENCHMARK_MIX'), 3)
 
     def test_list_controls_name_their_option(self):
@@ -377,9 +379,9 @@ opxy::PadSettings {machine.prefix}_sample_assign(const opxy::SampleAssignment* i
 ''')
                 append_callback(generated, machine)
                 binary = folder / ('test.exe' if os.name == 'nt' else 'test')
-                command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-Wno-unused-variable',
+                command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-variable',
                            '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'),
-                           '-I' + str(ROOT / 'sdk/platform/opxy-1.2.1'),
+                           *platform_files.FLAGS,
                            '-DBENCHMARK=' + name + '_benchmark',
                            *(['-DSAMPLE_BENCHMARK'] if machine.kind == 'sample' else []),
                            str(ROOT / 'tests/fixtures/benchmark_callbacks.cpp'), '-o', str(binary)]

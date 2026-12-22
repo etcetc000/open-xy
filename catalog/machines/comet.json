@@ -1,0 +1,24 @@
+{
+  "id": "comet",
+  "kind": "effect",
+  "maintainer": "akadanieljoshua",
+  "status": "published",
+  "repository": "https://github.com/akadanieljoshua/comet",
+  "tag": "v1.2.0",
+  "commit": "272bcaaf88bdf953a791d16799f9570220c8deea",
+  "path": ".",
+  "keywords": [
+    "delay",
+    "reverb",
+    "ambient",
+    "physical"
+  ],
+  "cpu": {
+    "benchmark": "opxy-effect-callback-v2",
+    "commit": "272bcaaf88bdf953a791d16799f9570220c8deea",
+    "firmware_sha256": "377e65bb78fc28e2a9a569c996f093886e2958a2080b08483ec561bc09012ab0",
+    "runs": 1,
+    "block_percent": 3.147936,
+    "peak_percent": 3.398184
+  }
+}

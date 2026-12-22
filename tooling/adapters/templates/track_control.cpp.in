@@ -1,0 +1,16 @@
+// Generated: @NATIVE_NAME@'s track control behind C entry points.
+#include "control.cpp"
+static_assert(sizeof(@NAMESPACE@::ControlState) == @STATEBYTES@,
+              "Declared track control state size differs from C++ type");
+static_assert(alignof(@NAMESPACE@::ControlState) == @STATEALIGNMENT@,
+              "Declared track control state alignment differs from C++ type");
+static_assert(__is_trivial(@NAMESPACE@::ControlState) && __is_standard_layout(@NAMESPACE@::ControlState),
+              "Track control state must be trivial standard-layout data");
+// One state per copy: a unique machine has one, any other one per track.
+namespace { @NAMESPACE@::ControlState states[@COPIES@]; }
+extern "C" void @PREFIX@_control_reset(opxy::u32) __asm__("@PREFIX@_control_reset");
+extern "C" void @PREFIX@_control(opxy::u32, const opxy::control::Input*, opxy::control::Overlay*) __asm__("@PREFIX@_control");
+extern "C" void @PREFIX@_control_reset(opxy::u32 copy) { @NAMESPACE@::control_reset(states[copy]); }
+extern "C" void @PREFIX@_control(opxy::u32 copy, const opxy::control::Input* input, opxy::control::Overlay* overlay) {
+@PREPARE@    @NAMESPACE@::control(states[copy], @ARGUMENTS@);
+@FILTER@}

@@ -1,0 +1,24 @@
+{
+  "id": "oldsun",
+  "kind": "synth",
+  "maintainer": "etcetc000",
+  "status": "published",
+  "repository": "https://github.com/etcetc000/open-xy-oldsun",
+  "tag": "v0.20.2",
+  "commit": "93d0cd50fb0a596ed8b54176505abc0d638a1ecd",
+  "path": ".",
+  "keywords": [
+    "analog",
+    "emulation",
+    "lofi",
+    "pad"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-v1",
+    "commit": "ce965da802ddddf4aec0f98d8eca8689055a03b1",
+    "firmware_sha256": "a0c03b3376f4a39ef1dd235c01b5334d4e1cc2cf67ed83542754bdd7be5f87bd",
+    "runs": 3,
+    "block_percent": 3.327993,
+    "report": "https://github.com/etcetc000/open-xy/pull/149#issuecomment-6450652945"
+  }
+}

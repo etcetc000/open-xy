@@ -14,6 +14,7 @@ from .svg_safety import ARTWORK_LIMIT
 from .definitions import EXTENDED_KEYS, ROOT, extended_display, shift_parameters, synth_shift
 from .machines import long_path, machine_at
 from .pipeline import NO_WINDOW, add_overwrite_argument, fresh_output
+from .language import PORTABLE_STD
 
 
 VOICE_EXPORTS = ('opxy_preview_abi', 'opxy_state_bytes', 'opxy_state_alignment', 'opxy_parameter_count',
@@ -25,7 +26,7 @@ DISPLAY_EXPORTS = tuple('opxy_display_' + name for name in ('abi', 'state_bytes'
 # An extended display's: what its input appends, and the browser's control gestures.
 EXTENDED_EXPORTS = ('opxy_display_extension', 'opxy_display_audio_words', 'opxy_control_source', 'opxy_control_event')
 # A synth's audio snapshots (audioWords), and with the transport its handshake.
-AUDIO_EXPORTS = ('opxy_audio_words', 'opxy_audio_track', 'opxy_take_audio')
+AUDIO_EXPORTS = ('opxy_audio_words', 'opxy_audio_track', 'opxy_audio_frame', 'opxy_take_audio')
 TRANSPORT_EXPORTS = tuple('opxy_audio_' + name for name in ('capacity', 'sequence', 'requested', 'applied',
                                                             'reset_supported', 'reset'))
 # A drawing note player's page (adapters.generate_player_preview): its drawing transport, without a
@@ -46,15 +47,16 @@ EFFECT_AUDIO_EXPORTS = ('opxy_audio_words', 'opxy_audio_capacity', 'opxy_take_au
 MANIFEST_LIMIT = 65536
 # The maths functions of a romFloat machine (SDK 1.34), which run in the chip's boot ROM on the
 # device: the preview computes them itself (docs/api.md#rom-float).
-FLOAT_MATHS = 'sdk/host/float_maths.cpp'
+FLOAT_MATHS = 'sdk/host/FloatMaths.cpp'
 # Shared inputs of every curated preview; the machine's own folder is added per build.
-SDK_SOURCES = ('tooling/preview.py', 'tools/check_player_preview.mjs', 'tools/check_effect_preview.mjs', 'sdk/host/effect_preview.cpp.in',
-               'sdk/platform/opxy-1.2.1/send_bus.hpp', 'tooling/machines.py', 'tooling/adapters.py', 'tooling/definitions.py',
+SDK_SOURCES = ('tooling/preview.py', 'tooling/machine_modules.py', 'tools/check_player_preview.mjs', 'tools/check_effect_preview.mjs', 'sdk/host/effect_preview.cpp.in',
+               'sdk/platform/opxy-1.2.1/audio/SendBus.hpp', 'tooling/platform_files.py', 'tooling/boundary.py', 'tooling/runtime.py', 'tooling/definitions.py',
+               'tooling/definition_v2.py', 'tooling/parameters.py', 'tooling/parameter_math.py',
                'tooling/contributors.py', 'tooling/graphics.py', 'tools/check_preview_contract.mjs', 'sdk/host/voice_preview.cpp.in',
-               'sdk/host/display_preview.cpp', 'sdk/host/display_preview_extended.cpp', 'tooling/audio_telemetry.py',
+               'sdk/host/DisplayPreview.cpp', 'sdk/host/DisplayPreviewExtended.cpp', 'tooling/audio_telemetry.py',
                'sdk/platform/blackfin/memory.cpp', FLOAT_MATHS)
-SDK_FOLDERS = ('sdk/include', 'sdk/browser', 'sdk/platform/blackfin/freestanding')
-FLAGS = ['--target=wasm32', '-std=c++11', '-O2', '-ffreestanding', '-fno-exceptions', '-fno-rtti',
+SDK_FOLDERS = ('tooling/machines', 'tooling/adapters', 'sdk/include', 'sdk/src', 'sdk/browser', 'sdk/platform/blackfin/freestanding')
+FLAGS = ['--target=wasm32', PORTABLE_STD, '-O2', '-ffreestanding', '-fno-exceptions', '-fno-rtti',
          '-fno-threadsafe-statics', '-fno-use-cxa-atexit', '-fno-c++-static-destructors', '-nostdlib',
          '-Wall', '-Werror', '-Wno-unused']
 # Fixed browser allowance for code/data/state; no memory growth during audio.
@@ -69,7 +71,10 @@ def float_maths(definition):
 
 def link_wasm(compiler, out, units, paths, exports, defines=()):
     """Compile and link units into out/engine.wasm: self-contained, in the fixed allowance, with these exports."""
-    command = [compiler, *FLAGS, *defines, *('-I' + str(path) for path in paths), *units, '-o', out / 'engine.wasm',
+    from . import runtime
+    tables = [ROOT / source for source, _symbol in runtime.LIBRARY.values()]
+    command = [compiler, *FLAGS, runtime.TABLES, *defines, *('-I' + str(path) for path in paths),
+               *units, *tables, '-o', out / 'engine.wasm',
                '-Wl,--no-entry', '-Wl,-z,stack-size=16384', f'-Wl,--initial-memory={MEMORY}',
                f'-Wl,--max-memory={MEMORY}', *('-Wl,--export=' + name for name in exports)]
     result = subprocess.run([str(x) for x in command], capture_output=True, text=True, timeout=120,
@@ -87,25 +92,38 @@ def run_check(script, *arguments):
     print(result.stdout.strip())
 
 
-def compile_preview(compiler, definition, out, root, sources=(), includes=(), *, kind='synth'):
+def link_machine(compiler, out, units, paths, exports, machine, defines=()):
+    from . import machine_modules, local_platform
+    if machine:
+        paths = [*paths, *local_platform.headers(machine.root)]
+    if getattr(machine, 'sdk', (1,))[0] == 2 and machine.kind != 'player':
+        from .native import controls_defines
+        defines = (*defines, *controls_defines(machine))
+    link_wasm(compiler, out, [*units, *machine_modules.sources(machine)], paths, exports,
+              (*defines, *machine_modules.flags(machine)))
+
+
+def compile_preview(compiler, definition, out, root, sources=(), includes=(), *, kind='synth', machine=None):
     """One WebAssembly module: the SDK voice preview, the machine's sources and its display transport."""
     from .adapters import generate_display, generate_voice_preview
+    from .parameters import paths as parameter_paths
+    generated = parameter_paths(out, definition, kind)
     units = [generate_voice_preview(out, definition, kind=kind), *(root / s for s in sources),
              ROOT / 'sdk/platform/blackfin/memory.cpp', *float_maths(definition)]
-    generate_display(out, definition=definition, kind=kind)
+    generate_display(out, definition=definition, kind=kind, machine=machine)
     display = definition.get('resources', {}).get('display', {})
     extended = extended_display(display)
     units += [out / 'display_binding.cpp',
-              ROOT / ('sdk/host/display_preview_extended.cpp' if extended else 'sdk/host/display_preview.cpp')]
-    paths = [ROOT, ROOT / 'sdk/include', ROOT / 'sdk/platform/blackfin/freestanding', root,
-             *(root / extra for extra in includes), out]
+              ROOT / ('sdk/host/DisplayPreviewExtended.cpp' if extended else 'sdk/host/DisplayPreview.cpp')]
+    paths = [ROOT / 'sdk/include', ROOT / 'sdk/platform/blackfin/freestanding', *generated, root,
+             *(root / extra for extra in includes), *([] if generated else [out])]
     # A synth with a Shift row (SDK 1.13) also exports the row its display reads.
     exports = VOICE_EXPORTS + DISPLAY_EXPORTS + (('opxy_display_shift',) if kind == 'synth' and synth_shift(definition) else ())
     exports += DRUM_EXPORTS if kind == 'drum' else ()
     exports += EXTENDED_EXPORTS if extended else ()
     if kind == 'synth' and audio_telemetry.words(definition):
         exports += AUDIO_EXPORTS + TRANSPORT_EXPORTS
-    link_wasm(compiler, out, units, paths, exports)
+    link_machine(compiler, out, units, paths, exports, machine)
     # A drum kit's model count, for the contract to read every key and model the builder shows.
     models = (definition['resources']['modelCount'],) if kind == 'drum' else ()
     check_runtime(out / 'engine.wasm', display.get('paths', 0), display.get('points', 0), *models)
@@ -126,18 +144,20 @@ def compile_effect_preview(compiler, m, out):
     """A send effect's workbench module: its wrapper, sources and, with a page, the display
     transport as compile_preview builds it, in the one fixed allowance; the contract is then checked."""
     from .adapters import generate_display, generate_effect_preview
+    from .parameters import paths as parameter_paths
+    generated = parameter_paths(out, m.definition, m.kind)
     definition = m.definition
     units = [generate_effect_preview(out, m), *(m.root / s for s in m.sources),
              ROOT / 'sdk/platform/blackfin/memory.cpp', *float_maths(definition)]
     display = definition['resources'].get('display')
     if display:
-        generate_display(out, definition=definition, kind='effect')
+        generate_display(out, definition=definition, kind='effect', machine=m)
         units += [out / 'display_binding.cpp',
-                  ROOT / ('sdk/host/display_preview_extended.cpp' if extended_display(display) else 'sdk/host/display_preview.cpp')]
-    paths = [ROOT, ROOT / 'sdk/include', ROOT / 'sdk/platform/blackfin/freestanding', m.root,
-             *(m.root / extra for extra in m.includes), out]
+                  ROOT / ('sdk/host/DisplayPreviewExtended.cpp' if extended_display(display) else 'sdk/host/DisplayPreview.cpp')]
+    paths = [ROOT / 'sdk/include', ROOT / 'sdk/platform/blackfin/freestanding', *generated, m.root,
+             *(m.root / extra for extra in m.includes), *([] if generated else [out])]
     exports = effect_exports(definition)
-    link_wasm(compiler, out, units, paths, exports)
+    link_machine(compiler, out, units, paths, exports, m)
     run_check('check_effect_preview.mjs', out / 'engine.wasm', json.dumps(sorted(exports)))
 
 
@@ -147,10 +167,12 @@ def compile_player_preview(compiler, m, out):
     from .adapters import generate_player_preview
     from .native import controls_defines
     exports = PLAYER_EXPORTS + (('opxy_display_extension',) if extended_display(m.definition['resources']['display']) else ())
-    paths = [ROOT / 'sdk/include', ROOT / 'sdk/platform/blackfin/freestanding', m.root]
+    from .parameters import paths as parameter_paths
+    paths = [ROOT / 'sdk/include', ROOT / 'sdk/platform/blackfin/freestanding',
+             *parameter_paths(out, m.definition, m.kind), m.root]
     units = [generate_player_preview(out, m), ROOT / 'sdk/platform/blackfin/memory.cpp', *float_maths(m.definition)]
     # Controls.instrument and shift_presses, as the device unit has them (native.controls_defines).
-    link_wasm(compiler, out, units, paths, exports, controls_defines(m))
+    link_machine(compiler, out, units, paths, exports, m, controls_defines(m))
     run_check('check_player_preview.mjs', out / 'engine.wasm')
 
 
@@ -176,6 +198,13 @@ def check_runtime(module, paths=0, points=0, models=0):
     run_check('check_preview_contract.mjs', module, paths, points, models)
 
 
+def sdk_identity(hashes, schema):
+    """Keep the v1 inventory. Bind every SDK path and digest in one bounded v2 field."""
+    if schema != 2:
+        return hashes
+    return {'sdk_sha256': sha(json.dumps(hashes, sort_keys=True, separators=(',', ':')).encode())}
+
+
 def source_hashes(m):
     paths = set(SDK_SOURCES)
     for folder in SDK_FOLDERS:
@@ -184,6 +213,7 @@ def source_hashes(m):
     # Each file hashed once per process while its size and time stay the same (object_cache.file_identity): a kit
     # export asks this of every machine's preview several times.
     hashes = {name: object_cache.file_identity(ROOT / name) for name in paths}
+    hashes = sdk_identity(hashes, m.definition.get('schema'))
     hashes.update({name: object_cache.file_identity(path) for name, path in m.files().items()})
     return dict(sorted(hashes.items()))
 
@@ -214,6 +244,25 @@ def drawing_bindings(ids, display):
     return bindings
 
 
+def preview_definition(definition):
+    """Keep labels and mapping samples, omit code generation and migration metadata."""
+    if definition.get('schema') != 2:
+        return definition
+    visible = dict(definition)
+    for key in ('parameters', 'shift'):
+        if key in visible:
+            visible[key] = [{k: v for k, v in p.items() if k not in ('choiceIds', 'savedChoices')}
+                            for p in definition[key]]
+    return visible
+
+
+def manifest_text(manifest):
+    """Large choice lists and artwork bindings share the same bounded manifest."""
+    if manifest['definition'].get('schema') == 2:
+        return json.dumps(manifest, separators=(',', ':')) + '\n'
+    return json.dumps(manifest, indent=2) + '\n'
+
+
 def build(compiler, m, out, overwrite=False):
     """The browser audition of a collection synth, drum or send effect, or the page of a note
     player that draws its own (a Machine)."""
@@ -238,7 +287,7 @@ def build(compiler, m, out, overwrite=False):
         elif m.kind == 'effect':
             compile_effect_preview(compiler, m, out)
         else:
-            compile_preview(compiler, m.definition, out, m.root, m.sources, m.includes, kind=m.kind)
+            compile_preview(compiler, m.definition, out, m.root, m.sources, m.includes, kind=m.kind, machine=m)
         return {p.relative_to(out).as_posix(): p.read_bytes() for p in sorted(out.rglob('*')) if p.is_file()}
     # With kept units (OPXY_BUILD_CACHE): the same machine's preview built before by everything that decides it, its
     # contract checks passed then (kept_preview).
@@ -256,10 +305,10 @@ def build(compiler, m, out, overwrite=False):
     require(source_hashes(m) == before, 'Source changed during preview build')
     manifest = dict(schema=1, kind='cpp-browser-preview', engine=m.id, root=str(m.root),
                     description=m.description,
-                    definition=m.definition, sample_rate=44100,
+                    definition=preview_definition(m.definition), sample_rate=44100,
                     wasm_sha256=sha((out / 'engine.wasm').read_bytes()), sources=before,
                     graphics=graphics_metadata(m) if drawn else {}, compiler=dict(version=version, sha256=compiler_sha))
-    (out / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8', newline='\n')
+    (out / 'manifest.json').write_text(manifest_text(manifest), encoding='utf-8', newline='\n')
     preview_bundle(out)
     print(m.name + ' preview built: ' + str(out))
     # The harness auditions sound; a player's page shows in the builder.
@@ -277,7 +326,7 @@ def preview_facts(m, compiler, version, compiler_sha):
     node = shutil.which('node')
     return dict(kind='preview', id=m.id, machine_kind=m.kind, definition=m.definition, sources=list(m.sources),
                 includes=list(m.includes), grayscale=m.grayscale, display=m.display,
-                defines=list(controls_defines(m)) if m.kind == 'player' else [],
+                defines=list(controls_defines(m)) if m.kind == 'player' or m.sdk[0] == 2 else [],
                 machine=object_cache.machine_identity(m), sdk=object_cache.sdk_identity(),
                 compiler=dict(version=version, sha256=compiler_sha),
                 wasm_ld=object_cache.file_identity(beside) if beside else None,
@@ -334,7 +383,7 @@ def preview_bundle(directory, *, require_reference=False, prefix='/preview/'):
     require(m.id == manifest['engine'] and workbench_previewed(m),
             "Browser previews audition synths, drums and effects and show drawing players' pages")
     require(manifest['sources'] == source_hashes(m), 'Preview is stale; rebuild from current source')
-    require(manifest['definition'] == m.definition and manifest['description'] == m.description,
+    require(manifest['definition'] == preview_definition(m.definition) and manifest['description'] == m.description,
             'Preview controls or description differ from the machine')
     drawn = has_artwork(m)
     require(manifest['graphics'] == (graphics_metadata(m) if drawn else {}), 'Preview graphics identity mismatch')
