@@ -150,6 +150,12 @@ struct Table {
 
 /// No selection or assignment.
 const u32 kNone = 0xffffffffu;
+/// A shared blob's class: the loaded synths' voice pool (tooling/l2_loader.py POOL), which no slot selects. A step
+///     wants it, first, while a slot selects a machine whose blob was added at run time (add: State::added), so one
+///     copy serves every loaded synth; otherwise it is a blob like any other, evicted when its space is needed.
+const u32 kShared = 2;
+/// The shared blob's number: loadable.cpp.in sdk_loaded_engine_id.
+const u32 kSharedNumber = 0xfffffffeu;
 /// Bytes in one cache line used for executable synchronization.
 const u32 kLine = 32;
 /// Eight engine selections followed by two send selections.
@@ -254,6 +260,10 @@ struct State {
     u32 held[kMaxBlobs];
     u32 seen[kSlots], /**< The current generation has already been observed. */
         seen_ticks[kSlots]; /**< Fixed storage for seen ticks in residency of relocated machine code in L2. */   // reconcile: the differing number last seen, and on how many ticks in a row
+    /// A runtime blob being removed (remove): never loaded or re-adopted again.
+    u32 removing[kMaxBlobs];
+    /// A blob added at run time (add): a machine loaded from a file.
+    unsigned char added[kMaxBlobs];
 #ifdef OPXY_L2_WIDE
     u32 wide;                      // the second range: 0 not checked yet, 1 usable, 2 refused (L2Loader.cpp wide_check)
 #endif
@@ -455,7 +465,9 @@ inline u32 decide(const State& s, const Table& t, u32 i, const bool* referenced,
     for (;;) {
         u32 victim = kNone;
         for (u32 j = 0; j < n; ++j)
+            // The shared blob stays while a machine it serves is wanted (in focus: the focus slot's).
             if (s.at[j] && !s.leaving[j] && !busy[j] && !(only != kNone ? j == i : referenced[j]) && !gone[j] &&
+                !(referenced[j] && t.blob[j]->cls == kShared) &&
                 (victim == kNone || s.used[j] < s.used[victim])) victim = j;
         if (victim == kNone) return 0;
         gone[victim] = true;
@@ -501,12 +513,18 @@ inline Result step(State& s, const Table& t, const Platform& p) {
     ++s.clock;
     for (u32 k = 0; k < kSlots; ++k) {
         want[k] = find(t, s.wanted[k], class_of(k));
+        if (want[k] != kNone && s.removing[want[k]]) want[k] = kNone;   // runs from its original until it is gone
         if (want[k] != kNone) { referenced[want[k]] = true; s.used[want[k]] = s.clock; }
     }
     const u32 only = s.focus ? s.focus - 1 : kNone;
-    u32 list[kSlots];
+    // The shared pool, first, while a slot (the focus slot alone, with a focus) selects a loaded machine.
+    u32 shared = kNone;
+    for (u32 k = 0; k < kSlots && shared == kNone; ++k)
+        if (want[k] != kNone && s.added[want[k]] && (only == kNone || k == only)) shared = find(t, kSharedNumber, kShared);
+    u32 list[kSlots + 1];
     u32 m = 0;
-    if (only == kNone) m = order_of(want, list);
+    if (shared != kNone) { list[m++] = shared; referenced[shared] = true; s.used[shared] = s.clock; }
+    if (only == kNone) m += order_of(want, list + m);
     else if (want[only] != kNone) list[m++] = want[only];
     for (u32 k = 0; k < m; ++k) {
         const u32 i = list[k];
@@ -666,6 +684,155 @@ inline bool kick(State& s, const Table& t, const Platform& p) {
     s.pending = 1;
     ++s.count.kicks;
     return true;
+}
+
+// ------------------------------------------------------------------------------------------------- runtime blobs
+// A machine loaded from a file while the OS runs (loadable/loadable.cpp.in) registers its blob here, so built-in and loaded
+// machines share one path. The generated Table stays as the build made it; the loader works on a live copy in RAM
+// (Live: a Table with room for kMaxBlobs): the generated blobs first (indices below `built`), then the runtime ones.
+// Both calls run where the job runs (bg_worker), between its steps, with the request's and the tick's threads held off,
+// as they are.
+//
+// add: the record is checked against fixed bounds first: at most kMaxSegments segments, kMaxEntries entries,
+// kMaxPatches patches and kMaxAddresses table addresses, every offset inside the blob, the blob no larger than the
+// largest range, no second blob for its number and class, and room in the list (an entry a removal emptied is
+// reused). The record and everything it points to must stay valid until it is removed. When a slot selects the
+// machine already, *post asks the caller for a job, as a request would.
+// remove: called again until it returns kGone. The first call re-points the blob's words to their originals and
+// starts a drain, as an eviction does; it is never loaded or re-adopted again. A step frees its space once two block
+// flips have passed and its machine is idle (or later, lingering, as any eviction); then its entry is emptied and
+// kGone says the memory behind its originals and its record may go. A generated blob is never removed.
+const u32 kMaxSegments = 64, /**< Most segments one runtime blob may hold. */
+    kMaxEntries = 16, /**< Most table words one runtime blob may point at its copy. */
+    kMaxPatches = 4096, /**< Most displacement patches one runtime blob may hold. */
+    kMaxAddresses = 1024; /**< Most in-blob addresses one runtime blob may hold. */
+/// The table the loader works on: a Table with room for kMaxBlobs, in RAM.
+struct Live {
+    /// How many of its blobs the build made; the runtime ones follow.
+    u32 built;
+    /// The table, over the room its blob list can grow into.
+    union {
+        Table table; /**< The table itself. */
+        unsigned char room[sizeof(Table) + kMaxBlobs * sizeof(const Blob*)]; /**< Its bytes, with that room. */
+    };
+};
+/// @brief The table a live copy holds.
+/// @param live The live copy.
+/// @return Its table.
+inline const Table& table_of(const Live& live) { return live.table; }
+/// @brief An emptied entry: no number, so find never names it.
+/// @return The one record every emptied entry points to.
+inline const Blob& removed_blob() {
+    static const Blob none = {kNone, kNone, 0, 0, nullptr, 0, nullptr, 0, nullptr, 0, nullptr};
+    return none;
+}
+/// @brief Copies the generated table into the live one.
+/// @param live The live copy.
+/// @param t The generated table.
+inline void start(Live& live, const Table& t) {
+    const u32 n = t.count < kMaxBlobs ? t.count : kMaxBlobs;
+    for (u32 r = 0; r < kRanges; ++r) live.table.range[r] = t.range[r];
+    for (u32 i = 0; i < n; ++i) live.table.blob[i] = t.blob[i];
+    live.built = n;
+    live.table.count = n;
+}
+/// What add made of a blob.
+enum Added : u32 {
+    kAdded = 1, /**< It is in the table. */
+    kInvalid = 2, /**< Its record breaks a bound. */
+    kDuplicate = 3, /**< The table holds a blob for its number and class. */
+    kFull = 4, /**< The table has no room. */
+    kTooBig = 5 /**< It is larger than every range. */
+};
+/// @brief Whether a run of bytes lies inside a limit, without overflow.
+/// @param offset Where it starts.
+/// @param bytes How long it is.
+/// @param limit The end it may not pass.
+/// @return True when it does.
+inline bool inside(u32 offset, u32 bytes, u32 limit) { return offset <= limit && bytes <= limit - offset; }
+/// @brief Checks a runtime blob's record against the fixed bounds.
+/// @param b The record.
+/// @param t The table whose ranges it must fit.
+/// @return 0, or the Added that refuses it.
+inline u32 check(const Blob& b, const Table& t) {
+    if (b.number == kNone || b.cls > 1 || !b.bytes || (b.bytes & 1) || b.segments > kMaxSegments || !b.entries ||
+        b.entries > kMaxEntries || b.patches > kMaxPatches || b.addresses > kMaxAddresses ||
+        (b.segments && !b.segment) || !b.entry || (b.patches && !b.patch) || (b.addresses && !b.address))
+        return kInvalid;
+    u32 largest = 0;
+    for (u32 r = 0; r < kRanges; ++r) largest = t.range[r].bytes > largest ? t.range[r].bytes : largest;
+    if (b.bytes > largest) return kTooBig;
+    for (u32 k = 0; k < b.segments; ++k)
+        if (!b.segment[k].bytes || (b.segment[k].bytes & 1) || (b.segment[k].offset & 1) || (b.segment[k].source & 1) ||
+            !inside(b.segment[k].offset, b.segment[k].bytes, b.bytes)) return kInvalid;
+    for (u32 k = 0; k < b.entries; ++k)
+        if ((b.entry[k].word & 3) || (b.entry[k].offset & 1) || b.entry[k].offset >= b.bytes) return kInvalid;
+    for (u32 k = 0; k < b.patches; ++k)
+        if ((b.patch[k].offset & 1) || !inside(b.patch[k].offset, 2, b.bytes) || b.patch[k].value > 0xffff) return kInvalid;
+    for (u32 k = 0; k < b.addresses; ++k)
+        if ((b.address[k].offset & 1) || !inside(b.address[k].offset, 2, b.bytes) || b.address[k].high > 1 ||
+            b.address[k].target > b.bytes) return kInvalid;
+    return 0;
+}
+/// @brief Adds a runtime blob to the live table.
+/// @param s The loader's state.
+/// @param live The live table.
+/// @param b The blob's record.
+/// @param post Set when a slot selects the machine already, so a job should run.
+/// @return An Added.
+inline u32 add(State& s, Live& live, const Blob* b, bool* post) {
+    *post = false;
+    if (!b) return kInvalid;
+    Table& t = live.table;
+    if (const u32 why = check(*b, t)) return why;
+    if (find(t, b->number, b->cls) != kNone) return kDuplicate;
+    u32 i = kNone;
+    for (u32 j = live.built; j < t.count && i == kNone; ++j)
+        if (t.blob[j] == &removed_blob() && !s.at[j] && !s.leaving[j]) i = j;
+    if (i == kNone) {
+        if (t.count >= kMaxBlobs) return kFull;
+        i = t.count;
+    }
+    s.at[i] = 0; s.leaving[i] = 0; s.used[i] = 0; s.missed[i] = 0; s.held[i] = 0; s.removing[i] = 0; s.added[i] = 1;
+    t.blob[i] = b;
+    __asm__ __volatile__("" : : : "memory");   // the record before the count that shows it
+    if (i == t.count) t.count = i + 1;
+    for (u32 k = 0; k < kSlots; ++k) *post = *post || (s.wanted[k] == b->number && class_of(k) == b->cls);
+    return kAdded;
+}
+/// How far a removal is.
+enum Removed : u32 {
+    kGone = 1, /**< Nothing refers to the blob any more. */
+    kRemoving = 2, /**< Its drain is still running: ask again. */
+    kBuiltIn = 3 /**< The build made it: never removed. */
+};
+/// @brief Removes a runtime blob; called until it returns kGone.
+/// @param s The loader's state.
+/// @param live The live table.
+/// @param number The machine's number.
+/// @param cls The machine's class.
+/// @param p Memory and flag access.
+/// @return A Removed.
+inline u32 remove(State& s, Live& live, u32 number, u32 cls, const Platform& p) {
+    const Table& t = table_of(live);
+    const u32 i = find(t, number, cls);
+    if (i == kNone) return kGone;
+    if (i < live.built) return kBuiltIn;
+    s.removing[i] = 1;
+    if (s.at[i] && !s.leaving[i]) {
+        const Blob& b = *t.blob[i];
+        for (u32 e = 0; e < b.entries; ++e) p.store(b.entry[e].word, b.entry[e].original);
+        s.leaving[i] = 1;
+        ++s.count.evictions;
+        s.draining = 1;
+        s.flips = 0;
+        s.last = p.flag();
+        return kRemoving;
+    }
+    if (s.at[i]) return kRemoving;   // leaving: a step frees its space once its drain is over and it is idle
+    live.table.blob[i] = &removed_blob();
+    s.removing[i] = 0;
+    return kGone;
 }
 
 #ifdef OPXY_L2_DATA
