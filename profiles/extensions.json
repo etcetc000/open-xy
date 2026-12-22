@@ -19,6 +19,7 @@
     "output_slack": {"build": true},
     "aux_brain": {"build": true},
     "dev_tools": {"build": true, "development": true},
+    "odd_meter": {"build": true},
     "fast_helpers": {"build": true, "units": ["divide", "memory"]},
     "pitch_constants": {"build": true},
     "hot_code": {"build": true, "step": true},
