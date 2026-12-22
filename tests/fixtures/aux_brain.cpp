@@ -1,8 +1,8 @@
-// Host test of the aux_brain capability's pure part (aux_brain.hpp): which tracks it maps, what a start
+// Host test of the aux_brain capability's pure part (AuxBrain.hpp): which tracks it maps, what a start
 // remembers, and that a release sends what its start sent even after the Brain changed.
 #include <cstdio>
 #include <cstdlib>
-#include "aux_brain.hpp"
+#include "AuxBrain.hpp"
 
 using namespace opxy;
 namespace ab = opxy::platform::aux_brain;

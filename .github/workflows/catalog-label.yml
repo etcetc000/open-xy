@@ -1,6 +1,6 @@
 name: Catalog label
-# Labels a pull request that changes only the catalog (catalog/machines.json,
-# catalog/extensions.json) "catalog", including one from a fork, and removes the
+# Labels a pull request that changes only the catalog (catalog/machines/,
+# catalog/extensions/) "catalog", including one from a fork, and removes the
 # label once it changes anything else. pull_request_target runs in this repository
 # with a token that can label; it reads only the pull request's list of changed
 # files and never checks out or runs its code.
@@ -25,8 +25,8 @@ jobs:
           LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'catalog') }}
         shell: bash
         run: |
-          changed=$(gh api --paginate "repos/$REPO/pulls/$NUMBER/files" --jq '.[].filename')
-          if [ -n "$changed" ] && ! grep -vqxE 'catalog/(machines|extensions)\.json' <<<"$changed"; then
+          changed=$(gh api --paginate "repos/$REPO/pulls/$NUMBER/files" --jq '.[] | .filename, (.previous_filename // empty)')
+          if [ -n "$changed" ] && ! grep -vqxE 'catalog/(machines|extensions)/[a-z0-9_]+\.json' <<<"$changed"; then
             gh api --method POST "repos/$REPO/issues/$NUMBER/labels" -f 'labels[]=catalog' >/dev/null
             echo "Labelled catalog: changes only $(echo $changed)"
           elif [ "$LABELLED" = true ]; then

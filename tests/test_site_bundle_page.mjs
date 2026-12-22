@@ -23,7 +23,7 @@ let focused = null;
 // A bundle sealed to `file` (bytes), and to each of `others` (other builds of it): its JSON bytes, a random content key
 // wrapped once for each. `plain`, when given, is sealed in place of its payload.
 async function seal({title, file, others = [], ids, salt = new Uint8Array(32).fill(7), requires = REQUIRES, tag, help, plain,
-  generated, sealedMachine = {}}) {
+  generated, listedKind = 'synth', sealedMachine = {}}) {
   // Fixed bytes in place of random ones, so the same bundle seals to the same file (its SHA-256 is its ID).
   const contentKey = new Uint8Array(32).fill(5), wraps = [];
   for (const [n, each] of [file, ...others].entries()) {
@@ -32,7 +32,7 @@ async function seal({title, file, others = [], ids, salt = new Uint8Array(32).fi
     wraps.push(b64(new Uint8Array([...iv, ...new Uint8Array(await crypto.subtle.encrypt({name: 'AES-GCM', iv}, fileKey, contentKey))])));
   }
   const listing = {format: Bundles.BUNDLE_FORMAT, requires, title, cipher: 'AES-256-GCM', ...(tag === undefined ? {} : {tag}),
-    machines: ids.map(id => ({id, name: id.toUpperCase(), kind: 'synth', description: 'Bundle ' + id})),
+    machines: ids.map(id => ({id, name: id.toUpperCase(), kind: listedKind, description: 'Bundle ' + id})),
     unlock: {kind: 'file-sha256', label: title + ' file', salt: b64(salt), wraps: wraps.sort(), ...(help === undefined ? {} : {help}),
       ...(generated === undefined ? {} : {folder: generated.key, ...(generated.version ? {version: generated.version} : {})})}};
   const payload = {machines: ids.map(id => ({...listing.machines.find(m => m.id === id), prefix: id, ...sealedMachine})),
@@ -193,6 +193,21 @@ async function bundlePage(t, {bundles = [], stored = {}, session = {}, gates = {
 
 const A = () => ({title: 'Bundle A', url: 'bundles/a.json', file: utf8.encode('file A'), ids: ['wisp', 'glint']});
 const B = () => ({title: 'Bundle B', url: 'bundles/b.json', file: utf8.encode('file B'), ids: ['moss'], salt: new Uint8Array(32).fill(9)});
+
+test('a controller keeps its label across unlock and requires the Aux service', async t => {
+  const controller = {...B(), listedKind:'controller', sealedMachine:{kind:'synth', features:['auxTrack']}};
+  const invalid = {...A(), listedKind:'controller', sealedMachine:{kind:'synth'}};
+  const page = await bundlePage(t, {bundles:[controller, invalid]});
+  await page.tick(() => page.locked().length === 3);
+  page.ofClass(page.card('moss'), 'card-open')[0].onclick();
+  assert.equal(page.$('detail-kind').textContent, 'Controller · Aux 12 (CV)');
+  await page.unlock('Bundle B', controller.file);
+  assert.ok(page.listed().includes('moss'));
+  assert.equal(Core.browseKind(page.lastKit().machines.find(m => m.id === 'moss')), 'controller');
+  await page.unlock('Bundle A', invalid.file);
+  assert.ok(page.locked().includes('WISP'));
+  assert.match(page.result(), /Unsupported site bundle/);
+});
 
 test('locked cards show in the side panel but cannot be selected; Select all takes a whole unlocked section', async t => {
   // Only one machine fits: Select all still selects both, and the memory warning says they do not fit.

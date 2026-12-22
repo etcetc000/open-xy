@@ -1,4 +1,4 @@
-#include <checkpoint_storage.hpp>
+#include <CheckpointStorage.hpp>
 #include <cstdio>
 #include <cstdlib>
 using namespace opxy;

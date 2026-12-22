@@ -1,0 +1,17 @@
+#if defined(__bfin__)
+#include "AudioTransportNative.hpp"
+extern "C" const char @SYMBOL@[] __asm__("@SYMBOL@");
+namespace opxy { namespace binding {
+inline u32 audio_engine() { return @KEY@reinterpret_cast<u32>(@SYMBOL@); }
+inline void audio_screen_reset() { platform::telemetry::reset_screen(audio_engine()); }
+inline void snapshot_audio(DisplayInput& input) {
+    const platform::telemetry::Snapshot snapshot =
+        platform::telemetry::capture(audio_engine(), input.track, input.audio_words, @CAPACITY@);
+    input.audio_count = snapshot.count;
+@METADATA@}
+inline void finish_audio(DisplayInput& input) {
+    platform::telemetry::frame_end(audio_engine(), input.track, @WIDE@);
+}
+}}
+#else
+@HOST@#endif

@@ -127,7 +127,8 @@ class Keys(unittest.TestCase):
         with object_cache.verifying(), self.assertRaisesRegex(ValueError, 'one|One'):
             with object_cache.verifying():
                 pass
-        source = Path(native.__file__).read_text(encoding='utf-8')
+        import inspect
+        source = inspect.getsource(native.verification)
         self.assertIn("object_cache.verifying() as tally:", source)
 
     def test_the_reviewed_compiler_files_are_its_identity(self):
@@ -328,6 +329,15 @@ class Reads(unittest.TestCase):
         self.assertEqual(self.reads().key(), 'k')
         self.header.write_text('two', encoding='utf-8')
         self.assertIsNone(self.reads().key())
+
+    def test_same_size_edit_within_one_clock_tick_changes_the_key(self):
+        stamp = self.header.stat().st_mtime_ns
+        with mock.patch.object(time, 'time_ns', return_value=stamp):
+            self.reads().record('k', [str(self.header)], time.time() + 5)
+            self.assertEqual(self.reads().key(), 'k')
+            self.header.write_text('two', encoding='utf-8')
+            os.utime(self.header, ns=(stamp, stamp))
+            self.assertIsNone(self.reads().key())
 
     def test_a_new_file_in_an_include_folder_drops_it(self):
         self.reads().record('k', [str(self.header)], time.time() + 5)

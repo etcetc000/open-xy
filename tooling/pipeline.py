@@ -21,7 +21,7 @@ MAX_FILE = 16 * 1024 * 1024
 PROFILE = 'profiles/opxy-1.2.1.json'
 TOOLCHAINS = 'profiles/toolchains.json'
 TOOLCHAIN_HOME = 'local/toolchain'  # where `sdk.py toolchain fetch` installs
-TOOLCHAINS_SHA256 = '318e955c019f31e7ed1c5611ceaf6c476389bea88626bf535dd1cfd705baa468'
+TOOLCHAINS_SHA256 = '9731ace30295d43b845f742c2863ac30320bbc1bdfed368c0903fca4666f6e82'
 # Additional exclusions, not a complete map of critical code. The exact source,
 # module and whole-output pins remain the stronger reference boundary.
 PROTECTED = (

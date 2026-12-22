@@ -1,6 +1,6 @@
-import {decode64, kitChoices, kitHeader, kitKey, kitMix, kitModel, kitWord, previewModule, requireThat, sha256} from './core.mjs';
+import {browseKind, decode64, kitChoices, kitHeader, kitKey, kitMix, kitModel, kitWord, previewModule, requireThat, sha256} from './core.mjs';
 import * as Retained from '../sdk/browser/display.mjs';
-import {shownControls} from '../sdk/browser/controls.mjs';
+import {HARDWARE, shownControls} from '../sdk/browser/controls.mjs';
 
 // Cache only frozen frames/SVGs: the temporary WASM instance is released after
 // one default-state render, and comparison changes never tick machine code.
@@ -32,7 +32,8 @@ export function createSnapshotService({compile = bytes => WebAssembly.compile(by
         // A synth's Shift row (SDK 1.13) at its defaults, not held.
         const row = machine.preview.shift ? [0, 0, [0, 0, 0, 0], null, {pan:0, level:0}, 0,
           {held:0, line:0, values:machine.preview.shift}] : [];
-        const frame = display.tick(shownControls(parameters, shown), 0, 0, 0, true,
+        const track = browseKind(machine) === 'controller' ? HARDWARE.tracks.ExternalCv : HARDWARE.tracks.Track1;
+        const frame = display.tick(shownControls(parameters, shown), 0, 0, track, true,
           {held_notes:0, note_off_serial:0}, ...row).slice();
         // A player's absent slot (empty name) keeps an empty value, as on the device.
         return {frame, titles:machine.controls.slice(0, 4).map(title => title.toLowerCase()),

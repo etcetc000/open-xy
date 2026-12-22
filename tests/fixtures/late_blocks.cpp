@@ -1,11 +1,11 @@
-// Host test of the late-block counter's pure parts (late_blocks.hpp): a model of the audio task (a binary
+// Host test of the late-block counter's pure parts (LateBlocks.hpp): a model of the audio task (a binary
 // semaphore given at each block boundary, a block of a chosen length, its hand-over to the DMA by the output
 // slack or by the task) drives wake() and block_end(), and the counts are checked against what the model's DMA
 // actually played at each boundary.
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
-#include "late_blocks.hpp"
+#include "LateBlocks.hpp"
 
 using namespace opxy;
 namespace lb = opxy::platform::late_blocks;

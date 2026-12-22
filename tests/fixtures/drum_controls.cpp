@@ -2,12 +2,12 @@
 #include <cstring>
 #include <initializer_list>
 static void host_barrier() {}
-#include <drum_controls_stock.cpp>
-#include <sample_slice_entry.cpp>
-#include <keyboard_octaves.cpp>
-#include "drumline.hpp"
+#include <DrumControlsStock.cpp>
+#include <SampleSliceEntry.cpp>
+#include <KeyboardOctaves.cpp>
+#include "Drumline.hpp"
 // Built with a drumline_page extension: the generated startup's accessor
-// answers a stand-in service that only records presses (drumline.cpp's switch
+// answers a stand-in service that only records presses (Drumline.cpp's switch
 // the pages, from sdk_synth_press; the sample page's press hook never does).
 static unsigned drumline_presses, drumline_track_pressed, drumline_button;
 static void drumline_press(opxy::u32 track, opxy::u32 button) {
@@ -19,7 +19,7 @@ const void* sdk_drumline_get() { return &drumline_stand_in; }
 // Engine 41 is an owned drum kit; nothing else is.
 const opxy::platform::DrumMachine kit41 = {};
 const opxy::platform::DrumMachine* sdk_drum_machine(opxy::u32 engine) { return engine == 41 ? &kit41 : nullptr; }
-// A kit's second Shift row (synth_controls.cpp), as the press hook asks it:
+// A kit's second Shift row (SynthControls.cpp), as the press hook asks it:
 // whether it takes a Shift press, and what it was asked.
 static bool shift_press_takes;
 static unsigned shift_press_calls, shift_press_track, shift_press_encoder;
