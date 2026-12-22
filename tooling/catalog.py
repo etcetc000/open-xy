@@ -34,7 +34,7 @@ from . import cpu_measurement, stock_content, track_stage
 from .formats import require
 from .machines import machine_at, relative_path
 from .machines.model import KINDS as MACHINE_KINDS, implementation_kind
-from .pipeline import NO_WINDOW, ROOT
+from .pipeline import NO_WINDOW, ROOT, add_overwrite_argument, resolve_toolchain
 
 CATALOG = ROOT / 'catalog/machines'
 EXTENSION_CATALOG = ROOT / 'catalog/extensions'
@@ -804,6 +804,7 @@ def main(argv=None):
     checking.add_argument('--cache', type=Path, default=CACHE, help='fetched machines (default: local/catalog)')
     fetching = command.add_parser('fetch', help='fetch every published machine and extension at its pinned commit')
     testing = command.add_parser('test', help='fetch, then check every published machine and extension with sdk.py test')
+    packaging = command.add_parser('package', help='build and verify standalone .xymod packages for published catalog synths')
     for sub in (fetching, testing):
         sub.add_argument('--cache', type=Path, default=CACHE, help='fetched machines (default: local/catalog)')
         sub.add_argument('--tags', action='store_true', help='also confirm each release tag still names its commit')
@@ -812,6 +813,14 @@ def main(argv=None):
         sub.add_argument('--repositories', type=Path, default=os.environ.get(REPOSITORIES_VARIABLE) or None,
                          help='keep each catalog repository in this folder between fetches and take a pinned commit '
                               f'over the network only when it lacks it (default: ${REPOSITORIES_VARIABLE}, else none)')
+    packaging.add_argument('--out', type=Path, required=True, help='output folder for <id>.xymod files and index.json')
+    add_overwrite_argument(packaging)
+    packaging.add_argument('--cache', type=Path, default=CACHE, help='fetched machines (default: local/catalog)')
+    packaging.add_argument('--tags', action='store_true', help='also confirm each release tag still names its commit')
+    packaging.add_argument('--toolchain', type=Path, help='pinned binutils directory (default: local/toolchain/bin)')
+    packaging.add_argument('--compiler', type=Path, help='pinned Blackfin GCC bundle root (default: local/toolchain)')
+    packaging.add_argument('--id', action='append', default=[], metavar='ID',
+                           help='package only this published catalog synth ID (repeatable; default: all published synths)')
     testing.add_argument('--cxx', default='clang++', help='Clang++ with wasm32/wasm-ld, for synth previews')
     testing.add_argument('--host-cxx', default='c++', help="host C++17 compiler for each machine's tests")
     testing.add_argument('--changed-from', metavar='REVISION',
@@ -848,6 +857,28 @@ def main(argv=None):
                         print(f"NOTE: {entry['id']}: {labelled}")
                 print(f'PASS: {len(entries)} {listed[:-1]} entr{"y" if len(entries) == 1 else "ies"}; '
                       'IDs are unique.')
+            return 0
+        if args.command == 'package':
+            from . import native
+            entries = [e for e in catalogs[0][2] if e['status'] == 'published' and e['kind'] == 'synth']
+            if args.id:
+                by_id = {e['id']: e for e in entries}
+                require(len(set(args.id)) == len(args.id), 'Duplicate synth ID in --id')
+                unknown = [name for name in args.id if name not in by_id]
+                require(not unknown, 'Not a published catalog synth: ' + ', '.join(unknown))
+                entries = [by_id[name] for name in args.id]
+            fetched_synths = []
+            for entry in entries:
+                if args.tags:
+                    require(tag_commit(entry['repository'], entry['tag']) == entry['commit'],
+                            f"{entry['id']}: tag {entry['tag']} no longer names the catalog's commit")
+                fetched_synths.append(fetch(entry, args.cache.resolve()))
+            tools = resolve_toolchain(args.toolchain, args.compiler)
+            index = native.package_synths(args.out, *tools, fetched_synths,
+                                          catalog_entries={e['id']: e for e in entries},
+                                          overwrite=args.overwrite)
+            print(f"PASS: packaged {len(index['packages'])} synths "
+                  f"(format {index['format']}, interface {index['interface']}): {args.out / 'index.json'}")
             return 0
         found, tested, failures = {}, {}, []
         keep_going = args.command == 'test' and args.keep_going
