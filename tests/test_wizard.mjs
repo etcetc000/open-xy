@@ -21,7 +21,7 @@ class Element {
   focus() {}
 }
 
-function sourceFlow(t, {fake, bytes, hash, usb = true}) {
+function sourceFlow(t, {fake, bytes, hash, usb = true, files = {}}) {
   const html = readFileSync(new URL('../builder/index.html', import.meta.url), 'utf8');
   const elements = new Map([...html.matchAll(/<[^>]*\bid="([^"]+)"[^>]*>/g)].map(([tag, id]) =>
     [id, Object.assign(new Element(), {hidden: /\bhidden\b/.test(tag)})]));
@@ -40,7 +40,7 @@ function sourceFlow(t, {fake, bytes, hash, usb = true}) {
     t.after(() => previous ? Object.defineProperty(globalThis, name, previous) : delete globalThis[name]);
   }
   const wizard = createWizard({getKit: () => ({profile: {stock_bytes: bytes.length, stock_sha256: hash}, machines: []}),
-    getSelected: () => [], hasDownload: () => true, getFiles: () => ({}),
+    getSelected: () => [], hasDownload: () => true, getFiles: () => files,
     onFirmware: async (file, isCurrent) => { assert.equal(isCurrent(), true); accepted.push(new Uint8Array(await file.arrayBuffer())); return true; }});
   const click = label => {
     const button = $('flow-actions').children.find(b => b.id === label || b.textContent === label);
@@ -177,13 +177,30 @@ test('post-install disable runs directly and retries without restarting setup', 
   f.click('Connected and at te-boot'); f.click('menu-yes'); f.click('Dev menu is open');
   f.click('I see "mtp mode active"'); f.click('field-kit-closed'); f.click('mtp-manual');
   f.click('All files copied · Continue');
-  assert.equal(f.$('device-flow').dataset.stage, 'exit-transfer');
-  assert.match(f.$('flow-detail').textContent, /track 2/);
-  f.click('I’m back at the dev menu');
+  // Writing the OS straight from file transfer can fail once soundpacks are
+  // installed, so the guide restarts into the dev menu with COM held first.
+  assert.equal(f.$('device-flow').dataset.stage, 'restart-com');
+  assert.equal(f.$('flow-title').textContent, 'Restart into the dev menu.');
+  assert.match(f.$('flow-detail').textContent, /soundpacks/);
+  const restartSteps = f.$('flow-instructions').children.map(li => li.children[0].textContent);
+  assert.equal(restartSteps.length, 4);
+  assert.match(restartSteps[0], /finished copying, switch your OP–XY off/);
+  assert.match(restartSteps[1], /^Hold COM while switching it on/);
+  assert.match(restartSteps[2], /Release COM when the te-boot menu appears/);
+  assert.ok(!restartSteps.some(step => /track 2|2\. exit/.test(step)));
+  assert.match(restartSteps[3], /track 3 for “3\. dev menu”.*factory menu/);
+  assert.equal(f.$('flow-install-reminder').hidden, false);
+  f.click('I’m in the dev menu');
   assert.equal(f.$('device-flow').dataset.stage, 'write-os');
   assert.match(f.$('flow-detail').textContent, /track 5/);
   f.click('I pressed track 5');
   assert.equal(f.$('device-flow').dataset.stage, 'write-result');
+  f.click('I see something else');
+  assert.equal(f.$('device-flow').dataset.stage, 'write-help');
+  assert.match(f.$('flow-detail').textContent, /restart into the dev menu with COM held/);
+  f.click('Restart into the dev menu');
+  assert.equal(f.$('device-flow').dataset.stage, 'restart-com');
+  f.click('I’m in the dev menu'); f.click('I pressed track 5');
   f.click('I see "firmware written ok!"');
   assert.equal(f.$('device-flow').dataset.stage, 'restart');
   assert.deepEqual(calls, []);
@@ -375,9 +392,9 @@ test('installation links preview the edited steps without a build or device acce
   await action('mtp-send').onclick(); // Also guard the handler, independently of the disabled button.
   assert.equal(deviceRequests, 0);
   action('Preview next step').onclick();
-  assert.equal($('device-flow').dataset.stage, 'exit-transfer');
+  assert.equal($('device-flow').dataset.stage, 'restart-com');
   assert.equal($('flow-install-reminder').hidden, false);
-  action('I’m back at the dev menu').onclick();
+  action('I’m in the dev menu').onclick();
   assert.equal($('device-flow').dataset.stage, 'write-os');
   assert.equal($('flow-install-reminder').hidden, false);
   action('I pressed track 5').onclick();
@@ -534,4 +551,115 @@ test('leaving format preparation resets the next installation route', async t =>
   click('Connected and at te-boot'); click('menu-yes');
   assert.equal($('device-flow').dataset.stage, 'open-dev-menu');
   assert.equal(f.requests(), 0);
+});
+
+test('expert build-and-copy chooses USB in the gesture, builds before opening, verifies content then OS', async t => {
+  const fake = fakeDevice({files: {'user/keep.txt': Uint8Array.of(42)}}), files = {};
+  const f = sourceFlow(t, {fake, bytes: new Uint8Array(1), hash: '', files});
+  await f.wizard.quickInstall(async () => {
+    assert.equal(f.requests(), 1);
+    assert.equal(fake.state.opened, false);
+    files['os.ldr'] = Uint8Array.of(1, 2, 3);
+    files['content/op1_factory.json'] = Uint8Array.of(4, 5);
+    return true;
+  });
+  assert.deepEqual(fake.state.read('os.ldr'), files['os.ldr']);
+  assert.deepEqual(fake.state.read('user/keep.txt'), Uint8Array.of(42));
+  const log = f.$('mtp-log').children.map(e => e.textContent).join('\n');
+  assert.match(log, /op1_factory.json.*verified/);
+  assert.match(log, /os.ldr.*verified/);
+  assert.ok(log.indexOf('Added content/') < log.indexOf('Added os.ldr'));
+  assert.match(f.$('flow-title').textContent, /Files verified/);
+  assert.match(f.$('flow-detail').textContent, /^Switch off, hold COM while switching on, open the dev menu \(track 3\), write OS \(track 5\)/);
+  assert.equal(f.$('device-flow').dataset.quick, 'true');
+  assert.equal(f.$('flow-exit').textContent, 'Back to expert mode');
+  assert.equal(fake.state.opened, false);
+});
+
+test('expert build failures and cancellation before completion cannot write any files', async t => {
+  const fake = fakeDevice(), files = {'os.ldr': Uint8Array.of(1)};
+  const f = sourceFlow(t, {fake, bytes: new Uint8Array(1), hash: '', files});
+  await f.wizard.quickInstall(async () => false);
+  assert.deepEqual(fake.state.ops, []);
+  assert.match(f.$('dev-status').textContent, /Build failed/);
+  let finish;
+  const waiting = f.wizard.quickInstall(() => new Promise(resolve => { finish = resolve; }));
+  while (!finish) await new Promise(resolve => setImmediate(resolve));
+  f.$('dev-cancel').onclick(); finish(true); await waiting;
+  assert.deepEqual(fake.state.ops, []);
+  assert.equal(fake.state.opened, false);
+  await f.wizard.quickInstall(async () => true);
+  assert.deepEqual(fake.state.read('os.ldr'), files['os.ldr']);
+  assert.match(f.$('flow-title').textContent, /Files verified/);
+});
+
+test('retry waits for a cancelled USB claim to finish and release the interface', async t => {
+  const fake = fakeDevice(), {device, state} = fake;
+  const claim = device.claimInterface.bind(device), open = device.open.bind(device);
+  const {promise: claiming, resolve: claimStarted} = Promise.withResolvers();
+  const {promise: releaseClaim, resolve: finishClaim} = Promise.withResolvers();
+  let opens = 0;
+  device.open = async () => {
+    opens++;
+    if (state.opened) throw new DOMException('USB is already open', 'InvalidStateError');
+    await open();
+  };
+  device.claimInterface = async number => {
+    if (opens === 1) { claimStarted(); await releaseClaim; }
+    assert.equal(state.opened, true);
+    await claim(number);
+  };
+  const files = {'os.ldr': Uint8Array.of(1)};
+  const f = sourceFlow(t, {fake, bytes: new Uint8Array(1), hash: '', files});
+  const first = f.wizard.quickInstall(async () => true);
+  await claiming;
+  f.$('dev-cancel').onclick();
+  const retry = f.click('mtp-send');
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(opens, 1);
+    assert.equal(state.opened, true);
+    assert.equal(state.read('os.ldr'), undefined);
+  } finally {
+    finishClaim();
+    await Promise.all([first, retry]);
+  }
+  assert.equal(opens, 2);
+  assert.deepEqual(state.read('os.ldr'), files['os.ldr']);
+  assert.match(f.$('flow-title').textContent, /Files verified/);
+  assert.equal(state.opened, false);
+});
+
+test('expert copy stops on corrupt readback before writing the OS', async t => {
+  const fake = fakeDevice({corrupt: bytes => { bytes[12] ^= 1; }});
+  const files = {'content/op1_factory.json': Uint8Array.of(4, 5), 'os.ldr': Uint8Array.of(1)};
+  const f = sourceFlow(t, {fake, bytes: new Uint8Array(1), hash: '', files});
+  await f.wizard.quickInstall(async () => true);
+  assert.match(f.$('dev-status').textContent, /Readback mismatch/);
+  assert.equal(fake.state.read('os.ldr'), undefined);
+  assert.doesNotMatch(f.$('flow-title').textContent, /Files verified/);
+  assert.equal(fake.state.opened, false);
+});
+
+test('expert copy without WebUSB never builds or requests a device', async t => {
+  const f = sourceFlow(t, {fake: fakeDevice(), bytes: new Uint8Array(1), hash: '', usb: false});
+  assert.equal(f.wizard.supportsQuickInstall(), false);
+  await f.wizard.quickInstall(() => { throw new Error('Should not build'); });
+  assert.equal(f.requests(), 0);
+});
+
+test('a direct send continues to the COM restart before the OS write', async t => {
+  const fake = fakeDevice(), files = {'os.ldr': Uint8Array.of(1, 2, 3)};
+  const f = sourceFlow(t, {fake, bytes: new Uint8Array(1), hash: '', files});
+  f.$('source-mac').onclick(); f.wizard.navigate(4);
+  f.$('route-mac').onclick({preventDefault() {}});
+  f.click('Connected and at te-boot'); f.click('menu-yes'); f.click('Dev menu is open');
+  f.click('I see "mtp mode active"'); f.click('field-kit-closed');
+  await f.click('mtp-send');
+  assert.deepEqual(fake.state.read('os.ldr'), files['os.ldr']);
+  f.click('Files sent · Continue');
+  assert.equal(f.$('device-flow').dataset.stage, 'restart-com');
+  assert.equal(f.$('flow-title').textContent, 'Restart into the dev menu.');
+  f.click('I’m in the dev menu');
+  assert.equal(f.$('device-flow').dataset.stage, 'write-os');
 });

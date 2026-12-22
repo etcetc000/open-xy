@@ -2,10 +2,31 @@
 #include <cstring>
 #include <initializer_list>
 static void host_barrier() {}
-#include <drum_controls_stock.cpp>
-#include <keyboard_octaves.cpp>
+#include <DrumControlsStock.cpp>
+#include <SampleSliceEntry.cpp>
+#include <KeyboardOctaves.cpp>
+#include "Drumline.hpp"
+// Built with a drumline_page extension: the generated startup's accessor
+// answers a stand-in service that only records presses (Drumline.cpp's switch
+// the pages, from sdk_synth_press; the sample page's press hook never does).
+static unsigned drumline_presses, drumline_track_pressed, drumline_button;
+static void drumline_press(opxy::u32 track, opxy::u32 button) {
+    ++drumline_presses; drumline_track_pressed = track; drumline_button = button;
+}
+static const opxy::platform::Drumline drumline_stand_in = {nullptr, nullptr, drumline_press, nullptr, nullptr};
+const void* sdk_drumline_get() { return &drumline_stand_in; }
 // This fixture has no synthesis drum kits.
-const opxy::platform::DrumMachine* sdk_drum_machine(opxy::u32) { return nullptr; }
+// Engine 41 is an owned drum kit; nothing else is.
+const opxy::platform::DrumMachine kit41 = {};
+const opxy::platform::DrumMachine* sdk_drum_machine(opxy::u32 engine) { return engine == 41 ? &kit41 : nullptr; }
+// A kit's second Shift row (SynthControls.cpp), as the press hook asks it:
+// whether it takes a Shift press, and what it was asked.
+static bool shift_press_takes;
+static unsigned shift_press_calls, shift_press_track, shift_press_encoder;
+bool sdk_drum_shift_press(opxy::u32 track, opxy::u32 encoder) {
+    ++shift_press_calls; shift_press_track = track; shift_press_encoder = encoder;
+    return shift_press_takes;
+}
 
 using namespace opxy::platform;
 static void check(bool value) { if (!value) std::abort(); }
@@ -18,6 +39,7 @@ static void slice_clock(const opxy::SampleSlice*, opxy::SampleSliceRate*) {}
 static unsigned pads[24][8], edits[24], last_index, last_note, selected_track_value;
 static unsigned stock_turns, region_publications;
 static int octave;
+static unsigned selected_note = 60, octave_resets;
 static bool shifted, held;
 static unsigned slice_starts, slice_stops, rate_multiplies, factory_calls;
 static unsigned start_track, start_key, stop_track, stop_key;
@@ -33,19 +55,21 @@ extern "C" {
 opxy::u32 sdk_sample_alias(opxy::u32) __asm__("sdk_sample_alias");
 opxy::u32 sdk_sample_neutral_engine(opxy::u32) __asm__("sdk_sample_neutral_engine");
 opxy::u32 sdk_screen_sample_page() { return 0; }
-const SampleMachine sdk_sample_machines[] = {
+static const SampleMachine sdk_sample_machines_rows[] = {
     {reinterpret_cast<const char*>(35), 7, owned, defaults, assign, control, nullptr, 0, nullptr, nullptr, nullptr, nullptr, slice_clock},
     {reinterpret_cast<const char*>(36), 2, owned, nullptr, nullptr, nullptr, nullptr, 0, nullptr, nullptr, nullptr, nullptr, nullptr},
     {reinterpret_cast<const char*>(37), 7, owned, defaults, assign, nullptr, nullptr, 0, nullptr, nullptr, nullptr, nullptr, slice_clock},
     {reinterpret_cast<const char*>(38), 2, owned, nullptr, nullptr, nullptr, nullptr, 0, nullptr, nullptr, nullptr, nullptr, nullptr}
 };
-const opxy::u32 sdk_sample_machine_count = 4;
+const SampleMachine* sdk_sample_machines = sdk_sample_machines_rows;
+opxy::u32 sdk_sample_machine_count = 4;
 // Only engine 38 draws its own screen. Its stockShift map gives Shift + encoder
 // 1 to the stock end, 2 to the loop window, 4 to gain; 3 keeps its fine turn.
-const SynthControls sdk_synth_controls[] = {
+static const SynthControls sdk_synth_controls_rows[] = {
     {reinterpret_cast<const char*>(38), nullptr, {0, 1, 2, 3, 4, 5, 6, 7}, 0x7, {0, 0, 0, 0, 0, 0, 0, 0}, nullptr, false, false,
      0, 0, 0, {1, 1, 1, 1}, nullptr, {stock_shift::kShifted - 1, stock_shift::kLoopWindow, stock_shift::kNone, stock_shift::kShifted + 3}}};
-const opxy::u32 sdk_synth_control_count = 1;
+const SynthControls* sdk_synth_controls = sdk_synth_controls_rows;
+opxy::u32 sdk_synth_control_count = 1;
 void sdk_synth_shown(opxy::u32, opxy::u8* shown) { for (opxy::u32 i = 0; i < 4; ++i) shown[i] = opxy::u8(i); }
 void sdk_sample_slice_config(SamplePreviewRange* range, unsigned id, unsigned track, const void*) {
     check((id == 35 || id == 37) && track == 0);
@@ -188,7 +212,19 @@ static unsigned machine_edit(unsigned project, unsigned track, unsigned index, u
 }
 // Stock's sample predicate after its entry hook: an owned engine through its alias.
 static unsigned sample_predicate(unsigned id) { unsigned alias = sdk_sample_alias(id); return alias == 2 || alias == 3 || alias == 30; }
+// Stock's selected key on the drum page (8d4d6c98).
+static unsigned selected_key(unsigned track) { check(track == selected_track_value); return selected_note; }
+static unsigned key_to_pad(unsigned note, int value) {
+    return sample_drum_key(note, value) - 53;
+}
+static void reset_octave(unsigned track, int value) {
+    check(track == selected_track_value && value == 0);
+    octave = value; ++octave_resets;
+}
 Address opxy::platform::host_stock_address(Address address) {
+    if (address == 0x8d5b8688) return reinterpret_cast<Address>(&key_to_pad);
+    if (address == 0x8d58f5b0) return reinterpret_cast<Address>(&reset_octave);
+    if (address == 0x8d4d6c98) return reinterpret_cast<Address>(&selected_key);
     if (address == 0x8d5b79c0) return reinterpret_cast<Address>(&sample_predicate);
     if (address == 0x11a00ec0) return reinterpret_cast<Address>(&queue_packet);
     if (address == 0x8d4dc490) return reinterpret_cast<Address>(&plain_note);
@@ -218,7 +254,38 @@ Address opxy::platform::host_stock_address(Address address) {
     if (address == 0x8d5ad5bc) return reinterpret_cast<Address>(&machine_edit);
     std::abort();
 }
+static void test_slicer_entry() {
+    // M1 validated this one populated pad. The controller resets the octave,
+    // reads its source key, then looks for an exact match in the same pattern.
+    for (unsigned track : {0u, 7u}) {
+        selected_track_value = track;
+        for (int before : {-2, -1, 0, 1, 2}) {
+            for (unsigned key : {0u, 53u, 64u, 65u, 76u, 127u}) {
+                selected_note = key;
+                for (unsigned id : {2u, 3u, 4u, 30u, 35u, 36u, 37u, 41u}) {
+                    for (bool registered : {false, true}) {
+                        ready = registered; engine = id; octave = before; octave_resets = 0;
+                        const unsigned source = sample_drum_key(key, before) - 53;
+                        sdk_sample_slice_octave(track, 0);
+                        const unsigned note = sdk_sample_slice_key(track);
+                        check(octave == 0 && octave_resets == 1 && selected_note == key);
+                        if (registered && (id == 35 || id == 37)) {
+                            const unsigned index = sdk_sample_key(track, note) - 53;
+                            const void* region = index == source ? pads[index] : nullptr;
+                            check(region == pads[source]);
+                        } else {
+                            check(note == key);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    selected_note = 60; selected_track_value = 0; octave = 0;
+}
+
 int main() {
+    test_slicer_entry();
     // The preset writer borrows each page's corresponding stock sample
     // classification. Every stock or conflicting ID must keep
     // its original serialization route, including stock drumline (4).
@@ -237,6 +304,9 @@ int main() {
         check(sdk_sample_pad_key_engine(0) == id);
         ready = true;
     }
+    // An owned kit's pads answer as Drumline's (4), so stock keeps its held-pad mode for them.
+    engine = 41;
+    check(sdk_sample_pad_key_engine(0) == 4);
     // Unique bytes exercise markers, tuning, play mode, reverse, gain and path.
     for (unsigned i = 0; i < 32; ++i) source[i] = 1000 + i;
     source[pad_record::kFade] = sample_store_settings(123456);
@@ -518,4 +588,54 @@ int main() {
     check(sdk_sample_page_shift() == 1);
     shifted = false;
     check(sdk_sample_page_shift() == 0);
+    // Stock Drumline with a drumline_page extension: the sample page's press
+    // hook (8c0b2730) leaves its pages alone (a plain press switches them, in
+    // sdk_synth_press), with Shift or not; Shift and encoder 1 keep stock's
+    // play-mode cycle, and every press returns what stock acts on, as before.
+    selected_track_value = 0;
+    for (unsigned id : {4u, 3u, 2u, 30u}) {
+        engine = id;
+        for (bool shift : {false, true}) {
+            shifted = shift;
+            for (unsigned button = 4; button < 8; ++button) {
+                const unsigned presses = drumline_presses;
+                check(sdk_sample_press_engine_owned(0, button) == sdk_sample_alias(id));
+                check(drumline_presses == presses);
+            }
+        }
+    }
+    shifted = false;
+
+    // Encoder presses (8c0b2730, button 4..7): a Shift press that a kit's
+    // second Shift row takes ends there; every other press, and a Shift press
+    // the row declines (a kit without padMix, any other machine), takes the
+    // drum page's own path. Engine 35's drum controls: Shift + 5 and 6, and
+    // 4 and 7 unshifted.
+    engine = 35; selected_track_value = 0; octave = 0;
+    const unsigned key_pad = sample_drum_key(60, 0) - 53;
+    for (bool takes : {false, true}) {
+        shift_press_takes = takes; shift_press_calls = 0;
+        const unsigned before = edits[key_pad];
+        shifted = true;
+        check(sdk_sample_press_engine_owned(0, 5) == 35);
+        check(shift_press_calls == 1 && shift_press_track == 0 && shift_press_encoder == 1);
+        check(edits[key_pad] == before + (takes ? 0 : 1) && (takes || last_index == 13));
+        // Not encoders 4..7: never offered to the row.
+        check(sdk_sample_press_engine_owned(0, 3) == 35 && shift_press_calls == 1);
+        // Unshifted: never offered to the row; the machine's own press.
+        shifted = false;
+        check(sdk_sample_press_engine_owned(0, 4) == 35);
+        check(shift_press_calls == 1 && edits[key_pad] == before + (takes ? 1 : 2) && last_index == 8);
+        // Other engines keep their answers: stock's own, an owned screen's,
+        // a sample engine's alias.
+        shifted = true;
+        for (unsigned id : {4u, 36u, 38u, 62u}) {
+            engine = id;
+            check(sdk_sample_press_engine_owned(0, 6) == (takes ? id : id == 36 ? 2u : id));
+        }
+        engine = 35;
+    }
+    shift_press_takes = false;
+    shifted = false;
+    check(sdk_sample_press_engine_owned(8, 5) == kNoEngine);
 }

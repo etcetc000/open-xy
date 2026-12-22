@@ -5,6 +5,15 @@ must be moved to it: every reviewed edit and every stock address the SDK uses
 sits somewhere else, and some code changes. This is a maintainer task; it needs
 the new stock files and an OP-XY.
 
+## Hardware knowledge
+
+Copy the previous profile's `knowledge/` directory into the new OS profile.
+Treat copied facts as unconfirmed. Recheck each value against the new ABI,
+replace its evidence link and review its confidence before updating `since`.
+Point the generator at the reviewed profile and follow the
+[generation and verification steps](hardware/README.md). Keep the previous
+profile's evidence intact.
+
 ## 1. Collect the stock files
 
 Update an OP-XY with TE's updater, connect it in MTP mode and copy, into the
@@ -71,7 +80,7 @@ Check in particular:
   `HOOK_RESULT_R3` in `hook.inc`).
 - **Hooks that replay displaced instructions**, such as the profiling bypasses
   in `profiling.s`: compare the code between each site and its continuation.
-- **Generated code**: [`tooling/adapters.py`](../tooling/adapters.py) and other
+- **Generated code**: [`tooling/adapters/`](../tooling/adapters/README.md) and other
   generators emit stock calls; the scan covers all of `tooling/`.
 - **Protected ranges** in [`tooling/pipeline.py`](../tooling/pipeline.py).
 - **Stock object layouts** the platform layer reads (the screen object, SVG
@@ -93,6 +102,11 @@ identity, hashes and layout. Then:
   of the old OS cannot be recovered, and TE's updater replaces them.
 - Update the builder's version text and its `.tfw` link, and the tests that pin
   stock addresses or bytes.
+- List stock's own content names in the profile's `stock_content`: the file names
+  in the new `content/display/` and the folder names in `content/presets/` and
+  `content/samples/`, from the updater's `content/` collected in step 1. The port
+  report leaves `stock_content` null, and builds refuse a profile without it: the
+  old OS's names would let a machine overwrite a screen the new OS added.
 
 Run `python sdk.py check` and [release verification](build.md#release-verification).
 

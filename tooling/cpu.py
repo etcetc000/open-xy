@@ -16,10 +16,13 @@ device than here, and pipeline stalls add cycles to instructions.
 """
 import os
 from pathlib import Path
+from . import local_platform
 import subprocess
 
+from .definitions import shift_field, shift_q31, shift_words, synth_shift
 from .formats import require
 from .pipeline import NO_WINDOW, ROOT
+from .language import PORTABLE_STD
 
 GUIDE = 'docs/api.md#cpu'
 # Estimated Blackfin instructions per 64-sample block: the cost to aim under, and
@@ -39,24 +42,24 @@ HARNESS = r'''
 #include <cstdio>
 // The defaults, then each control at each of its positions with the others at
 // their defaults.
-static const opxy::i32 defaults[8] = {@DEFAULTS@};
+static const opxy::i32 defaults[@WORDS@] = {@DEFAULTS@};
 static const opxy::i32 positions[] = {@POSITIONS@};
-static const int counts[8] = {@COUNTS@};
+static const int counts[@WORDS@] = {@COUNTS@};
 const int setting_count = 1 + @POSITION_COUNT@;
-static int settings(opxy::i32 (*out)[8]) {
+static int settings(opxy::i32 (*out)[@WORDS@]) {
     int count = 0, at = 0;
-    for (int i = 0; i < 8; ++i) out[count][i] = defaults[i];
+    for (int i = 0; i < @WORDS@; ++i) out[count][i] = defaults[i];
     ++count;
-    for (int control = 0; control < 8; ++control)
+    for (int control = 0; control < @WORDS@; ++control)
         for (int step = 0; step < counts[control]; ++step, ++count) {
-            for (int i = 0; i < 8; ++i) out[count][i] = defaults[i];
+            for (int i = 0; i < @WORDS@; ++i) out[count][i] = defaults[i];
             out[count][control] = positions[at++];
         }
     return count;
 }
 // Nanoseconds per block: the best of five runs per setting, the worst setting.
 template <class Setup, class Block> double worst_block(Setup setup, Block block) {
-    static opxy::i32 all[setting_count][8];
+    static opxy::i32 all[setting_count][@WORDS@];
     const int count = settings(all);
     double worst = 0;
     for (int s = 0; s < count; ++s) {
@@ -75,32 +78,32 @@ template <class Setup, class Block> double worst_block(Setup setup, Block block)
 '''
 
 SYNTH = r'''
-#include "engine.cpp"
+#include "engine.cpp"@AUDIO_INCLUDE@
 ''' + HARNESS + r'''
 // One voice at 440 Hz, its note started again before each run.
 int main() {
     static @NS@::Voice voice;
     static @NS@::Shared shared;
-    opxy::u32 pitch[opxy::block_frames];
+@AUDIO_STORAGE@    opxy::u32 pitch[opxy::block_frames];
     for (unsigned i = 0; i < opxy::block_frames; ++i) pitch[i] = 42852281u;
-    static opxy::i32 output[opxy::block_frames];
+    static opxy::i32 output[opxy::block_frames * @CHANNELS@];
     volatile opxy::i32 sink = 0;
     @NS@::initialize(voice, shared, 1);
     std::printf("%.1f\n", worst_block([&] { @NS@::start(voice, shared, 1); }, [&](const opxy::i32* parameters, int b) {
-        @NS@::render(voice, shared, 1, output, parameters, pitch);
-        sink = sink + output[b & (opxy::block_frames - 1)];
+        @NS@::render(voice, shared, 1, output, parameters, pitch@AUDIO_ARGUMENT@);
+        sink = sink + output[b & (opxy::block_frames * @CHANNELS@ - 1)];
     }));
     return 0;
 }
 '''
 
 EFFECT = r'''
-#include "fx.cpp"
+#include "fx.cpp"@AUDIO_INCLUDE@
 ''' + HARNESS + r'''
 // A stereo noise burst through the effect.
 int main() {
     static @NS@::State state;
-@BUFFER_STORAGE@
+@AUDIO_STORAGE@@BUFFER_STORAGE@
     static opxy::i32 noise[opxy::block_frames], left[opxy::block_frames], right[opxy::block_frames];
     opxy::u32 seed = 1;
     for (unsigned i = 0; i < opxy::block_frames; ++i)
@@ -109,7 +112,7 @@ int main() {
     @NS@::initialize(state);
     std::printf("%.1f\n", worst_block([] {}, [&](const opxy::i32* parameters, int b) {
         for (unsigned i = 0; i < opxy::block_frames; ++i) left[i] = right[i] = noise[i];
-        @NS@::process(state, @BUFFER@@TRANSPORT@left, right, parameters);
+        @NS@::process(state, @BUFFER@@TRANSPORT@left, right, parameters@AUDIO_ARGUMENT@);
         sink = sink + left[b & (opxy::block_frames - 1)];
     }));
     return 0;
@@ -158,7 +161,7 @@ def reference_cost(host_cxx, scratch):
         folder.mkdir(parents=True, exist_ok=True)
         (folder / 'reference.cpp').write_text(REFERENCE, encoding='utf-8')
         binary = folder / ('reference.exe' if os.name == 'nt' else 'reference')
-        result = subprocess.run([host_cxx, '-std=c++11', '-O2', '-I' + str(ROOT / 'sdk/include'),
+        result = subprocess.run([host_cxx, PORTABLE_STD, '-O2', '-I' + str(ROOT / 'sdk/include'),
                                  str(folder / 'reference.cpp'), '-o', str(binary)],
                                 capture_output=True, text=True, timeout=600, creationflags=NO_WINDOW)
         require(result.returncode == 0, 'The CPU reference does not compile:\n' + result.stdout + result.stderr)
@@ -198,21 +201,55 @@ def block_cost(m, host_cxx, scratch):
     buffer_argument = f'opxy::Buffer{{words, {words}u}}, ' if words else ''
     # A tempo-aware effect runs at 120 BPM, playing.
     transport_argument = 'opxy::Transport{1200u, 0u, true}, ' if m.definition['resources'].get('transport') else ''
+    # A synth or effect with audio snapshots renders into a host bank of its declared words.
+    # Its declared mode and reset handshake, as the device bank has them.
+    display = m.definition['resources'].get('display', {})
+    audio = display.get('audioWords', 0)
+    contract = '%d, %d, %s, %d' % (audio, display.get('audioMode', 0), 'true' if display.get('audioReset') else 'false',
+                                   display.get('audioAccumulators', 1))
+    # A synth plays track 0; an effect publishes as on the first send (track 14), as the device benchmark runs it.
+    if audio and m.kind == 'effect':
+        handshake = ('audio_handshake, audio_handshake + 1, audio_handshake + 2' if display.get('audioReset')
+                     else 'nullptr, nullptr, nullptr')
+        audio_storage = (f'    static volatile opxy::u32 audio_words[{audio}] = {{}}, audio_handshake[3] = {{}};\n'
+                         f'    const opxy::AudioContext audio_context(14, audio_words, {audio}, {handshake});\n')
+    else:
+        audio_storage = f'    static opxy::HostTelemetryBank<{contract}> audio;\n' if audio else ''
+    audio_argument = ''
+    if audio:
+        audio_argument = ', audio_context' if m.kind == 'effect' else ', audio.context(0, b, true)'
     positions = [sweep(p) for p in parameters]
     counts = [len(values) for values in positions] + [0] * (8 - len(positions))
+    # A synth's Shift row (SDK 1.13) renders as parameters 8..15, swept as the device
+    # stores it: an amount in whole steps of 0..100, a list's every choice.
+    shift = synth_shift(m.definition) if m.kind == 'synth' else []
+    if shift:
+        defaults = defaults + shift_words(m.definition)
+        rows = [[] if p.get('absent') else sorted({shift_q31(p, shift_field(p, v / 0x7fffffff)) for v in sweep(p)})
+                for p in shift]
+        positions += rows
+        counts += [len(values) for values in rows] + [0] * (8 - len(rows))
     source = (template.replace('@NS@', m.definition['id']).replace('@BLOCKS@', '400')
+              .replace('@CHANNELS@', '2' if m.definition['resources'].get('stereoOutput') else '1')
+              .replace('@AUDIO_INCLUDE@', '\n#include <opxy/audio_transport.hpp>' if audio else '')
+              .replace('@AUDIO_STORAGE@', audio_storage).replace('@AUDIO_ARGUMENT@', audio_argument)
               .replace('@POSITIONS@', ', '.join(str(v) for values in positions for v in values))
               .replace('@COUNTS@', ', '.join(map(str, counts)))
               .replace('@POSITION_COUNT@', str(sum(counts)))
               .replace('@DEFAULTS@', ', '.join(map(str, defaults)))
+              .replace('@WORDS@', '16' if shift else '8')
               .replace('@BUFFER_STORAGE@', buffer_storage).replace('@BUFFER@', buffer_argument)
               .replace('@TRANSPORT@', transport_argument))
     folder = Path(scratch) / ('cpu-' + m.id)
     folder.mkdir(parents=True, exist_ok=True)
     (folder / 'bench.cpp').write_text(source, encoding='utf-8')
     binary = folder / ('bench.exe' if os.name == 'nt' else 'bench')
-    includes = [ROOT / 'sdk/include', m.root, *(m.root / extra for extra in m.includes)]
-    command = [host_cxx, '-std=c++11', '-O2', *('-I' + str(path) for path in includes),
+    from .parameters import paths
+    includes = [ROOT / 'sdk/include', *local_platform.headers(m.root), *paths(folder, m.definition, m.kind), m.root, *(m.root / extra for extra in m.includes)]
+    from . import machine_modules
+    from .native import own_unit_defines
+    command = [host_cxx, PORTABLE_STD, '-O2', *own_unit_defines(m), *('-I' + str(path) for path in includes),
+               *map(str, machine_modules.sources(m)),
                str(folder / 'bench.cpp'), *(str(m.root / s) for s in m.sources), '-o', str(binary)]
     result = subprocess.run(command, capture_output=True, text=True, timeout=600, creationflags=NO_WINDOW)
     require(result.returncode == 0, f'{m.id}: the CPU estimate does not compile:\n{result.stdout}{result.stderr}')

@@ -12,16 +12,19 @@ export class PreviewProcessor extends AudioWorkletProcessor {
         if (data.type === 'on') this.engine.noteOn(data.note, data.velocity);
         if (data.type === 'off') this.engine.noteOff(data.note);
         if (data.type === 'panic') this.engine.panic();
+        if (data.type === 'audioSnapshot') this.port.postMessage({audioSnapshot: data.id,
+          snapshot: this.engine.takeAudio(data.track ?? 0, data.reset ?? false, data.resetTarget ?? 1),
+          levels: this.engine.takeLevels()});
       } catch (error) { this.port.postMessage({ error: error.message }); }
     };
     this.port.postMessage({ ready: true, backend: 'cpp-wasm', sampleRate,
-      blockFrames: this.engine.blockFrames, stateBytes: this.engine.stateBytes });
+      blockFrames: this.engine.blockFrames, outputChannels: this.engine.outputChannels, stateBytes: this.engine.stateBytes });
   }
   process(_inputs, outputs) {
     const channels = outputs[0];
     if (channels?.length) {
-      this.engine.render(channels[0]);
-      for (let i = 1; i < channels.length; ++i) channels[i].set(channels[0]);
+      // A stereo module fills both channels; a mono one is copied to the right.
+      this.engine.render(channels[0], channels[1]);
     }
     return true;
   }

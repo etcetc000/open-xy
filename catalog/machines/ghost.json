@@ -1,0 +1,24 @@
+{
+  "id": "ghost",
+  "kind": "sample",
+  "maintainer": "mmockett",
+  "status": "published",
+  "repository": "https://github.com/mmockett/OP-XY-Nonagon",
+  "tag": "v0.9.0",
+  "commit": "aca55181a3230c1d0d58510dfb87ff505f53a264",
+  "path": "ghost",
+  "keywords": [
+    "experimental",
+    "ambient",
+    "pad",
+    "drone"
+  ],
+  "cpu": {
+    "benchmark": "opxy-sample-callback-v1",
+    "commit": "aca55181a3230c1d0d58510dfb87ff505f53a264",
+    "firmware_sha256": "442295c31d308a55939adc58baffd8173c5986f881fb36853cfec887c68198ee",
+    "runs": 2,
+    "block_percent": 3.024338,
+    "peak_percent": 5.687037
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "hooks": {
+    "player.note_on": {
+      "event": "recordable_note_on",
+      "signature": "OnRecordableNoteOn",
+      "composition": "extension-order",
+      "dispatchers": [
+        {
+          "symbol": "sdk_extensions_live_note_on",
+          "expect": "00e3e109"
+        },
+        {
+          "symbol": "sdk_extensions_note_accepted",
+          "expect": "01e38812"
+        }
+      ]
+    },
+    "player.note_off": {
+      "event": "selected_note_off",
+      "signature": "OnSelectedNoteOff",
+      "composition": "extension-order",
+      "dispatchers": [
+        {
+          "symbol": "sdk_extensions_live_note_off",
+          "expect": "00e30b09"
+        }
+      ]
+    },
+    "recorder.tick": {
+      "event": "recording_tick",
+      "signature": "OnRecordingTick",
+      "composition": "extension-order",
+      "dispatchers": [
+        {
+          "symbol": "sdk_extensions_recorder_tick",
+          "expect": "ffe3b7c4"
+        }
+      ]
+    }
+  }
+}

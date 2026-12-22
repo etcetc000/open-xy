@@ -8,6 +8,7 @@ import tempfile
 import unittest
 
 from tooling.browser_kit import write_builder
+from tooling.definitions import ROOT
 from tooling.formats import sha
 from tooling.screen import template
 
@@ -42,13 +43,15 @@ if (!config.setMachine(machine, 'grayscale') || !config.summary([machine]).enabl
   throw new Error('Offline per-machine configuration differs');
 if (!config.setAll([machine], 'colorful') || config.summary([machine]).enabled)
   throw new Error('Offline bulk configuration differs');
+if (HARDWARE.tracks.ExternalCv !== 11 || Core.browseKind({kind:'synth', features:['auxTrack']}) !== 'controller')
+  throw new Error('Offline controller metadata differs');
 if (typeof createSnapshotService !== 'function' || typeof createGraphicsDialog !== 'function')
   throw new Error('Offline preview factories missing');
 ''', text=True, encoding='utf-8', check=True, capture_output=True, timeout=30)
             # The file:// installer must expose the same converter its app and
             # previews call, rather than only including it inside Core's closure.
             core = html.split('const Graphics = (() => {', 1)[1].split(
-                'const {editedShown, shownControls, inputWords}', 1)[0]
+                'const {HARDWARE, editedShown, shownControls, inputWords}', 1)[0]
             core = 'const Graphics = (() => {' + core
             check = '''
 const svg = '<circle fill="#ff0000" stroke="#0000ff"/>';
@@ -59,6 +62,12 @@ const variant = '<circle fill="#bbbbbb" stroke="#777777"/>';
 if (Core.selectArtwork({artwork:svg, grayscaleArtwork:variant}, 'grayscale') !== variant)
   throw new Error('Offline authored grayscale differs');
 '''
+            # Every core function the app calls must be in the closed file:// namespace.
+            # Drop line comments, not '//' inside strings such as URLs.
+            app = re.sub(r'(^|\s)//.*', r'\1', (ROOT / 'builder/app.mjs').read_text(encoding='utf-8'), flags=re.M)
+            used = sorted(set(re.findall(r'\bcore\.(\w+)', app)) - {'mjs'})
+            self.assertIn('memoryKit', used)
+            check += 'for (const name of %s) if (!(name in Core)) throw new Error("Offline Core lacks " + name);\n' % json.dumps(used)
             subprocess.run(['node', '--input-type=module'], input=core + check, text=True, encoding='utf-8',
                            check=True, capture_output=True, timeout=30)
 

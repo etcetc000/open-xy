@@ -71,7 +71,8 @@ two-page header. Unused second-page columns repeat the same control from page 1.
 It includes source, tests, README, agent instructions, licence and CI. Use
 `--kind effect` for a send effect; omit `--repository` when adding just a machine
 folder to an existing repository. Follow the generated instructions through
-audition, [hardware profiling](docs/profiling.md) and
+audition, mandatory [hardware profiling](docs/profiling.md) of both average CPU
+and the worst observed block (peak CPU), and
 [catalog submission](docs/catalog.md#submit-a-machine).
 
 A machine is a folder of source: `machine.json`, which declares its kind (each
@@ -84,6 +85,7 @@ previews, firmware builds and packaging.
 - [Firmware extensions](docs/extensions.md): shared controller events, callback order and exclusive commands.
 - [Display API](docs/display.md): retained drawing frames and asset constraints.
 - [Machine UX](docs/ux.md): the conventions machines share for controls, pages, screens and motion.
+- [C++ style](docs/style.md): formatting, naming and language rules for SDK code, recommended for machines.
 - [Build your own firmware](docs/build.md): toolchain, stock files, adding a machine, build and install.
 - [Open-XY builder](docs/builder.md): using the builder, web development and kit export.
 - [Hardware CPU profiling](docs/profiling.md): measure your machine and publish the required catalog readout.

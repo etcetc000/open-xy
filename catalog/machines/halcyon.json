@@ -1,0 +1,17 @@
+{
+  "id": "halcyon",
+  "kind": "synth",
+  "maintainer": "colorsinspace1",
+  "status": "published",
+  "repository": "https://github.com/colorsinspace1/halcyon",
+  "tag": "1.3",
+  "commit": "eb2fac61eec271a055b3b845310f88bf15f76496",
+  "path": ".",
+  "cpu": {
+    "benchmark": "opxy-synth-c8-v1",
+    "commit": "eb2fac61eec271a055b3b845310f88bf15f76496",
+    "firmware_sha256": "94314bd510c151188c8298b5d4846184f88ae0abedaadb951b7a9a2247b624a9",
+    "runs": 3,
+    "block_percent": 3.170825
+  }
+}

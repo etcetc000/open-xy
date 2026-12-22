@@ -5,7 +5,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <synth_controls.cpp>
+#define OPXY_DESCRIPTOR_CAPTIONS 1
+#include <SynthControls.cpp>
 // This fixture has no synthesis drum kits.
 const opxy::platform::DrumMachine* sdk_drum_machine(opxy::u32) { return nullptr; }
 bool sdk_drum_values(opxy::u32, opxy::u8*, opxy::u8*) { return false; }
@@ -55,14 +56,15 @@ extern "C" {
 // placeholder; slots 6 and 7 are unused. Engine 42 is paged: every position
 // cycles to its second-page slot 4..7, of which slot 6 is a placeholder.
 // Engine 43 has engine 41's alternates but is not ready (unselected in a kit).
-const opxy::platform::SynthControls sdk_synth_controls[] = {
+static const opxy::platform::SynthControls sdk_synth_controls_rows[] = {
     {reinterpret_cast<const char*>(40), ready, {0, 1, 2, 3, 4, 5, 6, 7}, 0x2, {3, 0, 17, 0, 0, 0, 0, 0}, format, false, false},
     {reinterpret_cast<const char*>(8), ready, {0, 1, 2, 3, 4, 5, 6, 7}, 0xd, {0, 4, 0, 0, 0, 0, 0, 0}, format, true, false},
     {reinterpret_cast<const char*>(41), ready, {4, 5, 2, 3, 0, 1, 6, 7}, 0, {0, 0, 0, 0, 0, 0, 0, 0}, format, false, false, 0, 0x20},
     {reinterpret_cast<const char*>(42), ready, {4, 5, 6, 7, 0, 1, 2, 3}, 0, {0, 0, 0, 0, 0, 0, 0, 0}, format, false, true, 0, 0x40},
     {reinterpret_cast<const char*>(43), unready, {4, 5, 2, 3, 0, 1, 6, 7}, 0, {0, 0, 0, 0, 0, 0, 0, 0}, format, false, false},
     {nullptr, nullptr, {0, 1, 2, 3, 4, 5, 6, 7}, 0, {0, 0, 0, 0, 0, 0, 0, 0}, nullptr, false, false}};
-const opxy::u32 sdk_synth_control_count = 5;
+const opxy::platform::SynthControls* sdk_synth_controls = sdk_synth_controls_rows;
+opxy::u32 sdk_synth_control_count = 5;
 }
 
 opxy::platform::Address opxy::platform::host_stock_address(opxy::platform::Address address) {
@@ -95,13 +97,22 @@ int main() {
     // centre and both edges, negative values first.
     const char* const labels[] = {"play", "wr a", "wr b"};
     char text[16];
+    static opxy::parameters::Table<2> table{};
+    table.entries[0].caption = opxy::parameters::Caption::EnumLabel;
+    table.entries[0].choices = labels;
+    table.entries[0].count = 3;
+    table.entries[1].caption = opxy::parameters::Caption::Custom;
+    const auto shared = opxy::platform::formatParameters<table>;
+    require(shared(0, centre(1, 3), text) && std::strcmp(text, "wr a") == 0, "Descriptor label");
+    require(!shared(1, 0, text), "Custom caption should stay with the machine");
+    require(!shared(2, 0, text), "Slot outside the table");
     for (u32 index = 0; index < 3; ++index) {
-        opxy::platform::control_label(text, centre(index, 3), labels, 3);
+        opxy::platform::legacyCaption({opxy::platform::LegacyStyle::Choice, 3, labels}, centre(index, 3), text);
         require(std::strcmp(text, labels[index]) == 0, "Label not the stored choice");
     }
-    opxy::platform::control_label(text, -1, labels, 3);
+    opxy::platform::legacyCaption({opxy::platform::LegacyStyle::Choice, 3, labels}, -1, text);
     require(std::strcmp(text, "play") == 0, "Negative value not the first label");
-    opxy::platform::control_label(text, 0x7fffffff, labels, 3);
+    opxy::platform::legacyCaption({opxy::platform::LegacyStyle::Choice, 3, labels}, 0x7fffffff, text);
     require(std::strcmp(text, "wr b") == 0, "Full value not the last label");
     for (u32 count = 2; count <= 256; ++count)
         for (u32 index = 0; index < count; ++index)

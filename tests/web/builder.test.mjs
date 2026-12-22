@@ -12,6 +12,11 @@ import {outsideCheckout} from '../../vite.config.mjs';
 process.env.OPEN_XY_KIT = '';
 process.env.OPEN_XY_OUT_DIR = '';
 const configFile = fileURLToPath(new URL('../../vite.config.mjs', import.meta.url));
+async function builtCollection(directory) {
+  const bytes = await readFile(join(directory,'kit.json.gz'));
+  assert.ok(bytes.length < 25 * 1024 * 1024, 'catalog asset fits Cloudflare');
+  return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).json();
+}
 test('dev server serves browser sources and rejects private paths and writes', async () => {
   const server = await createServer({configFile,mode:'test',logLevel:'silent',server:{port:0}});
   try {
@@ -22,7 +27,7 @@ test('dev server serves browser sources and rejects private paths and writes', a
     const html = await page.text();
     assert.match(html,/@vite\/client/);
     assert.match(html,/src="\/entry.mjs"/);
-    for (const path of ['/entry.mjs','/style.css','/app.mjs','/graphics-configuration.mjs','/machine-snapshots.mjs','/graphics-dialog.mjs','/browser.mjs','/wizard.mjs','/ferret.mjs','/mtp.mjs','/visuals.mjs','/audition.mjs']) {
+    for (const path of ['/entry.mjs','/style.css','/app.mjs','/graphics-configuration.mjs','/machine-snapshots.mjs','/graphics-dialog.mjs','/browser.mjs','/wizard.mjs','/ferret.mjs','/mtp.mjs','/visuals.mjs','/audition.mjs','/site-bundle.mjs','/hot_code.mjs']) {
       const response = await fetch(url+path); assert.equal(response.status,200,path);
     }
     // Vite's client and the shared renderers load through /@fs/ on every platform.
@@ -56,8 +61,11 @@ test('public UI build works without a collection; release build requires one', a
     assert.match(html,/assets\//);
     const headers = await readFile(join(directory,'_headers'),'utf8');
     assert.match(headers,/Permissions-Policy: midi=\(self\), usb=\(self\)/);
-    assert.match(headers,/\/kit\.json\n  Cache-Control: no-cache/);
+    const allow = '  Access-Control-Allow-Origin: https://xy-forever.trappar.com';
+    assert.ok(headers.includes(`\n/kit.json.gz\n  Cache-Control: no-cache\n${allow}\n/sdk/*\n${allow}\n/assets/*\n`));
+    assert.equal(headers.match(/Access-Control-Allow-Origin:/gi)?.length,2);
     await assert.rejects(readFile(join(directory,'kit.json')),/ENOENT/);
+    await assert.rejects(readFile(join(directory,'kit.json.gz')),/ENOENT/);
     await assert.rejects(build({configFile,mode:'release',logLevel:'silent',build:{outDir:directory}}),/OPEN_XY_KIT/);
   } finally { await rm(directory,{recursive:true,force:true}); }
 });
@@ -66,11 +74,13 @@ test('collection builds require fresh external output, including config override
   const directory = await mkdtemp(join(tmpdir(),'open-xy-release-'));
   const profileSource = await readFile(new URL('../../profiles/opxy-1.2.1.json',import.meta.url));
   // Public profile plus authored metadata; no firmware, stock catalog or tools.
-  const screenTemplate = await readFile(new URL('../../sdk/platform/opxy-1.2.1/screen.svg',import.meta.url),'utf8');
+  const screenTemplate = await readFile(new URL('../../sdk/platform/opxy-1.2.1/display/screen.svg',import.meta.url),'utf8');
   const collection = {format:'opxy-browser-kit/1',version:'0.0.2',profile:JSON.parse(profileSource),
     profileSource:profileSource.toString('base64'),objects:[],stockCatalog:'',screenTemplate,
     fixed:{fixture:{engine:34,page:82}}, linked:['fixture'],
-    machines:[{id:'fixture',kind:'synth',identity:{engine:34,page:82},origin:'personal'}]};
+    machines:[{id:'fixture',kind:'synth',identity:{engine:34,page:82},origin:'personal',
+      description:'catalog text '.repeat(2300000)}]};
+  assert.ok(JSON.stringify(collection).length > 25 * 1024 * 1024, 'exercise an oversized collection');
   const source = join(directory,'kit.json');
   const external = join(directory,'site');
   try {
@@ -85,9 +95,16 @@ test('collection builds require fresh external output, including config override
     await assert.rejects(readFile(join(inside,'kit.json')),/ENOENT/);
     await assert.rejects(build({configFile,mode:'release',logLevel:'silent',build:{emptyOutDir:true}}),/must not empty/);
     await build({configFile,mode:'release',logLevel:'silent'});
-    assert.deepEqual(JSON.parse(await readFile(join(external,'kit.json'),'utf8')),collection);
+    assert.deepEqual(await builtCollection(external),collection);
+    assert.match(await readFile(join(external,'docs/api/index.html'),'utf8'), /Open-XY SDK/);
+    await assert.rejects(readFile(join(external,'docs/api/warnings.log')),/ENOENT/);
+    // The builder modules, unbundled and unchanged, at the kit's version.
+    for (const file of ['builder/core.mjs','builder/hot_code.mjs','sdk/browser/graphics.mjs','tooling/default_preset.json']) {
+      assert.deepEqual(await readFile(join(external,'sdk/0.0.2',file)),await readFile(new URL('../../' + file,import.meta.url)),file);
+    }
+    await assert.rejects(readFile(join(external,'kit.json')),/ENOENT/);
     await assert.rejects(build({configFile,mode:'release',logLevel:'silent'}),/fresh, empty output/);
-    assert.deepEqual(JSON.parse(await readFile(join(external,'kit.json'),'utf8')),collection);
+    assert.deepEqual(await builtCollection(external),collection);
     // Development remains possible without configuring a build destination.
     process.env.OPEN_XY_OUT_DIR = '';
     const server = await createServer({configFile,mode:'test',logLevel:'silent',server:{port:0}});
@@ -106,7 +123,7 @@ test('collection builds require fresh external output, including config override
       });
     assert.equal(deploy.status,0,deploy.stdout + deploy.stderr);
     assert.match(deploy.stdout,/dry.run/i);
-    assert.deepEqual(JSON.parse(await readFile(join(deployOutput,'kit.json'),'utf8')),collection);
+    assert.deepEqual(await builtCollection(deployOutput),collection);
   } finally {
     process.env.OPEN_XY_KIT = '';
     process.env.OPEN_XY_OUT_DIR = '';
