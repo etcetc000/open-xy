@@ -1,0 +1,36 @@
+{
+  "id": "thunder",
+  "kind": "drum",
+  "maintainer": "mmockett",
+  "status": "published",
+  "repository": "https://github.com/mmockett/OP-XY-Tetragon",
+  "tag": "v1.1.1",
+  "commit": "ae0a9c8b06f5c82916cdb1063bde10afcde43344",
+  "path": "thunder",
+  "keywords": [
+    "physical",
+    "percussion",
+    "experimental"
+  ],
+  "cpu": {
+    "benchmark": "opxy-drum-callback-v2",
+    "commit": "8dd9db49a318f9e8ab6d5bacfbbe2fab8e06f540",
+    "firmware_sha256": "06fc10c69772ffdd6098576ef6e0cc263d7f55639986a5446d84333ed9314f20",
+    "runs": 3,
+    "block_percent": 2.171359,
+    "peak_percent": 44.609751,
+    "voice_peak_percent": 10.305943,
+    "midpoint_percent": 2.166781,
+    "kit_percent": 33.284504,
+    "choke_percent": 3.566033,
+    "ceiling_percent": 35.333791,
+    "worst_model": {
+      "run": "voice",
+      "voices": 1,
+      "model": 4,
+      "level": 127
+    },
+    "filter_percent": 44.927138,
+    "filter_peak_percent": 54.549477
+  }
+}

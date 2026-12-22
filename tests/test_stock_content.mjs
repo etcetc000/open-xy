@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {machineEntries} from './catalog_entries.mjs';
 import {buildAssets, checkStockId, sha256, stockContentFile} from '../builder/core.mjs';
 
 const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
@@ -59,7 +60,7 @@ test('names compare without regard to case, by content folder', () => {
 });
 
 test('every machine the catalog can build passes, and the only retired collision is known', () => {
-  const entries = JSON.parse(read('catalog/machines.json')).machines;
+  const entries = machineEntries();
   const colliding = [];
   for (const {id, status} of entries)
     try { checkStockId(profile, id); } catch { colliding.push(`${id} ${status}`); }

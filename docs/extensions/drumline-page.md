@@ -111,7 +111,7 @@ keep them.
 Check it with `python ../open-xy/sdk.py test --extension <folder>`, and build it
 into your own firmware with `--extension <folder>`, as any
 [extension](../extensions.md#add-an-extension). Its tests exercise the processor on
-the host. Catalog it in `catalog/extensions.json` like any other extension.
+the host. Catalog it in `catalog/extensions/<id>.json` like any other extension.
 
 The firmware side, the sites and how storage, carrying and locks work, is in
 [Drumline's second page](../abi-1.2.1.md#drumlines-second-page).

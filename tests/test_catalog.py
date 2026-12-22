@@ -30,6 +30,107 @@ def document(*entries):
     return {'schema': 1, 'machines': list(entries)}
 
 
+class EntryFiles(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.folder = self.root / 'catalog/machines'
+        self.folder.mkdir(parents=True)
+        self.snapshot = self.folder.parent / 'initial-order.json'
+        self.snapshot.write_text('{"machines": ["probe"]}', encoding='utf-8')
+        self.add_entry('probe')
+
+    def add_entry(self, name):
+        entry = dict(PUBLISHED, id=name)
+        (self.folder / (name + '.json')).write_text(json.dumps(entry), encoding='utf-8')
+
+    def git(self, *args):
+        return catalog.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', '-c', 'commit.gpgsign=false',
+                           *args, cwd=self.root).strip()
+
+    def commit(self, msg):
+        self.git('add', 'catalog')
+        self.git('commit', '-q', '-m', msg)
+
+    def test_independent_submissions_merge_and_compare_with_both_catalog_formats(self):
+        self.git('init', '-q', '-b', 'base')
+        legacy = self.folder.with_suffix('.json')
+        legacy.write_text(json.dumps(document(PUBLISHED)), encoding='utf-8')
+        self.git('add', 'catalog/machines.json')
+        self.git('commit', '-q', '-m', 'legacy')
+        legacy.unlink()
+        self.commit('split')
+        self.git('checkout', '-q', '-b', 'left')
+        self.add_entry('beta')
+        self.commit('beta')
+        self.git('checkout', '-q', '-b', 'right', 'base')
+        self.add_entry('alpha')
+        self.commit('alpha')
+        self.git('merge', '-q', '--no-edit', 'left')
+        merged = catalog.load(self.folder)
+        self.assertEqual([e['id'] for e in merged], ['probe', 'alpha', 'beta'])
+        with mock.patch.object(catalog, 'ROOT', self.root):
+            def previous(ref):
+                return catalog.base_entries(ref, 'machines', self.folder)
+            self.assertEqual(previous('base^'), [PUBLISHED])
+            self.assertEqual(previous('base'), [PUBLISHED])
+            self.assertCountEqual(previous('HEAD'), merged)
+            self.assertCountEqual(previous('left'), [PUBLISHED, dict(PUBLISHED, id='beta')])
+
+    def test_refuse_mismatched_names_and_unexpected_files(self):
+        for name in ('other.json', 'probe.txt', 'Probe.json'):
+            if name == 'Probe.json' and (self.folder / name).exists():
+                continue  # A case-insensitive host cannot create both spellings.
+            file = self.folder / name
+            file.write_text(json.dumps(PUBLISHED), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'filename|JSON file'):
+                catalog.load(self.folder)
+            file.unlink()
+
+    def test_ignore_only_regular_desktop_metadata(self):
+        for name in ('.DS_Store', 'Thumbs.db'):
+            file = self.folder / name
+            file.write_bytes(b'not JSON')
+            self.assertEqual(catalog.load(self.folder), [PUBLISHED])
+            file.unlink()
+            file.mkdir()
+            with self.assertRaisesRegex(ValueError, 'regular catalog file'):
+                catalog.load(self.folder)
+            file.rmdir()
+
+    def test_reject_windows_device_names_on_every_host(self):
+        # Check the parser directly. Never open a device on Windows.
+        for kind in ('extension', 'synth'):
+            for name in ('con', 'aux', 'prn', 'nul', 'com1', 'lpt9'):
+                entry = dict(id=name, kind=kind, maintainer='someone', status='reserved')
+                with self.subTest(kind=kind, name=name), self.assertRaisesRegex(ValueError, 'Windows reserves'):
+                    catalog._entry(name + '.json', json.dumps(entry))
+        self.add_entry('aux_control')
+        self.assertEqual(catalog.load(self.folder)[-1]['id'], 'aux_control')
+
+    def test_no_silent_reordering_or_ignored_combined_file(self):
+        legacy = self.folder.with_suffix('.json')
+        legacy.write_text(json.dumps(document(PUBLISHED)), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'combined'):
+            catalog.load(self.folder)
+        legacy.unlink()
+        for order in (['missing'], ['probe', 'probe'], 'probe'):
+            self.snapshot.write_text(json.dumps({'machines': order}), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'order'):
+                catalog.load(self.folder)
+
+    def test_extensions_have_their_own_namespace(self):
+        extensions = self.folder.parent / 'extensions'
+        extensions.mkdir()
+        self.snapshot.write_text('{"machines":["probe"],"extensions":[]}', encoding='utf-8')
+        entry = dict(PUBLISHED, kind='extension')
+        entry.pop('keywords')
+        (extensions / 'probe.json').write_text(json.dumps(entry), encoding='utf-8')
+        self.assertEqual(catalog.load_extensions(extensions), [entry])
+        self.assertEqual(catalog.load(self.folder), [PUBLISHED])
+
+
 class Validation(unittest.TestCase):
     def test_the_repository_catalog_is_valid(self):
         entries = catalog.load()

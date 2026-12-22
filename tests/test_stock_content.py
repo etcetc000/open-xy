@@ -153,7 +153,7 @@ class StockContentNames(unittest.TestCase):
         catalog.validate({'schema': 1, 'machines': [dict(entry, status='retired')]})
 
     def test_every_buildable_machine_in_the_catalog_passes(self):
-        entries = json.loads((ROOT / 'catalog/machines.json').read_text(encoding='utf-8'))['machines']
+        entries = catalog.load()
         catalog.validate({'schema': 1, 'machines': entries})
         colliding = set()
         for entry in entries:

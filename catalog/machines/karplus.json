@@ -1,0 +1,21 @@
+{
+  "id": "karplus",
+  "kind": "synth",
+  "maintainer": "etcetc000",
+  "status": "published",
+  "repository": "https://github.com/etcetc000/open-xy-core-machines",
+  "tag": "v1.10.0",
+  "commit": "2e8069a88755d8a0263764842698afa77c1c1887",
+  "path": "machines/karplus",
+  "keywords": [
+    "physical",
+    "pluck"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-v1",
+    "commit": "ec44ae53656ca6a363908eefdc2d406b926b06e6",
+    "firmware_sha256": "97738f18ed403681d082910b81e707e484f900404c83d703c7143f7821be1bb5",
+    "runs": 3,
+    "block_percent": 3.291371
+  }
+}

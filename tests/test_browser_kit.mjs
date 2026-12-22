@@ -2,6 +2,7 @@ import test from 'node:test';
 import {createGraphicsConfiguration} from '../builder/graphics-configuration.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {machineEntries} from './catalog_entries.mjs';
 import {allocatedOrRefused} from '../tools/browser_link_reference.mjs';
 import {KIT_KEYS, kitChoices, kitGroup, kitHeader, kitKey, kitMix, kitModel, kitSelectedKey, kitWord} from '../builder/core.mjs';
 import {l2Lookup, recoveryLooks, recoverySteps, RECOVERABLE_LOOK_OWNERS} from '../builder/core.mjs';
@@ -1333,7 +1334,7 @@ test('the CPU-high label follows the reported peak, or the average when no peak 
   for (const m of [{}, {cpu:null}, {cpu:'5'}, {cpu:{block_percent:'9'}}, {cpu:{block_percent:NaN}}]) assert.equal(cpuHigh(m), null, JSON.stringify(m));
   assert.deepEqual(cpuWorstCase({cpu:{block_percent:5, peak_percent:'x'}}), {percent:5, metric:'average'});
   // Derived from every catalog entry's record, so it changes only when a report does.
-  const catalog = JSON.parse(readFileSync(new URL('../catalog/machines.json', import.meta.url), 'utf8')).machines;
+  const catalog = machineEntries();
   for (const entry of catalog.filter(e => e.cpu)) {
     // A kit's worst single sound: its single-voice peak, else its heaviest voice's average;
     // anything else, its peak or else its average.

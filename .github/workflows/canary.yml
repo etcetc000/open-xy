@@ -42,7 +42,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: local/catalog
-          key: catalog-${{ runner.os }}-${{ hashFiles('catalog/*.json') }}
+          key: catalog-${{ runner.os }}-${{ hashFiles('catalog/**/*.json') }}
           restore-keys: catalog-${{ runner.os }}-
       - name: Check every published machine and extension
         run: >
@@ -93,7 +93,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: local/catalog
-          key: catalog-${{ runner.os }}-${{ hashFiles('catalog/*.json') }}
+          key: catalog-${{ runner.os }}-${{ hashFiles('catalog/**/*.json') }}
           restore-keys: catalog-${{ runner.os }}-
       - name: Fetch the pinned machines
         run: python sdk.py catalog fetch --prune

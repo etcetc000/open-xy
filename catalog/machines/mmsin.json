@@ -1,0 +1,27 @@
+{
+  "id": "mmsin",
+  "kind": "synth",
+  "maintainer": "mmockett",
+  "status": "published",
+  "repository": "https://github.com/mmockett/OP-XY-MNMD",
+  "tag": "v1.3.5",
+  "commit": "2b66fbfbecc6e7ef5c39da8ee2ffd19a60c41022",
+  "path": "machines/mmsin",
+  "keywords": [
+    "emulation"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "d6b40f13e580bf81485b7c1c22a14323606aba56",
+    "firmware_sha256": "506dd8a8e3ced755d0bc22e6272c79fcc1fcd1edc93c5db096971a6a9ec54eed",
+    "runs": 3,
+    "block_percent": 1.751736,
+    "midpoint_percent": 1.6907,
+    "combined_percent": 1.675441,
+    "worst_setting": {
+      "control": 3,
+      "label": "TUNE",
+      "value": 2147483647
+    }
+  }
+}

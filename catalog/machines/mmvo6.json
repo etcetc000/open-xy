@@ -1,0 +1,28 @@
+{
+  "id": "mmvo6",
+  "kind": "synth",
+  "maintainer": "mmockett",
+  "status": "published",
+  "repository": "https://github.com/mmockett/OP-XY-MNMD",
+  "tag": "v1.3.0",
+  "commit": "41537f549d7be0e10a1699401bae3aeed631bc52",
+  "path": "machines/mmvo6",
+  "keywords": [
+    "emulation",
+    "vocal"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "b43e9071015c6c7ec2cafa9ff8a060e9f43a3486",
+    "firmware_sha256": "c772375cd2f00d23deed615f0f681469f318323eea21e3a59cebb811f2dd1bc5",
+    "runs": 1,
+    "block_percent": 2.026398,
+    "midpoint_percent": 2.000458,
+    "combined_percent": 1.879911,
+    "worst_setting": {
+      "control": 3,
+      "label": "VOIC",
+      "value": 805306367
+    }
+  }
+}

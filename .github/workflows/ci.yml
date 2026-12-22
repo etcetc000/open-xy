@@ -36,9 +36,9 @@ jobs:
           if { [ "$HEAD_REF" = staging ] || [[ "$HEAD_REF" == release/* ]]; } && [ "$HEAD_REPO" = "$GITHUB_REPOSITORY" ]; then
             exit 0
           fi
-          changed=$(git diff --name-only origin/main...HEAD)
-          if [ -z "$changed" ] || grep -vqxE 'catalog/(machines|extensions)\.json' <<<"$changed"; then
-            echo "::error::Only catalog/machines.json and catalog/extensions.json changes and release merges (staging or release/<version>) go into main; open other pull requests against staging. Changed: $(echo $changed)"
+          changed=$(git diff --no-renames --name-only origin/main...HEAD)
+          if [ -z "$changed" ] || grep -vqxE 'catalog/(machines|extensions)/[a-z0-9_]+\.json' <<<"$changed"; then
+            echo "::error::Only catalog entry changes and release merges (staging or release/<version>) go into main; open other pull requests against staging. Changed: $(echo $changed)"
             exit 1
           fi
       - uses: actions/setup-python@v5

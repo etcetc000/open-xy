@@ -1,6 +1,6 @@
 """The catalog: machines and extensions published from their own repositories, by ID.
 
-catalog/machines.json lists each machine once, for good, and catalog/extensions.json
+catalog/machines lists each machine once, for good, and catalog/extensions
 each firmware extension, in the same format (kind "extension", no cpu):
 
 - reserved: an ID held for a machine being written;
@@ -36,9 +36,9 @@ from .machines import machine_at, relative_path
 from .machines.model import KINDS as MACHINE_KINDS, implementation_kind
 from .pipeline import NO_WINDOW, ROOT
 
-CATALOG = ROOT / 'catalog/machines.json'
-EXTENSION_CATALOG = ROOT / 'catalog/extensions.json'
-# Each catalog file's list and the kinds its entries may have.
+CATALOG = ROOT / 'catalog/machines'
+EXTENSION_CATALOG = ROOT / 'catalog/extensions'
+# Each catalog directory's list and the kinds its entries may have.
 KINDS = {'machines': MACHINE_KINDS, 'extensions': ('extension',)}
 # Fetched machine sources: third-party code, never firmware, so it may live in local/.
 CACHE = ROOT / 'local/catalog'
@@ -298,14 +298,50 @@ def stage_records(before, after, cache=CACHE):
                 '; run sdk.py profile report on a package built from that release (docs/profiling.md)')
 
 
+def _entry(name, data):
+    entry = json.loads(data)
+    require(isinstance(entry, dict) and isinstance(entry.get('id'), str) and name == entry['id'] + '.json',
+            f'Catalog filename must match the entry ID: {name}')
+    # A catalog accepted on Linux must also check out on Windows.
+    require(not re.fullmatch(r'con|prn|aux|nul|(?:com|lpt)[1-9]', entry['id'], re.IGNORECASE),
+            f'Windows reserves this catalog filename: {name}')
+    return entry
+
+
+def _load(path, listed):
+    path = Path(path)
+    # An explicit file remains useful for standalone listings and older checkouts.
+    if path.is_file() and path.suffix == '.json':
+        return validate(json.loads(path.read_bytes()), listed)
+    require(path.is_dir() and not path.is_symlink(), f'Expected a catalog directory: {path}')
+    require(not path.with_suffix('.json').exists(), f'Remove the old combined catalog for {listed}')
+    entries = {}
+    for file in path.iterdir():
+        require(file.is_file() and not file.is_symlink(), f'Expected a regular catalog file: {file.name}')
+        if file.name in {'.DS_Store', 'Thumbs.db'}:
+            continue
+        require(file.suffix == '.json', f'Expected one JSON file per catalog entry: {file.name}')
+        entry = _entry(file.name, file.read_bytes())
+        entries[entry['id']] = entry
+    # Preserve the existing link order. New submissions never edit this snapshot.
+    snapshot = path.parent / 'initial-order.json'
+    require(snapshot.is_file() and not snapshot.is_symlink(), 'Missing initial catalog order')
+    record = json.loads(snapshot.read_bytes())
+    require(isinstance(record, dict) and listed in record, f'Missing initial order for {listed}')
+    initial = record[listed]
+    require(isinstance(initial, list) and all(isinstance(k, str) and k in entries for k in initial)
+            and len(set(initial)) == len(initial), f'Invalid initial catalog order for {listed}')
+    ordered = initial + sorted(entries.keys() - set(initial))
+    return validate({'schema': 1, listed: [entries[k] for k in ordered]}, listed)
+
+
 def load(path=CATALOG):
-    return validate(json.loads(Path(path).read_text(encoding='utf-8')))
+    return _load(path, 'machines')
 
 
 def load_extensions(path=EXTENSION_CATALOG):
-    """The extension catalog's entries; none before it exists."""
-    path = Path(path)
-    return validate(json.loads(path.read_text(encoding='utf-8')), 'extensions') if path.exists() else []
+    """Read extensions in build order."""
+    return _load(path, 'extensions')
 
 
 # Remote machine repositories are public: never ask for credentials, which would
@@ -336,7 +372,7 @@ def stop_tree(process):
     process.kill()
 
 
-def git(*arguments, cwd=None, timeout=600):
+def git(*arguments, cwd=None, timeout=600, batch=None):
     """git with the catalog's settings, its output read from files (so a helper process left holding a pipe can never
     keep it waiting); within `timeout` seconds and what is left of a fetch's deadline (fetch_deadline), else it and
     its processes are stopped (Timeout)."""
@@ -347,8 +383,13 @@ def git(*arguments, cwd=None, timeout=600):
             raise Timeout(f'the catalog fetch ran past its {deadline_seconds()} s deadline (OPXY_CATALOG_FETCH_DEADLINE)')
         if left < timeout:
             timeout, limit = left, f'the catalog fetch reached its {deadline_seconds()} s deadline'
-    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
-        process = subprocess.Popen(['git', *GIT_SETTINGS, *arguments], cwd=cwd, stdin=subprocess.DEVNULL, stdout=out,
+    input_file = tempfile.TemporaryFile() if batch is not None else contextlib.nullcontext(subprocess.DEVNULL)
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err, input_file as requests:
+        if batch is not None:
+            requests.write(batch)
+            requests.seek(0)
+        process = subprocess.Popen(['git', *GIT_SETTINGS, *arguments], cwd=cwd, stdout=out,
+                                   stdin=requests,
                                    stderr=err, env=GIT_ENVIRONMENT, creationflags=NO_WINDOW | NEW_GROUP,
                                    start_new_session=os.name != 'nt')
         try:
@@ -365,7 +406,8 @@ def git(*arguments, cwd=None, timeout=600):
             raise
         out.seek(0)
         err.seek(0)
-        stdout, stderr = (f.read().decode('utf-8', 'replace').replace('\r\n', '\n') for f in (out, err))
+        stderr = err.read().decode('utf-8', 'replace').replace('\r\n', '\n')
+        stdout = out.read() if batch is not None else out.read().decode('utf-8', 'replace').replace('\r\n', '\n')
     require(process.returncode == 0, 'git ' + ' '.join(named[:2]) + ' failed: ' + stderr.strip())
     return stdout
 
@@ -716,12 +758,32 @@ def commit_date(m):
 
 
 def base_entries(base, listed, path):
-    """A catalog file's entries at a git revision; a revision without the file held none."""
+    """Compare by ID against a split catalog or a pre-migration revision."""
     name = path.relative_to(ROOT).as_posix()
-    present = git('ls-tree', '--name-only', base, name, cwd=ROOT).strip()
-    before = json.loads(git('show', f'{base}:{name}', cwd=ROOT)) if present else None
-    if not before:
+    # Read all blobs in one batch instead of starting a Git process per machine.
+    tree = git('ls-tree', '-r', '-z', base, '--', name, name + '.json', cwd=ROOT)
+    records = [line.split('\t', 1) for line in tree.split('\0') if line]
+    if not records:
         return []
+    if len(records) == 1 and records[0][1] == name + '.json':
+        return _legacy_entries(json.loads(git('show', f'{base}:{name}.json', cwd=ROOT)), listed)
+    objects = [meta.split()[-1] for meta, _ in records]
+    data = git('cat-file', '--batch', batch=''.join(oid + '\n' for oid in objects).encode(), cwd=ROOT)
+    entries = []
+    offset = 0
+    for (meta, filename), oid in zip(records, objects):
+        require(meta.startswith('100') and filename.startswith(name + '/'), f'Invalid catalog path: {filename}')
+        end = data.index(b'\n', offset)
+        blob, kind, size = data[offset:end].split()
+        require(blob.decode() == oid and kind == b'blob', f'Invalid catalog object: {filename}')
+        offset = end + 1 + int(size)
+        entries.append(_entry(filename[len(name) + 1:], data[end + 1:offset]))
+        offset += 1
+    require(offset == len(data), 'Incomplete catalog response from Git')
+    return validate({'schema': 1, listed: entries}, listed)
+
+
+def _legacy_entries(before, listed):
     # Entries before layouts gave machine numbers also listed an identity.
     for entry in before.get(listed, []):
         if isinstance(entry, dict):
@@ -733,7 +795,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog='sdk.py catalog', description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     command = parser.add_subparsers(dest='command', required=True)
-    checking = command.add_parser('check', help='validate catalog/machines.json and catalog/extensions.json')
+    checking = command.add_parser('check', help='validate catalog/machines and catalog/extensions')
     checking.add_argument('--base', help='a git revision to compare with, such as the pull request target')
     checking.add_argument('--allow-control-changes', action='store_true',
                           help="accept releases that change what saved parameter values mean (a catalog maintainer's approval)")
