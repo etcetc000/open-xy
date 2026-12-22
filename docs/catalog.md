@@ -38,6 +38,8 @@ Use one file for each ID. For example, put the entry for `mymachine` in
 `catalog/machines/mymachine.json`. The file contains one JSON object.
 Use the same ID in the filename and the object. Two submissions for different
 IDs can merge independently. CI checks all entries together.
+Windows reserves the filenames for `con`, `prn`, `aux`, `nul`, `com1` through
+`com9` and `lpt1` through `lpt9`. Use a different ID on all platforms.
 
 Leave `catalog/initial-order.json` unchanged. It preserves the build order of
 the original entries. New entries follow them in ID order. Keep retired IDs

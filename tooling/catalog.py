@@ -302,6 +302,9 @@ def _entry(name, data):
     entry = json.loads(data)
     require(isinstance(entry, dict) and isinstance(entry.get('id'), str) and name == entry['id'] + '.json',
             f'Catalog filename must match the entry ID: {name}')
+    # A catalog accepted on Linux must also check out on Windows.
+    require(not re.fullmatch(r'con|prn|aux|nul|(?:com|lpt)[1-9]', entry['id'], re.IGNORECASE),
+            f'Windows reserves this catalog filename: {name}')
     return entry
 
 
@@ -314,8 +317,10 @@ def _load(path, listed):
     require(not path.with_suffix('.json').exists(), f'Remove the old combined catalog for {listed}')
     entries = {}
     for file in path.iterdir():
-        require(file.is_file() and not file.is_symlink() and file.suffix == '.json',
-                f'Expected one JSON file per catalog entry: {file.name}')
+        require(file.is_file() and not file.is_symlink(), f'Expected a regular catalog file: {file.name}')
+        if file.name in {'.DS_Store', 'Thumbs.db'}:
+            continue
+        require(file.suffix == '.json', f'Expected one JSON file per catalog entry: {file.name}')
         entry = _entry(file.name, file.read_bytes())
         entries[entry['id']] = entry
     # Preserve the existing link order. New submissions never edit this snapshot.

@@ -88,6 +88,27 @@ class EntryFiles(unittest.TestCase):
                 catalog.load(self.folder)
             file.unlink()
 
+    def test_ignore_only_regular_desktop_metadata(self):
+        for name in ('.DS_Store', 'Thumbs.db'):
+            file = self.folder / name
+            file.write_bytes(b'not JSON')
+            self.assertEqual(catalog.load(self.folder), [PUBLISHED])
+            file.unlink()
+            file.mkdir()
+            with self.assertRaisesRegex(ValueError, 'regular catalog file'):
+                catalog.load(self.folder)
+            file.rmdir()
+
+    def test_reject_windows_device_names_on_every_host(self):
+        # Check the parser directly. Never open a device on Windows.
+        for kind in ('extension', 'synth'):
+            for name in ('con', 'aux', 'prn', 'nul', 'com1', 'lpt9'):
+                entry = dict(id=name, kind=kind, maintainer='someone', status='reserved')
+                with self.subTest(kind=kind, name=name), self.assertRaisesRegex(ValueError, 'Windows reserves'):
+                    catalog._entry(name + '.json', json.dumps(entry))
+        self.add_entry('aux_control')
+        self.assertEqual(catalog.load(self.folder)[-1]['id'], 'aux_control')
+
     def test_no_silent_reordering_or_ignored_combined_file(self):
         legacy = self.folder.with_suffix('.json')
         legacy.write_text(json.dumps(document(PUBLISHED)), encoding='utf-8')
