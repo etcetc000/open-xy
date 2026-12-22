@@ -25,7 +25,7 @@ keep the compatibility layer and report the blocker before removing support.
 
 
 Machines published from their own repositories reach the Open-XY builder
-through [`catalog/machines.json`](../catalog/machines.json). The catalog pins
+through `catalog/machines/` (see [2op FM](../catalog/machines/fm2op.json)). The catalog pins
 one tagged commit of each; nothing is copied into this repository. Each
 machine's ID is held for good, so no two machines ever share one. Engine,
 effect and page numbers are not the catalog's: each firmware's
@@ -33,6 +33,17 @@ effect and page numbers are not the catalog's: each firmware's
 [submission workflow below](#submit-a-machine).
 
 ## Entries
+
+Use one file for each ID. For example, put the entry for `mymachine` in
+`catalog/machines/mymachine.json`. The file contains one JSON object.
+Use the same ID in the filename and the object. Two submissions for different
+IDs can merge independently. CI checks all entries together.
+
+Leave `catalog/initial-order.json` unchanged. It preserves the build order of
+the original entries. New entries follow them in ID order. Keep retired IDs
+in their files. When the target branch still uses the combined files, follow
+the submission instructions on that branch.
+
 
 For a new [Aux controller](machines/track-control.md), use the same `controller` kind in both manifests.
 Keep the synth CPU sweep for the underlying engine. It does not measure GUI control work.
@@ -130,7 +141,7 @@ IDs are unique across the catalog. Open-XY's own machines are entries like
 any other, published from the [core machines](https://github.com/etcetc000/open-xy-core-machines).
 
 [Firmware extensions](extensions.md) have a catalog of their own,
-`catalog/extensions.json`, in the same format under `"extensions"`: `kind` is
+`catalog/extensions/<id>.json`, in the same format: `kind` is
 `extension`, and `path` is the extension's folder. The `cpu` field belongs to
 the machine catalog. Include hardware timing evidence in the pull request
 for an extension that runs on the audio path. Extension IDs are unique among
@@ -591,7 +602,7 @@ collection.
    the readout does not change the machine commit after measurement.
 6. **Validate the catalog PR.** From a checkout of the SDK, run
    `python sdk.py catalog check --base origin/main`. The PR targets `main`
-   and changes only your entry in `catalog/machines.json`. A machine that needs
+   and changes only your entry in `catalog/machines/<id>.json`. A machine that needs
    SDK changes not yet released targets `staging` instead (`--base origin/staging`)
    and reaches `main` with the next release. CI fetches the pinned
    source and checks the entry; maintainer review follows below.
@@ -608,7 +619,7 @@ reused, and retirement needs no new measurement.
 
 ## Pull requests
 
-A machine submission from a fork changes only `catalog/machines.json`; CI
+A machine submission from a fork changes only `catalog/machines/<id>.json`; CI
 refuses one that changes anything else. Changes the SDK needs for a machine are
 a separate pull request. A pull request that changes only the catalog files is
 labelled `catalog` automatically, and loses the label if it later changes anything

@@ -10,7 +10,7 @@ sequencer. Extensions observe firmware events and act through stock. Dedicated
 audio adapters can also process monitored input or the master mix. Like
 machines, extensions live in repositories of
 their own and reach builds through the catalog
-([`catalog/extensions.json`](../catalog/extensions.json)). Capture is the first,
+in `catalog/extensions/` (see [Capture](../catalog/extensions/capture.json)). Capture is the first,
 in [open-xy-core-machines](https://github.com/etcetc000/open-xy-core-machines/tree/main/extensions/capture), and the worked example for the next.
 
 An extension is ordinary C++17 compiled into the firmware. It has no firmware
@@ -302,7 +302,7 @@ An extension is a folder in a repository of its own, beside this SDK checkout:
 Check it with `python ../open-xy/sdk.py test --extension <folder>`, and build it
 into your own firmware with `--extension <folder>` beside `--machine` on
 `compile`, `build` and `kit`. To offer it in the builder, tag a release and open
-a pull request that adds its entry to `catalog/extensions.json`: the same
+a pull request that adds its entry to `catalog/extensions/<id>.json`: the same
 format as [machines](catalog.md#entries), with `"kind": "extension"` and no
 `cpu`. Origin follows the catalog: Open-XY's own (`catalog.OFFICIAL_EXTENSIONS`)
 show as Core, others as Community, and folders outside the catalog as Yours.

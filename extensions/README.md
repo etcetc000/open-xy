@@ -43,6 +43,6 @@ A collection that wants only some of the capabilities selects them with a settin
 extension of its own that names just those, in place of `cpu`.
 
 This is the SDK's only extension: others live in repositories of their own and
-reach the builder through `catalog/extensions.json`. `cpu` stays with the SDK
+reach the builder through `catalog/extensions/<id>.json`. `cpu` stays with the SDK
 because everything it names is SDK code chosen when the firmware is built; the
 release kit carries it as one of the SDK's own (`sdk.py release`).

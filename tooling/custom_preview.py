@@ -61,7 +61,7 @@ def source_files(directory):
 def custom_identity(identity):
     stock_name(identity)
     stock_content.check_identity(identity)
-    # Published machines hold their IDs for good (catalog/machines.json), as do those with fixed numbers.
+    # Published machines hold their IDs for good (catalog/machines/<id>.json), as do those with fixed numbers.
     from .catalog import load
     from .machines import FIXED_NUMBERS
     require(identity not in FIXED_NUMBERS and all(e['id'] != identity for e in load()),

@@ -142,7 +142,7 @@ python sdk.py profile report --package <private>/cpu-build-001 --machine mymachi
 ```
 
 Copy the `cpu` member from `catalog-cpu.json` into your machine's entry in
-`catalog/machines.json`. To link evidence as well, publish the generated
+`catalog/machines/<id>.json`. To link evidence as well, publish the generated
 `report.md` (an issue, PR comment or file in your repository) and pass its URL
 with `--report-url`; if you only learn a comment's permalink after posting,
 rerun the offline report command into a new directory with it. No new device

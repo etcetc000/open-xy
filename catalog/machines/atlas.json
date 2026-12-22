@@ -1,0 +1,31 @@
+{
+  "id": "atlas",
+  "kind": "synth",
+  "maintainer": "kristapskristaps",
+  "status": "published",
+  "repository": "https://github.com/kristapskristaps/xy-machines",
+  "tag": "collection-v1.0.0",
+  "commit": "1fa86cf9f4f2a610050283244c594c928333b57d",
+  "path": "machines/atlas",
+  "keywords": [
+    "experimental",
+    "pad",
+    "lofi"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "1fa86cf9f4f2a610050283244c594c928333b57d",
+    "firmware_sha256": "2f2776fcf107a24791c1f0b0310c0eb9b39979f0aa0aee6bf3e828e70eebb516",
+    "runs": 3,
+    "block_percent": 2.90837,
+    "peak_percent": 8.293278,
+    "midpoint_percent": 2.903792,
+    "combined_percent": 2.734417,
+    "worst_setting": {
+      "control": 3,
+      "label": "Lo fi",
+      "value": 1073741823
+    },
+    "report": "https://github.com/kristapskristaps/xy-machines/blob/main/docs/profiling/2026-11-07/staging-batch/atlas/report.md"
+  }
+}

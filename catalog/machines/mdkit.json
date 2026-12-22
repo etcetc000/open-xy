@@ -1,0 +1,35 @@
+{
+  "id": "mdkit",
+  "kind": "drum",
+  "maintainer": "mmockett",
+  "status": "published",
+  "repository": "https://github.com/mmockett/OP-XY-MNMD",
+  "tag": "v1.3.6",
+  "commit": "9f9a59ff60f6ba9d33847ae02bc6f664843be323",
+  "path": "machines/mdkit",
+  "keywords": [
+    "emulation",
+    "percussion"
+  ],
+  "cpu": {
+    "benchmark": "opxy-drum-callback-v2",
+    "commit": "e5577b8e6e8a7806b1f923952bae62d8d72b06f7",
+    "firmware_sha256": "bbef95a08f02aba9609c896d33e63a39d3125c50cdbae428c3583c03a439a2b1",
+    "runs": 3,
+    "block_percent": 3.265431,
+    "peak_percent": 58.44358,
+    "voice_peak_percent": 8.146792,
+    "midpoint_percent": 3.265431,
+    "kit_percent": 25.172808,
+    "choke_percent": 4.403754,
+    "ceiling_percent": 50.580606,
+    "worst_model": {
+      "run": "voice",
+      "voices": 1,
+      "model": 29,
+      "level": 64
+    },
+    "filter_percent": 60.378424,
+    "filter_peak_percent": 69.169146
+  }
+}
