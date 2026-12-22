@@ -32,7 +32,8 @@ export function createPreviewKeyOwners(press, lift) {
 // The entry point supplies audition's bundled worker sources; the controller
 // can also be mounted with explicit adapters by firmware-free integration tests.
 export async function createBuilder({core = Core, wizardApi = Wizard, retained = Retained, visuals = Visuals,
-  audition, supportsBrowser = supportsDeviceApis, generatedStore = null} = {}) {
+  audition, supportsBrowser = supportsDeviceApis, generatedStore = null,
+  fetchPackage = url => fetch(url, {cache: 'no-store'})} = {}) {
   const $ = id => document.getElementById(id);
   document.querySelectorAll('[data-icon]').forEach(el => el.append(visuals.icon(el.dataset.icon)));
   document.querySelectorAll('[data-device-art]').forEach(el => el.append(visuals.device()));
@@ -80,20 +81,24 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   const graphicsConfiguration = createGraphicsConfiguration();
   // Experimental larger module memory (about 3.84 MiB, core.memoryKit) and opt-in full memory
   // (machines and one heap share about 220 MiB, core.fullMemoryKit), chosen on the machines page.
-  // Expanded starts on for a browser with no saved selection; full memory is opt-in. A saved
-  // selection keeps its own choice, and restoring a build or its layout sets it.
+  // For a browser with no saved selection, expanded starts on and full memory is opt-in; a base with the
+  // startup loader starts with full memory. A saved selection keeps its own choice, and restoring a build
+  // or its layout sets it.
   let expandedKit = null, fullKit = null;
   const memoryInput = $('expanded-memory'), fullMemoryInput = $('full-memory');
   memoryInput.checked = false; memoryInput.disabled = true;
   fullMemoryInput.checked = false; fullMemoryInput.disabled = true;
   const memoryMode = () => fullMemoryInput.checked ? 'full' : memoryInput.checked ? 'expanded' : 'standard';
   const expandedMemory = () => memoryMode() === 'expanded', fullMemory = () => memoryMode() === 'full';
+  // Loader-base builds never offer experimental expanded memory: it shrinks the working heap loaded synths share.
+  const offersExpanded = value => !value.loader && core.offersExpandedMemory(value.profile);
   // Each link also takes the machine graphics chosen (core.graphicsKit): a grayscale design with its own display
   // units links them.
   // The kit with each machine's graphics choice: the selected machines', or those of a selection about to be applied
   // (a saved layout's, a does-not-fit hint's), by ID.
   const graphicsFor = (memory, selection) => core.graphicsKit(memory, graphicsConfiguration.settings(
-    selection ? kit.machines.filter(m => selection.includes(m.id)) : selectedMachines()));
+    selection ? kit.machines.filter(m => selection.includes(m.id)) : selectedBuiltIns()));
+  const defaultMemory = () => kit.loader && fullKit ? 'full' : 'expanded';
   const memoryKitFor = mode => mode === 'full' ? fullKit : (mode === 'expanded' || mode === true) ? expandedKit : kit;
   const kitFor = (mode, selection) => graphicsFor(memoryKitFor(mode), selection), chosenKit = () => kitFor(memoryMode());
   const expandedSize = () => mib(expandedKit.profile.reserved_bytes);
@@ -107,8 +112,12 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   const fitsOption = (mode, selection, layoutNumbers, extensions) => {
     const candidate = memoryKitFor(mode);
     if (!candidate) return false;
-    try { return Boolean(core.linkKit(graphicsFor(candidate, selection), selection, layoutNumbers, extensions)); }
-    catch { return false; }
+    try {
+      const {builtIn, loadable} = core.partitionSelection(candidate, selection);
+      const result = core.linkKit(graphicsFor(candidate, builtIn), builtIn, layoutNumbers, extensions);
+      core.checkLoadableSelection(candidate, result, loadable);
+      return true;
+    } catch { return false; }
   };
   const fitsLarger = (selection, layoutNumbers, extensions, current = memoryMode()) => {
     const candidates = current === 'standard' ? ['expanded', 'full'] : current === 'expanded' ? ['full'] : [];
@@ -126,7 +135,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const target = !checkingOs && fitsLarger(...selection);
     return sentence(message) + (target ? largerHint(then, target) : '');
   };
-  let kit, stock, catalog, selected = [], selectedExtensions = [], inspected, inspectedLocked = null, inspectedExtension, linked, downloadUrl, built, layout, revision = 0;
+  let kit, stock, catalog, selected = [], selectedExtensions = [], inspected, inspectedLocked = null, inspectedExtension, linked, downloadUrl, built, builtMeta = null, layout, revision = 0;
+  const packageCache = new Map();
   // Encrypted site bundles (site-bundle.mjs): the site's kit as served, which unlocked bundles are spliced into;
   // the bundles it lists; those unlocked here; and the tail of the queue unlocks and forgets run in, one at a time.
   let siteSource = null, siteBundles = [], unlockedBundles = [], bundleQueue = Promise.resolve(), bundleEpoch = 0;
@@ -191,7 +201,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   function noteNews() {
     let stored = null;
     try { stored = JSON.parse(localStorage.getItem(SEEN_KEY) ?? 'null'); } catch {}
-    const result = core.machineNews(kit.machines, stored, Date.now());
+    const result = core.machineNews(catalogMachines(), stored, Date.now());
     news = result.news;
     try { localStorage.setItem(SEEN_KEY, JSON.stringify(result.seen)); } catch {}
   }
@@ -216,7 +226,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   const fail = error => status(error.message || String(error), true);
   function invalidate(stopWizard = true) {
     if (stopWizard) wizard.invalidate();
-    revision++; layout = built = null;
+    revision++; layout = built = builtMeta = null;
     if (downloadUrl) { URL.revokeObjectURL(downloadUrl); downloadUrl = null; }
     $('download').removeAttribute('href');
     $('flow-download').removeAttribute('href');
@@ -270,7 +280,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('preview-selected').disabled = !(kit && selected.length);
   }
 
-  const wizard = wizardApi.createWizard({ getKit: () => kit, getSelected: () => selected, hasDownload: () => !!downloadUrl, getFiles: () => built,
+  const wizard = wizardApi.createWizard({ getKit: () => kit, getSelected: () => selected, hasDownload: () => !!downloadUrl,
+    getFiles: () => built, getBuildMeta: () => builtMeta,
     onFirmware: (file, isCurrent) => acceptFirmware(file, isCurrent),
     onQuickExit() { navigate(5); },
     onPreviewExit() {
@@ -305,7 +316,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         if (kit) {
           if (match[1] !== 'machines') inspectExtension(kit.extensions?.find(e => e.id === match[2])?.id ?? kit.extensions?.[0]?.id);
           else {
-            inspect(kit.machines.find(m => m.id === match[2])?.id ?? kit.machines[0].id);
+            const all = catalogMachines();
+            inspect(all.find(m => m.id === match[2])?.id ?? all[0]?.id);
             if (match[2]) cards.get(match[2])?.card.scrollIntoView?.({block: 'center'});
           }
           recalculate();
@@ -352,7 +364,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   $('preview-controls-panel').ontoggle = () => {
     if (!$('preview-controls-panel').open) stopAudio();
   };
-  const selectedMachines = () => kit?.machines.filter(machine => selected.includes(machine.id)) ?? [];
+  const catalogMachines = () => core.allMachines(kit);
+  const selectedBuiltIns = () => kit?.machines.filter(machine => selected.includes(machine.id)) ?? [];
+  const selectedMachines = () => catalogMachines().filter(machine => selected.includes(machine.id));
   function updateOverrideCount() {
     const {enabled:grayscale, customized:count} = graphicsConfiguration.summary(selectedMachines());
     $('grayscale-graphics').checked = grayscale;
@@ -406,7 +420,10 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       // An open-xy OS whose module base and heap edits match a layout sets the choice
       // to it, even when its machines cannot be rebuilt here. Stock OS, or an OS of
       // no known layout, keeps the current one. A change is said, never silent.
-      const memoryChange = recovered.memory ? setMemoryMode(recovered.memory) : '';
+      const memoryChange = recovered.memory === 'expanded' && !expandedKit
+        ? 'it uses experimental expanded memory, which loader builds do not offer; ' +
+          (fullMemory() ? 'shared RAM' : 'standard memory') + ' is used'
+        : recovered.memory ? setMemoryMode(recovered.memory) : '';
       const memoryNote = memoryChange && ' · ' + memoryChange;
       if (recovered.selected) {
         if (!selectionRemembered) {
@@ -514,7 +531,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     // including wrapped attribution and the notice, at any window or font size.
     const summary = $('machine-summary');
     summary.parentElement.querySelectorAll('.summary-sizing').forEach(el => el.remove());
-    for (const m of kit.machines) {
+    for (const m of catalogMachines()) {
       const sizing = summary.cloneNode(true);
       sizing.removeAttribute('id');
       sizing.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
@@ -527,7 +544,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   async function inspect(id) {
     stopPreview();
     const ticket = ++previewRevision;
-    inspected = id; inspectedLocked = null; const m = kit.machines.find(x => x.id === id);
+    inspected = id; inspectedLocked = null; const m = catalogMachines().find(x => x.id === id);
+    if (!m) return;
     describeMachine($('machine-summary'), m); renderInspectorUnlock();
     $('preview-controls-panel').hidden = $('machine-details').hidden = false;
     showInspected();
@@ -548,14 +566,26 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       $('art-preview').append(node('span', 'No browser preview for this machine yet.', 'art-placeholder'));
       $('art-caption').textContent = '';
     }
-    $('controls').replaceChildren(...m.controls.map(c => node('div', c, 'control')));
-    const own = kit.objects.filter(o => o.owner === id).flatMap(o => o.sections.filter(s => s.group));
-    facts($('machine-facts'), {'Code and data': kib(own.filter(s => s.type !== 8).reduce((n, s) => n + s.size, 0)),
-      'Working memory': kib(own.filter(s => s.type === 8).reduce((n, s) => n + s.size, 0)),
-      // The numbers this selection gives it, or those it asks for: none, from SDK 1.5, until selected.
-      ...(own => ({[m.kind === 'player' ? 'Player type' : m.kind === 'effect' ? 'Effect number' : 'Engine number']: own.player ?? own.effect ?? own.engine ?? 'When selected',
-        'Page': own.page ?? 'When selected'}))(linked?.numbers?.[m.id] ?? m.identity),
-      ...(m.source ? {'Release': m.source.tag, 'Commit': m.source.commit.slice(0, 12)} : {})});
+    $('controls').replaceChildren(...(m.controls ?? []).map(c => node('div', c, 'control')));
+    if (m.loadable) {
+      facts($('machine-facts'), {
+        'Package': `${m.file} (${kib(m.bytes)})`,
+        'Interface': m.interface,
+        'Loading': 'Loaded from /open-xy/modules/ at start',
+        ...(core.packageAudioBytes(m) ? {'Runtime memory': kib(core.packageAudioBytes(m)) + ' (audio), ' +
+          kib(core.packageGuiBytes(m)) + ' (screen)'} : {}),
+        ...(m.needs?.length ? {'Requires': m.needs.join(', ')} : {}),
+        ...(m.source ? {'Release': m.source.tag, 'Commit': m.source.commit.slice(0, 12)} : {}),
+      });
+    } else {
+      const own = kit.objects.filter(o => o.owner === id).flatMap(o => o.sections.filter(s => s.group));
+      facts($('machine-facts'), {'Code and data': kib(own.filter(s => s.type !== 8).reduce((n, s) => n + s.size, 0)),
+        'Working memory': kib(own.filter(s => s.type === 8).reduce((n, s) => n + s.size, 0)),
+        // The numbers this selection gives it, or those it asks for: none, from SDK 1.5, until selected.
+        ...(own => ({[m.kind === 'player' ? 'Player type' : m.kind === 'effect' ? 'Effect number' : 'Engine number']: own.player ?? own.effect ?? own.engine ?? 'When selected',
+          'Page': own.page ?? 'When selected'}))(linked?.numbers?.[m.id] ?? m.identity),
+        ...(m.source ? {'Release': m.source.tag, 'Commit': m.source.commit.slice(0, 12)} : {})});
+    }
     if (m.preview) {
       try {
         // A grayscale design with its own display code runs its own module under its artwork.
@@ -835,7 +865,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const limit = KEYWORD_LINES * chips[0].offsetHeight + (KEYWORD_LINES - 1) * gap + 1;
     if (row.offsetHeight <= limit) return;
     // Least used first, keeping the ones filtering the list.
-    const giving = core.keywordsByUse(kit.machines).map(k => k.keyword).reverse()
+    const giving = core.keywordsByUse(catalogMachines()).map(k => k.keyword).reverse()
       .filter(keyword => !browsing.keywords.includes(keyword));
     const hidden = [];
     more.hidden = false;
@@ -862,11 +892,12 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   }
   // Kinds and keywords this kit has: the others are not offered as filters.
   function renderBrowsing() {
-    const kinds = new Set([...kit.machines, ...Bundles.lockedMachines(siteBundles, unlockedBundles)].map(core.browseKind));
+    const all = catalogMachines();
+    const kinds = new Set([...all, ...Bundles.lockedMachines(siteBundles, unlockedBundles)].map(core.browseKind));
     document.querySelectorAll('[data-filter]').forEach(b =>
       b.hidden = b.dataset.filter !== 'all' && !kinds.has(b.dataset.filter));
     if (!kinds.has(browsing.kind)) browsing.kind = 'all';
-    const counts = new Map(core.MACHINE_KEYWORDS.map(keyword => [keyword, kit.machines.filter(m => m.keywords?.includes(keyword)).length]));
+    const counts = new Map(core.MACHINE_KEYWORDS.map(keyword => [keyword, all.filter(m => m.keywords?.includes(keyword)).length]));
     const offered = core.MACHINE_KEYWORDS.filter(keyword => counts.get(keyword));
     browsing.keywords = browsing.keywords.filter(keyword => offered.includes(keyword));
     $('keyword-filters').hidden = !offered.length;
@@ -992,7 +1023,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     card.dataset.card = m.id; card.dataset.origin = m.origin;
     card.style.setProperty('--machine', colors[index % colors.length]);
     const source = linksSource(m, bundle);
-    const face = cardFace(m, {bundle, size: kib(ownSizes.get(m.id) ?? 0), source});
+    const face = cardFace(m, {bundle, size: kib(m.loadable ? m.bytes : (ownSizes.get(m.id) ?? 0)), source});
     face.onclick = () => { inspect(m.id); if (narrow()) openDrawer(face); };
     const check = node('input', undefined, 'card-check'); check.type = 'checkbox';
     check.setAttribute('aria-label', 'Include ' + (m.title ?? m.name));
@@ -1162,7 +1193,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     return section;
   }
   function renderSources() {
-    const all = [...kit.machines.map(sourceOf), ...Bundles.lockedMachines(siteBundles, unlockedBundles).map(m => 'bundle:' + m.bundle.id)];
+    const all = [...catalogMachines().map(sourceOf), ...Bundles.lockedMachines(siteBundles, unlockedBundles).map(m => 'bundle:' + m.bundle.id)];
     const offered = sourceOrder().filter(source => all.includes(source));
     shownSources = browsing.sources.filter(source => offered.includes(source));
     $('source-filters').hidden = !offered.length;
@@ -1192,7 +1223,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     // The cards drawn before go: their screens are no longer watched.
     screenObserver?.disconnect();
     // Each card keeps its collection index, and so its memory-map colour, in any order.
-    const rows = core.browseMachines(kit.machines, {...browsing, favorites: browsing.favoritesOnly ? favorites : null})
+    const catalogList = catalogMachines();
+    const rows = core.browseMachines(catalogList, {...browsing, favorites: browsing.favoritesOnly ? favorites : null})
       .filter(({m}) => showsSource(sourceOf(m)));
     // Locked machines are found by kind and words alone: they have no keywords and cannot be favorites yet.
     const words = browsing.query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
@@ -1204,7 +1236,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const filtered = Boolean(words.length || browsing.kind !== 'all' || browsing.keywords.length || browsing.favoritesOnly || shownSources.length);
     const hiddenSelected = selected.filter(id => !rows.some(({m}) => m.id === id)).length;
     $('browse-result').textContent = !filtered ? '' : rows.length + locked.length + ' of ' +
-      plural(kit.machines.length + everyLocked.length, 'machine') + (hiddenSelected ? ' · ' + hiddenSelected + ' selected not shown' : '');
+      plural(catalogList.length + everyLocked.length, 'machine') + (hiddenSelected ? ' · ' + hiddenSelected + ' selected not shown' : '');
     cards = new Map(); lockedCards = new Map(); sectionSelects = []; galleryStatus = [];
     // An unlocked bundle's section stays, so its Forget unlock does, when the filters show none of its machines.
     const sections = sourceOrder().map(source => [source, rows.filter(({m}) => sourceOf(m) === source),
@@ -1304,7 +1336,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     if (drawerOpen() && !$('machine-inspector').contains(event.target)) closeDrawer(false);
   });
   function selectionNames() {
-    return [...kit.machines.filter(m => selected.includes(m.id)).map(core.machineTitle),
+    return [...catalogMachines().filter(m => selected.includes(m.id)).map(core.machineTitle),
       ...(kit.extensions ?? []).filter(e => selectedExtensions.includes(e.id)).map(e => e.name)];
   }
   function renderExtensions() {
@@ -1419,6 +1451,38 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       ? fullTotalSize() + ' shared by machines, samples and the OS (experimental); CPU load is not measured'
       : kib(limit) + ' for machines' + (expandedMemory() ? ' (experimental)' : '') + '; CPU load is not measured';
   }
+  // The loaded synths' share of the OP–XY's working memory, against the base's tested-safe budgets
+  // (core.loadableBudget): the bar is the tighter of the two processors' budgets, each synth's memory there as a
+  // segment; the details give both, and which selected synths stay off, and why.
+  function runtimeMeter(memory, packages, builtInGui = 0) {
+    if (!memory.loader || !packages.length) return;
+    const both = core.loadableBudget(memory, packages, builtInGui);
+    // The screen's side is the bar when it has less room left for its budget than the audio side.
+    const screen = both.over ? both.over === 'gui' : both.gui * both.budget > both.used * both.guiBudget;
+    const plan = screen ? {...both, budget: both.guiBudget, used: both.gui} : both;
+    const bytes = screen ? core.packageGuiBytes : core.packageAudioBytes;
+    $('runtime-capacity').hidden = false;
+    const segments = plan.loaded.map((pkg, i) => ({name: pkg.name ?? pkg.id, size: bytes(pkg),
+      color: colors[i % colors.length]}));
+    segments.push({name: 'Available', size: Math.max(0, plan.budget - plan.used), color: 'var(--paper)'});
+    const map = $('runtime-map'), legend = $('runtime-legend');
+    map.replaceChildren(); legend.replaceChildren();
+    for (const a of segments) {
+      const segment = node('div', undefined, 'memory-segment'); segment.style.width = (plan.budget ? a.size / plan.budget * 100 : 0) + '%';
+      segment.style.background = a.color; segment.title = a.name + ': ' + kib(a.size); map.append(segment);
+      const entry = node('span', a.name + ' ' + kib(a.size)); entry.style.setProperty('--swatch', a.color); legend.append(entry);
+    }
+    map.setAttribute('aria-label', segments.map(a => a.name + ': ' + kib(a.size)).join(', '));
+    $('runtime-value').textContent = mib(plan.used) + ' of ' + mib(plan.budget) + ' used (' + (screen ? 'screen' : 'audio') + ')';
+    facts($('runtime-details'), {'Loaded synths': both.loaded.length + ' of ' + packages.length,
+      'Audio': kib(both.used) + ' of ' + kib(both.budget),
+      'Screen': kib(both.gui) + ' of ' + kib(both.guiBudget) + (builtInGui ? ' (' + kib(builtInGui) + ' built-in)' : '')});
+    const why = reason => reason === 'heap budget' ? 'over the ' + (both.over === 'gui' ? 'screen' : 'audio') + ' memory budget'
+      : 'no free slot';
+    $('runtime-off').textContent = plan.off.length ? 'Will stay off: ' + plan.off.map(({pkg, reason}) =>
+      (pkg.name ?? pkg.id) + ' (' + why(reason) + ')').join(', ') + '. Deselect a synth earlier in A to Z order to make room.' : '';
+    $('runtime-off').title = $('runtime-off').textContent;
+  }
   function recalculate() {
     selectionError = '';
     setMachineLimit(core.moduleBytes(chosenKit().profile));
@@ -1427,10 +1491,15 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('extension-memory').textContent = '';
     $('memory-map').replaceChildren(); $('memory-legend').replaceChildren();
     $('selection-capacity').dataset.over = 'false';
+    $('runtime-capacity').hidden = true; $('runtime-off').textContent = '';
     try {
       if (!selected.length) { $('room-value').textContent = 'Choose at least one machine'; $('capacity-details').replaceChildren(); warnSelection(); ready(); return; }
       const memory = chosenKit();
-      linked = core.linkKit(memory, selected, numbers, selectedExtensions);
+      const {builtIn, loadable} = core.partitionSelection(memory, selected);
+      const baseLinked = core.linkKit(memory, builtIn, numbers, selectedExtensions);
+      const checked = core.checkLoadableSelection(memory, baseLinked, loadable);
+      linked = baseLinked;
+      runtimeMeter(memory, checked.packages, baseLinked.loader?.builtInGuiBytes ?? 0);
       setMachineLimit(linked.sizes.limit ?? machineLimit);
       if (fullMemory()) {
         const {poolSize} = fullPoolFor(memory, linked);
@@ -1496,10 +1565,35 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     invalidate(false); building = true; ready();
     const ticket = revision; $('build').disabled = true; status('Linking and checking your build…');
     try {
-      const selection = [...selected], settings = graphicsConfiguration.settings(selectedMachines()), extensions = core.extensionSelection(kit, selectedExtensions);
-      const mode = memoryMode(), memory = kitFor(mode), result = core.linkKit(memory, selection, numbers, extensions);
-      const files = await core.buildAssets(memory, selection, catalog, result.numbers, settings, result.extensions);
+      const selection = [...selected], settings = graphicsConfiguration.settings(selectedBuiltIns()), extensions = core.extensionSelection(kit, selectedExtensions);
+      const mode = memoryMode(), memory = kitFor(mode);
+      const {builtIn, loadable} = core.partitionSelection(memory, selection);
+      const result = core.linkKit(memory, builtIn, numbers, extensions);
+      const checked = core.checkLoadableSelection(memory, result, loadable);
+      const artifacts = {};
+      if (checked.packages.length) {
+        status(`Downloading ${checked.packages.length} synth ${checked.packages.length === 1 ? 'package' : 'packages'}…`);
+        for (const pkg of checked.packages) {
+          const cacheKey = `${pkg.file}:${pkg.sha256}`;
+          let bytes = packageCache.get(cacheKey);
+          if (!bytes) {
+            let response;
+            try { response = await fetchPackage('packages/' + pkg.file); }
+            catch (error) { throw new Error(`${pkg.id}: could not download packages/${pkg.file} (${error.message || String(error)}).`); }
+            core.requireThat(response && response.ok, `${pkg.id}: missing package artifact packages/${pkg.file} (HTTP ${response?.status ?? 'error'}).`);
+            bytes = new Uint8Array(await response.arrayBuffer());
+          }
+          if (ticket !== revision) return false;
+          artifacts[pkg.file] = bytes;
+        }
+      }
+      const validated = await core.validateLoadableSelection(memory, result, loadable, artifacts);
+      if (ticket !== revision) return false;
+      for (const pkg of validated.packages) packageCache.set(`${pkg.file}:${pkg.sha256}`, artifacts[pkg.file]);
+      const files = await core.buildAssets(memory, builtIn, catalog, result.numbers, settings, result.extensions, {loadablePackages: validated.xymods});
+      for (const mod of validated.xymods) files[`open-xy/modules/${mod.id}.xymod`] = mod.data;
       files['os.ldr'] = await core.patchFirmware(memory, result, stock, {profiling: false});
+      if (memory.loader && loadable.length) files['open-xy/settings.json'] = core.mergeSettings(null, loadable);
       const hashes = {};
       for (const [name, bytes] of Object.entries(files)) hashes[name] = await core.sha256(bytes);
       const pool = mode === 'full' ? fullPoolFor(memory, result) : null;
@@ -1513,7 +1607,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
           : mode === 'expanded' ? {reserved_bytes: memory.profile.reserved_bytes} : {}), files: hashes, hardware_qualified: false, cpu_measured: false});
       const zip = core.zipFiles(files);
       if (ticket !== revision) return false;
-      layout = nextLayout; built = files; rememberNumbers(result.numbers); downloadUrl = URL.createObjectURL(new Blob([zip], {type: 'application/zip'}));
+      layout = nextLayout; built = files;
+      builtMeta = {loadableIds: memory.loader ? loadable : null, hasLoader: Boolean(memory.loader)};
+      rememberNumbers(result.numbers); downloadUrl = URL.createObjectURL(new Blob([zip], {type: 'application/zip'}));
       $('download').href = $('flow-download').href = downloadUrl;
       const modes = new Set(kit.machines.filter(machine => selection.includes(machine.id) && machine.artwork).map(machine => core.graphicsForMachine(machine, settings)));
       $('download-summary').textContent = selectionNames().concat(modes.has('grayscale') ? ['Grayscale machine graphics'] : [],
@@ -1592,7 +1688,16 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     if (before === 'full') return fullKit ? 'it uses standard memory, so shared RAM is turned off' : '';
     return expandedKit ? 'it uses standard memory, so ' + expandedSize() + ' is turned off' : '';
   }
-  const setExpandedMemory = value => setMemoryMode(value ? 'expanded' : 'standard');
+  // The larger memories this kit offers, beside the memory bar.
+  function offerMemory() {
+    memoryInput.disabled = !expandedKit;
+    $('expanded-memory-option').hidden = !expandedKit;
+    if (expandedKit) $('expanded-memory-size').textContent = expandedSize();
+    fullMemoryInput.disabled = !fullKit;
+    $('full-memory-option').hidden = $('full-memory-note').hidden = !fullKit;
+    $('memory-warning').hidden = !expandedKit && !fullKit;
+    if (fullKit) $('full-memory-size').textContent = fullTotalSize();
+  }
   memoryInput.onchange = () => {
     setMemoryMode(memoryInput.checked ? 'expanded' : 'standard');
     rememberSelection(); invalidate(); recalculate();
@@ -1626,7 +1731,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       choose.append(node('span', preset.name, 'preset-name'),
         node('span', offered.length + (offered.length === 1 ? ' machine' : ' machines') +
           (missing.length ? ' · ' + missing.length + ' not here' : ''), 'preset-count'));
-      choose.title = [...offered.map(id => (m => m ? core.machineTitle(m) : id)(kit?.machines.find(m => m.id === id))),
+      choose.title = [...offered.map(id => (m => m ? core.machineTitle(m) : id)(catalogMachines().find(m => m.id === id))),
         ...missing].join(', ');
       choose.onclick = () => choosePreset(preset);
       // Saves the current selection into this preset; nothing to do when it already matches.
@@ -1715,7 +1820,13 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         : memoryMode(), grown = false;
       if (loaded.selected) {
         // With the loaded selection's own graphics choices, as the build after it links.
-        const link = memory => core.linkKit(kitFor(memory, loaded.selected), loaded.selected, loaded.machines, extensions);
+        const link = memory => {
+          const target = kitFor(memory, loaded.selected);
+          const {builtIn, loadable} = core.partitionSelection(target, loaded.selected);
+          const res = core.linkKit(target, builtIn, loaded.machines, extensions);
+          core.checkLoadableSelection(target, res, loadable);
+          return res;
+        };
         const rank = mode => mode === 'full' ? 2 : mode === 'expanded' ? 1 : 0;
         try { link(wanted); }
         catch (error) {
@@ -1788,9 +1899,13 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       $('firmware').value = '';
     }
     kit = value; unlockedBundles = unlocked; noteNews();
-    expandedKit = core.offersExpandedMemory(kit.profile) ? core.memoryKit(kit, true) : null;
+    // A loader base offers full memory alone.
+    expandedKit = offersExpanded(kit) ? core.memoryKit(kit, true) : null;
     fullKit = core.offersFullMemory?.(kit) ? core.fullMemoryKit(kit) : null;
-    selected = selected.filter(id => kit.machines.some(m => m.id === id));
+    offerMemory();
+    if ((expandedMemory() && !expandedKit) || (fullMemory() && !fullKit)) setMemoryMode('standard');
+    const all = catalogMachines();
+    selected = selected.filter(id => all.some(m => m.id === id));
     try {
       const saved = JSON.parse(localStorage.getItem(SELECTION_KEY) ?? 'null');
       const restored = saved ? core.readSelection(kit, saved).selected : [];
@@ -1801,7 +1916,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     invalidate();
     $('notices').textContent = kit.notices;
     sizeMachineSummary(); renderBrowsing(); renderMachines(); renderPresets(); renderExtensions(); recalculate();
-    inspect(kit.machines.some(m => m.id === inspected) ? inspected : kit.machines[0].id);
+    inspect(all.some(m => m.id === inspected) ? inspected : all[0]?.id);
     renderBundles();
   }
   // Listed bundles left out, with the reason. (Each bundle's section offers its unlock, or Forget unlock.)
@@ -1946,7 +2061,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   async function loadCollectionData(data) {
     const next = await core.openKit(data);
     const hadOs = stock != null || checkingOs;
-    invalidate(); stock = null; kit = next; noteNews();
+    invalidate(); stock = null; kit = next; packageCache.clear(); noteNews();
     selectionRemembered = false; selectedExtensions = [];
     $('selection-memory').textContent = '';
     // A loaded or still-checking OS was for the previous collection: it is loaded again.
@@ -1957,17 +2072,12 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     }
     // A tap opens the memory breakdown on screens without hover.
     $('builder-version').textContent = 'v' + kit.version;
-    expandedKit = core.offersExpandedMemory(kit.profile) ? core.memoryKit(kit, true) : null;
+    expandedKit = offersExpanded(kit) ? core.memoryKit(kit, true) : null;
     fullKit = core.offersFullMemory?.(kit) ? core.fullMemoryKit(kit) : null;
-    memoryInput.disabled = !expandedKit;
-    $('expanded-memory-option').hidden = !expandedKit;
-    if (expandedKit) $('expanded-memory-size').textContent = expandedSize();
-    fullMemoryInput.disabled = !fullKit;
-    $('full-memory-option').hidden = $('full-memory-note').hidden = !fullKit;
-    $('memory-warning').hidden = !expandedKit && !fullKit;
-    if (fullKit) $('full-memory-size').textContent = fullTotalSize();
+    offerMemory();
     setMemoryMode('standard');
-    selected = kit.machines.filter(core.chosenByDefault).map(machine => machine.id);
+    const all = catalogMachines();
+    selected = all.filter(core.chosenByDefault).map(machine => machine.id);
     try {
       const remembered = JSON.parse(localStorage.getItem(NUMBERS_KEY) ?? 'null');
       if (remembered) numbers = core.readLayout(kit, {format: 'opxy-layout/1', ...remembered}).machines;
@@ -1979,10 +2089,10 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         selected = restored.selected; selectedExtensions = restored.extensions; selectionRemembered = true;
         // The memory choice is saved with the selection, so machines that need it come back with it.
         if (saved.memoryMode === 'full') setMemoryMode('full');
-        else if (saved.memoryMode === 'expanded' || saved.expandedMemory === true) setMemoryMode('expanded');
+        else if (saved.memoryMode === 'expanded' || saved.expandedMemory === true) setMemoryMode(defaultMemory());
       } else {
         selectedExtensions = DEFAULT_EXTENSIONS.filter(id => (kit.extensions ?? []).some(e => e.id === id));
-        setMemoryMode('expanded');
+        setMemoryMode(defaultMemory());
       }
     } catch { /* Malformed convenience saves leave the collection defaults. */ }
     catalog = core.decode64(kit.stockCatalog);
@@ -1991,7 +2101,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     // The bundles this site lists, unlocked again where this browser kept the key; a kit listing none fetches nothing.
     // The previous collection's are gone before the list is drawn, and its unlocks and forgets still waiting stop.
     siteSource = data; siteBundles = []; unlockedBundles = []; ++bundleEpoch;
-    sizeMachineSummary(); renderBrowsing(); renderMachines(); renderPresets(); renderExtensions(); inspect(kit.machines[0].id); recalculate();
+    sizeMachineSummary(); renderBrowsing(); renderMachines(); renderPresets(); renderExtensions(); inspect(all[0]?.id); recalculate();
     $('bundle-result').textContent = ''; renderBundles();
     if ((data.bundles ?? []).length) listBundles(data);
   }

@@ -307,6 +307,8 @@ details input { max-width:100%; }
 .capacity[data-over=true] #room-value { color:#ffe083; }
 .capacity-foot { display:flex; flex-wrap:wrap; gap:12px 24px; color:var(--muted); font-size:12px; margin-top:18px; }
 .capacity details { margin-bottom:0; }
+.runtime-capacity { margin-top:10px; }
+.runtime-capacity[hidden] { display:none; }
 .memory-options { display:flex; flex-wrap:wrap; gap:8px 20px; margin-top:16px; }
 .memory-expand { display:flex; gap:10px; align-items:center; font-size:13px; }
 .memory-expand[hidden] { display:none; }
