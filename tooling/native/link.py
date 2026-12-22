@@ -2,10 +2,10 @@
 import re
 import subprocess
 from pathlib import Path
-from .. import l2_loader, object_cache, records, rom_float, runtime
+from .. import full_memory, l2_loader, object_cache, records, rom_float, runtime
 from ..firmware import active_services
 from ..formats import require
-from ..memory import EXPANDED_SCRIPT, STANDARD, linker_text, memory_of
+from ..memory import EXPANDED_SCRIPT, FULL, FULL_SCRIPT, STANDARD, linker_text, memory_of
 from ..pipeline import ROOT, config, execute, read
 from .objects import memory_by_owner, memory_summary, module_bytes, normalize_object, selected_members
 from .services import (
@@ -30,12 +30,13 @@ def records_object(directory, tools, machines):
 
 
 def linker_script(directory, profile):
-    """The reviewed linker script for standard memory; for the experimental larger memory, the
-    same script with only its module region moved and grown, written beside the objects."""
+    """The reviewed linker script for standard memory; for expanded or full memory, the
+    same script with its module region (and relocated tables for full) updated, written beside the objects."""
     reviewed = config()
-    if memory_of(profile, reviewed) == STANDARD:
+    memory = memory_of(profile, reviewed)
+    if memory == STANDARD:
         return ROOT / LINKER
-    script = Path(directory) / EXPANDED_SCRIPT
+    script = Path(directory) / (FULL_SCRIPT if memory == FULL else EXPANDED_SCRIPT)
     script.write_text(linker_text(read(ROOT / LINKER).decode('utf-8'), reviewed, profile), encoding='utf-8', newline='\n')
     return script
 
@@ -72,7 +73,7 @@ def link(directory, tools, profile, definitions, machines, selected, name='modul
                    records.OBJECT, *(runtime.object_name(member) for member in runtime_members), *loader]
     # The stock symbols the inputs import (runtime/StockSymbol.hpp OPXY_STOCK); a missing input is ld's to report.
     imports = (runtime.symbols(read(Path(directory) / i))[1] for i in link_inputs if (Path(directory) / i).is_file())
-    definitions = {**definitions, **stock_symbols(set().union(*imports))}
+    definitions = {**definitions, **stock_symbols(set().union(*imports), full_memory.place_for(profile))}
     # GNU ld synthesizes FILE symbols from object arguments; relative names keep
     # independent rebuilds byte-identical.
     command = [tools['ld'], '-T', script or linker_script(directory, profile), f'-Map={name}.map', '-o', f'{name}.elf',

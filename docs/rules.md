@@ -95,6 +95,11 @@ a heap synth without them is refused with the option. `sdk.py build --memory exp
 builds those units the same way, so its module and OS equal the builder's.
 Nothing changes with standard memory.
 
+Full memory (`sdk.py build --memory full`, OS 1.2.1 only) has no fixed module region: the module and one
+heap share about 220 MiB on each processor, and the heap starts right after the module
+([full memory](abi-1.2.1.md#full-memory)). Large voice pools stay in module memory, as
+with the 3.84 MiB option.
+
 The limit applies to what someone installs, not to the whole catalog. When a
 collection doesn't fit at once, `sdk.py compile` links Open-XY's own machines
 and requires each other machine to fit on its own; the builder refuses a
@@ -102,8 +107,8 @@ selection that doesn't fit.
 
 | Limit | Value | Why |
 | --- | --- | --- |
-| Module memory | 2032 KiB for the selected machines | Firmware heap reservation minus the relocated tables |
-| Heap voices | Pools over 128 KiB; 1 MiB for a collection; in module memory with the experimental 3.84 MiB option | Stock heap held from boot; its headroom is unmeasured |
+| Module memory | 2032 KiB for the selected machines; shared with the heap in full memory | Firmware heap reservation minus the relocated tables |
+| Heap voices | Pools over 128 KiB; 1 MiB for a collection; in module memory with the experimental 3.84 MiB option or full memory | Stock heap held from boot; its headroom is unmeasured |
 | Voices | 1..256 per machine | Stock voice indices |
 | Effect state | 476 bytes | The 480-byte stock FX slot minus its object header |
 | Synth controls | 4 positions, at most 8 parameters, and a Shift row of at most 8 | The stock four-knob page and eight-word parameter vector; the row takes two spare track words |

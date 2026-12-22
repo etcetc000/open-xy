@@ -188,11 +188,20 @@ def record(block):
 
 
 def enabled(profile):
+    from .full_memory import place_for
+    place = place_for(profile)
     moves = profile.get('data_moves', [])
-    require(isinstance(moves, list) and all(isinstance(m, dict) and m.get('name') in BLOCKS and m == record(BLOCKS[m['name']])
-                                            for m in moves) and len({m['name'] for m in moves}) == len(moves),
+    result = []
+    require(isinstance(moves, list) and len({m.get('name') for m in moves if isinstance(m, dict)}) == len(moves),
             'Unknown, altered or repeated data move')
-    return [BLOCKS[m['name']] for m in moves]
+    for m in moves:
+        require(isinstance(m, dict) and m.get('name') in BLOCKS, 'Unknown, altered or repeated data move')
+        b = BLOCKS[m['name']]
+        start = place(b.start)
+        shifted = Block(b.name, start, start + (b.end - b.start), b.to, b.sites) if start != b.start else b
+        require(m == record(shifted), 'Unknown, altered or repeated data move')
+        result.append(shifted)
+    return result
 
 
 def check_blocks(blocks):

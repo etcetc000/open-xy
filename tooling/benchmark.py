@@ -155,14 +155,15 @@ def mix_cases(machines, loader=False):
     return result
 
 
-def mix_unit(folder, loader=False):
+def mix_unit(folder, loader=False, engine_records=None):
     """A profiling build's benchmark unit: Benchmark.cpp with its mixed workload
     (BenchmarkMix.hpp), which finds each synth's factory in stock's engine records; with
     the on-chip loader (`loader`), it loads each group into L2 (OPXY_BENCHMARK_L2)."""
     from .stock_tables import ENGINE_COUNT, ENGINE_RECORDS
+    records = ENGINE_RECORDS if engine_records is None else engine_records
     path = Path(folder) / 'benchmark_mix.cpp'
     path.write_text('// Generated: the diagnostic runner with the mixed workload (tooling/benchmark.py mix_unit).\n'
-                    f'#define OPXY_BENCHMARK_MIX 1\n#define OPXY_ENGINE_RECORDS {ENGINE_RECORDS:#x}\n'
+                    f'#define OPXY_BENCHMARK_MIX 1\n#define OPXY_ENGINE_RECORDS {records:#x}\n'
                     f'#define OPXY_ENGINE_LIMIT {ENGINE_COUNT}\n' +
                     ('#define OPXY_BENCHMARK_L2 1\n' if loader else '') + '#include "Benchmark.cpp"\n',
                     encoding='utf-8', newline='\n')

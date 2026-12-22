@@ -1,5 +1,5 @@
 import * as Graphics from '../sdk/browser/graphics.mjs';
-import {Facts, homeAddress, hotCodeStep, sha256Sync, unplace} from './hot_code.mjs';
+import {Facts, View, homeAddress, hotCodeStep, sha256Sync, translatePlan, unplace} from './hot_code.mjs';
 export const artworkForGraphics = Graphics.artworkForGraphics;
 export const selectArtwork = Graphics.selectArtwork;
 
@@ -12,6 +12,7 @@ export const selectArtwork = Graphics.selectArtwork;
 // (write_builder inlines this same file's content for the offline export).
 import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };
 export const PROFILE_SHA256 = '753ee24b9d492ec3a70d3712d5f0f773e0a74e39f7dc88cb695018539d48126e';
+export const FULL_MEMORY_MAP_SHA256 = 'b22be6b02a05ea1a94048205ea66ed44af05f503f9b22505628e83e89319ae44';
 export function requireThat(ok, message) { if (!ok) throw new Error(message); }
 const check = requireThat;
 const utf8 = new TextEncoder();
@@ -418,13 +419,16 @@ export function readLayout(kit, saved) {
     'This layout lists a machine this site doesn’t have.');
   // A memory choice this site lacks is reported, not refused: the builder restores
   // such a layout with standard memory when its selection fits (app.mjs restore).
-  // The layout names its experimental size, so one from another size is not taken for this one.
+  // Expanded layouts name their fixed size; full memory is dynamic and carries no reserved_bytes.
   check(saved.memory === undefined ? saved.reserved_bytes === undefined
+    : saved.memory === 'full' ? saved.reserved_bytes === undefined
     : saved.memory === 'expanded' && Number.isInteger(saved.reserved_bytes) && saved.reserved_bytes > 0 &&
       saved.reserved_bytes % LAYOUT_STEP === 0, 'Invalid memory in this layout.');
-  const offered = offersExpandedMemory(kit.profile) && saved.reserved_bytes === kit.profile.experimental_memory.reserved_bytes;
-  // memoryUnavailable names the size the layout asked for.
-  const memory = saved.memory === undefined ? {} : offered ? {expanded: true} : {memoryUnavailable: saved.reserved_bytes};
+  const memory = saved.memory === undefined ? {}
+    : saved.memory === 'full'
+      ? (offersFullMemory(kit) ? {full: true} : {memoryUnavailable: 'full'})
+      : (offersExpandedMemory(kit.profile) && saved.reserved_bytes === kit.profile.experimental_memory.reserved_bytes
+        ? {expanded: true} : {memoryUnavailable: saved.reserved_bytes});
   return {machines: numbers, selected, ...memory};
 }
 // Browser convenience state is separate from a build's durable machine layout.
@@ -785,6 +789,340 @@ export function expandedProfile(profile) {
   return {...rest, module_base: x.module_base, reserved_bytes: x.reserved_bytes,
     patches: profile.patches.map(p => p.kind === 'heap' ? {...p, name, after: x.heap_after} : p)};
 }
+// Full-memory layout (tooling/full_memory.py): moves stock SDRAM code and data to low SDRAM
+// and combines main heap, samples and C library into one unified ~220 MiB pool per processor
+// that starts immediately after the linked Open-XY module (64 KiB aligned).
+const STOCK_RESERVATION_END = 0x8d4d0380;
+const STOCK_EFFECT_RECORDS = 0x8d4cc380;
+const STOCK_ENGINE_RECORDS = 0x8d4ccf50;
+const STOCK_SCREEN_SLOTS = 0x8d4cff50;
+
+export function stockTableSymbols(profile) {
+  const end = profile.full_memory ? profile.full_memory.table_end : profile.module_base + profile.reserved_bytes;
+  const delta = end - STOCK_RESERVATION_END;
+  return {
+    __stock_effect_records: STOCK_EFFECT_RECORDS + delta,
+    __stock_engine_records: STOCK_ENGINE_RECORDS + delta,
+    __stock_screen_slots: STOCK_SCREEN_SLOTS + delta,
+  };
+}
+
+export function decodeFullMemoryOffsets(encoded) {
+  const raw = decode64(encoded), out = [];
+  let prev = 0, shift = 0, delta = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const byte = raw[i];
+    delta += (byte & 0x7f) * (2 ** shift);
+    if (byte & 0x80) {
+      shift += 7;
+    } else {
+      prev += delta;
+      out.push(prev);
+      delta = 0;
+      shift = 0;
+    }
+  }
+  check(shift === 0, 'Truncated varint in full-memory map');
+  return out;
+}
+
+const parsedRanges = map => map.ranges.map(([lo, hi, nlo]) => [Number(lo), Number(hi), Number(nlo)]);
+export function translateAddress(ranges, address) {
+  for (const [lo, hi, nlo] of ranges) if (address >= lo && address < hi) return address - lo + nlo;
+  return address;
+}
+export function fullMemoryPlace(profile) {
+  if (!profile.full_memory) return address => address;
+  const ranges = parsedRanges(profile.full_memory);
+  return address => translateAddress(ranges, address);
+}
+
+function mappedOffset(blocks, address, length) {
+  const hit = blocks.filter(b => b.count && b.target < address + length && address < b.target + b.count);
+  check(hit.length === 1 && !hit[0].fill && hit[0].target <= address &&
+    address + length <= hit[0].target + hit[0].count, 'Not a stored payload interval');
+  return hit[0].offset + 16 + (address - hit[0].target);
+}
+
+export async function applyFullMemoryBase(stock, fullMap) {
+  check(stock.length === fullMap.stock_bytes && await sha256(stock) === fullMap.stock_sha256,
+    'Expected exact decrypted stock OP-XY 1.2.1');
+  const ranges = parsedRanges(fullMap);
+  const hilo = decodeFullMemoryOffsets(fullMap.hilo);
+  const u32 = decodeFullMemoryOffsets(fullMap.u32);
+  const fillU32 = new Set((fullMap.fill_u32 ?? []).map(Number));
+  const splitLo = Number(fullMap.split.address), splitHi = Number(fullMap.split.end);
+  const heapFillOld = Number(fullMap.heap_fill_old), heapFillTarget = fullMap.heap_fill_target;
+  const blocks = readLdr(stock), patched = stock.slice(), dv = view(patched);
+  for (const addr of hilo) {
+    const off = mappedOffset(blocks, addr, 4);
+    const oldVal = dv.getUint16(off, true) * 65536 + dv.getUint16(off + 2, true);
+    const newVal = translateAddress(ranges, oldVal);
+    check(newVal !== oldVal, 'Unmoved hilo target');
+    dv.setUint16(off, Math.floor(newVal / 65536), true);
+    dv.setUint16(off + 2, newVal & 0xffff, true);
+  }
+  for (const addr of u32) {
+    const off = mappedOffset(blocks, addr, 4);
+    const oldVal = dv.getUint32(off, true);
+    const newVal = translateAddress(ranges, oldVal);
+    check(newVal !== oldVal, 'Unmoved u32 target');
+    dv.setUint32(off, newVal, true);
+  }
+  const parts = [];
+  let splitDone = false, heapDone = false;
+  const fillDone = new Set();
+  for (const blk of blocks) {
+    const flags = blk.code & 0xffff, isIgnore = Boolean(flags & 0x0010);
+    let {target, count, argument: arg} = blk;
+    const payload = blk.fill ? null : patched.subarray(blk.offset + 16, blk.offset + 16 + blk.count);
+    if (blk.fill && fillU32.has(target)) {
+      const newArg = translateAddress(ranges, arg);
+      check(newArg !== arg, 'Unmoved fill argument');
+      arg = newArg;
+      fillDone.add(target);
+    }
+    if (blk.fill && count && target <= splitLo && target + count >= splitHi) {
+      check(!splitDone, 'Duplicate split BSS block');
+      splitDone = true;
+      for (const [pt, pc] of [[target, splitLo - target], [splitHi, (target + count) - splitHi]]) {
+        const nt = translateAddress(ranges, pt);
+        check(nt !== pt, 'Split block target not moved');
+        parts.push(header(flags, nt, pc, arg));
+      }
+      continue;
+    }
+    if (blk.fill && count && target === heapFillOld) {
+      check(!heapDone, 'Duplicate heap fill block');
+      heapDone = true;
+      parts.push(header(flags, heapFillTarget, count, arg));
+      continue;
+    }
+    if (!isIgnore && count) {
+      const nt = translateAddress(ranges, target);
+      if (nt !== target) {
+        const matched = ranges.find(([lo, hi]) => target >= lo && target < hi);
+        check(matched && target + count <= matched[1], 'LDR block straddles range');
+        target = nt;
+      }
+    }
+    parts.push(header(flags, target, count, arg));
+    if (payload) parts.push(payload);
+  }
+  check(splitDone && heapDone && fillDone.size === fillU32.size,
+    'Expected split BSS, heap fill and pointer fill blocks not found');
+  const result = join(parts), first = blocks[0];
+  result.set(header(first.code & 0xffff, first.target, 0, result.length - 16));
+  check(result.length === fullMap.base_bytes && await sha256(result) === fullMap.base_sha256,
+    'Full-memory moved base image hash mismatch');
+  return result;
+}
+
+export async function revertFullMemoryBase(base, fullMap) {
+  check(base.length === fullMap.base_bytes && await sha256(base) === fullMap.base_sha256,
+    'Expected exact full-memory base image');
+  const inverseRanges = parsedRanges(fullMap).map(([lo, hi, nlo]) => [nlo, nlo + (hi - lo), lo]);
+  const hilo = decodeFullMemoryOffsets(fullMap.hilo);
+  const u32 = decodeFullMemoryOffsets(fullMap.u32);
+  const fillU32 = new Set((fullMap.fill_u32 ?? []).map(Number));
+  const splitLo = Number(fullMap.split.address), splitHi = Number(fullMap.split.end);
+  const heapFillOld = Number(fullMap.heap_fill_old), heapFillTarget = fullMap.heap_fill_target;
+  const blocks = readLdr(base), parts = [];
+  let splitDone = false, heapDone = false;
+  const fillDone = new Set();
+  for (let i = 0; i < blocks.length; i++) {
+    const blk = blocks[i], flags = blk.code & 0xffff, isIgnore = Boolean(flags & 0x0010);
+    let {target, count, argument: arg} = blk;
+    const payload = blk.fill ? null : base.subarray(blk.offset + 16, blk.offset + 16 + blk.count);
+    if (blk.fill && count && target === heapFillTarget) {
+      check(!heapDone, 'Duplicate full-memory heap fill block');
+      heapDone = true;
+      parts.push(header(flags, heapFillOld, count, arg));
+      continue;
+    }
+    if (!isIgnore && count) target = translateAddress(inverseRanges, target);
+    if (blk.fill && count && i + 1 < blocks.length && target + count === splitLo) {
+      const next = blocks[i + 1];
+      if (next.fill && next.count && (next.code & 0xffff) === flags && next.argument === arg &&
+          translateAddress(inverseRanges, next.target) === splitHi) {
+        check(!splitDone, 'Duplicate split BSS block pair');
+        splitDone = true;
+        parts.push(header(flags, target, count + (splitHi - splitLo) + next.count, arg));
+        i++;
+        continue;
+      }
+    }
+    if (blk.fill && fillU32.has(target)) {
+      const origArg = translateAddress(inverseRanges, arg);
+      check(origArg !== arg, 'Unmoved fill argument');
+      arg = origArg;
+      fillDone.add(target);
+    }
+    parts.push(header(flags, target, count, arg));
+    if (payload) parts.push(payload);
+  }
+  check(splitDone && heapDone && fillDone.size === fillU32.size,
+    'Expected split BSS, heap fill and pointer fill blocks not found');
+  const restored = join(parts), first = blocks[0];
+  restored.set(header(first.code & 0xffff, first.target, 0, restored.length - 16));
+  const restoredBlocks = readLdr(restored), dv = view(restored);
+  for (const addr of hilo) {
+    const off = mappedOffset(restoredBlocks, addr, 4);
+    const curVal = dv.getUint16(off, true) * 65536 + dv.getUint16(off + 2, true);
+    const origVal = translateAddress(inverseRanges, curVal);
+    check(origVal !== curVal, 'Unmoved hilo target');
+    dv.setUint16(off, Math.floor(origVal / 65536), true);
+    dv.setUint16(off + 2, origVal & 0xffff, true);
+  }
+  for (const addr of u32) {
+    const off = mappedOffset(restoredBlocks, addr, 4);
+    const curVal = dv.getUint32(off, true);
+    const origVal = translateAddress(inverseRanges, curVal);
+    check(origVal !== curVal, 'Unmoved u32 target');
+    dv.setUint32(off, origVal, true);
+  }
+  check(restored.length === fullMap.stock_bytes && await sha256(restored) === fullMap.stock_sha256,
+    'Recovered stock OS hash mismatch');
+  return restored;
+}
+
+const encodeImm32Hex = (opcode, value) => hex(words(opcode, Math.floor(value / 65536), value & 0xffff, 0));
+
+function translatePatch(patch, ranges, hiloSet, u32Set, splitOffset) {
+  const addr = Number(patch.address), off = Number(patch.file_offset), buf = unhex(patch.before), dv = view(buf);
+  for (let rel = 0; rel <= buf.length - 4; rel += 2) {
+    const pos = addr + rel;
+    if (hiloSet.has(pos)) {
+      const nv = translateAddress(ranges, dv.getUint16(rel, true) * 65536 + dv.getUint16(rel + 2, true));
+      dv.setUint16(rel, Math.floor(nv / 65536), true);
+      dv.setUint16(rel + 2, nv & 0xffff, true);
+    }
+    if (u32Set.has(pos)) {
+      const nv = translateAddress(ranges, dv.getUint32(rel, true));
+      dv.setUint32(rel, nv, true);
+    }
+  }
+  return {...patch,
+    address: '0x' + translateAddress(ranges, addr).toString(16),
+    file_offset: '0x' + (off + (off > splitOffset ? 16 : 0)).toString(16),
+    before: hex(buf)};
+}
+
+export const offersFullMemory = kit => Boolean(kit?.fullMemory && kit?.profile?.stock_sha256 === kit.fullMemory.stock_sha256);
+
+export function fullPoolLayout(profile, allocated, hotBytes = 0) {
+  const fm = profile.full_memory;
+  const end = profile.module_base + allocated + hotBytes;
+  const align = fm.pool_align ?? 0x10000;
+  const poolBase = Math.ceil(end / align) * align;
+  if (fm.bootloader_base != null) {
+    check(poolBase <= fm.bootloader_base,
+      `Module end 0x${poolBase.toString(16)} reaches the stock bootloader at 0x${fm.bootloader_base.toString(16)}`);
+  }
+  const poolSize = fm.pool_end - poolBase;
+  check(poolSize >= fm.guarantee_bytes,
+    `Module leaves only ${poolSize} bytes for the unified pool (need at least ${fm.guarantee_bytes} bytes for the OS)`);
+  return {poolBase, poolSize};
+}
+
+// The bytes hot_code keeps between the module and the pool (tooling/native/package.py hot_bytes).
+export const hotHomeBytes = profile => new Facts(profile).home_bytes;
+
+function applyFullPoolPatches(patches, poolBase, poolSize) {
+  let baseSeen = 0, sizeSeen = 0;
+  const out = patches.map(patch => {
+    if (patch.pool === 'base') {
+      baseSeen++;
+      const load = heapLoad(patch.after);
+      return {...patch, after: encodeImm32Hex(load.opcode, poolBase)};
+    }
+    if (patch.kind === 'heap') {
+      sizeSeen++;
+      const load = heapLoad(patch.before);
+      return {...patch, after: encodeImm32Hex(load.opcode, poolSize)};
+    }
+    return patch;
+  });
+  check(baseSeen === 1 && sizeSeen === 2, 'Unexpected full-memory pool patches');
+  return out;
+}
+
+function expandFullHeapFill(image, profile, poolBase) {
+  const fm = profile.full_memory;
+  if (!fm || poolBase == null) return image;
+  const fillTarget = fm.heap_fill_target, needed = poolBase - fillTarget;
+  if (needed <= profile.heap_fill_bytes) return image;
+  const blocks = readLdr(image).filter(b => b.fill && b.target === fillTarget && b.argument === 0);
+  check(blocks.length === 1, 'Expected single full-memory zero-fill block');
+  const out = image.slice();
+  out.set(header(blocks[0].code & 0xffff, fillTarget, needed, 0), blocks[0].offset);
+  return out;
+}
+
+export function fullProfile(profile, fullMap) {
+  check(fullMap && profile.stock_sha256 === fullMap.stock_sha256, 'Full-memory map does not match profile');
+  const ranges = parsedRanges(fullMap);
+  const hiloSet = new Set(decodeFullMemoryOffsets(fullMap.hilo));
+  const u32Set = new Set(decodeFullMemoryOffsets(fullMap.u32));
+  const splitOffset = Number(fullMap.split.offset);
+  const defaultPoolSize = fullMap.pool_end - fullMap.module_base;
+  const tableDelta = fullMap.table_end - STOCK_RESERVATION_END;
+  const relocatedTables = new Set([STOCK_EFFECT_RECORDS, STOCK_ENGINE_RECORDS, STOCK_SCREEN_SLOTS]);
+  const {experimental_memory: _, ...rest} = profile;
+  const patches = profile.patches.map(patch => {
+    const moved = translatePatch(patch, ranges, hiloSet, u32Set, splitOffset);
+    if (patch.kind === 'heap') {
+      const load = heapLoad(patch.before);
+      moved.after = encodeImm32Hex(load.opcode, defaultPoolSize);
+    } else if (patch.kind === 'table' && patch.length === 8) {
+      const load = heapLoad(patch.after);
+      if (load && relocatedTables.has(load.value)) moved.after = encodeImm32Hex(load.opcode, load.value + tableDelta);
+    } else if (patch.kind === 'limit' && patch.service === 'l2_loader' && patch.build === true) {
+      const load = heapLoad(patch.before);
+      moved.after = encodeImm32Hex(load.opcode, fullMap.ring_home);
+    }
+    return moved;
+  });
+  for (const patch of fullMap.patches) patches.push(translatePatch(patch, ranges, hiloSet, u32Set, splitOffset));
+  const data_symbols = profile.data_symbols ? Object.fromEntries(Object.entries(profile.data_symbols)
+    .map(([k, v]) => [k, '0x' + translateAddress(ranges, Number(v)).toString(16)])) : undefined;
+  const data_moves = profile.data_moves ? profile.data_moves
+    .map(m => ({...m, address: '0x' + translateAddress(ranges, Number(m.address)).toString(16)})) : undefined;
+  const hot_code = profile.hot_code ? {...profile.hot_code,
+    method_slot: '0x' + translateAddress(ranges, Number(profile.hot_code.method_slot)).toString(16),
+    jump_table: '0x' + translateAddress(ranges, Number(profile.hot_code.jump_table)).toString(16),
+    stock_code: profile.hot_code.stock_code.map(([lo, hi]) => {
+      const nl = translateAddress(ranges, Number(lo));
+      return ['0x' + nl.toString(16), '0x' + (nl + (Number(hi) - Number(lo))).toString(16)];
+    })} : undefined;
+  return {...rest,
+    stock_sha256: fullMap.base_sha256, stock_bytes: fullMap.base_bytes, stock_records: profile.stock_records + 1,
+    module_base: fullMap.module_base, reserved_bytes: fullMap.reserved_bytes, table_bytes: 0,
+    heap_fill_base: fullMap.heap_fill_target,
+    full_memory: {stock_sha256: fullMap.stock_sha256, stock_bytes: fullMap.stock_bytes,
+      base_sha256: fullMap.base_sha256, base_bytes: fullMap.base_bytes, ranges: fullMap.ranges,
+      split_offset: splitOffset, table_end: fullMap.table_end, heap_fill_target: fullMap.heap_fill_target,
+      pool_align: fullMap.pool_align, pool_end: fullMap.pool_end,
+      guarantee_bytes: fullMap.guarantee_bytes, bootloader_base: fullMap.bootloader_base,
+      ring_home: fullMap.ring_home},
+    services: {...(profile.services ?? {}), full_memory: ['full_memory']},
+    patches,
+    ...(data_symbols ? {data_symbols} : {}),
+    ...(data_moves ? {data_moves} : {}),
+    ...(hot_code ? {hot_code} : {})};
+}
+
+// The kit linked and patched for the full-memory layout; the reviewed kit is unchanged.
+export const fullMemoryKit = kit => {
+  check(offersFullMemory(kit), 'This kit does not offer the full-memory layout');
+  const profile = fullProfile(kit.profile, kit.fullMemory);
+  const place = fullMemoryPlace(profile);
+  const definitions = Object.fromEntries(Object.entries(kit.definitions ?? {}).map(([k, v]) => [k, place(v)]));
+  const moved = new Map((kit.layoutObjects?.expanded ?? []).map(o => [o.name, o]));
+  return {...kit, profile, definitions, experimental: true, fullMemoryMode: true,
+    objects: kit.objects.map(o => moved.get(o.name) ?? o), moduleVoices: new Set([...moved.values()].map(o => o.owner))};
+};
+
 // The kit linked and patched for the chosen memory; the reviewed kit is unchanged.
 export const memoryKit = (kit, expanded) => {
   check(typeof expanded === 'boolean', 'Expanded memory must be a boolean');
@@ -833,6 +1171,13 @@ export async function openKit(kit) {
     // builder inlines its own core and kit together, so this meets only a re-served kit.
     'Firmware edit profile is not the reviewed profile: the kit comes from another SDK version or was changed. ' +
     'Export the kit again with this SDK.');
+  if (kit.fullMemory !== undefined) {
+    check(typeof kit.fullMemorySource === 'string', 'Invalid full-memory map source');
+    const fmBytes = decode64(kit.fullMemorySource);
+    check(await sha256(fmBytes) === FULL_MEMORY_MAP_SHA256 &&
+      JSON.stringify(JSON.parse(decoder.decode(fmBytes))) === JSON.stringify(kit.fullMemory),
+      'Full-memory relocation map is not the reviewed map');
+  }
   // No more machines than the relocated engine table holds (tooling/stock_tables.py).
   check(kit.machines.length > 0 && kit.machines.length <= kit.profile.identities.engines, 'Unsupported curated kit');
   checkNumbers(kit);
@@ -922,7 +1267,8 @@ export async function openKit(kit) {
         o.moduleUsers.every(id => ids.has(id)) && o.service === undefined && !o.extension && !o.runtime,
         'Invalid shared machine module');
     }
-    check(o.service === undefined || (o.owner === null && Object.hasOwn(kit.profile.services ?? {}, o.service)),
+    check(o.service === undefined || (o.owner === null &&
+      (Object.hasOwn(kit.profile.services ?? {}, o.service) || (o.service === 'full_memory' && Boolean(kit.fullMemory)))),
       'Undeclared service: ' + o.service);
     const inputVariant = o.requiresService ?? o.unlessService;
     if (inputVariant !== undefined) {
@@ -1104,9 +1450,11 @@ const carriedUnits = (kit, extensionIds) => Object.keys(kit.unitSources ?? {}).f
 // and 'extension' for any selected extension. tooling.firmware.active_services
 // applies the same rule.
 export function activeServices(profile, machines) {
-  return new Set(Object.entries(profile.services ?? {})
+  const active = new Set(Object.entries(profile.services ?? {})
     .filter(([, users]) => machines.some(m => users.includes(m.kind) || (m.features ?? []).some(f => users.includes(f))))
     .map(([name]) => name));
+  if (profile.full_memory) active.add('full_memory');
+  return active;
 }
 
 // Arithmetic members and SDK tables are both lazy. Resolve the selected machines'
@@ -1572,11 +1920,14 @@ export function audioSections(objects, machines) {
 }
 
 const LOG_RING_HOME = 0x8d4bc354;
+const ringHomeOf = profile => profile.full_memory?.ring_home ?? LOG_RING_HOME;
 function tailClaims(kit, services) {
   const claims = Object.entries(kit.tailClaims ?? {}).filter(([s]) => services.has(s)).flatMap(([, r]) => r);
-  // Kits without an exported plan can still move the log ring.
-  if (services.has('l2_loader') && !kit.tailClaims?.l2_loader) claims.push([LOG_RING_HOME, LOG_RING_HOME + 64 * 1024]);
-  return claims.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const ringHome = ringHomeOf(kit.profile);
+  // Kits without an exported plan can still move the log ring (only when placed above module_base).
+  if (services.has('l2_loader') && !kit.tailClaims?.l2_loader && ringHome >= kit.profile.module_base)
+    claims.push([ringHome, ringHome + 64 * 1024]);
+  return claims.filter(([lo]) => lo >= kit.profile.module_base).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
 }
 
 export function linkKit(kit, selection, layout = null, extensionIds = [], settings = {}) {
@@ -1589,7 +1940,7 @@ export function linkModule(kit, selection, layout = null, extensionIds = [], set
   check(Array.isArray(selection) && selection.length > 0 && new Set(selection).size === selection.length &&
     selection.every(id => kit.machines.some(m => m.id === id)), 'Choose each machine once.');
   const numbers = assignNumbers(kit, selection, layout);
-  const definitions = {...kit.definitions, ...numberSymbols(kit, selection, numbers)};
+  const definitions = {...kit.definitions, ...stockTableSymbols(kit.profile), ...numberSymbols(kit, selection, numbers)};
   // A switch (l2_loader) is on when a selected extension declares it (chosenSettings; recovery may rebuild it off).
   const switched = chosenSettings(kit, {extensions: [...extensions]}, settings);
   // hot_code never builds without its step (tooling/native.py configuration): a kit whose extension declares it
@@ -1656,7 +2007,8 @@ export function linkModule(kit, selection, layout = null, extensionIds = [], set
     objects.push({name:RECORDS_OBJECT, owner:null, elf:records, ...readObject(records)});
   }
   objects.push(...selectRuntime(objects, kit.objects.filter(o => o.runtime), definitions));
-  Object.assign(definitions, stockSymbols(objects.flatMap(o => o.symbols.filter(s => s.binding && !s.section).map(s => s.name))));
+  Object.assign(definitions, stockSymbols(objects.flatMap(o => o.symbols.filter(s => s.binding && !s.section).map(s => s.name)),
+    fullMemoryPlace(kit.profile)));
   // hot_code at 1: the code each block's audio runs first, as sdk.py build's placed link puts it.
   const base = kit.profile.module_base;
   const hotEnabled = hotCodeOn(services, switched);
@@ -1705,7 +2057,9 @@ export function linkModule(kit, selection, layout = null, extensionIds = [], set
   }
   check(new Set(blobs.map(b => b.cls + ':' + b.number)).size === blobs.length, 'Two blobs for one machine number');
   const second = place([...objects, l2RecordsObject(l2RecordsData(blobs, at, wide))]);
-  check(second.globals.get(L2.table) === at && second.sizes.allocated <= LOG_RING_HOME - kit.profile.module_base,
+  // Full memory keeps the ring below the module, where it limits nothing (tooling/l2_loader.py ring_limit).
+  const ringRoom = ringHomeOf(kit.profile) - kit.profile.module_base;
+  check(second.globals.get(L2.table) === at && (ringRoom < 0 || second.sizes.allocated <= ringRoom),
     "These machines need more than the module memory left beside the on-chip loader's moved log ring (64 KiB)");
   return {...done(second), l2: {blobs, left, records: at}};
 }
@@ -1915,17 +2269,31 @@ export async function patchFirmware(kit, linked, stock, {profiling = true, setti
   // The module was linked with the same unit capability values (linkKit, unitSettings).
   check(JSON.stringify(unitSettings(kit, linked.extensions ?? [], settings)) === JSON.stringify(linked.units ?? {}),
     'The module was linked for other capability settings');
-  const p = kit.profile;
+  const baseP = kit.profile;
+  const hotEnabled = hotCodeOn(linked.services, values);
+  let p = baseP, poolBase = null;
+  if (baseP.full_memory) {
+    const hotBytes = hotEnabled ? hotHomeBytes(baseP) : 0;
+    const layout = fullPoolLayout(baseP, linked.sizes.allocated, hotBytes);
+    poolBase = layout.poolBase;
+    p = {...baseP,
+      full_memory: {...baseP.full_memory, pool_base: poolBase, pool_size: layout.poolSize},
+      patches: applyFullPoolPatches(baseP.patches, poolBase, layout.poolSize)};
+  }
+  if (p.full_memory && kit.fullMemory && stock.length === p.full_memory.stock_bytes &&
+      await sha256(stock) === p.full_memory.stock_sha256) {
+    stock = await applyFullMemoryBase(stock, kit.fullMemory);
+  }
   check(stock.length === p.stock_bytes && await sha256(stock) === p.stock_sha256,
     'Only OP–XY OS 1.2.1 is supported. Choose the OS file, os.ldr, copied from your OP–XY, not a .tfw update file.');
   const blocks = readLdr(stock), first = blocks[0], final = blocks.at(-1);
   check(blocks.length === p.stock_records && first.count === 0 && (first.code & 0xffff) === 0x5004 &&
     final.count === 0 && (final.code & 0xffff) === 0x8004, 'Unexpected stock loader layout');
-  const low = p.module_base, high = low + p.reserved_bytes;
+  const low = p.module_base, high = poolBase ?? low + p.reserved_bytes;
   const overlaps = blocks.filter(b => b.target < high && low < b.target + b.count);
   check(overlaps.length === 1 && overlaps[0].fill && overlaps[0].argument === 0 &&
     overlaps[0].target === p.heap_fill_base && overlaps[0].count === p.heap_fill_bytes &&
-    overlaps[0].target <= low && overlaps[0].target + overlaps[0].count >= high,
+    overlaps[0].target <= low && (p.full_memory || overlaps[0].target + overlaps[0].count >= high),
     'Reservation is not covered by the unchanged stock zero-fill');
   check(linked.module.length > 0 && linked.sizes.allocated <= moduleBytes(p), 'Module exceeds its profile');
   const patched = stock.slice(), touched = new Set(), applied = [];
@@ -1976,15 +2344,21 @@ export async function patchFirmware(kit, linked, stock, {profiling = true, setti
   restored.set(stock.subarray(0, 16));
   for (const edit of p.patches) restored.set(unhex(edit.before), Number(edit.file_offset));
   check(equal(restored, stock), 'Unauthorized change outside reviewed OS edits');
-  if (!hotCodeOn(linked.services, values)) return candidate;
+  const sizedCandidate = expandFullHeapFill(candidate, p, poolBase);
+  if (!hotEnabled) return sizedCandidate;
   // hot_code at 1: the step sdk.py build runs on the assembled image (builder/hot_code.mjs), with the plan the
   // kit's collection supplied.
   check(kit.hotCode, 'This builder has no hot-code plan, so it cannot build hot code.');
+  const hotProfile = poolBase != null ? {...p, reserved_bytes: poolBase - low, table_bytes: 0} : p;
   const symbols = new Map([...linked.globals, ['__extensions_module_end', low + linked.sizes.allocated],
-    ['__extensions_reserved_end', low + moduleBytes(p)]]);
+    ['__extensions_reserved_end', poolBase ?? low + moduleBytes(p)]]);
   // What other active capabilities keep in the free tail at run time (tooling/native.py TAIL_CLAIMS).
   const claims = tailClaims(kit, linked.services);
-  return hotCodeStep(candidate, stock, kit.hotCode, p, applied, symbols, sha256Sync, {readLdr, header}, claims,
+  // The plan names stock's own addresses and bytes: the full-memory layout checks it against that stock, then moves it.
+  const plan = p.full_memory ? translatePlan(kit.hotCode, fullMemoryPlace(p), {
+    original: new View(await revertFullMemoryBase(stock, kit.fullMemory), readLdr), base: new View(stock, readLdr),
+    sha: sha256Sync}) : kit.hotCode;
+  return hotCodeStep(sizedCandidate, stock, plan, hotProfile, applied, symbols, sha256Sync, {readLdr, header}, claims,
     linked.functions).image;
 }
 
@@ -2170,46 +2544,79 @@ export async function recoverFirmware(kit, input, layout = null) {
       check(kit.hotCode, 'This open-xy OS was built with hot code, which this builder does not offer: choose the stock ' +
         'OS file (os.ldr) instead.');
       // The step's facts at the layout the image loads its module at (the experimental larger memory's base and
-      // reservation differ): unplace finds the module's loads of the moved render inside that reservation.
-      const layouts = [p, ...(offersExpandedMemory(p) ? [expandedProfile(p)] : [])];
+      // reservation differ, and full memory moves stock too): unplace finds the module's loads of the moved render
+      // inside that reservation.
+      const layouts = [p, ...(offersExpandedMemory(p) ? [expandedProfile(p)] : []),
+        ...(offersFullMemory(kit) ? [fullProfile(p, kit.fullMemory)] : [])];
       const at = layouts.find(q => readLdr(input).some(b => !b.fill && b.target === q.module_base)) ?? p;
-      input = unplace(input, kit.hotCode, at, {readLdr, header});
+      input = unplace(input, at.full_memory ? translatePlan(kit.hotCode, fullMemoryPlace(at)) : kit.hotCode, at, {readLdr, header});
       stepped = true;
     }
   }
   // Data-move zero fills follow the module: none, or every one of this profile's (patchFirmware).
-  const blocks = readLdr(input), moves = (p.data_moves ?? []).length && blocks.length === p.stock_records + 1 +
-    p.data_moves.length ? p.data_moves.length : 0;
+  const blocks = readLdr(input);
+  const fullP = offersFullMemory(kit) ? fullProfile(p, kit.fullMemory) : null;
+  const activeP = fullP && (blocks.length === fullP.stock_records + 1 ||
+    ((fullP.data_moves ?? []).length && blocks.length === fullP.stock_records + 1 + fullP.data_moves.length)) ? fullP : p;
+  const moves = (activeP.data_moves ?? []).length && blocks.length === activeP.stock_records + 1 +
+    activeP.data_moves.length ? activeP.data_moves.length : 0;
   const first = blocks[0], module = blocks.at(-2 - moves), final = blocks.at(-1);
-  check(blocks.length === p.stock_records + 1 + moves && first.count === 0 &&
-    blocks.slice(-1 - moves, -1).every((b, i) => b.fill && b.argument === 0 && b.target === Number(p.data_moves[i].to) &&
-      b.count === p.data_moves[i].bytes && b.offset === module.offset + 16 + module.count + 16 * i) &&
+  check(blocks.length === activeP.stock_records + 1 + moves && first.count === 0 &&
+    blocks.slice(-1 - moves, -1).every((b, i) => b.fill && b.argument === 0 && b.target === Number(activeP.data_moves[i].to) &&
+      b.count === activeP.data_moves[i].bytes && b.offset === module.offset + 16 + module.count + 16 * i) &&
     (first.code & 0xffff) === 0x5004 && first.argument === input.length - 16 &&
     final.count === 0 && (final.code & 0xffff) === 0x8004 &&
-    module.offset === p.stock_bytes - 16 && (module.code & 0xffff) === 4 &&
-    module.argument === 0 && module.count > 0 && input.length === p.stock_bytes + 16 * (1 + moves) + module.count,
+    module.offset === activeP.stock_bytes - 16 && (module.code & 0xffff) === 4 &&
+    module.argument === 0 && module.count > 0 && input.length === activeP.stock_bytes + 16 * (1 + moves) + module.count,
     UNSUPPORTED);
   const stock = join([input.subarray(0, module.offset), input.subarray(final.offset)]);
   stock.set(header(0x5004, first.target, 0, stock.length - 16));
+  // If a large full-memory build grew the stock zero-fill record in place, restore its stock count before hashing.
+  if (activeP === fullP) {
+    const fillTarget = activeP.full_memory.heap_fill_target;
+    for (const blk of readLdr(stock)) {
+      if (blk.fill && blk.target === fillTarget && blk.argument === 0 && blk.count > activeP.heap_fill_bytes) {
+        stock.set(header(blk.code & 0xffff, fillTarget, activeP.heap_fill_bytes, 0), blk.offset);
+        break;
+      }
+    }
+  }
   // Every released profile's edits are among these (tests/test_profile_parity.py).
-  for (const edit of p.patches) stock.set(unhex(edit.before), Number(edit.file_offset));
-  check(await sha256(stock) === p.stock_sha256,
+  for (const edit of activeP.patches) stock.set(unhex(edit.before), Number(edit.file_offset));
+  check(await sha256(stock) === activeP.stock_sha256,
     'Only OP–XY OS 1.2.1 is supported. This open-xy OS was not made from OS 1.2.1. ' + UPDATE);
+  const originalStock = activeP === fullP ? await revertFullMemoryBase(stock, kit.fullMemory) : stock;
   const payload = input.subarray(module.offset + 16, module.offset + 16 + module.count);  // not the fills after it
   // Each memory layout loads its module at its own base; the experimental larger
   // one is reported even when its selection cannot be rebuilt.
   // Its heap edits must write that layout's heap size, as patchFirmware does.
-  const built = [kit, ...(offersExpandedMemory(p) ? [memoryKit(kit, true)] : [])]
-    .find(k => k.profile.module_base === module.target && k.profile.patches.every(e => e.kind !== 'heap' ||
-      equal(input.subarray(Number(e.file_offset), Number(e.file_offset) + e.length), unhex(e.after))));
+  const fullPoolMatches = k => {
+    const fm = k.profile.full_memory;
+    const baseEdit = k.profile.patches.find(e => e.pool === 'base');
+    const heapEdits = k.profile.patches.filter(e => e.kind === 'heap');
+    if (!baseEdit || heapEdits.length !== 2) return false;
+    const baseLoad = heapLoad(hex(input.subarray(Number(baseEdit.file_offset), Number(baseEdit.file_offset) + baseEdit.length)));
+    if (!baseLoad || baseLoad.value < module.target + module.count || baseLoad.value % fm.pool_align !== 0) return false;
+    const expectedSize = fm.pool_end - baseLoad.value;
+    return expectedSize >= fm.guarantee_bytes && heapEdits.every(e => {
+      const h = heapLoad(hex(input.subarray(Number(e.file_offset), Number(e.file_offset) + e.length)));
+      return h && h.value === expectedSize;
+    });
+  };
+  const candidates = activeP === fullP ? [fullMemoryKit(kit)] :
+    [kit, ...(offersExpandedMemory(p) ? [memoryKit(kit, true)] : [])];
+  const built = candidates
+    .find(k => k.profile.module_base === module.target && (k.fullMemoryMode ? fullPoolMatches(k)
+      : k.profile.patches.every(e => e.kind !== 'heap' ||
+        equal(input.subarray(Number(e.file_offset), Number(e.file_offset) + e.length), unhex(e.after)))));
   // The memory layout this OS used, when its module base and heap edits match one.
-  const memory = built ? {memory: built === kit ? 'standard' : 'expanded'} : {};
+  const memory = built ? {memory: built.fullMemoryMode ? 'full' : built === kit ? 'standard' : 'expanded'} : {};
   if (built && module.count <= moduleBytes(built.profile)) {
     // Reconstruct a selection's entire image; never trust the uploaded module
     // or infer ownership from its label. SDK builds retain timing; site builds
     // omit the per-voice bookkeeping. Accept only a complete reconstruction of
     // one mode, never mixed hooks.
-    const settings = imageSettings(kit, input);
+    const settings = imageSettings(built, input);
     // No image site shows a unit capability's value (fast_helpers): each of its values is tried,
     // and the one that rebuilds the image is reported with the image's settings.
     let found = null, look = null;
@@ -2258,7 +2665,7 @@ export async function recoverFirmware(kit, input, layout = null) {
     // any kit size. Then every extension choice for a small collection, or the
     // present ones and none for a larger one, so links never grow exponentially.
     // The machines' code as the layout links it (memoryKit: a heap synth's units differ in the larger layout).
-    const present = presentMachines(built, payload), held = presentExtensions(kit, payload, input);
+    const present = presentMachines(built, payload), held = presentExtensions(built, payload, input);
     const guess = sharedClaim((kit.extensions ?? []).filter(e => held.includes(e.id))) ? [] : held;
     const choices = (kit.extensions ?? []).length <= RECOVERABLE_EXTENSIONS ? extensionChoices(kit)
       : guess.length ? [guess, []] : [[]];
@@ -2267,7 +2674,7 @@ export async function recoverFirmware(kit, input, layout = null) {
     for (const selected of present.length ? presentSelections(built, present) : []) {
       for (const extensions of tries) {
         try {
-          if (await rebuilds(selected, extensions)) return {stock, selected, extensions, ...memory, ...withSettings(), ...withGraphics()};
+          if (await rebuilds(selected, extensions)) return {stock: originalStock, selected, extensions, ...memory, ...withSettings(), ...withGraphics()};
         } catch {}  // a guess that cannot link is not this kit's build
       }
       // Yield between candidates, as the exhaustive search below does.
@@ -2280,7 +2687,7 @@ export async function recoverFirmware(kit, input, layout = null) {
       for (let mask = 1; mask < 2 ** kit.machines.length; mask++) {
         const selected = kit.machines.filter((_, i) => mask & 2 ** i).map(m => m.id);
         for (const extensions of choices) {
-          if (await rebuilds(selected, extensions, false)) return {stock, selected, extensions, ...memory, ...withSettings(), ...withGraphics()};
+          if (await rebuilds(selected, extensions, false)) return {stock: originalStock, selected, extensions, ...memory, ...withSettings(), ...withGraphics()};
         }
         await new Promise(resolve => setTimeout(resolve, 0));
       }
@@ -2290,7 +2697,7 @@ export async function recoverFirmware(kit, input, layout = null) {
   // Its stock OS is verified above; its machines and extensions are chosen again. Where a selection tried had more
   // grayscale design machines than are mixed (recoveryLooks), it may be this kit's with their looks mixed: said so
   // (looksUnmatched), as the builder cannot tell.
-  return {stock, selected: null, earlier: true, ...memory, ...(unmixed ? {looksUnmatched: true} : {})};
+  return {stock: originalStock, selected: null, earlier: true, ...memory, ...(unmixed ? {looksUnmatched: true} : {})};
 }
 
 // The sealed record and the package must agree with the machine's declared role.
@@ -2423,7 +2830,7 @@ function checkPresetDefaults(value) {
 export const KIT_JSON_KEYS = Object.freeze(['format', 'version', 'profile', 'profileSource', 'definitions', 'fixed', 'linked',
   'machines', 'extensions', 'objects', 'notices', 'stockCatalog', 'screenTemplate', 'serviceFallbacks', 'unitSources',
   'sdk', 'build', 'reserved', 'bundles', 'hotCode', 'tailClaims', 'switches', 'l2', 'switchUnits', 'layoutObjects',
-  'graphicsObjects']);
+  'graphicsObjects', 'fullMemory', 'fullMemorySource']);
 
 // A drum kit's preview (the kit's `preview.kit`): its 24 keys, canonical 53..76, each
 // with its own model and eight controls, which the device stores as 0..127 and plays

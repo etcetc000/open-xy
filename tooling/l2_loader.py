@@ -196,8 +196,13 @@ def check_profile(profile):
             RING_HOME % 32 == RING[0] % 32, 'The ring\'s home is not inside the module reservation')
 
 
-def ring_limit():
-    """The highest address a module may reach in a build with the capability (its .bss included)."""
+def ring_limit(profile=None):
+    """The highest address a module may reach in a build with the capability (its .bss included),
+    or None when the moved ring lives outside (below) the module region."""
+    if profile is not None:
+        from .full_memory import ring_home
+        home = ring_home(profile)
+        return home if home >= profile['module_base'] else None
     return RING_HOME
 
 
@@ -882,9 +887,9 @@ def apply(segments_bytes, blob_record, at=0):
     return bytes(out)
 
 
-def report(blobs, left, records_size, address, wide=False):
+def report(blobs, left, records_size, address, wide=False, ring=None):
     return dict(format='opxy-l2-loader/1', arena=[[f'{a:#x}', f'{b:#x}'] for a, b in arena(wide)],
-                ring_home=f'{RING_HOME:#x}', records_address=f'{address:#x}', records_bytes=records_size,
+                ring_home=f'{(RING_HOME if ring is None else ring):#x}', records_address=f'{address:#x}', records_bytes=records_size,
                 blobs=[dict(owner=b['owner'], number=b['number'], cls=b['cls'], bytes=b['bytes'],
                             code_bytes=b['code_bytes'], segments=len(b['segments']), entries=len(b['entries']),
                             relative_patches=b['relative_patches'], veneers=b['veneers'],

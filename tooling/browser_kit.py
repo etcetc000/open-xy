@@ -23,7 +23,7 @@ from .formats import require, sha
 from .machines import FIXED_NUMBERS, check_request, site_reserved
 from .pipeline import (ROOT, add_overwrite_argument, child, document, fresh_output, read, require_release_host,
                        resolve_toolchain, tool_paths)
-from . import checks, extensions, hot_code, kit_reuse, l2_loader, native, preview, rom_float, screen, voice_heap
+from . import checks, extensions, full_memory, hot_code, kit_reuse, l2_loader, native, preview, rom_float, screen, voice_heap
 
 
 def notices(machines, runtime=False):
@@ -285,6 +285,41 @@ def loader_objects(package, tools, compiler, profile, machines, objects, object_
     return l2, switch_units
 
 
+def full_memory_objects(tools, compiler, profile, machines, objects, object_dir):
+    """Compile the full-memory unified-pool SDK units for a browser kit (tagged service='full_memory'
+    so standard and expanded links ignore them) and insert them at loader_position."""
+    if compiler is None or not (ROOT / full_memory.PROFILE).is_file():
+        return None
+    full_map = full_memory.load_map()
+    if full_map.get('stock_sha256') != profile.get('stock_sha256'):
+        return None
+    gcc = native.compiler_paths(compiler)
+    defines = native.sdk_unit_defines(profile, machines)
+    sdk_asm = native.sdk_assembler_flags(defines)
+    services = native.active_services(profile, native.service_users(machines)) | {full_memory.SERVICE}
+    source = native.sdk_unit_source(machines, defines, native.shared_headers(machines), services,
+                                    native.startup_label.release_version())
+    built = {}
+    with tempfile.TemporaryDirectory(prefix='kit-fullmem-') as scratch:
+        scratch = Path(scratch)
+        for step in full_memory.UNITS:
+            obj = scratch / 'sdk' / (step + '.o')
+            obj.parent.mkdir(parents=True, exist_ok=True)
+            native.build_sdk_unit(gcc, tools, source(obj.parent, step), obj, sdk_asm)
+            obj.write_bytes(native.normalize_object(read(obj)))
+            native.no_truncated_relocations(tools, obj, 'sdk/' + step + '.o')
+            built['sdk/' + step + '.o'] = read(obj)
+    objects[:] = [o for o in objects if o['name'] not in built]
+    at = loader_position(objects)
+    for name, data in built.items():
+        destination = child(object_dir, name)
+        destination.write_bytes(data)
+        objects.insert(at, dict(name=name, owner=None, bytes=base64.b64encode(data).decode('ascii'), sha256=sha(data),
+                                service=full_memory.SERVICE))
+        at += 1
+    return full_map
+
+
 def loader_position(objects):
     """Where the on-chip loader's units go among a kit's objects (each a dict in link order), as native.sdk_plan
     links them with it on: before the first linked extension's object (marked `extension`) or arithmetic runtime
@@ -404,6 +439,7 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
         l2, switch_units = loader_objects(package, tools, compiler, profile, machines, objects, object_dir,
                                           layout_work / native.EXPANDED if moved else None,
                                           graphics_work / native.GRAYSCALE / 'objects' if looks else None)
+        full_map = full_memory_objects(tools, compiler, profile, machines, objects, object_dir)
     finally:
         shutil.rmtree(layout_work, ignore_errors=True)
         shutil.rmtree(graphics_work, ignore_errors=True)
@@ -467,6 +503,9 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
         kit['layoutObjects'] = moved
     if looks:
         kit['graphicsObjects'] = looks
+    if full_map is not None:
+        kit['fullMemory'] = full_map
+        kit['fullMemorySource'] = base64.b64encode(read(ROOT / full_memory.PROFILE)).decode('ascii')
     list_bundles(kit, personal)
     kit_path = output / 'kit.json'
     kit_path.write_text(json.dumps(kit, separators=(',', ':')), encoding='utf-8')
@@ -495,11 +534,11 @@ def write_builder(kit, output):
     preset_import = "import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };\n"
     require(preset_import in script, 'Unexpected core imports')
     preset_json = read(ROOT / 'tooling/default_preset.json').decode('utf-8')
-    hot_import = "import {Facts, homeAddress, hotCodeStep, sha256Sync, unplace} from './hot_code.mjs';\n"
+    hot_import = "import {Facts, View, homeAddress, hotCodeStep, sha256Sync, translatePlan, unplace} from './hot_code.mjs';\n"
     require(hot_import in script, 'Unexpected core imports')
     script = script.replace(preset_import, 'const DEFAULT_PRESET_TEMPLATE = ' + preset_json + ';\n').replace(
         "import * as Graphics from '../sdk/browser/graphics.mjs';\n", '').replace(
-        hot_import, 'const {Facts, homeAddress, hotCodeStep, sha256Sync, unplace} = HotCode;\n').replace('export ', '')
+        hot_import, 'const {Facts, View, homeAddress, hotCodeStep, sha256Sync, translatePlan, unplace} = HotCode;\n').replace('export ', '')
     app = read(ROOT / 'builder/app.mjs').decode('utf-8')
     imports = ("import {createGraphicsConfiguration} from './graphics-configuration.mjs';\n"
                "import {createSnapshotService} from './machine-snapshots.mjs';\n"
@@ -512,14 +551,14 @@ def write_builder(kit, output):
                "import * as Bundles from './site-bundle.mjs';\n")
     require(app.startswith(imports), 'Unexpected browser imports')
     # Keep the public source as ES modules; inline a closed namespace for file://.
-    exports = ('requireThat decode64 sha256 equal readObject readLayout readSelection bundleSelection offeredMachines assignNumbers chosenByDefault moduleBytes heapBytes offersExpandedMemory memoryKit graphicsKit previewModule openKit linkKit readLdr '
+    exports = ('requireThat decode64 sha256 equal readObject readLayout readSelection bundleSelection offeredMachines assignNumbers chosenByDefault moduleBytes heapBytes offersExpandedMemory memoryKit offersFullMemory fullMemoryKit fullPoolLayout hotHomeBytes graphicsKit previewModule openKit linkKit readLdr '
                'patchFirmware recoverFirmware stepSettings extensionSelection sharedClaim claimLabel presetFiles artworkForGraphics selectArtwork graphicsForMachine buildAssets zipFiles sourceUrl sourceName '
                'KIT_KEYS kitWord kitKey kitModel kitGroup kitChoices kitSelectedKey kitMix kitHeader '
                'MACHINE_KEYWORDS keywordsByUse browseKind browseMachines machineNews machineAuthor machineTitle machineLabel CPU_HIGH_PERCENT cpuWorstCase cpuHigh PRESET_NAME_LIMIT readPresets savePreset deletePreset presetMatches applyPreset RECOVERABLE_LOOK_OWNERS').split()
     bundled = 'const Graphics = (() => {\n' + read(ROOT / 'sdk/browser/graphics.mjs').decode(
         'utf-8').replace('export ', '') + '\nreturn {artworkForGraphics,selectArtwork};\n})();\n'
     bundled += 'const HotCode = (() => {\n' + read(ROOT / 'builder/hot_code.mjs').decode('utf-8').replace(
-        'export ', '') + '\nreturn {Facts, homeAddress, hotCodeStep, sha256Sync, unplace};\n})();\n'
+        'export ', '') + '\nreturn {Facts, View, homeAddress, hotCodeStep, sha256Sync, translatePlan, unplace};\n})();\n'
     bundled += 'const Core = (() => {\n' + script + '\nreturn {' + ','.join(exports) + '};\n})();\n'
     bundled += 'const {HARDWARE, editedShown, shownControls, inputWords} = (() => {\n' + read(ROOT / 'sdk/browser/controls.mjs').decode(
         'utf-8').replace('export ', '') + '\nreturn {HARDWARE, editedShown, shownControls, inputWords};\n})();\n'

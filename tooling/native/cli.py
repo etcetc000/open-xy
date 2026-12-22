@@ -9,7 +9,7 @@ from pathlib import Path
 from .. import startup_label
 from ..formats import require, sha
 from ..machines import layout_memory, read_collection, read_layout
-from ..memory import CHOICES as MEMORY_CHOICES, EXPANDED, STANDARD, summary as memory_label
+from ..memory import CHOICES as MEMORY_CHOICES, EXPANDED, FULL, STANDARD, summary as memory_label
 from ..pipeline import (
     add_overwrite_argument, document, fresh_output, read, require_release_host, resolve_toolchain,
     tool_paths
@@ -74,9 +74,11 @@ def main(argv=None, command=None):
         parser.add_argument('--layout', type=Path,
                             help="the machine numbers your OP-XY's projects use: the layout.json of your last build")
         parser.add_argument('--memory', choices=MEMORY_CHOICES,
-                            help='module memory: standard (2 MiB), or expanded, the experimental 3.84 MiB the browser '
+                            help='module memory: standard (2 MiB); expanded, the experimental 3.84 MiB the browser '
                                  'builder offers, which shrinks the stock application heap and may be unstable under '
-                                 'heavy use (default: what --layout records, else standard)')
+                                 'heavy use; or full, the experimental layout that moves the stock OS so the module '
+                                 'and one heap share about 220 MiB per processor (default: what --layout records, '
+                                 'else standard)')
     if command == 'build':
         parser.add_argument('--drum-probe', action='append', default=[], metavar='KIT:MODEL:LEVEL',
                             help='repeatable fixed full-polyphony test, with and without M3 (profiling only)')
@@ -119,7 +121,7 @@ def main(argv=None, command=None):
         elif command == 'verify':
             manifest = document(args.package / 'manifest.json')
             stack.enter_context(benchmark.drum_probes(manifest.get('drum_probes', []), machines, manifest['profiling']))
-        if memory == EXPANDED:
+        if memory in (EXPANDED, FULL):
             print('Experimental: ' + memory_label(profile))
         tools = resolve_toolchain(args.toolchain, args.compiler)
         tool_paths(tools[0])
@@ -142,7 +144,8 @@ def main(argv=None, command=None):
             print('Non-bootable development module; not an OS image.')
         elif command == 'verify':
             stock, catalog = read(args.stock_os), read(args.stock_content / 'op1_factory.json')
-            require(sha(stock) == profile['stock_sha256'], 'Stock OS hash mismatch')
+            expected_stock = profile['full_memory']['stock_sha256'] if profile.get('full_memory') else profile['stock_sha256']
+            require(sha(stock) == expected_stock, 'Stock OS hash mismatch')
             print(json.dumps(verification(stock, catalog, args.package.resolve(), *tools), indent=2))
         else:
             output, result = build(args.out, *tools, args.stock_os, args.stock_content, entries, layout,
