@@ -41,6 +41,8 @@ extern "C" void probe_drum_panel(opxy::PadSettings value, const opxy::SampleRegi
     if (parameters != expected_parameters || !saved) std::abort();
     frame->pitch_cents = int(value) - 1200; frame->repeat = value & 1;
     frame->reverse = !saved->reverse; frame->level = 0x7fffffff;
+    if (frame->main[0]) std::abort();
+    if (parameters) std::memset(frame->main, 'X', sizeof(frame->main));
     std::memcpy(frame->shifted[0], "first", 6); std::memcpy(frame->shifted[1], "second", 7);
 }
 static void check(bool value) { if (!value) std::abort(); }
@@ -93,7 +95,7 @@ int main() {
     empty[5] = opxy::platform::sample_store_settings(1200);
     unsigned original_empty[8]; std::memcpy(original_empty, empty, sizeof(empty));
     auto* empty_panel = sdk_sample_drum_view(empty, shadow, nullptr);
-    check(empty_panel && empty_panel->pitch_cents == 0);
+    check(empty_panel && empty_panel->pitch_cents == 0 && !empty_panel->main[0]);
     check(reinterpret_cast<unsigned char*>(shadow)[24] == 60);
     check(std::memcmp(empty, original_empty, sizeof(empty)) == 0);
     check(sdk_sample_edit(empty, 0, 1, kProbe) == 1);
@@ -160,6 +162,7 @@ int main() {
         unsigned original[8]; std::memcpy(original, raw, sizeof(raw));
         unsigned guarded[10] = {0x12345678}; guarded[9] = 0x87654321;
         auto* frame = sdk_sample_drum_view(raw, guarded + 1, parameters);
+        check(frame && std::strcmp(frame->main, "XXXXXXXXXXXXXXX") == 0);
         check(frame && std::strcmp(frame->shifted[0], "first") == 0 && std::strcmp(frame->shifted[1], "second") == 0);
         const auto* copy = reinterpret_cast<const unsigned char*>(guarded + 1);
         check(frame->pitch_cents == 310 + int(value) - 1200);

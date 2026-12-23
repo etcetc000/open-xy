@@ -184,7 +184,11 @@ release. Machines decide how that gesture changes their stepping.
 parameters audio uses, and reports the pad as the machine plays it: the live
 pitch offset in cents (the page adds the pad's saved pitch), loop or play once,
 direction, a Q31 scale of the saved volume, and two Shift captions of at most
-15 characters, which replace the pan row. The panel arrives with pitch 0, the
+15 characters, which replace the pan row. Set `panel.main` to a short status
+such as `"frozen"` to center it on that row without Shift. Use up to 15
+characters and a null terminator. Leave it empty to keep the stock display.
+The page reads the status at each repaint. Shift still shows both captions.
+The panel arrives with pitch 0, the
 saved direction and an unchanged level, so a machine sets what its controls
 change. On the drum page `saved.level` is unity: stock keeps the pad's volume
 separately, and `level` scales it. The SDK only projects the panel onto the

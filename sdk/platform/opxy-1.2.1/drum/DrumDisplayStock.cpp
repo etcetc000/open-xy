@@ -57,7 +57,7 @@ bool is_text(Node* node) { return node && field(node, 0) == kTextVtable; }
 i32 spacing(Node* node) { return static_cast<signed char>(node[156]); }
 
 // Changes made to the last painted page, undone before its next repaint.
-// Bounded to the reviewed page's six hidden nodes and two captions.
+// Six common nodes plus the group, second label and status caption.
 /// Changes made to the last painted page, undone before its next repaint.
 struct Visibility {
     Node* node; /**< Bound element in the stock artwork. */
@@ -74,7 +74,7 @@ struct Caption {
 /// Original page kept for restoration.
 Node* saved_page;
 /// Bit mask controlling the optional paths in this record.
-Visibility flags[8];
+Visibility flags[9];
 /// Valid flag entries in the adjacent storage.
 u32 flag_count;
 /// Fixed storage for captions in selection and editing of individual kit pads.
@@ -97,7 +97,7 @@ static_assert(sizeof(Parameters) == 16, "Stock GUI parameter vector layout chang
 /// @param node Live node used by selection and editing of individual kit pads.
 /// @param shown Mapping between visible controls and stored positions.
 void visible(Node* node, u32 shown) {
-    if (!node || flag_count >= 8) return;
+    if (!node || flag_count >= sizeof(flags) / sizeof(flags[0])) return;
     flags[flag_count++] = Visibility{node, node[92]};
     node[92] = static_cast<unsigned char>(shown);
 }
@@ -213,7 +213,9 @@ void sdk_sample_drum_display(Node* page, const void* region, u32 third, u32 four
         else owned = false;
     }
     stock<void(Node*, const void*, u32, u32, u32)>(OPXY_STOCK(8d534000))(page, painted, third, fourth, fifth);
-    if (!owned || !region || !shift_held()) return;
+    if (!view) return;
+    const bool shift = shift_held();
+    if (!shift && !view->main[0]) return;
     Node* shifted = static_cast<Node*>(find_node(page, "shifted"));
     if (!shifted || !is_text(child(page, 104)) || !is_text(child(page, 156))) return;
     Node* group = child(page, 96);
@@ -229,6 +231,13 @@ void sdk_sample_drum_display(Node* page, const void* region, u32 third, u32 four
     visible(child(page, 108), 0);
     visible(child(page, 148), 0);
     visible(child(page, 152), 0);
+    if (!shift) {
+        // Stock hides the pan group outside Shift. Show only the centered label.
+        visible(group, 1);
+        visible(child(page, 156), 0);
+        caption(child(page, 104), 240, view->main);
+        return;
+    }
     caption(child(page, 104), 180, view->shifted[0]);
     caption(child(page, 156), 300, view->shifted[1]);
 }
