@@ -759,6 +759,27 @@ int main() {
     control::play_held(requests, 4, 70, 90, 1);
     require(requests.note_count == control::note_capacity && !requests.notes[control::note_capacity - 1].reserved,
             "Full overlay changed a queued gate");
+    // A rejected change of gate must leave both owners and deadlines intact.
+    overlay.note_count = 0;
+    control::play(overlay, 4, 70, 90, 10000);
+    play_notes(2);
+    overlay.note_count = 0;
+    control::play_held(overlay, 4, 70, 90, 20000);
+    play_notes(3);
+    const u32 releases_before = note_offs;
+    others = kNoteTableLimit;
+    table_count = static_cast<unsigned char>(sounding_count + others);
+    play_notes(3);
+    require(note_offs == releases_before, "Over-capacity retrigger cut off a note");
+    others = 0;
+    table_count = static_cast<unsigned char>(sounding_count);
+    play_notes(2);
+    require(note_offs == releases_before && sounding_count == 2, "Competing hold cut off a timed note");
+    age_notes(10000);
+    require(sounding_count == 1 && sounding[0].source == 0x2a, "Wrong note survived the first deadline");
+    age_notes(10000);
+    require(!sounding_count, "Competing hold changed the second deadline");
+    overlay.note_count = 0;
     // A muted machine plays nothing and ends what it holds.
     notes({{4, 70, 90, control::note_held, 1000000}});
     tick(0, "Note wrote an overlay");

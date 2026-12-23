@@ -443,22 +443,22 @@ void play_notes(u32 host) {
         if (note.track >= control::tracks || note.pitch > 127 || !note.velocity || note.velocity > 127 ||
             !note.length_us)
             continue;
-        for (u32 i = 0; i < held_count; ++i) {
-            if (held[i].host == host && held[i].track == note.track && held[i].pitch == note.pitch) {
-                release(i);
-                break;
-            }
-        }
-        if (held_count >= control::held_capacity || byte(kNoteTableCount) >= kNoteTableLimit) continue;
+        // Check ownership and capacity before ending a note that this request would replace.
         const bool sustain = note.reserved == control::note_held;
-        if (sustain) {
-            // Two owners cannot independently release the same sustained stock note.
-            bool occupied = false;
-            for (u32 i = 0; i < held_count; ++i)
-                if (held[i].gate == Gate::sustained && held[i].track == note.track && held[i].pitch == note.pitch)
-                    occupied = true;
-            if (occupied) continue;
+        u32 replace = held_count;
+        bool occupied = false;
+        for (u32 i = 0; i < held_count; ++i) {
+            if (held[i].track != note.track || held[i].pitch != note.pitch) continue;
+            if (held[i].host == host) replace = i;
+            else if (sustain && held[i].gate == Gate::sustained) occupied = true;
         }
+        if (occupied) continue;
+        const u32 used = byte(kNoteTableCount);
+        if (replace < held_count) {
+            if (used > kNoteTableLimit) continue;
+            release(replace);
+            if (byte(kNoteTableCount) >= kNoteTableLimit) continue;
+        } else if (held_count >= control::held_capacity || used >= kNoteTableLimit) continue;
         note_on(note.track, note.pitch, note.velocity, sustain);
         Held& h = held[held_count++];
         h.track = note.track;
