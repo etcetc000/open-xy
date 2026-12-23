@@ -20,7 +20,9 @@ const i32* volatile sdk_benchmark_parameters __asm__("sdk_benchmark_parameters")
 const char* volatile sdk_benchmark_engine __asm__("sdk_benchmark_engine") = nullptr;
 }
 
-opxy::benchmark::SynthClock opxy::benchmark::synth_clock{};
+namespace opxy { namespace benchmark {
+SynthClock synth_clock{};
+}}
 
 namespace {
 /// Benchmark workload with an explicit voice and settings selection.

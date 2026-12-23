@@ -32,7 +32,7 @@ struct SynthClock {
     }
 };
 /// Clock shared by the benchmark runner and opt-in synth adapters.
-extern SynthClock synth_clock __asm__("sdk_benchmark_synth_clock");
+extern SynthClock synth_clock;
 
 /// Cumulative diagnostic observations. Read deltas between runs.
 struct Stats {
