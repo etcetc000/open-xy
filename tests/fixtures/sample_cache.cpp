@@ -18,7 +18,13 @@ struct Preparation {
     unsigned cursor, words;
 };
 static Preparation preparation;
-static unsigned fake_words(const opxy::SampleView* sample) {
+static unsigned adaptive_words(const opxy::SampleView& sample, unsigned available) {
+    const unsigned minimum = analysis_words(sample);
+    return minimum + (available >= minimum + 32 ? 32 : 0);
+}
+static unsigned last_available;
+static unsigned fake_words(const opxy::SampleView* sample, unsigned available) {
+    last_available = available;
     return sample->data && sample->frames >= 2 ? analysis_words(*sample) : 0;
 }
 static unsigned fake_begin(const opxy::SampleView* sample, unsigned* storage, unsigned words) {
@@ -156,11 +162,18 @@ extern "C" void sdk_sample_cache_sample_release(unsigned) {
 int main() {
     std::vector<opxy::i16> pcm(0xfffff, 0);
     opxy::SampleView small{pcm.data(), 8193, 44100, 1};
+    const unsigned minimum = analysis_words(small);
+    require(opxy::platform::size_analysis(analysis_words, small, 0) == minimum, "fixed request changed");
+    require(opxy::platform::size_analysis(adaptive_words, small, minimum + 31) == minimum,
+            "adaptive request did not shed optional storage");
+    require(opxy::platform::size_analysis(adaptive_words, small, minimum + 32) == minimum + 32,
+            "exact fit did not get optional storage");
     Object first(small), second(small);
     require(!sdk_sample_cache_find(nullptr, 35), "null cache lookup");
     observed = &first;
     sdk_sample_cache_prepare(&first);
     const auto* first_analysis = sdk_sample_cache_find(&first, 35);
+    require(last_available == kAllowanceBytes / 4, "first analysis did not see the full allowance");
     require(first_analysis != nullptr, "preparation did not publish");
     require(first_analysis->sample.data == small.data && first_analysis->sample.frames == small.frames &&
             first_analysis->sample.channels == small.channels, "published sample identity changed");
@@ -192,6 +205,7 @@ int main() {
     // shared sample, within its own budget.
     second_registered = true;
     sdk_sample_cache_prepare(&first);
+    require(last_available == 64u * 1024u / 4u, "machine budget was not applied to sizing");
     const auto* mine = sdk_sample_cache_find(&first, 35);
     const auto* theirs = sdk_sample_cache_find(&first, 46);
     require(mine && theirs && mine != theirs && mine->words != theirs->words &&
@@ -200,6 +214,7 @@ int main() {
     opxy::SampleView longest{pcm.data(), 0xfffff, 44100, 1};
     Object big(longest);
     sdk_sample_cache_prepare(&big);
+    require(last_available == 64u * 1024u / 4u - analysis_words(small), "previous allocations missing from sizing");
     require(sdk_sample_cache_find(&big, 35) && !sdk_sample_cache_failed(&big, 35) &&
             !sdk_sample_cache_find(&big, 46) && sdk_sample_cache_failed(&big, 46),
             "one machine's budget limited another");
@@ -265,6 +280,7 @@ int main() {
     require(sdk_sample_cache_find(&shared, 35) && !sdk_sample_cache_find(&shared, 46) &&
             sdk_sample_cache_failed(&shared, 46) && held_bytes() <= kAllowanceBytes,
             "machines together exceeded the shared allowance");
+    require(last_available == (kAllowanceBytes - held_bytes()) / 4, "shared limit not applied to sizing");
     const unsigned shared_allocations = allocations;
     sdk_sample_cache_prepare(&shared);
     require(allocations == shared_allocations, "sample over the shared allowance retried without a release");

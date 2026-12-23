@@ -374,7 +374,11 @@ class Benchmark(unittest.TestCase):
                 generated.write_text('#include "' + (machine.root / source).as_posix() + '"\n')
                 if machine.definition['resources'].get('padSettings'):
                     with generated.open('a') as output:
-                        output.write(f'''opxy::PadSettings {machine.prefix}_sample_defaults() {{ return {machine.id}::sample_defaults(); }}
+                        output.write(f'''#include <SampleMachines.hpp>
+opxy::u32 {machine.prefix}_analysis_words(const opxy::SampleView* view, opxy::u32 available) {{
+    return opxy::platform::size_analysis({machine.id}::analysis_words, *view, available);
+}}
+opxy::PadSettings {machine.prefix}_sample_defaults() {{ return {machine.id}::sample_defaults(); }}
 opxy::PadSettings {machine.prefix}_sample_assign(const opxy::SampleAssignment* input) {{ return {machine.id}::sample_assign(*input); }}
 ''')
                 append_callback(generated, machine)
