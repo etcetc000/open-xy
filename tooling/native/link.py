@@ -76,7 +76,7 @@ def link(directory, tools, profile, definitions, machines, selected, name='modul
     for unit, step in units:
         path = Path(directory) / unit
         if path.is_file():
-            imports.update(stock_imports(unit, step, runtime.symbols(read(path))[1]))
+            imports.update(stock_imports(unit, step, runtime.symbols(read(path))[1], extensions_of(chosen)))
     definitions = {**definitions, **stock_symbols(imports)}
     # GNU ld synthesizes FILE symbols from object arguments; relative names keep
     # independent rebuilds byte-identical.
