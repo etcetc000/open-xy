@@ -570,6 +570,17 @@ static bool owns_pad_press(u32 id, u32 knob, bool shifted) {
     return shifted ? !outer || machine->extra_shift_presses : outer;
 }
 
+namespace {
+/// State for plain single-pad clicks. Never retain a pointer into the project.
+struct PadClicks {
+    u32 track, engine, key, down, cancelled; ///< Identity and masks from the previous frame.
+    bool active; ///< A first frame establishes the initial held state.
+};
+/// Single GUI owner.
+PadClicks clicks;
+/// Instrument controller vtable used by SynthControls.cpp.
+OPXY_STOCK_AT(kPadController, 8400dff8);
+}
 // 8c0b2730 (through the stub in drum_page.s): an encoder press. button
 // is the index minus six (4..7). With drum controls, main first/fourth and
 // Shift second/third go to the machine. Extra Shift presses are opt-in. Presses on a page whose pad records
@@ -590,8 +601,11 @@ u32 sdk_sample_press_engine_owned(u32 track, u32 button) {
     if (!pad_settings(id)) return sdk_sample_alias(id);
     const bool shifted = shift_held();
     const auto* machine = sdk_sample_machine(id);
-    if (!shifted && machine && button >= 4 && button < 8 &&
-        (machine->release_mask & (1u << (button - 4)))) return id;
+    if (machine && button >= 4 && button < 8 && (machine->release_mask & (1u << (button - 4)))) {
+        if (!shifted) return id;
+        // Shift can be released before the next held-switch sample.
+        clicks.cancelled |= 1u << (button - 4);
+    }
     if (owns_pad_press(id, button - 4, shifted)) {
         const u32 key = stock<u32(u32)>(OPXY_STOCK(8d4d6c98))(track);
         if (void* region = pad_region(track, key)) {
@@ -601,17 +615,6 @@ u32 sdk_sample_press_engine_owned(u32 track, u32 button) {
     return id;
 }
 
-namespace {
-/// State for plain single-pad clicks. Never retain a pointer into the project.
-struct PadClicks {
-    u32 track, engine, key, down, cancelled; ///< Identity and masks from the previous frame.
-    bool active; ///< A first frame establishes the initial held state.
-};
-/// Single GUI owner.
-PadClicks clicks;
-/// Instrument controller vtable used by SynthControls.cpp.
-OPXY_STOCK_AT(kPadController, 8400dff8);
-}
 /// Check single-pad releases before painting a frame. A turn, Shift or navigation cancels the click.
 void sdk_sample_pad_clicks() {
     const u32 track = byte(kSelectedTrack);

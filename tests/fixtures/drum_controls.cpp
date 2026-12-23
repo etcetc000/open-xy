@@ -672,6 +672,18 @@ int main() {
     page_word = 0;
     sdk_sample_pad_clicks();
     unsigned count = edits[key_pad];
+    sdk_sample_machines_rows[0].extra_shift_presses = 1;
+    for (bool already_down : {false, true}) {
+        held_mask = 8;
+        if (already_down) sdk_sample_pad_clicks();
+        shifted = true;
+        check(sdk_sample_press_engine_owned(0, 7) == 35 && edits[key_pad] == ++count && last_index == 15);
+        shifted = false;
+        if (!already_down) sdk_sample_pad_clicks();
+        held_mask = 0;
+        sdk_sample_pad_clicks();
+        check(edits[key_pad] == count);
+    }
     for (unsigned encoder : {1u, 3u}) {
         held_mask = 1u << encoder;
         sdk_sample_pad_clicks();
