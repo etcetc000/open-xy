@@ -147,7 +147,7 @@ class BrowserKitExport(KitExport, unittest.TestCase):
     def test_with_linked_extensions_and_a_heap_synth_at_larger_memory_on_chip_l2_is_sdk_py_build(self):
         # The builder's link and sdk.py build agree on the on-chip loader's place and on what it copies:
         # - with a linked extension, the SDK's own extension units link before the loader's units, which go after
-        #   every SDK unit and before the extension's objects (browser_kit.loader_position, native.sdk_plan);
+        #   the other standard SDK units. The full layout adds its pool units before the extension;
         # - a heap synth's units for the larger layout share their names with the standard units (memoryKit): the
         #   kit's verdicts name each build's bytes, and the export proves those of the larger-memory build too, so its level
         #   table is copied to L2 in both (l2_loader.Link.identity, native.l2_loader_layout).
@@ -171,9 +171,17 @@ class BrowserKitExport(KitExport, unittest.TestCase):
         kit = json.loads((kit_dir / 'kit.json').read_text(encoding='utf-8'))
         names = [o['name'] for o in kit['objects']]
         self.assertLess(names.index('sdk/extension_runtime.o'), names.index('sdk/l2_loader.o'))
-        self.assertEqual(names.index('sdk/l2_loader_hooks.o') + 1, names.index('sdk/extension_probe.o'))
+        # Only full memory links the pool units. The other layouts link the probe directly after the hooks.
+        start = names.index('sdk/l2_loader.o')
+        end = names.index('sdk/extension_probe.o')
+        self.assertEqual([(o['name'], o['service']) for o in kit['objects'][start:end]], [
+            ('sdk/l2_loader.o', 'l2_loader'),
+            ('sdk/l2_loader_hooks.o', 'l2_loader'),
+            ('sdk/shared_pool.o', 'full_memory'),
+            ('sdk/shared_pool_hooks.o', 'full_memory'),
+        ])
         self.assertTrue(kit['layoutObjects']['expanded'])
-        for memory in ('standard', 'expanded'):
+        for memory in ('standard', 'expanded', 'full'):
             with self.subTest(memory=memory):
                 built = self.build(*machines, extensions=[cpu, probe], profiling='off', memory=memory)
                 report = json.loads((built / 'analysis/compile-report.json').read_text(encoding='utf-8'))
