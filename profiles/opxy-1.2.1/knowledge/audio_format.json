@@ -1,0 +1,7 @@
+[
+  {"name": "SampleRate", "value": 44100, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#audio-and-sequencer-units", "description": "Frames per second.", "since": "1.2.1"},
+  {"name": "BlockFrames", "value": 64, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#audio-and-sequencer-units", "description": "Frames per audio callback.", "since": "1.2.1"},
+  {"name": "MiddleC", "value": 60, "confidence": "observed", "provenance": "docs/profiling.md#L327", "description": "MIDI note number for C4.", "since": "1.2.1"},
+  {"name": "StockVoiceLevel", "value": 67108863, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#engine-level", "description": "Q31 default engine level from method 11, about 1/32.", "since": "1.2.1"},
+  {"name": "VoiceShift", "value": 3, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#engine-level", "description": "Stock shifts normal samples or drum level down by three bits. With the default level this is about -48 dB at full velocity. Up to 30.1 dB of output gain raises the engine level to unity.", "since": "1.2.1"}
+]

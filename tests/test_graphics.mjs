@@ -261,7 +261,7 @@ test('grayscale fails closed on unknown paints or SVG features that could bypass
 async function fixture() {
   const text = '{"engine_types":[{"type":"stock"}\n],"fx_types":[],"seq_types":[{"id":0,"type":"stockplayer"}]}';
   const catalog = new TextEncoder().encode(text);
-  const screenTemplate = readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg', import.meta.url), 'utf8');
+  const screenTemplate = readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg', import.meta.url), 'utf8');
   const machine = {id:'probe', kind:'synth', name:'Probe', artwork, asset:'probe.svg',
     catalog:',{"type":"probe","default_params":[0,0,0,0,0,0,0,0]}'};
   // The reviewed profile's stock content names, which every build is checked against.

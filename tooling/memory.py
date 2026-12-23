@@ -27,6 +27,18 @@ CHOICES = (STANDARD, EXPANDED)
 EXPANDED_SCRIPT = 'opxy-1.2.1-experimental-memory.ld'
 
 
+def library_bytes(owners, size_of):
+    """Subset of the existing SDK allocation, before alignment. One entry per linked object."""
+    totals = dict(sdk_tables=0, machine_modules=0)
+    for name, owner in owners.items():
+        if owner is None:
+            if name.startswith('sdk/runtime/_opxy_'):
+                totals['sdk_tables'] += size_of(name)
+            elif name.startswith('sdk/modules/'):
+                totals['machine_modules'] += size_of(name)
+    return totals
+
+
 def expanded_profile(profile):
     """The reviewed experimental larger layout (builder/core.mjs expandedProfile), applied independently."""
     x = profile.get('experimental_memory')

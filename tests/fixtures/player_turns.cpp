@@ -2,7 +2,7 @@
 // (player_object.cpp.in): the test player (tests/test_players.py PlayerEncoderTurns),
 // declaring encoderTurns, compiled with OPXY_PLAYER_TURNS and optionally
 // OPXY_PLAYER_BUTTONS, OPXY_PLAYER_INSTRUMENT and OPXY_PLAYER_CONTROL_UPDATES. Its
-// Controls carry, last, the turns players.cpp counts in the input beside State.
+// Controls carry, last, the turns Players.cpp counts in the input beside State.
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -34,9 +34,9 @@ void play_plan(void*,u32,const player::Plan&) {}
 void update_plan(void*,const player::Update&) {}
 void player_mute_gate(void*) {}
 void player_keep_state(void*,u32) {}
-// players.cpp's controls (or the track instrument's), which carry neither presses nor
+// Players.cpp's controls (or the track instrument's), which carry neither presses nor
 // turns: written in place up to the first member the adapter appends, a marker in the
-// first word, the shift row from the input, as players.cpp reads it, and word 4 (where saveShift
+// first word, the shift row from the input, as Players.cpp reads it, and word 4 (where saveShift
 // keeps the row's first entry) from word4; past it the adapter's own.
 i32 word4=0;
 void base(void* object, void* into) {
@@ -74,7 +74,7 @@ int main() {
     require(__builtin_offsetof(Controls, turns)==before && __builtin_offsetof(Controls, turned)==before+32 &&
             sizeof(Controls)==before+64);
     // The counts follow the input but are not part of it: the input, and so every kept
-    // copy and the room past them, is as without the counts (player_lifecycle.cpp).
+    // copy and the room past them, is as without the counts (PlayerLifecycle.cpp).
     static_assert(sizeof(opxy::platform::PlayerInput)==72, "input");
     static_assert(opxy::platform::kPlayerTurnsOffset==0x1048 && sizeof(opxy::platform::PlayerTurns)==52 &&
                   __builtin_offsetof(opxy::platform::PlayerTurns, events)==32 &&

@@ -1,7 +1,7 @@
 // Execute the actual aux replacement dispatch against stock boundary doubles.
 #include <cstdio>
 #include <cstdlib>
-#include <aux_tracks.cpp>
+#include <AuxTracks.cpp>
 
 namespace {
 const u32 host_project = 0x90000000;

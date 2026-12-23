@@ -1,5 +1,5 @@
 // Host contract checks for checked registration with stock-table doubles.
-#include <registration.cpp>
+#include <Registration.cpp>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>

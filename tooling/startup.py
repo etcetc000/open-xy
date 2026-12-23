@@ -5,10 +5,10 @@ from .definitions import ROOT
 from .formats import require
 from .stock_tables import ENGINE_SENTINEL
 
-TEMPLATE = 'sdk/platform/opxy-1.2.1/startup.cpp.in'
+TEMPLATE = 'sdk/platform/opxy-1.2.1/runtime/startup.cpp.in'
 
 
-# Every call into the step-lock handles (lock_handles.cpp, the drum_locks service) from
+# Every call into the step-lock handles (LockHandles.cpp, the drum_locks service) from
 # units every build links: result, name, parameters and the body without the service.
 # The companion's open-xy.locks (size, write, begin, byte, loaded); a padMix kit's or a
 # Shift-row synth's held step, which its Shift row edits and shows (held_value, held_set); and the GUI frame,
@@ -24,7 +24,7 @@ LOCK_CALLS = (('u32', 'size', ('void*', 'u32'), 'return 0;'),
               ('void', 'frame', (), ''))
 
 
-# Every call into players' project state (player_project.cpp, the player_project service) from
+# Every call into players' project state (PlayerProject.cpp, the player_project service) from
 # units every build links: the companion's open-xy.players (size, write, begin, entry, id,
 # state, byte, end, loaded) and the player_lifecycle service's publication and builds (publish,
 # restore). startup.cpp calls the service's entry points in every build, so it is the same
@@ -68,12 +68,12 @@ def calls(table, wrapper, service, linked):
 
 def render(control=False, aux=False, locks=False, drumline=False, extensions=False, monitor=False, aux_menu=False, checkpoint=False):
     """The startup and catalog glue (startup.cpp.in), which registers the selected machines
-    from their records (machine_record.hpp) at run time: only the services a build links
+    from their records (MachineRecord.hpp) at run time: only the services a build links
     shape it, never its machines.
     control: the build links the control service. Without it, the companion's
     calls into the service do nothing.
     aux: the build links the aux service (aux tracks), which starts after it.
-    locks: the build links the step-lock handles (lock_handles.cpp, the drum_locks
+    locks: the build links the step-lock handles (LockHandles.cpp, the drum_locks
     service). Without them, the companion's open-xy.locks calls do nothing.
     drumline: the collection links the drumline service (a drumline_page extension,
     stock Drumline's second page). The shared hooks reach it through

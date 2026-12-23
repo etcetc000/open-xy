@@ -1,0 +1,4 @@
+    // l2_data: the send's buffer in spare on-chip L2 when the loader offered one to this send for this effect, else
+    // stock's per-send scratch memory, which stock delay and reverb use (L2Loader.cpp sdk_l2_data_buffer).
+    object->buffer = slot == 14 || slot == 15
+        ? sdk_l2_data_buffer(slot, {prefix}_fx_id, {bytes}u) : nullptr;

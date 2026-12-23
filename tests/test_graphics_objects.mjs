@@ -55,7 +55,7 @@ async function site({graphics = true} = {}) {
     machines:[machine('a', 34, 82, {artwork, asset:'a.svg', grayscaleArtwork:moved, grayscaleCode:true}),
       machine('b', 35, 83, {artwork:artwork.replaceAll('a_', 'b_'), asset:'b.svg'})],
     notices:'SDK', stockCatalog:'',
-    screenTemplate:readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg', import.meta.url), 'utf8'),
+    screenTemplate:readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg', import.meta.url), 'utf8'),
     objects:[await capsule('a/voice.o', 'a', 'a_entry'), await capsule('a/display.o', 'a', 'a_display'),
       await capsule('b/display.o', 'b', 'b_display'), await capsule('sdk/memory.o', null, 'share'),
       await capsule('sdk/startup.o', null, 'start')]};

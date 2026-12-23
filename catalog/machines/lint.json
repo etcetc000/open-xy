@@ -1,0 +1,25 @@
+{
+  "id": "lint",
+  "kind": "effect",
+  "maintainer": "mmockett",
+  "status": "published",
+  "repository": "https://github.com/mmockett/OP-XY-ModFX",
+  "tag": "v1.9.3",
+  "commit": "e384b618e61057701cc1d3adeeb2bbc50e9c2fce",
+  "path": "lint",
+  "keywords": [
+    "emulation",
+    "lofi",
+    "delay",
+    "reverb",
+    "modulation"
+  ],
+  "cpu": {
+    "benchmark": "opxy-effect-callback-v1",
+    "commit": "a77c04cd637dc3147a57d6a8806fc4b4f1632dc4",
+    "firmware_sha256": "59084923b710496f85cbf298906fb4ddbf712c988d21d44db5fe5c5a9fa930c9",
+    "runs": 2,
+    "block_percent": 5.297169,
+    "peak_percent": 9.756619
+  }
+}

@@ -1,0 +1,7 @@
+static opxy::u32 global_save(const void* s, opxy::u8* out, opxy::u32 capacity) {
+    return @NAMESPACE@::save_global(*static_cast<const State*>(s), out, capacity);
+}
+static void global_load(void* s, const opxy::u8* in, opxy::u32 size) {
+    @NAMESPACE@::load_global(*static_cast<State*>(s), in, size);
+}
+static const opxy::platform::PlayerGlobal player_global = {"@ID@", &global_save, &global_load};
