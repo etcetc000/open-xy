@@ -653,3 +653,18 @@ adapter, tests and documentation. Reviewers can reproduce the local prototype
 from its pinned inputs. After adoption, replace the experimental includes and
 remove the local manifest entry, patches and units. Build again without the flag
 and recheck sound, graphics, memory, saves and CPU before submission.
+
+## Companion display state
+
+Use `<opxy/ui/Companion.hpp>` to share up to 16 words per channel between
+one extension and a machine. Call `opxy::companionWords(channel, protocol)`
+with the same nonzero format ID in both packages. Check for an empty span
+before use. The first caller reserves the channel until restart. A conflicting
+ID gets an empty span. A missing writer leaves zeroes.
+
+Use one writer per channel. Access each channel only from serialized callbacks
+on the same thread. Use `CompanionChannel::Audio` on the audio processor,
+`Display` for GUI updates and `Reply` for display feedback on the GUI thread.
+Use [audio snapshots](display.md) to move data between processors.
+Do not store pointers or call from background jobs. Host tests share storage
+within one executable. Browser previews have no live extension.
