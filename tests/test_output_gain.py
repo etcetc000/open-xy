@@ -17,7 +17,7 @@ from tooling.machines import SDK_VERSION, machine_at
 
 from machine_fixtures import FOLDER, fixture
 
-DEFAULT = 'reinterpret_cast<const void*>(opxy::platform::kVoiceDefaultMethod)'
+DEFAULT = 'opxy::platform::kVoiceDefaultMethod.pointer()'
 
 
 class OutputGain(unittest.TestCase):

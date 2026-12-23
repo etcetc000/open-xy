@@ -62,6 +62,7 @@ DOMAINS = {
         'LateBlocks.hpp', 'MachineRecord.hpp', 'MachineTables.cpp', 'OutputSlack.cpp', 'OutputSlack.hpp',
         'output_slack_hooks.s', 'profiling.s', 'Registration.cpp', 'Registration.hpp',
         'registration_stock.cpp.in', 'startup.cpp.in', 'startup_exit.s', 'startup_label.s.in', 'Stock.hpp',
+        'StockSymbol.hpp',
     ),
     'sample': (
         'SampleCache.cpp', 'SampleCache.hpp', 'sample_cache_hooks.s', 'SampleCacheStock.cpp',

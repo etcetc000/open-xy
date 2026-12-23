@@ -39,15 +39,15 @@ void unused_frame(Object *, i32) {}
 /// Dispatch table associated with this engine.
 const VTable<Renderer> methods = {&destroy<Object>,
                                 &destroy<Object>,
-                                reinterpret_cast<const void *>(0x8d51fcd4),
+                                kStock8.pointer(),
                                 unused_frame,
                                 init,
-                                reinterpret_cast<const void *>(0x8c0867f0)};
+                                kStock20.pointer()};
 /// @brief Handle blank during master-bus processing.
 void blank() {
     i32 a[2] = {-4096, 110 * 1024}, b[2] = {484 * 1024, 110 * 1024};
     const u32 black = 0xff000000;
-    stock<void(i32 *, i32 *, i32, const u32 *)>(0x8d5fe884)(a, b, 224 * 1024, &black);
+    stock<void(i32 *, i32 *, i32, const u32 *)>(OPXY_STOCK(8d5fe884))(a, b, 224 * 1024, &black);
 }
 } // namespace
 /// @brief Retained output for the current repaint.
@@ -64,7 +64,7 @@ void frame(i32 elapsed) {
     }
     if (!bound) {
         if (!object.base.svg)
-            stock<void(Base *)>(0x8d520ce0)(&object.base);
+            stock<void(Base *)>(OPXY_STOCK(8d520ce0))(&object.base);
         if (object.base.svg) {
             init(&object);
             bound = true;

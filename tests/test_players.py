@@ -217,7 +217,7 @@ class PlayerContracts(unittest.TestCase):
         self.assertLess(source.index('refresh_keyboard_octaves()'), source.index('if (selected != kMaestroPage)'))
         self.assertEqual(len(vtable()), 16)
         for i, entry in enumerate(vtable()):
-            self.assertEqual('0x' not in entry, i in {2, 3, 5, 6, 7, 10, 13})
+            self.assertEqual('.pointer()' not in entry, i in {2, 3, 5, 6, 7, 10, 13})
 
     def test_catalog_player_is_not_an_instrument(self):
         profile = config()
@@ -275,6 +275,7 @@ bool release(State& s, opxy::u32 note) {
 ''', encoding='utf-8')
         (self.root / 'Stock.hpp').write_text('''#include <opxy/types.hpp>
 const void* stock_address(opxy::u32);
+#include "StockSymbol.hpp"  // OPXY_STOCK
 namespace opxy { namespace platform {
 template<class Function> Function* stock(u32 address) { return reinterpret_cast<Function*>(const_cast<void*>(stock_address(address))); }
 }}
@@ -329,6 +330,7 @@ inline void refresh_keyboard_octaves() {}
         (self.root / 'Registration.hpp').write_text('''#pragma once
 #include "Players.hpp"
 const void* stock_address(opxy::u32);
+#include "StockSymbol.hpp"  // OPXY_STOCK
 extern int fake_register;
 namespace opxy { namespace platform {
 using Address=__UINTPTR_TYPE__;
@@ -368,6 +370,7 @@ void reset(State& s) { s.pending=0; }
 ''', encoding='utf-8')
         (self.root / 'Stock.hpp').write_text('''#include <opxy/types.hpp>
 const void* stock_address(opxy::u32);
+#include "StockSymbol.hpp"  // OPXY_STOCK
 namespace opxy { namespace platform {
 template<class F> F* stock(u32 address) { return reinterpret_cast<F*>(const_cast<void*>(stock_address(address))); }
 }}
@@ -551,6 +554,7 @@ inline void refresh_keyboard_octaves() {}
         (self.root / 'Registration.hpp').write_text('''#pragma once
 #include "Players.hpp"
 const void* stock_address(opxy::u32);
+#include "StockSymbol.hpp"  // OPXY_STOCK
 extern bool fake_shift;
 extern opxy::u32 fake_bpm;
 extern int fake_register;
@@ -585,7 +589,7 @@ def write_players_under_test(root):
 
 # Stock.hpp's track engine getter, which the host doubles of Registration.hpp repeat word for
 # word (PlayerInstrument checks it).
-TRACK_ENGINE = 'inline u32 track_engine(u32 track) { return stock<u32(u32)>(0x8d58781c)(track); }'
+TRACK_ENGINE = 'inline u32 track_engine(u32 track) { return stock<u32(u32)>(OPXY_STOCK(8d58781c))(track); }'
 
 
 class PlayerInstrument(unittest.TestCase):
@@ -768,7 +772,7 @@ class PlayerInstrument(unittest.TestCase):
         self.assertIsNone(adapters.drum_row(sample))
         self.assertIsNotNone(adapters.sample_row(sample))
         unit = (PLATFORM / 'player/TrackInstrument.cpp').read_text(encoding='utf-8')
-        self.assertIn('const u32 kDrumPredicate = 0x8d5b79f0;', unit)
+        self.assertIn('OPXY_STOCK_AT(kDrumPredicate, 8d5b79f0);', unit)
         self.assertIn('stock<u32(u32)>(kDrumPredicate)(track_engine(track))', unit)
         # The alias, whole: a drum-table machine is 4, any other engine itself.
         alias = (PLATFORM / 'drum/DrumMachines.cpp').read_text(encoding='utf-8')
@@ -817,6 +821,7 @@ inline void refresh_keyboard_octaves() {}
         (self.root / 'Registration.hpp').write_text('''#pragma once
 #include "Players.hpp"
 const void* stock_address(opxy::u32);
+#include "StockSymbol.hpp"  // OPXY_STOCK
 extern bool fake_shift;
 extern int fake_register;
 namespace opxy { namespace platform {
@@ -834,6 +839,7 @@ namespace registry { struct StockString { char text[16]; u32 length,capacity; };
         (self.root / 'Stock.hpp').write_text('''#pragma once
 #include <opxy/types.hpp>
 const void* stock_address(opxy::u32);
+#include "StockSymbol.hpp"  // OPXY_STOCK
 namespace opxy { namespace platform {
 const u32 kTracks=8;
 template<class F> F* stock(u32 a) { return reinterpret_cast<F*>(const_cast<void*>(stock_address(a))); }
@@ -899,6 +905,7 @@ RUNNING_LINE = 'bool running(const State& s) { return s.run != 0; }'
 LIFE_STOCK = '''#pragma once
 #include <opxy/types.hpp>
 const void* stock_address(opxy::u32);
+#include "StockSymbol.hpp"  // OPXY_STOCK
 extern bool fake_gui;
 namespace opxy { namespace platform {
 template<class F> F* stock(u32 a) { return reinterpret_cast<F*>(const_cast<void*>(stock_address(a))); }
@@ -908,6 +915,7 @@ inline bool gui_role() { return fake_gui; }
 SERVICE_STOCK = '''#pragma once
 #include <opxy/types.hpp>
 const void* stock_address(opxy::u32);
+#include "StockSymbol.hpp"  // OPXY_STOCK
 extern bool fake_shift;
 extern opxy::u32 fake_track;
 namespace opxy { namespace platform {
@@ -1184,7 +1192,7 @@ class PlayerLifecycle(unittest.TestCase):
             self.assertNotIn(absent, text)
         table = re.sub(r'\s+', ' ', text[text.index('_player_vtable[16] = {'):])
         self.assertIn('reinterpret_cast<const void*>(&type), reinterpret_cast<const void*>(&routing_mode),', table)
-        self.assertIn('reinterpret_cast<const void*>(&all_off), reinterpret_cast<const void*>(0x8d57d464),', table)
+        self.assertIn('reinterpret_cast<const void*>(&all_off), opxy::platform::kMaestroActive.pointer(),', table)
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
     def test_the_service_keeps_states_and_saves_the_shift_row(self):
@@ -1957,6 +1965,7 @@ BUTTONS_STOCK = """#pragma once
 #include <opxy/types.hpp>
 #include <cstdlib>
 const void* stock_address(opxy::u32);
+#include "StockSymbol.hpp"  // OPXY_STOCK
 extern bool fake_shift;
 extern opxy::u32 fake_track, fake_input, fake_screen;
 namespace opxy { namespace platform {
@@ -2426,7 +2435,7 @@ class PlayerTrackMute(unittest.TestCase):
                       (PLATFORM / 'player/TonePitch.cpp').read_text(encoding='utf-8'))
         # Players.cpp hands stock's getter to the decision the host test runs (PlayerPlans.hpp).
         players = (PLATFORM / 'player/Players.cpp').read_text(encoding='utf-8')
-        self.assertIn('const u32 kTrackSceneFlags = 0x8d584474;', players)
+        self.assertIn('OPXY_STOCK_AT(kTrackSceneFlags, 8d584474);', players)
         self.assertIn('player_mute_gate_at(object, [](u32 track) { return stock<u32(u32)>(kTrackSceneFlags)(track); });',
                       players)
         self.assertEqual(players.count('player_mute_gate_at('), 1)
@@ -2442,7 +2451,7 @@ class StockPlayer(unittest.TestCase):
         self.assertEqual(sha(data), config()['stock_sha256'])
         source = (PLATFORM / 'player/TrackInstrument.cpp').read_text(encoding='utf-8')
         self.assertIn('stock<u32(u32)>(kDrumPredicate)(track_engine(track))', source)
-        self.assertIn('const u32 kDrumPredicate = 0x8d5b79f0;', source)
+        self.assertIn('OPXY_STOCK_AT(kDrumPredicate, 8d5b79f0);', source)
         image = ldr(data)
         at = mapped_offset(image, 0x8d58781c, 18)
         # LINK 0xc; CALL 0x8d587708 (the track's object); P1 = R0; R0 = [P1 + 0x18]; UNLINK; RTS
@@ -2530,7 +2539,7 @@ class StockPlayer(unittest.TestCase):
         data = Path(os.environ['OPXY_TEST_STOCK_OS']).read_bytes()
         self.assertEqual(sha(data), config()['stock_sha256'])
         source = (PLATFORM / 'synth/KeyboardOctaves.cpp').read_text(encoding='utf-8')
-        self.assertIn('stock<i32(u32)>(0x8d58f65c)(track)', source)
+        self.assertIn('stock<i32(u32)>(OPXY_STOCK(8d58f65c))(track)', source)
         at = mapped_offset(ldr(data), 0x8d58f67c, 10)
         # The stock getter selects a multiplier of one or two by instrument
         # type, then multiplies the stored octave before returning it.

@@ -435,9 +435,9 @@ def host_kit_header(test):
     """DrumKitVoice.hpp with stock's step tables read from the host driver's doubles
     (host_attack_steps, host_fade_steps, host_decay_steps)."""
     header = (PLATFORM / 'drum/DrumKitVoice.hpp').read_text(encoding='utf-8')
-    for native, double in (('reinterpret_cast<const i32*>(0x8404650c)', 'host_attack_steps'),
-                           ('reinterpret_cast<const i32*>(0x840512e4)', 'host_fade_steps'),
-                           ('reinterpret_cast<const i32*>(0x8404670c)', 'host_decay_steps')):
+    for native, double in (('reinterpret_cast<const i32*>(kStockAttackSteps.pointer())', 'host_attack_steps'),
+                           ('reinterpret_cast<const i32*>(kStockFadeSteps.pointer())', 'host_fade_steps'),
+                           ('reinterpret_cast<const i32*>(kStockDecaySteps.pointer())', 'host_decay_steps')):
         test.assertEqual(header.count(native), 1)
         header = header.replace(native, double)
     marker = 'namespace opxy { namespace platform {\n// A note'
@@ -940,7 +940,7 @@ class Adapter(unittest.TestCase):
     def test_track_envelope_hook_answers_0_for_such_a_kit_and_stocks_answer_otherwise(self):
         # DrumTrackEnvelope.cpp with stock's drum predicate as a host double (drum engines 4 and 9).
         source = (PLATFORM / 'drum/DrumTrackEnvelope.cpp').read_text(encoding='utf-8')
-        native = 'stock<opxy::u32(opxy::u32)>(0x8d5b79f0)'
+        native = 'stock<opxy::u32(opxy::u32)>(OPXY_STOCK(8d5b79f0))'
         self.assertEqual(source.count(native), 1)
         driver = source.replace(native, 'host_drum_predicate').replace(
             '#include "Stock.hpp"\n', 'opxy::u32 host_drum_predicate(opxy::u32 engine) { return engine == 4 || engine == 9; }\n') + r'''

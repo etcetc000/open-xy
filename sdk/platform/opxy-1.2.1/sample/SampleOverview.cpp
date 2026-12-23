@@ -154,7 +154,7 @@ extern "C" const opxy::draw::SampleOverview* opxy_sample_overview() { return &ov
 /// @param track Zero-based stock track index.
 void sdk_sample_overview_update(u32 track) {
     if (track >= kTracksOverviewed) { clear(); return; }
-    const unsigned char* record = stock<const unsigned char*(u32)>(0x8d587708)(track);
+    const unsigned char* record = stock<const unsigned char*(u32)>(OPXY_STOCK(8d587708))(track);
     const char* path = record ? reinterpret_cast<const char*>(record + kRegionPaths) : nullptr;
     u32 length = 0;
     while (path && length < kPathBytes && path[length]) ++length;

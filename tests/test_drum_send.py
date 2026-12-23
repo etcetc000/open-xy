@@ -207,7 +207,7 @@ class DrumSend(unittest.TestCase):
                              'host_dbox_index(object)'),
                             # The dry: the send slots' effects, the track records and the dry words.
                             ('reinterpret_cast<void* const*>(0x11b01dc0)', 'host_effects'),
-                            ('reinterpret_cast<const unsigned char*>(0x84eab39c)', 'host_records'),
+                            ('kTrackRecords.pointer()', 'host_records'),
                             ('kDryWords = stock_dry_words;', 'kDryWords = host_dry_words;')):
             self.assertEqual(source.count(stock), 1, stock)
             source = source.replace(stock, host)
@@ -296,7 +296,7 @@ class DrumSend(unittest.TestCase):
         for symbol, _before in SITES.values():
             self.assertIn('.global %s' % symbol, stubs)
         # Each stub replays the instruction it replaces: the loop's call, P2's and P1's loads.
-        self.assertIn('P0.H = 0x8d51; P0.L = 0xc708;\n    JUMP (P0);', stubs)
+        self.assertIn('P0.H = stock_8d51c708; P0.L = stock_8d51c708;\n    JUMP (P0);', stubs)
         self.assertIn('P2.H = 0x11b0; P2.L = 0x1548;', stubs)
         self.assertIn('P1.H = 0x1190; P1.L = 0x3600;', stubs)
         # The track gain's hook hands C++ the track, then the gain R0 and the step R2
@@ -343,7 +343,7 @@ class DrumSend(unittest.TestCase):
         from tooling.firmware import decode_branch
         target, call = decode_branch(0x8d510bea, bytes.fromhex(SITES['0x8d510bea'][1]))
         self.assertTrue(call)
-        self.assertIn('P0.H = 0x%04x; P0.L = 0x%04x;\n    JUMP (P0);' % (target >> 16, target & 0xffff), stubs)
+        self.assertIn('P0.H = stock_%08x; P0.L = stock_%08x;\n    JUMP (P0);' % (target, target), stubs)
         # The C++ side reads the same two stock buffers.
         self.assertIn('reinterpret_cast<i32*>(0x%08x)' % loads['0x8d511088'], source)
         self.assertIn('reinterpret_cast<const i32*>(0x%08x)' % loads['0x8d51c7b2'], source)

@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import unittest
 
-from tooling import data_moves, native
+from tooling import data_moves, native, runtime
 from tooling.formats import ldr
 from tooling.pipeline import config
 from test_divide import blackfin_compiler
@@ -38,14 +38,23 @@ def cces_unlicensed():
         r = subprocess.run([str(compiler), '-proc', 'ADSP-BF707', '-c', 'probe.c', '-o', 'probe.doj'], cwd=folder,
                            capture_output=True, timeout=300, **HIDDEN)
     return b'valid license is required' in r.stdout + r.stderr
+
+
+def stock_definitions(folder, objects):
+    """Linker-script lines defining the stock symbols the objects in `folder` import (runtime/StockSymbol.hpp
+    OPXY_STOCK) at stock's addresses, as a build's link does."""
+    names = set().union(*(runtime.symbols((Path(folder) / o).read_bytes())[1] for o in objects))
+    return ''.join(f'{name} = {value:#x};\n' for name, value in native.stock_symbols(names).items())
+
+
 MODULE = 0x8d0d0380
 # symbol: (address, length, preimage, where it jumps back to, as the source writes it)
 HOOKS = {
     'sdk_lfo_pass': (0x11a044e6, 8, '00de508dd44a0000', ('P1 = 0x11a0451c;\n    JUMP (P1);',)),
-    'sdk_tape_play': (0x8d503878, 4, 'ffe368fe', ('P1.L = 0x3904; P1.H = 0x8d50;\n    JUMP (P1);',
-                                                  'P1.L = 0x387c; P1.H = 0x8d50;\n    JUMP (P1);')),
-    'sdk_tape_tail': (0x8d50fac4, 8, '09dab011d51d0000', ('P1.L = 0xfd22; P1.H = 0x8d50;\n    JUMP (P1);',
-                                                          'P2.L = 0xfacc; P2.H = 0x8d50;\n    JUMP (P2);')),
+    'sdk_tape_play': (0x8d503878, 4, 'ffe368fe', ('P1.L = stock_8d503904; P1.H = stock_8d503904;\n    JUMP (P1);',
+                                                  'P1.L = stock_8d50387c; P1.H = stock_8d50387c;\n    JUMP (P1);')),
+    'sdk_tape_tail': (0x8d50fac4, 8, '09dab011d51d0000', ('P1.L = stock_8d50fd22; P1.H = stock_8d50fd22;\n    JUMP (P1);',
+                                                          'P2.L = stock_8d50facc; P2.H = stock_8d50facc;\n    JUMP (P2);')),
 }
 # Stock's instructions the LFO hook stands for, 11a044e6..11a0451c (both calls and the stores between).
 LFO_WINDOW = 0x11a044e6, 0x36
@@ -80,7 +89,7 @@ class FloorHooks(unittest.TestCase):
         self.assertIn('floor_hooks', native.SDK_UNITS)
         self.assertEqual(native.UNIT_SERVICES['floor_hooks'], 'block_trims')
         # The idle playback still makes stock's call whenever the tape may sound.
-        self.assertIn('P2.L = 0x3548; P2.H = 0x8d50;\n    CALL (P2);', source)
+        self.assertIn('P2.L = stock_8d503548; P2.H = stock_8d503548;\n    CALL (P2);', source)
 
     @unittest.skipUnless(os.environ.get('OPXY_TEST_STOCK_OS'), 'Stock OS image not supplied')
     def test_the_hooks_replace_stock_instructions(self):
@@ -160,6 +169,7 @@ def run_simulator(stock_os, out=None):
         (folder / 'native.ld').write_text(
             # The hooks name stock data through the data symbols (Stock.hpp): stock's addresses here.
             ''.join(f'{name} = {value:#x};\n' for name, value in data_moves.symbols(config(), set()).items()) +
+            stock_definitions(folder, ('harness.o', 'hooks.o', 'glue.o')) +
             f'OUTPUT_ARCH(bfin)\nENTRY(_sim_probe)\nSECTIONS {{ .text {MODULE:#x} : {{ *(.text.sim_probe) *(.text*) }} '
             '.rodata : { *(.rodata*) } .data : { *(.data*) } .bss : { __sim_bss_start = .; *(.bss*) *(COMMON) . = ALIGN(4); '
             '__sim_bss_end = .; } /DISCARD/ : { *(.comment .note* .eh_frame*) } }\n')

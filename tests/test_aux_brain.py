@@ -88,7 +88,7 @@ class Profile(unittest.TestCase):
 
     def test_the_brain_map_and_its_flags(self):
         source = (PLATFORM / 'track/AuxBrain.cpp').read_text(encoding='utf-8')
-        self.assertIn('const u32 kBrainMap = 0x8d58c250;', source)
+        self.assertIn('OPXY_STOCK_AT(kBrainMap, 8d58c250);', source)
         self.assertIn('unsigned char flags[2] = {0, 0};', source)
         header = (PLATFORM / 'track/AuxBrain.hpp').read_text(encoding='utf-8')
         self.assertIn('kMidiTrack = static_cast<u32>(hardware::AuxId::ExternalMidi)', header)

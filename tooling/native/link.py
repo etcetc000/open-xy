@@ -9,7 +9,8 @@ from ..memory import EXPANDED_SCRIPT, STANDARD, linker_text, memory_of
 from ..pipeline import ROOT, config, execute, read
 from .objects import memory_by_owner, memory_summary, module_bytes, normalize_object, selected_members
 from .services import (
-    absent_extension_symbols, absent_numbers, data_symbols, selection_variants, service_fallbacks
+    absent_extension_symbols, absent_numbers, data_symbols, selection_variants, service_fallbacks,
+    stock_imports, stock_symbols
 )
 from .settings import LINKER, extensions_of, subset
 from .units import master_shared, plan
@@ -67,13 +68,21 @@ def link(directory, tools, profile, definitions, machines, selected, name='modul
     # The l2_loader capability's records are the module's last initialised data (tooling/l2_loader.py): their object
     # is the link's last, so nothing of code or constant data moves when they grow.
     loader = [l2_loader.RECORDS_OBJECT] if l2_loader.SERVICE in used else []
+    units = [(variants.get(obj, obj), step) for obj, _machine, step in plan(chosen, profile)]
+    link_inputs = [*(obj for obj, _ in units), records.OBJECT,
+                   *(runtime.object_name(member) for member in runtime_members), *loader]
+    # Only platform units and generated adapters need stock addresses. Leave missing inputs to ld.
+    imports = set()
+    for unit, step in units:
+        path = Path(directory) / unit
+        if path.is_file():
+            imports.update(stock_imports(unit, step, runtime.symbols(read(path))[1], extensions_of(chosen)))
+    definitions = {**definitions, **stock_symbols(imports)}
     # GNU ld synthesizes FILE symbols from object arguments; relative names keep
     # independent rebuilds byte-identical.
     command = [tools['ld'], '-T', script or linker_script(directory, profile), f'-Map={name}.map', '-o', f'{name}.elf',
                *(f'--defsym={key}={value:#x}' for key, value in definitions.items()),
-               *(f'--defsym={key}={value}' for key, value in aliases.items()),
-               *(variants.get(object_name, object_name) for object_name, _m, _step in plan(chosen, profile)), records.OBJECT,
-               *(runtime.object_name(member) for member in runtime_members), *loader]
+               *(f'--defsym={key}={value}' for key, value in aliases.items()), *link_inputs]
     def linked():
         try:
             subprocess.check_output([str(arg) for arg in command], cwd=directory, stderr=subprocess.STDOUT, text=True,

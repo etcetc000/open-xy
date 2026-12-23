@@ -719,9 +719,9 @@ int main() {
 """
 FILTER_STOCK = {
     'reinterpret_cast<const volatile opxy::u8*>(0x11b01dc8)': 'fixture_filter_on',
-    'reinterpret_cast<const volatile opxy::u32*>(0x84042700)': 'fixture_filter_type',
+    'reinterpret_cast<const volatile opxy::u32*>(kStockFilterType.pointer())': 'fixture_filter_type',
     'reinterpret_cast<const volatile opxy::i32*>(0x11903500)': 'fixture_filter_envelope',
-    'reinterpret_cast<opxy::platform::DrumFilterFactory>(0x8d505220)': '&fixture_filter_factory',
+    'reinterpret_cast<opxy::platform::DrumFilterFactory>(kStockFilterFactory.pointer())': '&fixture_filter_factory',
 }
 
 

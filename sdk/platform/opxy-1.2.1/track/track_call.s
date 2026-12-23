@@ -32,7 +32,7 @@ sdk_track_call:
     R0 = R5;
     R1 = R6;
     R2 = R7;
-    P0.H = 0x8d51; P0.L = 0xc708;
+    P0.H = stock_8d51c708; P0.L = stock_8d51c708;
     CALL (P0);
     R2 = R0;
     R0 = R6;

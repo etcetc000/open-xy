@@ -48,7 +48,7 @@ void caption(u32 row, const char* label, const char* value, const char* hint = n
     const i32 baseline = hint ? 55 : 57;
     const i32 matrix[9] = {scale,0,0,0,scale,0,155*1024,
                            (baseline + static_cast<i32>(row) * 40) * 1024 + 512,1024};
-    stock<void(void*,const i32*)>(0x8d5f06a6)(popup.values[row], matrix);
+    stock<void(void*,const i32*)>(OPXY_STOCK(8d5f06a6))(popup.values[row], matrix);
     set_text(popup.values[row], text);
 }
 }
@@ -65,19 +65,19 @@ void sdk_input_monitor_frame(u32 painted, u32 selected) {
     if (painted != 63) return;
     if (!constructed) {
         // Page zero does not register or replace stock's send screen.
-        stock<void(Popup*,u32,const char*)>(0x8d520844)(&popup, 0, "fx_send.svg");
+        stock<void(Popup*,u32,const char*)>(OPXY_STOCK(8d520844))(&popup, 0, "fx_send.svg");
         constructed = true;
     }
-    if (!popup.svg) stock<void(Popup*)>(0x8d520ce0)(&popup);
+    if (!popup.svg) stock<void(Popup*)>(OPXY_STOCK(8d520ce0))(&popup);
     if (!popup.svg) { visible = false; return; }
-    if (!bound) { stock<void(Popup*)>(0x8d53b04c)(&popup); bound = true; }
-    if (!visible) { stock<void(Popup*)>(0x8d53adc4)(&popup); visible = true; }
+    if (!bound) { stock<void(Popup*)>(OPXY_STOCK(8d53b04c))(&popup); bound = true; }
+    if (!visible) { stock<void(Popup*)>(OPXY_STOCK(8d53adc4))(&popup); visible = true; }
 
     // Stock updates only this presenter's text and motion and dims the page.
     // Defer its SVG draw until our caption, visibility and centering are set.
     const void* document = popup.svg;
     popup.svg = nullptr;
-    stock<void(Popup*,i32)>(0x8d53ae00)(&popup, 0);
+    stock<void(Popup*,i32)>(OPXY_STOCK(8d53ae00))(&popup, 0);
     popup.svg = document;
     const i32 center = tune ? (tilt || extra ? 0 : -20) : 60;
     for (u32 i = 0; i < 4; ++i) {
@@ -93,7 +93,7 @@ void sdk_input_monitor_frame(u32 painted, u32 selected) {
         i32 matrix[9];
         for (u32 j = 0; j < 9; ++j) matrix[j] = popup.rows[i]->matrix[j];
         matrix[7] = center * 1024 + input_monitor_popup::motion_q10(popup.motion[i]);
-        stock<void(void*,const i32*)>(0x8d5f06a6)(popup.rows[i], matrix);
+        stock<void(void*,const i32*)>(OPXY_STOCK(8d5f06a6))(popup.rows[i], matrix);
     }
     if (tilt) {
         const auto* text = opxy::platform::extensions_monitor_text();
@@ -105,5 +105,5 @@ void sdk_input_monitor_frame(u32 painted, u32 selected) {
             caption(row, sdk_live_input_caption(row, true), sdk_live_input_caption(row, false),
                     row == 3 ? hint : nullptr);
     }
-    stock<void(Popup*,u32)>(0x8d51fe1c)(&popup, 0);
+    stock<void(Popup*,u32)>(OPXY_STOCK(8d51fe1c))(&popup, 0);
 }

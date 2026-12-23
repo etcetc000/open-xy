@@ -36,11 +36,11 @@ namespace opxy { namespace platform { namespace send_fade {
 /// The effect object per track.
 const u32 kObjects = 0x11b01d88;
 /// The requested effect per track.
-const u32 kRequested = 0x84042700;
+OPXY_STOCK_AT(kRequested, 84042700);
 /// The current effect per track.
-const u32 kCurrent = 0x8404cb38;
+OPXY_STOCK_AT(kCurrent, 8404cb38);
 /// The send's Q31 fade gain per track.
-const u32 kGain = 0x8404caf8;
+OPXY_STOCK_AT(kGain, 8404caf8);
 const u32 first_send = 14, /**< Track index of the first send. */ sends = 2; /**< Number of effect sends. */
 /// Gain at the end of the fade-in.
 const i32 full = q31::maximum;

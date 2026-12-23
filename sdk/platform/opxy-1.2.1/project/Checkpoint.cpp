@@ -18,12 +18,16 @@ namespace {
 using extensions::CheckpointCommand;
 /// Select the checkpoint result policy for scene snapshots and single-step undo.
 using extensions::CheckpointResult;
-const u32 kProject = 0x840a0524, /**< Stock address for project in this firmware profile. */
-    kGeneration = 0x840a0538; /**< Stock address for generation in this firmware profile. */
-const u32 kController = 0x860c6adc, /**< Stock address for controller in this firmware profile. */
-    kRecorder = 0x860c072c; /**< Stock address for recorder in this firmware profile. */
+/// Pointer to the active project.
+OPXY_STOCK_AT(kProject, 840a0524);
+/// Project generation used to invalidate stale snapshots.
+OPXY_STOCK_AT(kGeneration, 840a0538);
+/// Controller whose track undo records must be cleared on restore.
+OPXY_STOCK_AT(kController, 860c6adc);
+/// Recorder flags checked before a checkpoint can be taken.
+OPXY_STOCK_AT(kRecorder, 860c072c);
 /// Stock address for sample manager in this firmware profile.
-const u32 kSampleManager = 0x84048894;
+OPXY_STOCK_AT(kSampleManager, 84048894);
 const u32 kPatternBytes = 0x53f4, /**< Storage occupied by one stock pattern. */
     kTrackBytes = 0x53f44, /**< Storage occupied by one stock track. */
     kPatternsOffset = 0xd7c; /**< Profile layout value for patterns offset in scene snapshots and single-step undo. */
@@ -128,7 +132,7 @@ u32 scene_address(u32 project) { return project + kSceneOffset + byte(project + 
 void release(Snapshot& s) {
     const u32 manager = word(kSampleManager);
     for (u32 i = 0; i < s.pin_count; ++i)
-        stock<void(u32, u32)>(0x8d509df8)(manager, s.pins[i]);
+        stock<void(u32, u32)>(OPXY_STOCK(8d509df8))(manager, s.pins[i]);
     s.pin_count = 0;
     s.valid = false;
 }
@@ -141,14 +145,14 @@ bool pin(Snapshot& s, const char* path) {
     u32 length = 0;
     while (length < 96 && path[length]) ++length;
     if (length == 96 || !word(kSampleManager)) return false;
-    const u32 key = stock<u32(const char*)>(0x8d4e813a)(path);
+    const u32 key = stock<u32(const char*)>(OPXY_STOCK(8d4e813a))(path);
     for (u32 i = 0; i < s.pin_count; ++i) if (s.pins[i] == key) return true;
     if (s.pin_count == kPins) return false;
-    const void* object = stock<const void*(u32, u32)>(0x8d509d70)(word(kSampleManager), key);
+    const void* object = stock<const void*(u32, u32)>(OPXY_STOCK(8d509d70))(word(kSampleManager), key);
     if (!object) return false;
     const SampleView sample = stock_sample_view(object);
     if (!sample.data || !sample.frames) {
-        stock<void(u32, u32)>(0x8d509df8)(word(kSampleManager), key);
+        stock<void(u32, u32)>(OPXY_STOCK(8d509df8))(word(kSampleManager), key);
         return false;
     }
     s.pins[s.pin_count++] = key;
@@ -198,7 +202,7 @@ bool add(Snapshot& s, u32 track, u32 index, const Snapshot* baseline) {
     if (!notes::clearable(*reinterpret_cast<const notes::Container*>(data + 0x457c))) return false;
     if (!encode(s, r, reinterpret_cast<const u32*>(data), baseline)) return false;
     const u32 engine = *reinterpret_cast<const u32*>(data + 0x18);
-    if (track < 8 && (stock<u32(u32)>(0x8d5b79c0)(engine) ||
+    if (track < 8 && (stock<u32(u32)>(OPXY_STOCK(8d5b79c0))(engine) ||
                      sample_engine(engine)))
         for (u32 pad = 0; pad < 24; ++pad)
             if (!pin(s, reinterpret_cast<const char*>(data + 0x396c + pad * 128))) return false;
@@ -336,7 +340,7 @@ bool matches_live(const Snapshot& s) {
 /// @brief Restore the selected checkpoint after validating the editing context.
 /// @param s,baseline Read-only snapshot borrowed for this call.
 void apply(const Snapshot& s, const Snapshot* baseline = nullptr) {
-    stock<void(u32)>(0x8d591948)(kController);  // discard stock's stale single-track undo identities
+    stock<void(u32)>(OPXY_STOCK(8d591948))(kController);  // discard stock's stale single-track undo identities
     for (u32 i = 0; i < s.count; ++i) {
         const Record& r = s.records[i];
         const u32 target = block(s.project, r.ref.track, r.ref.index);
@@ -350,13 +354,13 @@ void apply(const Snapshot& s, const Snapshot* baseline = nullptr) {
     copy(at<void>(s.project + 0xc), s.links, sizeof s.links);
     // Stock's scene paste validates the assignments, marks the project dirty
     // and advances its edit revision, without touching transport or the clipboard.
-    stock<void(const void*)>(0x8d585b90)(s.scene_data);
+    stock<void(const void*)>(OPXY_STOCK(8d585b90))(s.scene_data);
     if (support().load) support().load(extra(s), s.extra_bytes);
     for (u32 t = 0; t < kTracks; ++t) {
-        stock<void(u32)>(0x8d587668)(t);
+        stock<void(u32)>(OPXY_STOCK(8d587668))(t);
         // The same refresh stock uses after pasting a pattern: publish sound,
         // sample assignments and sequencer iterators at the current clock time.
-        stock<void(u32, u32)>(0x8d597730)(kController, t);
+        stock<void(u32, u32)>(OPXY_STOCK(8d597730))(kController, t);
     }
 }
 }

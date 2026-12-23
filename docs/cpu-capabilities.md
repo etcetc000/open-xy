@@ -456,7 +456,7 @@ SDK code names an address in either block through link-time data symbols
 (`sdk/platform/opxy-1.2.1/runtime/Stock.hpp`; the firmware profile's `data_symbols`): every
 link defines them, at stock's address, or at the moved one in a link with `fast_memory`. So
 the same objects serve both, and the builder places them per selection as `sdk.py build`
-does. Only the deprecated `idle` send hook keeps stock's literal addresses, so a build refuses
+does. Only the deprecated `idle` send hook keeps stock's addresses (their stock symbols), so a build refuses
 `idle` together with `fast_memory`.
 
 Off: every one of the 193 sites keeps stock's bytes, no fill record is added, the data
@@ -496,7 +496,7 @@ the cache gains nothing and pays only that memory.
 
 What it risks, bluntly: any reference to a moved address the audit missed reads or writes
 the old, unused range (the scan found none in stock; SDK source is checked for literal
-addresses in the blocks, a heuristic for the forms its docstring lists); a later stock patch
+addresses and stock symbols in the blocks, a heuristic for the forms its docstring lists); a later stock patch
 site inside a moved instruction conflicts (the profile check refuses overlaps); and the
 static proof of free memory above. A mistake shows only on a device: a wrong mix or a halt.
 

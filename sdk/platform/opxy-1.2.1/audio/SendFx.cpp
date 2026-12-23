@@ -70,31 +70,31 @@ using namespace opxy;
 using namespace opxy::platform;
 
 /// (engine, track, bus).
-const u32 kProcessSend = 0x8d50f594;
+OPXY_STOCK_AT(kProcessSend, 8d50f594);
 /// Telemetry (id, value).
-const u32 kPublish = 0x8d4d666a;
+OPXY_STOCK_AT(kPublish, 8d4d666a);
 /// Effect object per track.
 const u32 kObjects = 0x11b01d88;
 /// Requested effect type per track.
-const u32 kRequested = 0x84042700;
+OPXY_STOCK_AT(kRequested, 84042700);
 /// Current effect type per track.
-const u32 kCurrent = 0x8404cb38;
+OPXY_STOCK_AT(kCurrent, 8404cb38);
 /// Q31 fade gain per track.
-const u32 kGain = 0x8404caf8;
+OPXY_STOCK_AT(kGain, 8404caf8);
 /// Post filter flag byte per track.
 const u32 kFilterFlags = 0x11b01dc8;
 /// Scratch: the effect's left output.
-const u32 kLeft = 0x84ca9f40;
+OPXY_STOCK_AT(kLeft, 84ca9f40);
 /// And right.
-const u32 kRight = 0x84caa040;
+OPXY_STOCK_AT(kRight, 84caa040);
 /// The audio side's track words.
-const u32 kTrackWords = 0x84eab39c;
+OPXY_STOCK_AT(kTrackWords, 84eab39c);
 /// Byte distance between adjacent stock track objects.
 const u32 kTrackStride = 0xe8;
 /// Two words: BPM, and the delay's tempo.
-const u32 kTempo = 0x84c69824;
+OPXY_STOCK_AT(kTempo, 84c69824);
 /// Two bytes.
-const u32 kPlaying = 0x860c9b39;
+OPXY_STOCK_AT(kPlaying, 860c9b39);
 /// Profile constant for first send in the two effect sends.
 const u32 kFirstSend = 14;
 /// Profile constant for sends in the two effect sends.

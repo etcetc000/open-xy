@@ -31,7 +31,7 @@ const DrumlinePage& page_of() { return *sdk_drumline_page_extension(); }
 /// @brief Track object during the optional second Drumline page.
 /// @param track Zero-based stock track index.
 /// @return Track object in the representation used by the optional second Drumline page.
-u32 track_object(u32 track) { return stock<u32(u32)>(0x8d587708)(track); }
+u32 track_object(u32 track) { return stock<u32(u32)>(OPXY_STOCK(8d587708))(track); }
 /// @brief A track's pad record in slot 0..23 (8d58926c finds slot key of a Drumline track).
 /// @param track Zero-based stock track index.
 /// @param slot Slot within the owning table.
@@ -148,8 +148,8 @@ bool edit(u32 track, u32 key, u32 control, const u32* event) {
         choices.choice[control] = static_cast<u8>(next);
     }
     *word = drumline_word(page, drumline_pack(page, choices));
-    stock<void()>(0x8d585ee8)();
-    stock<void(u32)>(0x8d4d5f18)(key);
+    stock<void()>(OPXY_STOCK(8d585ee8))();
+    stock<void(u32)>(OPXY_STOCK(8d4d5f18))(key);
     return true;
 }
 

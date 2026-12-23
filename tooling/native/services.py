@@ -1,5 +1,6 @@
 """Open-XY native / services."""
 from pathlib import Path
+import re
 from .. import audio_telemetry, data_moves, extensions, rom_float, track_stage
 from ..adapters import (
     kit_controls, kit_tone_pitch, pad_mix, played_pad, player_buttons, player_global_state,
@@ -13,7 +14,7 @@ from ..machines import site_features
 from ..startup import LOCK_CALLS, PLAYER_CALLS
 from .settings import collection_inputs, extensions_of, linked_extensions
 from .units import (
-    LATE_BLOCKS, LATE_BLOCKS_USER, PROJECT_EXTRAS_DEFINE, PROJECT_SIZES_DEFINE, UNIT_SERVICES, plan
+    LATE_BLOCKS, LATE_BLOCKS_USER, PROJECT_EXTRAS_DEFINE, PROJECT_SIZES_DEFINE, SDK_UNITS, UNIT_SERVICES, plan
 )
 
 
@@ -127,6 +128,33 @@ def data_symbols(profile, services):
     every link, at stock's address, or where the fast_memory capability moves its blocks when `services` has it
     (tooling/data_moves.py symbols, builder/core.mjs dataSymbols). An object naming one is the same in every build."""
     return data_moves.symbols(profile, services)
+
+
+# The link-time symbols SDK code names stock addresses in SDRAM through (runtime/StockSymbol.hpp OPXY_STOCK):
+# stock_<the address, eight lowercase hex digits>.
+STOCK_SYMBOL = re.compile(r'stock_([0-9a-f]{8})')
+
+
+def stock_imports(name, step, symbols, extensions=()):
+    """Check each object before combining imports. A trusted reference cannot authorize another object."""
+    imports = {symbol for symbol in symbols if STOCK_SYMBOL.fullmatch(symbol)}
+    if imports:
+        platform = name.startswith('sdk/') and step in SDK_UNITS
+        adapter = step in ('voice', 'display', 'screen', 'registration', 'control', 'fx_object',
+                           'sample_voice', 'player_object')
+        # generate_processor_panel compiles the SDK display adapter into the extension's object.
+        panel = any(e.master_processor is not None and step == 'extension:' + e.id and
+                    name == f'sdk/extension_{e.id}.o' for e in extensions)
+        require(platform or adapter or panel, f'{name}: stock symbols are private to platform code and generated adapters')
+        for symbol in sorted(imports):
+            require(0x84000000 <= int(symbol[6:], 16) < 0x90000000, f'{name}: {symbol} outside stock SDRAM')
+    return imports
+
+
+def stock_symbols(names, place=lambda address: address):
+    """Each stock symbol among `names` (what a link's objects import), defined at its stock address, or where
+    `place` puts that address (builder/core.mjs stockSymbols)."""
+    return {name: place(int(m.group(1), 16)) for name in sorted(names) if (m := STOCK_SYMBOL.fullmatch(name))}
 
 
 def number_suffixes(kind, own_screen=False):

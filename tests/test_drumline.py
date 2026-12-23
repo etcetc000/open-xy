@@ -138,7 +138,7 @@ class Drumline(unittest.TestCase):
         body = body[:body.index('.size')]
         self.assertIn('    P0 = [P1];\n', body)
         self.assertIn('    R0 = P1;\n    R3 = [SP++];\n    ASTAT = [SP++];\n    RTS;\n', body)
-        self.assertIn('R3.H = 0x8404; R3.L = 0xce3c;', body)
+        self.assertIn('R3.H = stock_8404ce3c; R3.L = stock_8404ce3c;', body)
         self.assertTrue(body.startswith('sdk_dbox_render_select:\n    [--SP] = ASTAT;\n    [--SP] = R3;\n'))
         # ... and R0 = B[P4 + 0xb4] (Z) after the C++ (a0e4 b400).
         body = stubs[stubs.index('sdk_drumline_page_hook:\n'):]

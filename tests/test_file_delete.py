@@ -38,7 +38,8 @@ class CardDelete(unittest.TestCase):
                                   'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             stock = stock.replace('reinterpret_cast<T*>(address)', 'reinterpret_cast<T*>(host_stock_address(address))')
             (folder / 'Stock.hpp').write_text(stock, encoding='utf-8')
-            copy_unit(folder, 'FileDelete.hpp')
+            for name in ('FileDelete.hpp', 'StockSymbol.hpp'):
+                copy_unit(folder, name)
             binary = folder / ('delete.exe' if os.name == 'nt' else 'delete')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
             result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),

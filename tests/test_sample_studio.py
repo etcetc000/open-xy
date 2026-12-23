@@ -86,7 +86,7 @@ class Sites(unittest.TestCase):
             replayed = ''.join(re.findall(r'[0-9a-f]{4}', comment.rsplit('(', 1)[1].split(')')[0].replace(' ', '')))
             self.assertEqual(replayed, before, stub)
             target = int(address, 16) + 8
-            self.assertIn(f'P0.H = 0x{target >> 16:04x}; P0.L = 0x{target & 0xffff:04x};', body)
+            self.assertIn(f'P0.H = stock_{target:08x}; P0.L = stock_{target:08x};', body)
             self.assertIn('JUMP (P0);', body)
 
     def test_each_entry_hands_the_editor_its_input_and_falls_back_to_stock(self):
@@ -153,8 +153,8 @@ class Sites(unittest.TestCase):
         audio = AUDIO.read_text()
         self.assertIn('const u32 kFirstId = 146, kChannels = 15;', audio)
         receiver = re.search(r'void sdk_master_receive\(u32 base, u32 id, i32 value\) \{(.*?)\n\}', audio, re.S).group(1)
-        self.assertEqual(receiver.count('0x8d50eb8c'), 1)   # stock's setter has no bounds check
-        self.assertLess(receiver.index('id >= kFirstId && id < kFirstId + kChannels'), receiver.index('0x8d50eb8c'))
+        self.assertEqual(receiver.count('8d50eb8c'), 1)   # stock's setter has no bounds check
+        self.assertLess(receiver.index('id >= kFirstId && id < kFirstId + kChannels'), receiver.index('8d50eb8c'))
         self.assertIn('p->receive(id - kFirstId, value);', receiver)
         master = re.search(r'void sdk_master_process\(void\* object, i32\* left, i32\* right\) \{(.*?)\n\}', audio, re.S).group(1)
         self.assertLess(master.index('0x11a02c10'), master.index('p->master(left, right)'))   # stock's EQ first
@@ -171,7 +171,7 @@ class Sites(unittest.TestCase):
         self.assertLess(receive.index('if (sdk_studio_receive(id, value)) return;'), receive.index('sdk_processor_receive(base, id, value)'))
         self.assertIn('kStockSet', receive)
         self.assertIn('0x11a02c10', shared)
-        self.assertIn('0x8d50eb8c', shared)
+        self.assertIn('8d50eb8c', shared)
         audio, processor = AUDIO.read_text(), (PLATFORM / 'extension/MasterFilterStock.cpp').read_text()
         for text, names in ((audio, ('sdk_studio_master', 'sdk_studio_receive')),
                             (processor, ('sdk_processor_receive', 'sdk_processor_process'))):
@@ -234,7 +234,7 @@ class Sites(unittest.TestCase):
         for name, (low, high) in ranges.items():
             self.assertTrue(0 <= low <= high <= 255, name)
         # the editor's channels reach the player at the same base, both ways
-        self.assertIn('stock<void(u32, i32)>(0x8d4dc84c)(%d + channel, value);' % first, HOST.read_text())
+        self.assertIn('stock<void(u32, i32)>(OPXY_STOCK(8d4dc84c))(%d + channel, value);' % first, HOST.read_text())
         self.assertIn('if (channel < %d)' % count, HOST.read_text())
 
     def test_the_player_reaches_the_mixer_through_its_service(self):

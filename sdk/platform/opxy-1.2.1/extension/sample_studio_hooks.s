@@ -23,7 +23,7 @@ sdk_sample_studio_stock_press:
     P1 = R0;
     LINK 0;
     [--SP] = (R7:6, P5:5);
-    P0.H = 0x8c0a; P0.L = 0x3312;
+    P0.H = stock_8c0a3312; P0.L = stock_8c0a3312;
     JUMP (P0);
 .size sdk_sample_studio_stock_press, .-sdk_sample_studio_stock_press
 
@@ -35,7 +35,7 @@ sdk_sample_studio_stock_shift_press:
     LINK 0;
     [--SP] = (R7:6, P5:4);
     SP += -12;
-    P0.H = 0x8c0a; P0.L = 0x2bec;
+    P0.H = stock_8c0a2bec; P0.L = stock_8c0a2bec;
     JUMP (P0);
 .size sdk_sample_studio_stock_shift_press, .-sdk_sample_studio_stock_shift_press
 
@@ -47,7 +47,7 @@ sdk_sample_studio_stock_release:
     LINK 0x1c;
     R0 = 0x37 (X);
     [--SP] = (R7:6);
-    P0.H = 0x8c0a; P0.L = 0x2d70;
+    P0.H = stock_8c0a2d70; P0.L = stock_8c0a2d70;
     JUMP (P0);
 .size sdk_sample_studio_stock_release, .-sdk_sample_studio_stock_release
 
@@ -59,7 +59,7 @@ sdk_sample_studio_stock_turn:
     LINK 0;
     [--SP] = (R7:4);
     R0 += 0x10;
-    P0.H = 0x8c0a; P0.L = 0x24d8;
+    P0.H = stock_8c0a24d8; P0.L = stock_8c0a24d8;
     JUMP (P0);
 .size sdk_sample_studio_stock_turn, .-sdk_sample_studio_stock_turn
 
@@ -71,6 +71,6 @@ sdk_sample_studio_stock_frame:
     LINK 0x38;
     [--SP] = (R7:4, P5:3);
     SP += -0x14;
-    P0.H = 0x8d55; P0.L = 0x3424;
+    P0.H = stock_8d553424; P0.L = stock_8d553424;
     JUMP (P0);
 .size sdk_sample_studio_stock_frame, .-sdk_sample_studio_stock_frame

@@ -129,7 +129,7 @@ typedef void File;
 /// @param mode Encoding or operating mode.
 /// @return Pointer into the storage used for project companion serialization.
 File* file_open(const char* path, const char* mode) {
-    return stock<File*(const char*, const char*)>(0x8fed0348)(path, mode);
+    return stock<File*(const char*, const char*)>(OPXY_STOCK(8fed0348))(path, mode);
 }
 /// @brief Read a bounded range through the stock file service.
 /// @param data Storage valid for the current call.
@@ -138,7 +138,7 @@ File* file_open(const char* path, const char* mode) {
 /// @param file Live file used by project companion serialization.
 /// @return Whole elements transferred before EOF or an error.
 u32 file_read(void* data, u32 size, u32 count, File* file) {
-    return stock<u32(void*, u32, u32, File*)>(0x8fed05bc)(data, size, count, file);
+    return stock<u32(void*, u32, u32, File*)>(OPXY_STOCK(8fed05bc))(data, size, count, file);
 }
 /// @brief Write a bounded range and propagate a short transfer.
 /// @param data Storage valid for the current call.
@@ -147,22 +147,22 @@ u32 file_read(void* data, u32 size, u32 count, File* file) {
 /// @param file Live file used by project companion serialization.
 /// @return Whole elements transferred before EOF or an error.
 u32 file_write(const void* data, u32 size, u32 count, File* file) {
-    return stock<u32(const void*, u32, u32, File*)>(0x8fed0780)(data, size, count, file);
+    return stock<u32(const void*, u32, u32, File*)>(OPXY_STOCK(8fed0780))(data, size, count, file);
 }
 /// @brief Release the file handle after the last operation.
 /// @param file Live file used by project companion serialization.
-void file_close(File* file) { stock<int(File*)>(0x8fed00ae)(file); }
+void file_close(File* file) { stock<int(File*)>(OPXY_STOCK(8fed00ae))(file); }
 /// @brief Save the current record for project companion serialization.
 /// @param project Current project binding, invalidated on project change.
 /// @param path Storage path valid for this operation.
 /// @return Status returned by the stock project operation.
-u32 save(void* project, const char* path) { return stock<u32(void*, const char*)>(0x8d599074)(project, path); }
+u32 save(void* project, const char* path) { return stock<u32(void*, const char*)>(OPXY_STOCK(8d599074))(project, path); }
 /// @brief Resolve deserialize for project companion serialization.
 /// @param project Current project binding, invalidated on project change.
 /// @param path Storage path valid for this operation.
 /// @return Status returned by the stock project operation.
 u32 deserialize(void* project, const char* path) {
-    return stock<u32(void*, const char*)>(0x8d599b10)(project, path);
+    return stock<u32(void*, const char*)>(OPXY_STOCK(8d599b10))(project, path);
 }
 
 /// Fixed buffer size in bytes, including termination where required.
@@ -1723,11 +1723,11 @@ void sdk_project_notice_frame() {
     const char* text = notice;
     if (!text) return;
     // Stock's popup is showing (its save's "saved", say): this one waits, so neither hides the other.
-    if (stock<int()>(0x8d5492b0)() && ++notice_wait < kNoticeWait) return;
+    if (stock<int()>(OPXY_STOCK(8d5492b0))() && ++notice_wait < kNoticeWait) return;
     notice = nullptr;
     notice_wait = 0;
     // As ExtensionStock.cpp extension_notify; the fourth argument is the seconds as binary32, 2.0.
-    stock<void(const char*, u32, u32, u32)>(0x8d549168)(text, 1, 0, 0x40000000u);
+    stock<void(const char*, u32, u32, u32)>(OPXY_STOCK(8d549168))(text, 1, 0, 0x40000000u);
 }
 
 // Stock's deserialize, then the companion's numbers and step locks. The project is the inactive buffer,

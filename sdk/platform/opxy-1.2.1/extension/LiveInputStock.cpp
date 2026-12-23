@@ -39,7 +39,7 @@ void sdk_live_input_rendered(opxy::u32 source_word) {
     if (source != previous) sdk_live_input_reset();
     previous = source;
     rendered = true;
-    const opxy::u32 token = opxy::platform::word(0x84eab39c + (track * words + slot) * 4);
+    const opxy::u32 token = opxy::platform::word(OPXY_STOCK(84eab39c) + (track * words + slot) * 4);
     if (tagged(token)) settings = token;
     const auto* controls = sdk_live_input_controls();
     if (controls) sdk_live_input_prepare(parameters(*controls, settings));

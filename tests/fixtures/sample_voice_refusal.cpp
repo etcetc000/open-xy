@@ -5,7 +5,8 @@
 #include <opxy/types.hpp>
 #include <cstdio>
 #include <cstring>
-namespace opxy { namespace platform { const __UINTPTR_TYPE__ kVoiceDefaultMethod = 0x8d5051c4u; } }
+#include "../../sdk/platform/opxy-1.2.1/runtime/StockSymbol.hpp"
+namespace opxy { namespace platform { OPXY_STOCK_AT(kVoiceDefaultMethod, 8d5051c4); } }
 namespace wide {
 #include "refusal_wide.inc"
 }

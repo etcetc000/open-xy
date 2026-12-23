@@ -1233,6 +1233,34 @@ export function dataSymbols(profile, services) {
     return [name, m ? address - Number(m.address) + Number(m.to) : address];
   }));
 }
+// Match tooling.native.services.stock_imports. Check each input before combining its imports.
+const stockAdapters = new Set(['voice.o', 'display.o', 'screen.o', 'registration.o', 'control.o',
+  'fx_object.o', 'sample_voice.o', 'player_object.o']);
+const stockSymbol = /^stock_[0-9a-f]{8}$/;
+export function stockImports(object, extensions = []) {
+  const imports = [];
+  for (const symbol of object.symbols) {
+    if (!symbol.binding || symbol.section || !stockSymbol.test(symbol.name)) continue;
+    const platform = object.owner === null && object.name.startsWith('sdk/') &&
+      object.extension === undefined && !object.runtime && !object.moduleUsers;
+    const [owner, file, extra] = object.name.split('/');
+    const adapter = owner === object.owner && extra === undefined && stockAdapters.has(file);
+    // generate_processor_panel puts the SDK display adapter inside the declared processor's object.
+    const panel = object.extension !== undefined && object.owner === null &&
+      object.name === 'sdk/extension_' + object.extension + '.o' &&
+      extensions.some(e => e.id === object.extension && processorOf(e));
+    check(platform || adapter || panel, object.name + ': stock symbols are private to platform code and generated adapters');
+    const address = parseInt(symbol.name.slice(6), 16);
+    check(address >= 0x84000000 && address < 0x90000000, object.name + ': ' + symbol.name + ' outside stock SDRAM');
+    imports.push(symbol.name);
+  }
+  return imports;
+}
+
+// The stock symbols among `names` (a link's imports; tooling/native/services.py stock_symbols):
+// stock_<eight hex digits>, defined at that stock address, or where `place` puts it.
+export const stockSymbols = (names, place = address => address) => Object.fromEntries([...new Set(names)].sort()
+  .flatMap(name => stockSymbol.test(name) ? [[name, place(parseInt(name.slice(6), 16))]] : []));
 // The loader zero-fill records a build's data moves add after its module (tooling.data_moves.build_fills).
 const dataFills = (profile, services) => (profile.data_moves ?? []).filter(m => services.has(m.service));
 
@@ -1652,6 +1680,7 @@ export function linkModule(kit, selection, layout = null, extensionIds = [], set
     objects.push({name:RECORDS_OBJECT, owner:null, elf:records, ...readObject(records)});
   }
   objects.push(...selectRuntime(objects, kit.objects.filter(o => o.runtime), definitions));
+  Object.assign(definitions, stockSymbols(objects.flatMap(o => stockImports(o, kit.extensions))));
   // hot_code at 1: the code each block's audio runs first, as sdk.py build's placed link puts it.
   const base = kit.profile.module_base;
   const hotEnabled = hotCodeOn(services, switched);

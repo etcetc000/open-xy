@@ -15,6 +15,18 @@ addresses live beside the code that uses them: the adapter templates in
 [`stock_tables.py`](../tooling/stock_tables.py) and
 [`firmware.py`](../tooling/firmware.py). This page says what they mean.
 
+Only platform units and SDK-generated adapters can import stock symbols.
+Both linkers check each object's imports before they combine references. A
+machine or extension cannot obtain access through another unit in the build.
+
+Compiled code names a stock address in SDRAM (`84000000` and up) by the link-time symbol
+`stock_<eight hex digits>` (`OPXY_STOCK(8d4d2910)` in C++, `stock_8d4d2910` in assembly,
+[`StockSymbol.hpp`](../sdk/platform/opxy-1.2.1/runtime/StockSymbol.hpp)), never by a number
+(`tests/test_stock_symbols.py`). Both linkers define each symbol a link imports at its
+address (`tooling/native/services.py` `stock_symbols`, `builder/core.mjs` `stockSymbols`);
+either takes a function that places an address elsewhere. Code calls a stock function through
+a register, as before. L1 and L2 addresses, the boot ROM and registers stay numbers.
+
 ## What a build changes
 
 The input is decrypted stock `os.ldr` 1.2.1
@@ -1754,9 +1766,9 @@ SDK code names an address in either block only through the data symbols: in
 C++ the arrays `Stock.hpp` declares (the engine, its dry words and tempo,
 the two send buses), in assembly the two blocks' own symbols plus an offset
 (`stock_mix_buses + 0xb9c` for the tape bus), in every build. Only the deprecated
-idle send hook keeps stock's literal addresses, so a build refuses idle together
+idle send hook keeps stock's addresses (their stock symbols), so a build refuses idle together
 with the capability ([fast_memory](cpu-capabilities.md#fast_memory)).
-`data_moves.raw_references` finds any other literal in a block's range in `sdk/`
+`data_moves.raw_references` finds any other literal or stock symbol in a block's range in `sdk/`
 and `tests/test_data_moves.py` requires there are none; that scan is a heuristic
 for the literal forms its docstring lists, not a proof.
 

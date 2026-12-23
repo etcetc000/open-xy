@@ -59,7 +59,7 @@ const u32 kActivePath = 0x0801f424;
 /// Stock address for worker busy in this firmware profile.
 const u32 kWorkerBusy = 0x0801f404;         // byte
 /// (track, key, ...) initializes a new pad region.
-const u32 kInitializeRegion = 0x8d589b8c;
+OPXY_STOCK_AT(kInitializeRegion, 8d589b8c);
 /// The recorder's rate; assumed without verified header metadata.
 const u32 kStockRate = 44100;
 /// @brief Check the owned condition for assigning samples to drum keys.
@@ -124,12 +124,12 @@ u32 assign_owned(u32 track, u32 key, u32 frames, u32 last, u32 rate, const u32* 
 /// @param reader Bounded source for the encoded payload.
 /// @return Length of the assigned audio in sample frames.
 u32 sdk_sample_assignment_frames(u32 reader) {
-    const u32 frames = stock<u32(u32)>(0x8d4fd436)(reader);
+    const u32 frames = stock<u32(u32)>(OPXY_STOCK(8d4fd436))(reader);
     hint.valid = 0;
     barrier();
     const u32 track = word(kJob + 4), key = word(kJob), generation = word(kJob + 12);
     if (!owned(track)) return frames;
-    hint.rate = stock<u32(u32)>(0x8d4fd41c)(reader);
+    hint.rate = stock<u32(u32)>(OPXY_STOCK(8d4fd41c))(reader);
     hint.track = track;
     hint.key = key;
     hint.generation = generation;

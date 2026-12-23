@@ -512,7 +512,7 @@ class Profile(unittest.TestCase):
         # Stock's work (the transport's handler, else stock's routine: sdk_telemetry_tick falls back to kit_absent)
         # first, then the loader's tick.
         self.assertLess(body.index('CALL (P1);'), body.index('CALL sdk_l2_tick;'))
-        self.assertIn('P1.L = 0x6a10;', body)
+        self.assertIn('P1.L = stock_8d4d6a10;', body)
         from tooling import native
         self.assertEqual(native.service_fallbacks({'l2_loader'})['telemetry'], {'sdk_telemetry_tick': 'kit_absent'})
         self.assertNotIn('telemetry', native.service_fallbacks(set()))
@@ -530,8 +530,8 @@ class Profile(unittest.TestCase):
         self.assertEqual(int(hook['address'], 16) + 2 * offset, 0x8d50e81c)
         source = (PLATFORM / 'runtime/l2_loader_hooks.s').read_text(encoding='utf-8')
         body = source[source.index('sdk_l2_note_hook:'):]
-        self.assertIn('P1.L = 0xe81c;', body)
-        self.assertIn('P1.H = 0x8d50;', body)
+        self.assertIn('P1.L = stock_8d50e81c;', body)
+        self.assertIn('P1.H = stock_8d50e81c;', body)
         loader = (PLATFORM / 'runtime/L2Loader.cpp').read_text(encoding='utf-8')
         self.assertIn('if (post && !skipped) { sdk_l2_state.pending = 0; post = false; }', loader)
         self.assertIn('if (gui && from != kBenchmarkCall) return;', loader)
@@ -988,10 +988,11 @@ def run_simulator(out=None):
             return r.stdout + r.stderr
 
         for source, obj in ((SIM / 'probe.cpp', 'probe'), (PLATFORM / 'runtime/L2Loader.cpp', 'loader')):
-            run([compiler, *flags, *platform_files.FLAGS, '-S', source, '-o', obj + '.gs'])
+            run([compiler, *flags, *platform_files.FLAGS, f'-I{ROOT / "sdk/include"}', '-S', source, '-o', obj + '.gs'])
             run([tool('as'), '-mcpu=bf707', obj + '.gs', '-o', obj + '.o'])
         run([tool('as'), '-mcpu=bf707', SIM / 'blobs.s', '-o', 'blobs.o'])
         (folder / 'native.ld').write_text(
+            test_floor_hooks.stock_definitions(folder, ('probe.o', 'loader.o', 'blobs.o')) +
             f'OUTPUT_ARCH(bfin)\nENTRY(sim_probe)\nSECTIONS {{ .text {MODULE:#x} : {{ *(.text.sim_probe) *(.text*) }} '
             '.rodata : { *(.rodata*) } .data : { *(.data*) } .bss : { __sim_bss_start = .; *(.bss*) *(COMMON) '
             '. = ALIGN(4); __sim_bss_end = .; } /DISCARD/ : { *(.comment .note* .eh_frame*) } }\n')
