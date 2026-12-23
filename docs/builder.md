@@ -616,11 +616,14 @@ The export checks that:
   official machine). The check compares links
   against GNU ld, including symbols and BSS for choices that fit, and capacity
   rejection for choices that exceed the selected memory layout, in both memory
-  layouts. The linked machines are linked with every extension choice. Every
-  other selection is linked with no extension, each extension alone and each
-  largest choice.
-  A unit capability's other value is checked with its extension alone and with
-  the largest extension choice that holds it. Links run one per CPU at once (by
+  layouts. Each machine runs alone and with each set of extensions that cannot
+  accept another extension without a conflict. Sample engines also run with
+  Sample Studio alone. The native machine set tests each extension alone, no
+  extensions and each maximal set, with fresh numbering and the saved layout.
+  It also tests older capability settings for recovery.
+  Set `OPXY_ALL_EXTENSIONS=1` to test every compatible extension combination
+  on the native set and each extension and recovery setting on each machine.
+  `OPXY_ALL_SELECTIONS=1` includes these extra checks. Links run one per CPU at once (by
   default at most 16) and firmware checks in at most 8 workers, since each holds
   the whole kit. `OPXY_RELEASE_JOBS` sets the link count as given and the
   firmware workers up to 8. With `OPXY_LINK_CHECK_CACHE` naming a folder, a
