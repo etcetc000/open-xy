@@ -251,7 +251,11 @@ const u32 kNoteSource = 1;
 /// Experimental source tag for scheduled sustained notes. Match it on release.
 const u32 kSustainSource = 0x2a;
 /// A routed key waits for input release. Both scheduled modes have a deadline.
-enum class Gate : u8 { timed, routed, sustained };
+enum class Gate : u8 {
+    timed,     ///< Ordinary preview gate with a scheduled release.
+    routed,    ///< Live key released by an input event.
+    sustained  ///< Live gate released by the scheduler.
+};
 // Stock's table of sounding notes holds 50, shared with the keyboard and the
 // sequencer; its count is at controller + 0x3048. SDK notes start only while
 // it holds fewer than 32, so the keyboard and sequencer always keep 18.
