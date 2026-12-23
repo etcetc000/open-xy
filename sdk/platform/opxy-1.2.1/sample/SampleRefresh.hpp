@@ -1,6 +1,6 @@
 /// @file
 #pragma once
-#include "Barrier.hpp"
+#include "../runtime/Barrier.hpp"
 #include "SampleMachines.hpp"
 
 namespace opxy { namespace platform {
