@@ -22,6 +22,11 @@ const pages = ['index.html', 'install.html', 'machines.html'];
 const browserFiles = [...pages, 'landing.mjs', 'landing.css', 'showcase.mjs', 'machine-player.mjs', 'device.mjs', 'machines.mjs', 'cards.mjs', 'pagination.mjs', 'preview-dialog.mjs', 'entry.mjs', 'style.css', 'app.mjs', 'graphics-configuration.mjs', 'machine-snapshots.mjs', 'graphics-dialog.mjs', 'core.mjs', 'browser.mjs', 'wizard.mjs', 'ferret.mjs', 'mtp.mjs', 'visuals.mjs', 'audition.mjs', 'site-bundle.mjs', 'hot_code.mjs'];
 // Vite's /@fs/ URLs: C:/x becomes /@fs/C:/x and /x becomes /@fs/x.
 const fsUrl = path => posix.join('/@fs/', normalizePath(path));
+// The site's icon (builder/favicon.ico), written into each page's <!-- icon --> as a data
+// URI, as the installer export does (tooling/browser_kit.py): the pages'
+// Content-Security-Policy admits only data: and blob: images, and the server serves
+// no file beyond its allowlist.
+const icon = `<link rel="icon" href="data:image/x-icon;base64,${readFileSync(resolve(browserRoot, 'favicon.ico')).toString('base64')}">`;
 const fsFile = url => { const path = url.slice(5); return /^[A-Za-z]:\//.test(path) ? path : '/' + path; };
 // Every key the kit export writes (builder/core.mjs KIT_JSON_KEYS, checked against each export by the export tests).
 const kitKeys = new Set(KIT_JSON_KEYS);
@@ -135,6 +140,7 @@ export default defineConfig(async ({command, mode}) => {
           const connect = command === 'serve' ? "'self' ws://127.0.0.1:8918 ws://localhost:8918" : "'self'";
           return html.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/,
             `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' blob: 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src data: blob:; connect-src ${connect}; base-uri 'none'; form-action 'none'">`)
+            .replace('<!-- icon -->', icon)
             .replace('<!-- kit -->','<script id="kit-data" type="application/json"></script>')
             .replace('<!-- app -->','<script type="module" src="/entry.mjs"></script>');
         },
