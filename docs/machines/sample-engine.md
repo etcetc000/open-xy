@@ -292,6 +292,8 @@ visible pad's controls. The SDK does not allocate a second buffer.
   when the result is incomplete or the controls differ.
 
 The file worker retains the sample for each step. Only the displayed pad
-requests work. Leaving the page stops new steps. A change of sample,
+requests work. The GUI continues the last request for up to 3600 frames
+between paints. A new paint updates the settings and progress. Leaving
+the page stops new steps. A change of sample,
 engine or settings can restart the job. A shared file has one analysis per
 engine, even when several pads use it.

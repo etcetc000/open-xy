@@ -7,6 +7,8 @@
 #include "Stock.hpp"
 
 extern "C" {
+/// Advance a pending update for the selected pad.
+void sdk_refresh_idle() __asm__("sdk_refresh_idle");
 /// @brief Service pending sample preparation and assignment notifications.
 void sdk_sample_gui_tick() __asm__("sdk_sample_gui_tick");
 /// @brief Refresh the preparation status while the sample page is visible.
@@ -37,6 +39,7 @@ OPXY_STOCK_AT(kPopupText, 84eb5bc4);
 /// @return Return value preserved from the original frame handler.
 u32 sdk_sample_progress_frame(u32 frame) {
     sdk_sample_gui_tick();
+    sdk_refresh_idle();
     return stock<u32(u32)>(OPXY_STOCK(8d5213f4))(frame);
 }
 /// @brief Only an analysis machine on the selected track, outside the sample browser, may notify.

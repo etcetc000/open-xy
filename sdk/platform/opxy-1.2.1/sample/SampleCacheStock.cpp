@@ -13,6 +13,8 @@
 #include "Stock.hpp"
 
 extern "C" {
+/// Advance a pending update for the selected pad.
+void sdk_refresh_idle() __asm__("sdk_refresh_idle");
 /// @brief Read progress for a validated pad.
 /// @return Stock sample key or zero.
 opxy::u32 sdk_refresh_read(const void*, opxy::u32, opxy::DrumPanel*) __asm__("sdk_refresh_read");
@@ -139,6 +141,17 @@ void sdk_sample_cache_sample_release(u32 key) { stock<void(u32, u32)>(OPXY_STOCK
 namespace {
 /// Single active drum-page update.
 opxy::platform::RefreshJob refresh_job;
+/// GUI-only copy of the last request. No borrowed address survives the paint.
+struct VisibleRequest {
+    u32 key, engine, pad, remaining; ///< Source identity and idle frame limit.
+    opxy::SampleRefresh request; ///< Parameters from the latest paint.
+};
+/// Most recent request from the drum page.
+VisibleRequest visible_request;
+/// Numeric pad index validated on the GUI.
+u32 painted_pad;
+/// Stock instrument controller.
+OPXY_STOCK_AT(kRefreshController, 8400dff8);
 /// Execute one bounded step on the stock file queue.
 void run_refresh(u32) {
     auto& job = refresh_job;
@@ -181,6 +194,7 @@ u32 sdk_refresh_read(const void* raw, u32 engine, opxy::DrumPanel* panel) {
             last_engine = engine;
             ++generation;
         }
+        painted_pad = pad;
         panel->selection = generation;
         refresh_job.read(key, engine, *panel);
         return key;
@@ -192,8 +206,36 @@ u32 sdk_refresh_read(const void* raw, u32 engine, opxy::DrumPanel* panel) {
 /// @param engine Current machine number.
 /// @param request Parameters from the visible drum page.
 void sdk_refresh_submit(u32 key, u32 engine, const opxy::SampleRefresh* request) {
+    visible_request = VisibleRequest{key, engine, painted_pad, request->values[0] ? 3600u : 0u, *request};
     if (refresh_job.submit(key, engine, *request))
         stock<void(u32, u32, void (*)(u32), u32)>(OPXY_STOCK(8d4dd728))(0, 0, &run_refresh, 0);
+}
+
+/// Continue an update between stock paints. Stop on navigation or after 3600 idle frames.
+void sdk_refresh_idle() {
+    using namespace opxy::platform;
+    auto& v = visible_request;
+    if (!v.remaining) return;
+    --v.remaining;
+    const u32 track = selected_track();
+    if (track >= 8 || track != v.pad / 24 || track_engine(track) != v.engine ||
+        !byte(0x08023c48) || word(0x080238bc) != 0 ||
+        *stock<const u32*()>(OPXY_STOCK(8c0944b0))() != kRefreshController) {
+        v.remaining = 0;
+        return;
+    }
+    const void* raw = pad_region(track, drum_edit_key(track));
+    opxy::DrumPanel state{};
+    if (!raw || sdk_refresh_read(raw, v.engine, &state) != v.key || painted_pad != v.pad) {
+        v.remaining = 0;
+        return;
+    }
+    if (refresh_job.busy) return;
+    if (!refresh_job.submit(v.key, v.engine, v.request)) {
+        v.remaining = 0;
+        return;
+    }
+    stock<void(u32, u32, void (*)(u32), u32)>(OPXY_STOCK(8d4dd728))(0, 0, &run_refresh, 0);
 }
 
 // 8d50bc58: eviction found no remaining references. Release the analysis
