@@ -158,3 +158,8 @@ void sdk_live_input_publish() {
     if (previous != value)
         stock<void(u32, u32, u32, i32)>(OPXY_STOCK(8d5acea8))(gui_parameters, track, slot, static_cast<i32>(value));
 }
+
+void opxy::live_input::publishMessage() {
+    const auto* controls = shift_controls();
+    if (controls && controls->message) sdk_live_input_publish();
+}
