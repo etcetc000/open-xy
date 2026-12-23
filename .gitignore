@@ -39,3 +39,6 @@ private/
 *.[lL][dD][rR]
 *.[tT][fF][wW]
 *.[zZ][fF][wW]
+
+# The core group's refactoring plan and its analysis scripts: shared privately, never committed.
+docs/refactoring/

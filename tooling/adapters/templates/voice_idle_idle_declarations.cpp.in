@@ -1,0 +1,3 @@
+// The idle cut's threshold and its registry of machines it asks (IdleCut.cpp).
+opxy::i32 sdk_idle_floor() __asm__("sdk_idle_floor");
+bool sdk_idle_register(const void* methods, int (*settled)(void*)) __asm__("sdk_idle_register");

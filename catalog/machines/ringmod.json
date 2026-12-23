@@ -1,0 +1,13 @@
+{
+  "id": "ringmod",
+  "kind": "effect",
+  "maintainer": "etcetc000",
+  "status": "published",
+  "repository": "https://github.com/etcetc000/open-xy-core-machines",
+  "tag": "v1.1.0",
+  "commit": "32b257d924f65338ac6eb82639647ade90e8ac05",
+  "path": "machines/ringmod",
+  "keywords": [
+    "modulation"
+  ]
+}

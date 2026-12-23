@@ -1,0 +1,734 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Open-XY machine definition, schema 2",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "schema": {
+      "const": 2
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9 _-]{0,63}$"
+    },
+    "description": {
+      "type": "string"
+    },
+    "resources": {
+      "type": "object",
+      "properties": {
+        "ampEnvelope": {
+          "type": "integer"
+        },
+        "bufferBytes": {
+          "type": "integer"
+        },
+        "busShift": {
+          "type": "integer"
+        },
+        "chokeSameKey": {
+          "type": "integer"
+        },
+        "controlUpdates": {
+          "type": "integer"
+        },
+        "deviceIdentity": {
+          "type": "integer"
+        },
+        "display": {
+          "type": "object"
+        },
+        "drumControls": {
+          "type": "integer"
+        },
+        "encoderTurns": {
+          "type": "integer"
+        },
+        "globalState": {
+          "type": "integer"
+        },
+        "lifecycle": {
+          "type": "integer"
+        },
+        "modelCount": {
+          "type": "integer"
+        },
+        "modelEdit": {
+          "type": "integer"
+        },
+        "modelGroups": {
+          "type": "array"
+        },
+        "noteSource": {
+          "type": "integer"
+        },
+        "outputGainDb": {
+          "type": "number"
+        },
+        "outputPeakQ31": {
+          "type": "integer"
+        },
+        "padControls": {
+          "type": "array"
+        },
+        "padMix": {
+          "type": "integer"
+        },
+        "padRandom": {
+          "type": "integer"
+        },
+        "padSettings": {
+          "type": "integer"
+        },
+        "padVolume": {
+          "type": "integer"
+        },
+        "parameterEdit": {
+          "type": "integer"
+        },
+        "patternLoop": {
+          "type": "integer"
+        },
+        "projectState": {
+          "type": "integer"
+        },
+        "projectStateBytes": {
+          "type": "integer"
+        },
+        "releaseCallback": {
+          "type": "integer"
+        },
+        "romFloat": {
+          "type": "integer"
+        },
+        "runAfterReset": {
+          "type": "integer"
+        },
+        "sampleAnalysis": {
+          "type": "integer"
+        },
+        "saveShift": {
+          "type": "integer"
+        },
+        "sharedBytes": {
+          "type": "integer"
+        },
+        "shiftButtons": {
+          "type": "array"
+        },
+        "sliceTiming": {
+          "type": "integer"
+        },
+        "stateExtraBytes": {
+          "type": "integer"
+        },
+        "stereoOutput": {
+          "type": "integer"
+        },
+        "stockShift": {
+          "type": "array"
+        },
+        "tailFrames": {},
+        "tonePitch": {
+          "type": "integer"
+        },
+        "trackControl": {
+          "type": "object",
+          "properties": {
+            "aux": {
+              "anyOf": [
+                {
+                  "const": "externalCv"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      12,
+                      "externalCv"
+                    ]
+                  },
+                  "minItems": 1,
+                  "maxItems": 1
+                }
+              ]
+            }
+          }
+        },
+        "trackEnvelope": {
+          "type": "integer"
+        },
+        "trackInstrument": {
+          "type": "integer"
+        },
+        "trackStage": {
+          "type": "object"
+        },
+        "transport": {
+          "type": "integer"
+        },
+        "voiceAlignment": {
+          "type": "integer"
+        },
+        "voiceBytes": {
+          "type": "integer"
+        },
+        "voiceCapacity": {
+          "type": "integer"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "press": {
+      "enum": [
+        "page",
+        "click"
+      ]
+    },
+    "hidePages": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "envelope",
+          "filter"
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 2
+    },
+    "parameters": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/parameter"
+      },
+      "minItems": 1,
+      "maxItems": 8
+    },
+    "shift": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/parameter"
+      },
+      "minItems": 1,
+      "maxItems": 8
+    },
+    "layout": {
+      "type": "object",
+      "properties": {
+        "pages": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 4
+          },
+          "minItems": 1,
+          "maxItems": 2
+        },
+        "shift": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 4
+          },
+          "minItems": 1,
+          "maxItems": 2
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "models": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/model"
+      },
+      "minItems": 1,
+      "maxItems": 256
+    },
+    "presets": {
+      "type": "object",
+      "maxProperties": 64,
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "savedOrder": {
+      "type": "object",
+      "properties": {
+        "parameters": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 0,
+                "maxItems": 256
+              }
+            ],
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "minItems": 0,
+          "maxItems": 8
+        },
+        "shift": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 0,
+                "maxItems": 256
+              }
+            ],
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "minItems": 0,
+          "maxItems": 8
+        }
+      },
+      "required": [
+        "parameters",
+        "shift"
+      ],
+      "additionalProperties": false
+    },
+    "drumDefaults": {
+      "const": "custom"
+    }
+  },
+  "required": [
+    "schema",
+    "id",
+    "name",
+    "parameters",
+    "presets",
+    "resources"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "parameter": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9 ]{0,7}$"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "mapping": {
+          "$ref": "#/$defs/mapping"
+        },
+        "default": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "description": {
+          "type": "string"
+        },
+        "absent": {
+          "const": true
+        },
+        "slot": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 7
+        },
+        "unit": {
+          "enum": [
+            "none",
+            "hz",
+            "ms",
+            "s",
+            "db",
+            "cents",
+            "semitones",
+            "percent",
+            "ratio",
+            "bpm"
+          ]
+        },
+        "caption": {
+          "enum": [
+            "stock00to99",
+            "value",
+            "valueWithUnit",
+            "enumLabel",
+            "division",
+            "custom"
+          ]
+        },
+        "control": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "steps": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 255
+        },
+        "precision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4
+        },
+        "sign": {
+          "enum": [
+            "auto",
+            "always"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "default",
+        "mapping"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "mapping": {
+                "properties": {
+                  "kind": {
+                    "const": "enum"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "caption": {
+                "enum": [
+                  "enumLabel",
+                  "custom"
+                ]
+              }
+            },
+            "not": {
+              "required": [
+                "steps"
+              ]
+            }
+          },
+          "else": {
+            "properties": {
+              "caption": {
+                "not": {
+                  "const": "enumLabel"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "absent"
+            ]
+          },
+          "then": {
+            "properties": {
+              "label": {
+                "const": ""
+              },
+              "default": {
+                "const": 0
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "label": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9 ]{0,7}$"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "mapping": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "enum"
+            },
+            "labels": {
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9 .:*+_/-]{1,15}$"
+                  },
+                  {
+                    "$ref": "#/$defs/choice"
+                  }
+                ]
+              },
+              "minItems": 2,
+              "maxItems": 256,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "kind",
+            "labels"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "linear"
+            },
+            "minimum": {
+              "type": "number",
+              "minimum": -1000000000.0,
+              "maximum": 1000000000.0
+            },
+            "maximum": {
+              "type": "number",
+              "minimum": -1000000000.0,
+              "maximum": 1000000000.0
+            }
+          },
+          "required": [
+            "kind",
+            "minimum",
+            "maximum"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "exponential"
+            },
+            "minimum": {
+              "type": "number",
+              "minimum": 1e-09,
+              "maximum": 1000000000.0
+            },
+            "maximum": {
+              "type": "number",
+              "minimum": 1e-09,
+              "maximum": 1000000000.0
+            }
+          },
+          "required": [
+            "kind",
+            "minimum",
+            "maximum"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "power"
+            },
+            "exponent": {
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 32,
+              "not": {
+                "const": 1
+              }
+            },
+            "maximum": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000000000.0
+            }
+          },
+          "required": [
+            "kind",
+            "exponent",
+            "maximum"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "anchors"
+            },
+            "values": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -1000000000.0,
+                "maximum": 1000000000.0
+              },
+              "minItems": 3,
+              "maxItems": 256
+            }
+          },
+          "required": [
+            "kind",
+            "values"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "choice": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-zA-Z0-9_-]{0,63}$"
+        },
+        "label": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9 .:*+_/-]{1,15}$"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "model": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 ]{0,7}$"
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9 ]{0,7}$"
+          },
+          "minItems": 1,
+          "maxItems": 8
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8
+        },
+        "defaults": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 127
+          },
+          "minItems": 1,
+          "maxItems": 8
+        }
+      },
+      "required": [
+        "name",
+        "count"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "if": {
+    "required": [
+      "drumDefaults"
+    ]
+  },
+  "then": {
+    "required": [
+      "models"
+    ]
+  },
+  "else": {
+    "properties": {
+      "models": {
+        "items": {
+          "required": [
+            "defaults"
+          ]
+        }
+      }
+    }
+  }
+}

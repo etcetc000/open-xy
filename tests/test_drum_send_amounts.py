@@ -10,7 +10,7 @@ from tooling.firmware import decode_branch
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
-HEADER = (PLATFORM / 'drum_send.hpp').read_text(encoding='utf-8')
+HEADER = (PLATFORM / 'drum/DrumSend.hpp').read_text(encoding='utf-8')
 PROFILE = json.loads((ROOT / 'profiles/opxy-1.2.1.json').read_text(encoding='utf-8'))
 MAX = 2 ** 31 - 1
 
@@ -80,7 +80,7 @@ class SendAmounts(unittest.TestCase):
         for amount in range(101):
             self.assertEqual(shadow(amount), 1 + (6 * amount + 50) // 100)
         self.assertEqual([((c * 100 + 3) * 10923) >> 16 for c in range(7)], [0, 17, 33, 50, 67, 83, 100])
-        self.assertIn('(n * 205) >> 11', (PLATFORM / 'drumline.cpp').read_text(encoding='utf-8'))
+        self.assertIn('(n * 205) >> 11', (PLATFORM / 'drum/Drumline.cpp').read_text(encoding='utf-8'))
         self.assertTrue(all((n * 205) >> 11 == n // 10 for n in range(100)))
         # Every amount keeps a code 1..7 (never TRK's 0), so a byte with code 0 is stale.
         self.assertEqual(sorted({shadow(a) for a in range(101)}), list(range(1, 8)))
@@ -109,7 +109,7 @@ class SendAmounts(unittest.TestCase):
                 self.assertTrue(0 <= random < 2 ** 31)
                 self.assertEqual(stock_import(random), word & 0xffff0000)
                 self.assertEqual(((random >> 16) & 0x7f, (random >> 23) & 0x7f), (fx1, fx2))
-        source = (PLATFORM / 'drum_synthesis_stock.cpp').read_text(encoding='utf-8')
+        source = (PLATFORM / 'drum/DrumSynthesisStock.cpp').read_text(encoding='utf-8')
         self.assertIn('index << (kDrumSendIndexBits * send)', source)
         self.assertIn('(number >> (16 + kDrumSendIndexBits * send)) & kDrumSendIndexMask', source)
 
@@ -120,7 +120,7 @@ class SendAmounts(unittest.TestCase):
             patch = hooks[site]
             self.assertEqual((patch['symbol'], patch['service'], patch['length'], patch['call']), (symbol, 'drums', 4, True))
             self.assertEqual(decode_branch(int(site, 16), bytes.fromhex(patch['before'])), (converter, True))
-            stub = re.search(symbol + r':\n(.*?)\n\.size', (PLATFORM / 'drum_hooks.s').read_text(encoding='utf-8'), re.S).group(1)
+            stub = re.search(symbol + r':\n(.*?)\n\.size', (PLATFORM / 'drum/drum_hooks.s').read_text(encoding='utf-8'), re.S).group(1)
             self.assertEqual([line.strip() for line in stub.splitlines()],
                              [f'R1 = {base};', 'JUMP.L ' + symbol.replace('extensions_', 'sdk_') + ';'])
 
@@ -129,7 +129,7 @@ class SendAmounts(unittest.TestCase):
         # tune (+0x1c), level (+0x1d) and pan (+0x1e), inside the 32-byte record pad
         # copy and the project writer move whole.
         self.assertIn('const u32 kDrumSendByte[kDrumSends] = {0x19, 0x1b};', HEADER)
-        storage = (PLATFORM / 'drum_storage.hpp').read_text(encoding='utf-8')
+        storage = (PLATFORM / 'drum/DrumStorage.hpp').read_text(encoding='utf-8')
         self.assertIn('kDrumPan = 0x1e, kDrumLevel = 0x1d', storage)
 
 

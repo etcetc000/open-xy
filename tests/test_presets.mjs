@@ -79,7 +79,7 @@ const own = (changes = {}) => ({engine: {params: [1, 2, 3, 4, 5, 6, 7, 8], volum
 test('full-canvas effect assets match native composition without synth preview metadata', async () => {
   const effect = {...machines[3], artwork:'<g id="probefx_panel"/>', asset:'probefx.svg', fullCanvas:1};
   const {kit, catalog} = await fixture([effect]);
-  kit.screenTemplate = read('sdk/platform/opxy-1.2.1/screen.svg');
+  kit.screenTemplate = read('sdk/platform/opxy-1.2.1/display/screen.svg');
   kit.profile.screen_template_sha256 = JSON.parse(read('profiles/opxy-1.2.1.json')).screen_template_sha256;
   const files = await buildAssets(kit, ['probefx'], catalog, numbers);
   assert.equal(new TextDecoder().decode(files['content/display/probefx.svg']),
@@ -96,7 +96,7 @@ test("a whole-screen drum kit's display file carries the header after its drawin
   const drum = {...machines[0], id:'probekit', kind:'drum', catalog:entry('probekit', [0, 0, 0, 0, 0, 0, 0, 0]),
     artwork:'<g id="probekit_panel"/>', asset:'probekit.svg', fullCanvas:1};
   const {kit, catalog} = await fixture([drum]);
-  kit.screenTemplate = read('sdk/platform/opxy-1.2.1/screen.svg');
+  kit.screenTemplate = read('sdk/platform/opxy-1.2.1/display/screen.svg');
   kit.profile.screen_template_sha256 = JSON.parse(read('profiles/opxy-1.2.1.json')).screen_template_sha256;
   const svg = new TextDecoder().decode((await buildAssets(kit, ['probekit'], catalog, numbers))['content/display/probekit.svg']);
   const values = kit.screenTemplate.indexOf('<g id="values">');
@@ -130,7 +130,7 @@ test("a machine's own presets install beside its init preset, unchanged", async 
 });
 
 test("a padMix kit's init preset has stock's filter, M3 off", () => {
-  // M3 is the kit's real track filter (drum_filter.hpp): its init preset is the shared template's,
+  // M3 is the kit's real track filter (DrumFilter.hpp): its init preset is the shared template's,
   // fx.active false. The per-hit lock words (36..38) have no preset key: stock loads them neutral.
   const kit = {...machines[0], id: 'probekit', kind: 'drum', catalog: entry('probekit', [0, 0, 0, 0, 0, 0, 0, 0]),
     features: ['drum_sends', 'drum_locks', 'padMix']};
@@ -140,12 +140,36 @@ test("a padMix kit's init preset has stock's filter, M3 off", () => {
   assert.equal(preset.fx.active, false);
 });
 
-// Placeholder pending #234, which defines trackControl's real shape.
 test('an aux track-control machine keeps no instrument preset folder', () => {
   // An aux machine has no catalog entry (tooling.browser_kit); its presets are aux presets.
   const aux = {...machines[0], catalog: ''};
   assert.equal(presetPath(aux), null);
   assert.deepEqual(presetFiles(aux), {});
+});
+
+test('an SDK 2 controller installs only Aux files and never appears in the instrument list', async () => {
+  const path = 'content/aux_presets/morph/soft.json';
+  const preset = {params:Array(8).fill(1234), platform:'OP-XY', type:'morph', version:1};
+  const auxPresets = {[path]:JSON.stringify(preset)};
+  const controller = {id:'morph', kind:'synth', role:'controller', features:['trackControl','auxTrack'],
+    catalog:'', auxPresets};
+  const instrument = {...machines[0], role:'synth'};
+  const {kit, catalog} = await fixture([instrument, controller]);
+  const files = await buildAssets(kit, [instrument.id, controller.id], catalog, numbers);
+  const read = path => JSON.parse(new TextDecoder().decode(files[path]));
+  assert.deepEqual(read(path), preset);
+  assert.deepEqual(read('content/op1_factory.json').engine_types.map(m => m.type), ['existing', instrument.id]);
+  assert.equal(presetPath(controller), null);
+  assert(!Object.keys(files).some(p => p.startsWith('content/presets/morph/')));
+  const legacy = {...controller};
+  delete legacy.role;
+  assert.deepEqual(presetFiles(legacy), presetFiles(controller));
+  for (const bad of [{...controller, catalog:instrument.catalog}, {...controller, presets:{}},
+    {...instrument, auxPresets}, {...instrument, catalog:''}, {...legacy, catalog:instrument.catalog}])
+    assert.throws(() => presetFiles(bad), /role conflicts|Invalid preset instrument/);
+  for (const change of [{version:4}, {params:[1]}, {params:Array(8).fill(32768)}, {type:'other'}])
+    assert.throws(() => presetFiles({...controller, auxPresets:{[path]:JSON.stringify({...preset, ...change})}}),
+      /Invalid aux preset/);
 });
 
 test('drum presets retain all 24 sample-free pads and reject sample paths and malformed pad words', async () => {

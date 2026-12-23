@@ -1,4 +1,4 @@
-// Runs the sample kernel's host build (sdk/host/sample_kernel.cpp, the reference)
+// Runs the sample kernel's host build (sdk/host/SampleKernel.cpp, the reference)
 // over cases read from standard input and prints every output word, plus two
 // words past the end that must keep their fill. tests/test_sample_kernel.py
 // writes the cases and compares the words with its golden vectors and its own

@@ -1,5 +1,5 @@
 #pragma once
-#include <opxy/effect.hpp>
+#include <opxy/effect/Effect.hpp>
 
 namespace @ID@ {
 // At most opxy::effect_state_bytes; storage starts zeroed and is never destroyed.

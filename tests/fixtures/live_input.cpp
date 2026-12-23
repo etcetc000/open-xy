@@ -1,6 +1,6 @@
-#include <live_input_menu.cpp>
-#include <live_input_stock.cpp>
-#include <aux_menu.cpp>
+#include <LiveInputMenu.cpp>
+#include <LiveInputStock.cpp>
+#include <AuxMenu.cpp>
 #include <cstring>
 
 #define CHECK(value) do { if (!(value)) return __LINE__; } while (false)
@@ -56,7 +56,7 @@ const opxy::live_input::Controls* sdk_live_input_controls() {
     static const char* harmonies[] = {"off", "keys", "two", "three", "four", "five", "six", "seven"};
     static const live_input::Controls first = {
         {{"tune", modes, 3, 0}, {"retune", speeds, 2, 0}, {"amount", amounts, 16, 15}},
-        nullptr, nullptr, nullptr,
+        nullptr, nullptr,
     };
     static const live_input::Performance live = {3, 1, [](const u32*, u32) { return 0xfffffu; }};
     static const live_input::Controls both = {
@@ -178,6 +178,27 @@ int main() {
     const auto roundtrip = parameters(controls, packed);
     for (u32 row = 0; row < live_input::row_count; ++row) CHECK(roundtrip.choices[row] == choices[row]);
     CHECK((packed & ~option_mask) == 0 && roundtrip.brain == 0xd9au);
+    CHECK(roundtrip.performance == 0);
+    auto checked = controls;
+    auto mode = *controls.performance;
+    checked.performance = &mode;
+    CHECK(live_input::valid_controls(checked));
+    mode.row = live_input::row_count;
+    CHECK(!live_input::valid_controls(checked));
+    mode.row = 3;
+    mode.choice = controls.rows[3].count;
+    CHECK(!live_input::valid_controls(checked));
+    mode.choice = 1;
+    mode.encode = nullptr;
+    CHECK(!live_input::valid_controls(checked));
+    mode.encode = [](const u32* rows, u32 scale) { return rows[0] == 2 && scale == 24 ? 0x100000u : 1u; };
+    const u32 keys[] = {2, 1, 0, 1, 1, 1, 1};
+    const u32 silent = option_bits(checked, keys, 24);
+    CHECK(silent == (25u << 24));
+    const auto decoded = parameters(checked, silent | tag | 63u);
+    CHECK(!decoded.performance && !decoded.brain);
+    for (u32 i = 0; i < live_input::row_count; ++i)
+        CHECK(decoded.choices[i] == (i == 3 ? 1u : 0u));
     sdk_aux_shift_m1();
     for (int i = 0; i < 6; ++i) CHECK(sdk_live_input_turn(0, &down));
     CHECK(!std::strcmp(sdk_live_input_caption(0, false), "keys"));

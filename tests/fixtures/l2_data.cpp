@@ -1,4 +1,4 @@
-// Host test of the l2_data capability's planner (l2_loader.hpp, l2_data.hpp; compiled with -DOPXY_L2_WIDE=1
+// Host test of the l2_data capability's planner (L2Loader.hpp, L2Data.hpp; compiled with -DOPXY_L2_WIDE=1
 // -DOPXY_L2_DATA=1): send effects' buffers placed in the spare L2 beside the on-chip loader's code, on a fixed split:
 // code only in the loader's ranges (up to 0x08070000), data only in its range 0x08070000-0x080FFFFF (576 KiB).
 // Fixed cases: a lone buffer at the top on a whole 8 KB way; a second one 4 KB of cache phase away; offers no init
@@ -18,7 +18,7 @@
 #include <cstdlib>
 #include <utility>
 #include <vector>
-#include "l2_loader.hpp"
+#include "L2Loader.hpp"
 
 namespace ll = opxy::platform::l2_loader;
 namespace dd = opxy::platform::l2_loader::data;
@@ -438,7 +438,7 @@ void fixed_cases() {
     require(used == 1 && region_of(15, kTiny).state == dd::kOffered, "the records did not come back");
     std::printf("records ok\n");
 
-    // The device glue's pure parts (l2_loader.cpp): the hook's gate and the tick's late offer from the loader's own
+    // The device glue's pure parts (L2Loader.cpp): the hook's gate and the tick's late offer from the loader's own
     // selection. Not here: stock's words themselves (effect_alive, effect_built, the current word data_select passes).
     make_table(4, 4000);
     reset_state(1);
@@ -517,7 +517,7 @@ void random_cases() {
                 const u32 number = kAll[next() % 10];
                 ll::request(s, *table, track, number);
                 s.pending = 0;
-                if (next() % 4 && ll::data_wants(s, track, number))   // as l2_loader.cpp's hook
+                if (next() % 4 && ll::data_wants(s, track, number))   // as L2Loader.cpp's hook
                     ll::data_offer(s, kEffects, track, number, current[track]);
                 requested[track] = number;
                 run_job();
@@ -537,7 +537,7 @@ void random_cases() {
             } else {
                 // The tick: a selection the hook did not see, then the leaving regions and untaken offers.
                 for (u32 t = 14; t < 16; ++t) {
-                    const u32 number = ll::data_late(s, t);     // as l2_loader.cpp's tick
+                    const u32 number = ll::data_late(s, t);     // as L2Loader.cpp's tick
                     if (number != ll::kNone) {
                         ll::data_offer(s, kEffects, t, number, current[t]);
                         ++late;

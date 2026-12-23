@@ -5,7 +5,7 @@ import * as Core from './core.mjs';
 import * as Wizard from './wizard.mjs';
 import * as Retained from '../sdk/browser/display.mjs';
 import * as Visuals from './visuals.mjs';
-import {editedShown, shownControls} from '../sdk/browser/controls.mjs';
+import {HARDWARE, editedShown, shownControls} from '../sdk/browser/controls.mjs';
 import {supportsDeviceApis} from './browser.mjs';
 import * as Bundles from './site-bundle.mjs';
 
@@ -451,12 +451,12 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       ' · ', link(core.sourceName(source), source.repository),
       ' · ', link('Source at ' + source.tag, core.sourceUrl(source))];
   }
-  const KIND_TITLES = {synth: 'Synthesizer', effect: 'Send effect', drum: 'Synthesis drum kit', sample: 'Sample engine', player: 'Note player'};
-  const KIND_NAMES = {synth: 'Synth', effect: 'Effect', drum: 'Drum kit', sample: 'Sample', player: 'Player'};
+  const KIND_TITLES = {synth: 'Synthesizer', effect: 'Send effect', drum: 'Synthesis drum kit', sample: 'Sample engine', player: 'Note player', controller: 'Controller · Aux 12 (CV)'};
+  const KIND_NAMES = {synth: 'Synth', effect: 'Effect', drum: 'Drum kit', sample: 'Sample', player: 'Player', controller: 'Aux controller'};
   function describeMachine(target, m) {
     const part = name => target.querySelector('.' + name);
     // A builder title (SDK 1.32) names the machine here; the OP–XY shows its name.
-    part('detail-kind').textContent = KIND_TITLES[m.kind] +
+    part('detail-kind').textContent = KIND_TITLES[core.browseKind(m)] +
       (m.title ? ' · “' + m.name + '” on the OP–XY' : '');
     part('detail-name').textContent = m.title ?? m.name; part('detail-description').textContent = m.description;
     // Each catalog keyword lists every machine that shares it.
@@ -515,7 +515,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('art-preview').replaceChildren();
     $('audition-controls').replaceChildren();
     stopAudio = () => {};
-    if (m.preview) {
+    const controller = core.browseKind(m) === 'controller';
+    const track = controller ? HARDWARE.tracks.ExternalCv : HARDWARE.tracks.Track1;
+    if (controller) {
+      $('art-caption').textContent = 'Select this controller on Aux track 12 (CV) with Shift + M1. The browser cannot control other tracks.';
+    } else if (m.preview) {
       $('art-caption').textContent = m.preview.kit
         ? 'Play the kit’s keys: each plays its own machine, one hit at a time, and shows it on the screen. The OP–XY’s own effects aren’t included.'
         : m.preview.player ? 'Play keys to see the player’s page. The preview plays no sound.'
@@ -613,7 +617,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         level.type = 'range'; level.min = '0'; level.max = '100'; level.value = '50'; level.setAttribute('aria-label', 'Preview volume');
         volume.append(level);
         const silent = {play() {}, release() {}, stop() {}, destroy() {}, setVolume() {}, setParameters() {}, setModel() {}};
-        const audio = player ? silent : new audition(compiled, voiceWords(), (playing, error) => {
+        const audio = player || controller ? silent : new audition(compiled, voiceWords(), (playing, error) => {
           if (!cancelled) frame(0);
           if (error && ticket === previewRevision) $('art-caption').textContent = 'Audio unavailable: ' + error;
         });
@@ -679,17 +683,19 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
           if (note === undefined) return;
           typed.delete(event.code); keyActions.get(note).lift(`typed:${event.code}`);
         };
-        document.addEventListener('keydown', onTypedDown);
-        document.addEventListener('keyup', onTypedUp);
         $('audition-controls').classList.toggle('kit', Boolean(kit));
-        $('audition-controls').append(keyboard, ...(kit ? [model] : []), ...(player ? [] : [volume]));
+        if (!controller) {
+          document.addEventListener('keydown', onTypedDown);
+          document.addEventListener('keyup', onTypedUp);
+          $('audition-controls').append(keyboard, ...(kit ? [model] : []), ...(player ? [] : [volume]));
+        }
         const reduced = matchMedia('(prefers-reduced-motion: reduce)');
         // An audio or levels display's frame waits for the worklet; elapsed time accumulates meanwhile.
         let framePending = false, pendingElapsed = 0;
         function frame(dt = 34) {
           pendingElapsed = Math.min(8192, pendingElapsed + dt);
           if (framePending || cancelled) return;
-          if (!display.audioWords && !display.outputLevels) return draw(null);
+          if (controller || (!display.audioWords && !display.outputLevels)) return draw(null);
           framePending = true;
           audio.takeAudio(display.audioResetRequested(), display.audioResetTarget() || 1).then(draw).catch(error => { if (!cancelled) $('art-caption').textContent = error.message; })
             .finally(() => { framePending = false; });
@@ -716,7 +722,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
           // An audio display's snapshot and levels follow every other argument (docs/display.md#audio-snapshots).
           const rest = display.audioWords || display.outputLevels ? [...(kit ? drum : [...(row.length ? row : [0, 0, [0, 0, 0, 0],
             null, {pan:0, level:0}, 0, null]), null, null, 0]), taken?.snapshot ?? null, taken?.levels ?? null] : [...row, ...drum];
-          renderer.apply(display.tick(input, dt, serial, 0, reduced.matches, noteActivity, ...rest));
+          renderer.apply(display.tick(input, dt, serial, track, reduced.matches, noteActivity, ...rest));
           // A whole-screen canvas has no header, nor a paged player's page, which draws its own.
           if (renderer.fullCanvas || player && m.pages) { header.innerHTML = ''; return; }
           // The machine's header text, or the stock header: a synth's percentage of the shown
@@ -761,12 +767,13 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         if (kit) syncControls();
         $('controls').replaceChildren(...controls);
         const trigger = () => { serial = serial + 1 >>> 0; frame(0); };
-        // A player's page sees notes only from its keys, as on the device: its screen triggers nothing.
-        if (!player) {
+        // Controllers receive no instrument note events. Players take notes only from keys.
+        const canTrigger = !player && !controller;
+        if (canTrigger) {
           canvas.setAttribute('role', 'button'); canvas.setAttribute('tabindex', '0'); canvas.setAttribute('aria-label', 'Trigger ' + core.machineTitle(m) + ' display preview');
           canvas.onclick = trigger; canvas.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); trigger(); } };
         }
-        frame(0); if (!player) trigger();
+        frame(0); if (canTrigger) trigger();
         function animate(time) {
           if (cancelled) return;
           if (time - previous >= 32 && !document.hidden && !document.querySelector('[data-page="2"]').hidden) {
@@ -836,9 +843,10 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   }
   // Kinds and keywords this kit has: the others are not offered as filters.
   function renderBrowsing() {
+    const kinds = new Set([...kit.machines, ...Bundles.lockedMachines(siteBundles, unlockedBundles)].map(core.browseKind));
     document.querySelectorAll('[data-filter]').forEach(b =>
-      b.hidden = b.dataset.filter !== 'all' && !kit.machines.some(m => m.kind === b.dataset.filter));
-    if (!kit.machines.some(m => m.kind === browsing.kind)) browsing.kind = 'all';
+      b.hidden = b.dataset.filter !== 'all' && !kinds.has(b.dataset.filter));
+    if (!kinds.has(browsing.kind)) browsing.kind = 'all';
     const counts = new Map(core.MACHINE_KEYWORDS.map(keyword => [keyword, kit.machines.filter(m => m.keywords?.includes(keyword)).length]));
     const offered = core.MACHINE_KEYWORDS.filter(keyword => counts.get(keyword));
     browsing.keywords = browsing.keywords.filter(keyword => offered.includes(keyword));
@@ -891,7 +899,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     element.replaceChildren(image); element.dataset.drawn = 'true';
   }
   function lazyScreen(element, m) {
-    element.append(visuals.icon(m.kind, m.icon));
+    element.append(visuals.icon(core.browseKind(m), m.icon));
     if (!m.preview) return;
     const artwork = core.selectArtwork(m, graphicsConfiguration.modeFor(m)), kept = screens.get(m);
     if (kept?.artwork === artwork) return showScreen(element, m, kept.url);
@@ -919,11 +927,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     face.setAttribute('aria-pressed', 'false');
     const screen = node('span', undefined, 'card-screen'); screen.setAttribute('aria-hidden', 'true');
     if (locked) {
-      screen.append(visuals.icon(m.kind));
+      screen.append(visuals.icon(core.browseKind(m)));
       const lock = node('span', undefined, 'card-lock'); lock.append(visuals.icon('lock', LOCK)); screen.append(lock);
     } else lazyScreen(screen, m);
     const meta = node('span', undefined, 'card-meta');
-    meta.append(...[core.machineAuthor(m), KIND_NAMES[m.kind], size].filter(Boolean).map(text => node('span', text)));
+    meta.append(...[core.machineAuthor(m), KIND_NAMES[core.browseKind(m)], size].filter(Boolean).map(text => node('span', text)));
     const tags = node('span', undefined, 'card-tags');
     tags.append(node('span', bundle ? Bundles.bundleTag(bundle) : SOURCE_NAMES[sourceOf(m)], 'tag card-origin'));
     const status = !locked && news.get(m.id);
@@ -1171,8 +1179,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const words = browsing.query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
     const everyLocked = Bundles.lockedMachines(siteBundles, unlockedBundles);
     const locked = everyLocked.filter(m => !browsing.favoritesOnly && !browsing.keywords.length &&
-      (browsing.kind === 'all' || browsing.kind === m.kind) && showsSource('bundle:' + m.bundle.id) &&
-      words.every(word => [m.title ?? '', m.name, m.description, m.bundle.listing.title, Bundles.bundleTag(m.bundle)]
+      (browsing.kind === 'all' || browsing.kind === core.browseKind(m)) && showsSource('bundle:' + m.bundle.id) &&
+      words.every(word => [m.title ?? '', m.name, m.description, KIND_TITLES[core.browseKind(m)], m.bundle.listing.title, Bundles.bundleTag(m.bundle)]
         .join('\n').toLocaleLowerCase().includes(word)));
     const filtered = Boolean(words.length || browsing.kind !== 'all' || browsing.keywords.length || browsing.favoritesOnly || shownSources.length);
     const hiddenSelected = selected.filter(id => !rows.some(({m}) => m.id === id)).length;
@@ -1221,7 +1229,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     stopPreview(); ++previewRevision; stopAudio(); stopAudio = () => {};
     inspectedLocked = bundle.id + '/' + m.id;
     const part = name => $('machine-summary').querySelector('.' + name);
-    $('detail-kind').textContent = KIND_TITLES[m.kind];
+    $('detail-kind').textContent = KIND_TITLES[core.browseKind(m)];
     $('detail-name').textContent = m.title ?? m.name; $('detail-description').textContent = m.description;
     $('detail-keywords').hidden = true; $('detail-keywords').replaceChildren();
     part('detail-cpu-high').hidden = true; $('community-notice').hidden = true;
@@ -1354,6 +1362,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const limit = machineLimit, over = Math.max(0, allocated - limit);
     const system = memory.profile.table_bytes + core.moduleBytes(memory.profile) - limit;
     const total = Math.max(allocated, limit) + system;
+    // Included in Shared once, even when several machines use the same table or module.
+    const library = segments.reduce((sum, segment) => sum + (segment.library ? segment.size : 0), 0);
     const allocations = kit.machines.filter(m => selected.includes(m.id)).map(m => ({name: core.machineTitle(m),
       size: segments.filter(s => s.owner === m.id).reduce((n, s) => n + s.size, 0),
       color: colors[kit.machines.indexOf(m) % colors.length]}));
@@ -1363,10 +1373,13 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const share = n => n / total * 100 + '%';
     for (const a of allocations) {
       const segment = node('div', undefined, 'memory-segment'); segment.style.width = share(a.size);
-      segment.style.background = a.color; segment.title = a.name + ': ' + kib(a.size); $('memory-map').append(segment);
+      segment.style.background = a.color; segment.title = a.name + ': ' + kib(a.size);
+      if (library && a.name === 'Shared') segment.title += ' (includes ' + kib(library) + ' of SDK tables and machine modules)';
+      $('memory-map').append(segment);
       const legend = node('span', a.name + ' ' + kib(a.size)); legend.style.setProperty('--swatch', a.color); $('memory-legend').append(legend);
     }
     let label = allocations.map(a => a.name + ': ' + kib(a.size)).join(', ');
+    if (library) label += ', Shared includes ' + kib(library) + ' of SDK tables and machine modules';
     if (over) {
       const overflow = node('div', undefined, 'memory-overflow');
       overflow.style.left = share(limit); overflow.style.width = share(over);
@@ -1861,7 +1874,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
           useBundledKit(value, opened); say(); return;
         } catch (error) { if (epoch !== bundleEpoch) return; notes.push(error.message || String(error)); }
       }
-      say(); renderMachines(); renderBundles();
+      say(); renderBrowsing(); renderMachines(); renderBundles();
     });
   }
   async function loadCollectionData(data) {
