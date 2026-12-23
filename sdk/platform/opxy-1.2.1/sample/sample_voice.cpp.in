@@ -95,7 +95,7 @@ opxy::u32 @PREFIX@_prepare_step(opxy::u32 frames, opxy::u32* cursor) {
 opxy::u32 @PREFIX@_prepared(opxy::SampleAnalysis* out) { return @NAMESPACE@::prepared(preparation, *out); }
 #endif
 #if @REFRESH@
-#include "../runtime/Barrier.hpp"
+#include "Barrier.hpp"
 #include "SampleRefresh.hpp"
 static opxy::platform::AnalysisGate gate;
 opxy::u32 @PREFIX@_refresh(const opxy::SampleAnalysis*, const opxy::SampleRefresh*, bool) __asm__("@PREFIX@_refresh");
