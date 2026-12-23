@@ -3,6 +3,7 @@ source names none by a number, and both linkers define the symbols a link import
 from collections import namedtuple
 import json
 from pathlib import Path
+from types import SimpleNamespace
 import subprocess
 import unittest
 
@@ -35,25 +36,31 @@ class StockSymbols(unittest.TestCase):
             ('m/native_run.o', 'native:run', 'm', {}, symbol, False),
             ('m/extra.o', 'source:extra.cpp', 'm', {}, symbol, False),
             ('sdk/extension_probe.o', 'extension:probe', None, {'extension': 'probe'}, symbol, False),
+            ('sdk/extension_panel.o', 'extension:panel', None, {'extension': 'panel'}, symbol, True),
+            ('sdk/extension_other.o', 'extension:other', None, {'extension': 'panel'}, symbol, False),
             ('sdk/modules/foo.o', 'module:foo', None, {'moduleUsers': ['m']}, symbol, False),
             ('sdk/startup.o', 'startup', None, {}, 'stock_83ffffff', False),
             ('sdk/startup.o', 'startup', None, {}, 'stock_90000000', False),
         ]
+        extensions = [SimpleNamespace(id='panel', master_processor={}), SimpleNamespace(id='probe', master_processor=None)]
         for name, step, _, _, imported, allowed in cases:
             with self.subTest(name=name, imported=imported):
                 if allowed:
-                    self.assertEqual(stock_imports(name, step, [imported, 'other']), {imported})
+                    self.assertEqual(stock_imports(name, step, [imported, 'other'], extensions), {imported})
                 else:
                     with self.assertRaisesRegex(ValueError, 'private|outside stock SDRAM'):
-                        stock_imports(name, step, [imported])
+                        stock_imports(name, step, [imported], extensions)
         script = """
 import assert from 'node:assert/strict';
 import {stockImports} from './builder/core.mjs';
 for (const [name, step, owner, tags, symbol, allowed] of CASES) {
-  const read = () => stockImports({name, owner, ...tags, symbols: [
-    {name: symbol, binding: 1, section: 0}, {name: 'other', binding: 1, section: 0}]});
-  if (allowed) assert.deepEqual(read(), [symbol]);
-  else assert.throws(read, /private|outside stock SDRAM/);
+  const object = {name, owner, ...tags, symbols: [
+    {name: symbol, binding: 1, section: 0}, {name: 'other', binding: 1, section: 0}]};
+  for (const key of ['master_filter', 'master_processor']) {
+    const read = () => stockImports(object, [{id: 'panel', [key]: {}}, {id: 'probe'}]);
+    if (allowed) assert.deepEqual(read(), [symbol]);
+    else assert.throws(read, /private|outside stock SDRAM/);
+  }
 }
 """.replace('CASES', json.dumps(cases))
         result = subprocess.run(['node', '--input-type=module', '-e', script], cwd=ROOT, capture_output=True,

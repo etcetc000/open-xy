@@ -135,14 +135,17 @@ def data_symbols(profile, services):
 STOCK_SYMBOL = re.compile(r'stock_([0-9a-f]{8})')
 
 
-def stock_imports(name, step, symbols):
+def stock_imports(name, step, symbols, extensions=()):
     """Check each object before combining imports. A trusted reference cannot authorize another object."""
     imports = {symbol for symbol in symbols if STOCK_SYMBOL.fullmatch(symbol)}
     if imports:
         platform = name.startswith('sdk/') and step in SDK_UNITS
         adapter = step in ('voice', 'display', 'screen', 'registration', 'control', 'fx_object',
                            'sample_voice', 'player_object')
-        require(platform or adapter, f'{name}: stock symbols are private to platform code and generated adapters')
+        # generate_processor_panel compiles the SDK display adapter into the extension's object.
+        panel = any(e.master_processor is not None and step == 'extension:' + e.id and
+                    name == f'sdk/extension_{e.id}.o' for e in extensions)
+        require(platform or adapter or panel, f'{name}: stock symbols are private to platform code and generated adapters')
         for symbol in sorted(imports):
             require(0x84000000 <= int(symbol[6:], 16) < 0x90000000, f'{name}: {symbol} outside stock SDRAM')
     return imports
