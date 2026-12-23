@@ -1732,7 +1732,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       const unbuildable = !linked && selected.length ? ' ' + $('extension-memory').textContent : '';
       // A layout from an experimental size this site lacks gets one message, not two.
       const unavailable = loaded.memoryUnavailable && loaded.selected;
-      const wantedName = wanted === 'full' ? `full memory (${fullTotalSize()})` : `experimental ${expandedSize()}`;
+      const wantedName = wanted === 'full' ? `full memory (${fullTotalSize()})`
+        : wanted === 'expanded' ? `experimental ${expandedSize()}` : 'standard memory';
       status('Layout loaded: your machines keep their numbers.' +
         (unavailable ? ` It used ${unavailableLabel}, which this site doesn’t offer; it ${
             wanted !== 'standard' ? `uses this site’s ${wantedName}` : 'builds with standard memory'}.`

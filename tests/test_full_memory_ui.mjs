@@ -253,4 +253,16 @@ test('full memory UI is opt-in, dynamic (no fixed cap), mutually exclusive with 
   assert.equal($('full-memory-note').hidden, true);
   assert.equal(fullInput.disabled, true);
   assert.equal(fullInput.checked, false);
+
+  // A standard-only kit must restore both selections and numbers without reading either optional profile.
+  const standard = {...withoutFull, profile: {...withoutFull.profile}};
+  delete standard.profile.experimental_memory;
+  await builder.loadCollection(standard);
+  assert.equal(expandedInput.disabled, true);
+  for (const selected of [fullLayout.selected, undefined]) {
+    await restoreLayout({...fullLayout, memory: undefined, selected});
+    assert.match($('status').textContent, /^Layout loaded/);
+    assert.equal(expandedInput.checked, false);
+    assert.equal(fullInput.checked, false);
+  }
 });
