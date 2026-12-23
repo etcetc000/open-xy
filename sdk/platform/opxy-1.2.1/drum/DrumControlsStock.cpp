@@ -556,7 +556,11 @@ u32 sdk_sample_live_pitch_kind(u32 id) {
     return stock<u32(u32)>(OPXY_STOCK(8d5b79f0))(id);
 }
 
-/// Return true if this machine owns the encoder press on the current row.
+/// @brief Check which encoder presses the sample machine receives.
+/// @param id Engine number on the current track.
+/// @param knob Zero-based encoder index.
+/// @param shifted True while Shift is held.
+/// @return True if the machine receives the press on the current row.
 static bool owns_pad_press(u32 id, u32 knob, bool shifted) {
     const SampleMachine* machine = sdk_sample_machine(id);
     if (!machine || !machine->control || knob >= 4) return false;
