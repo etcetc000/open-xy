@@ -79,6 +79,8 @@ version is rejected. The output differs from stock in exactly these places:
 | Live input | 2 | Transforms the monitored Aux 5 analog input scratch and tracks interruptions |
 | Module | 1 record | One loader block holding the linked module |
 
+With [full memory](#full-memory) the stock image is moved first, and these edits then apply at the moved addresses.
+
 The sample rows (sample dispatch, analysis, drum-page services and recorder)
 form the profile's `samples` service (apart from octave publication,
 which is shared with players and drum kits): a build applies those edits, and links
@@ -211,6 +213,31 @@ publishes those callback statistics into the existing diagnostic records and
 exporter. The heap calls match the bounded allocation path used by sample analysis;
 allocation, preparation and cleanup are outside the timed callback. No callback
 wrapper is inserted into normal audio processing. See [workloads](profiling.md#what-is-measured).
+
+## Full memory
+
+`sdk.py build --memory full` moves the stock SDRAM code and data to
+`0x80000000`..`0x82400000`, with the relocated stock tables and the on-chip loader's log
+ring. Each processor shares the rest:
+
+| Range | Holds |
+| --- | --- |
+| from `0x82400000` | The module, then the home of [`hot_code`](cpu-capabilities.md) when it is on |
+| to `0x8ffff000` | One heap for samples, the main heap and the C library (`SharedPool.cpp`) |
+
+The heap starts at the first 64 KiB boundary after the module, so module and heap are about
+220 MiB together and no size is set aside for the module. The build writes that address and
+size into the stock heap setup. A build stops if the module would reach the stock bootloader
+at `0x88000000`. Samples always leave 21 MiB for the OS: its 20 MiB main heap and 1 MiB for
+the C library. The two buffers stock keeps for converting old projects (11 MiB) come from the
+heap when a project needs them.
+
+The relocation map, `profiles/opxy-1.2.1-full-memory.json`, lists the moved ranges, every
+stock instruction, word and fill that holds a moved address, and the edits for the shared
+heap. `tooling/full_memory.py` and `builder/core.mjs` each pin its SHA-256 and apply it alike.
+Both check the stock image's hash before the move and the moved image's hash after it, and
+move the profile's own edits the same way. SDK code reaches stock through link-time symbols,
+so the same objects link for every layout. `tests/test_full_memory.py` compares the two sides.
 
 ## Live input
 
@@ -733,7 +760,8 @@ instead, so there the synth keeps its voices in module memory, as the adapter
 does for any smaller pool: the browser kit carries the synth's voice and
 registration units built that way (`layoutObjects`), linked in place of the
 heap ones, and they reserve nothing. `sdk.py build --memory expanded` builds the
-same units for that memory, so its module equals the builder's.
+same units for that memory, so its module equals the builder's. [Full memory](#full-memory)
+links them too.
 
 Render receives 64 output words and 8 parameter words. The SDK adds the stock
 per-sample pitch increments. Output is mono Q31 peaking at most at half scale. Stock

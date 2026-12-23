@@ -28,6 +28,12 @@ sdk_engine_bound:
     .popsection
 )");
 
+extern "C" {
+extern const char __stock_engine_records[] __asm__("__stock_engine_records");
+extern const char __stock_effect_records[] __asm__("__stock_effect_records");
+extern const char __stock_screen_slots[] __asm__("__stock_screen_slots");
+}
+
 namespace {
 
 void add_engine(const Record& r, u32 id, u32 page) {
@@ -43,12 +49,13 @@ void add_effect(const Record& r, u32 id, u32 page) {
 OPXY_STOCK_AT(kEngineResolver, 8d506cd8);
 OPXY_STOCK_AT(kEffectResolver, 8d506db4);
 OPXY_STOCK_AT(kPageGetter, 8d52077c);
-const Registry kEngines = {@ENGINE_RECORDS@, @ENGINE_LIMIT@, @ENGINE_SENTINEL@, 0x08039160,
-                           reinterpret_cast<Address>(kEngineResolver.pointer()), add_engine};
-const Registry kEffects = {@EFFECT_RECORDS@, @EFFECT_LIMIT@, @EFFECT_SENTINEL@, 0x08039148,
-                           reinterpret_cast<Address>(kEffectResolver.pointer()), add_effect};
+const Registry kEngines = {reinterpret_cast<Address>(__stock_engine_records), @ENGINE_LIMIT@, @ENGINE_SENTINEL@,
+                           0x08039160, reinterpret_cast<Address>(kEngineResolver.pointer()), add_engine};
+const Registry kEffects = {reinterpret_cast<Address>(__stock_effect_records), @EFFECT_LIMIT@, @EFFECT_SENTINEL@,
+                           0x08039148, reinterpret_cast<Address>(kEffectResolver.pointer()), add_effect};
 // Page limit, slot getter (initializes), slot table, its initialized byte.
-const Pages kPages = {@PAGE_LIMIT@, reinterpret_cast<Address>(kPageGetter.pointer()), @SCREEN_SLOTS@, 0x0803bf1c};
+const Pages kPages = {@PAGE_LIMIT@, reinterpret_cast<Address>(kPageGetter.pointer()),
+                      reinterpret_cast<Address>(__stock_screen_slots), 0x0803bf1c};
 }
 
 int sdk_register_engine(const Record* r) { return add(kEngines, kPages, *r); }

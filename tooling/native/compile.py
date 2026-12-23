@@ -8,7 +8,7 @@ import subprocess
 import threading
 from pathlib import Path
 from .. import (
-    benchmark, boundary, extensions, l2_loader, object_cache, platform_files, records, rom_float,
+    benchmark, boundary, extensions, full_memory, l2_loader, object_cache, platform_files, records, rom_float,
     runtime, voice_heap
 )
 from ..adapters import (
@@ -21,7 +21,7 @@ from ..firmware import active_services
 from ..formats import require, sha
 from ..machines import tree
 from .. import hook_points, local_platform
-from ..memory import EXPANDED, memory_of
+from ..memory import EXPANDED, FULL, memory_of
 from ..pipeline import (
     NO_WINDOW, PROFILE, ROOT, child, config, execute, host_pins, host_platform, read, save_json,
     tool_paths
@@ -37,7 +37,7 @@ from .units import (
 def sdk_sources():
     """The SDK's own inputs to every build, by path: profiles, linker script, headers, platform
     sources and tooling (which pins the compiler)."""
-    paths = {PROFILE, LINKER, extensions.PROFILE, hook_points.SITES, local_platform.POLICY}
+    paths = {PROFILE, full_memory.PROFILE, LINKER, extensions.PROFILE, hook_points.SITES, local_platform.POLICY}
     folders = ('sdk/include', 'sdk/src', 'sdk/platform', 'tooling')
     # A checkout's tracked files alone, so a stray local file changes nothing (.gitattributes
     # keeps their line endings LF); a release archive, which holds only those, is read whole.
@@ -376,8 +376,10 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     offered = hot_code_offered(machines, profile)
     placing = hot_code_on(machines, profile)
     defines = sdk_unit_defines(profile, machines)
+    engine_records = full_memory.table_addresses(profile)[1]
     sdk_unit = sdk_unit_source(machines, defines, shared_headers(machines),
-                               active_services(profile, service_users(machines)), version, chosen_sources, mix=mix)
+                               active_services(profile, service_users(machines)), version, chosen_sources, mix=mix,
+                               engine_records=engine_records)
     sdk_asm = sdk_assembler_flags(defines)
 
     # In such a collection, a machine listing hot functions (hot_functions): the names each of its units defines,
@@ -399,7 +401,8 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     overlay = 'input_overlay' in services
     plain_sdk_unit = sdk_unit_source(machines, defines,
                                      shared_headers(machines),
-                                     services, version, chosen_sources, input_features=False, mix=mix)
+                                     services, version, chosen_sources, input_features=False, mix=mix,
+                                     engine_records=engine_records)
 
     def build_plain_aux(step, obj):
         obj.parent.mkdir(parents=True, exist_ok=True)
@@ -517,8 +520,8 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     shared = library_bytes(report['objects'], lambda name: sum(object_memory(read(directory / name))))
     if any(shared.values()):
         report['shared_library_bytes'] = shared  # Already part of memory.sdk. Never add it to the span.
-    if memory == EXPANDED:
-        report['module_memory'] = EXPANDED  # reserved_bytes names its size; 'memory' is each owner's share
+    if memory in (EXPANDED, FULL):
+        report['module_memory'] = memory  # reserved_bytes names its size; 'memory' is each owner's share
     if available_members:
         report['runtime'] = available_members
     if loader is not None:

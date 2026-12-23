@@ -15,16 +15,17 @@ script, same package bytes (tests/test_experimental_memory.py).
 import copy
 import re
 
-from . import stock_tables
+from . import full_memory, stock_tables
 from .formats import require
 
-STANDARD, EXPANDED = 'standard', 'expanded'
+STANDARD, EXPANDED, FULL = 'standard', 'expanded', 'full'
 # The step every layout size is a whole number of (builder/core.mjs LAYOUT_STEP).
 LAYOUT_STEP = 16 * 1024
-CHOICES = (STANDARD, EXPANDED)
-# The derived linker script a build at the larger layout writes beside its objects, as the
+CHOICES = (STANDARD, EXPANDED, FULL)
+# The derived linker scripts a build at a non-standard layout writes beside its objects, as the
 # release check's GNU reference links do (tools/check_browser_kit.mjs).
 EXPANDED_SCRIPT = 'opxy-1.2.1-experimental-memory.ld'
+FULL_SCRIPT = full_memory.FULL_SCRIPT
 
 
 def library_bytes(owners, size_of):
@@ -72,11 +73,17 @@ def expanded_profile(profile):
 def memory_profile(profile, memory):
     """The profile a build links for: the reviewed one itself for standard memory."""
     require(memory in CHOICES, f'Memory must be one of {", ".join(CHOICES)}')
-    return profile if memory == STANDARD else expanded_profile(profile)
+    if memory == STANDARD:
+        return profile
+    if memory == EXPANDED:
+        return expanded_profile(profile)
+    return full_memory.full_profile(profile)
 
 
 def memory_of(profile, reviewed):
     """Which layout a profile from memory_profile is."""
+    if profile.get(full_memory.SERVICE):
+        return FULL
     return STANDARD if profile['module_base'] == reviewed['module_base'] else EXPANDED
 
 
@@ -87,10 +94,27 @@ def memory_line(profile):
 
 
 def linker_text(reviewed_script, reviewed, profile):
-    """The reviewed linker script with only its module region moved and grown for `profile`."""
+    """The reviewed linker script with its module region (and relocated tables, when the
+    reservation end moves) updated for `profile`."""
     standard = memory_line(reviewed)
     require(reviewed_script.count(standard) == 1, 'Linker module region differs from the profile')
-    return reviewed_script.replace(standard, memory_line(profile))
+    text = reviewed_script.replace(standard, memory_line(profile))
+    reviewed_end = reviewed['module_base'] + reviewed['reserved_bytes']
+    fm = profile.get(full_memory.SERVICE)
+    if fm:
+        eff, eng, scr = full_memory.table_addresses(profile)
+        table_end = fm['table_end']
+        for old, new in (
+            (f'__stock_effect_records = 0x{stock_tables.EFFECT_RECORDS:x};', f'__stock_effect_records = 0x{eff:x};'),
+            (f'__stock_engine_records = 0x{stock_tables.ENGINE_RECORDS:x};', f'__stock_engine_records = 0x{eng:x};'),
+            (f'__stock_screen_slots = 0x{stock_tables.SCREEN_SLOTS:x};', f'__stock_screen_slots = 0x{scr:x};'),
+            ('ASSERT(__extensions_reserved_end == __stock_effect_records, "Module must end where the relocated tables begin")',
+             'ASSERT(__stock_screen_slots + 256 * 4 <= __extensions_reserved_start, "Relocated tables must end before the module begins")'),
+            (f'<= 0x{reviewed_end:x},', f'<= 0x{table_end:x},'),
+        ):
+            require(text.count(old) == 1, f'Linker script missing expected table line: {old}')
+            text = text.replace(old, new)
+    return text
 
 
 def mib_name(size):
@@ -101,5 +125,14 @@ def mib_name(size):
 
 def summary(profile):
     """The label every larger-memory build carries: its size, and that it is experimental."""
+    fm = profile.get(full_memory.SERVICE)
+    if fm:
+        total = fm['pool_end'] - profile['module_base']
+        pool = fm.get('pool_size')
+        if pool is not None:
+            return (f"Full memory layout (dynamic module + {mib_name(pool)} unified pool per processor; "
+                    f"{mib_name(fm['guarantee_bytes'])} OS guarantee, experimental)")
+        return (f"Full memory layout ({mib_name(total)} shared between dynamic module and unified pool per processor; "
+                f"{mib_name(fm['guarantee_bytes'])} OS guarantee, experimental)")
     return (f"{mib_name(profile['reserved_bytes'])} experimental memory ({(profile['reserved_bytes'] - profile['table_bytes']) // 1024} KiB for "
             f"machines; the stock application heap shrinks by the same amount, so the OS may be unstable under heavy use)")

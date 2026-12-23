@@ -549,6 +549,13 @@ test('a larger-memory build loads its module lower, shrinks the heap and restore
   assert.deepEqual(readLayout(plain, {format:'opxy-layout/1', profile:plain.profile.id, machines:{a:{engine:34,page:82}}, memory:'expanded', reserved_bytes:FOUR_MIB}),
     {machines:{a:{engine:34,page:82}}, selected:null, memoryUnavailable:FOUR_MIB});
   assert.throws(() => memoryKit(plain, true), /cannot offer more memory/);
+  // Full-memory layouts are dynamic (no fixed reserved_bytes): matched when offered, unavailable otherwise.
+  const fullKitStub = {...kit, fullMemory:{stock_sha256:kit.profile.stock_sha256}};
+  assert.deepEqual(readLayout(fullKitStub, layoutOf({memory:'full'})),
+    {machines:{}, selected:null, full:true});
+  assert.deepEqual(readLayout(kit, layoutOf({memory:'full'})),
+    {machines:{}, selected:null, memoryUnavailable:'full'});
+  assert.throws(() => readLayout(fullKitStub, layoutOf({memory:'full', reserved_bytes:FOUR_MIB})), /Invalid memory/);
 });
 
 test('heap voices without units built for the larger layout link with standard memory only', async () => {

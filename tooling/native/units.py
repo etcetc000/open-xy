@@ -1,6 +1,8 @@
 """Open-XY native / units."""
 from pathlib import Path
-from .. import benchmark, extensions, hot_code, l2_loader, platform_files, roles, rom_float, startup_label
+from .. import (
+    benchmark, extensions, full_memory, hot_code, l2_loader, platform_files, roles, rom_float, startup_label
+)
 from ..adapters import (
     generate_registration_stock, generate_screen_order, kit_tone_pitch, model_edit, player_buttons,
     player_global_state, player_instrument, player_lifecycle, player_note_source,
@@ -370,7 +372,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'device_identity_hooks', 'sample_studio_host', 'sample_studio_hooks', 'sample_studio_audio', 'master_bus',
              'track_instrument', 'track_instrument_hooks', 'player_lifecycle', 'player_lifecycle_hooks', 'player_buttons', 'player_project', 'player_loops', 'player_global',
              'player_source_hooks', 'tone_pitch', 'tone_pitch_hooks', 'tone_voices', 'tone_voices_hooks',
-             rom_float.UNIT, 'l2_loader', 'l2_loader_hooks')
+             rom_float.UNIT, 'l2_loader', 'l2_loader_hooks', *full_memory.UNITS)
 # SDK units that exist only for a profile service, linked when a machine needs it.
 UNIT_SERVICES = dict.fromkeys(('sample_machines', 'sample_hooks', 'sample_callbacks', 'sample_cache',
                                'sample_cache_stock', 'sample_cache_hooks', 'sample_progress',
@@ -381,6 +383,7 @@ UNIT_SERVICES['keyboard_octaves'] = 'octaves'
 # The l2_loader capability's run-time loader, its request, benchmark-status and background-tick hooks
 # (tooling/l2_loader.py).
 UNIT_SERVICES.update(dict.fromkeys(('l2_loader', 'l2_loader_hooks'), l2_loader.SERVICE))
+UNIT_SERVICES.update(dict.fromkeys(full_memory.UNITS, full_memory.SERVICE))
 # SDK units that patch nothing, each linked only when a machine's own C++ includes
 # the header it implements (opxy/<header>.hpp); other builds are unchanged.
 UNIT_HEADERS = {'sample_kernel': 'sample_kernel'}
@@ -522,7 +525,7 @@ SPLIT_UNITS = {'telemetry_protocol': TEMPLATES + 'telemetry/Protocol.cpp', 'tele
 
 
 def sdk_unit_source(machines, defines, headers, services, version, chosen_sources=None, *, input_features=None,
-                    mix=False):
+                    mix=False, engine_records=None):
     """How a build makes each of its SDK units: (folder, step) -> ('cxx', source, include
     paths, defines) or ('as', source), writing a generated source into `folder`. `defines` are
     its SDK units' (sdk_unit_defines), `headers` the header-tied units its machines include
@@ -562,7 +565,7 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
             return cxx(TEMPLATES + 'telemetry/Protocol.cpp')
         data = (L2_DATA_DEFINE,) if l2_loader.DATA_SERVICE in services else ()
         if step == 'benchmark' and mix:
-            return 'cxx', str(benchmark.mix_unit(folder, l2_loader.SERVICE in services)), includes(), (*defines, *data)
+            return 'cxx', str(benchmark.mix_unit(folder, l2_loader.SERVICE in services, engine_records)), includes(), (*defines, *data)
         if step == 'benchmark' and data:
             return 'cxx', TEMPLATES + 'benchmark/Benchmark.cpp', includes(), (*defines, *data)
         if step == 'synth_controls':

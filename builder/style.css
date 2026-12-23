@@ -307,9 +307,10 @@ details input { max-width:100%; }
 .capacity[data-over=true] #room-value { color:#ffe083; }
 .capacity-foot { display:flex; flex-wrap:wrap; gap:12px 24px; color:var(--muted); font-size:12px; margin-top:18px; }
 .capacity details { margin-bottom:0; }
-.memory-expand { display:grid; grid-template-columns:auto minmax(0,1fr); gap:10px; align-items:start; margin-top:16px; font-size:13px; }
+.memory-options { display:flex; flex-wrap:wrap; gap:8px 20px; margin-top:16px; }
+.memory-expand { display:flex; gap:10px; align-items:center; font-size:13px; }
 .memory-expand[hidden] { display:none; }
-.memory-expand input { margin:2px 0 0; cursor:pointer; }
+.memory-expand input { flex:none; margin:0; cursor:pointer; }
 .memory-expand-name { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-weight:600; cursor:pointer; }
 .memory-expand-note { color:var(--muted); font-size:12px; margin:4px 0 0; }
 #download-overview { width:100%; text-align:center; max-width:760px; margin:auto; }
@@ -810,7 +811,10 @@ main:has([data-page="2"]:not([hidden])) .main-stage { min-height:calc(100dvh - 3
 .machine-tray .capacity { margin:0; padding:0; border:0; }
 .machine-tray .capacity-heading { margin-bottom:2px; }
 .machine-tray .capacity-heading h2 { font-size:12px; color:var(--muted); }
-.machine-tray .memory-expand { margin-top:6px; font-size:12px; }
+.machine-tray .memory-options { gap:4px 16px; margin-top:6px; }
+.machine-tray .memory-expand { gap:7px; font-size:12px; }
+.machine-tray .memory-expand-name { gap:6px; }
+.machine-tray .memory-expand .tag { padding:1px 5px; font-size:10px; }
 .machine-tray .memory-expand-note { font-size:11px; margin-top:2px; }
 .selection-warning { margin:4px 0 0; font-size:12px; line-height:1.4; color:#ffe083; }
 .selection-warning:empty { display:none; }

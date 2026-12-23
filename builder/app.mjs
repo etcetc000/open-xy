@@ -78,36 +78,54 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   document.addEventListener('scroll', () => { if (cpuTooltip) cpuTooltip.hidden = true; }, true);
 
   const graphicsConfiguration = createGraphicsConfiguration();
-  // Experimental larger module memory (about 3.84 MiB) (core.memoryKit), chosen on the machines page.
-  // On for a browser with no saved selection; a saved selection keeps its own choice,
-  // and restoring a build or its layout sets it. The checkbox is the state; expandedKit is derived once per
-  // collection, null when not offered.
-  let expandedKit = null;
-  const memoryInput = $('expanded-memory');
+  // Experimental larger module memory (about 3.84 MiB, core.memoryKit) and opt-in full memory
+  // (machines and one heap share about 220 MiB, core.fullMemoryKit), chosen on the machines page.
+  // Expanded starts on for a browser with no saved selection; full memory is opt-in. A saved
+  // selection keeps its own choice, and restoring a build or its layout sets it.
+  let expandedKit = null, fullKit = null;
+  const memoryInput = $('expanded-memory'), fullMemoryInput = $('full-memory');
   memoryInput.checked = false; memoryInput.disabled = true;
-  const expandedMemory = () => memoryInput.checked;
+  fullMemoryInput.checked = false; fullMemoryInput.disabled = true;
+  const memoryMode = () => fullMemoryInput.checked ? 'full' : memoryInput.checked ? 'expanded' : 'standard';
+  const expandedMemory = () => memoryMode() === 'expanded', fullMemory = () => memoryMode() === 'full';
   // Each link also takes the machine graphics chosen (core.graphicsKit): a grayscale design with its own display
   // units links them.
   // The kit with each machine's graphics choice: the selected machines', or those of a selection about to be applied
   // (a saved layout's, a does-not-fit hint's), by ID.
   const graphicsFor = (memory, selection) => core.graphicsKit(memory, graphicsConfiguration.settings(
     selection ? kit.machines.filter(m => selection.includes(m.id)) : selectedMachines()));
-  const kitFor = (expanded, selection) => graphicsFor(expanded ? expandedKit : kit, selection), chosenKit = () => kitFor(expandedMemory());
+  const memoryKitFor = mode => mode === 'full' ? fullKit : (mode === 'expanded' || mode === true) ? expandedKit : kit;
+  const kitFor = (mode, selection) => graphicsFor(memoryKitFor(mode), selection), chosenKit = () => kitFor(memoryMode());
   const expandedSize = () => mib(expandedKit.profile.reserved_bytes);
-  // A does-not-fit message, pointing to the larger option when this site offers it and
-  // the selection would fit it (any failure there means no hint).
-  // Only after a selection fails to fit: one more in-browser link, under a millisecond.
-  const fitsLarger = (selection, layoutNumbers, extensions) => {
-    try { return Boolean(expandedKit && core.linkKit(graphicsFor(expandedKit, selection), selection, layoutNumbers, extensions)); }
+  const fullTotalSize = () => mib(fullKit.fullMemory.pool_end - fullKit.fullMemory.module_base);
+  // The pool the firmware gets, after the module and what hot_code keeps behind it.
+  const fullPoolFor = (memory, {sizes, extensions = []}) => core.fullPoolLayout(memory.profile, sizes.allocated,
+    core.stepSettings(memory, extensions).hot_code === 1 ? core.hotHomeBytes(memory.profile) : 0);
+  // A does-not-fit message, pointing to the smallest larger option this site offers that
+  // would fit the selection (any failure there means no hint).
+  // Only after a selection fails to fit: at most two in-browser links, under a millisecond.
+  const fitsOption = (mode, selection, layoutNumbers, extensions) => {
+    const candidate = memoryKitFor(mode);
+    if (!candidate) return false;
+    try { return Boolean(core.linkKit(graphicsFor(candidate, selection), selection, layoutNumbers, extensions)); }
     catch { return false; }
+  };
+  const fitsLarger = (selection, layoutNumbers, extensions, current = memoryMode()) => {
+    const candidates = current === 'standard' ? ['expanded', 'full'] : current === 'expanded' ? ['full'] : [];
+    return candidates.find(mode => fitsOption(mode, selection, layoutNumbers, extensions)) ?? null;
   };
   // No hint while an OS is being checked: it sets the option itself.
   const sentence = message => /[.!?]$/.test(message) ? message : message + '.';
-  const largerHint = then => ` Turn on “Use ${expandedSize()} for machines” (experimental) ${then}.`;
+  const largerHint = (then, target = 'expanded') => target === 'full'
+    ? ` Turn on “Use full memory (${fullTotalSize()})” (experimental) ${then}.`
+    : ` Turn on “Use ${expandedSize()} for machines” (experimental) ${then}.`;
   // A selection over the limit in one short line, from the failed link's sizes when it says them (core.linkKit's own
   // message, naming every machine's size, is for the tools); any other capacity error as it is.
   const brief = error => error.sizes ? 'Over the memory limit by ' + amount(error.sizes.over) + '.' : error.message;
-  const roomHint = (message, then, ...selection) => sentence(message) + (!checkingOs && fitsLarger(...selection) ? largerHint(then) : '');
+  const roomHint = (message, then, ...selection) => {
+    const target = !checkingOs && fitsLarger(...selection);
+    return sentence(message) + (target ? largerHint(then, target) : '');
+  };
   let kit, stock, catalog, selected = [], selectedExtensions = [], inspected, inspectedLocked = null, inspectedExtension, linked, downloadUrl, built, layout, revision = 0;
   // Encrypted site bundles (site-bundle.mjs): the site's kit as served, which unlocked bundles are spliced into;
   // the bundles it lists; those unlocked here; and the tail of the queue unlocks and forgets run in, one at a time.
@@ -130,7 +148,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       try { saved = JSON.parse(localStorage.getItem(SELECTION_KEY) ?? 'null'); } catch { /* none to carry */ }
       // The bundle machines this browser has been offered, so one a bundle adds later is taken (core.bundleSelection).
       localStorage.setItem(SELECTION_KEY, JSON.stringify({format:'opxy-selection/1', profile:kit.profile.id,
-        selected, extensions:selectedExtensions, expandedMemory:expandedMemory(),
+        selected, extensions:selectedExtensions, expandedMemory:expandedMemory(), memoryMode:memoryMode(),
         offered:core.offeredMachines(saved, bundleMachines(unlockedBundles))}));
       $('selection-memory').textContent = 'Selections are saved automatically in this browser.';
     } catch {
@@ -347,7 +365,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     facts($('build-selection'), {
       Machines: selectedMachines().map(m => m.title ?? m.name).join(', ') || 'None',
       Extensions: (kit.extensions ?? []).filter(e => selectedExtensions.includes(e.id)).map(e => e.name).join(', ') || 'None',
-      ...(expandedKit ? {Memory: expandedMemory() ? expandedSize() + ' (experimental)' : 'Standard'} : {}),
+      ...(expandedKit || fullKit ? {Memory: fullMemory() ? 'Full, ' + fullTotalSize() + ' (experimental)'
+        : expandedMemory() ? expandedSize() + ' (experimental)' : 'Standard'} : {}),
       'Machine graphics': (grayscale ? 'Grayscale' : 'Original designs') + (count ? ' · ' + count + ' customized' : ''),
     });
   }
@@ -370,7 +389,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   // osApplied counts OS loads that set the memory and selection (layout restores wait for them).
   let ticket = 0, checkingOs = false, osApplied = 0;
   // An OS check is over (or abandoned): the option and layouts can change memory again.
-  const endOsCheck = () => { checkingOs = false; memoryInput.disabled = !expandedKit; $('restore').disabled = false; };
+  const endOsCheck = () => { checkingOs = false; memoryInput.disabled = !expandedKit; fullMemoryInput.disabled = !fullKit; $('restore').disabled = false; };
   async function acceptFirmware(file, isCurrent = () => true) {
     if (!file || !kit || !isCurrent()) return false;
     wizard.clearSourceBackup();
@@ -378,7 +397,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     stock = null; ready();
     try {
       // The OS sets the memory choice, so neither it nor a layout can change it while it is checked.
-      memoryInput.disabled = $('restore').disabled = true; checkingOs = true;
+      memoryInput.disabled = fullMemoryInput.disabled = $('restore').disabled = true; checkingOs = true;
       wizard.setFirmwareState('checking');
       $('firmware-result').textContent = 'Verifying ' + file.name + '…';
       const recovered = await core.recoverFirmware(kit, await readBounded(file, 16 * 1024 ** 2), numbers);
@@ -387,7 +406,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       // An open-xy OS whose module base and heap edits match a layout sets the choice
       // to it, even when its machines cannot be rebuilt here. Stock OS, or an OS of
       // no known layout, keeps the current one. A change is said, never silent.
-      const memoryChange = recovered.memory ? setExpandedMemory(recovered.memory === 'expanded') : '';
+      const memoryChange = recovered.memory ? setMemoryMode(recovered.memory) : '';
       const memoryNote = memoryChange && ' · ' + memoryChange;
       if (recovered.selected) {
         if (!selectionRemembered) {
@@ -1395,8 +1414,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   }
   function setMachineLimit(limit) {
     machineLimit = limit;
-    $('capacity-foot').textContent = kib(limit) + ' for machines' +
-      (memoryInput.checked ? ' (experimental)' : '') + '; CPU load is not measured';
+    $('capacity-foot').textContent = fullMemory()
+      ? fullTotalSize() + ' shared by machines, samples and the OS (experimental); CPU load is not measured'
+      : kib(limit) + ' for machines' + (expandedMemory() ? ' (experimental)' : '') + '; CPU load is not measured';
   }
   function recalculate() {
     selectionError = '';
@@ -1412,21 +1432,33 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       linked = core.linkKit(memory, selected, numbers, selectedExtensions);
       setMachineLimit(linked.sizes.limit ?? machineLimit);
       drawMemory(memory, linked.segments, linked.sizes.allocated);
-      $('room-value').textContent = kib(linked.sizes.allocated) + ' of ' + kib(machineLimit) + ' used';
-      $('extension-memory').textContent = $('room-value').textContent;
-      facts($('capacity-details'), {'Code and data': kib(linked.sizes.initialized),
-        'Working memory': kib(linked.sizes.bss),
-        'Available': kib(linked.sizes.available)});
+      if (fullMemory()) {
+        const {poolSize} = fullPoolFor(memory, linked);
+        const guarantee = memory.profile.full_memory.guarantee_bytes;
+        $('room-value').textContent = kib(linked.sizes.allocated) + ' used · ' + mib(poolSize) + ' left';
+        $('extension-memory').textContent = $('room-value').textContent;
+        $('capacity-foot').textContent = mib(poolSize) + ' left for samples and the OS (' + mib(guarantee) + ' kept for the OS); CPU load is not measured';
+        facts($('capacity-details'), {'Code and data': kib(linked.sizes.initialized),
+          'Working memory': kib(linked.sizes.bss),
+          'Samples and OS': mib(poolSize),
+          'Sample room': mib(Math.max(0, poolSize - guarantee))});
+      } else {
+        $('room-value').textContent = kib(linked.sizes.allocated) + ' of ' + kib(machineLimit) + ' used';
+        $('extension-memory').textContent = $('room-value').textContent;
+        facts($('capacity-details'), {'Code and data': kib(linked.sizes.initialized),
+          'Working memory': kib(linked.sizes.bss),
+          'Available': kib(linked.sizes.available)});
+      }
       status();
     } catch (error) {
-      // A selection that does not fit standard memory points to the larger option this site offers.
-      const larger = error.capacity === true && !expandedMemory() && !checkingOs && fitsLarger(selected, numbers, selectedExtensions);
+      // A selection that does not fit the current memory points to a larger option this site offers.
+      const larger = error.capacity === true && !checkingOs ? fitsLarger(selected, numbers, selectedExtensions) : null;
       // A failed link that says its sizes is said in one short line, how far over (the bar shows each machine's share),
       // with the larger memory's hint when it would make room: beside the bar, in the build's reason and at the top of
       // the extensions page alike. core.linkKit's own message, naming every machine's size, is for the tools.
       const sized = error.capacity === true && error.sizes && error.segments;
-      if (sized) error.message = brief(error) + (larger ? largerHint('to make room') : '');
-      else if (error.capacity === true && !expandedMemory()) error.message = sentence(error.message) + (larger ? largerHint('to make room') : '');
+      if (sized) error.message = brief(error) + (larger ? largerHint('to make room', larger) : '');
+      else if (error.capacity === true && (memoryMode() === 'standard' || larger)) error.message = sentence(error.message) + (larger ? largerHint('to make room', larger) : '');
       selectionError = error.message; $('capacity-details').replaceChildren();
       $('room-value').textContent = 'Selection cannot be built'; $('extension-memory').textContent = selectionError;
       // The failed link's sizes, when it says them: the bar as it would be, and how far over.
@@ -1455,25 +1487,28 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const ticket = revision; $('build').disabled = true; status('Linking and checking your build…');
     try {
       const selection = [...selected], settings = graphicsConfiguration.settings(selectedMachines()), extensions = core.extensionSelection(kit, selectedExtensions);
-      const expanded = expandedMemory(), memory = kitFor(expanded), result = core.linkKit(memory, selection, numbers, extensions);
+      const mode = memoryMode(), memory = kitFor(mode), result = core.linkKit(memory, selection, numbers, extensions);
       const files = await core.buildAssets(memory, selection, catalog, result.numbers, settings, result.extensions);
       files['os.ldr'] = await core.patchFirmware(memory, result, stock, {profiling: false});
       const hashes = {};
       for (const [name, bytes] of Object.entries(files)) hashes[name] = await core.sha256(bytes);
+      const pool = mode === 'full' ? fullPoolFor(memory, result) : null;
       // Every number this firmware has given out, for the next build (core.readLayout).
       const nextLayout = {format: 'opxy-layout/1', profile: kit.profile.id, selected: selection, extensions, machines: result.numbers,
-        ...(expanded ? {memory: 'expanded', reserved_bytes: memory.profile.reserved_bytes} : {})};
+        ...(mode === 'full' ? {memory: 'full'} : mode === 'expanded' ? {memory: 'expanded', reserved_bytes: memory.profile.reserved_bytes} : {})};
       const encode = value => new TextEncoder().encode(JSON.stringify(value, null, 2) + '\n');
       files['layout.json'] = encode(nextLayout);
       files['build.json'] = encode({format: 'opxy-kit-build/1', version: kit.version, source_sha256: kit.profile.stock_sha256,
-        settings, sizes: result.sizes, ...(expanded ? {reserved_bytes: memory.profile.reserved_bytes} : {}), files: hashes, hardware_qualified: false, cpu_measured: false});
+        settings, sizes: result.sizes, ...(mode === 'full' ? {memory: 'full', pool_base: pool.poolBase, pool_bytes: pool.poolSize}
+          : mode === 'expanded' ? {reserved_bytes: memory.profile.reserved_bytes} : {}), files: hashes, hardware_qualified: false, cpu_measured: false});
       const zip = core.zipFiles(files);
       if (ticket !== revision) return false;
       layout = nextLayout; built = files; rememberNumbers(result.numbers); downloadUrl = URL.createObjectURL(new Blob([zip], {type: 'application/zip'}));
       $('download').href = $('flow-download').href = downloadUrl;
       const modes = new Set(kit.machines.filter(machine => selection.includes(machine.id) && machine.artwork).map(machine => core.graphicsForMachine(machine, settings)));
       $('download-summary').textContent = selectionNames().concat(modes.has('grayscale') ? ['Grayscale machine graphics'] : [],
-        expanded ? [expandedSize() + ' experimental memory (may be unstable)'] : []).join(' + ');
+        mode === 'full' ? ['Full memory, ' + fullTotalSize() + ' (experimental)']
+          : mode === 'expanded' ? [expandedSize() + ' experimental memory (may be unstable)'] : []).join(' + ');
       $('download-graphics').textContent = modes.size > 1 ? 'Machine graphics: per-machine settings' : modes.has('grayscale')
         ? 'Machine graphics: grayscale' : modes.size ? 'Machine graphics: original designs' : 'Machine graphics: stock screens unchanged';
       $('bundle-art').replaceChildren(visuals.bundle(Object.keys(files)));
@@ -1520,8 +1555,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   $('expert-build').onclick = () => build();
   $('expert-save').onclick = () => {
     if (!kit || builderPreview || !acknowledged) return;
+    const mode = memoryMode();
     const config = {format:'opxy-layout/1', profile:kit.profile.id, selected, extensions:selectedExtensions,
-      ...(expandedMemory() ? {memory:'expanded', reserved_bytes:chosenKit().profile.reserved_bytes} : {}),
+      ...(mode === 'full' ? {memory:'full'} : mode === 'expanded' ? {memory:'expanded', reserved_bytes:chosenKit().profile.reserved_bytes} : {}),
       machines:linked?.numbers ?? numbers ?? {}};
     const url = URL.createObjectURL(new Blob([JSON.stringify(config, null, 2)], {type:'application/json'}));
     const a = node('a'); a.href = url; a.download = 'layout.json'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -1533,17 +1569,26 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   };
   // Sets the memory choice (only offered memory can be chosen) and describes a
   // change for the caller's message, or returns '' when it stays the same.
-  function setExpandedMemory(value) {
-    const before = expandedMemory();
-    memoryInput.checked = value && expandedKit !== null;
+  function setMemoryMode(value) {
+    const before = memoryMode();
+    const wanted = value === true ? 'expanded' : value === false ? 'standard' : value;
+    fullMemoryInput.checked = wanted === 'full' && fullKit !== null;
+    memoryInput.checked = wanted === 'expanded' && expandedKit !== null;
+    const after = memoryMode();
     setMachineLimit(core.moduleBytes(chosenKit().profile));
-    // A collection without the option clears it with nothing to say.
-    return memoryInput.checked === before || !expandedKit ? '' : memoryInput.checked
-      ? 'it uses ' + expandedSize() + ' experimental memory, now turned on'
-      : 'it uses standard memory, so ' + expandedSize() + ' is turned off';
+    if (after === before) return '';
+    if (after === 'full') return 'it uses full memory (' + fullTotalSize() + ', experimental), now turned on';
+    if (after === 'expanded') return 'it uses ' + expandedSize() + ' experimental memory, now turned on';
+    if (before === 'full') return fullKit ? 'it uses standard memory, so full memory is turned off' : '';
+    return expandedKit ? 'it uses standard memory, so ' + expandedSize() + ' is turned off' : '';
   }
+  const setExpandedMemory = value => setMemoryMode(value ? 'expanded' : 'standard');
   memoryInput.onchange = () => {
-    setExpandedMemory(memoryInput.checked);
+    setMemoryMode(memoryInput.checked ? 'expanded' : 'standard');
+    rememberSelection(); invalidate(); recalculate();
+  };
+  fullMemoryInput.onchange = () => {
+    setMemoryMode(fullMemoryInput.checked ? 'full' : 'standard');
     rememberSelection(); invalidate(); recalculate();
   };
   $('firmware').onchange = e => acceptFirmware(e.target.files[0]);
@@ -1635,9 +1680,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     try {
       // The input is disabled while an OS is checked. An OS check that started, or even
       // finished, during the read set the memory and selection, so this layout waits.
-      const applied = osApplied, collection = kit, memoryBefore = expandedMemory();
+      const applied = osApplied, collection = kit, memoryBefore = memoryMode();
       const saved = JSON.parse(new TextDecoder().decode(await readBounded(e.target.files[0], 65536)));
-      core.requireThat(!checkingOs && osApplied === applied && kit === collection && expandedMemory() === memoryBefore,
+      core.requireThat(!checkingOs && osApplied === applied && kit === collection && memoryMode() === memoryBefore,
         'Your OS file, the machines or the memory choice changed meanwhile. Load the layout again if you still want it.');
       const loaded = core.readLayout(kit, saved);
       // A layout keeps its machine numbers even when an extension it names is no
@@ -1651,25 +1696,33 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       // it records, or, for an experimental size this site lacks, the current choice. A
       // selection that needs more uses this site's larger option when it is on, and
       // otherwise the error says to turn it on.
-      const context = loaded.memoryUnavailable
-        ? `This layout used ${mib(loaded.memoryUnavailable)} experimental memory, which this site doesn’t offer. ` : '';
-      let wanted = loaded.selected && !loaded.memoryUnavailable ? loaded.expanded === true : expandedMemory(), grown = false;
+      const unavailableLabel = loaded.memoryUnavailable === 'full' ? 'full memory'
+        : loaded.memoryUnavailable ? `${mib(loaded.memoryUnavailable)} experimental memory` : '';
+      const context = unavailableLabel
+        ? `This layout used ${unavailableLabel}, which this site doesn’t offer. ` : '';
+      let wanted = loaded.selected && !loaded.memoryUnavailable
+        ? (loaded.full === true ? 'full' : loaded.expanded === true ? 'expanded' : 'standard')
+        : memoryMode(), grown = false;
       if (loaded.selected) {
         // With the loaded selection's own graphics choices, as the build after it links.
         const link = memory => core.linkKit(kitFor(memory, loaded.selected), loaded.selected, loaded.machines, extensions);
+        const rank = mode => mode === 'full' ? 2 : mode === 'expanded' ? 1 : 0;
         try { link(wanted); }
         catch (error) {
           if (error.capacity !== true) throw error;
-          if (wanted || !expandedKit || !expandedMemory()) {
-            error.message = context + (wanted ? brief(error)
-              : roomHint(brief(error), 'and load the layout again', loaded.selected, loaded.machines, extensions));
+          if (rank(memoryMode()) <= rank(wanted)) {
+            const target = !checkingOs && wanted !== 'full'
+              ? fitsLarger(loaded.selected, loaded.machines, extensions, wanted) : null;
+            error.message = context + (wanted === 'standard'
+              ? roomHint(brief(error), 'and load the layout again', loaded.selected, loaded.machines, extensions, wanted)
+              : (target ? sentence(brief(error)) + largerHint('and load the layout again', target) : brief(error)));
             throw error;
           }
-          try { link(true); } catch (larger) { if (larger.capacity === true) larger.message = context + brief(larger); throw larger; }
-          wanted = grown = true;
+          try { link(memoryMode()); } catch (larger) { if (larger.capacity === true) larger.message = context + brief(larger); throw larger; }
+          wanted = memoryMode(); grown = true;
         }
       }
-      const memoryChange = setExpandedMemory(wanted);
+      const memoryChange = setMemoryMode(wanted);
       selectedExtensions = extensions;
       rememberNumbers(loaded.machines);
       if (loaded.selected) { selected = [...loaded.selected]; rememberSelection(); }
@@ -1679,13 +1732,15 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       const unbuildable = !linked && selected.length ? ' ' + $('extension-memory').textContent : '';
       // A layout from an experimental size this site lacks gets one message, not two.
       const unavailable = loaded.memoryUnavailable && loaded.selected;
+      const wantedName = wanted === 'full' ? `full memory (${fullTotalSize()})`
+        : wanted === 'expanded' ? `experimental ${expandedSize()}` : 'standard memory';
       status('Layout loaded: your machines keep their numbers.' +
-        (unavailable ? ` It used ${mib(loaded.memoryUnavailable)} experimental memory, which this site doesn’t offer; it ${
-            wanted ? `uses this site’s experimental ${expandedSize()}` : 'builds with standard memory'}.`
-          : grown ? ` Its machines need more than the standard memory it used, so they use the experimental ${expandedSize()} you turned on.`
+        (unavailable ? ` It used ${unavailableLabel}, which this site doesn’t offer; it ${
+            wanted !== 'standard' ? `uses this site’s ${wantedName}` : 'builds with standard memory'}.`
+          : grown ? ` Its machines need more than the standard memory it used, so they use the ${wantedName} you turned on.`
           : memoryChange && ' ' + memoryChange[0].toUpperCase() + memoryChange.slice(1) + '.') +
         // A numbers-only layout keeps the current memory choice; its own is named, not applied.
-        (!loaded.selected && (loaded.expanded || loaded.memoryUnavailable)
+        (!loaded.selected && (loaded.expanded || loaded.full || loaded.memoryUnavailable)
           ? ' It lists no machines, so its experimental memory choice is not applied; the current one stays.' : '') +
         (missing.length ? ' Extensions this site no longer offers: ' + missing.join(', ') + '.' : '') + unbuildable,
         Boolean(unbuildable));
@@ -1724,6 +1779,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     }
     kit = value; unlockedBundles = unlocked; noteNews();
     expandedKit = core.offersExpandedMemory(kit.profile) ? core.memoryKit(kit, true) : null;
+    fullKit = core.offersFullMemory?.(kit) ? core.fullMemoryKit(kit) : null;
     selected = selected.filter(id => kit.machines.some(m => m.id === id));
     try {
       const saved = JSON.parse(localStorage.getItem(SELECTION_KEY) ?? 'null');
@@ -1892,10 +1948,15 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     // A tap opens the memory breakdown on screens without hover.
     $('builder-version').textContent = 'v' + kit.version;
     expandedKit = core.offersExpandedMemory(kit.profile) ? core.memoryKit(kit, true) : null;
+    fullKit = core.offersFullMemory?.(kit) ? core.fullMemoryKit(kit) : null;
     memoryInput.disabled = !expandedKit;
     $('expanded-memory-option').hidden = !expandedKit;
     if (expandedKit) $('expanded-memory-size').textContent = expandedSize();
-    setExpandedMemory(false);
+    fullMemoryInput.disabled = !fullKit;
+    $('full-memory-option').hidden = $('full-memory-note').hidden = !fullKit;
+    $('memory-warning').hidden = !expandedKit && !fullKit;
+    if (fullKit) $('full-memory-size').textContent = fullTotalSize();
+    setMemoryMode('standard');
     selected = kit.machines.filter(core.chosenByDefault).map(machine => machine.id);
     try {
       const remembered = JSON.parse(localStorage.getItem(NUMBERS_KEY) ?? 'null');
@@ -1907,10 +1968,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         const restored = core.readSelection(kit, saved);
         selected = restored.selected; selectedExtensions = restored.extensions; selectionRemembered = true;
         // The memory choice is saved with the selection, so machines that need it come back with it.
-        if (saved.expandedMemory === true) setExpandedMemory(true);
+        if (saved.memoryMode === 'full') setMemoryMode('full');
+        else if (saved.memoryMode === 'expanded' || saved.expandedMemory === true) setMemoryMode('expanded');
       } else {
         selectedExtensions = DEFAULT_EXTENSIONS.filter(id => (kit.extensions ?? []).some(e => e.id === id));
-        setExpandedMemory(true);
+        setMemoryMode('expanded');
       }
     } catch { /* Malformed convenience saves leave the collection defaults. */ }
     catalog = core.decode64(kit.stockCatalog);

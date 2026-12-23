@@ -2,12 +2,12 @@
 import json
 import tempfile
 from pathlib import Path
-from .. import benchmark, local_platform
+from .. import benchmark, full_memory, local_platform
 from .. import hot_code, l2_loader, object_cache, runtime, startup_label
 from ..firmware import active_services, assemble, patch_active
 from ..formats import require, sha
 from ..machines import FIXED_NUMBERS, layout_document
-from ..memory import EXPANDED, STANDARD, mib_name as memory_label_size, summary as memory_label
+from ..memory import EXPANDED, FULL, STANDARD, mib_name as memory_label_size, summary as memory_label
 from ..pipeline import ROOT, child, config, document, fresh_output, read, save_json
 from .artwork import prepare_assets
 from .settings import ANALYSIS, TARGET, collection_inputs, subset
@@ -37,10 +37,13 @@ def package_version(package):
 
 def package_memory(package):
     """The memory a package was built for, as its manifest records it: standard unless it names
-    the experimental larger memory."""
+    expanded or full memory."""
     manifest = document(Path(package) / 'manifest.json')
     if 'memory' not in manifest:
         return STANDARD
+    if manifest['memory'] == FULL:
+        require('reserved_bytes' not in manifest, 'Invalid package memory')
+        return FULL
     reserved = manifest.get('reserved_bytes')
     require(manifest['memory'] == EXPANDED and type(reserved) is int and reserved > 0, 'Invalid package memory')
     # A package from an earlier experimental size (the first one was 4 MiB) cannot be rebuilt at this one.
@@ -70,8 +73,11 @@ def numbers_after(layout, machines):
 # function(profile) -> [(lo, hi)]. hot_code's moved code never overlaps an active service's ranges
 # (hot_code.home_address); a kit carries them for the builder (kit.tailClaims).
 TAIL_CLAIMS = {}
-# l2_loader at 1: stock's debug-log ring, moved to the reservation's top (l2_loader.RING_HOME), which its zero fill covers.
-TAIL_CLAIMS[l2_loader.SERVICE] = lambda profile: [(l2_loader.RING_HOME, l2_loader.RING_HOME + l2_loader.RING_BYTES)]
+# l2_loader at 1: stock's debug-log ring; above module in standard/expanded, below module_base in full memory.
+TAIL_CLAIMS[l2_loader.SERVICE] = lambda profile: (
+    [(full_memory.ring_home(profile), full_memory.ring_home(profile) + l2_loader.RING_BYTES)]
+    if full_memory.ring_home(profile) >= profile['module_base'] else []
+)
 
 
 def tail_claims(profile, services):
@@ -84,7 +90,7 @@ def tail_claims(profile, services):
 HOT_CODE_PLAN = 'analysis/hot-code-plan.json'
 
 
-def hot_code_step(directory, stock, linked, profile, patch_profile, machines, plan=None):
+def hot_code_step(directory, stock, linked, profile, patch_profile, machines, plan=None, orig_stock=None):
     """The hot_code capability's post-link step (tooling/hot_code.py) on the assembled image: the image to install
     and the analysis files that record it (the image before the step, the plan as read (HOT_CODE_PLAN), and the
     pinned plan, report and verification). `plan`: the plan file, by default the collection's; sdk.py verify
@@ -96,7 +102,8 @@ def hot_code_step(directory, stock, linked, profile, patch_profile, machines, pl
     plan = Path(plan or collection_inputs(machines)[hot_code.SERVICE])
     require(plan.is_file(), 'No hot-code plan at ' + str(plan))
     image, record = hot_code.run(linked, stock, Path(directory) / 'module.elf', plan, profile, patch_profile,
-                                 tail_claims(profile, active_services(profile, service_users(machines))))
+                                 tail_claims(profile, active_services(profile, service_users(machines))),
+                                 orig_stock_raw=orig_stock)
     return image, {'analysis/linked-os.ldr': linked, HOT_CODE_PLAN: read(plan),
                    'analysis/hot-code.json': json.dumps(record, indent=1).encode('utf-8') + b'\n'}
 
@@ -128,11 +135,17 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
                                                            mix)
         require(report['profiling'] is profiling, 'Compile profiling differs from manifest')
         expected_assets = prepare_assets(catalog, profile, linked_in(machines, report))
-        expected_assets['os.ldr'] = assemble(stock, module, patch_profile, profile, len(profile['patches']),
+        base = full_memory.base_image(stock, profile)
+        hot_bytes = hot_code.Facts(profile).home_bytes if hot_code_on(machines, profile) else 0
+        sized_prof, sized_patch, pool_base, _ = full_memory.sized_profile(
+            profile, patch_profile, report['sizes']['allocated_span_bytes'], hot_bytes)
+        expected_assets['os.ldr'] = assemble(base, module, sized_patch, sized_prof, len(sized_prof['patches']),
                                                set(report['services']), profiling)
+        expected_assets['os.ldr'] = full_memory.expand_heap_fill(expected_assets['os.ldr'], sized_prof, pool_base)
         # The plan the package pinned, from the package: the collection's file may have moved or changed since.
-        expected_assets['os.ldr'], hot_files = hot_code_step(temporary, stock, expected_assets['os.ldr'], profile,
-                                                             patch_profile, machines, child(package, HOT_CODE_PLAN))
+        expected_assets['os.ldr'], hot_files = hot_code_step(temporary, base, expected_assets['os.ldr'], sized_prof,
+                                                             sized_patch, machines, child(package, HOT_CODE_PLAN),
+                                                             orig_stock=stock)
         expected = {'candidate/' + name: data for name, data in expected_assets.items()}
         expected.update(hot_files)
         if runtime.uses_archive(report.get('runtime', ())):
@@ -152,11 +165,15 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
                   linked=report['linked'],
                   fresh_source_rebuild_matches=True, original_entry_preserved=True,
                   profiling=profiling,
-                  exact_edits=sum(patch_active(p, set(report['services']), profiling) for p in profile['patches']),
-                  single_shared_reservation_bytes=profile['reserved_bytes'],
+                  exact_edits=sum(patch_active(p, set(report['services']), profiling) for p in sized_prof['patches']),
+                  single_shared_reservation_bytes=sized_prof['reserved_bytes'],
                   sizes=report['sizes'], device_operations=False, hardware_tested=False, cpu_timing_measured=False,
                   brick_risk_eliminated=False)
-    if memory == EXPANDED:
+    if memory == FULL:
+        result['memory'] = memory_label(sized_prof)
+        result['pool_base'] = f"{sized_prof['full_memory']['pool_base']:#x}"
+        result['pool_bytes'] = sized_prof['full_memory']['pool_size']
+    elif memory == EXPANDED:
         result['memory'] = memory_label(profile)
     if require_record:
         require(document(package / 'verification.json') == result, 'Verification record differs from recomputed result')
@@ -189,7 +206,9 @@ def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layou
     profile, machines, definitions = configuration(entries, layout, memory, late)
     require(not any(m.contains(out) for m in machines), 'Keep build output outside every machine folder')
     stock = read(stock_os)
-    require(sha(stock) == profile['stock_sha256'], 'Stock OS hash mismatch')
+    expected_stock = profile['full_memory']['stock_sha256'] if profile.get('full_memory') else profile['stock_sha256']
+    require(sha(stock) == expected_stock, 'Stock OS hash mismatch')
+    base = full_memory.base_image(stock, profile)
     catalog = read(Path(stock_content) / 'op1_factory.json')
     require(sha(catalog) == profile['stock_catalog_sha256'], 'Stock catalog hash mismatch')
     output = fresh_output(out, overwrite, [toolchain, compiler, stock_os, stock_content, *(m.root for m in machines)])
@@ -199,9 +218,14 @@ def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layou
     module, report, patch_profile = compile_collection(analysis, toolchain, compiler, profile, machines,
                                                        definitions, version, profiling, sweep, mix)
     prepared = prepare_assets(catalog, profile, linked_in(machines, report))
-    prepared['os.ldr'] = assemble(stock, module, patch_profile, profile, len(profile['patches']),
+    hot_bytes = hot_code.Facts(profile).home_bytes if hot_code_on(machines, profile) else 0
+    sized_prof, sized_patch, pool_base, _ = full_memory.sized_profile(
+        profile, patch_profile, report['sizes']['allocated_span_bytes'], hot_bytes)
+    prepared['os.ldr'] = assemble(base, module, sized_patch, sized_prof, len(sized_prof['patches']),
                                   set(report['services']), profiling)
-    prepared['os.ldr'], hot_files = hot_code_step(analysis, stock, prepared['os.ldr'], profile, patch_profile, machines)
+    prepared['os.ldr'] = full_memory.expand_heap_fill(prepared['os.ldr'], sized_prof, pool_base)
+    prepared['os.ldr'], hot_files = hot_code_step(analysis, base, prepared['os.ldr'], sized_prof, sized_patch, machines,
+                                                  orig_stock=stock)
     for name, data in prepared.items():
         path = child(output / 'candidate', name)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -219,11 +243,13 @@ def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layou
                                              **({'late_blocks': True} if late else {}),
                                              **({'benchmark_mix': True} if mix else {}),
                                              **({'layout': layout} if layout else {}),
-                                             **({'memory': EXPANDED, 'reserved_bytes': profile['reserved_bytes']}
+                                             **({'memory': FULL} if memory == FULL
+                                                else {'memory': EXPANDED, 'reserved_bytes': profile['reserved_bytes']}
                                                 if memory == EXPANDED else {}),
                                              files={name: sha(read(output / name)) for name in tracked}))
     save_json(output / 'layout.json', layout_document(numbers_after(layout, machines),
-                                                      profile['reserved_bytes'] if memory == EXPANDED else None))
+                                                      profile['reserved_bytes'] if memory == EXPANDED else None,
+                                                      memory if memory in (EXPANDED, FULL) else None))
     result = verification(stock, catalog, output, toolchain, compiler, require_record=False)
     save_json(output / 'verification.json', result)
     return output, result
