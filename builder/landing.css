@@ -11,8 +11,8 @@
      the site header steps through them, and the block buttons take theirs from it. */
   --step-1:#000; --step-2:#323232; --step-3:#4b4b4b; --step-4:#646464;
   --step-5:#7d7d7d; --step-6:#969696; --step-7:#afafaf; --step-8:#cdcdcd;
-  /* Two corner radii: controls, and the panels and dialogs. A machine's screen, as
-     a thumbnail or in a player, has square corners. */
+  /* Two corner radii: controls, and panels. A machine's screen, as a thumbnail
+     or in a player, and the preview dialog that holds the player have square corners. */
   --radius:5px; --radius-panel:8px;
   /* The site's one weight (style.css as well): UltraLight. */
   --weight:100;
@@ -123,16 +123,15 @@ a.spotlight-author:hover { color:var(--ink); text-decoration:underline; }
    the encoders and keyboard, then the toolbar. */
 .machine-player {
   --player-pad:clamp(16px,2vw,24px);
-  min-width:0; padding:var(--player-pad); border:1px solid var(--line); border-radius:var(--radius-panel);
+  min-width:0; padding:var(--player-pad); border:1px solid var(--line); border-radius:0;
   background:var(--panel); container-type:inline-size;
 }
 .player-top {
   display:flex; justify-content:space-between; align-items:center; gap:16px; min-height:44px;
   /* A bar across the panel's top, edge to edge, above the machine's name: black
-     like the page, so it stands apart from the panel. Its corners follow the
-     panel's, inside its 1px border. */
+     like the page, so it stands apart from the panel. Square, like the panel. */
   margin:calc(-1 * var(--player-pad)) calc(-1 * var(--player-pad)) var(--player-pad);
-  padding:8px var(--player-pad); border-radius:calc(var(--radius-panel) - 1px) calc(var(--radius-panel) - 1px) 0 0;
+  padding:8px var(--player-pad);
   background:var(--bar); color:var(--muted); font-size:12px;
 }
 .player-caption h2 { font-size:24px; }
@@ -250,7 +249,7 @@ a.spotlight-author:hover { color:var(--ink); text-decoration:underline; }
 /* A card's screen is a button that opens the machine in a preview dialog. */
 .machine-screen-button { display:block; width:100%; padding:0; border:0; border-radius:0; background:none; color:inherit; text-align:inherit; }
 .machine-screen-button:hover .machine-screen { border-color:var(--muted); }
-.machine-preview { width:min(100% - 32px,760px); max-height:calc(100dvh - 32px); padding:0; border:0; border-radius:var(--radius-panel); background:transparent; color:var(--ink); overflow:auto; overscroll-behavior:contain; }
+.machine-preview { width:min(100% - 32px,760px); max-height:calc(100dvh - 32px); padding:0; border:0; border-radius:0; background:transparent; color:var(--ink); overflow:auto; overscroll-behavior:contain; }
 .machine-preview::backdrop { background:rgb(0 0 0 / .72); }
 .preview-close { display:grid; place-items:center; width:40px; height:40px; margin:-6px -8px -6px 0; padding:0; border:0; border-radius:var(--radius); background:transparent; color:var(--ink); font-size:24px; line-height:1; }
 .preview-close:hover { background:var(--soft); }
