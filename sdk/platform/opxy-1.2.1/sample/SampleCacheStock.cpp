@@ -171,6 +171,16 @@ u32 sdk_refresh_read(const void* raw, u32 engine, opxy::DrumPanel* panel) {
         while (n < 96 && path[n]) ++n;
         if (!n || n == 96) break;
         const u32 key = sdk_sample_cache_stock_hash(path);
+        // GUI only. Store numeric identity, never a borrowed region pointer.
+        static u32 last_key, last_pad, last_engine, generation;
+        const u32 pad = track * 24 + i;
+        if (!generation || key != last_key || pad != last_pad || engine != last_engine) {
+            last_key = key;
+            last_pad = pad;
+            last_engine = engine;
+            ++generation;
+        }
+        panel->selection = generation;
         refresh_job.read(key, engine, *panel);
         return key;
     }

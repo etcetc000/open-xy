@@ -94,6 +94,8 @@ struct DrumPanel {
     u32 level; // Q31 scale of the pad's saved volume; 0x7fffffff leaves it unchanged
     /// Two terminated captions, at most 15 visible characters each.
     char shifted[2][16]; // two NUL-terminated Shift captions of at most 15 characters
+    /// GUI selection counter. Changes when the displayed pad or sample path changes.
+    u32 selection;
     /// Last file-worker request for this source. Compare with the desired settings.
     SampleRefresh previous;
     /// Progress for previous, from 0 to 100. A value of 101 indicates failure.
