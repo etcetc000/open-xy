@@ -1969,7 +1969,7 @@ export function bootImageBytes(profile, linked) {
 
 export function linkKit(kit, selection, layout = null, extensionIds = [], settings = {}) {
   const linked = linkModule(kit, selection, layout, extensionIds, settings, true);
-  if (kit.profile.full_memory) checkBootSize(bootImageBytes(kit.profile, linked));
+  checkBootSize(bootImageBytes(kit.profile, linked));
   return linked;
 }
 

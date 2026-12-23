@@ -287,7 +287,7 @@ selection, with profiling on or off, a large voice pool kept in module memory as
 `layout.json` turns it on there too (one from 4 MiB is refused there: pass `--memory`);
 `sdk.py project write` accepts it.
 
-**Use full memory (220 MiB)** is a second experimental option, off by default and
+**Use shared RAM (220 MiB)** is a second experimental option, off by default and
 for OS 1.2.1 only. It replaces the 3.84 MiB option: turning either on turns the other off. The
 stock OS moves to low memory, and the module and one heap for samples, the OS and the C library
 share the rest. The heap gets what the selection leaves.
@@ -295,7 +295,10 @@ The bootloader reads up to 8 MiB from `os.ldr`. Stock OS 1.2.1 uses about 2.26 M
 About 5.7 MiB remains for initialized code, data and loader records. Zero-initialized
 buffers use RAM without adding their full size to the file. The builder checks
 the final file size after any CPU extension changes. The meter shows the boot
-file size separately from [shared RAM](abi-1.2.1.md#full-memory). The choice is saved with the selection, `layout.json` records it as
+file size separately from [shared RAM](abi-1.2.1.md#full-memory). Samples can use
+the remaining pool minus at least 21 MiB for the OS. For example, a 213 MiB pool
+allows up to 192 MiB for samples. The boot partition and transfer tool can have
+lower file size limits. The choice is saved with the selection, `layout.json` records it as
 `"memory": "full"`, and `build.json` adds the heap's address and size (`pool_base`,
 `pool_bytes`). Loading an open-xy OS or a `layout.json` that used it turns it on, and recovering
 such an OS gives back stock OS 1.2.1. `sdk.py build --memory full` builds the same module and OS.

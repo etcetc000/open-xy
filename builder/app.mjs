@@ -117,7 +117,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   // No hint while an OS is being checked: it sets the option itself.
   const sentence = message => /[.!?]$/.test(message) ? message : message + '.';
   const largerHint = (then, target = 'expanded') => target === 'full'
-    ? ` Turn on “Use full memory (${fullTotalSize()})” (experimental) ${then}.`
+    ? ` Turn on “Use shared RAM (${fullTotalSize()})” (experimental) ${then}.`
     : ` Turn on “Use ${expandedSize()} for machines” (experimental) ${then}.`;
   // A selection over the limit in one short line, from the failed link's sizes when it says them (core.linkKit's own
   // message, naming every machine's size, is for the tools); any other capacity error as it is.
@@ -365,7 +365,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     facts($('build-selection'), {
       Machines: selectedMachines().map(m => m.title ?? m.name).join(', ') || 'None',
       Extensions: (kit.extensions ?? []).filter(e => selectedExtensions.includes(e.id)).map(e => e.name).join(', ') || 'None',
-      ...(expandedKit || fullKit ? {Memory: fullMemory() ? 'Full, ' + fullTotalSize() + ' (experimental)'
+      ...(expandedKit || fullKit ? {Memory: fullMemory() ? 'Shared RAM, ' + fullTotalSize() + ' (experimental)'
         : expandedMemory() ? expandedSize() + ' (experimental)' : 'Standard'} : {}),
       'Machine graphics': (grayscale ? 'Grayscale' : 'Original designs') + (count ? ' · ' + count + ' customized' : ''),
     });
@@ -1377,9 +1377,10 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   // System. A selection that does not fit is drawn the same way from its failed link's sizes (core.linkKit's
   // capacity error), scaled to the total so the limit falls inside the bar, with a marker there and the bytes past it
   // hatched.
-  function drawMemory(memory, segments, allocated) {
-    const limit = machineLimit, over = Math.max(0, allocated - limit);
-    const system = memory.profile.table_bytes + core.moduleBytes(memory.profile) - limit;
+  function drawMemory(memory, segments, allocated, bootFile = false) {
+    const system = bootFile ? memory.profile.stock_bytes : memory.profile.table_bytes + core.moduleBytes(memory.profile) - machineLimit;
+    const limit = bootFile ? core.BOOT_IMAGE_LIMIT - system : machineLimit;
+    const over = Math.max(0, allocated - limit);
     const total = Math.max(allocated, limit) + system;
     // Included in Shared once, even when several machines use the same table or module.
     const library = segments.reduce((sum, segment) => sum + (segment.library ? segment.size : 0), 0);
@@ -1388,7 +1389,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       color: colors[kit.machines.indexOf(m) % colors.length]}));
     allocations.push({name: 'Shared', size: allocated - allocations.reduce((n, a) => n + a.size, 0), color: 'var(--shared)'},
       ...(over ? [] : [{name: 'Available', size: limit - allocated, color: 'var(--paper)'}]),
-      {name: 'System', size: system, color: 'var(--tables)'});
+      {name: bootFile ? 'Stock OS' : 'System', size: system, color: 'var(--tables)'});
     const share = n => n / total * 100 + '%';
     for (const a of allocations) {
       const segment = node('div', undefined, 'memory-segment'); segment.style.width = share(a.size);
@@ -1431,13 +1432,14 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       const memory = chosenKit();
       linked = core.linkKit(memory, selected, numbers, selectedExtensions);
       setMachineLimit(linked.sizes.limit ?? machineLimit);
-      drawMemory(memory, linked.segments, linked.sizes.allocated);
       if (fullMemory()) {
         const {poolSize} = fullPoolFor(memory, linked);
         const guarantee = memory.profile.full_memory.guarantee_bytes;
         // The CPU step can leave out its extra record. The final check uses the actual file length.
         const hot = core.stepSettings(memory, linked.extensions).hot_code === 1;
         const bytes = core.bootImageBytes(memory.profile, linked) + (hot ? 16 + core.hotHomeBytes(memory.profile) : 0);
+        // Scale the bar to the boot file. Zero-filled buffers only use RAM.
+        drawMemory(memory, linked.segments.filter(s => s.group !== 'bss'), bytes - memory.profile.stock_bytes, true);
         const boot = (hot ? 'up to ' : '') + mib(bytes) + ' / ' + mib(core.BOOT_IMAGE_LIMIT);
         $('room-value').textContent = 'os.ldr ' + boot;
         $('extension-memory').textContent = $('room-value').textContent;
@@ -1447,8 +1449,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
           'Code and data': kib(linked.sizes.initialized),
           'Working memory': kib(linked.sizes.bss),
           'Samples and OS': mib(poolSize),
-          'Sample room': mib(Math.max(0, poolSize - guarantee))});
+          'Sample limit': mib(Math.max(0, poolSize - guarantee))});
       } else {
+        drawMemory(memory, linked.segments, linked.sizes.allocated);
         $('room-value').textContent = kib(linked.sizes.allocated) + ' of ' + kib(machineLimit) + ' used';
         $('extension-memory').textContent = $('room-value').textContent;
         facts($('capacity-details'), {'Code and data': kib(linked.sizes.initialized),
@@ -1465,6 +1468,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       const sized = error.capacity === true && error.sizes && error.segments;
       if (sized) error.message = brief(error) + (larger ? largerHint('to make room', larger) : '');
       else if (error.capacity === true && (memoryMode() === 'standard' || larger)) error.message = sentence(error.message) + (larger ? largerHint('to make room', larger) : '');
+      linked = null;
       selectionError = error.message; $('capacity-details').replaceChildren();
       $('room-value').textContent = 'Selection cannot be built'; $('extension-memory').textContent = selectionError;
       // The failed link's sizes, when it says them: the bar as it would be, and how far over.
@@ -1513,7 +1517,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       $('download').href = $('flow-download').href = downloadUrl;
       const modes = new Set(kit.machines.filter(machine => selection.includes(machine.id) && machine.artwork).map(machine => core.graphicsForMachine(machine, settings)));
       $('download-summary').textContent = selectionNames().concat(modes.has('grayscale') ? ['Grayscale machine graphics'] : [],
-        mode === 'full' ? ['Full memory, ' + fullTotalSize() + ' (experimental)']
+        mode === 'full' ? ['Shared RAM, ' + fullTotalSize() + ' (experimental)']
           : mode === 'expanded' ? [expandedSize() + ' experimental memory (may be unstable)'] : []).join(' + ');
       $('download-graphics').textContent = modes.size > 1 ? 'Machine graphics: per-machine settings' : modes.has('grayscale')
         ? 'Machine graphics: grayscale' : modes.size ? 'Machine graphics: original designs' : 'Machine graphics: stock screens unchanged';
@@ -1583,9 +1587,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const after = memoryMode();
     setMachineLimit(core.moduleBytes(chosenKit().profile));
     if (after === before) return '';
-    if (after === 'full') return 'it uses full memory (' + fullTotalSize() + ', experimental), now turned on';
+    if (after === 'full') return 'it uses shared RAM (' + fullTotalSize() + ', experimental), now turned on';
     if (after === 'expanded') return 'it uses ' + expandedSize() + ' experimental memory, now turned on';
-    if (before === 'full') return fullKit ? 'it uses standard memory, so full memory is turned off' : '';
+    if (before === 'full') return fullKit ? 'it uses standard memory, so shared RAM is turned off' : '';
     return expandedKit ? 'it uses standard memory, so ' + expandedSize() + ' is turned off' : '';
   }
   const setExpandedMemory = value => setMemoryMode(value ? 'expanded' : 'standard');
@@ -1738,7 +1742,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       const unbuildable = !linked && selected.length ? ' ' + $('extension-memory').textContent : '';
       // A layout from an experimental size this site lacks gets one message, not two.
       const unavailable = loaded.memoryUnavailable && loaded.selected;
-      const wantedName = wanted === 'full' ? `full memory (${fullTotalSize()})`
+      const wantedName = wanted === 'full' ? `shared RAM (${fullTotalSize()})`
         : wanted === 'expanded' ? `experimental ${expandedSize()}` : 'standard memory';
       status('Layout loaded: your machines keep their numbers.' +
         (unavailable ? ` It used ${unavailableLabel}, which this site doesn’t offer; it ${

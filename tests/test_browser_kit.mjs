@@ -47,16 +47,20 @@ function fixture() {
 }
 
 test('the boot limit counts file bytes, including headers, independently of shared RAM', () => {
-  const kit = fixture(), p = kit.profile;
-  p.full_memory = {ranges: [], table_end: p.module_base + p.reserved_bytes};
-  const linked = linkKit(kit, ['a']);
-  assert.equal(BOOT_IMAGE_LIMIT, 8 * 1024 * 1024);
-  p.stock_bytes = BOOT_IMAGE_LIMIT - linked.module.length - 16;
-  assert.equal(bootImageBytes(p, linkKit(kit, ['a'])), BOOT_IMAGE_LIMIT);
-  p.stock_bytes++;
-  assert.throws(() => linkKit(kit, ['a']), /exceeds the 8 MiB boot limit.*8388609/);
-  const withFill = {...p, data_moves: [{service: 'test', bytes: 42 * 1024 ** 2}]};
-  assert.equal(bootImageBytes(withFill, {...linked, services: new Set(['test'])}), BOOT_IMAGE_LIMIT + 1 + 16);
+  const standard = fixture(), expanded = fixture(), full = fixture();
+  expanded.profile = expandedProfile(expanded.profile);
+  full.profile.full_memory = {ranges: [], table_end: full.profile.module_base + full.profile.reserved_bytes};
+  for (const kit of [standard, expanded, full]) {
+    const p = kit.profile;
+    const linked = linkKit(kit, ['a']);
+    assert.equal(BOOT_IMAGE_LIMIT, 8 * 1024 * 1024);
+    p.stock_bytes = BOOT_IMAGE_LIMIT - linked.module.length - 16;
+    assert.equal(bootImageBytes(p, linkKit(kit, ['a'])), BOOT_IMAGE_LIMIT);
+    p.stock_bytes++;
+    assert.throws(() => linkKit(kit, ['a']), /exceeds the 8 MiB boot limit.*8388609/);
+    const withFill = {...p, data_moves: [{service: 'test', bytes: 42 * 1024 ** 2}]};
+    assert.equal(bootImageBytes(withFill, {...linked, services: new Set(['test'])}), BOOT_IMAGE_LIMIT + 1 + 16);
+  }
 });
 
 test('shared modules link once for any user and disappear with the last user', () => {

@@ -31,7 +31,7 @@ class Element {
   reportValidity() { return true; }
 }
 
-test('full memory UI is opt-in, dynamic (no fixed cap), mutually exclusive with expanded, persists, builds, recovers and restores layouts', async t => {
+test('full memory UI is opt-in, uses a dynamic pool and a fixed boot limit, mutually exclusive with expanded, persists, builds, recovers and restores layouts', async t => {
   const html = readFileSync(new URL('../builder/index.html', import.meta.url), 'utf8');
   assert.ok(html.includes('id="full-memory-option"'));
   assert.ok(html.includes('id="full-memory"'));
@@ -144,7 +144,7 @@ test('full memory UI is opt-in, dynamic (no fixed cap), mutually exclusive with 
       if (linkError && !(linkError.fullOnly && kit.profile.full_memory)) throw linkError;
       const limit = kit.profile.reserved_bytes - (kit.profile.table_bytes ?? 0);
       return {
-        segments: [],
+        segments: [{owner: 'probe', group: 'text', size: 128 * 1024}, {owner: 'probe', group: 'bss', size: 128 * 1024}],
         module: new Uint8Array(128 * 1024),
         services: new Set(),
         numbers: {probe: {engine: 34, page: 82}},
@@ -197,8 +197,22 @@ test('full memory UI is opt-in, dynamic (no fixed cap), mutually exclusive with 
   assert.equal(expandedInput.checked, false);
   assert.ok(linkedKits.at(-1).profile.full_memory);
   assert.equal($('room-value').textContent, 'os.ldr 2.39 MiB / 8 MiB');
+  assert.equal($('memory-map').children[0].style.width, '1.5625%'); // 128 KiB of code / 8 MiB
+  assert.match($('memory-map').getAttribute('aria-label'), /Stock OS/);
+  assert.equal($('capacity-details').children.at(-1).textContent, '198.75 MiB');
   assert.match($('capacity-foot').textContent, /^219\.75 MiB of RAM left for samples and the OS \(21 MiB kept for the OS\)/);
-  assert.deepEqual($('build-selection').children.slice(-4, -2).map(e => e.textContent), ['Memory', 'Full, 220 MiB (experimental)']);
+  assert.deepEqual($('build-selection').children.slice(-4, -2).map(e => e.textContent), ['Memory', 'Shared RAM, 220 MiB (experimental)']);
+
+  // A boot limit failure blocks all build buttons even if machine RAM fits.
+  linkError = new Error('os.ldr exceeds the 8 MiB boot limit.');
+  for (const input of [expandedInput, fullInput]) {
+    input.checked = true; input.onchange();
+    assert.match($('selection-warning').textContent, /8 MiB boot limit/);
+    for (const id of ['build', 'expert-build', 'expert-run']) assert.equal($(id).disabled, true);
+  }
+  linkError = null;
+  fullInput.onchange();
+  assert.equal($('build').disabled, false);
 
   await $('build').onclick();
   assert.ok(patchedKits.at(-1).profile.full_memory);
@@ -210,7 +224,7 @@ test('full memory UI is opt-in, dynamic (no fixed cap), mutually exclusive with 
   assert.equal(buildJson.pool_bytes, POOL_END - (MODULE_BASE + 256 * 1024));
   assert.equal(fullLayout.memory, 'full');
   assert.equal(fullLayout.reserved_bytes, undefined);
-  assert.match($('download-summary').textContent, /Full memory, 220 MiB \(experimental\)$/);
+  assert.match($('download-summary').textContent, /Shared RAM, 220 MiB \(experimental\)$/);
 
   // Persists across collection reloads.
   await builder.loadCollection(baseKit);
@@ -226,14 +240,14 @@ test('full memory UI is opt-in, dynamic (no fixed cap), mutually exclusive with 
   linkError = Object.assign(new Error('Over limit'), {capacity: true, fullOnly: true});
   expandedInput.onchange();
   linkError = null;
-  assert.match($('extension-memory').textContent, /Turn on “Use full memory \(220 MiB\)” \(experimental\) to make room\./);
+  assert.match($('extension-memory').textContent, /Turn on “Use shared RAM \(220 MiB\)” \(experimental\) to make room\./);
 
   // Recovering a full-memory OS selects full memory and announces it.
   recoverResult = {stock: Uint8Array.of(1), selected: ['probe'], extensions: [], memory: 'full'};
   await $('firmware').onchange({target: {files: [{name: 'os.ldr', size: 1, arrayBuffer: async () => new Uint8Array([1]).buffer}]}});
   assert.equal(fullInput.checked, true);
   assert.equal(expandedInput.checked, false);
-  assert.match($('firmware-result').textContent, /uses full memory \(220 MiB, experimental\), now turned on/);
+  assert.match($('firmware-result').textContent, /uses shared RAM \(220 MiB, experimental\), now turned on/);
 
   // Restoring a standard layout turns full memory off; restoring fullLayout turns it back on.
   const restoreLayout = async value => $('restore').onchange({target: {files: [{
@@ -242,12 +256,12 @@ test('full memory UI is opt-in, dynamic (no fixed cap), mutually exclusive with 
   await restoreLayout({...fullLayout, memory: undefined});
   assert.equal(fullInput.checked, false);
   assert.equal(expandedInput.checked, false);
-  assert.match($('status').textContent, /It uses standard memory, so full memory is turned off\./);
+  assert.match($('status').textContent, /It uses standard memory, so shared RAM is turned off\./);
 
   await restoreLayout(fullLayout);
   assert.equal(fullInput.checked, true);
   assert.equal(expandedInput.checked, false);
-  assert.match($('status').textContent, /It uses full memory \(220 MiB, experimental\), now turned on\./);
+  assert.match($('status').textContent, /It uses shared RAM \(220 MiB, experimental\), now turned on\./);
 
   // A collection without fullMemory hides the option and keeps standard/expanded working.
   const withoutFull = {...baseKit}; delete withoutFull.fullMemory;
