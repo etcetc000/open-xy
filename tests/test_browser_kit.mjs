@@ -796,6 +796,19 @@ function mixerKit() {
   return {k, sends, studio};
 }
 const linkedNames = linked => linked.objects.map(o => o.name);
+test('live input and Sample Studio share one worker only when selected', () => {
+  const {k} = mixerKit();
+  k.machines[0].kind = 'sample';
+  k.extensions.push({id:'input', claims:[], actions:[], live_input:true});
+  const name = 'sdk/extension_worker.o';
+  const worker = {...readObject(elf()), name, owner:null};
+  worker.symbols = worker.symbols.filter(s => s.name !== 'entry');
+  k.objects.push(worker);
+  for (const ids of [[], ['input'], ['studio'], ['input', 'studio']]) {
+    const linked = linkKit(k, ['a'], null, ids);
+    assert.equal(linkedNames(linked).filter(n => n === name).length, ids.length ? 1 : 0, ids.join('+'));
+  }
+});
 test('the kit check counts Sample Studio without a sample engine as refused, not as a defect', () => {
   // tools/check_browser_kit.mjs sizes the whole collection with every extension choice.
   const {k} = mixerKit();

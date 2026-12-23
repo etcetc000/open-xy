@@ -185,7 +185,7 @@ void* openFile(const char* path, const char* mode) {
     bad |= mode[0] != 'r';
     return *path ? &block : nullptr;
 }
-int closeFile(void* p) { bad |= p != &block; ++closes; return 0; }
+int closeFile(void* p) { bad |= p != &block; return ++closes == 1 ? 0 : -1; }
 void post(u32 arg, u32 reserved, void (*job)(u32), void (*done)(u32)) {
     bad |= reserved != 0 || done != nullptr;
     job(arg);
@@ -212,6 +212,7 @@ int main() {
     if (!ptr || locks) return 2;
     worker::poolFree(ptr);
     if (locks || !worker::fileExists("probe") || worker::fileExists("") || closes != 1) return 3;
+    if (worker::fileClose(worker::fileOpen("probe", "rb")) || closes != 2) return 5;
     return bad ? 4 : 0;
 }
 ''', encoding='utf-8')

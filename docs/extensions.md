@@ -493,7 +493,8 @@ Keep the arguments and buffers valid until the worker finishes. A timeout
 does not cancel a job. Do not reuse a buffer while a job can still access it.
 
 Use file operations only on a worker. Check open results and transfer counts.
-Close each handle before the job ends. Use the sample pool only on the audio
+Check the result of `fileClose` before replacing a saved file. A buffered write
+can fail at close. Close each handle before the job ends. Use the sample pool only on the audio
 processor's worker. Leave space for other sample users. Handle allocation
 failure even when the usage estimate indicates enough free space.
 Never perform these operations in the audio callback.

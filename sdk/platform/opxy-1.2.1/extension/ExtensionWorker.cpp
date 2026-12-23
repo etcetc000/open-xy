@@ -60,9 +60,10 @@ u32 fileWrite(const void* from, u32 size, u32 count, File* file)
 }
 /// @brief Release a card handle on the worker after the last operation.
 /// @param file Worker-side file handle.
-void fileClose(File* file)
+/// @return False if closing the stream or flushing buffered data failed.
+bool fileClose(File* file)
 {
-    stock<int(File*)>(OPXY_STOCK(8fed00ae))(file);
+    return stock<int(File*)>(OPXY_STOCK(8fed00ae))(file) == 0;
 }
 /// @brief Move a card entry on the worker.
 /// @param from Source for this transfer.
