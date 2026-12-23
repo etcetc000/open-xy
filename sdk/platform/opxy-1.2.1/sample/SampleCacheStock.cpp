@@ -150,7 +150,7 @@ void run_refresh(u32) {
     u32 result = object && sdk_sample_cache_failed(object, job.engine) ? 101 : 0;
     if (analysis && machine && machine->refresh)
         result = machine->refresh(analysis, &job.request, job.restart || object != job.owner);
-    job.complete(analysis || result == 101 ? object : nullptr, result);
+    job.complete(analysis || result == 101 ? object : nullptr, result, !analysis && result == 101);
     if (object) sdk_sample_cache_sample_release(key);
 }
 }
@@ -191,7 +191,7 @@ void sdk_refresh_submit(u32 key, u32 engine, const opxy::SampleRefresh* request)
 /// @param object Borrowed object supplied by the current stock callback.
 /// @return Value of `stock<u32(void*)>(0x8d508230)(object)` on completion.
 u32 sdk_sample_cache_destroy(void* object) {
-    if (object == refresh_job.owner) refresh_job.owner = nullptr;
+    refresh_job.retire(object);
     sdk_sample_overview_release(object);
     sdk_sample_cache_release(object);
     return stock<u32(void*)>(OPXY_STOCK(8d508230))(object);

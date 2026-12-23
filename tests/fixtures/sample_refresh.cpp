@@ -34,7 +34,7 @@ int main() {
     check(job.submit(1, 1, request) && !job.restart);
     job.complete(&a, 100);
     check(!job.submit(1, 1, request));
-    job.owner = nullptr;
+    job.retire(&a);
     check(job.submit(1, 1, request) && job.restart);
     job.complete(&b, 100);
     request.values[3]++;
@@ -43,5 +43,14 @@ int main() {
     check(!job.submit(1, 1, request));
     check(job.submit(2, 1, request) && job.restart);
     job.complete(&b, 0);
+    check(job.submit(2, 2, request) && job.restart);
+    job.complete(&b, 101, true);
+    check(!job.submit(2, 2, request));
+    job.retire(&a);
+    check(job.submit(2, 2, request) && job.restart);
+    job.complete(&b, 12);
+    check(job.submit(2, 2, request) && !job.restart);
+    job.retire(&b);
+    job.complete(&b, 102);
     check(job.submit(2, 2, request) && job.restart);
 }

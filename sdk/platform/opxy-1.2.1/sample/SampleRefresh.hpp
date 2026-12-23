@@ -63,6 +63,13 @@ struct RefreshJob {
     volatile u32 busy;
     /// Worker-owned source identity. Cleared before stock destroys the sample.
     const void* volatile owner;
+    /// Only the worker accesses this flag. A release can free the analysis budget.
+    bool waiting_for_memory;
+    /// @brief Invalidate answers before stock releases a source.
+    /// @param object Source that stock is about to free.
+    void retire(const void* object) {
+        if (waiting_for_memory || owner == object) owner = nullptr;
+    }
     /// Set on a change of engine, sample or settings.
     bool restart;
     /// @brief Copy progress only for the current source.
@@ -101,7 +108,10 @@ struct RefreshJob {
     /// @brief Complete the current worker step.
     /// @param object Retained sample or null when unavailable.
     /// @param result Percent, 101 for failure or 102 to retry after audio.
-    void complete(const void* object, u32 result) {
+    /// @param missing True for an initial cache refusal, before a result exists.
+    void complete(const void* object, u32 result, bool missing = false) {
+        waiting_for_memory = missing;
+        if (owner != object) restart = true;
         owner = object;
         if (result != 102) {
             progress = result;
