@@ -31,3 +31,18 @@ inline u32* bindCompanion(CompanionSlot& slot, u32 protocol)
 /// @return Board-local storage or null when unavailable.
 extern "C" opxy::u32* opxy_companion_words(opxy::u32 channel, opxy::u32 protocol);
 #endif
+
+namespace opxy::detail {
+/// @param index Zero-based channel number.
+/// @param protocol Nonzero identifier shared by both clients.
+/// @return The processor-local payload, or null on conflict.
+inline u32* companionStorage(u32 index, u32 protocol)
+{
+#if defined(__bfin__)
+    return opxy_companion_words(index, protocol);
+#else
+    static CompanionSlot slots[3]{};
+    return index < 3 ? bindCompanion(slots[index], protocol) : nullptr;
+#endif
+}
+} // namespace opxy::detail

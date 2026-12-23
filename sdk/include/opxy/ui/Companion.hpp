@@ -19,12 +19,7 @@ enum class CompanionChannel : u32 {
 inline core::Span<u32> companionWords(CompanionChannel channel, u32 protocol)
 {
     const auto index = static_cast<u32>(channel);
-#if defined(__bfin__)
-    auto* words = opxy_companion_words(index, protocol);
-#else
-    static detail::CompanionSlot slots[3]{};
-    auto* words = index < 3 ? detail::bindCompanion(slots[index], protocol) : nullptr;
-#endif
+    auto* words = detail::companionStorage(index, protocol);
     return {words, words ? 16u : 0u};
 }
 } // namespace opxy
