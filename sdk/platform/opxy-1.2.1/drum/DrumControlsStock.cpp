@@ -556,6 +556,14 @@ u32 sdk_sample_live_pitch_kind(u32 id) {
     return stock<u32(u32)>(OPXY_STOCK(8d5b79f0))(id);
 }
 
+/// Return true if this machine owns the encoder press on the current row.
+static bool owns_pad_press(u32 id, u32 knob, bool shifted) {
+    const SampleMachine* machine = sdk_sample_machine(id);
+    if (!machine || !machine->control || knob >= 4) return false;
+    const bool outer = knob == 0 || knob == 3;
+    return shifted ? !outer || machine->extra_shift_presses : outer;
+}
+
 // 8c0b2730 (through the stub in drum_page.s): an encoder press. button
 // is the index minus six (4..7). With drum controls, main first/fourth and
 // Shift second/third go to the machine. Extra Shift presses are opt-in. Presses on a page whose pad records
@@ -575,10 +583,7 @@ u32 sdk_sample_press_engine_owned(u32 track, u32 button) {
     if (own_controls(id)) return id;
     if (!pad_settings(id)) return sdk_sample_alias(id);
     const bool shifted = shift_held();
-    const SampleMachine* machine = sdk_sample_machine(id);
-    if (!machine || !machine->control || button < 4 || button >= 8) return id;
-    const bool outer = button == 4 || button == 7;
-    if (shifted ? !outer || machine->extra_shift_presses : outer) {
+    if (owns_pad_press(id, button - 4, shifted)) {
         const u32 key = stock<u32(u32)>(OPXY_STOCK(8d4d6c98))(track);
         if (void* region = pad_region(track, key)) {
             if (sdk_sample_edit(region, button + (shifted ? 8 : 4), 0, id)) publish(key);
@@ -812,10 +817,10 @@ u32 sdk_sample_multi_control(u32 key, u32 control, const u32* event, u32 fine) {
 /// @return Whether the gesture was handled by this path.
 u32 sdk_sample_multi_press(const u32* controller, u32 track, u32 button) {
     const u32 id = track < kTracks ? track_engine(track) : kNoEngine;
-    if (!controller || !drum_controls(id) || button < 10 || button > 13) return id;
+    if (!controller || track >= kTracks || button < 10 || button > 13) return id;
     const u32 knob = button - 10;
     const bool shifted = shift_held();
-    if (shifted ? knob != 1 && knob != 2 : knob != 0 && knob != 3) return id;
+    if (!owns_pad_press(id, knob, shifted)) return id;
     const u32 mask = controller[2] & 0x00ffffffu;
     for (u32 pad = 0; pad < 24; ++pad) {
         if (!(mask & (1u << pad))) continue;

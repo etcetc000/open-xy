@@ -638,6 +638,15 @@ int main() {
     shift_press_takes = false;
     for (unsigned extra : {0u, 1u}) {
         sdk_sample_machines_rows[0].extra_shift_presses = extra;
+        shifted = true;
+        for (unsigned button : {10u, 13u}) {
+            unsigned before[24];
+            std::memcpy(before, edits, sizeof(edits));
+            check(sdk_sample_multi_press(selection, 0, button) == 35);
+            if (extra) check(last_index == button - 10 + 12);
+            for (unsigned pad = 0; pad < 24; ++pad)
+                check(edits[pad] == before[pad] + (extra & (selection[2] >> pad)));
+        }
         for (bool shift : {false, true}) {
             shifted = shift;
             for (unsigned button = 3; button <= 8; ++button) {
