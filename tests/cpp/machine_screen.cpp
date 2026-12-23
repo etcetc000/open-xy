@@ -65,10 +65,15 @@ int main()
         track_control::Overlay view{queued, {bool(flags & 1), bool(flags & 2), bool(flags & 4)}};
         view.add(target, cutoff, 1);
         view.play(target, 62, 90, 1000);
+        view.playHeld(target, 64, 90, 2000);
         view.route(target);
         OPXY_REQUIRE(queued.input_route == ((flags & 2) ? target.number() : 0));
         OPXY_REQUIRE(view.store(target, cutoff, 2) == bool(flags & 4));
-        OPXY_REQUIRE(queued.count == (flags & 1) && queued.note_count == ((flags >> 1) & 1));
+        OPXY_REQUIRE(queued.count == (flags & 1) && queued.note_count == (flags & 2));
+        if (flags & 2) {
+            OPXY_REQUIRE(!queued.notes[0].reserved && queued.notes[1].reserved == control::note_held);
+            OPXY_REQUIRE(queued.notes[1].pitch == 64 && queued.notes[1].length_us == 2000);
+        }
         OPXY_REQUIRE(queued.stored_count == (flags >> 2));
     }
     return 0;

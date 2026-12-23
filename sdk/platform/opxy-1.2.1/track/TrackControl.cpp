@@ -248,6 +248,10 @@ i32 shown_words[control::all_tracks][control::display_words];
 OPXY_STOCK_AT(kController, 860c6adc);
 /// Profile constant for note source in auxiliary controller overlays and note routing.
 const u32 kNoteSource = 1;
+/// Experimental source tag for scheduled sustained notes. Match it on release.
+const u32 kSustainSource = 0x2a;
+/// A routed key waits for input release. Both scheduled modes have a deadline.
+enum class Gate : u8 { timed, routed, sustained };
 // Stock's table of sounding notes holds 50, shared with the keyboard and the
 // sequencer; its count is at controller + 0x3048. SDK notes start only while
 // it holds fewer than 32, so the keyboard and sequencer always keep 18.
@@ -260,8 +264,8 @@ const u32 kNoteTableLimit = 32;
 struct Held {
     u8 track, /**< Stock track index for this operation. */
         pitch, /**< Note identifier passed through stock routing. */
-        host, /**< Track running the machine that submitted the change. */
-        reserved; /**< Retain these bytes when copying a stock record. */
+        host; /**< Track running the machine that submitted the change. */
+    Gate gate; /**< Release policy and stock note source. */
     u32 remaining_us; /**< Time until the scheduled release in microseconds. */
 };
 /// Input retained until its matching release.
@@ -389,17 +393,19 @@ void merge(u32 host) {
 /// @param track Zero-based stock track index.
 /// @param pitch Note or increment provided by the caller.
 /// @param velocity Note attack intensity.
-void note_on(u32 track, u32 pitch, u32 velocity) {
+/// @param sustain Use a live gate without the record flag until the SDK sends note-off.
+void note_on(u32 track, u32 pitch, u32 velocity, bool sustain = false) {
     const __UINT64_TYPE__ now = stock<__UINT64_TYPE__(u32)>(OPXY_STOCK(8d59357c))(kController);
     stock<void(u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, const void*)>(OPXY_STOCK(8d595738))(
-        kController, track, pitch, 0xf0, 0, velocity, 0, kNoteSource, static_cast<u32>(now),
-        static_cast<u32>(now >> 32), 0, nullptr);
+        kController, track, pitch, sustain ? ~0u : 0xf0u, sustain ? ~0u : 0u, velocity, 0,
+        sustain ? kSustainSource : kNoteSource, static_cast<u32>(now),
+        static_cast<u32>(now >> 32), sustain ? 0x20u : 0u, nullptr);
 }
 /// @brief Ends held note i; the last held note takes its place.
 /// @param i Zero-based iteration position.
 void release(u32 i) {
     stock<void(u32, u32, u32, u32, u32, const void*)>(OPXY_STOCK(8d595420))(kController, held[i].track, held[i].pitch,
-                                                                  kNoteSource, 0, nullptr);
+        held[i].gate == Gate::sustained ? kSustainSource : kNoteSource, 0, nullptr);
     held[i] = held[--held_count];
 }
 /// @brief Stop active notes associated with a departing controller.
@@ -412,13 +418,13 @@ void release_host(u32 host) {
 /// @param host Host operations supplied to the callback.
 void release_routed(u32 host) {
     for (u32 i = held_count; i-- > 0;)
-        if (held[i].host == host && held[i].reserved) release(i);
+        if (held[i].host == host && held[i].gate == Gate::routed) release(i);
 }
 /// @brief Advance scheduled note durations and release expired notes.
 /// @param us Elapsed time in microseconds.
 void age_notes(u32 us) {
     for (u32 i = held_count; i-- > 0;) {
-        if (held[i].reserved) continue;
+        if (held[i].gate == Gate::routed) continue;
         if (held[i].remaining_us <= us) release(i);
         else held[i].remaining_us -= us;
     }
@@ -440,12 +446,21 @@ void play_notes(u32 host) {
             }
         }
         if (held_count >= control::held_capacity || byte(kNoteTableCount) >= kNoteTableLimit) continue;
-        note_on(note.track, note.pitch, note.velocity);
+        const bool sustain = note.reserved == control::note_held;
+        if (sustain) {
+            // Two owners cannot independently release the same sustained stock note.
+            bool occupied = false;
+            for (u32 i = 0; i < held_count; ++i)
+                if (held[i].gate == Gate::sustained && held[i].track == note.track && held[i].pitch == note.pitch)
+                    occupied = true;
+            if (occupied) continue;
+        }
+        note_on(note.track, note.pitch, note.velocity, sustain);
         Held& h = held[held_count++];
         h.track = note.track;
         h.pitch = note.pitch;
         h.host = static_cast<u8>(host);
-        h.reserved = 0;
+        h.gate = sustain ? Gate::sustained : Gate::timed;
         h.remaining_us = note.length_us < control::longest_note_us ? note.length_us : control::longest_note_us;
     }
 }
@@ -465,7 +480,7 @@ void route_input(u32 host, u32 route) {
     for (u32 n = 0; n < input.note_count; ++n) {
         const control::InputNote& note = input.notes[n];
         for (u32 i = held_count; i-- > 0;)
-            if (held[i].host == host && held[i].reserved && held[i].pitch == note.pitch) release(i);
+            if (held[i].host == host && held[i].gate == Gate::routed && held[i].pitch == note.pitch) release(i);
         if (!note.pressed || !note.velocity) continue;
         const u32 target = route - 1;
         bool occupied = false;
@@ -473,7 +488,7 @@ void route_input(u32 host, u32 route) {
             if (held[i].track == target && held[i].pitch == note.pitch) occupied = true;
         if (occupied || held_count >= control::held_capacity || byte(kNoteTableCount) >= kNoteTableLimit) continue;
         note_on(target, note.pitch, note.velocity);
-        held[held_count++] = {static_cast<u8>(target), note.pitch, static_cast<u8>(host), 1, 0};
+        held[held_count++] = {static_cast<u8>(target), note.pitch, static_cast<u8>(host), Gate::routed, 0};
     }
 }
 
@@ -698,7 +713,7 @@ extern "C" void sdk_gui_tick() {
     age_notes(us);
     if (release_all) while (held_count) release(held_count - 1);
     else if (was_playing && !playing)
-        for (u32 i = held_count; i-- > 0;) if (!held[i].reserved) release(i);
+        for (u32 i = held_count; i-- > 0;) if (held[i].gate != Gate::routed) release(i);
     release_all = false;
     was_playing = playing;
     wanted_count = 0;

@@ -74,12 +74,14 @@ struct Entry {
 };
 // A note to play on instrument track `track` (0..7): MIDI pitch 0..127,
 // velocity 1..127, sounding for length_us.
+/// Request a sustained gate until the scheduled release.
+constexpr u8 note_held = 1;
 /// Scheduled instrument note with a duration in microseconds.
 struct Note {
     u8 track,     ///< Track identity for this callback, independent of the selected page.
         pitch,    ///< Note or playback pitch supplied by the current event.
         velocity, ///< Note intensity, zero on release.
-        reserved; ///< Reserved for the binary layout. Leave unchanged.
+        reserved; ///< Zero for ordinary playback or note_held for a sustained gate.
     /// Duration in microseconds.
     u32 length_us;
 };
@@ -272,6 +274,20 @@ inline void play(Overlay& overlay, u32 track, u32 pitch, u32 velocity, u32 lengt
     note.velocity = static_cast<u8>(velocity < 256 ? velocity : 255);
     note.reserved = 0;
     note.length_us = length_us;
+}
+/// @brief Request a sustained gate with the same release limits as play().
+/// @param overlay Pending controller requests.
+/// @param track Zero-based instrument track.
+/// @param pitch MIDI note, 0 to 127.
+/// @param velocity Attack velocity, 1 to 127.
+/// @param length_us Requested duration in microseconds, capped at longest_note_us.
+inline void play_held(Overlay& overlay, u32 track, u32 pitch, u32 velocity, u32 length_us)
+{
+    const u32 index = overlay.note_count;
+    play(overlay, track, pitch, velocity, length_us);
+    if (index < overlay.note_count) {
+        overlay.notes[index].reserved = note_held;
+    }
 }
 } // namespace control
 } // namespace opxy
