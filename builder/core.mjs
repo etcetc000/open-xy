@@ -724,7 +724,7 @@ export const claimLabel = (extensions, claim) =>
       claim.replace(/^setting:/, '').replaceAll('_', ' '));
 
 // Every extension choice a build can make, in collection order: each subset
-// in which no two extensions share a claim. Recovery and release checks try each.
+// in which no two extensions share a claim. Recovery and capacity checks use this full list.
 export function extensionChoices(kit) {
   const entries = kit.extensions ?? [], choices = [];
   for (let mask = 0; mask < 2 ** entries.length; mask++) {
