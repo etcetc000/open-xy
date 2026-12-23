@@ -18,6 +18,7 @@ SAMPLE_SERVICES = (
                         ('_prepare_step', 'opxy::u32', 'opxy::u32, opxy::u32*'),
                         ('_prepared', 'opxy::u32', 'opxy::SampleAnalysis*'))),
     ('sliceTiming', (('_slice_clock', 'void', 'const opxy::SampleSlice*, opxy::SampleSliceRate*'),)),
+    ('sampleRefresh', (('_refresh', 'opxy::u32', 'const opxy::SampleAnalysis*, const opxy::SampleRefresh*, bool'),)),
 )
 
 
@@ -43,7 +44,7 @@ def generate_sample_voice(directory, m, benchmark=False):
                   PAD_SETTINGS=resources.get('padSettings', 0), DRUM_CONTROLS=resources.get('drumControls', 0),
                   # The drum page edits outer markers only; an engine with its own screen spans them.
                   OUTER_MARKERS=int(bool(resources.get('drumControls', 0)) or 'display' in resources),
-                  SLICE_TIMING=resources.get('sliceTiming', 0))
+                  REFRESH=resources.get('sampleRefresh', 0), SLICE_TIMING=resources.get('sliceTiming', 0))
     # Below stock's 256 a refused index gets a shared inert object, not null
     # (sample_voice_refusal.cpp.in); at 256 nothing is ever refused and the
     # adapter stays as it was.

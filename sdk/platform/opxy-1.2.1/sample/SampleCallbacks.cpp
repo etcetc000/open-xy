@@ -7,6 +7,11 @@
 #include "StockSample.hpp"
 #include "Stock.hpp"
 extern "C" {
+/// @brief Read progress for a validated pad.
+/// @return Stock sample key or zero.
+opxy::u32 sdk_refresh_read(const void*, opxy::u32, opxy::DrumPanel*) __asm__("sdk_refresh_read");
+/// Queue one step with the displayed settings.
+void sdk_refresh_submit(opxy::u32, opxy::u32, const opxy::SampleRefresh*) __asm__("sdk_refresh_submit");
 /// @brief Resolve the machine currently shown on the sampler page.
 /// @return Layout identifier for this selection.
 opxy::u32 sdk_sample_selected_engine() __asm__("sdk_sample_selected_engine");
@@ -85,7 +90,9 @@ extern "C" const opxy::DrumPanel* sdk_sample_drum_view(const void* raw, void* sh
     const opxy::SampleRegion region = opxy::platform::sample_gui_region(raw);
     current_panel.reverse = region.reverse;
     current_panel.level = 0x7fffffff;
+    const u32 key = m->refresh ? sdk_refresh_read(raw, m->engine(), &current_panel) : 0;
     m->panel(settings(m, raw), &region, parameters, &current_panel);
+    if (key) sdk_refresh_submit(key, m->engine(), &current_panel.request);
     // Saved pad pitch is at most an octave either way, as the voice plays it.
     const i32 saved = region.pitch_cents;
     current_panel.pitch_cents += saved < -1200 ? -1200 : saved > 1200 ? 1200 : saved;

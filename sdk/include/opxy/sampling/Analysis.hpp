@@ -3,6 +3,11 @@
 #include <opxy/sampling/SampleView.hpp>
 
 namespace opxy {
+/// Parameters for a file-worker update. The SDK compares all four words.
+struct SampleRefresh {
+    /// Machine-defined settings. Zero in the first word disables the request.
+    u32 values[4];
+};
 // Data a sample machine derives from its retained sample outside the audio
 // callback, for machines declaring "sampleAnalysis". The SDK runs preparation
 // in bounded chunks on the stock file worker, owns the storage and its memory

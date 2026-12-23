@@ -266,3 +266,32 @@ void sample_crossfade(i32* output, const SampleFade&, u32 count, const SampleTap
 splice starts, the fade's shape and length) and hands over only the positions
 and weights. `sample_crossfade_reference` defines it; about 40 cycles a stereo
 frame in that simulator.
+
+## Update part of an analysis
+
+SDK 2 drum machines with `drumControls` and `sampleAnalysis` can set
+`sampleRefresh` to 1. Use this for a derived buffer that depends on the
+visible pad's controls. The SDK does not allocate a second buffer.
+
+- In `drum_panel`, set `panel.request.values` on each paint. Use four
+  words that identify all relevant settings. A zero first word stops new
+  work. Show `panel.progress` only when `panel.previous` matches the request.
+  Values 0 through 99 indicate work in progress, 100 means complete and
+  101 means unavailable. Progress can be absent during an outstanding step.
+- Implement `u32 stable_words(const SampleAnalysis&)`. Return the fixed
+  length of the read-only prefix. Use only immutable metadata. The SDK
+  calls this function from audio and the file worker.
+- Implement `u32 refresh(const SampleAnalysis&, u32* tail, const SampleRefresh&, bool restart)`.
+  On restart, discard earlier work and mark the suffix invalid. Process one
+  bounded step per call. Write only the words from `tail` to the end of the
+  allocation. Return the progress value. Mark the result valid only after
+  the last write. Never retain the supplied pointers.
+- Check the word count and the stored settings on every audio block.
+  While the worker writes, only the prefix is visible. Between steps,
+  the suffix can contain an incomplete result. Fall back to live playback
+  when the result is incomplete or the controls differ.
+
+The file worker retains the sample for each step. Only the displayed pad
+requests work. Leaving the page stops new steps. A change of sample,
+engine or settings can restart the job. A shared file has one analysis per
+engine, even when several pads use it.

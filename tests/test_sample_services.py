@@ -122,6 +122,9 @@ class SampleServices(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             return result.stdout
 
+    def test_refresh_excludes_readers_and_restarts_on_replacement(self):
+        self.run_fixture('sample_refresh')
+
     def test_refused_voice_index_gets_an_inert_object(self):
         from tooling.adapters import sample_refusal
         with tempfile.TemporaryDirectory(prefix='sample-refusal-') as folder:

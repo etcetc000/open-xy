@@ -7,10 +7,16 @@
 // site. Device-only: the host test fixture supplies its own doubles.
 #include "SampleCache.hpp"
 #include "SampleMachines.hpp"
+#include "SampleRefresh.hpp"
 #include "SampleOverview.hpp"
 #include "Stock.hpp"
 
 extern "C" {
+/// @brief Read progress for a validated pad.
+/// @return Stock sample key or zero.
+opxy::u32 sdk_refresh_read(const void*, opxy::u32, opxy::DrumPanel*) __asm__("sdk_refresh_read");
+/// Queue one step with the displayed settings.
+void sdk_refresh_submit(opxy::u32, opxy::u32, const opxy::SampleRefresh*) __asm__("sdk_refresh_submit");
 /// @brief Read the digest of the last published set of assignments.
 /// @return Previous checksum, adjusted to force a refresh when the assigned keys change.
 opxy::u32 sdk_sample_cache_old_sum(opxy::u32) __asm__("sdk_sample_cache_old_sum");
@@ -129,12 +135,63 @@ const void* sdk_sample_cache_sample_acquire(u32 key) {
 /// @param key Key associated with the event.
 void sdk_sample_cache_sample_release(u32 key) { stock<void(u32, u32)>(OPXY_STOCK(8d509df8))(word(kSampleManager), key); }
 
+namespace {
+/// Single active drum-page update.
+opxy::platform::RefreshJob refresh_job;
+/// Execute one bounded step on the stock file queue.
+void run_refresh(u32) {
+    auto& job = refresh_job;
+    if (!job.busy) return;
+    opxy::platform::barrier();
+    const u32 key = job.key;
+    const void* object = sdk_sample_cache_sample_acquire(key);
+    const auto* machine = sdk_sample_machine(job.engine);
+    const auto* analysis = object ? sdk_sample_cache_find(object, job.engine) : nullptr;
+    u32 result = object && sdk_sample_cache_failed(object, job.engine) ? 101 : 0;
+    if (analysis && machine && machine->refresh)
+        result = machine->refresh(analysis, &job.request, job.restart || object != job.owner);
+    job.complete(analysis || result == 101 ? object : nullptr, result);
+    if (object) sdk_sample_cache_sample_release(key);
+}
+}
+/// @brief Resolve only records in the selected track's 24-pad array.
+/// @param raw Stock region being painted.
+/// @param engine Current machine number.
+/// @param panel GUI status destination.
+/// @return Stock sample key or zero if the region has no usable path.
+u32 sdk_refresh_read(const void* raw, u32 engine, opxy::DrumPanel* panel) {
+    const u32 track = opxy::platform::selected_track();
+    if (track >= 8) return 0;
+    const auto* record = stock<const unsigned char*(u32)>(OPXY_STOCK(8d587708))(track);
+    if (!record) return 0;
+    for (u32 i = 0; i < 24; ++i) {
+        if (record + 0x394c + i * 128 != raw) continue;
+        const char* path = reinterpret_cast<const char*>(record + 0x396c + i * 128);
+        u32 n = 0;
+        while (n < 96 && path[n]) ++n;
+        if (!n || n == 96) break;
+        const u32 key = sdk_sample_cache_stock_hash(path);
+        refresh_job.read(key, engine, *panel);
+        return key;
+    }
+    return 0;
+}
+/// @brief Wake the file queue once when an analysis update is due.
+/// @param key Stock sample key.
+/// @param engine Current machine number.
+/// @param request Parameters from the visible drum page.
+void sdk_refresh_submit(u32 key, u32 engine, const opxy::SampleRefresh* request) {
+    if (refresh_job.submit(key, engine, *request))
+        stock<void(u32, u32, void (*)(u32), u32)>(OPXY_STOCK(8d4dd728))(0, 0, &run_refresh, 0);
+}
+
 // 8d50bc58: eviction found no remaining references. Release the analysis
 // before stock destroys the PCM.
 /// @brief 8d50bc58: eviction found no remaining references.
 /// @param object Borrowed object supplied by the current stock callback.
 /// @return Value of `stock<u32(void*)>(0x8d508230)(object)` on completion.
 u32 sdk_sample_cache_destroy(void* object) {
+    if (object == refresh_job.owner) refresh_job.owner = nullptr;
     sdk_sample_overview_release(object);
     sdk_sample_cache_release(object);
     return stock<u32(void*)>(OPXY_STOCK(8d508230))(object);

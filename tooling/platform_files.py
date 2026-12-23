@@ -67,7 +67,7 @@ DOMAINS = {
     'sample': (
         'SampleCache.cpp', 'SampleCache.hpp', 'sample_cache_hooks.s', 'SampleCacheStock.cpp',
         'SampleCallbacks.cpp', 'sample_hooks.s', 'SampleMachines.cpp', 'SampleMachines.hpp',
-        'SampleOverview.cpp', 'SampleOverview.hpp', 'SampleOverviewStock.cpp', 'SamplePreview.hpp',
+        'SampleOverview.cpp', 'SampleOverview.hpp', 'SampleOverviewStock.cpp', 'SamplePreview.hpp', 'SampleRefresh.hpp',
         'SampleProgress.cpp', 'SampleProgressStock.cpp', 'SampleSliceClock.cpp', 'SampleSliceClock.hpp',
         'SampleSliceEntry.cpp', 'sample_voice.cpp.in', 'sample_voice_refusal.cpp.in', 'StockBrowser.cpp',
         'StockBrowser.hpp', 'StockSample.hpp',

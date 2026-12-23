@@ -94,6 +94,19 @@ opxy::u32 @PREFIX@_prepare_step(opxy::u32 frames, opxy::u32* cursor) {
 }
 opxy::u32 @PREFIX@_prepared(opxy::SampleAnalysis* out) { return @NAMESPACE@::prepared(preparation, *out); }
 #endif
+#if @REFRESH@
+#include "SampleRefresh.hpp"
+static opxy::platform::AnalysisGate gate;
+opxy::u32 @PREFIX@_refresh(const opxy::SampleAnalysis*, const opxy::SampleRefresh*, bool) __asm__("@PREFIX@_refresh");
+opxy::u32 @PREFIX@_refresh(const opxy::SampleAnalysis* a, const opxy::SampleRefresh* request, bool restart) {
+    const opxy::u32 stable = @NAMESPACE@::stable_words(*a);
+    if (stable >= a->word_count) return 101;
+    if (!gate.begin(a)) return 102;
+    const opxy::u32 progress = @NAMESPACE@::refresh(*a, const_cast<opxy::u32*>(a->words) + stable, *request, restart);
+    gate.finish();
+    return progress <= 100 ? progress : 101;
+}
+#endif
 // The pad's saved settings, or the machine's defaults when it has none.
 static opxy::PadSettings settings(const opxy::i32* region) {
 #if @PAD_SETTINGS@
@@ -176,12 +189,22 @@ static int render(void* self, opxy::i32* output, const opxy::i32* parameters) {
             slot->retry = !slot->analysis && sdk_sample_cache_failed(slot->sample_object, engine_id()) ? 255 : 7;
         }
     }
+    const opxy::SampleAnalysis* visible = slot->analysis;
+#if @REFRESH@
+    opxy::platform::AnalysisRead read(gate, visible);
+    if (read.hidden) {
+        read.prefix = *visible;
+        read.prefix.word_count = @NAMESPACE@::stable_words(*visible);
+        if (read.prefix.word_count > visible->word_count) read.prefix.word_count = 0;
+        visible = &read.prefix;
+    }
+#endif
     if (slot->slice.processed) {
         const opxy::platform::SamplePreviewRange& source = slot->slice;
         const opxy::SampleBlock block{output, source.parameters, increments,
             opxy::Transport{source.bpm_x10, 0, false},
             opxy::SampleRegion{source.begin, source.end, source.level, false, source.pitch_cents, source.end, source.end},
-            slot->analysis, source.settings, @STEREO@ ? 2u : 1u, source.track_transpose, 0, true};
+            visible, source.settings, @STEREO@ ? 2u : 1u, source.track_transpose, 0, true};
         @NAMESPACE@::render_sample(slot->voice, block);
         return 0;
     }
@@ -194,7 +217,7 @@ static int render(void* self, opxy::i32* output, const opxy::i32* parameters) {
     // The drum page edits outer markers only, and an engine drawing its own screen
     // spans them: hidden inner loop markers do not narrow playback.
     const opxy::SampleBlock block{output, parameters, increments, opxy::platform::audio_transport(),
-        opxy::platform::sample_region(region, slot->frames, slot->pitch_cents, @OUTER_MARKERS@ != 0), slot->analysis,
+        opxy::platform::sample_region(region, slot->frames, slot->pitch_cents, @OUTER_MARKERS@ != 0), visible,
         settings(region), @STEREO@ ? 2u : 1u, track_transpose(slot->track), slot->drum_transpose, false};
     @NAMESPACE@::render_sample(slot->voice, block);
     return 0;

@@ -1,0 +1,114 @@
+/// @file
+#pragma once
+#include "Barrier.hpp"
+#include "SampleMachines.hpp"
+
+namespace opxy { namespace platform {
+/// One audio context and one file worker. Neither waits for the other.
+struct AnalysisGate {
+    /// Analysis in use for the current audio block.
+    const SampleAnalysis* volatile reader;
+    /// Analysis whose suffix the file worker is changing.
+    const SampleAnalysis* volatile writer;
+    /// @brief Claim the suffix only when audio cannot be reading it.
+    /// @param item Prepared analysis retained for this step.
+    /// @return True if the worker can proceed.
+    bool begin(const SampleAnalysis* item) {
+        writer = item;
+        barrier();
+        if (reader != item) return true;
+        finish();
+        return false;
+    }
+    /// Publish completed writes before allowing another reader.
+    void finish() {
+        barrier();
+        writer = nullptr;
+    }
+};
+/// Audio uses only the immutable prefix if an update is in progress.
+struct AnalysisRead {
+    /// Machine-specific access state.
+    AnalysisGate& gate;
+    /// Local descriptor with a shorter word count during writes.
+    SampleAnalysis prefix;
+    /// The suffix is unavailable for this block.
+    bool hidden;
+    /// @brief Announce a read before checking worker ownership.
+    /// @param access Machine-specific access state.
+    /// @param item Borrowed analysis or null during preparation.
+    AnalysisRead(AnalysisGate& access, const SampleAnalysis* item) : gate(access), hidden(false) {
+        if (!item) return;
+        gate.reader = item;
+        barrier();
+        hidden = gate.writer == item;
+    }
+    /// Release the reader after both normal and slice playback.
+    ~AnalysisRead() {
+        barrier();
+        gate.reader = nullptr;
+    }
+};
+/// One GUI producer and one file worker share a single outstanding request.
+struct RefreshJob {
+    /// Stock sample path key.
+    u32 key;
+    /// Registered sample engine.
+    u32 engine;
+    /// Machine-defined settings for this work item.
+    SampleRefresh request;
+    /// Last published completion value.
+    u32 progress;
+    /// The worker owns this record until it clears busy.
+    volatile u32 busy;
+    /// Worker-owned source identity. Cleared before stock destroys the sample.
+    const void* volatile owner;
+    /// Set on a change of engine, sample or settings.
+    bool restart;
+    /// @brief Copy progress only for the current source.
+    /// @param source Sample path key.
+    /// @param id Machine number.
+    /// @param panel Destination on the GUI.
+    void read(u32 source, u32 id, DrumPanel& panel) const {
+        if (busy) return;
+        barrier();
+        if (source && key == source && engine == id && owner) {
+            panel.previous = request;
+            panel.progress = progress;
+        }
+    }
+    /// @brief Queue at most one step for the visible pad.
+    /// @param source Sample path key.
+    /// @param id Machine number.
+    /// @param next Settings from the current panel.
+    /// @return True when the GUI must wake the worker.
+    bool submit(u32 source, u32 id, const SampleRefresh& next) {
+        if (!source || !next.values[0] || busy) return false;
+        barrier();
+        bool changed = key != source || engine != id || !owner;
+        for (u32 i = 0; i < 4; ++i) changed = changed || request.values[i] != next.values[i];
+        if (!changed && progress >= 100) return false;
+        restart = changed || restart;
+        if (changed) progress = 0;
+        key = source;
+        engine = id;
+        request = next;
+        barrier();
+        busy = 1;
+        barrier();
+        return true;
+    }
+    /// @brief Complete the current worker step.
+    /// @param object Retained sample or null when unavailable.
+    /// @param result Percent, 101 for failure or 102 to retry after audio.
+    void complete(const void* object, u32 result) {
+        owner = object;
+        if (result != 102) {
+            progress = result;
+            restart = false;
+        }
+        barrier();
+        busy = 0;
+    }
+};
+}}
