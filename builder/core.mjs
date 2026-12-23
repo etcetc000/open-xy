@@ -1954,8 +1954,23 @@ function tailClaims(kit, services) {
   return claims.filter(([lo]) => lo >= kit.profile.module_base).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
 }
 
+// The bootloader reads at most 8 MiB of os.ldr. A fill record takes one header,
+// regardless of how much RAM it clears. The module stores only its initialized bytes.
+export const BOOT_IMAGE_LIMIT = 8 * 1024 * 1024;
+
+function checkBootSize(bytes) {
+  check(bytes <= BOOT_IMAGE_LIMIT,
+    `os.ldr exceeds the 8 MiB boot limit (${bytes} bytes total). Remove machines or extensions.`);
+}
+
+export function bootImageBytes(profile, linked) {
+  return profile.stock_bytes + linked.module.length + 16 * (1 + dataFills(profile, linked.services).length);
+}
+
 export function linkKit(kit, selection, layout = null, extensionIds = [], settings = {}) {
-  return linkModule(kit, selection, layout, extensionIds, settings, true);
+  const linked = linkModule(kit, selection, layout, extensionIds, settings, true);
+  if (kit.profile.full_memory) checkBootSize(bootImageBytes(kit.profile, linked));
+  return linked;
 }
 
 // The GNU parity checks compare the module before hot_code, then test the step's refusals separately.
@@ -2368,6 +2383,7 @@ export async function patchFirmware(kit, linked, stock, {profiling = true, setti
   for (const edit of p.patches) restored.set(unhex(edit.before), Number(edit.file_offset));
   check(equal(restored, stock), 'Unauthorized change outside reviewed OS edits');
   const sizedCandidate = expandFullHeapFill(candidate, p, poolBase);
+  checkBootSize(sizedCandidate.length);
   if (!hotEnabled) return sizedCandidate;
   // hot_code at 1: the step sdk.py build runs on the assembled image (builder/hot_code.mjs), with the plan the
   // kit's collection supplied.
@@ -2381,8 +2397,11 @@ export async function patchFirmware(kit, linked, stock, {profiling = true, setti
   const plan = p.full_memory ? translatePlan(kit.hotCode, fullMemoryPlace(p), {
     original: new View(await revertFullMemoryBase(stock, kit.fullMemory), readLdr), base: new View(stock, readLdr),
     sha: sha256Sync}) : kit.hotCode;
-  return hotCodeStep(sizedCandidate, stock, plan, hotProfile, applied, symbols, sha256Sync, {readLdr, header}, claims,
+  // The optional step can add one record or leave the image unchanged.
+  const image = hotCodeStep(sizedCandidate, stock, plan, hotProfile, applied, symbols, sha256Sync, {readLdr, header}, claims,
     linked.functions).image;
+  checkBootSize(image.length);
+  return image;
 }
 
 // Recover stock OS 1.2.1 from the stock file or from any open-xy OS made from

@@ -1435,10 +1435,16 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       if (fullMemory()) {
         const {poolSize} = fullPoolFor(memory, linked);
         const guarantee = memory.profile.full_memory.guarantee_bytes;
-        $('room-value').textContent = kib(linked.sizes.allocated) + ' used · ' + mib(poolSize) + ' left';
+        // The CPU step can leave out its extra record. The final check uses the actual file length.
+        const hot = core.stepSettings(memory, linked.extensions).hot_code === 1;
+        const bytes = core.bootImageBytes(memory.profile, linked) + (hot ? 16 + core.hotHomeBytes(memory.profile) : 0);
+        const boot = (hot ? 'up to ' : '') + mib(bytes) + ' / ' + mib(core.BOOT_IMAGE_LIMIT);
+        $('room-value').textContent = 'os.ldr ' + boot;
         $('extension-memory').textContent = $('room-value').textContent;
-        $('capacity-foot').textContent = mib(poolSize) + ' left for samples and the OS (' + mib(guarantee) + ' kept for the OS); CPU load is not measured';
-        facts($('capacity-details'), {'Code and data': kib(linked.sizes.initialized),
+        $('capacity-foot').textContent = mib(poolSize) + ' of RAM left for samples and the OS (' + mib(guarantee) + ' kept for the OS). CPU load is not measured.';
+        facts($('capacity-details'), {'Boot file (os.ldr)': boot,
+          'Machine RAM': mib(linked.sizes.allocated),
+          'Code and data': kib(linked.sizes.initialized),
           'Working memory': kib(linked.sizes.bss),
           'Samples and OS': mib(poolSize),
           'Sample room': mib(Math.max(0, poolSize - guarantee))});

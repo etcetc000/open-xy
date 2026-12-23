@@ -7,9 +7,11 @@ from pathlib import Path
 import re
 import subprocess
 import unittest
+from unittest.mock import patch
 
 from tooling import full_memory, memory, pipeline, stock_tables
 from tooling.formats import sha
+from tooling.native import package
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -23,6 +25,19 @@ def run_node(script):
 
 
 class FullMemory(unittest.TestCase):
+    def test_boot_file_limit_before_and_after_optional_hot_code(self):
+        limit = 8 * 1024 * 1024
+        image = bytes(limit)
+        oversized = bytes(limit + 1)
+        with patch.object(package, 'hot_code_on', return_value=False):
+            self.assertEqual(package.hot_code_step(None, None, image, {}, {}, []), (image, {}))
+            with self.assertRaisesRegex(ValueError, '8 MiB boot limit.*8388609'):
+                package.hot_code_step(None, None, oversized, {}, {}, [])
+        with patch.object(package, 'hot_code_on', return_value=True), \
+                patch.object(package.hot_code, 'run', return_value=(oversized, {})):
+            with self.assertRaisesRegex(ValueError, '8 MiB boot limit.*8388609'):
+                package.hot_code_step(ROOT, None, image, {}, {}, [], plan=Path(__file__))
+
     def test_map_digest_pinned_in_python_and_js(self):
         raw = (ROOT / full_memory.PROFILE).read_bytes()
         digest = sha(raw)
