@@ -19,6 +19,15 @@ int main() {
     check(gate.begin(&a));
     { AnalysisRead read(gate, &a); check(read.hidden); }
     gate.finish();
+    RefreshSelection page{};
+    page.select(1, 42, 5, 3);
+    const auto initial = page.generation;
+    page.select(1, 42, 5, 3);
+    check(page.current(1, initial) && !page.current(0, initial) && !page.current(2, initial));
+    page.select(2, 42, 5, 3);
+    check(!page.current(2, initial) && page.current(2, page.generation));
+    page.select(1, 42, 5, 3);
+    check(!page.current(1, initial));
     RefreshJob job{};
     DrumPanel panel{};
     SampleRefresh request{{1, 2, 3, 4}};

@@ -143,6 +143,7 @@ namespace {
 opxy::platform::RefreshJob refresh_job;
 /// GUI-only copy of the last request. No borrowed address survives the paint.
 struct VisibleRequest {
+    u32 selection; ///< Generation when the request was made.
     u32 key; ///< Stock sample key.
     u32 engine; ///< Selected machine number.
     u32 pad; ///< Track and pad index of the last paint.
@@ -151,8 +152,14 @@ struct VisibleRequest {
 };
 /// Most recent request from the drum page.
 VisibleRequest visible_request;
-/// Numeric pad index validated on the GUI.
-u32 painted_pad;
+/// Identity of the selected sample on the GUI.
+opxy::platform::RefreshSelection painted;
+/// @brief Check the active project before using deferred GUI state.
+/// @return Stock project buffer or zero during a load.
+u32 refresh_project() {
+    if (opxy::platform::word(OPXY_STOCK(840a0528))) return 0;
+    return stock<u32()>(OPXY_STOCK(8d584210))();
+}
 /// Stock instrument controller.
 OPXY_STOCK_AT(kRefreshController, 8400dff8);
 /// Execute one bounded step on the stock file queue.
@@ -189,16 +196,10 @@ u32 sdk_refresh_read(const void* raw, u32 engine, opxy::DrumPanel* panel) {
         if (!n || n == 96) break;
         const u32 key = sdk_sample_cache_stock_hash(path);
         // GUI only. Store numeric identity, never a borrowed region pointer.
-        static u32 last_key, last_pad, last_engine, generation;
-        const u32 pad = track * 24 + i;
-        if (!generation || key != last_key || pad != last_pad || engine != last_engine) {
-            last_key = key;
-            last_pad = pad;
-            last_engine = engine;
-            ++generation;
-        }
-        painted_pad = pad;
-        panel->selection = generation;
+        const u32 project = refresh_project();
+        painted.select(project, key, track * 24 + i, engine);
+        if (!project) return 0;
+        panel->selection = painted.generation;
         refresh_job.read(key, engine, *panel);
         return key;
     }
@@ -209,7 +210,8 @@ u32 sdk_refresh_read(const void* raw, u32 engine, opxy::DrumPanel* panel) {
 /// @param engine Current machine number.
 /// @param request Parameters from the visible drum page.
 void sdk_refresh_submit(u32 key, u32 engine, const opxy::SampleRefresh* request) {
-    visible_request = VisibleRequest{key, engine, painted_pad, request->values[0] ? 3600u : 0u, *request};
+    if (!painted.current(refresh_project(), painted.generation)) return;
+    visible_request = VisibleRequest{painted.generation, key, engine, painted.pad, request->values[0] ? 3600u : 0u, *request};
     if (refresh_job.submit(key, engine, *request))
         stock<void(u32, u32, void (*)(u32), u32)>(OPXY_STOCK(8d4dd728))(0, 0, &run_refresh, 0);
 }
@@ -221,15 +223,20 @@ void sdk_refresh_idle() {
     if (!v.remaining) return;
     --v.remaining;
     const u32 track = selected_track();
-    if (track >= 8 || track != v.pad / 24 || track_engine(track) != v.engine ||
-        !byte(0x08023c48) || word(0x080238bc) != 0 ||
-        *stock<const u32*()>(OPXY_STOCK(8c0944b0))() != kRefreshController) {
+    if (!painted.current(refresh_project(), v.selection) ||
+        track >= 8 || track != v.pad / 24 || track_engine(track) != v.engine ||
+        !byte(0x08023c48) || word(0x080238bc) != 0) {
+        v.remaining = 0;
+        return;
+    }
+    const auto* controller = stock<const u32*()>(OPXY_STOCK(8c0944b0))();
+    if (!controller || *controller != kRefreshController) {
         v.remaining = 0;
         return;
     }
     const void* raw = pad_region(track, drum_edit_key(track));
     opxy::DrumPanel state{};
-    if (!raw || sdk_refresh_read(raw, v.engine, &state) != v.key || painted_pad != v.pad) {
+    if (!raw || sdk_refresh_read(raw, v.engine, &state) != v.key || painted.pad != v.pad || painted.generation != v.selection) {
         v.remaining = 0;
         return;
     }
