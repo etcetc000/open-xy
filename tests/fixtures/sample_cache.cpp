@@ -48,11 +48,11 @@ static int third_ready() { return third_registered; }
 // Engine IDs are absolute link-time symbols on the device; here, their values.
 static const char* engine_symbol(unsigned id) { return reinterpret_cast<const char*>(static_cast<__UINTPTR_TYPE__>(id)); }
 static const opxy::platform::SampleMachine sdk_sample_machines_rows[] = {
-    {engine_symbol(34), 7, 0, third_ready, nullptr, nullptr, nullptr, nullptr, 8u * 1024u,
+    {engine_symbol(34), 7, 0, 0, third_ready, nullptr, nullptr, nullptr, nullptr, 8u * 1024u,
      fake_words, fake_begin, fake_step, fake_prepared},
-    {engine_symbol(35), 7, 0, first_ready, nullptr, nullptr, nullptr, nullptr, 2u * 1024u * 1024u,
+    {engine_symbol(35), 7, 0, 0, first_ready, nullptr, nullptr, nullptr, nullptr, 2u * 1024u * 1024u,
      fake_words, fake_begin, fake_step, fake_prepared},
-    {engine_symbol(46), 7, 0, second_ready, nullptr, nullptr, nullptr, nullptr, 64u * 1024u,
+    {engine_symbol(46), 7, 0, 0, second_ready, nullptr, nullptr, nullptr, nullptr, 64u * 1024u,
      fake_words, fake_begin, fake_step, fake_prepared},
 };
 const opxy::platform::SampleMachine* sdk_sample_machines = sdk_sample_machines_rows;

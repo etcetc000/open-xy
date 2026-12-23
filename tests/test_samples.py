@@ -38,6 +38,11 @@ class Generation(unittest.TestCase):
         extra['resources']['drumControls'] = 0
         with self.assertRaisesRegex(ValueError, 'extraShiftPresses needs drumControls'):
             validate_definition(extra, 'sample')
+        for mask in (True, 16, -1, '1', None):
+            invalid = copy.deepcopy(definition)
+            invalid['resources']['padReleaseMask'] = mask
+            with self.assertRaises(ValueError):
+                validate_definition(invalid, 'sample')
         timed = copy.deepcopy(definition)
         timed['resources']['sliceTiming'] = 1
         validate_definition(timed, 'sample')
@@ -109,13 +114,14 @@ class Generation(unittest.TestCase):
         second = replace(first, id='slicer', identity=dict(engine=46, page=2))
         definition = copy.deepcopy(first.definition)
         definition['resources']['extraShiftPresses'] = 1
+        definition['resources']['padReleaseMask'] = 10
         first = replace(first, definition=definition)
         with tempfile.TemporaryDirectory() as directory:
             others = [fixture('probesynth'), fixture('probefx')]
             text = adapters.generate_sample_callbacks(directory, [first, second, *others]).read_text()
         # Engine IDs are symbols the linker supplies; each machine keeps its stock page.
-        self.assertIn('{probesample_engine_id, 7, 1, probesample_ready, probesample_sample_defaults, ', text)
-        self.assertIn('{slicer_engine_id, 2, 0, slicer_ready, ', text)
+        self.assertIn('{probesample_engine_id, 7, 1, 10, probesample_ready, probesample_sample_defaults, ', text)
+        self.assertIn('{slicer_engine_id, 2, 0, 0, slicer_ready, ', text)
         self.assertNotIn('probesynth', text)
         self.assertNotIn('probefx', text)
 
@@ -140,7 +146,7 @@ class Generation(unittest.TestCase):
         m = replace(fixture('probesample'), display='drawing', identity=dict(engine=46, page=90))
         self.assertEqual(m.sample_page, 2)
         with tempfile.TemporaryDirectory() as directory:
-            self.assertIn('probesample_engine_id, 2, 0, probesample_ready',
+            self.assertIn('probesample_engine_id, 2, 0, 0, probesample_ready',
                           adapters.generate_sample_callbacks(directory, [m]).read_text(encoding='utf-8'))
         self.assertEqual(fixture('probesample').sample_page, fixture('probesample').identity['page'])
 

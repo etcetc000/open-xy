@@ -16,7 +16,9 @@ struct SampleMachine {
     /// Stock sample page, 2 or 7: what the machine is, never renumbered.
     u16 page;
     /// Deliver Shift + encoder 1 and 4 presses too. Both fields share the old page word.
-    u16 extra_shift_presses;
+    u8 extra_shift_presses;
+    /// Mask of unshifted clicks to deliver on release instead of press.
+    u8 release_mask;
     /// The producer has completed its update.
     int (*ready)();
     // padSettings

@@ -29,7 +29,7 @@ static void rate_callback(const SampleSlice* input, SampleSliceRate* output) {
 }
 extern "C" {
 static const SampleMachine sdk_sample_machines_rows[] = {
-    {reinterpret_cast<const char*>(35), 7, 0, ready, defaults, nullptr, nullptr, nullptr,
+    {reinterpret_cast<const char*>(35), 7, 0, 0, ready, defaults, nullptr, nullptr, nullptr,
      0, nullptr, nullptr, nullptr, nullptr, rate_callback}
 };
 const SampleMachine* sdk_sample_machines = sdk_sample_machines_rows;

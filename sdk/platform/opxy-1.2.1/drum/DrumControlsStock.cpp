@@ -14,6 +14,8 @@
 #include "Barrier.hpp"
 
 extern "C" {
+/// Check for releases of plain encoder clicks on the active drum page.
+void sdk_sample_pad_clicks() __asm__("sdk_sample_pad_clicks");
 /// @brief Resolve the stock base for the selected sample engine.
 /// @param engine Firmware engine assigned by this layout.
 /// @return Stock Drumline alias or the original engine for other pages.
@@ -587,6 +589,9 @@ u32 sdk_sample_press_engine_owned(u32 track, u32 button) {
     if (own_controls(id)) return id;
     if (!pad_settings(id)) return sdk_sample_alias(id);
     const bool shifted = shift_held();
+    const auto* machine = sdk_sample_machine(id);
+    if (!shifted && machine && button >= 4 && button < 8 &&
+        (machine->release_mask & (1u << (button - 4)))) return id;
     if (owns_pad_press(id, button - 4, shifted)) {
         const u32 key = stock<u32(u32)>(OPXY_STOCK(8d4d6c98))(track);
         if (void* region = pad_region(track, key)) {
@@ -594,6 +599,48 @@ u32 sdk_sample_press_engine_owned(u32 track, u32 button) {
         }
     }
     return id;
+}
+
+namespace {
+/// State for plain single-pad clicks. Never retain a pointer into the project.
+struct PadClicks {
+    u32 track, engine, key, down, cancelled; ///< Identity and masks from the previous frame.
+    bool active; ///< A first frame establishes the initial held state.
+};
+/// Single GUI owner.
+PadClicks clicks;
+/// Instrument controller vtable used by SynthControls.cpp.
+OPXY_STOCK_AT(kPadController, 8400dff8);
+}
+/// Check single-pad releases before painting a frame. A turn, Shift or navigation cancels the click.
+void sdk_sample_pad_clicks() {
+    const u32 track = byte(kSelectedTrack);
+    const u32 engine = track < kTracks ? track_engine(track) : kNoEngine;
+    const auto* m = sdk_sample_machine(engine);
+    if (!m || !m->release_mask || !m->control || word(0x080238bc) != 0 ||
+        !byte(0x08023c48) || *stock<const u32*()>(OPXY_STOCK(8c0944b0))() != kPadController) {
+        clicks = PadClicks{};
+        return;
+    }
+    const u32 key = drum_edit_key(track);
+    u32 down = 0;
+    for (u32 i = 0; i < 4; ++i)
+        if ((m->release_mask & (1u << i)) && encoder_held(i)) down |= 1u << i;
+    if (!clicks.active || track != clicks.track || engine != clicks.engine || key != clicks.key) {
+        clicks = PadClicks{track, engine, key, down, down, true};
+        return;
+    }
+    if (shift_held()) clicks.cancelled |= clicks.down | down;
+    const u32 released = clicks.down & ~down & ~clicks.cancelled;
+    clicks.down = down;
+    clicks.cancelled &= down;
+    if (!released) return;
+    void* region = pad_region(track, key);
+    if (!region) return;
+    bool edited = false;
+    for (u32 i = 0; i < 4; ++i)
+        if ((released & (1u << i)) && sdk_sample_edit(region, 8 + i, 0, engine)) edited = true;
+    if (edited) publish(key);
 }
 
 // 8c0b1666: an encoder turn. Stock keeps trim, reverse and volume mutation
@@ -609,6 +656,8 @@ u32 sdk_sample_press_engine_owned(u32 track, u32 button) {
 u32 sdk_sample_region_control(u32 key, u32 control, const u32* event, u32 fine) {
     const u32 track = byte(kSelectedTrack);
     const u32 id = track < kTracks ? track_engine(track) : kNoEngine;
+    if (clicks.active && control < 8 && event && event[1] && encoder_held(control & 3))
+        clicks.cancelled |= 1u << (control & 3);
     if ((control == 5 || control == 6) && pad_settings(id) && !drum_controls(id)) return 0;
     if ((control <= 3 || control == 5 || control == 6) && drum_controls(id)) {
         // Middle encoders edit the outer markers through stock's normalizer.
@@ -806,6 +855,8 @@ u32 sdk_sample_multi_control(u32 key, u32 control, const u32* event, u32 fine) {
         if (key < 53 || key >= 77 || !event) return 0;
         return sdk_sample_region_control(multi_note(track, key - 53), control, event, fine);
     }
+    if (clicks.active && control < 8 && event && event[1] && encoder_held(control & 3))
+        clicks.cancelled |= 1u << (control & 3);
     if ((control == 5 || control == 6) && pad_settings(id)) return 0;
     return stock<u32(u32, u32, const u32*, u32)>(OPXY_STOCK(8d4d63b0))(key, control, event, fine);
 }

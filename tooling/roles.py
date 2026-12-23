@@ -93,7 +93,7 @@ ROLES = {
                  derived=('hidePages', 'playedPad', 'kitControls'), pitch='kitTonePitch',
                  presets=PresetKind.INSTRUMENT, extended=True),
     'sample': Role('sample', ('voiceCapacity',),
-                   optional=('sampleAnalysis', *SAMPLE_FLAGS, 'display', 'stockShift', 'outputGainDb'),
+                   optional=('sampleAnalysis', *SAMPLE_FLAGS, 'padReleaseMask', 'display', 'stockShift', 'outputGainDb'),
                    presets=PresetKind.INSTRUMENT),
     'effect': Role('effect', optional=('bufferBytes', 'transport', 'display', 'busShift', 'tailFrames'),
                    derived=('audioTransport',), extended=True),
