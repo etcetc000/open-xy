@@ -16,6 +16,7 @@
 #include "LockHandles.hpp"
 
 extern "C" opxy::u32 sdk_project_kept(void*) { return 0; }
+extern "C" opxy::u32 sdk_project_observe(const void*) { return 0; }
 extern "C" void sdk_project_loaded(const char*) {}
 extern "C" opxy::u32 sdk_project_locks_size(void* p, opxy::u32 b) { return sdk_step_locks_size(p, b); }
 extern "C" void sdk_project_locks_write(void* f) { sdk_step_locks_write(f); }

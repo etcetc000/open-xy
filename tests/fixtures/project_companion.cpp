@@ -11,6 +11,15 @@ extern "C" void sdk_control_forget() {}
 void opxy::platform::control_loaded(const opxy::platform::ControlMachine&) {}
 
 extern "C" opxy::u32 sdk_project_kept(void* file) { return sdk_control_kept_write(file); }
+static unsigned events = 0;
+static opxy::extensions::ProjectFile observed{};
+extern "C" opxy::u32 sdk_project_observe(const void* event) {
+    if (event) {
+        ++events;
+        observed = *static_cast<const opxy::extensions::ProjectFile*>(event);
+    }
+    return 1;
+}
 extern "C" void sdk_project_loaded(const char* path) { sdk_control_kept_load(path); }
 // What startup.cpp gives a build without the step-lock handles.
 extern "C" opxy::u32 sdk_project_locks_size(void*, opxy::u32) { return 0; }
@@ -157,7 +166,13 @@ int main(int argc, char** argv) {
     holding = std::getenv("HOLD") != nullptr;
     // The aux service, as its startup fills it in (unless NOAUX: a build without it).
     if (!std::getenv("NOAUX")) sdk_aux = opxy::platform::AuxService{nullptr, nullptr, aux_kept, aux_restore, aux_forget};
-    if (argc == 3 || master) return sdk_project_save(nullptr, saving) == save_result ? 0 : 1;
+    if (argc == 3 || master) {
+        if (sdk_project_save(nullptr, saving) != save_result || events != (save_result ? 1u : 0u)) return 1;
+        if (events && (!observed.saved || observed.path != saving)) return 1;
+        if (events && std::string(saving).find("song.xy") != std::string::npos &&
+            (!observed.measured || observed.bytes != 5000 || observed.crc != 3057776072u)) return 1;
+        return 0;
+    }
     const std::string mode = argv[3];
     loading = mode == "busy";
     if (mode == "read") {
