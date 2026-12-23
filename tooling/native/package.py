@@ -90,6 +90,16 @@ def tail_claims(profile, services):
 HOT_CODE_PLAN = 'analysis/hot-code-plan.json'
 
 
+# The stock bootloader reads at most 8 MiB of os.ldr, including the stock bytes and record headers.
+BOOT_IMAGE_LIMIT = 8 * 1024 * 1024
+
+
+def check_boot_size(image):
+    require(len(image) <= BOOT_IMAGE_LIMIT,
+            f'os.ldr exceeds the 8 MiB boot limit ({len(image)} bytes total). '
+            'Remove machines or extensions.')
+
+
 def hot_code_step(directory, stock, linked, profile, patch_profile, machines, plan=None, orig_stock=None):
     """The hot_code capability's post-link step (tooling/hot_code.py) on the assembled image: the image to install
     and the analysis files that record it (the image before the step, the plan as read (HOT_CODE_PLAN), and the
@@ -97,6 +107,7 @@ def hot_code_step(directory, stock, linked, profile, patch_profile, machines, pl
     passes the package's copy. With the capability off (not selected, or no plan): the image unchanged, and no files."""
 
     from . import active_services, service_users
+    check_boot_size(linked)
     if not hot_code_on(machines, profile):
         return linked, {}
     plan = Path(plan or collection_inputs(machines)[hot_code.SERVICE])
@@ -104,6 +115,7 @@ def hot_code_step(directory, stock, linked, profile, patch_profile, machines, pl
     image, record = hot_code.run(linked, stock, Path(directory) / 'module.elf', plan, profile, patch_profile,
                                  tail_claims(profile, active_services(profile, service_users(machines))),
                                  orig_stock_raw=orig_stock)
+    check_boot_size(image)
     return image, {'analysis/linked-os.ldr': linked, HOT_CODE_PLAN: read(plan),
                    'analysis/hot-code.json': json.dumps(record, indent=1).encode('utf-8') + b'\n'}
 

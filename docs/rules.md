@@ -98,7 +98,8 @@ Nothing changes with standard memory.
 Full memory (`sdk.py build --memory full`, OS 1.2.1 only) has no fixed module region: the module and one
 heap share about 220 MiB on each processor, and the heap starts right after the module
 ([full memory](abi-1.2.1.md#full-memory)). Large voice pools stay in module memory, as
-with the 3.84 MiB option.
+with the 3.84 MiB option. The complete `os.ldr` file must still fit in 8 MiB.
+This includes the stock OS, initialized machine code and data, and loader records.
 
 The limit applies to what someone installs, not to the whole catalog. When a
 collection doesn't fit at once, `sdk.py compile` links Open-XY's own machines
