@@ -2,6 +2,8 @@
 
 ## 2.0 beta
 
+- Send a 20-bit performance value from a [live input choice](docs/extensions.md#optional-live-input-performance-setting) to the audio callback.
+
 - Declare [Aux controller permissions](docs/machines/track-control.md) and
   kit pitch access per machine. Use glyphs on kit and player screens.
 - Request a [device seed](docs/api.md#device-seed) for local variation.
