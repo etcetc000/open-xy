@@ -230,6 +230,7 @@ class Extension:
     hooks: tuple = ()
     prototype: Path = None
     note_edit_claim: str = None
+    live_input_panel: bool = False
 
     @property
     def master_filter(self):
@@ -269,7 +270,9 @@ def extension_at(folder):
     require(not hooks or linked, 'Named subscriptions need extension.cpp')
     name = data['id']
     input_spec = data.get('live_input')
-    input_controls = isinstance(input_spec, dict) and input_spec == {'controls': True} and input_spec['controls'] is True
+    input_controls = (isinstance(input_spec, dict) and input_spec.get('controls') is True and
+                      set(input_spec) <= {'controls', 'panel'} and input_spec.get('panel', True) is True)
+    input_panel = input_controls and input_spec.get('panel') is True
     require('live_input' not in data or input_spec is True or input_controls,
             'live_input must be true or declare controls: true')
     motion = data.get('motion') is True
@@ -376,7 +379,8 @@ def extension_at(folder):
     return Extension(name, root, tuple(data['claims']), tuple(data['actions']),
                      {k: data[k] for k in TEXT_LIMITS if k in data}, master_filter, drumline_page,
                      sample_studio, tuple(declared), linked, dict(settings),
-                     input_spec is True or input_controls, input_controls, motion, hooks, note_edit_claim=note_edit_claim)
+                     input_spec is True or input_controls, input_controls, motion, hooks, note_edit_claim=note_edit_claim,
+                     live_input_panel=input_panel)
 
 
 def drumline_page_of(name, value):
@@ -535,7 +539,14 @@ def generate_collection(folder, extensions, control=False, samples=False, *, inp
         tick = 'sdk_live_input_gui_tick'
         publish = 'sdk_live_input_publish'
         lines.append(f'extern "C" void {tick}() __asm__("{tick}");')
-        if any(e.live_input_controls for e in extensions):
+        panel = next((e for e in extensions if e.live_input_panel), None)
+        if panel:
+            notify = 'true' if 'notify' in panel.actions else 'false'
+            lines += ['#include "LivePanelStock.hpp"',
+                      'opxy::Transport opxy::live_input::audioTransport() { return opxy::platform::audio_transport(); }',
+                      f'extern "C" void {publish}() __asm__("{publish}");',
+                      f'void {tick}() {{ opxy::platform::live_panel::update({notify}); {publish}(); }}']
+        elif any(e.live_input_controls for e in extensions):
             lines += [f'extern "C" void {publish}() __asm__("{publish}");',
                       f'void {tick}() {{ {publish}(); }}']
         else:
@@ -621,6 +632,12 @@ def generate_extension(folder, extension):
             controls = f'&{namespace}::input_controls' if extension.live_input_controls else 'nullptr'
             prepare = f'{namespace}::prepare_input(parameters);' if extension.live_input_controls else ''
             out.write('#include <opxy/live_input.hpp>\n')
+            if extension.live_input_panel:
+                out.write('#include <opxy/extension/LivePanel.hpp>\n'
+                          'namespace { constexpr bool has_tick(const opxy::live_input::Panel& p) { return p.tick != nullptr; } }\n'
+                          f'static_assert(has_tick({namespace}::input_panel), "A live panel needs a tick callback");\n'
+                          'extern "C" const opxy::live_input::Panel* sdkLivePanel() __asm__("sdk_live_panel");\n'
+                          f'const opxy::live_input::Panel* sdkLivePanel() {{ return &{namespace}::input_panel; }}\n')
             if extension.live_input_controls:
                 out.write(f'static_assert(opxy::live_input::valid_controls({namespace}::input_controls), '
                           '"Live input controls exceed the choice or caption limits");\n')

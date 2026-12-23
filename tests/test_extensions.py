@@ -180,6 +180,15 @@ class Extensions(unittest.TestCase):
             self.assertIn('static_assert(opxy::live_input::valid_controls', adapter)
             table = extensions.generate_collection(output, [configured]).read_text()
             self.assertIn('sdk_live_input_gui_tick() { sdk_live_input_publish(); }', table)
+            for invalid in ({'panel': True}, {'controls': True, 'panel': 1}, {'controls': 1, 'panel': True}):
+                with self.assertRaisesRegex(ValueError, 'live_input must be true'):
+                    extensions.extension_at(folder.declare(live_input=invalid))
+            panel = extensions.extension_at(folder.declare(live_input={'controls': True, 'panel': True}, actions=[]))
+            self.assertIn('return &opxy::extensions::probe::input_panel', extensions.generate_extension(output, panel).read_text())
+            table = extensions.generate_collection(output, [panel]).read_text()
+            self.assertIn('live_panel::update(false); sdk_live_input_publish();', table)
+            table = extensions.generate_collection(output, [replace(panel, actions=('notify',))]).read_text()
+            self.assertIn('live_panel::update(true); sdk_live_input_publish();', table)
             with self.assertRaisesRegex(ValueError, 'Only one live input processor'):
                 extensions.check_collection([probe, replace(probe, id='other', claims=(), actions=())])
         ordinary = native.Collection([], [extensions.extension_at(PROBE)])

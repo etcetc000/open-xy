@@ -265,6 +265,8 @@ extern bool (*sdk_aux_owns_page)(opxy::u32) __asm__("sdk_aux_owns_page");
 /// Offers a turn event of a track's owned synth, at the slot its position shows, to the track's control
 ///     machine; true when it took it.
 extern bool (*sdk_control_turn)(opxy::u32 track, opxy::u32 slot, const opxy::i32* event) __asm__("sdk_control_turn");
+/// Optional live input panel. Check the active companion before taking a physical turn.
+extern bool (*sdk_panel_turn)(opxy::u32, opxy::u32, const opxy::i32*) __asm__("sdk_panel_turn");
 // An encoder click on the note-player page, encoder 0..3: set when a player's
 // page registers (Players.cpp), null in builds without a player. It switches a
 // paged player's page or counts another player's click.

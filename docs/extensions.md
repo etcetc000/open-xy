@@ -463,6 +463,24 @@ buses. Stock controls source selection, monitoring, feedback protection and
 routing. This capability covers the Aux 5 monitoring path. The raw sampler
 input uses its own path.
 
+### Optional companion panel
+
+Set `"live_input": {"controls": true, "panel": true}` and include
+`<opxy/extension/LivePanel.hpp>`. Export an `extern constexpr live_input::Panel input_panel`
+with the companion machine ID, a GUI update callback and an optional encoder callback.
+Use a null ID for a panel that only reads the live input page.
+
+The update runs before the SDK publishes the controls on each controller update.
+Copy any state that you need before returning. The notification function is available
+only with the `notify` action. The held mask contains the four encoder switches on the
+companion engine page or the unshifted Aux 5 input page. It is zero elsewhere.
+
+The SDK offers unshifted turns on the named instrument's engine page when no step
+is held. Return true to consume a turn. The arguments are the zero-based track and
+encoder and a signed count of one to eight detents. The SDK checks the selected
+machine again for each turn. Use `live_input::audioTransport()` only on the audio
+processor. The GUI and audio clocks can differ.
+
 ### Optional live input performance setting
 
 The last member of `live_input::Controls` can point to a
