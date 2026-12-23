@@ -17,7 +17,7 @@ from machine_fixtures import FOLDER, fixture
 class Generation(unittest.TestCase):
     def test_optional_services_are_explicit_integer_flags(self):
         definition = copy.deepcopy(fixture('probesample').definition)
-        for key in ('sampleAnalysis', 'chokeSameKey', 'padSettings', 'drumControls', 'stereoOutput', 'sliceTiming'):
+        for key in ('sampleAnalysis', 'chokeSameKey', 'padSettings', 'drumControls', 'stereoOutput', 'sliceTiming', 'extraShiftPresses'):
             for value in (True, -1, 2, '1', None):
                 invalid = copy.deepcopy(definition)
                 invalid['resources'][key] = value
@@ -32,6 +32,12 @@ class Generation(unittest.TestCase):
         del drum_only['resources']['padSettings']
         with self.assertRaisesRegex(ValueError, 'padSettings'):
             validate_definition(drum_only, 'sample')
+        extra = copy.deepcopy(definition)
+        extra['resources']['extraShiftPresses'] = 1
+        validate_definition(extra, 'sample')
+        extra['resources']['drumControls'] = 0
+        with self.assertRaisesRegex(ValueError, 'extraShiftPresses needs drumControls'):
+            validate_definition(extra, 'sample')
         timed = copy.deepcopy(definition)
         timed['resources']['sliceTiming'] = 1
         validate_definition(timed, 'sample')
@@ -101,12 +107,15 @@ class Generation(unittest.TestCase):
     def test_dispatch_table_is_generated_for_any_sample_machines(self):
         first = fixture('probesample')
         second = replace(first, id='slicer', identity=dict(engine=46, page=2))
+        definition = copy.deepcopy(first.definition)
+        definition['resources']['extraShiftPresses'] = 1
+        first = replace(first, definition=definition)
         with tempfile.TemporaryDirectory() as directory:
             others = [fixture('probesynth'), fixture('probefx')]
             text = adapters.generate_sample_callbacks(directory, [first, second, *others]).read_text()
         # Engine IDs are symbols the linker supplies; each machine keeps its stock page.
-        self.assertIn('{probesample_engine_id, 7, probesample_ready, probesample_sample_defaults, ', text)
-        self.assertIn('{slicer_engine_id, 2, slicer_ready, ', text)
+        self.assertIn('{probesample_engine_id, 7, 1, probesample_ready, probesample_sample_defaults, ', text)
+        self.assertIn('{slicer_engine_id, 2, 0, slicer_ready, ', text)
         self.assertNotIn('probesynth', text)
         self.assertNotIn('probefx', text)
 
@@ -131,7 +140,7 @@ class Generation(unittest.TestCase):
         m = replace(fixture('probesample'), display='drawing', identity=dict(engine=46, page=90))
         self.assertEqual(m.sample_page, 2)
         with tempfile.TemporaryDirectory() as directory:
-            self.assertIn('probesample_engine_id, 2, probesample_ready',
+            self.assertIn('probesample_engine_id, 2, 0, probesample_ready',
                           adapters.generate_sample_callbacks(directory, [m]).read_text(encoding='utf-8'))
         self.assertEqual(fixture('probesample').sample_page, fixture('probesample').identity['page'])
 

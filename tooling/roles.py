@@ -9,7 +9,7 @@ from .formats import require
 
 VOICE = ('voiceBytes', 'voiceAlignment', 'voiceCapacity', 'sharedBytes', 'outputPeakQ31', 'display')
 COMMON_SERVICES = ('deviceIdentity', 'romFloat')
-SAMPLE_FLAGS = ('chokeSameKey', 'padSettings', 'drumControls', 'stereoOutput', 'sliceTiming')
+SAMPLE_FLAGS = ('chokeSameKey', 'padSettings', 'drumControls', 'stereoOutput', 'sliceTiming', 'extraShiftPresses')
 PAD_CONTROLS = ('padVolume', 'padRandom')
 ENVELOPES = ('ampEnvelope', 'trackEnvelope')
 DRUM_KIT_CONTROLS = PAD_CONTROLS + ENVELOPES

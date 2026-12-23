@@ -558,7 +558,7 @@ u32 sdk_sample_live_pitch_kind(u32 id) {
 
 // 8c0b2730 (through the stub in drum_page.s): an encoder press. button
 // is the index minus six (4..7). With drum controls, main first/fourth and
-// Shift second/third go to the machine. Presses on a page whose pad records
+// Shift second/third go to the machine. Extra Shift presses are opt-in. Presses on a page whose pad records
 // hold machine settings never enter stock's mode cycle.
 /// @brief 8c0b2730 (through the stub in drum_page.s): an encoder press.
 /// @param track Zero-based stock track index.
@@ -575,7 +575,10 @@ u32 sdk_sample_press_engine_owned(u32 track, u32 button) {
     if (own_controls(id)) return id;
     if (!pad_settings(id)) return sdk_sample_alias(id);
     const bool shifted = shift_held();
-    if (drum_controls(id) && (shifted ? button == 5 || button == 6 : button == 4 || button == 7)) {
+    const SampleMachine* machine = sdk_sample_machine(id);
+    if (!machine || !machine->control || button < 4 || button >= 8) return id;
+    const bool outer = button == 4 || button == 7;
+    if (shifted ? !outer || machine->extra_shift_presses : outer) {
         const u32 key = stock<u32(u32)>(OPXY_STOCK(8d4d6c98))(track);
         if (void* region = pad_region(track, key)) {
             if (sdk_sample_edit(region, button + (shifted ? 8 : 4), 0, id)) publish(key);

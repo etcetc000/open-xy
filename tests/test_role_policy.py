@@ -31,7 +31,7 @@ class RolePolicy(unittest.TestCase):
             drum='outputGainDb modelGroups chokeSameKey padMix padControls parameterEdit modelEdit '
                  'padVolume padRandom ampEnvelope trackEnvelope tonePitch',
             sample='outputGainDb sampleAnalysis chokeSameKey padSettings drumControls stereoOutput '
-                   'sliceTiming display stockShift',
+                   'sliceTiming extraShiftPresses display stockShift',
             effect='bufferBytes transport display busShift tailFrames',
             player='display trackInstrument controlUpdates lifecycle saveShift shiftButtons projectState '
                    'patternLoop globalState runAfterReset encoderTurns projectStateBytes stateExtraBytes '

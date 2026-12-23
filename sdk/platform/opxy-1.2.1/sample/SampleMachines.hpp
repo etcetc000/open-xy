@@ -14,7 +14,9 @@ struct SampleMachine {
     /// Absolute symbol: the engine ID, supplied at link time.
     const char* engine_id;
     /// Stock sample page, 2 or 7: what the machine is, never renumbered.
-    u32 page;
+    u16 page;
+    /// Deliver Shift + encoder 1 and 4 presses too. Both fields share the old page word.
+    u16 extra_shift_presses;
     /// The producer has completed its update.
     int (*ready)();
     // padSettings

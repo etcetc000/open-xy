@@ -432,6 +432,8 @@ def validate_legacy(value, kind, *, sdk=None):
                 'drumControls edits pad settings: it needs padSettings')
         require(resources.get('drumControls', 0) or not resources.get('sliceTiming', 0),
                 'sliceTiming needs drumControls')
+        require(resources.get('drumControls', 0) or not resources.get('extraShiftPresses', 0),
+                'extraShiftPresses needs drumControls')
         if 'stockShift' in resources:
             validate_stock_shift(resources)
     if kind == 'effect' and 'bufferBytes' in resources:
