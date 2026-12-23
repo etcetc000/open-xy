@@ -1,12 +1,12 @@
-#include <sample_slice_clock.cpp>
-#include <drum_machines.hpp>
+#include <SampleSliceClock.cpp>
+#include <DrumMachines.hpp>
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
 #include <cmath>
 using namespace opxy;
 using namespace opxy::platform;
-// sample_machines.cpp routes owned drum kits; this fixture has none.
+// SampleMachines.cpp routes owned drum kits; this fixture has none.
 const DrumMachine* sdk_drum_machine(u32) { return nullptr; }
 static void check(bool value) { if (!value) std::abort(); }
 static u32 bits(float value) { u32 result; std::memcpy(&result, &value, 4); return result; }

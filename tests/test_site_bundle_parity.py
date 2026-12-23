@@ -137,6 +137,55 @@ class SiteBundleParity(unittest.TestCase):
         self.assertEqual([m['id'] for m in public['machines']], ['bundlesaved'])
         self.assertIn('sdk/player_project.o', [e['object']['name'] for e in payload['shared']])
 
+    def test_a_sized_project_state_player_seals_only_against_a_site_without_project_state(self):
+        # A player declaring projectStateBytes (SDK 1.44) changes the shared player_project object. A bundle with one
+        # seals against a site without a projectState player (the object is the bundle's to add), and is refused
+        # against a site with one (the site's object would change): adding such a site player means resealing.
+        from test_players import LIFE_PLAYER, RUNNING_LINE, SAVED_PLAYER, PlayerLifecycle
+        from tooling.native import player_page_ids
+        page = RUNNING_LINE + (' void display(const State&, const opxy::player::Controls&, opxy::player::Display& d) {'
+                               ' d.lit = 0; d.text[0] = 0; for (auto& v : d.values) v[0] = 0; }')
+
+        class Folder:
+            root = self.work()
+        PlayerLifecycle.player(Folder, name='sitelife', values=dict(lifecycle=1),
+                               source=LIFE_PLAYER.replace(RUNNING_LINE, page))
+        PlayerLifecycle.player(Folder, name='sitesaved', sdk='1.41', values=dict(lifecycle=1, projectState=1),
+                               source=SAVED_PLAYER.replace(RUNNING_LINE, page))
+        PlayerLifecycle.player(Folder, name='bundleroom', sdk='1.44',
+                               values=dict(lifecycle=1, projectState=1, projectStateBytes=2048),
+                               source=SAVED_PLAYER.replace(RUNNING_LINE, page))
+        # Names whose preferred player numbers differ, so the bundle's never moves a site player's.
+        for name in ('sitelife', 'sitesaved', 'bundleroom'):
+            ids = player_page_ids(name)
+            dots = ''.join(f'  <circle id="{i}" transform="matrix(1 0 0 1 {10 * k} 0)" cx="0" cy="0" r="2" fill="#ffffff" '
+                           f'stroke="#ffffff" stroke-width="1"/>\n' for k, i in enumerate(ids[:24]))
+            line = (f'  <text id="{ids[24]}" transform="matrix(1 0 0 1 0 40)" fill="#CBCBCB" '
+                    f'font-family="UniversNextPro-Light" font-size="10px">0</text>\n')
+            (Folder.root / name / 'panel.svg.fragment').write_text(f'<g id="{name}_panel">\n{dots}{line}</g>\n',
+                                                                    encoding='utf-8')
+        host = ('--host-cxx', os.environ.get('OPXY_TEST_HOST_CXX', 'g++'), '--personal')
+
+        def kit(*machines):
+            return json.loads((self.sdk('kit', *machines, options=host) / 'kit.json').read_text(encoding='utf-8'))
+
+        def shared(k):
+            return {o['name']: o['bytes'] for o in k['objects'] if o.get('owner') is None}
+        sized = Folder.root / 'bundleroom'
+        # A site without a projectState player: the sized player's player_project object is the bundle's own.
+        plain = [FIXTURES / 'probesynth', Folder.root / 'sitelife']
+        site, combined = kit(*plain), kit(*plain, sized)
+        self.assertEqual({n for n in shared(site) if shared(combined).get(n) != shared(site)[n]}, set())
+        public, payload = site_bundle.unseal(site_bundle.seal(site, combined, UNLOCK, 'the test file'), UNLOCK)
+        self.assertEqual([m['id'] for m in public['machines']], ['bundleroom'])
+        self.assertIn('sdk/player_project.o', [e['object']['name'] for e in payload['shared']])
+        # A site with one: the bundle would change the site's player_project object, so seal refuses it.
+        saving = [FIXTURES / 'probesynth', Folder.root / 'sitelife', Folder.root / 'sitesaved']
+        site, combined = kit(*saving), kit(*saving, sized)
+        self.assertEqual({n for n in shared(site) if shared(combined).get(n) != shared(site)[n]}, {'sdk/player_project.o'})
+        with self.assertRaises(Exception):
+            site_bundle.seal(site, combined, UNLOCK, 'the test file')
+
 
 if __name__ == '__main__':
     unittest.main()

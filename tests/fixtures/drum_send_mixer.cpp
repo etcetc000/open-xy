@@ -1,4 +1,4 @@
-// Per-key sends: drum_send.cpp's hooks inside a host model of stock 1.2.1's
+// Per-key sends: DrumSend.cpp's hooks inside a host model of stock 1.2.1's
 // mixer (8d510760), as drum_send_hooks.s places them. The model follows the
 // stock instructions: the voice loop's saturating add of each rendered voice
 // into the track's 128-word stereo sum (8d51c7b0..8d51c7d8), the track gain's
@@ -20,7 +20,7 @@
 #include <cstdint>
 #include <initializer_list>
 #include <opxy/q31.hpp>
-// The stock buffers drum_send.cpp names, as the test substitutes them.
+// The stock buffers DrumSend.cpp names, as the test substitutes them.
 extern opxy::i32 host_sum[], host_voice[], host_fx1[], host_fx2[], host_dry_words[];
 extern void* host_effects[];
 extern unsigned char host_records[];
@@ -28,7 +28,7 @@ extern unsigned char host_records[];
 // the test substitutes them for stock's addresses.
 extern const void* host_dbox_table[];
 opxy::u32 host_dbox_index(const void* object);
-#include "drum_send.cpp"
+#include "DrumSend.cpp"
 
 using opxy::i32;
 using opxy::u32;

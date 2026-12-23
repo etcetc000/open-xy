@@ -1,0 +1,229 @@
+"""Open-XY native / package."""
+import json
+import tempfile
+from pathlib import Path
+from .. import benchmark, local_platform
+from .. import hot_code, l2_loader, object_cache, runtime, startup_label
+from ..firmware import active_services, assemble, patch_active
+from ..formats import require, sha
+from ..machines import FIXED_NUMBERS, layout_document
+from ..memory import EXPANDED, STANDARD, mib_name as memory_label_size, summary as memory_label
+from ..pipeline import ROOT, child, config, document, fresh_output, read, save_json
+from .artwork import prepare_assets
+from .settings import ANALYSIS, TARGET, collection_inputs, subset
+from .units import hot_code_on
+
+
+def linked_in(machines, report):
+    """The machines a compile report's module links, in collection order."""
+    return subset(machines, [m for m in machines if m.id in report['linked']])
+
+
+def package_collection(package, *, for_builder=False):
+    """Read the collection and its distribution policy together, before loading any sources."""
+    manifest = document(Path(package) / 'manifest.json')
+    if for_builder:
+        require(not local_platform.ACTIVE.get() and 'platformExtensions' not in manifest,
+                'Local platform extensions cannot be exported to the browser builder')
+    entries = manifest.get('collection')
+    require(isinstance(entries, list) and entries, 'Invalid package collection')
+    return entries
+
+
+def package_version(package):
+    """The release version a package was built as, as its manifest records it."""
+    return startup_label.checked(document(Path(package) / 'manifest.json').get('version', startup_label.UNVERSIONED))
+
+
+def package_memory(package):
+    """The memory a package was built for, as its manifest records it: standard unless it names
+    the experimental larger memory."""
+    manifest = document(Path(package) / 'manifest.json')
+    if 'memory' not in manifest:
+        return STANDARD
+    reserved = manifest.get('reserved_bytes')
+    require(manifest['memory'] == EXPANDED and type(reserved) is int and reserved > 0, 'Invalid package memory')
+    # A package from an earlier experimental size (the first one was 4 MiB) cannot be rebuilt at this one.
+    require(reserved == config().get('experimental_memory', {}).get('reserved_bytes'),
+            f'{package} was built with {memory_label_size(reserved)} experimental memory, which this SDK does not offer: '
+            'build it again')
+    return EXPANDED
+
+
+def package_layout(package):
+    """The layout a package's machines were numbered from, as its manifest records it."""
+    layout = document(Path(package) / 'manifest.json').get('layout')
+    require(layout is None or isinstance(layout, dict), 'Invalid package layout')
+    return layout
+
+
+def numbers_after(layout, machines):
+    """Every number a layout holds once these machines are built: its own, the fixed
+    numbers and the machines'."""
+    numbers = dict(layout or {})
+    numbers.update(FIXED_NUMBERS)
+    numbers.update({m.id: m.identity for m in machines})
+    return numbers
+
+
+# What a capability keeps in the module reservation's free tail at run time, which no loader record shows: service ->
+# function(profile) -> [(lo, hi)]. hot_code's moved code never overlaps an active service's ranges
+# (hot_code.home_address); a kit carries them for the builder (kit.tailClaims).
+TAIL_CLAIMS = {}
+# l2_loader at 1: stock's debug-log ring, moved to the reservation's top (l2_loader.RING_HOME), which its zero fill covers.
+TAIL_CLAIMS[l2_loader.SERVICE] = lambda profile: [(l2_loader.RING_HOME, l2_loader.RING_HOME + l2_loader.RING_BYTES)]
+
+
+def tail_claims(profile, services):
+    """The free-tail ranges the active `services` claim (TAIL_CLAIMS), sorted."""
+    return sorted(r for s, claimed in TAIL_CLAIMS.items() if s in services for r in claimed(profile))
+
+
+# The package's copy of the collection's hot-code plan, byte for byte: sdk.py verify rebuilds from it, never from
+# the path the build read it at.
+HOT_CODE_PLAN = 'analysis/hot-code-plan.json'
+
+
+def hot_code_step(directory, stock, linked, profile, patch_profile, machines, plan=None):
+    """The hot_code capability's post-link step (tooling/hot_code.py) on the assembled image: the image to install
+    and the analysis files that record it (the image before the step, the plan as read (HOT_CODE_PLAN), and the
+    pinned plan, report and verification). `plan`: the plan file, by default the collection's; sdk.py verify
+    passes the package's copy. With the capability off (not selected, or no plan): the image unchanged, and no files."""
+
+    from . import active_services, service_users
+    if not hot_code_on(machines, profile):
+        return linked, {}
+    plan = Path(plan or collection_inputs(machines)[hot_code.SERVICE])
+    require(plan.is_file(), 'No hot-code plan at ' + str(plan))
+    image, record = hot_code.run(linked, stock, Path(directory) / 'module.elf', plan, profile, patch_profile,
+                                 tail_claims(profile, active_services(profile, service_users(machines))))
+    return image, {'analysis/linked-os.ldr': linked, HOT_CODE_PLAN: read(plan),
+                   'analysis/hot-code.json': json.dumps(record, indent=1).encode('utf-8') + b'\n'}
+
+
+def verification(stock, catalog, package, toolchain, compiler, *, require_record=True):
+    from . import compile_collection, configuration, package_collection, package_layout
+    manifest = document(package / 'manifest.json')
+    require(manifest.get('schema') == 1 and manifest.get('target') == TARGET, 'Unexpected manifest')
+    require(manifest.get('platformExtensions') == local_platform.evidence().get('platformExtensions'),
+            'Local platform extension provenance differs from manifest')
+    require(manifest.get('drum_probes') == benchmark.probe_manifest().get('drum_probes'),
+            'Fixed drum probe configuration differs from manifest')
+    profiling = manifest.get('profiling')
+    require(type(profiling) is bool, 'Manifest profiling must be a boolean')
+    sweep = manifest.get('benchmark_sweep', False)
+    require(sweep is True or 'benchmark_sweep' not in manifest, 'Manifest benchmark_sweep must be true when present')
+    mix = manifest.get('benchmark_mix', False)
+    require(mix is True or 'benchmark_mix' not in manifest, 'Manifest benchmark_mix must be true when present')
+    memory = package_memory(package)
+    late = manifest.get('late_blocks', False)
+    require(late is True or 'late_blocks' not in manifest, 'Manifest late_blocks must be true when present')
+    profile, machines, definitions = configuration(package_collection(package), package_layout(package), memory, late)
+    # A rebuild that compiles again every unit this build compiled, and every kept unit (object_cache) no earlier
+    # verification proved; only proven kept units are taken. The comparison below proves the rest.
+    with tempfile.TemporaryDirectory(prefix='opxy-verify-') as temporary, object_cache.verifying() as tally:
+        temporary = Path(temporary)
+        module, report, patch_profile = compile_collection(temporary, toolchain, compiler, profile, machines,
+                                                           definitions, package_version(package), profiling, sweep,
+                                                           mix)
+        require(report['profiling'] is profiling, 'Compile profiling differs from manifest')
+        expected_assets = prepare_assets(catalog, profile, linked_in(machines, report))
+        expected_assets['os.ldr'] = assemble(stock, module, patch_profile, profile, len(profile['patches']),
+                                               set(report['services']), profiling)
+        # The plan the package pinned, from the package: the collection's file may have moved or changed since.
+        expected_assets['os.ldr'], hot_files = hot_code_step(temporary, stock, expected_assets['os.ldr'], profile,
+                                                             patch_profile, machines, child(package, HOT_CODE_PLAN))
+        expected = {'candidate/' + name: data for name, data in expected_assets.items()}
+        expected.update(hot_files)
+        if runtime.uses_archive(report.get('runtime', ())):
+            expected['runtime.LICENSE'] = read(ROOT / 'sdk/platform/blackfin/runtime.LICENSE')
+        expected['analysis/module.bin'] = module
+        expected['analysis/module.elf'] = read(temporary / 'module.elf')
+        require(document(package / 'analysis/compile-report.json') == report, 'Compile provenance differs from fresh build')
+        require(set(manifest.get('files', {})) == set(expected) | set(ANALYSIS), 'Unexpected manifest file set')
+        for name, data in expected.items():
+            require(read(child(package, name)) == data, 'Rebuilt bytes differ: ' + name)
+        for name, digest in manifest['files'].items():
+            require(sha(read(child(package, name))) == digest, 'Package hash mismatch: ' + name)
+        actual = {p.relative_to(package).as_posix() for p in (package / 'candidate').rglob('*') if p.is_file()}
+        require(actual == {p for p in expected if p.startswith('candidate/')}, 'Unexpected deployment file')
+    result = dict(target=TARGET, status='experimental-unqualified', os_sha256=sha(expected_assets['os.ldr']),
+                  machines=[m.source() for m in machines],
+                  linked=report['linked'],
+                  fresh_source_rebuild_matches=True, original_entry_preserved=True,
+                  profiling=profiling,
+                  exact_edits=sum(patch_active(p, set(report['services']), profiling) for p in profile['patches']),
+                  single_shared_reservation_bytes=profile['reserved_bytes'],
+                  sizes=report['sizes'], device_operations=False, hardware_tested=False, cpu_timing_measured=False,
+                  brick_risk_eliminated=False)
+    if memory == EXPANDED:
+        result['memory'] = memory_label(profile)
+    if require_record:
+        require(document(package / 'verification.json') == result, 'Verification record differs from recomputed result')
+    if object_cache.folder() is None:
+        print('Verification: every unit compiled again (no kept units)', flush=True)
+    else:
+        compiled, skipped = tally.passed()
+        print(f'Verification: {compiled} kept-unit compiles again, each equal to its kept entry or newly kept; {skipped} '
+              'units an earlier verification proved were taken; units without a key always compile again', flush=True)
+    return result
+
+
+def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layout=None, profiling=True, sweep=False,
+          overwrite=False, memory=STANDARD, late=False, mix=False):
+    """A firmware package. Its machines take their numbers from `layout` (by machine ID);
+    the package's layout.json is that layout after this build, for the next one. `memory`
+    is standard, or the builder's experimental larger memory, which the manifest and
+    layout.json then record as the builder records it. Only a
+    package for hardware profiling sweeps synth controls: `sdk.py build` turns it on with
+    profiling; release kits leave it off, so their sweep tables are empty and their voices
+    never check the sweep override. `late`: with profiling, the late-block counter
+    (docs/profiling.md#late-blocks-while-you-play), which `sdk.py build` turns on with profiling.
+    Likewise only such a package ends its diagnostic with the mixed workload (`mix`, docs/profiling.md)."""
+    from . import compile_collection, configuration
+    require(type(profiling) is bool, 'Profiling must be a boolean')
+    require(profiling or not late, 'The late-block counter needs a profiling build')
+    entries = [] if entries is None else entries
+    if local_platform.ACTIVE.get():
+        require(Path(out).name.endswith('-dev'), 'A local platform extension package must end in -dev')
+    profile, machines, definitions = configuration(entries, layout, memory, late)
+    require(not any(m.contains(out) for m in machines), 'Keep build output outside every machine folder')
+    stock = read(stock_os)
+    require(sha(stock) == profile['stock_sha256'], 'Stock OS hash mismatch')
+    catalog = read(Path(stock_content) / 'op1_factory.json')
+    require(sha(catalog) == profile['stock_catalog_sha256'], 'Stock catalog hash mismatch')
+    output = fresh_output(out, overwrite, [toolchain, compiler, stock_os, stock_content, *(m.root for m in machines)])
+    analysis = output / 'analysis'
+    analysis.mkdir()
+    version = startup_label.release_version()
+    module, report, patch_profile = compile_collection(analysis, toolchain, compiler, profile, machines,
+                                                       definitions, version, profiling, sweep, mix)
+    prepared = prepare_assets(catalog, profile, linked_in(machines, report))
+    prepared['os.ldr'] = assemble(stock, module, patch_profile, profile, len(profile['patches']),
+                                  set(report['services']), profiling)
+    prepared['os.ldr'], hot_files = hot_code_step(analysis, stock, prepared['os.ldr'], profile, patch_profile, machines)
+    for name, data in prepared.items():
+        path = child(output / 'candidate', name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    for name, data in hot_files.items():
+        child(output, name).write_bytes(data)
+    tracked = (['candidate/' + name for name in prepared] + ['analysis/module.bin', 'analysis/module.elf'] + ANALYSIS +
+               list(hot_files))
+    if runtime.uses_archive(report.get('runtime', ())):
+        (output / 'runtime.LICENSE').write_bytes(read(ROOT / 'sdk/platform/blackfin/runtime.LICENSE'))
+        tracked.append('runtime.LICENSE')
+    save_json(output / 'manifest.json', dict(schema=1, target=TARGET, version=version, collection=entries, profiling=profiling,
+                                             **local_platform.evidence(), **benchmark.probe_manifest(),
+                                             **({'benchmark_sweep': True} if sweep else {}),
+                                             **({'late_blocks': True} if late else {}),
+                                             **({'benchmark_mix': True} if mix else {}),
+                                             **({'layout': layout} if layout else {}),
+                                             **({'memory': EXPANDED, 'reserved_bytes': profile['reserved_bytes']}
+                                                if memory == EXPANDED else {}),
+                                             files={name: sha(read(output / name)) for name in tracked}))
+    save_json(output / 'layout.json', layout_document(numbers_after(layout, machines),
+                                                      profile['reserved_bytes'] if memory == EXPANDED else None))
+    result = verification(stock, catalog, output, toolchain, compiler, require_record=False)
+    save_json(output / 'verification.json', result)
+    return output, result

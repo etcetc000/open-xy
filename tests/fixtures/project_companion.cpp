@@ -4,9 +4,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
-#include <project_companion.cpp>
+#include <ProjectCompanion.cpp>
 #include "project_master.hpp"
-#include <track_control_project.cpp>
+#include <TrackControlProject.cpp>
 extern "C" void sdk_control_forget() {}
 void opxy::platform::control_loaded(const opxy::platform::ControlMachine&) {}
 
@@ -20,7 +20,7 @@ extern "C" void sdk_project_locks_byte(opxy::u32) {}
 extern "C" void sdk_project_locks_loaded(void*, opxy::u32) {}
 // What startup.cpp gives a build without players' project state.
 extern "C" opxy::u32 sdk_project_players_size() { return 0; }
-extern "C" void sdk_project_players_write(void*) {}
+extern "C" unsigned sdk_project_players_write(void*) { return 0; }
 extern "C" void sdk_project_players_begin() {}
 extern "C" void sdk_project_players_entry(opxy::u32) {}
 extern "C" void sdk_project_players_id(const char*, opxy::u32) {}
@@ -81,7 +81,7 @@ const opxy::platform::ControlMachine* sdk_control_machines = sdk_control_machine
 opxy::u32 sdk_control_machine_count = 2;
 }
 
-// Aux tracks (aux_tracks.cpp): a machine may hold patterns of track 11, with
+// Aux tracks (AuxTracks.cpp): a machine may hold patterns of track 11, with
 // the stock role's eight controls kept aside for each; when HOLD is set, the
 // fixture holds patterns 0 and 10, whose keys sort apart ("0", "10").
 namespace {

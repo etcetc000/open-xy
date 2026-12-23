@@ -1,14 +1,19 @@
 """Native qualification executes the real SDK services with host boundary doubles."""
+from tooling import platform_files
+import json
 import os
 import shutil
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from platform_fixture import copy_unit
 from dataclasses import replace
 from tooling.adapters import generate_sample_callbacks, generate_screen_order
+from tooling.firmware import absolute_call
 from tooling.startup import generate as generate_startup
 from machine_fixtures import fixture
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -30,6 +35,19 @@ def host_compiler():
 HOST_CXX = host_compiler()
 
 
+class SlicerEntrySites(unittest.TestCase):
+    def test_controller_calls_and_sample_service(self):
+        patches = json.loads((ROOT / 'profiles/opxy-1.2.1.json').read_text())['patches']
+        sites = {p['address']: p for p in patches}
+        for site, original, symbol in (
+                ('0x8c0a5944', 0x8d58f5b0, 'sdk_sample_slice_octave'),
+                ('0x8c0a5950', 0x8d4d6c98, 'sdk_sample_slice_key')):
+            with self.subTest(site=site):
+                p = sites[site]
+                self.assertEqual((p['kind'], p['service'], p['symbol'], p['call'], p['length'], p['before']),
+                                 ('hook', 'samples', symbol, True, 8, absolute_call(original).hex()))
+
+
 @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
 class SampleServices(unittest.TestCase):
     def run_fixture(self, name, extra=(), defines=()):
@@ -45,57 +63,58 @@ class SampleServices(unittest.TestCase):
                     plain = fixture('probesample')
                     sampler = replace(plain, id='sampler', identity=dict(engine=47, page=2),
                                       definition=dict(plain.definition, resources=dict(voiceCapacity=256)))
-                    # The table startup builds from their records, and the bridge beside the host stock.hpp.
+                    # The table startup builds from their records, and the bridge beside the host Stock.hpp.
                     generate_sample_callbacks(folder, [probe, sampler])
-                    shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1/sample_callbacks.cpp', Path(folder))
+                    shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1/sample/SampleCallbacks.cpp', Path(folder))
                 elif name in ('drum_controls', 'sample_slice_clock'):
                     source = ROOT / 'sdk/platform/opxy-1.2.1' / (
-                        'drum_controls_stock.cpp' if name == 'drum_controls' else 'sample_slice_clock.cpp')
+                        'drum/DrumControlsStock.cpp' if name == 'drum_controls' else 'sample/SampleSliceClock.cpp')
+                    if name == 'drum_controls':
+                        shutil.copy(platform_files.PLATFORM / platform_files.relative('SampleSliceEntry.cpp'), folder)
                     (Path(folder) / source.name).write_text(source.read_text())
-                    shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1/keyboard_octaves.cpp', Path(folder))
+                    shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1/synth/KeyboardOctaves.cpp', Path(folder))
                 elif name == 'keyboard_octaves':
-                    shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1/keyboard_octaves.cpp', Path(folder))
-                elif name in ('benchmark', 'benchmark_mix'):  # beside the host stock.hpp, which its quoted include then finds
-                    for unit in ('benchmark.cpp', 'benchmark_mix.hpp'):
-                        shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1' / unit, Path(folder))
+                    shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1/synth/KeyboardOctaves.cpp', Path(folder))
+                elif name in ('benchmark', 'benchmark_mix'):  # beside the host Stock.hpp, which its quoted include then finds
+                    for unit in ('Benchmark.cpp', 'BenchmarkMix.hpp'):
+                        copy_unit(folder, unit)
                 elif name == 'drum_trigger':
-                    for unit in ('drum_values.hpp', 'drum_trigger.cpp'):
-                        shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1' / unit, Path(folder) / unit)
+                    for unit in ('DrumValues.hpp', 'DrumTrigger.cpp'):
+                        copy_unit(folder, unit)
             if name in ('sample_callbacks', 'benchmark', 'benchmark_mix', 'drum_controls', 'presets', 'keyboard_octaves', 'sample_slice_clock', 'startup', 'sample_overview', 'drum_trigger'):
                 # Exercise the real tempo readers and assignment bridge with
                 # host addresses standing in for stock functions and globals.
-                stock = (ROOT / 'sdk/platform/opxy-1.2.1/stock.hpp').read_text()
+                stock = (ROOT / 'sdk/platform/opxy-1.2.1/runtime/Stock.hpp').read_text()
                 stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                       'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
                 for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
                     stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                                           'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
-                (Path(folder) / 'stock.hpp').write_text(stock)
-                if name == 'sample_overview':   # beside the host stock.hpp, which its quoted include then finds
-                    (Path(folder) / 'sample_overview.cpp').write_text(
-                        (ROOT / 'sdk/platform/opxy-1.2.1/sample_overview.cpp').read_text())
-                if name == 'presets':  # beside the host stock.hpp, so their includes reach it
-                    for unit in ('presets.cpp', 'registration.hpp'):
-                        shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1' / unit, Path(folder) / unit)
+                (Path(folder) / 'Stock.hpp').write_text(stock)
+                if name == 'sample_overview':   # beside the host Stock.hpp, which its quoted include then finds
+                    (Path(folder) / 'SampleOverview.cpp').write_text(
+                        (ROOT / 'sdk/platform/opxy-1.2.1/sample/SampleOverview.cpp').read_text())
+                if name == 'presets':  # beside the host Stock.hpp, so their includes reach it
+                    for unit in ('Presets.cpp', 'Registration.hpp'):
+                        copy_unit(folder, unit)
             if name == 'screen_order':
                 generate_screen_order(folder)
             if name == 'screen_drawing':
                 # Copy the unchanged renderer so its quoted stock-header include
                 # can resolve to a host boundary double instead of a 32-bit ABI.
-                (Path(folder) / 'screen_drawing.hpp').write_bytes(
-                    (ROOT / 'sdk/platform/opxy-1.2.1/screen_drawing.hpp').read_bytes())
-                (Path(folder) / 'retained_drawing.hpp').write_bytes(
-                    (ROOT / 'sdk/platform/opxy-1.2.1/retained_drawing.hpp').read_bytes())
-                (Path(folder) / 'screen.hpp').write_bytes(
+                copy_unit(folder, 'ScreenDrawing.hpp')
+                (Path(folder) / 'RetainedDrawing.hpp').write_bytes(
+                    (ROOT / 'sdk/platform/opxy-1.2.1/display/RetainedDrawing.hpp').read_bytes())
+                (Path(folder) / 'Screen.hpp').write_bytes(
                     (ROOT / 'tests/fixtures/screen_drawing_host.hpp').read_bytes())
-                (Path(folder) / 'amp_envelope.hpp').write_bytes(
+                (Path(folder) / 'AmpEnvelope.hpp').write_bytes(
                     (ROOT / 'tests/fixtures/amp_envelope_host.hpp').read_bytes())
             if name == 'startup':
                 generate_startup(folder, control=True)
-            # A fixture that includes barrier.hpp supplies host_barrier for the Blackfin SSYNC.
-            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-D__builtin_bfin_ssync()=host_barrier()',
+            # A fixture that includes Barrier.hpp supplies host_barrier for the Blackfin SSYNC.
+            command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-D__builtin_bfin_ssync()=host_barrier()',
                        *('-D' + define for define in defines), '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'),
-                       '-I' + str(ROOT / 'sdk/platform/opxy-1.2.1'), str(ROOT / 'tests/fixtures' / (name + '.cpp')),
+                       *platform_files.FLAGS, str(ROOT / 'tests/fixtures' / (name + '.cpp')),
                        *(str(ROOT / path) for path in extra), '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -110,7 +129,7 @@ class SampleServices(unittest.TestCase):
                 (Path(folder) / f'refusal_{name}.inc').write_text(sample_refusal(name, stereo), encoding='utf-8')
             binary = Path(folder) / ('refusal' + ('.exe' if os.name == 'nt' else ''))
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + folder, '-I' + str(ROOT / 'sdk/include'),
+            command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + folder, '-I' + str(ROOT / 'sdk/include'),
                        str(ROOT / 'tests/fixtures/sample_voice_refusal.cpp'), '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -130,7 +149,7 @@ class SampleServices(unittest.TestCase):
         self.run_fixture("stock_sample")
 
     def test_drum_registration_preserves_stock_and_rejects_conflicts(self):
-        self.run_fixture('drum_machines', ('sdk/platform/opxy-1.2.1/drum_machines.cpp',))
+        self.run_fixture('drum_machines', ('sdk/platform/opxy-1.2.1/drum/DrumMachines.cpp',))
 
     def test_drum_controls_survive_stock_preset_integer_roundtrip(self):
         self.run_fixture('drum_storage')
@@ -142,16 +161,16 @@ class SampleServices(unittest.TestCase):
         self.run_fixture('presets')
 
     def test_callbacks_work_for_another_engine_and_preserve_stock_fields(self):
-        self.run_fixture('sample_callbacks', ('sdk/platform/opxy-1.2.1/sample_machines.cpp',))
+        self.run_fixture('sample_callbacks', ('sdk/platform/opxy-1.2.1/sample/SampleMachines.cpp',))
 
     def test_pad_shortcuts_clipboard_and_multi_edit(self):
-        self.run_fixture('drum_controls', ('sdk/platform/opxy-1.2.1/sample_machines.cpp',))
+        self.run_fixture('drum_controls', ('sdk/platform/opxy-1.2.1/sample/SampleMachines.cpp',))
 
     def test_slicer_source_preview_matches_timestamp_rate_and_frozen_bounds(self):
         self.run_fixture('sample_preview')
 
     def test_slicer_clock_uses_frozen_gui_controls_and_machine_rate(self):
-        self.run_fixture('sample_slice_clock', ('sdk/platform/opxy-1.2.1/sample_machines.cpp',))
+        self.run_fixture('sample_slice_clock', ('sdk/platform/opxy-1.2.1/sample/SampleMachines.cpp',))
 
     def test_owned_primary_screen_precedes_stock_overlays(self):
         self.run_fixture('screen_order')

@@ -1,14 +1,19 @@
 # Firmware extensions
 
+Use `<opxy/extension/Extension.hpp>` and [symbolic hook points](architecture.md).
+Treat extension contracts separately from the machine version range. Check
+the hook and firmware profile when updating an extension. See the
+[prototype workflow](#local-platform-extensions) for unmerged SDK changes.
+
 Extensions change how the OP-XY itself behaves: recording, controls, the
 sequencer. Extensions observe firmware events and act through stock. Dedicated
 audio adapters can also process monitored input or the master mix. Like
 machines, extensions live in repositories of
 their own and reach builds through the catalog
-([`catalog/extensions.json`](../catalog/extensions.json)). Capture is the first,
+in `catalog/extensions/` (see [Capture](../catalog/extensions/capture.json)). Capture is the first,
 in [open-xy-core-machines](https://github.com/etcetc000/open-xy-core-machines/tree/main/extensions/capture), and the worked example for the next.
 
-An extension is ordinary C++11 compiled into the firmware. It has no firmware
+An extension is ordinary C++17 compiled into the firmware. It has no firmware
 addresses, assembly, platform conditionals or OS headers. The SDK installs each
 authenticated hook once and forwards stock input unchanged. This interface is
 experimental and source-level; it is not a dynamic loader or binary ABI.
@@ -22,7 +27,7 @@ Three layers, kept apart:
    site, each exactly once; the build rejects two edits that overlap. No
    extension or machine patches the firmware.
 2. **Events** are public and outlive an OS release: the callbacks of
-   [`Hooks`](../sdk/include/opxy/extension.hpp). Each extension hook in the
+   [`Hooks`](../sdk/include/opxy/extension/Extension.hpp). Each extension hook in the
    profile lists the events it feeds (`events`); the build checks every hook
    names known events and every event has a site. An OS port moves the sites;
    the events stay.
@@ -117,7 +122,7 @@ Passing `nullptr` clears both input-activity callbacks.
 
 Experimental, OS 1.2.1 only. The stock host stack matches each enumerated device against a
 list of class drivers; an extension that takes `usb_host_ready` adds drivers to that list
-([`opxy/usb_host.hpp`](../sdk/include/opxy/usb_host.hpp)). A `Driver` has a name, a table of
+([`opxy/extension/UsbHost.hpp`](../sdk/include/opxy/extension/UsbHost.hpp)). A `Driver` has a name, a table of
 `Match` entries (the fields the stack compares: device or interface class, subclass and
 protocol, vendor and product ID), a `probe` and an optional `remove`. At most two drivers
 are added per build.
@@ -167,7 +172,7 @@ SDK's claims and actions. Each extension's `extension.json` lists those it uses.
   (each `"held"` or `"released"`; `record` not on Record's own key). One owner per build; two extensions with the same claim
   cannot be built together, and the site will not offer both. The owner
   recognizes its gesture itself; the shared
-  [`DoubleTap`](../sdk/include/opxy/double_tap.hpp) helper handles taps, holds,
+  [`DoubleTap`](../sdk/include/opxy/extension/DoubleTap.hpp) helper handles taps, holds,
   repeats and timeouts on any key without delaying stock controls.
   A claim fires, granting its actions, when its key arrives with its
   conditions met, as the key arrived (the page, Shift and Record before stock
@@ -218,7 +223,7 @@ SDK's claims and actions. Each extension's `extension.json` lists those it uses.
     then gets the usual `queued_control` after stock (the owner too), with
     `before_stock` false and, for a withheld event, `accepted` false. The owner
     decides what counts as a second press; the shared
-    [`Confirm`](../sdk/include/opxy/confirm.hpp) helper does the usual one:
+    [`Confirm`](../sdk/include/opxy/extension/Confirm.hpp) helper does the usual one:
     `press(control.key, control.time)` is false for a first press (withhold it
     and say what a second would do) and true for the same key again within its
     window (2 s unless given another), and another key's first press replaces a
@@ -229,7 +234,10 @@ SDK's claims and actions. Each extension's `extension.json` lists those it uses.
   holds, once stock accepted the event (and in a withholding claim's call
   before stock); an action's `requires` limits that to one claim, and without
   it any claim its holder owns grants it.
-  - `edit_notes` (requires `record_double_tap`) unlocks `Actions::insert_notes`
+  - `edit_notes` uses the `record_double_tap` claim by default. In SDK 2.x,
+    set `noteEditClaim` in `extension.json` to select another claim in your
+    `claims` list. Only its owner can edit notes when that claim fires.
+    Include `edit_notes` in `actions` to use `Actions::insert_notes`
     (add beside the existing notes) and `Actions::replace_notes` (clear the
     track's notes, then add), on any instrument track whose pattern is
     editable. The SDK checks the caller's context is still current, validates
@@ -349,7 +357,7 @@ An extension is a folder in a repository of its own, beside this SDK checkout:
 Check it with `python ../open-xy/sdk.py test --extension <folder>`, and build it
 into your own firmware with `--extension <folder>` beside `--machine` on
 `compile`, `build` and `kit`. To offer it in the builder, tag a release and open
-a pull request that adds its entry to `catalog/extensions.json`: the same
+a pull request that adds its entry to `catalog/extensions/<id>.json`: the same
 format as [machines](catalog.md#entries), with `"kind": "extension"` and no
 `cpu`. Origin follows the catalog: Open-XY's own (`catalog.OFFICIAL_EXTENSIONS`)
 show as Core, others as Community, and folders outside the catalog as Yours.
@@ -426,7 +434,7 @@ Off, every one of its sites stays stock and the SDK units of its service are not
 linked (`load_governor` and `pitch_constants` have none). `fast_helpers` has no site and no unit of its
 own: its two units, `divide` and `memory`, are linked in every native build, off
 (0, the default) from the plain `divide.s` and `memory.cpp` and on (1) from
-`divide_fast.s` and `memory_fast.cpp`, under the same object names. Each
+`divide_fast.s` and `MemoryFast.cpp`, under the same object names. Each
 is listed, with what it changes, saves and risks and the firmware versions it has
 addresses for, in
 [CPU capabilities](cpu-capabilities.md). Selecting a capability that has no sites
@@ -463,7 +471,7 @@ are not linked. The sites, and why each is where it is, are in
 
 ## Master processor
 
-A [master-processor extension](master-filter.md) supplies a stereo audio transform
+A [master-processor extension](extensions/master-filter.md) supplies a stereo audio transform
 and an authored panel through the SDK's shared master-processor capability, with one active processor at a time.
 It uses the stock selector and the project companion service; it does not
 intercept the controller recording events listed above.
@@ -485,7 +493,7 @@ functions in `opxy::extensions::<id>`:
   borrowed for the callback.
 
 To expose controls, declare `"live_input": {"controls": true}`, include
-`<opxy/live_input.hpp>`, and export `extern constexpr live_input::Controls
+`<opxy/extension/LiveInput.hpp>`, and export `extern constexpr live_input::Controls
 input_controls`. On Aux 5 M1, hold Shift to reach the first three rows on
 encoders 2–4. The first encoder remains available to the monitor extension.
 The last four rows are optional and use encoders 1–4 on a second page.
@@ -512,18 +520,18 @@ input uses its own path.
 
 ## Drumline page
 
-A [Drumline-page extension](drumline-page.md) gives stock Drumline a second page
+A [Drumline-page extension](extensions/drumline-page.md) gives stock Drumline a second page
 of one to four per-key parameters, with step locks, and processes each hit's
 voice through the SDK's `drumline_page` capability. One extension per build owns
 it; the builder offers it like a claim.
 
 ## Sample Studio
 
-A [Sample Studio extension](sample-studio.md) puts an editor in stock's sample
+A [Sample Studio extension](extensions/sample-studio.md) puts an editor in stock's sample
 library: `"sample_studio": {}` in `extension.json`, an editor and a player
 exported from `extension.cpp`, and its artwork, `sample_studio.svg`. One
 extension per build owns it. Beside a master processor, one handler runs both
-on the master bus's sites (`master_bus.cpp`): the master processor's stage, then
+on the master bus's sites (`MasterBus.cpp`): the master processor's stage, then
 the studio's player.
 
 ## Change the SDK for an extension
@@ -572,7 +580,7 @@ least one has no `choices` and differs from stock: that edit tells the builder a
 `sdk.py settings` from an image whether the capability is on, even when a setting's
 bytes equal stock's. Each capability also brings an audit module (like
 [`tooling/release_floor.py`](../tooling/release_floor.py)) that checks its sites and
-encodings, called from `configuration()` in `tooling/native.py`. A build capability
+encodings, called from `configuration()` in `tooling/native/settings.py`. A build capability
 whose service changes the code generated for every machine (as `idle` changes the
 voice and effect adapters) says so with `"adapters": true`: a test compares every
 fixture machine's generated sources with and without each build capability against
@@ -580,10 +588,10 @@ that mark, and browser kits refuse such a capability ([builder](builder.md#capab
 
 **Add an action** with a registry entry (and its `requires`, if one claim must
 grant it), a bit in
-[`extension_runtime.hpp`](../sdk/platform/extension_runtime.hpp) in registry
+[`ExtensionRuntime.hpp`](../sdk/platform/common/extension/ExtensionRuntime.hpp) in registry
 order (a test keeps them in step), its function appended to `Actions`, and its
 stock work in the version adapter,
-[`extension_stock.cpp`](../sdk/platform/opxy-1.2.1/extension_stock.cpp), never
+[`ExtensionStock.cpp`](../sdk/platform/opxy-1.2.1/extension/ExtensionStock.cpp), never
 in the extension. The runtime already decides when it is granted. An action that drives a stock path the SDK hooks (playing a
 note reaches the live-note sites) says how it avoids re-entry: events raised
 during a callback are dropped. An action that changes stock state uses one
@@ -608,3 +616,82 @@ data, every hook's events, stale-context and unauthorized edits, and the
 adapter end to end with stock boundary doubles and the SDK's probe extension
 ([`tests/fixtures/extension_probe`](../tests/fixtures/extension_probe/extension.cpp)). Device scheduling still requires
 testing the exact built image.
+
+## Named hook points
+
+Declare `"hooks": [{"site":"player.note_on","to":"observe"}]` in `extension.json`.
+Declare `constexpr Hooks hooks{};` and the named function in the extension's usual
+namespace. The SDK checks its type and adds it to the extension's table. A table
+must not subscribe twice to the same event. Dispatch follows collection order.
+The existing claim and action checks still apply.
+
+| Site | Function pointer type in `opxy::extensions` |
+| --- | --- |
+| `player.note_on` | `OnRecordableNoteOn` |
+| `player.note_off` | `OnSelectedNoteOff` |
+| `recorder.tick` | `OnRecordingTick` |
+
+Each profile entry in [hooks.json](../profiles/opxy-1.2.1/hooks.json) references
+the authenticated stock preimages and the existing dispatcher. Several subscribers
+share one dispatcher at each site.
+
+## Local platform extensions
+
+To prototype a missing service, add `"platformExtensions": ["platform/demo"]` to
+a local machine or extension and put this in `platform/demo/platform-extension.json`.
+
+```json
+{
+  "schema": 1,
+  "id": "demo",
+  "status": "prototype",
+  "sdk": {"version": "2.0.0"},
+  "profile": "opxy-1.2.1",
+  "headers": "include",
+  "units": [{"source": "service.cpp", "role": "gui"}],
+  "requires": []
+}
+```
+
+Keep public prototypes under `include/opxy/experimental/demo/`. Only the owner
+can include them. Omit `headers` for an implementation-only service. List each
+C++ or assembly unit with a `gui`, `audio`, `sequencer` or `hook` role. The role
+documents the callback restrictions. Named subscriptions use one C++ hook unit
+with the target functions in the global namespace. A dependency names another
+declared prototype ID. Missing dependencies and cycles fail.
+
+Pass `--allow-local-platform-extensions` explicitly to `sdk.py test`,
+`compile` or `build`. Supply `--stock-os` for local address hooks. These hooks
+require `at`, four stock bytes in `expect`, `kind` (call or jump), a bounded
+function symbol in `to` and a `reason`. The same instruction, range, loader,
+reservation and reconstruction checks apply. Supply the flag again to verify
+a development package. Output package directories must end in `-dev`. Startup
+uses `DEV`. The compile report and manifest record prototype identities and
+file hashes. The catalog, browser builder and site distribution reject prototypes.
+
+For a necessary change to an existing platform source, list `patches` with
+a relative unified diff `file` and a `baseline` mapping one SDK path to its
+original SHA-256. An optional `sdk.commit` pins the exact checkout for patches.
+Rebase when the baseline changes. Only the temporary compiler tree receives
+changes. [Protected inputs](../sdk/protected.json), including the validation
+code and profiles, remain under SDK control. Native code is trusted and
+unsandboxed. A successful build gives no hardware or recovery guarantee.
+
+### Hand a prototype to the SDK team
+
+From the machine repository, run
+`python ../open-xy/sdk.py test --machine . --allow-local-platform-extensions`.
+Keep a regression test that shows the missing behavior. A local manifest
+can declare a new service before the SDK has a feature name for it. The
+`experimental` list is for features already recognized by this SDK.
+
+Use the [SDK request form](https://github.com/etcetc000/open-xy/issues/new?template=sdk-request.yml).
+Include the smallest public call site, SDK revision, target profile, test
+command and observed result. Attach only redistributable sources and diffs.
+Keep firmware, private machine code and device data out of the request.
+
+Open a separate SDK PR against `staging` for the shared API, implementation,
+adapter, tests and documentation. Reviewers can reproduce the local prototype
+from its pinned inputs. After adoption, replace the experimental includes and
+remove the local manifest entry, patches and units. Build again without the flag
+and recheck sound, graphics, memory, saves and CPU before submission.

@@ -74,7 +74,7 @@ test('collection builds require fresh external output, including config override
   const directory = await mkdtemp(join(tmpdir(),'open-xy-release-'));
   const profileSource = await readFile(new URL('../../profiles/opxy-1.2.1.json',import.meta.url));
   // Public profile plus authored metadata; no firmware, stock catalog or tools.
-  const screenTemplate = await readFile(new URL('../../sdk/platform/opxy-1.2.1/screen.svg',import.meta.url),'utf8');
+  const screenTemplate = await readFile(new URL('../../sdk/platform/opxy-1.2.1/display/screen.svg',import.meta.url),'utf8');
   const collection = {format:'opxy-browser-kit/1',version:'0.0.2',profile:JSON.parse(profileSource),
     profileSource:profileSource.toString('base64'),objects:[],stockCatalog:'',screenTemplate,
     fixed:{fixture:{engine:34,page:82}}, linked:['fixture'],
@@ -96,6 +96,8 @@ test('collection builds require fresh external output, including config override
     await assert.rejects(build({configFile,mode:'release',logLevel:'silent',build:{emptyOutDir:true}}),/must not empty/);
     await build({configFile,mode:'release',logLevel:'silent'});
     assert.deepEqual(await builtCollection(external),collection);
+    assert.match(await readFile(join(external,'docs/api/index.html'),'utf8'), /Open-XY SDK/);
+    await assert.rejects(readFile(join(external,'docs/api/warnings.log')),/ENOENT/);
     // The builder modules, unbundled and unchanged, at the kit's version.
     for (const file of ['builder/core.mjs','builder/hot_code.mjs','sdk/browser/graphics.mjs','tooling/default_preset.json']) {
       assert.deepEqual(await readFile(join(external,'sdk/0.0.2',file)),await readFile(new URL('../../' + file,import.meta.url)),file);

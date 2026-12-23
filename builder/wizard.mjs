@@ -18,7 +18,7 @@ export function createWizard({getKit, getSelected, hasDownload, getFiles, onFirm
   let formatting = false, recoveryReturn = 'source';
   let previewMode = false, previousComputer = null, quickMode = false;
   const previewStages = new Set(['boot', 'menu', 'open-dev-menu', 'start-transfer', 'close-field-kit',
-    'transfer', 'exit-transfer', 'write-os', 'write-result', 'write-help', 'restart', 'mtp-help']);
+    'transfer', 'restart-com', 'write-os', 'write-result', 'write-help', 'restart', 'mtp-help']);
   const sourcePreviewStages = new Set(['boot', 'menu', 'open-dev-menu', 'start-transfer', 'close-field-kit', 'transfer', 'missing-os', 'mtp-help']);
   // Installing from this page: the chosen device, progress through the build,
   // a log of what happened, and whether every file arrived. `manual` means the user chose to copy.
@@ -74,7 +74,7 @@ export function createWizard({getKit, getSelected, hasDownload, getFiles, onFirm
   function content() {
     if (quickMode && stage === 'transfer') return [
       delivered ? 'Files verified on your OP–XY.' : busy ? 'Building and copying…' : 'Build and copy',
-      delivered ? 'Exit MTP (track 2), write OS (track 5), wait for “firmware written ok!”, then power-cycle.'
+      delivered ? 'Switch off, hold COM while switching on, open the dev menu (track 3), write OS (track 5), wait for “firmware written ok!”, then power-cycle.'
         : 'Keep the XY in dev-menu MTP mode. Do not flash until every file is verified.',
       busy || delivered ? [] : [action('Try copy again', null, 'mtp-send')],
     ];
@@ -155,14 +155,19 @@ export function createWizard({getKit, getSelected, hasDownload, getFiles, onFirm
         [action(busy ? 'Reading…' : log.length ? 'Try again' : 'Read original OS', null, 'mtp-read'),
           ...(busy ? [] : [action('Copy it myself instead', null, 'mtp-manual')])]] : install && sendsDirectly() ? ['Send the files to your OP–XY.',
         resumed ? stillInTransfer : 'Quit OpenMTP or Android File Transfer if either is open. Your device’s other content stays in place.',
-        delivered ? [action('Files sent · Continue', 'exit-transfer')]
+        delivered ? [action('Files sent · Continue', 'restart-com')]
           : [action(busy ? 'Sending…' : log.length ? 'Try again' : 'Send to OP–XY', null, 'mtp-send'),
             ...(busy ? [] : [action('Copy them myself instead', null, 'mtp-manual')]), ...(resumed ? [action('Start from the beginning', 'boot', 'flow-restart')] : [])]] :
-      [install ? 'Copy the ZIP’s files.' : 'Copy the OS file.', resumed ? stillInTransfer : 'Keep your device’s other content in place.', [action(install ? 'All files copied · Continue' : 'Files copied · Choose files', install ? 'exit-transfer' : 'files'), ...(resumed ? [action('Start from the beginning', 'boot', 'flow-restart')] : [])], transferSteps],
-      'exit-transfer': ['Exit file transfer.', 'Once every file has finished copying, press track 2 for "2. exit" to return to the dev menu (titled "factory menu" on your OP–XY).', [action('I’m back at the dev menu', 'write-os')]],
+      [install ? 'Copy the ZIP’s files.' : 'Copy the OS file.', resumed ? stillInTransfer : 'Keep your device’s other content in place.', [action(install ? 'All files copied · Continue' : 'Files copied · Choose files', install ? 'restart-com' : 'files'), ...(resumed ? [action('Start from the beginning', 'boot', 'flow-restart')] : [])], transferSteps],
+      'restart-com': ['Restart into the dev menu.', 'Writing the OS straight after file transfer can fail, especially if you have installed soundpacks. Restarting first avoids that.', [action('I’m in the dev menu', 'write-os')], [
+        'Once every file has finished copying, switch your OP–XY off.',
+        'Hold COM while switching it on.',
+        'Release COM when the te-boot menu appears.',
+        'Press track 3 for “3. dev menu”. Your OP–XY calls this screen “factory menu”.',
+      ]],
       'write-os': ['Write the OS.', 'Press track 5 for "5. write os to boot partition". Keep your OP–XY connected to power.', [action('I pressed track 5', 'write-result')]],
       'write-result': ['Wait for the write result.', 'Don’t power off while writing. When "firmware written ok!" appears under "looking for /os.ldr", it’s safe to power cycle your OP–XY.', [action('I see "firmware written ok!"', 'restart'), action('I see something else', 'write-help')]],
-      'write-help': ['Check the message on your OP–XY.', 'If it stops at "looking for /os.ldr" without "firmware written ok!", os.ldr isn’t at the device’s top level. For any other message, stop here and investigate it before power cycling.', [action('Return to the write status', 'write-result')]],
+      'write-help': ['Check the message on your OP–XY.', 'If it stops at "looking for /os.ldr" without "firmware written ok!", os.ldr isn’t at the device’s top level. If the write fails, restart into the dev menu with COM held, then write the OS again. For any other message, stop here and investigate it before power cycling.', [action('Return to the write status', 'write-result'), action('Restart into the dev menu', 'restart-com')]],
       restart: ['Power cycle your OP–XY.', 'It’s safe now. Switch it off, then on again without holding COM. Then check your selected machines on the device.',
         [action('Device restarted · Done', 'exit'), action(busy ? 'Disabling…' : 'Disable dev menu', null, 'dev-disable')],
         ['Optional: to hide the dev menu, select Disable dev menu before restarting. If you already restarted, hold COM while switching on to return to te-boot first.']],
@@ -197,7 +202,7 @@ export function createWizard({getKit, getSelected, hasDownload, getFiles, onFirm
     }));
     $('flow-instructions').hidden = !instructions.length;
     $('flow-copy-reminder').hidden = !install || stage !== 'transfer' || sendsDirectly();
-    $('flow-install-reminder').hidden = !install || !['transfer', 'exit-transfer', 'write-os'].includes(stage);
+    $('flow-install-reminder').hidden = !install || !['transfer', 'restart-com', 'write-os'].includes(stage);
     $('recovery-downloads').hidden = !['mtp-help', 'format-upload'].includes(stage) && (purpose !== 'recover' || stage !== 'disabled');
     $('recovery-disable-again').hidden = stage !== 'disabled';
     $('flow-missing-os').hidden = purpose !== 'source' || stage !== 'transfer';
@@ -206,7 +211,7 @@ export function createWizard({getKit, getSelected, hasDownload, getFiles, onFirm
     $('mtp-help-button').disabled = busy;
     $('mtp-faq').hidden = stage !== 'mtp-help';
     const visibleActions = previewMode && purpose === 'install' && stage === 'transfer'
-      ? [...actions, action('Preview next step', 'exit-transfer')] : actions;
+      ? [...actions, action('Preview next step', 'restart-com')] : actions;
     $('flow-actions').replaceChildren(...visibleActions.map((a, i) => {
       const button = document.createElement('button');
       button.type = 'button'; button.textContent = a.label; button.className = i === 0 ? 'primary' : 'secondary';
@@ -244,7 +249,8 @@ export function createWizard({getKit, getSelected, hasDownload, getFiles, onFirm
   function advance(next) {
     if (busy) return;
     if (next === 'files') { inTransfer = purpose === 'source' && stage === 'transfer'; sourceReadDirectly = false; transferComputer = computer; return showFiles(); }
-    if (next === 'write-os') inTransfer = resumed = sourceReadDirectly = false;
+    // Restarting into the dev menu leaves file transfer for good.
+    if (['restart-com', 'write-os'].includes(next)) inTransfer = resumed = sourceReadDirectly = false;
     if (next === 'exit') return exit();
     session.close();
     release();

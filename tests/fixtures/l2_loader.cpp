@@ -1,4 +1,4 @@
-// Host test of the l2_loader capability's state machine (l2_loader.hpp) against a simulated memory: random blobs, random
+// Host test of the l2_loader capability's state machine (L2Loader.hpp) against a simulated memory: random blobs, random
 // selections on the ten slots, the block flag flipped between steps. After every step: vtable words name either
 // their DDR original or a loaded blob's copy; loaded blobs lie in the arena and do not overlap; their bytes are the
 // segments plus the patches; nothing is written outside the arena or into a blob's space before two flips have
@@ -13,7 +13,7 @@
 #include <cstring>
 #include <map>
 #include <vector>
-#include "l2_loader.hpp"
+#include "L2Loader.hpp"
 
 namespace ll = opxy::platform::l2_loader;
 using ll::u32;
@@ -108,7 +108,7 @@ void f_store(u32 w, u32 v) {
 void f_copy(u32 to, u32 from, u32 n) { for (u32 i = 0; i < n; i += 2) { check_write(to + i); mem[to + i] = mem[from + i]; } }
 void f_half(u32 at, u16 v) { check_write(at); mem[at] = v; }
 void f_flush(u32 first, u32 end) {
-    // The platform flushes whole 32-byte lines from first's line up to end (l2_loader.cpp flush).
+    // The platform flushes whole 32-byte lines from first's line up to end (L2Loader.cpp flush).
     if (first % 32 || end % 32) ++flush_misaligned;
     dirty.clear(first & ~31u, end);
 }

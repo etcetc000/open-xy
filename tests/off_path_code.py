@@ -124,14 +124,15 @@ def without_capabilities(root, target):
     core.write_text(text, encoding='utf-8', newline='\n')
     sys.path.insert(0, str(root))
     try:
-        from tooling import native
+        from tooling import native, platform_files
     finally:
         sys.path.pop(0)
     # The SDK units of their services, and the sources a unit capability chooses.
     unit_sources = getattr(native, 'UNIT_SOURCES', {})
     for unit, service in native.UNIT_SERVICES.items():
         if service in names:
-            found = [f for f in (target / 'sdk/platform').rglob(unit + '.*') if f.suffix in ('.cpp', '.s')]
+            found = [f for name in (unit + '.s', platform_files.cpp_stem(unit) + '.cpp')
+                     for f in (target / 'sdk/platform').rglob(name)]
             if not found:
                 raise AssertionError(f'without_capabilities: no source for the {service} unit {unit}')
             for f in found:
@@ -151,10 +152,10 @@ def without_capabilities(root, target):
             template.write_text(bare, encoding='utf-8', newline='\n')
     if 'idle' in names and not found:
         raise AssertionError('without_capabilities: no template has an @IDLE_*@ placeholder')
-    native_py = target / 'tooling/native.py'
+    native_py = target / 'tooling/native/settings.py'
     if 'fast_helpers' in names:
-        _replace(native_py, "UNIT_SOURCES = {'fast_helpers': {'divide': 'sdk/platform/blackfin/divide_fast.s',\n"
-                            "                                 'memory': 'sdk/platform/blackfin/memory_fast.cpp'}}\n",
+        _replace(target / 'tooling/native/units.py', "UNIT_SOURCES = {'fast_helpers': {'divide': 'sdk/platform/blackfin/divide_fast.s',\n"
+                            "                                 'memory': 'sdk/platform/blackfin/MemoryFast.cpp'}}\n",
                  'UNIT_SOURCES = {}\n', 'UNIT_SOURCES')
     if 'load_governor' in names:
         _replace(native_py, "    load_governor.check_profile(profile, document(ROOT / extensions.PROFILE)['capabilities'])\n",
@@ -211,7 +212,7 @@ bool release(State& state, opxy::u32) { if (state.held) --state.held; return fal
 void display(const State&, const opxy::player::Controls&, opxy::player::Display&) {}
 }
 '''
-# A public settings extension that links code: a second Drumline page (docs/drumline-page.md), which turns on
+# A public settings extension that links code: a second Drumline page (docs/extensions/drumline-page.md), which turns on
 # the drum, sample and Drumline services in a build.
 PAGE = {'id': 'probepage', 'name': 'Probe page', 'description': 'Test fixture: a second Drumline page.',
         'claims': [], 'actions': [],

@@ -1,14 +1,16 @@
-"""Stock Drumline's second page (drumline.hpp), which a drumline_page extension
+"""Stock Drumline's second page (Drumline.hpp), which a drumline_page extension
 supplies: the shared hooks and the service's own against host doubles, with the
 service and without (M3's filter and filter envelope words stay stock's in both);
 how an extension's declaration turns the service on and becomes its page; and the
 stock sites the service relies on."""
+from tooling import platform_files
 import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from platform_fixture import copy_unit
 
 from tooling import extensions, native, startup
 from tooling.firmware import active_services, decode_branch, patch_active
@@ -16,6 +18,7 @@ from tooling.formats import ldr, mapped_offset, sha
 from tooling.machines import read_collection
 from machine_fixtures import FOLDER, fixture_entries
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
@@ -82,32 +85,32 @@ class Drumline(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='drumline-') as folder:
             folder = Path(folder)
             # Stock's addresses reach host doubles, as test_drum_services maps them.
-            stock = (PLATFORM / 'stock.hpp').read_text()
+            stock = (PLATFORM / 'runtime/Stock.hpp').read_text()
             stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                   'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
                 stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                                       'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
-            (folder / 'stock.hpp').write_text(stock)
-            for header in ('drum_values.hpp', 'drum_lock_store.hpp'):
-                (folder / header).write_text((PLATFORM / header).read_text())
+            (folder / 'Stock.hpp').write_text(stock)
+            for header in ('DrumValues.hpp', 'DrumLockStore.hpp'):
+                copy_unit(folder, header)
             # The dbox objects live at stock's addresses on the device; here, the fixture's.
-            unit = (PLATFORM / 'drumline.cpp').read_text()
+            unit = (PLATFORM / 'drum/Drumline.cpp').read_text()
             index = 'dbox_index(static_cast<u32>(reinterpret_cast<Address>(self)))'
             self.assertEqual(unit.count(index), 1)
             unit = unit.replace(index, 'host_dbox_index(self)').replace(
-                '#include "stock.hpp"\n', '#include "stock.hpp"\nopxy::u32 host_dbox_index(const unsigned char*);\n', 1)
-            (folder / 'drumline.cpp').write_text(unit)
-            sources = [str(folder / 'drumline.cpp')]
-            for name in ('drum_locks.cpp', 'drum_machines.cpp', 'synth_controls.cpp', 'drum_synthesis_stock.cpp',
-                         'drum_values_stock.cpp'):
-                (folder / name).write_text((PLATFORM / name).read_text())
+                '#include "Stock.hpp"\n', '#include "Stock.hpp"\nopxy::u32 host_dbox_index(const unsigned char*);\n', 1)
+            (folder / 'Drumline.cpp').write_text(unit)
+            sources = [str(folder / 'Drumline.cpp')]
+            for name in ('DrumLocks.cpp', 'DrumMachines.cpp', 'SynthControls.cpp', 'DrumSynthesisStock.cpp',
+                         'DrumValuesStock.cpp'):
+                copy_unit(folder, name)
                 sources.append(str(folder / name))
             for linked, expected in ((True, 'render ok'), (False, 'stock behaviour ok')):
                 with self.subTest(linked=linked):
                     binary = folder / (('on' if linked else 'off') + ('.exe' if os.name == 'nt' else ''))
-                    built = run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(folder),
-                                 '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
+                    built = run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
+                                 '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                                  *(['-DDRUMLINE_ON'] if linked else []),
                                  str(ROOT / 'tests/fixtures/drumline.cpp'), *sources, '-o', str(binary)], timeout=180)
                     self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
@@ -123,7 +126,7 @@ class Drumline(unittest.TestCase):
             self.assertIn(USER, services[name], name)
         hooks = {p['address']: p for p in PROFILE['patches'] if p.get('service') == 'drumline'}
         self.assertEqual(set(hooks), set(SITES))
-        stubs = (PLATFORM / 'drumline_hooks.s').read_text(encoding='utf-8')
+        stubs = (PLATFORM / 'drum/drumline_hooks.s').read_text(encoding='utf-8')
         for address, (symbol, before, offset) in SITES.items():
             patch_ = hooks[address]
             self.assertEqual((patch_['kind'], patch_['symbol'], patch_['before'], patch_['call'], patch_['length'],
@@ -142,7 +145,7 @@ class Drumline(unittest.TestCase):
         body = body[:body.index('.size')]
         self.assertIn('    R0 = P4;\n    CALL sdk_drumline_page;\n    HOOK_RESTORE\n    R0 = B[P4 + 0xb4] (Z);\n    RTS;\n',
                       body)
-        self.assertIn('0x11a06d28', (PLATFORM / 'drumline.cpp').read_text(encoding='utf-8'))
+        self.assertIn('0x11a06d28', (PLATFORM / 'drum/Drumline.cpp').read_text(encoding='utf-8'))
         self.assertEqual(native.UNIT_SERVICES['drumline'], 'drumline')
         self.assertEqual(native.UNIT_SERVICES['drumline_hooks'], 'drumline')
 
@@ -200,10 +203,10 @@ class Drumline(unittest.TestCase):
         # startup's import of it resolves to kit_absent, so the accessor answers null.
         self.assertEqual(native.service_fallbacks({'drumline'})['drumline'], {'sdk_drumline_service': 'kit_absent'})
         self.assertNotIn('drumline', native.service_fallbacks({'drums', 'drum_sends', 'drum_locks'}))
-        header = (PLATFORM / 'drumline.hpp').read_text(encoding='utf-8')
+        header = (PLATFORM / 'drum/Drumline.hpp').read_text(encoding='utf-8')
         self.assertIn('const void* sdk_drumline_get() __asm__("sdk_drumline_get");', header)
         self.assertIn('sdk_drumline_page_extension() __asm__("sdk_drumline_page_extension");', header)
-        self.assertNotIn('sdk_drumline_page_extension', (PLATFORM / 'drum_locks.cpp').read_text(encoding='utf-8'))
+        self.assertNotIn('sdk_drumline_page_extension', (PLATFORM / 'drum/DrumLocks.cpp').read_text(encoding='utf-8'))
 
     def test_a_page_declaration_is_checked_and_packed(self):
         rows = extensions.drumline_page_of('pagetwo', PAGE)
@@ -296,7 +299,7 @@ class Drumline(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='drumline-page-') as folder:
             page = extensions.extension_at(page_extension(folder))
             source = extensions.generate_drumline_page(page)
-            self.assertIn('#include "' + (ROOT / 'sdk/platform/opxy-1.2.1/drumline_page.hpp').as_posix() + '"', source)
+            self.assertIn('#include "' + (ROOT / 'sdk/platform/opxy-1.2.1/drum/DrumlinePage.hpp').as_posix() + '"', source)
             self.assertIn('const char* const sdk_drumline_choices_0[] = {%s};' % ', '.join('"%s"' % c for c in FILTER), source)
             self.assertIn('const char* const sdk_drumline_choices_1[] = {%s};' % ', '.join('"%s"' % c for c in SRR), source)
             self.assertIn('const char* const sdk_drumline_choices_3[] = {"TRK", "0", "17", "33", "50", "67", "83", "100"};',
@@ -398,7 +401,7 @@ class Drumline(unittest.TestCase):
         self.assertEqual(table[4:], [0x8c0b3314] * 4)
         self.assertEqual(decode_branch(0x8c0b3316, at(0x8c0b3316, 4)), (0x8c0b2a6c, True))
         self.assertEqual(at(0x8c0b2cca, 2).hex(), '0e93')
-        # The key the per-key editor edits (stock.hpp drum_edit_key): 0x8400dfc8 if set
+        # The key the per-key editor edits (Stock.hpp drum_edit_key): 0x8400dfc8 if set
         # (8c0b1344, 8c0b1448), else the last played key, 8d4d6cb0, which the first turn
         # latches there (8c0b167a, 8c0b1682); Shift and a pad set it (8c0b29ce); the dbox page
         # reads it (8d530724). The track's "selected" key 8d4d6c98 is another byte.

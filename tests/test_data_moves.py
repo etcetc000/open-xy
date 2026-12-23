@@ -172,9 +172,9 @@ class DataMoves(unittest.TestCase):
         # A raw literal in a block keeps reading the old range when fast_memory moves it. Only the
         # deprecated idle send hook keeps its own (fast_memory refuses idle).
         self.assertEqual(sorted((path, text) for path, _line, text in dm.raw_references()),
-                         [('sdk/platform/opxy-1.2.1/send_fx.cpp', '0x84c69824'),
-                          ('sdk/platform/opxy-1.2.1/send_fx.cpp', '0x84ca9f40'),
-                          ('sdk/platform/opxy-1.2.1/send_fx.cpp', '0x84caa040')])
+                         [('sdk/platform/opxy-1.2.1/audio/SendFx.cpp', '0x84c69824'),
+                          ('sdk/platform/opxy-1.2.1/audio/SendFx.cpp', '0x84ca9f40'),
+                          ('sdk/platform/opxy-1.2.1/audio/SendFx.cpp', '0x84caa040')])
 
     def test_a_raw_literal_in_a_block_is_found(self):
         with tempfile.TemporaryDirectory() as folder:

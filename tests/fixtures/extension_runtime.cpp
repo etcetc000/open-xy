@@ -1,4 +1,4 @@
-#include <extension_runtime.cpp>
+#include <ExtensionRuntime.cpp>
 #define CHECK(value) do { if (!(value)) return __LINE__; } while (false)
 using namespace opxy;
 using namespace opxy::platform;

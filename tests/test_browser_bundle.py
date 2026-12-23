@@ -43,13 +43,15 @@ if (!config.setMachine(machine, 'grayscale') || !config.summary([machine]).enabl
   throw new Error('Offline per-machine configuration differs');
 if (!config.setAll([machine], 'colorful') || config.summary([machine]).enabled)
   throw new Error('Offline bulk configuration differs');
+if (HARDWARE.tracks.ExternalCv !== 11 || Core.browseKind({kind:'synth', features:['auxTrack']}) !== 'controller')
+  throw new Error('Offline controller metadata differs');
 if (typeof createSnapshotService !== 'function' || typeof createGraphicsDialog !== 'function')
   throw new Error('Offline preview factories missing');
 ''', text=True, encoding='utf-8', check=True, capture_output=True, timeout=30)
             # The file:// installer must expose the same converter its app and
             # previews call, rather than only including it inside Core's closure.
             core = html.split('const Graphics = (() => {', 1)[1].split(
-                'const {editedShown, shownControls, inputWords}', 1)[0]
+                'const {HARDWARE, editedShown, shownControls, inputWords}', 1)[0]
             core = 'const Graphics = (() => {' + core
             check = '''
 const svg = '<circle fill="#ff0000" stroke="#0000ff"/>';

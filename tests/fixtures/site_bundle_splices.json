@@ -9,7 +9,8 @@
      "synth"
     ],
     "wisp_service": [
-     "wispFeature"
+     "wispFeature",
+     "wispShared"
     ]
    }
   },
@@ -357,6 +358,25 @@
    ]
   },
   {
+   "name": "a grayscale design unit of a site machine",
+   "message": "Unsupported site bundle objects",
+   "edits": [
+    [
+     "set",
+     [
+      "payload",
+      "graphicsObjects"
+     ],
+     [
+      {
+       "name": "pluck/display.o",
+       "owner": "pluck"
+      }
+     ]
+    ]
+   ]
+  },
+  {
    "name": "plans for a site without them",
    "message": "This bundle carries on-chip loader plans, which this site does not.",
    "edits": [
@@ -477,6 +497,24 @@
       0,
       "object",
       "service"
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "a unit a site machine also uses",
+   "message": "Unsupported site bundle objects",
+   "edits": [
+    [
+     "set",
+     [
+      "site",
+      "machines",
+      0,
+      "features"
+     ],
+     [
+      "wispShared"
      ]
     ]
    ]

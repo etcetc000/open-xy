@@ -19,7 +19,7 @@ class Lfo(unittest.TestCase):
 
     @unittest.skipUnless(services.HOST_CXX, 'No working host C++ compiler')
     def test_destinations_cycle_declared_slots_and_use_assigned_encoder_icons(self):
-        self.run_fixture('lfo', ('sdk/platform/opxy-1.2.1/lfo.cpp',))
+        self.run_fixture('lfo', ('sdk/platform/opxy-1.2.1/synth/Lfo.cpp',))
 
     def test_metadata_includes_instrument_records_and_stable_slot_names(self):
         machines = [fixture(name) for name in ('probesynth', 'probesample', 'probefx')]

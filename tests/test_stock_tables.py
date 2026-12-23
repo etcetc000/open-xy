@@ -163,7 +163,7 @@ class Registration(unittest.TestCase):
     def test_project_companions_map_every_engine_number(self):
         # Both companion readers hold a map entry for every engine record.
         self.assertEqual((projects.NUMBERS, projects.EFFECT_NUMBERS), (tables.ENGINE_COUNT, tables.EFFECT_COUNT))
-        source = read_text('sdk/platform/opxy-1.2.1/project_companion.cpp')
+        source = read_text('sdk/platform/opxy-1.2.1/project/ProjectCompanion.cpp')
         self.assertIn('const u32 kNumbers = %d;' % tables.ENGINE_COUNT, source)
         self.assertIn('const u32 kEffectNumbers = %d;' % tables.EFFECT_COUNT, source)
 

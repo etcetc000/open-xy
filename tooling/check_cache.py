@@ -16,8 +16,9 @@ keyed on the whole checkout:
   traced with an audit hook (sys.addaudithook) from before it imports the tests.
 - A module that starts any program (a compiler, Node, git, another Python) cannot be traced into that program: it is
   also keyed on the contents of every file of the checkout (as for the paths, but with ignored files such as
-  local/toolchain too) and on git's view of it (HEAD's and the index's files, the base tree, git's settings). Only
-  the contents of docs/ and of the Markdown files at the root are left out: no program the tests start reads them
+  local/toolchain too) and on git's view of it (HEAD's and the index's files, the base tree, git's settings except
+  other branches': every worktree shares those, and making a branch anywhere would change them). Only the contents
+  of docs/ and of the Markdown files at the root are left out: no program the tests start reads them
   (test_check_cache guards it), and a module whose Python reads one is keyed on it.
 - A module that reaches the network, or whose trace failed, is never recorded; nor are the package tests
   (checks.PACKAGE_TESTS), which always run on the package in hand.
@@ -41,7 +42,7 @@ import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-FORMAT = 1
+FORMAT = 2  # Domain-qualified SDK paths and generated dependencies.
 MAX_AGE = 21 * 24 * 3600
 PER_MODULE = 4
 MAX_BYTES = 128 << 20
@@ -187,14 +188,29 @@ def resolved_tool(printed, driver, path):
 
 def driver_identity(driver, path):
     """A compiler driver as its runs see it: its -v report, and the assembler, linker and runtime library it
-    resolves (each by contents). Queried once per driver per snapshot. Raises DriverUnreadable when a query fails
+    resolves (each by contents). Queried once per driver per snapshot, a failure too. Raises DriverUnreadable when a query fails
     or a tool cannot be found: a constant stand-in would hide a change to it. A clang driver's assembler is built
     in when none is found (the driver's own contents key it), and its runtime is compiler-rt when it finds no
     libgcc."""
     key = (driver, file_state(driver), path)
     with IDENTITIES_LOCK:
         if key in IDENTITIES:
-            return IDENTITIES[key]
+            known = IDENTITIES[key]
+            if isinstance(known, DriverUnreadable):  # asked before in this snapshot: the same answer
+                raise DriverUnreadable(str(known))
+            return known
+    try:
+        identity = _driver_identity(driver, path)
+    except DriverUnreadable as error:
+        with IDENTITIES_LOCK:
+            IDENTITIES[key] = error
+        raise
+    with IDENTITIES_LOCK:
+        IDENTITIES[key] = identity
+    return identity
+
+
+def _driver_identity(driver, path):
     answers = dict(zip(('version', 'assembler', 'linker', 'runtime'), query(driver, DRIVER_QUERIES, path)))
     for part, (code, output) in answers.items():
         if code != 0:
@@ -211,8 +227,6 @@ def driver_identity(driver, path):
         if identity[part] is None:
             raise DriverUnreadable(f'{driver} reports a {part} that cannot be found '
                                    f'({answers[part][1].strip()[-200:]!r})')
-    with IDENTITIES_LOCK:
-        IDENTITIES[key] = identity
     return identity
 
 
@@ -310,9 +324,25 @@ def git_facts(env, root=ROOT):
         base = git('merge-base', 'HEAD', env.get('OPXY_TEST_BASE_REF') or BASE_REF)[1].strip()
         return dict(head=files(git('ls-tree', '-r', 'HEAD')[1]), index=files(git('ls-files', '-s')[1]),
                     base=files(git('ls-tree', '-r', base)[1]) if base else 'none',
-                    settings=git('config', '--list')[1])
+                    settings=checkout_settings(git('config', '--list', '-z')[1],
+                                               git('symbolic-ref', '-q', 'HEAD')[1].strip()))
     except (OSError, subprocess.SubprocessError) as error:
         return f'unreadable: {error}'
+
+
+def checkout_settings(listed, head):
+    """git config --list -z as this checkout sees it: without other branches' settings (branch.<name>.<key>), which
+    every worktree of the repository shares and which change whenever any of them makes a branch. The checked-out
+    branch's (head: refs/heads/<name>) and the branch section's own (branch.<key>, such as branch.autoSetupMerge)
+    stay."""
+    own = 'branch.' + head[len('refs/heads/'):] + '.' if head.startswith('refs/heads/') else None
+
+    def kept(entry):
+        name = entry.partition('\n')[0]  # git prints the section and key in lower case, the branch name as it is
+        if not name.startswith('branch.') or name.count('.') == 1:
+            return True
+        return bool(own) and name.startswith(own) and '.' not in name[len(own):]
+    return '\0'.join(entry for entry in listed.split('\0') if kept(entry))
 
 
 class Trace:

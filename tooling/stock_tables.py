@@ -5,7 +5,7 @@ reader of the three tables: each loads its table's base as a 32-bit immediate,
 and a few compare an ID or loop index with the stock count, or clear the stock
 table length. Table edits rewrite only those immediates, except the
 compositor's screen bound, whose loop advance is hooked instead
-(screen_order.hpp), and the engine validity bound, which imm7 cannot raise
+(ScreenOrder.hpp), and the engine validity bound, which imm7 cannot raise
 past 63 and is hooked too (registration_stock.cpp.in). Each table is declared once below; the edits, layout and
 template values derive from the declarations, and this module decodes the
 profile's bytes independently of them.

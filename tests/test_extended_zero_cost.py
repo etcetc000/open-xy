@@ -94,7 +94,7 @@ class ExtendedZeroCost(unittest.TestCase):
                 for text in ('ExtendedFrame', 'audio_transport', 'encoder_activity', 'display_extension', 'full_canvas'):
                     self.assertNotIn(text, binding)
                 screen = adapters.generate_screen(folder, m).read_text(encoding='utf-8')
-                self.assertIn('#include "screen_drawing.hpp"', screen)
+                self.assertIn('#include "ScreenDrawing.hpp"', screen)
                 self.assertIn('opxy::screen::Drawing<Machine>', screen)
                 self.assertNotIn('extended_drawing', screen)
 
@@ -121,11 +121,11 @@ class ExtendedZeroCost(unittest.TestCase):
         self.assertIn(b'opxy_display_abi', wasm)
 
     def test_extended_renderer_fills_the_input_as_the_plain_one(self):
-        # The extended renderer mirrors screen_drawing.hpp's input fill. A statement a later SDK adds
+        # The extended renderer mirrors ScreenDrawing.hpp's input fill. A statement a later SDK adds
         # there (a member, a loop, a call taking the input) must be added here too, or extended
         # screens would read zero for it; only the differences listed above are allowed.
-        plain = (PLATFORM / 'screen_drawing.hpp').read_text(encoding='utf-8')
-        extended = (PLATFORM / 'extended_drawing.hpp').read_text(encoding='utf-8')
+        plain = (PLATFORM / 'display/ScreenDrawing.hpp').read_text(encoding='utf-8')
+        extended = (PLATFORM / 'display/ExtendedDrawing.hpp').read_text(encoding='utf-8')
         self.assertEqual(unexpected(plain, extended), ([], []))
         a, b = input_fill(plain), input_fill(extended)
         self.assertTrue(PLAIN_ONLY <= set(a) and EXTENDED_ONLY <= set(b), 'An allowed difference is stale')
@@ -151,8 +151,8 @@ class ExtendedZeroCost(unittest.TestCase):
 
     def test_both_previews_report_one_drawing_abi(self):
         abi = re.compile(r'opxy_display_abi\(\) \{ return (\d+); \}')
-        plain = abi.findall((ROOT / 'sdk/host/display_preview.cpp').read_text(encoding='utf-8'))
-        extended = abi.findall((ROOT / 'sdk/host/display_preview_extended.cpp').read_text(encoding='utf-8'))
+        plain = abi.findall((ROOT / 'sdk/host/DisplayPreview.cpp').read_text(encoding='utf-8'))
+        extended = abi.findall((ROOT / 'sdk/host/DisplayPreviewExtended.cpp').read_text(encoding='utf-8'))
         self.assertEqual(len(plain), 1)
         self.assertEqual(plain, extended)
 

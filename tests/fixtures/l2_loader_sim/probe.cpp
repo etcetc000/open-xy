@@ -1,4 +1,4 @@
-// The l2_loader capability's device code (l2_loader.cpp, l2_loader.hpp) on the BF707 Functional-Sim, with the
+// The l2_loader capability's device code (L2Loader.cpp, L2Loader.hpp) on the BF707 Functional-Sim, with the
 // records tooling/l2_loader.py writes for five synthetic blobs (blobs.s), in the DSP board's role and then the GUI
 // board's (tests/test_l2_loader.py). Stock is not loaded: the probe sets the stock words the loader reads (the
 // role byte, the block flag, the voice pool, the engine and effect words) and stands in for stock's job queue
@@ -6,7 +6,7 @@
 // The functional simulator has no cache: the flush instructions run, but whether they come before the words is
 // the host test's (tests/fixtures/l2_loader.cpp: no word names the arena before every written line is flushed).
 // Output: 0xf2000001, then the values tests/test_l2_loader.py names, in order.
-#include "l2_loader.hpp"
+#include "L2Loader.hpp"
 
 namespace ll = opxy::platform::l2_loader;
 typedef unsigned u32;

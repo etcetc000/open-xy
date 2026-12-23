@@ -354,6 +354,17 @@ class Measurements(unittest.TestCase):
         self.assertAlmostEqual(result['voice_peak_percent'], 400000/65535, places=5)
         self.assertEqual((len(values), len(runs), silent), (1, len(own), []))
         cpu_measurement.validate(result, 'drum', 'e'*40)
+        # Extra fixed workloads stay visible without changing the catalog benchmark.
+        from tooling.benchmark import drum_probes
+        with drum_probes(['probedrum:0:64'], [drum], True):
+            extra = cases([drum])
+        readings = iter(averages)
+        frames = [frame(30000 if row['drum']['filtered'] else 20000)
+                  if row.get('drum', {}).get('run') == 'fixed' else frame(next(readings)) for row in extra]
+        trial = dict(capture, expected_cases=extra, frames=frames)
+        record, _, _, detail, _, _ = aggregate([trial], extra, identity, 'probedrum', 'e'*40, None)
+        self.assertEqual(record, result)
+        self.assertEqual(len(detail), len(own) + 2)
         # A saturated run names itself, and a heavy voice warns as a synth's does.
         averages[own[-2]] = 65535
         with self.assertRaisesRegex(ValueError, 'the heaviest model, 8 voices'):

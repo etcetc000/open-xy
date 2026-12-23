@@ -7,7 +7,7 @@ boot_rom record gives (check_profile). Other machines' objects, and every build 
 a machine, are unchanged: their float operations stay libgcc's, and they have no libm.
 The browser builder links the renamed objects the native build made, with the same unit and
 the same addresses (its kit's definitions). The browser preview uses wasm's float and links
-sdk/host/float_maths.cpp for the functions; host builds use the host's float and <math.h>.
+sdk/host/FloatMaths.cpp for the functions; host builds use the host's float and <math.h>.
 """
 import re
 import struct

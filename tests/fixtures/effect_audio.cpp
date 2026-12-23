@@ -2,7 +2,7 @@
 // its actual generated object and the generated transport registry, on the host. Only
 // the stock-address boundary is substituted (host_stock_address), as fx_buffer.cpp does.
 #include "fx_object_probefx.cpp"
-#include "telemetry_registry.cpp"
+#include "TelemetryRegistry.cpp"
 
 namespace host {
 const void* objects[16];        // stock's effect object per track (14 and 15: the sends)

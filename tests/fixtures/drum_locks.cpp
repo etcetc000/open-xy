@@ -1,24 +1,24 @@
-// Per-hit locks at note start (drum_locks.cpp): the two hooks inside a host
+// Per-hit locks at note start (DrumLocks.cpp): the two hooks inside a host
 // model of stock 1.2.1's note start. Note start calls the pad payload builder
 // 8d5ad660 (hooked at 8d595b50), which fills the eight payload words from the
 // played pad's record as stock does for Drumline (8d5ad6ec..8d5ad74a) and
 // publishes them through 8d5ad194 (hooked at 8d5ad776), after the track's
 // changed live words (8d5acb9c). The step's locks are the handles' (the real
-// pool, lock_pool.hpp, behind a double of lock_handles.cpp's calls): the step hook
+// pool, LockPool.hpp, behind a double of LockHandles.cpp's calls): the step hook
 // notes a step's handle for its note, which note start takes once.
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include "stock.hpp"
-#include "drum_locks.hpp"
-#include "drum_lock_store.hpp"
-#include "lock_pool.hpp"
-#include "drumline.hpp"
+#include "Stock.hpp"
+#include "DrumLocks.hpp"
+#include "DrumLockStore.hpp"
+#include "LockPool.hpp"
+#include "Drumline.hpp"
 // Built without a drumline_page extension: the generated startup's accessor answers null.
 const void* sdk_drumline_get() { return nullptr; }
-#include "synth_controls.hpp"
-// The runtime's synth Shift row (synth_controls.cpp): no synth here.
+#include "SynthControls.hpp"
+// The runtime's synth Shift row (SynthControls.cpp): no synth here.
 bool sdk_synth_shift_engine(opxy::u32) { return false; }
 bool sdk_synth_shift_present() { return false; }
 void sdk_synth_shift_play(opxy::u32, opxy::u32, opxy::u32, const opxy::i32*) {}

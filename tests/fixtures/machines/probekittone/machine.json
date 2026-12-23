@@ -1,0 +1,6 @@
+{
+  "schema": 1,
+  "sdk": "1.46",
+  "kind": "drum",
+  "description": "Test fixture: probekit23 declaring SDK 1.46 and tonePitch, its voices' rate moved by their tone offset."
+}

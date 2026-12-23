@@ -1,4 +1,4 @@
-// A send effect's faded dry (send_fade.hpp) against a model of stock's audio loop
+// A send effect's faded dry (SendFade.hpp) against a model of stock's audio loop
 // (tests/test_send_fade.py). One track at a constant input sends to send 14. Each block,
 // as stock 8d510760 does: the requested effect is built once the fade gain is near zero;
 // the track mix asks the send's object for its dry level and ramps the track's dry factor
@@ -14,8 +14,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
-#include "stock.hpp"
-#include "send_fade.hpp"
+#include "Stock.hpp"
+#include "SendFade.hpp"
 
 namespace fade = opxy::platform::send_fade;
 using opxy::i32;

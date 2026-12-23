@@ -1,8 +1,8 @@
 // The USB host glue of the 1.2.1 adapter with stock doubles at their mapped addresses: the
 // usb_host_ready event, driver registration, the probe and remove trampolines, the log, and
 // the control, SET_INTERFACE and bulk transfer services. Compiled by tests/test_usb_host.py.
-#include <extension_runtime.cpp>
-#include <usb_host.cpp>
+#include <ExtensionRuntime.cpp>
+#include <UsbHost.cpp>
 #include <cstdio>
 #include <cstring>
 #include <string>

@@ -1,8 +1,9 @@
 """Heap voices: a synth whose voice pool exceeds the static limit keeps its voices in an
-arena reserved from the stock heap at boot (tooling/voice_heap.py, voice_heap.hpp).
+arena reserved from the stock heap at boot (tooling/voice_heap.py, VoiceHeap.hpp).
 
 Placement follows the declared voice size and capacity alone. The host traces drive the
 generated adapter both ways and require the same notes, steals, fades and releases."""
+from tooling import platform_files
 import copy
 import json
 import os
@@ -24,6 +25,7 @@ from machine_fixtures import FOLDER, fixture
 from test_sample_services import HOST_CXX
 import test_synth_release
 import test_voices
+from tooling.language import PORTABLE_STD
 
 HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
 TOOLS = Path(os.environ.get('OPXY_TEST_COMPILER') or ROOT / TOOLCHAIN_HOME) / 'bin'
@@ -226,8 +228,8 @@ class HostTraces(unittest.TestCase):
             (folder / 'engine.cpp').write_text(engine, encoding='utf-8')
             (folder / 'test.cpp').write_text(with_prelude(source, prelude), encoding='utf-8')
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
-            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-Wno-unused-function',
-                       *('-I' + str(path) for path in (ROOT / 'sdk/include', ROOT / 'sdk/platform/opxy-1.2.1', folder)),
+            command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-function',
+                       *('-I' + str(path) for path in (ROOT / 'sdk/include', *platform_files.INCLUDES, folder)),
                        str(folder / 'test.cpp'), '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **HIDDEN)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -334,8 +336,7 @@ static unsigned interleaved;
 // Taking the lock, this caller finds the other caller has reserved in between.
 static void racing_lock() {
     if (interleaved++ == 0) {
-        const opxy::platform::voice_heap::Heap other = {stock_gui_role, host_exists, host_lock, host_allocate, host_unlock};
-        voice_arena.reserve(other);
+        voice_arena.reserve(host_heap);
     }
     ++heap_locks;
 }

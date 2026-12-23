@@ -1,8 +1,8 @@
 """The module memory a build links for: the reviewed standard reservation, or the reviewed
 experimental larger one the browser builder offers (profile `experimental_memory`).
 
-The experimental layout grows the reservation to 3888 KiB (about 3.8 MiB) by taking
-1840 KiB more from the stock application heap, which shrinks from 18 MiB to 16592 KiB
+The experimental layout grows the reservation to 3936 KiB (about 3.84 MiB) by taking
+1888 KiB more from the stock application heap, which shrinks from 18 MiB to 16544 KiB
 (about 16.2 MiB). Every size is a whole number of 16 KiB steps (LAYOUT_STEP), so the
 module base keeps its offset within 16 KiB: sections pad alike and module data maps to
 the same data-cache sets in every layout. Only the module base and
@@ -25,6 +25,18 @@ CHOICES = (STANDARD, EXPANDED)
 # The derived linker script a build at the larger layout writes beside its objects, as the
 # release check's GNU reference links do (tools/check_browser_kit.mjs).
 EXPANDED_SCRIPT = 'opxy-1.2.1-experimental-memory.ld'
+
+
+def library_bytes(owners, size_of):
+    """Subset of the existing SDK allocation, before alignment. One entry per linked object."""
+    totals = dict(sdk_tables=0, machine_modules=0)
+    for name, owner in owners.items():
+        if owner is None:
+            if name.startswith('sdk/runtime/_opxy_'):
+                totals['sdk_tables'] += size_of(name)
+            elif name.startswith('sdk/modules/'):
+                totals['machine_modules'] += size_of(name)
+    return totals
 
 
 def expanded_profile(profile):
@@ -82,8 +94,9 @@ def linker_text(reviewed_script, reviewed, profile):
 
 
 def mib_name(size):
-    """A byte count in MiB to one decimal, as the builder names sizes (3981312 is 3.8 MiB, 4194304 is 4 MiB)."""
-    return f"{round(size / (1024 * 1024), 1):g} MiB"
+    """A byte count in MiB to two decimals, trailing zeros dropped, as the builder names sizes (4030464 is
+    3.84 MiB, the earlier 3981312 is 3.8 MiB and 4194304 is 4 MiB)."""
+    return f"{round(size / (1024 * 1024), 2):g} MiB"
 
 
 def summary(profile):

@@ -19,6 +19,7 @@ from tooling.formats import ldr, mapped_offset, sha
 from tooling.pipeline import ROOT, config
 from test_divide import blackfin_compiler
 import test_floor_hooks
+from tooling.language import DEVICE_STD
 
 SIM = ROOT / 'tests/fixtures/pitch_constants_sim'
 CCES = test_floor_hooks.CCES
@@ -112,6 +113,7 @@ class PitchConstants(unittest.TestCase):
             offset = ((hi & 0xff) << 16 | lo) - (1 << 24 if hi & 0x80 else 0)
             self.assertEqual(site + 2 * offset, 0x8d5bf5ec)
 
+    @unittest.skipIf(test_floor_hooks.cces_unlicensed(), test_floor_hooks.SIMULATOR_UNLICENSED)
     @unittest.skipUnless(os.environ.get('OPXY_TEST_STOCK_OS') and blackfin_compiler() and
                          (CCES / 'System/chipfactory.exe').is_file(), 'Needs the stock OS, the Blackfin compiler and CCES')
     def test_stock_and_the_edits_agree_on_the_bf707_simulator(self):
@@ -146,7 +148,7 @@ def run_simulator(stock_os, out=None):
     for p in (first, second):
         if p['before'] == p['after']:
             raise AssertionError(p['address'])
-    flags = ['-mcpu=bf707', '-O2', '-std=gnu++11', '-ffreestanding', '-fno-exceptions', '-fno-rtti',
+    flags = ['-mcpu=bf707', '-O2', DEVICE_STD, '-ffreestanding', '-fno-exceptions', '-fno-rtti',
              '-fno-threadsafe-statics', '-fno-use-cxa-atexit', '-fno-asynchronous-unwind-tables', '-fno-unwind-tables',
              '-fno-common', '-fno-tree-loop-distribute-patterns', '-fomit-frame-pointer', '-nostdinc++',
              '-ffunction-sections', '-fdata-sections', f'-DEDIT1={halves(first["after"])}', f'-DEDIT2={halves(second["after"])}',

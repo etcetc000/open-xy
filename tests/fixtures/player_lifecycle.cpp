@@ -39,6 +39,7 @@ void* player_state(void* object) {
 player::Controls player_controls(void*) { return controls; }
 void play_plan(void*,u32,const player::Plan&) {}
 void update_plan(void*,const player::Update&) {}
+void player_mute_gate(void*) {}
 void player_keep_state(void*,u32 type) { ++kept; kept_type=type; }
 }}
 extern "C" u32 sdk_life_routing(void*) { return 0; }

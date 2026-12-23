@@ -2,11 +2,12 @@
 #include <cstring>
 #include <initializer_list>
 static void host_barrier() {}
-#include <drum_controls_stock.cpp>
-#include <keyboard_octaves.cpp>
-#include "drumline.hpp"
+#include <DrumControlsStock.cpp>
+#include <SampleSliceEntry.cpp>
+#include <KeyboardOctaves.cpp>
+#include "Drumline.hpp"
 // Built with a drumline_page extension: the generated startup's accessor
-// answers a stand-in service that only records presses (drumline.cpp's switch
+// answers a stand-in service that only records presses (Drumline.cpp's switch
 // the pages, from sdk_synth_press; the sample page's press hook never does).
 static unsigned drumline_presses, drumline_track_pressed, drumline_button;
 static void drumline_press(opxy::u32 track, opxy::u32 button) {
@@ -18,7 +19,7 @@ const void* sdk_drumline_get() { return &drumline_stand_in; }
 // Engine 41 is an owned drum kit; nothing else is.
 const opxy::platform::DrumMachine kit41 = {};
 const opxy::platform::DrumMachine* sdk_drum_machine(opxy::u32 engine) { return engine == 41 ? &kit41 : nullptr; }
-// A kit's second Shift row (synth_controls.cpp), as the press hook asks it:
+// A kit's second Shift row (SynthControls.cpp), as the press hook asks it:
 // whether it takes a Shift press, and what it was asked.
 static bool shift_press_takes;
 static unsigned shift_press_calls, shift_press_track, shift_press_encoder;
@@ -38,6 +39,7 @@ static void slice_clock(const opxy::SampleSlice*, opxy::SampleSliceRate*) {}
 static unsigned pads[24][8], edits[24], last_index, last_note, selected_track_value;
 static unsigned stock_turns, region_publications;
 static int octave;
+static unsigned selected_note = 60, octave_resets;
 static bool shifted, held;
 static unsigned slice_starts, slice_stops, rate_multiplies, factory_calls;
 static unsigned start_track, start_key, stop_track, stop_key;
@@ -211,8 +213,17 @@ static unsigned machine_edit(unsigned project, unsigned track, unsigned index, u
 // Stock's sample predicate after its entry hook: an owned engine through its alias.
 static unsigned sample_predicate(unsigned id) { unsigned alias = sdk_sample_alias(id); return alias == 2 || alias == 3 || alias == 30; }
 // Stock's selected key on the drum page (8d4d6c98).
-static unsigned selected_key(unsigned track) { check(track == selected_track_value); return 60; }
+static unsigned selected_key(unsigned track) { check(track == selected_track_value); return selected_note; }
+static unsigned key_to_pad(unsigned note, int value) {
+    return sample_drum_key(note, value) - 53;
+}
+static void reset_octave(unsigned track, int value) {
+    check(track == selected_track_value && value == 0);
+    octave = value; ++octave_resets;
+}
 Address opxy::platform::host_stock_address(Address address) {
+    if (address == 0x8d5b8688) return reinterpret_cast<Address>(&key_to_pad);
+    if (address == 0x8d58f5b0) return reinterpret_cast<Address>(&reset_octave);
     if (address == 0x8d4d6c98) return reinterpret_cast<Address>(&selected_key);
     if (address == 0x8d5b79c0) return reinterpret_cast<Address>(&sample_predicate);
     if (address == 0x11a00ec0) return reinterpret_cast<Address>(&queue_packet);
@@ -243,7 +254,38 @@ Address opxy::platform::host_stock_address(Address address) {
     if (address == 0x8d5ad5bc) return reinterpret_cast<Address>(&machine_edit);
     std::abort();
 }
+static void test_slicer_entry() {
+    // M1 validated this one populated pad. The controller resets the octave,
+    // reads its source key, then looks for an exact match in the same pattern.
+    for (unsigned track : {0u, 7u}) {
+        selected_track_value = track;
+        for (int before : {-2, -1, 0, 1, 2}) {
+            for (unsigned key : {0u, 53u, 64u, 65u, 76u, 127u}) {
+                selected_note = key;
+                for (unsigned id : {2u, 3u, 4u, 30u, 35u, 36u, 37u, 41u}) {
+                    for (bool registered : {false, true}) {
+                        ready = registered; engine = id; octave = before; octave_resets = 0;
+                        const unsigned source = sample_drum_key(key, before) - 53;
+                        sdk_sample_slice_octave(track, 0);
+                        const unsigned note = sdk_sample_slice_key(track);
+                        check(octave == 0 && octave_resets == 1 && selected_note == key);
+                        if (registered && (id == 35 || id == 37)) {
+                            const unsigned index = sdk_sample_key(track, note) - 53;
+                            const void* region = index == source ? pads[index] : nullptr;
+                            check(region == pads[source]);
+                        } else {
+                            check(note == key);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    selected_note = 60; selected_track_value = 0; octave = 0;
+}
+
 int main() {
+    test_slicer_entry();
     // The preset writer borrows each page's corresponding stock sample
     // classification. Every stock or conflicting ID must keep
     // its original serialization route, including stock drumline (4).

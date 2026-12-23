@@ -1,5 +1,5 @@
 import * as Graphics from '../sdk/browser/graphics.mjs';
-import {hotCodeStep, sha256Sync, unplace} from './hot_code.mjs';
+import {Facts, homeAddress, hotCodeStep, sha256Sync, unplace} from './hot_code.mjs';
 export const artworkForGraphics = Graphics.artworkForGraphics;
 export const selectArtwork = Graphics.selectArtwork;
 
@@ -11,7 +11,7 @@ export const selectArtwork = Graphics.selectArtwork;
 // The init preset's authored settings, shared with tooling.adapters.default_preset
 // (write_builder inlines this same file's content for the offline export).
 import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };
-export const PROFILE_SHA256 = '36851bd530e0ffda71e269998f72c6e2d700aee602f11661a36b145a5baf89eb';
+export const PROFILE_SHA256 = '753ee24b9d492ec3a70d3712d5f0f773e0a74e39f7dc88cb695018539d48126e';
 export function requireThat(ok, message) { if (!ok) throw new Error(message); }
 const check = requireThat;
 const utf8 = new TextEncoder();
@@ -275,12 +275,37 @@ function withReserved(fixed, reserved, names) {
   const owners = new Map(names.map(name => [reservationName(name), name]));
   return [...fixed, ...reserved.map(r => [owners.get(r.machine) ?? '#' + r.machine, null, {...r.numbers}])];
 }
+// The reservations held with this layout (tooling.machines.held_reservations): each, unless the layout lists its
+// machine (whose numbers the layout then gives) or gives one of its numbers to a machine that keeps it there. A
+// layout from before a reservation may hold its numbers, and projects store them, so the reservation yields: its
+// machine is numbered like any other, asking for the reserved numbers that are still free.
+export function heldReservations(rules, fixed, reserved, layout) {
+  const pools = numberPools(rules), fixedNames = new Set(fixed.map(([name]) => name));
+  const fixedEngines = new Set(fixed.filter(([, , identity]) => Object.hasOwn(identity, 'engine')).map(([, , identity]) => identity.engine));
+  const listed = new Set(), kept = new Set();
+  for (const [name, identity] of Object.entries(layout ?? {})) {
+    listed.add(reservationName(name));
+    // Numbers numberLayout lets go are not kept: an unusable effect number (with its page), or an engine number
+    // among the effect numbers that no fixed machine holds (its machine keeps its page).
+    if (fixedNames.has(name) || Object.hasOwn(identity, 'effect') && !pools.effect.includes(identity.effect)) continue;
+    const moved = Object.hasOwn(identity, 'engine') && pools.engine.includes(identity.engine) &&
+      rules.effects.includes(identity.engine) && !fixedEngines.has(identity.engine);
+    for (const key of occupied(rules, identity)) if (!moved || key.startsWith('page ')) kept.add(key);
+  }
+  return reserved.filter(r => !listed.has(r.machine) && !occupied(rules, r.numbers).some(key => kept.has(key)));
+}
 // fixed and machines are [id, kind, identity] (requested, null where a machine asks for
-// none, for machines); siteNumbers the site's reserved numbers, held as fixed numbers are;
+// none, for machines); siteNumbers the site's reserved numbers, held as fixed numbers are
+// unless the layout comes first (heldReservations);
 // labels names machines to people in its errors (by ID where it has none); returns the layout after.
 export function numberLayout(rules, fixed, layout, machines, siteNumbers = [], labels = {}) {
   const named = name => Object.hasOwn(labels, name) ? labels[name] : name;
-  fixed = withReserved(fixed, siteNumbers, [...Object.keys(layout ?? {}), ...machines.map(([name]) => name)]);
+  const held = heldReservations(rules, fixed, siteNumbers, layout);
+  // A machine whose reservation yields asks for its reserved numbers, given where still free.
+  const asks = new Map(siteNumbers.filter(r => !held.includes(r)).map(r => [r.machine, r.numbers]));
+  machines = machines.map(([name, kind, requested]) => [name, kind, {...requested, ...Object.fromEntries(
+    Object.entries(asks.get(reservationName(name)) ?? {}).filter(([k]) => requested[k] === null || requested[k] === undefined))}]);
+  fixed = withReserved(fixed, held, [...Object.keys(layout ?? {}), ...machines.map(([name]) => name)]);
   const pools = numberPools(rules), numbers = {}, holders = new Map();
   const hold = (name, identity) => {
     for (const key of occupied(rules, identity)) {
@@ -415,6 +440,21 @@ export function readSelection(kit, saved) {
     extensions: (kit.extensions ?? []).filter(e => saved.extensions.includes(e.id)).map(e => e.id),
   };
 }
+// The machines of opened site bundles (each a list of ids, as its listing names them) a selection takes: those the
+// saved selection holds, and, of a bundle it holds machines of, those this browser had not been offered when it was
+// saved (a machine a new release of the bundle adds), so they join the rest. A bundle the selection holds none of
+// takes none: an unlock leaves its machines for the person to choose. A save from before `offered` was kept had been
+// offered just the machines it holds.
+export function bundleSelection(saved, bundles) {
+  const held = Array.isArray(saved?.selected) ? saved.selected : [];
+  const offered = Array.isArray(saved?.offered) ? saved.offered : [];
+  return bundles.flatMap(ids => ids.some(id => held.includes(id))
+    ? ids.filter(id => held.includes(id) || !offered.includes(id)) : []);
+}
+// The bundle machines a saved selection records as offered: those offered before, and the opened bundles' now.
+export const offeredMachines = (saved, bundles) =>
+  [...new Set([...(Array.isArray(saved?.offered) ? saved.offered.filter(id => typeof id === 'string') : []),
+    ...bundles.flat()])];
 // The kit's machines numbered for this selection, in kit order, and the layout after.
 export function assignNumbers(kit, selection, layout = null) {
   return numberLayout(kit.profile.identities, Object.entries(kit.fixed).map(([id, identity]) => [id, null, identity]),
@@ -517,7 +557,21 @@ export function keywordsByUse(machines) {
   return [...counts].map(([keyword, count]) => ({keyword, count}))
     .sort((a, b) => b.count - a.count || a.keyword.localeCompare(b.keyword));
 }
-const KIND_ORDER = ['synth', 'drum', 'sample', 'effect', 'player'];
+// Both manifest spellings use synth records. The Aux service identifies their role in existing kits.
+export function browseKind(m) {
+  return m.kind === 'synth' && m.features?.includes('auxTrack') ? 'controller' : m.kind;
+}
+// Generated by python -m tooling.role_tables
+const MACHINE_ROLES = {
+  synth: {"kind": "synth", "presets": "instrument", "required": [], "services": ["audioTransport", "deviceIdentity", "hidePages", "romFloat", "synthShift", "trackStage"]},
+  drum: {"kind": "drum", "presets": "instrument", "required": [], "services": ["ampEnvelope", "deviceIdentity", "hidePages", "kitControls", "kitTonePitch", "padMix", "playedPad", "romFloat", "trackEnvelope"]},
+  sample: {"kind": "sample", "presets": "instrument", "required": [], "services": ["deviceIdentity", "romFloat"]},
+  effect: {"kind": "effect", "presets": null, "required": [], "services": ["audioTransport", "deviceIdentity", "romFloat"]},
+  player: {"kind": "player", "presets": null, "required": [], "services": ["controlUpdates", "deviceIdentity", "globalState", "lifecycle", "noteSource", "patternLoop", "projectState", "romFloat", "saveShift", "shiftButtons", "tonePitch", "trackInstrument"]},
+  controller: {"kind": "synth", "presets": "aux", "required": ["trackControl", "auxTrack"], "services": ["auxTrack", "controlNotes", "deviceIdentity", "romFloat", "trackControl"]},
+};
+// End machine roles
+const KIND_ORDER = Object.keys(MACHINE_ROLES);
 // By the name the builder shows: a machine's title (SDK 1.32) or else its name.
 const byName = (a, b) => (a.title ?? a.name).localeCompare(b.title ?? b.name, undefined, {sensitivity: 'base', numeric: true});
 const SORTS = {
@@ -526,7 +580,7 @@ const SORTS = {
   name: (a, b) => byName(a.m, b.m) || a.index - b.index,
   author: (a, b) => machineAuthor(a.m).localeCompare(machineAuthor(b.m), undefined, {sensitivity: 'base'}) ||
     byName(a.m, b.m) || a.index - b.index,
-  kind: (a, b) => KIND_ORDER.indexOf(a.m.kind) - KIND_ORDER.indexOf(b.m.kind) || byName(a.m, b.m) || a.index - b.index,
+  kind: (a, b) => KIND_ORDER.indexOf(browseKind(a.m)) - KIND_ORDER.indexOf(browseKind(b.m)) || byName(a.m, b.m) || a.index - b.index,
   // The latest release first (machineUpdated); machines without a date after, each group by name.
   updated: (a, b) => machineUpdated(b.m).localeCompare(machineUpdated(a.m)) || byName(a.m, b.m) || a.index - b.index,
 };
@@ -564,7 +618,7 @@ export function machineNews(machines, seen, now) {
 export const MACHINE_SORTS = Object.keys(SORTS);
 // The words people use for each kind, as the builder's filters and details name them.
 const KIND_WORDS = {synth: 'synth synths synthesizer', drum: 'drum drums drum kit', sample: 'sample sampler samplers sample engine',
-  effect: 'effect effects fx send effect', player: 'player players note player'};
+  effect: 'effect effects fx send effect', player: 'player players note player', controller: 'controller controllers aux auxiliary cv track 12'};
 // The machines to list, each with its collection index (which keeps its memory-map
 // colour), in the chosen order. Every word of `query` must appear in the machine's name,
 // ID, description, maintainer, repository (owner/name, which names a collection), kind
@@ -572,13 +626,13 @@ const KIND_WORDS = {synth: 'synth synths synthesizer', drum: 'drum drums drum ki
 export function browseMachines(machines, {query = '', kind = 'all', keywords = [], favorites = null, sort = 'featured'} = {}) {
   const words = query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
   return machines.map((m, index) => ({m, index}))
-    .filter(({m}) => kind === 'all' || m.kind === kind)
+    .filter(({m}) => kind === 'all' || browseKind(m) === kind)
     .filter(({m}) => !favorites || favorites.has(m.id))
     .filter(({m}) => keywords.every(keyword => m.keywords?.includes(keyword)))
     .filter(({m}) => {
       if (!words.length) return true;
       const text = [m.title ?? '', m.name, m.id, m.description, machineAuthor(m), m.source ? sourceName(m.source) : '',
-        KIND_WORDS[m.kind] ?? m.kind, ...(m.keywords ?? [])].join('\n').toLocaleLowerCase();
+        KIND_WORDS[browseKind(m)] ?? m.kind, ...(m.keywords ?? [])].join('\n').toLocaleLowerCase();
       return words.every(word => text.includes(word));
     })
     .sort(SORTS[sort] ?? SORTS.featured);
@@ -649,7 +703,7 @@ const exclusiveUses = e => [...(e.claims ?? []), ...(e.actions?.includes('checkp
 
 // A claim (an exclusive control such as Record double-tap) two extensions share, if any.
 // Sample Studio and a master processor share the master bus's calls through one handler
-// (master_bus.cpp), so they are no claim of each other's.
+// (MasterBus.cpp), so they are no claim of each other's.
 export function sharedClaim(extensions) {
   const seen = new Set();
   for (const e of extensions) for (const claim of exclusiveUses(e)) {
@@ -680,8 +734,8 @@ export function extensionChoices(kit) {
 export const moduleBytes = profile => profile.reserved_bytes - profile.table_bytes;
 
 // Experimental larger memory: the profile's reviewed experimental_memory grows
-// the reservation to 3888 KiB (about 3.8 MiB) by taking 1840 KiB more from the stock
-// application heap, which shrinks from 18 MiB to 16592 KiB (about 16.2 MiB). Only the
+// the reservation to 3936 KiB (about 3.84 MiB) by taking 1888 KiB more from the stock
+// application heap, which shrinks from 18 MiB to 16544 KiB (about 16.2 MiB). Only the
 // module base and the immediates of the two heap edits change; the relocated tables,
 // hooks and every other edit stay where the reviewed profile puts them
 // (tests/test_experimental_memory.py). Less heap for the stock OS is untested under
@@ -743,6 +797,23 @@ export const memoryKit = (kit, expanded) => {
   return {...kit, profile: expandedProfile(kit.profile), experimental: true,
     objects: kit.objects.map(o => moved.get(o.name) ?? o), moduleVoices: new Set([...moved.values()].map(o => o.owner))};
 };
+// The kit linked for the chosen machine graphics ({graphics, graphicsOverrides}, as buildAssets takes them): a machine
+// set to grayscale whose grayscale design carries its own display units (grayscaleCode, kit.graphicsObjects) links
+// them in place of its own under the same names, as it shows that design's artwork (selectArtwork). Every other
+// machine, and every machine set to its original design, links as before: the kit itself when nothing changes.
+export const graphicsKit = (kit, options = {}) => {
+  const entries = kit.graphicsObjects?.grayscale ?? [];
+  if (!entries.length) return kit;
+  const grey = new Set(kit.machines.filter(m => m.grayscaleCode === true && graphicsForMachine(m, options) === 'grayscale')
+    .map(m => m.id));
+  const swapped = new Map(entries.filter(o => grey.has(o.owner)).map(o => [o.name, o]));
+  if (!swapped.size) return kit;
+  return {...kit, objects: kit.objects.map(o => swapped.get(o.name) ?? o)};
+};
+// The preview module a machine's screen runs under the artwork `graphics` shows (selectArtwork): a grayscale design
+// with its own display code has its own (preview.grayscale, SDK 1.45); every other machine and look, its preview's.
+export const previewModule = (machine, graphics = 'colorful') =>
+  graphics === 'grayscale' && machine.grayscaleCode === true && machine.preview?.grayscale ? machine.preview.grayscale : machine.preview;
 // A heap synth's units its memory layout shapes (tooling.voice_heap.PLACED_STEPS) come as a pair:
 // the voice unit places its voices, the registration unit reserves stock heap for them or not. A
 // layout links both or neither of a synth's, or its voices would have no storage.
@@ -768,6 +839,10 @@ export async function openKit(kit) {
   for (const m of kit.machines) checkStockId(kit.profile, m.id, machineLabel(m));
   check(kit.machines.every(validOrigin), 'Invalid machine origin or source');
   check(kit.machines.every(validKeywords), 'Invalid machine keywords');
+  for (const m of kit.machines) if (Object.hasOwn(m, 'role')) checkMachineRole(m);
+  // grayscaleCode (SDK 1.45): the machine's grayscale design carries its own display units (kit.graphicsObjects).
+  check(kit.machines.every(m => m.grayscaleCode === undefined || m.grayscaleCode === true && Object.hasOwn(m, 'grayscaleArtwork')),
+    'Invalid grayscale design');
   for (const machine of kit.machines) if (Object.hasOwn(machine, 'grayscaleArtwork')) selectArtwork(machine, 'colorful');
   const extensions = kit.extensions ?? [];
   check(Array.isArray(extensions) && extensions.length <= 16, 'Invalid extension collection');
@@ -841,6 +916,12 @@ export async function openKit(kit) {
   const objects = [];
   for (const o of kit.objects) {
     check(!names.has(o.name) && o.name !== RECORDS_OBJECT && (o.owner === null || ids.has(o.owner)), 'Duplicate or unowned object');
+    if (o.moduleUsers !== undefined || o.name.startsWith('sdk/modules/')) {
+      check(o.owner === null && o.name.startsWith('sdk/modules/') && Array.isArray(o.moduleUsers) &&
+        o.moduleUsers.length && new Set(o.moduleUsers).size === o.moduleUsers.length &&
+        o.moduleUsers.every(id => ids.has(id)) && o.service === undefined && !o.extension && !o.runtime,
+        'Invalid shared machine module');
+    }
     check(o.service === undefined || (o.owner === null && Object.hasOwn(kit.profile.services ?? {}, o.service)),
       'Undeclared service: ' + o.service);
     const inputVariant = o.requiresService ?? o.unlessService;
@@ -859,7 +940,7 @@ export async function openKit(kit) {
         !(o.requiresService !== undefined && o.unlessService !== undefined), 'Invalid input overlay variant');
     }
     check(o.runtime === undefined || (o.runtime === true && o.owner === null && o.service === undefined &&
-      /^sdk\/runtime\/_[A-Za-z0-9_]+\.o$/.test(o.name)), 'Invalid arithmetic runtime object');
+      /^sdk\/runtime\/_[A-Za-z0-9_]+\.o$/.test(o.name)), 'Invalid runtime object');
     check(o.extension === undefined || (o.owner === null && o.service === undefined && extensionIds.has(o.extension)),
       'Undeclared extension object');
     names.add(o.name);
@@ -934,6 +1015,27 @@ export async function openKit(kit) {
         ...readObject(bytes)});
     }
   }
+  // A grayscale design's own display units (tooling.browser_kit.graphics_objects, SDK 1.45): each replaces the kit
+  // object of its name, which a machine declaring such a design owns, for that machine set to grayscale (graphicsKit).
+  // None is a unit the larger memory layout replaces too.
+  let graphicsObjects;
+  if (kit.graphicsObjects !== undefined) {
+    const entries = kit.graphicsObjects?.grayscale;
+    const moved = new Set((layoutObjects?.expanded ?? []).map(o => o.name));
+    check(kit.graphicsObjects && typeof kit.graphicsObjects === 'object' && Object.keys(kit.graphicsObjects).join() === 'grayscale' &&
+      Array.isArray(entries) && entries.length > 0 && new Set(entries.map(o => o?.name)).size === entries.length &&
+      entries.every(o => o && Object.keys(o).sort().join() === 'bytes,name,owner,sha256' && !moved.has(o.name) &&
+        objects.some(base => base.name === o.name && base.owner === o.owner && base.service === undefined &&
+          base.extension === undefined && !base.runtime) &&
+        kit.machines.some(m => m.id === o.owner && m.grayscaleCode === true)), 'Invalid graphics objects');
+    graphicsObjects = {grayscale: []};
+    for (const o of entries) {
+      const bytes = decode64(o.bytes);
+      check(await sha256(bytes) === o.sha256, 'Curated object hash mismatch: ' + o.name);
+      graphicsObjects.grayscale.push({name: o.name, owner: o.owner, sha256: o.sha256, path: `graphics/grayscale/${o.name}`,
+        ...readObject(bytes)});
+    }
+  }
   for (const id of extensionIds) {
     const owned = objects.filter(o => o.extension === id);
     if (extensions.find(e => e.id === id).linked === false) {
@@ -962,7 +1064,7 @@ export async function openKit(kit) {
     }
   }
   return {...kit, objects, ...(kit.unitSources ? {unitSources} : {}), ...(kit.switchUnits ? {switchUnits} : {}),
-    ...(layoutObjects ? {layoutObjects} : {})};
+    ...(layoutObjects ? {layoutObjects} : {}), ...(graphicsObjects ? {graphicsObjects} : {})};
 }
 
 // Whether a kit carries a capability an extension declares (docs/builder.md#capabilities): one
@@ -1007,8 +1109,8 @@ export function activeServices(profile, machines) {
     .map(([name]) => name));
 }
 
-// Same lazy arithmetic-member closure as tooling.runtime.select. Keeping this
-// separate from ordinary SDK objects preserves integer-only selections exactly.
+// Arithmetic members and SDK tables are both lazy. Resolve the selected machines'
+// imports before allocating sections, so an unreferenced table costs zero bytes.
 export function selectRuntime(objects, candidates, definitions = {}) {
   const defined = new Set(Object.keys(definitions)), undefinedNames = new Set();
   const names = o => {
@@ -1027,6 +1129,10 @@ export function selectRuntime(objects, candidates, definitions = {}) {
   }
   const entries = candidates.map(o => ({o, ...names(o)})).sort((a, b) => a.o.name < b.o.name ? -1 : 1);
   const chosen = new Set();
+  for (const {o, exports} of entries) {
+    if (o.name.startsWith('sdk/runtime/_opxy_'))
+      check(![...exports].some(n => defined.has(n)), 'Object replaces SDK table: ' + o.name);
+  }
   while (true) {
     const pending = new Set([...undefinedNames].filter(n => !defined.has(n)));
     const additions = entries.filter(e => !chosen.has(e.o) && [...e.exports].some(n => pending.has(n)));
@@ -1041,10 +1147,10 @@ export function selectRuntime(objects, candidates, definitions = {}) {
   return entries.filter(e => chosen.has(e.o)).map(e => e.o);
 }
 
-// Machine records (sdk/platform/opxy-1.2.1/machine_record.hpp, tooling/records.py). Each
+// Machine records (sdk/platform/opxy-1.2.1/runtime/MachineRecord.hpp, tooling/records.py). Each
 // machine's own objects define its record; a selection's one object of its own lists the
 // selected machines' records by kind, then ID, and reserves the space startup builds the
-// shared tables in, RECORD_TABLE_BYTES per machine and once more (machine_record.hpp
+// shared tables in, RECORD_TABLE_BYTES per machine and once more (MachineRecord.hpp
 // kRecordTableBytes). No other object depends on which machines a selection holds.
 export const RECORD_TABLE_BYTES = 208;
 export const RECORDS_OBJECT = 'sdk/machine_records.o';
@@ -1191,6 +1297,10 @@ function l2PlaceTables(tables, candidates, offset, capacity) {
   return lay([...candidates].sort((a, b) => tupleCompare([tables[a][1], a], [tables[b][1], b])));
 }
 // One link as finalize reads it (tooling/l2_loader.py Link).
+// What an import no object defines resolves to: an unselected extension's accessor only in shared objects; a
+// service's entry point, while the selection does not use the service, in any object (linkObjects).
+const aliasOf = (aliases, o, name) =>
+  o.owner === null && o.extension === undefined || aliases.services?.has(name) ? aliases.get(name) : undefined;
 function l2Link(kit, objects, placements, module, globals, aliases) {
   const base = kit.profile.module_base, byName = new Map(objects.map(o => [o.name, o]));
   const sectionOf = (obj, name) => {
@@ -1219,8 +1329,7 @@ function l2Link(kit, objects, placements, module, globals, aliases) {
       const o = byName.get(obj);
       return o.relocations.filter(r => r.section === s.index).map(r => {
         const sym = o.symbols[r.symbol];
-        const S = sym.section ? value(o, sym) : globals.get(sym.name) ??
-          (o.owner === null && o.extension === undefined ? aliases.get(sym.name) : undefined);
+        const S = sym.section ? value(o, sym) : globals.get(sym.name) ?? aliasOf(aliases, o, sym.name);
         return [r.offset, r.type, S === null || S === undefined ? null : S + r.addend];
       });
     },
@@ -1458,7 +1567,20 @@ export function audioSections(objects, machines) {
   return new Set([...reached].filter(s => s.size));
 }
 
+const LOG_RING_HOME = 0x8d4bc354;
+function tailClaims(kit, services) {
+  const claims = Object.entries(kit.tailClaims ?? {}).filter(([s]) => services.has(s)).flatMap(([, r]) => r);
+  // Kits without an exported plan can still move the log ring.
+  if (services.has('l2_loader') && !kit.tailClaims?.l2_loader) claims.push([LOG_RING_HOME, LOG_RING_HOME + 64 * 1024]);
+  return claims.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+}
+
 export function linkKit(kit, selection, layout = null, extensionIds = [], settings = {}) {
+  return linkModule(kit, selection, layout, extensionIds, settings, true);
+}
+
+// The GNU parity checks compare the module before hot_code, then test the step's refusals separately.
+export function linkModule(kit, selection, layout = null, extensionIds = [], settings = {}, reserveTail = false) {
   const extensions = new Set(extensionSelection(kit, extensionIds));
   check(Array.isArray(selection) && selection.length > 0 && new Set(selection).size === selection.length &&
     selection.every(id => kit.machines.some(m => m.id === id)), 'Choose each machine once.');
@@ -1473,7 +1595,7 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
     kit.profile.hot_code === undefined || Boolean(kit.hotCode),
     'This kit has no hot-code plan for an extension that declares hot_code. Export it again with this SDK.');
   for (const c of kit.switches ?? []) check(switched[c] === undefined || [0, 1].includes(switched[c]), 'Setting outside its range: ' + c);
-  const selected = new Set(selection), limit = moduleBytes(kit.profile);
+  const selected = new Set(selection);
   // Heap voices (SDK 1.19) hold stock heap from boot; with a layout that shrinks that heap
   // further their headroom is unknown. That layout keeps them in module memory when the kit
   // carries the synth's units so built (memoryKit), as kits exported with heap synths do; a
@@ -1519,7 +1641,8 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
   const switchPairs = Object.entries(kit.switchUnits ?? {}).filter(([c]) => services.has(c)).flatMap(([, entries]) => entries.map(o => [o.name, o]));
   const replaced = new Map([...unitPairs, ...switchPairs]);
   check(replaced.size === unitPairs.length + switchPairs.length, 'Two capabilities choose one unit');
-  const objects = kit.objects.filter(o => !o.runtime && (o.extension === undefined || extensions.has(o.extension)) &&
+  const objects = kit.objects.filter(o => !o.runtime && (!o.moduleUsers || o.moduleUsers.some(id => selected.has(id))) &&
+    (o.extension === undefined || extensions.has(o.extension)) &&
     (!o.requiresService || services.has(o.requiresService)) && (!o.unlessService || !services.has(o.unlessService)) &&
     (o.owner === null ? !o.service || services.has(o.service) : selected.has(o.owner))).map(o => replaced.get(o.name) ?? o);
   // The selection's own object, its machines' records, after the kit's (tooling/native.py links it in
@@ -1530,7 +1653,18 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
   }
   objects.push(...selectRuntime(objects, kit.objects.filter(o => o.runtime), definitions));
   // hot_code at 1: the code each block's audio runs first, as sdk.py build's placed link puts it.
-  const hot = hotCodeOn(services, chosenSettings(kit, {extensions: [...extensions]}, settings))
+  const base = kit.profile.module_base;
+  const hotEnabled = hotCodeOn(services, switched);
+  let limit = moduleBytes(kit.profile);
+  if (reserveTail) {
+    const claims = tailClaims(kit, services);
+    if (hotEnabled) {
+      const facts = new Facts(kit.profile);
+      limit = homeAddress(base + limit, base, facts.home_bytes, claims) - base;
+    }
+    for (const [start] of claims) limit = Math.min(limit, start - base);
+  }
+  const hot = hotEnabled
     ? audioSections(objects, kit.machines.filter(m => selected.has(m.id))) : null;
   // A placed link's script names the audio code's objects, and GNU ld reads the script before the command line:
   // those objects come first in every later input order (every group's, not only .text), the rest after them in
@@ -1539,7 +1673,7 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
     const named = o => o.sections.some(s => hot.has(s));
     objects.splice(0, objects.length, ...objects.filter(named), ...objects.filter(o => !named(o)));
   }
-  const place = all => placeObjects(kit, all, definitions, extensions, services, limit, selected, hot);
+  const place = (all, budget = limit) => placeObjects(kit, all, definitions, extensions, services, limit, selected, hot, budget);
   const done = linked => ({...linked, services, extensions: [...extensions], numbers, definitions,
     ...(Object.keys(units).length ? {units} : {}),
     ...(hot ? {codePlacement: {sections: hot.size, order: linked.objects.flatMap(o => o.sections.filter(s => hot.has(s))
@@ -1548,7 +1682,8 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
   // The on-chip loader (tooling/native.py l2_loader_step): a link with an empty records table, each selected
   // machine's blob from its plan and this link, then the same link with the records last.
   check(kit.l2 && typeof kit.l2 === 'object', 'This kit predates the on-chip loader. Export it again with this SDK.');
-  const first = place([...objects, l2RecordsObject(l2RecordsData([], 0, wide))]);
+  // Include the final records in the overflow reported to the meter whenever the preliminary module fits.
+  const first = place([...objects, l2RecordsObject(l2RecordsData([], 0, wide))], moduleBytes(kit.profile));
   const at = first.globals.get(L2.table), link = l2Link(kit, first.objects, first.placements, first.module, first.globals, first.aliases);
   const blobs = [], left = [];
   for (const m of kit.machines.filter(m => selected.has(m.id))) {
@@ -1565,13 +1700,13 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
   }
   check(new Set(blobs.map(b => b.cls + ':' + b.number)).size === blobs.length, 'Two blobs for one machine number');
   const second = place([...objects, l2RecordsObject(l2RecordsData(blobs, at, wide))]);
-  check(second.globals.get(L2.table) === at && second.sizes.allocated <= 0x8d4bc354 - kit.profile.module_base,
+  check(second.globals.get(L2.table) === at && second.sizes.allocated <= LOG_RING_HOME - kit.profile.module_base,
     "These machines need more than the module memory left beside the on-chip loader's moved log ring (64 KiB)");
   return {...done(second), l2: {blobs, left, records: at}};
 }
 
 // One link of these objects (linkKit): their placement, symbols, module bytes and sizes.
-function placeObjects(kit, objects, definitions, extensions, services, limit, selected, hot) {
+function placeObjects(kit, objects, definitions, extensions, services, limit, selected, hot, budget) {
   const globals = new Map(Object.entries(definitions)), placements = new Map(), segments = [];
   let cursor = kit.profile.module_base, initializedEnd;
   for (const group of ['text', 'rodata', 'data', 'bss']) {
@@ -1581,28 +1716,35 @@ function placeObjects(kit, objects, definitions, extensions, services, limit, se
     for (const {o, s} of all) {
       cursor = align(cursor, s.alignment);
       placements.set(o.name + ':' + s.index, cursor);
-      if (s.size) segments.push({owner: o.owner, name: s.name, group, address: cursor, size: s.size});
+      if (s.size) segments.push({owner: o.owner, name: s.name, group, address: cursor, size: s.size,
+        ...(o.moduleUsers || o.name.startsWith('sdk/runtime/_opxy_') ? {library: true} : {})});
       cursor += s.size;
-      if (cursor > kit.profile.module_base + limit) {
-        // One pool for every machine's code, data and state: say who uses it.
-        const used = new Map();
-        for (const x of objects) for (const y of x.sections) if (y.group) used.set(x.owner ?? 'sdk', (used.get(x.owner ?? 'sdk') || 0) + y.size);
-        // Each machine by its title; the SDK's own code as shared code.
-        const named = owner => owner === 'sdk' ? 'shared code'
-          : (m => m ? machineTitle(m) : owner)(kit.machines.find(m => m.id === owner));
-        const shares = [...used].sort((a, b) => b[1] - a[1]).map(([owner, size]) => `${named(owner)} ${(size / 1024).toFixed(1)} KiB`);
-        // Voices the experimental memory keeps in module memory rather than the stock heap are among them.
-        const moved = kit.machines.filter(m => selected.has(m.id) && kit.moduleVoices?.has(m.id));
-        const voices = moved.length ? `, voices included: with the experimental memory, ${moved.map(machineTitle).join(', ')} ` +
-          `${moved.length === 1 ? 'keeps its' : 'keep their'} voices here rather than in the stock heap` : '';
-        const error = new Error(`These machines need more than the ${limit / 1024} KiB available: ${shares.join(', ')}${voices}`);
-        error.capacity = true;  // callers can tell a selection that does not fit from other link errors
-        throw error;
-      }
     }
     if (group === 'data') initializedEnd = cursor;
   }
-  const allocated = cursor - kit.profile.module_base, initialized = initializedEnd - kit.profile.module_base;
+  const allocated = cursor - kit.profile.module_base;
+  // The temporary link can use more space, but every refusal reports the final machine limit.
+  if (allocated > budget) {
+    // One pool for every machine's code, data and state: say who uses it.
+    const used = new Map();
+    for (const x of objects) for (const y of x.sections) if (y.group) used.set(x.owner ?? 'sdk', (used.get(x.owner ?? 'sdk') || 0) + y.size);
+    // Each machine by its title; the SDK's own code as shared code.
+    const named = owner => owner === 'sdk' ? 'shared code'
+      : (m => m ? machineTitle(m) : owner)(kit.machines.find(m => m.id === owner));
+    const shares = [...used].sort((a, b) => b[1] - a[1]).map(([owner, size]) => `${named(owner)} ${(size / 1024).toFixed(1)} KiB`);
+    // Voices the experimental memory keeps in module memory rather than the stock heap are among them.
+    const moved = kit.machines.filter(m => selected.has(m.id) && kit.moduleVoices?.has(m.id));
+    const voices = moved.length ? `, voices included: with the experimental memory, ${moved.map(machineTitle).join(', ')} ` +
+      `${moved.length === 1 ? 'keeps its' : 'keep their'} voices here rather than in the stock heap` : '';
+    const error = new Error(`These machines need more than the ${Number((limit / 1024).toFixed(2))} KiB available: ${shares.join(', ')}${voices}`);
+    error.capacity = true;  // callers can tell a selection that does not fit from other link errors
+    // The whole selection is placed, past the limit too, so the memory bar can draw it: each owner's segments and the
+    // bytes allocated, as a link that fits gives them (the builder's memory bar).
+    error.segments = segments;
+    error.sizes = {allocated, limit, over: allocated - limit};
+    throw error;
+  }
+  const initialized = initializedEnd - kit.profile.module_base;
   const bssStart = Math.min(cursor, ...segments.filter(s => s.group === 'bss').map(s => s.address));
   check(initialized > 0, 'Empty module');
   const definedValue = (o, s) => {
@@ -1628,12 +1770,15 @@ function placeObjects(kit, objects, definitions, extensions, services, limit, se
       aliases.set(symbol, globals.get('kit_absent'));
     }
   }
-  // Shared objects may import a service's entry points, which resolve to their
-  // fallbacks while the selection does not use the service.
+  // Any object may import a service's entry points (shared ones, and a machine's own: a drum kit reading its voice's
+  // tone offset), which resolve to their fallbacks while the selection does not use the service, as the native
+  // link's --defsym aliases do (tooling/native.py). aliases.services names them.
+  aliases.services = new Set();
   for (const [service, fallbacks] of Object.entries(kit.serviceFallbacks ?? {})) if (!services.has(service)) {
     for (const [symbol, fallback] of Object.entries(fallbacks)) {
       check(!globals.has(symbol) && globals.has(fallback), 'Invalid service fallback');
       aliases.set(symbol, globals.get(fallback));
+      aliases.services.add(symbol);
     }
   }
   // The address of every function symbol of the link (STT_FUNC, local ones too), as the module ELF's symbol table
@@ -1646,8 +1791,7 @@ function placeObjects(kit, objects, definitions, extensions, services, limit, se
     }
     for (const r of o.relocations) {
       const sym = o.symbols[r.symbol], address = placements.get(o.name + ':' + r.section) + r.offset;
-      const S = sym.section ? definedValue(o, sym) : globals.get(sym.name) ??
-        (o.owner === null && o.extension === undefined ? aliases.get(sym.name) : undefined);
+      const S = sym.section ? definedValue(o, sym) : globals.get(sym.name) ?? aliasOf(aliases, o, sym.name);
       check(S !== undefined, 'Unresolved import: ' + sym.name);
       const value = S + r.addend, offset = address - kit.profile.module_base;
       check(Number.isSafeInteger(value) && value >= 0 && value <= 0xffffffff, 'Symbol arithmetic overflow');
@@ -1665,7 +1809,7 @@ function placeObjects(kit, objects, definitions, extensions, services, limit, se
     }
   }
   return {module, globals, aliases, functions, objects, segments, placements,
-    sizes: {initialized, bss: cursor - bssStart, allocated, available: limit - allocated}};
+    sizes: {initialized, bss: cursor - bssStart, allocated, available: limit - allocated, limit}};
 }
 
 export function readLdr(bytes) {
@@ -1834,8 +1978,7 @@ export async function patchFirmware(kit, linked, stock, {profiling = true, setti
   const symbols = new Map([...linked.globals, ['__extensions_module_end', low + linked.sizes.allocated],
     ['__extensions_reserved_end', low + moduleBytes(p)]]);
   // What other active capabilities keep in the free tail at run time (tooling/native.py TAIL_CLAIMS).
-  const claims = Object.entries(kit.tailClaims ?? {}).filter(([s]) => linked.services.has(s)).flatMap(([, r]) => r)
-    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const claims = tailClaims(kit, linked.services);
   return hotCodeStep(candidate, stock, kit.hotCode, p, applied, symbols, sha256Sync, {readLdr, header}, claims,
     linked.functions).image;
 }
@@ -1878,8 +2021,52 @@ function holdsCode(objects, payload) {
   }
   return false;
 }
+// A machine's code as each look links it: its own objects, and with a grayscale design's own units in place of
+// theirs (graphicsKit), whose largest code section may be one of those units.
+const machineLooks = (kit, id) => {
+  const own = kit.objects.filter(o => o.owner === id);
+  const units = new Map((kit.graphicsObjects?.grayscale ?? []).filter(o => o.owner === id).map(o => [o.name, o]));
+  return units.size ? [own, own.map(o => units.get(o.name) ?? o)] : [own];
+};
 const presentMachines = (kit, payload) =>
-  kit.machines.filter(m => holdsCode(kit.objects.filter(o => o.owner === m.id), payload)).map(m => m.id);
+  kit.machines.filter(m => machineLooks(kit, m.id).some(objects => holdsCode(objects, payload))).map(m => m.id);
+// The looks recovery tries for a selection (graphicsKit options), for the machines in it whose grayscale design has
+// its own units. Each such machine's look is read from the module where its units' code tells (lookCandidates): only
+// that look is tried. The others, where both looks' code may be there, are mixed: none set to grayscale first, then
+// all, then each mix, for up to RECOVERABLE_LOOK_OWNERS of them (2^n links); beyond, or without `mix` (the
+// exhaustive search of every selection, where mixes would multiply its links), none and all only (unmixed).
+export const RECOVERABLE_LOOK_OWNERS = 4;
+const designOwners = (kit, selected) =>
+  [...new Set((kit.graphicsObjects?.grayscale ?? []).map(o => o.owner))].filter(id => selected.includes(id));
+// Which looks of machine `id` the module may hold: its design's own units, and the units they replace, each looked
+// for in the module (holdsCode); both when both or neither are found.
+// Each answer once per module and kit: the exhaustive search asks again for every selection holding the machine.
+const lookCache = new WeakMap();
+function lookCandidates(kit, id, payload) {
+  const byKit = lookCache.get(payload) ?? lookCache.set(payload, new WeakMap()).get(payload);
+  const known = byKit.get(kit) ?? byKit.set(kit, new Map()).get(kit);
+  if (!known.has(id)) known.set(id, lookCandidatesOf(kit, id, payload));
+  return known.get(id);
+}
+function lookCandidatesOf(kit, id, payload) {
+  const units = (kit.graphicsObjects?.grayscale ?? []).filter(o => o.owner === id), names = new Set(units.map(o => o.name));
+  const colour = holdsCode(kit.objects.filter(o => names.has(o.name)), payload), grey = holdsCode(units, payload);
+  return colour === grey ? ['colorful', 'grayscale'] : [colour ? 'colorful' : 'grayscale'];
+}
+export function recoveryLooks(kit, selected, payload = null, mix = true) {
+  const owners = designOwners(kit, selected);
+  if (!owners.length) return {looks: [{}], unmixed: false};
+  const candidates = new Map(owners.map(id => [id, payload ? lookCandidates(kit, id, payload) : ['colorful', 'grayscale']]));
+  const fixed = owners.filter(id => candidates.get(id).length === 1), open = owners.filter(id => !fixed.includes(id));
+  const options = grey => ({graphics: 'colorful', graphicsOverrides: Object.fromEntries(owners.map(id =>
+    [id, fixed.includes(id) ? candidates.get(id)[0] : grey.includes(id) ? 'grayscale' : 'colorful']))});
+  const looks = [options([])];
+  if (open.length) looks.push(options(open));
+  const unmixed = open.length > (mix ? RECOVERABLE_LOOK_OWNERS : 1);
+  if (open.length > 1 && !unmixed)
+    for (let mask = 1; mask < 2 ** open.length - 1; mask++) looks.push(options(open.filter((_, i) => mask & 2 ** i)));
+  return {looks, unmixed};
+}
 // Machines built from the same source can share code, so one of them in a module
 // makes another look present when its largest code section lies within the
 // first's code. The selections to try for the machines that look present: all of
@@ -1887,9 +2074,10 @@ const presentMachines = (kit, payload) =>
 // RECOVERABLE_ALTERNATIVES selections in all.
 export const RECOVERABLE_ALTERNATIVES = 64;
 export function presentSelections(kit, present) {
-  const code = id => kit.objects.filter(o => o.owner === id);
-  const text = id => join(code(id).flatMap(o => o.sections.filter(s => s.group === 'text').map(s => s.data)));
-  const lookalikes = present.filter(id => present.some(other => other !== id && holdsCode(code(id), text(other))));
+  // In either look (machineLooks): a machine's code in one look may lie within another's in either.
+  const texts = id => machineLooks(kit, id).map(objects => join(objects.flatMap(o => o.sections.filter(s => s.group === 'text').map(s => s.data))));
+  const lookalikes = present.filter(id => present.some(other => other !== id &&
+    machineLooks(kit, id).some(objects => texts(other).some(text => holdsCode(objects, text)))));
   const selections = [present];
   // Each set of `count` lookalikes from index `from` on, joined to `dropped`.
   const drop = (count, from, dropped) => {
@@ -1951,7 +2139,17 @@ export function stepSettings(kit, extensionIds, settings = {}) {
   return carries ? {hot_code: chosenSettings(kit, {extensions: extensionIds}, settings).hot_code ?? 0} : {};
 }
 
+// A placement record proves the step ran. Without one, try the legacy off setting first.
+// hotCodeStep can leave a move out for safety after the linker has already reordered the audio code.
+// These are candidates only. Recovery must reproduce the entire original image.
+export function recoverySteps(kit, extensions, stepped) {
+  if (stepSettings(kit, extensions).hot_code === undefined) return stepped ? [] : [{}];
+  return stepped ? [{hot_code: 1}] : [{hot_code: 0}, {hot_code: 1}];
+}
+
 export async function recoverFirmware(kit, input, layout = null) {
+  // Whether a selection tried had more design machines than recoveryLooks mixes (only all and none tried).
+  let unmixed = false;
   const p = kit.profile;
   if (input.length === p.stock_bytes && await sha256(input) === p.stock_sha256) {
     readLdr(input);
@@ -2009,17 +2207,31 @@ export async function recoverFirmware(kit, input, layout = null) {
     const settings = imageSettings(kit, input);
     // No image site shows a unit capability's value (fast_helpers): each of its values is tried,
     // and the one that rebuilds the image is reported with the image's settings.
-    let found = null;
-    const rebuilds = async (selected, extensions) => {
-      // Nor a step capability's: hot_code is 1 when the step was undone above, else 0, wherever the kit offers it.
-      const steps = stepSettings(built, extensions).hot_code === undefined ? {} : {hot_code: stepped ? 1 : 0};
-      if (stepped && steps.hot_code === undefined) return false;
-      for (const units of carriedUnits(built, extensions).reduce((all, c) => all.flatMap(chosen =>
-        Object.keys(built.unitSources[c]).map(value => ({...chosen, [c]: Number(value)}))), [{}])) {
+    let found = null, look = null;
+    const rebuilds = async (selected, extensions, mix = true) => {
+      // Machine graphics (graphicsKit): where selected machines' grayscale designs carry their own display units, each
+      // mix of those machines in their designs and in grayscale (recoveryLooks).
+      const {looks, unmixed: some} = recoveryLooks(built, selected, payload, mix);
+      // Said only for the machines found in the module: the search of every selection tries none and all for any.
+      if (mix) unmixed ||= some;
+      for (const options of looks) {
+        if (await rebuildsAs(graphicsKit(built, options), selected, extensions)) {
+          look = options.graphicsOverrides ? Object.fromEntries((built.graphicsObjects?.grayscale ?? [])
+            .filter(o => selected.includes(o.owner)).map(o => [o.owner, options.graphicsOverrides[o.owner] ?? 'colorful'])) : null;
+          return true;
+        }
+      }
+      return false;
+    };
+    const rebuildsAs = async (built, selected, extensions) => {
+      const steps = recoverySteps(built, extensions, stepped);
+      const choices = carriedUnits(built, extensions).reduce((all, c) => all.flatMap(chosen =>
+        Object.keys(built.unitSources[c]).map(value => ({...chosen, [c]: Number(value)}))), [{}]);
+      for (const step of steps) for (const units of choices) {
         // A selection that does not fit is not this build, so the exhaustive search
         // below goes on; any other link or patch error is a real defect and reported.
         // The link takes the image's switch settings too (l2_loader at 1 links its units and records).
-        const chosen = {...settings, ...units, ...steps};
+        const chosen = {...settings, ...units, ...step};
         let linked;
         try { linked = linkKit(built, selected, layout, extensions, chosen); }
         catch (error) { if (error.capacity === true) continue; throw error; }
@@ -2034,6 +2246,9 @@ export async function recoverFirmware(kit, input, layout = null) {
       return false;
     };
     const withSettings = () => Object.keys(found).length ? {settings: found} : {};
+    // Where selected machines' grayscale designs have their own units, the look each was built in (graphics:
+    // {machine: 'colorful' or 'grayscale'}), so the next build gives the same OS.
+    const withGraphics = () => look ? {graphics: look} : {};
     // First the machines and extensions whose code the module holds, one link at
     // any kit size. Then every extension choice for a small collection, or the
     // present ones and none for a larger one, so links never grow exponentially.
@@ -2047,7 +2262,7 @@ export async function recoverFirmware(kit, input, layout = null) {
     for (const selected of present.length ? presentSelections(built, present) : []) {
       for (const extensions of tries) {
         try {
-          if (await rebuilds(selected, extensions)) return {stock, selected, extensions, ...memory, ...withSettings()};
+          if (await rebuilds(selected, extensions)) return {stock, selected, extensions, ...memory, ...withSettings(), ...withGraphics()};
         } catch {}  // a guess that cannot link is not this kit's build
       }
       // Yield between candidates, as the exhaustive search below does.
@@ -2060,23 +2275,50 @@ export async function recoverFirmware(kit, input, layout = null) {
       for (let mask = 1; mask < 2 ** kit.machines.length; mask++) {
         const selected = kit.machines.filter((_, i) => mask & 2 ** i).map(m => m.id);
         for (const extensions of choices) {
-          if (await rebuilds(selected, extensions)) return {stock, selected, extensions, ...memory, ...withSettings()};
+          if (await rebuilds(selected, extensions, false)) return {stock, selected, extensions, ...memory, ...withSettings(), ...withGraphics()};
         }
         await new Promise(resolve => setTimeout(resolve, 0));
       }
     }
   }
   // Another open-xy OS: an earlier release, other machines or another build.
-  // Its stock OS is verified above; its machines and extensions are chosen again.
-  return {stock, selected: null, earlier: true, ...memory};
+  // Its stock OS is verified above; its machines and extensions are chosen again. Where a selection tried had more
+  // grayscale design machines than are mixed (recoveryLooks), it may be this kit's with their looks mixed: said so
+  // (looksUnmatched), as the builder cannot tell.
+  return {stock, selected: null, earlier: true, ...memory, ...(unmixed ? {looksUnmatched: true} : {})};
+}
+
+// The sealed record and the package must agree with the machine's declared role.
+function checkMachineRole(machine) {
+  check(machine.features === undefined || Array.isArray(machine.features), 'Invalid machine features');
+  const services = new Set(machine.features);
+  const policy = KIND_ORDER.includes(machine.role) && MACHINE_ROLES[machine.role];
+  check(policy && policy.kind === machine.kind &&
+    policy.required.every(key => services.has(key)) &&
+    [...services].every(key => policy.services.includes(key)) &&
+    (policy.presets === 'aux') === (machine.catalog === '') &&
+    (policy.presets === 'aux' || !Object.hasOwn(machine, 'auxPresets')) &&
+    (policy.presets === 'instrument' ||
+      (!Object.hasOwn(machine, 'presets') && !Object.keys(machine.presetDefaults ?? {}).length)),
+    'Machine role conflicts with its declared services or presets');
+  return policy;
+}
+
+function presetKind(machine) {
+  if (Object.hasOwn(machine, 'role')) return checkMachineRole(machine).presets;
+  // SDK 1 uses an empty catalog entry for an Aux synth.
+  if (machine.catalog === '') return 'aux';
+  check(!machine.features?.includes('auxTrack') && KIND_ORDER.includes(machine.kind), 'Invalid preset instrument');
+  return MACHINE_ROLES[machine.kind].presets;
+}
+
+function instrumentPresetPath(machine) {
+  check(/^[a-z][a-z0-9_]{0,14}$/.test(machine.id), 'Invalid preset instrument');
+  return `content/presets/${machine.id}/default.json`;
 }
 
 export function presetPath(machine) {
-  // An aux machine (no catalog entry) is never an instrument, so it has no instrument presets.
-  if (machine.kind === 'effect' || machine.kind === 'player' || machine.catalog === '') return null;
-  check(['synth', 'drum', 'sample'].includes(machine.kind) && /^[a-z][a-z0-9_]{0,14}$/.test(machine.id),
-    'Invalid preset instrument');
-  return `content/presets/${machine.id}/default.json`;
+  return presetKind(machine) === 'instrument' ? instrumentPresetPath(machine) : null;
 }
 
 // A synthesis kit's 24 sample-free pad records (SDK 1.21), as tooling.machines checks them.
@@ -2099,19 +2341,25 @@ function drumPresetRegions(regions) {
 const MACHINE_PRESETS = 64;
 export function presetFiles(machine) {
   // An aux machine's presets: the files the kit generated (tooling.adapters.aux_preset_files).
-  if (machine.catalog === '') {
+  const kind = presetKind(machine);
+  if (kind === 'aux') {
     const files = {};
+    check(/^[a-z][a-z0-9_]{0,14}$/.test(machine.id), 'Invalid aux preset owner');
     for (const [path, text] of Object.entries(machine.auxPresets ?? {})) {
       // The machine's own presets, and the init of a stock role it can replace (tooling.adapters.AUX_ROLES).
-      const type = JSON.parse(text).type, folder = type === machine.id ? machine.id : ['cv'].includes(type) ? type : null;
-      check(folder !== null && new RegExp(`^content/aux_presets/${folder}/[a-z0-9][a-z0-9 _-]{0,14}\\.json$`).test(path),
+      const preset = JSON.parse(text), type = preset?.type;
+      const folder = type === machine.id ? machine.id : type === 'cv' ? type : null;
+      check(preset?.platform === 'OP-XY' && preset.version === 1 && folder !== null &&
+        (preset.params === undefined || Array.isArray(preset.params) && preset.params.length === 8 &&
+          preset.params.every(n => Number.isInteger(n) && n >= 0 && n <= 32767)) &&
+        new RegExp(`^content/aux_presets/${folder}/[a-z0-9][a-z0-9 _-]{0,14}\\.json$`).test(path),
         'Invalid aux preset: ' + path);
-      files[path] = JSON.parse(text);
+      files[path] = preset;
     }
     return files;
   }
-  const path = presetPath(machine);
-  if (!path) return {};
+  if (kind !== 'instrument') return {};
+  const path = instrumentPresetPath(machine);
   const presets = machine.presets ?? {};
   const files = Object.hasOwn(presets, 'default') ? {} : {[path]: defaultPreset(machine)};
   check(presets && typeof presets === 'object' && !Array.isArray(presets) && Object.keys(presets).length <= MACHINE_PRESETS,
@@ -2169,7 +2417,8 @@ function checkPresetDefaults(value) {
 // against it.
 export const KIT_JSON_KEYS = Object.freeze(['format', 'version', 'profile', 'profileSource', 'definitions', 'fixed', 'linked',
   'machines', 'extensions', 'objects', 'notices', 'stockCatalog', 'screenTemplate', 'serviceFallbacks', 'unitSources',
-  'sdk', 'build', 'reserved', 'bundles', 'hotCode', 'tailClaims', 'switches', 'l2', 'switchUnits', 'layoutObjects']);
+  'sdk', 'build', 'reserved', 'bundles', 'hotCode', 'tailClaims', 'switches', 'l2', 'switchUnits', 'layoutObjects',
+  'graphicsObjects']);
 
 // A drum kit's preview (the kit's `preview.kit`): its 24 keys, canonical 53..76, each
 // with its own model and eight controls, which the device stores as 0..127 and plays

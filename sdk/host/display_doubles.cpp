@@ -1,0 +1,30 @@
+// Defaults for machine tests. A test may still supply any of the legacy C hooks itself.
+#include <opxy/testing/Doubles.hpp>
+using namespace opxy;
+extern "C" {
+#ifndef OPXY_PROVIDES_opxy_sample_overview
+const draw::SampleOverview* opxy_sample_overview()
+{
+    return &testing::displayState().sample;
+}
+#endif
+#ifndef OPXY_PROVIDES_opxy_synth_shift
+const draw::ShiftRow* opxy_synth_shift(u32 track)
+{
+    static const draw::ShiftRow empty{};
+    return track < control::all_tracks ? &testing::displayState().shifts[track] : &empty;
+}
+#endif
+#ifndef OPXY_PROVIDES_sdk_control_copies
+u32 sdk_control_copies(u32 track)
+{
+    return track < control::all_tracks ? testing::displayState().copies[track] : 0;
+}
+#endif
+#ifndef OPXY_PROVIDES_sdk_control_display
+i32 sdk_control_display(u32 index)
+{
+    return index < control::display_words ? testing::displayState().words[index] : 0;
+}
+#endif
+}

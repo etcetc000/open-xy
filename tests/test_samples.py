@@ -70,7 +70,7 @@ class Generation(unittest.TestCase):
     def test_analysis_budgets_share_one_allowance_on_the_device(self):
         # The cache holds every machine's analyses within one allowance (fixtures/sample_cache.cpp
         # exercises it), so a collection's budgets may add up to more than the device will hold.
-        cache = (ROOT / 'sdk/platform/opxy-1.2.1/sample_cache.cpp').read_text(encoding='utf-8')
+        cache = (ROOT / 'sdk/platform/opxy-1.2.1/sample/SampleCache.cpp').read_text(encoding='utf-8')
         self.assertEqual(ANALYSIS_HEAP_LIMIT, 2 * 1024 * 1024)
         self.assertIn('constexpr u32 kAllowanceBytes = 2u * 1024u * 1024u;', cache)
         with tempfile.TemporaryDirectory() as temporary:

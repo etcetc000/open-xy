@@ -1,0 +1,18 @@
+[
+  {"name": "Track1", "value": 0, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#track-control", "description": "Instrument track 1.", "since": "1.2.1", "group": "instrument"},
+  {"name": "Track2", "value": 1, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#track-control", "description": "Instrument track 2.", "since": "1.2.1", "group": "instrument"},
+  {"name": "Track3", "value": 2, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#track-control", "description": "Instrument track 3.", "since": "1.2.1", "group": "instrument"},
+  {"name": "Track4", "value": 3, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#track-control", "description": "Instrument track 4.", "since": "1.2.1", "group": "instrument"},
+  {"name": "Track5", "value": 4, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#track-control", "description": "Instrument track 5.", "since": "1.2.1", "group": "instrument"},
+  {"name": "Track6", "value": 5, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#track-control", "description": "Instrument track 6.", "since": "1.2.1", "group": "instrument"},
+  {"name": "Track7", "value": 6, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#track-control", "description": "Instrument track 7.", "since": "1.2.1", "group": "instrument"},
+  {"name": "Track8", "value": 7, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#track-control", "description": "Instrument track 8.", "since": "1.2.1", "group": "instrument"},
+  {"name": "Brain", "value": 8, "confidence": "observed", "provenance": "docs/abi-1.2.1.md#aux-tracks", "description": "Brain auxiliary track.", "since": "1.2.1", "group": "aux", "takeover": false},
+  {"name": "PunchInFx", "value": 9, "confidence": "observed", "provenance": "docs/abi-1.2.1.md#aux-tracks", "description": "Punch-in FX auxiliary track.", "since": "1.2.1", "group": "aux", "takeover": false},
+  {"name": "ExternalMidi", "value": 10, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#aux-brain", "description": "External MIDI auxiliary track.", "since": "1.2.1", "group": "aux", "takeover": false},
+  {"name": "ExternalCv", "value": 11, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#aux-brain", "description": "External CV auxiliary track.", "since": "1.2.1", "group": "aux", "takeover": true},
+  {"name": "ExternalAudio", "value": 12, "confidence": "observed", "provenance": "docs/abi-1.2.1.md#aux-tracks", "description": "External audio auxiliary track.", "since": "1.2.1", "group": "aux", "takeover": false},
+  {"name": "Tape", "value": 13, "confidence": "observed", "provenance": "docs/abi-1.2.1.md#aux-tracks", "description": "Tape auxiliary track.", "since": "1.2.1", "group": "aux", "takeover": false},
+  {"name": "FxI", "value": 14, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#aux-tracks", "description": "FX I auxiliary track.", "since": "1.2.1", "group": "aux", "takeover": false},
+  {"name": "FxII", "value": 15, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#aux-tracks", "description": "FX II auxiliary track.", "since": "1.2.1", "group": "aux", "takeover": false}
+]

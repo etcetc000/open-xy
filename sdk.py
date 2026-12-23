@@ -3,6 +3,8 @@
 import sys
 
 COMMANDS = '''Commands:
+  definition  Upgrade definition.json or generate an editor header: python sdk.py definition --help
+  migrate     Upgrade a definition and preview mechanical C++ edits: python sdk.py migrate --machine <folder> --dry-run
   profile   Hardware machine measurements: python sdk.py profile --help
   check     Contributor checks: python sdk.py check [--help]
   preview   Browser audition build: python sdk.py preview --machine ../mymachine --out local/preview-001
@@ -18,11 +20,15 @@ COMMANDS = '''Commands:
   settings  Settings extensions on an existing OS image: python sdk.py settings show --image os.ldr | apply --image os.ldr --extension ../mysettings [--set release_floor=-40] --out <dir>
   toolchain Install the pinned Blackfin tools: python sdk.py toolchain fetch
   device    Copy a build to a connected OP-XY (Windows, macOS, Linux): python sdk.py device push <build>/candidate | list | pull
+  docs      SDK reference with Doxygen: python sdk.py docs [--internal] [--strict]
   doctor    Check tools: python sdk.py doctor --preview | --toolchain [<dir>]
 Preview server: python tools/serve_harness.py --preview local/preview-001'''
 
 if __name__ == '__main__':
     command, argv = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else (None, [])
+    if command in ('migrate', 'definition'):
+        from tooling.migrate import main
+        raise SystemExit(main(command, argv))
     if command in ('compile', 'build', 'verify'):
         from tooling.native import main
         raise SystemExit(main(argv, command))
@@ -58,6 +64,9 @@ if __name__ == '__main__':
         raise SystemExit(main(argv))
     if command == 'device':
         from tooling.device import main
+        raise SystemExit(main(argv))
+    if command == 'docs':
+        from tooling.docs import main
         raise SystemExit(main(argv))
     if command == 'check':
         from tooling.checks import main

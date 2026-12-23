@@ -31,6 +31,16 @@ export function createGraphicsConfiguration() {
       }
       return changed;
     },
+    // The looks a recovered OS was built in (recoverFirmware's graphics, {machine ID: mode}) for the machines whose
+    // grayscale design has its own units (grayscaleCode): each of those is set to its mode, so the next build is that
+    // OS. Every other choice stays as it is, the switch for all machines included. Returns whether a choice changed.
+    recovered(machines, looks) {
+      if (!looks || typeof looks !== 'object') return false;
+      let changed = false;
+      for (const machine of machines.filter(machine => machine.grayscaleCode === true && Object.hasOwn(looks, machine.id)))
+        if (modeFor(machine) !== looks[machine.id]) changed = this.setMachine(machine, looks[machine.id]) || changed;
+      return changed;
+    },
     settings(machines) {
       const overrides = Object.fromEntries(machines.filter(machine => machine.artwork && Object.hasOwn(graphicsOverrides, machine.id))
         .map(machine => [machine.id, graphicsOverrides[machine.id]]));

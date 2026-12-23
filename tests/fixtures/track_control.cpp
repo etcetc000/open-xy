@@ -4,7 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
-#include <track_control.cpp>
+#include <TrackControl.cpp>
 
 namespace {
 using opxy::i32;
@@ -17,7 +17,7 @@ const u32 kBlocks = 0x90000000, kBlockBytes = 0x10000;
 u32 bases[control::tracks][control::track_parameters];
 u32 second_bases[control::tracks][control::track_parameters], pattern[16];
 u32 engines[16], ticks, writes, resets, runs, sets;
-// The machine holding each aux track (aux_tracks.cpp), and its ticks.
+// The machine holding each aux track (AuxTracks.cpp), and its ticks.
 u32 aux_engines[16], aux_ticks;
 i32 seen;  // the value of track 0, parameter 1 the machine was given
 u32 seen_elapsed, seen_bpm, seen_ticks, seen_playing, seen_key, seen_muted;
@@ -216,13 +216,13 @@ void tick(u32 expected_writes, const char* message) {
 }
 }
 
-// The hidden-pages check (synth_controls.cpp) runs once per GUI tick.
+// The hidden-pages check (SynthControls.cpp) runs once per GUI tick.
 void (*sdk_control_activity)(opxy::u32, opxy::u32, opxy::u32, bool) = nullptr;
 void sdk_synth_pages() { ++page_checks; }
 u32 page_key;
 void sdk_synth_queue_page_key(u32, u32 key) { page_key = key; }
 u32 sdk_synth_page_key(u32 track) { return track == 2 ? page_key : 0; }
-// The turn hooks' pointer (synth_controls.cpp), which the GUI tick fills in.
+// The turn hooks' pointer (SynthControls.cpp), which the GUI tick fills in.
 bool (*sdk_control_turn)(u32, u32, const i32*) = nullptr;
 opxy::u32 sdk_benchmark_cycles() { return cycles; }
 // The aux service's entry points, which its startup fills in on the device.

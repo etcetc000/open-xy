@@ -1,0 +1,5 @@
+// The idle cut's question (IdleCut.cpp): whether the voice may go.
+static int @PREFIX@_settled(void* self) {
+    const Slot* slot = held(static_cast<Handle*>(self));
+    return slot && !slot->next && slot->idle;
+}

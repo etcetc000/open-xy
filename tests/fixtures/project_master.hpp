@@ -1,6 +1,6 @@
 // A passthrough owner for exercising project persistence; no contributor DSP.
 #pragma once
-#include <master_filter_state.cpp>
+#include <MasterFilterState.cpp>
 namespace opxy { namespace platform { namespace master_processor {
 bool test_master, test_second, test_reverse;
 u32 test_parameter_count=1;

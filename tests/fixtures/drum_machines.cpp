@@ -1,5 +1,5 @@
 #include <cstdlib>
-#include "drum_machines.hpp"
+#include "DrumMachines.hpp"
 
 namespace {
 int state = 1;

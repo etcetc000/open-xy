@@ -49,7 +49,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: local/catalog
-          key: catalog-${{ runner.os }}-${{ hashFiles('catalog/*.json') }}
+          key: catalog-${{ runner.os }}-${{ hashFiles('catalog/**/*.json') }}
           restore-keys: catalog-${{ runner.os }}-
       - name: A machine or extension submission changes only the catalog
         # Machines and extensions live in their own repositories: a pull request from a
@@ -59,10 +59,10 @@ jobs:
           BASE: ${{ github.base_ref }}
         shell: bash
         run: |
-          changed=$(git diff --name-only "origin/$BASE...HEAD")
-          catalogs='catalog/(machines|extensions)\.json'
+          changed=$(git diff --no-renames --name-only "origin/$BASE...HEAD")
+          catalogs='catalog/(machines|extensions)/[a-z0-9_]+\.json'
           if grep -qxE "$catalogs" <<<"$changed" && grep -vqxE "$catalogs" <<<"$changed"; then
-            echo "::error::A submission changes only catalog/machines.json or catalog/extensions.json. Changed: $(echo $changed)"
+            echo "::error::A submission changes only JSON entries in catalog/machines/ or catalog/extensions/. Changed: $(echo $changed)"
             echo "Keep the machine or extension in its own repository; open SDK changes as a separate pull request."
             exit 1
           fi
@@ -87,7 +87,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: local/catalog
-          key: catalog-${{ runner.os }}-${{ hashFiles('catalog/*.json') }}
+          key: catalog-${{ runner.os }}-${{ hashFiles('catalog/**/*.json') }}
         continue-on-error: true  # the same catalog already saved by another run
       - name: Check the machines
         env:
@@ -97,7 +97,7 @@ jobs:
         # others passed against this same SDK. Any other change tests every entry.
         run: |
           changed=()
-          if [ "$PULL_REQUEST" = true ] && ! git diff --name-only HEAD^1 HEAD | grep -vqxE 'catalog/(machines|extensions)\.json'; then
+          if [ "$PULL_REQUEST" = true ] && ! git diff --no-renames --name-only HEAD^1 HEAD | grep -vqxE 'catalog/(machines|extensions)/[a-z0-9_]+\.json'; then
             changed=(--changed-from HEAD^1)
           fi
           python sdk.py catalog test --cxx clang++ --host-cxx g++ --jobs 4 --no-cpu "${changed[@]}"
@@ -126,7 +126,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: local/catalog
-          key: catalog-${{ runner.os }}-${{ hashFiles('catalog/*.json') }}
+          key: catalog-${{ runner.os }}-${{ hashFiles('catalog/**/*.json') }}
           restore-keys: catalog-${{ runner.os }}-
       - name: Fetch the pinned machines
         run: python sdk.py catalog fetch --prune
@@ -134,7 +134,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: local/catalog
-          key: catalog-${{ runner.os }}-${{ hashFiles('catalog/*.json') }}
+          key: catalog-${{ runner.os }}-${{ hashFiles('catalog/**/*.json') }}
         continue-on-error: true  # the same catalog already saved by another run
       - name: Firmware compile with every bundled and published machine
         run: python sdk.py compile --collection local/catalog/collection.json --out ${{ runner.temp }}/module

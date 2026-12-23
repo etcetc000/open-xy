@@ -276,7 +276,7 @@ const attributes = new Set(['id', 'd', 'x', 'y', 'width', 'height', 'cx', 'cy', 
 
 const escape = text => String(text).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 // The device page's four-control header, as the SDK screen template draws it
-// (sdk/platform/opxy-1.2.1/screen.svg): a stepped grey bar 20 px tall with each
+// (sdk/platform/opxy-1.2.1/display/screen.svg): a stepped grey bar 20 px tall with each
 // position's title above its value, light text on the dark half and dark text
 // on the light half. Browser fonts stand in for the device's.
 export function headerSvg(titles, values) {
@@ -290,7 +290,7 @@ export function headerSvg(titles, values) {
   return `<g data-opxy-header="" font-family="sans-serif">${bar}${text}</g>`;
 }
 
-// A glyph outline (docs/glyph-atlas.md): absolute M, L, C and Z only, at
+// A glyph outline (docs/machines/glyph-atlas.md): absolute M, L, C and Z only, at
 // most 16 commands, as tooling.native.glyph_commands accepts.
 function glyphCommands(data) {
   const token = /[MLCZ]|[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)/g;
@@ -511,7 +511,7 @@ export class SvgDisplay {
     }
     this.header = [0, 1, 2, 3].map(i => this.text(frame, this.headerAt + 2 * i, 8));
   }
-  // An extended frame, as extended_drawing.hpp applies it on the device.
+  // An extended frame, as ExtendedDrawing.hpp applies it on the device.
   applyExtended(frame) {
     const q10 = word => String(word / 1024);
     if (this.counted) {
