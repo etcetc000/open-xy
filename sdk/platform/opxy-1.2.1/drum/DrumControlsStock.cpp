@@ -573,7 +573,11 @@ static bool owns_pad_press(u32 id, u32 knob, bool shifted) {
 namespace {
 /// State for plain single-pad clicks. Never retain a pointer into the project.
 struct PadClicks {
-    u32 track, engine, key, down, cancelled; ///< Identity and masks from the previous frame.
+    u32 track; ///< Selected track.
+    u32 engine; ///< Active sample machine.
+    u32 key; ///< Pad under edit.
+    u32 down; ///< Held switches at the previous frame.
+    u32 cancelled; ///< Clicks suppressed by other gestures.
     bool active; ///< A first frame establishes the initial held state.
 };
 /// Single GUI owner.
