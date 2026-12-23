@@ -4,6 +4,7 @@
 // master bus, the B3 receiver and the mixer's hooks handed to the extension's player, and the
 // services it uses on this board, each a stock call or global of OS 1.2.1.
 #include <opxy/sample_studio.hpp>
+#include <opxy/extension/Worker.hpp>
 #include "Stock.hpp"
 
 /// Local name for `__INT32_TYPE__` in sample library playback on the audio board.
@@ -54,8 +55,6 @@ const u32 kFirstId = 146, kChannels = 15;
 // The send effects' input buses this block (FX I's C, FX II's I), interleaved stereo Q31.
 /// 84caa140, 84caa340 (Stock.hpp).
 i32* const kFxBuses[2] = {stock_fx1_bus, stock_fx2_bus};
-/// The sample pool stock loads samples into (mutex, then the dlmalloc mspace).
-const u32 kSamplePool = 0x08039edc;
 // Stock's sample cache on this board: the manager (its lock at +4), the map and a node's fields.
 /// Stock sample cache manager, with its lock at offset 4.
 OPXY_STOCK_AT(kSampleManager, 84048894);
@@ -69,20 +68,9 @@ const studio::Player* player() { return sdk_sample_studio_player(); }
 }  // namespace
 
 namespace opxy { namespace studio {
-void* pool_allocate(u32 bytes) {
-    const u32 mutex = word(kSamplePool), space = word(kSamplePool + 4);
-    stock<void(u32, i32)>(OPXY_STOCK(8c03e6f4))(mutex, -1);
-    void* p = stock<void*(u32, u32)>(OPXY_STOCK(8c048788))(space, bytes);
-    stock<void(u32, u32, u32, u32)>(OPXY_STOCK(8c03e9c8))(mutex, 0, 0, 0);
-    return p;
-}
-void pool_free(void* block) {
-    const u32 mutex = word(kSamplePool), space = word(kSamplePool + 4);
-    stock<void(u32, i32)>(OPXY_STOCK(8c03e6f4))(mutex, -1);
-    stock<void(u32, void*)>(OPXY_STOCK(8c048a26))(space, block);
-    stock<void(u32, u32, u32, u32)>(OPXY_STOCK(8c03e9c8))(mutex, 0, 0, 0);
-}
-u32 pool_in_use() { return stock<u32()>(OPXY_STOCK(8d509608))(); }
+void* pool_allocate(u32 bytes) { return worker::poolAllocate(bytes); }
+void pool_free(void* block) { worker::poolFree(block); }
+u32 pool_in_use() { return worker::poolInUse(); }
 // A cached sample held while it plays, counted as stock counts a voice's hold.
 const void* pin(u32 key) {
     const u32 lock = word(kSampleManager) + 4;

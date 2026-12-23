@@ -4,6 +4,7 @@
 // library controller's and browser screen's entry branches (sample_studio_hooks.s) handed to the
 // extension's editor, and the services it uses, each a stock call or global of OS 1.2.1.
 #include <opxy/sample_studio.hpp>
+#include <opxy/extension/Worker.hpp>
 #include <opxy/sample_engine.hpp>
 #include "Barrier.hpp"
 #include "DrumMachines.hpp"
@@ -96,7 +97,7 @@ u32 now_ms() {
     stock<void(u32*)>(OPXY_STOCK(8d5be3a0))(time);
     return time[0] / 1000u + time[1] * 4294967u;
 }
-void barrier() { opxy::platform::barrier(); }
+void barrier() { worker::barrier(); }
 u32 cycles() {
     u32 c;
     __asm__ volatile("%0 = CYCLES;" : "=d"(c));
@@ -111,26 +112,15 @@ void log_audio(u32 line, const char* format, i32 a, i32 b, i32 c, i32 d, i32 e, 
     stock<void(u32, const char*, u32, const char*, ...)>(OPXY_STOCK(8c042efc))(3, "sample_studio/player.cpp", line, format, a, b,
                                                                      c, d, e, f);
 }
-void post(void (*job)(u32), void (*done)(u32), u32 arg) {
-    stock<void(u32, u32, void (*)(u32), void (*)(u32))>(OPXY_STOCK(8d4dd728))(arg, 0, job, done);
-}
-File* file_open(const char* path, const char* mode) { return stock<File*(const char*, const char*)>(OPXY_STOCK(8fed0348))(path, mode); }
-u32 file_read(void* to, u32 size, u32 count, File* file) {
-    return stock<u32(void*, u32, u32, File*)>(OPXY_STOCK(8fed05bc))(to, size, count, file);
-}
-u32 file_write(const void* from, u32 size, u32 count, File* file) {
-    return stock<u32(const void*, u32, u32, File*)>(OPXY_STOCK(8fed0780))(from, size, count, file);
-}
-void file_close(File* file) { stock<int(File*)>(OPXY_STOCK(8fed00ae))(file); }
-bool rename_file(const char* from, const char* to) { return stock<u32(const char*, const char*)>(OPXY_STOCK(8c040bd8))(from, to) != 0; }
+void post(void (*job)(u32), void (*done)(u32), u32 arg) { worker::post(job, done, arg); }
+File* file_open(const char* path, const char* mode) { return worker::fileOpen(path, mode); }
+u32 file_read(void* to, u32 size, u32 count, File* file) { return worker::fileRead(to, size, count, file); }
+u32 file_write(const void* from, u32 size, u32 count, File* file) { return worker::fileWrite(from, size, count, file); }
+void file_close(File* file) { worker::fileClose(file); }
+bool rename_file(const char* from, const char* to) { return worker::renameFile(from, to); }
 bool remove_file(const char* path) { return opxy::platform::delete_file(path); }
-void make_folder(const char* path) { stock<i32(const char*, u32)>(OPXY_STOCK(8c0bd5bc))(path, 0); }
-bool file_exists(const char* path) {
-    File* file = file_open(path, "rb");
-    if (!file) return false;
-    file_close(file);
-    return true;
-}
+void make_folder(const char* path) { worker::makeFolder(path); }
+bool file_exists(const char* path) { return worker::fileExists(path); }
 
 // ---------------------------------------------------------------- main board
 void* allocate(u32 bytes) {

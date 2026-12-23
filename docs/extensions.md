@@ -484,6 +484,20 @@ of one to four per-key parameters, with step locks, and processes each hit's
 voice through the SDK's `drumline_page` capability. One extension per build owns
 it; the builder offers it like a claim.
 
+## Shared worker services
+
+Live input and Sample Studio extensions can include `<opxy/extension/Worker.hpp>`.
+Use `opxy::worker::post(job, done, argument)` to schedule a bounded job.
+Pass a null completion handler when the posting role polls for completion.
+Keep the arguments and buffers valid until the worker finishes. A timeout
+does not cancel a job. Do not reuse a buffer while a job can still access it.
+
+Use file operations only on a worker. Check open results and transfer counts.
+Close each handle before the job ends. Use the sample pool only on the audio
+processor's worker. Leave space for other sample users. Handle allocation
+failure even when the usage estimate indicates enough free space.
+Never perform these operations in the audio callback.
+
 ## Sample Studio
 
 A [Sample Studio extension](extensions/sample-studio.md) puts an editor in stock's sample

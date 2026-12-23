@@ -157,6 +157,66 @@ class Runtime(unittest.TestCase):
             generate_extension(folder, probe)
         self.run_fixture('extension_stock', prepare)
 
+    def test_shared_worker(self):
+        from tooling.native.units import sdk_plan
+        for services, count in [((), 0), (('live_input',), 1), (('sample_studio',), 1),
+                                (('live_input', 'sample_studio'), 1)]:
+            self.assertEqual([s for _, _, s in sdk_plan(services, [], [])].count('extension_worker'), count)
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            map_stock(folder)
+            for unit in ('FileDelete.hpp', 'ExtensionWorker.cpp'):
+                copy_unit(folder, unit)
+            source = folder / 'worker.cpp'
+            source.write_text(r'''
+#include "ExtensionWorker.cpp"
+using namespace opxy;
+namespace {
+u32 mutex = 3, pool = 9, locks, block, closes, jobs;
+bool bad;
+void lock(u32 m, i32 wait) { bad |= m != mutex || wait != -1 || locks; ++locks; }
+void unlock(u32 m, u32, u32, u32) { bad |= m != mutex || locks != 1; --locks; }
+void* allocate(u32 h, u32 bytes) {
+    bad |= h != pool || locks != 1;
+    return bytes == 4 ? &block : nullptr;
+}
+void release(u32 h, void* p) { bad |= locks != 1 || h != pool || p != &block; }
+void* openFile(const char* path, const char* mode) {
+    bad |= mode[0] != 'r';
+    return *path ? &block : nullptr;
+}
+int closeFile(void* p) { bad |= p != &block; ++closes; return 0; }
+void post(u32 arg, u32 reserved, void (*job)(u32), void (*done)(u32)) {
+    bad |= reserved != 0 || done != nullptr;
+    job(arg);
+}
+}
+platform::Address platform::host_stock_address(Address address) {
+    switch (address) {
+    case 0x08039edc: return reinterpret_cast<Address>(&mutex);
+    case 0x08039ee0: return reinterpret_cast<Address>(&pool);
+    case 0x8c03e6f4: return reinterpret_cast<Address>(&lock);
+    case 0x8c03e9c8: return reinterpret_cast<Address>(&unlock);
+    case 0x8c048788: return reinterpret_cast<Address>(&allocate);
+    case 0x8c048a26: return reinterpret_cast<Address>(&release);
+    case 0x8fed0348: return reinterpret_cast<Address>(&openFile);
+    case 0x8fed00ae: return reinterpret_cast<Address>(&closeFile);
+    case 0x8d4dd728: return reinterpret_cast<Address>(&post);
+    default: bad = true; return 0;
+    }
+}
+int main() {
+    worker::post([](u32 n) { jobs += n; }, nullptr, 7);
+    if (jobs != 7 || worker::poolAllocate(5) || locks) return 1;
+    void* ptr = worker::poolAllocate(4);
+    if (!ptr || locks) return 2;
+    worker::poolFree(ptr);
+    if (locks || !worker::fileExists("probe") || worker::fileExists("") || closes != 1) return 3;
+    return bad ? 4 : 0;
+}
+''', encoding='utf-8')
+            build_and_run(self, source, folder)
+
     def test_live_input_shift_controls_publish_complete_choices_to_audio(self):
         def prepare(folder):
             map_stock(folder)
