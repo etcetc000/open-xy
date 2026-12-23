@@ -49,12 +49,16 @@ const char* saving;
 unsigned save_result;
 void* open_file(const char* path, const char* mode) { return std::fopen(path, mode); }
 opxy::u32 read_file(void* data, opxy::u32 size, opxy::u32 count, void* file) {
+    if (std::getenv("PROJECT_SHORT") && std::ftell(static_cast<std::FILE*>(file)) > 0) return 0;
     return static_cast<opxy::u32>(std::fread(data, size, count, static_cast<std::FILE*>(file)));
 }
 opxy::u32 write_file(const void* data, opxy::u32 size, opxy::u32 count, void* file) {
     return static_cast<opxy::u32>(std::fwrite(data, size, count, static_cast<std::FILE*>(file)));
 }
-int close_file(void* file) { return std::fclose(static_cast<std::FILE*>(file)); }
+int close_file(void* file) {
+    const int status = std::fclose(static_cast<std::FILE*>(file));
+    return std::getenv("PROJECT_CLOSE_FAIL") ? -1 : status;
+}
 opxy::u32 stock_save(void*, const char* path) {
     if (!save_result) return 0;
     std::FILE* file = std::fopen(path, "wb");
@@ -169,6 +173,8 @@ int main(int argc, char** argv) {
     if (argc == 3 || master) {
         if (sdk_project_save(nullptr, saving) != save_result || events != (save_result ? 1u : 0u)) return 1;
         if (events && (!observed.saved || observed.path != saving)) return 1;
+        if (std::getenv("PROJECT_SHORT") || std::getenv("PROJECT_CLOSE_FAIL"))
+            return events == 1 && !observed.measured && !observed.bytes && !observed.crc ? 0 : 1;
         if (events && std::string(saving).find("song.xy") != std::string::npos &&
             (!observed.measured || observed.bytes != 5000 || observed.crc != 3057776072u)) return 1;
         return 0;

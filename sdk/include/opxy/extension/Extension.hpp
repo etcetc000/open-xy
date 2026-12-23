@@ -186,7 +186,12 @@ struct ProjectFile {
     bool measured; ///< Whether the SDK obtained a project fingerprint.
     u32 bytes; ///< File length when measured.
     u32 crc; ///< Project CRC-32 when measured.
+    u32 token = 0; ///< Opaque project buffer identity. Valid only for this operation and its pending switch.
 };
+
+/// @brief Query the current project buffer on the GUI processor.
+/// @return Opaque token for equality checks only. Buffers can be reused.
+u32 activeProjectToken();
 
 /// Observe successful file operations. Deserialization precedes project activation.
 using OnProjectFile = void (*)(const ProjectFile&);

@@ -31,10 +31,20 @@
 // loaded project holds that a valid, matching section did not give values for.
 #include "ProjectCompanion.hpp"
 #include <opxy/extension/Extension.hpp>
+#if !defined(__bfin__)
+#include <cstdio>
+#endif
 #include "MachineRecord.hpp"
 #include "Stock.hpp"
 #include "MasterProcessor.hpp"
 namespace master_processor = opxy::platform::master_processor;
+
+/// @brief Read the active buffer identity after stock changes projects.
+/// @return Opaque token. Compare it only for equality.
+opxy::u32 opxy::extensions::activeProjectToken() {
+    using namespace opxy::platform;
+    return stock<opxy::u32()>(OPXY_STOCK(8d584210))();
+}
 
 /// Local name for `__UINT32_TYPE__` in project companion serialization.
 using opxy::u32;
@@ -156,7 +166,21 @@ u32 file_write(const void* data, u32 size, u32 count, File* file) {
 }
 /// @brief Release the file handle after the last operation.
 /// @param file Live file used by project companion serialization.
-void file_close(File* file) { stock<int(File*)>(OPXY_STOCK(8fed00ae))(file); }
+/// @return True on successful close.
+bool file_close(File* file) { return stock<int(File*)>(OPXY_STOCK(8fed00ae))(file) == 0; }
+/// @brief Distinguish a complete file from a short transfer caused by a card error.
+/// @param file Open input stream after the final read.
+/// @return True only at EOF with no read error.
+bool completeRead(File* file) {
+#if defined(__bfin__)
+    // The 1.2.1 stream refill sets bit 8 on EOF and bit 9 on a failed read.
+    const auto flags = *static_cast<const volatile opxy::u16*>(file);
+    return (flags & 0x300u) == 0x100u;
+#else
+    auto* stream = static_cast<std::FILE*>(file);
+    return std::feof(stream) && !std::ferror(stream);
+#endif
+}
 /// @brief Save the current record for project companion serialization.
 /// @param project Current project binding, invalidated on project change.
 /// @param path Storage path valid for this operation.
@@ -232,8 +256,10 @@ bool measure(const char* path, unsigned char* buffer, u32& bytes, u32& crc) {
         crc = crc32(crc, buffer, count);
         bytes += count;
     }
-    file_close(file);
-    return true;
+    const bool complete = completeRead(file);
+    if (file_close(file) && complete) return true;
+    bytes = crc = 0;
+    return false;
 }
 
 // song.xy -> song.oxy; false for any other name.
@@ -1724,7 +1750,8 @@ u32 sdk_project_save(void* project, const char* path) {
         if (takes_part) notice = kOtherPlayersLost;
     }
     if (saved && path) {
-        const opxy::extensions::ProjectFile event{path, true, measured, bytes, crc};
+        const opxy::extensions::ProjectFile event{path, true, measured, bytes, crc,
+            static_cast<u32>(reinterpret_cast<opxy::platform::Address>(project))};
         sdk_project_observe(&event);
     }
     return saved;
@@ -1757,7 +1784,8 @@ u32 sdk_project_load(void* project, const char* path) {
     sdk_project_players_begin();
     const u32 loaded = deserialize(project, path);
     if (loaded && project && path) {
-        opxy::extensions::ProjectFile event{path, false, false, 0, 0};
+        opxy::extensions::ProjectFile event{path, false, false, 0, 0,
+            static_cast<u32>(reinterpret_cast<opxy::platform::Address>(project))};
         sdk_project_locks_loaded(project, apply_companion(project, path, event));
         sdk_project_loaded(path);
         if (sdk_project_observe(nullptr)) {

@@ -975,6 +975,17 @@ class FirmwareWriter(unittest.TestCase):
             # With what the fixture's track control machine keeps, written between them.
             self.assertEqual(written, companion(project.read_bytes(), layout, kept={'morph': b'stat\xff'}))
 
+    def test_failed_fingerprint_does_not_publish_a_prefix(self):
+        with tempfile.TemporaryDirectory(prefix='project-observer-') as directory:
+            folder = Path(directory)
+            writer = host_writer(folder)
+            hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
+            for error in ('PROJECT_SHORT', 'PROJECT_CLOSE_FAIL'):
+                with self.subTest(error=error):
+                    subprocess.run([str(writer), str(folder / 'song.xy'), '1'], timeout=30, check=True,
+                                   env={**os.environ, error: '1'}, **hidden)
+                    self.assertFalse((folder / 'song.oxy').exists())
+
     def test_a_failed_save_or_other_name_writes_nothing(self):
         with tempfile.TemporaryDirectory(prefix='companion-') as directory:
             folder = Path(directory)

@@ -114,6 +114,9 @@ the callback.
 
 A load event can occur before controller startup. It reports deserialization
 into an inactive buffer. Stock can still reject the project before activation.
+Compare the event token with `extensions::activeProjectToken()` on the GUI
+processor when the project changes. A token identifies a buffer, not a saved
+project. Discard pending state on a new load or a different activation.
 Do not discard the current project state based on this event alone.
 
 Project and pattern IDs are opaque equality tokens. Lengths use pattern ticks;
