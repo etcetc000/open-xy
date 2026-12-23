@@ -476,7 +476,8 @@ the SDK.
 Call `live_input::publishMessage()` from the GUI thread after a change
 outside the menu. The latest value can repeat or replace an earlier value
 before audio sees it. Treat zero as the initial state. Use sequence numbers
-for edges and establish a new baseline when the input source changes.
+for edges. The last tagged value survives an input change or a missed block.
+Establish a fresh baseline in the first block after each reset.
 
 ### Optional live input performance setting
 

@@ -234,10 +234,28 @@ int main() {
     live_input::publishMessage();
     CHECK(writes == before + 1 && (gui_word & ~option_mask) == (input_monitor::mark | 3u));
     CHECK(parameters(checked, gui_word).performance == 0x7fffffu);
+    sdk_live_input_finish();
+    const u32 start = reset_count;
+    audio_word = gui_word;
+    sdk_live_input_rendered(0);
+    sdk_live_input_finish();
+    CHECK(audio_parameters.performance == 0x7fffffu && !audio_parameters.brain);
+    audio_word = 0; // No new tagged value after a source change or missed block.
+    sdk_live_input_rendered(0x40000000u);
+    sdk_live_input_finish();
+    CHECK(reset_count == start + 1 && audio_parameters.performance == 0x7fffffu);
+    sdk_live_input_finish();
+    sdk_live_input_rendered(0x40000000u);
+    sdk_live_input_finish();
+    CHECK(reset_count == start + 2 && audio_parameters.performance == 0x7fffffu);
     live_input::publishMessage();
     CHECK(writes == before + 1);
     pending_message = 0;
     live_input::publishMessage();
     CHECK(writes == before + 2 && gui_word == (input_monitor::mark | 3u));
+    audio_word = gui_word;
+    sdk_live_input_rendered(0x40000000u);
+    sdk_live_input_finish();
+    CHECK(!audio_parameters.performance && reset_count == start + 2 && !bad);
     custom = nullptr;
 }
