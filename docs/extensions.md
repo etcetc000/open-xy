@@ -463,9 +463,22 @@ buses. Stock controls source selection, monitoring, feedback protection and
 routing. This capability covers the Aux 5 monitoring path. The raw sampler
 input uses its own path.
 
+### Banked live input controls
+
+Set the optional `banks` pointer in `live_input::Controls` to a constant
+`live_input::Banks` descriptor. Its selector row must have two to eight
+choices. Each set bit in the mask selects a nonempty row other than the
+selector. For example, `{0, 6}` makes rows 1 and 2 remember their choices
+separately for each value of row 0. All other rows stay global.
+
+On the GUI thread, use `live_input::choice(row)` to read the active choice,
+`step_row(row, delta)` to change it and `set_banked(bank, row, value)` to
+restore a choice. Only active choices go to audio. The extension must
+save and restore any choices that must survive a project change.
+
 ### Optional live input performance setting
 
-The last member of `live_input::Controls` can point to a
+The `performance` member of `live_input::Controls` can point to a
 `live_input::Performance` with a zero-based row, a choice index in that
 row and a bounded GUI callback. When selected, the callback receives all
 choice indices and the Brain code (0 unavailable, 1–12 major, 13–24 minor,

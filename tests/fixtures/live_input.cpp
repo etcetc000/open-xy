@@ -2,6 +2,7 @@
 #include <LiveInputStock.cpp>
 #include <AuxMenu.cpp>
 #include <cstring>
+#include <initializer_list>
 
 #define CHECK(value) do { if (!(value)) return __LINE__; } while (false)
 namespace {
@@ -11,7 +12,7 @@ u8 selected_track_byte, manual_flags[9], resolved_flags[9];
 u32 page, shift, project_state[2] = {1, 0};
 u32 manual_scale[3] = {0, 0, 0}, resolved_scale[3] = {2, 0, 1};
 u32 gui_word, audio_word, writes, reset_count, process_count, audio_values[4];
-bool extra_installed;
+bool extra_installed, bank_test;
 u32 tilt_menu_count, tilt_turn_count;
 live_input::Parameters audio_parameters;
 i32 input_block[128];
@@ -67,6 +68,12 @@ const opxy::live_input::Controls* sdk_live_input_controls() {
         },
         "m1 > quick", "m1 > vocal fx", &live,
     };
+    static constexpr live_input::Banks banks{0, 6};
+    static const live_input::Controls banked_page = {
+        {{"bank", modes, 3, 0}, {"speed", speeds, 2, 0}, {"amount", amounts, 16, 15}},
+        nullptr, nullptr, nullptr, &banks
+    };
+    if (bank_test) return &banked_page;
     return extra_installed ? &both : &first;
 }
 bool tilt_menu_available = true;
@@ -206,4 +213,31 @@ int main() {
     CHECK(live.choices[3] == 1 && live.performance == 0xfffffu && (gui_word & ~option_mask) == tag);
     CHECK(sdk_live_input_turn(0, &down));
     CHECK(parameters(controls, gui_word).choices[3] == 0 && brain(gui_word) == 0xcd6u);
+    bank_test = true;
+    initialized = extra_page = false;
+    const auto& layout = *shift_controls();
+    CHECK(live_input::valid_controls(layout));
+    for (live_input::Banks invalid : {live_input::Banks{0, 1}, {7, 2}, {0, 0}, {0, 128}, {0, 8}}) {
+        auto test = layout;
+        test.banks = &invalid;
+        CHECK(!live_input::valid_controls(test));
+    }
+    CHECK(sdk_live_input_turn(2, &up) && sdk_live_input_turn(3, &down));
+    CHECK(live_input::choice(1) == 1 && live_input::choice(2) == 14);
+    const unsigned baseline = writes;
+    live_input::set_banked(1, 2, 4);
+    live_input::set_banked(1, 2, 16);
+    live_input::set_banked(3, 2, 0);
+    live_input::set_banked(1, 0, 1);
+    live_input::set_banked(1, 32, 0);
+    CHECK(writes == baseline && live_input::choice(2) == 14);
+    CHECK(sdk_live_input_turn(1, &up));
+    const auto restored = parameters(layout, gui_word);
+    CHECK(restored.choices[0] == 1 && !restored.choices[1] && restored.choices[2] == 4);
+    CHECK(!std::strcmp(sdk_live_input_caption(3, false), "27%"));
+    CHECK(live_input::step_row(0, 2147483647) == 2 && live_input::choice(2) == 15);
+    CHECK(live_input::step_row(0, -2147483647 - 1) == 0 && live_input::choice(2) == 14);
+    CHECK(live_input::step_row(8, 1) == 0 && live_input::choice(7) == 0);
+    live_input::set_banked(0, 2, 2);
+    CHECK(parameters(layout, gui_word).choices[2] == 2);
 }
