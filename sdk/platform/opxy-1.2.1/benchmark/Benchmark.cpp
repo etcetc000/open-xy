@@ -20,6 +20,8 @@ const i32* volatile sdk_benchmark_parameters __asm__("sdk_benchmark_parameters")
 const char* volatile sdk_benchmark_engine __asm__("sdk_benchmark_engine") = nullptr;
 }
 
+opxy::benchmark::SynthClock opxy::benchmark::synth_clock{};
+
 namespace {
 /// Benchmark workload with an explicit voice and settings selection.
 struct Test {
@@ -64,8 +66,12 @@ u32 whole_voice_average() {
 /// @param test Read-only test borrowed for this call.
 /// @param index Zero-based position in the selected table.
 /// @param total Number of elements accounted for by this operation.
-void run(const Test* test, u32 index, u32 total) {
+/// @param engine Selected custom engine. Stock tests have no synth clock.
+void run(const Test* test, u32 index, u32 total, const char* engine = nullptr) {
+    benchmark::synth_clock.ticks = benchmark::synth_clock.fraction = 0;
+    benchmark::synth_clock.engine = engine;
     stock<void(void*, const Test*, u32, u32)>(OPXY_STOCK(8d57c848))(static_cast<void*>(stock_audio_engine), test, index, total);  // the engine: a data symbol (Stock.hpp)
+    benchmark::synth_clock.engine = nullptr;
 }
 }
 
@@ -191,7 +197,7 @@ void sdk_benchmark_run() {
             if (machine.callback || machine.run) { callback_report(machine); ++index; continue; }
             const Test test = {static_cast<u32>(reinterpret_cast<Address>(machine.id)),
                                machine.name, 19, 0x40000000};
-            run(&test, index++, total);
+            run(&test, index++, total, machine.id);
             // Each control's heaviest setting: the first of equal totals, as the host
             // reads the reports (tooling/benchmark.py combined_positions).
             if (i != 0 || !m.defaults) continue;
@@ -206,7 +212,7 @@ void sdk_benchmark_run() {
                 for (u32 c = 0; c < 8; ++c) controls[c] = m.defaults[c];
                 controls[setting.control] = setting.value;
                 sdk_benchmark_parameters = controls;
-                run(&test, index++, total);
+                run(&test, index++, total, machine.id);
                 sdk_benchmark_parameters = nullptr;
                 const u32 spent = whole_voice_average();
                 if (!heaviest[setting.control] || spent > most[setting.control]) {
@@ -217,7 +223,7 @@ void sdk_benchmark_run() {
             // Every swept control at its heaviest position; the others keep their defaults.
             for (u32 c = 0; c < 8; ++c) controls[c] = heaviest[c] ? heaviest[c]->value : m.defaults[c];
             sdk_benchmark_parameters = controls;
-            run(&test, index++, total);
+            run(&test, index++, total, machine.id);
             sdk_benchmark_parameters = nullptr;
             sdk_benchmark_engine = nullptr;
         }

@@ -96,7 +96,12 @@ def generate_voice(directory, m, sweep=False, idle=False, memory=STANDARD):
         '                output[2 * i + channel] = opxy::q31::multiply(output[2 * i + channel], step * (frames - 1 - i));')
     values.update(audio_voice_values(m))
     if m.kind == 'synth' and m.definition['resources'].get('transport'):
-        values['AUDIO_ARGUMENT'] = ', opxy::platform::audio_transport()' + values['AUDIO_ARGUMENT']
+        values['AUDIO_INCLUDE'] += '#include "Benchmark.hpp"\n'
+        values['AUDIO_CONTEXT'] += (
+            '        auto& clock = opxy::benchmark::synth_clock;\n'
+            f'        const auto time = clock.engine == {m.prefix}_engine_id || clock.voice == self\n'
+            '            ? clock.read() : opxy::platform::audio_transport();\n')
+        values['AUDIO_ARGUMENT'] = ', time' + values['AUDIO_ARGUMENT']
     values.update(level_values(m))
     if m.kind == 'drum':
         values['MODEL_COUNT'] = m.definition['resources']['modelCount']
