@@ -143,7 +143,10 @@ namespace {
 opxy::platform::RefreshJob refresh_job;
 /// GUI-only copy of the last request. No borrowed address survives the paint.
 struct VisibleRequest {
-    u32 key, engine, pad, remaining; ///< Source identity and idle frame limit.
+    u32 key; ///< Stock sample key.
+    u32 engine; ///< Selected machine number.
+    u32 pad; ///< Track and pad index of the last paint.
+    u32 remaining; ///< Idle frames left to service this request.
     opxy::SampleRefresh request; ///< Parameters from the latest paint.
 };
 /// Most recent request from the drum page.
