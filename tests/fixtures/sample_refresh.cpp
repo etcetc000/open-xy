@@ -33,7 +33,11 @@ int main() {
     job.read(1, 1, panel);
     check(panel.progress == 37 && panel.previous.values[3] == 4);
     check(job.submit(1, 1, request) && !job.restart);
+    panel = {};
+    job.read(1, 1, panel);
+    check(panel.progress == 37 && !job.finished());
     job.complete(&a, 100);
+    check(job.finished());
     check(!job.submit(1, 1, request));
     job.retire(&a);
     check(job.submit(1, 1, request) && job.restart);
@@ -41,11 +45,13 @@ int main() {
     request.values[3]++;
     check(job.submit(1, 1, request) && job.restart);
     job.complete(&b, 101);
+    check(job.finished());
     check(!job.submit(1, 1, request));
     check(job.submit(2, 1, request) && job.restart);
     job.complete(&b, 0);
     check(job.submit(2, 2, request) && job.restart);
     job.complete(&b, 101, true);
+    check(!job.finished());
     check(!job.submit(2, 2, request));
     job.retire(&a);
     check(job.submit(2, 2, request) && job.restart);

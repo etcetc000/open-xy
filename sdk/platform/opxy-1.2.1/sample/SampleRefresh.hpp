@@ -75,7 +75,9 @@ struct RefreshJob {
     volatile u32 busy;
     /// Worker-owned source identity. Cleared before stock destroys the sample.
     const void* volatile owner;
-    /// Only the worker accesses this flag. A release can free the analysis budget.
+    /// GUI snapshot for a repaint while the worker owns the mutable progress value.
+    u32 lastProgress;
+    /// A cache release can free the analysis budget.
     bool waitingForMemory;
     /// @brief Invalidate answers before stock releases a source.
     /// @param object Source that stock is about to free.
@@ -93,14 +95,22 @@ struct RefreshJob {
     /// @param panel Destination on the GUI.
     void read(u32 source, u32 id, DrumPanel& panel) const
     {
-        if (busy) {
-            return;
-        }
+        const bool pending = busy != 0;
         barrier();
         if (source && key == source && engine == id && owner) {
             panel.previous = request;
-            panel.progress = progress;
+            panel.progress = pending ? lastProgress : progress;
         }
+    }
+    /// @brief Decide whether an idle page can stop checking for a retry.
+    /// @return True only for a complete render or a permanent refusal.
+    bool finished() const
+    {
+        if (busy) {
+            return false;
+        }
+        barrier();
+        return owner && progress >= 100 && !waitingForMemory;
     }
     /// @brief Queue at most one step for the visible pad.
     /// @param source Sample path key.
@@ -127,6 +137,7 @@ struct RefreshJob {
         key = source;
         engine = id;
         request = next;
+        lastProgress = progress;
         barrier();
         busy = 1;
         barrier();

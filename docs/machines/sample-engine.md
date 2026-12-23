@@ -277,7 +277,7 @@ visible pad's controls. The SDK does not allocate a second buffer.
   words that identify all relevant settings. A zero first word stops new
   work. Show `panel.progress` only when `panel.previous` matches the request.
   Values 0 through 99 indicate work in progress, 100 means complete and
-  101 means unavailable. Progress can be absent during an outstanding step.
+  101 means unavailable. During a step the panel can show the last completed progress value.
 - Implement `u32 stable_words(const SampleAnalysis&)`. Return the fixed
   length of the read-only prefix. Use only immutable metadata. The SDK
   calls this function from audio and the file worker.

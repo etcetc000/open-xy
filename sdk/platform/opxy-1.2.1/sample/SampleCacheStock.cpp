@@ -232,7 +232,7 @@ void sdk_refresh_idle() {
     }
     if (refresh_job.busy) return;
     if (!refresh_job.submit(v.key, v.engine, v.request)) {
-        v.remaining = 0;
+        if (refresh_job.finished()) v.remaining = 0;
         return;
     }
     stock<void(u32, u32, void (*)(u32), u32)>(OPXY_STOCK(8d4dd728))(0, 0, &run_refresh, 0);
