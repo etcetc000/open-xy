@@ -123,6 +123,7 @@ test('full memory UI is opt-in, dynamic (no fixed cap), mutually exclusive with 
       ...kit,
       profile: {
         ...kit.profile,
+        stock_bytes: 2373352,
         module_base: kit.fullMemory.module_base,
         reserved_bytes: kit.fullMemory.reserved_bytes,
         table_bytes: 0,
@@ -144,6 +145,8 @@ test('full memory UI is opt-in, dynamic (no fixed cap), mutually exclusive with 
       const limit = kit.profile.reserved_bytes - (kit.profile.table_bytes ?? 0);
       return {
         segments: [],
+        module: new Uint8Array(128 * 1024),
+        services: new Set(),
         numbers: {probe: {engine: 34, page: 82}},
         extensions: [],
         sizes: {allocated: 256 * 1024, available: limit - 256 * 1024, initialized: 128 * 1024, bss: 128 * 1024, limit},
@@ -193,8 +196,8 @@ test('full memory UI is opt-in, dynamic (no fixed cap), mutually exclusive with 
   assert.equal(fullInput.checked, true);
   assert.equal(expandedInput.checked, false);
   assert.ok(linkedKits.at(-1).profile.full_memory);
-  assert.equal($('room-value').textContent, '256.0 KiB used · 219.75 MiB left');
-  assert.match($('capacity-foot').textContent, /^219\.75 MiB left for samples and the OS \(21 MiB kept for the OS\)/);
+  assert.equal($('room-value').textContent, 'os.ldr 2.39 MiB / 8 MiB');
+  assert.match($('capacity-foot').textContent, /^219\.75 MiB of RAM left for samples and the OS \(21 MiB kept for the OS\)/);
   assert.deepEqual($('build-selection').children.slice(-4, -2).map(e => e.textContent), ['Memory', 'Full, 220 MiB (experimental)']);
 
   await $('build').onclick();
