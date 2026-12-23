@@ -1,5 +1,5 @@
-#include <opxy/confirm.hpp>
-#include <opxy/extension.hpp>
+#include <opxy/extension/Confirm.hpp>
+#include <opxy/extension/Extension.hpp>
 
 // The SDK's adapter test drives this extension through the 1.2.1 adapter and
 // reads what it saw. It is a test fixture, not a shipped extension.

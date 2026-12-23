@@ -72,6 +72,18 @@ class CheckRunnerTests(unittest.TestCase):
             self.assertEqual(run_suite(require_all=True), 1)
             self.assertEqual(run_suite(require_all=False), 0)
 
+    def test_only_an_unlicensed_simulator_skip_is_accepted_and_only_when_asked(self):
+        import test_floor_hooks
+        unlicensed = 'test_floor_hooks.FloorHooks.test_sim: ' + test_floor_hooks.SIMULATOR_UNLICENSED
+        other = 'test_x.X.test_y: Stock OS image not supplied'
+        self.assertTrue(test_floor_hooks.SIMULATOR_UNLICENSED.startswith(checks.SIMULATOR_UNLICENSED))
+        with patch.dict(os.environ), patch('builtins.print'):
+            os.environ.pop('OPXY_ALLOW_UNLICENSED_SIMULATOR', None)
+            self.assertEqual(checks.required_skips([unlicensed, other]), 2)
+            os.environ['OPXY_ALLOW_UNLICENSED_SIMULATOR'] = '1'
+            self.assertEqual(checks.required_skips([unlicensed, other]), 1)
+            self.assertEqual(checks.required_skips([unlicensed]), 0)
+
 
 def whole_suite(command):
     """The suite command's arguments that matter here, without the --jobs it is run with."""

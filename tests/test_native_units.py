@@ -20,6 +20,7 @@ from tooling.definitions import ROOT
 from machine_fixtures import FOLDER, fixture
 from test_divide import blackfin_compiler
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 EXAMPLE = Path(__file__).resolve().parent / 'fixtures/native'
 CALL = '    probesources::apply_gain(output, opxy::block_frames, 16384);\n'
@@ -219,11 +220,11 @@ void g(int* x) { OPXY_NATIVE(m_native_f, f_reference)(x, 1); }
             source, binary = Path(directory) / 'check.cpp', Path(directory) / 'check'
             source.write_text(program)
             # No device symbol exists here, and the host build links without one.
-            subprocess.run([HOST_CXX, '-std=c++11', '-O0', '-Wall', '-Werror', '-I', str(ROOT / 'sdk/include'),
+            subprocess.run([HOST_CXX, PORTABLE_STD, '-O0', '-Wall', '-Werror', '-I', str(ROOT / 'sdk/include'),
                             '-I', str(EXAMPLE), str(source), '-o', str(binary)], check=True)
             self.assertEqual(subprocess.run([str(binary)]).returncode, 0)
             source.write_text(mismatch)
-            built = subprocess.run([HOST_CXX, '-std=c++11', '-fsyntax-only', '-I', str(ROOT / 'sdk/include'), str(source)],
+            built = subprocess.run([HOST_CXX, PORTABLE_STD, '-fsyntax-only', '-I', str(ROOT / 'sdk/include'), str(source)],
                                    capture_output=True, text=True)
             self.assertNotEqual(built.returncode, 0, 'a reference of another type must not compile')
             self.assertIn('same_signature', built.stderr)

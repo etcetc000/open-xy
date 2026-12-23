@@ -1,4 +1,4 @@
-#include <opxy/confirm.hpp>
+#include <opxy/extension/Confirm.hpp>
 using opxy::extensions::Confirm;
 #define CHECK(value) do { if (!(value)) return __LINE__; } while (false)
 

@@ -200,6 +200,12 @@ class CipherTests(unittest.TestCase):
 
 
 class SealTests(unittest.TestCase):
+    def test_controller_listing_preserves_the_sealed_record_kind(self):
+        machine = dict(id='auxprobe', name='Aux probe', kind='synth', features=['auxTrack'], description='')
+        self.assertEqual(site_bundle.listed(machine)['kind'], 'controller')
+        self.assertEqual(machine['kind'], 'synth')
+        self.assertEqual(site_bundle.listed(dict(machine, features=['hidePages']))['kind'], 'synth')
+
     def test_a_bundle_lists_its_machines_and_unseals_to_what_the_combined_kit_adds(self):
         site, combined = site_kit(), combined_kit()
         data = sealed(site, combined)
@@ -474,6 +480,42 @@ console.log(JSON.stringify(await Promise.all(JSON.parse(readFileSync(listed, 'ut
         document['unlock']['hint'] = 'x'
         self.assertEqual(unlock_in_browser(site, json.dumps(document).encode()), dict(error='Unsupported site bundle'))
         self.assertFalse(site_bundle.valid_unlock(document['unlock']))
+
+    def test_the_builder_reads_a_listing_whose_payload_is_megabytes(self):
+        # The listing's number check scans the whole file: a payload string of megabytes (a bundle with grayscale
+        # designs) is read, and a fraction beside it is still refused.
+        site = site_kit()
+        document = json.loads(sealed(site))
+        document['payload'] = 'A' * 12_000_000
+        fraction = json.loads(json.dumps(document))
+        fraction['requires']['objects'] = 1.5
+        with tempfile.TemporaryDirectory() as directory:
+            kit, listed = Path(directory) / 'kit.json', Path(directory) / 'listings.json'
+            kit.write_text(json.dumps(site), encoding='utf-8')
+            listed.write_text(json.dumps([document, fraction]), encoding='utf-8')
+            read = node('''
+const [kit, listed] = process.argv.slice(1), site = JSON.parse(readFileSync(kit, 'utf8'));
+console.log(JSON.stringify(await Promise.all(JSON.parse(readFileSync(listed, 'utf8')).map(async listing => {
+  try { await b.readBundle(site, new TextEncoder().encode(JSON.stringify(listing))); return true; }
+  catch (error) { return error.message; }
+}))));''', kit, listed)
+        self.assertEqual(read, [True, 'Unsupported site bundle'])
+
+    def test_the_builder_refuses_a_listing_its_number_scan_cannot_finish(self):
+        # Millions of escapes in one string exhaust the regular expression engine's stack: the listing is refused as
+        # unsupported, not left to fail with the engine's own error.
+        site = site_kit()
+        document = json.loads(sealed(site))
+        document['payload'] = '\n' * 5_000_000
+        with tempfile.TemporaryDirectory() as directory:
+            kit, listed = Path(directory) / 'kit.json', Path(directory) / 'listing.json'
+            kit.write_text(json.dumps(site), encoding='utf-8')
+            listed.write_text(json.dumps(document), encoding='utf-8')
+            read = node('''
+const [kit, listed] = process.argv.slice(1), site = JSON.parse(readFileSync(kit, 'utf8'));
+try { await b.readBundle(site, new Uint8Array(readFileSync(listed))); console.log(JSON.stringify(true)); }
+catch (error) { console.log(JSON.stringify(error.message)); }''', kit, listed)
+        self.assertEqual(read, 'Unsupported site bundle')
 
     def test_the_builder_and_the_tooling_take_the_same_unlock_help(self):
         site = site_kit()

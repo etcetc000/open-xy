@@ -1,0 +1,22 @@
+{
+  "id": "mmpulse",
+  "kind": "synth",
+  "maintainer": "mmockett",
+  "status": "published",
+  "repository": "https://github.com/mmockett/OP-XY-MNMD",
+  "tag": "v1.3.5",
+  "commit": "2b66fbfbecc6e7ef5c39da8ee2ffd19a60c41022",
+  "path": "machines/mmpulse",
+  "keywords": [
+    "emulation",
+    "analog",
+    "bass"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-v1",
+    "commit": "ae67d287103c42c2fee486ba0ceaf93bf1da316d",
+    "firmware_sha256": "06ba7935344cbfb9cdbeb8ab4cffeae063de55788df080e8cae4862ab7b5ddfc",
+    "runs": 3,
+    "block_percent": 2.644388
+  }
+}

@@ -104,13 +104,15 @@ class Compile(unittest.TestCase):
         self.assertTrue(marked)
 
     def test_every_compile_of_a_machine_unit_passes_its_list_only_when_hot_code_is_offered(self):
-        source = (ROOT / 'tooling/native.py').read_text(encoding='utf-8')
+        source = (ROOT / 'tooling/native/compile.py').read_text(encoding='utf-8')
+        source += (ROOT / 'tooling/native/layout.py').read_text(encoding='utf-8')
         self.assertIn("offered = hot_code_offered(machines, profile)", source)
         self.assertIn("(hot_functions(m) or ()) if offered else None)", source)
         # Every build of a machine unit takes that form: the native build's and the larger layout's rebuild.
         self.assertIn("found = compile_machine_cxx(gcc, tools, m, source, obj, offered)", source)
         self.assertIn("compile_machine_cxx(gcc, tools, m, str(source), obj, offered)", source)
-        self.assertEqual(source.count('includes(m), own_unit_defines(m)'), 1)
+        self.assertIn('paths = includes(m)', source)
+        self.assertEqual(source.count('paths, own_unit_defines(m)'), 1)
         self.assertIn('if offered and hot_functions(m) is not None:\n'
                       '            check_hot_functions(m, *hot_found.get(m.id, (set(), set())))', source)
 
@@ -154,14 +156,14 @@ class Transport(unittest.TestCase):
         for machines in ([plain], [plain, listed], []):
             for defines, split in ((('-DX=1', native.HOT_CODE_DEFINE), True), (('-DX=1',), False)):
                 source = native.sdk_unit_source(machines, defines, [], set(), '0.0.0')
-                for step, path in (('telemetry_protocol', native.TEMPLATES + 'telemetry/protocol.cpp'),
-                                   ('telemetry_native', native.TEMPLATES + 'telemetry_native.cpp')):
+                for step, path in (('telemetry_protocol', native.TEMPLATES + 'telemetry/Protocol.cpp'),
+                                   ('telemetry_native', native.TEMPLATES + 'telemetry/TelemetryNative.cpp')):
                     with self.subTest(step=step, split=split, machines=len(machines)):
                         self.assertEqual(source(None, step), ('cxx', path, native.includes(),
                                                               (*defines, '-ffunction-sections') if split else defines))
                 # No other SDK unit changes.
                 self.assertEqual(source(None, 'telemetry_registry'),
-                                 ('cxx', native.TEMPLATES + 'telemetry_registry.cpp', native.includes(), defines))
+                                 ('cxx', native.TEMPLATES + 'telemetry/TelemetryRegistry.cpp', native.includes(), defines))
 
 
 class Placement(unittest.TestCase):
@@ -203,9 +205,10 @@ class Placement(unittest.TestCase):
 
 @unittest.skipUnless(toolchain(), 'No Blackfin compiler (set OPXY_TEST_COMPILER)')
 class Image(unittest.TestCase):
-    """sdk.py compile of a machine listing a hot function: a collection without a hot-code plan links the module of the
-    same machine without the file, byte for byte, with no CPU extension and with hot_code selected at 0; one with the
-    plan compiles the listed function in its own renamed section."""
+    """sdk.py compile of a machine listing a hot function: a collection that does not offer hot code links the module
+    of the same machine without the file, byte for byte, with no CPU extension and with one selecting another
+    capability (selecting hot_code always offers it: without a named plan the SDK's shipped one is taken); one
+    offering it compiles the listed function in its own renamed section."""
     HOT = 'probesynth_hot_probe'
 
     def machine(self, listed):
@@ -226,7 +229,8 @@ class Image(unittest.TestCase):
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
         data = {'schema': 1, 'machines': [{'path': str(folder)}]}
         if capabilities is not None:
-            data['extensions'] = [{'path': str(settings_extension(self, capabilities, {'hot_code': 0}))}]
+            data['extensions'] = [{'path': str(settings_extension(
+                self, capabilities, {'hot_code': 0} if 'hot_code' in capabilities else None))}]
         if plan is not None:
             (root / 'plan.json').write_text(json.dumps(plan), encoding='utf-8')
             data['hot_code'] = 'plan.json'
@@ -242,7 +246,7 @@ class Image(unittest.TestCase):
     def test_without_a_plan_the_list_changes_no_byte_and_with_one_it_is_placed(self):
         from test_hot_code import PLAN
         plain, listed = self.machine(False), self.machine(True)
-        for capabilities in (None, ['load_governor', 'hot_code']):
+        for capabilities in (None, ['load_governor']):
             with self.subTest(capabilities=capabilities):
                 a, b = self.compile(plain, capabilities), self.compile(listed, capabilities)
                 for name in ('module.bin', 'module.elf'):

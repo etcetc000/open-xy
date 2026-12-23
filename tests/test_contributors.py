@@ -15,11 +15,11 @@ class ContributorBoundary(unittest.TestCase):
             source = generate_voice(directory, fixture('probesynth')).read_text(encoding='utf-8')
             (Path(directory) / 'idle').mkdir()
             idle = generate_voice(Path(directory) / 'idle', fixture('probesynth'), idle=True).read_text(encoding='utf-8')
-        base = ['core.h', 'engine.cpp', 'stock.hpp', 'synth_controls.hpp', 'voice_zero.hpp']
+        base = ['core.h', 'engine.cpp', 'Stock.hpp', 'SynthControls.hpp', 'VoiceZero.hpp']
         # Without the idle capability the adapter names none of the idle cut; with it, the settle detector's header
-        # and the idle cut's own (settles.hpp, idle_cut.hpp).
+        # and the idle cut's own (Settles.hpp, IdleCut.hpp).
         self.assertEqual(re.findall(r'#include "([^"]+)"', source), base)
-        self.assertEqual(sorted(re.findall(r'#include "([^"]+)"', idle)), sorted(base + ['idle_cut.hpp', 'settles.hpp']))
+        self.assertEqual(sorted(re.findall(r'#include "([^"]+)"', idle)), sorted(base + ['IdleCut.hpp', 'Settles.hpp']))
         # A new owner's voice is cleared by words, or only its declared prefix.
         self.assertIn('opxy::platform::zero_voice(slot.voice);', source)
         self.assertNotIn('bytes[i] = 0', source)

@@ -1,0 +1,36 @@
+{
+  "id": "syahi",
+  "kind": "drum",
+  "maintainer": "mmockett",
+  "status": "published",
+  "repository": "https://github.com/mmockett/OP-XY-Tetragon",
+  "tag": "v1.1.1",
+  "commit": "ae0a9c8b06f5c82916cdb1063bde10afcde43344",
+  "path": "syahi",
+  "keywords": [
+    "physical",
+    "percussion",
+    "experimental"
+  ],
+  "cpu": {
+    "benchmark": "opxy-drum-callback-v2",
+    "commit": "8dd9db49a318f9e8ab6d5bacfbbe2fab8e06f540",
+    "firmware_sha256": "06fc10c69772ffdd6098576ef6e0cc263d7f55639986a5446d84333ed9314f20",
+    "runs": 3,
+    "block_percent": 2.485695,
+    "peak_percent": 59.768063,
+    "voice_peak_percent": 10.109102,
+    "midpoint_percent": 2.28275,
+    "kit_percent": 39.678035,
+    "choke_percent": 4.336614,
+    "ceiling_percent": 48.538949,
+    "worst_model": {
+      "run": "voice",
+      "voices": 1,
+      "model": 5,
+      "level": 127
+    },
+    "filter_percent": 59.520867,
+    "filter_peak_percent": 71.567864
+  }
+}

@@ -1,5 +1,5 @@
 // Host boundary double for players' project state (SDK 1.41): the real companion writer and
-// reader (project_companion.cpp) and the real player_project service (player_project.cpp),
+// reader (ProjectCompanion.cpp) and the real player_project service (PlayerProject.cpp),
 // stock's newlib file calls on host stdio, stock's save and deserialize as known bytes, and
 // three players: alpha and gamma keep their state with the project, beta does not.
 //
@@ -12,8 +12,12 @@
 // player_project copies: the save's copy, one core as on the device: the sequencer runs a
 //   whole change, a rebuild or a player swap at a chosen point of the copy; prints
 //   "<case>:kept:<byte>" (a uniform copy of that byte) or "<case>:refused".
-// player_project full <file>: eight tracks of a player with the longest ID saving the full
-//   size; writes the section to <file> and prints "written:<n> size:<size()>".
+// player_project full <file> [<n>]: eight tracks of a player with the longest ID saving the full
+//   size, the first <n> of them alpha saving <bytes> instead (`full <file> <n> <bytes>`); writes the
+//   section to <file> and prints "written:<n> size:<size()>".
+// Compiled with OPXY_PLAYER_PROJECT_SIZES (tests/test_projects.py PlayerProjectRoom), alpha declares
+// more room than the default (resources.projectStateBytes); FIXTURE_ALPHA_ROOM then gives it the
+// buffers its adapter holds for a room above the default.
 // player_project load <song.xy> [other|moved]: loads it, publishes it (or, with `other`,
 //   another project; with `moved`, the same buffer holding other patterns) and builds each
 //   track's player again as the track update does, printing what each build's load got:
@@ -26,27 +30,75 @@
 //   "<track>:<id>:words:<w0>..<w7>".
 // player_project kept room <room>: the same copies, saved with the kept object given <room>
 //   bytes: prints "room:<answer> written:<section bytes> size:<size()>".
+// player_project extras [swapped]: compiled with OPXY_PLAYER_PROJECT_EXTRAS naming alpha (extra
+//   state, stateExtraBytes), alpha on tracks 0 and 3 and kept on track 4 (beta's), each track's
+//   extra bytes opening with its State's byte 4; alpha's save checks the extra bytes it is given
+//   (its bank for the save's copy) open with its copy's byte 4. Saves the section, the kept
+//   copies with room for all, and prints
+//   "saves:<n> mismatched:<m>"; with `swapped`, tracks 0 and 3 hold each other's extra bytes.
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <project_companion.cpp>
+#include <utility>
+#include <ProjectCompanion.cpp>
 #include "project_master.hpp"
-// The sequencer's turn in the middle of the save's copy (player_project.cpp copy_state).
+// The sequencer's turn in the middle of the save's copy (PlayerProject.cpp copy_state).
 void preempt(unsigned point);
 #define OPXY_PLAYER_PROJECT_POINT(n) preempt(n)
-#include <player_project.cpp>
+#include <PlayerProject.cpp>
+#ifdef FIXTURE_ALPHA_ROOM
+// alpha's adapter's buffers for its big room (player_object.cpp.in, OPXY_PLAYER_PROJECT_ROOM).
+alignas(4) opxy::u8 alpha_project_room[opxy::player::project_room_bytes(FIXTURE_ALPHA_ROOM)];
+#define FIXTURE_ALPHA_BUFFERS alpha_project_room
+#else
+#define FIXTURE_ALPHA_BUFFERS nullptr
+#endif
+#ifdef OPXY_PLAYER_PROJECT_EXTRAS
+// alpha's adapter's extra bytes (player_object.cpp.in): one bank a track, then the save's copy.
+opxy::u8 alpha_extra[opxy::platform::kTracks + 1][16];
+opxy::u8* alpha_state_extra_bank(opxy::u32 index) {
+    return alpha_extra[index < opxy::platform::kTracks ? index : opxy::platform::kTracks];
+}
+#define FIXTURE_ALPHA_BANKS alpha_state_extra_bank
+#else
+#define FIXTURE_ALPHA_BANKS nullptr
+#endif
 
 // What startup.cpp gives a build without the control service or the step-lock handles.
 extern "C" opxy::u32 sdk_project_kept(void*) { return 0; }
 extern "C" void sdk_project_loaded(const char*) {}
+// With FIXTURE_LOCKS (the worst mode), open-xy.locks at its most: the step-lock pool's whole
+// saved form (LockPool.hpp kSavedBytes, 24 KiB), as LockHandles.cpp writes it, given its budget.
+#ifdef FIXTURE_LOCKS
+const char kLocksOpen[] = "    \"open-xy.locks\": {\n      \"pool\": \"";
+const char kLocksClose[] = "\",\n      \"version\": 1\n    },\n";
+const opxy::u32 kLocksPool = 24 * 1024;
+const opxy::u32 kLocksSection = (sizeof kLocksOpen - 1) + (sizeof kLocksClose - 1) + kLocksPool / 3 * 4;
+opxy::u32 locks_written, locks_read, locks_valid = 2;
+bool no_locks;  // the worst mode's "small" and "grow": projects without step locks
+extern "C" opxy::u32 sdk_project_locks_size(void*, opxy::u32 budget) {
+    locks_written = !no_locks && budget >= kLocksSection ? kLocksSection : 0;  // whole, or (as LockHandles.cpp) less
+    return locks_written;
+}
+extern "C" void sdk_project_locks_write(void* file) {
+    if (!locks_written) return;
+    std::fputs(kLocksOpen, static_cast<std::FILE*>(file));
+    for (opxy::u32 i = 0; i < kLocksPool / 3 * 4; ++i) std::fputc("ABCD"[i % 4], static_cast<std::FILE*>(file));
+    std::fputs(kLocksClose, static_cast<std::FILE*>(file));
+}
+extern "C" void sdk_project_locks_begin() { locks_read = 0; }
+extern "C" void sdk_project_locks_byte(opxy::u32) { ++locks_read; }
+extern "C" void sdk_project_locks_loaded(void*, opxy::u32 valid) { locks_valid = valid; }
+#else
 extern "C" opxy::u32 sdk_project_locks_size(void*, opxy::u32) { return 0; }
 extern "C" void sdk_project_locks_write(void*) {}
 extern "C" void sdk_project_locks_begin() {}
 extern "C" void sdk_project_locks_byte(opxy::u32) {}
 extern "C" void sdk_project_locks_loaded(void*, opxy::u32) {}
+#endif
 // What startup.cpp gives a build with players' project state.
 extern "C" opxy::u32 sdk_project_players_size() { return sdk_player_project_size(); }
-extern "C" void sdk_project_players_write(void* f) { sdk_player_project_write(f); }
+extern "C" opxy::u32 sdk_project_players_write(void* f) { return sdk_player_project_write(f); }
 extern "C" void sdk_project_players_begin() { sdk_player_project_begin(); }
 extern "C" void sdk_project_players_entry(opxy::u32 t) { sdk_player_project_entry(t); }
 extern "C" void sdk_project_players_id(const char* i, opxy::u32 n) { sdk_player_project_id(i, n); }
@@ -64,14 +116,48 @@ using opxy::u32;
 using opxy::u8;
 
 namespace {
-void* open_file(const char* path, const char* mode) { return std::fopen(path, mode); }
+// With FIXTURE_SHORT_PART=<n> in the environment, a players' part opened for writing takes only
+// its first <n> bytes, as a card that fills part way: each later write writes nothing. Only the
+// first part opened: a later save has room.
+void* short_file = nullptr;
+unsigned long short_left = 0;
+bool short_used = false;
+void* open_file(const char* path, const char* mode) {
+    std::FILE* file = std::fopen(path, mode);
+    const char* limit = std::getenv("FIXTURE_SHORT_PART");
+    const std::size_t length = std::strlen(path), name = std::strlen("@players.oxy");
+    if (file && limit && !short_used && mode[0] == 'w' && length >= name &&
+        !std::strcmp(path + length - name, "@players.oxy")) {
+        short_used = true;
+        short_file = file;
+        short_left = std::strtoul(limit, nullptr, 10);
+    }
+    return file;
+}
 u32 read_file(void* data, u32 size, u32 count, void* file) {
     return static_cast<u32>(std::fread(data, size, count, static_cast<std::FILE*>(file)));
 }
 u32 write_file(const void* data, u32 size, u32 count, void* file) {
+    if (file == short_file) {
+        const unsigned long want = static_cast<unsigned long>(size) * count;
+        const unsigned long some = want < short_left ? want : short_left;
+        std::fwrite(data, 1, some, static_cast<std::FILE*>(file));
+        short_left -= some;
+        return some == want ? count : 0;
+    }
     return static_cast<u32>(std::fwrite(data, size, count, static_cast<std::FILE*>(file)));
 }
-int close_file(void* file) { return std::fclose(static_cast<std::FILE*>(file)); }
+int close_file(void* file) {
+    if (file == short_file) short_file = nullptr;
+    return std::fclose(static_cast<std::FILE*>(file));
+}
+// Stock's popup: busy for the GUI frames popup_busy counts down; a notice prints
+// "popup:<text>:<frame>", the frame it was shown in.
+u32 popup_busy = 0, frame = 0;
+int popup_active() { return popup_busy ? (--popup_busy, 1) : 0; }
+void popup(const char* text, u32 kind, u32, u32 seconds) {
+    std::printf("popup:%s:%u:%u:%08x\n", text, frame, kind, seconds);
+}
 u32 stock_save(void*, const char* path) {
     std::FILE* file = std::fopen(path, "wb");
     if (!file) return 0;
@@ -85,10 +171,10 @@ u32 stock_deserialize(void*, const char*) { return 1; }
 // count its save answers and whose bytes from 4 on are what it saves.
 const void* tables[4][16];
 const void* const* live[opxy::platform::kTracks];
-// Each track's 64 KiB slot, State at 0x800 and the lifecycle words at 0x1080, as players.cpp lays it out.
+// Each track's 64 KiB slot, State at 0x800 and the lifecycle words at 0x1080, as Players.cpp lays it out.
 alignas(16) u8 slots[opxy::platform::kTracks][0x10000];
 u8* state_of(u32 track) { return slots[track] + 0x800; }
-// Kept copies of other players, as player_lifecycle.cpp lays them out in the slot.
+// Kept copies of other players, as PlayerLifecycle.cpp lays them out in the slot.
 u32 kept_bits[opxy::platform::kTracks], kept_word_bits[opxy::platform::kTracks];
 const u32 kKeptOffset = 0x1100,
           kKeptStride = (opxy::player::state_bytes + sizeof(opxy::platform::PlayerInput) + 32 + 15) & ~15u;
@@ -99,12 +185,16 @@ opxy::i32* kept_words_of(u32 track, u32 type) {
 const char* loaded_by = nullptr;
 u32 loaded_count = 0, loaded_sum = 0;
 
+// Past what State holds (a big room), the bytes go on as State's run: byte i is s[4] + 7i.
+const u32 kHeld = opxy::player::state_bytes - 4;
+u8* kept_area_of_gamma(u32 track) { return kept_area(track, 8); }
 u32 save(const void* state, u8* out, u32 capacity) {
     const u8* s = static_cast<const u8*>(state);
     u32 want;
     std::memcpy(&want, s, 4);
     if (want > capacity) return want;  // does not fit: writes nothing
-    std::memcpy(out, s + 4, want);
+    std::memcpy(out, s + 4, want < kHeld ? want : kHeld);
+    for (u32 i = kHeld; i < want; ++i) out[i] = static_cast<u8>(s[4] + i * 7);
     return want;
 }
 bool load_named(const char* name, void* state, const u8* in, u32 size) {
@@ -112,14 +202,42 @@ bool load_named(const char* name, void* state, const u8* in, u32 size) {
     loaded_count = size;
     loaded_sum = 0;
     for (u32 i = 0; i < size; ++i) loaded_sum = loaded_sum * 31 + in[i];
-    std::memcpy(static_cast<u8*>(state) + 4, in, size);
+    std::memcpy(static_cast<u8*>(state) + 4, in, size < kHeld ? size : kHeld);
     std::memcpy(state, &size, 4);  // what its save answers again
     return true;
 }
 bool load_alpha(void* state, const u8* in, u32 size) { return load_named("alpha", state, in, size); }
 bool load_gamma(void* state, const u8* in, u32 size) { return load_named("gamma", state, in, size); }
-const opxy::platform::PlayerSaved alpha_saved = {"alpha", save, load_alpha};
-const opxy::platform::PlayerSaved gamma_saved = {"gamma", save, load_gamma};
+#ifdef OPXY_PLAYER_PROJECT_EXTRAS
+u32 extra_saves = 0, extra_mismatched = 0;
+u32 save_alpha(const void* state, u8* out, u32 capacity) {
+    ++extra_saves;
+    if (alpha_state_extra_bank(opxy::platform::kTracks)[0] != static_cast<const u8*>(state)[4]) ++extra_mismatched;
+    return save(state, out, capacity);
+}
+#else
+u32 save_alpha(const void* state, u8* out, u32 capacity) { return save(state, out, capacity); }
+#endif
+// alpha's calls, with its buffers and banks when compiled with them (Players.hpp PlayerSavedMore).
+const opxy::platform::PlayerSavedMore alpha_more = {{"alpha", save_alpha, load_alpha}, FIXTURE_ALPHA_BUFFERS, FIXTURE_ALPHA_BANKS};
+const opxy::platform::PlayerSaved& alpha_saved = alpha_more.saved;
+// The worst mode's "grow": after gamma's first save (the companion measuring its kept copies),
+// track 1's kept gamma grows from 40 to 1024 bytes, as a build between measuring and writing can.
+// With grow_again, track 2's does too, after gamma's save number grow_again.
+bool grow_gamma = false;
+u32 gamma_saves = 0, grow_again = 0;
+u32 save_gamma(const void* state, u8* out, u32 capacity) {
+    const u32 count = save(state, out, capacity);
+    const u32 more = opxy::player::project_state_bytes;
+    ++gamma_saves;
+    if (grow_gamma) {
+        grow_gamma = false;
+        std::memcpy(kept_area_of_gamma(1), &more, 4);
+    }
+    if (grow_again && gamma_saves == grow_again) std::memcpy(kept_area_of_gamma(2), &more, 4);
+    return count;
+}
+const opxy::platform::PlayerSaved gamma_saved = {"gamma", save_gamma, load_gamma};
 const opxy::platform::PlayerSaved delta_saved = {"longest-machine", save, load_gamma};  // 15 characters
 const char* type_id(u32 n) { return reinterpret_cast<const char*>(static_cast<Address>(n)); }
 const opxy::platform::Player alpha = {type_id(6), "Alpha", tables[0], nullptr, nullptr, {}, false, false, 0, nullptr, &alpha_saved};
@@ -143,6 +261,21 @@ void place(u32 track, const opxy::platform::Player& p, u32 want, u8 seed) {
 static const opxy::platform::CompanionMachine companion_rows[] = {{"karplus", type_id(41), type_id(90), false},
                                                                   {nullptr, nullptr, nullptr, false}};
 const opxy::platform::CompanionMachine* sdk_companion_machines = companion_rows;
+#ifdef FIXTURE_MACHINES
+// FIXTURE_MACHINES machines listed in the companion (m000, m001, ...), each at its own engine number.
+char machine_ids[FIXTURE_MACHINES][8];
+opxy::platform::CompanionMachine machine_rows[FIXTURE_MACHINES + 1];
+struct ListMachines {
+    ListMachines() {
+        for (unsigned i = 0; i < FIXTURE_MACHINES; ++i) {
+            std::snprintf(machine_ids[i], sizeof machine_ids[i], "m%03u", i);
+            machine_rows[i] = {machine_ids[i], type_id(i + 1), type_id(90), false};
+        }
+        machine_rows[FIXTURE_MACHINES] = {nullptr, nullptr, nullptr, false};
+        sdk_companion_machines = machine_rows;
+    }
+} list_machines;
+#endif
 const opxy::platform::PlayerEntry* sdk_players = rows;
 u32 sdk_player_count = 4;
 extern "C" void sdk_machine_tables() __asm__("sdk_machine_tables");
@@ -188,6 +321,8 @@ Address opxy::platform::host_stock_address(Address address) {
     case 0x8fed00ae: return reinterpret_cast<Address>(&close_file);
     case 0x8d599074: return reinterpret_cast<Address>(&stock_save);
     case 0x8d599b10: return reinterpret_cast<Address>(&stock_deserialize);
+    case 0x8d5492b0: return reinterpret_cast<Address>(&popup_active);
+    case 0x8d549168: return reinterpret_cast<Address>(&popup);
     }
     std::abort();
 }
@@ -215,7 +350,7 @@ void preempt(unsigned point) {
     if (sequencer_action == kChange) {
         change(0, sequenced);
     } else if (sequencer_action == kRebuild) {
-        // The same player built again on the slot (player_lifecycle.cpp sdk_life_build): the
+        // The same player built again on the slot (PlayerLifecycle.cpp sdk_life_build): the
         // bracket around stock's factory, which here writes over the whole slot, count too.
         const u32 base = opxy::platform::player_rebuild_begin(slots[0]);
         std::memset(slots[0], 0, sizeof slots[0]);
@@ -265,10 +400,12 @@ int copies() {
     return 0;
 }
 
-// The longest section: eight tracks, the longest ID, the full size.
-int full(const char* path) {
+// The longest section: eight tracks, the longest ID, the full size; or the first `sized` of them
+// alpha saving `bytes`.
+int full(const char* path, u32 sized, u32 bytes) {
     for (u32 track = 0; track < opxy::platform::kTracks; ++track)
-        place(track, delta, opxy::player::project_state_bytes, static_cast<u8>(track));
+        place(track, track < sized ? alpha : delta, track < sized ? bytes : opxy::player::project_state_bytes,
+              static_cast<u8>(track));
     std::FILE* file = std::fopen(path, "wb");
     if (!file) return 2;
     const u32 size = sdk_player_project_size();
@@ -350,8 +487,111 @@ int kept(int argc, char** argv, u8* project) {
     return 0;
 }
 
+#ifdef FIXTURE_LOCKS
+// The worst a build of alpha at FIXTURE_ALPHA_ROOM can save: alpha on all eight tracks saving
+// its whole room, each track keeping gamma (1024 bytes and its words), and
+// open-xy.locks at its most. `save`: saves (shapes: worst; kept, every track's kept copies alone;
+// small, track 0 alone and no step locks; grow, track 0 alone and a kept copy growing; middle,
+// tracks 0..5 and every kept copy, no step locks; race, tracks 0..5 and two kept copies growing
+// (the second after gamma's save FIXTURE_GROW_AGAIN), no step locks), then runs GUI frames, stock's
+// popup busy for the first two (or FIXTURE_POPUP_BUSY) and two more. `load`: loads, publishes,
+// builds each track's alpha and installs the kept copies, printing
+// "<track>:<bytes>:<sum>" for each load, "<track>:<id>:<state bytes>:<words>" for each kept copy
+// and "locks:<bytes read>:<valid>".
+int worst(const char* how, const char* path, u8* project, const char* shape) {
+    if (!std::strcmp(how, "save")) {
+        for (u32 track = 0; track < opxy::platform::kTracks; ++track) {
+            if (!std::strcmp(shape, "kept")) {  // kept copies alone: a stock-like player on each track
+                place(track, beta, 50, 3);
+                keep(track, alpha, FIXTURE_ALPHA_ROOM, static_cast<u8>(13 * track + 2), true, true);
+            } else if (!std::strcmp(shape, "worst")) {
+                place(track, alpha, FIXTURE_ALPHA_ROOM, static_cast<u8>(17 * track + 1));
+            } else if (!std::strcmp(shape, "middle") || !std::strcmp(shape, "race")) {
+                if (track < 6) place(track, alpha, FIXTURE_ALPHA_ROOM, static_cast<u8>(17 * track + 1));
+                else place(track, beta, 50, 3);
+            } else {  // small, grow: track 0 alone, 300 bytes
+                if (track == 0) place(track, alpha, 300, 1);
+                else place(track, beta, 50, 3);
+            }
+            if (std::strcmp(shape, "small") && std::strcmp(shape, "grow") && std::strcmp(shape, "race"))
+                keep(track, gamma_player, opxy::player::project_state_bytes, static_cast<u8>(31 * track + 5), true, true);
+        }
+        no_locks = !std::strcmp(shape, "small") || !std::strcmp(shape, "grow") || !std::strcmp(shape, "middle") ||
+                   !std::strcmp(shape, "race");
+        if (!std::strcmp(shape, "grow") || !std::strcmp(shape, "race")) {
+            keep(1, gamma_player, 40, 9, true, true);
+            grow_gamma = true;
+        }
+        if (!std::strcmp(shape, "race")) {
+            keep(2, gamma_player, 40, 11, true, true);
+            const char* at = std::getenv("FIXTURE_GROW_AGAIN");
+            grow_again = at ? static_cast<u32>(std::strtoul(at, nullptr, 10)) : 0;
+        }
+        if (!sdk_project_save(project, path)) return 1;
+        // FIXTURE_SAVE_TWICE: saved again before any GUI frame.
+        if (std::getenv("FIXTURE_SAVE_TWICE") && !sdk_project_save(project, path)) return 1;
+        std::printf("gamma-saves:%u\n", gamma_saves);
+        // FIXTURE_POPUP_BUSY=<n>: stock's popup up for <n> frames (2 by default); frames run until
+        // two after it goes.
+        const char* busy = std::getenv("FIXTURE_POPUP_BUSY");
+        popup_busy = busy ? static_cast<u32>(std::strtoul(busy, nullptr, 10)) : 2;
+        const u32 frames = popup_busy + 2;
+        for (frame = 0; frame < frames; ++frame) sdk_project_notice_frame();
+        return 0;
+    }
+    std::memset(kept_bits, 0, sizeof kept_bits);
+    std::memset(kept_word_bits, 0, sizeof kept_word_bits);
+    if (!sdk_project_load(project, path)) return 1;
+    sdk_player_project_publish(static_cast<u32>(reinterpret_cast<Address>(project)));
+    for (u32 track = 0; track < opxy::platform::kTracks; ++track) {
+        std::memset(state_of(track), 0, opxy::player::state_bytes);
+        loaded_by = nullptr;
+        sdk_player_project_restore(track, alpha.type(), slots[track]);
+        if (loaded_by) std::printf("%u:%u:%u\n", track, loaded_count, loaded_sum);
+        else std::printf("%u:none\n", track);
+    }
+    sdk_player_project_install();
+    for (u32 track = 0; track < opxy::platform::kTracks; ++track)
+        for (const opxy::platform::Player* p : {&alpha, &gamma_player}) {
+            const void* state;
+            const opxy::i32* words;
+            if (!opxy::platform::player_kept(track, p->type(), &state, &words)) continue;
+            u32 count = 0;
+            if (state) std::memcpy(&count, state, 4);
+            std::printf("%u:%s:%u:%d\n", track, p->saved->id, count, words ? static_cast<int>(words[7]) : -1);
+        }
+    std::printf("locks:%u:%u\n", locks_read, locks_valid);
+    return 0;
+}
+#endif
+
+#ifdef OPXY_PLAYER_PROJECT_EXTRAS
+int extras(bool swapped) {
+    place(0, alpha, 300, 0x21);
+    place(3, alpha, 200, 0x40);
+    place(4, beta, 50, 3);
+    keep(4, alpha, 100, 0x50, true, false);
+    std::memset(alpha_extra, 0xff, sizeof alpha_extra);
+    alpha_extra[0][0] = state_of(0)[4];
+    alpha_extra[3][0] = state_of(3)[4];
+    alpha_extra[4][0] = kept_area(4, alpha.type())[4];
+    if (swapped) std::swap(alpha_extra[0][0], alpha_extra[3][0]);
+    std::FILE* file = std::fopen("extras.txt", "wb");
+    if (!file) return 2;
+    sdk_player_project_size();
+    sdk_player_project_room(100000);
+    sdk_player_project_write(file);
+    std::fclose(file);
+    std::printf("saves:%u mismatched:%u\n", extra_saves, extra_mismatched);
+    return 0;
+}
+#endif
+
 int main(int argc, char** argv) {
     if (argc < 2) return 2;
+#ifdef OPXY_PLAYER_PROJECT_EXTRAS
+    if (!std::strcmp(argv[1], "extras")) return extras(argc > 2 && !std::strcmp(argv[2], "swapped"));
+#endif
     // A buffer of stock's project size: the reader maps machine numbers in its patterns.
     u8* project = static_cast<u8*>(std::calloc(0x54076c, 1));
     if (!project) return 2;
@@ -370,8 +610,13 @@ int main(int argc, char** argv) {
         return sdk_project_save(project, argv[2]) ? 0 : 1;
     }
     if (!std::strcmp(argv[1], "copies")) return copies();
+#ifdef FIXTURE_LOCKS
+    if (!std::strcmp(argv[1], "worst") && argc > 3) return worst(argv[2], argv[3], project, argc > 4 ? argv[4] : "worst");
+#endif
     if (!std::strcmp(argv[1], "kept")) return kept(argc, argv, project);
-    if (!std::strcmp(argv[1], "full") && argc > 2) return full(argv[2]);
+    if (!std::strcmp(argv[1], "full") && argc > 2)
+        return full(argv[2], argc > 4 ? static_cast<u32>(std::strtoul(argv[3], nullptr, 10)) : 0,
+                    argc > 4 ? static_cast<u32>(std::strtoul(argv[4], nullptr, 10)) : 0);
     if (argc < 3) return 2;
     if (std::strcmp(argv[1], "load")) return 2;
     if (!sdk_project_load(project, argv[2])) return 1;

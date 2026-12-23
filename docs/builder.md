@@ -1,5 +1,10 @@
 # Open-XY browser builder
 
+The builder uses the same C++17 contract, SDK library units and shared
+[machine modules](api.md#sharing-a-machine-module) as the native build.
+Review the [linkage rules](toolchain.md) before exporting a kit.
+The public [C++ reference](https://open-xy.com/docs/api/) ships with the site.
+
 Open-XY builds OP-XY firmware in the browser. It runs as a website or from a
 single `opxy-builder.html` file, including offline from `file://`. Firmware never
 leaves the browser.
@@ -161,18 +166,22 @@ directing you to format.
    to make individual exceptions. **Done** or Escape closes the dialog while
    keeping the choices.
    Checking **Grayscale machine graphics** sets every selected custom screen to
-   grayscale; unchecking it restores all their original designs. Both actions clear
-   the selected machines' overrides and preserve unselected machines' overrides. Grayscale
-   converts the selected machines' custom SVG screens, including text, strokes,
+   grayscale; unchecking it restores all their original designs. Both actions
+   clear the selected machines' overrides and preserve unselected machines'
+   overrides. Grayscale converts the selected machines' custom SVG screens,
+   including text, strokes,
    fills and the palette entries used by animations. It preserves geometry,
    opacity and motion; sample engines and effects retain their stock screens.
    Custom screens that are already grayscale, including all animation palette
    entries, retain their original SVG bytes and hashes unchanged.
    For colorful originals, a machine's validated developer-authored
    [grayscale variant](display.md#grayscale-artwork) takes priority over automatic
-   conversion. Without one, the builder separates distinct hue families into
-   gray ranges, using brightness as a secondary cue and one consistent palette
-   throughout animations. The tonal spacing adapts to the number of distinct
+   conversion, which never applies to such a machine. A variant with
+   [its own display headers](display.md#a-grayscale-design-with-its-own-display-headers)
+   also links its own display units while the machine is set to grayscale.
+   Without one, the builder separates distinct hue families into gray ranges,
+   using brightness as a secondary cue and one consistent palette throughout
+   animations. The tonal spacing adapts to the number of distinct
    colors and shades, giving sparse palettes wider separation. Neutral grays
    remain unchanged. Both routes check the packaged SVG paints before
    installation; see the [conversion behavior](display.md#grayscale-artwork).
@@ -183,7 +192,10 @@ directing you to format.
    overrides; machine sources and saved sound parameters are unchanged.
 5. Build the firmware, then follow the installation guide using the remembered computer choice. Mac
    browsers with WebUSB send the files directly; Windows downloads a ZIP to
-   copy with File Explorer. The OS write step on the device is still manual.
+   copy with File Explorer. The OS write step on the device is still manual. After
+   copying, the guide has you restart into the dev menu with COM held before
+   writing the OS: writing straight from file transfer can fail once soundpacks
+   are installed.
 
 The ZIP contains:
 
@@ -191,8 +203,8 @@ The ZIP contains:
 | --- | --- |
 | `os.ldr` | Device root, replacing the existing file |
 | `content/op1_factory.json` | Replaces the menu file |
-| `content/display/*.svg` | New screens for the selected machines; keep the stock files. Never replace a stock screen: stock halts at boot when one lacks an element it looks up, so the builder refuses a machine named after stock content ([Registration boundary](api.md#registration-boundary)) |
-| `content/presets/<machine>/*.json` | Each selected instrument's init preset, `default.json`, and its own [presets](api.md#presets), in the instrument's folder |
+| `content/display/*.svg` | New screens for the selected machines; keep the stock files. Never replace a stock screen: stock halts at boot when one lacks an element it looks up, so the builder refuses a machine named after stock content ([Registration boundary](rules.md#registration-boundary)) |
+| `content/presets/<machine>/*.json` | Each selected instrument's init preset, `default.json`, and its own [presets](rules.md#presets), in the instrument's folder |
 | `layout.json`, hashes | Keep `layout.json`: it holds your machines' numbers, and loading it into the builder next time keeps them for your projects |
 
 The ZIP and direct transfer use the same prepared files. `build.json` records
@@ -236,23 +248,30 @@ an explicit click and USB permission, and releases the connection afterwards.
 The firmware reserves **2 MiB** of the application heap: 2032 KiB that every
 selected machine shares for code, data and state, and 16 KiB for relocated stock
 tables. The memory meter shows each machine's share; see
-[memory and limits](api.md#memory-and-limits). CPU headroom is not measured.
+[memory and limits](rules.md#memory-and-limits). CPU headroom is not measured.
 
-Below the meter, **Use 3.8 MiB for machines** is an experimental option, on by
+Below the meter, **Use 3.84 MiB for machines** is an experimental option, on by
 default in a browser with no saved selection; a saved selection keeps its own
-choice. It grows the reservation to 3888 KiB, about 3.8 MiB (3872 KiB for
-machines), by shortening the application heap from 18 MiB to 16592 KiB (about
+choice. It grows the reservation to 3936 KiB, about 3.84 MiB (3920 KiB for
+machines), by shortening the application heap from 18 MiB to 16544 KiB (about
 16.2 MiB), using the profile's reviewed `experimental_memory` layout: the module
-starts 1840 KiB lower and the two heap edits write the smaller size, while the
+starts 1888 KiB lower and the two heap edits write the smaller size, while the
 tables, hooks and every other edit are unchanged. Every layout size is a whole
 number of 16 KiB, so the module's start keeps its place within 16 KiB and its
 sections pad and cache alike in both layouts. The option was 4 MiB at first
 (4080 KiB for machines, a 16 MiB heap); it gave 208 KiB back to the heap after
-the stock heap ran out once at that size. The stock OS needs that heap for its interface, projects,
+the stock heap ran out once at that size, as 3888 KiB (about 3.8 MiB), and then
+took 48 KiB of it again for a saved selection that had outgrown 3888 KiB. An OS
+or layout from an earlier size recovers or restores as one from another site
+(its machines are chosen again; a layout keeps its numbers). A selection that
+does not fit is drawn past the meter's limit, hatched, with one short line
+("Over the memory limit by 3.0 KiB.", and the larger memory's hint when it would make room)
+beside it on the machines page, at the top of the extensions page and in the
+build's reason, not as the site opens with a saved selection. The stock OS needs that heap for its interface, projects,
 presets, file browsing and MTP, and running out of it is fatal, so this build
 may be unstable under heavy use. A synth that keeps a large voice pool in
 the stock heap with standard memory keeps it in module memory with this
-option, where the meter counts it ([memory and limits](api.md#memory-and-limits)).
+option, where the meter counts it ([memory and limits](rules.md#memory-and-limits)).
 The selection summary shows the choice,
 `build.json` and `layout.json` record it (`reserved_bytes`, and
 `"memory": "expanded"` in the layout). Loading an open-xy OS sets the option to what that OS
@@ -264,12 +283,12 @@ current choice; machines that need more than the memory chosen use
 this site's option when it is on, and otherwise the builder says to turn it on.
 `sdk.py build` and `sdk.py compile` offer the same option as `--memory expanded`
 ([build](build.md#3-add-your-machine)): the same module and OS as this site for the same
-selection, with profiling on or off, a large voice pool kept in module memory as here. A 3.8 MiB
+selection, with profiling on or off, a large voice pool kept in module memory as here. A 3.84 MiB
 `layout.json` turns it on there too (one from 4 MiB is refused there: pass `--memory`);
 `sdk.py project write` accepts it.
 
 Projects save each track's machine by number, so a machine keeps its numbers
-in your firmware for good ([layouts](api.md#identity)). The builder remembers
+in your firmware for good ([layouts](rules.md#identity)). The builder remembers
 your layout in this browser and writes it to `layout.json` in every download;
 load that file under the machine list to build from another browser or
 computer. A layout from a build for OS 1.2.0 still loads. Numbers given to a machine you drop stay held, so its projects never
@@ -316,7 +335,7 @@ The extension picker has a direct preview at `#preview/extensions`, with no OS
 file required. Building remains disabled in preview mode.
 
 Installation screens have direct preview links, such as
-`http://127.0.0.1:8918/#preview/mac/transfer`, `#preview/mac/exit-transfer`
+`http://127.0.0.1:8918/#preview/mac/transfer`, `#preview/mac/restart-com`
 and `#preview/mac/write-os`. The original-OS flow uses
 `#preview/source/mac/close-field-kit` and `#preview/source/mac/transfer`.
 Use `#preview/source/mac/missing-os` to preview the recovery side path.
@@ -342,6 +361,13 @@ menu content, so they and site output must live outside every checkout; the
 server and build reject checkout-local paths, including through symlinks,
 junctions and other worktrees. UI changes need no native rebuild; machine source
 changes need a new export.
+
+Install Doxygen 1.18.0 for the release build and web tests. Set `DOXYGEN`
+to its executable when it is outside PATH. Set `PYTHON` to the interpreter
+used for SDK checks if necessary. Run `npm run build -- --mode reference`
+to check the public reference locally without a kit. A release generates
+`docs/api/` afresh from public headers and stops on documentation warnings.
+The internal reference stays in the development checkout.
 
 `npm run build:release` writes the site to `OPEN_XY_OUT_DIR` (or `--outDir`),
 which must be a fresh directory; `npm run preview` serves it at
@@ -395,12 +421,12 @@ Domains & Routes → Add → Custom Domain**; see the
 
 ## Export a kit
 
-SDK 1.35 removed machine packs (`sdk.py kit --machine-pack` and the builder's machine ZIP import):
+The builder no longer accepts machine packs (`sdk.py kit --machine-pack` and the builder's machine ZIP import):
 unused, and every capability had to carry pack agreement. A personal kit is the way to build custom
 machines in the browser.
 
 A site can also list machines it does not publish, unlocked in the browser by a file the person owns
-and then selectable like its own (SDK 1.36, [encrypted site bundles](catalog.md#encrypted-site-bundles)).
+and then selectable like its own ([encrypted site bundles](catalog.md#encrypted-site-bundles)).
 A site whose catalog lists none exports the kit it did before.
 
 With the [pinned native tools](build.md) and Clang++ for wasm32:
@@ -427,6 +453,52 @@ and skips only that verification. Open the resulting `opxy-builder.html`, or
 serve it as in [web development](#web-development), to select machines,
 preview them and use the installation guide with your device. It accepts your
 stock OS and builds of its own collection.
+
+### Link jobs
+
+The on-chip loader's analysis links each machine a kit's package does not
+link, and each machine with a grayscale design or larger-layout units, once
+more on its own. Those links run side by side, each in a Python process of its
+own (the analysis is Python, which threads would hold to one core) and its own
+copy of the build folder, merged in collection order: at most four at once, or
+`OPXY_LINK_JOBS`, up to 16 (each job is a Python process holding its own parse of the
+units, a module's disassembly and its own copy of the build folder, so size it
+to memory and disk). The kit is the same
+at any count. A machine's grayscale design compiles only the units that include
+one of its headers again; units including none of them serve both looks.
+
+### Reuse
+
+A personal kit can be kept and reused whole: `--reuse [<folder>]` (default
+`%LOCALAPPDATA%/OPXY-SDK/kit-reuse`, or `~/.cache/opxy-sdk/kit-reuse`) keeps
+the finished export with everything it was seen to read, and a later export
+with the same arguments copies it instead of building when every one of those
+inputs is unchanged. What an export reads is observed, not listed
+(`tooling/kit_reuse.py`):
+
+- the arguments (`--out`, `--overwrite` and `--reuse` aside), Python, the
+  platform, the `OPXY_` variables and those GCC and Clang read for paths and
+  options, and each compiler driver by its report;
+- the names of every file and folder in the checkout (outside `.git`,
+  `__pycache__`, `node_modules` and `local/`) and in each collection folder:
+  an export may only ask whether a file exists. Keep `--out` outside the
+  checkout or under `local/`: a new file elsewhere in it is a changed input;
+- every file its Python read or listed (an audit hook), and every file of
+  `tooling/`;
+- what each program it starts reads: a compiler's sources and headers (asked
+  again with `-M`), an assembler's source and includes, a linker's or binary
+  tool's files and scripts, and each git command's answer. Any other program
+  but a check, or a compile input that cannot be found, leaves the export
+  unkept.
+
+The page is not kept: a reused export writes it again from `builder/`, and
+runs again every check the kept one ran (preview contracts, the GNU ld subset
+check, the firmware check) on the copied files. A change to the builder alone
+reuses the kit; a change to any SDK source, tool, machine or setting it read
+builds it again. An export is kept only when its inputs are still those it
+read once it ends. Kept exports expire after 30 days and are capped at two
+per set of arguments and 6 GiB in all. A release kit is always built and
+checked in full.
 
 ### Capabilities
 
@@ -526,7 +598,7 @@ The export checks that:
 
 - selecting the machines the native package links, with every extension, reproduces
   its `os.ldr` byte for byte: every machine, or Open-XY's own when the collection
-  doesn't fit at once ([memory](api.md#memory-and-limits));
+  doesn't fit at once ([memory](rules.md#memory-and-limits));
 - checked machine selections fit with extensions off. The checked selections
   are the linked machines and each machine alone; `OPXY_ALL_SELECTIONS=1` adds
   every combination of Open-XY's own machines and each other machine beside
@@ -541,7 +613,11 @@ The export checks that:
   the largest extension choice that holds it. Links run one per CPU at once (by
   default at most 16) and firmware checks in at most 8 workers, since each holds
   the whole kit. `OPXY_RELEASE_JOBS` sets the link count as given and the
-  firmware workers up to 8;
+  firmware workers up to 8. With `OPXY_LINK_CHECK_CACHE` naming a folder, a
+  selection whose browser module and every input GNU ld reads (ld and objcopy,
+  the script, each object, the definitions and aliases, a placed link's order)
+  match one proven identical before skips the GNU link; the browser still
+  links it. Proofs unused for 30 days go, then the oldest beyond 200,000;
 - browser output matches the Python writer, with correct catalog, artwork and ZIP;
 - every output is recognized and its selection restored, and corruption inside
   or outside the allowed edits is rejected.

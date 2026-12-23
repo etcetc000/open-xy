@@ -18,7 +18,7 @@ from tooling.pipeline import ROOT
 # Run in a checkout, with its own tooling: per collection, the active sites, the planned SDK units and the text of
 # every generated adapter source.
 SCRIPT = '''
-import json, sys, tempfile
+import json, os, sys, tempfile
 from pathlib import Path
 from tooling import native
 from tooling.firmware import active_services, patch_active
@@ -38,7 +38,14 @@ for name, folders in plan.items():
             folder = Path(work) / n.replace('/', '_')
             folder.mkdir(parents=True, exist_ok=True)
             path = native.adapter_source(folder, m, step, False, native.selected_services(profile, machines))
-            sources[n] = Path(path).read_text(encoding='utf-8')
+            # Only the checkout prefix differs between the two temporary trees.
+            root = Path.cwd()
+            try:
+                prefix = Path(os.path.relpath(root, folder)).as_posix()
+            except ValueError:
+                # Like boundary.internal_includes, use the absolute SDK path across Windows drives.
+                prefix = root.as_posix()
+            sources[n] = Path(path).read_text(encoding='utf-8').replace('"' + prefix + '/sdk/', '"sdk/')
     for profiling in (False, True):
         sites = sorted((p['address'], p.get('after', p.get('symbol', ''))) for p in profile['patches']
                        if patch_active(p, services, profiling))
@@ -81,7 +88,7 @@ class OffUnlessAsked(unittest.TestCase):
         self.assertTrue(any('probebus' in name for key in actual for name in actual[key]['sources']))
         # A piece the two trees would both generate alike, because the copy keeps the generator, is still idle's:
         # with nothing selected no adapter records into the send hook's record (send_bus::declare writes
-        # sdk_send_bus, which only idle's send_fx.cpp defines) or calls the idle cut.
+        # sdk_send_bus, which only idle's SendFx.cpp defines) or calls the idle cut.
         for key in sorted(actual):
             for name, text in sorted(actual[key]['sources'].items()):
                 for piece in ('send_bus::declare', 'idle_cut::'):

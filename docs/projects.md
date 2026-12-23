@@ -1,14 +1,18 @@
 # Project companions
 
+A player must declare its [lifecycle and project state](player-lifecycle.md)
+before relying on companion storage. Test loading projects saved before the
+player was installed and keep the saved parameter order stable.
+
 Projects save each track's machine by engine, effect and page number, and those
-numbers come from the [layout](api.md#identity) of the firmware that saved them.
+numbers come from the [layout](rules.md#identity) of the firmware that saved them.
 A **companion** is a small JSON file beside the project, recording what those
 numbers meant by machine ID, so firmware with another layout, or another
 user's firmware, can open the project with the right machines. Sections let
 other firmware features keep their own data in the same file.
 
 Open-XY firmware writes a companion after every project save, listing its
-machines and what its [track control](api.md#track-control) machines keep with
+machines and what its [track control](machines/track-control.md#track-control) machines keep with
 the project, and reads it whenever it opens a project, the workspace at startup
 included ([firmware](abi-1.2.1.md#project-companions)).
 [`tooling/projects.py`](../tooling/projects.py) is the reference reader and
@@ -21,6 +25,25 @@ writer.
 project. Stock's MTP view shows only the paths it allows, `.xy` but not `.oxy`
 under `/projects`, so Open-XY firmware adds `.oxy` beside `.xy` to that view.
 Copy both files when you share a project.
+
+A project whose players kept more than fits beside its step locks also has
+`song@players.oxy`, its [players' part](#players-part). It is an `.oxy`, so the
+MTP view shows it in a project folder and copying a project's `.oxy` files takes
+it too, the workspace's `workspace@players.oxy` included (the workspace's
+pattern also shows other files under `/projects` named `workspace…xy`). Every save
+writes the part first and then the companion, which names that part; a save
+whose players fit in the companion empties a part an earlier save left, and
+the empty `song@players.oxy` stays, shown over MTP like any other file (delete
+it with the project, or leave it: an empty part is never read). The
+device's own file operations (rename, duplicate, delete) treat neither file,
+as before. A part that is missing, empty, or not the one its companion names
+is not read, and only the players it held start fresh. The part's name is
+the companion a project called `song@players` would have: beside such a
+project the firmware writes no part (and says so, below), and never empties
+or reads that project's companion as one. A project saved as `song@players`
+after `song` has a part still writes its own companion over that part: in a
+build with players, the screen then shows "players overwritten" (only when
+that part still binds `song.xy`), and `song` loads with its players fresh.
 
 Firmware back on stock leaves companions in place, unread and hidden from MTP.
 A project saved on stock no longer matches its companion's
@@ -137,7 +160,7 @@ otherwise.
 
 `aux` holds, by track index (`"11"` for track 12) and then by pattern index
 (`"0"` to `"15"`), the stock role's eight controls kept aside for each pattern
-a machine [took over](api.md#aux-tracks), as base64 of eight little-endian
+a machine [took over](machines/track-control.md#aux-tracks), as base64 of eight little-endian
 32-bit words. The project itself holds which machine each pattern runs, in its
 engine number. After a load, a pattern whose machine the firmware lacks is the
 stock role again and gets those controls back. Early test builds of aux tracks wrote one entry per
@@ -168,9 +191,10 @@ sized before `open-xy.control`, which gets the room it leaves.
 
 Version 1. `tracks` holds, by instrument track index (`"0"` to `"7"`), what the
 note player on that track kept with the project
-([projectState](api.md#a-players-project-state-sdk-141)): `player`, its machine
-ID, and `state`, its bytes as base64, 1 to 1024 of them. Only the player's own
-code knows what they mean.
+([projectState](machines/player.md#a-players-project-state)): `player`, its machine
+ID, and `state`, its bytes as base64, 1 to 1024 of them (or 1 to the room a player
+declares, [up to 4096](machines/player.md#more-room)). Only the player's own code knows what
+they mean.
 
 ```json
 "open-xy.players": {
@@ -184,17 +208,22 @@ code knows what they mean.
 }
 ```
 
-The firmware writes the section only when a track has something to keep, and
-lists no track whose player answered nothing or more than 1024 bytes. When it
+Each entry holds the bytes its player saved, and the section takes exactly
+their room. The firmware writes the section only when a track has something to keep, and
+lists no track whose player answered nothing or more than its room (1024 bytes,
+or what the player declares). When it
 loads a project whose companion matches, each valid entry waits for that
 track's first player build after the project becomes active, and reaches it
 only if that player has the entry's ID. An entry with another track key, an
-invalid ID, no bytes, more than 1024 bytes or invalid base64 is skipped whole,
+invalid ID, no bytes, more bytes than that player's room or invalid base64 is skipped whole,
 never cut short; the other entries still apply. A newer version, or a companion
 that does not match, gives every player a zeroed state, as a project without
-the section does. The section is sized first, at the most its players can
-take, and `open-xy.locks` and `open-xy.control` get the room it leaves.
-[`tooling/projects.py`](../tooling/projects.py) `player_states` reads it.
+the section does. `open-xy.locks` is sized first, all of it; the section goes
+in the companion when all of it, kept copies included, fits in what is left,
+else all of it goes to the [players' part](#players-part); `open-xy.control`
+gets the room left. Nothing is ever cut short to fit.
+[`tooling/projects.py`](../tooling/projects.py) `player_states` reads it, from
+the part too when given the project's path.
 
 The section may also hold `kept`: by track index, then by
 machine ID, the copy a track keeps of a player the player menu switched away
@@ -218,14 +247,54 @@ absent, not both. With `kept` and no track entry, `tracks` is `{}`.
 }
 ```
 
-The kept copies take only the room left once `tracks` and `open-xy.locks`
-have theirs, so the companion stays within the 64 KiB reader limit and they
-never cost those sections anything; a copy that does not fit is left out
-whole, and that player starts from zero when chosen again. On load, valid
+The kept copies go wherever `tracks` goes, each whole. On load, valid
 copies become the published project's kept copies, so choosing that player
 in the menu brings back its state and words; a copy with an invalid track key
-or ID, bytes over 1024, words not 32 bytes, or neither, is skipped whole.
+or ID, bytes over the player's room, words not 32 bytes, or neither, is skipped whole.
 Readers that do not know `kept` ignore it.
+
+### Players' part
+
+When `open-xy.players` does not fit in the companion beside `open-xy.locks`,
+the firmware writes it to `song@players.oxy` instead, and the companion holds
+`open-xy.parts`, naming that part by its size and CRC-32 as written with it:
+
+```json
+"open-xy.parts": {
+  "players": {
+    "bytes": 53749,
+    "crc32": "0c1f2e3d"
+  },
+  "version": 1
+}
+```
+
+The part is the same envelope as a companion, with the same `project`
+binding, holding `open-xy.part` (`{"of": "oxy", "version": 1}`) and
+`open-xy.players`; readers take it up to 256 KiB. A build refuses a collection
+whose players could need more (eight tracks, each keeping every such player
+at its room). The firmware reads the part only after its companion applies,
+and only when the part's size and CRC-32 are the ones the companion names and
+its binding matches the project; otherwise (no part, a part from another save
+or project, an invalid one) the companion still applies and the players load
+nothing, as without the section.
+
+When the part cannot be written whole (no room on the card, the name taken),
+the companion names none. It keeps the players' tracks and as many kept
+copies as fit, each whole, beside the locks, and when anything is left out it
+says so: `"open-xy.parts": {"players": "unwritten", "version": 1}`; the screen
+shows "players not saved" once stock's own popup has gone (in a build with
+players; when both notices apply, only the last is shown; a later good save
+before it shows clears it). A kept copy
+that a build changed between measuring and writing, and no longer fits the
+companion, sends the whole section to the part instead of being left out; with
+the part unwritten too, the companion is written again saying so.
+`python sdk.py project check` reports a project's part as ok, missing, stale
+or unwritten.
+
+Firmware with an older SDK, and any reader without parts, reads the
+companion alone: `open-xy.parts` is another owner's valid section, so its
+machines, step locks and other sections apply, and its players start fresh.
 
 ## `open-xy.master-filter`
 

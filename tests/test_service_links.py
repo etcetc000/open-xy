@@ -1,12 +1,12 @@
 """Native links without a service: a collection links whichever services its machines use.
 
-The step-lock handles (lock_handles.cpp) are the drum_locks service's, linked only with a
+The step-lock handles (LockHandles.cpp) are the drum_locks service's, linked only with a
 padMix kit, a Shift-row synth or a drumline_page extension; units every build links reach them through startup.cpp, which forwards to
 them or answers 0. These link a synth alone, a kit without padMix and a padMix kit with
 the pinned Blackfin tools, and check that a browser selection without a service finds a
 fallback for every symbol a shared object imports from it. The last links the 1.16
 fixture kit alone and beside the 1.21 one: only with the 1.21 kit does the build link
-the played_pad service's snapshot (drum_trigger.cpp).
+the played_pad service's snapshot (DrumTrigger.cpp).
 """
 import copy
 import json
@@ -142,6 +142,30 @@ class ServiceLinks(unittest.TestCase):
                              {'sdk_step_locks_' + name for name in
                               ('size', 'write', 'begin', 'byte', 'loaded', 'held_value', 'held_set', 'frame')})
 
+
+    def test_a_tone_pitch_kit_alone_links_the_stub_not_the_tone_services(self):
+        # A kit declaring tonePitch (SDK 1.46) calls sdk_tone_voice_offset from its own code. Alone,
+        # no player gives offsets: the build links neither tone service's objects (nor so their hooks
+        # and 1.3 KB) and the call resolves to kit_absent, which answers 0. Beside a player declaring
+        # tonePitch it calls the tone_voices service's reading.
+        def table(elf):
+            listing = run([TOOLS / ('bfin-elf-objdump' + ('.exe' if os.name == 'nt' else '')), '-t', elf])
+            self.assertEqual(listing.returncode, 0, listing.stdout + listing.stderr)
+            return {line.split()[-1]: int(line.split()[0], 16) for line in listing.stdout.splitlines()
+                    if len(line.split()) >= 4 and line.split()[0].isalnum()}
+        with tempfile.TemporaryDirectory(prefix='links-tone-') as folder:
+            out, report = self.compile(Path(folder) / 'alone', FIXTURES / 'probekittone')
+            self.assertFalse({'tone_voices', 'tone_pitch'} & set(report['services']))
+            for unit in ('tone_voices', 'tone_voices_hooks', 'tone_pitch', 'tone_pitch_hooks'):
+                self.assertFalse((out / 'sdk' / (unit + '.o')).exists(), unit)
+            found = table(out / 'module.elf')
+            self.assertEqual(found['sdk_tone_voice_offset'], found['kit_absent'])
+            self.assertNotIn('sdk_tone_receive_hook', found)
+            out, report = self.compile(Path(folder) / 'both', FIXTURES / 'probekittone', FIXTURES / 'probetones')
+            self.assertTrue({'tone_voices', 'tone_pitch'} <= set(report['services']))
+            found = table(out / 'module.elf')
+            self.assertNotEqual(found['sdk_tone_voice_offset'], found['kit_absent'])
+            self.assertIn('sdk_tone_receive_hook', found)
 
     def test_only_a_kit_declaring_sdk_1_21_links_the_played_pad_snapshot(self):
         # A real build of the 1.16 fixture kit, alone and beside the 1.21 one: the Python

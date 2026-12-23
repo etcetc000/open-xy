@@ -4,6 +4,7 @@ Their validation and version gate, what a kit's generated code gets from them (a
 kit without them gets what it had), the adapter's audio on the host, the services and
 fallbacks a build selects, and the fixture kit that declares them. The GUI side runs in
 tests/fixtures/drum_gui.cpp (test_drum_services, with OPXY_KIT_CONTROLS)."""
+from tooling import platform_files
 import contextlib
 import copy
 import io
@@ -24,13 +25,14 @@ from test_sample_services import HOST_CXX
 from tooling.adapters import generate_drum_callbacks, generate_screen, generate_voice, kit_amp_defaults, kit_controls
 from tooling.definitions import KIT_CONTROLS_SDK, TRACK_ENVELOPE_SDK, validate_definition
 from tooling.formats import require
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
 
 PREFIX = DRIVER[:DRIVER.index('int main() {')] + r'''
 volatile unsigned char sdk_drum_released;
-// Stock's drum sampler step tables (drum_kit_voice.hpp), as host doubles: each attack
+// Stock's drum sampler step tables (DrumKitVoice.hpp), as host doubles: each attack
 // step 1/16 of full scale a frame, each fade step 1/32. The synth ADSR decay table: each
 // factor 0x7f000000 a frame (about 0.605 a block).
 opxy::i32 host_attack_steps[128], host_fade_steps[64], host_decay_steps[128];
@@ -429,6 +431,280 @@ def kit(**resources):
     return definition
 
 
+def host_kit_header(test):
+    """DrumKitVoice.hpp with stock's step tables read from the host driver's doubles
+    (host_attack_steps, host_fade_steps, host_decay_steps)."""
+    header = (PLATFORM / 'drum/DrumKitVoice.hpp').read_text(encoding='utf-8')
+    for native, double in (('reinterpret_cast<const i32*>(0x8404650c)', 'host_attack_steps'),
+                           ('reinterpret_cast<const i32*>(0x840512e4)', 'host_fade_steps'),
+                           ('reinterpret_cast<const i32*>(0x8404670c)', 'host_decay_steps')):
+        test.assertEqual(header.count(native), 1)
+        header = header.replace(native, double)
+    marker = 'namespace opxy { namespace platform {\n// A note'
+    test.assertEqual(header.count(marker), 1)
+    return header.replace(marker, 'extern opxy::i32 host_attack_steps[128], host_fade_steps[64], host_decay_steps[128];\n'
+                          + marker, 1)
+
+
+# trackEnvelope's amplitude pass as SDK 1.44 shipped it (a 63-step loop for the block's last
+# level, the stepper every block), kept here word for word as the reference the SDK's pass
+# must match bit for bit: every sample, the answer and the note's whole state, every block.
+# The SDK's pass is driven through shape(), with the note-off in sdk_drum_released as the
+# hook leaves it. A negative sustain (which M2's page never writes) was undefined there (the
+# stepper negated -2^31); the SDK takes it as 0, so the reference is given 0 for it.
+TRACK_EQUIVALENCE_DRIVER = r'''
+#include <opxy/audio.hpp>
+#include <opxy/q31.hpp>
+#include <cstdio>
+#include <cstring>
+#include "DrumKitVoice.hpp"
+using namespace opxy;
+using namespace opxy::platform;
+typedef unsigned long long u64;
+volatile unsigned char sdk_drum_released;
+i32 host_attack_steps[128], host_fade_steps[64], host_decay_steps[128];
+
+namespace reference {
+const u8 kAdsrAttack = 1, kAdsrDecay = 2, kAdsrSustain = 3, kAdsrRelease = 4, kAdsrDone = 5;
+i32 per_frame(i32 change) { return change < 0 ? -((-change) >> 6) : change >> 6; }
+i32 per_block(i32 factor) {
+    for (u32 i = 0; i < 6; ++i) factor = q31::multiply(factor, factor);
+    return factor;
+}
+u32 top(i32 word) { return static_cast<u32>(word < 0 ? 0 : word) >> 24; }
+i32 adsr(DrumAmp& e, const i32* words, bool released) {
+    const i32 sustain = words[2];
+    if (!e.started) {
+        e.started = 1;
+        e.level = 0;
+        e.stage = kAdsrAttack;
+        e.pending = 0;
+    }
+    if ((released || e.pending) && e.stage < kAdsrRelease && top(words[3])) {
+        if (e.stage == kAdsrAttack && e.level == 0) e.pending = 1;
+        else { e.stage = kAdsrRelease; e.pending = 0; }
+    }
+    if (e.stage == kAdsrAttack) {
+        if (e.level < 0x7eb851ec) return top(words[0]) ? host_attack_steps[top(words[0])] : 0x7fffffff;
+        e.stage = kAdsrDecay;
+    }
+    if (e.stage == kAdsrDecay) {
+        const i32 off = q31::add(e.level, -sustain);
+        if (off > 0x147ae14 || off < -0x147ae14) {
+            const i32 floor = host_decay_steps[1], factor = host_decay_steps[top(words[1])];
+            const i32 target = q31::add(sustain, q31::multiply(off, per_block(factor > floor ? factor : floor)));
+            return per_frame(q31::add(target, -e.level));
+        }
+        e.stage = kAdsrSustain;
+    }
+    if (e.stage == kAdsrSustain) {
+        if (sustain <= 0x10624d && e.level <= 0x10624d) e.stage = kAdsrDone;
+        else return per_frame(q31::add(sustain, -e.level) >> 2);
+    }
+    if (e.stage == kAdsrRelease) {
+        if (e.level > 0x10624d) {
+            const i32 step = per_frame(q31::add(q31::multiply(e.level, per_block(host_decay_steps[127 - top(words[3])])), -e.level));
+            return step < 0 ? step : -1;
+        }
+        e.stage = kAdsrDone;
+    }
+    e.level = 0;
+    return 0;
+}
+bool adsr_shape(DrumAmp& e, i32* output, const i32* amplitude, const i32* words, bool released) {
+    const i32 step = adsr(e, words, released);
+    const i32 first = q31::add(e.level, step);
+    i32 last = first;
+    for (u32 i = 1; i < block_frames; ++i) last = q31::add(last, step);
+    if (e.stage == kAdsrDone || (first >= 0x7fff0000 && last >= 0x7fff0000)) {
+        e.level = e.stage == kAdsrDone ? 0 : last;
+        if (e.stage != kAdsrDone) return false;
+        for (u32 i = 0; i < block_frames; ++i) output[i] = 0;
+        return true;
+    }
+    i32 level = e.level;
+    for (u32 i = 0; i < block_frames; ++i) {
+        level = q31::add(level, step);
+        if (level < 0) level = 0;
+        output[i] = q31::multiply(q31::multiply(output[i], amplitude[i]), level);
+    }
+    e.level = level;
+    return true;
+}
+}
+
+typedef DrumKitVoice<kKitTrack, false> Kit;
+u64 seed = 0x9e3779b97f4a7c15ull;
+u32 next() {   // splitmix64
+    u64 z = (seed += 0x9e3779b97f4a7c15ull);
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
+    return static_cast<u32>((z ^ (z >> 31)) >> 32);
+}
+u32 below(u32 n) { return next() % n; }
+// The words' extremes and edges: each stage's thresholds, the tables' ends, out of range.
+const i32 kEdges[] = {static_cast<i32>(0x80000000u), -1, 0, 1, 0x00ffffff, 0x01000000, 0x01ffffff, 0x10624c, 0x10624d,
+                      0x10624e, 0x147ae14, 0x40000000, 0x7e000000, 0x7eb851eb, 0x7eb851ec, 0x7f000000, 0x7ffeffff,
+                      0x7fff0000, 0x7fff0001, 0x7fffff00, 0x7ffffffe, 0x7fffffff};
+i32 word() {
+    switch (below(4)) {
+    case 0: return kEdges[below(sizeof kEdges / sizeof kEdges[0])];
+    case 1: return static_cast<i32>(below(128) << 24 | below(1u << 24));   // any setting
+    case 2: return static_cast<i32>(below(32768) << 16);                    // as M2's page writes them
+    default: return static_cast<i32>(next());
+    }
+}
+// Stock's tables are not on the host: plausible ones (attack steps any size, per-frame decay
+// factors near 1), with their extremes, drawn afresh for each table set.
+void tables() {
+    for (u32 i = 0; i < 128; ++i) {
+        const u32 shape = below(5);
+        host_attack_steps[i] = shape == 0 ? 0x7fffffff : shape == 1 ? 1 + static_cast<i32>(below(1u << 16))
+                                                       : static_cast<i32>(next() >> (1 + below(30))) | 1;
+        host_decay_steps[i] = shape == 0 ? 0x7fffffff : shape == 1 ? static_cast<i32>(next() >> 1)
+                                                      : 0x7fffffff - static_cast<i32>(next() >> (4 + below(27)));
+    }
+    for (u32 i = 0; i < 64; ++i) host_fade_steps[i] = static_cast<i32>(next() >> 1);
+}
+
+int failures = 0;
+u64 blocks = 0, stage_blocks[6], kept = 0, shaped = 0, silenced = 0, attack_releases = 0, long_notes = 0,
+    negative_sustains = 0;
+bool same(const DrumAmp& a, const DrumAmp& b) {
+    return a.level == b.level && a.blocks == b.blocks && a.hold == b.hold && a.rise == b.rise && a.fall == b.fall &&
+           a.started == b.started && a.fading == b.fading && a.stage == b.stage && a.pending == b.pending;
+}
+// The SDK's pass as the adapter calls it: the note-off in the hook's flag, which shape()
+// takes and clears.
+bool sdk_pass(Kit::State& s, i32* output, const i32* amplitude, const i32* words, bool released) {
+    sdk_drum_released = released;
+    const bool shaped = Kit::shape(s, output, amplitude, nullptr, nullptr, words);
+    if (sdk_drum_released) ++failures;
+    return shaped;
+}
+// The reference's words: a negative sustain as 0, as the SDK takes it.
+bool reference_pass(DrumAmp& e, i32* output, const i32* amplitude, const i32* words, bool released) {
+    const i32 taken[4] = {words[0], words[1], words[2] < 0 ? 0 : words[2], words[3]};
+    if (words[2] < 0) ++negative_sustains;
+    return reference::adsr_shape(e, output, amplitude, taken, released);
+}
+// One note: `length` blocks from its start with the track's words `from` (random without),
+// the words changing now and then (`turns` in 1000 blocks), a note-off now and then (`offs`
+// in 1000), as the track and the pads would.
+void note(u32 length, u32 turns, u32 offs, bool off_first, const i32* from = nullptr) {
+    i32 words[4] = {word(), word(), word(), word()};
+    if (from) std::memcpy(words, from, sizeof words);
+    Kit::State s;
+    std::memset(&s, 0, sizeof s);
+    Kit::start(s, false);
+    DrumAmp old = s.amp;
+    i32 output[block_frames], amplitude[block_frames], expect[block_frames];
+    for (u32 b = 0; b < length && failures < 20; ++b) {
+        if (below(1000) < turns) words[below(4)] = word();
+        const bool released = (b == 0 && off_first) || below(1000) < offs;
+        if (released && (old.stage == 0 || old.stage == reference::kAdsrAttack)) ++attack_releases;
+        for (u32 i = 0; i < block_frames; ++i) {
+            output[i] = expect[i] = static_cast<i32>(next());
+            amplitude[i] = below(4) ? static_cast<i32>(next() >> 1) : 0x7fffffff;
+        }
+        const bool want = reference_pass(old, expect, amplitude, words, released);
+        const bool got = sdk_pass(s, output, amplitude, words, released);
+        ++blocks;
+        ++stage_blocks[old.stage < 6 ? old.stage : 0];
+        if (!want) ++kept;
+        else if (old.stage == reference::kAdsrDone) ++silenced;
+        else ++shaped;
+        if (want != got || !same(old, s.amp) || std::memcmp(expect, output, sizeof output)) {
+            if (++failures <= 10)
+                std::printf("block %u: words %08x %08x %08x %08x released %d: answer %d/%d level %08x/%08x stage %u/%u\n",
+                            b, words[0], words[1], words[2], words[3], released, want, got, old.level, s.amp.level,
+                            old.stage, s.amp.stage);
+            return;
+        }
+        if (old.stage == reference::kAdsrDone && below(2)) return;   // freed, mostly
+    }
+}
+
+// A note-off in the note's first block, its release then turned to the lowest setting: the
+// release waits (pending) through the attack and decay into a held full sustain, and is taken
+// once the release is turned up again, with no note-off in that block.
+void pending_note() {
+    i32 words[4] = {0, 0, 0x7fff0000, 0x40000000};
+    Kit::State s;
+    std::memset(&s, 0, sizeof s);
+    Kit::start(s, false);
+    DrumAmp old = s.amp;
+    i32 output[block_frames], amplitude[block_frames], expect[block_frames];
+    for (u32 b = 0; b < 400; ++b) {
+        if (b == 1) words[3] = 0;
+        if (b == 300) words[3] = 0x40000000;
+        for (u32 i = 0; i < block_frames; ++i) {
+            output[i] = expect[i] = static_cast<i32>(next());
+            amplitude[i] = 0x7fffffff;
+        }
+        const bool want = reference_pass(old, expect, amplitude, words, b == 0);
+        const bool got = sdk_pass(s, output, amplitude, words, b == 0);
+        if (b == 299 && (old.stage != reference::kAdsrSustain || !old.pending || want)) failures += 100;
+        if (want != got || !same(old, s.amp) || std::memcmp(expect, output, sizeof output)) {
+            if (++failures <= 10) std::printf("pending note, block %u: answer %d/%d stage %u/%u\n", b, want, got,
+                                              old.stage, s.amp.stage);
+            return;
+        }
+    }
+}
+
+int main() {
+    // The block's last level against 63 saturating steps, for every first at or above
+    // 0x7fff0000 and steps across the whole range, the held edges +-0x10000 most of all.
+    for (i32 first = 0x7fff0000;; ++first) {
+        for (u32 k = 0; k < 48; ++k) {
+            const i32 step = k < 16 ? static_cast<i32>(k) * 2 - 16 + (k & 1 ? 0x10000 : -0x10000)
+                           : k < 20 ? (k & 1 ? 0x7fffffff - static_cast<i32>(k & 2) : static_cast<i32>(0x80000000u) + static_cast<i32>(k & 2))
+                           : k < 34 ? static_cast<i32>(next() >> (1 + below(31))) * (k & 1 ? 1 : -1)
+                           : static_cast<i32>(next());
+            i32 loop = first;
+            for (u32 i = 1; i < block_frames; ++i) loop = q31::add(loop, step);
+            const i32 closed = Kit::block_last(first, step);
+            if ((loop >= 0x7fff0000) != (closed >= 0x7fff0000) || (loop >= 0x7fff0000 && loop != closed)) {
+                if (++failures <= 10) std::printf("block_last(%08x, %08x): %08x, 63 steps %08x\n", first, step, closed, loop);
+            }
+        }
+        if (first == 0x7fffffff) break;
+    }
+    for (u32 set = 0; set < 20 && failures < 20; ++set) {
+        tables();
+        // The kit's defaults (attack 0, decay 0, sustain full, release 0) and a full sustain
+        // with a release, held long, a note-off or not.
+        const i32 defaults[4] = {0, 0, 0x7fff0000, 0}, full[4] = {0, 0, 0x7fffffff, 0x40000000};
+        note(5000, 0, 1, false, defaults);
+        note(5000, 0, 1, false, full);
+        // A negative sustain from the start, at the words' extremes.
+        const i32 negative[4] = {0x7fffffff, 0x7f000000, static_cast<i32>(0x80000000u), 0x7fffffff},
+                  just_below[4] = {0, 0x01000000, -1, 0};
+        note(2000, 0, 5, false, negative);
+        note(2000, 0, 0, false, just_below);
+        pending_note();
+        for (u32 n = 0; n < 300 && failures < 20; ++n) {
+            const u32 kind = below(10);
+            if (kind == 0) { ++long_notes; note(10000 + below(10000), below(3), below(2), false); }
+            else note(1 + below(600), kind < 4 ? 0 : below(60), kind < 6 ? below(30) : below(3), below(8) == 0);
+        }
+    }
+    std::printf("blocks %llu: kept %llu, shaped %llu, silenced %llu; per stage %llu/%llu/%llu/%llu/%llu; note-offs in the "
+                "attack %llu; long notes %llu; negative sustains %llu; failures %d\n",
+                (unsigned long long)blocks, (unsigned long long)kept, (unsigned long long)shaped,
+                (unsigned long long)silenced, (unsigned long long)stage_blocks[1], (unsigned long long)stage_blocks[2],
+                (unsigned long long)stage_blocks[3], (unsigned long long)stage_blocks[4], (unsigned long long)stage_blocks[5],
+                (unsigned long long)attack_releases, (unsigned long long)long_notes,
+                (unsigned long long)negative_sustains, failures);
+    // Every path met: the adapter's pass, the envelope's, silence, each stage, note-offs in the attack.
+    if (!kept || !shaped || !silenced || !attack_releases || !long_notes || !negative_sustains) return 2;
+    for (u32 i = 1; i < 6; ++i) if (!stage_blocks[i]) return 3;
+    return failures ? 1 : 0;
+}
+'''
+
+
 class Validation(unittest.TestCase):
     def test_each_control_is_0_or_1_and_not_with_pad_mix(self):
         for key in ('padVolume', 'padRandom', 'ampEnvelope', 'trackEnvelope'):
@@ -552,13 +828,13 @@ class Generation(unittest.TestCase):
                                preset_defaults={}, id='probe')
 
     def test_a_kit_without_them_generates_the_adapter_it_had(self):
-        # Its constants are 0, so drum_kit_voice.hpp's DrumKitVoice<0, ...> does nothing
+        # Its constants are 0, so DrumKitVoice.hpp's DrumKitVoice<0, ...> does nothing
         # and DrumKitState<0> is empty; the release build's package check compares objects.
         with tempfile.TemporaryDirectory() as directory:
             text = generate_voice(directory, self.machine(sdk=(1, 21))).read_text(encoding='utf-8')
         self.assertIn('const opxy::u32 kKitControls = 0;', text)
         self.assertIn('struct Slot : opxy::platform::DrumKitState<kKitControls> {', text)
-        source = (PLATFORM / 'drum_kit_voice.hpp').read_text(encoding='utf-8')
+        source = (PLATFORM / 'drum/DrumKitVoice.hpp').read_text(encoding='utf-8')
         self.assertIn('template <> struct DrumKitState<0> {};', source)
         for bits, resources in ((1, dict(padVolume=1)), (2, dict(padRandom=1)), (4, dict(ampEnvelope=1)),
                                 (7, dict(padVolume=1, padRandom=1, ampEnvelope=1)), (8, dict(trackEnvelope=1)),
@@ -620,23 +896,14 @@ class Adapter(unittest.TestCase):
                 generated = generated.replace(native, double)
             source.write_text(generated, encoding='utf-8')
             # The stock step tables, as the driver's doubles: the copy beside voice.cpp wins.
-            header = (PLATFORM / 'drum_kit_voice.hpp').read_text(encoding='utf-8')
-            for native, double in (('reinterpret_cast<const i32*>(0x8404650c)', 'host_attack_steps'),
-                                   ('reinterpret_cast<const i32*>(0x840512e4)', 'host_fade_steps'),
-                                   ('reinterpret_cast<const i32*>(0x8404670c)', 'host_decay_steps')):
-                self.assertEqual(header.count(native), 1)
-                header = header.replace(native, double)
-            header = header.replace('namespace opxy { namespace platform {\n// A note',
-                                    'extern opxy::i32 host_attack_steps[128], host_fade_steps[64], host_decay_steps[128];\n'
-                                    'namespace opxy { namespace platform {\n// A note', 1)
-            (folder / 'drum_kit_voice.hpp').write_text(header, encoding='utf-8')
+            (folder / 'DrumKitVoice.hpp').write_text(host_kit_header(self), encoding='utf-8')
             driver += 'opxy::Transport fixture_transport() { return opxy::Transport(); }\n'
             for name, content in (('core.h', CORE), ('engine.cpp', ENGINE), ('test.cpp', driver)):
                 (folder / name).write_text(content, encoding='utf-8')
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-Wno-unused-function',
-                       *('-I' + str(path) for path in (ROOT / 'sdk/include', PLATFORM, folder)),
+            command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-function',
+                       *('-I' + str(path) for path in (ROOT / 'sdk/include', *platform_files.INCLUDES, folder)),
                        str(folder / 'test.cpp'), '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -671,12 +938,12 @@ class Adapter(unittest.TestCase):
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_track_envelope_hook_answers_0_for_such_a_kit_and_stocks_answer_otherwise(self):
-        # drum_track_envelope.cpp with stock's drum predicate as a host double (drum engines 4 and 9).
-        source = (PLATFORM / 'drum_track_envelope.cpp').read_text(encoding='utf-8')
+        # DrumTrackEnvelope.cpp with stock's drum predicate as a host double (drum engines 4 and 9).
+        source = (PLATFORM / 'drum/DrumTrackEnvelope.cpp').read_text(encoding='utf-8')
         native = 'stock<opxy::u32(opxy::u32)>(0x8d5b79f0)'
         self.assertEqual(source.count(native), 1)
         driver = source.replace(native, 'host_drum_predicate').replace(
-            '#include "stock.hpp"\n', 'opxy::u32 host_drum_predicate(opxy::u32 engine) { return engine == 4 || engine == 9; }\n') + r'''
+            '#include "Stock.hpp"\n', 'opxy::u32 host_drum_predicate(opxy::u32 engine) { return engine == 4 || engine == 9; }\n') + r'''
 namespace {
 const opxy::platform::DrumKit kits[] = {
     {reinterpret_cast<const char*>(9), opxy::platform::kKitTrack | opxy::platform::kKitVolume, nullptr},
@@ -700,8 +967,8 @@ int main() {
             (folder / 'test.cpp').write_text(driver, encoding='utf-8')
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-Wno-unused-function',
-                       *('-I' + str(path) for path in (ROOT / 'sdk/include', PLATFORM)),
+            command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-function',
+                       *('-I' + str(path) for path in (ROOT / 'sdk/include', *platform_files.INCLUDES)),
                        str(folder / 'test.cpp'), '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -709,11 +976,32 @@ int main() {
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
+class TrackEnvelopeEquivalence(unittest.TestCase):
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_the_track_envelope_pass_matches_its_first_form_bit_for_bit(self):
+        """trackEnvelope's pass through shape() (its block's last level in one step, a held full sustain skipped)
+        against the pass SDK 1.44 shipped (TRACK_EQUIVALENCE_DRIVER), on the host: randomised
+        notes through every stage, the words' extremes, note-offs in the attack, long notes."""
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            (folder / 'DrumKitVoice.hpp').write_text(host_kit_header(self), encoding='utf-8')
+            (folder / 'test.cpp').write_text(TRACK_EQUIVALENCE_DRIVER, encoding='utf-8')
+            binary = folder / ('test.exe' if os.name == 'nt' else 'test')
+            hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
+            command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-function',
+                       *('-I' + str(path) for path in (folder, ROOT / 'sdk/include', *platform_files.INCLUDES)),
+                       str(folder / 'test.cpp'), '-o', str(binary)]
+            result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=300, **hidden)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
 @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
 class DeviceCompile(unittest.TestCase):
     def test_a_track_envelope_kit_compiles_links_and_hooks_its_m2_page(self):
         """sdk.py compile of the fixture kit as a trackEnvelope kit (its adapter, the profiling benchmark's track
-        words, drum_track_envelope.cpp) with the device compiler: both page hooks call the unit's entry, and the
+        words, DrumTrackEnvelope.cpp) with the device compiler: both page hooks call the unit's entry, and the
         same kit with ampEnvelope links neither."""
         home = blackfin_compiler().parents[1]
         with tempfile.TemporaryDirectory() as directory:
@@ -799,9 +1087,9 @@ class Services(unittest.TestCase):
         self.assertNotIn('track_envelope', active_services(profile, service_users([new])))
         self.assertEqual(service_fallbacks({'kit_controls'})['kit_controls'], dict.fromkeys(KIT_CONTROLS_CALLS, 'kit_absent'))
         # Every entry point the shared units call has its fallback.
-        shared = ''.join((PLATFORM / name).read_text(encoding='utf-8')
-                         for name in ('drum_values.hpp', 'drum_synthesis_stock.cpp', 'sample_cache.cpp'))
-        header = (PLATFORM / 'drum_kit_controls.hpp').read_text(encoding='utf-8')
+        shared = ''.join((PLATFORM / platform_files.relative(name)).read_text(encoding='utf-8')
+                         for name in ('DrumValues.hpp', 'DrumSynthesisStock.cpp', 'SampleCache.cpp'))
+        header = (PLATFORM / 'drum/DrumKitControls.hpp').read_text(encoding='utf-8')
         called = {name for name in ('sdk_drum_kit_unpack', 'sdk_drum_kit_keeps', 'sdk_drum_kit_setup', 'sdk_drum_kit_edit',
                                     'sdk_drum_amp_tick', 'sdk_drum_kit_readout', 'sdk_drum_kit')
                   if name + '(' in shared or (name == 'sdk_drum_kit_keeps' and 'drum_kit_keep(' in shared)}
@@ -810,17 +1098,19 @@ class Services(unittest.TestCase):
             self.assertIn(f'__asm__("{name}")', header)
 
     def test_only_a_build_with_such_a_kit_compiles_the_shared_units_with_the_define(self):
-        source = (ROOT / 'tooling/native.py').read_text(encoding='utf-8')
+        source = (ROOT / 'tooling/native/units.py').read_text(encoding='utf-8')
+        source += (ROOT / 'tooling/native/compile.py').read_text(encoding='utf-8')
         self.assertIn("kit = 'kit_controls' in active_services(profile, service_users(machines)) or 'kit_controls' in site_features()", source)
         self.assertIn('defines = (KIT_CONTROLS_DEFINE,) if kit else ()', source)
-        self.assertIn("source, obj, includes(m), own_unit_defines(m),", source)
+        self.assertIn('paths = includes(m)', source)
+        self.assertIn("source, obj, paths, own_unit_defines(m),", source)
         # A machine's own units never see it: they take their own machine's defines alone.
         from tooling import native
         from machine_fixtures import fixture
         for name in ('probesynth', 'probekit23', 'probekit25', 'probesample', 'probefx', 'probepads'):
             self.assertNotIn(native.KIT_CONTROLS_DEFINE, native.own_unit_defines(fixture(name)))
-        for name in ('drum_values.hpp', 'drum_synthesis_stock.cpp', 'sample_cache.cpp'):
-            text = (PLATFORM / name).read_text(encoding='utf-8')
+        for name in ('DrumValues.hpp', 'DrumSynthesisStock.cpp', 'SampleCache.cpp'):
+            text = (PLATFORM / platform_files.relative(name)).read_text(encoding='utf-8')
             self.assertIn('#if OPXY_KIT_CONTROLS', text)
 
 

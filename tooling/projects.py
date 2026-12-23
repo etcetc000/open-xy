@@ -35,19 +35,20 @@ CONTROL_VERSION = 1
 PLAYERS = 'open-xy.players'
 PLAYERS_VERSION = 1
 PLAYER_KEYS = {str(i) for i in range(8)}
+# A player's bytes: at most 1024, or the more it declares (resources.projectStateBytes, SDK 1.44).
 PLAYER_STATE_BYTES = 1024
 # The track and pattern keys of open-xy.control's aux section: indices 0..15.
 AUX_KEYS = {str(i) for i in range(16)}
 # owner.name: the owner is a GitHub user or organisation, lowercased; `open-xy` is the SDK's.
 SECTION_NAME = re.compile(r'[a-z0-9][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)+')
-# The machine IDs a companion may list, the firmware reader's rule (project_companion.cpp
+# The machine IDs a companion may list, the firmware reader's rule (ProjectCompanion.cpp
 # machine_name): a lowercase letter, then lowercase letters, digits or _, at most 15.
 MACHINE_ID = re.compile(r'[a-z][a-z0-9_]{0,14}')
 # Distinct machines one section may list, as many as the firmware reader holds: more
 # than one firmware numbers (test_stock_tables), so it reads every companion it writes.
 MACHINE_LIMIT = 256
 # Engine and effect numbers a pattern can hold registered, the relocated tables' counts
-# (project_companion.cpp kNumbers and kEffectNumbers); others are never mapped.
+# (ProjectCompanion.cpp kNumbers and kEffectNumbers); others are never mapped.
 NUMBERS, EFFECT_NUMBERS = ENGINE_COUNT, EFFECT_COUNT
 # What a listed machine missing here, or a number two listed machines claim, becomes:
 # Prism on an instrument track, no effect on a send.
@@ -58,6 +59,53 @@ def companion_path(project):
     project = Path(project)
     require(project.suffix == '.xy', f'{project} is not a .xy project')
     return project.with_suffix(SUFFIX)
+
+
+# A companion whose players did not fit beside its step locks names its players' part
+# (song@players.oxy: the same envelope, binding the same project, holding open-xy.players) by the
+# part's size and CRC-32 (ProjectCompanion.cpp write_part), so a part from another save is never
+# read with it; or says "unwritten" when the save could not write it.
+PARTS = 'open-xy.parts'
+PART_NAME = '@players.oxy'
+
+
+def part_path(project):
+    """song.xy -> song@players.oxy: an .oxy, so whatever shows or copies companions takes it too."""
+    project = Path(project)
+    return project.with_name(project.stem + PART_NAME)
+
+
+def part_status(document, project):
+    """None for a companion without a players' part (none named, open-xy.parts not version 1, or
+    its own open-xy.players, which the firmware reads instead); else 'ok', 'missing', 'stale'
+    (another save's part, another project's, or not a valid part) or 'unwritten' (the save could
+    not write it), as the firmware reader decides (apply_companion, parts_section, read_part)."""
+    section = document['sections'].get(PARTS)
+    if not isinstance(section, dict) or type(section.get('version')) is not int or section['version'] != 1:
+        return None
+    named = section.get('players')
+    if named == 'unwritten':
+        return 'unwritten'
+    if not isinstance(named, dict) or PLAYERS in document['sections']:
+        return None
+    path = part_path(project)
+    if not path.is_file():
+        return 'missing'
+    raw = path.read_bytes()
+    if named.get('bytes') != len(raw) or named.get('crc32') != '%08x' % zlib.crc32(raw):
+        return 'stale'
+    try:
+        part = json.loads(raw)
+    except ValueError:
+        return 'stale'
+    if not isinstance(part, dict) or part.get('format') != FORMAT or part.get('version') != VERSION:
+        return 'stale'
+    sections = part.get('sections')
+    players = sections.get(PLAYERS) if isinstance(sections, dict) else None
+    if part.get('project') != document.get('project') or not isinstance(players, dict) or players.get('version') != 1 \
+            or not isinstance(players.get('tracks'), dict):
+        return 'stale'
+    return 'ok'
 
 
 def binding(data):
@@ -144,7 +192,7 @@ def aux_kept(document, data):
     section = document['sections'].get(CONTROL)
     if not describes(document, data) or not section or section['version'] > CONTROL_VERSION:
         return {}
-    # As the firmware reads it (track_control_project.cpp): an entry that is not a
+    # As the firmware reads it (TrackControlProject.cpp): an entry that is not a
     # track and pattern index with eight words of base64 is skipped, as are early
     # test builds' per-track entries ("machine", "controls").
     def controls(value):
@@ -165,17 +213,22 @@ def aux_kept(document, data):
     return result
 
 
-# Whole groups of four, '=' only to pad the last (project_companion.cpp Parser::base64).
+# Whole groups of four, '=' only to pad the last (ProjectCompanion.cpp Parser::base64).
 PLAYER_STATE_BASE64 = re.compile(r'(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?')
 
 
-def player_states(document, data):
+def player_states(document, data, rooms=None, project=None):
     """What each instrument track's note player kept with these project bytes, by track
-    index: (player ID, bytes). As the firmware reads it (project_companion.cpp,
-    player_project.cpp), an entry is kept whole or not at all: a track key "0".."7", a
-    valid machine ID and 1..PLAYER_STATE_BYTES bytes of base64; anything else is skipped,
-    never cut short. A newer section version gives nothing."""
+    index: (player ID, bytes). As the firmware reads it (ProjectCompanion.cpp,
+    PlayerProject.cpp), an entry is kept whole or not at all: a track key "0".."7", a
+    valid machine ID and 1..PLAYER_STATE_BYTES bytes of base64, or up to the room `rooms`
+    gives that ID (a player declaring projectStateBytes, SDK 1.44); anything else is skipped,
+    never cut short. A newer section version gives nothing. Given the `project` path, players
+    in the companion's part are read from it when part_status finds it 'ok'; without it, or
+    any other status, such a companion's players are {}."""
     section = document['sections'].get(PLAYERS)
+    if section is None and project is not None and part_status(document, project) == 'ok':
+        section = json.loads(part_path(project).read_bytes())['sections'][PLAYERS]
     if not describes(document, data) or not isinstance(section, dict) or section.get('version') != PLAYERS_VERSION:
         return {}
     tracks = section.get('tracks')
@@ -192,7 +245,7 @@ def player_states(document, data):
             kept = base64.b64decode(state, validate=True)
         except binascii.Error:
             continue
-        if 1 <= len(kept) <= PLAYER_STATE_BYTES:
+        if 1 <= len(kept) <= (rooms or {}).get(player, PLAYER_STATE_BYTES):
             result[int(track)] = (player, kept)
     return result
 
@@ -225,8 +278,10 @@ def companion(data, layout, previous=None, profile=None, kept=None, aux=None):
     sections = {}
     if previous and describes(previous, data):
         sections = {name: section for name, section in previous['sections'].items() if name != MACHINES}
+    # Match companion_row on the device. Players keep state in their own section.
+    numbers = check_layout_numbers(layout, 'the layout')
     sections[MACHINES] = {'version': MACHINES_VERSION, 'profile': profile or config()['id'],
-                          'machines': check_layout_numbers(layout, 'the layout')}
+                          'machines': {name: row for name, row in numbers.items() if 'player' not in row}}
     if kept or aux:
         sections[CONTROL] = {'version': CONTROL_VERSION}
     if kept:
@@ -275,6 +330,9 @@ def main(argv=None):
                 saved = saved_numbers(previous, data)
                 print(f'{project}: ' + (f"companion applies: {', '.join(sorted(saved))}" if saved is not None else
                                         'companion does not describe this project; its numbers are read as saved'))
+                status = part_status(previous, project)
+                if status:
+                    print(f'{project}: players part {status}' + ('' if status == 'ok' else '; players not in the companion start fresh'))
     except (ValueError, OSError) as error:
         parser.exit(1, f'FAIL: {error}\n')
     return 0

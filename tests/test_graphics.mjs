@@ -261,7 +261,7 @@ test('grayscale fails closed on unknown paints or SVG features that could bypass
 async function fixture() {
   const text = '{"engine_types":[{"type":"stock"}\n],"fx_types":[],"seq_types":[{"id":0,"type":"stockplayer"}]}';
   const catalog = new TextEncoder().encode(text);
-  const screenTemplate = readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg', import.meta.url), 'utf8');
+  const screenTemplate = readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg', import.meta.url), 'utf8');
   const machine = {id:'probe', kind:'synth', name:'Probe', artwork, asset:'probe.svg',
     catalog:',{"type":"probe","default_params":[0,0,0,0,0,0,0,0]}'};
   // The reviewed profile's stock content names, which every build is checked against.
@@ -454,7 +454,7 @@ test('Extensions graphics defaults to original designs without firmware extensio
     // A layout whose memory is 'unoffered' stands for one from a site with experimental memory this one lacks.
     readLayout:(kit, saved) => ({...Core.readLayout(kit, {...saved, memory:undefined, reserved_bytes:undefined}),
       ...(saved.memory === 'unoffered' ? {memoryUnavailable:4 * 1024 ** 2} : saved.memory ? {expanded:true} : {})}),
-    memoryKit:(kit, expanded) => expanded ? {...kit, profile:{...kit.profile, reserved_bytes:3888 * 1024}} : kit,
+    memoryKit:(kit, expanded) => expanded ? {...kit, profile:{...kit.profile, reserved_bytes:3936 * 1024}} : kit,
     recoverFirmware:async () => recoverResult ?? ({stock:Uint8Array.of(1)}),
     // A linkError marked standardOnly fits the experimental memory (its profile has reserved_bytes).
     linkKit:(kit, ...rest) => { linkedKits.push(kit); linkSettings.push(rest[3]); if (linkError && !(linkError.standardOnly && kit.profile.reserved_bytes)) throw linkError; return {segments:[], numbers:{}, sizes:{allocated:0, available:2048, initialized:0, working:0}}; },
@@ -489,10 +489,10 @@ test('Extensions graphics defaults to original designs without firmware extensio
   await $('build').onclick();
   const defaultFiles = wizardOptions.getFiles();
   assert.deepEqual(JSON.parse(new TextDecoder().decode(defaultFiles['build.json'])).settings, {graphics:'colorful'});
-  // The experimental 3.8 MiB option starts on in a browser with no saved selection.
+  // The experimental 3.84 MiB option starts on in a browser with no saved selection.
   const memoryInput = $('expanded-memory'), buildJson = () => JSON.parse(new TextDecoder().decode(wizardOptions.getFiles()['build.json']));
   assert.equal(memoryInput.checked, true);
-  assert.equal(buildJson().reserved_bytes, 3888 * 1024);
+  assert.equal(buildJson().reserved_bytes, 3936 * 1024);
   assert.equal(memoryInput.disabled, false);  // this collection's profile offers it
   // Turned off, the choice is saved with the selection and kept when the collection loads again.
   memoryInput.checked = false; memoryInput.onchange();
@@ -506,42 +506,42 @@ test('Extensions graphics defaults to original designs without firmware extensio
   assert.equal(patchedKits.at(-1).profile.reserved_bytes, undefined);
   assert.equal(buildJson().reserved_bytes, undefined);
   memoryInput.checked = true; memoryInput.onchange();
-  assert.equal(linkedKits.at(-1).profile.reserved_bytes, 3888 * 1024);
-  assert.match($('capacity-foot').textContent, /^3888\.0 KiB for machines \(experimental\)/);
-  assert.deepEqual($('build-selection').children.slice(-4, -2).map(e => e.textContent), ['Memory', '3.8 MiB (experimental)']);
+  assert.equal(linkedKits.at(-1).profile.reserved_bytes, 3936 * 1024);
+  assert.match($('capacity-foot').textContent, /^3936\.0 KiB for machines \(experimental\)/);
+  assert.deepEqual($('build-selection').children.slice(-4, -2).map(e => e.textContent), ['Memory', '3.84 MiB (experimental)']);
   assert.equal($('download').href, undefined);  // choosing it invalidates the previous build
   await $('build').onclick();
-  assert.equal(patchedKits.at(-1).profile.reserved_bytes, 3888 * 1024);
-  assert.equal(buildJson().reserved_bytes, 3888 * 1024);
-  assert.match($('download-summary').textContent, / \+ 3.8 MiB experimental memory \(may be unstable\)$/);
+  assert.equal(patchedKits.at(-1).profile.reserved_bytes, 3936 * 1024);
+  assert.equal(buildJson().reserved_bytes, 3936 * 1024);
+  assert.match($('download-summary').textContent, / \+ 3.84 MiB experimental memory \(may be unstable\)$/);
   const expandedLayout = JSON.parse(new TextDecoder().decode(wizardOptions.getFiles()['layout.json']));
   assert.equal(expandedLayout.memory, 'expanded');
-  assert.equal(expandedLayout.reserved_bytes, 3888 * 1024);
+  assert.equal(expandedLayout.reserved_bytes, 3936 * 1024);
   memoryInput.checked = false; memoryInput.onchange();
   assert.equal(linkedKits.at(-1).profile.reserved_bytes, undefined);
   await $('build').onclick();
   assert.equal(buildJson().reserved_bytes, undefined);
   assert.deepEqual($('build-selection').children.slice(-4, -2).map(e => e.textContent), ['Memory', 'Standard']);
   assert.equal(JSON.parse(new TextDecoder().decode(wizardOptions.getFiles()['layout.json'])).memory, undefined);
-  // Restoring the 3.8 MiB build's layout checks it against 3.8 MiB and turns the option back on.
+  // Restoring the 3.84 MiB build's layout checks it against 3.84 MiB and turns the option back on.
   const restoreLayout = async value => $('restore').onchange({target:{files:[{size:1,
     arrayBuffer:async () => new TextEncoder().encode(JSON.stringify(value)).buffer}]}});
   const linksBefore = linkedKits.length;
   await restoreLayout(expandedLayout);
   assert.equal(memoryInput.checked, true);
-  assert.equal(linkedKits[linksBefore].profile.reserved_bytes, 3888 * 1024);
+  assert.equal(linkedKits[linksBefore].profile.reserved_bytes, 3936 * 1024);
   await restoreLayout({...expandedLayout, memory:undefined});
   assert.equal(memoryInput.checked, false);
-  assert.match($('status').textContent, /It uses standard memory, so 3.8 MiB is turned off\./);
+  assert.match($('status').textContent, /It uses standard memory, so 3.84 MiB is turned off\./);
   // A numbers-only layout keeps the current memory choice.
   memoryInput.checked = true; memoryInput.onchange();
   await restoreLayout({...expandedLayout, memory:undefined, selected:undefined});
   assert.equal(memoryInput.checked, true);
   // When the current selection then cannot be built, both the layout's message and the reason show.
-  linkError = Object.assign(new Error('These machines need more than the 3872 KiB available'), {capacity:true});
+  linkError = Object.assign(new Error('These machines need more than the 3920 KiB available'), {capacity:true});
   await restoreLayout({...expandedLayout, memory:undefined, reserved_bytes:undefined, selected:undefined});
   linkError = null;
-  assert.match($('status').textContent, /^Layout loaded: your machines keep their numbers\. These machines need more than the 3872 KiB available\.?$/);
+  assert.match($('status').textContent, /^Layout loaded: your machines keep their numbers\. These machines need more than the 3920 KiB available\.?$/);
   assert.equal($('status').dataset.error, 'true');
   memoryInput.onchange();
   // One that records experimental memory says its choice is not applied.
@@ -554,7 +554,16 @@ test('Extensions graphics defaults to original designs without firmware extensio
   memoryInput.checked = false; memoryInput.onchange();
   linkError = null;
   assert.equal($('extension-memory').textContent,
-    'These machines need more than the 2032 KiB available. Turn on “Use 3.8 MiB for machines” (experimental) to make room.');
+    'These machines need more than the 2032 KiB available. Turn on “Use 3.84 MiB for machines” (experimental) to make room.');
+  // With the failed link's sizes, as core.linkKit gives them, it is one short line: how far over, and the hint. Not
+  // core.linkKit's own message, which names every machine's size.
+  linkError = Object.assign(new Error('These machines need more than the 2032 KiB available'), {capacity:true, standardOnly:true,
+    segments:[], sizes:{allocated:4096, limit:2048, over:2048}});
+  memoryInput.checked = true; memoryInput.onchange(); memoryInput.checked = false; memoryInput.onchange();
+  linkError = null;
+  const shortHint = 'Over the memory limit by 2.0 KiB. Turn on “Use 3.84 MiB for machines” (experimental) to make room.';
+  assert.equal($('extension-memory').textContent, shortHint);
+  assert.equal($('selection-warning').textContent, shortHint);
   // No hint when the selection would not fit the larger memory either.
   linkError = Object.assign(new Error('These machines need more than the 2032 KiB available'), {capacity:true});
   memoryInput.checked = true; memoryInput.onchange(); memoryInput.checked = false; memoryInput.onchange();
@@ -570,31 +579,43 @@ test('Extensions graphics defaults to original designs without firmware extensio
   await restoreLayout({...expandedLayout, memory:'unoffered', machines:{probe:{engine:99, page:99}}});
   linkError = null;
   assert.equal($('status').textContent, 'This layout used 4 MiB experimental memory, which this site doesn’t offer. ' +
-    'These machines need more than the 2032 KiB available. Turn on “Use 3.8 MiB for machines” (experimental) and load the layout again.');
+    'These machines need more than the 2032 KiB available. Turn on “Use 3.84 MiB for machines” (experimental) and load the layout again.');
   assert.equal(memoryInput.checked, before.checked);
   // With the option on, it is tried at this site's larger memory, and says why when that is not enough either.
   memoryInput.checked = true; memoryInput.onchange();
-  linkError = Object.assign(new Error('These machines need more than the 3872 KiB available'), {capacity:true});
+  linkError = Object.assign(new Error('These machines need more than the 3920 KiB available'), {capacity:true});
   await restoreLayout({...expandedLayout, memory:'unoffered'});
   linkError = null;
   assert.equal($('status').textContent, 'This layout used 4 MiB experimental memory, which this site doesn’t offer. ' +
-    'These machines need more than the 3872 KiB available');
-  // When it fits, it keeps the 3.8 MiB choice and says so, rather than turning it off.
+    'These machines need more than the 3920 KiB available');
+  // When it fits, it keeps the 3.84 MiB choice and says so, rather than turning it off.
   await restoreLayout({...expandedLayout, memory:'unoffered'});
   assert.equal(memoryInput.checked, true);
-  assert.match($('status').textContent, /It used 4 MiB experimental memory, which this site doesn’t offer; it uses this site’s experimental 3.8 MiB\.$/);
+  assert.match($('status').textContent, /It used 4 MiB experimental memory, which this site doesn’t offer; it uses this site’s experimental 3.84 MiB\.$/);
   memoryInput.checked = false; memoryInput.onchange();
   // A standard layout that no longer fits points to the larger memory this site offers.
   linkError = Object.assign(new Error('These machines need more than the 2032 KiB available'), {capacity:true, standardOnly:true});
   await restoreLayout({...expandedLayout, memory:undefined, reserved_bytes:undefined});
-  assert.equal($('status').textContent, 'These machines need more than the 2032 KiB available. Turn on “Use 3.8 MiB for machines” (experimental) and load the layout again.');
+  assert.equal($('status').textContent, 'These machines need more than the 2032 KiB available. Turn on “Use 3.84 MiB for machines” (experimental) and load the layout again.');
+  // A failed link that says its sizes, as core.linkKit's does, is said in the short form, not its list of every machine.
+  linkError = Object.assign(new Error('These machines need more than the 2032 KiB available: Probe 2100.0 KiB'),
+    {capacity:true, standardOnly:true, segments:[], sizes:{allocated:2034 * 1024, limit:2032 * 1024, over:2048}});
+  await restoreLayout({...expandedLayout, memory:undefined, reserved_bytes:undefined});
+  assert.equal($('status').textContent, 'Over the memory limit by 2.0 KiB. Turn on “Use 3.84 MiB for machines” (experimental) and load the layout again.');
+  linkError = Object.assign(new Error('These machines need more than the 3920 KiB available: Probe 3950.0 KiB'),
+    {capacity:true, segments:[], sizes:{allocated:3923 * 1024, limit:3920 * 1024, over:3072}});
+  memoryInput.checked = true; memoryInput.onchange();
+  await restoreLayout({...expandedLayout, memory:'unoffered'});
+  assert.equal($('status').textContent, 'This layout used 4 MiB experimental memory, which this site doesn’t offer. Over the memory limit by 3.0 KiB.');
+  linkError = null;
+  memoryInput.checked = false; memoryInput.onchange();
   // With the option turned on, a standard layout that only fits the larger memory restores with it.
   memoryInput.checked = true; memoryInput.onchange();
   linkError = Object.assign(new Error('These machines need more than the 2032 KiB available'), {capacity:true, standardOnly:true});
   await restoreLayout({...expandedLayout, memory:undefined, reserved_bytes:undefined});
   linkError = null;
   assert.equal(memoryInput.checked, true);
-  assert.match($('status').textContent, /Its machines need more than the standard memory it used, so they use the experimental 3.8 MiB you turned on\.$/);
+  assert.match($('status').textContent, /Its machines need more than the standard memory it used, so they use the experimental 3.84 MiB you turned on\.$/);
   memoryInput.checked = false; memoryInput.onchange();
   linkError = new Error('Machine numbers overlap');  // not a memory problem: no memory hint
   await restoreLayout({...expandedLayout, memory:'unoffered'});
@@ -616,18 +637,21 @@ test('Extensions graphics defaults to original designs without firmware extensio
   recoverResult = {stock:Uint8Array.of(1), selected:null, earlier:true, memory:'standard'};  // a standard build of other machines
   assert.equal(await loadOs(), true);
   assert.equal(memoryInput.checked, false);
-  assert.match($('firmware-result').textContent, / · it uses standard memory, so 3.8 MiB is turned off$/);
+  assert.match($('firmware-result').textContent, / · it uses standard memory, so 3.84 MiB is turned off$/);
   recoverResult = {stock:Uint8Array.of(1), selected:null, earlier:true, memory:'expanded'};
   assert.equal(await loadOs(), true);
   assert.equal(memoryInput.checked, true);
-  assert.match($('firmware-result').textContent, / · it uses 3.8 MiB experimental memory, now turned on$/);
+  assert.match($('firmware-result').textContent, / · it uses 3.84 MiB experimental memory, now turned on$/);
   recoverResult = null;
   memoryInput.checked = false; memoryInput.onchange();
-  // Right after an OS loads, a selection over standard memory points to the option.
+  // Right after an OS loads on the first page, a selection over standard memory points to the option where the memory
+  // is shown, and in the build's reason, not at the top of the first page.
   linkError = Object.assign(new Error('These machines need more than the 2032 KiB available'), {capacity:true, standardOnly:true});
   assert.equal(await loadOs(), true);
   linkError = null;
-  assert.equal($('status').textContent, 'These machines need more than the 2032 KiB available. Turn on “Use 3.8 MiB for machines” (experimental) to make room.');
+  assert.equal($('status').textContent, '');
+  assert.equal($('selection-warning').textContent, 'These machines need more than the 2032 KiB available. Turn on “Use 3.84 MiB for machines” (experimental) to make room.');
+  assert.match($('build-reason').textContent, /Turn on “Use 3.84 MiB for machines” \(experimental\) to make room\.$/);
   assert.equal(memoryInput.disabled, false);
   // A collection without the option loads cleanly while it was on, and hides it.
   memoryInput.checked = true; memoryInput.onchange();
@@ -833,6 +857,40 @@ test('Extensions graphics defaults to original designs without firmware extensio
   assert.ok(patchSettings.every(settings => settings === undefined), JSON.stringify(patchSettings));
   assert.ok(linkSettings.every(settings => settings === undefined), JSON.stringify(linkSettings));
   recoverResult = null;
+  // A saved selection that no longer fits stays quiet as the site opens and as the OS loads on the first page: the
+  // refusal waits beside the memory bar for the machines page, and the build says it, rather than greeting the person.
+  const showPage = n => pages.forEach(p => { p.hidden = Number(p.dataset.page) !== n; });
+  const overflow = 'These machines need more than the 3920 KiB available';
+  savedBrowserState.set('open-xy-selection', JSON.stringify({format:'opxy-selection/1', profile:currentFixture.kit.profile?.id,
+    selected:['probe'], extensions:[], expandedMemory:true}));
+  showPage(1); {
+    $('status').textContent = 'Loading machines…';  // as the page starts
+    linkError = Object.assign(new Error(overflow), {capacity:true, segments:[], sizes:{allocated:3920 * 1024 + 3072, limit:3920 * 1024, over:3072}});
+    await builder.loadCollection(currentFixture.kit);
+    assert.equal($('status').textContent, '');
+    assert.equal($('selection-warning').textContent, 'Over the memory limit by 3.0 KiB.');
+    assert.equal(await loadOs(), true);
+    assert.equal($('status').textContent, '');
+    assert.equal($('build').disabled, true);
+    assert.equal($('build-reason').textContent, 'This selection cannot be built. Over the memory limit by 3.0 KiB.');
+    // On the machines page it is said in context, beside the bar with its overflow.
+    $('choose').onclick();
+    assert.equal(pages[1].hidden, false);
+    assert.equal($('status').textContent, '');
+    assert.equal($('selection-warning').textContent, 'Over the memory limit by 3.0 KiB.');
+    assert.equal($('selection-capacity').dataset.over, 'true');
+    // On the extensions page, as before, the top says it too, in the same short form.
+    $('choose-extensions').onclick();
+    assert.equal($('status').textContent, 'Over the memory limit by 3.0 KiB.');
+    assert.equal($('status').dataset.error, 'true');
+    // Any other error still says itself at the top of the first page.
+    showPage(1);
+    linkError = new Error('Machine numbers overlap');
+    await builder.loadCollection(currentFixture.kit);
+    assert.equal($('status').textContent, 'Machine numbers overlap');
+    linkError = null;
+  }
+  pages.forEach(p => { p.hidden = false; });
 });
 
 test('machine graphics settings preserve selected master artwork and reject asset collisions', async () => {
@@ -850,4 +908,26 @@ test('machine graphics settings preserve selected master artwork and reject asse
   assert.notDeepEqual(selected['content/display/probe.svg'], legacy['content/display/probe.svg']);
   kit.machines[0].asset = 'processor.svg';
   await assert.rejects(buildAssets(kit, ['probe'], catalog, {}, {graphics:'grayscale'}, ['processor']), /asset collision/i);
+});
+
+test('a mutable outline keeps its form in a grayscale variant: closed, open, segmented or of no fixed count', () => {
+  const svg = (d, fill = 'none') => `<g id="o_panel"><path id="o_node_0" fill="${fill}" stroke="#cdcdcd" stroke-width="1" d="${d}"/></g>`;
+  const bindings = points => ({nodes:['o_node_0'], texts:[], palette:[], paths:1, points});
+  const check = (original, variant, points, ownCode) => validateGrayscaleArtwork(svg(...original), svg(...variant), bindings(points), ownCode);
+  for (const ownCode of [false, true]) {
+    // A closed outline of the display's point count: any distinct points, still closed and unfilled.
+    const closed = ['M0,0 L4,0 L4,4 Z'];
+    assert.doesNotThrow(() => check(closed, ['M1,0 L5,0 L5,5 Z'], 3, ownCode));
+    for (const bad of [['M0,0 L4,0 Z'], ['M0,0 L0,0 L4,4 Z'], ['M0,0 L4,0 L4,4 Z', '#cdcdcd'], ['M0,0 L4,0 L4,4']])
+      assert.throws(() => check(closed, bad, 3, ownCode), /mutable outline|fill behavior/, JSON.stringify(bad));
+    // Open, segmented and uncounted (points 0) outlines of an extended display: the original's commands, fill and
+    // number of coordinates, the coordinates themselves free.
+    for (const [original, points] of [[['M0,0 L1,0 L2,0'], 0], [['M0,0 L1,0 M1,0 L2,0'], 10], [['M0,0 L1,0 L2,0'], 3]]) {
+      const moved = [original[0].replace(/\d/g, n => String(Number(n) + 1))];
+      assert.doesNotThrow(() => check(original, moved, points, ownCode), JSON.stringify(original));
+      for (const bad of [[original[0] + ' L3,0'], [original[0].replace(/L/, 'M')], [original[0], '#cdcdcd'],
+                         [original[0].replace(/(\d),(\d)$/, '$1')]])
+        assert.throws(() => check(original, bad, points, ownCode), /mutable outline|fill behavior/, JSON.stringify(bad));
+    }
+  }
 });

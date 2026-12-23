@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {machineEntries} from './catalog_entries.mjs';
 import {buildAssets, checkStockId, sha256, stockContentFile} from '../builder/core.mjs';
 
 const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
@@ -15,7 +16,7 @@ const refused = (stock, folder = false) =>
 async function fixture(...machines) {
   const text = '{"engine_types":[{"type":"stock"}\n],"fx_types":[],"seq_types":[]}';
   const catalog = new TextEncoder().encode(text);
-  const screenTemplate = read('sdk/platform/opxy-1.2.1/screen.svg');
+  const screenTemplate = read('sdk/platform/opxy-1.2.1/display/screen.svg');
   const kit = {machines, screenTemplate, extensions:[], profile:{stock_catalog_sha256:await sha256(catalog),
     screen_template_sha256:await sha256(new TextEncoder().encode(screenTemplate)),
     stock_catalog_inserts:{engine_types:text.indexOf('\n]'), fx_types:text.indexOf('],"seq_types"'), seq_types:text.lastIndexOf(']')},
@@ -59,7 +60,7 @@ test('names compare without regard to case, by content folder', () => {
 });
 
 test('every machine the catalog can build passes, and the only retired collision is known', () => {
-  const entries = JSON.parse(read('catalog/machines.json')).machines;
+  const entries = machineEntries();
   const colliding = [];
   for (const {id, status} of entries)
     try { checkStockId(profile, id); } catch { colliding.push(`${id} ${status}`); }

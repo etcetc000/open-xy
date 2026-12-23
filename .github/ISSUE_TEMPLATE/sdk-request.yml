@@ -1,0 +1,25 @@
+name: SDK request
+description: Propose a shared helper, hardware fact or platform service for a machine.
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What should the machine be able to do?
+      description: Describe the user action, the expected result and the limitation of the closest existing API.
+    validations:
+      required: true
+  - type: textarea
+    id: contract
+    attributes:
+      label: Proposed interface and other users
+      description: Include a short call site, units, callback context, storage lifetime and any other machine that could use it.
+  - type: textarea
+    id: prototype
+    attributes:
+      label: Optional local prototype
+      description: Give the SDK revision, OS profile, named hooks, test command and a public source diff if available. Keep private code, firmware, stock bytes and device data out of this issue.
+  - type: textarea
+    id: checks
+    attributes:
+      label: Acceptance tests
+      description: What should change and what must stay equivalent? Separate host results from measurements on a device.

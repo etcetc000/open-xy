@@ -9,7 +9,7 @@ module memory. Every other synth, and every synth that declares an older SDK,
 keeps its voices in module memory as before. Both places are DDR cached alike
 (abi-1.2.1.md, "Synth voices").
 
-The builder's experimental larger layout (profile experimental_memory) takes 1840 KiB more
+The builder's experimental larger layout (profile experimental_memory) takes 1888 KiB more
 of the stock heap for module memory, so there every synth keeps its voices in module
 memory, a large pool included: the module's memory check counts them, and a selection
 they do not fit is refused like any other. This module decides placement for both
@@ -33,7 +33,7 @@ STOCK_SLOTS = 27
 # stays well below the 2 MiB the transient sample analysis budgets may use.
 VOICE_HEAP_LIMIT = 1024 * 1024
 # The arena's code in a heap synth's adapter (voice.cpp.in's VOICE_ARENA).
-ARENA_TEMPLATE = ROOT / 'sdk/platform/opxy-1.2.1/voice_heap_arena.cpp.in'
+ARENA_TEMPLATE = ROOT / 'sdk/platform/opxy-1.2.1/audio/voice_heap_arena.cpp.in'
 
 
 def pool_bytes(resources):
@@ -42,7 +42,7 @@ def pool_bytes(resources):
 
 
 # The module memory layouts a build may use (tooling/memory.py): the standard 2 MiB
-# reservation, and the experimental 3.8 MiB that the builder (builder/core.mjs memoryKit) and
+# reservation, and the experimental 3.84 MiB that the builder (builder/core.mjs memoryKit) and
 # `sdk.py build --memory expanded` (native.compile_collection) both link.
 from .memory import EXPANDED, STANDARD  # noqa: E402
 # The generated units of a synth whose text placement shapes (adapters.generate_voice,

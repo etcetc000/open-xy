@@ -1,5 +1,5 @@
-#include "../sdk/platform/opxy-1.2.1/telemetry/protocol.hpp"
-#include "../sdk/platform/opxy-1.2.1/telemetry/queue.hpp"
+#include "../sdk/platform/opxy-1.2.1/telemetry/Protocol.hpp"
+#include "../sdk/platform/opxy-1.2.1/telemetry/Queue.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <vector>

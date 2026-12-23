@@ -1,12 +1,12 @@
-// Host doubles around the extended renderer (extended_drawing.hpp), which is
-// included as it is with kit_screen.hpp; copied in place of each other header it
+// Host doubles around the extended renderer (ExtendedDrawing.hpp), which is
+// included as it is with KitScreen.hpp; copied in place of each other header it
 // includes, so it guards itself. OPXY_TEST_KIT: the screen is a drum kit's;
 // OPXY_TEST_CANVAS: its display declares fullCanvas.
 #ifndef EXTENDED_KIT_HOST
 #define EXTENDED_KIT_HOST
 #include <opxy/encoder_activity.hpp>
-#include "synth_controls.hpp"
-#include "drum_storage.hpp"
+#include "SynthControls.hpp"
+#include "DrumStorage.hpp"
 #include <cstring>
 namespace opxy {
 namespace binding {

@@ -1,0 +1,6 @@
+// The transport's bank for a send (audio_telemetry.owner_row): only while the
+// send's slot holds this effect.
+extern "C" opxy::platform::telemetry::wire::Bank* @PREFIX@_audio_bank(opxy::u32) __asm__("@PREFIX@_audio_bank");
+extern "C" opxy::platform::telemetry::wire::Bank* @PREFIX@_audio_bank(opxy::u32 send) {
+    return opxy::platform::telemetry::effect_owns(send, @PREFIX@_fx_vtable) ? sdk_audio.resolve(send) : nullptr;
+}
