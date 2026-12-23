@@ -111,7 +111,10 @@ struct RefreshJob {
     /// @param missing True for an initial cache refusal, before a result exists.
     void complete(const void* object, u32 result, bool missing = false) {
         waiting_for_memory = missing;
-        if (owner != object) restart = true;
+        if (owner != object) {
+            restart = true;
+            progress = 0;
+        }
         owner = object;
         if (result != 102) {
             progress = result;

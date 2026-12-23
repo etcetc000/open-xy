@@ -52,5 +52,6 @@ int main() {
     check(job.submit(2, 2, request) && !job.restart);
     job.retire(&b);
     job.complete(&b, 102);
+    check(job.progress == 0);
     check(job.submit(2, 2, request) && job.restart);
 }
