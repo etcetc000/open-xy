@@ -36,6 +36,7 @@ Use distinct names and include only features the code actually needs.
 | `ampEnvelope` | Drum kit amplitude envelope resource |
 | `settled` | Voice idle detection callback |
 | `usbHost` | USB host driver in `extension.json` only |
+| `hostMessage` | [Messages from a computer](extensions.md#host-messages) in `extension.json` only |
 
 Player lifecycle, per-project state, pattern loops and encoder turns are
 stable. For kit control edits use `modelEdit`. A feature that has no SDK

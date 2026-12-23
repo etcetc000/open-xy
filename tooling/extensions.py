@@ -261,10 +261,10 @@ def extension_at(folder):
                                     'settings', 'live_input', 'motion', 'sdk', 'experimental', 'hooks', 'platformExtensions', 'noteEditClaim'},
             f'{root}: extension.json fields are id, name, description, claims, actions and optional note, '
             'master_processor, drumline_page, sample_studio, capabilities, settings, live_input, motion, sdk, noteEditClaim and experimental')
-    from .machines.features import opt_ins
+    from .machines.features import EXTENSION_FEATURES, opt_ins
     from .machines.versions import sdk_version
     version = sdk_version(data.get('sdk', '1.0'))
-    experimental = opt_ins(data, version, {'usbHost'})
+    experimental = opt_ins(data, version, EXTENSION_FEATURES)
     hooks = hook_points.subscriptions(data.get('hooks', []))
     require(not hooks or linked, 'Named subscriptions need extension.cpp')
     name = data['id']
@@ -363,8 +363,11 @@ def extension_at(folder):
         if path.is_file() and path.suffix in SOURCE_SUFFIXES and '.git' not in path.relative_to(root).parts:
             text = path.read_text(encoding='utf-8')
             validate_source_boundary(text, f'{name}/{path.relative_to(root).as_posix()}')
+            code = re.sub(r'/\*.*?\*/|//[^\n]*', '', text, flags=re.S)
+            if re.search(r'\b(?:with_host_message|OnHostMessage)\b', code):
+                require('hostMessage' in experimental,
+                        f'{name}: host_message needs an SDK 2.x range and "hostMessage" in experimental in extension.json')
             if version[0] == 2:
-                code = re.sub(r'/\*.*?\*/|//[^\n]*', '', text, flags=re.S)
                 if re.search(r'\b(?:with_usb_host_ready|usb_host_ready|OnUsbHostReady)\b|\busb\s*::', code):
                     require('usbHost' in experimental, 'add "usbHost" to experimental in extension.json')
                 require(not re.search(r'#\s*include\s*[<"]opxy/(?:v1/|(?:extension/)?master_filter\.hpp)', code),

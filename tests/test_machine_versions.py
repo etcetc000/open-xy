@@ -38,7 +38,7 @@ class Contracts(unittest.TestCase):
         self.declare(root, experimental=['romFloat'])
         with self.assertRaisesRegex(ValueError, 'SDK 2'):
             machine_at(root)
-        for invalid in ([], ['romFloat', 'romFloat'], 'romFloat', [{}], ['new'], ['usbHost']):
+        for invalid in ([], ['romFloat', 'romFloat'], 'romFloat', [{}], ['new'], ['usbHost'], ['hostMessage']):
             self.declare(root, sdk='^2.0', experimental=invalid)
             with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, 'experimental'):
                 machine_at(root)
@@ -71,6 +71,18 @@ class Contracts(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'usbHost'):
             extensions.extension_at(root)
         self.declare(root, 'extension.json', experimental=['usbHost'])
+        extensions.extension_at(root)
+
+    def test_host_message_needs_v2_and_its_opt_in(self):
+        root = self.copy(FOLDER.parent / 'extension_probe')
+        with (root / 'extension.cpp').open('a', encoding='utf-8') as f:
+            f.write('\nusing Callback = opxy::extensions::OnHostMessage;\n')
+        with self.assertRaisesRegex(ValueError, 'SDK 2.x range and "hostMessage"'):
+            extensions.extension_at(root)
+        self.declare(root, 'extension.json', sdk='^2.0')
+        with self.assertRaisesRegex(ValueError, 'hostMessage'):
+            extensions.extension_at(root)
+        self.declare(root, 'extension.json', experimental=['hostMessage'])
         extensions.extension_at(root)
 
     def test_v2_rejects_private_dependencies_in_the_machine_only(self):

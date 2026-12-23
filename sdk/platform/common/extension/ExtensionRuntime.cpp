@@ -423,4 +423,14 @@ void extensions_usb_host_ready(const usb::Registry& registry) {
         if (entries[i].hooks->usb_host_ready) entries[i].hooks->usb_host_ready(registry);
     dispatching = false;
 }
+/// @brief Handle extensions host message during permission-checked extension events.
+/// @param message Read-only message borrowed for this call.
+/// @param services Read-only services borrowed for this call.
+void extensions_host_message(const extensions::HostMessage& message, const extensions::HostServices& services) {
+    if (dispatching || !ready()) return;
+    dispatching = true;
+    for (u32 i = 0; i < entry_count; ++i)
+        if (entries[i].hooks->host_message) entries[i].hooks->host_message(message, services);
+    dispatching = false;
+}
 }}

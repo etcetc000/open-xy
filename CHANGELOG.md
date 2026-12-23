@@ -2,6 +2,8 @@
 
 ## 2.0 beta
 
+- Answer a program on the computer over USB MIDI from an extension: [`host_message`](docs/extensions.md#host-messages),
+  with a reply and the last finished screen frame.
 - Send a 20-bit performance value from a [live input choice](docs/extensions.md#optional-live-input-performance-setting) to the audio callback.
 
 - Declare [Aux controller permissions](docs/machines/track-control.md) and

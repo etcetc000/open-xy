@@ -10,9 +10,12 @@ LIFECYCLE = {
     'ampEnvelope': 'experimental',
     'settled': 'experimental',
     'usbHost': 'experimental',
+    'hostMessage': 'experimental',
     'parameterEdit': 'removed',
 }
 EXPERIMENTAL = frozenset(name for name, state in LIFECYCLE.items() if state == 'experimental')
+# Declared in extension.json only.
+EXTENSION_FEATURES = frozenset(('usbHost', 'hostMessage'))
 
 
 def opt_ins(record, version, supported):
@@ -28,7 +31,7 @@ def opt_ins(record, version, supported):
 
 
 def machine_features(record, version, definition, timed_step):
-    names = opt_ins(record, version, EXPERIMENTAL - {'usbHost'})
+    names = opt_ins(record, version, EXPERIMENTAL - EXTENSION_FEATURES)
     if version[0] == 1:
         return names
     resources = definition['resources']

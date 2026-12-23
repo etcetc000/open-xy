@@ -103,6 +103,7 @@ only for the callback. The SDK does not sandbox native code.
 | `queued_control` | A queued key (not keyboard keys 26–49) after stock handled it or the SDK consumed a registered chord, with a microsecond time. `accepted`: stock took it as input, or the chord was accepted; `unmodified`: no other key or Shift held. `modifier` is the chord's modifier key, otherwise `keys::none`. Key numbers are in `keys` | Key queue |
 | `motion` | Three signed stock motion channels and a monotonic microsecond time, plus live input-monitor status and scoped actions; once after each stock controller update, playing or stopped | Existing controller update |
 | `usb_host_ready` | Once, while the stock USB host stack starts and before any device is enumerated: add USB host class drivers to the `Registry` ([USB host drivers](#usb-host-drivers)). Not on the controller path | Host stack start |
+| `host_message` | A message from the computer over USB MIDI with an extension type, `0xd0`–`0xdf`, which stock does not handle; with services to reply and to read the screen ([host messages](#host-messages)) | USB MIDI command handler |
 
 Project and pattern IDs are opaque equality tokens. Lengths use pattern ticks;
 scale 1 has 480 ticks per step. Stock's pickup gives negative positions near
@@ -117,6 +118,44 @@ read a pitch-wheel value or report the sounding frequency, and does not promise
 that an earlier stock input stage has not transformed the note. It observes
 input even when stock later rejects it. It cannot suppress or reroute the note.
 Passing `nullptr` clears both input-activity callbacks.
+
+## Host messages
+
+Experimental, OS 1.2.1 only. An extension that takes `host_message` can answer a program on
+the computer the OP-XY is plugged into. It needs SDK 2.x and an opt-in in `extension.json`:
+
+```json
+"sdk": "^2.0", "experimental": ["hostMessage"]
+```
+
+```cpp
+void answer(const HostMessage& message, const HostServices& services) {
+    if (message.type == 0xd4) services.reply(message.type, message.payload, message.bytes);
+}
+extern constexpr Hooks hooks = Hooks().with_host_message(answer);
+```
+
+The computer sends te-serial frames in SysEx on the OS's USB MIDI port: `F0 00 20 76 21 66`,
+then route, number, type, length, payload and CRC-8, COBS-encoded and 7-bit packed.
+[`tools/benchmark.py`](../tools/benchmark.py) has the codec. Stock's command handler takes route
+`0x21`. A frame there with a type from `host_first_type` to `host_last_type` (`0xd0`–`0xdf`) goes
+to every extension that takes the event, in collection order, on the controller path. Stock has
+no handler for those types. Subscribers share the range: keep to the types you own and name them
+in your README.
+
+`message` has the type and the payload, 0–255 bytes borrowed for the callback. The services work
+only inside the callback:
+
+- `reply(type, payload, bytes)` sends one frame back on route `0x12` with up to
+  `host_reply_bytes` (248) payload bytes. The OS's MIDI output drops a longer frame. The OS
+  numbers the reply itself, so put what matches it to its request in the payload. The computer
+  learns that a message arrived only from a reply. Send one or a few per callback.
+- `screen()` gives the frame the OS finished drawing last: `width` (480) columns stored right to
+  left, each `stride` (256) RGB565 pixels from the top, of which the first `height` (222) are
+  visible. The OS draws into the same buffer again two frames later.
+
+How stock handles these frames and where the screen is:
+[the firmware contract](abi-1.2.1.md#host-messages-and-the-screen).
 
 ## USB host drivers
 
