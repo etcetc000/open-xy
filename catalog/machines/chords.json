@@ -4,8 +4,8 @@
   "maintainer": "etcetc000",
   "status": "published",
   "repository": "https://github.com/etcetc000/open-xy-core-machines",
-  "tag": "v1.9.1",
-  "commit": "b17d21f6ae5c8893e552a4ac5d3d17831e89bf7c",
+  "tag": "v1.14.0",
+  "commit": "46feb2202e00853761062b68d81605c33280bd17",
   "path": "machines/chords",
   "keywords": [
     "chord"
