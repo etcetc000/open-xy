@@ -1,12 +1,13 @@
 """Open-XY native / link."""
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 from .. import full_memory, l2_loader, object_cache, records, rom_float, runtime
 from ..firmware import active_services
 from ..formats import require
 from ..memory import EXPANDED_SCRIPT, FULL, FULL_SCRIPT, STANDARD, linker_text, memory_of
-from ..pipeline import ROOT, config, execute, read
+from ..pipeline import NO_WINDOW, ROOT, config, execute, read
 from .objects import memory_by_owner, memory_summary, module_bytes, normalize_object, selected_members
 from .services import (
     absent_extension_symbols, absent_numbers, data_symbols, selection_variants, service_fallbacks,
@@ -39,6 +40,23 @@ def linker_script(directory, profile):
     script = Path(directory) / (FULL_SCRIPT if memory == FULL else EXPANDED_SCRIPT)
     script.write_text(linker_text(read(ROOT / LINKER).decode('utf-8'), reviewed, profile), encoding='utf-8', newline='\n')
     return script
+
+
+def run_linker(directory, command):
+    """Keep large catalogs within the Windows limit of 32,767 UTF-16 code units, including the terminator."""
+    args = [str(arg) for arg in command]
+    options = dict(cwd=directory, stderr=subprocess.STDOUT, text=True, timeout=120, creationflags=NO_WINDOW)
+    if len(subprocess.list2cmdline(args).encode('utf-16-le')) < 2 * 32767:
+        subprocess.check_output(args, **options)
+        return
+    # Keep the script and output paths on the command line. GNU ld reads the definitions and
+    # relative object names in their original order, using the same quoting as browser_link_reference.mjs.
+    with tempfile.TemporaryDirectory(dir=directory) as folder:
+        response = Path(folder) / 'link.args'
+        with response.open('w', encoding='utf-8', newline='\n') as stream:
+            for arg in args[6:]:
+                stream.write('"' + arg.replace('\\', '\\\\').replace('"', '\\"') + '"\n')
+        subprocess.check_output([*args[:6], '@' + str(response.resolve())], **options)
 
 
 def link(directory, tools, profile, definitions, machines, selected, name='module', runtime_members=(),
@@ -86,8 +104,7 @@ def link(directory, tools, profile, definitions, machines, selected, name='modul
                *(f'--defsym={key}={value}' for key, value in aliases.items()), *link_inputs]
     def linked():
         try:
-            subprocess.check_output([str(arg) for arg in command], cwd=directory, stderr=subprocess.STDOUT, text=True,
-                                    timeout=120)
+            run_linker(directory, command)
         except subprocess.CalledProcessError as error:
             rom_float.require_declared(error.output)
             overflow = re.search(r"region `MODULE' overflowed by (\d+) bytes", error.output or '')
