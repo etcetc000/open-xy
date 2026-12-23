@@ -37,6 +37,7 @@ version is rejected. The output differs from stock in exactly these places:
 | --- | --- | --- |
 | Reservation | 2 | Shrinks the application heap by 2 MiB (20 MiB to 18 MiB); the module lives in the freed tail. The builder's experimental 3.84 MiB option writes 16544 KiB instead (profile `experimental_memory`: reservation 3936 KiB from `0x8d0f8380`; [builder](builder.md#capacity-and-machine-numbers)) |
 | Boot log | 1 | The GUI board's log-sink switch (`8400ea65`, a data byte) goes from 1 to 0, so its log lines are not forwarded over the SPI bridge to the audio board. With forwarding on, a slow audio board at boot lets the GUI's log fill the bridge's 32 KB ring, and stock asserts in `comm_spibridge.cpp` on the splash (seen on several builds, intermittently). The only loss is that diagnostic log copy; not yet shown on a device to stop the crash |
+| Voice limiter | 3 | Stock's voice limiter passes over voices that already died, so it cuts a sounding one instead ([Voice limiter](#voice-limiter)) |
 | Hooks | 5 | Branches from the synth initializer, both screen factories and both catalog-insertion calls into SDK startup code |
 | Sample dispatch | 2 | Recognizes owned SDK sample registrations and selects the stock sampler's (page 2) or multisampler's (page 7) audio payload |
 | Preset serialization | 1 | Includes owned sample engines in sample-file and slice-region export while preserving the saved engine identity |
@@ -1469,6 +1470,25 @@ its budget). It prefers voices whose gate is off, then the note's own track, the
 the lowest score, then the oldest. The score is `INT_MAX` under 8 blocks old; for
 a drum voice (`+0x4e` set) 0 with its gate off, else `INT_MAX`; for any other voice
 `INT_MAX` at stage 1, else its level.
+
+### Voice limiter
+
+At the end of every block stock's limiter (`8d51e4c4`) sheds voices under load: the
+budget cut (`8d51cf3c`, choosing in `8d51ce6a`) and the quiet-tail kill (`8d51e3fc`).
+The audio task has the highest priority on its processor, so while blocks take longer
+than their period nothing else there runs, note-offs included: the limiter alone can
+bring the load down.
+
+A killed voice is in envelope stage 6 with its gate off (`8d51a998`). Its next render
+moves it to stage 7 (`8d51b894`, the only writer of 7; nothing writes a higher stage), and
+the block after frees it if it still is in stage 7 (`8d51b1ec`). Stock's limiter passes
+over stage 6 only, and prefers released, quiet voices: on overloaded blocks in a row it
+kills the same dead voice again, back to stage 6, before it can be freed. That voice then
+takes the cut's place every block, no sounding voice is cut, and the load never falls.
+
+Every build changes the three tests (`8d51ceac`, `8d51d066`, `8d51e442`) from stage 6 to
+stage 6 or more, each still only with the gate off. A stage-7 voice with its gate on is a
+stolen voice about to restart its note; it can be cut as before.
 
 ## Send effects
 
