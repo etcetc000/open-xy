@@ -7,6 +7,7 @@
 // site. Device-only: the host test fixture supplies its own doubles.
 #include "SampleCache.hpp"
 #include "SampleMachines.hpp"
+#include "../runtime/Barrier.hpp"
 #include "SampleRefresh.hpp"
 #include "SampleOverview.hpp"
 #include "Stock.hpp"

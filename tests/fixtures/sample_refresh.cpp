@@ -1,5 +1,6 @@
 #include <cstdlib>
 static void host_barrier() {}
+#include "Barrier.hpp"
 #include "SampleRefresh.hpp"
 
 static void check(bool ok) { if (!ok) std::abort(); }
