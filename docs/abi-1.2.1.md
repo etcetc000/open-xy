@@ -15,6 +15,10 @@ addresses live beside the code that uses them: the adapter templates in
 [`stock_tables.py`](../tooling/stock_tables.py) and
 [`firmware.py`](../tooling/firmware.py). This page says what they mean.
 
+Only platform units and SDK-generated adapters can import stock symbols.
+Both linkers check each object's imports before they combine references. A
+machine or extension cannot obtain access through another unit in the build.
+
 Compiled code names a stock address in SDRAM (`84000000` and up) by the link-time symbol
 `stock_<eight hex digits>` (`OPXY_STOCK(8d4d2910)` in C++, `stock_8d4d2910` in assembly,
 [`StockSymbol.hpp`](../sdk/platform/opxy-1.2.1/runtime/StockSymbol.hpp)), never by a number

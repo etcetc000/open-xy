@@ -6,7 +6,8 @@ from pathlib import Path
 import subprocess
 import unittest
 
-from tooling import data_moves, native
+from tooling import contributors, data_moves, native
+from tooling.native.services import stock_imports
 
 ROOT = Path(__file__).resolve().parents[1]
 # Stock's loaded SDRAM image spans 84000000..8fed8db0; below it the SDK's values are masks and constants (0x80000000).
@@ -16,6 +17,48 @@ SDRAM = namedtuple('Range', 'start end')(0x84000000, 0x90000000)
 class StockSymbols(unittest.TestCase):
     def test_sdk_source_names_stock_sdram_only_through_symbols(self):
         self.assertEqual(data_moves.raw_references(blocks=[SDRAM], named=False), [])
+
+    def test_contributor_sources_cannot_use_private_stock_symbols(self):
+        with self.assertRaisesRegex(ValueError, 'stock symbols are private'):
+            contributors.validate_source_boundary('extern int stock_840a0534;')
+        with self.assertRaisesRegex(ValueError, 'stock symbols are private'):
+            contributors.validate_native_assembly('.global _m_native_run; .long stock_840a0534;',
+                                                  'run.s', 'm', 'm_native_run', False)
+
+    def test_stock_import_permissions_match_per_object(self):
+        # The same symbol is valid in a platform unit and invalid in the machine linked beside it.
+        symbol = 'stock_840a0534'
+        cases = [
+            ('sdk/startup.o', 'startup', None, {}, symbol, True),
+            ('sdk/plain/startup.o', 'startup', None, {}, symbol, True),
+            ('m/screen.o', 'screen', 'm', {}, symbol, True),
+            ('m/native_run.o', 'native:run', 'm', {}, symbol, False),
+            ('m/extra.o', 'source:extra.cpp', 'm', {}, symbol, False),
+            ('sdk/extension_probe.o', 'extension:probe', None, {'extension': 'probe'}, symbol, False),
+            ('sdk/modules/foo.o', 'module:foo', None, {'moduleUsers': ['m']}, symbol, False),
+            ('sdk/startup.o', 'startup', None, {}, 'stock_83ffffff', False),
+            ('sdk/startup.o', 'startup', None, {}, 'stock_90000000', False),
+        ]
+        for name, step, _, _, imported, allowed in cases:
+            with self.subTest(name=name, imported=imported):
+                if allowed:
+                    self.assertEqual(stock_imports(name, step, [imported, 'other']), {imported})
+                else:
+                    with self.assertRaisesRegex(ValueError, 'private|outside stock SDRAM'):
+                        stock_imports(name, step, [imported])
+        script = """
+import assert from 'node:assert/strict';
+import {stockImports} from './builder/core.mjs';
+for (const [name, step, owner, tags, symbol, allowed] of CASES) {
+  const read = () => stockImports({name, owner, ...tags, symbols: [
+    {name: symbol, binding: 1, section: 0}, {name: 'other', binding: 1, section: 0}]});
+  if (allowed) assert.deepEqual(read(), [symbol]);
+  else assert.throws(read, /private|outside stock SDRAM/);
+}
+""".replace('CASES', json.dumps(cases))
+        result = subprocess.run(['node', '--input-type=module', '-e', script], cwd=ROOT, capture_output=True,
+                                text=True, timeout=60, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_both_linkers_define_a_links_stock_symbols_alike(self):
         names = ['stock_8d4d2910', 'stock_840a0534', 'stock_8d4d2910', 'stock_audio_engine', 'stock_8D4D2910',

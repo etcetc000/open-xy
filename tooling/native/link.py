@@ -10,7 +10,7 @@ from ..pipeline import ROOT, config, execute, read
 from .objects import memory_by_owner, memory_summary, module_bytes, normalize_object, selected_members
 from .services import (
     absent_extension_symbols, absent_numbers, data_symbols, selection_variants, service_fallbacks,
-    stock_symbols
+    stock_imports, stock_symbols
 )
 from .settings import LINKER, extensions_of, subset
 from .units import master_shared, plan
@@ -68,11 +68,16 @@ def link(directory, tools, profile, definitions, machines, selected, name='modul
     # The l2_loader capability's records are the module's last initialised data (tooling/l2_loader.py): their object
     # is the link's last, so nothing of code or constant data moves when they grow.
     loader = [l2_loader.RECORDS_OBJECT] if l2_loader.SERVICE in used else []
-    link_inputs = [*(variants.get(object_name, object_name) for object_name, _m, _step in plan(chosen, profile)),
-                   records.OBJECT, *(runtime.object_name(member) for member in runtime_members), *loader]
-    # The stock symbols the inputs import (runtime/StockSymbol.hpp OPXY_STOCK); a missing input is ld's to report.
-    imports = (runtime.symbols(read(Path(directory) / i))[1] for i in link_inputs if (Path(directory) / i).is_file())
-    definitions = {**definitions, **stock_symbols(set().union(*imports))}
+    units = [(variants.get(obj, obj), step) for obj, _machine, step in plan(chosen, profile)]
+    link_inputs = [*(obj for obj, _ in units), records.OBJECT,
+                   *(runtime.object_name(member) for member in runtime_members), *loader]
+    # Only platform units and generated adapters need stock addresses. Leave missing inputs to ld.
+    imports = set()
+    for unit, step in units:
+        path = Path(directory) / unit
+        if path.is_file():
+            imports.update(stock_imports(unit, step, runtime.symbols(read(path))[1]))
+    definitions = {**definitions, **stock_symbols(imports)}
     # GNU ld synthesizes FILE symbols from object arguments; relative names keep
     # independent rebuilds byte-identical.
     command = [tools['ld'], '-T', script or linker_script(directory, profile), f'-Map={name}.map', '-o', f'{name}.elf',
