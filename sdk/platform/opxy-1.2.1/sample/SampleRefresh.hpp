@@ -63,10 +63,10 @@ struct AnalysisRead {
 };
 /// GUI identity of a sample page. A project change invalidates the selection even for the same WAV.
 struct RefreshSelection {
-    u32 project; ///< Active stock project buffer.
-    u32 key; ///< Stock sample key.
-    u32 pad; ///< Track and pad number.
-    u32 engine; ///< Registered machine.
+    u32 project;    ///< Active stock project buffer.
+    u32 key;        ///< Stock sample key.
+    u32 pad;        ///< Track and pad number.
+    u32 engine;     ///< Registered machine.
     u32 generation; ///< Nonzero selection number for the panel.
 
     /// @brief Track selection changes between paints.
@@ -81,7 +81,9 @@ struct RefreshSelection {
             key = source;
             pad = index;
             engine = id;
-            if (!++generation) ++generation;
+            if (!++generation) {
+                ++generation;
+            }
         }
     }
     /// @brief Check a deferred request against the active project.
@@ -185,7 +187,9 @@ struct RefreshJob {
     /// @return True if the worker can use the request.
     bool accept(u32 active)
     {
-        if (active && project == active) return true;
+        if (active && project == active) {
+            return true;
+        }
         complete(nullptr, 102);
         return false;
     }
