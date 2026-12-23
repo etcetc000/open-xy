@@ -95,6 +95,8 @@ def generate_voice(directory, m, sweep=False, idle=False, memory=STANDARD):
         '            for (opxy::i32 i = 0; i < frames; ++i) for (opxy::i32 channel = 0; channel < 2; ++channel)\n'
         '                output[2 * i + channel] = opxy::q31::multiply(output[2 * i + channel], step * (frames - 1 - i));')
     values.update(audio_voice_values(m))
+    if m.kind == 'synth' and m.definition['resources'].get('transport'):
+        values['AUDIO_ARGUMENT'] = ', opxy::platform::audio_transport()' + values['AUDIO_ARGUMENT']
     values.update(level_values(m))
     if m.kind == 'drum':
         values['MODEL_COUNT'] = m.definition['resources']['modelCount']
@@ -203,4 +205,12 @@ def generate_voice_preview(directory, definition, *, kind='synth'):
                              if kind == 'drum' else '')
     values['DRUM_KEYS'] = DRUM_KEYS.replace('@NAMESPACE@', values['NAMESPACE']) if kind == 'drum' else ''
     values.update(audio_preview_values(definition, kind))
+    if kind == 'synth' and definition['resources'].get('transport'):
+        # All voices use the browser's track frame, including after silent blocks.
+        if not audio_telemetry.words(definition):
+            values['AUDIO_STORAGE'] = 'static opxy::u32 audio_frame;\n'
+            values['AUDIO_EXPORTS'] = 'void opxy_audio_frame(opxy::u32 frame) { audio_frame = frame; }\n'
+        # 64 frames at 44.1 kHz, 120 BPM and 96 ticks per beat.
+        clock = ', opxy::Transport{1200u, static_cast<opxy::u32>(audio_frame * 1024ull / 3675u), true}'
+        values['AUDIO_ARGUMENT'] = clock + values['AUDIO_ARGUMENT']
     return expand('voice_preview.cpp.in', values, Path(directory) / 'voice_preview.cpp', ROOT / 'sdk/host')

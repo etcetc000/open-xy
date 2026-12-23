@@ -9,6 +9,19 @@ A voice holds per-note state. `Shared` lives across voices. Use the generated
 allocation, initialization and reset out of the sample loop. Check
 [release behavior](synth-release.md) before implementing a custom tail.
 
+### Project clock
+
+In SDK 2, set `"transport": 1` in `resources` and include
+`<opxy/time/Transport.hpp>` in `core.h`. Add `const opxy::Transport& time`
+after pitch in `render`, before any audio telemetry context. Omit the
+resource to keep the original signature.
+
+Read `time.bpm_x10` in tenths of BPM. Zero means the tempo is unavailable.
+Use `time.playing` and `time.ticks96` (96 ticks per quarter note) to follow
+the sequencer. The device supplies a snapshot at each voice render. Allow
+for jumps at loop boundaries. Browser and host CPU previews simulate
+continuous playback at 120 BPM. Pass an explicit snapshot in sound tests.
+
 ### A synth's Shift row
 
 A synth may declare a **Shift row**: up to eight more controls,
