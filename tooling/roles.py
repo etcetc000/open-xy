@@ -69,6 +69,8 @@ class Role:
             allowed.update(COMMON_SERVICES)
             if major != 1:
                 allowed.add('deviceSeed')
+        if major != 1 and self.kind == 'synth' and not self.aux:
+            allowed.add('transport')
         if major != 2 and self.kind == 'synth':
             allowed.add('trackControl')
         return allowed
@@ -83,7 +85,7 @@ class Role:
 
 
 ROLES = {
-    'synth': Role('synth', VOICE, optional=('transport', 'stereoOutput', 'releaseCallback', 'outputGainDb'),
+    'synth': Role('synth', VOICE, optional=('stereoOutput', 'releaseCallback', 'outputGainDb'),
                   linked=('trackStage',), derived=('hidePages', 'synthShift', 'audioTransport'),
                   presets=PresetKind.INSTRUMENT, extended=True),
     'drum': Role('drum', (*VOICE, 'modelCount'),
