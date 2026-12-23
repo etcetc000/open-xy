@@ -13,7 +13,7 @@ export function createPreviewDialog({snapshots, fetchPreview, document = globalT
   // The player is built when a preview first opens: most visits never open one.
   let player;
   function open(machine) {
-    player ??= createMachinePlayer({root, label:'Machine preview', headingId:'preview-name',
+    player ??= createMachinePlayer({root, headingId:'preview-name',
       onClose:() => dialog.close(), Audition, snapshots, fetchPreview, document});
     player.show(machine);
     if (!dialog.open) dialog.showModal();

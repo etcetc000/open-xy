@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createScreens, machineCard, previewFetcher, showCards, showSpotlight} from '../builder/cards.mjs';
+import {createScreens, machineCard, previewFetcher, showCards, showSpotlight, sourceLink} from '../builder/cards.mjs';
 
 class Element {
   constructor(tagName) { this.tagName = tagName; this.children = []; this.attributes = {}; this.textContent = ''; }
@@ -155,4 +155,19 @@ test('a page fetches each machine preview once, and retries one that failed', as
   const [first, second] = await Promise.all([fetchPreview('a b'), fetchPreview('a b')]);
   assert.equal(first, second);
   assert.deepEqual(requested, ['/base/showcase/a%20b.json', '/base/showcase/a%20b.json']);
+});
+
+test('the machine preview credits the author as a link to the repository, or as text without one', () => {
+  const link = sourceLink(machine, 'player-author', document, {plain:true});
+  assert.equal(link.tagName, 'a');
+  assert.equal(link.className, 'player-author');
+  assert.equal(link.textContent, 'by example');
+  assert.equal(link.href, 'https://github.com/example/fm2op');
+  assert.equal(link.target, '_blank');
+  assert.equal(link.rel, 'noopener noreferrer');
+  // A repository off GitHub is not linked: the maintainer is named as text.
+  const plain = sourceLink({...machine, source:{repository:'https://example.com/fm2op', maintainer:'example'}}, 'player-author', document, {plain:true});
+  assert.equal(plain.tagName, 'span');
+  assert.equal(plain.textContent, 'by example');
+  assert.equal(sourceLink({...machine, source:undefined}, 'player-author', document, {plain:true}), undefined);
 });

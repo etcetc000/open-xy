@@ -11,9 +11,9 @@
      the site header steps through them, and the block buttons take theirs from it. */
   --step-1:#000; --step-2:#323232; --step-3:#4b4b4b; --step-4:#646464;
   --step-5:#7d7d7d; --step-6:#969696; --step-7:#afafaf; --step-8:#cdcdcd;
-  /* Two corner radii: controls, and panels. A machine's screen, as a thumbnail
-     or in a player, and the preview dialog that holds the player have square corners. */
-  --radius:5px; --radius-panel:8px;
+  /* One corner radius, for panels. Controls are square, like the block buttons, as are
+     a machine's screen, as a thumbnail or in a player, and the preview dialog that holds the player. */
+  --radius-panel:8px;
   /* The site's one weight (style.css as well): UltraLight. */
   --weight:100;
   font:var(--weight) 15px/1.55 "Open-XY Sans","Helvetica Neue",Helvetica,Arial,sans-serif;
@@ -72,7 +72,8 @@ main,.site-footer { width:calc(100% - 2 * var(--gutter)); margin-inline:auto; }
 .block-button.mid { background:var(--step-3); color:var(--ink); }
 .block-button.mid:hover { background:var(--step-4); }
 .block-button.dark { background:var(--step-2); color:var(--ink); }
-.block-button.dark:not(:disabled):hover { background:var(--step-3); }
+/* Between steps 2 and 3: a dark button lightens on hover without taking the mid grey beside it. */
+.block-button.dark:not(:disabled):hover { background:#3f3f3f; }
 /* A compact button (go to os builder, see all machines and shuffle) keeps a block's width and its labels' inset
    from the block's left and foot, with a smaller label: more of the block is left open. */
 .block-button.compact { font-size:max(13px,calc(var(--type-block) * .75)); padding:0 calc(var(--type-block) * .62) calc(var(--type-block) * .4); }
@@ -117,25 +118,19 @@ main,.site-footer { width:calc(100% - 2 * var(--gutter)); margin-inline:auto; }
 .spotlight-caption { margin-top:14px; }
 .spotlight-name { font-size:18px; }
 .spotlight-author { font-size:13px; text-decoration:none; }
-a.spotlight-author:hover { color:var(--ink); text-decoration:underline; }
-/* The machine player (machine-player.mjs), which the preview dialog holds: a bar
-   with its label and close button, the machine's name and author, its screen,
-   the encoders and keyboard, then the toolbar. */
+a.spotlight-author:hover,a.player-author:hover { color:var(--ink); text-decoration:underline; }
+/* The machine player (machine-player.mjs), which the preview dialog holds: the
+   machine's name and author, its screen, the encoders and keyboard, then the
+   toolbar. The dialog's close button sits in its top right corner. */
 .machine-player {
-  --player-pad:clamp(16px,2vw,24px);
-  min-width:0; padding:var(--player-pad); border:1px solid var(--line); border-radius:0;
-  background:var(--panel); container-type:inline-size;
-}
-.player-top {
-  display:flex; justify-content:space-between; align-items:center; gap:16px; min-height:44px;
-  /* A bar across the panel's top, edge to edge, above the machine's name: black
-     like the page, so it stands apart from the panel. Square, like the panel. */
-  margin:calc(-1 * var(--player-pad)) calc(-1 * var(--player-pad)) var(--player-pad);
-  padding:8px var(--player-pad);
-  background:var(--bar); color:var(--muted); font-size:12px;
+  --player-pad:clamp(16px,2vw,24px); --close-size:44px;
+  position:relative; min-width:0; padding:var(--player-pad); border:1px solid var(--line); border-radius:0;
+  background:var(--paper); container-type:inline-size;
 }
 .player-caption h2 { font-size:24px; }
-.player-author { font-size:14px; }
+.player-author { font-size:14px; text-decoration:none; }
+/* The caption row stops short of the close button. */
+.machine-player:has(>.preview-close) .player-caption { padding-right:calc(var(--close-size) - var(--player-pad) + 8px); }
 /* The control being turned, at the end of the caption row: its name, then its value as the screen shows it. */
 .player-readout { display:flex; align-items:baseline; gap:8px; margin-left:auto; font-size:15px; }
 .player-readout .readout-name { color:var(--muted); }
@@ -193,7 +188,7 @@ a.spotlight-author:hover { color:var(--ink); text-decoration:underline; }
 .screen-only .player-device>.device { display:none; }
 .player-note { margin-top:16px; }
 .player-note>p { max-width:64ch; font-size:15px; line-height:1.6; color:var(--ink); }
-.player-note a { display:inline-flex; align-items:center; min-height:44px; margin-top:16px; padding:10px 16px; border:1px solid var(--line); border-radius:var(--radius); color:var(--ink); font-size:13px; text-decoration:none; }
+.player-note a { display:inline-flex; align-items:center; min-height:44px; margin-top:16px; padding:10px 16px; border:1px solid var(--line); border-radius:0; color:var(--ink); font-size:13px; text-decoration:none; }
 .player-note a:hover { background:var(--soft); }
 /* How to play, once the machine can be played: a pointer clicks and types, a
    touch screen (no hover) taps. */
@@ -209,7 +204,7 @@ a.spotlight-author:hover { color:var(--ink); text-decoration:underline; }
 .player-toolbar label { display:flex; align-items:center; gap:8px; min-width:0; margin-right:auto; }
 .sound-actions { display:flex; gap:12px; }
 .player-toolbar input { min-width:0; width:clamp(48px,14cqi,88px); max-width:100%; accent-color:var(--ink); }
-.player-toolbar button { min-height:40px; padding:8px 10px; border:1px solid var(--line); border-radius:var(--radius); background:transparent; color:var(--ink); white-space:nowrap; }
+.player-toolbar button { min-height:40px; padding:8px 10px; border:1px solid var(--line); border-radius:0; background:transparent; color:var(--ink); white-space:nowrap; }
 .player-toolbar button:hover { background:var(--soft); }
 .player-toolbar button:disabled:hover { background:transparent; }
 /* A toggle: the dot is filled while polyphony is on. */
@@ -251,13 +246,15 @@ a.spotlight-author:hover { color:var(--ink); text-decoration:underline; }
 .machine-screen-button:hover .machine-screen { border-color:var(--muted); }
 .machine-preview { width:min(100% - 32px,760px); max-height:calc(100dvh - 32px); padding:0; border:0; border-radius:0; background:transparent; color:var(--ink); overflow:auto; overscroll-behavior:contain; }
 .machine-preview::backdrop { background:rgb(0 0 0 / .72); }
-.preview-close { display:grid; place-items:center; width:40px; height:40px; margin:-6px -8px -6px 0; padding:0; border:0; border-radius:var(--radius); background:transparent; color:var(--ink); font-size:24px; line-height:1; }
+.preview-close { position:absolute; top:0; right:0; display:grid; place-items:center; width:var(--close-size); height:var(--close-size); padding:0; border:0; border-radius:0; background:transparent; color:var(--ink); font-size:24px; line-height:1; }
 .preview-close:hover { background:var(--soft); }
 html:has(.machine-preview[open]) { overflow:hidden; }
 .machine-preview:focus { outline:none; }
 .machine-source { text-decoration:none; display:flex; width:fit-content; align-items:center; min-height:32px; color:var(--muted); font-size:12px; margin-bottom:10px; }
 .showcase-status { font-size:14px; margin-bottom:20px; }
-.section-actions { display:flex; flex-wrap:wrap; }
+/* A black gap parts the heading's buttons (shuffle, see all machines), so their
+   greys read as two buttons rather than one block. */
+.section-actions { display:flex; flex-wrap:wrap; gap:4px; }
 .catalog-heading h1:focus { outline:none; }
 .catalog-heading .showcase-status { margin-bottom:0; }
 /* All machines aims to fit its heading, two rows of three cards and the page links in one
@@ -277,7 +274,7 @@ html:has(.machine-preview[open]) { overflow:hidden; }
 .catalog .machine-card h3 { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .pagination { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:8px; margin-top:24px; }
 .page-gap { min-width:24px; text-align:center; color:var(--muted); }
-.page-link { display:inline-flex; align-items:center; justify-content:center; min-width:44px; min-height:44px; padding:10px 14px; border:1px solid var(--line); border-radius:var(--radius); font-size:13px; text-decoration:none; color:var(--ink); }
+.page-link { display:inline-flex; align-items:center; justify-content:center; min-width:44px; min-height:44px; padding:10px 14px; border:1px solid var(--line); border-radius:0; font-size:13px; text-decoration:none; color:var(--ink); }
 a.page-link:hover { background:var(--soft); }
 .page-link[aria-current="page"] { background:var(--ink); border-color:var(--ink); color:var(--paper); }
 .page-link[aria-disabled="true"] { opacity:.4; }

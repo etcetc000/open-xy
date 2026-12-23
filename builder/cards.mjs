@@ -50,8 +50,9 @@ export function showCards(grid, machines, {screens, onPreview, document = global
 
 // "by <author>", linking to the machine's public repository in a new tab: the
 // maintainer, or the repository's owner. Without a repository on GitHub it is
-// undefined, or with `plain` the maintainer's name as text.
-function sourceLink(machine, className, document, {plain = false} = {}) {
+// undefined, or with `plain` the maintainer's name as text. A card, the
+// spotlight and the machine preview (machine-player.mjs) credit authors this way.
+export function sourceLink(machine, className, document, {plain = false} = {}) {
   const {repository, maintainer} = machine.source ?? {};
   if (!repository?.startsWith('https://github.com/')) return plain && maintainer ? node(document, 'span', 'by ' + maintainer, className) : undefined;
   const link = node(document, 'a', 'by ' + (maintainer || repository.split('/')[3]), className);

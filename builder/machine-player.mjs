@@ -2,7 +2,7 @@ import {decode64, sha256, requireThat} from './core.mjs';
 import {PreviewDisplay, SvgDisplay, NoteActivity, headerSvg} from '../sdk/browser/display.mjs';
 import {pressedShown, shownControls} from '../sdk/browser/controls.mjs';
 import {bindKnob, takesTyping} from '../harness/knobs.mjs';
-import {createScreens, node} from './cards.mjs';
+import {createScreens, node, sourceLink} from './cards.mjs';
 import {isPlayable} from './showcase.mjs';
 import {DEVICE_ENCODERS, STRIP_KEYS, deviceStripsSvg} from './device.mjs';
 
@@ -201,15 +201,14 @@ export function startMachineDemo(machine, host, {document = globalThis.document}
   return {stop, ready};
 }
 
-// The player's markup: a label (and a close button), the machine's name and
+// The player's markup: the machine's name and
 // author, a status line, the machine's screen, then the playable parts of the
 // OP–XY as drawn strips (device.mjs): the encoders, the whole keyboard, and its
 // first octave, which a narrow player shows instead of the keyboard
 // (landing.css). The toolbar is built once with the rest, so the volume, octave
 // readout and polyphony choice carry over from one machine to the next. The
 // parts are found by their data-part.
-const playerMarkup = () => `<div class="player-top"><span data-part="label"></span></div>
-<div class="player-caption"><h2 data-part="name"></h2><span class="player-author" data-part="author" hidden></span><span class="player-readout" data-part="readout" aria-hidden="true"></span></div>
+const playerMarkup = () => `<div class="player-caption"><h2 data-part="name"></h2><span class="player-author" data-part="author" hidden></span><span class="player-readout" data-part="readout" aria-hidden="true"></span></div>
 <p class="player-status" data-part="status" role="status"></p>
 <div class="player-device" data-part="device"><div class="machine-screen player-screen" data-part="screen"></div>${deviceStripsSvg()}</div>
 <div class="player-note" data-part="note" hidden><p data-part="description"></p><a href="./install.html">Go to OS builder</a></div>
@@ -227,14 +226,15 @@ const playerMarkup = () => `<div class="player-top"><span data-part="label"></sp
   </div>
 </div>`;
 
-// The machine player in `root`, which the machine preview dialog holds. `label`
-// names the player; `headingId` lets the dialog be named by the machine's
-// heading; `onClose` adds a close button that calls it. show(machine) draws the
+// The machine player in `root`, which the machine preview dialog holds.
+// `headingId` lets the dialog be named by the machine's heading; `onClose` adds
+// a close button that calls it, in the player's top right corner (landing.css).
+// It comes first in the player, so the dialog focuses it when it opens. show(machine) draws the
 // machine's screen, then makes it playable where the browser can play it: the
 // drawn encoders turn its controls, as on the device, and the drawn keys play
 // notes. Audition is passed in because its worklet sources load through Vite,
 // which the Node tests of this module do not have.
-export function createMachinePlayer({root, label, headingId, onClose, Audition, snapshots, fetchPreview, document = globalThis.document}) {
+export function createMachinePlayer({root, headingId, onClose, Audition, snapshots, fetchPreview, document = globalThis.document}) {
   const win = document.defaultView;
   root.classList.add('machine-player');
   root.innerHTML = playerMarkup();
@@ -246,13 +246,12 @@ export function createMachinePlayer({root, label, headingId, onClose, Audition, 
   // A key of the first octave is drawn twice, in the whole keyboard and in the
   // narrow player's octave; only one shows, and both play the same way.
   const keys = [...device.querySelectorAll('[data-device="key"]')].map(element => ({element, semitone:Number(element.dataset.semitone)}));
-  part('label').textContent = label;
   if (headingId) part('name').id = headingId;
   if (onClose) {
     const close = node(document, 'button', '×', 'preview-close');
     close.type = 'button'; close.setAttribute('aria-label', 'Close preview');
     close.addEventListener('click', onClose);
-    part('label').after(close);
+    root.prepend(close);
   }
   const volume = part('volume'), stop = part('stop'), polyphony = part('polyphony');
   const octaveDown = part('octave-down'), octaveUp = part('octave-up');
@@ -280,9 +279,10 @@ export function createMachinePlayer({root, label, headingId, onClose, Audition, 
   function show(machine) {
     reset();
     part('name').textContent = machine.name;
-    const author = machine.source?.maintainer;
-    part('author').textContent = author ? 'by ' + author : '';
-    part('author').hidden = !author;
+    // The author links to the machine's repository, as on its card (cards.mjs).
+    const author = sourceLink(machine, 'player-author', document, {plain:true}) ?? node(document, 'span', '', 'player-author');
+    author.dataset.part = 'author'; author.hidden = !author.textContent;
+    part('author').replaceWith(author);
     screen.replaceChildren(node(document, 'p', 'Loading screen…', 'screen-placeholder'));
     // A reset or another machine meanwhile leaves this render null.
     screens.render(machine, screen).then(full => full && load(full));
