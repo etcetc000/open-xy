@@ -96,6 +96,8 @@ struct RefreshSelection {
 
 /// One GUI producer and one file worker share a single outstanding request.
 struct RefreshJob {
+    u32 project; ///< Active stock project at submission.
+
     /// Stock sample path key.
     u32 key;
     /// Registered sample engine.
@@ -150,9 +152,10 @@ struct RefreshJob {
     /// @param id Machine number.
     /// @param next Settings from the current panel.
     /// @return True when the GUI must wake the worker.
-    bool submit(u32 source, u32 id, const SampleRefresh& next)
+    /// @param active Project that requested the step.
+    bool submit(u32 source, u32 id, const SampleRefresh& next, u32 active)
     {
-        if (!source || !next.values[0] || busy) {
+        if (!active || !source || !next.values[0] || busy) {
             return false;
         }
         barrier();
@@ -167,6 +170,7 @@ struct RefreshJob {
         if (changed) {
             progress = 0;
         }
+        project = active;
         key = source;
         engine = id;
         request = next;
@@ -175,6 +179,15 @@ struct RefreshJob {
         busy = 1;
         barrier();
         return true;
+    }
+    /// @brief Discard a queued step before it touches a different project.
+    /// @param active Stock project at worker entry or zero during a load.
+    /// @return True if the worker can use the request.
+    bool accept(u32 active)
+    {
+        if (active && project == active) return true;
+        complete(nullptr, 102);
+        return false;
     }
     /// @brief Complete the current worker step.
     /// @param object Retained sample or null when unavailable.

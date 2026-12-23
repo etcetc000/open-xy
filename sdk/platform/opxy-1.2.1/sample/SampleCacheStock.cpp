@@ -167,6 +167,7 @@ void run_refresh(u32) {
     auto& job = refresh_job;
     if (!job.busy) return;
     opxy::platform::barrier();
+    if (!job.accept(refresh_project())) return;
     const u32 key = job.key;
     const void* object = sdk_sample_cache_sample_acquire(key);
     const auto* machine = sdk_sample_machine(job.engine);
@@ -212,7 +213,7 @@ u32 sdk_refresh_read(const void* raw, u32 engine, opxy::DrumPanel* panel) {
 void sdk_refresh_submit(u32 key, u32 engine, const opxy::SampleRefresh* request) {
     if (!painted.current(refresh_project(), painted.generation)) return;
     visible_request = VisibleRequest{painted.generation, key, engine, painted.pad, request->values[0] ? 3600u : 0u, *request};
-    if (refresh_job.submit(key, engine, *request))
+    if (refresh_job.submit(key, engine, *request, painted.project))
         stock<void(u32, u32, void (*)(u32), u32)>(OPXY_STOCK(8d4dd728))(0, 0, &run_refresh, 0);
 }
 
@@ -241,7 +242,7 @@ void sdk_refresh_idle() {
         return;
     }
     if (refresh_job.busy) return;
-    if (!refresh_job.submit(v.key, v.engine, v.request)) {
+    if (!refresh_job.submit(v.key, v.engine, v.request, painted.project)) {
         if (refresh_job.finished()) v.remaining = 0;
         return;
     }
