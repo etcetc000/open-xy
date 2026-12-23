@@ -573,6 +573,7 @@ static bool owns_pad_press(u32 id, u32 knob, bool shifted) {
 namespace {
 /// State for plain single-pad clicks. Never retain a pointer into the project.
 struct PadClicks {
+    u32 project; ///< Active stock project buffer.
     u32 track; ///< Selected track.
     u32 engine; ///< Active sample machine.
     u32 key; ///< Pad under edit.
@@ -625,7 +626,13 @@ void sdk_sample_pad_clicks() {
     const u32 engine = track < kTracks ? track_engine(track) : kNoEngine;
     const auto* m = sdk_sample_machine(engine);
     if (!m || !m->release_mask || !m->control || word(0x080238bc) != 0 ||
-        !byte(0x08023c48) || *stock<const u32*()>(OPXY_STOCK(8c0944b0))() != kPadController) {
+        !byte(0x08023c48) || word(OPXY_STOCK(840a0528))) {
+        clicks = PadClicks{};
+        return;
+    }
+    const auto* controller = stock<const u32*()>(OPXY_STOCK(8c0944b0))();
+    const u32 project = stock<u32()>(OPXY_STOCK(8d584210))();
+    if (!project || !controller || *controller != kPadController) {
         clicks = PadClicks{};
         return;
     }
@@ -633,8 +640,8 @@ void sdk_sample_pad_clicks() {
     u32 down = 0;
     for (u32 i = 0; i < 4; ++i)
         if ((m->release_mask & (1u << i)) && encoder_held(i)) down |= 1u << i;
-    if (!clicks.active || track != clicks.track || engine != clicks.engine || key != clicks.key) {
-        clicks = PadClicks{track, engine, key, down, down, true};
+    if (!clicks.active || project != clicks.project || track != clicks.track || engine != clicks.engine || key != clicks.key) {
+        clicks = PadClicks{project, track, engine, key, down, down, true};
         return;
     }
     if (shift_held()) clicks.cancelled |= clicks.down | down;

@@ -97,7 +97,10 @@ static unsigned get_engine(unsigned track) { check(track < 8); return engine; }
 static int get_octave(unsigned track) { check(track == selected_track_value); return octave; }
 static unsigned get_shift() { return shifted; }
 static unsigned held_mask, enabled = 1, edit_key = ~0u;
-static const unsigned* top_pad_controller() { static const unsigned controller = kPadController; return &controller; }
+static unsigned pad_project = 1, loading;
+static bool no_controller;
+static unsigned current_pad_project() { return pad_project; }
+static const unsigned* top_pad_controller() { static const unsigned controller = kPadController; return no_controller ? nullptr : &controller; }
 static unsigned get_held(unsigned key) { check(key >= 10 && key <= 13); return held || (held_mask & (1u << (key - 10))); }
 static unsigned inverse_key(unsigned pad, int value) {
     check(pad < 24 && value == octave);
@@ -226,6 +229,8 @@ static void reset_octave(unsigned track, int value) {
 }
 Address opxy::platform::host_stock_address(Address address) {
     if (address == 0x08023c48) return reinterpret_cast<Address>(&enabled);
+    if (address == 0x840a0528) return reinterpret_cast<Address>(&loading);
+    if (address == 0x8d584210) return reinterpret_cast<Address>(&current_pad_project);
     if (address == 0x8c0944b0) return reinterpret_cast<Address>(&top_pad_controller);
     if (address == kDrumEditKey) return reinterpret_cast<Address>(&edit_key);
     if (address == 0x8d5b8688) return reinterpret_cast<Address>(&key_to_pad);
@@ -692,17 +697,22 @@ int main() {
         sdk_sample_pad_clicks();
         sdk_sample_pad_clicks();
         check(edits[key_pad] == ++count && last_index == 8 + encoder);
-        for (unsigned cancel = 0; cancel < 3; ++cancel) {
+        for (unsigned cancel = 0; cancel < 6; ++cancel) {
             held_mask = 1u << encoder;
             sdk_sample_pad_clicks();
             shifted = cancel == 0;
             page_word = cancel == 1;
+            if (cancel == 3) ++pad_project;
+            loading = cancel == 4;
+            no_controller = cancel == 5;
             if (cancel == 2) {
                 const unsigned event[3] = {0, 1, 0};
                 sdk_sample_region_control(60, encoder, event, 0);
                 count = edits[key_pad];
             }
             sdk_sample_pad_clicks();
+            loading = 0;
+            no_controller = false;
             page_word = held_mask = 0;
             shifted = false;
             sdk_sample_pad_clicks();
