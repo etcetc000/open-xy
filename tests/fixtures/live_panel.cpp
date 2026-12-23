@@ -10,6 +10,7 @@ u16 tempo = 1234;
 live_input::PanelState state{};
 i32 detents;
 u32 turns;
+bool enabled = true;
 const CompanionMachine machines[] = {
     {"other", reinterpret_cast<const char*>(37), nullptr, true},
     {"probe", reinterpret_cast<const char*>(37), nullptr, false},
@@ -24,7 +25,7 @@ const live_input::Panel* sdkLivePanel() {
     static constexpr live_input::Panel panel{"probe",
         [](const live_input::PanelState& current) { state = current; },
         [](u32 track, u32 index, i32 steps) { ++turns; detents = steps; return track == 2 && index == 1; }};
-    return &panel;
+    return enabled ? &panel : nullptr;
 }
 Address opxy::platform::host_stock_address(Address address) {
     switch (address) {
@@ -72,5 +73,8 @@ int main() {
     aux = 1;
     live_panel::update(false);
     CHECK(!state.input && !state.held);
+    enabled = false;
+    live_panel::update(true);
+    CHECK(!sdk_panel_turn && !state.notify);
     return 0;
 }

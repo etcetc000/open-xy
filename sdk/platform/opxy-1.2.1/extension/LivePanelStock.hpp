@@ -9,7 +9,7 @@
 #include "../synth/SynthControls.hpp"
 
 /// @brief Get the descriptor from the selected input adapter.
-/// @return The immutable panel for the life of the firmware.
+/// @return The immutable panel, or null if this selection omits live input.
 extern "C" const opxy::live_input::Panel* sdkLivePanel() __asm__("sdk_live_panel");
 
 namespace opxy::platform::live_panel {
@@ -67,6 +67,11 @@ inline bool turn(u32 track, u32 index, const i32* event)
 /// @param notify True when the extension declared the notification action.
 inline void update(bool notify)
 {
+    // A motion-only selection still links the full controller collection.
+    if (!sdkLivePanel()) {
+        sdk_panel_turn = nullptr;
+        return;
+    }
     sdk_panel_turn = turn;
     const u32 track = byte(kSelectedTrack);
     const bool shift = shift_held();
