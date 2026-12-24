@@ -186,13 +186,12 @@ test('the installer separates shared RAM from the boot limit and restores memory
   assert.match(html, /id="expanded-memory" type="checkbox" aria-describedby="memory-warning"/);
   assert.match(html, /id="full-memory" type="checkbox" aria-describedby="full-memory-note memory-warning"/);
   assert.equal(fullInput.disabled, false);
-  // Opt-in on a fresh browser: expanded starts checked, full memory starts unchecked.
-  assert.equal(expandedInput.checked, true);
-  assert.equal(fullInput.checked, false);
+  // A fresh selection uses shared RAM. The boot budget excludes the stock OS.
   assert.equal($('full-memory-size').textContent, '220 MiB');
-
-  // Turning on full memory unchecks expanded memory, links against dynamic fullKit, and reports exact remaining pool.
-  fullInput.checked = true; fullInput.onchange();
+  assert.match($('full-memory-note').textContent, /OS uses 2[.]26 MiB of the 8 MiB boot file/);
+  assert.match($('full-memory-note').textContent, /5[.]74 MiB for machine code, graphics, extensions and loader data/);
+  assert.match($('full-memory-note').textContent, /Sampler and Multisampler share up to 198[.]75 MiB.*21 MiB OS reserve/);
+  assert.ok($('capacity-details').children.some(e => e.textContent === '5.61 MiB'));
   assert.equal(fullInput.checked, true);
   assert.equal(expandedInput.checked, false);
   assert.ok(linkedKits.at(-1).profile.full_memory);
@@ -208,6 +207,7 @@ test('the installer separates shared RAM from the boot limit and restores memory
   for (const input of [expandedInput, fullInput]) {
     input.checked = true; input.onchange();
     assert.match($('selection-warning').textContent, /8 MiB boot limit/);
+    assert.doesNotMatch($('full-memory-note').textContent, /198[.]75 MiB/);
     for (const id of ['build', 'expert-build', 'expert-run']) assert.equal($(id).disabled, true);
   }
   linkError = null;
@@ -263,12 +263,24 @@ test('the installer separates shared RAM from the boot limit and restores memory
   assert.equal(expandedInput.checked, false);
   assert.match($('status').textContent, /It uses shared RAM \(220 MiB, experimental\), now turned on\./);
 
+  // Both current and older saved selections override the new default.
+  const selectionKey = 'open-xy-selection';
+  const saved = JSON.parse(savedBrowserState.get(selectionKey));
+  for (const [mode, expanded] of [['standard', false], ['expanded', true], [undefined, false], [undefined, true]]) {
+    savedBrowserState.set(selectionKey, JSON.stringify({...saved, memoryMode: mode, expandedMemory: expanded}));
+    await builder.loadCollection(baseKit);
+    assert.equal(expandedInput.checked, expanded);
+    assert.equal(fullInput.checked, false);
+    assert.doesNotMatch($('full-memory-note').textContent, /198[.]75 MiB/);
+  }
+  savedBrowserState.clear();
   // A collection without fullMemory hides the option and keeps standard/expanded working.
   const withoutFull = {...baseKit}; delete withoutFull.fullMemory;
   await builder.loadCollection(withoutFull);
   assert.equal($('full-memory-option').hidden, true);
   assert.equal($('full-memory-note').hidden, true);
   assert.equal(fullInput.disabled, true);
+  assert.equal(expandedInput.checked, true);
   assert.equal(fullInput.checked, false);
 
   // A standard-only kit must restore both selections and numbers without reading either optional profile.

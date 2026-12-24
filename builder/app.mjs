@@ -78,9 +78,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   document.addEventListener('scroll', () => { if (cpuTooltip) cpuTooltip.hidden = true; }, true);
 
   const graphicsConfiguration = createGraphicsConfiguration();
-  // Experimental larger module memory (about 3.84 MiB, core.memoryKit) and opt-in full memory
+  // Experimental larger module memory (about 3.84 MiB, core.memoryKit) and shared RAM
   // (machines and one heap share about 220 MiB, core.fullMemoryKit), chosen on the machines page.
-  // Expanded starts on for a browser with no saved selection; full memory is opt-in. A saved
+  // New selections use shared RAM when available, then expanded or standard memory. A saved
   // selection keeps its own choice, and restoring a build or its layout sets it.
   let expandedKit = null, fullKit = null;
   const memoryInput = $('expanded-memory'), fullMemoryInput = $('full-memory');
@@ -1419,8 +1419,18 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       ? fullTotalSize() + ' shared by machines, samples and the OS (experimental); CPU load is not measured'
       : kib(limit) + ' for machines' + (expandedMemory() ? ' (experimental)' : '') + '; CPU load is not measured';
   }
+  function sharedMemoryNote(samples) {
+    const stock = fullKit.profile.stock_bytes;
+    const budget = core.BOOT_IMAGE_LIMIT - stock;
+    const boot = 'With shared RAM, the OS uses ' + mib(stock) + ' of the ' + mib(core.BOOT_IMAGE_LIMIT) + ' boot file. ' +
+      'That leaves ' + mib(budget) + ' for machine code, graphics, extensions and loader data.';
+    $('full-memory-note').textContent = boot + (samples == null ? '' :
+      ' Sampler and Multisampler share up to ' + mib(samples) + ' of RAM after the ' +
+      mib(fullKit.profile.full_memory.guarantee_bytes) + ' OS reserve.');
+  }
   function recalculate() {
     selectionError = '';
+    if (fullKit) sharedMemoryNote();
     setMachineLimit(core.moduleBytes(chosenKit().profile));
     updateOverrideCount();
     linked = null; $('selection-count').textContent = selected.length + ' selected';
@@ -1435,6 +1445,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       if (fullMemory()) {
         const {poolSize} = fullPoolFor(memory, linked);
         const guarantee = memory.profile.full_memory.guarantee_bytes;
+        const samples = poolSize - guarantee;
+        sharedMemoryNote(samples);
         // The CPU step can leave out its extra record. The final check uses the actual file length.
         const hot = core.stepSettings(memory, linked.extensions).hot_code === 1;
         const bytes = core.bootImageBytes(memory.profile, linked) + (hot ? 16 + core.hotHomeBytes(memory.profile) : 0);
@@ -1445,11 +1457,14 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         $('extension-memory').textContent = $('room-value').textContent;
         $('capacity-foot').textContent = mib(poolSize) + ' of RAM left for samples and the OS (' + mib(guarantee) + ' kept for the OS). CPU load is not measured.';
         facts($('capacity-details'), {'Boot file (os.ldr)': boot,
+          'Stock OS': mib(memory.profile.stock_bytes),
+          'Boot space left': (hot && bytes > core.BOOT_IMAGE_LIMIT ? 'Check at build time' :
+            (hot ? 'At least ' : '') + mib(core.BOOT_IMAGE_LIMIT - bytes)),
           'Machine RAM': mib(linked.sizes.allocated),
           'Code and data': kib(linked.sizes.initialized),
           'Working memory': kib(linked.sizes.bss),
           'Samples and OS': mib(poolSize),
-          'Sample limit': mib(Math.max(0, poolSize - guarantee))});
+          'Sample limit': mib(samples)});
       } else {
         drawMemory(memory, linked.segments, linked.sizes.allocated);
         $('room-value').textContent = kib(linked.sizes.allocated) + ' of ' + kib(machineLimit) + ' used';
@@ -1966,7 +1981,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('full-memory-option').hidden = $('full-memory-note').hidden = !fullKit;
     $('memory-warning').hidden = !expandedKit && !fullKit;
     if (fullKit) $('full-memory-size').textContent = fullTotalSize();
-    setMemoryMode('standard');
+    setMemoryMode(fullKit ? 'full' : 'expanded');
+    selectedExtensions = DEFAULT_EXTENSIONS.filter(id => (kit.extensions ?? []).some(e => e.id === id));
     selected = kit.machines.filter(core.chosenByDefault).map(machine => machine.id);
     try {
       const remembered = JSON.parse(localStorage.getItem(NUMBERS_KEY) ?? 'null');
@@ -1978,11 +1994,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         const restored = core.readSelection(kit, saved);
         selected = restored.selected; selectedExtensions = restored.extensions; selectionRemembered = true;
         // The memory choice is saved with the selection, so machines that need it come back with it.
-        if (saved.memoryMode === 'full') setMemoryMode('full');
-        else if (saved.memoryMode === 'expanded' || saved.expandedMemory === true) setMemoryMode('expanded');
-      } else {
-        selectedExtensions = DEFAULT_EXTENSIONS.filter(id => (kit.extensions ?? []).some(e => e.id === id));
-        setMemoryMode('expanded');
+        setMemoryMode(saved.memoryMode ?? (saved.expandedMemory === true ? 'expanded' : 'standard'));
       }
     } catch { /* Malformed convenience saves leave the collection defaults. */ }
     catalog = core.decode64(kit.stockCatalog);

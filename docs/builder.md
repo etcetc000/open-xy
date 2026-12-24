@@ -245,14 +245,16 @@ an explicit click and USB permission, and releases the connection afterwards.
 
 ## Capacity and machine numbers
 
-The firmware reserves **2 MiB** of the application heap: 2032 KiB that every
+In standard mode, the firmware reserves **2 MiB** of the application heap: 2032 KiB that every
 selected machine shares for code, data and state, and 16 KiB for relocated stock
 tables. The memory meter shows each machine's share; see
 [memory and limits](rules.md#memory-and-limits). CPU headroom is not measured.
 
-Below the meter, **Use 3.84 MiB for machines** is an experimental option, on by
-default in a browser with no saved selection; a saved selection keeps its own
-choice. It grows the reservation to 3936 KiB, about 3.84 MiB (3920 KiB for
+The builder selects **Use shared RAM (220 MiB)** by default for new selections on OS 1.2.1.
+Saved selections keep their memory setting. If a kit does not support shared RAM,
+the builder selects **Use 3.84 MiB for machines** when available. Otherwise it uses standard memory.
+
+The experimental 3.84 MiB option grows the reservation to 3936 KiB, about 3.84 MiB (3920 KiB for
 machines), by shortening the application heap from 18 MiB to 16544 KiB (about
 16.2 MiB), using the profile's reviewed `experimental_memory` layout: the module
 starts 1888 KiB lower and the two heap edits write the smaller size, while the
@@ -287,16 +289,16 @@ selection, with profiling on or off, a large voice pool kept in module memory as
 `layout.json` turns it on there too (one from 4 MiB is refused there: pass `--memory`);
 `sdk.py project write` accepts it.
 
-**Use shared RAM (220 MiB)** is a second experimental option, off by default and
-for OS 1.2.1 only. It replaces the 3.84 MiB option: turning either on turns the other off. The
+**Use shared RAM (220 MiB)** is experimental. Selecting either memory option clears the other. The
 stock OS moves to low memory, and the module and one heap for samples, the OS and the C library
 share the rest. The heap gets what the selection leaves.
 The bootloader reads up to 8 MiB from `os.ldr`. Stock OS 1.2.1 uses about 2.26 MiB.
-About 5.7 MiB remains for initialized code, data and loader records. Zero-initialized
+That leaves about 5.74 MiB for machine code, graphics, extensions and loader records. Zero-initialized
 buffers use RAM without adding their full size to the file. The builder checks
 the final file size after any CPU extension changes. The meter shows the boot
-file size separately from [shared RAM](abi-1.2.1.md#full-memory). Samples can use
-the remaining pool minus at least 21 MiB for the OS. For example, a 213 MiB pool
+file size separately from [shared RAM](abi-1.2.1.md#full-memory). Sampler and
+Multisampler share the remaining pool after a 21 MiB OS reserve. The builder
+shows their combined upper limit. If the OS needs more RAM, less is available for samples. For example, a 213 MiB pool
 allows up to 192 MiB for samples. The boot partition and transfer tool can have
 lower file size limits. The choice is saved with the selection, `layout.json` records it as
 `"memory": "full"`, and `build.json` adds the heap's address and size (`pool_base`,
