@@ -2821,14 +2821,16 @@
     },
     {
       "kind": "hook",
-      "name": "Late blocks: the audio task's wait for the next block boundary (the semaphore take 8c03e6f4), after each block",
+      "name": "The audio task's wait for the next block boundary (the semaphore take 8c03e6f4): overload relief (docs/abi-1.2.1.md#overload-relief)",
       "address": "0x8d4d247e",
       "file_offset": "0x1096da",
       "length": 8,
       "before": "00de038cf4e60000",
-      "symbol": "sdk_late_wait",
+      "symbol": "sdk_audio_wait",
       "call": true,
-      "service": "late_blocks"
+      "symbols": {
+        "late_blocks": "sdk_late_wait"
+      }
     },
     {
       "kind": "hook",

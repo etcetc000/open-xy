@@ -215,7 +215,7 @@ int main() {
     }
 
     // The report: the magic, then the counters' words, within one frame (at most 249 bytes).
-    require(lb::kWords == 24 && 4 * (1 + lb::kWords) <= 249, "report size");
+    require(lb::kWords == 27 && 4 * (1 + lb::kWords) <= 249, "report size");
     std::printf("ok\n");
     return 0;
 }

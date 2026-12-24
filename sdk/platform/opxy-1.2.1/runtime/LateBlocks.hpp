@@ -110,6 +110,12 @@ struct Counters {
     u32 extra;
     /// This instance currently owns the resource.
     u32 active;
+    /// The overload relief's budget steps (AudioRelief.hpp).
+    u32 relief_cuts;
+    /// Voices those steps cut.
+    u32 relief_kills;
+    /// Block boundaries it let pass.
+    u32 relief_passed;
 };
 /// 32-bit words available in this payload.
 const u32 kWords = sizeof(Counters) / 4;

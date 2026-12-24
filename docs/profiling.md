@@ -374,6 +374,7 @@ no counts, and the command says so.
 | `worst block` | The longest block the OS's block timer measured, in percent of a period and in cycles, and when |
 | `last late` | How long ago the last late block was |
 | `governor` | The OS load governor (or the CPU extension's `load_governor`, which changes its thresholds): blocks its voice budget cut ran and the voices it killed, its heavy-block tail kills, the budget now (with its extra voices) and the voices playing, and the lowest a cut left the budget |
+| `overload relief` | Only when it acted ([overload relief](abi-1.2.1.md#overload-relief)): the steps that lowered the budget, the voices they cut, and the block boundaries it let pass |
 
 The glitch count compares when each block reached the output with the block
 boundaries, which the counter learns from the audio task's wake-ups; a block

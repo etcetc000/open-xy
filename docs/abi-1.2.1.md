@@ -39,6 +39,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Boot log | 1 | The GUI board's log-sink switch (`8400ea65`, a data byte) goes from 1 to 0, so its log lines are not forwarded over the SPI bridge to the audio board. With forwarding on, a slow audio board at boot lets the GUI's log fill the bridge's 32 KB ring, and stock asserts in `comm_spibridge.cpp` on the splash (seen on several builds, intermittently). The only loss is that diagnostic log copy; not yet shown on a device to stop the crash |
 | Voice limiter | 3 | Stock's voice limiter passes over voices that already died, so it cuts a sounding one instead ([Voice limiter](#voice-limiter)) |
 | Voice recount | 2 | The note-on's and the budget cut's recount of the voice pool run with interrupts masked, so the audio task can't make the count too high ([Voice recount](#voice-recount)) |
+| Overload relief | 1 | The audio task's wait for the next block boundary; when it left the rest of the processor no time for 64 blocks, it takes voices off stock's budget until there is ([Overload relief](#overload-relief)) |
 | Hooks | 5 | Branches from the synth initializer, both screen factories and both catalog-insertion calls into SDK startup code |
 | Sample dispatch | 2 | Recognizes owned SDK sample registrations and selects the stock sampler's (page 2) or multisampler's (page 7) audio payload |
 | Preset serialization | 1 | Includes owned sample engines in sample-file and slice-region export while preserving the saved engine identity |
@@ -1504,6 +1505,30 @@ note-on takes that for a budget overrun (`8d51c4d6`), and its cut (`8d51df7a`, t
 Every build sends the two calls that can run outside the audio task, `8d51de08` and the
 budget cut's `8d51cf46`, to `sdk_voice_recount`, which masks interrupts around stock's
 recount and puts them back as they were.
+
+### Overload relief
+
+Stock's limiter stops cutting at 12 active voices (`8d51e582`), so it settles at 13. Thirteen
+voices of costly synths can take more than a block, and then nothing but the audio task runs
+and every note stays held. No fixed floor is safe: what a voice costs depends on the synth.
+
+Every build therefore replaces the audio task's wait for the next block boundary
+(`8d4d247e`, `AudioRelief.cpp`) and measures how long the task waited, which is all the
+time the rest of the processor gets. When that was under 1/32 over 64 blocks (93 ms), it
+acts every 8 blocks (12 ms) until there is time again:
+
+1. It lowers stock's voice budget by one and calls stock's own cut (`8d51cf3c`).
+2. With no voice left to take (one active, or the budget at 0), it waits for one more
+   boundary instead. The DMA repeats the last block it was given, as it does after any
+   block that long, and the rest of the processor gets the time.
+
+The windows follow each other, so an overload is noticed after 64 to 128 blocks, and the
+rest gets a turn within about half a second, whatever the voices, effects and tracks cost.
+The limiter's floor and its thresholds are stock's, and it gives the budget back one voice
+every 32 blocks as the load falls. One long block or wait counts for at most 3.6 periods,
+so setting up a synth or a stopped transmit DMA is no overload. A profiling build reports
+the steps, the voices cut and the boundaries let pass
+([late blocks](profiling.md#late-blocks-while-you-play)).
 
 ## Send effects
 

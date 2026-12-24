@@ -1,5 +1,5 @@
-"""The edits to stock's voice limiter and to its voice recount that every build carries (docs/abi-1.2.1.md,
-"Voice limiter" and "Voice recount").
+"""The edits to stock's voice limiter and to its voice recount that every build carries, and the overload relief
+behind them (docs/abi-1.2.1.md, "Voice limiter", "Voice recount" and "Overload relief").
 
 The three "is this voice dying?" tests are read from the profile's own bytes and run in a small model of the block
 loop: the free test at the start of a block, the render, and the cut at its end. With stock's bytes the model
@@ -7,11 +7,16 @@ reproduces the hold (a voice that finished dying is cut again every block and ne
 import os
 from pathlib import Path
 import re
+import subprocess
+import tempfile
 import unittest
 
-from tooling.firmware import decode_branch, hook_symbol, patch_active
+from tooling import platform_files
+from tooling.firmware import absolute_target, decode_branch, hook_symbol, patch_active
 from tooling.formats import ldr
+from tooling.language import PORTABLE_STD
 from tooling.pipeline import ROOT, document
+from test_sample_services import HOST_CXX
 
 SELECT, COUNT, TAIL = 0x8d51ceac, 0x8d51d066, 0x8d51e442
 SIX = {SELECT: 7, COUNT: 2, TAIL: 5}    # the register each site compares with holds 6
@@ -122,6 +127,27 @@ class VoiceRecount(unittest.TestCase):
                 if stock[at + 1] == 0xe3 and decode_branch(to + at, stock[at:at + 4])[0] == self.RECOUNT:    # CALL
                     calls.add(to + at)
         self.assertEqual(calls, {*self.SITES, self.AUDIO_TASK})
+
+
+class OverloadRelief(unittest.TestCase):
+    def test_every_build_waits_through_it(self):
+        hook, = (p for p in document(ROOT / 'profiles/opxy-1.2.1.json')['patches'] if p['address'] == '0x8d4d247e')
+        self.assertTrue(patch_active(hook, set(), True) and patch_active(hook, set(), False))
+        self.assertEqual((hook['kind'], hook['call'], hook_symbol(hook, set())), ('hook', True, 'sdk_audio_wait'))
+        self.assertEqual(absolute_target(bytes.fromhex(hook['before'])), 0x8c03e6f4)
+        source = (ROOT / 'sdk/platform/opxy-1.2.1/runtime/AudioRelief.cpp').read_text(encoding='utf-8')
+        self.assertIn('OPXY_STOCK_AT(kTake, 8c03e6f4);', source)
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_the_rest_of_the_processor_always_gets_a_turn(self):
+        with tempfile.TemporaryDirectory(prefix='audio-relief-') as folder:
+            binary = Path(folder) / 'relief.exe'
+            result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
+                                     *platform_files.FLAGS, str(ROOT / 'tests/fixtures/audio_relief.cpp'), '-o',
+                                     str(binary)], capture_output=True, text=True, timeout=120)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
+            self.assertEqual((result.returncode, result.stdout.strip()), (0, 'ok'), result.stderr)
 
 
 if __name__ == '__main__':

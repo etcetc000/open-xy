@@ -57,7 +57,8 @@ DOMAINS = {
         'FileDelete.hpp', 'Presets.cpp', 'ProjectCompanion.cpp', 'ProjectCompanion.hpp', 'ProjectFiles.hpp',
     ),
     'runtime': (
-        'Barrier.hpp', 'DeviceIdentity.cpp', 'device_identity_hooks.s', 'floor_hooks.s', 'hook.inc', 'hook.s',
+        'AudioRelief.cpp', 'AudioRelief.hpp', 'Barrier.hpp', 'DeviceIdentity.cpp', 'device_identity_hooks.s',
+        'floor_hooks.s', 'hook.inc', 'hook.s',
         'L2Data.hpp', 'L2Loader.cpp', 'L2Loader.hpp', 'l2_loader_hooks.s', 'LateBlocks.cpp',
         'LateBlocks.hpp', 'MachineRecord.hpp', 'MachineTables.cpp', 'OutputSlack.cpp', 'OutputSlack.hpp',
         'output_slack_hooks.s', 'profiling.s', 'Registration.cpp', 'Registration.hpp',
