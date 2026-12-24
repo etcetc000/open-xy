@@ -78,17 +78,27 @@ export async function inPool(tasks, limit) {
   return results;
 }
 
-// The extension choices the release check links a selection with (extensionChoices, which leaves out choices that
-// share a claim), the same in both memory layouts: the larger one links its own objects for heap voices
-// (core.mjs memoryKit). The linked selection, whose native build holds every extension, is linked with every
-// choice: it checks how extensions combine. Every other selection is linked with no extension, each extension alone
-// and each largest choice (one no other choice holds): it checks the selection's own layout and how each extension
-// lands in it. So each new extension adds a link per selection rather than doubling them.
-// Returns the full choice list and the indexes (into it) of the choices checked.
-export function checkedChoices(kit, every = false) {
+// Plan the expensive GNU and firmware checks once for each kit. Keep the original choice indexes
+// in the file names so a case has the same name in both runs.
+export function extensionChecks(kit, extended = false) {
   const all = extensionChoices(kit);
-  const largest = c => !all.some(o => o.length > c.length && c.every(id => o.includes(id)));
-  return {all, checked: all.flatMap((choice, i) => every || choice.length <= 1 || largest(choice) ? [i] : [])};
+  const linked = [], individual = [], samples = [];
+  for (const [i, extensions] of all.entries()) {
+    const maximal = !all.some(other => other.length > extensions.length && extensions.every(id => other.includes(id)));
+    const check = {name: String(i), extensions};
+    if (extended || extensions.length <= 1 || maximal) linked.push(check, {...check, native: true});
+    if (!extensions.length || maximal || (extended && extensions.length === 1)) individual.push(check);
+    // Sample Studio alone needs a sample engine. The native set can supply samples through
+    // Drumline instead, so keep the standalone check with each sample engine too.
+    else if (extensions.length === 1 && kit.extensions.some(e => e.id === extensions[0] && e.sample_studio))
+      samples.push(check);
+  }
+  for (const [i, variant] of settingChecks(kit).entries()) {
+    const check = {name: 'unit' + i, ...variant};
+    linked.push(check);
+    if (extended) individual.push(check);
+  }
+  return {linked, individual, sample: [...individual, ...samples]};
 }
 
 export function capacityInputs(linked, expanded, standard) {

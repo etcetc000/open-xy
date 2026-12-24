@@ -46,13 +46,13 @@ const u32 kHeap = 0x08036aa4;
 /// @return Stock exists in the representation used by per-voice audio storage.
 u32 stock_exists() { return word(kHeap) != 0; }
 /// @brief Call the firmware implementation of lock through the current profile.
-void stock_lock() { stock<void(u32, i32)>(0x8c03e6f4)(word(kHeap), -1); }
+void stock_lock() { stock<void(u32, i32)>(OPXY_STOCK(8c03e6f4))(word(kHeap), -1); }
 /// @brief Call the firmware implementation of allocate through the current profile.
 /// @param bytes Extent in bytes.
 /// @return The encoded result `stock<void*(u32, u32)>(0x8c048788)(word(kHeap + 4), bytes)`.
-void* stock_allocate(u32 bytes) { return stock<void*(u32, u32)>(0x8c048788)(word(kHeap + 4), bytes); }
+void* stock_allocate(u32 bytes) { return stock<void*(u32, u32)>(OPXY_STOCK(8c048788))(word(kHeap + 4), bytes); }
 /// @brief Call the firmware implementation of unlock through the current profile.
-void stock_unlock() { stock<void(u32, u32, u32, u32)>(0x8c03e9c8)(word(kHeap), 0, 0, 0); }
+void stock_unlock() { stock<void(u32, u32, u32, u32)>(OPXY_STOCK(8c03e9c8))(word(kHeap), 0, 0, 0); }
 /// Profile constant for stock heap in per-voice audio storage.
 const Heap kStockHeap = {stock_gui_role, stock_exists, stock_lock, stock_allocate, stock_unlock};
 

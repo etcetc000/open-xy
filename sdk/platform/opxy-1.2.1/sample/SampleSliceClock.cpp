@@ -29,9 +29,9 @@ void sdk_sample_slice_config(SamplePreviewRange* source, u32 engine, u32 track, 
     source->settings = saved.saved ? saved.value : machine->defaults();
     source->level = region.level;
     source->pitch_cents = region.pitch_cents;
-    const auto parameter = stock<i32(u32, u32, u32, u32)>(0x8d5ac9dc);
-    for (u32 i = 0; i < 8; ++i) source->parameters[i] = parameter(0x86bd027c, track, i, 1);
-    source->track_transpose = sample_track_transpose(parameter(0x86bd027c, track, 52, 1));
+    const auto parameter = stock<i32(u32, u32, u32, u32)>(OPXY_STOCK(8d5ac9dc));
+    for (u32 i = 0; i < 8; ++i) source->parameters[i] = parameter(OPXY_STOCK(86bd027c), track, i, 1);
+    source->track_transpose = sample_track_transpose(parameter(OPXY_STOCK(86bd027c), track, 52, 1));
 }
 
 /// @brief Determine source frames advanced per audition frame.

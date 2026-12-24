@@ -29,6 +29,7 @@
 #error "The mixed workload needs the engine records' address (OPXY_ENGINE_RECORDS)"
 #endif
 #include <opxy/audio.hpp>
+#include "../runtime/StockSymbol.hpp"
 
 namespace {
 namespace mix {
@@ -55,8 +56,9 @@ static_assert(kPhaseMetric + kParts <= kFirstMetric && kWhereMetric + kParts <= 
               "A report's status records stay clear of its timings");
 // Stock's audio-side track records (AudioTelemetry.hpp synth_audio_track): eight, 0xe8 bytes apart; a voice's
 // render takes its track's as its parameters. Stock's prepared amplitude for the voice it renders: 64 Q31 words.
-const Address kTrackRecords = 0x84eab39c, /**< Stock address for track records in this firmware profile. */
-    kTrackStride = 0xe8, /**< Byte distance between adjacent stock track objects. */
+/// Stock address for track records in this firmware profile.
+OPXY_STOCK_AT(kTrackRecords, 84eab39c);
+const Address kTrackStride = 0xe8, /**< Byte distance between adjacent stock track objects. */
     kAmplitude = 0x11903400; /**< Stock address for amplitude in this firmware profile. */
 /// Control words reserved for on-device block measurements.
 const u32 kControlWords = 8;
@@ -278,7 +280,7 @@ void run_all() {
             // a machine that keeps state per track without its track) would show a share of nothing.
             bool heard = total.audible && total.count == opxy::benchmark::blocks;
             for (u32 p = 0; p < size; ++p) heard = heard && each[p].audible;
-            stock<void()>(0x8c0c7908)();
+            stock<void()>(OPXY_STOCK(8c0c7908))();
             if (heard) {
                 publish(kMetric, total);
                 for (u32 p = 0; p < size; ++p) publish(kFirstMetric + p, each[p]);
@@ -292,7 +294,7 @@ void run_all() {
                 }
 #endif
             }
-            stock<void(u32)>(0x8c0c796c)(opxy::benchmark::blocks);
+            stock<void(u32)>(OPXY_STOCK(8c0c796c))(opxy::benchmark::blocks);
         }
 }
 /// @brief How many reports run_all sends.

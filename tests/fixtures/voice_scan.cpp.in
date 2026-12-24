@@ -275,6 +275,6 @@ const void* const @PREFIX@_vtable[11] = {
     reinterpret_cast<const void*>(&@PREFIX@_start), reinterpret_cast<const void*>(&noop),
     reinterpret_cast<const void*>(&zero), reinterpret_cast<const void*>(&@RELEASE_METHOD@),
     reinterpret_cast<const void*>(&@STEREO_METHOD@), reinterpret_cast<const void*>(&zero),
-    reinterpret_cast<const void*>(opxy::platform::kVoiceDefaultMethod)
+    opxy::platform::kVoiceDefaultMethod.pointer()
 };
 }@TRACK_STAGE@

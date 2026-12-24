@@ -65,7 +65,7 @@ u32 whole_voice_average() {
 /// @param index Zero-based position in the selected table.
 /// @param total Number of elements accounted for by this operation.
 void run(const Test* test, u32 index, u32 total) {
-    stock<void(void*, const Test*, u32, u32)>(0x8d57c848)(static_cast<void*>(stock_audio_engine), test, index, total);  // the engine: a data symbol (Stock.hpp)
+    stock<void(void*, const Test*, u32, u32)>(OPXY_STOCK(8d57c848))(static_cast<void*>(stock_audio_engine), test, index, total);  // the engine: a data symbol (Stock.hpp)
 }
 }
 
@@ -96,9 +96,9 @@ void* allocate(u32 bytes) {
     }
 #endif
     const u32 heap = 0x08036aa4;
-    stock<void(u32, i32)>(0x8c03e6f4)(word(heap), -1);
-    void* block = stock<void*(u32, u32)>(0x8c048788)(word(heap + 4), bytes);
-    stock<void(u32, u32, u32, u32)>(0x8c03e9c8)(word(heap), 0, 0, 0);
+    stock<void(u32, i32)>(OPXY_STOCK(8c03e6f4))(word(heap), -1);
+    void* block = stock<void*(u32, u32)>(OPXY_STOCK(8c048788))(word(heap + 4), bytes);
+    stock<void(u32, u32, u32, u32)>(OPXY_STOCK(8c03e9c8))(word(heap), 0, 0, 0);
     return block;
 }
 /// @brief Release the current record for on-device block measurements.
@@ -109,7 +109,7 @@ void release(void* block) {
     const u32 at = static_cast<u32>(reinterpret_cast<Address>(block));
     if (at >= dd::kFloor && at < dd::kTop) { sdk_l2_data_return(at); return; }
 #endif
-    stock<void(void*)>(0x8d4d2910)(block);
+    stock<void(void*)>(OPXY_STOCK(8d4d2910))(block);
 }
 }}
 
@@ -148,7 +148,7 @@ static void callback_report(const Run& machine) {
 #ifdef OPXY_L2_DATA
     l2_armed = 0;
 #endif
-    stock<void()>(0x8c0c7908)();
+    stock<void()>(OPXY_STOCK(8c0c7908))();
     if (value.audible && value.count == opxy::benchmark::blocks) {
         volatile u32* record = timing_record(machine.metric);
         record[4] = value.maximum; record[5] = 0;
@@ -159,7 +159,7 @@ static void callback_report(const Run& machine) {
 #ifdef OPXY_L2_DATA
     data_status();
 #endif
-    stock<void(u32)>(0x8c0c796c)(opxy::benchmark::blocks);
+    stock<void(u32)>(OPXY_STOCK(8c0c796c))(opxy::benchmark::blocks);
 }
 #ifdef OPXY_BENCHMARK_MIX
 #include "BenchmarkMix.hpp"
@@ -179,7 +179,7 @@ void sdk_benchmark_run() {
 #ifdef OPXY_BENCHMARK_MIX
     total += mix::report_count();  // the mixed workload's, after every machine's
 #endif
-    for (u32 i = 0; i < 9; ++i) run(at<const Test>(0x8409f3b4) + i, i, total);
+    for (u32 i = 0; i < 9; ++i) run(at<const Test>(OPXY_STOCK(8409f3b4)) + i, i, total);
     u32 index = 9;
     for (u32 r = 0; r < sdk_machine_record_count; ++r) {
         const MachineRecord& m = record(r);

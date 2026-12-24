@@ -2,7 +2,7 @@
 import sys
 from pathlib import Path
 from .. import (
-    audio_telemetry, data_moves, extensions, hot_code, knowledge, l2_loader, load_governor, release_floor,
+    audio_telemetry, data_moves, extensions, full_memory, hot_code, knowledge, l2_loader, load_governor, release_floor,
     rom_float, runtime, stock_limits, stock_tables
 )
 from ..firmware import active_services, patch_active
@@ -152,9 +152,10 @@ def configuration(entries=None, layout=None, memory=STANDARD, late=False):
     profile = memory_profile(profile, memory)
     if stage := local_platform.ACTIVE.get():
         profile = stage.profile(profile)
-    definitions = dict(DEFINITIONS)
+    place = full_memory.place_for(profile)
+    definitions = {k: place(v) for k, v in DEFINITIONS.items()}
     if audio_telemetry.users(machines):
-        definitions.update(TELEMETRY_DEFINITIONS)
+        definitions.update({k: place(v) for k, v in TELEMETRY_DEFINITIONS.items()})
     if rom_float.users(machines):
         definitions.update(rom_float.definitions(profile))
     for m in machines:

@@ -61,7 +61,8 @@ DOMAINS = {
         'L2Data.hpp', 'L2Loader.cpp', 'L2Loader.hpp', 'l2_loader_hooks.s', 'LateBlocks.cpp',
         'LateBlocks.hpp', 'MachineRecord.hpp', 'MachineTables.cpp', 'OutputSlack.cpp', 'OutputSlack.hpp',
         'output_slack_hooks.s', 'profiling.s', 'Registration.cpp', 'Registration.hpp',
-        'registration_stock.cpp.in', 'startup.cpp.in', 'startup_exit.s', 'startup_label.s.in', 'Stock.hpp',
+        'registration_stock.cpp.in', 'SharedPool.cpp', 'shared_pool_hooks.s', 'startup.cpp.in', 'startup_exit.s',
+        'startup_label.s.in', 'Stock.hpp', 'StockSymbol.hpp',
     ),
     'sample': (
         'SampleCache.cpp', 'SampleCache.hpp', 'sample_cache_hooks.s', 'SampleCacheStock.cpp',

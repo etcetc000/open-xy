@@ -44,7 +44,7 @@ def pool_bytes(resources):
 # The module memory layouts a build may use (tooling/memory.py): the standard 2 MiB
 # reservation, and the experimental 3.84 MiB that the builder (builder/core.mjs memoryKit) and
 # `sdk.py build --memory expanded` (native.compile_collection) both link.
-from .memory import EXPANDED, STANDARD  # noqa: E402
+from .memory import EXPANDED, FULL, STANDARD  # noqa: E402
 # The generated units of a synth whose text placement shapes (adapters.generate_voice,
 # adapters.generate_registration), by plan step (native.plan).
 PLACED_STEPS = ('voice', 'registration')
@@ -52,9 +52,9 @@ PLACED_STEPS = ('voice', 'registration')
 
 def on_heap(m, memory=STANDARD):
     """Whether a synth's voices go to a heap arena: with the standard layout, when its pool
-    exceeds the static limit and it declares SDK 1.19 or later. With the larger layout,
-    never: its smaller stock heap holds no voices, and its module memory has room."""
-    require(memory in (STANDARD, EXPANDED), 'Unknown memory layout: %s' % memory)
+    exceeds the static limit and it declares SDK 1.19 or later. With the larger or full layout,
+    never: module memory has room for static voices."""
+    require(memory in (STANDARD, EXPANDED, FULL), 'Unknown memory layout: %s' % memory)
     return (memory == STANDARD and m.kind == 'synth' and
             pool_bytes(m.definition['resources']) > STATIC_VOICE_LIMIT and m.sdk >= VOICE_HEAP_SDK)
 

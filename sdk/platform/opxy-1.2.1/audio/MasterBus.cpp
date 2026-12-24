@@ -55,7 +55,7 @@ namespace {
 typedef opxy::platform::Address Address;
 /// The audio board's parameter setter (stock's master EQ, 8d511b80's own call, is in L1: loaded whole
 ///     below).
-const u32 kStockSet = 0x8d50eb8c;
+OPXY_STOCK_AT(kStockSet, 8d50eb8c);
 // Whether a selection links the master processor. The empty asm keeps the compiler from
 // assuming two functions' addresses differ (as DeviceIdentity.cpp's forward).
 /// @brief Whether a selection links the master processor.

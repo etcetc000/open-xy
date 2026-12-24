@@ -139,7 +139,7 @@ class Profile(unittest.TestCase):
         self.assertEqual(int.from_bytes(before[2:4], 'little') << 16 | int.from_bytes(before[4:6], 'little'), 0x8d57c0f8)
         handler = (PLATFORM / 'runtime/device_identity_hooks.s').read_text(encoding='utf-8')
         body = handler[handler.index('sdk_identity_gui_tick:\n'):handler.index('.size sdk_identity_gui_tick')]
-        self.assertEqual(body, 'sdk_identity_gui_tick:\n    LINK 0;\n    SP += -12;\n    P0.H = 0x8d57; P0.L = 0xc0f8;\n'
+        self.assertEqual(body, 'sdk_identity_gui_tick:\n    LINK 0;\n    SP += -12;\n    P0.H = stock_8d57c0f8; P0.L = stock_8d57c0f8;\n'
                                '    CALL (P0);\n    SP += 12;\n    HOOK_SAVE\n    CALL sdk_identity_gui_service;\n'
                                '    HOOK_RESTORE\n    UNLINK;\n    RTS;\n')
 
@@ -154,7 +154,7 @@ class Profile(unittest.TestCase):
         # The call it replaces is stock's setter, which the receiver calls without the master processor.
         self.assertEqual(decode_branch(int(RECEIVE_SITE, 16), bytes.fromhex(patch['before'])), (0x8d50eb8c, True))
         unit = (PLATFORM / 'runtime/DeviceIdentity.cpp').read_text(encoding='utf-8')
-        self.assertIn('kStockSet = 0x8d50eb8c', unit)
+        self.assertIn('OPXY_STOCK_AT(kStockSet, 8d50eb8c)', unit)
         self.assertIn('stock<Receiver>(kStockSet)(base, id, value);', unit)
         services = profile['services']
         self.assertEqual(services['device_identity'], ['deviceIdentity'])

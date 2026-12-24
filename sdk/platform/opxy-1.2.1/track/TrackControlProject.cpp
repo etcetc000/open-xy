@@ -36,7 +36,7 @@ using opxy::u32;
 using opxy::platform::stock;
 
 /// Stock address for project loading in this firmware profile.
-const u32 kProjectLoading = 0x840a0528;
+OPXY_STOCK_AT(kProjectLoading, 840a0528);
 
 /// The whole companion, as large as the companion's own reader takes (kCompanionLimit).
 const u32 kReadBytes = 64 * 1024;
@@ -428,7 +428,7 @@ void sdk_control_kept_load(const char* path) { load_kept(path); }
 /// @return Stock clear result, preserved across extension cleanup.
 u32 sdk_project_clear(u32 a, u32 b, u32 c) {
     const bool cleared = !opxy::platform::word(kProjectLoading);
-    const u32 result = stock<u32(u32, u32, u32)>(0x8d588114)(a, b, c);
+    const u32 result = stock<u32(u32, u32, u32)>(OPXY_STOCK(8d588114))(a, b, c);
     if (cleared) forget_kept();
     return result;
 }
@@ -440,7 +440,7 @@ u32 sdk_project_clear(u32 a, u32 b, u32 c) {
 /// @return Stock clear result, preserved across extension cleanup.
 u32 sdk_project_clear_random(u32 a, u32 b, u32 c) {
     const bool cleared = !opxy::platform::word(kProjectLoading);
-    const u32 result = stock<u32(u32, u32, u32)>(0x8d588988)(a, b, c);
+    const u32 result = stock<u32(u32, u32, u32)>(OPXY_STOCK(8d588988))(a, b, c);
     if (cleared) forget_kept();
     return result;
 }

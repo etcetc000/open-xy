@@ -6,7 +6,7 @@ import {machineEntries} from './catalog_entries.mjs';
 import {allocatedOrRefused} from '../tools/browser_link_reference.mjs';
 import {KIT_KEYS, kitChoices, kitGroup, kitHeader, kitKey, kitMix, kitModel, kitSelectedKey, kitWord} from '../builder/core.mjs';
 import {l2Lookup, recoveryLooks, recoverySteps, RECOVERABLE_LOOK_OWNERS} from '../builder/core.mjs';
-import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineNews, NEWS_LIMIT, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, bundleSelection, reservationName, offeredMachines, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, LAYOUT_STEP, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, hookSymbol, machineTitle, machineLabel, audioSections, graphicsKit} from '../builder/core.mjs';
+import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineNews, NEWS_LIMIT, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, bundleSelection, reservationName, offeredMachines, readObject, linkKit, BOOT_IMAGE_LIMIT, bootImageBytes, moduleBytes, expandedProfile, memoryKit, LAYOUT_STEP, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, hookSymbol, machineTitle, machineLabel, audioSections, graphicsKit} from '../builder/core.mjs';
 
 // Tiny authored ELF fixture, independent of firmware and toolchains: one global per name in
 // `symbol` (a name or a list), all at the start of the same four code bytes, then one undefined
@@ -45,6 +45,23 @@ function fixture() {
   const object = {...readObject(elf()), name:'a.o',owner:'a'};
   return {version:'0.0.2',profile:JSON.parse(profileBytes),definitions:{},fixed:{a:{engine:34,page:82}},machines:[machine('a',34,82)],objects:[object]};
 }
+
+test('the boot limit counts file bytes, including headers, independently of shared RAM', () => {
+  const standard = fixture(), expanded = fixture(), full = fixture();
+  expanded.profile = expandedProfile(expanded.profile);
+  full.profile.full_memory = {ranges: [], table_end: full.profile.module_base + full.profile.reserved_bytes};
+  for (const kit of [standard, expanded, full]) {
+    const p = kit.profile;
+    const linked = linkKit(kit, ['a']);
+    assert.equal(BOOT_IMAGE_LIMIT, 8 * 1024 * 1024);
+    p.stock_bytes = BOOT_IMAGE_LIMIT - linked.module.length - 16;
+    assert.equal(bootImageBytes(p, linkKit(kit, ['a'])), BOOT_IMAGE_LIMIT);
+    p.stock_bytes++;
+    assert.throws(() => linkKit(kit, ['a']), /exceeds the 8 MiB boot limit.*8388609/);
+    const withFill = {...p, data_moves: [{service: 'test', bytes: 42 * 1024 ** 2}]};
+    assert.equal(bootImageBytes(withFill, {...linked, services: new Set(['test'])}), BOOT_IMAGE_LIMIT + 1 + 16);
+  }
+});
 
 test('shared modules link once for any user and disappear with the last user', () => {
   const kit = fixture();
@@ -549,6 +566,13 @@ test('a larger-memory build loads its module lower, shrinks the heap and restore
   assert.deepEqual(readLayout(plain, {format:'opxy-layout/1', profile:plain.profile.id, machines:{a:{engine:34,page:82}}, memory:'expanded', reserved_bytes:FOUR_MIB}),
     {machines:{a:{engine:34,page:82}}, selected:null, memoryUnavailable:FOUR_MIB});
   assert.throws(() => memoryKit(plain, true), /cannot offer more memory/);
+  // Full-memory layouts are dynamic (no fixed reserved_bytes): matched when offered, unavailable otherwise.
+  const fullKitStub = {...kit, fullMemory:{stock_sha256:kit.profile.stock_sha256}};
+  assert.deepEqual(readLayout(fullKitStub, layoutOf({memory:'full'})),
+    {machines:{}, selected:null, full:true});
+  assert.deepEqual(readLayout(kit, layoutOf({memory:'full'})),
+    {machines:{}, selected:null, memoryUnavailable:'full'});
+  assert.throws(() => readLayout(fullKitStub, layoutOf({memory:'full', reserved_bytes:FOUR_MIB})), /Invalid memory/);
 });
 
 test('heap voices without units built for the larger layout link with standard memory only', async () => {

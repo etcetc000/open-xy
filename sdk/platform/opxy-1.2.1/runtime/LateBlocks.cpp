@@ -31,15 +31,15 @@ void sdk_late_subscribe(u32 enable, u32 page, u32 route, u32 link) __asm__("sdk_
 
 namespace {
 /// Stock address for take in this firmware profile.
-const u32 kTake = 0x8c03e6f4;
+OPXY_STOCK_AT(kTake, 8c03e6f4);
 /// Stock address for cut kill in this firmware profile.
-const u32 kCutKill = 0x8d51cf3c;
+OPXY_STOCK_AT(kCutKill, 8d51cf3c);
 /// Stock address for tail kill in this firmware profile.
-const u32 kTailKill = 0x8d51e3fc;
+OPXY_STOCK_AT(kTailKill, 8d51e3fc);
 /// Stock address for subscribe in this firmware profile.
-const u32 kSubscribe = 0x8d5ae858;
+OPXY_STOCK_AT(kSubscribe, 8d5ae858);
 /// 0 = the DSP board (OutputSlack.hpp).
-const u32 kRole = 0x86c05ca4;
+OPXY_STOCK_AT(kRole, 86c05ca4);
 /// Profile layout value for stage report in audio deadline monitoring.
 const u32 kStageReport = 0x94;
 /// Set in a subscription's page byte: reset the counts first.

@@ -26,7 +26,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 
-from .. import audio_telemetry, benchmark, data_moves, extensions, hot_code, object_cache, l2_escape, l2_hot, l2_loader, load_governor, records, release_floor, rom_float, runtime, screen, startup_label, stock_content, stock_limits, stock_tables, track_stage, voice_heap
+from .. import audio_telemetry, benchmark, data_moves, extensions, full_memory, hot_code, object_cache, l2_escape, l2_hot, l2_loader, load_governor, records, release_floor, rom_float, runtime, screen, startup_label, stock_content, stock_limits, stock_tables, track_stage, voice_heap
 from ..adapters import (kit_controls, model_edit, pad_mix, player_buttons, player_instrument, player_note_source, player_tone_pitch, kit_tone_pitch, player_lifecycle, player_turns, player_global_state, player_pattern_loop, player_run_after_reset, player_project_state, player_project_bytes, player_state_extra, played_pad, aux_preset_files, catalog_entry,
                        check_aux_presets, check_track_controls, generate_control, generate_display, generate_fx_object,
                        generate_player_object, generate_registration, generate_registration_stock, generate_sample_voice,
@@ -38,7 +38,7 @@ from ..firmware import active_services, assemble, hook_instruction, hook_symbol,
 from ..formats import elf32, elf_sections, require, sha
 from ..machines import (COLLECTION_INPUTS, FIXED_NUMBERS, site_features, by_kind, collection, layout_document, layout_memory, read_collection, read_layout,
                        sample_path, tree)
-from ..memory import CHOICES as MEMORY_CHOICES, EXPANDED, EXPANDED_SCRIPT, STANDARD, linker_text, memory_of, memory_profile
+from ..memory import CHOICES as MEMORY_CHOICES, EXPANDED, EXPANDED_SCRIPT, FULL, FULL_SCRIPT, STANDARD, linker_text, memory_of, memory_profile
 from ..memory import mib_name as memory_label_size, summary as memory_label
 from ..pipeline import (NO_WINDOW, PROFILE, ROOT, add_overwrite_argument, check_patch_boundaries, child, config, document, execute,
                        fresh_output, host_pins, host_platform,
@@ -86,9 +86,9 @@ from .jobs import (
 from .services import (
     COMPANION_FIXED_BYTES, COMPANION_MACHINE_BYTES, COMPANION_PARTS_BYTES, KIT_CONTROLS_CALLS,
     LOCKS_SECTION_MOST, MASTER_PROCESSOR_BUS, MASTER_STUDIO_BUS, MIXER_SENDS, MIXER_STUDIO,
-    PLAYER_PROJECT_FALLBACKS, absent_extension_symbols, absent_numbers, check_companion_room,
+    PLAYER_PROJECT_FALLBACKS, STOCK_SYMBOL, absent_extension_symbols, absent_numbers, check_companion_room,
     data_symbols, number_suffixes, object_services, plain_extension_variants, project_state_sizes,
-    selected_services, selection_variants, service_fallbacks, service_users,
+    selected_services, selection_variants, service_fallbacks, service_users, stock_symbols,
     supports_plain_extension
 )
 from .objects import (

@@ -59,7 +59,8 @@ opxy::u8* state_extra_bank(opxy::u32 index) {
 namespace opxy { namespace player {
 static u8* state_extra(const void* state) {
     // Stock's factory builds each track's players in its 64 KiB slot from here (PlayerLifecycle.cpp kSlotBase).
-    const opxy::platform::Address at = reinterpret_cast<opxy::platform::Address>(state), base = 0x84efc7a8;
+    OPXY_STOCK_AT(base, 84efc7a8);
+    const opxy::platform::Address at = reinterpret_cast<opxy::platform::Address>(state);
     const opxy::u32 track = at >= base && at - base < (opxy::platform::kTracks << 16) ? (at - base) >> 16 : opxy::platform::kTracks;
     return state_extra_bank(track);
 }
@@ -371,7 +372,7 @@ static u32 active(void* object) {
 }
 #define OPXY_PLAYER_ACTIVE reinterpret_cast<const void*>(&active)
 #else
-#define OPXY_PLAYER_ACTIVE reinterpret_cast<const void*>(0x8d57d464)
+#define OPXY_PLAYER_ACTIVE opxy::platform::kMaestroActive.pointer()
 #endif
 #if OPXY_PLAYER_SAVE_SHIFT
 #define OPXY_PLAYER_ROUTING reinterpret_cast<const void*>(&sdk_life_routing)
@@ -391,16 +392,24 @@ static void step_player(void* object) {
     opxy::platform::player_mute_gate(object);
     OPXY_PLAYER_STOCK_STEP(object);
 }
-// Stock Maestro's method table with type, mode, note-on and note-off replaced.
+// Stock Maestro's method table with type, mode, note-on and note-off replaced (Maestro's own methods by offset).
+OPXY_STOCK_AT(kMaestro00, 8d57d7b4);
+OPXY_STOCK_AT(kMaestro04, 8d57d834);
+OPXY_STOCK_AT(kMaestro10, 8d57d3d8);
+OPXY_STOCK_AT(kMaestro20, 8d57d408);
+OPXY_STOCK_AT(kMaestro24, 8d57d3e4);
+OPXY_STOCK_AT(kMaestro30, 8d57d3fc);
+OPXY_STOCK_AT(kMaestro38, 8d57d3cc);
+OPXY_STOCK_AT(kMaestro3c, 8d57d3c0);
 const void* const @PREFIX@_player_vtable[16] = {
-    reinterpret_cast<const void*>(0x8d57d7b4), reinterpret_cast<const void*>(0x8d57d834),
+    kMaestro00.pointer(), kMaestro04.pointer(),
     reinterpret_cast<const void*>(&type), OPXY_PLAYER_ROUTING,
-    reinterpret_cast<const void*>(0x8d57d3d8), reinterpret_cast<const void*>(&press),
+    kMaestro10.pointer(), reinterpret_cast<const void*>(&press),
     reinterpret_cast<const void*>(&release), reinterpret_cast<const void*>(&reset_player),
-    reinterpret_cast<const void*>(0x8d57d408), reinterpret_cast<const void*>(0x8d57d3e4),
+    kMaestro20.pointer(), kMaestro24.pointer(),
     reinterpret_cast<const void*>(&all_off), OPXY_PLAYER_ACTIVE,
-    reinterpret_cast<const void*>(0x8d57d3fc), reinterpret_cast<const void*>(&step_player),
-    reinterpret_cast<const void*>(0x8d57d3cc), reinterpret_cast<const void*>(0x8d57d3c0)
+    kMaestro30.pointer(), reinterpret_cast<const void*>(&step_player),
+    kMaestro38.pointer(), kMaestro3c.pointer()
 };
 }
 @SHIFT_TABLE@@SAVED_TABLE@@GLOBAL_TABLE@@TURNS_TABLE@static const opxy::platform::Player player = {@PREFIX@_player_id, "@NAME@", @PREFIX@_player_vtable, @PAGE@, @PAGE_READY@, {@STEPS@}, @PAGED@, @CLICKS@@BUTTONS@@SHIFT@@SAVED@@LOOP@@GLOBAL@@TURNS@};

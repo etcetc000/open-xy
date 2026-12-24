@@ -522,8 +522,10 @@ def check_module(directory, tools, profile, machines, profiling=True, runtime_me
                  if 'ILLEGAL' in line and re.match(r'\s*[0-9a-f]+:', line)]
     require(all(label['value'] <= at < label['value'] + label['size'] for at in undecoded) and
             'R_BFIN_' not in disassembly, 'Invalid or unresolved instructions')
+    from .. import full_memory
     require(startup_label.thunk_ok(read(directory / 'module.bin'), label['value'] - profile['module_base'],
-                                   label['size'], symbols['kit_startup_label_text']['value']),
+                                   label['size'], symbols['kit_startup_label_text']['value'],
+                                   full_memory.place_for(profile)),
             'Unexpected startup label thunk')
     (directory / 'disassembly.txt').write_text(disassembly, encoding='utf-8')
     # Every ROM float entry is in the module exactly when a machine declares romFloat, so each
@@ -544,13 +546,16 @@ def check_module(directory, tools, profile, machines, profiling=True, runtime_me
         raise ValueError('Machines exceed the shared module memory, ' +
                          memory_summary(usage, sizes['allocated_span_bytes'], limit))
     if l2_loader.SERVICE in active_services(profile, service_users(machines)):
-        # The l2_loader capability moved stock's debug-log ring to the top of the reservation (RING_HOME).
-        require(intervals[-1][1] <= l2_loader.ring_limit(),
-                "Machines exceed the module memory left beside the on-chip loader's moved log ring (64 KiB), " +
-                memory_summary(usage, intervals[-1][1] - low, l2_loader.ring_limit() - low))
+        # The l2_loader capability moved stock's debug-log ring (above module in standard/expanded; below in full).
+        ring_lim = l2_loader.ring_limit(profile)
+        if ring_lim is not None:
+            require(intervals[-1][1] <= ring_lim,
+                    "Machines exceed the module memory left beside the on-chip loader's moved log ring (64 KiB), " +
+                    memory_summary(usage, intervals[-1][1] - low, ring_lim - low))
     placed = [symbols['__stock_%s' % t.name.replace(' ', '_')]['value'] for t in stock_tables.TABLES]
-    require(placed == [t.address for t in stock_tables.TABLES] and
-            max(t.end for t in stock_tables.TABLES) <= low + profile['reserved_bytes'],
+    eff, eng, scr = full_memory.table_addresses(profile)
+    expected_tables = {'effect records': eff, 'engine records': eng, 'screen slots': scr}
+    require(placed == [expected_tables[t.name] for t in stock_tables.TABLES],
             'Relocated tables outside the reserved tail or overlapping the module')
     patch_profile = copy.deepcopy(profile)
     hooks = {}

@@ -143,7 +143,9 @@ def l2_loader_step(directory, tools, profile, definitions, machines, linked, run
     data = second['.data']
     require(bytes(data['data'][at - data['address']:]) == l2_loader.records_data(blobs, at, wide),
             'The l2_loader records differ from records_data (the browser builder writes those bytes)')
-    record = l2_loader.report(blobs, left_now, l2_loader.records_bytes(blobs, wide), at, wide)
+    from .. import full_memory
+    record = l2_loader.report(blobs, left_now, l2_loader.records_bytes(blobs, wide), at, wide,
+                              ring=full_memory.ring_home(profile))
     save_json(directory / 'l2-loader-plan.json', record)
     return record
 

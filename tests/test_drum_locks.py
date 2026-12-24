@@ -62,7 +62,7 @@ class DrumLocks(unittest.TestCase):
                 stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                                       'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
             (folder / 'Stock.hpp').write_text(stock)
-            for header in ('DrumValues.hpp', 'DrumLockStore.hpp'):
+            for header in ('DrumValues.hpp', 'DrumLockStore.hpp', 'Drumline.hpp'):
                 copy_unit(folder, header)
             sources = []
             for name in ('DrumLocks.cpp', 'DrumMachines.cpp'):
@@ -91,7 +91,7 @@ class DrumLocks(unittest.TestCase):
                              ('hook', symbol, before, True, 4))
             # Each hook is a C function in place of the CALL: it makes the call itself.
             self.assertEqual(decode_branch(int(address, 16), bytes.fromhex(before)), (target, True))
-            self.assertIn('(0x%08x)' % target, source)
+            self.assertIn('OPXY_STOCK(%08x)' % target, source)
             self.assertIn('__asm__("%s")' % symbol, source)
         self.assertEqual(native.UNIT_SERVICES['drum_locks'], 'drum_locks')
         with_mix, plain = kit(), kit(0)
@@ -212,7 +212,7 @@ class DrumLocks(unittest.TestCase):
         source = (PLATFORM / 'drum/DrumLocks.hpp').read_text(encoding='utf-8')
         for constant in ('0x01f07c1fu', '0x00f83e0fu', '0x00a3d70a', '0x40000000'):
             self.assertIn(constant, source)
-        self.assertIn('stock<i32(i32)>(0x8d5ad604)', (PLATFORM / 'drum/DrumLocks.cpp').read_text(encoding='utf-8'))
+        self.assertIn('stock<i32(i32)>(OPXY_STOCK(8d5ad604))', (PLATFORM / 'drum/DrumLocks.cpp').read_text(encoding='utf-8'))
 
         # Scramble (8c0b52fc) writes 16..19 through stock's set: R6 = 16 (8c0b53ac) up to
         # 19 (8c0b53ca), each from its generator, before its last write, 13 (8c0b541c, hooked).
@@ -267,7 +267,7 @@ class DrumLocks(unittest.TestCase):
         self.assertEqual(decode_branch(0x8d59524e, at(0x8d59524e, 4)), (0x8d5acb9c, True))
         self.assertEqual(at(0x8d595242, 2).hex(), '0d30')       # R1 = R5, the track
         source = (PLATFORM / 'drum/DrumLocks.cpp').read_text(encoding='utf-8')
-        self.assertIn('stock<void(u32, u32)>(0x8d5acb9c)(project, track);', source)
+        self.assertIn('stock<void(u32, u32)>(OPXY_STOCK(8d5acb9c))(project, track);', source)
 
 
 if __name__ == '__main__':

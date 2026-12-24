@@ -39,6 +39,7 @@
 // (sdk_l2_data_buffer, audio task: a lookup, else stock's scratch). The benchmark's effect runs borrow a region the same way
 // (sdk_l2_data_borrow / sdk_l2_data_return, on the board that runs the diagnostic). Nothing is copied or zeroed.
 #include "L2Loader.hpp"
+#include "Stock.hpp"
 
 namespace ll = opxy::platform::l2_loader;
 /// Local name for `unsigned` in residency of relocated machine code in L2.
@@ -66,16 +67,21 @@ u32 sdk_l2_data_case[3] __asm__("sdk_l2_data_case");
 /// @return Linker-supplied address for residency of relocated machine code in L2.
 ll::State sdk_l2_state __asm__("sdk_l2_state");                       // for diagnostics and the simulator
 // Where the job is posted (stock's 8d4dd728: arg, priority byte, function, completion); a simulator may interpose.
-/// @return Linker-supplied address for residency of relocated machine code in L2.
-u32 sdk_l2_post __asm__("sdk_l2_post") = 0x8d4dd728;
+/// Stock's job submission routine.
+OPXY_STOCK_AT(kStockPost, 8d4dd728);
+/// @return Address of the job submission routine, replaceable by the simulator.
+u32 sdk_l2_post __asm__("sdk_l2_post") = reinterpret_cast<u32>(kStockPost.pointer());
 }
 
 namespace {
 // Stock: the processor's role byte (0 = the DSP board); the audio task's block flag (flipped 0 / 0x1000 before
 // every block by the task loop 8d4d247a); the return address of benchmark-one's call of the change function.
-const u32 kRole = 0x86c05ca4, /**< Stock address for role in this firmware profile. */
-    kFlag = 0x84038a1c, /**< Synchronization bit checked across audio block boundaries. */
-    kBenchmarkCall = 0x8d57c87e; /**< Stock address for benchmark call in this firmware profile. */
+/// Processor role byte, zero on the audio board.
+OPXY_STOCK_AT(kRole, 86c05ca4);
+/// Audio task flag that toggles at each block boundary.
+OPXY_STOCK_AT(kFlag, 84038a1c);
+/// Return address identifying an engine change made by the benchmark.
+OPXY_STOCK_AT(kBenchmarkCall, 8d57c87e);
 /// A wait for the block flag gives up after about 20 ms at 400 MHz (two blocks take about 2.7 ms).
 const u32 kWaitCycles = 8000000;
 
@@ -160,9 +166,11 @@ const u32 kVoiceCount = 27, /**< Hardware voice slots to check before reclaiming
     kTaken = 0x50, /**< Stock field indicating a voice slot in use. */
     kVoiceEngine = 0x114, /**< Offset of the engine number in a voice. */
     kVoiceEffect = 0x48; /**< Offset of the effect binding in a voice. */
+/// Requested effect number for each track.
+OPXY_STOCK_AT(kRequested, 84042700);
+/// Effect number currently installed on each track.
+OPXY_STOCK_AT(kCurrent, 8404cb38);
 const u32 kEngines = 0x11b01d48, /**< Stock address for engines in this firmware profile. */
-    kRequested = 0x84042700, /**< Stock address for requested in this firmware profile. */
-    kCurrent = 0x8404cb38, /**< Stock address for current in this firmware profile. */
     kTracks = 16; /**< Total track slots in the active profile. */
 /// @brief Check whether active voices can still reference this copy.
 /// @param b Read-only blob borrowed for this call.
@@ -382,9 +390,9 @@ void sdk_l2_note() {
     put(0, ++kept.calls & 0xffff);
 #ifdef OPXY_L2_WIDE
     // With l2_wide: + 4 when its range is in use on this board, + 8 when its check refused it (0: not checked yet).
-    put(1, *reinterpret_cast<const volatile unsigned char*>(kRole) + 1u + 4u * sdk_l2_state.wide);
+    put(1, opxy::platform::byte(kRole) + 1u + 4u * sdk_l2_state.wide);
 #else
-    put(1, *reinterpret_cast<const volatile unsigned char*>(kRole) + 1u);
+    put(1, opxy::platform::byte(kRole) + 1u);
 #endif
     if (!kept.set) return;
     kept.set = 0;
@@ -401,7 +409,7 @@ void sdk_l2_request(u32 track, u32 number, u32 from) {
     // The USB-MIDI diagnostic runs on the GUI board (stock's USB device set-up is reached only from its GUI main,
     // 8c0b7268), so the benchmark's synchronous load runs on either board; jobs and every other request only on the
     // DSP board, the one that plays.
-    const bool gui = *reinterpret_cast<const volatile unsigned char*>(kRole) != 0;
+    const bool gui = opxy::platform::byte(kRole) != 0;
     if (gui && from != kBenchmarkCall) return;
     const u32 slot = ll::slot_of(track);
     const bool same = slot != ll::kNone && sdk_l2_state.wanted[slot] == number;
@@ -435,7 +443,7 @@ void sdk_l2_request(u32 track, u32 number, u32 from) {
 // effect whose number is `id`, else stock's per-send scratch (8d50e048), as an effect without the capability gets.
 int* sdk_l2_data_buffer(u32 track, const char* id, u32 bytes) {
     if (const u32 at = ll::data_take(sdk_l2_state, track, reinterpret_cast<u32>(id))) return reinterpret_cast<int*>(at);
-    return reinterpret_cast<int* (*)(u32, u32)>(0x8d50e048)(track, bytes);
+    return opxy::platform::stock<int*(u32, u32)>(OPXY_STOCK(8d50e048))(track, bytes);
 }
 u32 sdk_l2_data_borrow(u32 bytes, u32* status) {
     u32 at;
@@ -501,7 +509,7 @@ u32 sdk_l2_mix_load(const u32* numbers, u32 count, u32 spread, u32* where, u32* 
 
 /// @brief Reconcile live assignments with the selections seen by the hook.
 void sdk_l2_tick() {
-    if (*reinterpret_cast<const volatile unsigned char*>(kRole) != 0) return;   // the DSP board only
+    if (opxy::platform::byte(kRole) != 0) return;   // the DSP board only
     u32 stock[ll::kSlots];
     for (u32 k = 0; k < ll::kSlots; ++k)
         stock[k] = k < 8 ? word(kEngines + 4 * k) : word(kRequested + 4 * ll::track_of(k));

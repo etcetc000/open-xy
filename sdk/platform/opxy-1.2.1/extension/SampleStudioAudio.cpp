@@ -57,8 +57,9 @@ i32* const kFxBuses[2] = {stock_fx1_bus, stock_fx2_bus};
 /// The sample pool stock loads samples into (mutex, then the dlmalloc mspace).
 const u32 kSamplePool = 0x08039edc;
 // Stock's sample cache on this board: the manager (its lock at +4), the map and a node's fields.
-const u32 kSampleManager = 0x84048894, /**< Stock address for sample manager in this firmware profile. */
-    kCacheMap = 0x08039f24; /**< Stock address for cache map in this firmware profile. */
+/// Stock sample cache manager, with its lock at offset 4.
+OPXY_STOCK_AT(kSampleManager, 84048894);
+const u32 kCacheMap = 0x08039f24; /**< Stock address for cache map in this firmware profile. */
 const u32 kNodeObject = 0x14, /**< Profile layout value for node object in sample library playback on the audio board. */
     kNodeCount = 0x18, /**< Profile layout value for node count in sample library playback on the audio board. */
     kNodeLoaded = 0x1d; /**< Profile layout value for node loaded in sample library playback on the audio board. */
@@ -70,24 +71,24 @@ const studio::Player* player() { return sdk_sample_studio_player(); }
 namespace opxy { namespace studio {
 void* pool_allocate(u32 bytes) {
     const u32 mutex = word(kSamplePool), space = word(kSamplePool + 4);
-    stock<void(u32, i32)>(0x8c03e6f4)(mutex, -1);
-    void* p = stock<void*(u32, u32)>(0x8c048788)(space, bytes);
-    stock<void(u32, u32, u32, u32)>(0x8c03e9c8)(mutex, 0, 0, 0);
+    stock<void(u32, i32)>(OPXY_STOCK(8c03e6f4))(mutex, -1);
+    void* p = stock<void*(u32, u32)>(OPXY_STOCK(8c048788))(space, bytes);
+    stock<void(u32, u32, u32, u32)>(OPXY_STOCK(8c03e9c8))(mutex, 0, 0, 0);
     return p;
 }
 void pool_free(void* block) {
     const u32 mutex = word(kSamplePool), space = word(kSamplePool + 4);
-    stock<void(u32, i32)>(0x8c03e6f4)(mutex, -1);
-    stock<void(u32, void*)>(0x8c048a26)(space, block);
-    stock<void(u32, u32, u32, u32)>(0x8c03e9c8)(mutex, 0, 0, 0);
+    stock<void(u32, i32)>(OPXY_STOCK(8c03e6f4))(mutex, -1);
+    stock<void(u32, void*)>(OPXY_STOCK(8c048a26))(space, block);
+    stock<void(u32, u32, u32, u32)>(OPXY_STOCK(8c03e9c8))(mutex, 0, 0, 0);
 }
-u32 pool_in_use() { return stock<u32()>(0x8d509608)(); }
+u32 pool_in_use() { return stock<u32()>(OPXY_STOCK(8d509608))(); }
 // A cached sample held while it plays, counted as stock counts a voice's hold.
 const void* pin(u32 key) {
     const u32 lock = word(kSampleManager) + 4;
-    stock<void(u32)>(0x8d5be032)(lock);
+    stock<void(u32)>(OPXY_STOCK(8d5be032))(lock);
     u32 wanted = key;
-    unsigned char* node = stock<unsigned char*(u32, u32*)>(0x8d509824)(kCacheMap, &wanted);
+    unsigned char* node = stock<unsigned char*(u32, u32*)>(OPXY_STOCK(8d509824))(kCacheMap, &wanted);
     const void* object = nullptr;
     if (reinterpret_cast<u32>(node) != word(kCacheMap + 4)) {
         const u32 o = *reinterpret_cast<volatile u32*>(node + kNodeObject);
@@ -96,10 +97,10 @@ const void* pin(u32 key) {
             object = reinterpret_cast<const void*>(o);
         }
     }
-    stock<void(u32)>(0x8d5be060)(lock);
+    stock<void(u32)>(OPXY_STOCK(8d5be060))(lock);
     return object;
 }
-void unpin(u32 key) { stock<void(u32, u32)>(0x8d509df8)(word(kSampleManager), key); }
+void unpin(u32 key) { stock<void(u32, u32)>(OPXY_STOCK(8d509df8))(word(kSampleManager), key); }
 i32* fx_bus(u32 send) { return send < 2 ? kFxBuses[send] : nullptr; }
 }}  // namespace opxy::studio
 
@@ -129,7 +130,7 @@ void sdk_master_receive(u32 base, u32 id, i32 value) {
         p->receive(id - kFirstId, value);
         return;
     }
-    stock<void(u32, u32, i32)>(0x8d50eb8c)(base, id, value);
+    stock<void(u32, u32, i32)>(OPXY_STOCK(8d50eb8c))(base, id, value);
 }
 #endif
 /// @brief Notify the sample extension before send processing starts.

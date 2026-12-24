@@ -122,7 +122,7 @@ sdk_lfo_pass:
     IF CC JUMP 9f;
     CC = R2 == R0;
     IF CC JUMP 9f;
-    P2.L = 0x2700; P2.H = 0x8404;
+    P2.L = stock_84042700; P2.H = stock_84042700;
     P1 = R4;
     P2 = P2 + (P1 << 2);
     R2 = [P2];
@@ -202,14 +202,14 @@ sdk_tape_play:
     R1 = 1;
     B[P1] = R1;
     R1 = 0;
-    P1.L = 0x3904; P1.H = 0x8d50;
+    P1.L = stock_8d503904; P1.H = stock_8d503904;
     JUMP (P1);
 2:  P2.L = sdk_tape_zeroed; P2.H = sdk_tape_zeroed;
     R3 = 0;
     B[P2] = R3;
-    P2.L = 0x3548; P2.H = 0x8d50;
+    P2.L = stock_8d503548; P2.H = stock_8d503548;
     CALL (P2);
-    P1.L = 0x387c; P1.H = 0x8d50;
+    P1.L = stock_8d50387c; P1.H = stock_8d50387c;
     JUMP (P1);
 .size sdk_tape_play, .-sdk_tape_play
 
@@ -354,12 +354,12 @@ sdk_tape_tail:
     R1 = R2 + R1 (S);
     [P1 + 0x13c] = R1;
     [P1 + 0x138] = R1;
-    P2.L = 0x666a; P2.H = 0x8d4d;
+    P2.L = stock_8d4d666a; P2.H = stock_8d4d666a;
     CALL (P2);
-    P1.L = 0xfd22; P1.H = 0x8d50;
+    P1.L = stock_8d50fd22; P1.H = stock_8d50fd22;
     JUMP (P1);
 9:  P1.L = 0x1dd5; P1.H = 0x11b0;
-    P2.L = 0xfacc; P2.H = 0x8d50;
+    P2.L = stock_8d50facc; P2.H = stock_8d50facc;
     JUMP (P2);
 .size sdk_tape_tail, .-sdk_tape_tail
 

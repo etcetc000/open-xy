@@ -287,6 +287,22 @@ selection, with profiling on or off, a large voice pool kept in module memory as
 `layout.json` turns it on there too (one from 4 MiB is refused there: pass `--memory`);
 `sdk.py project write` accepts it.
 
+**Use shared RAM (220 MiB)** is a second experimental option, off by default and
+for OS 1.2.1 only. It replaces the 3.84 MiB option: turning either on turns the other off. The
+stock OS moves to low memory, and the module and one heap for samples, the OS and the C library
+share the rest. The heap gets what the selection leaves.
+The bootloader reads up to 8 MiB from `os.ldr`. Stock OS 1.2.1 uses about 2.26 MiB.
+About 5.7 MiB remains for initialized code, data and loader records. Zero-initialized
+buffers use RAM without adding their full size to the file. The builder checks
+the final file size after any CPU extension changes. The meter shows the boot
+file size separately from [shared RAM](abi-1.2.1.md#full-memory). Samples can use
+the remaining pool minus at least 21 MiB for the OS. For example, a 213 MiB pool
+allows up to 192 MiB for samples. The boot partition and transfer tool can have
+lower file size limits. The choice is saved with the selection, `layout.json` records it as
+`"memory": "full"`, and `build.json` adds the heap's address and size (`pool_base`,
+`pool_bytes`). Loading an open-xy OS or a `layout.json` that used it turns it on, and recovering
+such an OS gives back stock OS 1.2.1. `sdk.py build --memory full` builds the same module and OS.
+
 Projects save each track's machine by number, so a machine keeps its numbers
 in your firmware for good ([layouts](rules.md#identity)). The builder remembers
 your layout in this browser and writes it to `layout.json` in every download;
@@ -669,11 +685,14 @@ The export checks that:
   official machine). The check compares links
   against GNU ld, including symbols and BSS for choices that fit, and capacity
   rejection for choices that exceed the selected memory layout, in both memory
-  layouts. The linked machines are linked with every extension choice. Every
-  other selection is linked with no extension, each extension alone and each
-  largest choice.
-  A unit capability's other value is checked with its extension alone and with
-  the largest extension choice that holds it. Links run one per CPU at once (by
+  layouts. Each machine runs alone and with each set of extensions that cannot
+  accept another extension without a conflict. Sample engines also run with
+  Sample Studio alone. The native machine set tests each extension alone, no
+  extensions and each maximal set, with fresh numbering and the saved layout.
+  It also tests older capability settings for recovery.
+  Set `OPXY_ALL_EXTENSIONS=1` to test every compatible extension combination
+  on the native set and each extension and recovery setting on each machine.
+  `OPXY_ALL_SELECTIONS=1` includes these extra checks. Links run one per CPU at once (by
   default at most 16) and firmware checks in at most 8 workers, since each holds
   the whole kit. `OPXY_RELEASE_JOBS` sets the link count as given and the
   firmware workers up to 8. With `OPXY_LINK_CHECK_CACHE` naming a folder, a

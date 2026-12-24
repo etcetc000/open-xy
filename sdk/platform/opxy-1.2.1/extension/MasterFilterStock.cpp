@@ -81,17 +81,17 @@ void publish(bool reset_audio = false) {
     sequence = (sequence + 1) & 0x1fffffu;
     u32 count = 0;
     master_processor::parameters(count, menu.type);
-    stock<void(u32, i32)>(0x8d4dc84c)(message_id,
+    stock<void(u32, i32)>(OPXY_STOCK(8d4dc84c))(message_id,
                                       static_cast<i32>((sequence << 10) | (count << 5) | (reset_audio ? 512u : 0u) | menu.type));
     for (u32 i = 0; i < count; ++i)
-        stock<void(u32, i32)>(0x8d4dc84c)(message_id + 1 + i, menu.values[i]);
-    stock<void(u32, i32)>(0x8d4dc84c)(commit_id, static_cast<i32>(sequence));
+        stock<void(u32, i32)>(OPXY_STOCK(8d4dc84c))(message_id + 1 + i, menu.values[i]);
+    stock<void(u32, i32)>(OPXY_STOCK(8d4dc84c))(commit_id, static_cast<i32>(sequence));
 }
 /// @brief Publish edit during master-bus processing.
 /// @param before Value captured before applying the change.
 void publish_edit(u32 before) {
     if (before != menu.signature())
-        stock<void()>(0x8d585ee8)();
+        stock<void()>(OPXY_STOCK(8d585ee8))();
     publish();
 }
 
@@ -108,7 +108,7 @@ void selected(void *, u32 index) {
         menu.candidate = index;
         menu.confirm();
         master_processor::reset_project();
-        if(before != menu.signature())stock<void()>(0x8d585ee8)();
+        if(before != menu.signature())stock<void()>(OPXY_STOCK(8d585ee8))();
         publish(old_type != menu.type);
     }
 }
@@ -192,7 +192,7 @@ void sdk_master_turn(void *controller, u32 position, const i32 *event) {
                         choice = n - 1;
                     value = static_cast<i32>(((0x80000000u / n) * (2 * static_cast<u32>(choice) + 1)) / 2);
                 } else {
-                    value = stock<i32(i32, const i32 *, u32, i32)>(0x8d4d6cc8)(value, event, 3, -1);
+                    value = stock<i32(i32, const i32 *, u32, i32)>(OPXY_STOCK(8d4d6cc8))(value, event, 3, -1);
                     if (value < 0)
                         value = 0;
                 }
@@ -238,7 +238,7 @@ void sdk_master_receive(u32 base, u32 id, i32 value) {
         }
         return;
     }
-    stock<void(u32,u32,i32)>(0x8d50eb8c)(base,id,value);
+    stock<void(u32,u32,i32)>(OPXY_STOCK(8d50eb8c))(base,id,value);
 }
 namespace {
 /// @brief Handle ramp during master-bus processing.
@@ -298,7 +298,7 @@ void sdk_master_process(void* object,i32* left,i32* right) {
 u32 sdk_master_project() {
     // Called only by the full active-project parameter publication, after
     // stock has switched projects. Save and ordinary EQ edits don't reach it.
-    const u32 project = stock<u32()>(0x8d584210)();
+    const u32 project = stock<u32()>(OPXY_STOCK(8d584210))();
     const State restored = restore_state(project);
     menu.reset();
     menu.type = menu.candidate = restored.type;

@@ -15,6 +15,18 @@ addresses live beside the code that uses them: the adapter templates in
 [`stock_tables.py`](../tooling/stock_tables.py) and
 [`firmware.py`](../tooling/firmware.py). This page says what they mean.
 
+Only platform units and SDK-generated adapters can import stock symbols.
+Both linkers check each object's imports before they combine references. A
+machine or extension cannot obtain access through another unit in the build.
+
+Compiled code names a stock address in SDRAM (`84000000` and up) by the link-time symbol
+`stock_<eight hex digits>` (`OPXY_STOCK(8d4d2910)` in C++, `stock_8d4d2910` in assembly,
+[`StockSymbol.hpp`](../sdk/platform/opxy-1.2.1/runtime/StockSymbol.hpp)), never by a number
+(`tests/test_stock_symbols.py`). Both linkers define each symbol a link imports at its
+address (`tooling/native/services.py` `stock_symbols`, `builder/core.mjs` `stockSymbols`);
+either takes a function that places an address elsewhere. Code calls a stock function through
+a register, as before. L1 and L2 addresses, the boot ROM and registers stay numbers.
+
 ## What a build changes
 
 The input is decrypted stock `os.ldr` 1.2.1
@@ -66,6 +78,8 @@ version is rejected. The output differs from stock in exactly these places:
 | Audio transport | 2 | Runs the SDK's snapshot service after stock's background service on the audio processor (`8c0ba4f4`, stock `8d4d6a10` first) and takes SDK packets before stock's receive between the processors (`8d5b1af4`): only a packet starting with the SDK header (4, then `OXAD`) is taken, every other packet, empty ones included, goes to stock `8d4d669e` with its registers; a taken packet returns 0, which the caller does not read (it reloads R0 at `8d5b17a8`); linked only with a synth or effect declaring [`audioTransport`](display.md#audio-snapshots) |
 | Live input | 2 | Transforms the monitored Aux 5 analog input scratch and tracks interruptions |
 | Module | 1 record | One loader block holding the linked module |
+
+With [full memory](#full-memory) the stock image is moved first, and these edits then apply at the moved addresses.
 
 The sample rows (sample dispatch, analysis, drum-page services and recorder)
 form the profile's `samples` service (apart from octave publication,
@@ -199,6 +213,31 @@ publishes those callback statistics into the existing diagnostic records and
 exporter. The heap calls match the bounded allocation path used by sample analysis;
 allocation, preparation and cleanup are outside the timed callback. No callback
 wrapper is inserted into normal audio processing. See [workloads](profiling.md#what-is-measured).
+
+## Full memory
+
+`sdk.py build --memory full` moves the stock SDRAM code and data to
+`0x80000000`..`0x82400000`, with the relocated stock tables and the on-chip loader's log
+ring. Each processor shares the rest:
+
+| Range | Holds |
+| --- | --- |
+| from `0x82400000` | The module, then the home of [`hot_code`](cpu-capabilities.md) when it is on |
+| to `0x8ffff000` | One heap for samples, the main heap and the C library (`SharedPool.cpp`) |
+
+The heap starts at the first 64 KiB boundary after the module, so module and heap are about
+220 MiB together and no size is set aside for the module. The build writes that address and
+size into the stock heap setup. A build stops if the module would reach the stock bootloader
+at `0x88000000`. Samples always leave 21 MiB for the OS: its 20 MiB main heap and 1 MiB for
+the C library. The two buffers stock keeps for converting old projects (11 MiB) come from the
+heap when a project needs them.
+
+The relocation map, `profiles/opxy-1.2.1-full-memory.json`, lists the moved ranges, every
+stock instruction, word and fill that holds a moved address, and the edits for the shared
+heap. `tooling/full_memory.py` and `builder/core.mjs` each pin its SHA-256 and apply it alike.
+Both check the stock image's hash before the move and the moved image's hash after it, and
+move the profile's own edits the same way. SDK code reaches stock through link-time symbols,
+so the same objects link for every layout. `tests/test_full_memory.py` compares the two sides.
 
 ## Live input
 
@@ -721,7 +760,8 @@ instead, so there the synth keeps its voices in module memory, as the adapter
 does for any smaller pool: the browser kit carries the synth's voice and
 registration units built that way (`layoutObjects`), linked in place of the
 heap ones, and they reserve nothing. `sdk.py build --memory expanded` builds the
-same units for that memory, so its module equals the builder's.
+same units for that memory, so its module equals the builder's. [Full memory](#full-memory)
+links them too.
 
 Render receives 64 output words and 8 parameter words. The SDK adds the stock
 per-sample pitch increments. Output is mono Q31 peaking at most at half scale. Stock
@@ -1754,9 +1794,9 @@ SDK code names an address in either block only through the data symbols: in
 C++ the arrays `Stock.hpp` declares (the engine, its dry words and tempo,
 the two send buses), in assembly the two blocks' own symbols plus an offset
 (`stock_mix_buses + 0xb9c` for the tape bus), in every build. Only the deprecated
-idle send hook keeps stock's literal addresses, so a build refuses idle together
+idle send hook keeps stock's addresses (their stock symbols), so a build refuses idle together
 with the capability ([fast_memory](cpu-capabilities.md#fast_memory)).
-`data_moves.raw_references` finds any other literal in a block's range in `sdk/`
+`data_moves.raw_references` finds any other literal or stock symbol in a block's range in `sdk/`
 and `tests/test_data_moves.py` requires there are none; that scan is a heuristic
 for the literal forms its docstring lists, not a proof.
 

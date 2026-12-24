@@ -562,7 +562,7 @@ Check the exit code and the report's overall `status`. The `passed` and
 The report also records the selected module memory. The default is
 `standard`. For a bundle built with the browser's experimental expanded
 memory, add `--memory expanded` to the command above. This layout reduces
-the stock application heap.
+the stock application heap. For one built with full memory, add `--memory full`.
 
 A failed fetch counts as a failed folder. A partial fetch never writes a
 collection.
