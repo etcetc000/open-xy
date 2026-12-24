@@ -38,6 +38,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Reservation | 2 | Shrinks the application heap by 2 MiB (20 MiB to 18 MiB); the module lives in the freed tail. The builder's experimental 3.84 MiB option writes 16544 KiB instead (profile `experimental_memory`: reservation 3936 KiB from `0x8d0f8380`; [builder](builder.md#capacity-and-machine-numbers)) |
 | Boot log | 1 | The GUI board's log-sink switch (`8400ea65`, a data byte) goes from 1 to 0, so its log lines are not forwarded over the SPI bridge to the audio board. With forwarding on, a slow audio board at boot lets the GUI's log fill the bridge's 32 KB ring, and stock asserts in `comm_spibridge.cpp` on the splash (seen on several builds, intermittently). The only loss is that diagnostic log copy; not yet shown on a device to stop the crash |
 | Voice limiter | 3 | Stock's voice limiter passes over voices that already died, so it cuts a sounding one instead ([Voice limiter](#voice-limiter)) |
+| Voice recount | 2 | The note-on's and the budget cut's recount of the voice pool run with interrupts masked, so the audio task can't make the count too high ([Voice recount](#voice-recount)) |
 | Hooks | 5 | Branches from the synth initializer, both screen factories and both catalog-insertion calls into SDK startup code |
 | Sample dispatch | 2 | Recognizes owned SDK sample registrations and selects the stock sampler's (page 2) or multisampler's (page 7) audio payload |
 | Preset serialization | 1 | Includes owned sample engines in sample-file and slice-region export while preserving the saved engine identity |
@@ -1489,6 +1490,20 @@ takes the cut's place every block, no sounding voice is cut, and the load never 
 Every build changes the three tests (`8d51ceac`, `8d51d066`, `8d51e442`) from stage 6 to
 stage 6 or more, each still only with the gate off. A stage-7 voice with its gate on is a
 stolen voice about to restart its note; it can be cut as before.
+
+### Voice recount
+
+The recount (`8d51cc4a`) counts in the pool itself: it zeroes `+0xd4`, `+0xd0` and the
+tracks' counts, adds one per voice, and sets `+0xd8` (done) last; rendering clears
+`+0xd8` every block. The note-on calls it (`8d51de08`) in a task the audio task can
+interrupt. The limiter's own recount (`8d51e57a`) then runs in between, the note-on adds
+the rest of its count on top, and the pool says up to twice the voices there are. The
+note-on takes that for a budget overrun (`8d51c4d6`), and its cut (`8d51df7a`, to
+`8d51cf3c`) kills as many sounding voices as the count is too high.
+
+Every build sends the two calls that can run outside the audio task, `8d51de08` and the
+budget cut's `8d51cf46`, to `sdk_voice_recount`, which masks interrupts around stock's
+recount and puts them back as they were.
 
 ## Send effects
 

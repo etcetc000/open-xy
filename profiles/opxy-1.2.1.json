@@ -3112,6 +3112,26 @@
       "after": "00"
     },
     {
+      "kind": "hook",
+      "name": "Voice pool: the budget cut's recount (8d51cc4a), uninterrupted (docs/abi-1.2.1.md#voice-recount)",
+      "address": "0x8d51cf46",
+      "file_offset": "0x1541a2",
+      "length": 4,
+      "before": "ffe382fe",
+      "symbol": "sdk_voice_recount",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Voice pool: the note-on's recount (8d51cc4a), uninterrupted (docs/abi-1.2.1.md#voice-recount)",
+      "address": "0x8d51de08",
+      "file_offset": "0x155064",
+      "length": 4,
+      "before": "ffe321f7",
+      "symbol": "sdk_voice_recount",
+      "call": true
+    },
+    {
       "kind": "limit",
       "name": "Voice limiter, choosing the voices to cut (8d51ce6a): CC = R5 == R7 (stage 6, dying) becomes CC = R7 <= R5, so a voice that finished dying (stage 7, gate off, not freed yet) is passed over too, and the next block frees it (docs/abi-1.2.1.md)",
       "address": "0x8d51ceac",

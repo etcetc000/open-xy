@@ -1,11 +1,16 @@
-"""The edits to stock's voice limiter that every build carries (docs/abi-1.2.1.md, "Voice limiter").
+"""The edits to stock's voice limiter and to its voice recount that every build carries (docs/abi-1.2.1.md,
+"Voice limiter" and "Voice recount").
 
 The three "is this voice dying?" tests are read from the profile's own bytes and run in a small model of the block
 loop: the free test at the start of a block, the render, and the cut at its end. With stock's bytes the model
 reproduces the hold (a voice that finished dying is cut again every block and never freed)."""
+import os
+from pathlib import Path
+import re
 import unittest
 
-from tooling.firmware import patch_active
+from tooling.firmware import decode_branch, hook_symbol, patch_active
+from tooling.formats import ldr
 from tooling.pipeline import ROOT, document
 
 SELECT, COUNT, TAIL = 0x8d51ceac, 0x8d51d066, 0x8d51e442
@@ -80,6 +85,43 @@ class VoiceLimiter(unittest.TestCase):
         left, kills = play(self.stock, voices)
         self.assertEqual(sum(v[1] for v in left), VOICES - 2, "stock's bytes no longer reproduce the hold")
         self.assertGreater(kills, 100)
+
+
+class VoiceRecount(unittest.TestCase):
+    RECOUNT = 0x8d51cc4a
+    SITES = {0x8d51de08: 'the note-on', 0x8d51cf46: 'the budget cut'}
+    AUDIO_TASK = 0x8d51e57a    # the limiter's own call, which nothing that recounts can interrupt
+
+    def test_every_build_routes_both_calls(self):
+        found = {int(p['address'], 16): p for p in document(ROOT / 'profiles/opxy-1.2.1.json')['patches']
+                 if p.get('symbol') == 'sdk_voice_recount'}
+        self.assertEqual(set(found), set(self.SITES))
+        for site, hook in found.items():
+            self.assertEqual((hook['kind'], hook['call'], hook['length']), ('hook', True, 4))
+            self.assertTrue(patch_active(hook, set(), True) and patch_active(hook, set(), False))
+            self.assertEqual(hook_symbol(hook, set()), 'sdk_voice_recount')
+            self.assertEqual(decode_branch(site, bytes.fromhex(hook['before'])), (self.RECOUNT, True))
+
+    def test_interrupts_are_masked_around_the_call_alone_and_put_back(self):
+        source = (ROOT / 'sdk/platform/opxy-1.2.1/runtime/voice_recount.s').read_text(encoding='utf-8')
+        body = re.search(r'^sdk_voice_recount:\n(.*?)^\.size', source, re.S | re.M)[1]
+        steps = [step.strip() for step in body.replace('\n', ' ').split(';') if step.strip()]
+        call = steps.index('CALL (P0)')
+        self.assertEqual(steps[call - 1:call + 2], ['CLI R7', 'CALL (P0)', 'STI R7'])
+        self.assertIn('P0.L = stock_%08x' % self.RECOUNT, steps)
+        self.assertEqual([sum(s.startswith(op) for s in steps) for op in ('CLI', 'STI', 'CALL', 'JUMP', 'RTS')],
+                         [1, 1, 1, 0, 1])
+        self.assertEqual((steps[0], steps[-2:]), ('[--SP] = R7', ['R7 = [SP++]', 'RTS']))    # R7 is the caller's
+
+    @unittest.skipUnless(os.environ.get('OPXY_TEST_STOCK_OS'), 'Stock OS image not supplied (OPXY_TEST_STOCK_OS)')
+    def test_stock_recounts_nowhere_else(self):
+        stock, calls = Path(os.environ['OPXY_TEST_STOCK_OS']).read_bytes(), set()
+        for block in ldr(stock):
+            start, to = block['offset'] + 16, block['target'] - block['offset'] - 16
+            for at in range(start, start + block['stored'] - 3, 2):
+                if stock[at + 1] == 0xe3 and decode_branch(to + at, stock[at:at + 4])[0] == self.RECOUNT:    # CALL
+                    calls.add(to + at)
+        self.assertEqual(calls, {*self.SITES, self.AUDIO_TASK})
 
 
 if __name__ == '__main__':
