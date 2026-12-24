@@ -31,7 +31,7 @@ class Element {
   reportValidity() { return true; }
 }
 
-test('full memory is the default when available, uses a dynamic pool and a fixed boot limit, mutually exclusive with expanded, persists, builds, recovers and restores layouts', async t => {
+test('full memory UI is opt-in, uses a dynamic pool and a fixed boot limit, mutually exclusive with expanded, persists, builds, recovers and restores layouts', async t => {
   const html = readFileSync(new URL('../builder/index.html', import.meta.url), 'utf8');
   assert.ok(html.includes('id="full-memory-option"'));
   assert.ok(html.includes('id="full-memory"'));
