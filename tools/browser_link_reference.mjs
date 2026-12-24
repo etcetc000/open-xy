@@ -1,7 +1,9 @@
 // GNU reference-link support for the private release checker.
 import assert from 'node:assert/strict';
-import {readFileSync, writeFileSync} from 'node:fs';
-import {resolve} from 'node:path';
+import {readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, statSync, rmSync, utimesSync} from 'node:fs';
+import {resolve, join} from 'node:path';
+import {createHash} from 'node:crypto';
+import {fileURLToPath} from 'node:url';
 import {execFile} from 'node:child_process';
 import {availableParallelism} from 'node:os';
 import {extensionChoices, linkKit, moduleBytes} from '../builder/core.mjs';
@@ -76,17 +78,27 @@ export async function inPool(tasks, limit) {
   return results;
 }
 
-// The extension choices the release check links a selection with (extensionChoices, which leaves out choices that
-// share a claim), the same in both memory layouts: the larger one links its own objects for heap voices
-// (core.mjs memoryKit). The linked selection, whose native build holds every extension, is linked with every
-// choice: it checks how extensions combine. Every other selection is linked with no extension, each extension alone
-// and each largest choice (one no other choice holds): it checks the selection's own layout and how each extension
-// lands in it. So each new extension adds a link per selection rather than doubling them.
-// Returns the full choice list and the indexes (into it) of the choices checked.
-export function checkedChoices(kit, every = false) {
+// Plan the expensive GNU and firmware checks once for each kit. Keep the original choice indexes
+// in the file names so a case has the same name in both runs.
+export function extensionChecks(kit, extended = false) {
   const all = extensionChoices(kit);
-  const largest = c => !all.some(o => o.length > c.length && c.every(id => o.includes(id)));
-  return {all, checked: all.flatMap((choice, i) => every || choice.length <= 1 || largest(choice) ? [i] : [])};
+  const linked = [], individual = [], samples = [];
+  for (const [i, extensions] of all.entries()) {
+    const maximal = !all.some(other => other.length > extensions.length && extensions.every(id => other.includes(id)));
+    const check = {name: String(i), extensions};
+    if (extended || extensions.length <= 1 || maximal) linked.push(check, {...check, native: true});
+    if (!extensions.length || maximal || (extended && extensions.length === 1)) individual.push(check);
+    // Sample Studio alone needs a sample engine. The native set can supply samples through
+    // Drumline instead, so keep the standalone check with each sample engine too.
+    else if (extensions.length === 1 && kit.extensions.some(e => e.id === extensions[0] && e.sample_studio))
+      samples.push(check);
+  }
+  for (const [i, variant] of settingChecks(kit).entries()) {
+    const check = {name: 'unit' + i, ...variant};
+    linked.push(check);
+    if (extended) individual.push(check);
+  }
+  return {linked, individual, sample: [...individual, ...samples]};
 }
 
 export function capacityInputs(linked, expanded, standard) {
@@ -143,4 +155,58 @@ export function settingChecks(kit) {
     if ((e.capabilities ?? []).includes('hot_code'))
       for (const extensions of [[e.id], largest(e.id)]) add(extensions, 'hot_code', 0);
   return checks;
+}
+
+// Kept GNU link proofs (OPXY_LINK_CHECK_CACHE, a folder): a selection whose browser module and every input GNU ld
+// would read (ld and objcopy by contents, the script, each object by contents, the definitions and aliases, a placed
+// link's order) were proven identical before is not linked with GNU again; the browser still links it. Null without
+// the variable. Proofs unused for MAX_AGE go, then the oldest past MAX_PROOFS, when the folder is opened.
+const PROOF_FORMAT = 1, MAX_AGE = 30 * 24 * 3600 * 1000, MAX_PROOFS = 200000;
+export function linkProofs(env = process.env) {
+  const folder = env.OPXY_LINK_CHECK_CACHE;
+  if (!folder) return null;
+  mkdirSync(folder, {recursive: true});
+  const now = Date.now(), all = [];
+  // Another check may trim at once: a file gone between listing and reading it is passed over.
+  for (const shard of readdirSync(folder)) {
+    const dir = join(folder, shard);
+    try {
+      if (!statSync(dir).isDirectory()) continue;
+      for (const name of readdirSync(dir)) {
+        const file = join(dir, name);
+        try {
+          const used = statSync(file).mtimeMs;
+          if (now - used > MAX_AGE) rmSync(file, {force: true}); else all.push([used, file]);
+        } catch { /* removed meanwhile */ }
+      }
+    } catch { /* removed meanwhile */ }
+  }
+  all.sort((a, b) => b[0] - a[0]).slice(MAX_PROOFS).forEach(([, file]) => rmSync(file, {force: true}));
+  const digests = new Map();
+  const fileDigest = path => {
+    if (!digests.has(path)) digests.set(path, createHash('sha256').update(readFileSync(path)).digest('hex'));
+    return digests.get(path);
+  };
+  const place = key => join(folder, key.slice(0, 2), key);
+  return {
+    // The proof's name for one selection's link (as referenceLink would run it) and the browser's module.
+    key(ld, objcopy, script, linked, objectDir) {
+      // The code that runs GNU ld and objcopy and compares (this module and the check) by contents too.
+      const facts = {format: PROOF_FORMAT, checker: [fileURLToPath(import.meta.url), process.argv[1]].map(fileDigest),
+        ld: fileDigest(ld), objcopy: fileDigest(objcopy), script: fileDigest(script),
+        placed: linked.codePlacement ? linked.codePlacement.order : null,
+        definitions: Object.entries(linked.definitions).map(([k, v]) => [k, v.toString(16)]),
+        aliases: [...linked.aliases.entries()].map(([k, v]) => [k, v.toString(16)]),
+        objects: linked.objects.map(o => [o.path ?? o.name, o.elf ? createHash('sha256').update(o.elf).digest('hex')
+          : fileDigest(resolve(objectDir, o.path ?? o.name))]),
+        module: createHash('sha256').update(linked.module).digest('hex')};
+      return createHash('sha256').update(JSON.stringify(facts)).digest('hex');
+    },
+    has(key) {
+      if (!existsSync(place(key))) return false;
+      try { utimesSync(place(key), new Date(), new Date()); } catch { /* removed meanwhile: still proven */ }
+      return true;
+    },
+    keep(key) { mkdirSync(join(folder, key.slice(0, 2)), {recursive: true}); writeFileSync(place(key), ''); },
+  };
 }

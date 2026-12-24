@@ -20,7 +20,7 @@ const LISTING_MACHINES = 64;
 const TEXT_LIMITS = {title: 80, label: 160, name: 80, description: 160, machineTitle: 40, tag: 16, helpStep: 300};
 // The most steps an unlock's optional help lists (tooling.site_bundle.HELP_STEPS).
 const HELP_STEPS = 8;
-const KINDS = ['synth', 'drum', 'sample', 'effect', 'player'];
+const KINDS = ['synth', 'drum', 'sample', 'effect', 'player', 'controller'];
 const MACHINE_ID = /^[a-z][a-z0-9_]{0,14}$/;
 const NOT_UNLOCKED = 'This file does not unlock these machines.';
 const check = requireThat;
@@ -263,8 +263,13 @@ export async function openBundle(bundle, keyBytes) {
       'definitions', 'serviceFallbacks', 'generated'].includes(k)) &&
     (payload.generated === undefined || bundle.listing.unlock.folder !== undefined && validGenerated(payload)) &&
     payload.machines.length === bundle.listing.machines.length &&
-    payload.machines.every((m, i) => plainObject(m) && ['id', 'name', 'kind', 'description', 'title']
-      .every(k => m[k] === bundle.listing.machines[i][k])), 'Unsupported site bundle');
+    payload.machines.every((m, i) => {
+      const listed = bundle.listing.machines[i];
+      if (!plainObject(m) || !['id', 'name', 'description', 'title'].every(k => m[k] === listed[k])) return false;
+      // Older listings used the native kind even when the machine held an Aux track.
+      if (listed.kind !== 'controller') return m.kind === listed.kind;
+      return m.kind === 'synth' && Array.isArray(m.features) && m.features.includes('auxTrack');
+    }), 'Unsupported site bundle');
   return payload;
 }
 
@@ -617,7 +622,8 @@ export async function readFolder(folder, paths) {
 
 // What the builder says when a folder's unlock file opens none of a bundle's wrapped keys: a build of that file the
 // bundle does not accept (yet), with the version the folder's unlock.version file names, when the listing has one and
-// it can be read (its first line, printable characters only, at most 80). Never throws.
+// it can be read (its first line, printable characters only, at most 80), then what the machines accept (the listing's
+// unlock label, which may name the accepted version) and to update the device. Never throws.
 const VERSION_BYTES = 4096, VERSION_TEXT = 80;
 export async function unsupportedBuild(bundle, folder) {
   const unlock = bundle.listing.unlock, name = (unlock.folder ?? '').split('/').at(-1) || 'unlock file';
@@ -631,7 +637,8 @@ export async function unsupportedBuild(bundle, folder) {
     }
   } catch { version = ''; }
   return `The ${name} in this folder is not one these machines support yet` +
-    (version ? ` (version ${version})` : '') + '. Please report it.';
+    (version ? ` (version ${version})` : '') + `. These machines accept ${unlock.label}. If the device runs another ` +
+    'version, update it, copy the folder over again and choose it here; if not, please report it.';
 }
 
 // The generator runs in a module Worker, from a blob: URL where the page's policy allows one (the site), else a

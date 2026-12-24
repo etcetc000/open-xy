@@ -1,0 +1,18 @@
+/// @file
+
+#pragma once
+#include <opxy/core/Types.hpp>
+#include <opxy/track_control/InstrumentScreen.hpp>
+
+/// @brief Submit the callback pair for this GUI tick through the opted-in adapter.
+/// @param screen Borrowed for this call. The adapter copies the callbacks.
+extern "C" void sdk_control_offer_screen(const opxy::track_control::InstrumentScreen& screen);
+
+/// @brief Count tracks currently hosting this control machine.
+/// @param track Zero-based stock track index.
+/// @return Number of tracks holding this controller.
+extern "C" opxy::u32 sdk_control_copies(opxy::u32 track);
+/// @brief Read a controller word published for the current display tick.
+/// @param index Zero-based position in the selected table.
+/// @return Published display word for the selected controller.
+extern "C" opxy::i32 sdk_control_display(opxy::u32 index);

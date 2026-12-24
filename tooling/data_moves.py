@@ -15,7 +15,7 @@ bank B (plain SRAM in stock, never cached) takes their lines out of the cache. A
   stock's BSS fill; L1 is uninitialised SRAM) after the module, before the loader's
   FINAL record, so it is zero before any code of either board runs;
 - leaves the old range unused. SDK code names an address in a block only through a
-  link-time symbol (SYMBOLS, sdk/platform/opxy-1.2.1/stock.hpp): every link
+  link-time symbol (SYMBOLS, sdk/platform/opxy-1.2.1/runtime/Stock.hpp): every link
   defines it, at stock's address without SERVICE and at the moved one with it, so one
   object serves both and a build without SERVICE links the same as one without the capability.
 
@@ -148,7 +148,7 @@ ENGINE_STATE = Block('engine_state', 0x84c6899c, 0x84c69aa4, 0x11906d9c, (
 ))
 
 BLOCKS = {b.name: b for b in (MIX_BUSES, ENGINE_STATE)}
-# The link-time symbols SDK code names block data through (stock.hpp; assembly uses the two
+# The link-time symbols SDK code names block data through (Stock.hpp; assembly uses the two
 # blocks' own with an offset), each at a stock address inside a block.
 SYMBOLS = {
     'stock_mix_buses': MIX_BUSES.start,
@@ -158,7 +158,7 @@ SYMBOLS = {
     'stock_audio_tempo': 0x84c69824,
     'stock_fx1_bus': 0x84caa140,
     'stock_fx2_bus': 0x84caa340,
-    # The l2_loader capability's read of stock's voice wrappers (sdk/platform/opxy-1.2.1/l2_loader.cpp).
+    # The l2_loader capability's read of stock's voice wrappers (sdk/platform/opxy-1.2.1/runtime/L2Loader.cpp).
     'stock_voice_wrappers': 0x84c69838,
 }
 
@@ -188,11 +188,20 @@ def record(block):
 
 
 def enabled(profile):
+    from .full_memory import place_for
+    place = place_for(profile)
     moves = profile.get('data_moves', [])
-    require(isinstance(moves, list) and all(isinstance(m, dict) and m.get('name') in BLOCKS and m == record(BLOCKS[m['name']])
-                                            for m in moves) and len({m['name'] for m in moves}) == len(moves),
+    result = []
+    require(isinstance(moves, list) and len({m.get('name') for m in moves if isinstance(m, dict)}) == len(moves),
             'Unknown, altered or repeated data move')
-    return [BLOCKS[m['name']] for m in moves]
+    for m in moves:
+        require(isinstance(m, dict) and m.get('name') in BLOCKS, 'Unknown, altered or repeated data move')
+        b = BLOCKS[m['name']]
+        start = place(b.start)
+        shifted = Block(b.name, start, start + (b.end - b.start), b.to, b.sites) if start != b.start else b
+        require(m == record(shifted), 'Unknown, altered or repeated data move')
+        result.append(shifted)
+    return result
 
 
 def check_blocks(blocks):
@@ -330,7 +339,7 @@ def expression_value(text):
     return eval(compile(tree, '<expression>', 'eval')) & 0xffffffff
 
 
-def raw_references(root=ROOT, blocks=None):
+def raw_references(root=ROOT, blocks=None, named=True):
     """(file, line, text) of every place SDK source (sdk/) names an address inside a block
     other than through the data symbols: such a reference keeps reading the old range in a
     build with fast_memory. Found: an integer literal of any form (hex, decimal, octal,
@@ -346,10 +355,13 @@ def raw_references(root=ROOT, blocks=None):
     shift (R0 = 0x84ca (Z); R0 <<= 16), a `.H =` half written as an expression
     (P0.H = 0x84ca0000 >> 16) and data words holding the halves (.long 0xa140, 0x84ca); in C,
     a suffix on a shift count (0x84caU << 16U), the multiplication commuted (0x10000 * 0x84ca)
-    and unary minus on a parenthesised literal (-(0x7b355ec0))."""
+    and unary minus on a parenthesised literal (-(0x7b355ec0)).
+    With `named`, an address named by its stock symbol (stock_<hex>, OPXY_STOCK(<hex>),
+    runtime/StockSymbol.hpp) is one too: it keeps stock's address as well. `blocks` are any ranges with a
+    start and an end (tests/test_stock_symbols.py scans all of stock's memory)."""
     blocks = list(BLOCKS.values()) if blocks is None else blocks
     inside = lambda v: v is not None and any(b.start <= v < b.end for b in blocks)
-    highs = {b.start >> 16 for b in blocks} | {(b.end - 1) >> 16 for b in blocks}
+    high = lambda h: h is not None and any(b.start >> 16 <= h <= (b.end - 1) >> 16 for b in blocks)
     found = []
     for path in sorted((root / 'sdk').rglob('*')):
         rel = path.relative_to(root).as_posix()
@@ -379,7 +391,7 @@ def raw_references(root=ROOT, blocks=None):
             hit = next((x for x in literals if inside(literal_value(x.group(0)))), None)
             if hit is not None:
                 report(at + hit.start(), hit.group(0))
-            elif not assembly and literals and literal_value(literals[0].group(0)) in highs and \
+            elif not assembly and literals and high(literal_value(literals[0].group(0))) and \
                     re.match(r'[(\s]*' + LITERAL + r'[)\s]*(?:<<\s*16|\*\s*(?:0[xX]0*10000|65536)[uUlL]*)(?![\w.])', body):
                 report(at, body)
         if not assembly:
@@ -391,8 +403,12 @@ def raw_references(root=ROOT, blocks=None):
         # A `.H =` half, positive or negative: in assembly, and in inline assembly in C and C++.
         for m in re.finditer(r'\.[Hh]\s*=\s*(-?)\s*(' + LITERAL + ')', code):
             v = literal_value(m.group(2))
-            if v is not None and ((-v if m.group(1) else v) & 0xffff) in highs:
+            if v is not None and high((-v if m.group(1) else v) & 0xffff):
                 report(m.start(), m.group(0))
+        if named:
+            for m in re.finditer(r'(?<![\w.])(?:stock_|OPXY_STOCK\(\s*|OPXY_STOCK_AT\(\s*\w+\s*,\s*)([0-9a-f]{8})(?!\w)', code):
+                if inside(int(m.group(1), 16)):
+                    report(m.start(), m.group(0))
     return found
 
 

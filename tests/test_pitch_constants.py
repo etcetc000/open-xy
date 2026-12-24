@@ -19,6 +19,7 @@ from tooling.formats import ldr, mapped_offset, sha
 from tooling.pipeline import ROOT, config
 from test_divide import blackfin_compiler
 import test_floor_hooks
+from tooling.language import DEVICE_STD
 
 SIM = ROOT / 'tests/fixtures/pitch_constants_sim'
 CCES = test_floor_hooks.CCES
@@ -147,7 +148,7 @@ def run_simulator(stock_os, out=None):
     for p in (first, second):
         if p['before'] == p['after']:
             raise AssertionError(p['address'])
-    flags = ['-mcpu=bf707', '-O2', '-std=gnu++11', '-ffreestanding', '-fno-exceptions', '-fno-rtti',
+    flags = ['-mcpu=bf707', '-O2', DEVICE_STD, '-ffreestanding', '-fno-exceptions', '-fno-rtti',
              '-fno-threadsafe-statics', '-fno-use-cxa-atexit', '-fno-asynchronous-unwind-tables', '-fno-unwind-tables',
              '-fno-common', '-fno-tree-loop-distribute-patterns', '-fomit-frame-pointer', '-nostdinc++',
              '-ffunction-sections', '-fdata-sections', f'-DEDIT1={halves(first["after"])}', f'-DEDIT2={halves(second["after"])}',
@@ -186,6 +187,7 @@ def run_simulator(stock_os, out=None):
         run([tool('as'), '-mcpu=bf707', 'harness.gs', '-o', 'harness.o'])
         module = test_floor_hooks.MODULE
         (folder / 'native.ld').write_text(
+            test_floor_hooks.stock_definitions(folder, ('harness.o',)) +
             f'OUTPUT_ARCH(bfin)\nENTRY(_sim_probe)\nSECTIONS {{ .text {module:#x} : {{ *(.text.sim_probe) *(.text*) }} '
             '.rodata : { *(.rodata*) } .data : { *(.data*) } .bss : { __sim_bss_start = .; *(.bss*) *(COMMON) . = ALIGN(4); '
             '__sim_bss_end = .; } /DISCARD/ : { *(.comment .note* .eh_frame*) } }\n')

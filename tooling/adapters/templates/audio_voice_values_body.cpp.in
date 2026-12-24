@@ -1,0 +1,5 @@
+        const opxy::u32 audio_track = opxy::platform::synth_audio_track(parameters);
+        auto* audio_bank = sdk_audio.resolve(audio_track);
+        const opxy::AudioContext audio_context =
+            sdk_audio.context(audio_track, audio_bank, opxy::platform::synth_prepared_amplitude(parameters));
+        sdk_audio.begin(audio_bank);

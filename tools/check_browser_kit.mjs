@@ -2,8 +2,8 @@
 import {readFileSync, writeFileSync, mkdirSync} from 'node:fs';
 import {resolve, dirname} from 'node:path';
 import assert from 'node:assert/strict';
-import {referenceLink, capacityInputs, requireCapacityRejection, allocatedOrRefused, settingChecks, checkedChoices, inPool, releaseJobs, run} from './browser_link_reference.mjs';
-import {openKit, linkKit, readLayout, sha256, checkedSelections, extensionChoices, selectionBit, memoryKit, graphicsKit, offersExpandedMemory, moduleBytes} from '../builder/core.mjs';
+import {referenceLink, linkProofs, capacityInputs, requireCapacityRejection, allocatedOrRefused, extensionChecks, inPool, releaseJobs, run} from './browser_link_reference.mjs';
+import {openKit, linkModule as linkKit, readLayout, sha256, checkedSelections, extensionChoices, selectionBit, memoryKit, graphicsKit, offersExpandedMemory, moduleBytes} from '../builder/core.mjs';
 
 const [kitFile, objectDir, ld, objcopy, packageLayout] = process.argv.slice(2);
 const kit = await openKit(JSON.parse(readFileSync(kitFile, 'utf8')));
@@ -26,8 +26,11 @@ if (offersExpandedMemory(kit.profile)) {
   writeFileSync(script, reviewed.replace(memoryLine(kit.profile), memoryLine(expanded.profile)));
   layouts.push({suffix: '-expanded', kit: expanded, script, results: [], file: 'selections-expanded.json'});
 }
-// The capability settings checked beyond each extension choice's own (browser_link_reference.mjs settingChecks).
-const unitChecks = settingChecks(kit);
+// Kept proofs of earlier GNU links (OPXY_LINK_CHECK_CACHE), and how many links they spared.
+const proofs = linkProofs();
+let proven = 0;
+const allSelections = process.env.OPXY_ALL_SELECTIONS === '1';
+const extensionCases = extensionChecks(kit, allSelections || process.env.OPXY_ALL_EXTENSIONS === '1');
 // Links one selection in the browser and with GNU ld and requires identical modules. Resolves with what to record:
 // {memory, result} for a module GNU reproduced, {rejection} for a capacity rejection both agree on, or null for a
 // selection the builder refuses by design.
@@ -58,18 +61,24 @@ async function parity(memory, mask, selected, extensions, numbering, name, setti
     console.log('GNU capacity rejection:', selected.join(' + '), 'extensions:', extensions.join(','), excess, 'bytes over');
     return {rejection: {name, selected, extensions, layout:numbering, excess, ...(Object.keys(settings).length ? {settings} : {})}};
   }
-  await referenceLink(ld, memory.script, prefix, linked, objectDir);
-  await run(objcopy, ['-O', 'binary', prefix + '.elf', prefix + '.bin']);
-  const actual = readFileSync(prefix + '.bin');
-  // Compared as bytes: assert.deepEqual's diff of two differing modules (hundreds of KiB of elements) runs for
-  // minutes and exhausts memory instead of failing. The first differing offset says where to look.
-  const browser = Buffer.from(linked.module);
-  if (!browser.equals(actual)) {
-    let at = 0;
-    while (at < Math.min(browser.length, actual.length) && browser[at] === actual[at]) at++;
-    assert.fail('GNU linker mismatch: ' + selected.join(', ') +
-      (Object.keys(settings).length ? ' settings ' + JSON.stringify(settings) : '') +
-      `: ${browser.length} bytes in the browser, ${actual.length} from GNU, first difference at module offset 0x${at.toString(16)}`);
+  // A link proven identical before, by everything GNU ld reads and the browser's module (linkProofs), is not run again.
+  const proof = proofs?.key(ld, objcopy, memory.script, linked, objectDir);
+  if (proof && proofs.has(proof)) proven++;
+  else {
+    await referenceLink(ld, memory.script, prefix, linked, objectDir);
+    await run(objcopy, ['-O', 'binary', prefix + '.elf', prefix + '.bin']);
+    const actual = readFileSync(prefix + '.bin');
+    // Compared as bytes: assert.deepEqual's diff of two differing modules (hundreds of KiB of elements) runs for
+    // minutes and exhausts memory instead of failing. The first differing offset says where to look.
+    const browser = Buffer.from(linked.module);
+    if (!browser.equals(actual)) {
+      let at = 0;
+      while (at < Math.min(browser.length, actual.length) && browser[at] === actual[at]) at++;
+      assert.fail('GNU linker mismatch: ' + selected.join(', ') +
+        (Object.keys(settings).length ? ' settings ' + JSON.stringify(settings) : '') +
+        `: ${browser.length} bytes in the browser, ${actual.length} from GNU, first difference at module offset 0x${at.toString(16)}`);
+    }
+    if (proof) proofs.keep(proof);
   }
   // Export exact symbol addresses for independent Python LDR assembly too.
   const result = {name, mask: mask.toString(), selected, extensions, layout: numbering, sizes: linked.sizes, globals: Object.fromEntries(linked.globals),
@@ -86,26 +95,21 @@ const record = done => {
   if (done?.rejection) rejections.push(done.rejection);
 };
 // Each check links in the browser and runs GNU ld, objcopy and the comparison; GNU's links run side by side
-// (OPXY_RELEASE_JOBS, by default one per CPU up to 16). The extension choices each selection is linked with: checkedChoices.
+// (OPXY_RELEASE_JOBS, by default one per CPU up to 16). Both layouts use the same extension checks.
 const checks = [];
-for (const mask of checkedSelections(kit.machines, kit.linked, process.env.OPXY_ALL_SELECTIONS === '1')) {
+for (const mask of checkedSelections(kit.machines, kit.linked, allSelections)) {
   const selected = kit.machines.filter((_, i) => mask & selectionBit(i)).map(m => m.id);
   // A mask runs to 78 digits: a short digest names the selection stably and keeps paths short.
   const digest = (await sha256(new TextEncoder().encode(mask.toString()))).slice(0, 16);
-  // Each check is named by its choice's index in extensionChoices(kit).
-  const {all, checked} = checkedChoices(kit, mask === linkedMask);
-  for (const choice of checked)
-  for (const numbering of mask === linkedMask ? [null, native] : [null])
+  const sample = kit.machines.some(m => m.kind === 'sample' && selected.includes(m.id));
+  const cases = mask === linkedMask ? extensionCases.linked : sample ? extensionCases.sample : extensionCases.individual;
+  for (const check of cases)
     checks.push(async () => {
       const done = [];
+      const name = digest + '-' + check.name + (check.native ? '-native' : '');
       for (const memory of layouts)
-        done.push(await parity(memory, mask, selected, all[choice], numbering, `${digest}-${choice}` + (numbering ? '-native' : '') + memory.suffix));
-      return done;
-    });
-  for (const [i, {extensions, settings}] of unitChecks.entries())
-    checks.push(async () => {
-      const done = [];
-      for (const memory of layouts) done.push(await parity(memory, mask, selected, extensions, null, `${digest}-unit${i}` + memory.suffix, settings));
+        done.push(await parity(memory, mask, selected, check.extensions, check.native ? native : null,
+          name + memory.suffix, check.settings));
       return done;
     });
 }
@@ -177,5 +181,6 @@ if (kit.graphicsObjects) {
   }
   layouts.push(...looks);
 }
+if (proofs) console.log(`GNU link parity: ${proven} links proven identical by an earlier check (OPXY_LINK_CHECK_CACHE)`);
 for (const memory of layouts) writeFileSync(resolve(destination, memory.file), JSON.stringify(memory.results, null, 2));
 writeFileSync(resolve(destination, 'capacity-rejections.json'), JSON.stringify(rejections, null, 2));

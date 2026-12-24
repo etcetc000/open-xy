@@ -1,10 +1,11 @@
-"""Sample Studio's capability (docs/sample-studio.md, sdk/include/opxy/sample_studio.hpp).
+"""Sample Studio's capability (docs/extensions/sample-studio.md, sdk/include/opxy/extension/SampleStudio.hpp).
 
 Pure Python, no host compile. Checks the five library sites and their trampolines, that every
 service the header declares is defined by the SDK, that the master-bus receiver hands the
 player its channels and stock the rest, and the tooling: the extension field, its exports and
 artwork, one studio per build, and the units and asset it brings.
 """
+from tooling import platform_files
 import base64
 import hashlib
 import json
@@ -18,10 +19,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
-API = ROOT / 'sdk/include/opxy/sample_studio.hpp'
-HOST = PLATFORM / 'sample_studio_host.cpp'
-AUDIO = PLATFORM / 'sample_studio_audio.cpp'
-HOOKS = PLATFORM / 'sample_studio_hooks.s'
+API = ROOT / 'sdk/include/opxy/extension/SampleStudio.hpp'
+HOST = PLATFORM / 'extension/SampleStudioHost.cpp'
+AUDIO = PLATFORM / 'extension/SampleStudioAudio.cpp'
+HOOKS = PLATFORM / 'extension/sample_studio_hooks.s'
 # The five sites: address, the stock bytes, the entry and its trampoline.
 SITES = {
     '0x8c0a330a': ('083200e80000f505', 'sdk_sample_studio_press', 'sdk_sample_studio_stock_press'),
@@ -85,7 +86,7 @@ class Sites(unittest.TestCase):
             replayed = ''.join(re.findall(r'[0-9a-f]{4}', comment.rsplit('(', 1)[1].split(')')[0].replace(' ', '')))
             self.assertEqual(replayed, before, stub)
             target = int(address, 16) + 8
-            self.assertIn(f'P0.H = 0x{target >> 16:04x}; P0.L = 0x{target & 0xffff:04x};', body)
+            self.assertIn(f'P0.H = stock_{target:08x}; P0.L = stock_{target:08x};', body)
             self.assertIn('JUMP (P0);', body)
 
     def test_each_entry_hands_the_editor_its_input_and_falls_back_to_stock(self):
@@ -152,17 +153,17 @@ class Sites(unittest.TestCase):
         audio = AUDIO.read_text()
         self.assertIn('const u32 kFirstId = 146, kChannels = 15;', audio)
         receiver = re.search(r'void sdk_master_receive\(u32 base, u32 id, i32 value\) \{(.*?)\n\}', audio, re.S).group(1)
-        self.assertEqual(receiver.count('0x8d50eb8c'), 1)   # stock's setter has no bounds check
-        self.assertLess(receiver.index('id >= kFirstId && id < kFirstId + kChannels'), receiver.index('0x8d50eb8c'))
+        self.assertEqual(receiver.count('8d50eb8c'), 1)   # stock's setter has no bounds check
+        self.assertLess(receiver.index('id >= kFirstId && id < kFirstId + kChannels'), receiver.index('8d50eb8c'))
         self.assertIn('p->receive(id - kFirstId, value);', receiver)
         master = re.search(r'void sdk_master_process\(void\* object, i32\* left, i32\* right\) \{(.*?)\n\}', audio, re.S).group(1)
         self.assertLess(master.index('0x11a02c10'), master.index('p->master(left, right)'))   # stock's EQ first
 
     def test_beside_a_master_processor_one_handler_runs_both(self):
-        # A stock site has one hook: the master EQ call and the receiver enter master_bus.cpp, which
+        # A stock site has one hook: the master EQ call and the receiver enter MasterBus.cpp, which
         # runs the master processor's stage then the player, and the player's numbers then the
         # master processor's receiver. Each side names its entries apart only under the define.
-        shared = code(PLATFORM / 'master_bus.cpp')
+        shared = code(PLATFORM / 'audio/MasterBus.cpp')
         process = re.search(r'\nvoid sdk_master_process\(void\* object, i32\* left, i32\* right\) \{(.*?)\n\}', shared, re.S).group(1)
         self.assertLess(process.index('sdk_processor_process(object, left, right)'), process.index('sdk_studio_master(left, right)'))
         self.assertLess(process.index('0x11a02c10'), process.index('sdk_studio_master'))   # no processor: stock's EQ
@@ -170,8 +171,8 @@ class Sites(unittest.TestCase):
         self.assertLess(receive.index('if (sdk_studio_receive(id, value)) return;'), receive.index('sdk_processor_receive(base, id, value)'))
         self.assertIn('kStockSet', receive)
         self.assertIn('0x11a02c10', shared)
-        self.assertIn('0x8d50eb8c', shared)
-        audio, processor = AUDIO.read_text(), (PLATFORM / 'master_filter_stock.cpp').read_text()
+        self.assertIn('8d50eb8c', shared)
+        audio, processor = AUDIO.read_text(), (PLATFORM / 'extension/MasterFilterStock.cpp').read_text()
         for text, names in ((audio, ('sdk_studio_master', 'sdk_studio_receive')),
                             (processor, ('sdk_processor_receive', 'sdk_processor_process'))):
             shared_part, alone = re.search(r'#ifdef OPXY_MASTER_SHARED\n(.*?)#else\n(.*?)#endif', text, re.S).groups()
@@ -211,7 +212,7 @@ class Sites(unittest.TestCase):
         self.assertEqual(native.UNIT_SERVICES['master_bus'], 'master_bus')
         self.assertEqual(native.MASTER_SHARED_DEFINE, '-DOPXY_MASTER_SHARED=1')
         for name in native.MASTER_PROCESSOR_BUS + native.MASTER_STUDIO_BUS:
-            self.assertIn('__asm__("%s")' % name, (PLATFORM / 'master_bus.cpp').read_text(), name)
+            self.assertIn('__asm__("%s")' % name, (PLATFORM / 'audio/MasterBus.cpp').read_text(), name)
 
     def test_no_two_services_share_a_b3_parameter(self):
         # Stock's audio board receives every B3 parameter through one call (8d5b145e), shared by the
@@ -221,8 +222,8 @@ class Sites(unittest.TestCase):
             m = re.search(pattern, path.read_text())
             self.assertIsNotNone(m, path.name)
             return [int(x) for x in m.groups()]
-        master = numbers(PLATFORM / 'master_processor.hpp', r'message_id = (\d+), commit_id = (\d+)')
-        identity = numbers(PLATFORM / 'device_identity.cpp', r'kBegin = (\d+), kFirstWord = \d+, kCommit = (\d+)')
+        master = numbers(PLATFORM / 'extension/MasterProcessor.hpp', r'message_id = (\d+), commit_id = (\d+)')
+        identity = numbers(PLATFORM / 'runtime/DeviceIdentity.cpp', r'kBegin = (\d+), kFirstWord = \d+, kCommit = (\d+)')
         first, count = numbers(AUDIO, r'kFirstId = (\d+), kChannels = (\d+)')
         studio = [first, first + count - 1]
         ranges = {'stock': [0, 3], 'master processor': master, 'device identity': identity, 'Sample Studio': studio}
@@ -233,21 +234,21 @@ class Sites(unittest.TestCase):
         for name, (low, high) in ranges.items():
             self.assertTrue(0 <= low <= high <= 255, name)
         # the editor's channels reach the player at the same base, both ways
-        self.assertIn('stock<void(u32, i32)>(0x8d4dc84c)(%d + channel, value);' % first, HOST.read_text())
+        self.assertIn('stock<void(u32, i32)>(OPXY_STOCK(8d4dc84c))(%d + channel, value);' % first, HOST.read_text())
         self.assertIn('if (channel < %d)' % count, HOST.read_text())
 
     def test_the_player_reaches_the_mixer_through_its_service(self):
-        # mixer.cpp calls the player's four entry points, which this board's unit defines; a build
+        # Mixer.cpp calls the player's four entry points, which this board's unit defines; a build
         # with the mixer and no studio resolves them to kit_absent (no weak symbols: the browser
         # builder links none).
         from tooling import native
-        mixer = code(PLATFORM / 'mixer.cpp')
+        mixer = code(PLATFORM / 'audio/Mixer.cpp')
         for name in native.MIXER_STUDIO:
             self.assertRegex(code(AUDIO), r'\nvoid ' + name + r'\([^)]*\) \{', name)
             self.assertEqual(len(re.findall(r'\n    ' + name + r'\(', mixer)), 1, name)
         self.assertEqual(native.service_fallbacks({'mixer'})['sample_studio'], dict.fromkeys(native.MIXER_STUDIO, 'kit_absent'))
         self.assertNotIn('sample_studio', native.service_fallbacks({'drum_sends', 'drums'}))
-        for path in (PLATFORM / 'drum_send.cpp', PLATFORM / 'mixer.cpp', AUDIO):
+        for path in (PLATFORM / 'drum/DrumSend.cpp', PLATFORM / 'audio/Mixer.cpp', AUDIO):
             self.assertNotIn('weak', path.read_text(), path.name)
 
     def test_the_surface_binds_again_for_other_ids_or_counts(self):
@@ -285,7 +286,7 @@ class Sites(unittest.TestCase):
         header = API.read_text()
         self.assertIn('pool_capacity = 0x03f00000u, pool_headroom = 8u << 20;', header)
         self.assertIn('typedef draw::Frame<surface_paths, surface_points, surface_nodes, surface_texts, surface_palette> Surface;',
-                      header)
+                      ' '.join(header.split()))
 
 
 class Tooling(unittest.TestCase):
@@ -318,7 +319,7 @@ class Tooling(unittest.TestCase):
             extensions.extension_at(self.extension(folder, dict(data, sample_studio={'x': 1})))   # no options yet
         text = (ROOT / 'tooling/extensions.py').read_text()
         self.assertIn("require(len(studios) <= 1, 'Sample Studio has multiple owners: '", text)
-        self.assertNotIn('build them apart', text)   # a master processor shares the build (master_bus.cpp)
+        self.assertNotIn('build them apart', text)   # a master processor shares the build (MasterBus.cpp)
         self.assertIn('sdk_sample_studio_', text)   # the editor and player accessors the SDK's sites call
 
     def test_service_user_from_the_extension(self):
@@ -347,7 +348,7 @@ class Tooling(unittest.TestCase):
         self.assertEqual(native.SAMPLE_STUDIO_UNITS, ('sample_studio_host', 'sample_studio_hooks', 'sample_studio_audio'))
         for unit in native.SAMPLE_STUDIO_UNITS:
             self.assertEqual(native.UNIT_SERVICES[unit], 'sample_studio')
-            self.assertTrue((PLATFORM / (unit + ('.s' if unit.endswith('hooks') else '.cpp'))).is_file())
+            self.assertTrue((PLATFORM / platform_files.relative(unit + ('.s' if unit.endswith('hooks') else '.cpp'))).is_file())
 
     def test_the_artwork_is_installed_only_with_the_extension(self):
         from unittest import mock

@@ -1,0 +1,417 @@
+// SDK native ABI for a note player. Only the SDK knows the stock player object
+// and its method table; the player provides State, press and release
+// (opxy/player.hpp). Type, routing mode, note-on and note-off belong to the
+// player bridge (Players.cpp); its other methods, the
+// clocked step that plays chord records among them, stay stock.
+//
+// SDK 1.38: a player declaring controlUpdates, lifecycle or saveShift compiles this
+// unit with OPXY_PLAYER_CONTROL_UPDATES, OPXY_PLAYER_LIFECYCLE or OPXY_PLAYER_SAVE_SHIFT
+// (tooling/native.py own_unit_defines) and its build links the player_lifecycle
+// service. Everything they add is inside those conditions, so any other player's
+// unit preprocesses to what it was without them.
+//
+// SDK 1.39: a player declaring shiftButtons compiles this unit with OPXY_PLAYER_BUTTONS
+// (its Controls carry shift_presses, Players.hpp controls_with_presses) and its build
+// links the player_buttons service, which counts the presses; likewise conditional.
+//
+// SDK 1.44: a player declaring encoderTurns compiles this unit with OPXY_PLAYER_TURNS (its
+// Controls carry turns, which Players.cpp's turn entry counts for every player); likewise
+// conditional.
+//
+// SDK 1.46: a player declaring noteSource compiles this unit with OPXY_PLAYER_NOTE_SOURCE (its
+// press's Controls carry where the note came from, which the player_source service's stub
+// writes), and one declaring tonePitch with OPXY_PLAYER_TONE_PITCH (its Plan carries each
+// tone's offset, which the tone_pitch service keeps with the tone and sends with its note);
+// likewise conditional.
+#include "player.cpp"
+#include "Players.hpp"
+#include "Stock.hpp"
+extern "C" {
+const opxy::platform::Player* @PREFIX@_player() __asm__("@PREFIX@_player");
+// The stock type: an absolute symbol the linker supplies.
+extern const char @PREFIX@_player_id[] __asm__("@PREFIX@_player_id");
+@PAGE_DECLARATIONS@
+}
+#if defined(OPXY_SDK_V2) || OPXY_PLAYER_BUTTONS || OPXY_PLAYER_TURNS || OPXY_PLAYER_NOTE_SOURCE
+#define OPXY_PLAYER_BASE_CONTROLS(object) opxy::platform::controls_with_presses(object)
+#else
+#define OPXY_PLAYER_BASE_CONTROLS(object) opxy::platform::player_controls(object)
+#endif
+using State = @NAMESPACE@::State;
+#if OPXY_PLAYER_PROJECT_ROOM
+// projectStateBytes above 1024 (SDK 1.44): the project service's buffers for this player, in its
+// own object so its memory is counted as this machine's (PlayerProject.cpp big rooms); its
+// PlayerSavedMore gives them to the service.
+namespace {
+alignas(4) opxy::u8 project_room[opxy::player::project_room_bytes(OPXY_PLAYER_PROJECT_ROOM)];
+}
+#endif
+#if OPXY_PLAYER_STATE_EXTRA
+// stateExtraBytes (SDK 1.44): the player's extra bytes on each instrument track, and the copy the
+// project save fills beside its copy of State (PlayerProject.cpp). A State in a track's slot (the
+// live one, or a kept copy there) is that track's; any other (the save's copy) is the copy's.
+namespace {
+alignas(4) opxy::u8 extra_banks[opxy::platform::kTracks + 1][OPXY_PLAYER_STATE_EXTRA];
+opxy::u8* state_extra_bank(opxy::u32 index) {
+    return extra_banks[index < opxy::platform::kTracks ? index : opxy::platform::kTracks];
+}
+}
+namespace opxy { namespace player {
+static u8* state_extra(const void* state) {
+    // Stock's factory builds each track's players in its 64 KiB slot from here (PlayerLifecycle.cpp kSlotBase).
+    OPXY_STOCK_AT(base, 84efc7a8);
+    const opxy::platform::Address at = reinterpret_cast<opxy::platform::Address>(state);
+    const opxy::u32 track = at >= base && at - base < (opxy::platform::kTracks << 16) ? (at - base) >> 16 : opxy::platform::kTracks;
+    return state_extra_bank(track);
+}
+}}
+#endif
+static_assert(sizeof(State) <= opxy::player::state_bytes, "Player state exceeds the SDK state area");
+static_assert(alignof(State) <= opxy::player::state_alignment, "Player state alignment exceeds the SDK state area");
+namespace {
+using opxy::u32;
+State& state(void* object) { return *static_cast<State*>(opxy::platform::player_state(object)); }
+#if OPXY_PLAYER_SAVE_SHIFT
+// saveShift: the shift row (OPXY_PLAYER_SAVE_SHIFT entries) is parameter words 4..7,
+// which stock saves with the pattern and the service's turn entry edits.
+opxy::player::Controls saved_shift_controls(void* object) {
+    opxy::player::Controls controls = OPXY_PLAYER_BASE_CONTROLS(object);
+    for (u32 k = 0; k < OPXY_PLAYER_SAVE_SHIFT; ++k) controls.shift_value[k] = controls.value[4 + k];
+    return controls;
+}
+#define OPXY_PLAYER_CONTROLS(object) saved_shift_controls(object)
+#else
+#define OPXY_PLAYER_CONTROLS(object) OPXY_PLAYER_BASE_CONTROLS(object)
+#endif
+template<class S> auto next_update(S& s, const opxy::player::Controls& c,
+                                  opxy::player::Update& u, int) -> decltype(update(s, c, u)) {
+    return update(s, c, u);
+}
+template<class S> bool next_update(S&, const opxy::player::Controls&, opxy::player::Update&, long) { return false; }
+template<class S> auto clear_state(S& s, int) -> decltype(reset(s), void()) { reset(s); }
+template<class S> void clear_state(S& s, long) { __builtin_memset(&s, 0, sizeof s); }
+#if OPXY_PLAYER_TURNS
+// encoderTurns: the counts a press, or an update the player defines, was handed are taken:
+// Controls.turned counts from them next time. Never in display, nor for a player without
+// update(), whose drains hand it nothing.
+template<class S> auto takes_updates(S* s, int)
+    -> decltype(update(*s, *static_cast<const opxy::player::Controls*>(nullptr),
+                       *static_cast<opxy::player::Update*>(nullptr)), true) { return true; }
+template<class S> bool takes_updates(S*, long) { return false; }
+void turns_taken(void* object, const opxy::player::Controls& c) {
+    volatile opxy::platform::PlayerTurns* turns = opxy::platform::player_turns(object);
+    for (u32 i = 0; i < 8; ++i) turns->read[i] = static_cast<opxy::u16>(c.turns[i]);
+}
+#endif
+#if OPXY_PLAYER_LIFECYCLE
+// lifecycle: an optional running(const State&) keeps stock stepping the player.
+template<class S> auto keeps_running(const S& s, int) -> decltype(bool(running(s))) { return running(s); }
+template<class S> bool keeps_running(const S&, long) { return false; }
+#endif
+#if OPXY_PLAYER_CONTROL_UPDATES
+// controlUpdates: whether the controls differ from those the last drain read, or
+// no drain has read them since the player was built.
+bool unread(void* object, const opxy::player::Controls& c) {
+    volatile opxy::platform::PlayerLife* life = opxy::platform::player_life(object);
+    if (!life->seen) return true;
+    for (u32 i = 0; i < 8; ++i)
+        if (life->value[i] != c.value[i] || life->shift_value[i] != c.shift_value[i] ||
+            life->shift_turns[i] != c.shift_turns[i]) return true;
+    for (u32 i = 0; i < 4; ++i)
+        if (life->clicks[i] != c.clicks[i]) return true;
+#if OPXY_PLAYER_BUTTONS
+    for (u32 i = 0; i < 4; ++i)
+        if (life->shift_presses[i] != c.shift_presses[i]) return true;
+#endif
+#if OPXY_PLAYER_TURNS
+    if (life->turns_seen != opxy::platform::player_turns(object)->events) return true;
+#endif
+    return false;
+}
+void note_read(void* object, const opxy::player::Controls& c) {
+    volatile opxy::platform::PlayerLife* life = opxy::platform::player_life(object);
+    for (u32 i = 0; i < 8; ++i) {
+        life->value[i] = c.value[i];
+        life->shift_value[i] = c.shift_value[i];
+        life->shift_turns[i] = c.shift_turns[i];
+    }
+    for (u32 i = 0; i < 4; ++i) life->clicks[i] = c.clicks[i];
+#if OPXY_PLAYER_BUTTONS
+    for (u32 i = 0; i < 4; ++i) life->shift_presses[i] = c.shift_presses[i];
+#endif
+    life->seen = 1;
+}
+#endif
+#if OPXY_PLAYER_LOOP
+// patternLoop (SDK 1.44): loop(State&, bool start) or loop(State&), whichever the player defines.
+template<class S> auto pattern_loop(S& s, bool start, int) -> decltype(loop(s, start), void()) { loop(s, start); }
+template<class S> auto pattern_loop(S& s, bool, long) -> decltype(loop(s), void()) { loop(s); }
+template<class S> void pattern_loop(S&, bool, ...) {}
+#endif
+#if OPXY_PLAYER_TIMED_STEP
+template<class S> auto timed_step(S& s, int) -> decltype(step(s), void()) { step(s); }
+template<class S> void timed_step(S&, long) {}
+#endif
+#if OPXY_PLAYER_PROJECT_STATE
+// projectState: every entry that may change State runs inside an odd writing count
+// (Players.hpp PlayerLife), on the sequencer; the project save copies State on the GUI
+// and keeps the copy only when the count was even and unchanged across it.
+struct Writing {
+    volatile u32* count;
+    explicit Writing(void* object) : count(&opxy::platform::player_life(object)->writing) {
+        *count = *count + 1;
+        __asm__ volatile("" ::: "memory");
+    }
+    ~Writing() {
+        __asm__ volatile("" ::: "memory");
+        *count = *count + 1;
+    }
+};
+#define OPXY_PLAYER_WRITING(object) const Writing writing(object)
+#else
+#define OPXY_PLAYER_WRITING(object) (void)0
+#endif
+#if OPXY_PLAYER_GLOBAL
+// globalState (SDK 1.44): the stored device-wide bytes, when they changed since State took them.
+void take_global(void* object) {
+    volatile opxy::platform::PlayerLife* life = opxy::platform::player_life(object);
+    u32 count, generation;
+    const opxy::u8* bytes = opxy::platform::player_global_bytes(
+        static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(@PREFIX@_player_id)), count, generation);
+    if (!generation || life->global_seen == generation) return;
+    @NAMESPACE@::load_global(state(object), bytes, count);
+    life->global_seen = generation;
+}
+#define OPXY_PLAYER_TAKE_GLOBAL(object) take_global(object)
+#else
+#define OPXY_PLAYER_TAKE_GLOBAL(object) (void)0
+#endif
+#if OPXY_PLAYER_TONE_PITCH
+// tonePitch: a tone the player leaves without an offset plays at its pitch.
+inline void no_offsets(opxy::player::Plan& plan) {
+    for (u32 i = 0; i < opxy::player::max_tones; ++i) plan.offset[i] = 0;
+}
+#define OPXY_PLAYER_PLAY(object, root, plan) opxy::platform::tone_play(object, root, plan)
+#define OPXY_PLAYER_UPDATE(object, change) opxy::platform::tone_update(object, change)
+#define OPXY_PLAYER_STOCK_STEP(object) opxy::platform::tone_step(object)
+#else
+#define OPXY_PLAYER_PLAY(object, root, plan) opxy::platform::play_plan(object, root, plan)
+#define OPXY_PLAYER_UPDATE(object, change) opxy::platform::update_plan(object, change)
+#define OPXY_PLAYER_STOCK_STEP(object) opxy::platform::stock<void(void*)>(opxy::platform::kMaestroStep)(object)
+#endif
+void apply_updates(void* object) {
+    OPXY_PLAYER_TAKE_GLOBAL(object);
+#if OPXY_PLAYER_CONTROL_UPDATES && OPXY_PLAYER_TURNS
+    // Taken before the controls: a turn counted after them leaves the drain owed.
+    const u32 events = opxy::platform::player_turns(object)->events;
+#endif
+    auto controls = OPXY_PLAYER_CONTROLS(object);
+#if defined(OPXY_SDK_V2)
+    opxy::player::Update change{};
+#else
+    opxy::player::Update change;
+#endif
+    for (u32 i = 0; i < 8; ++i) {
+#if OPXY_PLAYER_TONE_PITCH
+        no_offsets(change.plan);
+#endif
+        const bool more = next_update(state(object), controls, change, 0);
+#if OPXY_PLAYER_TURNS
+        // The drain's first update takes the turns; the rest of the drain sees none, so each
+        // detent arrives once.
+        if (i == 0 && takes_updates(static_cast<@NAMESPACE@::State*>(nullptr), 0)) {
+            turns_taken(object, controls);
+            for (u32 k = 0; k < 8; ++k) controls.turned[k] = 0;
+        }
+#endif
+        if (!more) break;
+#if defined(OPXY_SDK_V2)
+        const opxy::player::v1::Update wire{change.root, static_cast<opxy::player::v1::UpdateMode>(change.mode),
+                                            change.plan};
+        OPXY_PLAYER_UPDATE(object, wire);
+#else
+        OPXY_PLAYER_UPDATE(object, change);
+#endif
+    }
+#if OPXY_PLAYER_CONTROL_UPDATES
+    note_read(object, controls);
+#if OPXY_PLAYER_TURNS
+    opxy::platform::player_life(object)->turns_seen = events;
+#endif
+#endif
+}
+}
+extern "C" {
+extern const void* const @PREFIX@_player_vtable[16];
+// +0x08: the stock player type.
+static u32 type(void*) { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(@PREFIX@_player_id)); }
+#if !OPXY_PLAYER_SAVE_SHIFT
+// +0x0c: stock uses this query to flag live/sequenced notes with its special
+// playback mode. Maestro reads encoder 4 here; a player's controls belong
+// only to that machine (Chords uses it for spread). Keep ordinary routing.
+static u32 routing_mode(void*) { return 0; }
+#endif
+// +0x14: note-on (object, note, 0, flag, velocity) from the sequencer, live
+// or played back. Returning 1 takes the note; 0 lets the instrument play it.
+static u32 press(void* object, u32 note, u32, u32, u32 velocity) {
+    OPXY_PLAYER_WRITING(object);
+    OPXY_PLAYER_TAKE_GLOBAL(object);
+    opxy::player::Plan plan;
+#if OPXY_PLAYER_TONE_PITCH
+    no_offsets(plan);
+#endif
+#if OPXY_PLAYER_LIFECYCLE
+    opxy::platform::player_life(object)->quiet = 0;
+#endif
+#if OPXY_PLAYER_NOTE_SOURCE
+    // noteSource: where this note came from, as the service's stub found it in stock's note start.
+    auto controls = OPXY_PLAYER_CONTROLS(object);
+    controls.note_source = static_cast<decltype(controls.note_source)>(opxy::platform::sdk_player_note_source);
+#else
+    const auto controls = OPXY_PLAYER_CONTROLS(object);
+#endif
+    const bool taken = @NAMESPACE@::press(state(object), controls, note, velocity, plan);
+#if OPXY_PLAYER_TURNS
+    turns_taken(object, controls);  // the press saw them, whether or not it took the note
+#endif
+    if (!taken) return 0;
+#if OPXY_PLAYER_LIFECYCLE
+    // A taken press with no chord record held: clear the clock's started byte (+0x08), so
+    // stock's clock (8d57e9fc) takes its own start path at its next call, as for a stock
+    // press: its steps from the press with the transport stopped, the song's while playing.
+    // Without it, a clock running() kept going would place this press's tones on its old steps.
+    if (!opxy::platform::stock<u32(void*)>(opxy::platform::kMaestroActive)(object))
+        static_cast<volatile opxy::u8*>(object)[8] = 0;
+#endif
+    OPXY_PLAYER_PLAY(object, note, plan);
+    apply_updates(object);
+    return 1;
+}
+// +0x18: note-off (object, note). Stock Maestro releases the chord whose root it is.
+static void release(void* object, u32 note) {
+    OPXY_PLAYER_WRITING(object);
+    if (!@NAMESPACE@::release(state(object), note))
+        opxy::platform::stock<void(void*, u32)>(opxy::platform::kMaestroRelease)(object, note);
+    apply_updates(object);
+}
+#if OPXY_PLAYER_LOOP
+// The player_loops service's call, on the sequencer, before the first sequenced note of a
+// new pass through the track's pattern or of a transport start (PlayerLoops.cpp).
+static void loop_player(void* object, u32 start) {
+    OPXY_PLAYER_WRITING(object);
+    pattern_loop(state(object), start != 0, 0);
+}
+#endif
+static void reset_player(void* object) {
+    OPXY_PLAYER_WRITING(object);
+    opxy::platform::stock<void(void*)>(opxy::platform::kMaestroReset)(object);
+    clear_state(state(object), 0);
+#if OPXY_PLAYER_LIFECYCLE
+    // Quiet until the next press, and kept for the player menu (PlayerLifecycle.cpp).
+    opxy::platform::player_life(object)->quiet = 1;
+    opxy::platform::player_keep_state(object, type(object));
+#endif
+}
+static void all_off(void* object) {
+    OPXY_PLAYER_WRITING(object);
+    opxy::platform::stock<void(void*)>(opxy::platform::kMaestroAllOff)(object);
+#if OPXY_PLAYER_LIFECYCLE
+    // Stock all-notes-off silences the track but keeps the chord records; State
+    // forgets its roots below, so a record whose key is up could never be updated
+    // or released. Stock reset clears them, as switching the player off does.
+    opxy::platform::stock<void(void*)>(opxy::platform::kMaestroReset)(object);
+#endif
+    clear_state(state(object), 0);
+#if OPXY_PLAYER_LIFECYCLE
+    opxy::platform::player_life(object)->quiet = 1;
+    opxy::platform::player_keep_state(object, type(object));
+#endif
+}
+#if OPXY_PLAYER_CONTROL_UPDATES || OPXY_PLAYER_LIFECYCLE
+// +0x2c: stock's clock asks every player this once per sequencer tick, on the
+// sequencer role, and steps it only while it is true (8d57e9fc); switching the
+// player off calls all-notes-off and reset while it is (8d57f004). Maestro answers
+// whether it holds a chord record. With lifecycle, running() also keeps the player
+// stepping, except from reset or all-notes-off until the next press. With
+// controlUpdates a player stock will not step (no record, not running) drains
+// update() here when the controls changed since the last drain (or none has read
+// them since the build): no step is added and no tone can be released, so stock's
+// clock and every tone keep their timing; a stepped player drains before its steps.
+static bool runs(void* object) {
+#if OPXY_PLAYER_RUN_AFTER_RESET
+    // runAfterReset (SDK 1.44): reset and all-notes-off do not stop it while the player is
+    // still on in the track's pattern (8d586150, as stock's note routing asks, 8d57f29c);
+    // switched off there, it stops as any other player does.
+    if (!keeps_running(state(object), 0)) return false;
+    if (!opxy::platform::player_life(object)->quiet) return true;
+    const u32 track = *reinterpret_cast<const u32*>(static_cast<const char*>(object) + 4);
+    return track < opxy::platform::kTracks && opxy::platform::stock<u32(u32)>(opxy::platform::kPlayerOn)(track) != 0;
+#elif OPXY_PLAYER_LIFECYCLE
+    return !opxy::platform::player_life(object)->quiet && keeps_running(state(object), 0);
+#else
+    (void)object;
+    return false;
+#endif
+}
+static u32 active(void* object) {
+    OPXY_PLAYER_WRITING(object);
+    if (opxy::platform::stock<u32(void*)>(opxy::platform::kMaestroActive)(object)) return 1;
+    if (runs(object)) return 1;
+#if OPXY_PLAYER_CONTROL_UPDATES
+    // Only a player stock will not step: with no record an update can release nothing, so the
+    // drain only reads; a stepped player's drains stay right before its steps (step_player).
+    // No role test: stock's clock asks from its sequencer thread, which runs on the GUI
+    // processor (stock starts it only where stock_gui_role is set, 8c0b68ec), so gui_role()
+    // is always true here.
+    if (unread(object, OPXY_PLAYER_CONTROLS(object))) {
+        apply_updates(object);
+        return runs(object) ? 1 : 0;
+    }
+#endif
+    return 0;
+}
+#define OPXY_PLAYER_ACTIVE reinterpret_cast<const void*>(&active)
+#else
+#define OPXY_PLAYER_ACTIVE opxy::platform::kMaestroActive.pointer()
+#endif
+#if OPXY_PLAYER_SAVE_SHIFT
+#define OPXY_PLAYER_ROUTING reinterpret_cast<const void*>(&sdk_life_routing)
+#else
+#define OPXY_PLAYER_ROUTING reinterpret_cast<const void*>(&routing_mode)
+#endif
+// Run control-driven edits on the same role as note input and stock stepping,
+// before sounding the next tones. The GUI never edits chord records or State.
+static void step_player(void* object) {
+    OPXY_PLAYER_WRITING(object);
+#if OPXY_PLAYER_TIMED_STEP
+    if (!opxy::platform::player_life(object)->quiet) timed_step(state(object), 0);
+#endif
+    apply_updates(object);
+    // A muted track's player keeps running; only the tones this step would start are dropped,
+    // as stock drops its own notes on a muted track (Players.hpp).
+    opxy::platform::player_mute_gate(object);
+    OPXY_PLAYER_STOCK_STEP(object);
+}
+// Stock Maestro's method table with type, mode, note-on and note-off replaced (Maestro's own methods by offset).
+OPXY_STOCK_AT(kMaestro00, 8d57d7b4);
+OPXY_STOCK_AT(kMaestro04, 8d57d834);
+OPXY_STOCK_AT(kMaestro10, 8d57d3d8);
+OPXY_STOCK_AT(kMaestro20, 8d57d408);
+OPXY_STOCK_AT(kMaestro24, 8d57d3e4);
+OPXY_STOCK_AT(kMaestro30, 8d57d3fc);
+OPXY_STOCK_AT(kMaestro38, 8d57d3cc);
+OPXY_STOCK_AT(kMaestro3c, 8d57d3c0);
+const void* const @PREFIX@_player_vtable[16] = {
+    kMaestro00.pointer(), kMaestro04.pointer(),
+    reinterpret_cast<const void*>(&type), OPXY_PLAYER_ROUTING,
+    kMaestro10.pointer(), reinterpret_cast<const void*>(&press),
+    reinterpret_cast<const void*>(&release), reinterpret_cast<const void*>(&reset_player),
+    kMaestro20.pointer(), kMaestro24.pointer(),
+    reinterpret_cast<const void*>(&all_off), OPXY_PLAYER_ACTIVE,
+    kMaestro30.pointer(), reinterpret_cast<const void*>(&step_player),
+    kMaestro38.pointer(), kMaestro3c.pointer()
+};
+}
+@SHIFT_TABLE@@SAVED_TABLE@@GLOBAL_TABLE@@TURNS_TABLE@static const opxy::platform::Player player = {@PREFIX@_player_id, "@NAME@", @PREFIX@_player_vtable, @PAGE@, @PAGE_READY@, {@STEPS@}, @PAGED@, @CLICKS@@BUTTONS@@SHIFT@@SAVED@@LOOP@@GLOBAL@@TURNS@};
+const opxy::platform::Player* @PREFIX@_player() { return &player; }
+@PAGE_UNIT@

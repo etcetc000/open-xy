@@ -545,7 +545,9 @@ def unmet(kit, requires):
 
 def listed(m):
     """One machine as the listing shows it before unlocking."""
-    row = dict(id=m['id'], name=text(m['name'], TEXT_LIMITS['name'], 'machine name'), kind=m['kind'],
+    # The public listing carries the role. The sealed payload keeps the native record kind.
+    kind = 'controller' if m['kind'] == 'synth' and 'auxTrack' in m.get('features', ()) else m['kind']
+    row = dict(id=m['id'], name=text(m['name'], TEXT_LIMITS['name'], 'machine name'), kind=kind,
                description=text(m['description'], TEXT_LIMITS['description'], 'machine description', empty=True))
     if 'title' in m:
         row['title'] = text(m['title'], TEXT_LIMITS['machine_title'], 'machine title')
@@ -693,6 +695,10 @@ def differences(a, b, path=''):
 def carve(site, combined):
     """The payload a bundle carries: what the combined kit has beyond the site kit, for the machines it adds after
     the site's. Refused unless splice(site, payload) is the combined kit (IGNORED_KEYS and UNSIGNED_KEYS aside)."""
+    for kit in (site, combined):
+        require('platformExtensions' not in kit and
+                all('platformExtensions' not in item for item in (*kit['machines'], *kit.get('extensions', []))),
+                'Local platform extensions cannot be sealed in a site bundle')
     count = len(site['machines'])
     ids = [m['id'] for m in combined['machines'][count:]]
     require(ids, 'The combined kit adds no machines to the site kit')
@@ -1137,7 +1143,7 @@ def main(argv=None):
     sealing.add_argument('--unlock', required=True, type=Path, action='append',
                          help='a file that unlocks it, read and never copied (repeat for each build of the file it '
                               f'accepts, at most {UNLOCK_FILES})')
-    sealing.add_argument('--label', required=True, help='what the unlock file is, as the builder asks for it')
+    sealing.add_argument('--label', required=True, help='what the unlock file is, as the builder asks for it (may name the accepted version)')
     sealing.add_argument('--title', help="the bundle's title (default: its machines' names)")
     sealing.add_argument('--tag', help=f"a short tag (at most {TEXT_LIMITS['tag']} characters) the builder shows on its "
                                        "machines' cards (default: the title)")

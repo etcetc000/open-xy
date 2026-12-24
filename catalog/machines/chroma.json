@@ -1,0 +1,25 @@
+{
+  "id": "chroma",
+  "kind": "effect",
+  "maintainer": "mmockett",
+  "status": "published",
+  "repository": "https://github.com/mmockett/OP-XY-ModFX",
+  "tag": "v1.9.2",
+  "commit": "327c321a1bb04d29c34eccea534b1d1dc90beb06",
+  "path": "chroma",
+  "keywords": [
+    "emulation",
+    "reverb",
+    "delay",
+    "modulation",
+    "ambient"
+  ],
+  "cpu": {
+    "benchmark": "opxy-effect-callback-v1",
+    "commit": "a77c04cd637dc3147a57d6a8806fc4b4f1632dc4",
+    "firmware_sha256": "59084923b710496f85cbf298906fb4ddbf712c988d21d44db5fe5c5a9fa930c9",
+    "runs": 2,
+    "block_percent": 7.226673,
+    "peak_percent": 11.445792
+  }
+}

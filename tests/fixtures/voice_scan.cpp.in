@@ -12,15 +12,17 @@
 // sounding voice; as stock does with a voice it takes, that note fades out over
 // one block and the new note starts in the voice from the next. When stock
 // takes a voice at its own limit it fades that note, then restarts the same
-// index, whose factory call frees the voice. A handle without a voice renders
-// silence. This adapter maps those calls onto the machine's initialize/start/
-// destroy/render callbacks. Only the SDK knows the stock pitch buffer, method
-// offsets and symbol names.
+// index, whose factory call frees the voice. A note the adapter took renders
+// silence; any other note stock renders without a voice (its voice was freed as
+// ended, but stock still renders it) takes a free one again. This adapter
+// maps those calls onto the machine's initialize/start/destroy/render
+// callbacks. Only the SDK knows the stock pitch buffer, method offsets and
+// symbol names.
 #include "core.h"
 #include "engine.cpp"
-#include "stock.hpp"
-#include "synth_controls.hpp"
-#include "voice_zero.hpp"
+#include "Stock.hpp"
+#include "SynthControls.hpp"
+#include "VoiceZero.hpp"
 #include <opxy/q31.hpp>
 @AUDIO_INCLUDE@@IDLE_INCLUDE@@SHIFT_ROW@// Stock assembly imports use explicit names; all other C symbols keep the ABI prefix.
 extern "C" {
@@ -105,6 +107,9 @@ static void begin(Slot& slot, Handle* handle, opxy::u32 now) {
 // Ends a voice's note; a note waiting for the voice starts in it.
 static void release(Slot& slot, opxy::u32 now) {
     @NAMESPACE@::destroy(@VOICE_OF_SLOT@, shared, slot.owner);
+    // A note whose voice goes to a waiting note was taken: it forgets the voice, so it
+    // stays silent and never asks for one again, wherever the hand-over happens.
+    if (slot.next && handles[slot.owner - 1].slot == &slot - voices + 1) handles[slot.owner - 1].slot = 0;
     slot.owner = 0;
     if (slot.next) begin(slot, &handles[slot.next - 1], now);
 }
@@ -239,8 +244,9 @@ int @PREFIX@_render(void* self, opxy::i32* output, const opxy::i32* parameters) 
     // there, which would otherwise fade itself out on its next render.
     if (Slot* slot = pending(handle))
         if (!sounding(*slot, now)) release(*slot, now);
-    // A note that lost its wait takes a voice once one is free.
-    if (handle->wants && !held(handle) && !pending(handle)) acquire(handle, now, false);
+    // A note that lost its wait, or whose voice was freed as ended while stock
+    // still renders it, takes a voice once one is free.
+    if ((handle->wants || handle->slot) && !held(handle) && !pending(handle)) acquire(handle, now, false);
     if (Slot* slot = held(handle)) {
 @SWEEP_CONTROLS@@AUDIO_CONTEXT@        @NAMESPACE@::render(@VOICE_OF_HELD@, shared, slot->owner, output, controls, increments@AUDIO_ARGUMENT@);
 @AUDIO_END@@IDLE_FOLLOW@        // A taken note's last block fades linearly to silence, as stock fades one.
@@ -269,6 +275,6 @@ const void* const @PREFIX@_vtable[11] = {
     reinterpret_cast<const void*>(&@PREFIX@_start), reinterpret_cast<const void*>(&noop),
     reinterpret_cast<const void*>(&zero), reinterpret_cast<const void*>(&@RELEASE_METHOD@),
     reinterpret_cast<const void*>(&@STEREO_METHOD@), reinterpret_cast<const void*>(&zero),
-    reinterpret_cast<const void*>(opxy::platform::kVoiceDefaultMethod)
+    opxy::platform::kVoiceDefaultMethod.pointer()
 };
 }@TRACK_STAGE@

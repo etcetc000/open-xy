@@ -787,7 +787,7 @@ export function place(raw, stockRaw, symbols, functions, plan, facts, edits, {re
   require(facts.jump_entries.every((v, i) => u32(table, 4 * i) === v), 'Drumline jump table differs from stock');
   for (const [pc, target] of facts.near_calls)
     require(callTarget(pc, l1Stock.subarray(pc - loSlot, pc - loSlot + 4)) === target, 'near call ' + hex(pc) + ' differs');
-  const WHOLE = 'so the address it makes cannot be read. Load a stock L1 address whole: stock.hpp ' +
+  const WHOLE = 'so the address it makes cannot be read. Load a stock L1 address whole: Stock.hpp ' +
     'stock_whole<Function, address>() in C++, Pn = imm32 in assembly';
   for (const [at, , page] of pageHighHalves(view, facts.reservation[0], facts.reservation[1], facts.pages))
     leaveOut('possible reference into Drumline: the module loads the high half ' + hex(page) +
@@ -799,7 +799,7 @@ export function place(raw, stockRaw, symbols, functions, plan, facts, edits, {re
     [[facts.l1_code[0], loSlot], [hiSlot, facts.l1_code[1]], ...facts.stock_code, facts.module]);
   const allowed = new Set([facts.method_slot, ...range(0, count).map(i => facts.jump_table + 4 * i)]);
   // And the module's own whole loads of the group's render (the method slot's entry): SDK code's stock_whole of it
-  // (drumline.cpp), each pointed at the render's new place below.
+  // (Drumline.cpp), each pointed at the render's new place below.
   const loads = [...new Set(refs.filter(([k, at, v]) => k === 'imm64' && v === facts.method_entry &&
     moduleLoad(view, at, functions, facts.module)).map(([, at]) => at))].sort((a, b) => a - b);
   for (const at of loads) allowed.add(at);
@@ -1053,6 +1053,29 @@ function moduleRenderLoads(view, facts, home, render) {
   return [...new Set(references(view, new Set([render]), []).filter(([k, at]) => k === 'imm64' &&
     facts.module[0] <= at && at < facts.module[1] && !(home.target <= at && at < home.target + home.count) &&
     decode(read, at)[1] === 'imm64').map(([, at]) => at))];
+}
+
+// A stock-addressed plan at the addresses the full-memory layout moved stock to (tooling/hot_code.py translate_plan):
+// `place` maps a stock address. With `images`, each region is checked against the original stock, then named by its
+// bytes in the moved base; without, only the addresses change, which is all unplace reads.
+export function translatePlan(plan, place, images = null) {
+  const move = address => hex(place(h(address)));
+  const span = (start, end) => ({start: move(start), end: hex(place(h(start)) + h(end) - h(start))});
+  return {...plan,
+    regions: plan.regions.map(r => {
+      const {start, end} = span(r.entry, r.end), size = h(r.end) - h(r.entry);
+      const moved = {...r, entry: start, end,
+        ...(r.subs ? {subs: r.subs.map(move)} : {}),
+        ...(r.dismissed ? {dismissed: r.dismissed.map(d => ({...d, at: move(d.at), value: move(d.value), witness: move(d.witness)}))} : {})};
+      if (!images) return moved;
+      require(images.sha(images.original.read(h(r.entry), size)) === r.stock_sha256,
+        'region ' + r.entry + ': stock does not hold the plan\'s bytes');
+      return {...moved, stock_sha256: images.sha(images.base.read(h(start), size))};
+    }),
+    ...(plan.direct_calls ? {direct_calls: plan.direct_calls.map(d => {
+      const {start, end} = span(d.caller, d.end);
+      return {...d, caller: start, end};
+    })} : {})};
 }
 
 // The image the step started from, from one it made with `plan` (tooling/hot_code.py unplace): the moved group back

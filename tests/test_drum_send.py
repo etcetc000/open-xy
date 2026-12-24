@@ -1,4 +1,5 @@
 """Per-key sends (resources.padMix): the mixer hooks, the adapter's codes and the build wiring."""
+from tooling import platform_files
 import copy
 import json
 import re
@@ -17,6 +18,7 @@ from machine_fixtures import fixture
 import test_drum_voices   # its run_adapter, without collecting its tests twice
 import test_drum_preview
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
@@ -35,7 +37,7 @@ SITE_SERVICES = {'0x8d510bea': 'track_call', '0x8d51c7b2': 'mixer', '0x8d510ea8'
 
 def stubs_text():
     """Both hook files, the mixer's and the sends' own."""
-    return ''.join((PLATFORM / name).read_text(encoding='utf-8') for name in ('mixer_hooks.s', 'drum_send_hooks.s'))
+    return ''.join((PLATFORM / platform_files.relative(name)).read_text(encoding='utf-8') for name in ('mixer_hooks.s', 'drum_send_hooks.s'))
 # Stock's loads of the two send buses (8d511096 for FX I, 8d5110da for FX II),
 # which the own-amount hook writes into.
 BUS_LOADS = {'0x8d511096': '08daca8440a10000', '0x8d5110da': '0bdaca8440a30000'}
@@ -194,27 +196,27 @@ def run(command, **kwargs):
 class DrumSend(unittest.TestCase):
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_the_hooks_keep_stock_mixing_and_route_each_keys_share(self):
-        source = (PLATFORM / 'drum_send.cpp').read_text(encoding='utf-8')
+        source = (PLATFORM / 'drum/DrumSend.cpp').read_text(encoding='utf-8')
         for stock, host in (('reinterpret_cast<i32*>(0x11903600)', 'host_sum'),
                             ('reinterpret_cast<const i32*>(0x11b01548)', 'host_voice'),
-                            # The send buses and dry words through their data symbols (stock.hpp).
+                            # The send buses and dry words through their data symbols (Stock.hpp).
                             ('{stock_fx1_bus, stock_fx2_bus}', '{host_fx1, host_fx2}'),
-                            # A stock dbox voice (drumline.hpp): its method table and object index.
+                            # A stock dbox voice (Drumline.hpp): its method table and object index.
                             ('reinterpret_cast<__UINTPTR_TYPE__>(table) == kDboxMethods', 'table == host_dbox_table'),
                             ('dbox_index(static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(object)))',
                              'host_dbox_index(object)'),
                             # The dry: the send slots' effects, the track records and the dry words.
                             ('reinterpret_cast<void* const*>(0x11b01dc0)', 'host_effects'),
-                            ('reinterpret_cast<const unsigned char*>(0x84eab39c)', 'host_records'),
+                            ('kTrackRecords.pointer()', 'host_records'),
                             ('kDryWords = stock_dry_words;', 'kDryWords = host_dry_words;')):
             self.assertEqual(source.count(stock), 1, stock)
             source = source.replace(stock, host)
         with tempfile.TemporaryDirectory(prefix='drum-send-') as folder:
             folder = Path(folder)
-            (folder / 'drum_send.cpp').write_text(source, encoding='utf-8')
+            (folder / 'DrumSend.cpp').write_text(source, encoding='utf-8')
             binary = folder / ('drum_send.exe' if os.name == 'nt' else 'drum_send')
-            built = run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(folder),
-                         '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
+            built = run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
+                         '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                          str(ROOT / 'tests/fixtures/drum_send_mixer.cpp'), '-o', str(binary)], timeout=120)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             result = run([str(binary)], timeout=60)
@@ -268,10 +270,10 @@ class DrumSend(unittest.TestCase):
         self.assertEqual(fallbacks['drum_sends'], dict.fromkeys(native.MIXER_SENDS, 'kit_absent'))
         self.assertEqual(fallbacks['sample_studio'], dict.fromkeys(native.MIXER_STUDIO, 'kit_absent'))
         self.assertNotIn('drum_sends', native.service_fallbacks({'drum_sends'}))
-        mixer = (PLATFORM / 'mixer.cpp').read_text(encoding='utf-8')
+        mixer = (PLATFORM / 'audio/Mixer.cpp').read_text(encoding='utf-8')
         for name in native.MIXER_SENDS + native.MIXER_STUDIO:
             self.assertEqual(len(re.findall(r'\n    ' + name + r'\(', mixer)), 1, name)   # each called once, at its site
-        self.assertNotIn('weak', (PLATFORM / 'drum_send.cpp').read_text(encoding='utf-8'))
+        self.assertNotIn('weak', (PLATFORM / 'drum/DrumSend.cpp').read_text(encoding='utf-8'))
 
     def test_the_profile_reviews_six_call_sites_outside_hardware_loops(self):
         # The voice loop's call is the track call, which per-key sends and Sample Studio (the
@@ -288,13 +290,13 @@ class DrumSend(unittest.TestCase):
             self.assertEqual(patch['length'], len(before) // 2)
         stubs = stubs_text()
         for name, service in (('mixer_hooks.s', ('mixer', 'track_call')), ('drum_send_hooks.s', ('drum_sends',))):
-            own = (PLATFORM / name).read_text(encoding='utf-8')
+            own = (PLATFORM / platform_files.relative(name)).read_text(encoding='utf-8')
             self.assertEqual(sorted(re.findall(r'\.global (\w+)', own)),
                              sorted(SITES[a][0] for a, s in SITE_SERVICES.items() if s in service), name)
         for symbol, _before in SITES.values():
             self.assertIn('.global %s' % symbol, stubs)
         # Each stub replays the instruction it replaces: the loop's call, P2's and P1's loads.
-        self.assertIn('P0.H = 0x8d51; P0.L = 0xc708;\n    JUMP (P0);', stubs)
+        self.assertIn('P0.H = stock_8d51c708; P0.L = stock_8d51c708;\n    JUMP (P0);', stubs)
         self.assertIn('P2.H = 0x11b0; P2.L = 0x1548;', stubs)
         self.assertIn('P1.H = 0x1190; P1.L = 0x3600;', stubs)
         # The track gain's hook hands C++ the track, then the gain R0 and the step R2
@@ -310,7 +312,7 @@ class DrumSend(unittest.TestCase):
         # 0xdaNN (NN the register: 0..7 R0..R7, 8..13 P0..P5), then the high and low halves.
         names = ['R%d' % i for i in range(8)] + ['P%d' % i for i in range(6)]
         stubs = stubs_text()
-        source = (PLATFORM / 'drum_send.cpp').read_text(encoding='utf-8')
+        source = (PLATFORM / 'drum/DrumSend.cpp').read_text(encoding='utf-8')
         loads = {}
         for address, (symbol, before) in SITES.items():
             words = [int.from_bytes(bytes.fromhex(before)[i:i + 2], 'little') for i in range(0, len(before) // 2, 2)]
@@ -341,7 +343,7 @@ class DrumSend(unittest.TestCase):
         from tooling.firmware import decode_branch
         target, call = decode_branch(0x8d510bea, bytes.fromhex(SITES['0x8d510bea'][1]))
         self.assertTrue(call)
-        self.assertIn('P0.H = 0x%04x; P0.L = 0x%04x;\n    JUMP (P0);' % (target >> 16, target & 0xffff), stubs)
+        self.assertIn('P0.H = stock_%08x; P0.L = stock_%08x;\n    JUMP (P0);' % (target, target), stubs)
         # The C++ side reads the same two stock buffers.
         self.assertIn('reinterpret_cast<i32*>(0x%08x)' % loads['0x8d511088'], source)
         self.assertIn('reinterpret_cast<const i32*>(0x%08x)' % loads['0x8d51c7b2'], source)
@@ -357,8 +359,8 @@ class DrumSend(unittest.TestCase):
                       '    CALL sdk_mixer_own;', body)
         self.assertIn('void sdk_mixer_own(u32 track, i32 level, const unsigned char* frame) {\n'
                       '    sdk_studio_level(track, level);\n    sdk_drum_send_own_mix(track, level, frame);\n}',
-                      (PLATFORM / 'mixer.cpp').read_text(encoding='utf-8'))
-        source = (PLATFORM / 'drum_send.cpp').read_text(encoding='utf-8')
+                      (PLATFORM / 'audio/Mixer.cpp').read_text(encoding='utf-8'))
+        source = (PLATFORM / 'drum/DrumSend.cpp').read_text(encoding='utf-8')
         for text in ('kFrameFx1 = -0x8', 'kFrameDrySmoother = -0x34', 'kFrameMainOut = -0xe4 + 0x58',
                      'kRecordBytes = 0xe8, kFx2Knob = 0x5c, kDryMethod = 7', 'kRecords + (14 + s) * kRecordBytes',
                      'reinterpret_cast<void* const*>(0x11b01dc0)', 'kDryWords = stock_dry_words;',

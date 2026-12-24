@@ -1,0 +1,36 @@
+{
+  "id": "dust",
+  "kind": "drum",
+  "maintainer": "mmockett",
+  "status": "published",
+  "repository": "https://github.com/mmockett/OP-XY-Trigon",
+  "tag": "v1.1.3",
+  "commit": "41a19e7748b999a64191c71c0e25fb134aae0dac",
+  "path": "dust",
+  "keywords": [
+    "percussion",
+    "lofi",
+    "emulation"
+  ],
+  "cpu": {
+    "benchmark": "opxy-drum-callback-v2",
+    "commit": "364c2cf0816b12d20f3eaea4da5ca6d3e044af25",
+    "firmware_sha256": "bbef95a08f02aba9609c896d33e63a39d3125c50cdbae428c3583c03a439a2b1",
+    "runs": 3,
+    "block_percent": 3.967346,
+    "peak_percent": 75.252918,
+    "voice_peak_percent": 7.3579,
+    "midpoint_percent": 3.582818,
+    "kit_percent": 36.482795,
+    "choke_percent": 5.163653,
+    "ceiling_percent": 67.881285,
+    "worst_model": {
+      "run": "voice",
+      "voices": 1,
+      "model": 4,
+      "level": 127
+    },
+    "filter_percent": 78.535134,
+    "filter_peak_percent": 88.065919
+  }
+}

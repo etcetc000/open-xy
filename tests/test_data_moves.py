@@ -172,9 +172,9 @@ class DataMoves(unittest.TestCase):
         # A raw literal in a block keeps reading the old range when fast_memory moves it. Only the
         # deprecated idle send hook keeps its own (fast_memory refuses idle).
         self.assertEqual(sorted((path, text) for path, _line, text in dm.raw_references()),
-                         [('sdk/platform/opxy-1.2.1/send_fx.cpp', '0x84c69824'),
-                          ('sdk/platform/opxy-1.2.1/send_fx.cpp', '0x84ca9f40'),
-                          ('sdk/platform/opxy-1.2.1/send_fx.cpp', '0x84caa040')])
+                         [('sdk/platform/opxy-1.2.1/audio/SendFx.cpp', 'OPXY_STOCK_AT(kLeft, 84ca9f40'),
+                          ('sdk/platform/opxy-1.2.1/audio/SendFx.cpp', 'OPXY_STOCK_AT(kRight, 84caa040'),
+                          ('sdk/platform/opxy-1.2.1/audio/SendFx.cpp', 'OPXY_STOCK_AT(kTempo, 84c69824')])
 
     def test_a_raw_literal_in_a_block_is_found(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -184,10 +184,15 @@ class DataMoves(unittest.TestCase):
                 '// 0x84caa140 in a comment is fine\n'
                 'int* fine = stock_fx1_bus;\n'
                 'int* raw = (int*)0x84caa340u;\n'
-                'int* outside = (int*)0x84cab000;\n')
+                'int* outside = (int*)0x84cab000;\n'
+                'u32 named = OPXY_STOCK(84caa140);\n')
             (root / 'sdk/b.s').write_text('    P0.H = 0x84c6; P0.L = 0x9700;\n    P1.H = 0x84cb;\n'
-                                          '    P2.L = stock_mix_buses + 0x59c; P2.H = stock_mix_buses + 0x59c;\n')
-            self.assertEqual(dm.raw_references(root), [('sdk/a.cpp', 3, '0x84caa340u'), ('sdk/b.s', 1, '.H = 0x84c6')])
+                                          '    P2.L = stock_mix_buses + 0x59c; P2.H = stock_mix_buses + 0x59c;\n'
+                                          '    P1.H = stock_84cab000; P1.L = stock_84cab000;\n')
+            # A stock symbol in a block (runtime/StockSymbol.hpp OPXY_STOCK) still names the old range.
+            self.assertEqual(dm.raw_references(root), [('sdk/a.cpp', 3, '0x84caa340u'), ('sdk/a.cpp', 5, 'OPXY_STOCK(84caa140'),
+                                                       ('sdk/b.s', 1, '.H = 0x84c6')])
+            self.assertEqual(dm.raw_references(root, named=False), [('sdk/a.cpp', 3, '0x84caa340u'), ('sdk/b.s', 1, '.H = 0x84c6')])
 
     def test_every_literal_form_of_a_block_address_is_found(self):
         # Each form names 0x84caa140 (the FX I bus) or a block's high half without a data symbol.

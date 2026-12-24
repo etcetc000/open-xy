@@ -5,6 +5,15 @@ must be moved to it: every reviewed edit and every stock address the SDK uses
 sits somewhere else, and some code changes. This is a maintainer task; it needs
 the new stock files and an OP-XY.
 
+## Hardware knowledge
+
+Copy the previous profile's `knowledge/` directory into the new OS profile.
+Treat copied facts as unconfirmed. Recheck each value against the new ABI,
+replace its evidence link and review its confidence before updating `since`.
+Point the generator at the reviewed profile and follow the
+[generation and verification steps](hardware/README.md). Keep the previous
+profile's evidence intact.
+
 ## 1. Collect the stock files
 
 Update an OP-XY with TE's updater, connect it in MTP mode and copy, into the
@@ -44,7 +53,8 @@ edits sit at the matching place with changed bytes: an address load whose
 target moved (the relocated-table edits) or reworked code. Read each located
 and review edit.
 
-The address scan finds addresses with or without `0x`, in code, comments and
+The address scan finds addresses with or without `0x` or as stock symbols
+(`stock_8d4d2910`), in code, comments and
 docs, and those assembly builds from half-words. An address in RAM outside the
 loaded image, and one inside a structure, is mapped through the code that loads
 it ("references"): confirm those against a load in the new release.
@@ -71,7 +81,7 @@ Check in particular:
   `HOOK_RESULT_R3` in `hook.inc`).
 - **Hooks that replay displaced instructions**, such as the profiling bypasses
   in `profiling.s`: compare the code between each site and its continuation.
-- **Generated code**: [`tooling/adapters.py`](../tooling/adapters.py) and other
+- **Generated code**: [`tooling/adapters/`](../tooling/adapters/README.md) and other
   generators emit stock calls; the scan covers all of `tooling/`.
 - **Protected ranges** in [`tooling/pipeline.py`](../tooling/pipeline.py).
 - **Stock object layouts** the platform layer reads (the screen object, SVG

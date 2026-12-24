@@ -1,0 +1,182 @@
+# SDK changelog
+
+## 2.0 beta
+
+- Send a 20-bit performance value from a [live input choice](docs/extensions.md#optional-live-input-performance-setting) to the audio callback.
+
+- Declare [Aux controller permissions](docs/machines/track-control.md) and
+  kit pitch access per machine. Use glyphs on kit and player screens.
+- Request a [device seed](docs/api.md#device-seed) for local variation.
+  Extensions can select an owned claim for note edits.
+- Build OS 1.2.1 with opt-in [full memory](docs/abi-1.2.1.md#full-memory): the module and one
+  heap share about 220 MiB per processor.
+
+- Select the new contract per machine. Existing machines can share the same build.
+- Define mappings, units, captions and display budgets in schema 2. Generated
+  headers supply parameter IDs, descriptors and the display frame.
+- Use typed track, player and display inputs. See the [migration guide](docs/migration/v1-to-v2.md)
+  for review steps and the [feature list](docs/features.md) for opt-ins.
+
+## 1.x machine contract
+
+- 1.1 adds display note activity; 1.2 an effect's delay buffer (resources.bufferBytes),
+its tempo (resources.transport) and division captions; 1.3 the machine's own presets,
+a press that switches a synth's whole page and up to 16 display text slots.
+
+- 1.4 adds the reusable header and partial second pages sharing unassigned controls.
+
+- 1.5 drops identity numbers: the layout gives every number, and a sample engine
+names its base instead of a stock page.
+
+- 1.5 also supports optional developer-authored grayscale artwork.
+
+- 1.6 extends PadSettings to 18 bits and supplies held-pad and multi-edit services.
+
+- 1.7 supplies a frozen source-audition clock for tempo-aware sample slicing, lets an
+effect page its controls, have a shift row, draw its own page and fix its source dry
+(dryLevel), and adds a saturating Q31 add and up to 32 display text slots.
+
+- 1.8 adds note players and their input/output keyboard page, synthesis drum kits, and lets
+a sample engine forking the sampler draw its own screen and read its sample's overview.
+
+- 1.9 adds a synth's track control (resources.trackControl) and hidden stock pages (hidePages).
+
+- 1.10 gives display code the track's amp envelope (draw::Input amp); lets Shift on a
+sample engine's own screen give any encoder to one of the stock sampler page's own
+controls (resources.stockShift); lets a sample engine ship its own samples
+(machine.json `samples`), installed in the content folder, and its presets point at
+them; gives each key of a drum kit a mixer channel of its own on Shift: pan,
+level, small controls and sends, which lock per hit (resources.padMix and
+resources.padControls); runs every kit's voices through stock's track filter (M3);
+and calls a kit's drum_transport with the tempo before every render.
+
+- 1.11 lets a track control play notes on instrument tracks, take its own encoder turns
+and pass sixteen words to its display.
+
+- 1.12 adds stereo synths (resources.stereoOutput: 64 interleaved left/right frames)
+and a synth's voice release callback (resources.releaseCallback).
+
+- 1.13 gives a synth a Shift row: up to eight more controls under its pages ("shift"),
+kept in the instrument track's words 36 and 37, and opxy/synth_shift.hpp for its display.
+
+- 1.16 gives an effect a bus shift: its send's audio raised by a fixed number of
+bits around process (resources.busShift), and lets a note player page eight
+controls ("press": "page"); and gives a note player a shift row ("shift"),
+Shift turns and encoder clicks in its Controls, and its step clock's tempo.
+
+- 1.17 lets a sample engine declare fewer than 256 voices, 27 at least
+(resources.voiceCapacity); and adds the sample kernel
+(opxy/sample_kernel.hpp): a sample voice's interpolation, level and crossfade
+as one SDK routine.
+
+- 1.18 adds saturating 1.15 helpers to opxy/q15.hpp and saturate, subtract and
+shift_right to opxy/q31.hpp.
+
+- 1.19 keeps a synth's voices in an arena reserved from the stock heap at boot
+when its voice pool exceeds 128 KiB (voice_heap.py).
+
+- 1.20 adds extended drawing for synth and effect screens (docs/display.md#extended-drawing):
+affine nodes, direct colour, a whole-screen canvas, curves, open, segmented and counted
+paths and larger path budgets; the encoders' activity, and a synth's last control
+touched (opxy/control_interaction.hpp).
+
+- 1.21 adds per-model drum value editing, played-pad display snapshots and sample-free kit presets.
+
+- 1.22 adds the idle capability's machine API: an effect's declared tail
+(resources.tailFrames) for its send hold, and an engine's settled() for the idle cut
+(asked only of machines declaring 1.22 or later). IDLE_SDK is the one place to
+renumber it, with the "SDK 1.22" text of docs/api.md.
+
+- 1.23 adds the drum-kit controls (resources.padVolume, padRandom, ampEnvelope) and gives a
+kit's screen its selected key (draw::Input::selected_key; KIT_CONTROLS_SDK in definitions.py).
+
+- 1.24 adds a synth's track stage (resources.trackStage, track_stage.py): one state per
+instrument track, processed in place on the track's voice sum once per block.
+
+- 1.25 gives a note player its track's kind of instrument (Controls.instrument) and lets a
+drum kit's value editor move the key to another model (resources.modelEdit; SDK_1_25 in definitions.py).
+From 1.31 the instrument is only a declaring player's (below).
+
+- 1.26 lets a note player draw its own page (resources.display): a draw::Frame from its
+State and Controls each GUI frame, as a synth draws its screen. PLAYER_DRAWING_SDK is
+the one place to renumber it, with the "SDK 1.26" text of docs/api.md and docs/display.md.
+
+- 1.27 adds a screen's own audio (audio snapshots, for synths and effects, and for a synth's
+track stage), stock's output and input levels on a screen, and glyph atlases
+(docs/display.md). A renumber changes AUDIO_SDK in definitions.py, this line and the
+"SDK 1.27" text of the docs.
+
+- 1.28 extends extended drawing to a drum kit's screen, with a whole-screen kit whose
+header shows only while Shift is held, and to a note player's own page
+(EXTENDED_SCREENS_SDK in definitions.py).
+
+- 1.29 adds more one-instruction helpers to opxy/q15.hpp (half, subtract_wrapped and the pair
+helpers pack, low, high, multiply_pair, add_pair) and an arithmetic shift by a signed count,
+shift, to opxy/q31.hpp. A renumber changes this line, SDK_VERSION and the "SDK 1.29" text of
+those headers, docs/api.md (its CPU notes and the sdk row) and tests/test_fixed_point_helpers.py.
+
+- 1.30 lets a machine of any kind read the device identity (resources.deviceIdentity,
+opxy/device_identity.hpp; DEVICE_IDENTITY_SDK in definitions.py).
+
+- 1.31 makes a note player's track instrument opt-in: Controls.instrument exists only for a
+player declaring resources.trackInstrument (TRACK_INSTRUMENT_SDK in definitions.py).
+
+- 1.32 adds a machine's builder title (machine.json `title`): the name the builder shows,
+where the OP-XY shows definition.json's `name`. MACHINE_TITLE_SDK is the one place to
+renumber it, with the "SDK 1.32" text of docs/api.md and tests/test_machine_title.py.
+
+- 1.34 lets a machine of any kind run its own float operations and maths functions in the chip's
+boot ROM (resources.romFloat, tooling/rom_float.py; ROM_FLOAT_SDK in definitions.py).
+
+- 1.35 removes machine packs (sdk.py kit --machine-pack and the builder's machine ZIP import): unused,
+and every capability had to carry pack agreement. Machines build as before.
+
+- 1.36 adds encrypted site bundles (tooling/site_bundle.py, docs/catalog.md#encrypted-site-bundles) and the
+numbers a site reserves for their machines (catalog/bundles.json, site_reserved). Machines build as before.
+
+- 1.37 adds live note input and press/release routing for aux track controls (trackControl.inputNotes).
+
+- 1.38 adds a note player's lifecycle options (resources.controlUpdates, lifecycle, saveShift; the
+player_lifecycle service; PLAYER_LIFECYCLE_SDK in definitions.py). Players that declare none build as before.
+
+- 1.39 lets a note player take buttons pressed with Shift on its page (resources.shiftButtons,
+Controls.shift_presses; the player_buttons service; PLAYER_BUTTONS_SDK in definitions.py).
+
+- 1.41 lets a note player keep its own bytes with the project (resources.projectState, save and load;
+the player_project service; PLAYER_PROJECT_STATE_SDK in definitions.py). 1.40 is unused: the
+numbering skips it. Players that declare none build as before.
+
+- 1.42 lets a lifecycle player define void step(State&), run once per sequencer step
+(PLAYER_TIMED_STEP_SDK in definitions.py); a 1.42 player names nothing else step at namespace
+scope, and one without lifecycle defines none (player_steps).
+
+- 1.43 adds Input::read_stored to the GUI track-control callback.
+
+- 1.44 lets a lifecycle player define void loop(State&, bool start) or void loop(State&), run
+before the first sequenced note of each pass through its pattern and of each transport start
+(resources.patternLoop; the player_loops service; PLAYER_LOOP_SDK in definitions.py); a
+projectState player keep device-wide bytes in user storage (resources.globalState; the
+player_global service); a lifecycle player defining running() keep stepping after
+stock's reset or all-notes-off (resources.runAfterReset); a note player read the detents
+of its page's turns without Shift as wrapping counts that never stop at a control's ends
+(resources.encoderTurns, Controls.turns; PLAYER_TURNS_SDK in definitions.py); a drum kit
+take trackEnvelope, M2 as the synth ADSR page on every voice (TRACK_ENVELOPE_SDK in definitions.py);
+and a projectState player declare its save's room, 1 to 4096 bytes in place of 1024
+(resources.projectStateBytes; PROJECT_STATE_MOST in definitions.py), a collection's players
+together within each track's kept-copy room (check_kept_room), and extra bytes kept beside
+State on each track (resources.stateExtraBytes; STATE_EXTRA_MOST).
+
+- 1.45 understands a grayscale design with its own display headers (machine.json `graphics.grayscale` as
+{"artwork", "include"}) and grayscale artwork on any machine with its own drawn page (resources.display).
+Declaring either needs no newer `sdk`: an SDK before 1.45 refuses the declaration outright, and the
+machine keeps the rules of the SDK it targets. Machines without one build as before.
+
+- 1.46 lets a note player's press read where its note came from (resources.noteSource,
+Controls.note_source; the player_source service; NOTE_SOURCE_SDK in definitions.py) and a
+player move a tone's sound by semitones while the instrument chooses the sound by its pitch
+(resources.tonePitch, Plan.offset; the tone_pitch service; TONE_PITCH_SDK in definitions.py).
+Players that declare neither build as before.
+
+- 1.47 lets a synth, drum kit or sample engine raise the level stock gives its voices after the render
+(resources.outputGainDb, 0 to 30.1 dB; OUTPUT_GAIN_SDK in definitions.py). Machines that declare none
+build as before.

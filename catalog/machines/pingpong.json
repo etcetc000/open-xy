@@ -1,0 +1,21 @@
+{
+  "id": "pingpong",
+  "kind": "effect",
+  "maintainer": "etcetc000",
+  "status": "published",
+  "repository": "https://github.com/etcetc000/open-xy-core-machines",
+  "tag": "v1.14.0",
+  "commit": "46feb2202e00853761062b68d81605c33280bd17",
+  "path": "machines/pingpong",
+  "keywords": [
+    "delay"
+  ],
+  "cpu": {
+    "benchmark": "opxy-effect-callback-v2",
+    "commit": "46feb2202e00853761062b68d81605c33280bd17",
+    "firmware_sha256": "ea21c91bfff3d087eac30474a4536c8bfdb67ea4f0902f59206c43b813b8d737",
+    "runs": 3,
+    "block_percent": 3.28069,
+    "peak_percent": 3.781186
+  }
+}

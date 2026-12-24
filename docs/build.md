@@ -1,5 +1,10 @@
 # Build your own firmware
 
+Compile machine units as freestanding C++17. The native compiler uses the
+GNU dialect. The linker includes requested SDK library units once per build.
+Use [machine modules](api.md#sharing-a-machine-module) for code shared within
+a family. Follow the [one-definition rule](toolchain.md) in every unit.
+
 `sdk.py build` statically links every machine in the collection into exact
 stock OS 1.2.1, using the [firmware ABI](abi-1.2.1.md), and checks the result.
 It runs on Windows x86_64, Apple-silicon macOS and Linux x86_64. To choose among the curated
@@ -19,9 +24,13 @@ python sdk.py toolchain fetch
 
 It downloads the pinned [toolchain](toolchain.md) for this computer, checks it
 and installs it in `local/toolchain`, which every native command uses when
-`--toolchain` and `--compiler` are omitted. If you downloaded the zip from the
-`toolchain-1` release yourself, install it with
+`--toolchain` and `--compiler` are omitted. To install the matching
+[release archive](toolchain.md#release-downloads) from disk, run
 `python sdk.py toolchain fetch --archive <zip>`.
+
+If your macOS or Linux compiler predates the arithmetic runtime, move the old
+`local/toolchain` directory aside first. On macOS, fetch the updated bundle.
+On Linux, use a fresh output directory for the rebuild below.
 
 ### On Linux
 
@@ -90,9 +99,9 @@ your own copy.
 
 Start from [your first machine](first-machine.md); `sdk.py new` needs no
 preview tools. A machine is a folder that can live anywhere, such as its own
-repository. Its `machine.json` names the SDK version it targets (`"sdk": "1.5"`)
+repository. Its `machine.json` names the SDK version it targets (`"sdk": "^2.0"`)
 and, for a sample engine, the stock sampler it forks; the build gives its
-numbers ([identity](api.md#identity), [fields](api.md#registration-boundary)).
+numbers ([identity](rules.md#identity), [fields](rules.md#registration-boundary)).
 Names are saved in presets and never change once published.
 
 Projects save machine numbers, which a build takes from a layout: every package
@@ -109,18 +118,26 @@ Every build command takes the collection:
 
 A build needs at least one machine; the SDK holds none of its own.
 
-All selected machines share 2032 KiB ([memory and limits](api.md#memory-and-limits));
+All selected machines share 2032 KiB ([memory and limits](rules.md#memory-and-limits));
 `compile` shows each machine's share. To make room, list fewer machines in your
 own collection file, or pass `--memory expanded` to `compile` or `build`: the
-builder's experimental 3.8 MiB option (3872 KiB for machines), which takes 1840 KiB
+builder's experimental 3.84 MiB option (3920 KiB for machines), which takes 1888 KiB
 more from the stock application heap and may be unstable under heavy use
 ([capacity](builder.md#capacity-and-machine-numbers)). It is off by default, and a
 build without it is unchanged. The package's `manifest.json` and `layout.json`
 record it as the builder does, so a later build with that `--layout` keeps it
 unless `--memory standard` says otherwise; its OS equals the builder's for the
 same selection, heap voices included (they go to module memory with this option,
-[heap voices](api.md#memory-and-limits)), and `sdk.py profile benchmark` takes its
+[heap voices](rules.md#memory-and-limits)), and `sdk.py profile benchmark` takes its
 profiling packages.
+
+`--memory full` is a second experimental option, for OS 1.2.1 only, and replaces
+`expanded` rather than adding to it. It moves the stock OS to low memory, so the module and
+one heap for samples, the OS and the C library share about 220 MiB on each processor. The
+module takes what it needs and the heap gets the rest
+([full memory](abi-1.2.1.md#full-memory)). It is off by default too, `layout.json` keeps it
+the same way, and `verification.json` lists the heap's address and size (`pool_base`,
+`pool_bytes`).
 
 `python sdk.py compile --machine <folder> --out <out>` then builds the module
 alone, without stock files, and prints each machine's memory use: a quick check
@@ -158,15 +175,15 @@ prints its results as JSON, then the files to install from `<out>/candidate/`.
 | `os.ldr` | `/os.ldr` |
 | `content/op1_factory.json` | `/content/op1_factory.json` |
 | `content/display/<machine>.svg`, one per synth | `/content/display/<machine>.svg` |
-| `content/presets/<machine>/`, one per instrument (not effect): an init preset and the machine's [own](api.md#presets) | `/content/presets/<machine>/` |
-| `content/samples/<machine>/`, for a sample engine shipping [its own samples](api.md#own-samples) | `/content/samples/<machine>/` |
+| `content/presets/<machine>/`, one per instrument (not effect): an init preset and the machine's [own](rules.md#presets) | `/content/presets/<machine>/` |
+| `content/samples/<machine>/`, for a sample engine shipping [its own samples](rules.md#own-samples) | `/content/samples/<machine>/` |
 
 1. Open file transfer as in step 2 and copy the files to the paths above,
    replacing existing files. Keep the device's other content, and never replace
    one of stock's own files other than `os.ldr` and `content/op1_factory.json`:
    stock looks up elements in its own screens and halts at boot when one is
    missing. The build refuses a machine named after stock content
-   ([Registration boundary](api.md#registration-boundary)), so none of its files
+   ([Registration boundary](rules.md#registration-boundary)), so none of its files
    lands on one of stock's.
    `python sdk.py device push <out>/candidate` does this instead:
    it backs up each file it replaces, reads
@@ -183,14 +200,16 @@ prints its results as JSON, then the files to install from `<out>/candidate/`.
    To copy without backups or device readback, pass `--no-backup --no-verify`
    together. This replaces every supplied file and records each write, but
    cannot restore earlier files if interrupted.
-2. Press track 2 for "2. exit".
+2. Once copying finishes, switch the OP-XY off, hold COM while switching it on,
+   release COM at te-boot and press track 3 for "3. dev menu". Writing the OS
+   straight from file transfer can fail, especially once soundpacks are installed.
 3. Press track 5 for "5. write os to boot partition", keeping the OP-XY on power.
    When "firmware written ok!" appears, switch it off and on.
 
 The firmware writer reads `/os.ldr`, not the upgrade directory. The browser
 builder's packages also add each instrument's presets
 (`content/presets/<machine>/`: an init preset and the machine's
-[own](api.md#presets)).
+[own](rules.md#presets)).
 `module.elf` and `module.bin` are development artifacts, not installable
 images. Build commands never write to a device; hardware profiling sends
 explicit diagnostic commands but does not install firmware. To select machines and
@@ -205,9 +224,10 @@ Each of these cost someone a round of installing:
   the OP-XY is running, which a builder install leaves at the device's root,
   not one from another build. Otherwise machines get other numbers, and
   projects saved without a [companion](projects.md) open the wrong machines.
-- **Write the OS from the boot menu.** A plain restart keeps the old OS. If
-  you have left file transfer, hold COM while switching on, then press track 3
-  and track 5, and switch off and on after "firmware written ok!".
+- **Write the OS from a fresh boot menu.** A plain restart keeps the old OS,
+  and writing straight from file transfer can fail once soundpacks are
+  installed. After copying, switch off, hold COM while switching on,
+  then press track 3 and track 5, and switch off and on after "firmware written ok!".
 - **`producer_factory … not registered` is not proof.** The device's log in
   `/logs` shows it at every boot, even when every machine works. A machine
   missing from the menu is what shows the old OS is still running.
@@ -216,7 +236,7 @@ Each of these cost someone a round of installing:
   a build leaves out stay too; the firmware hides them
   ([presets](abi-1.2.1.md#presets)).
 - **Effects get a quiet send.** An effect receives a much quieter signal than
-  a synth's output ([effects](api.md#effects)): one tuned on the host blew out
+  a synth's output ([effects](machines/effect.md#effects)): one tuned on the host blew out
   at a 1 to 2% send on the device. Test effects on the device at low send
   settings.
 - **The stock LFO needs voices or a selected track.** It moves a machine that
@@ -249,7 +269,7 @@ python sdk.py check --native-package <builds>/mine-001 --stock-os <stock-1.2.1>/
 It rebuilds the package independently (`sdk.py verify`) and runs the fixture
 tests that need the package and stock files; missing inputs or skipped tests
 fail. The sample-service fixtures
-need a host C++11 compiler (`--host-cxx`, default `g++`) on PATH. A changed
+need a host C++17 compiler (`--host-cxx`, default `g++`) on PATH. A changed
 source requires a new package, not a manually changed manifest. Public `check`
 ignores inherited fixture variables. A personal build doesn't need this step.
 
@@ -362,7 +382,9 @@ A module is reused only when all of these match:
 - for a module that starts any program, which no trace can follow: the
   contents of every file in the checkout, ignored ones such as
   `local/toolchain` too, and git's view (HEAD's and the index's files, the base
-  tree, git's settings). Only the contents of `docs/` and of the Markdown files
+  tree, git's settings except other branches': every worktree of the
+  repository shares those, so a branch made anywhere would otherwise discard
+  the run). Only the contents of `docs/` and of the Markdown files
   at the root are left out: no program the tests start reads them
   (`tests/test_check_cache.py` guards this), and a module whose Python reads
   one is keyed on it.
@@ -382,3 +404,50 @@ and ran; `--report <file>` (`sdk.py kit --check-report`) writes it as JSON, and
 module and refreshes the records. CI (`CI` set) and `--jobs 1` always run
 every module. Changing a file a program-starting module could read, such as
 any SDK source or test, reruns every such module: most of the suite's time.
+
+### Kept units
+
+With `OPXY_BUILD_CACHE` naming a folder, every firmware C++ unit a build,
+kit or compile compiles is kept there, and a later compile of the same unit
+copies it instead (`tooling/object_cache.py`). Its key is everything that
+decides the unit's files: the reviewed compiler files by contents (a compiler
+that differs from `profiles/toolchains.json` never uses the cache), the
+assembler, the driver's arguments but the output path, the hot functions it
+renames, GCC's environment variables, and the unit as the preprocessor sees it
+(the driver run again with `-E`), which holds every header it includes and
+every macro. Kept per unit: the object, its assembly and its stack-usage
+file. Each entry is written whole, so a stopped build keeps every unit it
+finished. The folder is trimmed as a build ends, at most once an hour: entries unused for 30 days,
+then the least recently used beyond 200,000 entries or 4 GiB
+(`OPXY_BUILD_CACHE_MAX_DAYS`, `_MAX_ENTRIES`, `_MAX_BYTES`).
+
+A unit's key needs no preprocessor run once it is known: each unit also keeps
+its reads, the files its preprocessed text named by contents and the names in
+every folder an include of it could be found in (its `-I` folders, its own
+folder and each read file's folder; the checkout's outside `.git`, `local` and
+`node_modules`). While all of them are unchanged, the recorded key stands, as
+ccache's direct mode works; a changed file, or a new file that could shadow an
+included one, runs the preprocessor again; a package's verification always runs
+it. A unit whose sources changed as the
+preprocessor ran records nothing. The same folder keeps per-machine results of
+a kit export, each under a key of everything it read: a machine's browser
+preview (its module and the contract checks it passed), a grayscale design's
+units (by the machine's files, the SDK, the files outside the machine their compiles read in either look and the native objects they must match), each on-chip loader
+analysis of a link (by every object, assembly file, module and map it reads,
+the profile, the machines and the tooling), and which objects passed the
+truncated-relocation check. So a kit export after a change to one machine
+compiles, previews and analyses only what that change reaches. These records
+are trimmed with the units: entries by bytes as above, the small reads and
+check records by age and count.
+
+The key also holds the source of the code that marks and assembles a unit, so
+a change to it compiles every unit again. A unit whose assembly includes a file
+(`.include`, `.incbin`) is never kept. A package's verification takes a kept
+unit only when an earlier verification proved that entry as it is now; every
+other unit compiles again, and its fresh files must equal its kept entry's, so
+a stale entry fails the build, linked or not (delete the folder and build
+again). Once the whole package compares equal, the entries it found equal are
+marked proven. With the cache on, it prints how many units it compiled again
+and how many proven ones it took. The units only a kit export
+compiles (the larger layout's, grayscale designs', unit sources and the on-chip
+loader's) have no such second compile.

@@ -1,0 +1,32 @@
+{
+  "id": "macroosc",
+  "kind": "synth",
+  "maintainer": "etcetc000",
+  "status": "published",
+  "repository": "https://github.com/etcetc000/open-xy-core-machines",
+  "tag": "v1.14.0",
+  "commit": "46feb2202e00853761062b68d81605c33280bd17",
+  "path": "machines/macroosc",
+  "keywords": [
+    "emulation",
+    "fm",
+    "physical",
+    "vocal"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "46feb2202e00853761062b68d81605c33280bd17",
+    "firmware_sha256": "ea21c91bfff3d087eac30474a4536c8bfdb67ea4f0902f59206c43b813b8d737",
+    "runs": 3,
+    "block_percent": 3.17998,
+    "peak_percent": 4.385443,
+    "midpoint_percent": 1.594568,
+    "combined_percent": 1.591516,
+    "worst_setting": {
+      "control": 0,
+      "label": "Model",
+      "value": 1484962096,
+      "option": "bell"
+    }
+  }
+}

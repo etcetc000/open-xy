@@ -21,7 +21,7 @@ MAX_FILE = 16 * 1024 * 1024
 PROFILE = 'profiles/opxy-1.2.1.json'
 TOOLCHAINS = 'profiles/toolchains.json'
 TOOLCHAIN_HOME = 'local/toolchain'  # where `sdk.py toolchain fetch` installs
-TOOLCHAINS_SHA256 = '318e955c019f31e7ed1c5611ceaf6c476389bea88626bf535dd1cfd705baa468'
+TOOLCHAINS_SHA256 = '9731ace30295d43b845f742c2863ac30320bbc1bdfed368c0903fca4666f6e82'
 # Additional exclusions, not a complete map of critical code. The exact source,
 # module and whole-output pins remain the stronger reference boundary.
 PROTECTED = (
@@ -41,13 +41,16 @@ PROTECTED = (
 PATCH_KINDS = ('heap', 'table', 'limit', 'text', 'hook', 'startup', 'move')
 
 
-def reviewed_protected_edit(patch):
+def reviewed_protected_edit(patch, profile=None):
     """A fixed-byte edit reviewed inside protected code: one of the l2_loader capability's moves of stock's
     debug-log ring (tooling/l2_loader.py RING_SITES, check_profile: each changes only the immediate of
     `R0/R1 = imm32`, from the ring's start to its new home), and only as that capability's build edit."""
+    from .full_memory import place_for
     from .l2_loader import RING_SITES, SERVICE
+    place = place_for(profile) if profile else (lambda a: a)
+    sites = {place(site) for site in RING_SITES}
     return (patch.get('kind') == 'limit' and patch.get('service') == SERVICE and patch.get('build') is True and
-            int(patch['address'], 16) in RING_SITES and patch.get('length') == 8)
+            int(patch['address'], 16) in sites and patch.get('length') == 8)
 
 
 def check_patch_boundaries(profile, count):
@@ -101,9 +104,12 @@ def check_patch_boundaries(profile, count):
         # A data move may change the immediate of exactly the audited sites listed in data_moves.PROTECTED_SITES
         # (data_moves.check_profile verifies that only the immediate changes, by the block's delta).
         from .data_moves import PROTECTED_SITES
-        require(kind in ('hook', 'startup') or reviewed_protected_edit(patch) or
+        from .full_memory import place_for
+        place = place_for(profile)
+        protected = tuple((place(lo), place(lo) + (hi - lo)) for lo, hi in PROTECTED)
+        require(kind in ('hook', 'startup') or reviewed_protected_edit(patch, profile) or
                 (kind == 'move' and start in PROTECTED_SITES and end - start == 8) or
-                not any(start < hi and lo < end for lo, hi in PROTECTED), 'Protected code/data edit')
+                not any(start < hi and lo < end for lo, hi in protected), 'Protected code/data edit')
         positions = set(range(start, end))
         require(not occupied.intersection(positions), 'Overlapping instruction edits')
         occupied.update(positions)
@@ -135,8 +141,12 @@ def child(root, relative):
 
 def reviewed_profile_sha256():
     """The reviewed profile digest. One constant, shared with the browser builder that enforces it too."""
-    match = re.search(r"^export const PROFILE_SHA256 = '([0-9a-f]{64})';$", read(ROOT / 'builder/core.mjs').decode('utf-8'),
-                      re.MULTILINE)
+    # Not a kit input of its own (kit_reuse): the profile it must match is read and recorded, so a reused kit still
+    # stands only while this digest names it.
+    from .kit_reuse import untraced
+    with untraced():
+        text = read(ROOT / 'builder/core.mjs').decode('utf-8')
+    match = re.search(r"^export const PROFILE_SHA256 = '([0-9a-f]{64})';$", text, re.MULTILINE)
     require(match, 'Missing reviewed profile digest')
     return match.group(1)
 

@@ -1,0 +1,11 @@
+[
+  {"name": "EffectStateBytes", "value": 476, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#send-effects", "description": "State bytes without a separate buffer.", "since": "1.2.1"},
+  {"name": "EffectBufferedStateBytes", "value": 472, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#send-effects", "description": "State bytes with a buffer.", "since": "1.2.1"},
+  {"name": "EffectStateAlignment", "value": 4, "confidence": "observed", "provenance": "docs/abi-1.2.1.md#send-effects", "description": "Alignment in bytes.", "since": "1.2.1"},
+  {"name": "EffectBufferBytes", "value": 524288, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#audio-and-sequencer-units", "description": "Maximum buffer bytes per send slot.", "since": "1.2.1"},
+  {"name": "MaxTones", "value": 8, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#note-players", "description": "Tones in one note plan.", "since": "1.2.1"},
+  {"name": "PlayerStateBytes", "value": 2048, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#note-players", "description": "Live state bytes per player.", "since": "1.2.1"},
+  {"name": "ProjectStateBytes", "value": 1024, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#players-project-state", "description": "Default saved bytes per player and project.", "since": "1.2.1"},
+  {"name": "GlobalStateBytes", "value": 2048, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#players-global-state", "description": "Bytes of global player state.", "since": "1.2.1"},
+  {"name": "TrackSavedBytes", "value": 8192, "confidence": "observed", "provenance": "docs/abi-1.2.1.md#project-companions", "description": "Maximum project bytes per track controller.", "since": "1.2.1"}
+]

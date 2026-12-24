@@ -2,10 +2,11 @@ import test from 'node:test';
 import {createGraphicsConfiguration} from '../builder/graphics-configuration.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {machineEntries} from './catalog_entries.mjs';
 import {allocatedOrRefused} from '../tools/browser_link_reference.mjs';
 import {KIT_KEYS, kitChoices, kitGroup, kitHeader, kitKey, kitMix, kitModel, kitSelectedKey, kitWord} from '../builder/core.mjs';
-import {l2Lookup, recoveryLooks, RECOVERABLE_LOOK_OWNERS} from '../builder/core.mjs';
-import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineNews, NEWS_LIMIT, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, bundleSelection, offeredMachines, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, LAYOUT_STEP, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, hookSymbol, machineTitle, machineLabel, audioSections, graphicsKit} from '../builder/core.mjs';
+import {l2Lookup, recoveryLooks, recoverySteps, RECOVERABLE_LOOK_OWNERS} from '../builder/core.mjs';
+import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineNews, NEWS_LIMIT, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, bundleSelection, reservationName, offeredMachines, readObject, linkKit, BOOT_IMAGE_LIMIT, bootImageBytes, moduleBytes, expandedProfile, memoryKit, LAYOUT_STEP, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, hookSymbol, machineTitle, machineLabel, audioSections, graphicsKit} from '../builder/core.mjs';
 
 // Tiny authored ELF fixture, independent of firmware and toolchains: one global per name in
 // `symbol` (a name or a list), all at the start of the same four code bytes, then one undefined
@@ -37,13 +38,47 @@ function elf(symbol = 'entry', imports = []) {
   return bytes;
 }
 function machine(id, engine, page, origin='personal') { return {id, prefix:id, kind:'synth', identity:{engine,page}, origin}; }
-// The experimental larger reservation: 3888 KiB, about 3.8 MiB (profile experimental_memory).
-const EXPANDED_BYTES = 3888 * 1024, FOUR_MIB = 4 * 1024 ** 2;
+// The experimental larger reservation: 3936 KiB, about 3.84 MiB (profile experimental_memory).
+const EXPANDED_BYTES = 3936 * 1024, FOUR_MIB = 4 * 1024 ** 2;
 const profileBytes = readFileSync(new URL('../profiles/opxy-1.2.1.json',import.meta.url));
 function fixture() {
   const object = {...readObject(elf()), name:'a.o',owner:'a'};
   return {version:'0.0.2',profile:JSON.parse(profileBytes),definitions:{},fixed:{a:{engine:34,page:82}},machines:[machine('a',34,82)],objects:[object]};
 }
+
+test('the boot limit counts file bytes, including headers, independently of shared RAM', () => {
+  const standard = fixture(), expanded = fixture(), full = fixture();
+  expanded.profile = expandedProfile(expanded.profile);
+  full.profile.full_memory = {ranges: [], table_end: full.profile.module_base + full.profile.reserved_bytes};
+  for (const kit of [standard, expanded, full]) {
+    const p = kit.profile;
+    const linked = linkKit(kit, ['a']);
+    assert.equal(BOOT_IMAGE_LIMIT, 8 * 1024 * 1024);
+    p.stock_bytes = BOOT_IMAGE_LIMIT - linked.module.length - 16;
+    assert.equal(bootImageBytes(p, linkKit(kit, ['a'])), BOOT_IMAGE_LIMIT);
+    p.stock_bytes++;
+    assert.throws(() => linkKit(kit, ['a']), /exceeds the 8 MiB boot limit.*8388609/);
+    const withFill = {...p, data_moves: [{service: 'test', bytes: 42 * 1024 ** 2}]};
+    assert.equal(bootImageBytes(withFill, {...linked, services: new Set(['test'])}), BOOT_IMAGE_LIMIT + 1 + 16);
+  }
+});
+
+test('shared modules link once for any user and disappear with the last user', () => {
+  const kit = fixture();
+  kit.machines.push(machine('b',35,83), machine('c',36,84));
+  kit.fixed.b = {engine:35,page:83};
+  kit.fixed.c = {engine:36,page:84};
+  kit.objects.push({...readObject(elf('other')), name:'c.o', owner:'c'});
+  kit.objects.push({...readObject(elf('pulse')), name:'sdk/modules/pulse_12345678_0.o',
+    owner:null, moduleUsers:['a','b']});
+  for (const selected of [['a'], ['b'], ['a','b'], ['c']]) {
+    const linked = linkKit(kit, selected);
+    assert.equal(linked.globals.has('pulse'), !selected.includes('c'));
+    const library = linked.segments.filter(s => s.library);
+    assert.equal(library.reduce((n,s) => n+s.size, 0), selected.includes('c') ? 0 : 4);
+    assert.ok(library.every(s => s.owner === null));
+  }
+});
 
 async function capsuleOf(name, owner, symbol, imports = []) {
   const bytes = elf(symbol, imports);
@@ -54,7 +89,7 @@ async function capsuleOf(name, owner, symbol, imports = []) {
 async function siteFixture() {
   const k = fixture();
   Object.assign(k, {format:'opxy-browser-kit/1', profileSource:profileBytes.toString('base64'), notices:'SDK',
-    stockCatalog:'', screenTemplate:readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg', import.meta.url), 'utf8')});
+    stockCatalog:'', screenTemplate:readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg', import.meta.url), 'utf8')});
   k.objects = [await capsuleOf('a/voice.o', 'a', 'entry'), await capsuleOf('sdk/memory.o', null, 'share'),
     await capsuleOf('sdk/startup.o', null, 'start')];
   return k;
@@ -187,7 +222,7 @@ const capsule = (name, bytes, extra = {}) => ({name, owner:null, ...extra, bytes
 test('a kit carries a capability only with what the browser needs for it', async () => {
   const k = fixture();
   Object.assign(k, {format:'opxy-browser-kit/1', profileSource:profileBytes.toString('base64'), notices:'SDK',
-    stockCatalog:'', screenTemplate:readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg', import.meta.url), 'utf8')});
+    stockCatalog:'', screenTemplate:readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg', import.meta.url), 'utf8')});
   const objects = [capsule('a.o', elf(), {owner:'a'})];
   for (const o of objects) o.sha256 = await sha256(Buffer.from(o.bytes, 'base64'));
   k.objects = objects;
@@ -374,23 +409,23 @@ test('an earlier release whose module loads elsewhere recovers stock OS 1.2.1', 
   assert.deepEqual(await recoverFirmware(kit, exact), {stock, selected:null, earlier:true, memory:'standard'});
 });
 
-test('the experimental 3.8 MiB layout moves only the module base and the heap immediates', () => {
+test('the experimental 3.84 MiB layout moves only the module base and the heap immediates', () => {
   const profile = JSON.parse(profileBytes), expanded = expandedProfile(profile);
   assert.equal(offersExpandedMemory(profile), true);
   assert.equal(expanded.reserved_bytes, EXPANDED_BYTES);
-  assert.equal(expanded.module_base, 0x8d104380);  // the same end as the reviewed reservation
+  assert.equal(expanded.module_base, 0x8d0f8380);  // the same end as the reviewed reservation
   assert.equal(expanded.module_base + expanded.reserved_bytes, profile.module_base + profile.reserved_bytes);
   // The same offset within 16 KiB as the standard base (LAYOUT_STEP).
   assert.equal(expanded.module_base % LAYOUT_STEP, profile.module_base % LAYOUT_STEP);
-  assert.equal(moduleBytes(expanded), 3872 * 1024);
+  assert.equal(moduleBytes(expanded), 3920 * 1024);
   for (const [i, edit] of expanded.patches.entries()) {
     const reviewed = profile.patches[i];
     if (edit.kind !== 'heap') { assert.equal(edit, reviewed); continue; }
-    // 20 MiB -> 16592 KiB: the heap ends where the larger module begins.
+    // 20 MiB -> 16544 KiB: the heap ends where the larger module begins.
     assert.deepEqual({...edit, name:undefined, after:undefined}, {...reviewed, name:undefined, after:undefined});
-    assert.equal(edit.after, '01da030100400000');
-    assert.equal(edit.name, 'IN-MEMORY application heap 0x1400000 -> 0x1034000 (3888 KiB module reservation, experimental)');
-    assert.equal(profile.heap_fill_base + 16592 * 1024, expanded.module_base);
+    assert.equal(edit.after, '01da020100800000');
+    assert.equal(edit.name, 'IN-MEMORY application heap 0x1400000 -> 0x1028000 (3936 KiB module reservation, experimental)');
+    assert.equal(profile.heap_fill_base + 16544 * 1024, expanded.module_base);
   }
   assert.deepEqual(profile, JSON.parse(profileBytes));  // the reviewed profile is untouched
   assert.equal(Object.hasOwn(expanded, 'experimental_memory'), false);  // the layout offers no further one
@@ -416,7 +451,7 @@ test('the experimental 3.8 MiB layout moves only the module base and the heap im
     p => { p.experimental_memory.heap_after = '01DA000100000000'; },
     // Sizes are whole 16 KiB steps (LAYOUT_STEP).
     p => { p.experimental_memory.module_base += 0x2000; p.experimental_memory.reserved_bytes -= 0x2000;
-      p.experimental_memory.heap_after = '01da030100600000'; },  // 16592 KiB + 8 KiB, consistent otherwise
+      p.experimental_memory.heap_after = '01da020100a00000'; },  // 16544 KiB + 8 KiB, consistent otherwise
     // A reservation larger than the heap fill would leave no heap at all.
     p => Object.assign(p.experimental_memory, {module_base:p.heap_fill_base - 0x10000,
       reserved_bytes:p.module_base + p.reserved_bytes - p.heap_fill_base + 0x10000})]) {
@@ -476,14 +511,17 @@ test('a larger-memory build loads its module lower, shrinks the heap and restore
   const standardHeap = other.slice();
   for (const at of [48, 64]) standardHeap.set(load(kit.profile.module_base - kit.profile.heap_fill_base), at);
   assert.deepEqual(await recoverFirmware(kit, standardHeap), {stock, selected:null, earlier:true});
-  // An image from the first experimental size, 4 MiB, recovers stock OS 1.2.1 only: neither its module base nor its
-  // heap edits match a layout this kit offers, so its machines are chosen again and the memory choice is left alone.
-  const first = structuredClone(kit.profile), firstHeap = first.heap_fill_bytes - FOUR_MIB;
-  first.experimental_memory = {module_base:first.heap_fill_base + firstHeap, reserved_bytes:FOUR_MIB, heap_after:load(firstHeap).toString('hex')};
-  const firstKit = memoryKit({...kit, profile:first}, true);
-  const old = await patchFirmware(firstKit, linkKit(firstKit, ['a']), stock, {profiling:false});
-  assert.equal(readLdr(old).at(-2).target, first.heap_fill_base + firstHeap);
-  assert.deepEqual(await recoverFirmware(kit, old), {stock, selected:null, earlier:true});
+  // An image from an earlier experimental size, the first one's 4 MiB or the 3888 KiB (3.8 MiB) after it, recovers
+  // stock OS 1.2.1 only: neither its module base nor its heap edits match a layout this kit offers, so its machines are
+  // chosen again and the memory choice is left alone.
+  for (const size of [FOUR_MIB, 3888 * 1024]) {
+    const first = structuredClone(kit.profile), firstHeap = first.heap_fill_bytes - size;
+    first.experimental_memory = {module_base:first.heap_fill_base + firstHeap, reserved_bytes:size, heap_after:load(firstHeap).toString('hex')};
+    const firstKit = memoryKit({...kit, profile:first}, true);
+    const old = await patchFirmware(firstKit, linkKit(firstKit, ['a']), stock, {profiling:false});
+    assert.equal(readLdr(old).at(-2).target, first.heap_fill_base + firstHeap);
+    assert.deepEqual(await recoverFirmware(kit, old), {stock, selected:null, earlier:true});
+  }
   // A module linked for the larger layout never patches into the standard layout.
   await assert.rejects(patchFirmware(kit, linked, stock), /Hook destination outside module/);
   // State that fits only the larger layout is refused by the standard one.
@@ -492,6 +530,14 @@ test('a larger-memory build loads its module lower, shrinks the heap and restore
   assert.throws(() => linkKit(large, ['a']), e => e.capacity === true && /need more than the 2048 KiB available/.test(e.message));
   const big = linkKit(memoryKit(large, true), ['a']);
   assert.ok(big.sizes.allocated > kit.profile.reserved_bytes);
+  // The refusal carries the whole selection's sizes, placed past the limit as the larger layout places them, for the
+  // builder's memory bar: what it needs, the limit, how far over, and each owner's segments.
+  const refused = (() => { try { linkKit(large, ['a']); } catch (error) { return error; } })();
+  assert.deepEqual(refused.sizes, {allocated:big.sizes.allocated, limit:moduleBytes(kit.profile),
+    over:big.sizes.allocated - moduleBytes(kit.profile)});
+  const owned = segments => segments.filter(s => s.owner === 'a').reduce((n, s) => n + s.size, 0);
+  assert.equal(owned(refused.segments), owned(big.segments));
+  assert.ok(owned(refused.segments) >= 3 * 1024 ** 2);
   await assert.rejects(patchFirmware(kit, big, stock), /Module exceeds its profile/);
   assert.equal(readLdr(await patchFirmware(memoryKit(large, true), big, stock)).at(-2).target, module.target);
   // Recovery's search skips selections that cannot fit, here 'b' tried before 'a'.
@@ -507,6 +553,8 @@ test('a larger-memory build loads its module lower, shrinks the heap and restore
   assert.deepEqual(readLayout(kit, layoutOf({memory:'expanded', reserved_bytes:6 * 1024 ** 2})), {machines:{}, selected:null, memoryUnavailable:6 * 1024 ** 2});
   // One from the first experimental size, 4 MiB, is reported as unavailable too.
   assert.deepEqual(readLayout(kit, layoutOf({memory:'expanded', reserved_bytes:FOUR_MIB})), {machines:{}, selected:null, memoryUnavailable:FOUR_MIB});
+  // And one from the 3888 KiB (3.8 MiB) size that followed it.
+  assert.deepEqual(readLayout(kit, layoutOf({memory:'expanded', reserved_bytes:3888 * 1024})), {machines:{}, selected:null, memoryUnavailable:3888 * 1024});
   for (const bad of [{memory:'expanded'}, {reserved_bytes:size}, {memory:'expanded', reserved_bytes:'4'},
     {memory:'expanded', reserved_bytes:5}, {memory:'expanded', reserved_bytes:0}, {memory:'expanded', reserved_bytes:size + 4},
     {memory:'expanded', reserved_bytes:size + 0x2000}])
@@ -518,6 +566,13 @@ test('a larger-memory build loads its module lower, shrinks the heap and restore
   assert.deepEqual(readLayout(plain, {format:'opxy-layout/1', profile:plain.profile.id, machines:{a:{engine:34,page:82}}, memory:'expanded', reserved_bytes:FOUR_MIB}),
     {machines:{a:{engine:34,page:82}}, selected:null, memoryUnavailable:FOUR_MIB});
   assert.throws(() => memoryKit(plain, true), /cannot offer more memory/);
+  // Full-memory layouts are dynamic (no fixed reserved_bytes): matched when offered, unavailable otherwise.
+  const fullKitStub = {...kit, fullMemory:{stock_sha256:kit.profile.stock_sha256}};
+  assert.deepEqual(readLayout(fullKitStub, layoutOf({memory:'full'})),
+    {machines:{}, selected:null, full:true});
+  assert.deepEqual(readLayout(kit, layoutOf({memory:'full'})),
+    {machines:{}, selected:null, memoryUnavailable:'full'});
+  assert.throws(() => readLayout(fullKitStub, layoutOf({memory:'full', reserved_bytes:FOUR_MIB})), /Invalid memory/);
 });
 
 test('heap voices without units built for the larger layout link with standard memory only', async () => {
@@ -566,7 +621,7 @@ test('the larger layout keeps heap voices in module memory, counted there', asyn
   // by its title.
   const huge = {...heavy, layoutObjects:{expanded:[moduleVoices(EXPANDED_BYTES)]}};
   assert.throws(() => linkKit(memoryKit(huge, true), ['a']), e => e.capacity === true && e.heapVoices === undefined &&
-    /need more than the 3888 KiB available: Heavy Pad 3888\.0 KiB, voices included: with the experimental memory, Heavy Pad keeps its voices here rather than in the stock heap$/.test(e.message));
+    /need more than the 3936 KiB available: Heavy Pad 3936\.0 KiB, voices included: with the experimental memory, Heavy Pad keeps its voices here rather than in the stock heap$/.test(e.message));
   // A synth with heap voices and no units built for the layout is still refused.
   assert.throws(() => linkKit(memoryKit(without, true), ['a']), e => e.heapVoices === true);
 });
@@ -660,7 +715,7 @@ test('truncated sections, wrong architectures, merge flags, constructors and COM
 test('exact deterministic section placement and immutable input capsules', () => {
   const k=fixture(), linked=linkKit(k,['a']);
   assert.equal(linked.globals.get('entry'),k.profile.module_base);
-  assert.deepEqual(linked.sizes,{initialized:4,bss:0,allocated:4,available:moduleBytes(k.profile)-4});
+  assert.deepEqual(linked.sizes,{initialized:4,bss:0,allocated:4,available:moduleBytes(k.profile)-4,limit:moduleBytes(k.profile)});
   assert.deepEqual(linkKit(k,['a']).module,linked.module);
 });
 
@@ -850,7 +905,7 @@ test('one selected extension owns Sample Studio, beside a master processor if ch
     {id:'filter', claims:[], master_processor:{state_id:'filter'}}, {id:'observer', claims:[]}]};
   assert.equal(sharedClaim([k.extensions[0], k.extensions[3]]), null);
   assert.equal(sharedClaim([k.extensions[0], k.extensions[1]]), 'sample_studio');
-  assert.equal(sharedClaim([k.extensions[0], k.extensions[2]]), null);   // one handler runs both (master_bus.cpp)
+  assert.equal(sharedClaim([k.extensions[0], k.extensions[2]]), null);   // one handler runs both (MasterBus.cpp)
   assert.equal(claimLabel(k.extensions, 'sample_studio'), 'Sample Studio');
   assert.throws(() => extensionSelection(k, ['studio','other']), /both use Sample Studio\. Choose only one\./);
   assert.deepEqual(extensionSelection(k, ['filter','studio']), ['studio','filter']);
@@ -932,6 +987,17 @@ test('track control and hidden pages use the control service, whose entry points
   k.serviceFallbacks={control:{sdk_control_kept_write:'undefined_fallback'}}; delete k.machines[0].features;
   assert.throws(()=>linkKit(k,['a']),/Invalid service fallback/);
 });
+test("a machine's own import of a service entry point falls back while the selection does not use the service", () => {
+  // A drum kit reading its voice's tone offset with no tone-pitch player selected (tone_voices -> kit_absent),
+  // as the native link's --defsym aliases resolve it.
+  const k=fixture(), o=k.objects[0];
+  k.definitions.kit_absent=k.profile.module_base;
+  o.symbols.push({name:'sdk_tone_voice_offset',section:0,value:0,size:0,binding:1,type:0});
+  o.relocations.push({section:1,offset:0,type:18,symbol:o.symbols.length-1,addend:0});
+  assert.throws(()=>linkKit(k,['a']),/Unresolved import: sdk_tone_voice_offset/);
+  k.serviceFallbacks={tone_voices:{sdk_tone_voice_offset:'kit_absent'}};
+  assert.doesNotThrow(()=>linkKit(k,['a']));
+});
 test('empty, unknown, repeated selections, duplicate globals and memory exhaustion are rejected', () => {
   const k=fixture(); for(const s of [[],['missing'],['a','a']]) assert.throws(()=>linkKit(k,s),/Choose each machine once/);
   k.definitions.entry=42; assert.throws(()=>linkKit(k,['a']),/Duplicate global/); delete k.definitions.entry;
@@ -953,6 +1019,23 @@ test('machine numbering cases shared with tooling.machines', () => {
     if (c.error) { assert.throws(run,new RegExp(c.error),c.name); continue; }
     assert.deepEqual(Object.fromEntries(Object.entries(run()).filter(([id])=>!fixed.has(id))),c.numbers,c.name);
   }
+});
+// A layout saved before the site reserved a number keeps it: the person's projects name that machine by it.
+test('a layout from before a reservation keeps its numbers, and the reserved machine is numbered around them', () => {
+  const k=fixture(), effect=id=>({id, prefix:id, kind:'effect', identity:{effect:null,page:null}, origin:'catalog'});
+  k.machines.push(effect('lint'), effect('glint'));
+  k.reserved=[{machine:reservationName('glint'), numbers:{effect:55,page:225}}];
+  const layout=readLayout(k, {format:'opxy-layout/1', profile:k.profile.id, machines:{lint:{effect:55,page:234}}}).machines;
+  assert.deepEqual(assignNumbers(k,['a','lint'],layout).lint,{effect:55,page:234});
+  const both=assignNumbers(k,['a','lint','glint'],layout);
+  assert.deepEqual(both.lint,{effect:55,page:234});
+  assert.notEqual(both.glint.effect,55);
+  assert.equal(both.glint.page,225);
+  // The next build, from the layout after, gives both the same numbers again.
+  assert.deepEqual(assignNumbers(k,['a','lint','glint'],both),both);
+  // Without that layout the reservation holds as before.
+  assert.deepEqual(assignNumbers(k,['a','lint','glint']).glint,{effect:55,page:225});
+  assert.notEqual(assignNumbers(k,['a','lint']).lint.effect,55);
 });
 test('numbers follow the layout, not the selection order, and unselected machines link as 0', () => {
   const k=fixture(); k.machines.push(machine('b',34,82,'personal'),machine('c',34,82,'personal'));
@@ -1011,10 +1094,65 @@ test('call relocation uses the instruction start and rejects odd or out-of-range
   k.definitions.target++; assert.throws(()=>linkKit(k,['a']),/relative branch/);
   k.definitions.target=1; assert.throws(()=>linkKit(k,['a']),/relative branch/);
 });
+async function roleKit() {
+  const k = fixture();
+  k.format = 'opxy-browser-kit/1';
+  k.profileSource = profileBytes.toString('base64');
+  k.objects = [{name:'a.o', owner:'a', bytes:Buffer.from(elf()).toString('base64'), sha256:await sha256(elf())}];
+  k.stockCatalog = '';
+  k.screenTemplate = readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg', import.meta.url), 'utf8');
+  return k;
+}
+
+test('v2 roles must agree with the sealed implementation and Aux services', async () => {
+  const k = await roleKit();
+  const m = k.machines[0];
+  Object.assign(m, {role:'controller', features:['trackControl','auxTrack'], catalog:''});
+  await openKit(k);
+  for (const change of [{role:'synth'}, {features:['trackControl']}, {role:'player'},
+    {role:'synth', features:['controlNotes']},
+    ...['trackStage', 'audioTransport', 'hidePages'].map(key => ({features:[...m.features, key]})),
+    {presetDefaults:{volume:1000}}, {presets:{}}, {catalog:'instrument'},
+    {role:'synth', features:[], catalog:'instrument', auxPresets:{}}]) {
+    await assert.rejects(openKit({...k, machines:[{...m,...change},...k.machines.slice(1)]}), /role conflicts/);
+  }
+  delete m.role;
+  await openKit(k);
+});
+
+test('each v2 role accepts only its own machine services', async () => {
+  const k = await roleKit();
+  k.fixed = {};
+  const allowed = {
+    synth: ['hidePages', 'synthShift', 'trackStage', 'audioTransport'],
+    drum: ['hidePages', 'padMix', 'playedPad', 'kitControls', 'ampEnvelope', 'trackEnvelope', 'kitTonePitch'],
+    sample: [],
+    effect: ['audioTransport'],
+    player: ['trackInstrument', 'controlUpdates', 'lifecycle', 'saveShift', 'shiftButtons',
+      'projectState', 'patternLoop', 'globalState', 'noteSource', 'tonePitch'],
+    controller: ['trackControl', 'auxTrack', 'controlNotes'],
+  };
+  const common = ['deviceIdentity', 'romFloat'];
+  const names = new Set([...Object.values(allowed).flat(), ...common, 'edit_notes', 'unknown']);
+  for (const [role, services] of Object.entries(allowed)) {
+    const kind = role === 'controller' ? 'synth' : role;
+    const slot = ['player', 'effect'].includes(kind) ? kind : 'engine';
+    const identity = {[slot]:null, page:null};
+    const base = role === 'controller' ? ['trackControl', 'auxTrack'] : [];
+    for (const key of names) {
+      const features = [...new Set([...base, key])];
+      const entry = {...k.machines[0], kind, role, features, identity, catalog:role === 'controller' ? '' : 'listed'};
+      const load = openKit({...k, machines:[entry]});
+      if (services.includes(key) || common.includes(key)) await load;
+      else await assert.rejects(load, /role conflicts/, role + ' accepted ' + key);
+    }
+  }
+});
+
 test('curated profile and object authentication reject modified input', async () => {
   const k=fixture(); k.format='opxy-browser-kit/1'; k.profileSource=profileBytes.toString('base64');
   k.objects=[{name:'a.o',owner:'a',bytes:Buffer.from(elf()).toString('base64'),sha256:await sha256(elf())}];
-  k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg',import.meta.url),'utf8');
+  k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg',import.meta.url),'utf8');
   await openKit(k);
   const template=k.screenTemplate;
   for(const changed of [template.replace('id="values"','id="wrong"'),null,'']) {
@@ -1035,7 +1173,7 @@ test('curated profile and object authentication reject modified input', async ()
 test('a Sample Studio extension carries its artwork, checked by its hash, and is never a master processor', async () => {
   const k=fixture(); k.format='opxy-browser-kit/1'; k.profileSource=profileBytes.toString('base64');
   k.objects=[{name:'a.o',owner:'a',bytes:Buffer.from(elf()).toString('base64'),sha256:await sha256(elf())}];
-  k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg',import.meta.url),'utf8');
+  k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg',import.meta.url),'utf8');
   const artwork=Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>');
   const studio={asset:'sample_studio.svg', artwork:artwork.toString('base64'), sha256:await sha256(artwork)};
   k.extensions=[{id:'studio', name:'Sample Studio', description:'An editor.', origin:'personal', claims:[], actions:[],
@@ -1053,7 +1191,7 @@ test('a Sample Studio extension carries its artwork, checked by its hash, and is
 test('SDK 1.5 machines ask for no numbers and the selection gives them', async () => {
   const k=fixture(); k.format='opxy-browser-kit/1'; k.profileSource=profileBytes.toString('base64');
   k.objects=[{name:'a.o',owner:'a',bytes:Buffer.from(elf()).toString('base64'),sha256:await sha256(elf())}];
-  k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg',import.meta.url),'utf8');
+  k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg',import.meta.url),'utf8');
   // a has fixed numbers yet asks for none; a sample engine names only its base's page.
   k.machines=[{...machine('a',null,null)},{...machine('b',null,null)},
     {id:'d',prefix:'d',kind:'sample',identity:{engine:null,page:7},origin:'personal'},
@@ -1090,7 +1228,7 @@ test('a machine says where it comes from: a catalog release or a personal folder
   // Community machines start unselected; Open-XY's own and the user's start selected.
   assert.deepEqual(['official', 'catalog', 'personal'].map(origin => chosenByDefault({origin})), [true, false, true]);
   const k=fixture(); k.format='opxy-browser-kit/1'; k.profileSource=profileBytes.toString('base64');
-  k.objects=[]; k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg',import.meta.url),'utf8');
+  k.objects=[]; k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg',import.meta.url),'utf8');
   Object.assign(k.machines[0], {origin:'catalog', source}); k.fixed={}; await openKit(k);
   // A machine with fixed numbers (kit.fixed), from wherever it comes, uses exactly those.
   k.fixed={a:{engine:34,page:82}}; await openKit(k);
@@ -1107,7 +1245,7 @@ test('a machine says where it comes from: a catalog release or a personal folder
 });
 test('a kit with a machine named after stock content is refused when it opens', async () => {
   const k=fixture(); k.format='opxy-browser-kit/1'; k.profileSource=profileBytes.toString('base64');
-  k.objects=[]; k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg',import.meta.url),'utf8');
+  k.objects=[]; k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg',import.meta.url),'utf8');
   k.fixed={}; await openKit(k);
   // A kit exported before the profile listed stock's names carries that older profile.
   const older = JSON.parse(profileBytes); delete older.stock_content;
@@ -1118,6 +1256,19 @@ test('a kit with a machine named after stock content is refused when it opens', 
     k.machines[0] = machine(id, 34, 82);
     await assert.rejects(openKit(k), new RegExp(`Machine ${id}: its ID names the OP-XY’s own ${stock}\\. `), id);
   }
+});
+test('Aux controllers have their own filter without changing instrument records', () => {
+  const machines = [
+    {id:'pad', name:'Pad', kind:'synth', features:['hidePages']},
+    {id:'mod', name:'Mod', kind:'synth', features:['trackControl', 'auxTrack']},
+  ];
+  const ids = options => browseMachines(machines, options).map(({m}) => m.id);
+  assert.deepEqual(ids({kind:'controller'}), ['mod']);
+  assert.deepEqual(ids({kind:'synth'}), ['pad']);
+  assert.deepEqual(ids({query:'aux controller cv'}), ['mod']);
+  assert.deepEqual(ids({query:'synth'}), ['pad']);
+  assert.deepEqual(ids({sort:'kind'}), ['pad', 'mod']);
+  assert.equal(machines[1].kind, 'synth');
 });
 test('machines are found by name, author, kind, description and keyword, in a chosen order', () => {
   const by = (maintainer, name = 'x') => ({repository:'https://github.com/' + maintainer + '/' + name, tag:'v1', commit:'a'.repeat(40), maintainer});
@@ -1207,7 +1358,7 @@ test('the CPU-high label follows the reported peak, or the average when no peak 
   for (const m of [{}, {cpu:null}, {cpu:'5'}, {cpu:{block_percent:'9'}}, {cpu:{block_percent:NaN}}]) assert.equal(cpuHigh(m), null, JSON.stringify(m));
   assert.deepEqual(cpuWorstCase({cpu:{block_percent:5, peak_percent:'x'}}), {percent:5, metric:'average'});
   // Derived from every catalog entry's record, so it changes only when a report does.
-  const catalog = JSON.parse(readFileSync(new URL('../catalog/machines.json', import.meta.url), 'utf8')).machines;
+  const catalog = machineEntries();
   for (const entry of catalog.filter(e => e.cpu)) {
     // A kit's worst single sound: its single-voice peak, else its heaviest voice's average;
     // anything else, its peak or else its average.
@@ -1393,7 +1544,7 @@ test("the on-chip loader's kit data is read by own key, so a machine ID like con
   assert.deepEqual(l2Lookup(own, 'constructor').plan, {owner: 'constructor'});
 });
 
-test('with hot code and on-chip L2 both on, the audio code is placed first and the loader finalizes from that link', () => {
+function audioFixture() {
   // The SDK's cold code comes first in the kit's order; machine a's render (its vtable's audio slot) after it.
   // hot_code at 1 puts a's render first (audioSections), in both of the loader's links, and the loader's blob for a
   // names the render where that placed link put it (tooling/native.py l2_loader_step with the placed script).
@@ -1413,6 +1564,23 @@ test('with hot code and on-chip L2 both on, the audio code is placed first and t
     {name: 'a_cold', value: 0, size: 32, binding: 1, type: 2, section: 1}],
   relocations: [{section: 3, offset: 8, type: 18, symbol: 1, addend: 0}]};
   k.objects = [cold, render];
+  return k;
+}
+
+test('recovery considers a hot link even when the placement step left out the move', () => {
+  const kit = audioFixture();
+  kit.extensions = [{id: 'cpu', claims: [], actions: [], linked: false, capabilities: ['hot_code']}];
+  kit.hotCode = {};
+  assert.deepEqual(recoverySteps(kit, ['cpu'], false), [{hot_code: 0}, {hot_code: 1}]);
+  assert.deepEqual(recoverySteps(kit, ['cpu'], true), [{hot_code: 1}]);
+  assert.deepEqual(recoverySteps(kit, [], false), [{}]);
+  assert.deepEqual(recoverySteps(kit, [], true), []);
+  delete kit.hotCode;
+  assert.deepEqual(recoverySteps(kit, ['cpu'], false), [{}]);
+});
+
+test('with hot code and on-chip L2 both on, the audio code is placed first and the loader finalizes from that link', () => {
+  const k = audioFixture();
   k.extensions = [{id: 'cpu', claims: [], actions: [], linked: false, capabilities: ['hot_code', 'l2_loader'],
     settings: {hot_code: {value: 0}, l2_loader: {value: 0}}}];
   k.switches = ['l2_loader'];
@@ -1435,6 +1603,33 @@ test('with hot code and on-chip L2 both on, the audio code is placed first and t
   }
   // Code and data stand where the placed link alone put them; only the records follow.
   assert.deepEqual(both.module.slice(0, 100), placed.module.slice(0, 100));
+});
+
+test('machine capacity includes the moved log ring and aligned Drumline copy before generation', () => {
+  const k = audioFixture();
+  k.extensions = [{id: 'cpu', claims: [], actions: [], linked: false, capabilities: ['hot_code', 'l2_loader']}];
+  k.hotCode = {regions: []};
+  k.switches = ['l2_loader'];
+  k.l2 = {left: {a: 'no plan'}};
+  k.tailClaims = {l2_loader: [[0x8d4bc354, 0x8d4cc354]]};
+  const link = (kit, settings) => linkKit(kit, ['a'], null, ['cpu'], settings);
+  const state = {index: 1, name: '.bss', group: 'bss', type: 8, alignment: 4, size: 0, data: new Uint8Array()};
+  k.objects.push({name: 'state.o', owner: 'a', symbols: [], relocations: [], sections: [state]});
+  const limit = 0x8d4b9340 - k.profile.module_base;
+  state.size = limit - link(k).sizes.allocated;
+  assert.equal(link(k).sizes.available, 0);
+  for (const over of [1, 1928, moduleBytes(k.profile) - limit + 1]) {
+    state.size += over;
+    assert.throws(() => link(k), error => error.capacity && error.sizes.limit === limit &&
+      error.sizes.over === over && error.segments.some(s => s.name === '.bss'));
+    state.size -= over;
+  }
+  state.size += 1928;
+  assert.ok(link(k, {hot_code: 0}).sizes.available > 0);
+  assert.ok(link(k, {l2_loader: 0}).sizes.available > 0);
+  assert.equal(linkKit(k, ['a']).sizes.limit, moduleBytes(k.profile));
+  const expanded = memoryKit(k, true);
+  assert.equal(link(expanded).sizes.limit, 0x8d4b9340 - expanded.profile.module_base);
 });
 
 test("l2_wide at 1 links the kit's wide loader unit in place of its own and records the second range; at 0 nothing changes", () => {
@@ -1498,7 +1693,7 @@ test('a machine is named to people by its title, else its name, and by both titl
   assert.equal(machineLabel({id:'pad', name:'pad'}), 'pad');
   // An error that needs the exact ID names the machine by both.
   const k=fixture(); k.format='opxy-browser-kit/1'; k.profileSource=profileBytes.toString('base64');
-  k.objects=[]; k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg',import.meta.url),'utf8');
+  k.objects=[]; k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg',import.meta.url),'utf8');
   k.machines[0].title = 'Alpha Synth'; k.fixed={a:{engine:35,page:83}};
   await assert.rejects(openKit(k), /^Error: Fixed machine numbers differ: Alpha Synth \(a\)$/);
   // So does a layout conflict; a machine without a title, or one not in the kit, keeps its ID alone.

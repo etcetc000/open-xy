@@ -1,0 +1,31 @@
+{
+  "id": "troupe",
+  "kind": "synth",
+  "maintainer": "Hecedu",
+  "status": "published",
+  "repository": "https://github.com/Hecedu/open-xy-troupe",
+  "tag": "v1.2.0",
+  "commit": "5802362060563a12253f927ec82f268fb489242a",
+  "path": ".",
+  "keywords": [
+    "vocal"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "5802362060563a12253f927ec82f268fb489242a",
+    "firmware_sha256": "eff41ca113068a6cffa2a0df3e5526277414f6359669dbc6f4dddd41fd5a5dba",
+    "runs": 1,
+    "block_percent": 1.722744,
+    "peak_percent": 2.557412,
+    "midpoint_percent": 1.611353,
+    "combined_percent": 1.666285,
+    "worst_setting": {
+      "control": 1,
+      "label": "Voice",
+      "value": 2040109464,
+      "option": "10"
+    },
+    "stage_percent": 0.544747,
+    "stage_peak_percent": 0.90486
+  }
+}

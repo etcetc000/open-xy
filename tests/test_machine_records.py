@@ -1,6 +1,7 @@
-"""Machine records (tooling/records.py, machine_record.hpp, machine_tables.cpp): each machine's
+"""Machine records (tooling/records.py, MachineRecord.hpp, MachineTables.cpp): each machine's
 record holds its rows, and startup copies them into the shared tables, so no object but the
 selection's records object depends on which machines a build holds."""
+from tooling import platform_files
 import copy
 import dataclasses
 import json
@@ -18,6 +19,7 @@ from tooling.machines import record_order
 from test_divide import blackfin_compiler
 from test_sample_services import HOST_CXX
 from machine_fixtures import fixture
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
@@ -53,7 +55,7 @@ def every_row():
             with_audio('probesynth', 'probesynthaudio', 2, 2, reset=True)]
 
 
-# Each table's pointer and count (machine_tables.cpp) and the record member holding a machine's row.
+# Each table's pointer and count (MachineTables.cpp) and the record member holding a machine's row.
 TABLES = (('sample', 'sdk_sample_machines', 'sdk_sample_machine_count'),
           ('controls', 'sdk_synth_controls', 'sdk_synth_control_count'),
           ('lfo', 'sdk_lfo_machines', 'sdk_lfo_machine_count'),
@@ -69,19 +71,19 @@ TABLES = (('sample', 'sdk_sample_machines', 'sdk_sample_machine_count'),
 CHECK = r'''
 #include <cstdio>
 #include <cstring>
-#include "machine_record.hpp"
-#include "sample_machines.hpp"
-#include "synth_controls.hpp"
-#include "lfo.hpp"
-#include "project_companion.hpp"
-#include "track_control.hpp"
-#include "players.hpp"
-#include "drum_machines.hpp"
-#include "drum_model_edit.hpp"
-#include "drum_kit_controls.hpp"
-#include "drum_send.hpp"
-#include "track_stage.hpp"
-#include "audio_owner.hpp"
+#include "MachineRecord.hpp"
+#include "SampleMachines.hpp"
+#include "SynthControls.hpp"
+#include "Lfo.hpp"
+#include "ProjectCompanion.hpp"
+#include "TrackControl.hpp"
+#include "Players.hpp"
+#include "DrumMachines.hpp"
+#include "DrumModelEdit.hpp"
+#include "DrumKitControls.hpp"
+#include "DrumSend.hpp"
+#include "TrackStage.hpp"
+#include "AudioOwner.hpp"
 using namespace opxy;
 using namespace opxy::platform;
 static int failures = 0;
@@ -142,7 +144,7 @@ int main() {
 def records_source(machines):
     """The host's stand-in for machine_records.o (records.assembly): the same symbols."""
     ordered = record_order(machines)
-    return ('#include "machine_record.hpp"\nusing namespace opxy;\nusing opxy::platform::MachineRecord;\nextern "C" {\n' +
+    return ('#include "MachineRecord.hpp"\nusing namespace opxy;\nusing opxy::platform::MachineRecord;\nextern "C" {\n' +
             ''.join(f'extern const MachineRecord {records.symbol(m)} __asm__("{records.symbol(m)}");\n' for m in ordered) +
             'const MachineRecord* const sdk_machine_records[] = {' + ', '.join('&' + records.symbol(m) for m in ordered) +
             '};\n' + f'const u32 sdk_machine_record_count = {len(ordered)};\n'
@@ -154,15 +156,22 @@ def stubs(sources):
     """Every machine symbol the records name (their own objects define them), as host data."""
     # Asm-labelled names, and a padMix kit's method table, which keeps its C name.
     pattern = r'__asm__\("([A-Za-z0-9_]+)"\)|extern const void\* const ([A-Za-z0-9_]+)\[\];'
-    names = sorted({a or b for source in sources for a, b in re.findall(pattern, source)
-                    if not (a or b).endswith('_record') and not (a or b).startswith('sdk_')})
-    return ''.join(f'__asm__(".globl {n}\\n.data\\n.balign 4\\n{n}:\\n.long 0\\n");\n' for n in names) + '''
-#include "synth_controls.hpp"
+    matches = {pair for source in sources for pair in re.findall(pattern, source)}
+    # Let the compiler choose data sections and apply its C prefix only to unlabelled tables.
+    stubs = []
+    for label, table in sorted(matches):
+        name = label or table
+        if name.endswith('_record') or name.startswith('sdk_'):
+            continue
+        if table:
+            stubs.append(f'extern "C" const void* const {table}[] = {{nullptr}};')
+        else:
+            stubs.append(f'extern "C" unsigned int stub_{label} __asm__("{label}");')
+            stubs.append(f'unsigned int stub_{label} = 0;')
+    return '\n'.join(stubs) + '''
+#include "SynthControls.hpp"
 namespace opxy { namespace platform {
-void control_tenths(char* text, u32, const char*) { text[0] = 0; }
-u32 control_ratio(i32, const u32*, u32) { return 0; }
-void control_label(char* text, i32, const char* const*, u32) { text[0] = 0; }
-void control_division(char* text, i32) { text[0] = 0; }
+bool legacyCaption(const LegacyCaption&, i32, char*) { return false; }
 } }
 '''
 
@@ -183,11 +192,11 @@ class RecordTables(unittest.TestCase):
         (folder / 'check.cpp').write_text(CHECK.replace('@TABLES@', tables).replace('@COUNT@', str(len(machines) + 1)),
                                           encoding='utf-8')
         binary = folder / ('check.exe' if os.name == 'nt' else 'check')
-        command = [HOST_CXX, '-std=c++11', '-O1', '-Wall', '-Werror', '-Wno-unused-function',
+        command = [HOST_CXX, PORTABLE_STD, '-O1', '-Wall', '-Werror', '-Wno-unused-function',
                    '-D__builtin_bfin_ssync()=__sync_synchronize()',
-                   '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
+                   '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                    *map(str, sources), str(folder / 'records.cpp'), str(folder / 'stubs.cpp'), str(folder / 'check.cpp'),
-                   str(PLATFORM / 'machine_tables.cpp'), '-o', str(binary)]
+                   str(PLATFORM / 'runtime/MachineTables.cpp'), '-o', str(binary)]
         result = subprocess.run(command, capture_output=True, text=True, **HIDDEN)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         result = subprocess.run([str(binary)], capture_output=True, text=True, **HIDDEN)

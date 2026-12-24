@@ -1,7 +1,8 @@
-"""The late-block counter (sdk/platform/opxy-1.2.1/late_blocks.hpp, docs/profiling.md#late-blocks-while-you-play):
+"""The late-block counter (sdk/platform/opxy-1.2.1/runtime/LateBlocks.hpp, docs/profiling.md#late-blocks-while-you-play):
 its pure counting on the host against a model of the audio task and the DMA; its five hook sites, each a stock
 call the wrapper makes itself; linked only into a hardware-profiling build (never a kit's, the builder's or a
 --profiling off build); and the host's reading of its report."""
+from tooling import platform_files
 import os
 from pathlib import Path
 import re
@@ -14,14 +15,15 @@ from tooling import late_blocks, native
 from tooling.firmware import absolute_target, decode_branch, patch_active
 from tooling.pipeline import ROOT, config
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
 # Site -> (the wrapper the hook enters, the stock function the replaced call reached, which the wrapper calls).
-SITES = {'0x8d4d247e': ('sdk_late_wait', 0x8c03e6f4, 'const u32 kTake = 0x8c03e6f4;'),
-         '0x8d51e5b2': ('sdk_late_cut', 0x8d51cf3c, 'const u32 kCutKill = 0x8d51cf3c;'),
-         '0x8d51e5d2': ('sdk_late_tails', 0x8d51e3fc, 'const u32 kTailKill = 0x8d51e3fc;'),
+SITES = {'0x8d4d247e': ('sdk_late_wait', 0x8c03e6f4, 'OPXY_STOCK_AT(kTake, 8c03e6f4);'),
+         '0x8d51e5b2': ('sdk_late_cut', 0x8d51cf3c, 'OPXY_STOCK_AT(kCutKill, 8d51cf3c);'),
+         '0x8d51e5d2': ('sdk_late_tails', 0x8d51e3fc, 'OPXY_STOCK_AT(kTailKill, 8d51e3fc);'),
          '0x8c0c7b80': ('sdk_late_send', 0x11a00ec0, 'stock_whole<Send, 0x11a00ec0>()'),
-         '0x8d5aee38': ('sdk_late_subscribe', 0x8d5ae858, 'const u32 kSubscribe = 0x8d5ae858;')}
+         '0x8d5aee38': ('sdk_late_subscribe', 0x8d5ae858, 'OPXY_STOCK_AT(kSubscribe, 8d5ae858);')}
 
 
 class Machines(list):
@@ -37,8 +39,8 @@ class Counting(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='late-blocks-') as folder:
             binary = Path(folder) / ('late.exe' if os.name == 'nt' else 'late')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
-                       '-I' + str(PLATFORM), str(ROOT / 'tests/fixtures/late_blocks.cpp'), '-o', str(binary)]
+            command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
+                       *platform_files.FLAGS, str(ROOT / 'tests/fixtures/late_blocks.cpp'), '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60, **hidden)
@@ -52,7 +54,7 @@ class Sites(unittest.TestCase):
         self.assertEqual(profile['services'][native.LATE_BLOCKS], [native.LATE_BLOCKS_USER])
         found = {p['address']: p for p in profile['patches'] if p.get('service') == native.LATE_BLOCKS}
         self.assertEqual(sorted(found), sorted(SITES))
-        source = (PLATFORM / 'late_blocks.cpp').read_text(encoding='utf-8')
+        source = (PLATFORM / 'runtime/LateBlocks.cpp').read_text(encoding='utf-8')
         for address, (symbol, target, constant) in SITES.items():
             with self.subTest(site=address):
                 patch = found[address]
@@ -68,7 +70,7 @@ class Sites(unittest.TestCase):
                 self.assertTrue(patch['file_offset'].startswith('0x'))
 
     def test_the_report_fits_one_frame_and_matches_the_host(self):
-        header = (PLATFORM / 'late_blocks.hpp').read_text(encoding='utf-8')
+        header = (PLATFORM / 'runtime/LateBlocks.hpp').read_text(encoding='utf-8')
         body = re.search(r'struct Counters \{(.*?)\n\};', header, re.S)[1]
         names = re.findall(r'^\s*u32 (\w+);', body, re.M)
         self.assertEqual(tuple(names), late_blocks.NAMES)
@@ -105,11 +107,11 @@ class OnlyInProfilingBuilds(unittest.TestCase):
             self.assertNotIn(native.LATE_BLOCKS_DEFINE, plain[3])
             self.assertIn(native.LATE_BLOCKS_DEFINE, late[3])
             self.assertEqual(plain[1], late[1])
-        text = (PLATFORM / 'output_slack.cpp').read_text(encoding='utf-8')
+        text = (PLATFORM / 'runtime/OutputSlack.cpp').read_text(encoding='utf-8')
         self.assertEqual(text.count('#ifdef OPXY_LATE_BLOCKS'), 2)
 
     def test_build_and_verify_carry_it_in_the_manifest(self):
-        source = (ROOT / 'tooling/native.py').read_text(encoding='utf-8')
+        source = (ROOT / 'tooling/native/package.py').read_text(encoding='utf-8')
         self.assertIn("**({'late_blocks': True} if late else {}),", source)
         self.assertIn("late = manifest.get('late_blocks', False)", source)
         # The browser kit builds its source package without it.
@@ -170,7 +172,7 @@ class HostReading(unittest.TestCase):
                 late_blocks.received(route, report(flags=flags, period=580498, blocks=100))
 
     def test_only_the_dsp_board_appends_counts(self):
-        source = (PLATFORM / 'late_blocks.cpp').read_text(encoding='utf-8')
+        source = (PLATFORM / 'runtime/LateBlocks.cpp').read_text(encoding='utf-8')
         self.assertIn('if (command != kStageReport || byte(kRole) != 0) return;', source)
         # The device command subscribes, reads and unsubscribes through the routed helpers.
         tool = (ROOT / 'tools/benchmark.py').read_text(encoding='utf-8')

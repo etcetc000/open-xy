@@ -1,10 +1,12 @@
 """Track control: the definition resource, the generated table and the reviewed GUI-tick hook."""
+from tooling import platform_files
 import copy
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from platform_fixture import copy_unit
 
 from tooling import native, records
 from tooling.adapters import control_callbacks, generate_control, generate_screen_order, generate_track_controls
@@ -13,6 +15,7 @@ from tooling.formats import ldr, mapped_offset, sha
 from tooling.pipeline import ROOT, config
 from test_sample_services import HOST_CXX
 from machine_fixtures import fixture
+from tooling.language import PORTABLE_STD
 
 
 def with_control(definition, control):
@@ -82,6 +85,34 @@ class TrackControl(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='track-control-') as folder:
             self.assertIn(', false, true}', generate_track_controls(folder, [synth]).read_text(encoding='utf-8'))
         self.assertIn(', false, true}', records.render(synth))
+
+    def test_instrument_screen_is_opt_in_for_each_controller(self):
+        import json
+        from tooling.machines import machine_at
+        from tooling.machines.features import machine_features
+        from v2_fixtures import port
+        manifest = {'kind': 'controller', 'experimental': ['instrumentScreen']}
+        machine = fixture('probesynth')
+        with self.assertRaisesRegex(ValueError, 'instrumentScreen'):
+            machine_features(manifest, (2, 0), machine.definition, False)
+        with self.assertRaisesRegex(ValueError, 'SDK 2'):
+            machine_features(manifest, (1, 46), machine.definition, False)
+        flag = '-DOPXY_INSTRUMENT_SCREEN=1'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            neighbor = port(root, 'probeaux')
+            self.assertNotIn(flag, native.sdk_unit_defines(config(), [neighbor]))
+            path = neighbor.root / 'machine.json'
+            record = json.loads(path.read_bytes())
+            record['experimental'].append('instrumentScreen')
+            path.write_text(json.dumps(record), encoding='utf-8')
+            machine = machine_at(neighbor.root)
+            self.assertIn(flag, native.sdk_unit_defines(config(), [neighbor, machine]))
+            self.assertIn('sdk_control_offer_screen', generate_control(root, machine).read_text())
+            self.assertNotIn('sdk_control_offer_screen', generate_control(root, neighbor).read_text())
+            for kind in ('synth', 'player'):
+                with self.assertRaisesRegex(ValueError, 'instrumentScreen'):
+                    machine_features(dict(record, kind=kind), machine.sdk, machine.definition, False)
 
     def test_only_the_machines_record_names_its_track_control_callbacks(self):
         synth = copy.deepcopy(fixture('probesynth'))
@@ -309,20 +340,20 @@ class TrackControl(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='track-control-') as directory:
             folder = Path(directory)
             # Substitute only the stock-address boundary, as other SDK fixtures do.
-            stock = (platform / 'stock.hpp').read_text(encoding='utf-8')
+            stock = (platform / platform_files.relative('Stock.hpp')).read_text(encoding='utf-8')
             stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                   'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
                 stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                                       'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
-            (folder / 'stock.hpp').write_text(stock, encoding='utf-8')
-            (folder / 'track_control.cpp').write_bytes((platform / 'track_control.cpp').read_bytes())
-            generate_screen_order(folder)
+            (folder / 'Stock.hpp').write_text(stock, encoding='utf-8')
+            (folder / 'TrackControl.cpp').write_bytes((platform / platform_files.relative('TrackControl.cpp')).read_bytes())
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            result = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
-                '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), '-I' + str(platform),
-                str(ROOT / 'tests/fixtures/track_control.cpp'), str(folder / 'screen_order.cpp'), '-o', str(binary)],
+            result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
+                '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
+                '-DOPXY_INSTRUMENT_SCREEN=1', str(ROOT / 'tests/fixtures/track_control.cpp'),
+                str(generate_screen_order(folder, input_overlay=True)), '-o', str(binary)],
                 capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30, **hidden)
@@ -334,19 +365,19 @@ class TrackControl(unittest.TestCase):
         for unit in ('synth_pages', 'aux_tracks'):
             with self.subTest(unit=unit), tempfile.TemporaryDirectory(prefix='page-dispatch-') as directory:
                 folder = Path(directory)
-                stock = (platform / 'stock.hpp').read_text(encoding='utf-8')
+                stock = (platform / platform_files.relative('Stock.hpp')).read_text(encoding='utf-8')
                 stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                       'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
                 for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
                     stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                                           'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
-                (folder / 'stock.hpp').write_text(stock, encoding='utf-8')
-                (folder / (unit + '.cpp')).write_bytes((platform / (unit + '.cpp')).read_bytes())
-                (folder / 'stock_browser.hpp').write_bytes((platform / 'stock_browser.hpp').read_bytes())
+                (folder / 'Stock.hpp').write_text(stock, encoding='utf-8')
+                (folder / (platform_files.cpp_stem(unit) + '.cpp')).write_bytes((platform / platform_files.relative(unit + '.cpp')).read_bytes())
+                copy_unit(folder, 'StockBrowser.hpp')
                 binary = folder / ('test.exe' if os.name == 'nt' else 'test')
                 hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-                result = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
-                    '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), '-I' + str(platform),
+                result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
+                    '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                     str(ROOT / 'tests/fixtures' / (unit + '.cpp')), '-o', str(binary)],
                     capture_output=True, text=True, timeout=120, **hidden)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

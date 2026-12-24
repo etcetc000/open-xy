@@ -1,5 +1,8 @@
 # CPU capabilities
 
+This is a platform internals reference. Machine authors can start with
+[profiling](profiling.md). See [architecture](architecture.md) for ownership.
+
 Build capabilities ([settings extensions](extensions.md#settings-extensions),
 `"build": true` in [`profiles/extensions.json`](../profiles/extensions.json)) that
 cut the stock firmware's audio work, or change how it sheds load. All of them are
@@ -53,7 +56,7 @@ without it has byte for byte ([Off means off](#off-means-off)).
 | `block_trims` | hooks `sdk_track_mix` at `8d511014` and (without profiling) `8d510f04`, `sdk_lfo_pass` at `11a044e6`, `sdk_tape_play` at `8d503878`, `sdk_tape_tail` at `8d50fac4` | `track_hooks`, `floor_hooks` |
 | `output_slack` | hook `sdk_dsp_block_audio` at `8c0c6ffe` (and, once armed, a run-time swap of the audio task's block pointer `11b008cc`) | `dsp_block`, `dsp_block_hooks`, `output_slack`, `output_slack_hooks` |
 | `load_governor` (fixed bytes, no code) | limits `8d51c430`, `8d51c48c`, `8d51c492`, `8d51c49a`, `8d51e4f0`, `8d51e4fe` | none |
-| `fast_helpers` | none: it chooses the source of two units every build links | on, `divide` from `divide_fast.s` and `memory` from `memory_fast.cpp`; off, the plain `divide.s` and `memory.cpp` |
+| `fast_helpers` | none: it chooses the source of two units every build links | on, `divide` from `divide_fast.s` and `memory` from `MemoryFast.cpp`; off, the plain `divide.s` and `memory.cpp` |
 | `pitch_constants` (fixed bytes, no code) | limits `8d5c0a1e`, `8d5c0a2c` (12 bytes each) | none |
 | `hot_code` (with the collection's plan) | none in the profile: on, a step after the build copies the stock code regions of the collection's plan into L1 code memory, moves stock Drumline's synthesis out of it, and links each machine's audio code first ([below](#hot_code)) | none |
 | `l2_loader` | limits at the eight sites that name stock's debug-log ring (`8c0ba0e8`, `8c0ba1b8`, `8c0ba90c`, `8c0ba992`, `8c0ba9a6`, `8c0cdc1a`, `8c0cdc40`, `8d5aed16`; 8 bytes each, the immediate only); hooks `sdk_l2_change_hook` at `8d50e740`, `sdk_l2_note_hook` at `8d57c9ea`; `sdk_l2_tick_hook` at the background service's site `8c0ba4f4`, shared with the audio transport (service `audio_tick`) | `l2_loader`, `l2_loader_hooks`, and the generated records unit |
@@ -94,7 +97,7 @@ checkout with the CPU capabilities taken out of it. `tests/test_off_path_code.py
 builds every fixture collection, with profiling off and on, from this checkout and from a
 copy of it without the capabilities (`tests/off_path_code.py` `without_capabilities`: their
 registry entries, profile services and edits, units, template placeholders and the two
-places `tooling/native.py` names them), and compares the two modules function by
+places `tooling/native/` names them), and compares the two modules function by
 function. `tests/test_off_unless_asked.py` compares the stock edits and units the same way
 without the toolchain. Nothing is stored, so a change elsewhere in the SDK cannot fail them;
 a change to a capability that the copy no longer matches fails, naming the step. By hand:
@@ -127,7 +130,7 @@ effect and voice adapters are generated without their idle pieces, so nothing
 records for the send hook and no voice is ever judged idle.
 
 **The idle cut needs `release_floor`.** Its threshold is the `release_floor` setting's
-(`idle_cut.cpp` asks stock's envelope routine once where a release ends; stock alone
+(`IdleCut.cpp` asks stock's envelope routine once where a release ends; stock alone
 gives no threshold). With `idle` on and `release_floor` off, the threshold is 0 and no
 voice is ever cut: `sdk_idle_render`
 calls stock's chooser and returns, the SDK adapters' cut never fires, and only the idle
@@ -217,7 +220,7 @@ with voices sounding on a device.
 What it changes in stock: the DSP callback's call at `8c0c6ffe` goes to
 `sdk_dsp_block_audio`, the per-block hook, which after about 4 s installs a wrapper
 through the audio task's block-function pointer (`11b008cc`, a run-time write, not a
-profile edit; `output_slack.hpp`). The wrapper runs stock unchanged until a block whose
+profile edit; `OutputSlack.hpp`). The wrapper runs stock unchanged until a block whose
 main and USB-record planes (and, in USB multichannel mode, the USB monitor taps) are
 quiet, below 2^17 in magnitude; arming waits for that block, however long. Then the
 DMA plays that block once more (the one inserted block) and from then on each period
@@ -396,7 +399,7 @@ What it changes: no stock byte. Every native build links two SDK units that
 compiled machine code calls: `memory` (`memset`, `memcpy`: struct initialization
 and copies) and `divide` (`___udivsi3`, `___umodsi3`, `___divsi3`, `___modsi3`:
 GCC's names for integer division and modulo). With it on a build
-compiles them from `sdk/platform/blackfin/memory_fast.cpp` (hand-written: whole
+compiles them from `sdk/platform/blackfin/MemoryFast.cpp` (hand-written: whole
 words when source and destination agree mod 4, half-words when they agree mod 2,
 the byte loop under 16 bytes or when the ranges overlap) and `divide_fast.s`
 (a divisor below 32768 uses the chip's divide steps, DIVS then 16 DIVQ: once when
@@ -450,10 +453,10 @@ block after the module, so the new ranges are zero before any code runs, as stoc
 left the old ones.
 
 SDK code names an address in either block through link-time data symbols
-(`sdk/platform/opxy-1.2.1/stock.hpp`; the firmware profile's `data_symbols`): every
+(`sdk/platform/opxy-1.2.1/runtime/Stock.hpp`; the firmware profile's `data_symbols`): every
 link defines them, at stock's address, or at the moved one in a link with `fast_memory`. So
 the same objects serve both, and the builder places them per selection as `sdk.py build`
-does. Only the deprecated `idle` send hook keeps stock's literal addresses, so a build refuses
+does. Only the deprecated `idle` send hook keeps stock's addresses (their stock symbols), so a build refuses
 `idle` together with `fast_memory`.
 
 Off: every one of the 193 sites keeps stock's bytes, no fill record is added, the data
@@ -493,7 +496,7 @@ the cache gains nothing and pays only that memory.
 
 What it risks, bluntly: any reference to a moved address the audit missed reads or writes
 the old, unused range (the scan found none in stock; SDK source is checked for literal
-addresses in the blocks, a heuristic for the forms its docstring lists); a later stock patch
+addresses and stock symbols in the blocks, a heuristic for the forms its docstring lists); a later stock patch
 site inside a moved instruction conflicts (the profile check refuses overlaps); and the
 static proof of free memory above. A mistake shows only on a device: a wrong mix or a halt.
 
@@ -640,7 +643,7 @@ to the build is said with each:
   its DDR original as the linked image holds it, so whatever reaches it runs stock's bytes, as without the step. The
   build says so on a `WARNING:` line naming the object, and the record lists it (`report.left_out`);
 - nothing outside the moved group names an address inside it but its method slot and jump table, and the module's
-  whole loads of its render (the Drumline page extension's call of stock's render, `drumline.cpp`): each a 64-bit
+  whole loads of its render (the Drumline page extension's call of stock's render, `Drumline.cpp`): each a 64-bit
   immediate load that decoding its module function reaches, pointed at the render's new place. A value that lies
   inside one of the group's instructions, never at a start (stock's decode of the group from its render and jump
   table, following its branches, calls and named addresses), names nothing that can run, in stock or after the
@@ -650,7 +653,7 @@ to the build is said with each:
   (code, operands, data, stored records and fills) reads as a high-half load of that page, nor as a 16-bit load
   that a shift makes into an address of the slot. In a collection offering it, every SDK unit compiles with
   `OPXY_HOT_CODE` (`-DOPXY_HOT_CODE=1`, and `--defsym` for assembly), under which SDK code loads every stock L1
-  address whole (`stock.hpp` `stock_whole`, `Pn = imm32` in assembly; `tests/test_stock_l1_loads.py`,
+  address whole (`Stock.hpp` `stock_whole`, `Pn = imm32` in assembly; `tests/test_stock_l1_loads.py`,
   `tests/test_stock_l1_sources.py`), as stock does, so the scan reads each one exactly. A machine that loads one in
   halves (or holds such a pattern) is refused, named by function and object, and leaves the step out;
 - a refused Drumline move (the two checks above) comes from what the collection's module holds, so the step is left
@@ -748,7 +751,7 @@ from the export's links of that layout. The kit links the loader's units where
 
 The reservation's top: with it on, the moved log ring owns the reservation's top 64 KiB
 (`8d4bc354`..`8d4cc364`), and the module must end below it. The ring is the loader's claim
-on the free tail (`tooling/native.py` `TAIL_CLAIMS`, carried to the builder as `kit.tailClaims`):
+on the free tail (`tooling/native/package.py` `TAIL_CLAIMS`, carried to the builder as `kit.tailClaims`):
 anything another capability places there at run time goes around it, in both builders.
 
 What it does: copies the audio code (and small constant tables) of the machines the
@@ -763,7 +766,7 @@ What it changes in stock:
   whole (`R0 = imm32` or `R1 = imm32`, the 64-bit form) at the eight sites in the table
   above; each edit changes only that immediate. The reservation's zero fill covers the new
   home, so the ring starts zeroed as it did in L2. A module with the capability on must end
-  below the ring's home (`tooling/native.py` `check_module`).
+  below the ring's home (`tooling/native/objects.py` `check_module`).
 - The arena is `08025000`..`08034c00` (64,512 bytes, guards of 780 and 260 bytes against
   the ring's neighbours). Stock's page tables map it cacheable on both the instruction and
   the data side (checked against a stock image: `tooling/l2_loader.py` `check_pages`).
@@ -777,10 +780,10 @@ What it changes in stock:
   two ticks in a row: a change the hook did not see.
 - Benchmark-one's note-on call (`8d57c9ea`) goes through
   `sdk_l2_note_hook`, which writes the loader's state for that case into seven timing
-  records a synth case leaves unused (`l2_loader.cpp` `sdk_l2_note`), then continues to
+  records a synth case leaves unused (`L2Loader.cpp` `sdk_l2_note`), then continues to
   stock's note-on.
 
-How a switch stays safe (`l2_loader.hpp`): a load copies the segments, writes its patches
+How a switch stays safe (`L2Loader.hpp`): a load copies the segments, writes its patches
 and table addresses, flushes every line it wrote (data lines written back and
 invalidated, then instruction lines invalidated, then `SSYNC; CSYNC`), clears the
 Blackfin+ branch predictor (its table keeps predictions by address, so code loaded where
@@ -801,7 +804,7 @@ Off: the eight ring sites and the two hook sites hold stock's bytes, the shared 
 enters the transport's handler alone (or stays stock's), and none of its units or records
 is linked.
 
-What the build does: `tooling/native.py` `l2_loader_step` links the module once with an
+What the build does: `tooling/native/loader.py` `l2_loader_step` links the module once with an
 empty records table, finds each served machine's hot set (`tooling/l2_hot.py`: the
 functions reachable from its vtable's audio slots, as whole input sections), lays out its
 blob (`tooling/l2_loader.py`: DDR segments keeping their address modulo a cache line, the
@@ -888,7 +891,7 @@ write-back, read and write; instruction as stock's L2). Four 8-byte edits of sto
 overlapping). Both boards install the same tables at start-up, so the range is mapped wherever audio runs; nothing is
 copied at boot.
 
-The chip of each board is checked where the loader runs, once, before its first load (`l2_loader.cpp` `wide_check`):
+The chip of each board is checked where the loader runs, once, before its first load (`L2Loader.cpp` `wide_check`):
 the chip's ID code names the BF70x family, both tables hold the entry, and the L2 controller reports banks 2 and 3
 powered, writable and initialised by their own bits in its initialisation status (no boot-wide "L2 initialised" flag
 or ECC-off bit stands in for them). The family ID does not tell a 1 MB part from a 256 KB one; the bank bits do. Only
@@ -914,10 +917,10 @@ repository.**
 ### l2_data
 
 **Experimental, not in the `cpu` extension; needs `l2_loader` and `l2_wide`.** Off unless an extension declares it.
-Send effects' buffers ([`bufferBytes`](api.md#effect-buffers)) in the on-chip L2 that stock neither uses nor maps,
+Send effects' buffers ([`bufferBytes`](machines/effect.md#effect-buffers)) in the on-chip L2 that stock neither uses nor maps,
 placed at run time when a send selects the effect, cached. An effect whose buffer does not fit keeps stock's per-send
 scratch, as without it. No machine names, lists or annotations: every linked effect that declares `bufferBytes` is a
-candidate (the loader unit's generated table, `tooling/native.py` `l2_data_unit`), and an effect needs nothing new.
+candidate (the loader unit's generated table, `tooling/native/units.py` `l2_data_unit`), and an effect needs nothing new.
 Step 1 of the data loader: synth voices and track states stay in DDR. Without it the image is byte for byte the one
 without it (its units, adapters and edits are taken only with it).
 
@@ -939,8 +942,8 @@ Memory: a fixed split of the spare L2 (`08040000`..`080FFFFF`, 768 KB) at `08070
 inside stock's 256 KB and the first 192 KiB of the wide page, `08040000`..`0806FFFF`. No buffer ever goes there. Data
 gets one range of 576 KiB, `08070000`..`080FFFFF`: the rest of the wide page (mapped cached by `l2_wide`, unchanged)
 and the 512 KB the six edits map, placed from the top. Code never goes there. The two placements never read each
-other's records, so a machine's size cannot move the boundary and neither waits for the other (`l2_loader.hpp`
-`data_place`; `tooling/l2_loader.py` `CODE_END`, `l2_data.hpp` `kFloor`).
+other's records, so a machine's size cannot move the boundary and neither waits for the other (`L2Loader.hpp`
+`data_place`; `tooling/l2_loader.py` `CODE_END`, `L2Data.hpp` `kFloor`).
 
 What this costs code, only in a build with `l2_data`: the loader has 255 KiB instead of about 319 KiB (the arena and
 the whole wide page). A scan of the catalog's machines finds random 8-track projects fully in L2 88% of the time,
@@ -951,7 +954,7 @@ sizes add up to 576 KiB, less the alignment their cache phases cost (under 8 KB 
 265 + 256 KiB fit; 265 + 345 KiB and 265 + 396 KiB do not, and the smaller of a pair that does not fit (or the later
 one, if the first's `init` already took its region) stays on stock's scratch, however empty the code range is.
 
-Placement (`l2_loader.hpp` `data_offer`, `l2_data.hpp`): the hook on stock's engine-change function, on the DSP board,
+Placement (`L2Loader.hpp` `data_offer`, `L2Data.hpp`): the hook on stock's engine-change function, on the DSP board,
 offers the send a region for the selected effect before stock stores the number (so before the audio task builds the
 effect), with interrupts masked: bookkeeping only. Offers no init has taken yet are placed again with a new one,
 largest first; a taken region never moves. Each region's start goes at the line phase modulo 8 KB (the data cache:
@@ -993,7 +996,7 @@ the build's table of buffered effects: on the order of a thousand to two thousan
 400 MHz), counted from the loops, not measured. The first version scanned 256 phases per placement (tens of thousands
 of cycles). The one-time board check (`data_check`) runs masked too.
 
-The chip check (`l2_loader.cpp` `data_check`, once per board, masked): the wide range checked usable (`wide_check`),
+The chip check (`L2Loader.cpp` `data_check`, once per board, masked): the wide range checked usable (`wide_check`),
 both data pages present and cached, the L2 controller reporting banks 4-7 powered, writable and initialised, and a
 word written at each bank's start and 8 KB in leaving stock's boot scratch at `08000000` unchanged, and the build's
 records' code ranges ending at or below `08070000` (`data_split_ok`; the tooling also refuses to write an `l2_data`
@@ -1038,7 +1041,7 @@ Each works alone, and the two together, from the same profile: neither edits a s
 other). They share three things, each settled one way:
 - The module's link. With both on, `hot_code`'s placement relinks the module with its placed script first; the
   loader's two links (empty records, then the records last) then use that script, so the blobs name the code where
-  the placed link put it and the second link still leaves code where the first did (`tooling/native.py`
+  the placed link put it and the second link still leaves code where the first did (`tooling/native/loader.py`
   `l2_loader_step`, `script`). The builder does the same: `linkKit` orders the objects as the placed script does
   before both of the loader's links.
 - The reservation's free tail. The loader's moved log ring is its claim there (`TAIL_CLAIMS`), so `hot_code`'s home

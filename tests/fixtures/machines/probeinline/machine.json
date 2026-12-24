@@ -1,0 +1,6 @@
+{
+  "schema": 1,
+  "sdk": "1.5",
+  "kind": "synth",
+  "description": "Test fixture: probesynth whose engine and screen both index one static constexpr table (C++17 inline definitions)."
+}

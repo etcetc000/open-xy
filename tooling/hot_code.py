@@ -49,9 +49,9 @@ it, whatever the register and wherever a low half is (l1_decode.page_high_halves
 read as a low-half immediate load (`Rx = imm16 (Z)`, `(X)` or `Rx.L = imm16`) whose value shifted left by 1 to 31
 lands in the slot (l1_decode.page_low_loads): the compiler builds an address with 13 or more low zero bits from a
 16-bit immediate and a shift, with no high half (0x11a06000 = `R0 = 36099 (Z); R0 <<= 13`). In a build with this
-capability on, SDK code loads every stock L1 address whole (stock.hpp stock_whole, `Pn = imm32` in assembly, under
+capability on, SDK code loads every stock L1 address whole (Stock.hpp stock_whole, `Pn = imm32` in assembly, under
 OPXY_HOT_CODE), as stock does, so an address the module builds in that page is one instruction the scan reads
-exactly (its 64-bit immediate). Such a load of the moved group's render (drumline.cpp, the method slot's entry), as
+exactly (its 64-bit immediate). Such a load of the moved group's render (Drumline.cpp, the method slot's entry), as
 a decoded instruction of a module function (module_load), is pointed at the render's new place. A value that lies
 inside one of the group's instructions, never at a start (group_interior: stock's decode of the group), names nothing
 that can run, in stock or after the move, so it is no reference. Every other reference into the group, and every
@@ -640,7 +640,7 @@ def place(raw, stock_raw, symbols, functions, plan, facts, objects=(), edits=(),
     for at, reg, page in hc.page_high_halves(view, facts.reservation[0], facts.reservation[1], facts.pages):
         raise LeftOut('possible reference into Drumline: the module loads %s.H = %#06x, the high half of the moved '
                 'group\'s L1 page, at %#x (%s), so the address it makes cannot be read. Load a stock L1 address '
-                'whole: stock.hpp stock_whole<Function, address>() in C++, Pn = imm32 in assembly'
+                'whole: Stock.hpp stock_whole<Function, address>() in C++, Pn = imm32 in assembly'
                 % (REGISTERS[reg], page, at, where(at, symbols, functions, objects)))
     # Nor builds a guarded address from a 16-bit immediate and a shift (module docstring): every halfword again.
     for at, reg, value, form in hc.page_low_loads(view, facts.reservation[0], facts.reservation[1], facts.slot):
@@ -648,7 +648,7 @@ def place(raw, stock_raw, symbols, functions, plan, facts, objects=(), edits=(),
         load = '%s.L = %#06x' % (REGISTERS[reg], imm) if form == '.L' else '%s = %#06x %s' % (REGISTERS[reg], imm, form)
         raise LeftOut('possible reference into Drumline: the module loads %s, which shifted left makes %#x inside the '
                 'moved group, at %#x (%s), so the address it makes cannot be read. Load a stock L1 address whole: '
-                'stock.hpp stock_whole<Function, address>() in C++, Pn = imm32 in assembly'
+                'Stock.hpp stock_whole<Function, address>() in C++, Pn = imm32 in assembly'
                 % (load, value, at, where(at, symbols, functions, objects)))
     # Nothing outside the Drumline group names an address inside it but its method slot, jump table and the
     # module's whole loads of its render.
@@ -656,7 +656,7 @@ def place(raw, stock_raw, symbols, functions, plan, facts, objects=(), edits=(),
                          [(facts.l1_code[0], lo_slot), (hi_slot, facts.l1_code[1])] + facts.stock_code + [facts.module])
     allowed = {facts.method_slot} | {facts.jump_table + 4 * i for i in range(count)}
     # And the module's own whole loads of the group's render (the method slot's entry): SDK code's stock_whole of
-    # it (drumline.cpp), each pointed at the render's new place below (module_loads).
+    # it (Drumline.cpp), each pointed at the render's new place below (module_loads).
     interior = group_interior(stock, facts)
     loads = sorted({at for k, at, v in refs if k == 'imm64' and v == facts.method_entry and
                     module_load(view, at, functions, facts.module)})
@@ -1027,13 +1027,49 @@ def applied_edits(view, patch_profile):
                   p['after'] != p['before'] and view.read(int(p['address'], 16), p['length']).hex() == p['after'])
 
 
-def run(linked, stock_raw, elf, plan_path, profile, patch_profile, claims=()):
+def translate_plan(plan, profile, orig_stock, base_stock):
+    """Translate a stock-addressed hot-code plan for the full-memory layout, verifying every
+    region against original stock before re-hashing its moved base bytes."""
+    from . import full_memory
+    place = full_memory.place_for(profile)
+    out = copy.deepcopy(plan)
+    for r in out['regions']:
+        oe, oend = int(r['entry'], 16), int(r['end'], 16)
+        require(hashlib.sha256(orig_stock.read(oe, oend - oe)).hexdigest() == r['stock_sha256'],
+                'hot_code region %#x: stock does not hold the plan\'s bytes' % oe)
+        me = place(oe)
+        mend = me + (oend - oe)
+        r['entry'] = hex(me)
+        r['end'] = hex(mend)
+        if 'subs' in r:
+            r['subs'] = [hex(place(int(s, 16))) for s in r['subs']]
+        for d in r.get('dismissed', ()):
+            for key in ('at', 'value', 'witness'):
+                if key in d:
+                    d[key] = hex(place(int(d[key], 16)))
+        r['stock_sha256'] = hashlib.sha256(base_stock.read(me, mend - me)).hexdigest()
+    for d in out.get('direct_calls', ()):
+        oc, oend = int(d['caller'], 16), int(d['end'], 16)
+        mc = place(oc)
+        d['caller'] = hex(mc)
+        d['end'] = hex(mc + (oend - oc))
+    return out
+
+
+def run(linked, stock_raw, elf, plan_path, profile, patch_profile, claims=(), orig_stock_raw=None):
     """The step: pin the collection's plan to this build, place, verify. Returns (image, record): the record
     holds the pinned plan, the report and the verification, as the package keeps them."""
-    facts = Facts(profile)
-    plan = read_plan(plan_path, profile)
+    fm = profile.get('full_memory')
+    hot_profile = dict(profile, reserved_bytes=fm['pool_base'] - profile['module_base'], table_bytes=0) if fm and 'pool_base' in fm else profile
+    facts = Facts(hot_profile)
+    plan = read_plan(plan_path, hot_profile)
     symbols, functions = elf_symbols(elf), elf_functions(elf)
+    if fm and 'pool_base' in fm:
+        symbols['__extensions_reserved_end'] = fm['pool_base']
     view, stock = hc.View(linked, ldr), hc.View(stock_raw, ldr)
+    if fm:
+        require(orig_stock_raw is not None, 'Full-memory hot_code requires original stock image')
+        plan = translate_plan(plan, hot_profile, hc.View(orig_stock_raw, ldr), stock)
     pinned, pins = pin(plan, view, stock, facts, patch_profile, symbols, functions)
     plan_sha256 = hashlib.sha256(Path(plan_path).read_bytes()).hexdigest()
     objects = map_objects(Path(elf).with_suffix('.map'))

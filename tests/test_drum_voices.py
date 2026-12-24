@@ -1,4 +1,5 @@
 """Exercise the generated drum adapter's parameter transport and voice lifecycle."""
+from tooling import platform_files
 import copy
 import os
 from pathlib import Path
@@ -10,6 +11,7 @@ import unittest
 from tooling.adapters import generate_voice
 from machine_fixtures import fixture
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = '''#pragma once
@@ -24,13 +26,13 @@ extern opxy::i32 fixture_amplitude[opxy::block_frames];
 extern bool negative_output;
 extern unsigned destroyed[257], initialized[257], started[257];
 extern unsigned bench_rendered[12][128], clock_value;
-// Stock's track filter (drum_filter.hpp), as host doubles: M3's on/off and type
+// Stock's track filter (DrumFilter.hpp), as host doubles: M3's on/off and type
 // per track, the voice's filter envelope, and a factory building fake objects.
 opxy::u8 fixture_filter_on[16];
 opxy::u32 fixture_filter_type[16];
 opxy::i32 fixture_filter_envelope[64];
 // The filter doubles: a fake object per pool slot, its method table at +0x8
-// (process) and +0x14 (reset) as stock's (drum_filter.hpp).
+// (process) and +0x14 (reset) as stock's (DrumFilter.hpp).
 struct FakeFilter {
     const void* const* vtable;
     opxy::u32 type, index, track, resets, runs;
@@ -398,7 +400,7 @@ int main() {
 """
 
 
-# The track filter (M3, drum_filter.hpp) on kit voices, against host doubles of stock's
+# The track filter (M3, DrumFilter.hpp) on kit voices, against host doubles of stock's
 # factory and objects: off leaves every sample as before; on, a note's first filtered
 # block builds and resets the object in its voice index's slot, each block runs it
 # between stock's 3-bit shift down and a saturating shift back up, with the track's
@@ -717,16 +719,16 @@ int main() {
 """
 FILTER_STOCK = {
     'reinterpret_cast<const volatile opxy::u8*>(0x11b01dc8)': 'fixture_filter_on',
-    'reinterpret_cast<const volatile opxy::u32*>(0x84042700)': 'fixture_filter_type',
+    'reinterpret_cast<const volatile opxy::u32*>(kStockFilterType.pointer())': 'fixture_filter_type',
     'reinterpret_cast<const volatile opxy::i32*>(0x11903500)': 'fixture_filter_envelope',
-    'reinterpret_cast<opxy::platform::DrumFilterFactory>(0x8d505220)': '&fixture_filter_factory',
+    'reinterpret_cast<opxy::platform::DrumFilterFactory>(kStockFilterFactory.pointer())': '&fixture_filter_factory',
 }
 
 
 
 
 # An engine whose voices play a level the driver sets and that settle when the
-# driver says: the SDK's idle cut (idle_cut.hpp) through the drum adapter.
+# driver says: the SDK's idle cut (IdleCut.hpp) through the drum adapter.
 SETTLE_ENGINE = ENGINE.replace('#include "core.h"', '#include "core.h"\nextern opxy::i32 level[257];\nextern bool calm[257];', 1).replace(
     'inline const char* parameter_name', """inline bool settled(const Voice& v, const Shared&) { return calm[v.owner]; }
 inline const char* parameter_name""", 1).replace(
@@ -855,7 +857,7 @@ inline opxy::u32 edit_parameter(opxy::u32 model, opxy::u32 slot, opxy::u32 value
             native_amplitude = 'reinterpret_cast<const opxy::i32*>(0x11903400)'
             self.assertEqual(generated.count(native_amplitude), 1)
             generated = generated.replace(native_pitch, 'fixture_pitch').replace(native_amplitude, 'fixture_amplitude')
-            # The track filter's stock state and factory (drum_filter.hpp), each read once.
+            # The track filter's stock state and factory (DrumFilter.hpp), each read once.
             for native, double in FILTER_STOCK.items():
                 self.assertEqual(generated.count(native), 1, native)
                 generated = generated.replace(native, double)
@@ -871,8 +873,8 @@ inline opxy::u32 edit_parameter(opxy::u32 model, opxy::u32 slot, opxy::u32 value
                 (folder / name).write_text(content, encoding='utf-8')
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-Wno-unused-function',
-                       *('-I' + str(path) for path in (ROOT / 'sdk/include', ROOT / 'sdk/platform/opxy-1.2.1', folder)),
+            command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-function',
+                       *('-I' + str(path) for path in (ROOT / 'sdk/include', *platform_files.INCLUDES, folder)),
                        str(folder / 'test.cpp'), '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
