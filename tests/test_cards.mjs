@@ -48,6 +48,15 @@ test('a card shows its kind, name, author and description, and its screen opens 
   assert.equal(find(local, e => e.className === 'machine-kind').textContent, 'Effect');
 });
 
+test('stock screens need no preview file and Aux controllers have their own label', () => {
+  const grid = new Element('div');
+  showCards(grid, [{...machine, artwork:false, playable:false}], {document, screens:{clear() {}, render:assert.fail}});
+  assert.equal(find(grid, e => e.tagName === 'button'), undefined);
+  assert.match(text(grid), /Stock screen/);
+  const {article} = machineCard({...machine, kind:'controller', playable:false}, {document});
+  assert.match(text(article), /Aux controller/);
+});
+
 test('a machine the browser cannot play is a screen preview, not a Play button', () => {
   const {article} = machineCard({...machine, kind:'effect', playable:false}, {document, onPreview() {}});
   assert.equal(find(article, e => e.tagName === 'button').attributes['aria-label'], 'Preview the screen of 2op FM');

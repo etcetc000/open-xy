@@ -23,6 +23,22 @@ test('the public showcase contains custom screens and excludes installation data
   assert.equal(showcaseFiles({machines:[{id:'../secret',artwork:'<g/>'}]}).size, 1);
 });
 
+test('the index keeps stock screens and the public role without exposing kit internals', () => {
+  const files = showcaseFiles({machines:[
+    {id:'cv', kind:'synth', features:['auxTrack'], artwork:'<g/>', preview:{}},
+    {id:'fx', kind:'effect', asset:'private'},
+    {id:'canvas', kind:'synth', artwork:'<g/>', fullCanvas:1},
+  ]});
+  const {machines} = JSON.parse(files.get('showcase.json'));
+  assert.equal(machines.length, 3);
+  assert.equal(machines.find(m => m.id === 'cv').playable, false);
+  assert.equal(JSON.parse(files.get('showcase/cv.json')).kind, 'controller');
+  assert.equal(JSON.parse(files.get('showcase/canvas.json')).fullCanvas, 1);
+  assert.equal(machines.find(m => m.id === 'fx').artwork, false);
+  assert.equal(files.has('showcase/fx.json'), false);
+  assert.doesNotMatch(files.get('showcase.json'), /private/);
+});
+
 test('a long description is shortened at a word for its card, so showcase files stay small', () => {
   assert.equal(cardDescription('A machine'),'A machine');
   assert.equal(cardDescription(undefined),undefined);

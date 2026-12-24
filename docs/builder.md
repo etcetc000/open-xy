@@ -358,10 +358,14 @@ same card, sorted by name, six to a page in three columns
 (`machines.html?page=2`), sized so a page fits one laptop screen. On both
 pages, clicking a machine's screen, the spotlight's or a card's, opens that
 machine's player in a dialog. A
-machine the browser can't play (an effect, sample engine or note player) is
+machine without artwork has a text card. An Aux controller, effect, sample engine
+or note player with artwork is
 marked **Screen preview** on its card; its dialog shows the screen alone, with
 the machine's description and **Go to OS builder**, where it can be chosen to
 hear it on the OP–XY.
+
+Drum previews use the 24 kit keys and each key's model and control values.
+A hit continues after key release. Octave and polyphony controls apply to synths.
 
 The landing page's spotlight is the machine's screen, larger than a card's,
 beside the introduction, with its name and author below it. It plays a silent,

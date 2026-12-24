@@ -1,7 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {DEMO_LENGTH, DEMO_SWEEP, DEMO_SWEEPS_AT, OCTAVE_RANGE, createNoteInput, demoState, keyNote, noteName, shiftOctave} from '../builder/machine-player.mjs';
+import {DEMO_LENGTH, DEMO_SWEEP, DEMO_SWEEPS_AT, OCTAVE_RANGE, createNoteInput, kitPads, voiceWords, demoState, keyNote, noteName, shiftOctave} from '../builder/machine-player.mjs';
 import {NoteActivity} from '../sdk/browser/display.mjs';
+
+test('a synth keeps its Shift defaults when an encoder changes', () => {
+  const controls = Array(8).fill(0), shift = Array(8).fill(11);
+  assert.deepEqual(voiceWords(controls, {}), controls);
+  controls[3] = 42;
+  assert.deepEqual(voiceWords(controls, {shift}), [...controls, ...shift]);
+});
+
+test('kit keys select models, retain edits and play through release', () => {
+  const bytes = new Uint8Array(64);
+  const pads = kitPads({memory:bytes, opxy_drum_defaults(key) {
+    bytes.set([key - 53, key, 1, 2, 3, 4, 5, 6, 7], 8);
+    return 8;
+  }, opxy_drum_count:() => 0, opxy_drum_model_name:() => 0}, {models:2});
+  const calls = [];
+  const input = createNoteInput({play:key => calls.push([key, pads.selected.model])},
+    new NoteActivity(), () => {}, {selectPad:pads.select});
+  input.press('a', 53);
+  assert.equal(pads.turn(0, 1), 0x7fffffff);
+  input.press('b', 54);
+  assert.equal(pads.selected.controls[0], 54);
+  input.release('b');
+  input.release('a');
+  assert.deepEqual(calls, [[53,0], [54,1]]);
+  assert.equal(pads.select(53).controls[0], 127);
+});
 
 // Mono notes replace whatever sounds ('on'); polyphonic ones join it ('poly').
 function fixture(playing = true, polyphonic = false) {

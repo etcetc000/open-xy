@@ -31,7 +31,7 @@ class Element {
   reportValidity() { return true; }
 }
 
-test('full memory UI is opt-in, uses a dynamic pool and a fixed boot limit, mutually exclusive with expanded, persists, builds, recovers and restores layouts', async t => {
+test('the installer separates shared RAM from the boot limit and restores memory choices', async t => {
   const html = readFileSync(new URL('../builder/install.html', import.meta.url), 'utf8');
   assert.ok(html.includes('id="full-memory-option"'));
   assert.ok(html.includes('id="full-memory"'));

@@ -18,7 +18,8 @@ const preview = createPreviewDialog({snapshots, fetchPreview});
 // Keep existing shared preview links working after the installer moves.
 if (location.hash.startsWith('#preview/')) location.replace('./install.html' + location.search + location.hash);
 try {
-  const machines = await loadShowcase(import.meta.env.BASE_URL);
+  const machines = (await loadShowcase(import.meta.env.BASE_URL)).filter(m => m.artwork);
+  if (!machines.length) throw new Error('No machine screens');
   const featured = sampleSpotlight(machines);
   showSpotlight($('spotlight'), featured, {screens:spotlightScreens, onPreview:preview.open})
     .then(shown => {

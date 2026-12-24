@@ -1,4 +1,4 @@
-import {decode64, sha256, requireThat} from './core.mjs';
+import {decode64, sha256, requireThat, kitChoices, kitHeader, kitKey, kitMix, kitModel, kitSelectedKey, kitWord} from './core.mjs';
 import {PreviewDisplay, SvgDisplay, NoteActivity, headerSvg} from '../sdk/browser/display.mjs';
 import {pressedShown, shownControls} from '../sdk/browser/controls.mjs';
 import {bindKnob, takesTyping} from '../harness/knobs.mjs';
@@ -10,7 +10,7 @@ import {DEVICE_ENCODERS, STRIP_KEYS, deviceStripsSvg} from './device.mjs';
 // Mono (polyphonic false): one note sounds, the newest held; releasing it returns
 // to the previous held note. Polyphonic: every held note sounds, each ending on
 // its own release, up to the machine's voices (the engine steals the oldest).
-export function createNoteInput(audio, activity, onChange, {polyphonic = false} = {}) {
+export function createNoteInput(audio, activity, onChange, {polyphonic = false, selectPad} = {}) {
   const held = new Map();
   const newest = () => [...held.values()].at(-1);
   const holding = note => [...held.values()].includes(note);
@@ -21,9 +21,10 @@ export function createNoteInput(audio, activity, onChange, {polyphonic = false} 
       if (held.has(source)) return;
       const before = newest(), alreadyHeld = holding(note);
       held.set(source, note);
-      if (!alreadyHeld) activity.noteOn(note);
+      if (!alreadyHeld) { activity.noteOn(note); selectPad?.(note); }
       onChange();
-      if (input.polyphonic) { if (!alreadyHeld) audio.play(note, {exclusive:false}); }
+      if (selectPad) { if (!alreadyHeld) audio.play(note); }
+      else if (input.polyphonic) { if (!alreadyHeld) audio.play(note, {exclusive:false}); }
       else if (before !== note) audio.play(note);
     },
     release(source) {
@@ -32,6 +33,8 @@ export function createNoteInput(audio, activity, onChange, {polyphonic = false} 
       held.delete(source);
       const ended = !holding(note);
       if (ended) activity.noteOff(note);
+      // A kit plays one hit to completion. A release never retriggers the previous pad.
+      if (selectPad) { onChange(); return; }
       if (input.polyphonic) {
         if (ended) audio.release(note);
       } else {
@@ -89,9 +92,31 @@ const FULL = 0x7fffffff;
 const FRAME_MS = 32;
 const ticks = ms => Math.min(100, Math.round(ms * 1024 / 1000));
 
-// A machine's live screen: an <svg> its preview module draws into, under the
-// header that names the four controls shown. draw() advances the machine's
-// animation by `elapsed` ticks and returns the header's titles and values.
+// A synth with Shift controls requires their eight default words on every audio update.
+export const voiceWords = (parameters, preview) => [...parameters, ...(preview.shift ?? [])];
+
+// Each kit key owns a model and eight controls. Keep edits when another key is selected.
+export function kitPads(api, kit) {
+  const keys = new Map();
+  let pad, names;
+  return {
+    select(key) {
+      if (!keys.has(key)) keys.set(key, kitKey(api, kit, key));
+      pad = keys.get(key);
+      names = kitModel(api, kit, pad.model);
+      return pad;
+    },
+    turn(slot, fraction) {
+      pad.controls[slot] = Math.round(fraction * 127);
+      return kitWord(pad.controls[slot]);
+    },
+    get selected() { return pad; },
+    get labels() { return names.labels; },
+    header:shown => kitHeader(names, pad.controls, shown),
+  };
+}
+
+// Each frame updates the machine drawing and the control readout.
 function liveScreen(machine, module, document) {
   const display = new PreviewDisplay(module);
   const renderer = new SvgDisplay(machine.artwork, machine.preview.graphics);
@@ -99,23 +124,32 @@ function liveScreen(machine, module, document) {
   canvas.setAttribute('viewBox', '0 0 480 220');
   canvas.append(header, renderer.root);
   const controls = machine.controls ?? [];
+  const {kit, shift} = machine.preview;
+  const pads = kit && kitPads(display.api, kit);
   let headerText, warned = false;
-  function draw(parameters, shown, elapsed, activity, reducedMotion = false) {
+  function draw(parameters, shown, elapsed, activity, reducedMotion = false, taken = null) {
     // A frame the machine draws wrong (the SDK rejects it) is skipped: the screen
     // holds its last frame and carries on, and the console says so once.
-    try { renderer.apply(display.tick(shownControls(parameters, shown), elapsed, activity.note_on_serial, 0, reducedMotion, activity)); }
+    const line = shown.some(slot => slot >= 4) ? 1 : 0;
+    const pad = pads?.selected;
+    const args = pad ? [pad.model, 0, kitChoices(kit, pad.model, pad.choke), null, kitMix(kit), line,
+      null, null, null, kitSelectedKey(kit, pad.key)] : [0, 0, [0,0,0,0], null, {pan:0, level:0}, 0,
+      shift ? {held:0, line, values:shift} : null, null, null, 0];
+    try { renderer.apply(display.tick(shownControls(parameters, shown), elapsed, activity.note_on_serial, 0,
+      reducedMotion, activity, ...args, taken?.snapshot ?? null, taken?.levels ?? null)); }
     catch (error) {
       if (!warned) console.warn(machine.name + ' drew a frame that was skipped.', error);
       warned = true;
     }
-    const titles = shown.map(slot => (controls[slot] ?? '').toLowerCase());
-    const values = shown.map((slot, i) => renderer.header[i] || String(Math.round(parameters[slot] / FULL * 100)));
+    const [titles, defaults] = pads ? pads.header(shown)
+      : [shown.map(slot => (controls[slot] ?? '').toLowerCase()), shown.map(slot => String(Math.round(parameters[slot] / FULL * 100)))];
+    const values = defaults.map((value, i) => renderer.header[i] || value);
     // The header is rebuilt only when a title or value changed, not on every frame.
-    const text = headerSvg(titles, values);
+    const text = machine.fullCanvas === 1 ? '' : headerSvg(titles, values);
     if (text !== headerText) header.innerHTML = headerText = text;
     return {titles, values};
   }
-  return {canvas, draw};
+  return {canvas, draw, display, pads};
 }
 
 // The landing page's demo: a looped, silent performance that shows off a
@@ -162,7 +196,7 @@ export function startMachineDemo(machine, host, {document = globalThis.document}
   let handle, stopped = false, observer;
   const stop = () => { stopped = true; win.cancelAnimationFrame(handle); observer?.disconnect(); };
   const ready = (async () => {
-    if (!isPlayable(machine) || win.matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+    if (!isPlayable(machine) || machine.preview.kit || win.matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
     const module = await compiled(machine.preview);
     if (stopped) return false;
     const {canvas, draw} = liveScreen(machine, module, document);
@@ -303,9 +337,11 @@ export function createMachinePlayer({root, headingId, onClose, Audition, snapsho
     try {
       const module = await compiled(machine.preview);
       if (ticket !== revision) return;
-      const {canvas, draw} = liveScreen(machine, module, document);
+      const {canvas, draw, display, pads} = liveScreen(machine, module, document);
       canvas.setAttribute('role','img'); canvas.setAttribute('aria-label',machine.name + ' live machine screen');
-      const parameters = Object.assign(Array(8).fill(0), machine.preview.defaults);
+      const parameters = pads ? pads.select(DEVICE_LOWEST).controls.map(kitWord)
+        : Object.assign(Array(8).fill(0), machine.preview.defaults);
+      const words = () => voiceWords(parameters, machine.preview);
       // Each encoder turns the control its position shows; a press moves it to
       // another (pressedShown), as on the device.
       const positions = machine.positions ?? machine.controls.map((_,i) => i % 4), pages = machine.pages ?? false;
@@ -323,17 +359,41 @@ export function createMachinePlayer({root, headingId, onClose, Audition, snapsho
         readout.replaceChildren(...(active === undefined ? [] :
           [node(document,'span',header.titles[active],'readout-name'),node(document,'span',header.values[active],'readout-value')]));
       };
-      const frame = (elapsed = 0) => { header = draw(parameters,shown,elapsed,activity,reduced.matches); paintReadout(); };
+      // Keep one worklet request in flight. A closed dialog discards late replies.
+      let waiting = false, pending = 0;
+      function paint(taken) {
+        if (ticket !== revision) return;
+        header = draw(parameters, shown, pending, activity, reduced.matches, taken);
+        pending = 0;
+        paintReadout();
+      }
+      function frame(elapsed = 0) {
+        pending = Math.min(8192, pending + elapsed);
+        if (waiting || ticket !== revision) return;
+        if (!display.audioWords && !display.outputLevels) return paint(null);
+        waiting = true;
+        audio.takeAudio(display.audioResetRequested(), display.audioResetTarget() || 1).then(paint)
+          .catch(error => { if (ticket === revision) status.textContent = error.message; })
+          .finally(() => { waiting = false; });
+      }
       const touch = position => { if (active !== position) { active = position; paintReadout(); } };
       const paintKeys = () => {
         for (const {element,semitone} of keys) element.dataset.down = String(input.isDown(deviceNote(semitone,octave)));
       };
-      const audio = new Audition(module,parameters,(_playing,error) => {
+      const audio = new Audition(module,words(),(_playing,error) => {
         if (ticket !== revision) return;
         status.textContent = error ? 'Audio unavailable: ' + error : '';
       });
       const input = createNoteInput(audio,activity,() => { paintKeys(); frame(); },
-        {polyphonic:polyphony.getAttribute('aria-pressed') === 'true'});
+        {polyphonic:!pads && polyphony.getAttribute('aria-pressed') === 'true', selectPad:pads && (key => {
+          const pad = pads.select(key);
+          parameters.splice(0, 8, ...pad.controls.map(kitWord));
+          audio.setModel(pad.model);
+          audio.setParameters(words());
+          shown.forEach((_, position) => paintEncoder(position));
+        })});
+      if (pads) audio.setModel(pads.selected.model);
+      polyphony.hidden = Boolean(pads);
       const listen = (target,type,handler) => {
         target.addEventListener(type,handler);
         removers.push(() => target.removeEventListener(type,handler));
@@ -357,7 +417,7 @@ export function createMachinePlayer({root, headingId, onClose, Audition, snapsho
         const slot = shown[position], value = parameters[slot] / FULL, percent = Math.round(value * 100);
         const {x,y} = DEVICE_ENCODERS[position], encoder = encoders[position];
         range.value = String(value);
-        encoder.setAttribute('aria-label',(machine.controls[slot] ?? '') + ' (encoder ' + (position + 1) + ')');
+        encoder.setAttribute('aria-label',((pads?.labels ?? machine.controls)[slot] ?? '') + ' (encoder ' + (position + 1) + ')');
         encoder.setAttribute('aria-valuenow',String(percent)); encoder.setAttribute('aria-valuetext',percent + '%');
         marks[position].setAttribute('transform',`rotate(${-135 + 270 * value} ${x} ${y})`);
       };
@@ -375,8 +435,8 @@ export function createMachinePlayer({root, headingId, onClose, Audition, snapsho
         ranges[position] = range;
         listen(range,'input',() => {
           active = position;
-          parameters[shown[position]] = Math.round(Number(range.value) * FULL);
-          paintEncoder(position); audio.setParameters(parameters); frame();
+          parameters[shown[position]] = pads ? pads.turn(shown[position], Number(range.value)) : Math.round(Number(range.value) * FULL);
+          paintEncoder(position); audio.setParameters(words()); frame();
         });
         arm(encoder,{'data-live':'',role:'slider',tabindex:'0','aria-valuemin':'0','aria-valuemax':'100','aria-orientation':'vertical'});
         // paintEncoder's label, value and mark go with it.
@@ -408,11 +468,12 @@ export function createMachinePlayer({root, headingId, onClose, Audition, snapsho
         }
         rangeFull.textContent = noteName(deviceNote(0,octave)) + '–' + noteName(deviceNote(23,octave));
         rangeNarrow.textContent = noteName(deviceNote(0,octave)) + '–' + noteName(deviceNote(STRIP_KEYS - 1,octave));
-        octaveDown.disabled = octave === OCTAVE_RANGE[0];
-        octaveUp.disabled = octave === OCTAVE_RANGE[1];
+        octaveDown.disabled = Boolean(pads) || octave === OCTAVE_RANGE[0];
+        octaveUp.disabled = Boolean(pads) || octave === OCTAVE_RANGE[1];
       };
       // Held notes keep sounding until released; new presses use the new octave.
       const shift = step => {
+        if (pads) return;
         const focused = document.activeElement;
         octave = shiftOctave(octave,step); labelKeys(); frame();
         // A button that turns itself off at the end of the range hands focus to the other one.
@@ -462,7 +523,7 @@ export function createMachinePlayer({root, headingId, onClose, Audition, snapsho
       listen(stop,'click',() => input.stop());
       listen(volume,'input',() => audio.setVolume(Number(volume.value) / 100));
       audio.setVolume(Number(volume.value) / 100);
-      audio.setParameters(parameters);
+      audio.setParameters(words());
       screen.replaceChildren(canvas); toolbar.hidden = false; hint.hidden = false;
       frame();
       const animate = time => {

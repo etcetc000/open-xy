@@ -1,6 +1,6 @@
 // The machine card the landing page and the All machines page share: its screen,
 // which opens the machine's preview, then its kind, name, author and description.
-const KINDS = {synth:'Synthesizer', drum:'Drum machine', sample:'Sample engine', effect:'Effect', player:'Player'};
+const KINDS = {synth:'Synthesizer', drum:'Drum machine', sample:'Sample engine', effect:'Effect', player:'Player', controller:'Aux controller'};
 
 export const node = (document, tag, text, className) => {
   const element = document.createElement(tag);
@@ -26,9 +26,11 @@ export function screenButton(machine, {onPreview, document = globalThis.document
 // A card: its screen button, then its kind (marked when only its screen can be
 // previewed), name, author and description.
 export function machineCard(machine, {onPreview, document = globalThis.document}) {
-  const screenOnly = machine.playable === false;
+  const screenOnly = machine.artwork !== false && machine.playable === false;
   const article = node(document, 'article', undefined, 'machine-card');
-  const {play, screen} = screenButton(machine, {onPreview, document});
+  const {play, screen} = machine.artwork === false
+    ? {play:node(document, 'div', 'Stock screen', 'machine-screen screen-placeholder')}
+    : screenButton(machine, {onPreview, document});
   const kind = KINDS[machine.kind] ?? 'Machine';
   article.append(play, node(document, 'span', screenOnly ? kind + ' · Screen preview' : kind, 'machine-kind'), node(document, 'h3', machine.name));
   const source = sourceLink(machine, 'machine-source', document);
@@ -43,7 +45,7 @@ export function showCards(grid, machines, {screens, onPreview, document = global
   screens.clear();
   grid.replaceChildren(...machines.map(machine => {
     const {article, screen} = machineCard(machine, {onPreview, document});
-    screens.render(machine, screen);
+    if (screen) screens.render(machine, screen);
     return article;
   }));
 }

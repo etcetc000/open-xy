@@ -1,3 +1,5 @@
+import {browseKind} from './core.mjs';
+
 // A card's description, at most this many characters. The installer keeps the
 // full text; the cap keeps every showcase file within the host's asset limit.
 export const DESCRIPTION_LIMIT = 400;
@@ -13,7 +15,8 @@ export function cardDescription(text) {
 export function showcaseFromCollection(collection) {
   return {
     machines:(collection.machines ?? []).filter(machine => machine.artwork).map(machine => ({
-      id:machine.id, name:machine.name, description:cardDescription(machine.description), kind:machine.kind,
+      id:machine.id, name:machine.name, description:cardDescription(machine.description), kind:browseKind(machine),
+      ...(machine.fullCanvas === 1 ? {fullCanvas:1} : {}),
       artwork:machine.artwork, controls:machine.controls, positions:machine.positions, pages:machine.pages, preview:machine.preview,
       source:machine.source,
     })),
@@ -21,19 +24,24 @@ export function showcaseFromCollection(collection) {
 }
 
 // A machine the browser can play: a synth or drum with a preview module.
-export const isPlayable = machine => Boolean(machine.preview && ['synth','drum'].includes(machine.kind));
+export const isPlayable = machine => Boolean(machine.preview && ['synth','drum'].includes(browseKind(machine)));
 
 export function showcaseFiles(collection) {
   const {machines} = showcaseFromCollection(collection);
   // showcase.json lists every machine without its heavy browser module; a page
   // fetches showcase/<id>.json only for the machines it shows. Every allowed
   // URL is derived from a valid machine ID.
-  const eligible = machines.filter(machine => /^[a-z][a-z0-9_]{0,31}$/.test(machine.id));
+  const valid = machine => /^[a-z][a-z0-9_]{0,31}$/.test(machine.id);
+  const eligible = machines.filter(valid);
+  const stock = (collection.machines ?? []).filter(m => !m.artwork && valid(m)).map(m => ({
+    id:m.id, name:m.name, kind:browseKind(m), description:cardDescription(m.description),
+    source:m.source, artwork:false, playable:false,
+  }));
   return new Map([
     ['showcase.json', JSON.stringify({machines:eligible.map(machine => {
       const {id,name,description,kind,source} = machine;
       return {id,name,description,kind,source,artwork:true,playable:isPlayable(machine)};
-    })})],
+    }).concat(stock)})],
     ...eligible.map(machine => ['showcase/' + machine.id + '.json', JSON.stringify(machine)]),
   ]);
 }
