@@ -1,6 +1,7 @@
 import {createGraphicsConfiguration} from './graphics-configuration.mjs';
 import {createSnapshotService} from './machine-snapshots.mjs';
 import {createGraphicsDialog} from './graphics-dialog.mjs';
+import {createBrowseControls} from './browse-controls.mjs';
 import * as Core from './core.mjs';
 import * as Wizard from './wizard.mjs';
 import * as Retained from '../sdk/browser/display.mjs';
@@ -808,83 +809,19 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       } catch (error) { if (ticket === previewRevision) $('art-caption').textContent = 'Display preview unavailable: ' + error.message; }
     }
   }
-  // The browsing controls, matched to `browsing`.
+  // The browsing controls (browse-controls.mjs), matched to `browsing`; favorites are the installer's own.
+  const browseControls = createBrowseControls({search: $('machine-search'), sort: $('machine-sort'), kinds: $('kind-filters'),
+    keywords: $('keyword-filters')}, browsing, {document, lines: 3, onChange: () => renderMachines()});
   function syncBrowsing() {
-    $('machine-search').value = browsing.query;
-    $('machine-sort').value = browsing.sort;
-    document.querySelectorAll('[data-filter]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.filter === browsing.kind)));
     $('favorites-filter').setAttribute('aria-pressed', String(browsing.favoritesOnly));
-    for (const chip of $('keyword-filters').querySelectorAll('.keyword-filter')) chip.setAttribute('aria-pressed', String(browsing.keywords.includes(chip.dataset.keyword)));
-    fitKeywords();
+    browseControls.sync();
   }
-  // Keyword filters take at most three lines, still in alphabetical order: the least used
-  // (core.keywordsByUse) give way first, a keyword in use as a filter always shows, and
-  // "+N more" shows the rest. Fitted again when the row's width changes, including when the
-  // Machines step first appears (a hidden row has no width to measure).
-  const KEYWORD_LINES = 3;
-  let keywordsExpanded = false, keywordsWidth = 0;
-  function fitKeywords() {
-    const row = $('keyword-filters'), more = row.querySelector?.('.keyword-more');
-    if (!more) return;
-    const chips = [...row.querySelectorAll('.keyword-filter')];
-    chips.forEach(chip => chip.hidden = false);
-    more.hidden = true;
-    keywordsWidth = row.clientWidth;
-    if (!keywordsWidth || !chips.length) return;
-    const gap = parseFloat(getComputedStyle(row).rowGap) || 0;
-    const limit = KEYWORD_LINES * chips[0].offsetHeight + (KEYWORD_LINES - 1) * gap + 1;
-    if (row.offsetHeight <= limit) return;
-    // Least used first, keeping the ones filtering the list.
-    const giving = core.keywordsByUse(kit.machines).map(k => k.keyword).reverse()
-      .filter(keyword => !browsing.keywords.includes(keyword));
-    const hidden = [];
-    more.hidden = false;
-    const label = () => {
-      more.textContent = keywordsExpanded ? 'Fewer' : '+' + hidden.length + ' more';
-      more.setAttribute('aria-expanded', String(keywordsExpanded));
-      more.setAttribute('aria-label', keywordsExpanded ? 'Show fewer keywords' : 'Show ' + hidden.length + ' more keywords');
-    };
-    label();
-    for (const keyword of giving) {
-      if (row.offsetHeight <= limit && hidden.length) break;
-      chips.find(chip => chip.dataset.keyword === keyword).hidden = true;
-      hidden.push(keyword);
-      label();
-    }
-    if (keywordsExpanded) { chips.forEach(chip => chip.hidden = false); label(); }
-  }
-  if (typeof ResizeObserver === 'function') new ResizeObserver(() => {
-    if ($('keyword-filters').clientWidth !== keywordsWidth) fitKeywords();
-  }).observe($('keyword-filters'));
   function clearBrowsing() {
-    Object.assign(browsing, {query: '', kind: 'all', keywords: [], favoritesOnly: false, sources: []});
-    rememberGallery(); syncBrowsing(); renderMachines();
+    Object.assign(browsing, {favoritesOnly: false, sources: []});
+    browseControls.clear(); rememberGallery(); syncBrowsing(); renderMachines();
   }
-  // Kinds and keywords this kit has: the others are not offered as filters.
-  function renderBrowsing() {
-    const kinds = new Set([...kit.machines, ...Bundles.lockedMachines(siteBundles, unlockedBundles)].map(core.browseKind));
-    document.querySelectorAll('[data-filter]').forEach(b =>
-      b.hidden = b.dataset.filter !== 'all' && !kinds.has(b.dataset.filter));
-    if (!kinds.has(browsing.kind)) browsing.kind = 'all';
-    const counts = new Map(core.MACHINE_KEYWORDS.map(keyword => [keyword, kit.machines.filter(m => m.keywords?.includes(keyword)).length]));
-    const offered = core.MACHINE_KEYWORDS.filter(keyword => counts.get(keyword));
-    browsing.keywords = browsing.keywords.filter(keyword => offered.includes(keyword));
-    $('keyword-filters').hidden = !offered.length;
-    $('keyword-filters').replaceChildren(...offered.map(keyword => {
-      const chip = node('button', keyword, 'keyword-filter'); chip.type = 'button'; chip.dataset.keyword = keyword;
-      const count = node('span', String(counts.get(keyword)), 'keyword-count'); count.setAttribute('aria-hidden', 'true');
-      chip.append(count); chip.setAttribute('aria-label', keyword + ', ' + counts.get(keyword) + (counts.get(keyword) === 1 ? ' machine' : ' machines'));
-      chip.onclick = () => {
-        browsing.keywords = browsing.keywords.includes(keyword) ? browsing.keywords.filter(t => t !== keyword) : [...browsing.keywords, keyword];
-        syncBrowsing(); renderMachines();
-      };
-      return chip;
-    }));
-    const more = node('button', undefined, 'keyword-more'); more.type = 'button'; more.hidden = true;
-    more.onclick = () => { keywordsExpanded = !keywordsExpanded; fitKeywords(); more.focus(); };
-    $('keyword-filters').append(more);
-    syncBrowsing();
-  }
+  // Kinds and keywords this kit has: the others are not offered as filters. Locked machines have a kind alone.
+  const renderBrowsing = () => browseControls.offer(kit.machines, [...kit.machines, ...Bundles.lockedMachines(siteBundles, unlockedBundles)]);
   // The machines as a gallery: a section per source (Core, each site bundle, Community, then your own), each a grid
   // of cards, its heading folding it away. Clicking a card shows it in the side panel; only its check box, or the panel's button, selects it.
   // Cards are cheap to make; their screen previews render one at a time as they scroll into view.
@@ -1201,7 +1138,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       (browsing.kind === 'all' || browsing.kind === core.browseKind(m)) && showsSource('bundle:' + m.bundle.id) &&
       words.every(word => [m.title ?? '', m.name, m.description, KIND_TITLES[core.browseKind(m)], m.bundle.listing.title, Bundles.bundleTag(m.bundle)]
         .join('\n').toLocaleLowerCase().includes(word)));
-    const filtered = Boolean(words.length || browsing.kind !== 'all' || browsing.keywords.length || browsing.favoritesOnly || shownSources.length);
+    const filtered = browseControls.filtering() || browsing.favoritesOnly || shownSources.length > 0;
     const hiddenSelected = selected.filter(id => !rows.some(({m}) => m.id === id)).length;
     $('browse-result').textContent = !filtered ? '' : rows.length + locked.length + ' of ' +
       plural(kit.machines.length + everyLocked.length, 'machine') + (hiddenSelected ? ' · ' + hiddenSelected + ' selected not shown' : '');
@@ -1212,11 +1149,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         closed.length || unlockedBundles.includes(sourceBundle(source)))
       .map(([source, own, closed]) => machineSection(source, own, closed));
     if (!rows.length && !locked.length) {
-      const empty = node('p', browsing.favoritesOnly && !favorites.size ? 'No favorites yet. Star a machine to keep it here.'
-        : 'No machines match.', 'machine-empty');
-      const clear = node('button', 'Clear filters', 'text-button'); clear.type = 'button';
-      clear.onclick = () => { clearBrowsing(); $('machine-search').focus(); };
-      empty.append(' ', clear); sections.unshift(empty);
+      sections.unshift(browseControls.noMatches({onClear: () => { clearBrowsing(); $('machine-search').focus(); },
+        ...(browsing.favoritesOnly && !favorites.size ? {message: 'No favorites yet. Star a machine to keep it here.'} : {})}));
     }
     $('machines').replaceChildren(...sections);
     showInspected();
@@ -1622,12 +1556,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     e.preventDefault(); drop.dataset.drag = String(type === 'dragover');
     if (type === 'drop') acceptFirmware(e.dataTransfer.files[0]);
   });
-  document.querySelectorAll('[data-filter]').forEach(b => b.onclick = () => {
-    browsing.kind = b.dataset.filter; syncBrowsing(); renderMachines();
-  });
   $('favorites-filter').onclick = () => { browsing.favoritesOnly = !browsing.favoritesOnly; syncBrowsing(); renderMachines(); };
-  $('machine-search').oninput = e => { browsing.query = e.target.value; renderMachines(); };
-  $('machine-sort').onchange = e => { browsing.sort = e.target.value; renderMachines(); };
   // Each saved preset: choose it, update it to the current selection, or delete it. A machine
   // this collection lacks is counted apart, since choosing the preset cannot select it here.
   // Rendered again whenever the menu opens, so Update reflects the selection made since.

@@ -543,6 +543,7 @@ def write_builder(kit, output):
     imports = ("import {createGraphicsConfiguration} from './graphics-configuration.mjs';\n"
                "import {createSnapshotService} from './machine-snapshots.mjs';\n"
                "import {createGraphicsDialog} from './graphics-dialog.mjs';\n"
+               "import {createBrowseControls} from './browse-controls.mjs';\n"
                "import * as Core from './core.mjs';\nimport * as Wizard from './wizard.mjs';\n"
                "import * as Retained from '../sdk/browser/display.mjs';\n"
                "import * as Visuals from './visuals.mjs';\n"
@@ -609,6 +610,8 @@ def write_builder(kit, output):
          'createSnapshotService'),
         ('graphics-dialog.mjs', "import {selectArtwork} from '../sdk/browser/graphics.mjs';\n",
          'const {selectArtwork} = Graphics;', 'createGraphicsDialog'),
+        ('browse-controls.mjs', "import {MACHINE_KEYWORDS, browseKind, keywordsByUse} from './core.mjs';\n",
+         'const {MACHINE_KEYWORDS, browseKind, keywordsByUse} = Core;', 'createBrowseControls'),
     ]
     for file, module_imports, bindings, factory in modules:
         source = read(ROOT / 'builder' / file).decode('utf-8')

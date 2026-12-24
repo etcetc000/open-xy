@@ -1313,6 +1313,10 @@ test('machines are found by name, author, kind, description and keyword, in a ch
   assert.deepEqual(keywordsByUse([...machines, {id:'pads', keywords:['pad', 'bass']}]),
     [{keyword:'pad', count:2}, {keyword:'bass', count:1}, {keyword:'delay', count:1}, {keyword:'fm', count:1}, {keyword:'pluck', count:1}]);
   assert.deepEqual(keywordsByUse([{id:'none'}]), []);
+  // A machine without a name sorts by its ID, and numbers sort in order.
+  const unnamed = [{id:'gamma', kind:'synth'}, {id:'x', name:'Op 16', kind:'synth'}, {id:'y', name:'op 8', kind:'synth'}];
+  for (const sort of ['featured', 'name', 'author', 'kind', 'updated'])
+    assert.deepEqual(browseMachines(unnamed, {sort}).map(({m}) => m.id), ['gamma', 'y', 'x'], sort);
 });
 test('the CPU-high label follows the reported peak, or the average when no peak is reported', () => {
   assert.equal(CPU_HIGH_PERCENT, 4.5);

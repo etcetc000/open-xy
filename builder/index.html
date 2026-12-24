@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#000000">
   <meta name="description" content="Discover community-built instruments and effects for your OP–XY. Choose your machines and make a custom OS with the Open-XY browser installer.">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src data: blob:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <title>open-xy · Custom firmware for OP–XY</title>
   <!-- icon -->
   <link rel="stylesheet" href="/landing.css">
@@ -27,19 +27,19 @@
       <div class="hero-copy">
         <h1 id="hero-title">
           <span>custom firmware</span>
-          <span>for <span class="name">OP–<span class="x">X</span>Y</span></span>
+          <span>for <span class="name">OP–XY</span></span>
         </h1>
-        <p>give your <span class="name">OP–<span class="x">X</span>Y</span> more to play with. discover instruments and effects made by the community.</p>
+        <p>give your <span class="name">OP–XY</span> more to play with. discover instruments and effects made by the community.</p>
         <div class="hero-actions">
-          <a class="block-button light compact hero-build" href="./install.html">go to os builder</a>
-          <a class="block-button light compact hero-explore" href="#machines">explore machines</a>
+          <a class="block-button light hero-build" href="./install.html">go to os builder</a>
+          <a class="block-button light hero-explore" href="#machines">explore machines</a>
           <p class="hero-touch-note">installing open-xy needs a desktop browser.</p>
         </div>
       </div>
       <div id="spotlight" class="hero-spotlight"><div class="machine-screen"></div></div>
     </section>
     <section id="machines" class="machines-section" aria-labelledby="machines-title">
-      <div class="section-heading"><h2 id="machines-title">explore community machines</h2><div class="section-actions"><button id="shuffle" class="block-button dark compact shuffle" type="button" aria-label="Shuffle machines" title="Shuffle machines" disabled><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 7h3.2c1.7 0 3.2.9 4 2.3l3.6 5.4c.8 1.4 2.3 2.3 4 2.3H21"/><path d="M3 17h3.2c1.7 0 3.2-.9 4-2.3l1.08-1.62"/><path d="M12.72 10.92l1.08-1.62c.8-1.4 2.3-2.3 4-2.3H21"/><path d="M18 4l3 3-3 3M18 14l3 3-3 3"/></svg></button><a class="block-button mid compact" href="./machines.html">see all machines</a></div></div>
+      <div class="section-heading"><h2 id="machines-title">explore community machines</h2><div class="section-actions"><button id="shuffle" class="block-button dark shuffle" type="button" aria-label="Shuffle machines" title="Shuffle machines" disabled><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 7h3.2c1.7 0 3.2.9 4 2.3l3.6 5.4c.8 1.4 2.3 2.3 4 2.3H21"/><path d="M3 17h3.2c1.7 0 3.2-.9 4-2.3l1.08-1.62"/><path d="M12.72 10.92l1.08-1.62c.8-1.4 2.3-2.3 4-2.3H21"/><path d="M18 4l3 3-3 3M18 14l3 3-3 3"/></svg></button><a class="block-button mid" href="./machines.html">see all machines</a></div></div>
       <p id="showcase-status" class="showcase-status" role="status" hidden></p>
       <div id="machine-grid" class="machine-grid"></div>
       <noscript><p>Open the installer to explore the machine collection. JavaScript enables the screen previews here.</p></noscript>
@@ -56,7 +56,7 @@
       </ol>
       <div class="install-action">
         <p>Needs desktop Chrome, Edge or Opera. This is experimental: back up anything on your OP–XY you want to keep. Modified firmware can make a device unusable, and recovery isn’t guaranteed.</p>
-        <a class="block-button light compact" href="./install.html">go to os builder</a>
+        <a class="block-button light" href="./install.html">go to os builder</a>
       </div>
     </section>
   </main>

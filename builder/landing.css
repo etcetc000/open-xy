@@ -1,8 +1,7 @@
-/* The site's one face: Helvetica Neue UltraLight, named by the installed face itself.
-   By weight alone, browsers give Helvetica Neue's Thin face for both 200 and 300 and
-   UltraLight only for 100. It serves every weight, so no text is drawn bolder.
-   Without it, Helvetica Neue, Helvetica or Arial stand in at --weight. */
-@font-face { font-family:"Open-XY Sans"; src:local("HelveticaNeue-UltraLight"),local("Helvetica Neue UltraLight"); font-weight:100 900; }
+/* The landing pages' one face: Inter Display Thin, served with the site (InterDisplay.LICENSE).
+   It serves every weight, so no text is drawn bolder. Until it loads, or without it,
+   Helvetica Neue, Helvetica or Arial stand in at --weight. */
+@font-face { font-family:"Open-XY Sans"; src:url("./InterDisplay-Thin.woff2") format("woff2"); font-weight:100 900; font-display:swap; }
 :root {
   color-scheme:dark;
   --paper:#000; --panel:#151515; --ink:#eee; --muted:#999; --line:#3d3d3d;
@@ -11,14 +10,12 @@
      the site header steps through them, and the block buttons take theirs from it. */
   --step-1:#000; --step-2:#323232; --step-3:#4b4b4b; --step-4:#646464;
   --step-5:#7d7d7d; --step-6:#969696; --step-7:#afafaf; --step-8:#cdcdcd;
-  /* One corner radius, for panels. Controls are square, like the block buttons, as are
-     a machine's screen, as a thumbnail or in a player, and the preview dialog that holds the player. */
-  --radius-panel:8px;
-  /* The site's one weight (style.css as well): UltraLight. */
+  /* Corners are square throughout: panels, controls, machine screens and the preview dialog. */
+  /* The landing pages' one weight: Thin. */
   --weight:100;
   font:var(--weight) 15px/1.55 "Open-XY Sans","Helvetica Neue",Helvetica,Arial,sans-serif;
   /* Text keeps the face's own spacing, with its kerning at every size: tracking it
-     tighter crowds UltraLight's narrow letters and, in Chrome, drops its ligatures. */
+     tighter crowds thin letters and, in Chrome, drops their ligatures. */
   font-kerning:normal;
   color:var(--ink); background:var(--paper);
 }
@@ -48,11 +45,10 @@ main,.site-footer { width:calc(100% - 2 * var(--gutter)); margin-inline:auto; }
 .site-header { display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); height:var(--bar-height); position:sticky; top:0; z-index:10; background:var(--bar); }
 .site-header nav { grid-column:span 2; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
 .site-header :is(.wordmark,nav a),.block-button {
-  display:flex; align-items:flex-end; min-width:0; padding:0 .62em .4em; font-size:var(--type-block);
+  display:flex; align-items:center; min-width:0; padding:0 .61em; font-size:var(--type-block);
   line-height:1.1; text-decoration:none; white-space:nowrap; }
-/* The header's larger labels sit as far from their block's left and foot as the
-   buttons' labels do, measured to the letters rather than to their line. */
-.site-header :is(.wordmark,nav a) { padding:0 .61em .355em; }
+/* The header's labels stand at their block's bottom left, as on the screen. */
+.site-header :is(.wordmark,nav a) { align-items:flex-end; padding-bottom:.355em; }
 .site-header a:focus-visible,.block-button:focus-visible { outline:2px solid currentColor; outline-offset:-5px; }
 .site-header .wordmark { background:var(--step-1); color:#fff; }
 .header-step:nth-of-type(1) { background:var(--step-2); }
@@ -65,8 +61,8 @@ main,.site-footer { width:calc(100% - 2 * var(--gutter)); margin-inline:auto; }
 .skip-link { position:absolute; top:12px; left:12px; padding:12px; background:var(--ink); color:var(--paper); z-index:11; transform:translateY(-160%); }
 .skip-link:focus { transform:none; }
 /* A button is a block of the header's grid: a block wide (or half, for an icon),
-   a bar tall, its label at the bottom left as in the header. */
-.block-button { display:inline-flex; justify-content:flex-start; flex:none; min-width:var(--block); height:var(--bar-height); border:0; border-radius:0; }
+   a bar tall, its label centered and in the header's size. */
+.block-button { display:inline-flex; justify-content:center; flex:none; min-width:var(--block); height:var(--bar-height); border:0; border-radius:0; }
 .site-header nav .nav-install,.block-button.light { background:var(--step-8); color:#111; }
 .site-header nav .nav-install:hover,.block-button.light:hover { background:#e4e4e4; }
 .block-button.mid { background:var(--step-3); color:var(--ink); }
@@ -74,9 +70,6 @@ main,.site-footer { width:calc(100% - 2 * var(--gutter)); margin-inline:auto; }
 .block-button.dark { background:var(--step-2); color:var(--ink); }
 /* Between steps 2 and 3: a dark button lightens on hover without taking the mid grey beside it. */
 .block-button.dark:not(:disabled):hover { background:#3f3f3f; }
-/* A compact button (go to os builder, see all machines and shuffle) keeps a block's width and its labels' inset
-   from the block's left and foot, with a smaller label: more of the block is left open. */
-.block-button.compact { font-size:max(13px,calc(var(--type-block) * .75)); padding:0 calc(var(--type-block) * .62) calc(var(--type-block) * .4); }
 /* The hero: the introduction in the first two and a half blocks (--copy), the
    spotlight's screen across the rest. The introduction is as tall as the screen
    (the rest of the width, at the screen's 480:220), not its caption, so its
@@ -84,15 +77,11 @@ main,.site-footer { width:calc(100% - 2 * var(--gutter)); margin-inline:auto; }
 .hero { --copy:calc(var(--block) * 2.5); display:grid; grid-template-columns:var(--copy) minmax(0,1fr); padding:var(--bar-height) 0 0; }
 .hero-copy { min-width:0; display:flex; flex-direction:column; padding-right:max(20px,2cqw); align-self:start;
   min-height:calc((100cqw - 2 * var(--gutter) - var(--copy)) * 220 / 480); }
-/* At this size UltraLight's own spacing sets some pairs touching (X and Y in OP–XY),
-   so the title is tracked a little open. */
+/* The title is tracked a little open, so its thin letters stay apart. */
 .hero-copy h1 { margin-top:-.08em; font-size:clamp(34px,4cqw,88px); line-height:1; letter-spacing:.02em; }
 .hero-copy h1>span { display:block; }
 .hero-copy>p { max-width:14em; margin-top:clamp(20px,2cqw,44px); font-size:var(--type-block); line-height:1.38; }
 .hero-copy .name { white-space:nowrap; }
-/* UltraLight's X and Y reach into each other (about .05em): the X carries the space
-   that sets them apart, at the gap of the title's other straight-sided pairs. */
-.hero-copy .name .x { letter-spacing:.09em; }
 .hero-actions { margin-top:auto; padding-top:32px; }
 /* A phone or tablet can't run the installer, so its hero leads to the machines
    instead and says where installing happens. */
@@ -118,7 +107,7 @@ main,.site-footer { width:calc(100% - 2 * var(--gutter)); margin-inline:auto; }
 .spotlight-caption { margin-top:14px; }
 .spotlight-name { font-size:18px; }
 .spotlight-author { font-size:13px; text-decoration:none; }
-a.spotlight-author:hover,a.player-author:hover { color:var(--ink); text-decoration:underline; }
+a:is(.spotlight-author,.player-author,.machine-source):hover { color:var(--ink); text-decoration:underline; }
 /* The machine player (machine-player.mjs), which the preview dialog holds: the
    machine's name and author, its screen, the encoders and keyboard, then the
    toolbar. The dialog's close button sits in its top right corner. */
@@ -229,11 +218,9 @@ a.spotlight-author:hover,a.player-author:hover { color:var(--ink); text-decorati
 /* Icon only, half a block: its name is in aria-label and its tooltip. */
 /* Its icon is drawn like the labels' letters: its lines, 16 of its view box's 24
    units tall, span their x-height (.514em), and its strokes are their stems' width
-   (.02em) at any size. They start at the labels' left edge (3 units in) and stand
-   on their baseline, .6em above the foot (4 units up). */
-.block-button.shuffle { --icon:calc(.514em * 24 / 16); min-width:max(44px,calc(var(--block) / 2)); align-items:flex-end; }
+   (.02em) at any size. */
+.block-button.shuffle { --icon:calc(.514em * 24 / 16); min-width:max(44px,calc(var(--block) / 2)); }
 .shuffle .icon { width:var(--icon); height:var(--icon); flex:none;
-  margin:0 0 calc(.2em + .01em - var(--icon) * 4 / 24) calc(.01em - var(--icon) * 3 / 24);
   fill:none; stroke:currentColor; stroke-width:.02em; stroke-linecap:round; stroke-linejoin:round; }
 .shuffle .icon path { vector-effect:non-scaling-stroke; }
 .machine-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:28px max(20px,2.1cqw); }
@@ -255,33 +242,48 @@ html:has(.machine-preview[open]) { overflow:hidden; }
 /* A black gap parts the heading's buttons (shuffle, see all machines), so their
    greys read as two buttons rather than one block. */
 .section-actions { display:flex; flex-wrap:wrap; gap:4px; }
-.catalog-heading h1:focus { outline:none; }
 .catalog-heading .showcase-status { margin-bottom:0; }
-/* All machines aims to fit its heading, two rows of three cards and the page links in one
-   screen. A card's screen is 220/480 as tall as the card is wide, and everything else on
-   the page takes about --catalog-rest, so the height left for the two screens gives the
-   column's width: on shorter windows the column narrows (not below 720px). */
-.catalog { --catalog-rest:560px; --catalog-gap:24px;
-  width:min(100%,max(720px,calc((100dvh - var(--catalog-rest)) / 2 * 480 / 220 * 3 + 2 * var(--catalog-gap))));
-  margin-inline:auto; padding:20px 0 24px; }
+.catalog { padding:20px 0 64px; }
 .catalog-heading { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:4px 24px; margin-bottom:20px; }
 .catalog-heading h1 { font-size:clamp(32px,3.2vw,44px); }
-.catalog .machine-grid { gap:20px var(--catalog-gap); }
+/* The bar that searches, sorts and filters the machines (browse-controls.mjs): square,
+   like the site's other controls, a chosen filter in the header's lightest grey. */
+.browse { display:grid; gap:10px; margin-bottom:20px; }
+.browse-row { display:flex; gap:12px; }
+.browse :is(input,select,button) { min-height:36px; border:1px solid var(--line); border-radius:0; font:inherit; font-size:15px; color:var(--ink); background:var(--paper); }
+/* Without the browser's own look, which Safari rounds: the menu matches the search box, with its own arrow. */
+.browse :is(input,select) { appearance:none; margin:0; padding:6px 12px; }
+.browse input { flex:1; min-width:0; }
+.browse input::placeholder { color:var(--muted); opacity:1; }
+.browse-sort { position:relative; display:flex; align-items:center; gap:8px; color:var(--muted); }
+.browse select { align-self:stretch; padding-right:34px; cursor:pointer; }
+.browse-sort::after { content:""; position:absolute; right:14px; top:50%; width:7px; height:7px; border:solid var(--ink); border-width:0 1px 1px 0; transform:translateY(-70%) rotate(45deg); pointer-events:none; }
+.filters,.keyword-filters { display:flex; flex-wrap:wrap; gap:4px; }
+.browse button { display:inline-flex; align-items:center; gap:6px; padding:4px 12px; }
+.browse .keyword-filters button { min-height:32px; padding:3px 10px; font-size:14px; }
+.browse .keyword-filters button:not([aria-pressed=true]) { color:var(--muted); }
+.browse button:hover { background:var(--soft); }
+.browse button[aria-pressed=true] { background:var(--step-8); border-color:var(--step-8); color:#111; }
+.browse button:focus-visible { outline:2px solid var(--ink); outline-offset:2px; }
+/* In use, the search box and menu lighten a little instead of taking an outline. */
+.browse :is(input,select):focus-visible { outline:none; background:var(--panel); }
+@media (pointer:coarse) {
+  .browse :is(input,select,button) { min-height:44px; }
+  .browse .keyword-filters button { min-height:40px; }
+}
+.keyword-count { font-size:12px; font-variant-numeric:tabular-nums; }
+.browse-result { color:var(--muted); }
+.machine-empty { grid-column:1/-1; padding:40px 0; }
+.text-button { padding:0; border:0; background:none; color:var(--ink); text-decoration:underline; text-underline-offset:4px; }
+.catalog .machine-grid { row-gap:28px; }
 .catalog .machine-kind { margin:12px 0 4px; }
 .catalog .machine-source { min-height:28px; margin-bottom:2px; }
 .catalog .machine-card p { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; overflow:hidden; line-height:1.5; min-height:3em; }
-/* Every card is the same height on every page: one-line names and a two-line description space. */
+/* Every card is the same height: one-line names and a two-line description space. */
 .catalog .machine-card h3 { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.pagination { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:8px; margin-top:24px; }
-.page-gap { min-width:24px; text-align:center; color:var(--muted); }
-.page-link { display:inline-flex; align-items:center; justify-content:center; min-width:44px; min-height:44px; padding:10px 14px; border:1px solid var(--line); border-radius:0; font-size:13px; text-decoration:none; color:var(--ink); }
-a.page-link:hover { background:var(--soft); }
-.page-link[aria-current="page"] { background:var(--ink); border-color:var(--ink); color:var(--paper); }
-.page-link[aria-disabled="true"] { opacity:.4; }
-.page-step { padding-inline:16px; }
 /* What installing takes, before the button that starts it: the three steps in
    order, what it needs, and the risk the installer states. */
-.install-section { display:grid; gap:32px; padding:44px; margin-bottom:64px; background:var(--panel); border-radius:var(--radius-panel); }
+.install-section { display:grid; gap:32px; padding:44px; margin-bottom:64px; background:var(--panel); }
 .install-intro p { max-width:56ch; margin-top:12px; font-size:15px; }
 .install-steps { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:32px; margin:0; padding:0; list-style:none; counter-reset:step; }
 .install-steps li { counter-increment:step; display:grid; gap:8px; align-content:start; }
@@ -296,8 +298,6 @@ a.page-link:hover { background:var(--soft); }
 .site-footer p { max-width:72ch; font-size:12px; line-height:1.7; }
 .site-footer p+p { margin-top:8px; }
 .site-footer>a:last-child { text-align:right; font-size:12px; color:var(--muted); min-height:32px; }
-/* With page links, a short last page keeps the height of both rows, so the links stay where they were. */
-@media (min-width:701px) { .catalog:has(.pagination:not([hidden])) .machine-grid { grid-template-rows:repeat(2,1fr); } }
 @media (max-width:1000px) {
   .machine-grid { gap:20px; }
   .install-section { padding:32px; }
@@ -311,6 +311,10 @@ a.page-link:hover { background:var(--soft); }
   .hero-copy { min-height:0; padding-right:0; }
   .hero-copy h1 { font-size:clamp(36px,9cqw,72px); }
   .hero-copy>p { max-width:22em; }
+  /* A field under 16px makes iOS zoom in when it is tapped. */
+  .browse :is(input,select) { font-size:16px; }
+  /* A thin face needs a larger label on a phone. 17px is the most OS builder's block holds at 320px. */
+  .site-header :is(.wordmark,nav a),.block-button { font-size:17px; }
   .block-button { min-width:max(150px,calc(var(--block) * 2)); }
   .site-header { grid-template-columns:repeat(4,minmax(0,1fr)); }
   .header-step:not(:first-of-type) { display:none; }
@@ -327,14 +331,26 @@ a.page-link:hover { background:var(--soft); }
   .machine-card p { max-width:65ch; }
   .section-heading .section-actions { margin-top:20px; }
   .catalog { padding-top:24px; padding-bottom:40px; }
-  .pagination { margin-top:40px; }
-  .pagination>a.page-link:not(.page-step),.page-gap { display:none; }
+  .browse-row { flex-wrap:wrap; }
+  .browse input { flex-basis:100%; }
+  .browse-sort,.browse select { flex:1; }
   .install-section { gap:28px; padding:28px; margin-bottom:40px; }
   .install-steps { grid-template-columns:1fr; gap:20px; }
   .install-action { display:grid; gap:20px; padding-top:24px; }
   .install-action .block-button { justify-self:start; }
   .site-footer { grid-template-columns:1fr; gap:22px; padding-bottom:28px; }
   .site-footer>a:last-child { grid-column:auto; }
+}
+/* Small text on a phone, held either way: a thin face at 12 to 14px in the desktop's grey is
+   too faint there, so it is larger and lighter, and a description shows in full. */
+@media (max-width:700px), (max-height:500px) and (pointer:coarse) {
+  :root { --muted:#c4c4c4; }
+  .hero-copy>p,.hero-touch-note,.machine-card p,.showcase-status,.browse button,.browse-sort,.browse-result,
+  .install-intro p,.install-steps span,.install-action p,.player-status,.player-note>p { font-size:16px; }
+  .browse .keyword-filters button,.player-hint,.player-note a,.player-toolbar { font-size:15px; }
+  .machine-kind,.machine-source,.spotlight-author,.keyword-count,.install-steps strong::before,
+  .site-footer p,.site-footer>a:last-child { font-size:14px; }
+  .catalog .machine-card p { display:block; min-height:0; }
 }
 @media (max-height:650px) {
   .machine-player { --player-pad:12px; }

@@ -576,8 +576,8 @@ const MACHINE_ROLES = {
 };
 // End machine roles
 const KIND_ORDER = Object.keys(MACHINE_ROLES);
-// By the name the builder shows: a machine's title (SDK 1.32) or else its name.
-const byName = (a, b) => (a.title ?? a.name).localeCompare(b.title ?? b.name, undefined, {sensitivity: 'base', numeric: true});
+// By the name the builder shows: a machine's title (SDK 1.32) or else its name, or its ID without either.
+const byName = (a, b) => machineTitle(a).localeCompare(machineTitle(b), undefined, {sensitivity: 'base', numeric: true});
 const SORTS = {
   // Open-XY's own machines first, then the rest, each group by name.
   featured: (a, b) => (b.m.origin === 'official') - (a.m.origin === 'official') || byName(a.m, b.m) || a.index - b.index,
