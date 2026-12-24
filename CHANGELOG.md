@@ -8,6 +8,8 @@
   kit pitch access per machine. Use glyphs on kit and player screens.
 - Request a [device seed](docs/api.md#device-seed) for local variation.
   Extensions can select an owned claim for note edits.
+- Build with [`extensions/dev`](docs/dev-tools.md) to read the screen and state, press keys and
+  select patterns from a computer.
 - Build OS 1.2.1 with opt-in [full memory](docs/abi-1.2.1.md#full-memory): the module and one
   heap share about 220 MiB per processor.
 
