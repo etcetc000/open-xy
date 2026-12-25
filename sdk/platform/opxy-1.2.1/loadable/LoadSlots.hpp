@@ -8,9 +8,9 @@
 #include "LoadStock.hpp"
 
 namespace {
-// The interface version this runtime offers (sdk/abi/exports.json): a file loads only when
-// its version is exactly this one (no compatibility before 1.0). Its imports name these
-// routines by ordinal.
+// The interface version this runtime offers (sdk/abi/exports.json): a file loads when its major
+// version is this one and its minor is not above this one. Its imports name these routines by
+// ordinal.
 /// @var kAbiMajor
 /// The major version of the interface this build offers.
 /// @var kAbiMinor

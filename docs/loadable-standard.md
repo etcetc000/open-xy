@@ -190,10 +190,23 @@ file without a value that fits its kind is read whole at each start. `content` l
 
 The format version describes how to parse the file. The `sdk` field records
 source tooling information. `imports` describes the binary interface the file
-calls. The base exports `{"open-xy":"0.7"}` and accepts an exact match. A package of
-another version is refused as `for another Open-XY`; build
-it again for this one. A
-change to an export, a callback signature or a passed layout bumps `0.x`.
+calls: the version its build was made with. The base exports `{"open-xy":"0.7"}` and loads a package whose major
+version is the same and whose minor version is not above its own. One that asks for a higher minor is refused as
+`needs a newer Open-XY`, and one with another major as `for another Open-XY`.
+
+A minor version only adds, so what was built for an older one keeps working:
+
+- a routine at the end of the export list, a field at the end of `MachineRecord`, `ExtensionRecord`, an extension's
+  `Context` or a page's `Input`, a new optional section or a new kind;
+- a base reads the two records only as far as the package's minor version goes, and the rest as zero, so a new field's
+  zero means what a package without it did (`LoadFile.hpp` `kMachineSizes`, `kExtensionSizes`);
+- a package may hold an older, shorter `Context` or `Input` itself and pass it to the base: a routine that was there
+  before the new field neither reads nor writes it.
+
+Anything else raises the major: moving or removing an export, changing its arguments or its meaning, or changing any
+other structure. New data for one of those goes behind a new pointer at the end of the main record. An export no longer
+wanted keeps its place and does something harmless.
+
 The source check compares those declarations and the browser drawing ABI with
 the recorded interface layout in `sdk/abi/exports.json`. After changing the
 interface version, use `python -m tooling.loadable_abi --show` to record the

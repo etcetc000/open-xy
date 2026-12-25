@@ -691,6 +691,29 @@ int main() {
 }
 '''
 
+RECORD_HARNESS = r'''#include <cstdio>
+#include <cstring>
+typedef unsigned int u32; typedef unsigned char u8;
+u8 memory[64];  // address 0x100 on: a part's image of 24 bytes, then the block for its record
+u8* atAddress(u32 address) { return memory + (address - 0x100); }
+void copy(u8* to, const u8* from, u32 bytes) { std::memcpy(to, from, bytes); }
+struct Part { u32 at, image, entries[1], blockAt[1]; };
+struct RecordSize { u32 minor, bytes; };
+#include "section.cpp"
+struct Record { u32 first, second, third, fourth; };  // 8 bytes at first, 12 from minor 2 on, 16 from minor 5 on
+constexpr RecordSize kSizes[] = {{0, 8}, {2, 12}, {5, 16}};
+int main() {
+    const u32 entries[] = {0x100, 0x108, 0x10c, 0x110, 0x114, 0x118, 0x11c, 0x102, 0xfc}, minors[] = {0, 1, 2, 4, 5, 9};
+    for (u32 entry : entries)
+        for (u32 minor : minors) {
+            for (u32 i = 0; i < 24; ++i) memory[i] = static_cast<u8>(i / 4 + 1);
+            std::memset(memory + 24, 0, 40);
+            const Record* const r = placedRecord<Record>(kSizes, minor, Part{0x100, 24, {entry}, {0x118}});
+            if (r) std::printf("%x %u: %x %x %x %x\n", entry, minor, r->first & 15, r->second & 15, r->third & 15, r->fourth & 15);
+        }
+}
+'''
+
 ROWS_HARNESS = r'''#include <cstdio>
 #include <cstring>
 #include "AudioOwner.hpp"
@@ -1160,6 +1183,18 @@ class RuntimeMachines(unittest.TestCase):
                 continue
             value += 0x10002
             self.assertEqual((reason, int(got, 16)), ('0', {'1': value, '2': value & 0xffff, '3': value >> 16}[kind]))
+
+    def test_a_record_is_read_as_far_as_its_minor_version_goes(self):
+        # What follows an older, shorter record in its image is not taken for the new fields, which read as zero.
+        got = dict(line.split(': ') for line in self.program('placed record', RECORD_HARNESS)().splitlines())
+        words = {0x100: '1 2 3 4', 0x108: '3 4 5 6', 0x10c: '4 5 6 0', 0x110: '5 6 0 0'}
+        fields = {0: 2, 1: 2, 2: 3, 4: 3, 5: 4, 9: 4}
+        expected = {}
+        for at, whole in words.items():
+            for minor, n in fields.items():
+                if at + 4 * n <= 0x118:  # else it would pass the image's end
+                    expected[f'{at:x} {minor}'] = ' '.join(whole.split()[:n] + ['0'] * (4 - n))
+        self.assertEqual(got, expected)
 
     def test_a_machines_rows_come_and_go_under_every_reader(self):
         # The readers run at each word written: a row is whole or empty, no other row moves, a place is taken again

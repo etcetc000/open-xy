@@ -30,6 +30,13 @@ KINDS = {'synth': Kind(SYNTH, 'engine'), 'drum': Kind(1, 'engine'),  # by the ma
          'extension': Kind(5, 'extension')}  # no machine: its part's record is an ExtensionRecord, and it has no number
 
 
+def interface_reason(version):
+    """0 when a base of this interface loads a file built for `version` ("major.minor"): the major is the same and the
+    minor is not above the base's. Else the REASONS number."""
+    major, minor = map(int, version.split('.'))
+    return 6 if major != ABI_MAJOR else 7 if minor > ABI_MINOR else 0
+
+
 def head_kinds():
     """Each kind code a package's head may have -> its manifest `kind`."""
     return {**{kind.code: name for name, kind in KINDS.items()}, SYNTH | WHOLE: 'synth'}
@@ -116,7 +123,7 @@ MAX_ALIGN = 4096
 DEFAULT_ROOT = '/yaffs2'  # the contract's files go in <root>/open-xy (tooling/contract.py)
 # Why a file was refused (the device logs the number; docs/loadable.md).
 REASONS = {1: 'no file', 2: 'bad header', 3: 'bad length', 4: 'CRC mismatch', 5: 'standard version',
-           6: 'interface major differs', 7: 'interface minor differs', 8: 'other device', 9: 'other stock OS', 10: 'kind not supported',
+           6: 'interface major differs', 7: 'interface minor above this base\'s', 8: 'other device', 9: 'other stock OS', 10: 'kind not supported',
            11: 'ID mismatch', 12: 'bad sections', 13: 'bad part', 14: 'bad fix-up', 15: 'call out of range',
            16: 'bad import', 17: 'no room', 18: 'number refused', 19: 'no free slot', 20: 'unknown critical section',
            21: 'missing capability', 22: 'turned off', 23: 'processors disagree', 24: 'skipped after a crash',
@@ -124,7 +131,7 @@ REASONS = {1: 'no file', 2: 'bad header', 3: 'bad length', 4: 'CRC mismatch', 5:
            30: 'stock code differs', 31: 'file changed'}
 # The status files' name for each reason (logs/status-*.json "why"; 21, 27 and 29 add ":<name>").
 WHY = {1: 'not-installed', 2: 'damaged', 3: 'damaged', 4: 'damaged', 5: 'needs-newer-open-xy',
-       6: 'interface-major-differs', 7: 'interface-minor-differs', 8: 'other-device', 9: 'other-os',
+       6: 'interface-major-differs', 7: 'needs-newer-open-xy', 8: 'other-device', 9: 'other-os',
        10: 'kind-not-supported', 11: 'wrong-file-name', 12: 'damaged', 13: 'damaged', 14: 'damaged', 15: 'damaged',
        16: 'damaged', 17: 'no-room', 18: 'number-taken', 19: 'no-free-slot', 20: 'needs-newer-open-xy',
        21: 'missing-capability', 22: 'not-enabled', 23: 'processors-disagree', 24: 'crashed', 25: 'no-modules',
@@ -133,7 +140,7 @@ WHY = {1: 'not-installed', 2: 'damaged', 3: 'damaged', 4: 'damaged', 5: 'needs-n
 # What a machine's page says when it did not load (the standard's required behaviour):
 # "<id>: <message>", from the GUI role's own reason or the audio role's telemetry word.
 MESSAGES = {1: 'not installed', 2: 'damaged file', 3: 'damaged file', 4: 'damaged file', 5: 'for another Open-XY',
-            6: 'for another Open-XY', 7: 'for another Open-XY', 8: 'not for the OP-XY', 9: 'for another OS',
+            6: 'for another Open-XY', 7: 'needs a newer Open-XY', 8: 'not for the OP-XY', 9: 'for another OS',
             10: 'kind not supported', 11: 'wrong file name', 12: 'damaged file', 13: 'damaged file', 14: 'damaged file',
             15: 'damaged file', 16: 'damaged file', 17: 'does not fit in memory', 18: 'engine number taken',
             19: 'too many machines', 20: 'needs a newer Open-XY', 21: 'needs a newer Open-XY', 22: 'turned off',

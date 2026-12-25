@@ -153,8 +153,8 @@ class File(unittest.TestCase):
         }
         for reason, data in cases.items():
             self.assertEqual(refused(data), reason, xymod.REASONS[reason])
-        # Exact match only (no compatibility before 1.0): an older minor is refused too.
-        self.assertEqual(refused(synthetic_file(**version(xymod.ABI_MAJOR, xymod.ABI_MINOR - 1))), 7)
+        with mock.patch.object(xymod, 'ABI_MINOR', 5):  # any older minor loads, no newer one
+            self.assertEqual([refused(synthetic_file(**version(xymod.ABI_MAJOR, minor))) for minor in (0, 4, 5, 6, 10)], [0, 0, 0, 7, 7])
         self.assertEqual(refused(synthetic_file(schema_version=2)), 5)
         # The kind in the head, which the loader numbers a mod by, must be the manifest's.
         other_code = bytearray(good)

@@ -488,10 +488,9 @@ needed (`gui_objects`): weave's display runs its engine, butterfly's reads table
 then has its own copy, as it has of a built-in machine.
 
 The interface (the export table, the callbacks' signatures and the layouts the runtime passes) is
-versioned, with no compatibility promise until it is declared 1.0, once every mod kind has used it.
-Any change to it bumps the 0.x number, and a runtime loads only a file of exactly its own version
-(reasons 6 and 7); a fix in the base that leaves the interface alone keeps the number, so loaded
-mods take it up with no rebuild. Version 0.1 moves the synth voice adapter into the base
+versioned: a runtime loads a file built for its own major version and for its minor or an older one (reasons 6 and 7;
+[what each may change](loadable-standard.md#package-manifest-and-interface)). A fix in the base that leaves the
+interface alone keeps the number, so loaded mods take it up with no rebuild. Version 0.1 moves the synth voice adapter into the base
 ([voices](#voices)): the audio part holds the machine's engine and a table of five callbacks,
 nothing of the adapter. The drafts before it were numbered 1.0 and 1.1; 1.1 added three exports: `___muldi3`, which the runtime defines itself (`sdk_muldi3`; `defined_by` in
 `sdk/abi/exports.json`), since only the Windows compiler pin carries libgcc; `_sdk_control_display` (track
@@ -509,7 +508,8 @@ A synth's file holds what the base's own adapter calls, so the base's fixes to v
 features don't fit that split: a [track stage](machines/synth.md#track-stage), and a page the base's renderer can't
 draw or that shows the synth's own audio. A synth that declares one is packaged whole (`tooling/loadable/eligible.py` `whole`),
 as every other kind is (those the loader loads are in `KINDS`), and its kind code is 16. Such a file holds the machine as a build links it in: its adapter, sources, page and
-`record.cpp`, in one part, `MACH` 1.0, whose one entry is its `MachineRecord`. Both processors place the whole part.
+`record.cpp`, in one part, `MACH` 1.0, whose one entry is its `MachineRecord`. Both processors place the whole part. They read a copy of the record, as long as this base's, with the
+fields zero that the file's minor version did not have yet (`placedRecord`).
 
 - **Imports.** The interface exports what the adapters of every kind of published machine import, enabled or not, so
   enabling a kind leaves its version alone. A part with the sample kernel (`opxy/sampling/Kernel.hpp`) carries its own copy.
@@ -752,7 +752,7 @@ the artwork's preallocated command vector before updating it. Full-canvas
 pages read the same synth controls without writing stock header text.
 
 Loader reasons: 1 no file, 2 bad header, 3 bad length, 4 CRC mismatch, 5 standard
-version, 6 interface major differs, 7 interface minor differs, 8 other device, 9 other stock OS, 10 kind,
+version, 6 interface major differs, 7 interface minor above this base's, 8 other device, 9 other stock OS, 10 kind,
 11 ID mismatch, 12 bad sections, 13 bad part, 14 bad fix-up, 15 call out of range,
 16 bad import, 17 no room (the heap refused a block), 18 number refused (by the registrar), 19 no free slot,
 20 unknown required section, 21 missing capability, 22 turned off, 23 processors

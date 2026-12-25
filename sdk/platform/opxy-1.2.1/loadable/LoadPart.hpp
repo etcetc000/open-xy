@@ -107,7 +107,9 @@ struct Placed {
     /// How many parameters it names, 0-8.
     /// @var fileBytes
     /// The file's bytes.
-    u32 at{}, end{}, flag{}, marks{}, parameters{}, fileBytes{};
+    /// @var minor
+    /// The interface's minor version its file was built for.
+    u32 at{}, end{}, flag{}, marks{}, parameters{}, fileBytes{}, minor{};
     /// DESC's voice record: what the base's voice pool holds for a synth.
     loaded::Shape shape; // DESC's voice record
     /// For each parameter, its position in the LFO's strip of targets (0-3), from the descriptor.

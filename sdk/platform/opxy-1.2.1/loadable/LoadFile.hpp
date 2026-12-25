@@ -138,14 +138,15 @@ u32 svgBytes(const unsigned char* t, u32 n, u32& texts)
 /// @param bytes Its size.
 /// @param tokens Scratch for its values: kTokens.
 /// @param name Set to its display name (16 bytes).
+/// @param minor Set to the interface's minor version it was built for.
 /// @param need Set to the service or import that is missing.
 /// @return 0, or the reason it is refused.
 u32 checkManifest(const Slot& s, const contract::Kind* kind, const unsigned char* text, u32 bytes,
-                  contract::Token* tokens, char* name, char (&need)[32])
+                  contract::Token* tokens, char* name, u32& minor, char (&need)[32])
 {
     return contract::checkManifest(text, bytes, tokens, s.id, kind, kOs, kImport, kAbiMajor,
                                    kAbiMinor, sdk_loader_capabilities, sdk_loader_capability_count,
-                                   name, need, sizeof need);
+                                   name, minor, need, sizeof need);
 }
 /// Whether a slot's package is a drum kit.
 /// @param s The slot.
@@ -291,6 +292,47 @@ bool findArtwork(Slot& s, unsigned char* f, u32 size, const char* path)
 // be freed.
 /// The stock record the part being placed has just registered (sdkLoaderRegisterEngine).
 Record* offered_record;
+// A record grows only at its end, with a new minor version of the interface, and a file built for
+// an older one has the shorter record. When MachineRecord or ExtensionRecord grows, give what it
+// was the offset of the first new field, and add a line: {the new minor, sizeof the record}.
+/// A record's size from one minor version of the interface on.
+struct RecordSize {
+    /// The first minor version with this size.
+    u32 minor;
+    /// The record's bytes.
+    u32 bytes;
+};
+/// The sizes a MachineRecord has had, oldest first.
+constexpr RecordSize kMachineSizes[] = {{0, sizeof(opxy::platform::MachineRecord)}};
+/// The sizes an ExtensionRecord has had, oldest first.
+constexpr RecordSize kExtensionSizes[] = {{0, sizeof(opxy::platform::ExtensionRecord)}};
+// BEGIN placed record
+/// Copy a placed part's record to where it is as long as this base's, the fields its file is too
+/// old for zero.
+/// @tparam T The record.
+/// @tparam N How many sizes it has had.
+/// @param sizes Those sizes.
+/// @param minor The interface's minor version the file was built for.
+/// @param part The placed part, whose entry is the record and whose first block is zeroed room for
+/// a T.
+/// @return The copy, or null when the record is not inside the part.
+template <class T, u32 N>
+const T* placedRecord(const RecordSize (&sizes)[N], u32 minor, const Part& part)
+{
+    u32 bytes = sizes[0].bytes;
+    for (const RecordSize& size : sizes) {
+        if (size.minor <= minor) {
+            bytes = size.bytes;
+        }
+    }
+    const u32 offset = part.entries[0] - part.at;
+    if (offset % 4 || offset > part.image || bytes > part.image - offset) {
+        return nullptr;
+    }
+    copy(atAddress(part.blockAt[0]), atAddress(part.entries[0]), bytes);
+    return reinterpret_cast<const T*>(atAddress(part.blockAt[0]));
+}
+// END placed record
 /// Place a whole machine's, player's or extension's part and take its record from it.
 /// @param s The slot.
 /// @param f The file's copy.
@@ -319,13 +361,23 @@ u32 placeMachine(Slot& s, unsigned char* f, u32 size, const unsigned char* const
     if (!counts(s, counted, counted + artwork)) {
         return kOverBudget;
     }
-    if (const u32 reason =
-            placePart(section[kMach], bytes[kMach], s, nullptr, nullptr, nullptr, 0, 1, o.audio)) {
+    using opxy::platform::ExtensionRecord;
+    using opxy::platform::MachineRecord;
+    // One block after the part, for its record (placedRecord).
+    const u32 room =
+        s.pool == contract::Extensions ? sizeof(ExtensionRecord) : sizeof(MachineRecord);
+    const u32 roomAlign = 4;
+    const u32 purpose = 0;
+    if (const u32 reason = placePart(section[kMach], bytes[kMach], s, &room, &roomAlign, &purpose,
+                                     1, 1, o.audio)) {
         return reason;
     }
-    const u32 at = o.audio.entries[0];
     if (s.pool == contract::Extensions) {
-        const u32 reason = contract::holdExtension(s.number, s.id, at, o.audio.at,
+        const auto* const record = placedRecord<ExtensionRecord>(kExtensionSizes, o.minor, o.audio);
+        if (!record) {
+            return 13;
+        }
+        const u32 reason = contract::holdExtension(s.number, s.id, record, o.audio.at,
                                                    o.audio.at + o.audio.image, s.extension, o.need);
         if (reason || !s.extension->sites) {
             return reason;
@@ -336,12 +388,8 @@ u32 placeMachine(Slot& s, unsigned char* f, u32 size, const unsigned char* const
         switchSites();
         return 0;
     }
-    if (at % 4 || o.audio.at + o.audio.image - at < sizeof(opxy::platform::MachineRecord)) {
-        return 13;
-    }
-    const opxy::platform::MachineRecord* const made =
-        reinterpret_cast<const opxy::platform::MachineRecord*>(atAddress(at));
-    if (made->kind != (s.kind->code & ~contract::kWhole)) {
+    const auto* const made = placedRecord<MachineRecord>(kMachineSizes, o.minor, o.audio);
+    if (!made || made->kind != (s.kind->code & ~contract::kWhole)) {
         return 13;
     }
     if (s.pool == contract::Players) { // it registers its row and its page alone
@@ -403,7 +451,7 @@ u32 placeFile(Slot& s, unsigned char* f, u32 size, Placed& o)
     }
     if (const u32 reason =
             checkManifest(s, s.kind, f + manifestAt, manifestBytes,
-                          reinterpret_cast<contract::Token*>(f + size), o.name, o.need)) {
+                          reinterpret_cast<contract::Token*>(f + size), o.name, o.minor, o.need)) {
         return reason;
     }
     const unsigned char* section[kTagCount] = {};
