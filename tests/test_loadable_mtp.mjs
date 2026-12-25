@@ -397,7 +397,7 @@ test('transferBuild seeds state.json with the layout\'s numbers and keeps what t
   assert.deepEqual(fresh.res.written.slice(-2), ['open-xy/state.json', 'open-xy/settings.json']);
   const held = utf8.encode('{"schema":"open-xy.state","schema_version":1,"numbers":{"gem":{"engine":70,"page":71},"mine":{"engine":41,"page":72}},' +
     '"skipped":{"mine":{"crc32":"0123abcd","reason":"crashed"}}}');
-  const kept = await send({'open-xy/state.json': held}, numbers);  // gem has its own; additive's number is taken
+  const kept = await send({'open-xy/state.json': held}, {gem: numbers.gem, additive: numbers.additive});  // gem has its own; additive's number is taken
   assert.deepEqual(kept.read('open-xy/state.json'), held);
   const added = await send({'open-xy/state.json': held}, {additive: {engine: 42, page: 91}});
   const state = Core.parseState(added.read('open-xy/state.json'));
