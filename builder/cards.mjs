@@ -40,12 +40,13 @@ export function machineCard(machine, {onPreview, document = globalThis.document}
   return {article, screen};
 }
 
-// Replaces a grid's cards with these machines', drawing each screen as its preview arrives.
-export function showCards(grid, machines, {screens, onPreview, document = globalThis.document}) {
+// Replaces a grid's cards with these machines', drawing each screen as its preview arrives:
+// at once, or with `lazy`, for a long grid, as the card nears the view.
+export function showCards(grid, machines, {screens, onPreview, lazy = false, document = globalThis.document}) {
   screens.clear();
   grid.replaceChildren(...machines.map(machine => {
     const {article, screen} = machineCard(machine, {onPreview, document});
-    if (screen) screens.render(machine, screen);
+    if (screen) screens[lazy ? 'renderNear' : 'render'](machine, screen);
     return article;
   }));
 }
@@ -108,7 +109,8 @@ export function previewFetcher(base, keep = 24) {
 }
 
 // Draws card screens from each machine's public preview. render() returns the full
-// machine, or null when it failed or clear() ran before it finished.
+// machine, or null when it failed or clear() ran before it finished. renderNear()
+// waits until the screen is within a window's height of the view.
 export function createScreens({snapshots, fetchPreview, document = globalThis.document}) {
   const urls = new Set();
   let generation = 0;
@@ -133,7 +135,21 @@ export function createScreens({snapshots, fetchPreview, document = globalThis.do
       return null;
     }
   }
-  // Forgets the screens drawn so far: their images are released, and one still loading is dropped.
-  const clear = () => { generation++; urls.forEach(url => URL.revokeObjectURL(url)); urls.clear(); };
-  return {render, clear};
+  const waiting = new Map();
+  let observer;
+  function renderNear(machine, host) {
+    observer ??= new IntersectionObserver(entries => {
+      for (const {target, isIntersecting} of entries) {
+        if (!isIntersecting || !waiting.has(target)) continue;
+        observer.unobserve(target);
+        render(waiting.get(target), target);
+        waiting.delete(target);
+      }
+    }, {rootMargin:'100% 0px'});
+    waiting.set(host, machine);
+    observer.observe(host);
+  }
+  // Forgets the screens drawn so far: their images are released, and one still loading or waiting is dropped.
+  const clear = () => { generation++; observer?.disconnect(); waiting.clear(); urls.forEach(url => URL.revokeObjectURL(url)); urls.clear(); };
+  return {render, renderNear, clear};
 }

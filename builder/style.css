@@ -1,4 +1,4 @@
-/* The site's one face: Helvetica Neue UltraLight, named by the installed face itself.
+/* The installer's one face: Helvetica Neue UltraLight, named by the installed face itself.
    By weight alone, browsers give Helvetica Neue's Thin face for both 200 and 300 and
    UltraLight only for 100. It serves every weight, so no text is drawn bolder.
    Without it, Helvetica Neue, Helvetica or Arial stand in at --weight. */
@@ -9,7 +9,7 @@
   --accent:#eee; --accent-ink:#111; --accent-hover:#fff; --soft:#292929;
   --warning:#ccc; --error:#fff; --code:#ccc; --state:#aaa; --shared:#777;
   --tables:#999; --machine-1:#dedede; --machine-2:#b5b5b5; --machine-3:#8f8f8f; --machine-4:#c8c8c8;
-  /* One weight across the site: UltraLight, as on the landing page (landing.css). */
+  /* One weight across the installer: UltraLight. The landing pages use Inter Display Thin (landing.css). */
   --weight:100;
   --sans:"Open-XY Sans","Helvetica Neue",Helvetica,Arial,sans-serif;
   font:var(--weight) 15px/1.55 var(--sans);
@@ -198,6 +198,7 @@ details input { max-width:100%; }
 .browse-sort select { min-height:36px; padding:6px 8px; font:inherit; font-size:12px; color:var(--ink); background:var(--paper); border:1px solid var(--line); border-radius:6px; }
 .browse-sort select:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .filters { display:flex; flex-wrap:wrap; gap:4px; }
+.kind-filters { display:contents; }
 .filters button { font-size:12px; padding:7px 12px; }
 .filters [aria-pressed=true] { background:var(--soft); }
 .filters .favorites-filter { margin-left:auto; }

@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#000000">
   <meta name="description" content="Every community-built instrument and effect for the OP–XY in the Open-XY collection.">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src data: blob:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <title>All community machines · open-xy</title>
   <!-- icon -->
   <link rel="stylesheet" href="/landing.css">
@@ -25,12 +25,18 @@
   <main id="main">
     <section class="catalog" aria-labelledby="machines-title">
       <div class="catalog-heading">
-        <h1 id="machines-title" tabindex="-1">all community machines</h1>
+        <h1 id="machines-title">all community machines</h1>
+        <p id="browse-result" class="browse-result" role="status"></p>
         <p id="machines-status" class="showcase-status sr-only" role="status"></p>
+      </div>
+      <div id="browse" class="browse" role="search" aria-label="Find machines" hidden>
+        <div class="browse-row"><input id="machine-search" type="search" placeholder="Search by name, author or keyword" aria-label="Search machines" autocomplete="off" spellcheck="false">
+          <label class="browse-sort"><span>Sort</span><select id="machine-sort" aria-label="Sort machines"></select></label></div>
+        <div id="kind-filters" class="filters" role="group" aria-label="Filter machines by kind"></div>
+        <div id="keyword-filters" class="keyword-filters" role="group" aria-label="Filter machines by keyword" hidden></div>
       </div>
       <div id="machine-grid" class="machine-grid"></div>
       <noscript><p>Open the installer to explore the machine collection. JavaScript shows the machines here.</p></noscript>
-      <nav id="pagination" class="pagination" aria-label="Pages" hidden></nav>
     </section>
   </main>
   <footer class="site-footer"><a class="wordmark" href="./">open-xy</a><div><p>An independent, open-source community project. Not affiliated with, endorsed, or supported by teenage engineering.</p><p>Experimental software, provided as is. Read the risks in the installer before modifying your device.</p></div><a href="https://github.com/etcetc000/open-xy" target="_blank" rel="noopener noreferrer">source</a></footer>

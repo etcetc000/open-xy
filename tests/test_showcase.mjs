@@ -39,6 +39,17 @@ test('the index keeps stock screens and the public role without exposing kit int
   assert.doesNotMatch(files.get('showcase.json'), /private/);
 });
 
+test('the index carries what the filters read, and a preview file does not', () => {
+  const files = showcaseFiles({machines:[
+    {id:'own', name:'Own', kind:'synth', artwork:'<g/>', origin:'official', updated:'2026-10-25', keywords:['fm']},
+    {id:'plain', name:'Plain', kind:'effect'},
+  ]});
+  const [own, plain] = JSON.parse(files.get('showcase.json')).machines;
+  assert.deepEqual([own.origin, own.updated, own.keywords], ['official', '2026-10-25', ['fm']]);
+  assert.deepEqual(Object.keys(plain).filter(key => ['origin', 'updated', 'keywords'].includes(key)), []);
+  assert.doesNotMatch(files.get('showcase/own.json'), /keywords|updated|origin/);
+});
+
 test('a long description is shortened at a word for its card, so showcase files stay small', () => {
   assert.equal(cardDescription('A machine'),'A machine');
   assert.equal(cardDescription(undefined),undefined);

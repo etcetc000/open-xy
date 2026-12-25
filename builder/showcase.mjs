@@ -27,22 +27,18 @@ export function showcaseFromCollection(collection) {
 export const isPlayable = machine => Boolean(machine.preview && ['synth','drum'].includes(browseKind(machine)));
 
 export function showcaseFiles(collection) {
-  const {machines} = showcaseFromCollection(collection);
-  // showcase.json lists every machine without its heavy browser module; a page
-  // fetches showcase/<id>.json only for the machines it shows. Every allowed
-  // URL is derived from a valid machine ID.
+  // showcase.json lists every machine without its heavy browser module, with what the
+  // All machines page searches, filters and sorts by; a page fetches showcase/<id>.json
+  // only for the machines it shows. Every allowed URL is derived from a valid machine ID.
   const valid = machine => /^[a-z][a-z0-9_]{0,31}$/.test(machine.id);
-  const eligible = machines.filter(valid);
-  const stock = (collection.machines ?? []).filter(m => !m.artwork && valid(m)).map(m => ({
-    id:m.id, name:m.name, kind:browseKind(m), description:cardDescription(m.description),
-    source:m.source, artwork:false, playable:false,
-  }));
+  const listed = (collection.machines ?? []).filter(valid);
+  const entry = (machine, shown) => ({id:machine.id, name:machine.name, description:cardDescription(machine.description),
+    kind:browseKind(machine), source:machine.source, origin:machine.origin, updated:machine.updated, keywords:machine.keywords, ...shown});
   return new Map([
-    ['showcase.json', JSON.stringify({machines:eligible.map(machine => {
-      const {id,name,description,kind,source} = machine;
-      return {id,name,description,kind,source,artwork:true,playable:isPlayable(machine)};
-    }).concat(stock)})],
-    ...eligible.map(machine => ['showcase/' + machine.id + '.json', JSON.stringify(machine)]),
+    ['showcase.json', JSON.stringify({machines:[
+      ...listed.filter(m => m.artwork).map(m => entry(m, {artwork:true, playable:isPlayable(m)})),
+      ...listed.filter(m => !m.artwork).map(m => entry(m, {artwork:false, playable:false}))]})],
+    ...showcaseFromCollection({machines:listed}).machines.map(machine => ['showcase/' + machine.id + '.json', JSON.stringify(machine)]),
   ]);
 }
 

@@ -94,6 +94,34 @@ test('a grid shows one card per machine and draws each screen, dropping the card
   assert.deepEqual(cleared, [0]);
 });
 
+test('a long grid draws each screen once, as it nears the view, and forgets those still waiting', async t => {
+  const observers = [];
+  t.mock.method(globalThis.URL, 'createObjectURL', () => 'blob:screen');
+  globalThis.IntersectionObserver = class {
+    constructor(notify) { this.notify = notify; this.watched = new Set(); observers.push(this); }
+    observe(host) { this.watched.add(host); }
+    unobserve(host) { this.watched.delete(host); }
+    disconnect() { this.watched.clear(); }
+  };
+  t.after(() => delete globalThis.IntersectionObserver);
+  const fetched = [];
+  const screens = createScreens({document, snapshots:{render:async () => '<svg/>'},
+    fetchPreview:async id => { fetched.push(id); return {...machine, id, artwork:'<g/>'}; }});
+  const grid = new Element('div'), machines = ['a', 'b', 'c'].map(id => ({...machine, id}));
+  showCards(grid, machines, {document, screens, onPreview() {}, lazy:true});
+  const [observer] = observers, [first, second] = observer.watched;
+  assert.equal(observer.watched.size, 3);
+  assert.deepEqual(fetched, []);
+  observer.notify([{target:first, isIntersecting:true}, {target:second, isIntersecting:false}]);
+  assert.deepEqual(fetched, ['a']);
+  assert.equal(observer.watched.size, 2);
+  showCards(grid, machines.slice(2), {document, screens, onPreview() {}, lazy:true});
+  // Late news of a card that is gone draws nothing.
+  observer.notify([{target:second, isIntersecting:true}]);
+  assert.deepEqual(fetched, ['a']);
+  assert.equal(observers.reduce((sum, o) => sum + o.watched.size, 0), 1);
+});
+
 test('the spotlight is a thumbnail: its screen opens the preview, with the name and author below', async () => {
   const opened = [], rendered = [];
   const screens = {render:async (shown, screen) => { rendered.push([shown.id, screen.className]); return {...shown, preview:{}}; }};
