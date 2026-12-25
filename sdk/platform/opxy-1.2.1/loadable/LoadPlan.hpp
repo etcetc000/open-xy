@@ -205,7 +205,7 @@ void settleStartup()
     emit(put(put(0, "startup marker: "), kStartupStates[startup_state]));
     bool active = false;
     for (u32 k = 0; k < slot_count; ++k) {
-        active |= !slots[k].reason;
+        active |= !slots[k].reason && slots[k].taken;
     }
     if (ran && audio_role && active) {
         endCrashRow();
@@ -287,7 +287,7 @@ bool readContract()
         reinterpret_cast<contract::Planned*>(tokens + contract::kTokens);
     contract::readSettings(o, text, readWhole(kSettings, text, contract::kJsonBytes), tokens);
     contract::readNextStart(o, text, readWhole(kNextStart, text, contract::kJsonBytes), tokens);
-    contract::readState(o, text, readWhole(kState, text, contract::kJsonBytes), tokens);
+    const bool restored = readSaved(o, text, tokens);
     const bool damagedWaiting = o.state == contract::Missing && fileExists(kStateDamaged);
     if (damagedWaiting) {
         contract::salvageState(o, text, readWhole(kStateDamaged, text, contract::kJsonBytes),
@@ -392,7 +392,7 @@ bool readContract()
              " left-out=", left_count));
     if (audio_role &&
         (o.state == contract::Ok || (o.state == contract::Missing && !damagedWaiting)) &&
-        (o.given || skipsChanged)) {
+        (o.given || skipsChanged || restored)) {
         const u32 bytes = contract::writeState(o, reinterpret_cast<char*>(text), room);
         emit(put(put(0, "state.json written bytes=", bytes),
                  bytes && writeWhole(kState, text, bytes) ? " ok" : " failed"));
