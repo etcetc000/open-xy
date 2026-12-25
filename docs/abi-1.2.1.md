@@ -44,6 +44,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Sample analysis | 10 | Schedules bounded background work, snapshots committed assignments, releases cached analysis and reports progress |
 | Drum-page services | 29 | Routes controls, source audition, assignment, waveform projection and held-pad slice/copy/paste and multi-edit actions |
 | Synthesis drum transport | 19 | Classifies owned drum kits for per-key editing, lookup, note start, project load, preset persistence and the track menu's scramble while retaining their registered engine IDs |
+| Send slot | 1 | Clears a send's 480 bytes before stock builds an effect there ([send effects](#send-effects)); linked with a send effect |
 | Per-key sends | 6, one the track call | Lets a drum kit's keys follow the track's FX I and FX II sends or send their own amounts; linked only with a `padMix` kit or a `drumline_page` extension |
 | Track stages | the track call | Runs a synth's [track stage](machines/synth.md#track-stage) on its tracks' voice sums ([track stage](#track-stage)); linked only with a synth declaring `trackStage` |
 | Step locks of a kit's Shift fields | 3 | Notes the [step-lock handle](#step-lock-handles) the sequencer's lock pass applied, and adds that step's locks for the played key to its pan, level, pad controls and sends when its note starts, or a synth's [Shift row](#a-synths-shift-row) locks to its live words; linked only with a `padMix` kit, a Shift-row synth or a `drumline_page` extension |
@@ -1485,6 +1486,21 @@ an engine reset, then `process(left, right, parameters)` once per 64-sample
 block on in-place stereo buffers. **No destructor ever runs**, so an effect may
 hold no resources. The first slot word is the object's method table, which
 leaves 476 bytes of effect state.
+
+Stock does not clear the slot, and two of its effects read words that neither
+their constructor nor their `init` writes. `lofi` (`8d505bb4`, `8d501c30`) takes its
+filters' and oversampling's past samples from `+0xa4`..`+0xb3`, `+0xbc`..`+0xc3`
+and `+0xe4`..`+0x123`, and its drift from `+0xd4`..`+0xe3`; `chorus` (`8d5006f6`)
+the phase of its LFO from `+0x08`. Stock's effects use at most the first `0x128`
+bytes, and only `lofi` writes past `+0x80`, so in stock it finds zeros or what it
+left there itself. An SDK effect's state can be anything up to `+0x1df`: after one,
+`lofi` played it near full scale for as long as it was selected, with nothing
+sent to it. `delay`, `reverb`, `phaser` and `dist` set every word they read.
+A build with an effect therefore calls `sdk_effect_slot`
+(`effect_slot.s`) at `8d506f54` in `create_send_fx` (`8d506f10`), the only place that
+runs a factory: it clears the 480 bytes, then runs the factory. The old effect
+has faded out by then, so its tail is as long as before. `lofi` and `chorus` now start
+from zeros after a stock effect too. The scratchpad below stays as it is.
 
 A send track reports its effect ID where an instrument track reports its
 engine, and stock's parameter stepping (`0x8d5ad254`) treats that ID as an

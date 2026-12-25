@@ -6,7 +6,7 @@ PLATFORM = ROOT / BASE
 COMMON = ROOT / 'sdk/platform/common/extension'
 DOMAINS = {
     'audio': (
-        'AmpEnvelope.hpp', 'AudioOwner.hpp', 'DspBlock.cpp', 'dsp_block_hooks.s', 'fx_object.cpp.in',
+        'AmpEnvelope.hpp', 'AudioOwner.hpp', 'DspBlock.cpp', 'dsp_block_hooks.s', 'effect_slot.s', 'fx_object.cpp.in',
         'IdleCut.cpp', 'IdleCut.hpp', 'MasterBus.cpp', 'Mixer.cpp', 'mixer_hooks.s', 'SendBus.hpp',
         'SendFade.hpp', 'SendFx.cpp', 'Settles.hpp', 'voice.cpp.in', 'voice_clock.s', 'VoiceHeap.hpp',
         'voice_heap_arena.cpp.in', 'VoiceZero.hpp',
