@@ -136,6 +136,19 @@ const void* const silent_vtable[11] = {
     reinterpret_cast<const void*>(&silentMethod), reinterpret_cast<const void*>(&silentMethod),
     reinterpret_cast<const void*>(&silentMethod), reinterpret_cast<const void*>(&silentMethod),
     opxy::platform::kVoiceDefaultMethod.pointer()};
+/// A kit's: the drum renderer renders with method 3, (self, output, region, parameters), once the
+/// kit's row is in, also for a voice made before it was.
+const void* const silent_kit_vtable[11] = {
+    reinterpret_cast<const void*>(&silentMethod), reinterpret_cast<const void*>(&silentMethod),
+    reinterpret_cast<const void*>(&silentRender), reinterpret_cast<const void*>(&silentRender),
+    reinterpret_cast<const void*>(&silentMethod), reinterpret_cast<const void*>(&silentMethod),
+    reinterpret_cast<const void*>(&silentMethod), reinterpret_cast<const void*>(&silentMethod),
+    reinterpret_cast<const void*>(&silentMethod), reinterpret_cast<const void*>(&silentMethod),
+    opxy::platform::kVoiceDefaultMethod.pointer()};
+/// Whether a slot's mod is a drum kit.
+/// @param s The slot.
+/// @return True for a kit.
+bool isKit(const Slot& s);
 /// The object stock gets for a slot (audio role): the machine's own when active, else a waiting
 /// effect or a silent voice.
 /// @param k The slot.
@@ -154,7 +167,7 @@ void* factoryOf(u32 k, u32 index, u32 track)
         return waitingEffect(k, index);
     }
     Silent& o = silent[index & 255];
-    o.vtable = silent_vtable;
+    o.vtable = k < slot_count && isKit(slots[k]) ? silent_kit_vtable : silent_vtable;
     return &o;
 }
 

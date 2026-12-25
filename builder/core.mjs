@@ -2348,7 +2348,7 @@ export function packageMachine(pkg) {
 }
 
 // The kinds of machine the loader loads (tooling/loadable/xymod.py KINDS).
-export const LOADABLE_KINDS = ['synth', 'effect'];
+export const LOADABLE_KINDS = ['synth', 'drum', 'effect'];
 // What every loader base links services for, whichever machines it names (tooling/native/units.py LOADER_BASE_USERS).
 export const LOADER_BASE_USERS = ['loadable', 'trackControl', 'auxTrack', 'controlNotes', 'synthShift',
   'audioTransport',
