@@ -289,6 +289,8 @@ def service_fallbacks(services, shared=False):
         # What the first answer starts for an extension that monitors the input or processes the master bus.
         fallbacks.setdefault('input_monitor', {})['sdk_input_monitor_startup'] = 'kit_absent'
         fallbacks.setdefault('master_filter', {})['sdk_master_loaded'] = 'kit_absent'
+        # What a sample engine's activation asks of the analyses' cache: no such engine loads without the service.
+        fallbacks.setdefault('samples', {})['_sdk_sample_cache_again'] = 'kit_absent'
         fallbacks['full_memory'] = dict.fromkeys(('sdk_pool_state', 'sdk_pool_h_malloc', 'sdk_pool_loaded_malloc'), 'kit_absent')
         fallbacks.setdefault('telemetry', {})['sdk_telemetry_audio_service'] = 'kit_absent'
         fallbacks.setdefault(l2_loader.SERVICE, {}).update(
