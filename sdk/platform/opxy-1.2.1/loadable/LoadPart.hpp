@@ -197,8 +197,8 @@ u32 partHead(const unsigned char* part, u32 partBytes, u32 entriesNeeded, PartHe
                  0};
     if (!powerOfTwo(h.align, kLine, 4096) || h.entryTable < 32 || h.entryTable % 4 ||
         h.entryTable > 256 || h.entries < entriesNeeded || h.entries > 8 || !h.image ||
-        h.image >= 1u << 24 || h.bss >= 1u << 28 || h.fixups > kMaxFixups || h.imports > 64 ||
-        h.fixupBytes < 12 || h.fixupBytes % 4 || h.fixupBytes > 64) {
+        h.image >= 1u << 24 || h.bss >= 1u << 28 || h.fixups > kMaxFixups ||
+        h.imports > kMaxImports || h.fixupBytes < 12 || h.fixupBytes % 4 || h.fixupBytes > 64) {
         return 13;
     }
     h.imagesAt = h.entryTable + 4 * h.entries;

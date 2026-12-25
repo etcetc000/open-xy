@@ -86,7 +86,7 @@ function encodeDesc({display = null, control = null} = {}) {
 
 // Build a synthetic format-4 .xymod matching tooling/loadable/container.py:pack for host/JS tests.
 export async function makeXymod({
-  id, name = id, iface = '0.3', format = 4, needs = ['service.audio_tick', 'service.loadable'],
+  id, name = id, iface = '0.4', format = 4, needs = ['service.audio_tick', 'service.loadable'],
   display = {stem: id, asset: `${id}.svg`}, control = null, content = null,
   manifestOverrides = {}, defaultParams = [1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000],
   corruptSums = false,

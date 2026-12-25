@@ -32,7 +32,7 @@ numbers and projects find it; only how many synths fit differs ([heap budgets](#
 
 ### Standalone catalog packages
 
-`sdk.py catalog package --out <folder>` builds a format-4 `<id>.xymod` (interface 0.3,
+`sdk.py catalog package --out <folder>` builds a format-4 `<id>.xymod` (interface 0.4,
 with its display artwork and presets in `CONT`) for every published catalog synth that can be a file, without
 `--stock-os` or a base firmware link. It names each one it skips, with the reason; naming such a synth with `--id`
 is an error, as is any other failure. A kit builds a skipped synth into its base when the synth is in the kit's
@@ -336,7 +336,7 @@ first, followed by held but disabled IDs, up to 144 slots. Each group is sorted 
 ## The file
 
 The [format-4 package](loadable-standard.md#package-format) uses magic `XYMD`, interface
-0.3, and a JSON manifest with the base service names. Its sections include `DESC` 1.5
+0.4, and a JSON manifest with the base service names. Its sections include `DESC` 1.5
 (below), `REQS` (GUI blocks for display and track control, at most 4 per role), `AUDP`
 (one `audio` entry, the callback table), optional `L2PL` 1.1, and optional `GUIP` 1.0
 (the display unit `display_binding.cpp` with entries
@@ -449,7 +449,8 @@ GUI request block of purpose 4 sized from the control record, and calls the part
 on the copy it picks through per-slot functions with the track control table's signatures; it
 bounds what `control_save` may keep to the saved bytes.
 
-Interface 0.3 is `DESC` 1.5's captions and output level, and SDK 2.x's headers for the layouts the
+Interface 0.4 exports the OS's own routines and data as `stock_<address>`, and the base routines
+every kind of machine's adapter calls. Interface 0.3 is `DESC` 1.5's captions and output level, and SDK 2.x's headers for the layouts the
 callbacks take. Interface 0.2 added display descriptor flags for affine nodes, counted paths,
 quadratic commands and full-canvas pages. For a quadratic path the descriptor's
 points word stores the command capacity. The base validates frame bounds and

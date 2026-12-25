@@ -169,21 +169,19 @@ def without_gui(data, id=None, name=None):
     return pack(sections=sections, **dict(fields, flags=fields['flags'] & ~HAS_GUI_PART))
 
 
-def link_body(directory, tools, execute, m, objects, address, room, exports, gui_objects=(), gui_room=0, l2=None,
-              symbols_elf=None, metadata=None):
-    """The machine's file, linked against `symbols_elf` (module.elf by default): its audio
+def link_body(directory, tools, execute, m, objects, address, room, exports, symbols_elf, gui_objects=(), gui_room=0,
+              l2=None, metadata=None):
+    """The machine's file, linked against `symbols_elf` (write_exports_object): its audio
     part from `objects` and, from `gui_objects`, its GUI part (the display unit); a summary;
     its audio image as linked at `address` (for the stack bound). Checks that the reference
     loader placing each part at `address` reproduces its link there, blocks included. `l2`,
     when given, makes the part's on-chip-loader blob from its link: l2(name of the part's
     link, address) gives a blob record (tooling/l2_loader.py finalize) and its report."""
     directory = Path(directory)
-    symbols_path = Path(symbols_elf) if symbols_elf is not None else directory / 'module.elf'
     part = link_part(directory, tools, execute, f'{m.id}.loadable', [directory / o for o in objects],
-                     symbols_path, address, room, exports, [f'{m.prefix}_{e}' for e in ENTRIES])
+                     symbols_elf, address, room, [f'{m.prefix}_{e}' for e in ENTRIES])
     gui = link_part(directory, tools, execute, f'{m.id}.gui', [directory / o for o in gui_objects],
-                    symbols_path, address, gui_room, exports,
-                    gui_entries(m)) if gui_objects else None
+                    symbols_elf, address, gui_room, gui_entries(m)) if gui_objects else None
     blob, l2_report = l2(f'{m.id}.loadable.{address:x}', address) if l2 else (None, None)
     l2_bytes = None
     if blob is not None:
