@@ -337,9 +337,6 @@ static bool l2Watch(u32 now)
     if (full || log_off) {
         return false; // no more residency changes can be written
     }
-    if (now - l2Checked < kWatchTicks) {
-        return false;
-    }
     l2Checked = now;
     bool changed = false;
     for (u32 k = 0; k < slot_count; ++k) {
@@ -394,7 +391,7 @@ void sdkLoaderTick()
             contract::startupComplete(startup_agreed, startup_agreed_at, now)) {
             job = &startupCompleteJob;
         } else {
-            if (!l2Enabled() || !l2Watch(now)) {
+            if (!l2Enabled() || now - l2Checked < kWatchTicks || !l2Watch(now)) {
                 return;
             }
             job = &l2Job;

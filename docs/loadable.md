@@ -361,10 +361,12 @@ the machine stays in the heap. An `accelerated` status means the runtime accepte
 the plan. The `runs=` lines in the audio log show where the entry points ran.
 
 Synths with separate audio and GUI parts share one voice adapter in L2
-(`tooling/l2_loader.py` `POOL`, class 2, number `sdk_loaded_engine_id`). The loader brings it
-in first when a selected synth has a registered L2 blob that needs it. Whole machines
-use their own adapters. When no selected synth needs the shared adapter, its space can
-be reclaimed. The background monitor uses the index returned at registration and checks
+(`tooling/l2_loader.py` `POOL`, class 2, number `sdk_loaded_engine_id`). The loader
+normally brings the adapter in first. When a single distinct engine fits in the
+primary arena only by itself and the wide range is unavailable, the adapter runs
+from external RAM so the engine can run on chip. Several tracks using the same
+engine count once. Whole machines have their own adapters. Unused copies are
+reclaimed as needed. The background monitor uses the index returned at registration and checks
 that the same blob still occupies that entry.
 
 The eight method tables in `sdk_loaded_vtables` cover every combination of release callback,
