@@ -24,7 +24,8 @@ void host_set_engine(u32 track, u32 engine) { host_engine(track) = engine; }
 void host_set(u32, u32 track, u32 index, i32 value) { host_base(track, index) = host_live[track][index] = value; }
 void host_live_set(u32, u32 track, u32 index, i32 value) { host_live[track][index] = value; }
 void host_tab_set(u32 controller, u32 tab) { require(controller == kAuxController, "Wrong controller"); host_tab = tab; }
-int host_ready() { return 1; }
+bool host_off;
+int host_ready() { return !host_off; }
 void host_lfo_publish(u32, u32, i32, i32) { ++host_publishes; }
 u32 host_telemetry_set(u32 id, u32 value) {
     require(id == 25, "Wrong aux telemetry id"); host_telemetry = value; return 1;
@@ -49,6 +50,7 @@ u32 sdk_effect_turn(u32 project, u32 track, u32 index, u32 event) {
     return 1;
 }
 int kit_absent() { return 0; }
+int sdk_engine_waiting(u32 engine) { return host_off && (engine == 40 || engine == 41); }
 void* sdk_loader_dir_open(const char*) { return nullptr; }
 const char* sdk_loader_dir_next(void*) { return nullptr; }
 int sdk_loader_dir_close(void*) { return 0; }
@@ -125,6 +127,23 @@ int main() {
     take(11, 0);
     for (u32 i = 0; i < 8; ++i) require(host_base(11, i) == static_cast<i32>(100 + i), "CV's controls not restored");
     require(host_engine(11) == 18 && sdk_aux_page() == -1, "CV ownership not restored");
+    // A pattern whose machine is off keeps its values and CV's controls, silent and inert, until CV is chosen.
+    take(11, 1);
+    host_base(11, 0) = 77;
+    *reinterpret_cast<u32*>(host_data + host_block(11) - host_project + 0x53f40) = 1;  // one pattern
+    host_off = true;
+    aux_forget();
+    const i32 cv_controls[8] = {100, 101, 102, 103, 104, 105, 106, 107};
+    aux_restore(11, 0, cv_controls);
+    aux_tick();
+    require(host_engine(11) == 40 && host_base(11, 0) == 77 && host_live[11][57] == kAuxMark && aux_kept(11, 0),
+            "A waiting machine's pattern was given back");
+    event = 8;
+    require(sdk_aux_page() == -1 && sdk_aux_machine_turn(0, 0, 123) && sdk_aux_key(kAuxController, &event) == 1,
+            "CV edited a waiting machine's values");
+    take(11, 0);
+    require(host_engine(11) == 18 && host_base(11, 0) == 100 && !aux_kept(11, 0), "CV did not get its controls back");
+    host_off = false;
     host_selected = 14;
     require(sdk_aux_page() == -1 && !sdk_aux_key(kAuxController, &event) && !sdk_aux_machine_turn(0, 1, 123),
             "Send track dispatch changed");

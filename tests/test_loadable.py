@@ -1991,7 +1991,7 @@ class RuntimeReadyTests(unittest.TestCase):
 class RuntimeControlOffTests(unittest.TestCase):
     """The loader's track control rows under the real project writer (fixtures/loaded_control_off.cpp)."""
 
-    def test_a_project_saved_after_the_audio_processor_turns_a_synth_off_never_calls_it(self):
+    def test_a_project_saved_after_the_audio_processor_turns_a_synth_off_keeps_its_data_and_never_calls_it(self):
         from test_projects import host_writer
         text = loadable_source.unit()
         parts = [loadable_source.piece(name) for name in ('control entries', 'control rows')]
@@ -2003,12 +2003,11 @@ class RuntimeControlOffTests(unittest.TestCase):
             program = host_writer(root, 'loaded_control_off.cpp')
             refused, silent = (subprocess.run([str(program), case], capture_output=True, text=True, timeout=10)
                                for case in ('refused', 'silent'))
-        # The audio processor refused the first synth: only the second one's byte ('b') is kept.
-        self.assertEqual(refused.returncode, 0, refused.stdout)
-        self.assertNotIn('"first"', refused.stdout)
-        self.assertIn('"second": "Yg=="', refused.stdout)
-        # No answer: both are off, and nothing is kept.
-        self.assertEqual((silent.returncode, silent.stdout), (0, ''))
+        # The audio processor refused the first synth, or never answered and both are off: the
+        # project has what each kept until then ('a', 'b').
+        for case in (refused, silent):
+            self.assertEqual(case.returncode, 0, case.stdout)
+            self.assertIn('"first": "YQ==",\n        "second": "Yg=="', case.stdout)
 
 
 class RuntimeL2PrepareTests(unittest.TestCase):

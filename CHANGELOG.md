@@ -2,6 +2,9 @@
 
 ## 2.0 beta
 
+- Keep what a track control machine saved with a [project](docs/projects.md#open-xycontrol) while its file is off,
+  refused or missing, and its track 12 patterns while it is off or refused.
+
 - Load [extensions from `.xymod` files](docs/loadable.md#extensions) at startup, as machines load. Of two with the
   same claim the first by ID loads. A loader build names the ones left off on screen after the start.
   Files can turn on `aux_brain` and `long_samples`, which the loader switches in stock's code, and can follow

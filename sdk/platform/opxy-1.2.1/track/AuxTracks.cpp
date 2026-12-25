@@ -78,6 +78,10 @@
 
 extern "C" {
 void sdk_aux_machine_menu() __asm__(AUX_MENU_SYMBOL);
+/// @brief Whether an engine number is a loadable machine's that is not active (startup.cpp.in).
+/// @return One if so.
+/// @param engine Engine number.
+int sdk_engine_waiting(opxy::u32 engine) __asm__("sdk_engine_waiting");
 /// @brief Handle a shifted page selection on a supported auxiliary track.
 /// @param controller Active controller borrowed from stock.
 /// @param track Zero-based stock track index.
@@ -219,6 +223,23 @@ const ControlMachine* machine_for(u32 track, u32 engine) {
 const ControlMachine* holder(u32 track) {
     return takeable(track) ? machine_for(track, word(current_block(track) + 0x18)) : nullptr;
 }
+/// @brief Whether a pattern is a machine's: one that runs, or one that is off, refused or not answered for yet.
+///     That one's stays as it was saved, its values and the role's controls kept aside, for when it is on again.
+/// @param track Zero-based stock track index.
+/// @param pattern Pattern belonging to the selected project, below its count.
+/// @return False for the stock role's, and for a number no machine of this firmware has.
+bool machine_has(u32 track, u32 pattern) {
+    const u32 engine = word(pattern_block(track, pattern) + 0x18);
+    return machine_for(track, engine) || sdk_engine_waiting(engine);
+}
+/// @brief Whether the current pattern is a machine's that can't run now: the role stays silent and its controls inert,
+///     as its words hold the machine's values.
+/// @param track Zero-based stock track index.
+/// @return False as well when the role's own controls were not kept, so what the pattern holds is all it has.
+bool waiting(u32 track) {
+    const Kept* kept = kept_of(track);
+    return kept && kept->patterns & 1u << current_pattern(track) && !holder(track) && machine_has(track, current_pattern(track));
+}
 
 /// @brief Origin for relative addressing.
 /// @param track Zero-based stock track index.
@@ -297,7 +318,8 @@ void take(u32 track, u32 choice) {
     const ControlMachine* before = holder(track);
     const ControlMachine* m = choice ? &sdk_control_machines[choice - 1] : nullptr;
     if (!kept) return;
-    if (m == before) {
+    const bool idle = waiting(track);
+    if (m == before && !idle) {
         // A machine number this build can't run gives way to the role, keeping the controls.
         if (!m && word(current_block(track) + 0x18) != kRoleEngine)
             stock<void(u32, u32)>(OPXY_STOCK(8d5877e4))(track, kRoleEngine);
@@ -307,8 +329,8 @@ void take(u32 track, u32 choice) {
     const u32 p = current_pattern(track), bit = 1u << p;
     // The role's controls, kept aside. A pattern naming a machine this build can't
     // run holds the role's controls too once a load gave them back (aux_tick), or
-    // else what CV plays now.
-    if (!before) {
+    // else what CV plays now; a waiting one's are kept already.
+    if (!before && !idle) {
         for (u32 i = 0; i < kControls; ++i) kept->values[p][i] = base(track, i);
         kept->patterns |= bit;
     }
@@ -324,7 +346,7 @@ void take(u32 track, u32 choice) {
     if (!(kept->patterns & bit))
         for (from = 0; from < kPatterns; ++from)
             if (kept->patterns & 1u << from && from < pattern_count(track) &&
-                machine_for(track, word(pattern_block(track, from) + 0x18)))
+                machine_has(track, from))
                 break;
     if (from < kPatterns)
         for (u32 i = 0; i < kControls; ++i) param_set(track, i, kept->values[from][i]);
@@ -356,7 +378,7 @@ bool open_chooser(u32 track) {
         chooser_machines[count] = i + 1;
         labels[count++] = m.name;
     }
-    if (count == 1) return false;  // nothing to choose: M1 as stock
+    if (count == 1 && !waiting(track)) return false;  // nothing to choose: M1 as stock
     chooser_track = track;
     return chooser.open("engine", labels, count, initial, browser::Callbacks{nullptr, choose, nullptr},
                         static_cast<i32>(track));
@@ -719,7 +741,7 @@ void aux_tick() {
             const u32 current = current_pattern(t), count = pattern_count(t);
             for (u32 p = 0; p < kPatterns; ++p) {
                 if (!(kept->patterns & 1u << p)) continue;
-                if (p < count && machine_for(t, word(pattern_block(t, p) + 0x18))) continue;
+                if (p < count && machine_has(t, p)) continue;
                 kept->patterns &= ~(1u << p);
                 if (p >= count) continue;
                 for (u32 i = 0; i < kControls; ++i) {
@@ -732,7 +754,7 @@ void aux_tick() {
         // plays them.
         const ControlMachine* m = holder(t);
         const u32 block = current_block(t);
-        if (m) mark(t);
+        if (m || waiting(t)) mark(t);
         else unmark(t);
         if (loading) continue;
         // Only while playing: stopped, stock's own publish of the stored values stands.
@@ -797,8 +819,9 @@ i32 sdk_aux_page() {
 u32 sdk_aux_key(u32 controller, const u32* event) {
     const u32 track = byte(kSelectedTrack);
     const ControlMachine* m = holder(track);
-    if (!m || !event) return 0;
+    if (!event) return 0;
     const u32 key = event[0];
+    if (!m) return !waiting(track) ? 0 : key == 7 || key == 8 ? 1 : key >= 10 && key <= 13 ? 2 : 0;
     if (key >= 6 && key <= 9) {
         if (key == 9 && m->shared_lfo) return 0;
         if (key == 6) stock<void(u32, u32)>(OPXY_STOCK(8c08f74c))(controller, 0);
@@ -816,7 +839,7 @@ u32 sdk_aux_key(u32 controller, const u32* event) {
 /// @return Whether the gesture was handled by this path.
 u32 sdk_aux_machine_turn(u32, u32 encoder, u32 event) {
     const u32 track = byte(kSelectedTrack);
-    if (!owns_page(track)) return 0;
+    if (!owns_page(track)) return waiting(track) && word(kAuxTab) != 3;
     if (encoder < 8) sdk_effect_turn(kProject, track, encoder % 4, event);
     return 1;
 }
@@ -883,7 +906,7 @@ namespace {
 const i32* aux_kept(u32 track, u32 pattern) {
     const Kept* kept = kept_of(track);
     if (!kept || pattern >= kPatterns || !(kept->patterns & 1u << pattern) || pattern >= pattern_count(track) ||
-        !machine_for(track, word(pattern_block(track, pattern) + 0x18)))
+        !machine_has(track, pattern))
         return nullptr;
     return kept->values[pattern];
 }

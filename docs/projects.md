@@ -156,14 +156,23 @@ Version 1. `machines` holds what each track control machine kept with the
 project, by machine ID, as a base64 string of at most 8192 bytes. The machine
 alone knows what the bytes mean. After loading a project, the firmware gives
 each machine its entry when the companion matches the project, and nothing
-otherwise.
+otherwise. An entry whose machine isn't running (off, refused, or not in this
+firmware) is held as it stands and written with every save until another project
+is opened, so turning the machine on again finds it. That goes for a string of
+printable ASCII without escapes under a valid machine ID, whether or not it
+decodes; anything else is dropped. A running machine gets an entry that doesn't
+decode, or is longer than it keeps, as nothing, and its next save replaces it.
 
 `aux` holds, by track index (`"11"` for track 12) and then by pattern index
 (`"0"` to `"15"`), the stock role's eight controls kept aside for each pattern
 a machine [took over](machines/track-control.md#aux-tracks), as base64 of eight little-endian
 32-bit words. The project itself holds which machine each pattern runs, in its
-engine number. After a load, a pattern whose machine the firmware lacks is the
-stock role again and gets those controls back. Early test builds of aux tracks wrote one entry per
+engine number. A pattern whose loadable machine is off or refused stays that
+machine's: its values and the kept controls stay, the stock role is silent and
+its page changes nothing, until the machine runs again or `cv` is chosen for it.
+After a load, a pattern whose machine the firmware has no number for is the
+stock role again and gets those controls back; that pattern's machine and values
+are then lost with the next save. Early test builds of aux tracks wrote one entry per
 track instead (`"machine"` and `"controls"`); the reader skips it, so such a
 project opens with CV on track 12, playing the machine's values as its controls.
 

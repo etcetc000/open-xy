@@ -644,7 +644,8 @@ void addControl(u32 k, const Placed& o)
     ++sdk_control_machine_count;
 }
 // A slot turned off after its row was added (followAudio): its callbacks are the GUI part's code,
-// about to be given back, so its row is never ready again. Its page stays ready, to say why.
+// about to be given back, so the project holds what it kept and its row is never ready again. Its
+// page stays ready, to say why.
 /// The ready callback of a row whose controller isn't in memory.
 /// @return 0.
 int controlOff()
@@ -657,6 +658,9 @@ void stopControl(u32 k)
 {
     for (u32 i = 0; i < sdk_control_machine_count; ++i) {
         if (runtime_control[i].name == slots[k].id) {
+            if (sdk_control_stopping) {
+                sdk_control_stopping(runtime_control[i]);
+            }
             runtime_control[i].ready = &controlOff;
         }
     }

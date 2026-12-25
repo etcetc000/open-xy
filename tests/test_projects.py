@@ -122,6 +122,8 @@ def host_writer(folder, fixture='project_companion.cpp', flags=()):
     for name in ('ProjectCompanion.cpp', 'TrackControlProject.cpp', 'ProjectFiles.hpp', 'PlayerProject.cpp',
                  'PlayerLoops.cpp', 'PlayerGlobal.cpp'):
         copy_unit(folder, name)
+    (folder / 'CodeCache.hpp').write_text('#pragma once\nnamespace opxy::platform { struct InterruptsMasked { InterruptsMasked() {} }; }\n',
+                                         encoding='utf-8')
     binary = folder / (Path(fixture).stem + ('.exe' if os.name == 'nt' else ''))
     result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
                              '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
@@ -913,6 +915,42 @@ class FirmwareWriter(unittest.TestCase):
             project.write_bytes(project.read_bytes()[:-1])
             (folder / 'song.oxy').write_bytes(json.dumps(document).encode())
             self.assertEqual(run('1', 'read').stdout, '/0\n')
+
+    def test_a_save_keeps_the_data_of_machines_that_are_not_running(self):
+        with tempfile.TemporaryDirectory(prefix='companion-') as directory:
+            folder = Path(directory)
+            writer, project = host_writer(folder), folder / 'song.xy'
+            self.assertEqual(subprocess.run([str(writer), str(project), '1'], timeout=30).returncode, 0)
+            data = project.read_bytes()
+
+            def again(machines, mode='again', **env):
+                """The control section's machines after a load and a save, and what was held between them."""
+                document = json.loads(companion(data, SAVED, kept={'morph': b'k'}))
+                document['sections']['open-xy.control']['machines'] = machines
+                (folder / 'song.oxy').write_bytes(json.dumps(document).encode())
+                run = subprocess.run([str(writer), str(project), '1', mode], capture_output=True, text=True,
+                                     timeout=30, env=dict(os.environ, **env))
+                self.assertEqual(run.returncode, 0, run.stdout)
+                raw = (folder / 'song.oxy').read_bytes()
+                section = parse(raw)['sections'].get('open-xy.control', {}).get('machines', {})
+                return int(run.stdout.split()[1]), section
+
+            mine = base64.b64encode(b'stat\xff').decode()
+            # Off: its bytes come back as they were, among machines this firmware lacks, in ID order.
+            others = {'absent': 'QUJD', 'morph': 'eHl6', 'zebra': 'QQ=='}
+            self.assertEqual(again(others, OFF='1'), (3, others))
+            # On: it keeps its own, and the others' stay.
+            self.assertEqual(again(others), (2, dict(others, morph=mine)))
+            self.assertEqual(again({'morph': 'eHl6'}), (0, {'morph': mine}))
+            # What it holds need not decode, nor fit the machine.
+            odd = {'morph': '%not base64', 'zebra': 'QUJD' * 1000}
+            self.assertEqual(again(odd, OFF='1'), (2, odd))
+            # What could spoil the companion, or is no machine's data, is left out.
+            self.assertEqual(again({'Bad': 'QQ==', 'x' * 16: 'QQ==', '1st': 'QQ==', 'num': 5, 'esc': 'a"b', 'ok': 'QQ=='},
+                                   OFF='1'), (1, {'ok': 'QQ=='}))
+            # A new project has nothing of the last one's; without room, the project still opens and saves.
+            self.assertEqual(again(others, 'next', OFF='1'), (3, {}))
+            self.assertEqual(again(others, OFF='1', FULL='1'), (0, {}))
 
     def test_aux_entries_the_firmware_skips_are_skipped(self):
         data = b'xy'

@@ -290,7 +290,8 @@ generic one. Then:
    later results message.
 3. The GUI role follows the answer at the start of its next frame: the part page for an active
    slot, and its blocks given back for every other one. That slot's track control row is turned off
-   first: its callbacks are in those blocks, and a project save would call them.
+   first: its callbacks are in those blocks, and a project save would call them. What it kept
+   until then is held for the project's saves (docs/projects.md, `open-xy.control`).
 
 With no results 15 s after its own preparation, the audio role leaves every slot off; with no
 answer 20 s after its results, the GUI role does the same. The GUI waits longer, so the audio

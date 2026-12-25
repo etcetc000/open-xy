@@ -1,12 +1,13 @@
 // The loader's track control rows and followAudio (LoadRows.hpp, LoadFollow.hpp, extracted by
 // tests/test_loadable.py) under the real project writer: the GUI role has accepted both
 // slots, then the audio role's answer turns the first one off, or never comes. A project
-// saved after that must not call the first slot's code, which has been given back.
+// saved after that has what both kept, without a call to code that has been given back.
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <MachineRecord.hpp>
+#include "host_heap.hpp"
 #include <TrackControlProject.cpp>
 
 typedef opxy::u32 u32;
@@ -26,6 +27,7 @@ u32 write_file(const void* data, u32 size, u32 count, void* file) {
 }
 opxy::platform::Address opxy::platform::host_stock_address(Address address) {
     if (address == 0x8fed0780) return reinterpret_cast<Address>(&write_file);
+    if (const Address at = host_heap::at(address)) return at;
     std::abort();
 }
 
@@ -109,6 +111,7 @@ void save(bool) {}
 extern "C" {
 const ControlMachine* sdk_control_machines = loader::runtime_control;
 u32 sdk_control_machine_count = 0;
+void (*sdk_control_stopping)(const ControlMachine&) = nullptr;
 static const opxy::platform::CompanionMachine no_companions[] = {{nullptr, nullptr, nullptr, false}};
 const opxy::platform::CompanionMachine* sdk_companion_machines = no_companions;
 u32 sdk_companion_reserved = 0;
@@ -141,6 +144,7 @@ int main(int argc, char** argv) {
     loaded_controls = controls;
     add<0>();
     add<1>();
+    forget_kept();  // the project open meanwhile
     sent = true;
     if (!std::strcmp(argv[1], "refused")) {
         received[0] = 17;
@@ -152,7 +156,7 @@ int main(int argc, char** argv) {
     followAudio();
     if (!answered) return 3;
     sdk_control_kept_write(stdout);
-    // A new project gives each machine nothing back.
+    // A new project gives each machine nothing back, and holds nothing.
     forget_kept();
-    return 0;
+    return host_heap::blocks ? 4 : 0;
 }
