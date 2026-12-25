@@ -1,7 +1,6 @@
 """Open-XY loadable / xymod: what the packer and the loader share: the format, the runtime interface, limits and reasons."""
 import json
 from pathlib import Path
-import re
 import struct
 from typing import NamedTuple
 
@@ -27,7 +26,8 @@ class Kind(NamedTuple):
 SYNTH, WHOLE = 0, 16
 KINDS = {'synth': Kind(SYNTH, 'engine'), 'drum': Kind(1, 'engine'),  # by the manifest's `kind`; any other package is
          'sample': Kind(2, 'engine'), 'effect': Kind(3, 'effect'),   # refused (10)
-         'player': Kind(4, 'player')}
+         'player': Kind(4, 'player'),
+         'extension': Kind(5, 'extension')}  # no machine: its part's record is an ExtensionRecord, and it has no number
 
 
 def head_kinds():
@@ -110,7 +110,6 @@ EXTENSION = '.xymod'
 # empty base leaves free, so page and engine numbers, and the heap budget, are what limit a
 # start, never this.
 SLOTS = 144
-ID = re.compile(r'[a-z][a-z0-9_]{0,14}')
 LINE = 32  # cache line: every part starts on one
 MAX_FIXUPS, MAX_IMPORTS = 16384, 128  # a part's (LoadSlots.hpp kMaxFixups, kMaxImports)
 MAX_ALIGN = 4096
@@ -121,14 +120,14 @@ REASONS = {1: 'no file', 2: 'bad header', 3: 'bad length', 4: 'CRC mismatch', 5:
            11: 'ID mismatch', 12: 'bad sections', 13: 'bad part', 14: 'bad fix-up', 15: 'call out of range',
            16: 'bad import', 17: 'no room', 18: 'number refused', 19: 'no free slot', 20: 'unknown critical section',
            21: 'missing capability', 22: 'turned off', 23: 'processors disagree', 24: 'skipped after a crash',
-           25: 'no modules this start', 26: 'no number', 27: 'missing import', 28: 'heap budget'}
-# The status files' name for each reason (logs/status-*.json "why"; 21 and 27 add ":<name>").
+           25: 'no modules this start', 26: 'no number', 27: 'missing import', 28: 'heap budget', 29: 'conflict'}
+# The status files' name for each reason (logs/status-*.json "why"; 21, 27 and 29 add ":<name>").
 WHY = {1: 'not-installed', 2: 'damaged', 3: 'damaged', 4: 'damaged', 5: 'needs-newer-open-xy',
        6: 'interface-major-differs', 7: 'interface-minor-differs', 8: 'other-device', 9: 'other-os',
        10: 'kind-not-supported', 11: 'wrong-file-name', 12: 'damaged', 13: 'damaged', 14: 'damaged', 15: 'damaged',
        16: 'damaged', 17: 'no-room', 18: 'number-taken', 19: 'no-free-slot', 20: 'needs-newer-open-xy',
        21: 'missing-capability', 22: 'not-enabled', 23: 'processors-disagree', 24: 'crashed', 25: 'no-modules',
-       26: 'no-number', 27: 'missing-import', 28: 'heap-budget'}
+       26: 'no-number', 27: 'missing-import', 28: 'heap-budget', 29: 'conflict'}
 
 # What a machine's page says when it did not load (the standard's required behaviour):
 # "<id>: <message>", from the GUI role's own reason or the audio role's telemetry word.
@@ -138,7 +137,7 @@ MESSAGES = {1: 'not installed', 2: 'damaged file', 3: 'damaged file', 4: 'damage
             15: 'damaged file', 16: 'damaged file', 17: 'does not fit in memory', 18: 'engine number taken',
             19: 'too many machines', 20: 'needs a newer Open-XY', 21: 'needs a newer Open-XY', 22: 'turned off',
             23: 'processors disagree', 24: 'skipped after a crash', 25: 'modules off this start',
-            26: 'has no number', 27: 'needs a newer Open-XY', 28: 'over the memory budget'}
+            26: 'has no number', 27: 'needs a newer Open-XY', 28: 'over the memory budget', 29: 'blocked by'}  # the other extension's ID after it
 
 
 def failure_message(id, reason):

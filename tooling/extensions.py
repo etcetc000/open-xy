@@ -245,8 +245,8 @@ class Extension:
 
     @property
     def native_name(self):
-        """Its name in a file, which has room for 15 characters: its title, else its ID."""
-        return self.title if len(self.title) <= 15 else self.id
+        """Its name in a file, which has room for 15 characters: its title, else its ID, cut to that."""
+        return self.title if len(self.title) <= 15 else self.id[:15]
 
     @property
     def title(self):

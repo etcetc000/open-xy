@@ -7,6 +7,7 @@ Loads machine files at startup and registers them alongside built-in machines.
 - `LoadManifest.hpp` checks compatibility and required services.
 - `LoadContent.hpp` reads embedded files from memory or storage.
 - `LoadedVoices.hpp` connects the shared synth voice pool to engine callbacks.
+- `LoadExtensions.hpp` runs the extensions that come from files.
 
 `loadable.cpp.in` is the loader itself, one compile unit. It has a build's values and includes the rest, in this order:
 

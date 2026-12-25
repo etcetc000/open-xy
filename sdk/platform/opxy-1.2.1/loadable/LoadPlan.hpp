@@ -17,7 +17,7 @@ namespace {
 // (state.json) costs at most that start's mods, never a wrong number. Only the audio role
 // writes state.json and consumes next-start.json.
 /// A package's path: the modules folder, a slash, the ID, .xymod and a NUL.
-using Path = char[sizeof kModules + 1 + 16 + 8];
+using Path = char[sizeof kModules + 1 + contract::kIdBytes + 8];
 /// Build an installed package's path.
 /// @param id The mod's ID, NUL-padded.
 /// @param path Receives the path.
@@ -28,7 +28,7 @@ void modulePath(const char* id, Path& path)
         path[n++] = *c++;
     }
     path[n++] = '/';
-    for (u32 i = 0; id[i] && i < 16; ++i) {
+    for (u32 i = 0; id[i] && i < contract::kIdBytes; ++i) {
         path[n++] = id[i];
     }
     for (const char* c = ".xymod"; *c;) {
@@ -116,8 +116,8 @@ contract::How settings_how = contract::Missing, next_start_how = contract::Missi
 bool noModules;
 /// How many mods got a new number at this start.
 u32 numbers_given;
-/// The IDs of the enabled mods left out, in the slot block.
-char (*left_out)[16]; // in the slot block, room for every enabled mod
+/// The IDs of the enabled mods left out, in the slot block, which has room for every enabled mod.
+char (*left_out)[contract::kIdBytes]; // in the slot block, room for every enabled mod
 /// For each of them, why: kNoNumber, kNoSlot or 17 (no memory for the slots).
 u32* left_reason;
 /// How many were left out.
@@ -276,7 +276,7 @@ bool readContract()
         skipsChanged |= kept != o.skippedCount;
         o.skippedCount = kept;
     }
-    const u32 count = contract::plan(o, planned, kSlots, &packageCrc, nullptr);
+    const u32 count = contract::plan(o, planned, kSlots, &packageCrc, &packageKind, nullptr);
     if (audio_role) {
         recordAttempt(prior, o, planned, count);
     }
@@ -294,10 +294,12 @@ bool readContract()
         emit(put(0, "slots no-room"));
     }
     slot_count = taken ? count : 0;
+    u32 row = sdkExtensionsBuiltIn();
     for (u32 k = 0; k < slot_count; ++k) {
         Slot& s = slots[k];
-        for (u32 i = 0; i < 16; ++i) {
-            s.id[i] = s.name[i] = planned[k].id[i];
+        contract::copyId(s.id, planned[k].id);
+        for (u32 i = 0; i < 15; ++i) {
+            s.name[i] = s.id[i];
         }
         s.number = planned[k].number;
         s.pool = planned[k].pool;
@@ -305,6 +307,12 @@ bool readContract()
         s.kind = planned[k].kind;
         s.page = planned[k].page;
         s.off = planned[k].outcome;
+        if (s.pool == contract::Extensions) {
+            s.number = row++;
+            if (!s.off && s.number >= opxy::platform::extension_rows) {
+                s.off = kNoSlot;
+            }
+        }
         if (crash_blamed_slot == 254 && !contract::compare(s.id, crash_blamed_id)) {
             crash_blamed_slot = k;
         }
@@ -359,7 +367,7 @@ bool readContract()
 /// The most installed packages listed in the status file.
 const u32 kListed = contract::kMaxIds;
 /// The installed packages' IDs, NUL-padded, as tidy found them (audio role).
-char installed[kListed][16];
+char installed[kListed][contract::kIdBytes];
 /// How many there are.
 u32 installed_count;
 /// Whether a name ends in some text.
@@ -409,10 +417,10 @@ void tidy(const char* folder, bool modules)
         path[at] = 0;
         if (n < 128 && endsWith(name, n, ".part", 5)) {
             parts += fileUnlink(path);
-        } else if (modules && n > 6 && n <= 21 && endsWith(name, n, ".xymod", 6) &&
-                   installed_count < kListed) {
+        } else if (modules && n > 6 && n < 6 + contract::kIdBytes &&
+                   endsWith(name, n, ".xymod", 6) && installed_count < kListed) {
             char* id = installed[installed_count++];
-            for (u32 i = 0; i < 16; ++i) {
+            for (u32 i = 0; i < contract::kIdBytes; ++i) {
                 id[i] = i < n - 6 ? name[i] : 0;
             }
         }

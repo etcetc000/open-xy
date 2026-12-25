@@ -2,6 +2,10 @@
 
 ## 2.0 beta
 
+- Load [extensions from `.xymod` files](docs/loadable.md#extensions) at startup, as machines load. Of two with the
+  same claim the first by ID loads. A loader build names the ones left off on screen after the start.
+  Extension IDs in files have up to 19 characters.
+
 - Include a loaded synth's track processor in its L2 copy when it fits
   alongside the voice in the primary arena.
 

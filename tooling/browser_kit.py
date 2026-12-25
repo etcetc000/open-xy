@@ -539,10 +539,10 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
     if packages_dir is not None:
         packages_path = Path(packages_dir)
         package_index, _verified = verifier.verify_package_index(packages_path)
-        machine_ids = {m.id for m in machines}
+        built_ids = {m.id for m in (*machines, *native.extensions_of(machines))}
         for pkg in package_index['packages']:
-            require(pkg['id'] not in machine_ids,
-                    f'{pkg["id"]}: listed as both a compiled-in machine and a loadable package')
+            require(pkg['id'] not in built_ids,
+                    f'{pkg["id"]}: listed as both compiled in and a loadable package')
         dest_packages = output / 'packages'
         dest_packages.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(packages_path / 'index.json', dest_packages / 'index.json')
@@ -701,18 +701,17 @@ def list_bundles(kit, personal, catalog=None):
 
 
 def kit_collection_entries(args, packaged_ids):
-    """Collection entries for `sdk.py kit`: when `--packages` supplies loadable machines alongside
+    """Collection entries for `sdk.py kit`: when `--packages` supplies loadable machines and extensions alongside
     `--collection` (such as local/catalog/collection.json), omit those from the
     collection's compiled-in list while still preserving explicit `--machine` and `--extension`
     arguments (so an explicit collision with `--packages` is still refused)."""
     if not packaged_ids or not args.collection:
         return native.selected_collection(args)
+    from .extensions import extension_at
     from .machines import machine_at, read_collection
-    collection_entries = read_collection(args.collection)
-    filtered = [
-        entry for entry in collection_entries
-        if 'path' not in entry or machine_at(entry['path']).id not in packaged_ids
-    ]
+    packaged = lambda entry: ('path' in entry and machine_at(entry['path']).id in packaged_ids or
+                              'extension' in entry and extension_at(entry['extension']).id in packaged_ids)
+    filtered = [entry for entry in read_collection(args.collection) if not packaged(entry)]
     return filtered + read_collection(None, args.machine, args.extension)
 
 

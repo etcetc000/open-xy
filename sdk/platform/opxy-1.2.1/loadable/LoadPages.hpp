@@ -109,7 +109,7 @@ struct GenericPage {
             char line[40];
             u32 n = 0;
             if (reason) {
-                for (u32 i = 0; s.id[i] && i < 16; ++i) {
+                for (u32 i = 0; s.id[i] && i < contract::kIdBytes; ++i) {
                     line[n++] = s.id[i];
                 }
                 line[n++] = ':';
@@ -235,7 +235,7 @@ bool slotsTake(u32 count, u32 left, u32 machines, u32 players)
         slots = carve<Slot>(at, count);
         labels = carve<char[8][16]>(at, count);
         waiting_players = carve<WaitingPlayer>(at, players);
-        left_out = carve<char[16]>(at, left);
+        left_out = carve<char[contract::kIdBytes]>(at, left);
         left_reason = carve<u32>(at, left);
         if (audio_role) {
             l2_seen = carve<u32>(at, count);

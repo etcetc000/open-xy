@@ -393,7 +393,7 @@ struct GenericText {
     opxy::screen::Leaf* texts[10]; // xymod_name, xymod_status, xymod_row_0..7
                                    // (tooling/loadable/loader_source.py PAGE_TEXTS)
     /// What each leaf shows, NUL-ended, so that only a change is written.
-    char shown[10][40]; // a status line: a 15-character ID, ": " and the longest message
+    char shown[10][40]; // a status line: a machine's ID, ": " and the longest message
 } generic_text;
 /// Each slot's descriptor, in its heap block, or null before its file was placed. GUI only.
 const unsigned char** descs;
@@ -459,8 +459,8 @@ int playerReady(const Record*, const opxy::platform::Screen*)
 {
     return 1;
 }
-/// Each pool's Registrar, by contract::Pools; pages have none.
-const Registrar kRegistrars[contract::Pools] = {
+/// Each pool's Registrar, by contract::Pools; pages and extensions have none.
+const Registrar kRegistrars[contract::Extensions + 1] = {
     {&sdk_register_engine, &sdk_engine_ready, stock_engine_records},
     {&sdk_register_effect, &sdk_effect_ready, stock_effect_records},
     {&registerPlayer, &playerReady, nullptr}};
@@ -483,8 +483,8 @@ int recordReady(const Slot& s, const opxy::platform::Screen* screen)
 /// @param k The slot.
 /// @return The object, or null.
 opxy::screen::Base* pageObject(u32 k)
-{
-    return stock_screen_slots[slots[k].page];
+{ // none for an extension
+    return slots[k].page ? stock_screen_slots[slots[k].page] : nullptr;
 }
 /// Whether a slot's record and page are in place. A page's artwork is there only while it shows
 /// (showPage), so it is no part of this.
@@ -851,10 +851,15 @@ u32 prepareSlot(u32 k, Placed& o, u32& ticks)
 /// @param o What preparing it found.
 /// @param reason Why it can't run, or 0.
 /// @param page Whether its page registered: 1 when it did or has none here.
-/// @return The registration's result, at least 1 when stock took it; -6 without its page.
+/// @return The registration's result, at least 1 when stock took it; 0 for an extension; -6 without
+/// its page.
 int publishSlot(u32 k, const Placed& o, u32 reason, int page = 1)
 {
     Slot& s = slots[k];
+    if (s.pool == contract::Extensions) { // nothing in stock's tables, on either role
+        s.reason = reason;
+        return 0;
+    }
     const int result = page == 1 ? registerRecord(s) : -6;
     s.registered = result >= 1;
     s.reason = !reason && !s.registered ? 18 : reason;
@@ -900,6 +905,9 @@ void registerSlot(u32 k)
         at = put(at, " failed reason=", reason);
         if (reason == 21 || reason == 27) {
             at = put(put(at, " needs="), o.need);
+        }
+        if (reason == contract::kConflict) {
+            at = put(put(at, " by="), o.need);
         }
         if (reason == kOverBudget) {
             at = put(put(at, " heap="), kHeapNames[budget_over]);
