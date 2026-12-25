@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {createServer, build} from 'vite';
-import {mkdir, mkdtemp, readFile, rm, symlink, writeFile} from 'node:fs/promises';
+import {mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {outsideCheckout} from '../../vite.config.mjs';
@@ -160,7 +160,8 @@ test('collection builds require fresh external output, including config override
 });
 
 test('storage boundary recognizes other checkouts, worktrees and junctions', async () => {
-  const directory = await mkdtemp(join(tmpdir(),'open-xy-boundary-'));
+  // outsideCheckout returns physical paths, and macOS's temporary folder is behind a symlink.
+  const directory = await realpath(await mkdtemp(join(tmpdir(),'open-xy-boundary-')));
   try {
     for (const kind of ['checkout','worktree']) {
       const checkout = join(directory,kind);
