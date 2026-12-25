@@ -1894,7 +1894,7 @@ test('loader base links empty and built-in selections, installs nothing below co
       name:'sdk/loadable.o', owner:null, service:'loadable'},
   ];
   kit.loader = {
-    interface: '0.7', abi: [0, 7], format: 4, device: 'op-xy', os: '1.2.1',
+    interface: '1.0', abi: [1, 0], format: 4, device: 'op-xy', os: '1.2.1',
     slots: 144, rowBytes: 172, companionBytes: 16, asset: 'xymod.svg',
     genericPage: genericSvg, genericPageSha256: genericHash,
     capabilities: ['memory.voices', 'memory.shared'],
@@ -1906,14 +1906,14 @@ test('loader base links empty and built-in selections, installs nothing below co
   };
   const pkgA = await makeXymod({id:'additive', name:'Additive'});
   const pkgB = await makeXymod({id:'gem', name:'Gem'});
-  const pkgNew = await makeXymod({id:'newabi', name:'New', iface:'0.8', needs:['service.loadable']});
-  const pkgConductor = await makeXymod({id:'conductor', name:'Conductor', needs:['service.aux', 'service.aux_menu', 'service.control']});
-  const pkgNexus = await makeXymod({id:'nexus', name:'Nexus', needs:['service.drum_locks', 'service.drums', 'service.step_pass', 'service.synth_shift']});
-  const pkgGlobal = await makeXymod({id:'needsglobal', name:'NeedsGlobal', needs:['service.player_global']});
+  const pkgNew = await makeXymod({id:'newabi', name:'New', iface:'1.1'});
+  const pkgConductor = await makeXymod({id:'conductor', name:'Conductor'});
+  const pkgNexus = await makeXymod({id:'nexus', name:'Nexus'});
+  const pkgSomeday = await makeXymod({id:'someday', name:'Someday', needs:['content.someday']});
   kit.packages = {
-    schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', format: 4, interface: '0.7',
-    imports: {'open-xy': '0.7'},
-    packages: [pkgA.pkg, pkgB.pkg, pkgNew.pkg, pkgConductor.pkg, pkgNexus.pkg, pkgGlobal.pkg],
+    schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', format: 4, interface: '1.0',
+    imports: {'open-xy': '1.0'},
+    packages: [pkgA.pkg, pkgB.pkg, pkgNew.pkg, pkgConductor.pkg, pkgNexus.pkg, pkgSomeday.pkg],
   };
   // Empty loader base (0 built-ins) links loadable + catalog synth services, installs only stock's catalog below
   // content/ (the generic page's artwork is the base's own), and recovers.
@@ -1945,11 +1945,11 @@ test('loader base links empty and built-in selections, installs nothing below co
   const custom = linkKit(kit, ['probefx', 'customsynth']);
   assert.ok(custom.globals.has('customsynth_entry'));
 
-  // Missing package, missing artifact, an interface above the base's, and unmet service needs are rejected.
+  // Missing package, missing artifact, an interface above the base's, and unmet needs are rejected.
   await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['missing']), /missing from this kit/);
   await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['additive'], {}), /missing package artifact additive\.xymod/);
   await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['additive'], {'additive.xymod': new Uint8Array(pkgA.bytes.length)}),
     /SHA-256 mismatch/);
   await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['newabi']), /^Error: newabi: needs a newer Open-XY/);
-  await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['needsglobal']), /requires service\.player_global/);
+  await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['someday']), /requires content\.someday/);
 });

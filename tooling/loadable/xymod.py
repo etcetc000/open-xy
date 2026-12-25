@@ -65,19 +65,12 @@ KNOWN = {b'DESC': (1, 5, True, FOR_AUDIO | FOR_GUI), b'REQS': (1, 0, True, FOR_A
 STANDARDS = (4, 4)  # the format versions this runtime loads, oldest to newest
 FILE_LIMIT, MANIFEST_LIMIT, ALIGN = 4 << 20, 16384, 16
 MANIFEST_SCHEMA = 'open-xy.module'
-# Capabilities a file may list in manifest `needs`: what every runtime provides, and a base service a
-# machine's part needs, which a base offers when it links it (generate's `services`). The
-# reference loader (place, checked) stands for a base offering every one.
+# Capabilities a file may list in manifest `needs`: what a base may lack. The services behind the export table are not
+# among them: every loader base links those a packaged machine can use (LOADER_BASE_USERS).
 # content.*: the base serves what the file's CONT carries (its page's artwork, its presets and aux presets, its
 # engine chooser entry from presets/<id>/default.json), so a manager installs nothing below content/; a file
 # carrying them needs them (with_content), and an older base refuses it instead of missing them.
 CAPABILITIES = ('memory.voices', 'memory.shared', 'content.artwork', 'content.presets', 'content.catalog')
-SERVICE = 'service.'  # then a base service's name (native.active_services), such as service.control
-
-
-def offered(need, services=None):
-    """Whether a base linking `services` (None: the reference loader, every one) offers a need."""
-    return need in CAPABILITIES or need.startswith(SERVICE) and (services is None or need[len(SERVICE):] in services)
 
 
 # Records carry their size (in the section or the part header) so later minors can append fields.

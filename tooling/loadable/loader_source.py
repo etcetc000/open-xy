@@ -10,7 +10,7 @@ from .budgets import ARTWORK_ROOM, FULL_BUDGET, GUI_BUDGET, HEAP_BUDGET, MACHINE
 from .eligible import loaded
 from .xymod import (
     ABI_MAJOR, ABI_MINOR, CAPABILITIES, DEFAULT_ROOT, DISPLAY_REASONS, EXPORTS, EXPORT_NAMES, EXPORT_SYMBOLS, IMPORT,
-    KINDS, MESSAGES, OS, ROOT, SERVICE, SLOTS, WHY, head_kinds
+    KINDS, MESSAGES, OS, ROOT, SLOTS, WHY, head_kinds
 )
 
 TEMPLATE = 'loadable/loadable.cpp.in'
@@ -70,11 +70,6 @@ def records_space_bytes(built):
     return rows, rows * LOADER_ROW_BYTES + COMPANION_ROW_BYTES
 
 
-def offered_capabilities(services):
-    """Capability strings this base offers in manifest checks and status files."""
-    return [*CAPABILITIES, *(SERVICE + s for s in sorted(services))]
-
-
 def bitmask_words(numbers):
     """Eight 32-bit little-endian words covering numbers 0..255."""
     return [sum(1 << (n % 32) for n in numbers if n // 32 == w) for w in range(8)]
@@ -118,8 +113,7 @@ def records_assembly(machines, *, services=(), l2=False, rules=None, fixed=None,
     built_gui = built_in_gui_bytes(machines)
     _pools, taken = base_numbers(machines, rules=rules, fixed=fixed, reserved=reserved)
     exports = export_symbols(services)
-    offers = offered_capabilities(services)
-    for cap in offers:
+    for cap in CAPABILITIES:
         require(cap.isascii() and '"' not in cap and '\\' not in cap and '\n' not in cap,
                 f'Invalid capability name: {cap!r}')
     lines = [
@@ -140,7 +134,7 @@ def records_assembly(machines, *, services=(), l2=False, rules=None, fixed=None,
         f'    .long {space}',
         '.global sdk_loader_capability_count',
         'sdk_loader_capability_count:',
-        f'    .long {len(offers)}',
+        f'    .long {len(CAPABILITIES)}',
         '.global sdk_loader_built_in_gui_bytes',
         'sdk_loader_built_in_gui_bytes:',
         f'    .long {built_gui}',
@@ -149,9 +143,9 @@ def records_assembly(machines, *, services=(), l2=False, rules=None, fixed=None,
         *(f'    .long {symbol}' for symbol in exports),
         '.global sdk_loader_capabilities',
         'sdk_loader_capabilities:',
-        *(f'    .long .Lcap_{i}' for i in range(len(offers))),
+        *(f'    .long .Lcap_{i}' for i in range(len(CAPABILITIES))),
     ]
-    for i, cap in enumerate(offers):
+    for i, cap in enumerate(CAPABILITIES):
         lines.append(f'.Lcap_{i}:')
         lines.append(f'    .asciz "{cap}"')
     lines.append('')

@@ -736,7 +736,7 @@ class Glue(unittest.TestCase):
         asm_l2_ctrl = loader_source.records_assembly(machines, services={'audio_tick', 'control', 'l2_loader', 'loadable'}, l2=True)
         self.assertIn('.long _sdk_control_display', asm_l2_ctrl)
         self.assertIn('sdk_loader_l2:\n    .long 1', asm_l2_ctrl)
-        self.assertIn('.asciz "service.control"', asm_l2_ctrl)
+        self.assertNotIn('service.', asm_l2_ctrl)
         # The GUI role reads GUIP (all majors 1) and logs why a slot got the generic page.
         self.assertIn('const char* const kTags[] = {"DESC", "REQS", "AUDP", "GUIP", "L2PL", "CONT", "MACH"};', text)
         self.assertIn('const u32 kStandardMin = 4, kStandardMax = 4', text)
@@ -970,11 +970,10 @@ class Glue(unittest.TestCase):
         plain = descriptors.decode_desc(descriptors.encode_desc(machine().definition))
         self.assertEqual((plain['control'], plain['shift']), (None, None))
 
-    def test_service_needs_and_exports(self):
+    def test_control_requests_and_service_exports(self):
         from tooling.pipeline import config
         conductor = machine(resources={'outputPeakQ31': 5, 'voiceBytes': 4,
                                        'trackControl': {'stateBytes': 4, 'stateAlignment': 4, 'unique': True, 'aux': [12]}})
-        self.assertIn('service.control', packing.needs(conductor, dict(requests=[])))
         self.assertEqual(packing.gui_entries(conductor)[2:], ['sift_control_reset', 'sift_control'])
         # The base holds the control states: one for a unique machine, else one per track, each rounded to its alignment.
         conductor.definition['resources']['display'] = DISPLAY
@@ -1951,10 +1950,8 @@ class StandalonePackaging(unittest.TestCase):
         contract = ''.join((loadable_source.FOLDER / name).read_text(encoding='utf-8') for name in ('LoadJson.hpp', 'LoadManifest.hpp'))
         limits = {name: int(re.search(rf'\b{name} = (\d+)', contract)[1]) for name in ('kTokens', 'kDepth', 'kMaxNeeds')}
         self.assertEqual((R.JSON_VALUES, R.JSON_DEPTH, R.MAX_NEEDS), (limits['kTokens'], limits['kDepth'], limits['kMaxNeeds']))
-        # A synth with track control and a Shift row needs 16 services and more.
-        needs = [f'service.s{k}' for k in range(R.MAX_NEEDS)]
         for count, reason in ((R.MAX_NEEDS, 0), (R.MAX_NEEDS + 1, 12)):
-            data = json.dumps(container.manifest('a', 'A', needs=(needs + ['service.more'])[:count], licence='MIT')).encode()
+            data = json.dumps(container.manifest('a', 'A', needs=['memory.voices'] * count, licence='MIT')).encode()
             self.assertEqual(R.manifest_reason(data, 'a')[0], reason)
         self.assertEqual(R.json_fits({'a': [1, 2]}), 5)  # as the parser counts: the object, its key, the list, two numbers
         self.assertEqual(R.json_fits([0] * 2047), 2048)
@@ -2039,8 +2036,6 @@ class StandalonePackaging(unittest.TestCase):
             self.assertEqual([m.sdk[0] for m in (synth, controller)], [2, 2])
             index = native.package_machines(root / 'out', *resolve_toolchain(), [synth, controller])
             self.assertEqual(sorted(p['id'] for p in index['packages'] if p['has_gui_part']), ['auxtwo', 'sdktwo'])
-            needs = {p['id']: 'service.control' in p['needs'] for p in index['packages']}
-            self.assertEqual(needs, dict(auxtwo=True, sdktwo=False))
             for m in (synth, controller):
                 data = (root / f'out/{m.id}.xymod').read_bytes()
                 self.assertEqual(verifier.verify_package(data, m.id)['interface'], f'{xymod.ABI_MAJOR}.{xymod.ABI_MINOR}')

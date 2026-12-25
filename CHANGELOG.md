@@ -4,8 +4,7 @@
 
 - Load machines that run their float maths in the chip's [boot ROM](docs/api.md#rom-float) (`romFloat`) from
   [`.xymod` files](docs/loadable.md). Synths whose screen reads the
-  [last control touched](docs/display.md#the-last-control-touched) load too. The runtime interface is now 0.7, so files
-  packaged for 0.6 need packaging again.
+  [last control touched](docs/display.md#the-last-control-touched) load too.
 - Load a `.xymod` built for an older minor version of the loader's interface. A file states the version it was built
   for: the major must be the base's and the minor not above it. A file that asks for more says `needs a newer Open-XY`,
   also in the status file (`needs-newer-open-xy`, before `interface-minor-differs`).
@@ -15,6 +14,8 @@
   depends on one. The format's document says
   [what a mod may rely on](docs/loadable-standard.md#what-a-package-may-rely-on), so that one file can later serve a base on
   another OS.
+- The loader's interface is now 1.0: later 1.x versions only add to it, so a `.xymod` packed for 1.0 keeps loading. Pack
+  earlier test files again. A file no longer lists the loader's own services (`service.*`) in `needs`.
 
 - Keep loading machines after the OP-XY was switched off or restarted soon after two starts in a row. A start now counts
   as finished 3 seconds after its machines are in use, on each processor, not 30. One that hangs before that, on either

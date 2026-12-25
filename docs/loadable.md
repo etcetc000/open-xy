@@ -5,9 +5,7 @@
 [package header](loadable-standard.md#package-format) names. What follows says synth where every kind does the same;
 [a machine's part](#a-machines-part) and the sections after it say what differs. A synth with hidden pages, the device
 identity, a device seed or voices in the stock heap is refused (`tooling/loadable/eligible.py` `disqualified`), and can only be built
-into a base; shared state is a request block. Track control and a Shift row
-need their base service: the manifest names it in `needs` (`service.<name>`), and a base that
-does not link it refuses the file (21, `needs=`). SDK 1.x and 2.x synths, and SDK 2.x controllers,
+into a base; shared state is a request block. SDK 1.x and 2.x synths, and SDK 2.x controllers,
 load alike: the callbacks' C signatures are the same, so one base plays both. The loader draws affine
 pages with closed, counted or quadratic paths, including full-canvas pages.
 A synth whose page uses another drawing option, or that has a track stage or its own audio on screen, is
@@ -35,7 +33,7 @@ numbers and projects find it; only how many synths fit differs ([heap budgets](#
 
 ### Standalone catalog packages
 
-`sdk.py catalog package --out <folder>` builds a format-4 `<id>.xymod` (interface 0.7,
+`sdk.py catalog package --out <folder>` builds a format-4 `<id>.xymod` (interface 1.0,
 with its display artwork and presets in `CONT`) for every published extension and machine of a kind the loader loads that can be a file,
 without `--stock-os` or a base firmware link. It names each one it skips, with the reason; naming such a machine with
 `--id` is an error, as is any other failure. A kit builds a skipped machine into its base when the machine is in the
@@ -476,7 +474,7 @@ and assigns new IDs. Planning and writing the state reuse those records directly
 ## The file
 
 The [format-4 package](loadable-standard.md#package-format) uses magic `XYMD`, interface
-0.7, and a JSON manifest with the base service names. Its sections include `DESC` 1.5
+1.0, and a JSON manifest. Its sections include `DESC` 1.5
 (below), `REQS` (GUI blocks for display and track control, at most 4 per role), `AUDP`
 (one `audio` entry, the callback table), optional `L2PL` 1.1, and optional `GUIP` 1.0
 (the display unit `display_binding.cpp` with entries
@@ -490,13 +488,14 @@ then has its own copy, as it has of a built-in machine.
 The interface (the export table, the callbacks' signatures and the layouts the runtime passes) is
 versioned: a runtime loads a file built for its own major version and for its minor or an older one (reasons 6 and 7;
 [what each may change](loadable-standard.md#package-manifest-and-interface)). A fix in the base that leaves the
-interface alone keeps the number, so loaded mods take it up with no rebuild. Version 0.1 moves the synth voice adapter into the base
-([voices](#voices)): the audio part holds the machine's engine and a table of five callbacks,
-nothing of the adapter. The drafts before it were numbered 1.0 and 1.1; 1.1 added three exports: `___muldi3`, which the runtime defines itself (`sdk_muldi3`; `defined_by` in
-`sdk/abi/exports.json`), since only the Windows compiler pin carries libgcc; `_sdk_control_display` (track
-control's words to the display); and `_opxy_synth_shift` (a Shift row's values to the display). An export whose
-service a base does not link (`services` in `exports.json`) is bound to `kit_absent` (0); a file using it needs
-the service, so that base refuses it before it runs.
+interface alone keeps the number, so loaded mods take it up with no rebuild. Version 1.0 is the first that later ones keep to; files of
+the 0.x versions before it are built again. The runtime defines `___muldi3` itself (`sdk_muldi3`; `defined_by` in
+`sdk/abi/exports.json`), since only the Windows compiler pin carries libgcc.
+
+Every loader base links the services behind the exports that a packaged machine can use, so a file does not name them
+in `needs`. In a build made with `--loadable <id>` and without `--loader-base`, only the services that the named
+machines use are linked; an export of any other (`services` in `exports.json`) is bound to `kit_absent`, which answers 0.
+Other files belong on a loader base.
 `packing.without_gui` writes the same file without `GUIP` (for a test, or what an older
 runtime sees). The part is linked twice, 0x12340 apart, keeping relocations (`ld -q`); every
 relocation in the image becomes a fix-up by base, and any other changed byte refuses the
@@ -550,7 +549,7 @@ fields zero that the file's minor version did not have yet (`placedRecord`).
 - **Services.** Every loader base links the services a published machine of any kind can need, whichever machines it
   names and whether or not the kind is enabled (`LOADER_BASE_USERS`; the builder has the same list). Those of kits,
   sample engines, players, audio on screen and track stages take 48,980 bytes of code and data and 154,136 of zeroed
-  memory on each processor, with either memory layout. A package names the ones it uses in `needs`, as a synth's does.
+  memory on each processor, with either memory layout.
 - **What stays in the part.** The shared tables' rows, the page's object and vtable, and an effect's or voice's own vtable
   point into it, so it stays placed while anything can reach them ([leaving](#leaving)). A record's diagnostic runs are not read.
 
@@ -754,12 +753,7 @@ GUI request block of purpose 4 sized from the control record, and calls the part
 on the copy it picks through per-slot functions with the track control table's signatures; it
 bounds what `control_save` may keep to the saved bytes.
 
-Interface 0.7 adds the [boot ROM's float routines and the last control touched](#a-machines-part). Interface 0.6 adds what a live input or master processor, a Drumline page and Sample Studio need to that record
-and the exports. Interface 0.5 adds the record an extension's part holds.
-Interface 0.4 exports the OS's own routines and data as `stock_<address>`, and the base routines
-every kind of machine's adapter calls. Interface 0.3 is `DESC` 1.5's captions and output level, and SDK 2.x's headers for the layouts the
-callbacks take. Interface 0.2 added display descriptor flags for affine nodes, counted paths,
-quadratic commands and full-canvas pages. For a quadratic path the descriptor's
+The display descriptor's flags say that a page has affine nodes, counted paths, quadratic commands or the full canvas. For a quadratic path the descriptor's
 points word stores the command capacity. The base validates frame bounds and
 the artwork's preallocated command vector before updating it. Full-canvas
 pages read the same synth controls without writing stock header text.

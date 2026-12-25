@@ -1682,7 +1682,7 @@ export function loaderRecordsObject(kit, builtInMachines, numbers, services, sel
   const exportSymbols = loader.exports.map(e => e.service && !services.has(e.service) ? 'kit_absent' : e.symbol);
   const uniqueExports = [];
   for (const sym of exportSymbols) if (!uniqueExports.includes(sym)) uniqueExports.push(sym);
-  const capabilities = [...loader.capabilities, ...[...services].sort().map(s => 'service.' + s)];
+  const {capabilities} = loader;
   const encodedCaps = capabilities.map(c => utf8.encode(c + '\0'));
   const exportsAt = 0x94, capsAt = exportsAt + 4 * exportSymbols.length;
   const capStringsAt = capsAt + 4 * capabilities.length;
@@ -2360,10 +2360,10 @@ export function partitionSelection(kit, ids = []) {
   return {builtIn, loadable};
 }
 
-// Capabilities offered by a linked loader base (built-in capabilities + service.<name> for each linked service).
+// Capabilities offered by a linked loader base (the manifest's `needs` name them).
 export function offeredLoadableCapabilities(kit, linked) {
   if (!kit?.loader || !linked?.services?.has('loadable')) return new Set();
-  return new Set([...kit.loader.capabilities, ...[...linked.services].map(s => 'service.' + s)]);
+  return new Set(kit.loader.capabilities);
 }
 
 // Unmet capability needs of a loadable package against a linked loader base.
@@ -2425,7 +2425,7 @@ export const packageGuiBytes = pkg => {
 // Validate a selection of loadable packages against a linked loader base (and optional
 // artifact bytes keyed by filename). Rejects missing packages/artifacts, interface versions the
 // base can't load (interfaceRefusal), wrong format, digest/size/CRC mismatches, corrupt headers
-// or CONT sections, or unmet base service needs before installation. Selected loadable machines
+// or CONT sections, or unmet base needs before installation. Selected loadable machines
 // never enter linkKit.
 export async function validateLoadableSelection(kit, linked, synthIds = [], artifacts = null) {
   const checked = checkLoadableSelection(kit, linked, synthIds);

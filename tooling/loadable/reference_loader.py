@@ -7,11 +7,10 @@ import zlib
 from .descriptors import DESC_HEAD, desc_valid, display_of, power_of_two, renderer_bytes
 from .part_link import encode_call
 from .xymod import (
-    ALIGN, BASE_IMPORT, BASE_NUMBER, BASE_PART, BASE_REQUEST, CALL, CRITICAL, DEVICE,
-    DISPLAY_STATE, ENTRIES, FILE_LIMIT, FIXUP, GUI_ENTRIES, HEADER, HIGH, IMPORT, KINDS, LINE, LOW, MAGIC,
-    MANIFEST_LIMIT, MANIFEST_SCHEMA, MAX_ALIGN, MAX_FIXUPS, MAX_IMPORTS, MAX_REQUESTS, MAX_SECTIONS, OS, PART, REQUEST,
-    REQUIRED, ROLE_AUDIO, ROLE_GUI, ROLE_REQUESTS, Refused, SECTION, STANDARDS, SYNTH, WORD, head_kinds, interface_reason,
-    offered
+    ALIGN, BASE_IMPORT, BASE_NUMBER, BASE_PART, BASE_REQUEST, CALL, CAPABILITIES, CRITICAL, DEVICE, DISPLAY_STATE,
+    ENTRIES, FILE_LIMIT, FIXUP, GUI_ENTRIES, HEADER, HIGH, IMPORT, KINDS, LINE, LOW, MAGIC, MANIFEST_LIMIT,
+    MANIFEST_SCHEMA, MAX_ALIGN, MAX_FIXUPS, MAX_IMPORTS, MAX_REQUESTS, MAX_SECTIONS, OS, PART, REQUEST, REQUIRED,
+    ROLE_AUDIO, ROLE_GUI, ROLE_REQUESTS, SECTION, STANDARDS, SYNTH, WORD, Refused, head_kinds, interface_reason
 )
 
 # The runtime's side: the tags it reads and the majors it knows. It checks the whole file's CRC, so not SUMS.
@@ -38,11 +37,11 @@ def json_fits(value, depth=0):
     return count if count <= JSON_VALUES else None
 
 
-def manifest_reason(text, line_id, services=None, code=0):
+def manifest_reason(text, line_id, code=0):
     """0, or why the loader refuses a package's manifest (LoadFile.hpp checkManifest):
     5 not a module manifest of a version it reads, 6 another major version of the interface, 7 a minor above this one's, 8
     another device, 9 not for this OS, 10 a kind it does not load or not the head's (`code`), 11
-    another id, 12 a field out of shape, 21 a need this base does not offer, 27 an import it does not offer (each with its name)."""
+    another id, 12 a field out of shape, 21 a need no base offers, 27 an import it does not offer (each with its name)."""
     try:
         from ..contract import distinct, refuse
         m = json.loads(text.decode('utf-8'), object_pairs_hook=distinct, parse_constant=refuse)
@@ -74,7 +73,7 @@ def manifest_reason(text, line_id, services=None, code=0):
     if not isinstance(needs, list) or len(needs) > MAX_NEEDS or not all(isinstance(n, str) for n in needs):
         return 12, ''
     for n in needs:
-        if not offered(n, services):
+        if n not in CAPABILITIES:
             return 21, n
     name = m.get('name')
     if not isinstance(name, str) or not 1 <= len(name) <= 15 or \

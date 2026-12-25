@@ -16,8 +16,8 @@ test('readXymod parses format-4 packages, extracts CONT, derives catalog entry, 
   const {bytes, pkg} = await makeXymod({id: 'additive', name: 'Additive', defaultParams: [1, 2, 3, 4, 5, 6, 7, 8]});
   const parsed = await Core.readXymod(bytes, {
     expectedId: 'additive', expectedBytes: pkg.bytes, expectedSha256: pkg.sha256,
-    expectedCrc32: pkg.crc32, baseInterface: '0.7',
-    offeredCapabilities: new Set(['service.audio_tick', 'service.loadable']),
+    expectedCrc32: pkg.crc32, baseInterface: '1.0',
+    offeredCapabilities: new Set(['memory.voices']),
   });
   assert.equal(parsed.id, 'additive');
   assert.equal(parsed.name, 'Additive');
@@ -86,8 +86,8 @@ test('readXymod parses format-4 packages, extracts CONT, derives catalog entry, 
   for (const {bytes} of [notWhole, notParts]) await assert.rejects(Core.readXymod(bytes), /head names another kind/);
 
   // Unmet base capability -> rejected.
-  const needsShift = await makeXymod({id: 'nexus', needs: ['service.synth_shift', 'service.loadable']});
-  await assert.rejects(Core.readXymod(needsShift.bytes, {offeredCapabilities: new Set(['service.loadable'])}), /requires service\.synth_shift/);
+  const needsShift = await makeXymod({id: 'nexus', needs: ['content.artwork', 'memory.voices']});
+  await assert.rejects(Core.readXymod(needsShift.bytes, {offeredCapabilities: new Set(['memory.voices'])}), /requires content\.artwork/);
 
   // Missing DESC artwork asset in CONT -> rejected.
   const missingArt = await makeXymod({
@@ -515,7 +515,7 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   const pages = [1, 2, 3, 4, 5].map(p => Object.assign(new Element(), {dataset: {page: String(p)}}));
 
   const additive = await makeXymod({id: 'additive', name: 'Additive', defaultParams: [11, 22, 33, 44, 55, 66, 77, 88]});
-  const nexus = await makeXymod({id: 'nexus', name: 'Nexus', needs: ['service.synth_shift', 'service.loadable']});
+  const nexus = await makeXymod({id: 'nexus', name: 'Nexus', needs: ['content.someday']});
   const stockCatalog = utf8.encode('{"engine_types":[{"type":"prism"}],"fx_types":[{"type":"delay"}],"seq_types":[{"type":"arpeggio"}]}');
   const genericSvg = '<svg xmlns="http://www.w3.org/2000/svg"><text id="xymod_name">-</text></svg>\n';
   const kitData = {
@@ -535,14 +535,14 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
     objects: [],
     extensions: [],
     loader: {
-      interface: '0.7', abi: [0, 7], format: 4, device: 'op-xy', os: '1.2.1',
+      interface: '1.0', abi: [1, 0], format: 4, device: 'op-xy', os: '1.2.1',
       slots: 144, rowBytes: 172, companionBytes: 16, asset: 'xymod.svg',
       genericPage: genericSvg, genericPageSha256: await Core.sha256(utf8.encode(genericSvg)),
       capabilities: ['memory.voices'], exports: [],
     },
     packages: {
-      schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', format: 4, interface: '0.7',
-      imports: {'open-xy': '0.7'},
+      schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', format: 4, interface: '1.0',
+      imports: {'open-xy': '1.0'},
       packages: [additive.pkg, nexus.pkg],
     },
   };
@@ -622,9 +622,9 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   // Load OS file.
   await $('firmware').onchange({target: {files: [{name: 'os.ldr', size: 16, arrayBuffer: async () => new ArrayBuffer(16)}]}});
 
-  // Nexus requires service.synth_shift -> surfaced cleanly and blocks Build!
+  // Nexus requires content.someday -> surfaced cleanly and blocks Build!
   assert.equal($('build').disabled, true);
-  assert.match($('selection-warning').textContent, /requires service\.synth_shift/);
+  assert.match($('selection-warning').textContent, /requires content\.someday/);
 
   // Deselect Nexus -> FX + Additive is buildable!
   byLabel('Nexus').checked = false;
@@ -680,14 +680,14 @@ test('loader bases hide experimental expanded memory and fall back to standard o
   const loaderKit = {
     ...baseKit,
     loader: {
-      interface: '0.7', abi: [0, 7], format: 4, device: 'op-xy', os: '1.2.1',
+      interface: '1.0', abi: [1, 0], format: 4, device: 'op-xy', os: '1.2.1',
       slots: 144, rowBytes: 172, companionBytes: 16, asset: 'xymod.svg',
       genericPage: '<svg/>', genericPageSha256: await Core.sha256(utf8.encode('<svg/>')),
       capabilities: ['memory.voices'], exports: [],
     },
     packages: {
-      schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', format: 4, interface: '0.7',
-      imports: {'open-xy': '0.7'}, packages: [],
+      schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', format: 4, interface: '1.0',
+      imports: {'open-xy': '1.0'}, packages: [],
     },
   };
 

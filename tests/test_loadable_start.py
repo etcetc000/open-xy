@@ -24,7 +24,7 @@ KINDS = ((0, 'synth', ENGINES, (0,)), (1, 'drum', ENGINES, (2, 6)), (2, 'sample'
 
 def package(kind='synth', code=0, marks=0, body=b'\x5a' * 40000, id='mod', rewrite={}, **more):
     """A package's file: its head, one section's row, the manifest and the section."""
-    manifest = container.manifest(id, 'Mod', kind, needs=('service.loadable',), **more)
+    manifest = container.manifest(id, 'Mod', kind, needs=('content.presets',), **more)
     if marks is not None:
         manifest['start_marks'] = marks
     manifest.update(rewrite)
@@ -168,9 +168,9 @@ class StartTests(unittest.TestCase):
             with self.subTest(os=os):
                 self.assertTrue(self.run_files(package(os=os))[0].startswith(start))
         data = package()
-        manifest = data.replace(b'service.loadable', b'service.someday!')
+        manifest = data.replace(b'content.presets', b'content.someday')
         self.assertIn('whole 21 ', self.run_files(sealed(manifest))[0])
-        self.assertIn('need=service.someday!', self.run_files(sealed(manifest))[0])
+        self.assertIn('need=content.someday', self.run_files(sealed(manifest))[0])
 
     def test_a_manifest_whose_marks_are_not_its_parts_is_refused_when_loaded(self):
         for code, kind, pool, marks in KINDS[1:3]:

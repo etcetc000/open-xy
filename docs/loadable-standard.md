@@ -177,8 +177,8 @@ whose `device` is `op-xy`. `id` is a lowercase letter, then letters,
 digits or `_`: at most 15 characters for a machine and 19 for an extension. `name` is 1–15 printable ASCII
 characters without quotes or backslashes. A mod whose own name is longer, as an
 extension's may be, has its ID there, cut to 15 characters, and that name in `title`, which the builder
-shows and the runtime does not read. `needs` lists up to 32 capabilities,
-such as `service.control`, `memory.shared`, or `content.artwork`, `content.presets` and
+shows and the runtime does not read. `needs` lists up to 32 capabilities a
+base may lack: `memory.voices` and `memory.shared`, and `content.artwork`, `content.presets` and
 `content.catalog` when the base serves `CONT` directly from the package. The memory record describes
 per-processor costs including temporary space. Heap allocation determines
 whether a module fits when it is loaded. `start_marks` lets a start register a machine from the head and manifest
@@ -190,7 +190,7 @@ file without a value that fits its kind is read whole at each start. `content` l
 
 The format version describes how to parse the file. The `sdk` field records
 source tooling information. `imports` describes the binary interface the file
-calls: the version its build was made with. The base exports `{"open-xy":"0.7"}` and loads a package whose major
+calls: the version its build was made with. The base exports `{"open-xy":"1.0"}` and loads a package whose major
 version is the same and whose minor version is not above its own. One that asks for a higher minor is refused as
 `needs a newer Open-XY`, and one with another major as `for another Open-XY`.
 
