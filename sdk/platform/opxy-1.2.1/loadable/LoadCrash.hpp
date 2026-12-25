@@ -3,7 +3,6 @@
 #pragma once
 
 #include "LoadBytes.hpp"
-#include "LoadContract.hpp"
 #include "LoadHeap.hpp"
 #include "LoadLog.hpp"
 #include "LoadSlots.hpp"
@@ -168,13 +167,9 @@ void addSkip(contract::Start& o, const char* id, u32 crc)
     if (o.skippedCount == contract::kMaxSkipped) {
         return;
     }
-    contract::Skip& s = o.skipped[o.skippedCount++];
-    contract::copyId(s.id, id);
-    s.crc = crc;
-    const char reason[] = "crashed";
-    for (u32 i = 0; i < 24; ++i) {
-        s.reason[i] = i < sizeof reason ? reason[i] : 0;
-    }
+    contract::Skip skip{{}, crc, "crashed"};
+    contract::copyId(skip.id, id);
+    contract::insertRecord(o.skipped, o.skippedCount, skip);
 }
 /// Read the last crash's record at a start, write crash.json from it, clear it, and apply the
 /// policy above to the start.
@@ -186,7 +181,7 @@ void crashPolicy(contract::Start& o, unsigned char* text, contract::Token* token
     contract::Json j{};
     u32 inARow = 0;
     if (contract::open(j, text, readWhole(kCrash, text, contract::kJsonBytes), tokens,
-                       "open-xy.crash") == contract::FileOk) {
+                       "open-xy.crash") == contract::Ok) {
         const u32 n = contract::member(j, 0, "unattributed_in_a_row");
         if (!n || !contract::integer(j, n, inARow)) {
             inARow = 0;
@@ -205,29 +200,17 @@ void crashPolicy(contract::Start& o, unsigned char* text, contract::Token* token
         }
         char json[512];
         contract::Out w{json, 0, sizeof json, true};
-        contract::putText(
-            w, "{\"schema\": \"open-xy.crash\", \"schema_version\": 1, \"processor\": \"");
-        contract::putText(w, audio_role ? "audio" : "gui");
-        contract::putText(w, "\", \"exception\": ");
-        contract::putNumber(w, r.exception);
-        contract::putText(w, ", \"cause\": ");
-        contract::putNumber(w, r.cause);
-        contract::putText(w, ", \"pc\": \"");
-        contract::putCrc(w, r.pc);
-        contract::putText(w, "\", \"mods_loaded\": ");
-        contract::putNumber(w, r.mods);
+        w << "{\"schema\": \"open-xy.crash\", \"schema_version\": 1, \"processor\": \""
+          << (audio_role ? "audio" : "gui") << "\", \"exception\": " << r.exception
+          << ", \"cause\": " << r.cause << ", \"pc\": \"";
+        w.hex(r.pc) << "\", \"mods_loaded\": " << r.mods;
         if (blamed) {
-            contract::putText(w, ", \"mod\": \"");
-            contract::putId(w, r.id);
-            contract::putText(w, "\", \"crc32\": \"");
-            contract::putCrc(w, r.crc);
-            contract::putText(w, "\"");
+            w << ", \"mod\": \"" << r.id << "\", \"crc32\": \"";
+            w.hex(r.crc) << "\"";
         } else {
-            contract::putText(w, ", \"mod\": null");
+            w << ", \"mod\": null";
         }
-        contract::putText(w, ", \"unattributed_in_a_row\": ");
-        contract::putNumber(w, inARow);
-        contract::putText(w, "}\n");
+        w << ", \"unattributed_in_a_row\": " << inARow << "}\n";
         const bool written = w.ok && writeWhole(kCrash, json, w.used);
         u32 at = hex(hex(put(0, "crash found exception=", r.exception), " pc=", r.pc),
                      " cause=", r.cause);
@@ -269,6 +252,28 @@ void endCrashRow()
     }
     heapGive(text);
 }
+/// Read the saved numbers and skips: state.json, or, when it is missing or cut short with no
+/// damaged one set aside, the copy a manager keeps while it replaces the file (an interrupted copy,
+/// then a start).
+/// @param o Receives them.
+/// @param text Room for the file, contract::kJsonBytes.
+/// @param tokens Room for its tokens.
+/// @return True when they come from the copy, so state.json is still to be written.
+bool readSaved(contract::Start& o, unsigned char* text, contract::Token* tokens)
+{
+    contract::readState(o, text, readWhole(kState, text, contract::kJsonBytes), tokens);
+    if ((o.state != contract::Missing && o.state != contract::Invalid) ||
+        fileExists(kStateDamaged)) {
+        return false;
+    }
+    contract::readState(o, text, readWhole(kStatePrevious, text, contract::kJsonBytes), tokens);
+    if (o.state == contract::Ok || o.state == contract::TooNew) {
+        return o.state == contract::Ok; // a newer Open-XY's is only read, as its state.json is
+    }
+    // No usable copy: as without one.
+    contract::readState(o, text, readWhole(kState, text, contract::kJsonBytes), tokens);
+    return false;
+}
 /// The audio role keeps a skip the GUI role reports (decide): state.json read again and rewritten.
 /// @param id The mod's ID.
 /// @param crc Its package's CRC-32.
@@ -282,10 +287,8 @@ void persistSkip(const char* id, u32 crc)
     }
     contract::Start& o = *reinterpret_cast<contract::Start*>(scratch);
     unsigned char* const text = scratch + sizeof(contract::Start);
-    contract::readState(o, text, readWhole(kState, text, contract::kJsonBytes),
-                        reinterpret_cast<contract::Token*>(text + room));
-    if (o.state == contract::FileOk ||
-        (o.state == contract::FileMissing && !fileExists(kStateDamaged))) {
+    readSaved(o, text, reinterpret_cast<contract::Token*>(text + room));
+    if (o.state == contract::Ok || (o.state == contract::Missing && !fileExists(kStateDamaged))) {
         addSkip(o, id, crc);
         const u32 bytes = contract::writeState(o, reinterpret_cast<char*>(text), room);
         emit(put(put(put(0, "gui crash: "), id), bytes && writeWhole(kState, text, bytes)

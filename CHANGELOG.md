@@ -2,6 +2,9 @@
 
 ## 2.0 beta
 
+- Include a loaded synth's track processor in its L2 copy when it fits
+  alongside the voice in the primary arena.
+
 - Fix heavy chords that could leave the audio processor stuck with notes held, in stock too, by finishing what
   stock's [voice limiter](docs/abi-1.2.1.md#voice-limiter) starts and always giving the rest of the processor a turn.
 
@@ -13,6 +16,26 @@
 
 - Fix a loud click, or noise for as long as it stayed selected, when stock's `lofi` was chosen on a send after some
   effects (`lint`, `lustre`): stock builds an effect over the old one's memory, and `lofi` played what was left there.
+
+- Decide the track mixer bypass at startup. A loaded synth's track stage
+  can run without resetting an unused mixer on every block.
+
+- Skip idle L2 retry scans and retry a shared synth adapter when the voice
+  blocking its placement ends.
+
+- Allow one large loaded synth to use the primary L2 arena when its shared
+  voice adapter would otherwise keep it in external memory.
+
+- Skip the kit registry scan for unrelated engines when kits are installed.
+
+- Keep the shared voice render loop and eligible calls between packaged audio
+  routines in [on-chip memory](docs/loadable.md#l2) during playback.
+
+- Skip unused mixer and snapshot work in loader builds, reduce startup stack use and
+  allow larger machine files to run from wide L2 when available.
+
+- Reduce startup loader code and per-machine memory. Include whole synths in
+  [loaded synth benchmarks](docs/profiling.md#loaded-machines).
 
 - Send a 20-bit performance value from a [live input choice](docs/extensions.md#optional-live-input-performance-setting) to the audio callback.
 

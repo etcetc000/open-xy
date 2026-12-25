@@ -7,11 +7,10 @@
 #include "../runtime/MachineRecord.hpp"
 #include "../runtime/Registration.hpp"
 #include "LoadBytes.hpp"
-#include "LoadContent.hpp"
-#include "LoadContract.hpp"
 #include "LoadDescriptor.hpp"
 #include "LoadHeap.hpp"
 #include "LoadLog.hpp"
+#include "LoadManifest.hpp"
 #include "LoadOnChip.hpp"
 #include "LoadPart.hpp"
 #include "LoadPlan.hpp"
@@ -36,23 +35,20 @@ u32 placeFile(Slot& s, unsigned char* f, u32 size, Placed& o);
 // row's choices and defaults from DESC's Shift record.
 static_assert(sizeof(loaded::Machine) == OPXY_LOAD_MACHINE_BYTES,
               "tooling/loadable/budgets.py MACHINE_BYTES");
-/// Each slot's method table (LoadedVoices.hpp Methods), in one fixed array: every row names the
-/// same shared methods, so the on-chip loader serves them as one blob of their own, number
-/// sdk_loaded_engine_id, class shared (tooling/l2_hot.py POOL_VTABLES, L2Loader.hpp kShared),
-/// re-pointing each row's render word; placement writes only a row's machine-specific words.
+/// One render target in all eight method tables, patched together by the on-chip loader.
 /// @param flags The row's index: which methods the synth has of its own.
-#define OPXY_LOAD_ROW OPXY_LOADED_ROW(opxy::platform::kVoiceDefaultMethod.pointer())
-/// The method tables stock calls loaded synths' voices through, one for each slot.
-/// @return The first slot's.
-extern "C" loaded::Methods sdk_loaded_vtables[kSlots] __asm__("sdk_loaded_vtables");
-// In a section of its own under .rodata, as every built-in vtable is, where the loader's plan reads
-// its words.
-/// Each slot's own method table.
-loaded::Methods sdk_loaded_vtables[kSlots]
+#define OPXY_LOAD_ROW(flags) OPXY_LOADED_ROW(flags, opxy::platform::kVoiceDefaultMethod.pointer())
+/// The method tables stock calls loaded synths' voices through.
+/// @return One row of methods for each variant.
+extern "C" loaded::Methods sdk_loaded_vtables[loaded::kVariants] __asm__("sdk_loaded_vtables");
+/// The method tables' rows, by the machine's variant.
+loaded::Methods sdk_loaded_vtables[loaded::kVariants]
 #if defined(__bfin__)
     __attribute__((section(".rodata.sdk_loaded_vtables")))
 #endif
-    = {OPXY_LOAD_SLOT_ROWS};
+    = {OPXY_LOAD_ROW(0), OPXY_LOAD_ROW(1), OPXY_LOAD_ROW(2), OPXY_LOAD_ROW(3),
+       OPXY_LOAD_ROW(4), OPXY_LOAD_ROW(5), OPXY_LOAD_ROW(6), OPXY_LOAD_ROW(7)};
+#undef OPXY_LOAD_ROW
 // The number of every loaded synth's shared blob in the on-chip loader (kSharedNumber).
 /// @cond
 __asm__(".global sdk_loaded_engine_id\n.set sdk_loaded_engine_id, 0xfffffffe");
@@ -62,14 +58,11 @@ __asm__(".global sdk_loaded_engine_id\n.set sdk_loaded_engine_id, 0xfffffffe");
 /// @param d The file's descriptor (DESC).
 /// @param bytes Its size.
 /// @param audio The placed audio part, whose entry 0 is its callback table.
-/// @return 0, 12 when the descriptor's voices are not valid, 13 when entry 0 can't be the table, or
-/// 17 when there is no room.
-u32 buildMachine(Slot& s, const unsigned char* d, u32 bytes, const Part& audio)
+/// @param shape The voices and state it needs.
+/// @return 0, 13 when entry 0 can't be the table, or 17 when there is no room.
+u32 buildMachine(Slot& s, const unsigned char* d, u32 bytes, const Part& audio,
+                 const loaded::Shape& shape)
 {
-    loaded::Shape shape;
-    if (!voiceShape(d, bytes, shape)) {
-        return 12;
-    }
     const u32 table = audio.entries[0] - audio.at; // partHead: in the image
     if (table % 4 || audio.image - table < sizeof(loaded::Audio)) {
         return 13;
@@ -80,7 +73,7 @@ u32 buildMachine(Slot& s, const unsigned char* d, u32 bytes, const Part& audio)
     }
     const unsigned char* row = descRecord(d, bytes, 1, kShiftBytes);
     s.machine =
-        loaded::build(atAddress(at), sdk_loaded_vtables[&s - slots], shape,
+        loaded::build(atAddress(at), sdk_loaded_vtables, static_cast<u8>(&s - slots), shape,
                       reinterpret_cast<const loaded::Audio*>(atAddress(audio.entries[0])),
                       (get32(d + 8) & 1) != 0, row ? row + 1 : nullptr, row ? row + 9 : nullptr,
                       reinterpret_cast<const u32*>(opxy::platform::kPitchIncrements));
@@ -170,7 +163,7 @@ u32 place(Slot& s, File* file, Placed& o)
     if (size < kHead || size % 4 || size > kFileLimit) {
         return 3;
     }
-    fileBytes = prefix_bytes = size;
+    o.fileBytes = size;
     // The file, then room for the manifest's values (contract::Token, word-aligned after the file).
     unsigned char* const f =
         static_cast<unsigned char*>(heapTake(size + contract::kTokens * sizeof(contract::Token)));
@@ -252,8 +245,8 @@ bool findArtwork(Slot& s, unsigned char* f, u32 size, const char* path)
 }
 // ---- A whole machine: any kind's, but a synth in parts ----
 // Its file holds the objects a build links in for it as one part (MACH), whose entry is its
-// MachineRecord (tooling/loadable/packing.py link_machine). Each processor places the whole part,
-// as each runs the whole module. Its registrars reach the loader's (sdkLoaderRegisterEngine), which
+// MachineRecord (tooling/loadable/packing.py link_body). Each processor places the whole part, as
+// each runs the whole module. Its registrars reach the loader's (sdkLoaderRegisterEngine), which
 // only take the stock record they are given: the slot registers a record of its own, with its own
 // factory and names, so stock never holds a pointer into the part's record and a refused part can
 // be freed.
@@ -285,8 +278,6 @@ u32 placeMachine(Slot& s, unsigned char* f, u32 size, const unsigned char* const
             placePart(section[kMach], bytes[kMach], s, nullptr, nullptr, nullptr, 0, 1, o.audio)) {
         return reason;
     }
-    o.imports = o.audio.imports;
-    o.fixups = o.audio.fixups;
     const u32 at = o.audio.entries[0];
     if (at % 4 || o.audio.at + o.audio.image - at < sizeof(opxy::platform::MachineRecord)) {
         return 13;
@@ -296,7 +287,7 @@ u32 placeMachine(Slot& s, unsigned char* f, u32 size, const unsigned char* const
     if (made->kind != (s.kind->code & ~contract::kWhole)) {
         return 13;
     }
-    if (s.pool == contract::PoolPlayers) { // it registers its row and its page alone
+    if (s.pool == contract::Players) { // it registers its row and its page alone
         const opxy::platform::Player* const p = made->player ? made->player->player() : nullptr;
         if (!p || p->type() != s.number || !p->vtable || !p->page_ready || !made->register_screen) {
             return 13;
@@ -330,11 +321,7 @@ u32 placeMachine(Slot& s, unsigned char* f, u32 size, const unsigned char* const
             o.parameters = i + 1;
         }
     }
-    if (audio_role) {
-        s.l2Why = !l2Enabled()     ? 0
-                  : section[kL2pl] ? l2Prepare(section[kL2pl], bytes[kL2pl], s, o.audio)
-                                   : 2;
-    } else if (made->register_screen) {
+    if (!audio_role && made->register_screen) {
         findArtwork(s, f, size, nullptr);
     }
     return 0;
@@ -398,7 +385,14 @@ u32 placeFile(Slot& s, unsigned char* f, u32 size, Placed& o)
         bytes[t] = length;
     }
     if (s.kind->code != contract::kSynth) {
-        return placeMachine(s, f, size, section, bytes, o);
+        if (const u32 reason = placeMachine(s, f, size, section, bytes, o)) {
+            return reason;
+        }
+        if (s.pool != contract::Players &&
+            (audio_role || (kPreload && s.kind->code == contract::kWhole))) {
+            prepareL2(s, section, bytes, o.audio);
+        }
+        return 0;
     }
     if (!section[kDesc] || !section[kReqs] || !section[kAudp]) {
         return 12;
@@ -511,14 +505,10 @@ u32 placeFile(Slot& s, unsigned char* f, u32 size, Placed& o)
                                          blockAlign[0], purposes[0], blocks[0], 1, o.audio)) {
             return reason;
         }
-        if (const u32 reason = buildMachine(s, d, bytes[kDesc], o.audio)) {
+        if (const u32 reason = buildMachine(s, d, bytes[kDesc], o.audio, o.shape)) {
             return reason;
         }
-        o.imports = o.audio.imports;
-        o.fixups = o.audio.fixups;
-        s.l2Why = !l2Enabled()     ? 0
-                  : section[kL2pl] ? l2Prepare(section[kL2pl], bytes[kL2pl], s, o.audio)
-                                   : 2;
+        prepareL2(s, section, bytes, o.audio);
     }
     if (!audio_role) {
         // The GUI role keeps the descriptor, then places the GUI part when it can draw it;

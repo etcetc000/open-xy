@@ -7,9 +7,7 @@
 #include "../runtime/Registration.hpp"
 #include "LoadActivate.hpp"
 #include "LoadBytes.hpp"
-#include "LoadContract.hpp"
 #include "LoadCrash.hpp"
-#include "LoadFile.hpp"
 #include "LoadHeap.hpp"
 #include "LoadLog.hpp"
 #include "LoadMessages.hpp"
@@ -100,7 +98,7 @@ void showPage(u32 page)
 /// @return 1 when the page is registered; anything else refuses it.
 int registerPage(u32 k)
 {
-    return slots[k].pool == contract::PoolPlayers
+    return slots[k].pool == contract::Players
                ? opxy::platform::register_player_page(&slots[k].record, &screens[k])
                : sdk_register_screen(&slots[k].record, &screens[k]);
 }
@@ -117,36 +115,15 @@ u32 gui_ticks;
 void guiSlot(u32 k)
 {
     Slot& s = slots[k];
-    Path path;
-    modulePath(s.id, path);
-    const u32 started = sdk_voice_ticks();
     Placed o = {};
-    u32 reason = s.off; // not enabled, skipped or no modules: never read
-    stagesStart();
-    prefix_bytes = 0;
-    if (s.off) {
-    } else if (File* file = fileOpen(path, "rb")) {
-        reason = place(s, file, o);
-        fileClose(file);
-    } else {
-        reason = 1; // no file
-    }
-    const u32 ticks = sdk_voice_ticks() - started;
+    u32 ticks;
+    const u32 preparedReason = prepareSlot(k, o, ticks);
     gui_ticks += ticks;
-    if (!reason) {
-        for (u32 i = 0; i < 16; ++i) {
-            s.name[i] = o.name[i];
-        }
-        for (u32 i = 0; i < 8; ++i) {
-            for (u32 j = 0; j < 16; ++j) {
-                labels[k][i][j] = o.labels[i][j];
-            }
-        }
+    if (!preparedReason) {
         if (o.at) {
             descs[k] = atAddress(o.at);
         }
         desc_bytes[k] = o.end - o.at;
-        s.audio = o.audio;           // a synth's is placed only preloading, for the benchmark
         if (!s.made && !o.display) { // the part page once both roles agree (followAudio); the
                                      // generic page until then
             Display& v = displays[k];
@@ -158,29 +135,11 @@ void guiSlot(u32 k)
             displayLayout(v, *o.record, o.renderer);
         }
     }
-    s.record.factory = reinterpret_cast<const char*>(
-        kFactories[k]); // called here only by the benchmark (preloading)
-    s.record.parameter_name = reinterpret_cast<const char*>(kNames[k]);
-    s.record.name = s.name;
-    s.record.id = reinterpret_cast<const char*>(static_cast<Address>(s.number));
-    s.record.page = reinterpret_cast<const char*>(static_cast<Address>(s.page));
-    s.record.flag = reason ? 0 : o.flag;
     screens[k] = {reinterpret_cast<char*>(&pages[k]), sizeof(Page),
                   static_cast<const char*>(vtableOf(k)), assetOf(k), &constructPage};
     const int page = registerPage(k);
-    const int result = page == 1 ? registerRecord(s) : -6;
-    s.registered = static_cast<u32>(result);
-    if (!reason && result < 1) {
-        reason = 18;
-    }
-    s.reason = reason;
-    for (u32 i = 0; i < sizeof s.need; ++i) {
-        s.need[i] = o.need[i];
-    }
-    if (s.made && !reason && s.pool != contract::PoolPlayers) {
-        showRows(s); // a player has its own (addPlayers)
-    }
-    addRows(k, o, result >= 1);
+    const int result = publishSlot(k, o, preparedReason, page);
+    const u32 reason = s.reason;
     u32 at = put(
         put(put(put(put(put(0, "gui slot ", k), " "), s.id), " "), contract::kPoolNames[s.pool]),
         "=", s.number);
@@ -193,7 +152,7 @@ void guiSlot(u32 k)
     if (reason == kOverBudget) {
         at = put(put(at, " heap="), kHeapNames[budget_over]);
     } else {
-        at = put(putStages(at, prefix_bytes), " parameters=", o.parameters);
+        at = put(putStages(at, o.fileBytes), " parameters=", o.parameters);
     }
     if (kept[k]) {
         at = put(hex(put(at, " display=part reason=ok"), " at=", o.gui.at), " heap=", s.heap);
@@ -203,7 +162,7 @@ void guiSlot(u32 k)
         at = put(hex(put(at, s.made->register_screen ? " display=part" : " display=stock"),
                      " at=", o.audio.at),
                  " heap=", s.heap);
-        at = put(put(put(at, " part=", o.audio.end - o.audio.at), " imports=", o.imports),
+        at = put(put(put(at, " part=", o.audio.end - o.audio.at), " imports=", o.audio.imports),
                  " veneers=", o.audio.veneers);
     } else {
         at = put(put(at, " display=generic reason="),

@@ -421,7 +421,7 @@ bool isKit(const Slot& s);
 /// @return The object.
 void* factoryOf(u32 k, u32 index, u32 track)
 {
-    if (loaded::Machine* const m = k < slot_count ? slots[k].active : nullptr) {
+    if (loaded::Machine* const m = k < slot_count ? loaded::bySlot[k] : nullptr) {
         return loaded::factory(*m, index);
     }
     if (k < slot_count && slots[k].running) {
@@ -445,7 +445,7 @@ template <u32 K> void* slotFactory(u32 index, u32 track)
 {
     return factoryOf(K, index, track);
 }
-/// Each slot's factory, for its engine or effect record.
+/// Each slot's factory, for its engine or effect record (prepareSlot).
 const Factory kFactories[] = OPXY_LOAD_EACH(slotFactory);
 static_assert(sizeof kFactories / sizeof kFactories[0] == kSlots, "One factory per slot");
 } // namespace

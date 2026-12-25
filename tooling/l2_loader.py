@@ -16,7 +16,8 @@ halfword patches the loader writes after copying:
   layout (inside one segment nothing changes);
 - a relative call or long jump out of the blob: its displacement to a veneer the patches write at the blob's end
   (`P2.H = target; P2.L = target; JUMP (P2)`; P2 is free at a call and at a tail jump);
-- nothing else in the code: data words and calls through a register keep naming the DDR originals (the same code).
+- in a machine file, a long call through a register proven to hold only a call target in the blob
+  (_package_calls). Other calls through registers and data words keep naming their DDR originals.
 
 Constant tables. A table of the hot set (at most l2_hot.TABLE_LIMIT bytes) is copied after the code when it holds no
 pointer (no relocation inside it), every reference the copied code makes to it is a LUIMM16/HUIMM16 immediate
@@ -56,7 +57,7 @@ VENEER_BYTES = 10
 INSTRUMENT, SEND, SHARED = 0, 1, 2
 SERVED_KINDS = {'synth': INSTRUMENT, 'drum': INSTRUMENT, 'sample': INSTRUMENT, 'effect': SEND, 'pool': SHARED}
 # The loaded synths' shared voice pool (LoadFile.hpp sdk_loaded_vtables): one blob of class SHARED, number
-# sdk_loaded_engine_id, which the loader wants while a slot selects a machine whose blob was added at run time
+# sdk_loaded_engine_id, which the loader wants while a slot selects a split synth with an L2 blob
 # (L2Loader.hpp kShared), so one copy serves every loaded synth.
 POOL = type('Pool', (), dict(id='loaded-pool', kind='pool', prefix='sdk_loaded', loadable=False))()
 
@@ -751,8 +752,8 @@ def finalize(plan, proven, link, capacity, table_cap=TABLE_CAP):
     return record, None
 
 
-def plans(program, machines):
-    """Every served machine's plan, or why it has none: ({owner: plan}, [left])."""
+def plans(program, machines, *, stage=None):
+    """Return ({owner: plan}, refusals). A single-machine package can request a stage root."""
     roots, where = l2_hot.entries(program, machines)
     found, left = {}, []
     for m in machines:
@@ -762,6 +763,12 @@ def plans(program, machines):
         if not nodes:
             left.append(dict(owner=m.id, reason='no audio entry found'))
             continue
+        if stage:
+            node = program.resolve(where[m.id][0], stage)
+            if not node or node[0] != 'F' or program.problem(node):
+                left.append(dict(owner=m.id, reason='no copyable track stage'))
+                continue
+            nodes.add(node)
         hot, out = l2_hot.hot_set(program, nodes)
         reason = l2_hot.judge(program, m.id, hot, out)
         plan_, reason = (None, reason) if reason else machine_plan(program, m, hot, where[m.id])
@@ -783,6 +790,50 @@ def loop_calls(program, machines):
             if looped:
                 out[m.id] = [list(x) for x in looped]
     return out
+
+
+def _package_calls(plan, blob, link, code, compiled, runs):
+    """Point proven long calls at the same blob's code, using ordinary L2 address records."""
+    from .loadable.container import L2PL_LIMITS
+    addresses = blob['addresses']
+    for obj, section in plan['code']:
+        if obj not in compiled:
+            continue  # Hand-written routines need not use GCC's scratch registers.
+        start, size = link.section(obj, section)
+        pairs = {(start + off, kind): target for off, kind, target in link.relocations(obj, section)}
+        for (site, kind), target in pairs.items():
+            if kind != 7 or target not in code.starts or len(addresses) + 2 > L2PL_LIMITS['addresses']:
+                continue
+            dest = blob_offset(runs, target)
+            if dest is None or not start + 2 <= site < start + size - 2:
+                continue
+            reg = link.half(site - 2) - 0xe148  # Pn.H = imm16
+            if not 0 <= reg <= 5 or link.half(site) != target >> 16:
+                continue
+            low = l2_escape.call_pair(code, site - 2, f'P{reg}')
+            if (low is None or low + 4 > start + size or pairs.get((low + 2, 6)) != target or
+                    link.half(low) != 0xe108 + reg or link.half(low + 2) != target & 0xffff):
+                continue
+            addresses.extend(((blob_offset(runs, site), 1, dest), (blob_offset(runs, low + 2), 0, dest)))
+
+
+def finalize_package(plan, proven, link, code, compiled, stage=None):
+    """Add a stage only when both entries fit the portable arena. Otherwise the
+    caller retries the original voice plan, which may use the wide arena."""
+    blob, reason = finalize(plan, proven, link, blob_limit(False))
+    if not blob and not stage:
+        blob, reason = finalize(plan, proven, link, BLOB_LIMIT)
+    if not blob:
+        return None, reason
+    runs = [(a, a + n, o) for a, n, o in blob['segments'] if o < blob['code_bytes']]
+    if stage:
+        word, original = map(link.symbol, stage)
+        offset = blob_offset(runs, original) if original in code.starts else None
+        if offset is None or not word or word % 4 or link.word(word) != original:
+            return None, 'unresolved track stage entry'
+        blob['entries'].append((word, original, offset))
+    _package_calls(plan, blob, link, code, compiled, runs)
+    return blob, None
 
 
 def finalize_all(found, left, proven, link, order, wide=False):

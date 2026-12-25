@@ -16,7 +16,7 @@ import unittest
 from test_divide import blackfin_compiler
 import test_floor_hooks
 from test_sample_services import HOST_CXX
-from tooling import extensions, l2_hot, l2_loader, pipeline
+from tooling import extensions, l2_escape, l2_hot, l2_loader, pipeline
 from tooling.formats import elf32, ldr
 from tooling.pipeline import config, document
 from tooling.language import DEVICE_STD, PORTABLE_STD
@@ -148,6 +148,83 @@ class Records(unittest.TestCase):
                 blob = finalize_both(fake)
                 self.assertEqual([t['name'] for t in blob['tables']], ['tab'] if copied else [])
                 self.assertEqual(len(blob['addresses']), 2 if copied else 0)
+
+    def test_package_rebinds_only_a_proven_render_tail_jump(self):
+        start, target = 0x8d000010, 0x8d000060
+        fake = copy.deepcopy(FAKE)
+        fake['words'][0x8d003004] = start
+        fake['relocations']['m.o|.text.a'] = [[6, 7, target], [10, 6, target]]
+        words = [0xe14a, target >> 16, 0xe10a, target & 65535, 0x0052]
+        fake['halves'].update({start + 4 + 2 * i: value for i, value in enumerate(words)})
+
+        def build(case, prefix='R0 = [SP + 0x10]', compiled=('m.o',)):
+            lines = [f'{start:08x} <entry>:', f'{start:08x}:\t00 00 00 00 \t{prefix};',
+                     f'{start+4:08x}:\t4a e1 00 8d \tP2.H = 0x8d00;',
+                     f'{start+8:08x}:\t0a e1 60 00 \tP2.L = 0x60;',
+                     f'{start+12:08x}:\t52 00 \tJUMP (P2);',
+                     f'{target:08x} <render>:', f'{target:08x}:\t10 00 \tRTS;']
+            code = l2_escape.Code('\n'.join(lines))
+            blob, reason = l2_loader.finalize_package(case['plan'], {}, FakeLink(case), code, compiled)
+            self.assertIsNone(reason)
+            return blob
+
+        blob = build(fake)
+        entry = blob['entries'][0]
+        self.assertEqual(entry[1], start)  # Eviction restores the original DDR adapter.
+        at = entry[2] + 4
+        dest = next(o + target - a for a, n, o in blob['segments'] if a <= target < a + n)
+        self.assertEqual(blob['addresses'], [(at + 2, 1, dest), (at + 6, 0, dest)])
+        for base in (0x08025000, 0x08040000):
+            data = l2_loader.apply([bytes(n) for _, n, _ in blob['segments']], blob, base)
+            self.assertEqual(struct.unpack_from('<H', data, at + 2)[0] << 16 |
+                             struct.unpack_from('<H', data, at + 6)[0], base + dest)
+        self.assertFalse(build(fake, 'IF CC JUMP 0x8d000018')['addresses'])
+        self.assertFalse(build(fake, compiled=())['addresses'])
+        broken = copy.deepcopy(fake)
+        broken['relocations']['m.o|.text.a'].pop()
+        self.assertFalse(build(broken)['addresses'])
+        for i in range(4):
+            broken = copy.deepcopy(fake)
+            broken['halves'][start + 4 + i * 2] ^= 1
+            self.assertFalse(build(broken)['addresses'])
+
+    def test_package_stage_requires_a_linked_word_and_a_portable_copy(self):
+        case = copy.deepcopy(FAKE)
+        word, target = 0x8d003000, 0x8d000010
+        case['symbols'].update(pointer=word, process=target)
+        case['words'][word] = target
+        code = l2_escape.Code(f'{target:08x} <process>:\n{target:08x}:\t10 00 \tRTS;')
+
+        def build(stage=('pointer', 'process')):
+            return l2_loader.finalize_package(case['plan'], {}, FakeLink(case), code, (), stage)[0]
+
+        blob = build()
+        self.assertEqual(blob['entries'][-1], (word, target, blob['segments'][0][2]))
+        self.assertEqual(len(build(None)['entries']), 1)
+        case['words'][word] += 4
+        self.assertIsNone(build())
+        case['words'][word] = target
+        case['plan']['code'].append(['m.o', '.text.extra'])
+        case['sections'].append(['m.o', '.text.extra', 0x8d010000, l2_loader.blob_limit(False)])
+        self.assertIsNone(build())
+        self.assertIsNotNone(build(None))
+
+    def test_package_uses_extra_capacity_only_if_the_normal_plan_cannot_fit(self):
+        def package(link):
+            return l2_loader.finalize_package(link['plan'], link['verdicts'], FakeLink(link), None, ())
+
+        narrow = l2_loader.blob_limit(False)
+        self.assertEqual(package(FAKE), l2_loader.finalize(FAKE['plan'], FAKE['verdicts'], FakeLink(FAKE), narrow))
+        large = copy.deepcopy(FAKE)
+        large['plan']['code'].append(['m.o', '.text.extra'])
+        large['sections'].append(['m.o', '.text.extra', 0x8d010000, narrow])
+        blob, reason = package(large)
+        self.assertIsNone(reason)
+        self.assertGreater(blob['bytes'], narrow)
+        large['sections'][-1][-1] = l2_loader.BLOB_LIMIT
+        blob, reason = package(large)
+        self.assertIsNone(blob)
+        self.assertIn('larger than the arena', reason)
 
     def test_an_objects_identity_is_its_name_and_content_hash(self):
         # Link.identity, what a verdict key names: two builds of one object name are two identities (the builder's
@@ -938,7 +1015,7 @@ class KitOrder(unittest.TestCase):
     def test_a_loaded_record_is_checked_with_interrupts_on(self):
         # Thousands of patches take tens of microseconds, in which the audio task could not wake.
         loader = (PLATFORM / 'runtime/L2Loader.cpp').read_text(encoding='utf-8')
-        body = loader[loader.index('u32 sdk_l2_add(const ll::Blob* blob) {'):]
+        body = loader[loader.index('u32 sdk_l2_add(const ll::Blob* blob, bool uses_pool, u32* entry) {'):]
         body = body[:body.index('\n}\n')]
         self.assertLess(body.index('ll::check('), body.index('Masked m;'))
         self.assertNotIn('ll::add(', body)

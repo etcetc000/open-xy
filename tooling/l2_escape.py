@@ -743,6 +743,53 @@ def loop_edges(code, start, last):
     return edges
 
 
+def call_pair(code, high, reg):
+    """Return the low instruction of a long call only if the pair is used solely for calls.
+
+    Stay in one straight-line block. A scratch register dies at the call or tail jump.
+    Follow a saved register across repeated calls until its stack restore.
+    """
+    function = code.function_of(high)
+    if not function or not code.insn.get(high, '').startswith(reg + '.H = '):
+        return None
+    start, last, _ = function
+    keys, low, called = parts(reg), None, False
+    scratch = keys <= CALL_CLOBBERED
+    loops = loop_edges(code, start, last)
+    targets = code.entered_inside() | code.dispatch.get(start, set())
+    targets.update(jump_target(code.insn[a]) for a in code.body(start, last))
+    targets.update(a for row in loops.values() for a in row)
+    at = high
+    while at < last and at not in loops:
+        at = code.next_after(at)
+        if at in targets:
+            break
+        text = code.insn[at]
+        if low is None and text.startswith(reg + '.L = '):
+            low = at
+            continue
+        if low and text in (f'CALL ({reg})', f'JUMP ({reg})'):
+            if scratch:
+                return low
+            if text.startswith('JUMP'):
+                break
+            called = True
+            continue
+        try:
+            for op, conditional in instruction(text):
+                if conditional or op.kind in ('jump', 'ijump', 'ret', 'lsetup') or op.reads & keys:
+                    return None
+                if op.kind in ('call', 'icall') and scratch:
+                    return None
+                if op.kind == 'pop' and keys <= op.mem['regs']:
+                    return low if called else None
+                if keys & (op.writes | (op.mem or {}).get('dst', set())):
+                    return None
+        except Unknown:
+            break
+    return None
+
+
 def flow(code, function, origin, seed, frame, stack=(), entry=False, returns=None):
     """The forward data-flow from the instruction at `origin` (taint `seed` after it; with `entry`, before it) over
     the function's control flow: None when nothing escapes, else the reason. `stack`: the callers being followed

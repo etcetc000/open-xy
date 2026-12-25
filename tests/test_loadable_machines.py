@@ -15,7 +15,7 @@ import zlib
 from machine_fixtures import FOLDER, fixture
 from tooling import native, platform_files
 from tooling.language import PORTABLE_STD
-from tooling.loadable import budgets, container, eligible, reference_loader, verifier, xymod
+from tooling.loadable import budgets, container, eligible, part_link, reference_loader, verifier, xymod
 from tooling.pipeline import resolve_toolchain
 import loadable_source
 from test_divide import blackfin_compiler
@@ -190,6 +190,20 @@ class EnabledKinds(unittest.TestCase):
         self.assertLessEqual({'service.players', 'service.octaves', 'service.track_instrument'}, needs['probepads'])
         self.assertIn('service.telemetry', needs['probemeter'])
         self.assertLessEqual({'service.telemetry', 'service.track_stage'}, needs['probestagemeter'])
+        # Only a synth with a stage gets a second redirectable word. Check the
+        # DDR originals at two placements, including the telemetry stage.
+        exports = part_link.synthetic_exports()
+        for name, count in (('probescope', 1), ('probestagemeter', 2)):
+            data = files[name]
+            plan = container.section_bytes(data)[b'L2PL']
+            for base in (0x8c100000, 0x8c204000):
+                part = reference_loader.place_machine(data, base, base + 0x1000000, exports, name, xymod.SYNTHETIC_NUMBERS)
+                blob = container.decode_l2pl(plan, part['at'], exports)
+                self.assertEqual(len(blob['entries']), count)
+                for word, original, dest in blob['entries']:
+                    self.assertEqual(struct.unpack_from('<I', part['image'], word - part['at'])[0], original)
+                    self.assertTrue(any(a <= original < a + n and o + original - a == dest
+                                        for a, n, o in blob['segments']))
         # A file needs the service behind each export it uses, but for a kit's tone offsets: 0 without a player giving any.
         for id, part in parts.items():
             used = {xymod.EXPORTS['services'].get(name) for name in imports[id]} - {None}
@@ -295,6 +309,7 @@ namespace opxy { namespace platform { void barrier() {} } }
 TABLE(SampleMachine, sdk_sample_machines, sdk_sample_machine_count)
 TABLE(PlayerEntry, sdk_players, sdk_player_count)
 TABLE(DrumMachine, sdk_drum_machines, sdk_drum_machine_count)
+u8 sdk_drum_possible[256]{};
 TABLE(DrumModelEdit, sdk_drum_model_edits, sdk_drum_model_edit_count)
 TABLE(DrumKit, sdk_drum_kits, sdk_drum_kit_count)
 TABLE(DrumSendKit, sdk_drum_send_kits, sdk_drum_send_kit_count)
@@ -320,8 +335,10 @@ int main(int argc, char**) {
     MachineRecord m = {};
     m.controls = row<SynthControls>(1);
     m.kit = row<DrumKit>(2);
+    m.drum = row<DrumMachine>(7);
     m.stage = row<opxy::platform::track_stage::Stage>(3);
     addMachineRows(m);
+    for (u32 i = 0; i < 256; ++i) if (sdk_drum_possible[i] != (more && i == 7)) return 1;
     std::printf("%d %d\n", machineTableBytes(more) <= sizeof room, machineTableBytes(0) == 0);
 #define SHOW(name, count) show(#name, name, built_##name, count);
     SHOW(sdk_synth_controls, sdk_synth_control_count)
@@ -350,9 +367,9 @@ typedef void* (*Factory)(u32, u32);
 typedef int (*Render)(void*, opxy::i32*, const opxy::i32*);
 namespace opxy { const u32 block_frames = 64; }
 namespace opxy { namespace platform { struct { const void* pointer() const { return nullptr; } } kVoiceDefaultMethod; } }
-namespace loaded { struct Machine {}; void* factory(Machine&, u32) { return nullptr; } }
-struct Slot { loaded::Machine* active; bool running, effect, kit; Factory ownFactory; };
-Slot slots[2] = {{}, {nullptr, false, false, true, nullptr}};
+namespace loaded { struct Machine {}; Machine* bySlot[2]; void* factory(Machine&, u32) { return nullptr; } }
+struct Slot { bool running, effect, kit; Factory ownFactory; };
+Slot slots[2] = {{}, {false, false, true, nullptr}};
 void* waitingEffect(u32, u32 storage) { return reinterpret_cast<void*>(static_cast<__UINTPTR_TYPE__>(storage)); }
 const u32 slot_count = 2;
 #include "section.cpp"
@@ -414,7 +431,7 @@ int main() {
 SAMPLE_SCREEN_HARNESS = r'''#include <cstdio>
 #include "MachineRecord.hpp"
 typedef opxy::u32 u32;
-namespace contract { const u32 PoolEngines = 0, PoolEffects = 1; }
+namespace contract { const u32 Engines = 0, Effects = 1; }
 struct Slot { bool running; u32 pool, number; const opxy::platform::MachineRecord* made; };
 Slot slots[4];
 const u32 slot_count = 4;
@@ -428,10 +445,10 @@ int main() {
     own.ready = stock_page.ready = &ready;
     own.screen_ready = &screen_ready;
     own.screen_page = reinterpret_cast<decltype(own.screen_page)>(180);
-    slots[0] = {true, contract::PoolEffects, 60, &own};  // another pool's number
-    slots[1] = {true, contract::PoolEngines, 60, &own};
-    slots[2] = {true, contract::PoolEngines, 61, &stock_page};
-    slots[3] = {false, contract::PoolEngines, 62, nullptr};  // refused, or not agreed yet
+    slots[0] = {true, contract::Effects, 60, &own};  // another pool's number
+    slots[1] = {true, contract::Engines, 60, &own};
+    slots[2] = {true, contract::Engines, 61, &stock_page};
+    slots[3] = {false, contract::Engines, 62, nullptr};  // refused, or not agreed yet
     for (u32 engine = 60; engine < 64; ++engine) std::printf("%u ", sdkLoaderSampleScreen(engine));
     is_ready = 0;
     std::printf("%u", sdkLoaderSampleScreen(60));

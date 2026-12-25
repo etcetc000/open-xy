@@ -105,6 +105,44 @@ void clear(u32 first, u32 end)
     }
 }
 
+using cont::get16;
+using cont::get32;
+/// Write the low 16 bits of a value, low byte first, at any alignment.
+/// @param p Where.
+/// @param v The value.
+void put16(unsigned char* p, u32 v)
+{
+    p[0] = static_cast<unsigned char>(v);
+    p[1] = static_cast<unsigned char>(v >> 8);
+}
+/// Whether four bytes are a section's tag or a file's magic.
+/// @param p The bytes.
+/// @param tag Four characters.
+/// @return True when all four match.
+bool same(const unsigned char* p, const char* tag)
+{
+    return p[0] == static_cast<unsigned char>(tag[0]) &&
+           p[1] == static_cast<unsigned char>(tag[1]) &&
+           p[2] == static_cast<unsigned char>(tag[2]) && p[3] == static_cast<unsigned char>(tag[3]);
+}
+/// Whether a value from a file is a power of two in a range.
+/// @param v The value.
+/// @param low The least allowed, at least 1.
+/// @param high The most allowed.
+/// @return True when it is.
+bool powerOfTwo(u32 v, u32 low, u32 high)
+{
+    return v >= low && v <= high && !(v & (v - 1));
+}
+/// Round up to a multiple of an alignment.
+/// @param v The value.
+/// @param a The alignment, a power of two.
+/// @return The multiple.
+u32 alignUp(u32 v, u32 a)
+{
+    return (v + a - 1) & ~(a - 1);
+}
+
 /// `name` starts with `prefix`: what follows, else null.
 /// @param name The text.
 /// @param prefix What it may start with.

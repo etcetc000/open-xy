@@ -33,12 +33,13 @@ opxy::platform::Address opxy::platform::host_stock_address(Address address) {
 namespace loader {
 const u32 kSlots = 2, kControlBytes = 52;
 #define OPXY_LOAD_EACH(f) {&f<0>, &f<1>}
-struct Slot { u32 number, page, reason, l2; const char* id; void* machine; void* active; u32 taken; const opxy::platform::MachineRecord* made; void* own; };
+struct Slot { u32 number, page, reason, l2; const char* id; void* machine; u32 taken, l2Entry; const opxy::platform::MachineRecord* made; void* own; };
 struct Gui { Address entries[8]; };
 struct Placed { u32 display; Gui gui; Address controlState; u32 controlBytes; };
 struct Display { const void* record; };
-Slot slot_state[kSlots] = {{100, 200, 0, 0, "first", nullptr, nullptr, 1}, {101, 201, 0, 0, "second", nullptr, nullptr, 1}};
+Slot slot_state[kSlots] = {{100, 200, 0, 0, "first", nullptr, 1}, {101, 201, 0, 0, "second", nullptr, 1}};
 Slot* slots = slot_state;
+namespace loaded { void* bySlot[kSlots]; }
 const u32 slot_count = kSlots, runtime_rows = kSlots;
 ControlMachine runtime_control[kSlots];
 unsigned char records[kSlots][kControlBytes];
@@ -76,7 +77,6 @@ template <u32 K> u32 part_save(void*, unsigned char* data, u32) {
 template <u32 K> void part_load(void*, const unsigned char*, u32) { called(K); }
 
 // What followAudio uses besides.
-namespace ll { struct Blob {}; }
 const bool kPreload = false;
 const u32 kDisagree = 23, kGuiWait = 20;
 const char* const kMessages[32] = {};
@@ -87,7 +87,7 @@ bool sent, answered, settled;
 
 
 u32 sdk_voice_ticks() { return now; }
-u32 sdkL2Add(const ll::Blob*) { return 0; }
+u32 addL2(Slot&) { return 0; }
 template <class T> u32 put(u32 at, T) { return at; }
 template <class T, class V> u32 put(u32 at, T, V) { return at; }
 void emit(u32) {}

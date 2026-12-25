@@ -319,13 +319,18 @@ the GUI role, which then places every enabled file's audio part in its heap, in
 bytewise ID order at its screen initializer, as the audio role does for
 playback ([loading](loadable.md#loading-at-start)), and, with `l2_loader`, adds its
 L2 blob. After every built-in machine's runs, the runtime hands the benchmark each
-loaded synth's slot in bytewise ID order: its ID, its engine number, its
-factory, and whether it is active. It has the stock run (midpoint) only, never a sweep, so its figure is
+loaded synth's ID, engine number, factory and activation status in bytewise ID order.
+This includes whole synths and synths with separate parts. Loaded effects, kits, sample
+engines and players have no run in this diagnostic. It has the stock run (midpoint) only, never a sweep, so its figure is
 for comparison, never a catalog record (`profile report` refuses it). A loaded
 synth that is not active when the run starts has no report, and the collector
 refuses the capture. The mixed workload ([synths together](#synths-together))
 plays the loaded synths after the built-in ones, in bytewise ID order, through
 their slots' factories, and marks them `loaded`.
+
+For scripted comparisons, select each loaded machine by the engine number in the current
+start's `open-xy/logs/status-audio.json`. A base can reassign a number from `layout.json`
+when it is reserved or occupied. Check that the slot is active before measuring.
 
 The compile report's `benchmark_placement` says how each measured machine is
 placed: built in, with its factory's and render's addresses in the module, or

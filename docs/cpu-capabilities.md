@@ -796,8 +796,12 @@ that read an old word can still be running there. A machine with a voice or an e
 still alive in stock's state (its voice pool, its effect words) is never evicted; its
 copy lingers and is taken back if it is selected again. A newly selected machine that only a
 live machine's space could take stays in DDR (held) until that machine goes idle; the tick
-then posts a job that loads it. The loaded synths' shared voice pool ([loadable](loadable.md#l2))
-is loaded first while a track selects a loaded synth, and is never evicted for another blob then.
+then posts a job that loads it. The worker records whether a copy lingers or a
+selected machine is waiting for space. When both flags are clear the retry check
+skips the catalog. It considers the same engines and shared adapter as the worker.
+The [shared voice adapter](loadable.md#l2) normally
+has priority for split synths. A lone engine that needs the adapter's space gets priority
+when the wide range is unavailable.
 Only the DSP board loads; on the
 GUI board the hooks change nothing, except that the benchmark's own synchronous load runs
 there (the USB benchmark runs on the GUI board).
@@ -817,6 +821,7 @@ one passed to a direct call is followed into the callee, which must keep it the 
 a copy the callee leaves in R0 or R1 is followed on in the caller; an address of the
 caller's own frame is never followed), writes the records and links again. A table that
 does not fit beside its blob's code in the arena stays in DDR.
+[Packaged machines](loadable.md#l2) also relocate proven register calls within a blob.
 
 The hot set is found from the code alone: no machine lists its functions, and a machine needs no change to be served.
 A call out of the hot set (to a hand-written routine with writable data, say) is a long call through a veneer, also

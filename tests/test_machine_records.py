@@ -106,6 +106,9 @@ static void table(const char* name, const Row* MachineRecord::*member, const Row
 }
 static void check() {
 @TABLES@
+    u8 kits[256] = {};
+    for (u32 i = 0; i < sdk_drum_machine_count; ++i) kits[sdk_drum_machines[i].engine() & 255] = 1;
+    EXPECT(std::memcmp(kits, sdk_drum_possible, sizeof kits) == 0);
     // The companion table: every record's row, by ID, then an empty one.
     u32 n = 0;
     for (; sdk_companion_machines[n].id; ++n) {

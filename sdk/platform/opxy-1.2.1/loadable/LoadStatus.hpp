@@ -5,7 +5,6 @@
 #include "../runtime/Barrier.hpp"
 #include "../runtime/CodeCache.hpp"
 #include "LoadActivate.hpp"
-#include "LoadContract.hpp"
 #include "LoadHeap.hpp"
 #include "LoadLog.hpp"
 #include "LoadMessages.hpp"
@@ -36,20 +35,24 @@ const char* stateOf(u32 reason, bool accelerated)
     }
     return reason == 24 ? "skipped" : "refused";
 }
-/// Writes the name of a reason, and what is missing after a colon for the reasons that say so.
+/// Writes a mod's entry up to its "why", leaving the object open.
 /// @param w The output.
-/// @param reason The reason, or 0 for no text.
-/// @param need The missing service or import; a quote or backslash in it becomes `?`.
-void putWhy(contract::Out& w, u32 reason, const char* need)
+/// @param id The mod's ID.
+/// @param reason Why it isn't loaded, or 0.
+/// @param accelerated Whether its on-chip blob is added.
+/// @param need The missing service or import, for the reasons that name one.
+void statusRow(contract::Out& w, const char* id, u32 reason, bool accelerated, const char* need)
 {
-    contract::putText(w, reason ? kWhy[reason & 31] : "");
+    w << "  \"" << id << "\": {\"state\": \"" << stateOf(reason, accelerated)
+      << "\", \"reason\": " << reason << ", \"why\": \"" << (reason ? kWhy[reason & 31] : "");
     if ((reason == 21 || reason == 27) && need[0]) {
-        contract::putText(w, ":");
+        w << ":";
         for (u32 i = 0; i < 31 && need[i]; ++i) {
             const char c[2] = {need[i] == '"' || need[i] == '\\' ? '?' : need[i], 0};
-            contract::putText(w, c);
+            w << c;
         }
     }
+    w << "\"";
 }
 /// Writes this processor's status file, on the worker. Without memory for it, nothing is
 /// written.
@@ -61,118 +64,56 @@ void writeStatus()
         return;
     }
     contract::Out w{json, 0, room, true};
-    contract::putText(w,
-                      "{\"schema\": \"open-xy.status\", \"schema_version\": 1, \"processor\": \"");
-    contract::putText(w, audio_role ? "audio" : "gui");
-    contract::putText(w, "\", \"contract\": 1, \"format\": ");
-    contract::putNumber(w, kStandardMax);
-    contract::putText(w, ", \"imports\": {\"");
-    contract::putText(w, kImport);
-    contract::putText(w, "\": \"");
-    contract::putNumber(w, kAbiMajor);
-    contract::putText(w, ".");
-    contract::putNumber(w, kAbiMinor);
-    contract::putText(w, "\"}, \"os\": \"");
-    contract::putText(w, kOs);
-    contract::putText(w, "\",\n\"capabilities\": [");
-    bool first = true;
+    w << "{\"schema\": \"open-xy.status\", \"schema_version\": 1, \"processor\": \""
+      << (audio_role ? "audio" : "gui") << "\", \"contract\": 1, \"format\": " << kStandardMax
+      << ", \"imports\": {\"" << kImport << "\": \"" << kAbiMajor << "." << kAbiMinor
+      << "\"}, \"os\": \"" << kOs << "\",\n\"capabilities\": [";
     for (u32 i = 0; i < sdk_loader_capability_count; ++i) {
-        const char* c = sdk_loader_capabilities[i];
-        contract::putText(w, first ? "\"" : ", \"");
-        contract::putText(w, c);
-        contract::putText(w, "\"");
-        first = false;
+        w << (i ? ", \"" : "\"") << sdk_loader_capabilities[i] << "\"";
     }
-    contract::putText(w, "],\n\"settings\": \"");
-    contract::putText(w, contract::kHows[settings_how]);
-    contract::putText(w, "\", \"next_start\": \"");
-    contract::putText(w, contract::kHows[next_start_how]);
-    contract::putText(w, "\", \"state\": \"");
-    contract::putText(w, contract::kHows[state_how]);
-    contract::putText(w, noModules ? "\", \"no_modules\": true" : "\", \"no_modules\": false");
-    contract::putText(w, ", \"numbers_given\": ");
-    contract::putNumber(w, numbers_given);
-    contract::putText(w, ", \"numbers_moved\": ");
-    contract::putNumber(w, numbers_moved);
-    contract::putText(w, ", \"startup\": \"");
-    contract::putText(w, kStartupStates[startup_state]);
-    contract::putText(w, "\", \"startup_attempts\": ");
-    contract::putNumber(w, startup_attempts);
-    contract::putText(w, audio_role ? ", \"agreed\": " : ", \"answered\": ");
-    contract::putText(w, (audio_role ? decided : answered) ? "true" : "false");
-    contract::putText(w, ", \"heap\": ");
-    contract::putNumber(w, heapUsed());
-    contract::putText(w, ", \"heap_budget\": ");
-    contract::putNumber(w, heapBudget());
-    contract::putText(w, ", \"budget_used\": ");
-    contract::putNumber(w, budget_used);
-    contract::putText(w, ", \"gui_budget\": ");
-    contract::putNumber(w, guiBudget());
-    contract::putText(w, ", \"gui_used\": ");
-    contract::putNumber(w, gui_used);
-    contract::putText(w, ", \"slot_block\": ");
-    contract::putNumber(w, slot_block_bytes);
-    contract::putText(w, ",\n\"modules\": {\n");
+    w << "],\n\"settings\": \"" << contract::kHows[settings_how] << "\", \"next_start\": \""
+      << contract::kHows[next_start_how] << "\", \"state\": \"" << contract::kHows[state_how]
+      << "\", \"no_modules\": " << (noModules ? "true" : "false")
+      << ", \"numbers_given\": " << numbers_given << ", \"numbers_moved\": " << numbers_moved
+      << ", \"startup\": \"" << kStartupStates[startup_state]
+      << "\", \"startup_attempts\": " << startup_attempts
+      << (audio_role ? ", \"agreed\": " : ", \"answered\": ")
+      << ((audio_role ? decided : answered) ? "true" : "false") << ", \"heap\": " << heapUsed()
+      << ", \"heap_budget\": " << heapBudget() << ", \"budget_used\": " << budget_used
+      << ", \"gui_budget\": " << guiBudget() << ", \"gui_used\": " << gui_used
+      << ", \"slot_block\": " << slot_block_bytes << ",\n\"modules\": {\n";
     for (u32 k = 0; k < slot_count; ++k) {
         const Slot& s = slots[k];
-        const bool accelerated = audio_role && (s.active || s.running) && s.l2Added == ll::kAdded;
-        contract::putText(w, "  \"");
-        contract::putId(w, s.id);
-        contract::putText(w, "\": {\"state\": \"");
-        contract::putText(w, stateOf(s.reason, accelerated));
-        contract::putText(w, "\", \"reason\": ");
-        contract::putNumber(w, s.reason);
-        contract::putText(w, ", \"why\": \"");
-        putWhy(w, s.reason, s.need);
-        contract::putText(w, "\", \"");
-        contract::putText(w, contract::kPoolNames[s.pool]);
-        contract::putText(w, "\": ");
-        contract::putNumber(w, s.number);
-        contract::putText(w, ", \"page\": ");
-        contract::putNumber(w, s.page);
-        contract::putText(w, ", \"crc32\": \"");
-        contract::putCrc(w, s.crc);
-        contract::putText(w, "\", \"heap\": ");
-        contract::putNumber(w, s.heap);
-        contract::putText(w, ", \"counted\": ");
-        contract::putNumber(w, s.counted);
-        contract::putText(w, ", \"counted_gui\": ");
-        contract::putNumber(w, s.countedGui);
+        statusRow(w, s.id, s.reason, audio_role && s.l2Entry, s.need);
+        w << ", \"" << contract::kPoolNames[s.pool] << "\": " << s.number
+          << ", \"page\": " << s.page << ", \"crc32\": \"";
+        w.hex(s.crc) << "\", \"heap\": " << s.heap << ", \"counted\": " << s.counted
+                     << ", \"counted_gui\": " << s.countedGui;
         if (s.reason == kOverBudget) {
-            contract::putText(w, ", \"over\": \"");
-            contract::putText(w, kHeapNames[budget_over]);
-            contract::putText(w, "\"");
+            w << ", \"over\": \"" << kHeapNames[budget_over] << "\"";
         }
         if (!audio_role) {
-            contract::putText(w, s.reason                             ? ", \"display\": \"none\""
-                                 : s.made && !s.made->register_screen ? ", \"display\": \"stock\""
-                                 : s.made || displays[k].record ? ", \"display\": \"part\""
-                                                                : ", \"display\": \"generic\"");
+            const char* display = s.reason                             ? "none"
+                                  : s.made && !s.made->register_screen ? "stock"
+                                  : s.made || displays[k].record       ? "part"
+                                                                       : "generic";
+            w << ", \"display\": \"" << display << "\"";
         }
-        contract::putText(w, k + 1 < slot_count || left_count ? "},\n" : "}\n");
+        w << (k + 1 < slot_count || left_count ? "},\n" : "}\n");
     }
     for (u32 k = 0; k < left_count; ++k) {
-        contract::putText(w, "  \"");
-        contract::putId(w, left_out[k]);
-        contract::putText(w, "\": {\"state\": \"");
-        contract::putText(w, stateOf(left_reason[k], false));
-        contract::putText(w, "\", \"reason\": ");
-        contract::putNumber(w, left_reason[k]);
-        contract::putText(w, ", \"why\": \"");
-        putWhy(w, left_reason[k], "");
-        contract::putText(w, k + 1 < left_count ? "\"},\n" : "\"}\n");
+        statusRow(w, left_out[k], left_reason[k], false, "");
+        w << (k + 1 < left_count ? "},\n" : "}\n");
     }
-    contract::putText(w, "}");
+    w << "}";
     if (audio_role) {
-        contract::putText(w, ",\n\"installed\": [");
+        w << ",\n\"installed\": [";
         for (u32 k = 0; k < installed_count; ++k) {
-            contract::putText(w, k ? ", \"" : "\"");
-            contract::putId(w, installed[k]);
-            contract::putText(w, "\"");
+            w << (k ? ", \"" : "\"") << installed[k] << "\"";
         }
-        contract::putText(w, "]");
+        w << "]";
     }
-    contract::putText(w, "}\n");
+    w << "}\n";
     const bool written = w.ok && writeWhole(audio_role ? kStatusAudio : kStatusGui, json, w.used);
     heapGive(json);
     emit(put(put(0, "status written bytes=", w.used), written ? " ok" : " failed"));

@@ -120,4 +120,41 @@ u32 l2Prepare(const unsigned char* d, u32 n, Slot& s, const Part& p)
 }
 
 // END l2_prepare
+
+/// Prepare a slot's blob when the build has the on-chip loader. Why it has none goes to
+/// Slot::l2Why.
+/// @param s The slot.
+/// @param section Each known section's start in the file's copy, or null.
+/// @param bytes Each one's size.
+/// @param audio The placed audio part.
+void prepareL2(Slot& s, const unsigned char* const* section, const u32* bytes, const Part& audio)
+{
+    if (l2Enabled()) {
+        s.l2Why = section[kL2pl] ? l2Prepare(section[kL2pl], bytes[kL2pl], s, audio) : 2;
+    }
+}
+
+/// A slot's blob.
+/// @param s The slot, whose l2 is set.
+/// @return It, in the slot's block.
+const ll::Blob* blobOf(const Slot& s)
+{
+    return reinterpret_cast<const ll::Blob*>(atAddress(s.l2));
+}
+/// Add a slot's blob to the on-chip loader's table.
+/// @param s The slot, whose l2Entry is set.
+/// @return An ll::Added value.
+u32 addL2(Slot& s)
+{
+    return sdkL2Add(blobOf(s), s.machine != nullptr, &s.l2Entry);
+}
+/// Whether this build offers a service.
+/// @tparam N The size of the name with its NUL.
+/// @param name The service, as a manifest names it.
+/// @return Whether it does.
+template <u32 N> bool hasService(const char (&name)[N])
+{
+    return contract::offers(sdk_loader_capabilities, sdk_loader_capability_count,
+                            reinterpret_cast<const unsigned char*>(name), N - 1);
+}
 } // namespace

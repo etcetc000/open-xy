@@ -179,10 +179,10 @@ def generate(directory, machines=(), root=DEFAULT_ROOT, preload=False, disagree=
                   MACHINE_BYTES=MACHINE_BYTES, **{pool.upper() + '_POOL': words(pools[pool]) for pool in TAKEN_POOLS},
                   OS=OS, IMPORT=IMPORT, SLOTS=SLOTS, HEAP_BUDGET=f'{audio}u',
                   GUI_BUDGET=f'{gui}u', ARTWORK_ROOM=f'{ARTWORK_ROOM}u', FULL_BUDGET=f'{full}u',
-                  KINDS=', '.join(f'{{{code}, "{name}", contract::Pool{KINDS[name].pool.capitalize()}s}}'
+                  KINDS=', '.join(f'{{{code}, "{name}", contract::{KINDS[name].pool.capitalize()}s}}'
                                   for code, name in head_kinds().items()),
                   PLAYER_COUNT=len(pools['player']), PLAYER_REFS=', '.join(f'{{&f<{k}>}}' for k in range(len(pools['player']))),
-                  SLOT_REFS=', '.join(f'&f<{k}>' for k in range(SLOTS)), SLOT_ROWS=', '.join(['OPXY_LOAD_ROW'] * SLOTS),
+                  SLOT_REFS=', '.join(f'&f<{k}>' for k in range(SLOTS)),
                   PRELOAD='true' if preload else 'false', DISAGREE=disagree or '',
                   ASSET=GENERIC_ASSET, GENERIC_PAGE=', '.join(map(str, generic_page())),
                   MESSAGES=', '.join('"' + MESSAGES.get(r, 'did not load') + '"' for r in range(32)),

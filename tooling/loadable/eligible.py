@@ -21,7 +21,7 @@ def whole(m):
 
 def in_parts(m):
     """Whether a machine is a loadable synth whose file has an audio and a GUI part of their own. Any other
-    file holds the machine's objects as a build links them in, as one part (link_machine)."""
+    file holds the machine's objects as a build links them in, as one part (link_body)."""
     return bool(loaded(m)) and m.kind == 'synth' and not whole(m)
 
 

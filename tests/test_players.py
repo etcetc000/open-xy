@@ -2467,7 +2467,7 @@ class StockPlayer(unittest.TestCase):
         self.assertEqual([(p['address'], p['before'], p['service']) for p in hook],
                          [('0x8d5b79f0', '980d00e80000', 'drums')])
         asm = (PLATFORM / 'drum/drum_hooks.s').read_text(encoding='utf-8')
-        self.assertIn('extensions_drum_classify:\n    DRUM_ALIAS_R0\n    CC = R0 < 3 (IU);\n    LINK 0;\n'
+        self.assertIn('    IF CC JUMP .Lclassify;\n    DRUM_ALIAS_R0\n.Lclassify:\n    CC = R0 < 3 (IU);\n    LINK 0;\n'
                       '    JUMP.L stock_drum_classify_tail;', asm)
 
     def test_enum_turn_hook_matches_stock_frame_and_continuations(self):

@@ -65,6 +65,8 @@ struct Handle {
     u8 wants;
     /// Its note was released before it had a voice.
     u8 released;
+    /// Loaded synth slot, in the last byte of the stock handle. Unused by built-in voices.
+    u8 machine;
 };
 static_assert(sizeof(void*) != 4 || sizeof(Handle) == 12, "Handle layout");
 
@@ -257,9 +259,11 @@ template <class Policy> struct Pool {
 // function.
 template <class Policy> typename Pool<Policy>::Slot* Pool<Policy>::held(const Handle* handle)
 {
-    return handle->slot && voices[handle->slot - 1].owner == owner(handle)
-               ? &voices[handle->slot - 1]
-               : nullptr;
+    if (!handle->slot) {
+        return nullptr;
+    }
+    Slot& slot = voices[handle->slot - 1];
+    return slot.owner && &handles[slot.owner - 1] == handle ? &slot : nullptr;
 }
 
 template <class Policy> bool Pool<Policy>::sounding(const Slot& slot, u32 now) const
@@ -498,8 +502,11 @@ template <class Policy> Handle* Pool<Policy>::factory(u32 index, const void* con
     return handle;
 }
 
+// L2 copies the render entry. Inline its loop so it stays on chip even when GCC
+// would call a separate template instantiation by its absolute address in DDR.
 template <class Policy>
-void Pool<Policy>::render(Handle* handle, i32* output, const i32* parameters)
+[[gnu::always_inline]] inline void Pool<Policy>::render(Handle* handle, i32* output,
+                                                        const i32* parameters)
 {
     if (__builtin_expect(handle->seen == blocks(), 0)) {
         ++blockCount;
@@ -513,10 +520,11 @@ void Pool<Policy>::render(Handle* handle, i32* output, const i32* parameters)
     }
     handle->seen = blocks();
     const u32 now = counted;
-    if (__builtin_expect(!held(handle) && (handle->slot | handle->wants), 0)) {
-        settle(handle);
-    }
     Slot* slot = held(handle);
+    if (__builtin_expect(!slot && (handle->slot | handle->wants), 0)) {
+        settle(handle);
+        slot = held(handle);
+    }
     if (!slot) {
         const u32 words = policy.outputs();
         for (u32 i = 0; i < words; ++i) {
@@ -524,8 +532,9 @@ void Pool<Policy>::render(Handle* handle, i32* output, const i32* parameters)
         }
         return;
     }
-    renderedBits |= 1u << indexOf(*slot);
-    policy.render(*slot, slot->owner, output, parameters, indexOf(*slot));
+    const u32 index = handle->slot - 1;
+    renderedBits |= 1u << index;
+    policy.render(*slot, slot->owner, output, parameters, index);
     if (!slot->next) {
         return;
     }

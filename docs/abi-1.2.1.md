@@ -1769,14 +1769,14 @@ nonzero count also has stock put back, after the buses (`8d518d36`, from
 block (`8d518ec4`).
 
 With a track stage, the record at `8d510bea` enters `sdk_track_call`
-(`track_call.s`): it resets the per-key send state (a no-op without per-key
-sends), calls the voice loop with the engine's R0..R2 from its own frame, which
-holds the 12-byte argument area, then passes the track, the buffer and the
-count to `sdk_track_stage` (`TrackStage.cpp`) and returns what that returns. With no
-stage in the table (a loader base before a synth with one is active) it returns the count.
-That reads the track's engine word; on a track whose engine has no stage it
-returns the count and leaves the buffer alone, so every such track mixes as
-stock mixes it. On a stage's track it zeroes the stage's state and calls its
+(`track_call.s`). After loader agreement, a single word tells it which work
+can be skipped. With neither a mixer client nor a stage it jumps directly to
+the voice loop. Otherwise it saves RETS and R5–R7, reserves the loop's 12-byte
+argument area and calls the loop with the original R0–R2. A mixer client
+gets its reset before the loop. When stage rows exist, `sdk_track_stage`
+(`TrackStage.cpp`) receives the track, buffer and voice count after the loop.
+It reads the track's engine word. A track with no stage keeps the original
+count and buffer. On a stage's track it zeroes the stage's state and calls its
 reset when the engine changed, processes the buffer in place, and returns the
 count, or, when no voice rendered, 1 if any word of the processed buffer is
 nonzero: stock then post-processes and mixes the stage's tail, and puts back the
@@ -2947,8 +2947,10 @@ from stock calls on the GUI: the track's engine getter `8d58781c` (`LINK`, `CALL
 object), which the drum services already call, and stock's drum predicate
 `8d5b79f0` on that engine (1 for engine 3 or 4, else 0). The drums service
 hooks the predicate's entry (`extensions_drum_classify`) to alias an SDK kit
-to 4 first, so in a build with kits it answers for them; a build without that
-service has none. `8d587708` indexes the project at `[0x840a0524]` by track
+to 4 first. Both built-in and loaded kits mark their engine's low byte in
+`sdk_drum_possible` before publishing their rows. A zero byte skips the registry
+scan. A marked byte still requires an exact engine match and a ready kit, so a
+collision or removed row cannot turn another engine into a kit. `8d587708` indexes the project at `[0x840a0524]` by track
 (stride `0x53f44`) and checks its indices only with stock's assert
 `8c042f2c`: the publication calls it for tracks 0..7 only, on the GUI, where
 stock calls it too; note callbacks read only the published byte, and any other

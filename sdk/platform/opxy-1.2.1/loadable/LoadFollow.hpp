@@ -13,7 +13,6 @@
 #include "LoadHeap.hpp"
 #include "LoadLog.hpp"
 #include "LoadMessages.hpp"
-#include "LoadOnChip.hpp"
 #include "LoadPages.hpp"
 #include "LoadRows.hpp"
 #include "LoadSlots.hpp"
@@ -45,12 +44,12 @@ void followAudio()
         const char* shown = nullptr;
         if (active) {
             if (kPreload) {
-                s.active = s.machine;
+                loaded::bySlot[k] = s.machine;
             }
             // Preloading, the benchmark's loads take its blob into L2 on this role too
             // (L2Loader.cpp sdkL2Add).
             if (kPreload && s.l2) {
-                added = sdkL2Add(reinterpret_cast<const ll::Blob*>(atAddress(s.l2)));
+                added = addL2(s);
             }
             if (kept[k]) {
                 showPart(k);

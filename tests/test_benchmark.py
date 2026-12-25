@@ -159,6 +159,13 @@ class Benchmark(unittest.TestCase):
         self.assertIn('- probestage: its track stage run failed or was silent', text)
         self.assertIn('- probestage: heaviest 1.526% at midpoint (stock) in this run.', text)
 
+    def test_preload_reports_split_and_whole_synths_only(self):
+        machines = [replace(fixture(name), loadable=i + 1) for i, name in enumerate(
+            ('probefx', 'probestage', 'probesample', 'probesynth'))]
+        runs = cases(machines, preload=True)[9:]
+        self.assertEqual([run['name'] for run in runs], ['probestage', 'probesynth'])
+        self.assertTrue(all(run['loaded'] for run in runs))
+
     def test_a_preloaded_synth_runs_once_after_the_built_in_ones_and_joins_the_mix(self):
         from tooling.benchmark import MIX, case_key, mix_synths
         synth = fixture('probesynth')

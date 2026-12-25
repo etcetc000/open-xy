@@ -2,7 +2,9 @@
 
 Loads machine files at startup and registers them alongside built-in machines.
 
+- `LoadJson.hpp` reads bounded JSON without allocation.
 - `LoadContract.hpp` plans a start, assigns numbers and exchanges processor results.
+- `LoadManifest.hpp` checks compatibility and required services.
 - `LoadContent.hpp` reads embedded files from memory or storage.
 - `LoadedVoices.hpp` connects the shared synth voice pool to engine callbacks.
 

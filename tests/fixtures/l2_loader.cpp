@@ -236,7 +236,17 @@ void job() {
         const u32 r = ll::step(s, *table, plat);
         invariants();
         live_check();
-        if (r == ll::kDone) return;
+        if (r == ll::kDone) {
+            // Cross-check the worker summary against the full scans the tick used to make.
+            bool lingering = false, held = false;
+            for (u32 i = 0; i < table->count; ++i) {
+                lingering |= s.leaving[i];
+                held |= s.held[i] == s.generation + 1 && !s.at[i];
+            }
+            require(lingering == s.lingering, "lost track of a lingering copy");
+            if (!s.focus) require(!held || s.check_held, "a held engine will never be retried");
+            return;
+        }
         if (r == ll::kWait) flip();
     }
     require(false, "the job did not finish");
@@ -337,6 +347,63 @@ int main() {
     // Slots and classes: instrument numbers 40..51 on tracks 0-7, effect numbers 72..79 on tracks 14 and 15.
     const u32 tracks[ll::kSlots] = {0, 1, 2, 3, 4, 5, 6, 7, 14, 15};
     u32 loads_before = 0, changes = 0;
+    // A full-sized engine should not be displaced by its own adapter. Two tracks
+    // using it count once. Test with a cold arena and with a resident adapter.
+    auto full_engine = [&]() {
+        ll::Blob engine = blobs[0], pool = blobs[1];
+        engine.bytes = kA0n;
+        pool.number = ll::kSharedNumber;
+        pool.cls = ll::kShared;
+        table->blob[0] = &engine;
+        table->blob[1] = &pool;
+        for (bool warm : {false, true}) {
+            reset();
+#ifdef OPXY_L2_WIDE
+            s.wide = 2;
+#endif
+            s.uses_pool[0] = true;
+            if (warm) ll::load(s, *table, plat, 1, kA0);
+            for (u32 track : {0u, 1u}) ll::request(s, *table, track, engine.number);
+            job();
+            require(s.at[0] == kA0 && !s.at[1], "the adapter displaced the only selected engine");
+            require(!warm || s.count.drains == 1, "the resident adapter was not drained");
+        }
+#ifdef OPXY_L2_WIDE
+        reset();
+        s.uses_pool[0] = true;
+        ll::request(s, *table, 0, engine.number);
+        job();
+        require(s.at[0] == kA1 && s.at[1] == kA0, "an available wide bank was ignored");
+#endif
+        // A still-ringing engine blocks only the shared adapter. Once it goes idle,
+        // the tick must retry that adapter even though no slot selects it directly.
+        reset();
+#ifdef OPXY_L2_WIDE
+        s.wide = 2;
+#endif
+        engine.bytes = blobs[0].bytes;
+        ll::Blob blocker = blobs[2];
+        require(blocker.bytes + engine.bytes <= kA0n, "fixture engines do not fit");
+        blocker.bytes = kA0n - engine.bytes;
+        table->blob[2] = &blocker;
+        expected.clear();
+        ll::load(s, *table, plat, 2, kA0);
+        ll::load(s, *table, plat, 0, kA0 + blocker.bytes);
+        alive[blocker.number] = true;
+        s.uses_pool[0] = true;
+        ll::request(s, *table, 0, engine.number);
+        s.pending = 0; job();
+        require(!s.at[1] && !ll::kick(s, *table, plat), "retry before the blocking voice ended");
+        alive[blocker.number] = false;
+        require(ll::kick(s, *table, plat), "missed a retry for the shared adapter");
+        s.pending = 0; job();
+        require(s.at[0] && s.at[1] && !s.at[2], "retry did not admit the shared adapter");
+        table->blob[0] = &blobs[0];
+        table->blob[1] = &blobs[1];
+        table->blob[2] = &blobs[2];
+        expected.clear();
+        reset();
+    };
     // Random project loads and track changes, with jobs sometimes stopping part-way.
     auto pressure = [&](u32 rounds) {
     for (u32 round = 0; round < rounds; ++round) {
@@ -376,6 +443,7 @@ int main() {
     // missed, whatever the projects select (the rest of this test needs a full arena: it runs without l2_wide).
     require(s.count.evictions == 0 && s.count.misses == 0 && s.count.loads == count, "a wide arena evicted or missed");
     std::printf("wide ok: %u machines loaded once, nothing evicted\n", count);
+    full_engine();
     // Refused (State::wide 2, as wide_check leaves it on a part without banks 2 and 3): the same pressure works in the
     // first range alone, so machines are evicted and missed, and nothing is ever placed or written in the second
     // range (in_range and check_write treat it as outside the arena then; invariants after every step).
@@ -393,6 +461,7 @@ int main() {
     return 0;
 #endif
     require(s.count.evictions > 0 && s.count.misses > 0 && s.count.too_big > 0, "the scenario did not overflow");
+    full_engine();
     // Ignored tracks and the request coalescing.
     std::memset(&s.count, 0, sizeof s.count);
     s.pending = 0;
@@ -617,11 +686,11 @@ int main() {
         stock[6] = 49; require(!ll::reconcile(s, *table, stock), "a flicker acted");
         require(ll::reconcile(s, *table, stock) && s.wanted[6] == 49, "a held value was not requested");
         // The kick: a lingering blob gets a job; none while one is pending, a drain runs, or nothing lingers.
-        s.pending = 0; s.leaving[3] = 1;
+        s.pending = 0; s.lingering = s.leaving[3] = true;
         require(ll::kick(s, *table, plat) && s.pending == 1 && !ll::kick(s, *table, plat), "the kick posted wrongly");
         s.pending = 0; s.draining = 1;
         require(!ll::kick(s, *table, plat), "a kick during a drain");
-        s.draining = 0; s.leaving[3] = 0;
+        s.draining = 0; s.lingering = s.leaving[3] = false;
         require(!ll::kick(s, *table, plat), "a kick with nothing lingering");
     }
     // A held newcomer is retried once what was in its way goes idle: a track switches from A to B while A's voices
@@ -937,7 +1006,7 @@ int main() {
     }
     {
         // 9. The loaded synths' shared pool (kShared): a generated blob no slot selects, loaded first while a slot
-        // selects a runtime blob, and only then; kept while one does, in focus too; evicted like any other after.
+        // selects a split synth, and only then; kept while one does, in focus too; evicted like any other after.
         reset();
         ll::Table* generated = table;
         ll::Table* first = static_cast<ll::Table*>(std::malloc(sizeof(ll::Table) + 16 * sizeof(void*)));
@@ -956,8 +1025,25 @@ int main() {
         ll::request(s, *table, 0, blobs[0].number);
         s.pending = 0; job();
         require(s.at[0] && !s.at[15], "the pool was loaded with no loaded machine selected");
-        // A loaded machine selected: the pool, then it.
+        // A whole machine, even though added at runtime, uses no shared voice code.
         ll::request(s, *table, 14, blobs[16].number);
+        s.pending = 0; job();
+        require(s.at[16] && !s.at[15], "a loaded effect pulled the synth adapter into L2");
+        require(ll::where(s, *table, 17, &blobs[16]) == 2 && ll::where(s, *table, 0, &blobs[16]) == 1,
+                "incorrect residency for live or missing entry");
+        // Reuse its entry for a synth. The previous owner's lookup must now miss.
+        ll::request(s, *table, 14, blobs[12].number);
+        require(ll::remove(s, live, blobs[16].number, 1, plat) == ll::kRemoving, "effect did not drain");
+        s.pending = 0; job();
+        require(ll::remove(s, live, blobs[16].number, 1, plat) == ll::kGone, "effect stayed resident");
+        ll::Blob synth = blobs[16];
+        synth.cls = 0;
+        synth.number = 242;
+        u32 entry = 0;
+        require(ll::add(s, live, &synth, &post, true, &entry) == ll::kAdded && entry == 17,
+                "split synth did not reuse the effect entry");
+        require(ll::where(s, *table, entry, &blobs[16]) == 1, "stale entry reported the new owner");
+        ll::request(s, *table, 7, synth.number);
         s.pending = 0; job();
         require(s.at[15] && !s.leaving[15] && s.at[16], "the pool or the loaded machine was not loaded");
         require(word(ents[15][0].word) == s.at[15] + ents[15][0].offset, "the pool's word does not name its copy");
@@ -971,16 +1057,16 @@ int main() {
         require(!ll::owner(s, *table, 0) && !ll::owner(s, *table, 0x8d200000), "an address in no copy has a blob");
         // Pressure from the other slots: the pool stays while the loaded machine is selected.
         for (u32 k = 1; k < 60; ++k) {
-            ll::request(s, *table, k % 8, blobs[k % 12].number);
+            ll::request(s, *table, k % 7, blobs[k % 12].number);
             s.pending = 0; job();
             require(s.at[15] && !s.leaving[15], "the pool was evicted while a loaded machine is selected");
         }
         // Focus on the loaded machine (the benchmark's load): the pool stays beside it, whatever else goes.
         require(ll::slot_of(14) == 8, "track 14 is not slot 8");
-        s.focus = 9; s.pending = 0; job(); s.focus = 0;
+        s.focus = 8; s.pending = 0; job(); s.focus = 0;
         require(s.at[15] && !s.leaving[15] && s.at[16] && !s.leaving[16], "focus on a loaded machine lost the pool");
         // The loaded machine deselected: the pool is an ordinary blob, evicted when its space is needed.
-        ll::request(s, *table, 14, blobs[12].number);
+        ll::request(s, *table, 7, blobs[0].number);
         bool evicted = false;
         for (u32 round = 0; round < 200 && !evicted; ++round) {
             ll::request(s, *table, round % 8, blobs[round % 12].number);

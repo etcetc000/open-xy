@@ -120,16 +120,22 @@ class TrackCall(unittest.TestCase):
     def test_the_shared_handler_runs_the_sends_reset_the_loop_and_the_stage_in_order(self):
         handler = (PLATFORM / 'track/track_call.s').read_text(encoding='utf-8')
         body = handler[handler.index('sdk_track_call:\n'):handler.index('.size sdk_track_call')]
+        # Agreement freezes the route. The direct path needs no frame or second table read.
+        direct, process = body.split('.Lprocess:')
+        self.assertNotIn('sdk_track_stage_count', direct)
+        self.assertIn('CC = P0 == 2;\n    IF !CC JUMP .Lprocess;', direct)
+        self.assertIn('JUMP (P0);', direct)
+        self.assertIn('CC = P0 == 1;\n    IF CC JUMP .Lvoice;\n    CALL sdk_mixer_begin;', process)
         calls = re.findall(r'CALL (\S+);', body)
         self.assertEqual(calls, ['sdk_mixer_begin', '(P0)', 'sdk_track_stage'])   # the mixer: the studio's block and the sends' reset
         # The engine's R0..R2 are kept in callee-saved registers across the reset and passed
         # to the loop; the loop's count (R0) goes to the stage as its third argument.
-        self.assertIn('    LINK 0;\n    [--SP] = (R7:5);\n    SP += -12;\n    R5 = R0;\n    R6 = R1;\n    R7 = R2;\n', body)
-        self.assertIn('    R0 = R5;\n    R1 = R6;\n    R2 = R7;\n    P0.H', body)
+        self.assertIn('    [--SP] = RETS;\n    [--SP] = (R7:5);\n    SP += -12;\n    R5 = R0;\n    R6 = R1;\n    R7 = R2;\n', body)
+        self.assertIn('    R0 = R5;\n    R1 = R6;\n    R2 = R7;\n.Lvoice:\n    P0.H', body)
         # With no stage in the table (a loader base) the loop's count goes straight back.
         self.assertIn('    R1 = [P0];\n    CC = R1 == 0;\n    IF CC JUMP .Lno_stage;\n'
                       '    R2 = R0;\n    R0 = R6;\n    R1 = R7;\n    CALL sdk_track_stage;\n.Lno_stage:\n    SP += 12;\n'
-                      '    (R7:5) = [SP++];\n    UNLINK;\n    RTS;\n', body)
+                      '    (R7:5) = [SP++];\n    RETS = [SP++];\n    RTS;\n', body)
 
     def test_the_track_call_is_used_by_every_user_of_its_services(self):
         services = config()['services']
@@ -461,7 +467,7 @@ class Simulator(unittest.TestCase):
     def test_the_shared_handler_keeps_a_stageless_tracks_call_on_the_bf707_simulator(self):
         result = run_simulator()
         # 256 blocks of tracks whose engines have no stage: the count, the sum and every
-        # callee-saved register as from the engine's own call, the per-key reset once each.
+        # callee-saved register as from the engine's own call, one reset only for an active mixer.
         self.assertEqual((result['blocks'], result['mismatches']), (256, 0))
         self.assertEqual((result['resets'], result['processes']), (0, 0))
         # A stage's track: reset once, processed after the loop, its tail keeping the track on.
@@ -493,8 +499,8 @@ def run_simulator(out=None):
         # The handler as built, its call of stock's loop sent to the stub.
         handler = (PLATFORM / 'track/track_call.s').read_text(encoding='utf-8')
         loop = '    P0.H = stock_8d51c708; P0.L = stock_8d51c708;\n'
-        if handler.count(loop) != 1:
-            raise AssertionError('track_call.s no longer loads the loop address this probe replaces')
+        if handler.count(loop) != 2:
+            raise AssertionError('track_call.s no longer loads both loop addresses this probe replaces')
         (folder / 'track_call.s').write_text(handler.replace(loop, '    P0.H = stub_loop; P0.L = stub_loop;\n'))
         run([compiler, *flags, '-S', SIM / 'harness.cpp', '-o', 'harness_cpp.s'])
         run([compiler, *flags, '-S', PLATFORM / 'synth/TrackStage.cpp', '-o', 'track_stage.s'])
