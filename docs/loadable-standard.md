@@ -133,7 +133,7 @@ package and carry the checksum at the same offset across format versions.
 | 18 | `u16` | Flags (`1` indicates a GUI part) |
 | 20 | `u32` | Manifest offset |
 | 24 | `u32` | Manifest size |
-| 28 | `u32` | Kind, as the manifest names it: `0` synth, `1` drum, `2` sample engine, `3` effect |
+| 28 | `u32` | Kind, as the manifest names it: `0` synth, `1` drum, `2` sample engine, `3` effect, `4` player |
 
 The header is followed by a 16-byte row per section. Each row gives the
 four-character tag, offset, size and a version-and-flags word. Bits 0–7 give

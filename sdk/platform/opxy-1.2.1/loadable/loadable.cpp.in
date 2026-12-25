@@ -50,6 +50,7 @@
 #define OPXY_LOAD_EFFECT_POOL @EFFECT_POOL@
 #define OPXY_LOAD_PLAYER_POOL @PLAYER_POOL@
 #define OPXY_LOAD_PAGE_POOL @PAGE_POOL@
+#define OPXY_LOAD_PLAYER_COUNT @PLAYER_COUNT@
 #define OPXY_LOAD_PLAYER_CATALOG_OFFSET @PLAYER_CATALOG_OFFSET@
 #define OPXY_LOAD_ASSET "@ASSET@"
 #define OPXY_LOAD_GENERIC_PAGE @GENERIC_PAGE@
@@ -60,8 +61,9 @@
 // A development build's.
 #define OPXY_LOAD_PRELOAD @PRELOAD@
 #define OPXY_LOAD_DISAGREE "@DISAGREE@"
-// A table of entry points, one for each slot: f<0>, f<1> and on.
+// Tables of entry points, one for each slot or player's number: f<0>, f<1> and on.
 #define OPXY_LOAD_EACH(f) {@SLOT_REFS@}
+#define OPXY_LOAD_EACH_PLAYER(f) {@PLAYER_REFS@}
 
 #include "LoadStock.hpp"
 

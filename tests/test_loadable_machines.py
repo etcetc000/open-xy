@@ -151,7 +151,8 @@ class EnabledKinds(unittest.TestCase):
         # The interface holds what the adapters of every kind use, enabled or not.
         kinds = {'effect': xymod.Kind(3, 'effect'), 'drum': xymod.Kind(1, 'engine'), 'sample': xymod.Kind(2, 'engine'),
                  'player': xymod.Kind(4, 'player')}
-        with tempfile.TemporaryDirectory() as temporary, mock.patch.dict(xymod.KINDS, kinds):
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.dict(xymod.KINDS, kinds), \
+                mock.patch.dict(eligible.PLAYER_REFUSED, clear=True):
             root = Path(temporary)
             shutil.copytree(FOLDER / 'probesample', root / 'probesample')
             source = root / 'probesample/sample.cpp'  # it carries its own sample kernel
@@ -186,6 +187,16 @@ class EnabledKinds(unittest.TestCase):
             used = {xymod.EXPORTS['services'].get(name) for name in imports[id]} - {None}
             missing = {'tone_voices'} if id == 'probekittone' else set()
             self.assertEqual({service for service in used if 'service.' + service not in needs[id]}, missing, id)
+
+    def test_a_player_that_needs_a_service_no_base_links_is_refused(self):
+        reason = lambda **resources: eligible.disqualified(SimpleNamespace(kind='player', definition={'resources': resources}))
+        for name in eligible.PLAYER_REFUSED:
+            self.assertIn(f'(resources.{name})', reason(**{name: 1}))
+            self.assertIsNone(reason(**{name: 0}))
+        self.assertIsNone(reason(trackInstrument=1, encoderTurns=1, lifecycle=1, controlUpdates=1, saveShift=1,
+                                 runAfterReset=1))
+        self.assertIsNone(reason(lifecycle=1, projectState=1, projectStateBytes=1024))
+        self.assertIn('(resources.projectStateBytes)', reason(lifecycle=1, projectState=1, projectStateBytes=1025))
 
     def test_the_builder_reads_the_same_kinds(self):
         text = (xymod.ROOT / 'builder/core.mjs').read_text(encoding='utf-8')
@@ -378,10 +389,9 @@ struct Record { u32 page; };
 struct Made { void (*register_screen)(); };
 struct Slot { bool running; const Made* made; Record record; };
 Slot slots[3];
-int screens[3];
 void ownPage() { std::printf("own "); }
 // Stock refuses a page it already has: its own (2) here.
-int sdk_register_screen(Record* r, int*) { return r->page == 2 ? 0 : (std::printf("page "), 1); }
+int registerPage(u32 k) { return slots[k].record.page == 2 ? 0 : (std::printf("page "), 1); }
 int registerRecord(Slot&) { std::printf("record"); return 1; }
 #include "section.cpp"
 int main() {
@@ -500,13 +510,130 @@ int main() {
 '''
 
 
+PLAYER_HARNESS = r'''#include <cstdio>
+#include <cstring>
+#include "Players.hpp"
+#include "MachineRecord.hpp"
+using opxy::u32; using opxy::u8; using opxy::platform::Address;
+template <class F> F function(const void* p) { return reinterpret_cast<F>(const_cast<void*>(p)); }
+struct Slot { u32 number, page; const char* id; char name[16]; bool running; const opxy::platform::MachineRecord* made; };
+Slot slots[3] = {{70, 180, "karplus", "karplus", false, nullptr}, {7, 181, "chords", "chords", false, nullptr},
+                 {9, 182, "gone", "gone", false, nullptr}};
+const u32 slot_count = 3;
+void sdkPlayerBecome(void* object, const opxy::platform::Player* player) {
+    *static_cast<const void* const**>(object) = player->vtable;
+}
+// Two tracks: each one's object, and the State it keeps of a player that left it (its type).
+struct Object { const void* const* vtable; alignas(8) unsigned char state[2048]; };
+Object objects[2];
+alignas(8) unsigned char kept[2][2048];
+u32 kept_type[2] = {};
+namespace opxy { namespace platform {
+void* player_state(void* object) { return static_cast<Object*>(object)->state; }
+void* player_object(u32 track, const void* const* vtable) {
+    return track < 2 && objects[track].vtable == vtable ? &objects[track] : nullptr;
+}
+void player_keep_state(void* object, u32 type) {
+    const int track = object == &objects[1];
+    kept_type[track] = type;
+    std::memcpy(kept[track], player_state(object), sizeof kept[track]);
+}
+const u32 kTracks = 2;
+void maestro_reset(void*) {}
+void maestro_all_off(void*) { std::printf("all off\n"); }
+void track_call(u32 track) { std::printf("stock %u\n", track); }
+template <class F> F* stock(Address);
+template <> void (*stock<void(void*)>(Address a))(void*) { return a == kMaestroAllOff ? &maestro_all_off : &maestro_reset; }
+template <> void (*stock<void(u32)>(Address))(u32) { return &track_call; }
+bool player_kept(u32 track, u32 type, const void** state, const i32** words) {
+    *words = nullptr;
+    *state = track < 2 && type == kept_type[track] ? kept[track] : nullptr;
+    return *state != nullptr;
+}
+void* player_kept_install(u32 track, u32 type) {
+    std::printf("install %u %u\n", track, type);
+    kept_type[track] = type;
+    return std::memset(kept[track], 0, sizeof kept[track]);
+}
+}}
+#include "section.cpp"
+u32 own_save(const void* state, opxy::u8* out, u32) { *out = *static_cast<const opxy::u8*>(state); return 1; }
+bool own_load(void* state, const opxy::u8* in, u32 size) { *static_cast<opxy::u8*>(state) = in[0]; return size == 3; }
+const opxy::platform::PlayerSaved own_saved = {"chords", &own_save, &own_load};
+u32 own_press(void*, u32 note, u32, u32, u32 velocity) { return note + velocity; }
+u32 own_active(void*) { return 5; }
+u32 own_takes(void*) { return 1; }
+const void* own_table[16];
+opxy::platform::Player own_player = {};
+const opxy::platform::Player* own() { return &own_player; }
+int ready() { return 1; }
+int main() {
+    own_table[4] = reinterpret_cast<const void*>(&own_takes);
+    own_table[5] = reinterpret_cast<const void*>(&own_press);
+    own_table[11] = reinterpret_cast<const void*>(&own_active);
+    own_player.vtable = own_table;
+    const opxy::platform::PlayerEntry entry = {&own};
+    opxy::platform::MachineRecord made = {};
+    made.player = &entry;
+    WaitingPlayer rows[2] = {};
+    waiting_players = rows;
+    waitForPlayer(rows[0], 1, &ready);
+    waitForPlayer(rows[1], 2, &ready);
+    std::printf("%d", kPlayerRows[0].player() == nullptr);
+    waiting_count = 2;
+    for (u32 i = 0; i < 2; ++i) {
+        const opxy::platform::Player* const p = kPlayerRows[i].player();
+        std::printf(" %u %s %u %d", p->type(), p->name, static_cast<u32>(reinterpret_cast<Address>(p->page)), p->page_ready());
+    }
+    std::printf(" %d\n", kPlayerRows[2].player() == nullptr);
+    objects[0].vtable = rows[0].player.vtable, objects[1].vtable = rows[1].player.vtable;
+    const auto entryOf = [&](int k, int i) { return objects[k].vtable[i]; };
+    const auto line = [&](int k) {
+        const u32 type = entryOf(k, 2) ? function<u32 (*)(void*)>(entryOf(k, 2))(&objects[k]) : 0;
+        const u32 active = function<u32 (*)(void*)>(entryOf(k, 11))(&objects[k]);
+        const u32 taken = function<u32 (*)(void*, u32, u32, u32, u32)>(entryOf(k, 5))(&objects[k], 60, 0, 0, 100);
+        const u32 takes = function<u32 (*)(void*)>(entryOf(k, 4))(&objects[k]);
+        std::printf("%u %u %u %u %d\n", type, active, takes, taken, objects[k].vtable == own_table);
+    };
+    line(0), line(1);
+    slots[1].made = &made;
+    slots[1].running = true;
+    std::printf("%d\n", kPlayerRows[0].player() == &own_player);
+    line(0), line(1);
+    for (u32 i = 0; i < 16; ++i) std::printf("%x ", static_cast<u32>(reinterpret_cast<Address>(rows[1].table[i])));
+    // What a project saved for each player: kept as it is for one that is not there, and given to the other's load.
+    const opxy::u8 bytes[3] = {5, 6, 7};
+    opxy::u8 out[opxy::player::project_state_bytes] = {};
+    const opxy::platform::PlayerSaved* const saved = rows[1].player.saved;
+    std::printf("\n%s %d", saved->id, saved->load(objects[1].state, bytes, 3));
+    std::printf(" %u", saved->save(objects[1].state, out, sizeof out));
+    std::printf(" %d %u %d\n", std::memcmp(out, bytes, 3), saved->save(objects[1].state, out, 2),
+                saved->load(objects[1].state, out, sizeof out + 1));
+    own_player.saved = &own_saved;
+    own_player.type_id = reinterpret_cast<const char*>(static_cast<Address>(7));
+    rows[0].player.saved->load(objects[0].state, bytes, 3);
+    objects[0].vtable = rows[0].player.vtable;
+    line(0);  // left to giveSavedStates
+    kept_type[1] = 7;
+    std::memcpy(kept[1], objects[0].state, sizeof kept[1]);
+    giveSavedStates();
+    std::printf("%u %u %u %u", kept[0][0], kept[0][4], kept[1][0], kept[1][4]);
+    std::printf(" %u\n", saved->save(objects[1].state, out, sizeof out));
+    kept_type[1] = 0;
+    function<void (*)(void*)>(rows[1].table[7])(&objects[1]);  // its reset keeps them for the track
+    std::printf("%u %u\n", kept_type[1], kept[1][4]);
+}
+'''
+
+
 @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
 class RuntimeMachines(unittest.TestCase):
     """The device's own code, cut from its files (loadable_source.py) and run on the host."""
 
     def program(self, name, harness):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        (folder / 'section.cpp').write_text(section(name), encoding='utf-8')
+        text = '#define OPXY_LOAD_PLAYER_COUNT 3\n#define OPXY_LOAD_EACH_PLAYER(f) {{&f<0>}, {&f<1>}, {&f<2>}}\n' + section(name)
+        (folder / 'section.cpp').write_text(text, encoding='utf-8')
         (folder / 'h.cpp').write_text(harness, encoding='utf-8')
         platform = xymod.ROOT / 'sdk/platform/opxy-1.2.1'
         done = subprocess.run([HOST_CXX, PORTABLE_STD, '-O1', *platform_files.FLAGS, f'-I{xymod.ROOT / "sdk/include"}',
@@ -562,6 +689,32 @@ class RuntimeMachines(unittest.TestCase):
     def test_a_sample_in_a_package_is_read_from_where_it_starts(self):
         # A seek from the start counts from there, one from the current place doesn't; past 16 open at once, none opens.
         self.assertEqual(self.program('wav reader', WAV_HARNESS)(), '44 50 1044 1050 2044 2050 1 44 1 14 17')
+
+    def test_a_track_waits_for_its_player(self):
+        lines = self.program('waiting player', PLAYER_HARNESS)().splitlines()
+        # Each player's slot has its row, with its type, name and page, whether or not its file is there.
+        self.assertEqual(lines[0], '1 7 chords 181 1 9 gone 182 1 1')
+        # Until it is activated an object is not stepped and tells stock it takes no notes, so that a key's release goes
+        # to the instrument as its press did. Then its next call ends the held notes and makes it the player's.
+        self.assertEqual(lines[1:3], ['7 0 0 0 0', '9 0 0 0 0'])
+        self.assertEqual(lines[3:5], ['1', 'all off'])
+        lines.pop(4)
+        self.assertEqual(lines[4:6], ['7 5 1 160 1', '9 0 0 0 0'])
+        # Its other methods are stock Maestro's, as a built-in player's are.
+        named = {}
+        for path in ('player/Players.hpp', 'player/player_object.cpp.in'):
+            text = (xymod.ROOT / 'sdk/platform/opxy-1.2.1' / path).read_text(encoding='utf-8')
+            named.update(re.findall(r'OPXY_STOCK_AT\((kMaestro\w+), ([0-9a-f]{8})\)', text))
+        # Bytes a project saved go back as they came, or not at all; an object with some keeps waiting for its load.
+        self.assertEqual(lines[7], 'gone 1 3 0 0 0')
+        self.assertEqual(lines[8], '7 0 0 0 0')
+        # Only for the player that is there: its track's object is removed and built again, and a kept copy loaded.
+        self.assertEqual(lines[9:13], ['stock 0', 'install 0 7', 'stock 0', 'install 1 7'])
+        self.assertEqual(lines[13:], ['5 0 5 0 3', '9 5'])
+        table = lines[6].split()
+        for i, name in ((0, '00'), (1, '04'), (6, 'Release'), (8, '20'), (9, '24'),
+                        (10, 'AllOff'), (12, '30'), (13, 'Step'), (14, '38'), (15, '3c')):
+            self.assertEqual(table[i], named['kMaestro' + name], name)
 
 
 if __name__ == '__main__':

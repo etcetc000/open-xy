@@ -47,14 +47,26 @@ def in_file(m, step):
     return bool(loaded(m)) and not in_parts(m) or is_body(m, step) or is_gui_part(m, step)
 
 
+# What a note player may declare that needs a service no loader base links (tooling/native/services.py).
+PLAYER_REFUSED = {
+    'patternLoop': 'loops kept with the pattern',
+    'globalState': 'state kept for the whole device',
+    'stateExtraBytes': 'more state than a player has',
+    'shiftButtons': 'Shift with a button',
+    'noteSource': 'where a note came from',
+    'tonePitch': 'tones moved in pitch',
+}
+
+
 def disqualified(m):
     """Why a machine cannot be loadable, or None. Shared state is a request block; a
     service the base calls into per machine (track control, a Shift row, hidden pages, a
     track stage, a synth's own audio on screen, the device identity, the boot ROM's floating
     point) is not yet, nor are voices in the stock heap (tooling/voice_heap.py), which a load
-    could not give back."""
+    could not give back. Nor is a player that needs a service no base links (PLAYER_REFUSED)."""
     from .. import audio_telemetry, rom_float, track_stage, voice_heap
-    from ..definitions import device_identity
+    from ..adapters import player_project_bytes
+    from ..definitions import PROJECT_STATE_DEFAULT, device_identity
     if m.kind not in KINDS:
         return f'the loader does not load {m.kind} machines yet'
     definition = m.definition
@@ -72,6 +84,11 @@ def disqualified(m):
         return "the boot ROM's floating point (romFloat)"
     if 'voiceBytes' in definition['resources'] and voice_heap.on_heap(m):
         return 'voices in the stock heap (a pool above the static limit)'
+    if m.kind == 'player' and player_project_bytes(m) > PROJECT_STATE_DEFAULT:
+        return f'more than {PROJECT_STATE_DEFAULT} bytes saved with the project (resources.projectStateBytes)'
+    refused = [f'{PLAYER_REFUSED[k]} (resources.{k})' for k in PLAYER_REFUSED if definition['resources'].get(k)]
+    if m.kind == 'player' and refused:
+        return refused[0]
     return None
 
 

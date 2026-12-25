@@ -95,6 +95,16 @@ void showPage(u32 page)
     shown_page = page;
 }
 
+/// A player's page takes the Maestro page's place, whichever of the two it shows.
+/// @param k The slot.
+/// @return 1 when the page is registered; anything else refuses it.
+int registerPage(u32 k)
+{
+    return slots[k].pool == contract::PoolPlayers
+               ? opxy::platform::register_player_page(&slots[k].record, &screens[k])
+               : sdk_register_screen(&slots[k].record, &screens[k]);
+}
+
 // One slot on the GUI role: read and check its file, keep its descriptor, place its GUI
 // part when it can be drawn, register its page and then its record (as a built-in synth's
 // screen comes first), then its rows.
@@ -157,7 +167,7 @@ void guiSlot(u32 k)
     s.record.flag = reason ? 0 : o.flag;
     screens[k] = {reinterpret_cast<char*>(&pages[k]), sizeof(Page),
                   static_cast<const char*>(vtableOf(k)), assetOf(k), &constructPage};
-    const int page = sdk_register_screen(&s.record, &screens[k]);
+    const int page = registerPage(k);
     const int result = page == 1 ? registerRecord(s) : -6;
     s.registered = static_cast<u32>(result);
     if (!reason && result < 1) {
@@ -167,8 +177,8 @@ void guiSlot(u32 k)
     for (u32 i = 0; i < sizeof s.need; ++i) {
         s.need[i] = o.need[i];
     }
-    if (s.made && !reason) {
-        showRows(s);
+    if (s.made && !reason && s.pool != contract::PoolPlayers) {
+        showRows(s); // a player has its own (addPlayers)
     }
     addRows(k, o, result >= 1);
     u32 at = put(
@@ -221,7 +231,7 @@ void guiReregister(u32 k)
             s.made->register_screen();
         }
         registerRecord(s);
-    } else if (sdk_register_screen(&s.record, &screens[k]) == 1) {
+    } else if (registerPage(k) == 1) {
         registerRecord(s);
     }
 }
