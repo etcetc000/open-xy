@@ -691,6 +691,8 @@ class Loader(unittest.TestCase):
                 # refused, the same pressure stays in the first range.
                 wide = '-DOPXY_L2_WIDE=1' in defines
                 self.assertIn('wide refused ok:' if wide else 're-adoption ok:', result.stdout)
+                if not wide:
+                    self.assertIn('shared pool ok:', result.stdout)
                 if wide:
                     self.assertIn('wide ok:', result.stdout)
                 if '-DOPXY_L2_PLACEMENT=1' in defines:
@@ -930,6 +932,14 @@ class Callees(unittest.TestCase):
 
 
 class KitOrder(unittest.TestCase):
+    def test_a_loaded_record_is_checked_with_interrupts_on(self):
+        # Thousands of patches take tens of microseconds, in which the audio task could not wake.
+        loader = (PLATFORM / 'runtime/L2Loader.cpp').read_text(encoding='utf-8')
+        body = loader[loader.index('u32 sdk_l2_add(const ll::Blob* blob) {'):]
+        body = body[:body.index('\n}\n')]
+        self.assertLess(body.index('ll::check('), body.index('Masked m;'))
+        self.assertNotIn('ll::add(', body)
+
     def test_the_kit_links_the_loader_units_where_a_native_build_does(self):
         # A kit carries the loader's units off (tooling/browser_kit.py loader_objects) and inserts them where a native
         # build with the loader on links them (native.sdk_plan): after every SDK unit, the SDK's own extension units
