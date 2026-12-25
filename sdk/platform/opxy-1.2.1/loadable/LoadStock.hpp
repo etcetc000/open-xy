@@ -147,6 +147,10 @@ u32 sdkL2Add(const opxy::platform::l2_loader::Blob* blob) __asm__("sdk_l2_add");
 /// @return 0 no on-chip loader, 1 no blob, 2 on-chip memory, 3 RAM, 4 RAM as on-chip memory
 /// is full.
 u32 sdkL2Where(u32 number, u32 cls) __asm__("sdk_l2_where");
+/// Whose copy in on-chip memory an address is in.
+/// @param pc The address.
+/// @return The blob, or null: no blob's, or a build without the on-chip loader.
+const opxy::platform::l2_loader::Blob* sdkL2Owner(u32 pc) __asm__("sdk_l2_owner");
 // Link-supplied loader records (sdk/loadable_records.o: tooling/loadable/loader_source.py
 // records_assembly, builder/core.mjs loaderRecordsObject): the build's L2 flag, each pool's
 // occupied numbers, searched-table rows the built-in machines hold (with the trailing companion

@@ -553,7 +553,7 @@ void Pool<Policy>::render(Handle* handle, i32* output, const i32* parameters)
 /// @param bytes Its leading bytes to clear.
 inline void zeroBytes(void* storage, u32 bytes)
 {
-    if (!(reinterpret_cast<unsigned long>(storage) & 3) && !(bytes & 3)) {
+    if (!(reinterpret_cast<__UINTPTR_TYPE__>(storage) & 3) && !(bytes & 3)) {
         using Word = u32 __attribute__((may_alias));
         Word* words = static_cast<Word*>(storage);
         for (u32 i = 0; i < bytes / 4; ++i) {

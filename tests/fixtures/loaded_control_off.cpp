@@ -83,7 +83,9 @@ const char* const kMessages[32] = {};
 struct { u32 got; } assembly;
 unsigned char received[kSlots];
 u32 heard, sent_at, now;
-bool sent, answered;
+bool sent, answered, settled;
+
+
 u32 sdk_voice_ticks() { return now; }
 u32 sdkL2Add(const ll::Blob*) { return 0; }
 template <class T> u32 put(u32 at, T) { return at; }

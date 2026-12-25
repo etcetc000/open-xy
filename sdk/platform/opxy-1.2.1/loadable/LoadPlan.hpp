@@ -115,8 +115,11 @@ contract::How settings_how = contract::FileMissing, next_start_how = contract::F
               state_how = contract::FileMissing;
 /// Whether this start loads no mods: asked for, after a crash, or after two unfinished starts.
 bool noModules;
+/// @var numbers_given
 /// How many mods got a new number at this start.
-u32 numbers_given;
+/// @var numbers_moved
+/// How many of them held one the base has taken: projects that name it no longer find the mod.
+u32 numbers_given, numbers_moved;
 /// The IDs of the enabled mods left out, in the slot block.
 char (*left_out)[16]; // in the slot block, room for every enabled mod
 /// For each of them, why: kNoNumber, kNoSlot or 17 (no memory for the slots).
@@ -133,10 +136,12 @@ const u32 kNoNumber = 26, kNoSlot = 19;
 /// @var contract_ok
 /// Whether it made a plan.
 bool contract_read, contract_ok;
-/// The startup marker (logs/starting.json) at this start. The audio role writes it before mods load
-/// and clears it once they have run for a while, so starts that never finish are counted.
+/// This role's startup marker (logs/starting.json, logs/starting-gui.json) at this start. Each role
+/// writes its own before it reads a package, and clears it once the start has run for a while, so
+/// starts that never finish are counted whichever processor stops. A start its marker holds without
+/// mods that finishes gives the next one another try.
 enum StartupState {
-    /// No marker is needed: no mod loads, or this is the GUI role.
+    /// No marker is needed: no mod loads.
     StartupIdle,
     /// The marker is written and this start is not known good yet.
     StartupPending,
@@ -148,8 +153,10 @@ enum StartupState {
     StartupWriteFailed,
     /// The start is good and the marker is gone.
     StartupReady,
-    /// The start is good but the marker could not be deleted.
+    /// The start is good but the marker could not be deleted or written.
     StartupClearFailed,
+    /// Mods were off, that start finished, and the next one tries them again.
+    StartupRetry,
 };
 /// The states' names in the status file, by StartupState.
 const char* const kStartupStates[] = {"idle",
@@ -158,19 +165,63 @@ const char* const kStartupStates[] = {"idle",
                                       "invalid-marker",
                                       "marker-write-failed",
                                       "complete",
-                                      "marker-clear-failed"};
-/// This start's state (audio role).
+                                      "marker-clear-failed",
+                                      "retry-next-start"};
+/// This start's state.
 StartupState startup_state;
 /// @var startup_attempts
 /// The unfinished starts the marker counts, this one included.
 /// @var startup_agreed_at
-/// When the audio role had decided what runs, in sdk_voice_ticks.
+/// When the audio role had decided what runs, or the GUI role had drawn, in sdk_voice_ticks.
 u32 startup_attempts, startup_agreed_at;
 /// Whether that is so, from when the time counts after which the marker is cleared.
 bool startup_agreed;
 
-/// Write the startup marker when this start loads a mod (audio role). If it can't be written, no
-/// mod loads.
+/// Write this role's startup marker.
+/// @param attempts The unfinished starts it counts.
+/// @return False when it isn't written; the one before, if any, stays.
+bool writeAttempts(u32 attempts)
+{
+    char json[96];
+    contract::Out out{json, 0, sizeof json, true};
+    contract::putText(out, "{\"schema\":\"open-xy.starting\",\"schema_version\":1,\"attempts\":");
+    contract::putNumber(out, attempts);
+    contract::putText(out, "}\n");
+    return out.ok && writeWhole(audio_role ? kStarting : kStartingGui, json, out.used);
+}
+/// The start has run for a while (startupComplete): clear its marker, or, held without mods, let
+/// the next start try them again. A start that ran mods also ends a row of crashes no mod is blamed
+/// for (the audio role).
+void settleStartup()
+{
+    const bool ran = startup_state == StartupPending;
+    if (ran) {
+        const bool cleared = fileUnlink(audio_role ? kStarting : kStartingGui);
+        startup_state = cleared ? StartupReady : StartupClearFailed;
+        startup_attempts = cleared ? 0 : startup_attempts;
+    } else {
+        const bool written = writeAttempts(contract::kMaxStartupAttempts - 1);
+        startup_state = written ? StartupRetry : StartupClearFailed;
+        startup_attempts = written ? contract::kMaxStartupAttempts - 1 : startup_attempts;
+    }
+    emit(put(put(0, "startup marker: "), kStartupStates[startup_state]));
+    bool active = false;
+    for (u32 k = 0; k < slot_count; ++k) {
+        active |= !slots[k].reason;
+    }
+    if (ran && audio_role && active) {
+        endCrashRow();
+    }
+}
+/// Whether settleStartup is due.
+/// @return True once this start, which has a marker to settle, has run long enough.
+bool startupSettles()
+{
+    return (startup_state == StartupPending || startup_state == StartupHeld ||
+            startup_state == StartupDamaged) &&
+           contract::startupComplete(startup_agreed, startup_agreed_at, sdk_voice_ticks());
+}
+/// Write the startup marker when this start loads a mod. If it can't be written, no mod loads.
 /// @param prior The unfinished starts the marker had counted.
 /// @param start The start; its noModules is set when the write fails.
 /// @param planned The planned slots, whose outcomes then become 25.
@@ -188,12 +239,8 @@ void recordAttempt(u32 prior, contract::Start& start, contract::Planned* planned
     if (!attempt) {
         return;
     }
-    char json[96];
-    contract::Out out{json, 0, sizeof json, true};
-    contract::putText(out, "{\"schema\":\"open-xy.starting\",\"schema_version\":1,\"attempts\":");
-    contract::putNumber(out, attempt);
-    contract::putText(out, "}\n");
-    if (out.ok && writeWhole(kStarting, json, out.used)) {
+    makeFolder(kLogs); // the GUI role's plan can come before its first log
+    if (writeAttempts(attempt)) {
         startup_attempts = attempt;
         startup_state = StartupPending;
         emit(put(0, "startup marker armed attempt=", attempt));
@@ -241,24 +288,33 @@ bool readContract()
     contract::readNextStart(o, text, readWhole(kNextStart, text, contract::kJsonBytes), tokens);
     contract::readState(o, text, readWhole(kState, text, contract::kJsonBytes), tokens);
     const bool damagedWaiting = o.state == contract::FileMissing && fileExists(kStateDamaged);
+    if (damagedWaiting) {
+        contract::salvageState(o, text, readWhole(kStateDamaged, text, contract::kJsonBytes),
+                               tokens);
+    }
     crashPolicy(o, text,
                 tokens); // a crash recorded at the last start: a mod skipped, or no modules
-    const u32 prior = audio_role
-                          ? contract::priorStartupAttempts(
-                                text, readWhole(kStarting, text, contract::kJsonBytes), tokens)
-                          : 0;
+    const char* const marker = audio_role ? kStarting : kStartingGui;
+    const u32 prior =
+        contract::priorStartupAttempts(text, readWhole(marker, text, contract::kJsonBytes), tokens);
     if (contract::startupFallback(prior)) {
         o.noModules = true;
         startup_state = prior == contract::kInvalidStartup ? StartupDamaged : StartupHeld;
         startup_attempts = prior == contract::kInvalidStartup ? 0 : prior;
         emit(put(put(0, "startup marker: "), kStartupStates[startup_state]));
     }
-    if (damagedWaiting) {
-        o.given = 0;
-        emit(put(0, "state.damaged.json present: no new numbers"));
-    } else {
-        contract::assign(o, kNumberPools, &packageKind, nullptr);
+    contract::assign(o, kNumberPools, &packageKind, nullptr);
+    if (o.salvaged) {
+        emit(put(0, "state.json damaged: no new numbers, its mods silent held=", o.heldCount));
     }
+    for (u32 k = 0; k < o.heldCount; ++k) {
+        if (const contract::Held& h = o.held[k]; h.moved) {
+            const u32 at = put(put(0, "number moved: "), h.id);
+            emit(put(put(put(put(at, " "), contract::kPoolNames[h.pool]), "=", h.number),
+                     " page=", h.page));
+        }
+    }
+    numbers_moved = o.moved;
     settings_how = o.settings;
     next_start_how = o.nextStart;
     state_how = o.state;
@@ -276,9 +332,7 @@ bool readContract()
         }
     }
     const u32 count = contract::plan(o, planned, kSlots, &packageCrc, nullptr);
-    if (audio_role) {
-        recordAttempt(prior, o, planned, count);
-    }
+    recordAttempt(prior, o, planned, count);
     noModules = o.noModules;
     // Every planned slot and every enabled mod left out, else none: each left out with why.
     u32 machines = 0;

@@ -62,12 +62,17 @@ __asm__(".global sdk_loaded_engine_id\n.set sdk_loaded_engine_id, 0xfffffffe");
 /// @param d The file's descriptor (DESC).
 /// @param bytes Its size.
 /// @param audio The placed audio part, whose entry 0 is its callback table.
-/// @return 0, 12 when the descriptor's voices are not valid, or 17 when there is no room.
+/// @return 0, 12 when the descriptor's voices are not valid, 13 when entry 0 can't be the table, or
+/// 17 when there is no room.
 u32 buildMachine(Slot& s, const unsigned char* d, u32 bytes, const Part& audio)
 {
     loaded::Shape shape;
     if (!voiceShape(d, bytes, shape)) {
         return 12;
+    }
+    const u32 table = audio.entries[0] - audio.at; // partHead: in the image
+    if (table % 4 || audio.image - table < sizeof(loaded::Audio)) {
+        return 13;
     }
     const u32 at = take(s, loaded::blockBytes(shape), loaded::blockAlign(shape));
     if (!at) {
@@ -469,8 +474,11 @@ u32 placeFile(Slot& s, unsigned char* f, u32 size, Placed& o)
         counted += blockBytes[0][k];
     }
     u32 countedGui = bytes[kDesc];
-    if (bytes[kGuip] >= 8) {
-        countedGui += get32(section[kGuip]) + get32(section[kGuip] + 4);
+    // The GUI part's sizes only when its head is good: others could wrap the sum, and the generic
+    // page is shown.
+    PartHead guiHead{};
+    if (section[kGuip] && !partHead(section[kGuip], bytes[kGuip], 1, guiHead)) {
+        countedGui += guiHead.image + guiHead.bss;
     }
     for (u32 k = 0; k < blocks[1]; ++k) {
         countedGui += blockBytes[1][k];
