@@ -152,12 +152,13 @@ class TrackCall(unittest.TestCase):
         # global parameter receiver's call, which the device identity shares (test_device_identity.py), and the
         # background service's tick, which the on-chip loader shares (test_l2_loader.py), and the player
         # factory and turn hooks, which the player lifecycle's entries replace (test_players.py), and the
-        # queued key dispatch, which players' Shift buttons share with the extensions (test_players.py).
+        # queued key dispatch, which players' Shift buttons share with the extensions (test_players.py), and the
+        # audio task's wait, which the late-block counter wraps (test_late_blocks.py).
         everything = set(profile['services']) - {'track_instrument', 'player_lifecycle', 'player_buttons'}
         lifecycle = ('extensions_player_build', 'extensions_player_turn', 'sdk_extensions_key_queue')
         for p in profile['patches']:
             # The sequencer's lock pass, which players' pattern loops share with the step-lock handles.
-            if p['kind'] == 'hook' and p['address'] not in (SITE, '0x8d5b145e', '0x8c0ba4f4', '0x8d5939aa'):
+            if p['kind'] == 'hook' and p['address'] not in (SITE, '0x8d5b145e', '0x8c0ba4f4', '0x8d5939aa', '0x8d4d247e'):
                 if p['symbol'] != 'sdk_screen_advance' and p['symbol'] not in lifecycle:
                     self.assertTrue(all(symbol == p['symbol'] for symbol in p.get('symbols', {}).values()))
                 self.assertEqual(hook_symbol(p, everything), p['symbol'])
@@ -222,7 +223,7 @@ class TrackCall(unittest.TestCase):
         # service's tick, the two shared aux menu hooks, the player factory and turn hooks and the queued key
         # dispatch (extensions and players' Shift buttons), and the sequencer's lock pass (step-lock
         # handles and players' pattern loops).
-        self.assertEqual(len(edits), 10)
+        self.assertEqual(len(edits), 11)
 
     def test_the_browser_enters_the_same_handler(self):
         profile = config()
