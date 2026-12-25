@@ -175,9 +175,9 @@ u32 artworkBytes(const unsigned char* cont, u32 bytes)
 u32 checkManifest(const Slot& s, const unsigned char* text, u32 bytes, contract::Token* tokens,
                   Placed& o)
 {
-    return contract::checkManifest(text, bytes, tokens, s.id, kOs, kImport, kAbiMajor, kAbiMinor,
-                                   sdk_loader_capabilities, sdk_loader_capability_count, o.name,
-                                   o.need, sizeof o.need);
+    return contract::checkManifest(text, bytes, tokens, s.id, s.kind, kOs, kImport, kAbiMajor,
+                                   kAbiMinor, sdk_loader_capabilities, sdk_loader_capability_count,
+                                   o.name, o.need, sizeof o.need);
 }
 /// One file: read whole into a temporary heap block (its load overhead, given back before the next
 /// file), its whole CRC checked, then placed from that copy (placeFile). A refused file gives back
@@ -246,6 +246,7 @@ u32 placeFile(Slot& s, unsigned char* f, u32 size, Placed& o)
     if (get16(f + 4) < kStandardMin || get16(f + 4) > kStandardMax) {
         return 5;
     }
+    s.kind = kindOf(f);
     const u32 count = get16(f + 16);
     const u32 manifestAt = get32(f + 20);
     const u32 manifestBytes = get32(f + 24);

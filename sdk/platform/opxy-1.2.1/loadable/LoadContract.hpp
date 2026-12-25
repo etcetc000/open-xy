@@ -569,16 +569,64 @@ void copyId(char* to, const char* from)
     }
 }
 
+/// The pools a number comes from (tooling/contract.py NUMBER_POOLS), by state.json's names, and the
+/// pages'. Stock reads a send track's effect number as its engine, so an engine and an effect never
+/// share one; players are numbered apart.
+enum Pools : u32 {
+    /// Synths, drum kits and sample engines.
+    PoolEngines = 0,
+    /// Send effects.
+    PoolEffects,
+    /// Players.
+    PoolPlayers,
+    /// Screen pages.
+    PoolPages,
+    /// How many pools there are.
+    PoolCount,
+};
+/// Each pool's key in state.json.
+const char* const kPoolNames[PoolCount] = {"engine", "effect", "player", "page"};
+/// The numbers mods may get from one pool.
+struct Pool {
+    /// The pool's numbers, 1-255, in the order they are tried.
+    const u32* numbers;
+    /// How many there are.
+    u32 size;
+    /// The numbers the base itself uses, a bit each.
+    const u32* taken;
+}; // taken: 8 words, a bit a number
+/// A kind of mod this runtime loads (tooling/loadable/xymod.py KINDS): its code in a package's
+/// head, its name in the manifest and the pool its number is from.
+struct Kind {
+    /// The code: kSynth, or a machine_kind value.
+    u32 code;
+    /// The manifest's name for it.
+    const char* name;
+    /// The Pools value its number is from.
+    u32 pool;
+};
 /// A mod and the numbers it holds from one start to the next, as state.json keeps them.
 struct Held {
     /// Its ID, padded with NULs.
     char id[16];
-    /// @var engine
-    /// Its engine number, 1-255.
+    /// @var Held::number
+    /// Its engine, effect or player number, 1-255.
     /// @var Held::page
     /// Its page number, 1-255.
-    u32 engine, page;
-};
+    /// @var Held::pool
+    /// The Pools value the number is from.
+    u32 number, page, pool;
+    /// Its installed package's kind, or null when there is none; not in state.json (assign).
+    const Kind* kind;
+}; // kind: its installed package's, or null (assign)
+/// Whether two pools' numbers must differ: engines' and effects' must, players' are apart.
+/// @param a A Pools value.
+/// @param b Another.
+/// @return True when one number can't be in both.
+bool sameSpace(u32 a, u32 b)
+{
+    return (a == PoolPlayers) == (b == PoolPlayers);
+}
 /// A package a start leaves out because a crash was blamed on it.
 struct Skip {
     /// The mod's ID.
@@ -804,14 +852,20 @@ void readState(Start& o, const unsigned char* text, u32 bytes, Token* tokens)
     for (u32 t = numbers + 1; ok && numbers && t < j.tokens[numbers].next;
          t = j.tokens[t + 1].next) {
         Held h{};
-        const u32 e = member(j, t + 1, "engine");
-        const u32 p = member(j, t + 1, "page");
-        ok = o.heldCount < kMaxHeld && modId(j, t, h.id) && e && p && integer(j, e, h.engine) &&
-             integer(j, p, h.page) && h.engine >= 1 && h.engine <= 255 && h.page >= 1 &&
-             h.page <= 255;
+        u32 n = 0;
+        u32 named = 0;
+        for (u32 pool = PoolEngines; pool < PoolPages; ++pool) {
+            if (const u32 at = member(j, t + 1, kPoolNames[pool])) {
+                n = at, h.pool = pool, ++named;
+            }
+        }
+        const u32 p = member(j, t + 1, kPoolNames[PoolPages]);
+        ok = o.heldCount < kMaxHeld && modId(j, t, h.id) && named == 1 && p &&
+             integer(j, n, h.number) && integer(j, p, h.page) && h.number >= 1 && h.number <= 255 &&
+             h.page >= 1 && h.page <= 255;
         for (u32 k = 0; ok && k < o.heldCount; ++k) {
-            ok = compare(o.held[k].id, h.id) && o.held[k].engine != h.engine &&
-                 o.held[k].page != h.page;
+            ok = compare(o.held[k].id, h.id) && o.held[k].page != h.page &&
+                 (o.held[k].number != h.number || !sameSpace(o.held[k].pool, h.pool));
         }
         if (ok) {
             o.held[o.heldCount++] = h;
@@ -868,23 +922,22 @@ bool bit(const u32* bits, u32 n)
 {
     return n < 256 && (bits[n >> 5] >> (n & 31) & 1);
 }
-/// The first free number of `pool` from the id's place (contract.assign), or 0.
+/// The first free number of pool `which` from the id's place (contract.assign), or 0.
 /// @param id The mod's ID.
-/// @param pool The numbers to search.
-/// @param size How many there are.
-/// @param taken The base's own numbers, a bit each.
+/// @param pools All pools, by Pools value.
+/// @param which The pool to search.
 /// @param o The start, whose held numbers are not free.
-/// @param page Whether these are page numbers, not engine numbers.
 /// @return The number, or 0 when none is free.
-u32 firstFree(const char* id, const u32* pool, u32 size, const u32* taken, const Start& o,
-              bool page)
+u32 firstFree(const char* id, const Pool* pools, u32 which, const Start& o)
 {
-    const u32 start = fnv1a(id) % size;
-    for (u32 i = 0; i < size; ++i) {
-        const u32 n = pool[(start + i) % size];
-        bool used = bit(taken, n);
+    const Pool& pool = pools[which];
+    const u32 start = fnv1a(id) % pool.size;
+    for (u32 i = 0; i < pool.size; ++i) {
+        const u32 n = pool.numbers[(start + i) % pool.size];
+        bool used = bit(pool.taken, n);
         for (u32 k = 0; k < o.heldCount && !used; ++k) {
-            used = (page ? o.held[k].page : o.held[k].engine) == n;
+            used = which == PoolPages ? o.held[k].page == n
+                                      : o.held[k].number == n && sameSpace(o.held[k].pool, which);
         }
         if (!used) {
             return n;
@@ -893,17 +946,16 @@ u32 firstFree(const char* id, const u32* pool, u32 size, const u32* taken, const
     return 0;
 }
 /// New or repaired numbers (state.json OK or missing), in bytewise order: first move any held
-/// engine or page that now collides with the base's occupied bitmasks (e.g. a built-in player,
-/// effect, or kit added to a new base), then assign numbers to enabled ids that hold none.
+/// number or page that now collides with the base's occupied bitmasks (e.g. a built-in player,
+/// effect, or kit added to a new base), or whose number is from another pool than its installed
+/// package's kind takes, then assign numbers to enabled ids that hold none. `kindOf` gives an
+/// installed package's kind, or null.
 /// @param o The start; its held numbers and `given` change.
-/// @param engines The engine numbers a base may give a mod.
-/// @param engineCount How many there are.
-/// @param pages The page numbers it may give.
-/// @param pageCount How many there are.
-/// @param takenEngines The base's own engine numbers, a bit each.
-/// @param takenPages The base's own page numbers, a bit each.
-void assign(Start& o, const u32* engines, u32 engineCount, const u32* pages, u32 pageCount,
-            const u32* takenEngines, const u32* takenPages)
+/// @param pools All pools, by Pools value.
+/// @param kindOf Called with an ID and `context`.
+/// @param context Passed on to `kindOf`.
+void assign(Start& o, const Pool* pools, const Kind* (*kindOf)(const char* id, void* context),
+            void* context)
 {
     o.given = 0;
     if (o.state != FileOk && o.state != FileMissing) {
@@ -921,15 +973,18 @@ void assign(Start& o, const u32* engines, u32 engineCount, const u32* pages, u32
     for (u32 k = 0; k < o.heldCount; ++k) {
         Held& h = o.held[k];
         bool changed = false;
-        if (bit(takenEngines, h.engine)) {
-            const u32 e = firstFree(h.id, engines, engineCount, takenEngines, o, false);
-            if (e) {
-                h.engine = e;
+        h.kind = kindOf(h.id, context);
+        const u32 pool = h.kind ? h.kind->pool : h.pool;
+        if (pool != h.pool || bit(pools[pool].taken, h.number)) {
+            const u32 n = firstFree(h.id, pools, pool, o);
+            if (n) {
+                h.number = n;
+                h.pool = pool;
                 changed = true;
             }
         }
-        if (bit(takenPages, h.page)) {
-            const u32 p = firstFree(h.id, pages, pageCount, takenPages, o, true);
+        if (bit(pools[PoolPages].taken, h.page)) {
+            const u32 p = firstFree(h.id, pools, PoolPages, o);
             if (p) {
                 h.page = p;
                 changed = true;
@@ -943,15 +998,19 @@ void assign(Start& o, const u32* engines, u32 engineCount, const u32* pages, u32
         if (heldOf(o, o.enabled[k])) {
             continue;
         }
-        const u32 e = firstFree(o.enabled[k], engines, engineCount, takenEngines, o, false);
-        const u32 p = firstFree(o.enabled[k], pages, pageCount, takenPages, o, true);
-        if (!e || !p) {
+        const Kind* const kind = kindOf(o.enabled[k], context);
+        const u32 pool = kind ? kind->pool : static_cast<u32>(PoolEngines);
+        const u32 n = firstFree(o.enabled[k], pools, pool, o);
+        const u32 p = firstFree(o.enabled[k], pools, PoolPages, o);
+        if (!n || !p) {
             continue;
         }
         Held& h = o.held[o.heldCount++];
         copyId(h.id, o.enabled[k]);
-        h.engine = e;
+        h.number = n;
         h.page = p;
+        h.pool = pool;
+        h.kind = kind;
         ++o.given;
     }
 }
@@ -962,13 +1021,17 @@ void assign(Start& o, const u32* engines, u32 engineCount, const u32* pages, u32
 struct Planned {
     /// Its ID, padded with NULs.
     char id[16];
-    /// @var engine
-    /// Its engine number.
+    /// @var number
+    /// Its engine, effect or player number.
     /// @var page
     /// Its page number.
+    /// @var pool
+    /// The Pools value the number is from.
     /// @var outcome
     /// 0 to load it, else the reason it stays off: 22, 24 or 25.
-    u32 engine, page, outcome;
+    u32 number, page, pool, outcome;
+    /// Its installed package's kind, or null.
+    const Kind* kind;
 };
 /// Makes the start's slots from what it read, once numbers are assigned.
 /// @param o The start.
@@ -988,8 +1051,10 @@ u32 plan(const Start& o, Planned* out, u32 slots, u32 (*crcOf)(const char* id, v
         }
         Planned& p = out[n++];
         copyId(p.id, h->id);
-        p.engine = h->engine;
+        p.number = h->number;
         p.page = h->page;
+        p.pool = h->pool;
+        p.kind = h->kind;
         p.outcome = o.noModules ? 25 : 0;
         for (u32 s = 0; !p.outcome && s < o.skippedCount; ++s) {
             if (!compare(o.skipped[s].id, h->id) && crcOf(h->id, context) == o.skipped[s].crc) {
@@ -1012,8 +1077,10 @@ u32 plan(const Start& o, Planned* out, u32 slots, u32 (*crcOf)(const char* id, v
         const Held* h = heldOf(o, rest[k]);
         Planned& p = out[n++];
         copyId(p.id, h->id);
-        p.engine = h->engine;
+        p.number = h->number;
         p.page = h->page;
+        p.pool = h->pool;
+        p.kind = h->kind;
         p.outcome = 22;
     }
     return n;
@@ -1104,8 +1171,10 @@ u32 writeState(const Start& o, char* text, u32 room)
         const Held* h = heldOf(o, ids[k]);
         putText(w, "  \"");
         putId(w, h->id);
-        putText(w, "\": {\"engine\": ");
-        putNumber(w, h->engine);
+        putText(w, "\": {\"");
+        putText(w, kPoolNames[h->pool]);
+        putText(w, "\": ");
+        putNumber(w, h->number);
         putText(w, ", \"page\": ");
         putNumber(w, h->page);
         putText(w, k + 1 < count ? "},\n" : "}\n");
@@ -1170,25 +1239,26 @@ u32 needOf(const Json& j, u32 t, char* need, u32 room, u32 reason)
     need[room - 1] = 0;
     return reason;
 }
-/// Checks a package's manifest against this runtime: its schema, ID, kind, device, OS,
-/// imports and the services it needs.
+/// Check a package's manifest against this base, in the standard's order.
 /// @param text The manifest.
 /// @param bytes Its size.
 /// @param tokens Scratch for its values: kTokens.
-/// @param lineId The ID the manifest must have.
-/// @param osName This OS's version, which the manifest must name.
-/// @param importName The import table this runtime has.
-/// @param abiMajor That table's major version.
-/// @param abiMinor Its minor version; a package must ask for exactly these.
-/// @param offered The services this runtime has.
-/// @param offeredCount How many there are.
+/// @param lineId The ID it must have, its file's name.
+/// @param headKind The kind the file's head names, or null for one this base doesn't load.
+/// @param osName The OS version it must list.
+/// @param importName The one interface a file may import.
+/// @param abiMajor The interface's major version here.
+/// @param abiMinor Its minor version, which must match too.
+/// @param offered The services this base has.
+/// @param offeredCount How many.
 /// @param nameOut Set to the display name (16 bytes).
-/// @param need Set to the service or import that is missing.
-/// @param room The size of `need`.
+/// @param need Set to the need or import it is refused for.
+/// @param room The bytes in `need`.
 /// @return 0, or the reason it is refused.
 u32 checkManifest(const unsigned char* text, u32 bytes, Token* tokens, const char* lineId,
-                  const char* osName, const char* importName, u32 abiMajor, u32 abiMinor,
-                  const char* const* offered, u32 offeredCount, char* nameOut, char* need, u32 room)
+                  const Kind* headKind, const char* osName, const char* importName, u32 abiMajor,
+                  u32 abiMinor, const char* const* offered, u32 offeredCount, char* nameOut,
+                  char* need, u32 room)
 {
     Json j{};
     if (!parse(j, text, bytes, tokens)) {
@@ -1211,7 +1281,7 @@ u32 checkManifest(const unsigned char* text, u32 bytes, Token* tokens, const cha
     const u32 kind = member(j, 0, "kind");
     const u32 device = member(j, 0, "device");
     const u32 os = member(j, 0, "os");
-    if (!kind || !equals(j, kind, "synth")) {
+    if (!headKind || !kind || !equals(j, kind, headKind->name)) {
         return 10;
     }
     if (!device || !equals(j, device, "op-xy")) {

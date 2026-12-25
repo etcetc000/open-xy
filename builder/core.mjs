@@ -1660,11 +1660,12 @@ export function recordsObject(machines, {allowEmpty = false} = {}) {
   return bytes;
 }
 
-// Occupied engine/page bitmasks (8 u32 words each) for the startup loader: contract pools' reserved
+// Each pool's occupied numbers as bitmasks (8 u32 words each) for the startup loader: contract pools' reserved
 // numbers, fixed reservations, site reservations, and linked built-in machines (tooling/loadable/loader_source.py base_numbers).
+const LOADER_POOLS = ['engine', 'effect', 'player', 'page'];
 function loaderTakenBitmasks(kit, builtInMachines, numbers) {
   const rules = kit.profile.identities;
-  const engines = new Set(rules.effects), pages = new Set([rules.pages - 1]);
+  const taken = {engine: new Set(rules.effects), effect: new Set(), player: new Set(), page: new Set([rules.pages - 1])};
   const identities = [
     ...Object.values(kit.fixed ?? {}),
     ...(kit.reserved ?? []).map(r => r.numbers),
@@ -1673,8 +1674,8 @@ function loaderTakenBitmasks(kit, builtInMachines, numbers) {
   for (const identity of identities) {
     for (const entry of occupied(rules, identity)) {
       const [slot, n] = entry.split(' ');
-      if (slot === 'engine') engines.add(Number(n));
-      else if (slot === 'page') pages.add(Number(n));
+      taken[slot].add(Number(n));
+      if (slot === 'engine') taken.effect.add(Number(n));  // stock reads an effect's number as its engine
     }
   }
   const bits = set => Array.from({length: 8}, (_, w) => {
@@ -1682,17 +1683,17 @@ function loaderTakenBitmasks(kit, builtInMachines, numbers) {
     for (const n of set) if (Math.floor(n / 32) === w) word = (word | (1 << (n % 32))) >>> 0;
     return word;
   });
-  return {takenEngines: bits(engines), takenPages: bits(pages)};
+  return Object.fromEntries(LOADER_POOLS.map(pool => [pool, bits(taken[pool])]));
 }
 
 // Base-specific startup loader records object, byte for byte as the pinned assembler writes
-// tooling/loadable/loader_source.py records_assembly (L2 flag, occupied engine/page bitmasks, the built-in machines'
+// tooling/loadable/loader_source.py records_assembly (L2 flag, each pool's occupied numbers, the built-in machines'
 // searched-table rows and their bytes, export bindings, and offered capability strings).
 export function loaderRecordsObject(kit, builtInMachines, numbers, services, selectedExtensions = []) {
   const loader = kit.loader;
   check(loader && typeof loader === 'object', 'Missing startup loader metadata');
   const l2 = services.has('l2_loader') ? 1 : 0;
-  const {takenEngines, takenPages} = loaderTakenBitmasks(kit, builtInMachines, numbers);
+  const taken = loaderTakenBitmasks(kit, builtInMachines, numbers);
   const rows = builtInMachines.length + 1;  // the runtime adds a row per slot on its heap
   const space = rows * loader.rowBytes + loader.companionBytes;
   const builtInGuiBytes = builtInMachines.reduce((n, m) => n + (m.guiPageBytes ?? 0), 0) +
@@ -1702,14 +1703,14 @@ export function loaderRecordsObject(kit, builtInMachines, numbers, services, sel
   for (const sym of exportSymbols) if (!uniqueExports.includes(sym)) uniqueExports.push(sym);
   const capabilities = [...loader.capabilities, ...[...services].sort().map(s => 'service.' + s)];
   const encodedCaps = capabilities.map(c => utf8.encode(c + '\0'));
-  const exportsAt = 0x54, capsAt = exportsAt + 4 * exportSymbols.length;
+  const exportsAt = 0x94, capsAt = exportsAt + 4 * exportSymbols.length;
   const capStringsAt = capsAt + 4 * capabilities.length;
   const capOffsets = [];
   let cursor = capStringsAt;
   for (const buf of encodedCaps) { capOffsets.push(cursor); cursor += buf.length; }
   const rodata = align(cursor, 4);
   const names = [
-    'sdk_loader_l2', 'sdk_loader_taken_engines', 'sdk_loader_taken_pages',
+    'sdk_loader_l2', 'sdk_loader_taken',
     'sdk_loader_table_rows', 'sdk_loader_table_space_bytes', 'sdk_loader_capability_count',
     'sdk_loader_built_in_gui_bytes',
     'sdk_loader_exports', ...uniqueExports, 'sdk_loader_capabilities',
@@ -1726,12 +1727,11 @@ export function loaderRecordsObject(kit, builtInMachines, numbers, services, sel
   w16(16, 1); w16(18, 106); w32(20, 1); w32(32, headers); w16(40, 52); w16(46, 40); w16(48, 9); w16(50, 8);
   // .rodata payload
   w32(52 + 0x00, l2);
-  takenEngines.forEach((word, i) => w32(52 + 0x04 + 4 * i, word));
-  takenPages.forEach((word, i) => w32(52 + 0x24 + 4 * i, word));
-  w32(52 + 0x44, rows);
-  w32(52 + 0x48, space);
-  w32(52 + 0x4c, capabilities.length);
-  w32(52 + 0x50, builtInGuiBytes);
+  LOADER_POOLS.flatMap(pool => taken[pool]).forEach((word, i) => w32(52 + 0x04 + 4 * i, word));
+  w32(52 + 0x84, rows);
+  w32(52 + 0x88, space);
+  w32(52 + 0x8c, capabilities.length);
+  w32(52 + 0x90, builtInGuiBytes);
   capOffsets.forEach((off, i) => w32(52 + capsAt + 4 * i, off));
   encodedCaps.forEach((buf, i) => bytes.set(buf, 52 + capOffsets[i]));
   // .symtab
@@ -1739,7 +1739,7 @@ export function loaderRecordsObject(kit, builtInMachines, numbers, services, sel
     w32(symtab + 16 * i, name); w32(symtab + 16 * i + 4, value); bytes[symtab + 16 * i + 12] = info; w16(symtab + 16 * i + 14, section);
   };
   for (let s = 1; s <= 4; s++) symbol(s, 0, 0, 3, s);
-  const fixedOffsets = [0x00, 0x04, 0x24, 0x44, 0x48, 0x4c, 0x50, exportsAt];
+  const fixedOffsets = [0x00, 0x04, 0x84, 0x88, 0x8c, 0x90, exportsAt];
   fixedOffsets.forEach((off, i) => symbol(5 + i, at[i], off, 0x10, 4));
   const exportSymBase = 5 + fixedOffsets.length;
   uniqueExports.forEach((_sym, i) => symbol(exportSymBase + i, at[fixedOffsets.length + i], 0, 0x10, 0));
@@ -1768,7 +1768,7 @@ export function loaderRecordsObject(kit, builtInMachines, numbers, services, sel
   section(6, [0x01, 2, 0, 0, symtab, 16 * symbols, 7, 5, 4, 16]);
   section(7, [0x09, 3, 0, 0, strtab, strings.length, 0, 0, 1, 0]);
   section(8, [0x11, 3, 0, 0, shstrtab, sectionNames.length, 0, 0, 1, 0]);
-  return {elf: bytes, meta: {l2: Boolean(l2), takenEngines, takenPages, rows, space, builtInGuiBytes, capabilities, exports: exportSymbols}};
+  return {elf: bytes, meta: {l2: Boolean(l2), taken, rows, space, builtInGuiBytes, capabilities, exports: exportSymbols}};
 }
 
 // The data symbols SDK code names stock data through (tooling/native.py data_symbols): every link

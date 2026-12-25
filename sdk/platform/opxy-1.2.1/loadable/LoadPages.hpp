@@ -9,6 +9,7 @@
 #include "../runtime/Barrier.hpp"
 #include "../synth/SynthControls.hpp"
 #include "LoadBytes.hpp"
+#include "LoadContract.hpp"
 #include "LoadDescriptor.hpp"
 #include "LoadFile.hpp"
 #include "LoadHeap.hpp"
@@ -774,7 +775,7 @@ void guiSlot(u32 k)
         kFactories[k]); // called here only by the benchmark (preloading)
     s.record.parameter_name = reinterpret_cast<const char*>(kNames[k]);
     s.record.name = s.name;
-    s.record.id = reinterpret_cast<const char*>(static_cast<Address>(s.engine));
+    s.record.id = reinterpret_cast<const char*>(static_cast<Address>(s.number));
     s.record.page = reinterpret_cast<const char*>(static_cast<Address>(s.page));
     s.record.flag = reason ? 0 : o.flag;
     screens[k] = {reinterpret_cast<char*>(&pages[k]), sizeof(Page),
@@ -790,7 +791,9 @@ void guiSlot(u32 k)
         s.need[i] = o.need[i];
     }
     addRows(k, o, result >= 1);
-    u32 at = put(put(put(put(0, "gui slot ", k), " "), s.id), " engine=", s.engine);
+    u32 at = put(
+        put(put(put(put(put(0, "gui slot ", k), " "), s.id), " "), contract::kPoolNames[s.pool]),
+        "=", s.number);
     at = put(put(at, " page=", s.page), " ms=", ticks * 328 / 1000);
     at = reason ? put(put(at, " failed reason=", reason), " shows=")
                 : put(put(at, " name="), s.name);

@@ -42,15 +42,13 @@ const u32 kTagCount = 6, kDesc = 0, kReqs = 1, kAudp = 2, kGuip = 3, kL2pl = 4, 
 /// @var kCritical
 /// The bit of a section's word that marks the section required.
 const u32 kStandardMin = 4, kStandardMax = 4, kCritical = 1u << 16;
-/// @var kHead
-/// Bytes of a package's head.
 /// @var kManifestLimit
 /// The manifest's most bytes.
 /// @var kMaxSections
 /// The most sections in a file.
 /// @var kAlign
 /// The alignment of the manifest and of each section in the file, in bytes.
-const u32 kHead = 32, kManifestLimit = 16384, kMaxSections = 32, kAlign = 16;
+const u32 kManifestLimit = 16384, kMaxSections = 32, kAlign = 16;
 /// @var kOs
 /// The stock OS version a file must be made for.
 /// @var kImport

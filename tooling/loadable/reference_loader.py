@@ -8,7 +8,7 @@ from .descriptors import DESC_HEAD, desc_valid, display_of, power_of_two, render
 from .part_link import encode_call
 from .xymod import (
     ABI_MAJOR, ABI_MINOR, ALIGN, BASE_IMPORT, BASE_PART, BASE_REQUEST, CALL, CRITICAL, DEVICE, DISPLAY_STATE, ENTRIES,
-    FILE_LIMIT, FIXUP, GUI_ENTRIES, HEADER, HIGH, IMPORT, KIND, LINE, LOW, MAGIC, MANIFEST_LIMIT, MANIFEST_SCHEMA,
+    FILE_LIMIT, FIXUP, GUI_ENTRIES, HEADER, HIGH, IMPORT, KINDS, LINE, LOW, MAGIC, MANIFEST_LIMIT, MANIFEST_SCHEMA,
     MAX_ALIGN, MAX_FIXUPS, MAX_REQUESTS, MAX_SECTIONS, OS, PART, REQUEST, REQUIRED, ROLE_AUDIO, ROLE_GUI, ROLE_REQUESTS,
     Refused, SECTION, STANDARDS, WORD, offered
 )
@@ -18,11 +18,11 @@ READS = {b'DESC': 1, b'REQS': 1, b'AUDP': 1, b'GUIP': 1, b'SUMS': 1, b'L2PL': 1,
 VENEER_BYTES = 10  # P2.H = target; P2.L = target; JUMP (P2): a call out of a part's reach (LoadPart.hpp fix)
 
 
-def manifest_reason(text, line_id, services=None):
+def manifest_reason(text, line_id, services=None, code=0):
     """0, or why the loader refuses a package's manifest (LoadFile.hpp checkManifest):
     5 not a module manifest of a version it reads, 6/7 the interface's major/minor differs, 8
-    another device, 9 not for this OS, 10 not a synth, 11 another id, 12 a field out of
-    shape, 21 a need this base does not offer, 27 an import it does not offer (each with its name)."""
+    another device, 9 not for this OS, 10 a kind it does not load or not the head's (`code`), 11
+    another id, 12 a field out of shape, 21 a need this base does not offer, 27 an import it does not offer (each with its name)."""
     try:
         from ..contract import distinct, refuse
         m = json.loads(text.decode('utf-8'), object_pairs_hook=distinct, parse_constant=refuse)
@@ -32,7 +32,7 @@ def manifest_reason(text, line_id, services=None):
         return 5, ''
     if m.get('id') != line_id:
         return 11, ''
-    if m.get('kind') != KIND:
+    if not isinstance(m.get('kind'), str) or m['kind'] not in KINDS or KINDS[m['kind']].code != code:
         return 10, ''
     if m.get('device') != DEVICE:
         return 8, ''
@@ -73,7 +73,7 @@ def checked(data, at, end, line_id, copy_room=True):
     if len(data) < HEADER.size:
         raise Refused(2)
     (magic, standard, head_bytes, size, crc, count, _flags, manifest_at, manifest_bytes,
-     _zero) = HEADER.unpack_from(data)
+     kind) = HEADER.unpack_from(data)
     if magic != MAGIC or head_bytes != HEADER.size:
         raise Refused(2)
     if size != len(data) or size % 4 or size > FILE_LIMIT:
@@ -89,7 +89,7 @@ def checked(data, at, end, line_id, copy_room=True):
     if count > MAX_SECTIONS or table_end > size or manifest_bytes > MANIFEST_LIMIT or manifest_at % ALIGN or \
             manifest_at < table_end or manifest_at + manifest_bytes > size:
         raise Refused(12)
-    reason, need = manifest_reason(data[manifest_at:manifest_at + manifest_bytes], line_id)
+    reason, need = manifest_reason(data[manifest_at:manifest_at + manifest_bytes], line_id, code=kind)
     if reason:
         raise Refused(reason)
     found, spans = {}, [(manifest_at, manifest_at + manifest_bytes)]

@@ -14,6 +14,7 @@ Every file the loader writes goes to `<name>.part` first, then is renamed over `
 """
 import json
 import re
+from typing import NamedTuple
 
 from .formats import require
 
@@ -33,6 +34,22 @@ ID = re.compile(r'[a-z][a-z0-9_]{0,14}')
 MAX_HELD = 256  # numbers state.json may hold, held mods
 MAX_ENABLED = 256
 MAX_SKIPPED = 32
+# The pools a mod's number can come from, as state.json names it. Stock reads a send track's effect number as
+# its engine, so an engine and an effect never share a number; players are numbered apart. PAGE is every mod's
+# page, whichever pool its number is from.
+ENGINE, EFFECT, PLAYER, PAGE = 'engine', 'effect', 'player', 'page'
+NUMBER_POOLS = (ENGINE, EFFECT, PLAYER)
+
+
+class Numbers(NamedTuple):
+    """What a mod holds: its number, its page, and the pool the number is from."""
+    number: int
+    page: int
+    pool: str = ENGINE
+
+    def slots(self):
+        """What no other mod may hold as well."""
+        return {(PLAYER if self.pool == PLAYER else ENGINE, self.number), (PAGE, self.page)}
 
 # Why a file reads as it does (status: settings / next_start / state).
 OK, MISSING, INVALID, TOO_NEW = 'ok', 'missing', 'invalid', 'too-new'
@@ -122,7 +139,7 @@ def crc_text(crc):
 
 
 def state(data):
-    """(numbers {id: (engine, page)}, skipped {id: (crc32, reason)}, how). MISSING starts with
+    """(numbers {id: Numbers}, skipped {id: (crc32, reason)}, how). MISSING starts with
     no holds and lets the loader assign fresh numbers and write state.json (unless an unrepaired
     state.damaged.json awaits repair); INVALID hands out no new numbers (the loader keeps it as
     state.damaged.json); TOO_NEW is read but never assigned or written; an entry out of shape, a
@@ -134,16 +151,17 @@ def state(data):
     if not isinstance(numbers, dict) or not isinstance(skipped, dict) or len(numbers) > MAX_HELD or \
             len(skipped) > MAX_SKIPPED:
         return {}, {}, INVALID
-    held, engines, pages = {}, set(), set()
+    held, taken = {}, set()
     for id, n in numbers.items():
-        if not ID.fullmatch(id) or not isinstance(n, dict) or not all(type(n.get(k)) is int and 1 <= n[k] <= 255
-                                                                      for k in ('engine', 'page')):
+        pools = [p for p in NUMBER_POOLS if p in n] if isinstance(n, dict) else []
+        if not ID.fullmatch(id) or len(pools) != 1 or not all(type(n.get(k)) is int and 1 <= n[k] <= 255
+                                                              for k in (pools[0], PAGE)):
             return {}, {}, INVALID
-        if n['engine'] in engines or n['page'] in pages:
+        entry = Numbers(n[pools[0]], n[PAGE], pools[0])
+        if taken & entry.slots():
             return {}, {}, INVALID
-        engines.add(n['engine'])
-        pages.add(n['page'])
-        held[id] = (n['engine'], n['page'])
+        taken |= entry.slots()
+        held[id] = entry
     skips = {}
     for id, s in skipped.items():
         if not ID.fullmatch(id) or not isinstance(s, dict) or not isinstance(s.get('crc32'), str) or \
@@ -157,7 +175,8 @@ def state(data):
 def write_state(numbers, skipped):
     """state.json as the loader writes it: ids in bytewise order, one line each."""
     order = lambda d: sorted(d, key=lambda id: id.encode('ascii'))
-    lines = [f'  "{id}": {{"engine": {numbers[id][0]}, "page": {numbers[id][1]}}}' for id in order(numbers)]
+    entries = {id: Numbers(*n) for id, n in numbers.items()}
+    lines = [f'  "{id}": {{"{entries[id].pool}": {entries[id].number}, "page": {entries[id].page}}}' for id in order(entries)]
     skips = [f'  "{id}": {{"crc32": "{crc_text(skipped[id][0])}", "reason": "{skipped[id][1]}"}}' for id in order(skipped)]
     rows = lambda items: ''.join(x + (',\n' if k + 1 < len(items) else '\n') for k, x in enumerate(items))
     return ('{"schema": "open-xy.state", "schema_version": 1,\n"numbers": {\n' + rows(lines) +
@@ -173,12 +192,11 @@ def fnv1a(text):
 
 
 def pools(rules):
-    """(engine pool, page pool, engines never given, pages never given) from the profile's
+    """(each pool's numbers, each pool's numbers never given), by pool name, from the profile's
     identity rules, as the builder numbers a new machine (machines.number_pools,
     number_layout): an engine is never given an effect number, nor a page the last page."""
     from .machines import number_pools
-    p = number_pools(rules)
-    return p['engine'], p['page'], set(rules['effects']), {rules['pages'] - 1}
+    return number_pools(rules), {ENGINE: set(rules['effects']), EFFECT: set(), PLAYER: set(), PAGE: {rules['pages'] - 1}}
 
 
 def can_assign(how):
@@ -186,52 +204,55 @@ def can_assign(how):
     return how in (OK, MISSING)
 
 
-def assign(ids, held, engine_pool, page_pool, taken_engines, taken_pages):
-    """New or repaired numbers {id: (engine, page)} in bytewise id order: first any held
-    entry whose engine or page collides with taken_* (e.g. a built-in machine added to a new
-    base) moves to the first free number in that pool; then each id in `ids` holding none
-    gets its first free (engine, page) from FNV-1a(id) modulo the pool's size, upward and
-    wrapping (machines.preferred). Taken and held numbers are never given; an id for which a
-    pool has no free number keeps its old number (or gets none)."""
-    engines = set(taken_engines) | {e for e, _p in held.values()}
-    pages = set(taken_pages) | {p for _e, p in held.values()}
+def assign(ids, held, pools, taken, kinds=None):
+    """New or repaired numbers {id: Numbers} in bytewise id order: first any held entry whose
+    number or page collides with taken (e.g. a built-in machine added to a new base), or whose
+    number is from another pool than its installed package's kind takes, moves to the first free
+    number in that pool; then each id in `ids` holding none gets its first free number and page
+    from FNV-1a(id) modulo the pool's size, upward and wrapping (machines.preferred). Taken and
+    held numbers are never given; an id for which a pool has no free number keeps its old number
+    (or gets none). `pools`, `taken`: as contract.pools gives them. `kinds`: {id: the pool its
+    installed package's number is from}; an id not in it keeps its pool, and a new one takes an
+    engine number."""
+    kinds = kinds or {}
+    used = set().union(*(Numbers(*n).slots() for n in held.values()))
+
+    def free(id, pool):
+        start = fnv1a(id) % len(pools[pool])
+        space = ENGINE if pool == EFFECT else pool
+        return next((n for n in pools[pool][start:] + pools[pool][:start]
+                     if n not in taken[pool] and (space, n) not in used), None)
+
     given = {}
     for id in sorted(held, key=lambda i: i.encode('ascii')):
-        e, p = held[id]
-        ne, np = e, p
-        if e in taken_engines:
-            start = fnv1a(id) % len(engine_pool)
-            found = next((n for n in engine_pool[start:] + engine_pool[:start] if n not in engines), None)
-            if found is not None:
-                engines.add(found)
-                ne = found
-        if p in taken_pages:
-            start = fnv1a(id) % len(page_pool)
-            found = next((n for n in page_pool[start:] + page_pool[:start] if n not in pages), None)
-            if found is not None:
-                pages.add(found)
-                np = found
-        if (ne, np) != (e, p):
-            given[id] = (ne, np)
+        old = now = Numbers(*held[id])
+        pool = kinds.get(id, old.pool)
+        if pool != old.pool or old.number in taken[old.pool]:
+            number = free(id, pool)
+            now = now if number is None else now._replace(number=number, pool=pool)
+            used = used - old.slots() | now.slots()
+        if old.page in taken[PAGE]:
+            page = free(id, PAGE)
+            now = now if page is None else now._replace(page=page)
+            used = used - old.slots() | now.slots()
+        if now != old:
+            given[id] = now
     new_count = 0
     for id in sorted((i for i in ids if i not in held), key=lambda i: i.encode('ascii')):
         if len(held) + new_count == MAX_HELD:
             break
-        found = []
-        for pool, used in ((engine_pool, engines), (page_pool, pages)):
-            start = fnv1a(id) % len(pool)
-            found.append(next((n for n in pool[start:] + pool[:start] if n not in used), None))
-        if None in found:
+        pool = kinds.get(id, ENGINE)
+        number, page = free(id, pool), free(id, PAGE)
+        if number is None or page is None:
             continue
-        engines.add(found[0])
-        pages.add(found[1])
-        given[id] = tuple(found)
+        given[id] = Numbers(number, page, pool)
+        used |= given[id].slots()
         new_count += 1
     return given
 
 
 def seed(state_data, numbers):
-    """state.json bytes with `numbers` {id: (engine, page)} held as well (a manager's seed,
+    """state.json bytes with `numbers` {id: Numbers} held as well (a manager's seed,
     such as sdk.py build's from its layout), or None when the device's state should not be
     touched: unreadable, too new, or already holding every given id. An id the device already
     holds keeps its numbers, and a given number the device holds for another id is not seeded
@@ -239,14 +260,14 @@ def seed(state_data, numbers):
     held, skipped, how = state(state_data)
     if how in (INVALID, TOO_NEW):
         return None
-    engines, pages = {e for e, _p in held.values()}, {p for _e, p in held.values()}
+    used = set().union(*(n.slots() for n in held.values()))
     added = dict(held)
-    for id, (engine, page) in sorted(numbers.items()):
-        if id in held or engine in engines or page in pages:
+    for id, given in sorted(numbers.items()):
+        given = Numbers(*given)
+        if id in held or used & given.slots():
             continue
-        added[id] = (engine, page)
-        engines.add(engine)
-        pages.add(page)
+        added[id] = given
+        used |= given.slots()
     if how == OK and added == held:
         return None
     return write_state(added, skipped)
@@ -277,7 +298,7 @@ def merge_settings(settings_data, enable):
 
 
 def plan(enabled, held, skipped, how, crcs, no_modules, slots=144):
-    """The start the loader makes, as [(id, engine, page, outcome)] in slot order: the
+    """The start the loader makes, as [(id, number, page, outcome)] in slot order: the
     enabled mods (bytewise), then the held mods that are not enabled. Outcome: 'load', 'off'
     (not enabled: registered silent with its numbers), 'skipped' (state.json skips this
     package: crcs[id] is the CRC it was skipped at), 'no-modules', or 'no-number'
@@ -287,7 +308,7 @@ def plan(enabled, held, skipped, how, crcs, no_modules, slots=144):
     out = []
     for id in enabled:
         if id in held:
-            engine, page = held[id]
+            number, page = held[id][:2]
         else:
             out.append((id, 0, 0, 'no-number'))
             continue
@@ -297,8 +318,8 @@ def plan(enabled, held, skipped, how, crcs, no_modules, slots=144):
             outcome = 'skipped'
         else:
             outcome = 'load'
-        out.append((id, engine, page, outcome))
+        out.append((id, number, page, outcome))
     for id in sorted((i for i in held if i not in enabled), key=lambda i: i.encode('ascii')):
-        out.append((id, *held[id], 'off'))
+        out.append((id, *held[id][:2], 'off'))
     numbered = [x for x in out if x[3] != 'no-number']
     return numbered[:slots], [x for x in out if x[3] == 'no-number'] + numbered[slots:]

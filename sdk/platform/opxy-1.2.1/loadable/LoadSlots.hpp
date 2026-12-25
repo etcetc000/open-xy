@@ -4,6 +4,7 @@
 #pragma once
 
 #include "../runtime/MachineRecord.hpp"
+#include "LoadContract.hpp"
 #include "LoadStock.hpp"
 
 namespace {
@@ -81,6 +82,13 @@ u32 guiBudget()
     return sdk_loader_built_in_gui_bytes < total ? total - sdk_loader_built_in_gui_bytes : 0;
 }
 
+namespace contract {
+/// A kind of mod this runtime loads (tooling/loadable/xymod.py KINDS): its code in a package's
+/// head, its name in the manifest and the pool its number is from. A synth's file has parts of its
+/// own around the base's voices and page.
+struct Kind;
+} // namespace contract
+
 /// A placed part: where it is, its entries (addresses), its blocks' addresses and purposes.
 struct Part {
     /// @var Part::at
@@ -120,8 +128,8 @@ struct Slot {
     /// @var Slot::name
     /// Its display name; the start of its ID until the file has been read.
     char id[16], name[16];
-    /// @var engine
-    /// Its engine number.
+    /// @var Slot::number
+    /// Its engine, effect or player number.
     /// @var Slot::page
     /// Its screen page number.
     /// @var reason
@@ -135,7 +143,12 @@ struct Slot {
     /// How many fix-ups its parts had.
     /// @var bytes
     /// The size of its file.
-    u32 engine, page, reason, registered, imports, fixups, bytes; // bytes: the file's
+    u32 number, page, reason, registered, imports, fixups, bytes; // bytes: the file's
+    /// The contract::Pools value its number is from.
+    u32 pool; // what its number is (contract::Pools)
+    /// The kind its installed package's head names; null when the package is missing or its kind
+    /// unknown.
+    const contract::Kind* kind; // its package's, or null
     /// The plan's outcome for it: nonzero, its file is never read.
     u32 off; // why the start does not load it (22 not enabled, 24 skipped, 25 no modules), else 0
     /// The capability or import a refused file lacks.
@@ -277,7 +290,7 @@ int silentRender(void*, opxy::i32* output, const opxy::i32*)
     }
     return 0;
 }
-/// A silent voice's methods: method 2 renders.
+/// A silent synth or sample engine voice's methods: method 2 renders.
 const void* const silent_vtable[11] = {
     reinterpret_cast<const void*>(&silentMethod), reinterpret_cast<const void*>(&silentMethod),
     reinterpret_cast<const void*>(&silentRender), reinterpret_cast<const void*>(&silentMethod),
@@ -307,7 +320,7 @@ template <u32 K> void* slotFactory(u32 index)
 {
     return factoryOf(K, index);
 }
-/// Each slot's factory, for its engine record.
+/// Each slot's factory, for its engine or effect record.
 const Factory kFactories[] = OPXY_LOAD_EACH(slotFactory);
 static_assert(sizeof kFactories / sizeof kFactories[0] == kSlots, "One factory per slot");
 

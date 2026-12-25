@@ -139,18 +139,15 @@ u32 sdkL2Add(const opxy::platform::l2_loader::Blob* blob) __asm__("sdk_l2_add");
 /// is full.
 u32 sdkL2Where(u32 number, u32 cls) __asm__("sdk_l2_where");
 // Link-supplied loader records (sdk/loadable_records.o: tooling/loadable/loader_source.py
-// records_assembly, builder/core.mjs loaderRecordsObject): the build's L2 flag, occupied
-// engine/page bitmasks, searched-table rows the built-in machines hold (with the trailing companion
+// records_assembly, builder/core.mjs loaderRecordsObject): the build's L2 flag, each pool's
+// occupied numbers, searched-table rows the built-in machines hold (with the trailing companion
 // row) and their bytes, export bindings, and offered capability strings.
 /// Whether the build has the on-chip loader.
 /// @return 1 when it does, else 0.
 extern const opxy::u32 sdk_loader_l2 __asm__("sdk_loader_l2");
-/// The engine numbers of the base's own machines, a bit each, set by the build.
-/// @return The table's address.
-extern const opxy::u32 kTakenEngines[8] __asm__("sdk_loader_taken_engines");
-/// The page numbers of the base's own screens, a bit each, set by the build.
-/// @return The table's address.
-extern const opxy::u32 kTakenPages[8] __asm__("sdk_loader_taken_pages");
+/// The numbers the base itself uses.
+/// @return Eight words a pool, a bit a number.
+extern const opxy::u32 kTakenNumbers[4][8] __asm__("sdk_loader_taken"); // by contract::Pools
 /// The rows the built-in machines have in the searched tables.
 /// @return Rows in each table.
 extern const opxy::u32 sdk_loader_table_rows __asm__("sdk_loader_table_rows");
@@ -310,7 +307,8 @@ sdk_loader_file_size_hook:
 
 namespace {
 namespace loaded = opxy::platform::loaded;
-/// Makes an engine's voice, given its index.
+/// Makes an engine's or an effect's object. The word is the voice index, or for an effect its
+/// storage.
 using Factory = void* (*)(u32);
 /// A machine's routine that names its parameters, by index.
 using ParameterName = char* (*)(u32);

@@ -142,7 +142,7 @@ role) and its page, is admitted to the menu when the menu file names it, and its
 status line says `<id>: <message>`, from the GUI role's own reason or, when only the
 audio role failed, the reason in the audio role's answer: 1 `not installed`;
 2-4 and 12-16 `damaged file`; 5, 6 `for another Open-XY`; 7, 20, 21 `needs a newer
-Open-XY`; 8 `not for the OP-XY`; 9 `for another OS`; 10 `not a synth`; 11 `wrong file
+Open-XY`; 8 `not for the OP-XY`; 9 `for another OS`; 10 `kind not supported`; 11 `wrong file
 name`; 17 `does not fit in memory`; 18 `engine number taken`; 19 `too many machines`;
 22 `turned off`; 23 `processors disagree`; 28 `over the memory budget` (`tooling/loadable/xymod.py` `MESSAGES`).
 
