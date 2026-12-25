@@ -37,6 +37,9 @@ version is rejected. The output differs from stock in exactly these places:
 | --- | --- | --- |
 | Reservation | 2 | Shrinks the application heap by 2 MiB (20 MiB to 18 MiB); the module lives in the freed tail. The builder's experimental 3.84 MiB option writes 16544 KiB instead (profile `experimental_memory`: reservation 3936 KiB from `0x8d0f8380`; [builder](builder.md#capacity-and-machine-numbers)) |
 | Boot log | 1 | The GUI board's log-sink switch (`8400ea65`, a data byte) goes from 1 to 0, so its log lines are not forwarded over the SPI bridge to the audio board. With forwarding on, a slow audio board at boot lets the GUI's log fill the bridge's 32 KB ring, and stock asserts in `comm_spibridge.cpp` on the splash (seen on several builds, intermittently). The only loss is that diagnostic log copy; not yet shown on a device to stop the crash |
+| Voice limiter | 3 | Stock's voice limiter passes over voices that already died, so it cuts a sounding one instead ([Voice limiter](#voice-limiter)) |
+| Voice recount | 2 | The note-on's and the budget cut's recount of the voice pool run with interrupts masked, so the audio task can't make the count too high ([Voice recount](#voice-recount)) |
+| Overload relief | 1 | The audio task's wait for the next block boundary; when it left the rest of the processor under 1/32 of the time for 64 blocks, it takes voices off stock's budget until there is, and with none left to take lets a late boundary pass ([Overload relief](#overload-relief)) |
 | Hooks | 5 | Branches from the synth initializer, both screen factories and both catalog-insertion calls into SDK startup code |
 | Sample dispatch | 2 | Recognizes owned SDK sample registrations and selects the stock sampler's (page 2) or multisampler's (page 7) audio payload |
 | Preset serialization | 1 | Includes owned sample engines in sample-file and slice-region export while preserving the saved engine identity |
@@ -65,6 +68,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Project companions | 7 | Writes a [companion](projects.md) after every project save, maps a project's machine numbers through its companion on every load, gives track control machines what they kept after every load (and nothing after a new project), and shows companions beside projects over MTP |
 | DSP block hook | 1 | After the DSP callback for each block (`8c0c6ffe`) calls `sdk_dsp_block` (`DspBlock.cpp`), which arms the output slack (`OutputSlack.hpp`). Nothing is shown or reported; [`output_slack` capability](cpu-capabilities.md#output_slack) only |
 | Aux Brain | 3 | Maps each note start's pitch on the MIDI and CV aux tracks through stock's Brain, and sends the same pitch at its release and retrigger cut ([Aux Brain](#aux-brain)); [`aux_brain` capability](extensions.md#aux-brain) only |
+| Developer tools | 1 | Answers a computer's requests of types `0xd0` to `0xd3` over USB MIDI and passes every other one to stock ([Developer tools](#developer-tools)); [`dev_tools` capability](dev-tools.md) only |
 | Diagnostic benchmark | 1 | Extends explicit command 0xc8 with the selected machines; no normal-playback callbacks added |
 | Per-voice profiling | 10 optional (11 with `block_trims`) | Bypasses diagnostic timing in both stock voice renderers, and (with [`block_trims`](cpu-capabilities.md#block_trims)) the audio loop's per-track monitor-tap timer, when built with profiling off |
 | Track control | 6 | Runs a synth's track control once per GUI tick, after stock's own call at that site, notes encoder edits, lets it play notes and take its own encoder turns, shows its overlays as parameter values, and keeps overlays off a parameter a step's lock holds (three lock writes) |
@@ -72,7 +76,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Aux tracks | 13 | Lets a track control machine take over aux track 12 (CV): its chooser on Shift + M1 (the effect list on the sends), its presets on Shift + track key, its page on M1, its parameter names on the LFO's destinations, its own LFO whichever track is selected, and CV and gate kept silent; four MTP allowlist edits show the user's aux presets |
 | Aux Shift menu | 1 shared | Reuses the existing Shift + M1 dispatch for aux machine choices and the optional input-monitoring preference |
 | Automatic input envelope | 1 optional | Fades only live-input scratch before dry/FX additions, preserving manual monitoring and stock protection |
-| Preset scan | 1 | Hides factory presets whose engine the build does not install ([presets](#presets)) |
+| Preset scan | 2 | Hides factory presets whose engine the build does not install; finds packs and their presets without listing every sample ([presets](#presets)) |
 | Startup label | 1 | Shows `OPEN <version>-1.2.1` at boot, `<version>` from [`VERSION`](../VERSION), through the stock startup text renderer |
 | Device identity | 1, and the global parameter receiver call | Reads the [device identity](api.md#device-identity) on the GUI processor and sends it to the audio processor ([device identity](#device-identity)); linked only with a machine declaring `"deviceIdentity": 1` |
 | Extension events | 8 | Observes live input, stock transport and queued controls for extensions, lets a Record double-tap owner edit notes through stock editing and undo, and lets an extension add [USB host drivers](#usb-host-drivers) while the host stack starts; linked when an extension is selected or a track-control machine subscribes to input notes |
@@ -1219,6 +1223,35 @@ The record's +0xd stays the source pitch, so every stock lookup by pitch (a key'
 other than 10 (MIDI) and 11 (CV) pass unchanged. The Brain map runs on the controller
 path, where stock runs its remap.
 
+## Developer tools
+
+The `dev_tools` capability ([messages](dev-tools.md#messages)) is `DevTools.cpp`, linked with its one hook.
+
+**Messages.** te-serial frames from USB MIDI are queued for the MIDI command handler, whose update
+(`8d5774b8`) runs in the GUI main loop just before the controller update. It copies each frame to a stack
+buffer (route, number, type, length, payload, CRC), handles types `0xba` to `0xc2` through a table, and
+calls the common dispatcher `8d5aeb58(handler, frame)` for every other type. The dispatcher handles types 1 to
+14, `0x70`, `0x71`, `0x73`, `0x93`, `0xb0`, `0xbd` and `0xc8`; any other only reaches a log line. The hook
+replaces that call at `8d577530`. Answers go out as stock's do, through `11a00cbc(link, frame)` with the link
+at handler + 4: it numbers the frame and fills a zero route with the link's reply route. On a device,
+answers of 248 payload bytes arrived and longer ones never did.
+
+**The screen.** The display task (`8c0b5888`) draws into two buffers in turn, whose addresses are the words
+at `84017a60` and `84017a64`. It stores the one it is about to draw into at `08035d44`, draws and presents it,
+then clears the byte at `8400e6f1`, which the vsync callback (`8c0b5994`) sets when it wakes the task. So
+the finished frame is the buffer at `08035d44` while that byte is clear, otherwise the other one. A buffer is 480
+columns stored right to left, each 256 RGB565 pixels from the top, of which 222 are visible.
+
+**Keys.** The MIDI router (word `840706cc`) holds eight port records of 0x6c bytes from +4: in use when the
+first word is not 0, the port's id at +4 (`a5bd0000` is the computer) and flags at +0x2c. Bit 3 is remote
+mode. Stock's SysEx `0x70` sets the same bit (`8d576f26`), only if the file `/yaffs2/op1.dev` was there at
+start-up.
+
+**Patterns.** `8d585c34(track, pattern)` selects a track's pattern in the current scene, as stock does after
+adding one (`8d587d58`). The project (word `840a0524`) holds the current scene at +6, each scene's 33-byte record
+from +0x98, starting with the tracks' selected patterns, and track t's pattern count at
++0xd7c + t * 0x53f44 + 0x53f40.
+
 ## Sample engines
 
 Stock's sampler, multisampler, drum and drumline engines are synth
@@ -1458,6 +1491,24 @@ on the device. Until stock's engine name map exists, every name counts as
 installed. User presets stay listed: stock deletes a user folder that lists no
 presets, so hiding them could delete them.
 
+Sound packs (`content/dlc/<id>`) go through stock's folder walk `8c042934`, which
+lists a folder, hands its folders and files to a callback, and walks each of those
+folders. Stock walks all of `content/dlc` for the names of the packs, on both
+processors for the sample browser's shortcuts (callback `8d5b92c6`) and once in the
+preset scan (`8d4e97a0`), then each pack's `presets` folder (`8d4ea9fc`). It keeps
+only `.json` files there, and only `patch.json` in a `.preset` folder.
+`sdk_walk_folder` takes over the walk's call of itself at `8c042a78`:
+
+| Callback | A folder in the listed one |
+|---|---|
+| Pack names (`8d5b92c6`, `8d4e97a0`) | Not entered |
+| A pack's presets (`8d4ea9fc`), `.preset` folder | Not listed: `patch.json` is looked up by name, and a folder without one is left out, as in stock |
+| Anything else | Stock |
+
+One difference: a preset inside another preset's `.preset` folder, as a folder or a
+`.json` file, is no longer found. The file browsers, factory presets, user presets and MTP do not use this walk;
+the files of a single preset (`8d4e3018`) are still listed in full.
+
 ### Preset jobs
 
 Stock reads a preset on `bg_worker` and applies it (`8d4e35a8`) in the job's completion, on the events task. A job has
@@ -1498,6 +1549,64 @@ and until the next block builds the new note's object, a note's start and its no
 object's memory may go only once no voice names it. The score is `INT_MAX` under 8 blocks old; for
 a drum voice (`+0x4e` set) 0 with its gate off, else `INT_MAX`; for any other voice
 `INT_MAX` at stage 1, else its level.
+
+### Voice limiter
+
+At the end of every block stock's limiter (`8d51e4c4`) sheds voices under load: the
+budget cut (`8d51cf3c`, choosing in `8d51ce6a`) and the quiet-tail kill (`8d51e3fc`).
+The audio task has the highest priority on its processor, so while blocks take longer
+than their period nothing else there runs, note-offs included: the limiter alone can
+bring the load down.
+
+A killed voice is in envelope stage 6 with its gate off (`8d51a998`). Its next render
+moves it to stage 7 (`8d51b894`, the only writer of 7; nothing writes a higher stage), and
+the block after frees it if it still is in stage 7 (`8d51b1ec`). Stock's limiter passes
+over stage 6 only, and prefers released, quiet voices: on overloaded blocks in a row it
+kills the same dead voice again, back to stage 6, before it can be freed. That voice then
+takes the cut's place every block, no sounding voice is cut, and the load never falls.
+
+Every build changes the three tests (`8d51ceac`, `8d51d066`, `8d51e442`) from stage 6 to
+stage 6 or more, each still only with the gate off. A stage-7 voice with its gate on is a
+stolen voice about to restart its note; it can be cut as before.
+
+### Voice recount
+
+The recount (`8d51cc4a`) counts in the pool itself: it zeroes `+0xd4`, `+0xd0` and the
+tracks' counts, adds one per voice, and sets `+0xd8` (done) last; rendering clears
+`+0xd8` every block. The note-on calls it (`8d51de08`) in a task the audio task can
+interrupt. The limiter's own recount (`8d51e57a`) then runs in between, the note-on adds
+the rest of its count on top, and the pool says up to twice the voices there are. The
+note-on takes that for a budget overrun (`8d51c4d6`), and its cut (`8d51df7a`, to
+`8d51cf3c`) kills as many sounding voices as the count is too high.
+
+Every build sends the two calls that can run outside the audio task, `8d51de08` and the
+budget cut's `8d51cf46`, to `sdk_voice_recount`, which masks interrupts around stock's
+recount and puts them back as they were.
+
+### Overload relief
+
+Stock's limiter stops cutting at 12 active voices (`8d51e582`), so it settles at 13. Thirteen
+voices of costly synths can take more than a block, and then nothing but the audio task runs
+and every note stays held. No fixed floor is safe: what a voice costs depends on the synth.
+
+Every build therefore replaces the audio task's wait for the next block boundary
+(`8d4d247e`, `AudioRelief.cpp`) and measures how long the task waited, which is all the
+time the rest of the processor gets. When that was under 1/32 over 64 blocks (93 ms), it
+acts every 8 blocks (12 ms) until there is time again:
+
+1. It lowers stock's voice budget by one and calls stock's own cut (`8d51cf3c`).
+2. With no voice left to take (one active, or the budget at 0) and every block since the
+   last step late for its boundary, it waits for one more boundary instead. Blocks that are on
+   time are never repeated. The DMA repeats the last block it was given, as it does after any
+   block that long, and the rest of the processor gets the time.
+
+The windows follow each other, so an overload is noticed after 64 to 128 blocks, and the
+rest gets a turn within about half a second, whatever the voices, effects and tracks cost.
+The limiter's floor and its thresholds are stock's, and it gives the budget back one voice
+every 32 blocks as the load falls. One long block or wait counts for at most 3.6 periods,
+so setting up a synth or a stopped transmit DMA is usually no overload. A profiling build reports
+the steps, the voices cut and the boundaries let pass
+([late blocks](profiling.md#late-blocks-while-you-play)).
 
 ## Send effects
 
