@@ -140,7 +140,7 @@ int main(int argc, char** argv) {
     using namespace loader;
     if (argc != 2) return 2;
     if (!std::strcmp(argv[1], "extension")) {
-        const Extension extension = {0};
+        static const Extension extension = {0};
         slots[0].extension = &extension;
         for (const bool runs : {true, false}) {
             extension_runs = runs;
