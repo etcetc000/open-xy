@@ -46,7 +46,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Synthesis drum transport | 19 | Classifies owned drum kits for per-key editing, lookup, note start, project load, preset persistence and the track menu's scramble while retaining their registered engine IDs |
 | Send slot | 1 | Clears a send's 480 bytes before stock builds an effect there ([send effects](#send-effects)); linked with a send effect and in every loader base |
 | Per-key sends | 6, one the track call | Lets a drum kit's keys follow the track's FX I and FX II sends or send their own amounts; linked only with a `padMix` kit or a `drumline_page` extension |
-| Track stages | the track call | Runs a synth's [track stage](machines/synth.md#track-stage) on its tracks' voice sums ([track stage](#track-stage)); linked only with a synth declaring `trackStage` |
+| Track stages | the track call | Runs a synth's [track stage](machines/synth.md#track-stage) on its tracks' voice sums ([track stage](#track-stage)); linked with a synth declaring `trackStage` and in every loader base |
 | Step locks of a kit's Shift fields | 3 | Notes the [step-lock handle](#step-lock-handles) the sequencer's lock pass applied, and adds that step's locks for the played key to its pan, level, pad controls and sends when its note starts, or a synth's [Shift row](#a-synths-shift-row) locks to its live words; linked only with a `padMix` kit, a Shift-row synth or a `drumline_page` extension |
 | A kit's amp envelope | 1 | Wraps the drum renderer's filter-envelope step for each voice to publish the voice's note-off to its adapter; linked only with a kit declaring [`ampEnvelope`](#the-drum-kit-controls) or `trackEnvelope` |
 | A kit's track envelope page | 2 | Answers stock's drum test as a synth's at M2's page choice and the envelope page's tabs, so a `trackEnvelope` kit's M2 is the synth ADSR page; linked only with such a kit |
@@ -1663,7 +1663,8 @@ With a track stage, the record at `8d510bea` enters `sdk_track_call`
 (`track_call.s`): it resets the per-key send state (a no-op without per-key
 sends), calls the voice loop with the engine's R0..R2 from its own frame, which
 holds the 12-byte argument area, then passes the track, the buffer and the
-count to `sdk_track_stage` (`TrackStage.cpp`) and returns what that returns.
+count to `sdk_track_stage` (`TrackStage.cpp`) and returns what that returns. With no
+stage in the table (a loader base before a synth with one is active) it returns the count.
 That reads the track's engine word; on a track whose engine has no stage it
 returns the count and leaves the buffer alone, so every such track mixes as
 stock mixes it. On a stage's track it zeroes the stage's state and calls its

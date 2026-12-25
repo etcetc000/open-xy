@@ -7,7 +7,7 @@ from .. import l2_loader
 from ..formats import require
 from .xymod import (
     ABI_MAJOR, ABI_MINOR, ALIGN, DEVICE, FIXUP, HEADER, IMPORT, KINDS, KNOWN, MAGIC, MANIFEST_LIMIT, MANIFEST_SCHEMA,
-    OS, PART, REQUEST, ROLE_AUDIO, ROLE_GUI, SECTION, STANDARD
+    OS, PART, REQUEST, ROLE_AUDIO, ROLE_GUI, SECTION, STANDARD, WHOLE
 )
 
 
@@ -77,7 +77,8 @@ def pack(manifest, sections, flags=0, standard=STANDARD):
         rows += SECTION.pack(tag, at + len(body), len(data), word[0] if word else major << 8 | minor | critical << 16 | roles)
         body += data + bytes(-len(data) % ALIGN)
     head = HEADER.pack(MAGIC, standard, HEADER.size, 0, 0, len(sections), flags, manifest_at, len(text),
-                       KINDS[manifest['kind']].code if manifest['kind'] in KINDS else 0)
+                       (KINDS[manifest['kind']].code if manifest['kind'] in KINDS else 0) |
+                       (WHOLE if manifest['kind'] == 'synth' and any(s[0] == b'MACH' for s in sections) else 0))
     data = bytearray(head + rows + bytes(manifest_at - HEADER.size - len(rows)) + text +
                      bytes(at - manifest_at - len(text)) + body)
     struct.pack_into('<I', data, 8, len(data))

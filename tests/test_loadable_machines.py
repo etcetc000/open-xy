@@ -1,7 +1,6 @@
-"""Packages of any kind but a synth (tooling/loadable/, loadable.cpp.in): a machine's part whose entry is its
+"""Packages of whole machines (tooling/loadable/, loadable.cpp.in): a machine's part whose entry is its
 MachineRecord, the numbers the device gives it, its rows in the shared tables and its entry in stock's lists."""
 import dataclasses
-import json
 import re
 import shutil
 import struct
@@ -11,8 +10,9 @@ from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest import mock
+import zlib
 
-from machine_fixtures import FOLDER, fixture, machine_at
+from machine_fixtures import FOLDER, fixture
 from tooling import native, platform_files
 from tooling.language import PORTABLE_STD
 from tooling.loadable import budgets, container, eligible, reference_loader, verifier, xymod
@@ -115,9 +115,9 @@ class LoaderBaseServices(unittest.TestCase):
         self.assertEqual(tuple(re.findall(r"'(\w+)'", listed)), native.LOADER_BASE_USERS)
 
     def test_they_cover_what_a_machine_of_each_kind_declares(self):
-        # Every option of a kit, a sample engine, an effect with its own audio on screen, and a player.
+        # Every option of a kit, a sample engine, an effect with its own audio on screen, a player and a whole synth.
         machines = list(map(fixture, ('probekit16', 'probekit21', 'probekit25', 'probekittone', 'probesample',
-                                      'probemeter', 'probepads', 'probeplayer')))
+                                      'probemeter', 'probepads', 'probeplayer', 'probestagemeter')))
         profile = native.config()
         linked = set(native.active_services(profile, native.LOADER_BASE_USERS))
         for m in machines:
@@ -130,6 +130,19 @@ class LoaderBaseServices(unittest.TestCase):
 
 
 class EnabledKinds(unittest.TestCase):
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_a_synths_code_says_whether_it_is_whole(self):
+        head = container.manifest('echo', 'Echo', 'synth', licence='MIT', own_page=False)
+        whole = container.pack(head, [(b'MACH', container.encode_part(linked())), (b'CONT', container.encode_cont({}))])
+        self.assertEqual(xymod.HEADER.unpack_from(whole)[-1], xymod.SYNTH | xymod.WHOLE)
+        self.assertEqual(refused(whole), 0)
+        # A kind the head and the manifest disagree on is refused.
+        effect = bytearray(whole)
+        struct.pack_into('<I', effect, xymod.HEADER.size - 4, KIND)
+        struct.pack_into('<I', effect, 12, 0)
+        struct.pack_into('<I', effect, 12, zlib.crc32(effect))
+        self.assertEqual(refused(bytes(effect)), 10)
+
     @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
     def test_a_kind_is_refused_until_it_is_enabled(self):
         with mock.patch.dict(xymod.KINDS, {'effect': xymod.Kind(KIND, 'effect')}):
@@ -159,29 +172,24 @@ class EnabledKinds(unittest.TestCase):
             source.write_text('#include <opxy/sample_kernel.hpp>\n' + source.read_text(encoding='utf-8') + KERNEL_USER,
                               encoding='utf-8')
             sample = dataclasses.replace(fixture('probesample'), root=root / 'probesample')
-            # Its own audio on screen, without stock's output levels: the table holds nothing for those.
-            shutil.copytree(FOLDER / 'probemeter', root / 'probemeter')
-            source = root / 'probemeter/display.cpp'
-            text = source.read_text(encoding='utf-8').replace('(input.levels.output_left >> 27)', '0')
-            source.write_text(text.replace('opxy::draw::WithOutputLevels<opxy::draw::EncoderAudioInput>',
-                                           'opxy::draw::EncoderAudioInput'), encoding='utf-8')
-            source = root / 'probemeter/definition.json'
-            definition = json.loads(source.read_text(encoding='utf-8'))
-            del definition['resources']['display']['outputLevels']
-            source.write_text(json.dumps(definition), encoding='utf-8')
-            meter = machine_at(root / 'probemeter')
-            machines = [sample, meter, *map(fixture, ('probefx', 'probecurves', 'probekit16', 'probekit25', 'probekittone',
+            machines = [sample, *map(fixture, ('probemeter', 'probescope', 'probestagemeter', 'probefx', 'probecurves', 'probekit16', 'probekit25', 'probekittone',
                                                'probepads', 'probeplayer', 'probetones'))]
             index = native.package_machines(root / 'out', *resolve_toolchain(compiler=blackfin_compiler().parents[1]), machines)
-            parts = {p['id']: container.unpack((root / 'out' / p['file']).read_bytes()) for p in index['packages']}
+            files = {p['id']: (root / 'out' / p['file']).read_bytes() for p in index['packages']}
+            parts = {id: container.unpack(data) for id, data in files.items()}
             imports = {id: self.imports(next(d for tag, d, _word in part['sections'] if tag == b'MACH'))
                        for id, part in parts.items()}
         self.assertEqual({p['id']: p['kind'] for p in index['packages']}, {m.id: m.kind for m in machines})
+        # A synth with its own audio on screen or a track stage is whole, which its head's kind code says.
+        codes = {id: xymod.HEADER.unpack_from(files[id])[-1] for id in parts}
+        self.assertEqual({codes[id] for id in ('probescope', 'probestagemeter')}, {xymod.SYNTH | xymod.WHOLE})
+        self.assertEqual(codes['probemeter'], xymod.KINDS['effect'].code)
         needs = {id: set(part['manifest']['needs']) for id, part in parts.items()}
         self.assertLessEqual({'service.samples', 'service.octaves', 'service.drums'}, needs['probekit16'])
         self.assertLessEqual({'service.samples', 'service.octaves'}, needs['probesample'])
         self.assertLessEqual({'service.players', 'service.octaves', 'service.track_instrument'}, needs['probepads'])
         self.assertIn('service.telemetry', needs['probemeter'])
+        self.assertLessEqual({'service.telemetry', 'service.track_stage'}, needs['probestagemeter'])
         # A file needs the service behind each export it uses, but for a kit's tone offsets: 0 without a player giving any.
         for id, part in parts.items():
             used = {xymod.EXPORTS['services'].get(name) for name in imports[id]} - {None}

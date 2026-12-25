@@ -596,18 +596,22 @@ struct Pool {
     const u32* taken;
 }; // taken: 8 words, a bit a number
 /// A kind of mod this runtime loads (tooling/loadable/xymod.py KINDS): its code in a package's
-/// head, its name in the manifest and the pool its number is from.
+/// head, its name in the manifest and the pool its number is from. A synth has two: its file has
+/// parts of its own around the base's voices and page, or, with kWhole set as well, holds the whole
+/// machine (MACH) as any other kind's does.
 struct Kind {
-    /// The code: kSynth, or a machine_kind value.
+    /// The code: kSynth, or a machine_kind value, with kWhole for a synth that is a whole machine.
     u32 code;
     /// The manifest's name for it.
     const char* name;
     /// The Pools value its number is from.
     u32 pool;
 };
+/// @var kSynth
 /// The code of a synth whose file has parts of its own.
-const u32 kSynth =
-    0; // the one kind whose file has parts of its own; any other's holds the machine's (MACH)
+/// @var kWhole
+/// The code of a synth whose file holds the whole machine.
+const u32 kSynth = 0, kWhole = 16;
 /// A mod and the numbers it holds from one start to the next, as state.json keeps them.
 struct Held {
     /// Its ID, padded with NULs.

@@ -245,7 +245,7 @@ bool findArtwork(Slot& s, unsigned char* f, u32 size, const char* path)
     }
     return false;
 }
-// ---- A machine of any kind but a synth ----
+// ---- A whole machine: any kind's, but a synth in parts ----
 // Its file holds the objects a build links in for it as one part (MACH), whose entry is its
 // MachineRecord (tooling/loadable/packing.py link_machine). Each processor places the whole part,
 // as each runs the whole module. Its registrars reach the loader's (sdkLoaderRegisterEngine), which
@@ -288,7 +288,7 @@ u32 placeMachine(Slot& s, unsigned char* f, u32 size, const unsigned char* const
     }
     const opxy::platform::MachineRecord* const made =
         reinterpret_cast<const opxy::platform::MachineRecord*>(atAddress(at));
-    if (made->kind != s.kind->code) {
+    if (made->kind != (s.kind->code & ~contract::kWhole)) {
         return 13;
     }
     if (s.pool == contract::PoolPlayers) { // it registers its row and its page alone

@@ -164,7 +164,7 @@ def pack_machine(m, part, gui=None, l2=None, voice=None, memory=None, metadata=N
 
 
 def pack_mach(m, part, l2=None, memory=None, metadata=None):
-    """The package of a machine of any kind but a synth from its linked part (link_machine) and, when
+    """The package of a whole machine from its linked part (link_machine) and, when
     given, its on-chip-loader blob (CONT added by the package). A machine without an init preset states
     its catalog defaults in the manifest."""
     from ..adapters import catalog_defaults
@@ -236,12 +236,12 @@ def link_body(directory, tools, execute, m, objects, address, room, exports, sym
 
 
 def link_machine(directory, tools, execute, m, objects, address, room, exports, symbols_elf, numbers, l2=None, metadata=None):
-    """The file of a machine of any kind but a synth: its objects as a build links them in, as one part whose
+    """The file of a whole machine: its objects as a build links them in, as one part whose
     entry is its MachineRecord. `numbers`: its number symbols (link_part). Returns as link_body."""
     directory = Path(directory)
     part = link_part(directory, tools, execute, f'{m.id}.loadable', [directory / o for o in objects], symbols_elf, address,
                      room, [f'{m.prefix}_record'], numbers)
-    require(not part['requests'], f'{m.id}: only a synth has request blocks')
+    require(not part['requests'], f'{m.id}: only a synth in parts has request blocks')
     blob, l2_report = l2(f'{m.id}.loadable.{address:x}', address) if l2 else (None, None)
     l2_bytes = None
     if blob is not None:

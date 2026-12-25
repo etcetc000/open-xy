@@ -9,7 +9,7 @@ from .descriptors import display_of
 from .part_link import SYNTHETIC_LINK_ADDRESS, synthetic_exports
 from .reference_loader import checked, place, place_gui, place_machine
 from .xymod import (
-    ABI_MAJOR, ABI_MINOR, DEVICE, DISPLAY_REASONS, HAS_GUI_PART, HEADER, IMPORT, OS, STANDARD, SYNTHETIC_NUMBERS
+    ABI_MAJOR, ABI_MINOR, DEVICE, DISPLAY_REASONS, HAS_GUI_PART, HEADER, IMPORT, OS, STANDARD, SYNTH, SYNTHETIC_NUMBERS
 )
 
 INDEX_SCHEMA = 'open-xy.catalog-packages'
@@ -21,14 +21,14 @@ def verify_package(data, line_id, *, exports=None, address=None):
     exports = list(synthetic_exports() if exports is None else exports)
     address = SYNTHETIC_LINK_ADDRESS if address is None else address
     end = address + 0x1000000
-    _magic, standard, _head, _size, crc, _count, flags, _at, _n, _zero = HEADER.unpack_from(data)
+    _magic, standard, _head, _size, crc, _count, flags, _at, _n, kind = HEADER.unpack_from(data)
     require(standard == STANDARD, f'{line_id}: expected format {STANDARD}, got {standard}')
     checked_info = checked(data, address, end, line_id)
     unpacked = unpack(data)
     interface = f'{ABI_MAJOR}.{ABI_MINOR}'
     require(unpacked['manifest'].get('imports') == {IMPORT: interface},
             f'{line_id}: expected interface {interface}')
-    synth = unpacked['manifest']['kind'] == 'synth'
+    synth = kind == SYNTH
     placed = place(data, address, end, exports, line_id) if synth else \
         place_machine(data, address, end, exports, line_id, SYNTHETIC_NUMBERS)
     drawn = place_gui(data, address, end, exports, line_id) if synth else None

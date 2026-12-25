@@ -2351,7 +2351,7 @@ export function packageMachine(pkg) {
 export const LOADABLE_KINDS = ['synth', 'drum', 'sample', 'effect', 'player'];
 // What every loader base links services for, whichever machines it names (tooling/native/units.py LOADER_BASE_USERS).
 export const LOADER_BASE_USERS = ['loadable', 'trackControl', 'auxTrack', 'controlNotes', 'synthShift',
-  'audioTransport',
+  'audioTransport', 'trackStage',
   'drum', 'padMix', 'playedPad', 'kitControls', 'ampEnvelope', 'trackEnvelope', 'kitTonePitch',
   'sample',
   'player', 'trackInstrument', 'lifecycle', 'projectState'];
@@ -3612,7 +3612,8 @@ const XYMD_MANIFEST_LIMIT = 16384;
 const XYMD_ALIGN = 16;
 const XYMD_MAX_SECTIONS = 32;
 const XYMD_CRITICAL = 1 << 16;
-const xymdRequired = kind => kind === 'synth' ? ['DESC', 'REQS', 'AUDP'] : ['MACH'];
+// A synth is in parts of its own, or whole (MACH) as every other kind is.
+const inParts = (kind, sections) => kind === 'synth' && sections.MACH === undefined;
 const XYMD_KNOWN_MAJORS = {DESC: 1, REQS: 1, AUDP: 1, GUIP: 1, MACH: 1, SUMS: 1, L2PL: 1, CONT: 1, SRCD: 1};
 
 function crc32WithZeroWord(bytes, zeroAt) {
@@ -3778,7 +3779,7 @@ export async function readXymod(bytes, {expectedId = null, expectedBytes = null,
     }
     sections[tag] = bytes.subarray(offset, offset + length);
   }
-  for (const tag of xymdRequired(manifest.kind)) check(sections[tag] !== undefined, `${manifest.id}: missing required section ${tag}`);
+  for (const tag of inParts(manifest.kind, sections) ? ['DESC', 'REQS', 'AUDP'] : ['MACH']) check(sections[tag] !== undefined, `${manifest.id}: missing required section ${tag}`);
   if (sections.SUMS !== undefined) {
     const sums = sections.SUMS, sv = view(sums);
     check(sums.length >= 4, `${manifest.id}: truncated SUMS section`);
@@ -3791,7 +3792,7 @@ export async function readXymod(bytes, {expectedId = null, expectedBytes = null,
       if (sections[tag] !== undefined) check(crc32(sections[tag]) === expected, `${manifest.id}: section ${tag} CRC mismatch`);
     }
   }
-  const {display, control} = manifest.kind === 'synth' ? describedSynth(manifest.id, sections.DESC) :
+  const {display, control} = inParts(manifest.kind, sections) ? describedSynth(manifest.id, sections.DESC) :
     {display: null, control: null};
   const content = sections.CONT ? decodeCont(sections.CONT) : {};
   for (const path of Object.keys(content)) {
@@ -3811,7 +3812,7 @@ export async function readXymod(bytes, {expectedId = null, expectedBytes = null,
     !content[`presets/${manifest.id}/default.json`]);
   let catalogEntryText = '';
   if (manifest.kind === 'synth' && !isAux) {
-    let defaultParams = control?.defaults ?? [16384, 16384, 16384, 16384, 16384, 16384, 16384, 16384];
+    let defaultParams = control?.defaults ?? manifest.default_params ?? [16384, 16384, 16384, 16384, 16384, 16384, 16384, 16384];
     const defaultPresetBytes = content[`presets/${manifest.id}/default.json`];
     if (defaultPresetBytes) {
       const preset = JSON.parse(decoder.decode(defaultPresetBytes));

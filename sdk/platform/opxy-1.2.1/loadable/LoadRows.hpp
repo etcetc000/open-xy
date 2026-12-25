@@ -402,10 +402,10 @@ const unsigned char* parameter(u32 k, u32 i)
     return d && i < get32(d + 16) ? d + get32(d + 20) + static_cast<Address>(get32(d + 24) * i)
                                   : nullptr;
 }
-/// Whether a slot is a synth's, by its package's kind or, with none, its number's pool.
+/// Whether a slot is a synth's in parts, by its package's kind or, with none, its number's pool.
 /// @param s The slot.
-/// @return Whether it is.
-bool isSynth(const Slot& s)
+/// @return True for a synth in parts.
+bool inParts(const Slot& s)
 {
     return s.kind ? s.kind->code == contract::kSynth : s.pool == contract::PoolEngines;
 }
@@ -491,7 +491,7 @@ int recordReadyOf(u32 k)
 /// @return Its name, empty past the last.
 const char* nameOf(u32 k, u32 i)
 {
-    if (audio_role || (k < slot_count && !isSynth(slots[k]))) {
+    if (audio_role || (k < slot_count && !inParts(slots[k]))) {
         return k < slot_count && i < 8 ? labels[k][i] : "";
     }
     const unsigned char* r = parameter(k, i);
@@ -669,7 +669,7 @@ void addRows(u32 k, const Placed& o, bool registered)
         return; // a player has its row, and none in a companion
     }
     const Slot& s = slots[k];
-    if (!audio_role && isSynth(s)) {
+    if (!audio_role && inParts(s)) {
         addControl(k, o);
     }
     const char* engine = reinterpret_cast<const char*>(static_cast<Address>(s.number));
@@ -681,7 +681,7 @@ void addRows(u32 k, const Placed& o, bool registered)
         opxy::platform::barrier();
         m.id = s.id;
     }
-    if (!isSynth(s)) {
+    if (!inParts(s)) {
         return; // a machine's come with its record (activateMachine)
     }
     if (o.parameters && sdk_lfo_machine_count < runtime_rows) {
