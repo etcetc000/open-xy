@@ -146,8 +146,8 @@ const out = {};
 for (const c of cases) {
   const bytes = c.raw === null ? null : enc(c.raw);
   const parsed = parseSettings(bytes);
-  const mergedAdditive = mergeSettings(bytes, c.enable, {additive: true});
-  const mergedSync = mergeSettings(bytes, c.enable, {additive: false});
+  const mergedAdditive = mergeSettings(bytes, c.enable);
+  const mergedSync = mergeSettings(bytes, c.enable, {packaged: ['additive', 'gem']});
   out[c.name] = {
     how: parsed.how, enabled: parsed.enabled, options: parsed.options,
     additive: dec(mergedAdditive), sync: dec(mergedSync),
@@ -174,6 +174,29 @@ console.log(JSON.stringify(out));
                 self.assertTrue(sync_doc['extra'])
                 self.assertEqual(sync_doc['modules']['additive'], {'enabled': False, 'tag': 'keep'})
                 self.assertEqual(sync_doc['modules']['gem'], {'enabled': True})
+
+    def test_seeding_numbers_matches_contract_python(self):
+        from tooling import contract
+        held = contract.write_state({'gem': (70, 71), 'mine': (41, 72)}, {'mine': (0x123abcd, 'crashed')})
+        full = contract.write_state({f'm{i}': (i + 1, i + 1) for i in range(200)}, {})
+        numbers = {'gem': (40, 90), 'additive': (42, 91), 'clash': (41, 95), 'twin': (42, 96)}
+        cases = [None, held, full, b'broken', held.replace(b'"schema_version": 1', b'"schema_version": 2'),
+                 held.replace(b'"mine"', b'"gem"', 1), held.replace(b'41', b'70'), held.replace(b'0123abcd', b'0123ABCD'),
+                 contract.seed(held, numbers)]
+        script = '''
+import {seedState, parseState} from './builder/core.mjs';
+const {cases, numbers} = JSON.parse(process.argv[1]);
+const enc = s => s === null ? null : Uint8Array.from(s, c => c.charCodeAt(0));
+console.log(JSON.stringify(cases.map(c => [parseState(enc(c)).how, (b => b && Buffer.from(b).toString('latin1'))(seedState(enc(c), numbers))])));
+'''
+        payload = dict(cases=[c if c is None else c.decode('latin1') for c in cases],
+                       numbers={k: dict(engine=e, page=p) for k, (e, p) in numbers.items()})
+        result = subprocess.run(['node', '--input-type=module', '-e', script, json.dumps(payload)],
+                                cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for case, (how, seeded) in zip(cases, json.loads(result.stdout)):
+            expected = contract.seed(case, numbers)
+            self.assertEqual((how, seeded), (contract.state(case)[2], expected and expected.decode('latin1')), case)
 
     @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
     def test_browser_loader_records_match_assembler_byte_for_byte(self):

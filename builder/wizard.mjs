@@ -23,6 +23,7 @@ export function createWizard({getKit, getSelected, hasDownload, getFiles, getBui
   // Installing from this page: the chosen device, progress through the build,
   // a log of what happened, and whether every file arrived. `manual` means the user chose to copy.
   let mtp = null, sending = null, log = [], delivered = false, baseUnchanged = false, manual = false, downloaded = false;
+  let settingsKept = null;
   // Finish opening or closing a USB interface before another attempt can use it.
   let opening = null, closing = Promise.resolve();
   let sourceBackupUrl = null;
@@ -50,7 +51,9 @@ export function createWizard({getKit, getSelected, hasDownload, getFiles, getBui
     return closing;
   }
   const stopSending = () => { sending = null; closeTransfer(mtp); };
-  const release = () => { stopSending(); mtp = null; log = []; delivered = false; };
+  const release = () => { stopSending(); mtp = null; log = []; delivered = false; settingsKept = null; };
+  const settingsWarning = () => settingsKept === 'too-new'
+    ? ' Your synth choices were not saved: a newer Open-XY wrote this device’s open-xy/settings.json.' : '';
   const sendsDirectly = () => computer === 'mac' && (previewMode || Mtp.supported()) && !manual;
   const isDisabling = () => ['disable', 'recover'].includes(purpose);
   const direct = () => stage === 'transfer' && ['source', 'install'].includes(purpose) && sendsDirectly();
@@ -74,9 +77,8 @@ export function createWizard({getKit, getSelected, hasDownload, getFiles, getBui
   function content() {
     if (quickMode && stage === 'transfer') return [
       delivered ? 'Files verified on your OP–XY.' : busy ? 'Building and copying…' : 'Build and copy',
-      delivered ? (baseUnchanged
-        ? 'Base OS matches your OP–XY — no reflash needed. Exit MTP (track 2) and power-cycle your OP–XY.'
-        : 'Switch off, hold COM while switching on, open the dev menu (track 3), write OS (track 5), wait for “firmware written ok!”, then power-cycle.')
+      delivered ? 'Switch off, hold COM while switching on, open the dev menu (track 3), write OS (track 5), wait for “firmware written ok!”, then power-cycle.' +
+        (baseUnchanged ? ' This os.ldr was already on your OP–XY: if you have written it since, just exit MTP (track 2) and power-cycle.' : '') + settingsWarning()
         : 'Keep the XY in dev-menu MTP mode. Do not flash until every file is verified.',
       busy || delivered ? [] : [action('Try copy again', null, 'mtp-send')],
     ];
@@ -90,6 +92,7 @@ export function createWizard({getKit, getSelected, hasDownload, getFiles, getBui
       transferSteps.push(downloaded ? 'Extract the ZIP you just downloaded.' : 'Select Download ZIP below, then extract the ZIP.',
         'Drag everything from the extracted ZIP to your OP–XY’s root folder.',
         'Confirm when asked to replace files.');
+      if (kit?.loader) transferSteps.push('The ZIP’s open-xy/settings.json replaces your device’s: loadable synths from anywhere else are turned off. Keep a copy if you use any.');
       transferSteps.push('Wait until every file has finished copying.');
     } else {
       transferSteps.push('Copy OPXY/upgrade/firmware/blackfin/bin/os.ldr to this computer.',
@@ -156,13 +159,14 @@ export function createWizard({getKit, getSelected, hasDownload, getFiles, getBui
         'Keep your OP–XY in file transfer mode. This reads and verifies the original OS, then loads it into the patcher.',
         [action(busy ? 'Reading…' : log.length ? 'Try again' : 'Read original OS', null, 'mtp-read'),
           ...(busy ? [] : [action('Copy it myself instead', null, 'mtp-manual')])]] : install && sendsDirectly() ? ['Send the files to your OP–XY.',
-        delivered && baseUnchanged ? 'Base OS matches your OP–XY — only synth packages, content and settings were updated. No OS reflash is needed.'
+        delivered && baseUnchanged ? 'This os.ldr was already on your OP–XY, so only synth packages, content and settings were updated. Write the OS next, unless you have already written this one.' + settingsWarning()
+          : delivered && settingsKept === 'too-new' ? settingsWarning().trim()
           : resumed ? stillInTransfer : 'Quit OpenMTP or Android File Transfer if either is open. Your device’s other content stays in place.',
-        delivered ? [action('Files sent · Continue', baseUnchanged ? 'exit-transfer' : 'restart-com')]
+        delivered ? [action('Files sent · Continue', 'restart-com'), ...(baseUnchanged ? [action('I’ve already written this OS · Skip', 'exit-transfer', 'skip-write')] : [])]
           : [action(busy ? 'Sending…' : log.length ? 'Try again' : 'Send to OP–XY', null, 'mtp-send'),
             ...(busy ? [] : [action('Copy them myself instead', null, 'mtp-manual')]), ...(resumed ? [action('Start from the beginning', 'boot', 'flow-restart')] : [])]] :
-      [install ? 'Copy the ZIP’s files.' : 'Copy the OS file.', resumed ? stillInTransfer : 'Keep your device’s other content in place.', [action(install ? 'All files copied · Continue' : 'Files copied · Choose files', install ? (baseUnchanged ? 'exit-transfer' : 'restart-com') : 'files'), ...(resumed ? [action('Start from the beginning', 'boot', 'flow-restart')] : [])], transferSteps],
-      'exit-transfer': ['Exit file transfer.', 'Your OP–XY already runs this base OS, so you don’t need to write os.ldr again. Press track 2 for "2. exit" to leave file transfer mode, then restart.', [action('I’m back at the dev menu · Restart', 'restart')]],
+      [install ? 'Copy the ZIP’s files.' : 'Copy the OS file.', resumed ? stillInTransfer : 'Keep your device’s other content in place.', [action(install ? 'All files copied · Continue' : 'Files copied · Choose files', install ? 'restart-com' : 'files'), ...(resumed ? [action('Start from the beginning', 'boot', 'flow-restart')] : [])], transferSteps],
+      'exit-transfer': ['Exit file transfer.', 'You’ve already written this OS, so you don’t need to write it again. Press track 2 for "2. exit" to leave file transfer mode, then restart.', [action('I’m back at the dev menu · Restart', 'restart')]],
       'restart-com': ['Restart into the dev menu.', 'Writing the OS straight after file transfer can fail, especially if you have installed soundpacks. Restarting first avoids that.', [action('I’m in the dev menu', 'write-os')], [
         'Once every file has finished copying, switch your OP–XY off.',
         'Hold COM while switching it on.',
@@ -217,7 +221,7 @@ export function createWizard({getKit, getSelected, hasDownload, getFiles, getBui
     }));
     $('flow-instructions').hidden = !instructions.length;
     $('flow-copy-reminder').hidden = !install || stage !== 'transfer' || sendsDirectly();
-    $('flow-install-reminder').hidden = !install || baseUnchanged || !['transfer', 'restart-com', 'write-os'].includes(stage);
+    $('flow-install-reminder').hidden = !install || !['transfer', 'restart-com', 'write-os'].includes(stage);
     $('recovery-downloads').hidden = !['mtp-help', 'format-upload'].includes(stage) && (purpose !== 'recover' || stage !== 'disabled');
     $('recovery-disable-again').hidden = stage !== 'disabled';
     $('flow-missing-os').hidden = purpose !== 'source' || stage !== 'transfer';
@@ -403,6 +407,8 @@ export function createWizard({getKit, getSelected, hasDownload, getFiles, getBui
       const result = await transferBuild(device, {
         files: builtFiles,
         loadableIds: meta.loadableIds ?? null,
+        packagedIds: meta.packagedIds ?? [],
+        numbers: meta.numbers ?? {},
         hasLoader: Boolean(meta.hasLoader),
       }, {
         isCurrent: () => ticket === revision,
@@ -420,10 +426,11 @@ export function createWizard({getKit, getSelected, hasDownload, getFiles, getBui
       if (!result || ticket !== revision) return;
       delivered = true;
       baseUnchanged = result.baseUnchanged;
+      settingsKept = result.settingsKept;
       const elapsed = ((performance.now() - started) / 1000).toFixed(1);
       const count = result.written.length + result.unchanged.length;
       note(result.baseUnchanged
-        ? `Done · base OS unchanged (skipped os.ldr) · ${result.written.length} updated, ${result.unchanged.length} unchanged in ${elapsed} s`
+        ? `Done · os.ldr already there · ${result.written.length} updated, ${result.unchanged.length} unchanged in ${elapsed} s`
         : `Done · ${count} files, ${size(result.totalBytes)} in ${elapsed} s`, 'done');
     } catch (error) {
       if (ticket !== revision) return;

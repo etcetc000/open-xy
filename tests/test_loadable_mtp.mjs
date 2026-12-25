@@ -100,21 +100,21 @@ test('mergeSettings handles fresh, existing, options preservation, deselection, 
     },
     options: {safe_mode: false, custom: 42},
   }, null, 1) + '\n');
-  const swapped = Core.mergeSettings(existing, ['gem']);
+  const swapped = Core.mergeSettings(existing, ['gem'], {packaged: ['additive', 'gem', 'never_installed']});
   const doc = JSON.parse(dec.decode(swapped));
   assert.equal(doc.extra_top, 'keep-me');
   assert.deepEqual(doc.options, {safe_mode: false, custom: 42});
   assert.deepEqual(doc.modules, {
     additive: {enabled: false, note: 'fav'},
-    old_synth: {enabled: false, slot_hint: 7},
+    old_synth: {enabled: true, slot_hint: 7},  // not this site's: another tool installed it
     gem: {enabled: true},
   });
 
   // Already matching selection keeps exact original bytes untouched.
-  assert.equal(Core.mergeSettings(swapped, ['gem']), swapped);
+  assert.equal(Core.mergeSettings(swapped, ['gem'], {packaged: ['additive', 'gem']}), swapped);
 
-  // Additive mode matches tooling/contract.py:merge_settings (keeps other enabled entries).
-  const added = Core.mergeSettings(existing, ['gem'], {additive: true});
+  // With none of the site's own to turn off it is tooling/contract.py:merge_settings.
+  const added = Core.mergeSettings(existing, ['gem']);
   assert.deepEqual(Core.parseSettings(added).enabled, ['additive', 'gem', 'old_synth']);
 
   // Newer contract version (> 1) returns null (never overwrite!).
@@ -214,7 +214,7 @@ test('transferBuild base-unchanged synth swap skips os.ldr and preserves options
       'content/presets/gem/default.json': utf8.encode('{"type":"Gem"}\n'),
       'open-xy/modules/gem.xymod': gem.bytes,
     },
-    loadableIds: ['gem'],
+    loadableIds: ['gem'], packagedIds: ['additive', 'gem'],
     hasLoader: true,
   });
   await mtp.close();
@@ -290,7 +290,7 @@ test('transferBuild keeps settings.json untouched on partial write failure and r
   assert.deepEqual(Core.parseSettings(state.read('open-xy/settings.json')).options, {keep: 1});
 });
 
-test('wizard skips write-os step when base OS is unchanged in guided and expert modes', async t => {
+test('wizard shows the write-os steps, with a skip, when the drive already holds this os.ldr', async t => {
   class Element {
     children = []; dataset = {}; style = {}; hidden = false; textContent = '';
     classList = {add() {}, remove() {}};
@@ -308,7 +308,7 @@ test('wizard skips write-os step when base OS is unchanged in guided and expert 
 
   const baseOs = Uint8Array.from({length: 64}, (_, i) => i + 3);
   const gem = await makeXymod({id: 'gem', name: 'Gem'});
-  const fake = fakeDevice({
+  let fake = fakeDevice({
     files: {
       'os.ldr': baseOs,
       'open-xy/settings.json': utf8.encode('{"schema":"open-xy.settings","schema_version":1,"modules":{"additive":{"enabled":true}},"options":{}}\n'),
@@ -335,7 +335,7 @@ test('wizard skips write-os step when base OS is unchanged in guided and expert 
     getSelected: () => ['gem'],
     hasDownload: () => true,
     getFiles: () => builtFiles,
-    getBuildMeta: () => ({loadableIds: ['gem'], hasLoader: true}),
+    getBuildMeta: () => ({loadableIds: ['gem'], packagedIds: ['additive', 'gem'], hasLoader: true}),
   });
   const click = label => {
     const b = $('flow-actions').children.find(x => x.id === label || x.textContent === label);
@@ -343,7 +343,7 @@ test('wizard skips write-os step when base OS is unchanged in guided and expert 
     return b.onclick();
   };
 
-  // Guided mode: transfer -> exit-transfer -> restart (skipping write-os!).
+  // The drive's os.ldr is this one, but whether the OP-XY runs it is the person's to say: writing it comes next.
   $('source-mac').onclick();
   wizard.navigate(4);
   $('route-mac').onclick({preventDefault() {}});
@@ -353,19 +353,75 @@ test('wizard skips write-os step when base OS is unchanged in guided and expert 
   click('I see "mtp mode active"');
   click('field-kit-closed');
   await click('mtp-send');
-  assert.equal($('flow-install-reminder').hidden, true);
-  assert.match($('flow-detail').textContent, /No OS reflash is needed/);
+  assert.equal($('flow-install-reminder').hidden, false);
+  assert.match($('flow-detail').textContent, /Write the OS next, unless you have already written this one/);
+  assert.doesNotMatch($('flow-detail').textContent, /not saved/);
+  assert.equal($('flow-actions').children[0].textContent, 'Files sent · Continue');
   click('Files sent · Continue');
+  assert.equal($('device-flow').dataset.stage, 'restart-com');
+  $('flow-back').onclick();
+  await click('mtp-send');
+  click('skip-write');
   assert.equal($('device-flow').dataset.stage, 'exit-transfer');
   click('I’m back at the dev menu · Restart');
   assert.equal($('device-flow').dataset.stage, 'restart');
   assert.ok(!fake.state.deleted.includes('os.ldr'));
   assert.deepEqual(Core.parseSettings(fake.state.read('open-xy/settings.json')).enabled, ['gem']);
 
-  // Expert quick mode also reports no reflash needed.
+  // Expert quick mode gives the same steps, and says when a newer Open-XY's settings kept the choice from being saved.
+  fake = fakeDevice({files: {'os.ldr': baseOs, 'open-xy/settings.json': utf8.encode('{"schema":"open-xy.settings","schema_version":2}\n')}});
   await wizard.quickInstall(async () => true);
   assert.match($('flow-title').textContent, /Files verified/);
-  assert.match($('flow-detail').textContent, /no reflash needed/i);
+  assert.match($('flow-detail').textContent, /write OS \(track 5\).*if you have written it since/);
+  assert.match($('flow-detail').textContent, /synth choices were not saved: a newer Open-XY/);
+});
+
+test('transferBuild seeds state.json with the layout\'s numbers and keeps what the device holds', async () => {
+  const gem = await makeXymod({id: 'gem', name: 'Gem'}), os = Uint8Array.from({length: 64}, (_, i) => i);
+  const send = async (files, numbers, loadableIds = ['gem', 'additive']) => {
+    const fake = fakeDevice({files}), device = new Device(fake.device);
+    await device.open();
+    const res = await Core.transferBuild(device, {files: {'os.ldr': os, 'open-xy/modules/gem.xymod': gem.bytes},
+      loadableIds, packagedIds: ['gem', 'additive'], numbers, hasLoader: true});
+    await device.close();
+    return {res, read: fake.state.read};
+  };
+  const numbers = {gem: {engine: 40, page: 90}, additive: {engine: 41, page: 91}, fx: {effect: 25, page: 92}, sift: {engine: 50, page: 99}};
+  const fresh = await send({}, numbers);
+  assert.deepEqual(Core.parseState(fresh.read('open-xy/state.json')).numbers, {gem: {engine: 40, page: 90}, additive: {engine: 41, page: 91}});
+  assert.deepEqual(fresh.res.written.slice(-2), ['open-xy/state.json', 'open-xy/settings.json']);
+  const held = utf8.encode('{"schema":"open-xy.state","schema_version":1,"numbers":{"gem":{"engine":70,"page":71},"mine":{"engine":41,"page":72}},' +
+    '"skipped":{"mine":{"crc32":"0123abcd","reason":"crashed"}}}');
+  const kept = await send({'open-xy/state.json': held}, numbers);  // gem has its own; additive's number is taken
+  assert.deepEqual(kept.read('open-xy/state.json'), held);
+  const added = await send({'open-xy/state.json': held}, {additive: {engine: 42, page: 91}});
+  const state = Core.parseState(added.read('open-xy/state.json'));
+  assert.deepEqual(state.numbers, {additive: {engine: 42, page: 91}, gem: {engine: 70, page: 71}, mine: {engine: 41, page: 72}});
+  assert.deepEqual(state.skipped, {mine: {crc32: '0123abcd', reason: 'crashed'}});
+  assert.deepEqual(added.read('open-xy/state.previous.json'), held);
+  for (const files of [{'open-xy/state.json': utf8.encode('broken')}, {'open-xy/state.damaged.json': utf8.encode('broken')}])
+    assert.deepEqual((await send(files, numbers)).read('open-xy/state.json'), files['open-xy/state.json']);
+});
+
+test('a settings.json lost while being replaced is read back from its copy', async () => {
+  const settings = utf8.encode('{"schema":"open-xy.settings","schema_version":1,"modules":{"mine":{"enabled":true}},"options":{"keep":1}}');
+  const files = {'os.ldr': Uint8Array.from({length: 64}, (_, i) => i)};
+  let cut = true;
+  const fake = fakeDevice({files: {...files, 'open-xy/settings.json': settings},
+    refuse: (code, {pending}) => code === 0x100d && pending?.name === 'settings.json' && cut ? 0x2002 : null});
+  const build = {files, loadableIds: ['gem'], packagedIds: ['gem'], hasLoader: true};
+  const first = new Device(fake.device);
+  await first.open();
+  await assert.rejects(Core.transferBuild(first, build), /settings\.json/);
+  await first.close();
+  assert.equal(fake.state.read('open-xy/settings.json'), undefined);
+  cut = false;
+  const second = new Device(fake.device);
+  await second.open();
+  await Core.transferBuild(second, build);
+  await second.close();
+  const now = Core.parseSettings(fake.state.read('open-xy/settings.json'));
+  assert.deepEqual([now.enabled, now.options], [['gem', 'mine'], {keep: 1}]);
 });
 
 test('loadableBudget loads synths A to Z until the next would cross either heap budget, as the device does', () => {
@@ -575,7 +631,8 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   assert.ok(lastWizardFiles['os.ldr']);
   assert.deepEqual(Object.keys(lastWizardFiles).filter(path => path.startsWith('content/')), ['content/op1_factory.json']);
   assert.deepEqual(lastWizardFiles['open-xy/modules/additive.xymod'], additive.bytes);
-  assert.deepEqual(lastWizardMeta, {loadableIds: ['additive'], hasLoader: true});
+  assert.deepEqual(lastWizardMeta, {loadableIds: ['additive'], hasLoader: true, packagedIds: ['additive', 'nexus'],
+    numbers: {probefx: {effect: 25, page: 120}}});
   const factory = JSON.parse(dec.decode(lastWizardFiles['content/op1_factory.json']));
   assert.deepEqual(factory.engine_types, [{type: 'prism'}]);
   assert.deepEqual(factory.fx_types, [{type: 'delay'}, {type: 'fx', id: 25, default_params: [0, 0, 0, 0, 0, 0, 0, 0]}]);
