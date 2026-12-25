@@ -74,12 +74,10 @@ void writeStatus()
     w << "],\n\"settings\": \"" << contract::kHows[settings_how] << "\", \"next_start\": \""
       << contract::kHows[next_start_how] << "\", \"state\": \"" << contract::kHows[state_how]
       << "\", \"no_modules\": " << (noModules ? "true" : "false")
-      << ", \"numbers_given\": " << numbers_given;
-    if (audio_role) {
-        w << ", \"startup\": \"" << kStartupStates[startup_state]
-          << "\", \"startup_attempts\": " << startup_attempts;
-    }
-    w << (audio_role ? ", \"agreed\": " : ", \"answered\": ")
+      << ", \"numbers_given\": " << numbers_given << ", \"numbers_moved\": " << numbers_moved
+      << ", \"startup\": \"" << kStartupStates[startup_state]
+      << "\", \"startup_attempts\": " << startup_attempts
+      << (audio_role ? ", \"agreed\": " : ", \"answered\": ")
       << ((audio_role ? decided : answered) ? "true" : "false") << ", \"heap\": " << heapUsed()
       << ", \"heap_budget\": " << heapBudget() << ", \"budget_used\": " << budget_used
       << ", \"gui_budget\": " << guiBudget() << ", \"gui_used\": " << gui_used

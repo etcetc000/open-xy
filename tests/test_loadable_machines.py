@@ -175,7 +175,7 @@ class EnabledKinds(unittest.TestCase):
             sample = dataclasses.replace(fixture('probesample'), root=root / 'probesample')
             machines = [sample, *map(fixture, ('probemeter', 'probescope', 'probestagemeter', 'probefx', 'probecurves', 'probekit16', 'probekit25', 'probekittone',
                                                'probepads', 'probeplayer', 'probetones'))]
-            index = native.package_machines(root / 'out', *resolve_toolchain(compiler=blackfin_compiler().parents[1]), machines)
+            index = native.package_machines(root / 'out', *resolve_toolchain(blackfin_compiler().parent, blackfin_compiler().parents[1]), machines)
             files = {p['id']: (root / 'out' / p['file']).read_bytes() for p in index['packages']}
             parts = {id: container.unpack(data) for id, data in files.items()}
             imports = {id: self.imports(next(d for tag, d, _word in part['sections'] if tag == b'MACH'))

@@ -277,6 +277,42 @@
    ]
   },
   {
+   "name": "a site package id",
+   "message": "A bundle machine is already one of this site's loadable synths.",
+   "edits": [
+    [
+     "set",
+     [
+      "site",
+      "packages"
+     ],
+     {
+      "packages": [
+       {
+        "id": "wisp"
+       }
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "name": "a page size that is not a count",
+   "message": "Unsupported site bundle machines",
+   "edits": [
+    [
+     "set",
+     [
+      "payload",
+      "machines",
+      0,
+      "guiPageBytes"
+     ],
+     -1
+    ]
+   ]
+  },
+  {
    "name": "a machine object with a service",
    "message": "Unsupported site bundle objects",
    "edits": [
