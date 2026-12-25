@@ -16,7 +16,7 @@ DOMAINS = {
         'benchmark_effect.cpp.in', 'BenchmarkMix.hpp', 'benchmark_sample.cpp.in',
     ),
     'display': (
-        'ExtendedDrawing.hpp', 'ExtendedRetained.hpp', 'GlyphAtlas.hpp', 'PathGeometry.hpp',
+        'ExtendedDrawing.hpp', 'ExtendedRetained.hpp', 'GlyphAtlas.hpp', 'InstrumentOffer.hpp', 'PathGeometry.hpp',
         'RetainedDrawing.hpp', 'RgbaPalette.hpp', 'Screen.hpp', 'screen.svg', 'ScreenDrawing.hpp',
         'ScreenHeader.hpp', 'screen_hooks.s', 'screen_order.cpp.in', 'ScreenOrder.hpp', 'ScreenPlayer.hpp',
         'ScreenPlayerDrawing.hpp',

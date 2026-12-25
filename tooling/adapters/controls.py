@@ -201,7 +201,8 @@ def generate_control(directory, m):
         grants = control.get('writes', ())
         prepare = '    opxy::track_control::Overlay::Permissions permissions{};\n'
         prepare += ''.join(f'    permissions.{op} = true;\n' for op in roles.CONTROL_WRITES if op in grants)
-        prepare += '    opxy::track_control::Overlay writes{*overlay, permissions};\n'
+        offer = ', sdk_control_offer_screen' if 'instrumentScreen' in m.experimental else ''
+        prepare += f'    opxy::track_control::Overlay writes{{*overlay, permissions{offer}}};\n'
         discard = ''.join(f'    overlay->{field} = 0;\n'
                           for field, op in roles.OVERLAY_PERMISSIONS.items() if op not in grants)
     source = render('track_control',

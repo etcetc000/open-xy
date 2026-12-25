@@ -142,8 +142,56 @@ variables. The control can pass sixteen words to its display each tick in
 `opxy::control::from_control(index)`: the words of the copy on the selected
 track, 0 when it did not run, and always 0 in browser previews.
 
-A machine draws only on its own page: track control paints nothing over other
-tracks' pages.
+A controller's display normally appears on its own page.
+
+### Instrument screen
+
+To show the controller's registered page on the selected instrument, add
+`"experimental": ["instrumentScreen"]` to an SDK 2 controller's `machine.json`.
+This requires a unique Aux assignment. No `writes` grant is needed for display.
+Keep the callbacks bounded and allocation-free. Both run on the GUI thread.
+
+```cpp
+// The decision is available to control() on its next tick.
+static bool visible = false;
+
+static bool request(const opxy::track_control::InstrumentFrame& frame)
+{
+    const auto selectedKey = 1u << (frame.track.number() - 1);
+    return frame.heldTracks == selectedKey && !frame.shift;
+}
+
+static void selected(opxy::core::Optional<opxy::hardware::InstrumentTrack>, bool shown)
+{
+    visible = shown;
+}
+
+void control(ControlState&, const opxy::track_control::Input&,
+             opxy::track_control::Overlay& overlay)
+{
+    if (overlay.offerInstrumentScreen(request, selected)) {
+        overlay.display()[0] = visible;
+    }
+}
+```
+
+Renew the offer each control tick. A false return means the adapter has no
+opt-in or a callback is missing. Acceptance registers the pair for the tick.
+The compositor makes the final decision each frame.
+
+- `request` runs at most once per eligible instrument frame on M1, M2 or M3.
+  The borrowed frame includes the selected instrument (1–8), module, source
+  page for this layout, held track keys (bit 0 for track 1), Shift, Tempo and
+  Instrument. Return true to offer the controller's own registered display.
+- An active player has priority. The controller replaces the selected page at
+  the instrument layer, below stock overlays. While drawing that page,
+  `from_control()` reads this Aux controller's words. All other pages keep
+  their usual data. This leaves input, note routing and parameter edits alone.
+- `selected` reports the result even when a page is ineligible. An empty
+  track means no instrument is selected. A muted, replaced or duplicated
+  provider loses its registration. Withdrawal or a project change clears
+  the selection with an empty track and `false`. If multiple Aux hosts
+  qualify, the lowest host track wins.
 
 ### Reading and setting other tracks
 

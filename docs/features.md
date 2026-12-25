@@ -34,6 +34,7 @@ Use distinct names and include only features the code actually needs.
 | `step` | Timed step callback |
 | `globalState` | Player storage shared across projects |
 | `ampEnvelope` | Drum kit amplitude envelope resource |
+| `instrumentScreen` | [Offer a registered Aux controller display on an instrument](machines/track-control.md#instrument-screen) |
 | `settled` | Voice idle detection callback |
 | `usbHost` | USB host driver in `extension.json` only |
 

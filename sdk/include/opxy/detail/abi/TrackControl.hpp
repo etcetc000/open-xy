@@ -2,6 +2,11 @@
 
 #pragma once
 #include <opxy/core/Types.hpp>
+#include <opxy/track_control/InstrumentScreen.hpp>
+
+/// @brief Submit the callback pair for this GUI tick through the opted-in adapter.
+/// @param screen Borrowed for this call. The adapter copies the callbacks.
+extern "C" void sdk_control_offer_screen(const opxy::track_control::InstrumentScreen& screen);
 
 /// @brief Count tracks currently hosting this control machine.
 /// @param track Zero-based stock track index.
