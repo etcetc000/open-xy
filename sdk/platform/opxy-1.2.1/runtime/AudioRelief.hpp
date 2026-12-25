@@ -9,8 +9,8 @@
 // less than 1/32 of the time left over, it takes one voice off stock's budget every kStep blocks
 // until there is time again. With no voice left to take, and only when every block since the last
 // step ended after its boundary, it lets a boundary pass every kStep blocks instead, so the rest
-// always gets a turn; blocks that are on time are never repeated. Stock's limiter gives the budget back one voice at a
-// time as the load falls.
+// always gets a turn; blocks that are on time are never repeated. Stock's limiter gives the budget
+// back one voice at a time as the load falls.
 //
 // The decision is pure and runs in a host test (tests/test_voice_limiter.py).
 #pragma once
