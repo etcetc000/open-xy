@@ -709,8 +709,9 @@ inline bool kick(State& s, const Table& t, const Platform& p) {
 // A machine loaded from a file while the OS runs (loadable/loadable.cpp.in) registers its blob here, so built-in and loaded
 // machines share one path. The generated Table stays as the build made it; the loader works on a live copy in RAM
 // (Live: a Table with room for kMaxBlobs): the generated blobs first (indices below `built`), then the runtime ones.
-// Both calls run where the job runs (bg_worker), between its steps, with the request's and the tick's threads held off,
-// as they are.
+// On the audio processor both calls run where the job runs (bg_worker), between its steps, with the request's and the
+// tick's threads held off, as they are. Preloading (--loadable-preload), the GUI processor's main task adds too, for the
+// benchmark's synchronous loads; it posts no job and removes nothing.
 //
 // add: the record is checked against fixed bounds first: at most kMaxSegments segments, kMaxEntries entries,
 // kMaxPatches patches and kMaxAddresses table addresses, every offset inside the blob, the blob no larger than the
