@@ -13,9 +13,25 @@ from .xymod import (
     Refused, SECTION, STANDARDS, WORD, offered
 )
 
-# The runtime's side: the tags it reads and the majors it knows.
-READS = {b'DESC': 1, b'REQS': 1, b'AUDP': 1, b'GUIP': 1, b'SUMS': 1, b'L2PL': 1, b'CONT': 1}
+# The runtime's side: the tags it reads and the majors it knows. It checks the whole file's CRC, so not SUMS.
+READS = {b'DESC': 1, b'REQS': 1, b'AUDP': 1, b'GUIP': 1, b'L2PL': 1, b'CONT': 1}
 VENEER_BYTES = 10  # P2.H = target; P2.L = target; JUMP (P2): a call out of a part's reach (LoadPart.hpp fix)
+
+
+JSON_VALUES, JSON_DEPTH = 2048, 16  # the runtime's parser: values in a file, keys included, and levels below the first
+
+
+def json_fits(value, depth=0):
+    """How many values the runtime's parser counts in a document (every key too), or None past its limits."""
+    if depth > JSON_DEPTH:
+        return None
+    if not isinstance(value, (dict, list)):
+        return 1
+    inner = [json_fits(v, depth + 1) for v in (value.values() if isinstance(value, dict) else value)]
+    if None in inner:
+        return None
+    count = 1 + sum(inner) + (len(value) if isinstance(value, dict) else 0)
+    return count if count <= JSON_VALUES else None
 
 
 def manifest_reason(text, line_id, services=None):
@@ -27,6 +43,8 @@ def manifest_reason(text, line_id, services=None):
         from ..contract import distinct, refuse
         m = json.loads(text.decode('utf-8'), object_pairs_hook=distinct, parse_constant=refuse)
     except (ValueError, UnicodeDecodeError, RecursionError):
+        return 12, ''
+    if json_fits(m) is None:
         return 12, ''
     if not isinstance(m, dict) or m.get('schema') != MANIFEST_SCHEMA or m.get('schema_version') != 1:
         return 5, ''

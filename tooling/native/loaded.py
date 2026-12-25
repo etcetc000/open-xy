@@ -86,10 +86,11 @@ def synth_parts(directory, gcc, tools, units, m, compiled):
         objects += [f'{folder}/{runtime.object_name(member)}' for member in members]
         try:
             part_link.check_imports(m, [read(directory / o) for o in objects], part)
-        except ValueError as error:
+        except part_link.OutsideExports as error:
             outside.append(str(error))
         parts[part] = objects
-    require(not outside, '\n'.join(outside))
+    if outside:
+        raise part_link.OutsideExports('\n'.join(outside))
     return parts
 
 
@@ -243,10 +244,12 @@ def package_refusal(m):
     return reason
 
 
-def package_synths(out, toolchain, compiler, machines, *, catalog_entries=None, overwrite=False, profile=None):
+def package_synths(out, toolchain, compiler, machines, *, catalog_entries=None, overwrite=False, profile=None,
+                   refused=None):
     """Build standalone format-4 `.xymod` packages for `machines` (any number of synths,
     without `--stock-os`, a base `module.elf`, or the loader's slot limit) into `out`, verify
-    each on the current runtime interface, and write `out/index.json`."""
+    each on the current runtime interface, and write `out/index.json`. One whose parts need a routine the export
+    table doesn't have stops it, or, with `refused` (a dict), is left out and its reason noted there by ID."""
     from . import execute
     machines = [dataclasses.replace(m, loadable=1) for m in machines]
     require(machines, 'At least one synth is required to package')
@@ -284,7 +287,15 @@ def package_synths(out, toolchain, compiler, machines, *, catalog_entries=None, 
                 licence=packing.machine_licence(m),
                 description=m.description,
             )
-            data, _summary = link_synth(work, tools, m, synth_parts(work, gcc, tools, units, m, compiled), address, exports,
+            try:
+                parts = synth_parts(work, gcc, tools, units, m, compiled)
+            except part_link.OutsideExports as error:
+                if refused is None:
+                    raise
+                with lock:
+                    refused[m.id] = str(error).replace(f'{m.id}: ', '')
+                return
+            data, _summary = link_synth(work, tools, m, parts, address, exports,
                                         symbols_elf=exports_elf, metadata=metadata)
             data = packing.with_content(data, synth_content(m, profile))
             verified = verifier.verify_package(data, m.id, exports=exports, address=address)
@@ -294,6 +305,7 @@ def package_synths(out, toolchain, compiler, machines, *, catalog_entries=None, 
 
         in_parallel([[m] for m in machines], build_one)
 
+    require(results, 'No synth here can be a file: ' + '; '.join(f'{k}: {v}' for k, v in sorted((refused or {}).items())))
     index = dict(
         schema=verifier.INDEX_SCHEMA,
         schema_version=1,

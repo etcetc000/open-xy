@@ -42,6 +42,10 @@ DELTA = 0x12340  # the second link's distance: changes both halves of every addr
 R_LOW, R_HIGH, R_CALL, R_JUMP, R_WORD = 6, 7, 10, 13, 18
 
 
+class OutsideExports(ValueError):
+    """A machine that builds, but whose part needs a routine the export table doesn't have: it can't be a file yet."""
+
+
 def check_imports(m, bodies, part='audio'):
     """A part may import only the export table's routines. It reaches stock through the base alone, so no file holds a
     stock address, and one file serves every base of its interface version."""
@@ -52,7 +56,8 @@ def check_imports(m, bodies, part='audio'):
         defined |= own
         wanted |= imports
     outside = sorted(wanted - defined - set(EXPORT_NAMES))
-    require(not outside, f'{m.id}: its {part} part imports {", ".join(outside)}, outside the export table')
+    if outside:
+        raise OutsideExports(f'{m.id}: its {part} part imports {", ".join(outside)}, outside the export table')
 
 
 def room(objects, object_memory):
