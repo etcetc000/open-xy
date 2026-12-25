@@ -169,8 +169,9 @@ u32 sdkLoaderContentRead(const char* path, unsigned char* to,
 /// Sends page telemetry snapshots that are due. Audio, from the background tick.
 void sdkTelemetryAudioService() __asm__("sdk_telemetry_audio_service");
 /// Drops any telemetry snapshot of a machine whose memory is about to go.
-/// @param engine The machine's number.
-void sdkTelemetryForget(u32 engine) __asm__("sdk_telemetry_forget");
+/// @param number The machine's number.
+/// @param effect Whether it is an effect's.
+void sdkTelemetryForget(u32 number, bool effect) __asm__("sdk_telemetry_forget");
 /// The on-chip loader's part of the audio processor's background tick.
 void sdkL2Tick() __asm__("sdk_l2_tick");
 // NOLINTNEXTLINE(readability-identifier-naming) Named as its symbol (SampleCache.cpp).

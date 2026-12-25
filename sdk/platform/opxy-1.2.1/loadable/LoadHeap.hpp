@@ -194,8 +194,8 @@ void giveBack(Slot& s)
         return;
     }
     // Nothing reads its rows any more, so their places are free at once: on the audio processor it
-    // never ran or was hidden (hide), and on the GUI processor the main task hid them before it left
-    // this to the worker (followAudio, followUse).
+    // never ran or was hidden (hide), and on the GUI processor the main task hid them before it
+    // left this to the worker (followAudio, followUse).
     hideRows(s);
     freeRows(&s - slots);
     s.placed = false;

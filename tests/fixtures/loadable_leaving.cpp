@@ -96,7 +96,8 @@ const ll::Blob* blobOf(const Slot&) { return &blob; }
 u32 sdkL2Remove(u32, u32) { ++l2_calls; return l2_answer; }
 u32 addL2(Slot& s) { return s.l2Entry = 1; }
 u32 sdk_voice_ticks() { return now; }
-void sdkTelemetryForget(u32 number) { CHECK(opxy::platform::masked); forgotten = number; }
+bool forgot_effect;
+void sdkTelemetryForget(u32 number, bool effect) { CHECK(opxy::platform::masked); forgotten = number, forgot_effect = effect; }
 void stopMachine(Slot& s) { ++stops; s.running = s.active = false; }
 void setMixerBypass() { ++bypasses; }
 void giveBack(Slot& s)
@@ -107,7 +108,7 @@ void giveBack(Slot& s)
             CHECK(*reinterpret_cast<u32*>(v + 0x94) - static_cast<u32>(reinterpret_cast<Address>(s.blocks[b])) >= s.blockBytes[b]);
     for (u32 object : objects)
         for (u32 b = 0; b < s.taken; ++b) CHECK(object - static_cast<u32>(reinterpret_cast<Address>(s.blocks[b])) >= s.blockBytes[b]);
-    CHECK(s.pool == contract::Players ? !forgotten : forgotten == s.number);
+    CHECK(s.pool == contract::Players ? !forgotten : forgotten == s.number && forgot_effect == (s.pool == contract::Effects));
     CHECK(!s.l2Entry && !s.active);
     gone_blocks += s.taken, s.taken = 0, s.placed = false;
 }
@@ -293,6 +294,7 @@ contract::Newest<kSlots> newest;
 unsigned char audio_has[kSlots];  // what the audio role answers to every set
 #include "unused.inc"
 u32 poolOf(u32 track) { return track < 14 ? contract::Engines : contract::Effects; }
+bool holdsNumber(u32 track) { return track < 8 || track == 11 || track >= 14; }
 u32 asked[kSlots];
 void ask(u32 k) { ++asked[k]; slots[k].coming = true; }
 void stopGui(u32 k) { ++stops; slots[k].active = false; }
@@ -320,7 +322,7 @@ void gui()
     Slot& s = slots[0];
     const auto forget = [&] { std::memset(asked, 0, sizeof asked), s.away = false; };
     // Any pattern of any track keeps it, but not one past a track's count.
-    for (u32 at : {0u, 7u, 11u, 13u, 14u, 15u})
+    for (u32 at : {0u, 7u, 11u, 14u, 15u})
         for (u32 pattern : {0u, 5u, 15u}) {
             s.pool = at < 14 ? contract::Engines : contract::Effects;
             const u32 other = at < 14 ? 15 : 0;  // the same number there is another kind's
@@ -336,6 +338,10 @@ void gui()
             engine(at, 0) = engine(other, 0) = 0;
         }
     s.pool = contract::Engines;
+    // The other aux tracks hold no machine number: one there by chance keeps nothing.
+    for (u32 at : {8u, 9u, 10u, 12u, 13u}) engine(at, 0) = 200;
+    forget(), run(3 * kMs), CHECK(!wants.wanted[0]);
+    for (u32 at : {8u, 9u, 10u, 12u, 13u}) engine(at, 0) = 0;
     // On its way: held while stock's worker or the project's load goes on, and kRest after.
     forget(), s.coming = true, worker = 1, run(5 * kMs), CHECK(wants.wanted[0]);
     worker = 0, loading_project = 1, run(5 * kMs), CHECK(wants.wanted[0]);
