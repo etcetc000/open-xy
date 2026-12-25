@@ -63,6 +63,7 @@ def service_users(machines):
             any(e.drumline_page is not None for e in extensions_of(machines)),
             'Sample Studio needs a sample-family machine in the build (the samples service)')
     checkpoint = any('checkpoint' in e.actions for e in extensions_of(machines))
+    inputs = (*extensions_of(machines), *getattr(machines, 'loaded_extensions', ()))
     control = is_loader_base(machines) or any(track_control(m) or 'hidePages' in m.definition for m in machines)
     return (users + (['checkpoint'] if checkpoint else []) +
             (['checkpointControl'] if checkpoint and control else []) + ['trackControl' for m in machines if track_control(m)] +
@@ -70,9 +71,9 @@ def service_users(machines):
             ['controlNotes' for m in machines if track_control(m).get('inputNotes')] +
             ['hidePages' for m in machines if 'hidePages' in m.definition] +
             ['padMix' for m in machines if pad_mix(m)] +
-            (['motion'] if any(e.motion for e in extensions_of(machines)) else []) +
-            (['inputMonitor'] if any('monitor_input' in e.actions for e in extensions_of(machines)) else []) +
-            (['live_input'] if any(e.live_input for e in extensions_of(machines)) else []) +
+            (['motion'] if any(e.motion for e in inputs) else []) +
+            (['inputMonitor'] if any('monitor_input' in e.actions for e in inputs) else []) +
+            (['live_input'] if any(e.live_input for e in inputs) else []) +
             ['synthShift' for m in machines if m.kind == 'synth' and synth_shift(m.definition)] +
             ['playedPad' for m in machines if m.kind == 'drum' and played_pad(m)] +
             ['trackStage' for m in machines if track_stage.track_stage(m) is not None] +

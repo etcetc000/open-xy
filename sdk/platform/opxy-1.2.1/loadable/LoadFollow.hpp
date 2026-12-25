@@ -94,6 +94,7 @@ void followAudio()
         emit(at);
     }
     giveSavedStates();
+    sdk_input_monitor_startup(); // the saved choice of an extension that monitors the input
     noteExtensions();
     emit(put(0, "gui heap used=", heapUsed()));
     writeStatus();

@@ -103,7 +103,7 @@ processor; both depend on the base's memory layout, [budgets](loadable.md#heap-b
 and each module's `counted` and `counted_gui` bytes: the audio memory and the page its manifest
 declares (`memory.audio`, `memory.gui`). Modules load in slot order until the next would cross either budget; it and
 every later module are refused with reason 28 (`heap-budget`), and `over` names the heap (`audio` or `gui`).
-An extension whose claim or exclusive action an earlier one has is refused with
+An extension whose claim, exclusive action or live input an earlier one has is refused with
 reason 29, and `why` is `conflict:<id>` with that one's ID. One whose capability
 would change stock code that is not what the base expects is refused with reason
 30 (`stock-code-differs`).
@@ -174,7 +174,7 @@ whether a module fits at startup.
 
 The format version describes how to parse the file. The `sdk` field records
 source tooling information. `imports` describes the binary interface the file
-calls. The base exports `{"open-xy":"0.5"}` and accepts an exact match. A package of
+calls. The base exports `{"open-xy":"0.6"}` and accepts an exact match. A package of
 another version is refused as `needs a newer Open-XY` or `for another Open-XY`; build
 it again for this one. A
 change to an export, a callback signature or a passed layout bumps `0.x`.

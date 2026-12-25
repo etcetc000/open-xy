@@ -178,12 +178,12 @@ def link_file(directory, tools, m, parts, exports_elf, exports, metadata=None):
         directory, tools, execute, m, parts[key], address, room[key], exports, exports_elf,
         gui_objects=parts.get('GUI', ()), gui_room=room.get('GUI', 0), numbers=numbers,
         l2=None if m.kind == 'extension' else l2_part(directory, tools, m, parts[key]), metadata=metadata)
-    if m.kind == 'extension':  # no audio entry
-        return data, summary
     elf = directory / f'{m.id}.loadable.{address:x}.elf'
     symbols = elf32(read(elf))[1]
-    summary['audio_stack_bytes'] = audio_stack_bounds(execute([tools['objdump'], '-h', '-dr', elf]), image, address,
-                                                      symbols, [m], native_entries([m], symbols))[m.id]
+    stack = audio_stack_bounds(execute([tools['objdump'], '-h', '-dr', elf]), image, address, symbols, [m],
+                               native_entries([m], symbols))
+    if m.id in stack:  # not an extension without audio code
+        summary['audio_stack_bytes'] = stack[m.id]
     return data, summary
 
 

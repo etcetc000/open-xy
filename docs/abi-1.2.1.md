@@ -245,7 +245,7 @@ so the same objects link for every layout. `tests/test_full_memory.py` compares 
 ## Live input
 
 The `live_input` service is enabled for a collection with a selected
-[live input processor](extensions.md#live-input-processor). The stock Aux 5
+[live input processor](extensions.md#live-input-processor), and for one with the startup loader. The stock Aux 5
 mixer at `8d50fdc0` checks monitoring and the microphone feedback guard
 before producing interleaved Q31 scratch at `11903600`. The input gain has
 nine bits of headroom (`8d50fe12`), so the processor receives much smaller
@@ -488,10 +488,10 @@ The stock frame reads routing values into this private presenter; no routing
 setter is called. Releasing Shift hides it, and reopening restarts the native
 animation. No additional artwork is installed.
 Shift + M1 also opens the stock Off/Auto selector through the shared menu hook.
-GUI startup reads bounded, versioned `user/<extension-id>.cfg`; an actual mode change
+GUI startup, or the loader once it activates the owner, reads bounded, versioned `user/<extension-id>.cfg`; an actual mode change
 writes it, and failed saves retain the previous mode. Motion callbacks perform
 no file I/O; the GUI presenter uses the stock SVG loader. These controls and the audio hook are selected
-only for a collection with a `monitor_input` action owner.
+only for a collection with a `monitor_input` action owner or the startup loader.
 
 The eight hooks replace the controller-update call at `0x8c0baaf0`, queued key
 dispatch at `0x8c0b6184` (a site shared with [players' Shift buttons](#players-shift-buttons)), normalized live onset/release at `0x8d594376` and

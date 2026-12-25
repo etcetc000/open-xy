@@ -1405,10 +1405,6 @@ export async function openKit(kit) {
       (primary[0].requiresService ? alternatives.length === 1 && hasAccessor(alternatives[0]) :
         alternatives.length === 0), 'Missing extension accessor: ' + id);
     const extension = extensions.find(e => e.id === id);
-    if (extension.live_input) {
-      check(['reset', 'process', 'controls', 'prepare'].every(callback => primary[0].symbols.some(s => s.section && s.binding === 1 &&
-        s.name === 'sdk_live_input_' + callback)), 'Missing live input accessors: ' + id);
-    }
     if (processorOf(extension)) {
       const has = suffix => primary[0].symbols.some(s => s.section && s.binding===1 && s.name==='sdk_extension_'+id+'_'+suffix);
       check((has('processor') && has('panel')) || has('filter'), 'Missing master processor accessors: '+id);
@@ -2350,7 +2346,8 @@ export const LOADER_BASE_USERS = ['loadable', 'trackControl', 'auxTrack', 'contr
   'audioTransport', 'trackStage',
   'drum', 'padMix', 'playedPad', 'kitControls', 'ampEnvelope', 'trackEnvelope', 'kitTonePitch',
   'sample',
-  'player', 'trackInstrument', 'lifecycle', 'projectState'];
+  'player', 'trackInstrument', 'lifecycle', 'projectState',
+  'motion', 'inputMonitor', 'live_input'];
 
 // Every selectable machine in a kit: compiled-in machines followed by loadable packages.
 export function allMachines(kit) {

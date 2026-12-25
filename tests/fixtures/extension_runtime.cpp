@@ -67,9 +67,9 @@ const ActionScope action_scopes[] = {ActionScope::claimed_control, ActionScope::
 const __UINT64_TYPE__ claim_chords[] = {0, 0};
 const ExtensionRegistry tables = {claim_keys, 2, action_claims, 3, claim_chords, action_scopes};
 ExtensionRecord collection[] = {
-    {extension_kind, "observer", 0, 0, 0, &first, &reader_motion, 0},
-    {extension_kind, "writer", 1u, action_edit_notes | action_notify, 1u, &second, nullptr, 0},
-    {extension_kind, "motion_writer", 0, action_monitor_input, 0, &motion_owner_hooks, &writer_motion, 0}};
+    {extension_kind, "observer", 0, 0, 0, &first, &reader_motion, 0, nullptr},
+    {extension_kind, "writer", 1u, action_edit_notes | action_notify, 1u, &second, nullptr, 0, nullptr},
+    {extension_kind, "motion_writer", 0, action_monitor_input, 0, &motion_owner_hooks, &writer_motion, 0, nullptr}};
 const ExtensionRecord* const listed[] = {&collection[0], &collection[1], &collection[2]};
 }
 namespace opxy { namespace platform {
@@ -108,9 +108,41 @@ void loaded_note(const extensions::Context&, const extensions::LiveNote&) {
 void loaded_control(const extensions::Context& context, const extensions::Control&, const extensions::Actions& actions) {
     result = actions.insert_notes(context, 0, &good, 1);
 }
+void reset_input() {}
+void process_input(i32*) {}
+// The live input processor and the input monitor of files: one of each, and only once its file is active.
+int loaded_input() {
+    const extensions::Hooks hooks;
+    const LiveInput live = {nullptr, reset_input, nullptr, process_input}, broken = {nullptr, reset_input, nullptr, nullptr};
+    static const char* const choices[] = {"off", "auto"};
+    static const extensions::InputMonitorText text = {"tilt", {choices[0], choices[1]}, "idle", "live", "failed"};
+    const extensions::MotionHooks motion = {write_motion, &text};
+    collection[2].actions = 0; collection[2].motion = nullptr;  // no built-in input monitor
+    initialized = false; live_input_processor = nullptr;
+    for (Row& row : rows) row = {};
+    const char* other;
+    ExtensionRecord tuner = {extension_kind, "tuner", 0, 0, 0, &hooks, nullptr, 0, &live};
+    ExtensionRecord tilt = {extension_kind, "tilt", 0, action_monitor_input, 0, &hooks, &motion, 0, nullptr};
+    CHECK(!extensions_live_input() && !extensions_monitor_owner());
+    CHECK(sdkExtensionsHold(3, &tuner, &other) && sdkExtensionsHold(4, &tilt, &other));
+    CHECK(!extensions_live_input() && !extensions_monitor_owner() && !extensions_monitor_text());
+    ExtensionRecord late = {extension_kind, "late", 0, 0, 0, &hooks, nullptr, 0, &live};
+    CHECK(!sdkExtensionsHold(5, &late, &other) && same_text(other, "tuner"));
+    late.live = &broken; CHECK(!sdkExtensionsHold(5, &late, &other) && !other);
+    // A refused file leaves nothing behind, and its place goes to the next.
+    sdkExtensionsRelease(3); late.live = &live;
+    CHECK(!extensions_live_input() && sdkExtensionsHold(5, &late, &other));
+    sdkExtensionsActivate(5); CHECK(extensions_live_input() == &live);
+    const u32 calls = motion_callbacks;
+    extensions_motion(); CHECK(motion_callbacks == calls);
+    sdkExtensionsActivate(4);
+    CHECK(same_text(extensions_monitor_owner(), "tilt") && extensions_monitor_text() == &text);
+    extensions_motion(); CHECK(motion_callbacks == calls + 1);
+    return 0;
+}
 int loaded_rows() {
     const extensions::Hooks hooks = extensions::Hooks().with_recordable_note_on(loaded_note).with_queued_control(loaded_control);
-    ExtensionRecord loaded = {extension_kind, "loaded", 1u, action_edit_notes, 1u, &hooks, nullptr, 0};
+    ExtensionRecord loaded = {extension_kind, "loaded", 1u, action_edit_notes, 1u, &hooks, nullptr, 0, nullptr};
     const char* other;
     initialized = false;
     CHECK(sdkExtensionsBuiltIn() == 3);  // the built-in writer holds the second claim
@@ -121,7 +153,7 @@ int loaded_rows() {
     const u32 before = writes;
     control(50, true); CHECK(writes == before);
     // A row is given once, and the later of two that clash is refused, by name.
-    ExtensionRecord late = {extension_kind, "late", 1u, 0, 0, &hooks, nullptr, 0};
+    ExtensionRecord late = {extension_kind, "late", 1u, 0, 0, &hooks, nullptr, 0, nullptr};
     CHECK(!sdkExtensionsHold(3, &late, &other) && !other);
     CHECK(!sdkExtensionsHold(4, &late, &other) && same_text(other, "loaded"));
     late.claims = 2u; CHECK(!sdkExtensionsHold(4, &late, &other) && same_text(other, "writer"));
@@ -216,5 +248,6 @@ int main() {
     collection[1].editClaims = 0; action_claims[1] = 1u;
     initialized = false; control(51, true); CHECK(writes == before + 1);
     action_claims[1] = 0;
-    return loaded_rows();
+    if (const int line = loaded_rows()) return line;
+    return loaded_input();
 }

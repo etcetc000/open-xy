@@ -6,6 +6,7 @@
 // has it as its part's entry (docs/loadable.md), so its layout is the same in every build.
 #pragma once
 #include <opxy/extension.hpp>
+#include <opxy/live_input.hpp>
 
 namespace opxy {
 namespace platform {
@@ -14,6 +15,15 @@ namespace platform {
 const u32 extension_kind = 5;
 /// The most extensions one start has, built in and loaded.
 const u32 extension_rows = 16;
+
+/// What a live input processor runs for each block of the external input.
+struct LiveInput {
+    const live_input::Controls* controls; ///< Its rows on the external audio page, or null.
+    void (*reset)();                      ///< The source changed or its input stopped.
+    void (*prepare)(
+        const live_input::Parameters&); ///< The rows' choices, or null without controls.
+    void (*process)(i32*);              ///< One block of interleaved stereo, in place.
+};
 
 /// One extension's subscriptions and permissions. Claims and actions are bits in
 /// profiles/extensions.json registry order; a null pointer is a part the extension lacks.
@@ -25,8 +35,9 @@ struct ExtensionRecord {
     u32 editClaims;                        ///< Claims that let it edit notes, 0 for any it holds.
     const extensions::Hooks* hooks;        ///< Event callbacks, never null.
     const extensions::MotionHooks* motion; ///< Motion subscription, or null.
-    u32 sites; ///< Groups of the base's changes to stock's code its file switches on
-               ///< (tooling/extensions.py SITES).
+    u32 sites;             ///< Groups of the base's changes to stock's code its file switches on
+                           ///< (tooling/extensions.py SITES).
+    const LiveInput* live; ///< Live input processor, or null.
 };
 } // namespace platform
 } // namespace opxy

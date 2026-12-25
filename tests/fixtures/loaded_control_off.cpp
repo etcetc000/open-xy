@@ -97,6 +97,7 @@ void giveSavedStates() {}      // for players
 void sdkExtensionsActivate(u32) {}
 void sdkExtensionsRelease(u32) {}
 void noteExtensions() {}
+void sdk_input_monitor_startup() {}
 void switchSites() {}
 bool showMachine(u32) { return true; }
 u32 heapUsed() { return 0; }

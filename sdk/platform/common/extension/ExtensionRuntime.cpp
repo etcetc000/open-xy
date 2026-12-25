@@ -42,6 +42,8 @@ struct Transaction {
 Transaction transaction;
 /// Tracks whether monitor requested applies during permission-checked extension events.
 bool monitor_requested;
+/// The active extension's live input processor: conflict() lets a start have one.
+const LiveInput* live_input_processor;
 #endif
 
 /// @brief Check the same text condition for permission-checked extension events.
@@ -81,7 +83,9 @@ u32 needed(const ExtensionRecord& record, u32 action, u32 any) {
 bool valid(const ExtensionRecord& record) {
     if (record.kind != extension_kind || !record.id || !*record.id || !record.hooks ||
         (record.claims & ~bits(registry->claim_count)) || (record.actions & ~bits(registry->action_count)) ||
-        (record.editClaims & ~record.claims) || (record.claims && !record.hooks->queued_control)) return false;
+        (record.editClaims & ~record.claims) || (record.claims && !record.hooks->queued_control) ||
+        (record.live && (!record.live->reset || !record.live->process ||
+                         !record.live->controls != !record.live->prepare))) return false;
     for (u32 a = 0; a < registry->action_count; ++a) {
         if (!(record.actions & (1u << a))) continue;
 #ifndef OPXY_PLAIN_EXTENSIONS
@@ -96,7 +100,7 @@ bool valid(const ExtensionRecord& record) {
     return true;
 }
 /// @brief Find the extension that already has something a new one can't share: an ID, a claim, or the one
-///     input monitor or checkpoint.
+///     input monitor, live input processor or checkpoint.
 /// @param record The new extension's record.
 /// @return The other's record, or null.
 const ExtensionRecord* conflict(const ExtensionRecord& record) {
@@ -104,6 +108,7 @@ const ExtensionRecord* conflict(const ExtensionRecord& record) {
         const ExtensionRecord* const other = rows[i].record;
         if (other && ((other->claims & record.claims) ||
                       (other->actions & record.actions & (action_monitor_input | action_checkpoint)) ||
+                      (other->live && record.live) ||
                       same_text(other->id, record.id))) return other;
     }
     return nullptr;
@@ -132,6 +137,9 @@ bool ready() {
             return false;
         }
         rows[row_count] = {record, true};
+#ifndef OPXY_PLAIN_EXTENSIONS
+        if (record->live) live_input_processor = record->live;
+#endif
     }
     active_count = built_in = count;
     return true;
@@ -294,6 +302,10 @@ const extensions::InputMonitorText* extensions_monitor_text() {
 /// @brief Check the extensions monitor available condition for permission-checked extension events.
 /// @return True when `monitor_owner() != nullptr`.
 bool extensions_monitor_available() { return monitor_owner() != nullptr; }
+
+/// @brief Find the live input processor, on either processor and from an audio block.
+/// @return Its callbacks, or null while no active extension has one.
+const LiveInput* extensions_live_input() { return ready() ? live_input_processor : nullptr; }
 #endif
 
 /// @brief Handle extensions sync during permission-checked extension events.
@@ -487,6 +499,9 @@ bool sdkExtensionsHold(u32 row, const ExtensionRecord* record, const char** othe
 void sdkExtensionsActivate(u32 row) {
     // Its record has been in place since before both processors agreed: the flag alone starts its events.
     rows[row].active = true;
+#ifndef OPXY_PLAIN_EXTENSIONS
+    if (rows[row].record->live) live_input_processor = rows[row].record->live;
+#endif
     ++active_count;
 }
 void sdkExtensionsRelease(u32 row) {

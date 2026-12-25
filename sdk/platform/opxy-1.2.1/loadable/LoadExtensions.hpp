@@ -32,7 +32,13 @@ static u32 holdExtension(u32 row, const char* id, u32 at, u32 first, u32 end,
         reinterpret_cast<const ExtensionRecord*>(static_cast<__UINTPTR_TYPE__>(at));
     if (!inside(record, sizeof *record) || record->kind != extension_kind ||
         !inside(record->hooks, sizeof *record->hooks) ||
-        (record->motion && !inside(record->motion, sizeof *record->motion))) {
+        (record->motion &&
+         (!inside(record->motion, sizeof *record->motion) ||
+          (record->motion->monitor_text &&
+           !inside(record->motion->monitor_text, sizeof *record->motion->monitor_text)))) ||
+        (record->live && (!inside(record->live, sizeof *record->live) ||
+                          (record->live->controls &&
+                           !inside(record->live->controls, sizeof *record->live->controls))))) {
         return 13;
     }
     const u32 name = static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(record->id));

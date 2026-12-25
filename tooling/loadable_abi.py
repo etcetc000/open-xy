@@ -42,7 +42,8 @@ MACHINE_RECORDS = {
 }
 # What an extension's part holds: its ExtensionRecord, its subscriptions and what each callback is given.
 EXTENSION_RECORDS = {
-    'sdk/platform/common/extension/ExtensionRecord.hpp': ('ExtensionRecord',),
+    'sdk/platform/common/extension/ExtensionRecord.hpp': ('LiveInput', 'ExtensionRecord'),
+    PUBLIC + 'extension/LiveInput.hpp': ('Row', 'Performance', 'Controls', 'Parameters'),
     PUBLIC + 'extension/Extension.hpp': ('RecordingContext', 'Context', 'LiveNote', 'NoteOff', 'Tick', 'Note', 'Control', 'Actions',
                                          'InputActivity', 'Hooks', 'Motion', 'InputMonitor', 'MotionActions', 'InputMonitorText',
                                          'MotionHooks'),

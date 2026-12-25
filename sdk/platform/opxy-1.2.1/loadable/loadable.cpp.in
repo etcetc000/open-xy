@@ -38,6 +38,7 @@
 #include "LoadContent.hpp"
 #include "LoadManifest.hpp"
 #include "LoadExtensions.hpp"
+#include "InputMonitor.hpp"
 #include "LoadSites.hpp"
 
 // This build's values (tooling/loadable/loader_source.py generate).

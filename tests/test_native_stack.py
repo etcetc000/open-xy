@@ -55,6 +55,20 @@ class AudioStack(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Recursive'):
             audio_stack_bounds(text, image(BASE + 0x100), BASE, SYMBOLS, MACHINE)
 
+    def test_a_loaded_extensions_audio_callbacks_are_bounded(self):
+        # Its record's live input processor: controls, reset, no prepare, process.
+        def file(live, last):
+            module = bytearray(0x100)
+            for at, value in ((32, live), (0x44, BASE + 0x100), (0x4c, BASE + 0x102)):
+                module[at:at + 4] = value.to_bytes(4, 'little')
+            text = disassembly([('reset', ['RTS;']), ('process', ['LINK 0x20;', last, 'UNLINK;', 'RTS;'])])
+            return audio_stack_bounds(text, module, BASE, {'sdk_extension_e_record': dict(value=BASE, size=36)},
+                                      [SimpleNamespace(id='e', kind='extension', prefix='sdk_extension_e')])
+        self.assertEqual(file(BASE + 0x40, 'NOP;'), {'e': 0x28})
+        self.assertEqual(file(0, 'NOP;'), {})
+        with self.assertRaisesRegex(ValueError, 'Recursive'):
+            file(BASE + 0x40, f'CALL 0x{BASE + 0x102:x} <process>;')
+
     def test_drum_render_uses_alternate_callback(self):
         # Stock's drum path calls +12; +8 only clears an unused output buffer.
         text = disassembly([('normal', ['RTS;']),

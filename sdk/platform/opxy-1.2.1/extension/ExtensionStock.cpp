@@ -11,7 +11,7 @@
 extern "C" {
 #ifndef OPXY_PLAIN_EXTENSIONS
 /// @brief Publish the external-input controls once per controller tick.
-void sdk_live_input_gui_tick() __asm__("sdk_live_input_gui_tick");
+void sdk_live_input_publish() __asm__("sdk_live_input_publish");
 #endif
 void sdk_extensions_controller_update(opxy::u32, opxy::u32) __asm__("sdk_extensions_controller_update");
 void sdk_extensions_key(const opxy::u32*) __asm__("sdk_extensions_key");
@@ -47,7 +47,7 @@ using Wide = __UINT64_TYPE__;
 // Only the normal live-input call establishes this scope. Sequencer playback
 // calls the broad dispatcher directly and cannot become a history event.
 /// Only the normal live-input call establishes this scope.
-struct LiveInput {
+struct LiveNoteOn {
     u32 track, /**< Stock track index for this operation. */
         pitch, /**< Note identifier passed through stock routing. */
         velocity, /**< Note-on intensity associated with this entry. */
@@ -55,7 +55,7 @@ struct LiveInput {
     bool active; /**< This instance currently owns the resource. */
 };
 /// State of the live input selected by the extension.
-LiveInput live_input;
+LiveNoteOn live_note_on;
 
 /// Stock copies the first eleven payload bytes.
 using PatternNote = notes::Note;
@@ -204,7 +204,7 @@ void sdk_extensions_controller_update(u32 controller, u32 elapsed) {
     extensions_sync();
 #else
     extensions_motion();
-    sdk_live_input_gui_tick();
+    sdk_live_input_publish();
 #endif
 }
 /// @brief Advance recording subscribers by the observed stock clock delta.
@@ -236,11 +236,11 @@ void sdk_extensions_live_note_on(u32 controller, u32 track, u32 note, u32 a3, u3
                         const void* event) {
     if (sdk_control_activity) sdk_control_activity(track, note, velocity, true);
     extensions_input_activity(track, note, velocity, true);
-    const LiveInput previous = live_input;
-    live_input = {track, note, velocity, flags, true};
+    const LiveNoteOn previous = live_note_on;
+    live_note_on = {track, note, velocity, flags, true};
     stock<void(u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,const void*)>(OPXY_STOCK(8d595738))
         (controller,track,note,a3,a4,velocity,a6,a7,low,high,flags,event);
-    live_input = previous;
+    live_note_on = previous;
 }
 /// @brief Record the note that passed stock admission.
 /// @param track Zero-based stock track index.
@@ -249,9 +249,9 @@ void sdk_extensions_note_accepted(u32 track, u32 note) {
     stock<void(u32,u32)>(OPXY_STOCK(8d5b7d54))(track, note);
     // This call follows stock's acceptance/capacity checks, immediately before
     // its record-arm gate. Apply its ordinary-recording gates without arming it.
-    if (live_input.active && live_input.track == track && live_input.pitch == note &&
-        (live_input.flags & 1) && !stock<u32()>(OPXY_STOCK(8d5b7e34))())
-        extensions_recordable_note_on(track, note, live_input.velocity);
+    if (live_note_on.active && live_note_on.track == track && live_note_on.pitch == note &&
+        (live_note_on.flags & 1) && !stock<u32()>(OPXY_STOCK(8d5b7e34))())
+        extensions_recordable_note_on(track, note, live_note_on.velocity);
 }
 /// @brief Deliver a release to subscribers for the selected instrument.
 /// @param controller Active controller borrowed from stock.

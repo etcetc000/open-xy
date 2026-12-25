@@ -272,8 +272,8 @@ class ExtensionPackages(unittest.TestCase):
         refused = lambda **changes: eligible.disqualified(dataclasses.replace(plain, **changes))
         for field in eligible.EXTENSION_REFUSED:
             self.assertIn(f'({field})', refused(**{field: True}))
-        for action in ('checkpoint', 'monitor_input'):
-            self.assertIn(f'{action} (actions)', refused(actions=(action,)))
+        self.assertIn('checkpoint (actions)', refused(actions=('checkpoint',)))
+        self.assertIsNone(refused(actions=('monitor_input',), motion=True, live_input=True, live_input_controls=True))
         self.assertIn('the release_floor capability (capabilities), which is part of the base',
                       refused(capabilities=('aux_brain', 'release_floor')))
         self.assertIn('19 characters', refused(id='a' * 20))
@@ -304,8 +304,8 @@ class ExtensionPackages(unittest.TestCase):
         self.assertEqual(xymod.HEADER.unpack_from(data)[-1], xymod.KINDS['extension'].code)
         placed = reference_loader.place_machine(data, AT, END, EXPORTS, 'probe', ())
         at = placed['entries'][0] - placed['at']
-        kind, _id, claims, actions, edits, hooks, motion, sites = struct.unpack_from('<8I', placed['image'], at)
-        self.assertEqual((kind, claims, actions, edits, motion, sites), (5, *extensions.record_masks(probe), 0, 0))
+        kind, _id, claims, actions, edits, hooks, motion, sites, live = struct.unpack_from('<9I', placed['image'], at)
+        self.assertEqual((kind, claims, actions, edits, motion, sites, live), (5, *extensions.record_masks(probe), 0, 0, 0))
         self.assertTrue(placed['at'] <= hooks < placed['at'] + len(placed['image']))
         # A file whose record is another extension's, or no extension's, is refused.
         parts = container.unpack(data)
@@ -317,6 +317,37 @@ class ExtensionPackages(unittest.TestCase):
             with self.assertRaises(xymod.Refused) as caught:
                 reference_loader.place_machine(broken, AT, END, EXPORTS, 'probe', ())
             self.assertEqual(caught.exception.reason, 13)
+
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_a_live_input_file_carries_its_processor(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / 'monitor'
+            root.mkdir()
+            (root / 'extension.json').write_text(json.dumps({'id': 'monitor', 'name': 'Monitor', 'description': 'Text', 'claims': [],
+                                                             'actions': ['monitor_input'], 'motion': True, 'live_input': True}),
+                                                 encoding='utf-8')
+            (root / 'extension.cpp').write_text('''#include <opxy/extension.hpp>
+namespace opxy { namespace extensions { namespace monitor {
+u32 blocks;
+void reset_input() { blocks = 0; }
+void process_input(i32* stereo) { stereo[0] = static_cast<i32>(++blocks); }
+void motion(const Motion& m, const InputMonitor&, const MotionActions& actions) { actions.monitor_input(m.valid); }
+extern constexpr Hooks hooks = Hooks();
+extern constexpr MotionHooks motion_hooks = {motion, nullptr};
+}}}
+''', encoding='utf-8')
+            out = Path(temporary) / 'out'
+            index = native.package_machines(out, *resolve_toolchain(compiler=blackfin_compiler().parents[1]),
+                                            [extensions.extension_at(root)])
+            data = (out / 'monitor.xymod').read_bytes()
+        self.assertLessEqual({'service.motion_runtime', 'service.input_monitor', 'service.live_input'}, set(index['packages'][0]['needs']))
+        placed = reference_loader.place_machine(data, AT, END, EXPORTS, 'monitor', ())
+        inside = lambda address: placed['at'] <= address < placed['at'] + len(placed['image'])
+        *_rest, motion, _sites, live = struct.unpack_from('<9I', placed['image'], placed['entries'][0] - placed['at'])
+        self.assertTrue(inside(motion) and inside(live))
+        controls, reset, prepare, process = struct.unpack_from('<4I', placed['image'], live - placed['at'])
+        self.assertEqual((controls, prepare), (0, 0))
+        self.assertTrue(inside(reset) and inside(process))
 
     def test_a_settings_extension_the_loader_can_switch_on(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -330,7 +361,7 @@ class ExtensionPackages(unittest.TestCase):
             self.assertEqual(packing.needs(longer, {'requests': []}), ['service.extensions', 'service.site_switch'])
             source = extensions.generate_extension(Path(temporary), longer).read_text(encoding='utf-8')
         self.assertNotIn('extension.cpp', source)
-        self.assertIn('0x0u, 0x0u, 0x0u, &subscribed_hooks, nullptr, 0x2u};', source)
+        self.assertIn('0x0u, 0x0u, 0x0u, &subscribed_hooks, nullptr, 0x2u, nullptr};', source)
         base = native.active_services(native.config(), native.service_users(native.Collection([], (), {native.LOADABLE_BASE: True})))
         self.assertIn('site_switch', base)
         self.assertFalse(base & {'aux_brain', 'long_samples'})  # their sites keep stock's bytes

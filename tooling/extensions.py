@@ -552,15 +552,6 @@ def generate_collection(folder, extensions, control=False, samples=False, *, inp
     claim_bit = {name: 1 << i for i, name in enumerate(claims)}
     table = lambda values: ', '.join(values) or '0'
     lines = ['#include "ExtensionRuntime.hpp"']
-    if input_features:
-        tick = 'sdk_live_input_gui_tick'
-        publish = 'sdk_live_input_publish'
-        lines.append(f'extern "C" void {tick}() __asm__("{tick}");')
-        if any(e.live_input_controls for e in extensions):
-            lines += [f'extern "C" void {publish}() __asm__("{publish}");',
-                      f'void {tick}() {{ {publish}(); }}']
-        else:
-            lines.append(f'void {tick}() {{}}')
     checkpoint = any('checkpoint' in e.actions for e in extensions)
     if checkpoint:
         lines += ['#include "Checkpoint.hpp"']
@@ -628,35 +619,30 @@ def generate_extension(folder, extension):
     if extension.motion:
         motion = ('namespace { constexpr bool has_motion(const opxy::extensions::MotionHooks& hooks) { return hooks.motion != nullptr; } }\n'
                   f'static_assert(has_motion({namespace}::motion_hooks), "Motion subscription requires a callback");\n')
+    live = ''
+    if extension.live_input:
+        controls = f'&{namespace}::input_controls' if extension.live_input_controls else 'nullptr'
+        prepare = (f'[](const opxy::live_input::Parameters& parameters) {{ {namespace}::prepare_input(parameters); }}'
+                   if extension.live_input_controls else 'nullptr')
+        if extension.live_input_controls:
+            live = (f'static_assert(opxy::live_input::valid_controls({namespace}::input_controls), '
+                    '"Live input controls exceed the choice or caption limits");\n')
+        live += ('namespace { constexpr opxy::platform::LiveInput live_input_processor = {'
+                 f'{controls}, []() {{ {namespace}::reset_input(); }}, {prepare}, '
+                 f'[](opxy::i32* stereo) {{ {namespace}::process_input(stereo); }}}}; }}\n')
     prefix = 'sdk_extension_' + extension.id
     record = 'extern "C" const opxy::platform::ExtensionRecord '
     fields = ', '.join(['opxy::platform::extension_kind', f'"{extension.id}"', *('0x%xu' % m for m in record_masks(extension)),
                         '&' + table, f'&{namespace}::motion_hooks' if extension.motion else 'nullptr',
-                        '0x%xu' % sum(1 << i for i, name in enumerate(SITES) if name in extension.capabilities)])
+                        '0x%xu' % sum(1 << i for i, name in enumerate(SITES) if name in extension.capabilities),
+                        '&live_input_processor' if extension.live_input else 'nullptr'])
     target.write_text('#include "' + source + '"\n#include "' +
-                      (ROOT / 'sdk/platform/common/extension/ExtensionRecord.hpp').as_posix() + '"\n' + extra + motion +
+                      (ROOT / 'sdk/platform/common/extension/ExtensionRecord.hpp').as_posix() + '"\n' + extra + motion + live +
                       f'{record}{prefix}_record __asm__("{prefix}_record");\n'
                       f'const opxy::platform::ExtensionRecord {prefix}_record = {{{fields}}};\n'
                       f'extern "C" const opxy::platform::ExtensionRecord* {prefix}_entry() __asm__("{prefix}_entry");\n'
                       f'const opxy::platform::ExtensionRecord* {prefix}_entry() {{ return &{prefix}_record; }}\n',
                       encoding='utf-8')
-    if extension.live_input:
-        namespace = 'opxy::extensions::' + extension.id
-        with target.open('a', encoding='utf-8') as out:
-            for callback, args, values in (('reset', '', ''), ('process', 'opxy::i32* stereo', 'stereo')):
-                entry = 'sdk_live_input_' + callback
-                out.write(f'extern "C" void {entry}({args}) __asm__("{entry}");\n'
-                          f'void {entry}({args}) {{ {namespace}::{callback}_input({values}); }}\n')
-            controls = f'&{namespace}::input_controls' if extension.live_input_controls else 'nullptr'
-            prepare = f'{namespace}::prepare_input(parameters);' if extension.live_input_controls else ''
-            out.write('#include <opxy/live_input.hpp>\n')
-            if extension.live_input_controls:
-                out.write(f'static_assert(opxy::live_input::valid_controls({namespace}::input_controls), '
-                          '"Live input controls exceed the choice or caption limits");\n')
-            out.write('extern "C" const opxy::live_input::Controls* sdk_live_input_controls() __asm__("sdk_live_input_controls");\n'
-                      'extern "C" void sdk_live_input_prepare(const opxy::live_input::Parameters&) __asm__("sdk_live_input_prepare");\n'
-                      f'const opxy::live_input::Controls* sdk_live_input_controls() {{ return {controls}; }}\n'
-                      f'void sdk_live_input_prepare(const opxy::live_input::Parameters& parameters) {{ {prepare} }}\n')
     if extension.master_processor is not None:
         legacy = 'master_filter' in document(extension.root/'extension.json')
         symbol = 'sdk_extension_' + extension.id + '_processor'
