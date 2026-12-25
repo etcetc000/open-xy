@@ -2838,8 +2838,10 @@ from stock calls on the GUI: the track's engine getter `8d58781c` (`LINK`, `CALL
 object), which the drum services already call, and stock's drum predicate
 `8d5b79f0` on that engine (1 for engine 3 or 4, else 0). The drums service
 hooks the predicate's entry (`extensions_drum_classify`) to alias an SDK kit
-to 4 first, so in a build with kits it answers for them; a build without that
-service has none. `8d587708` indexes the project at `[0x840a0524]` by track
+to 4 first. Both built-in and loaded kits mark their engine's low byte in
+`sdk_drum_possible` before publishing their rows. A zero byte skips the registry
+scan. A marked byte still requires an exact engine match and a ready kit, so a
+collision or removed row cannot turn another engine into a kit. `8d587708` indexes the project at `[0x840a0524]` by track
 (stride `0x53f44`) and checks its indices only with stock's assert
 `8c042f2c`: the publication calls it for tracks 0..7 only, on the GUI, where
 stock calls it too; note callbacks read only the published byte, and any other

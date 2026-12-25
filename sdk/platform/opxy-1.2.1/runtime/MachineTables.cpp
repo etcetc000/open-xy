@@ -70,6 +70,8 @@ u32 sdk_player_count = 0;
 const DrumMachine* sdk_drum_machines = nullptr;
 /// Valid SDK drum machine entries in the adjacent storage.
 u32 sdk_drum_machine_count = 0;
+/// Candidate engines for the stock drum predicate, marked before publishing the rows.
+u8 sdk_drum_possible[256]{};
 /// Reference to SDK drum model edits used by binding machine IDs to firmware layout slots.
 const DrumModelEdit* sdk_drum_model_edits = nullptr;
 /// Valid SDK drum model edit entries in the adjacent storage.
@@ -200,6 +202,8 @@ void sdk_machine_tables() {
     build(space, &MachineRecord::lfo, sdk_lfo_machines, sdk_lfo_machine_count);
     build(space, &MachineRecord::control, sdk_control_machines, sdk_control_machine_count);
     build(space, &MachineRecord::player, sdk_players, sdk_player_count);
+    for (u32 i = 0; i < sdk_machine_record_count; ++i)
+        if (const DrumMachine* kit = sdk_machine_records[i]->drum) sdk_drum_possible[kit->engine() & 255] = 1;
     build(space, &MachineRecord::drum, sdk_drum_machines, sdk_drum_machine_count);
     build(space, &MachineRecord::model_edit, sdk_drum_model_edits, sdk_drum_model_edit_count);
     build(space, &MachineRecord::kit, sdk_drum_kits, sdk_drum_kit_count);

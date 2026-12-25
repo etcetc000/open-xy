@@ -5,6 +5,8 @@
 - Fix a loud click, or noise for as long as it stayed selected, when stock's `lofi` was chosen on a send after some
   effects (`lint`, `lustre`): stock builds an effect over the old one's memory, and `lofi` played what was left there.
 
+- Skip the kit registry scan for unrelated engines when kits are installed.
+
 - Keep the shared voice render loop and eligible calls between packaged audio
   routines in [on-chip memory](docs/loadable.md#l2) during playback.
 

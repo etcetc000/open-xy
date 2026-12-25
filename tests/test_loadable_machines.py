@@ -295,6 +295,7 @@ namespace opxy { namespace platform { void barrier() {} } }
 TABLE(SampleMachine, sdk_sample_machines, sdk_sample_machine_count)
 TABLE(PlayerEntry, sdk_players, sdk_player_count)
 TABLE(DrumMachine, sdk_drum_machines, sdk_drum_machine_count)
+u8 sdk_drum_possible[256]{};
 TABLE(DrumModelEdit, sdk_drum_model_edits, sdk_drum_model_edit_count)
 TABLE(DrumKit, sdk_drum_kits, sdk_drum_kit_count)
 TABLE(DrumSendKit, sdk_drum_send_kits, sdk_drum_send_kit_count)
@@ -320,8 +321,10 @@ int main(int argc, char**) {
     MachineRecord m = {};
     m.controls = row<SynthControls>(1);
     m.kit = row<DrumKit>(2);
+    m.drum = row<DrumMachine>(7);
     m.stage = row<opxy::platform::track_stage::Stage>(3);
     addMachineRows(m);
+    for (u32 i = 0; i < 256; ++i) if (sdk_drum_possible[i] != (more && i == 7)) return 1;
     std::printf("%d %d\n", machineTableBytes(more) <= sizeof room, machineTableBytes(0) == 0);
 #define SHOW(name, count) show(#name, name, built_##name, count);
     SHOW(sdk_synth_controls, sdk_synth_control_count)
