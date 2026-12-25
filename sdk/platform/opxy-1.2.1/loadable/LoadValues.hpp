@@ -69,4 +69,13 @@
         }                                                                                          \
     }
 // NOLINTEND(bugprone-macro-parentheses)
+
+#include "LoadSites.hpp"
+namespace {
+/// The changes to stock's code an extension's file may switch on (LoadSites.hpp).
+const opxy::platform::contract::Site sites[1] = {};
+/// The groups of those that are on from when the file is placed, a bit each; the others wait until
+/// the extension runs.
+const opxy::u32 kSitesPlaced = 0;
+} // namespace
 #endif

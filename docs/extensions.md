@@ -415,8 +415,10 @@ A settings extension turns it on:
  "claims": [], "actions": [], "capabilities": ["aux_brain"]}
 ```
 
+It also loads [from a file](loadable.md#extensions), as `long_samples` does.
+
 Off, its three sites keep stock's bytes and its units (`aux_brain`, `aux_brain_hooks`)
-are not linked. The sites, and why each is where it is, are in
+are linked only in a build with the startup loader. The sites, and why each is where it is, are in
 [the firmware contract](abi-1.2.1.md#aux-brain). OS 1.2.1 only.
 
 ## Master processor

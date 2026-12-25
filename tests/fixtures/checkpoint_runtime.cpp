@@ -28,8 +28,8 @@ const extensions::Hooks owners = extensions::Hooks().with_queued_control(owner);
 const u32 keys[] = {50, 1}, permissions[] = {1, 0, 0, 2};
 const __UINT64_TYPE__ chords[] = {0, (1ull << 50) | (1ull << 53) | (1ull << 54)};
 const ExtensionRegistry known_registry = {keys, 2, permissions, 4, chords};
-const ExtensionRecord observer_record = {extension_kind, "observer", 1, action_notify, 0, &observers, nullptr};
-const ExtensionRecord owner_record = {extension_kind, "checkpoint", 2, action_checkpoint, 0, &owners, nullptr};
+const ExtensionRecord observer_record = {extension_kind, "observer", 1, action_notify, 0, &observers, nullptr, 0};
+const ExtensionRecord owner_record = {extension_kind, "checkpoint", 2, action_checkpoint, 0, &owners, nullptr, 0};
 const ExtensionRecord* const known_records[] = {&observer_record, &owner_record};
 Result backend(Command) { ++calls; return Result::success; }
 }

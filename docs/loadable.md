@@ -147,7 +147,8 @@ audio role failed, the reason in the audio role's answer: 1 `not installed`;
 2-4 and 12-16 `damaged file`; 5, 6 `for another Open-XY`; 7, 20, 21 `needs a newer
 Open-XY`; 8 `not for the OP-XY`; 9 `for another OS`; 10 `kind not supported`; 11 `wrong file
 name`; 17 `does not fit in memory`; 18 `engine number taken`; 19 `too many machines`;
-22 `turned off`; 23 `processors disagree`; 28 `over the memory budget`; 29 `blocked by <id>` (extensions only) (`tooling/loadable/xymod.py` `MESSAGES`).
+22 `turned off`; 23 `processors disagree`; 28 `over the memory budget`; 29 `blocked by <id>` and 30 `OS code differs`
+(extensions only) (`tooling/loadable/xymod.py` `MESSAGES`).
 
 **A machine turned off** (an `off` line) is the same: it takes a slot, is registered silent
 with its line's numbers and its companion row, and its file is never read. So a project
@@ -492,7 +493,17 @@ use, and its `hooks`. A build with the extension built in has the same record in
   stock's popup for two seconds after the start: `<id>: <message>`, or `<n> extensions off`.
 - **Crashes.** An exception inside its callback is blamed on it, also in the SDK's or stock's code the callback called.
 
-A file can't have capabilities, a master processor, a Drumline page, a Sample Studio editor, live input, motion or the
+- **Capabilities.** A file may ask for `aux_brain` and `long_samples` ([settings extensions](extensions.md#settings-extensions)
+  too, which have no code). Both only replace whole instructions of stock's code, seven in all. The base links what they
+  call and holds the fixed table of them ([`LoadSites.hpp`](../sdk/platform/opxy-1.2.1/loadable/LoadSites.hpp), from the
+  firmware profile), so a file names a capability and never an address or bytes. When its file is placed, every site of
+  the capability must hold stock's instruction or the base's own, else nothing is written and the file is refused (30).
+  `long_samples` is written then, on both processors, before stock opens the first project; `aux_brain` when the
+  extension becomes active, on the GUI processor alone. A refused file's sites get stock's instructions back. An image
+  with the capability built in already holds the base's bytes and keeps them. A build with the loader refuses a
+  [`hot_code`](cpu-capabilities.md#hot_code) plan that copies one of these sites, whose copy would keep stock's instruction.
+
+A file can't have other capabilities, a master processor, a Drumline page, a Sample Studio editor, live input, motion or the
 `checkpoint` and `monitor_input` actions yet: these are parts of the base (`eligible.EXTENSION_REFUSED`,
 `disqualified_extension`). Such an extension is built in, beside the files.
 

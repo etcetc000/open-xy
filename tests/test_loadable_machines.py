@@ -1,6 +1,7 @@
 """Packages of whole machines (tooling/loadable/, loadable.cpp.in): a machine's part whose entry is its
 MachineRecord, the numbers the device gives it, its rows in the shared tables and its entry in stock's lists."""
 import dataclasses
+import json
 import re
 import shutil
 import struct
@@ -15,7 +16,7 @@ import zlib
 from machine_fixtures import FOLDER, fixture
 from tooling import extensions, native, platform_files
 from tooling.language import PORTABLE_STD
-from tooling.loadable import budgets, container, eligible, part_link, reference_loader, verifier, xymod
+from tooling.loadable import budgets, container, eligible, packing, part_link, reference_loader, verifier, xymod
 from tooling.pipeline import resolve_toolchain
 import loadable_source
 from test_divide import blackfin_compiler
@@ -273,7 +274,8 @@ class ExtensionPackages(unittest.TestCase):
             self.assertIn(f'({field})', refused(**{field: True}))
         for action in ('checkpoint', 'monitor_input'):
             self.assertIn(f'{action} (actions)', refused(actions=(action,)))
-        self.assertIn('part of the base', refused(capabilities=('aux_brain',)))
+        self.assertIn('the release_floor capability (capabilities), which is part of the base',
+                      refused(capabilities=('aux_brain', 'release_floor')))
         self.assertIn('19 characters', refused(id='a' * 20))
 
     def test_a_loaded_extension_leaves_the_base(self):
@@ -302,8 +304,8 @@ class ExtensionPackages(unittest.TestCase):
         self.assertEqual(xymod.HEADER.unpack_from(data)[-1], xymod.KINDS['extension'].code)
         placed = reference_loader.place_machine(data, AT, END, EXPORTS, 'probe', ())
         at = placed['entries'][0] - placed['at']
-        kind, _id, claims, actions, edits, hooks, motion = struct.unpack_from('<7I', placed['image'], at)
-        self.assertEqual((kind, claims, actions, edits, motion), (5, *extensions.record_masks(probe), 0))
+        kind, _id, claims, actions, edits, hooks, motion, sites = struct.unpack_from('<8I', placed['image'], at)
+        self.assertEqual((kind, claims, actions, edits, motion, sites), (5, *extensions.record_masks(probe), 0, 0))
         self.assertTrue(placed['at'] <= hooks < placed['at'] + len(placed['image']))
         # A file whose record is another extension's, or no extension's, is refused.
         parts = container.unpack(data)
@@ -315,6 +317,23 @@ class ExtensionPackages(unittest.TestCase):
             with self.assertRaises(xymod.Refused) as caught:
                 reference_loader.place_machine(broken, AT, END, EXPORTS, 'probe', ())
             self.assertEqual(caught.exception.reason, 13)
+
+    def test_a_settings_extension_the_loader_can_switch_on(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / 'longer'
+            root.mkdir()
+            (root / 'extension.json').write_text(json.dumps({'id': 'longer', 'name': 'Longer', 'description': 'Text', 'claims': [],
+                                                             'actions': [], 'capabilities': ['long_samples']}), encoding='utf-8')
+            longer = extensions.extension_at(root)
+            self.assertIsNone(eligible.disqualified(longer))
+            # The base switches the capability on: its file needs no base that has it built in.
+            self.assertEqual(packing.needs(longer, {'requests': []}), ['service.extensions', 'service.site_switch'])
+            source = extensions.generate_extension(Path(temporary), longer).read_text(encoding='utf-8')
+        self.assertNotIn('extension.cpp', source)
+        self.assertIn('0x0u, 0x0u, 0x0u, &subscribed_hooks, nullptr, 0x2u};', source)
+        base = native.active_services(native.config(), native.service_users(native.Collection([], (), {native.LOADABLE_BASE: True})))
+        self.assertIn('site_switch', base)
+        self.assertFalse(base & {'aux_brain', 'long_samples'})  # their sites keep stock's bytes
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_the_start_names_the_one_left_out_or_how_many(self):

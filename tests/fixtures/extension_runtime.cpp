@@ -67,9 +67,9 @@ const ActionScope action_scopes[] = {ActionScope::claimed_control, ActionScope::
 const __UINT64_TYPE__ claim_chords[] = {0, 0};
 const ExtensionRegistry tables = {claim_keys, 2, action_claims, 3, claim_chords, action_scopes};
 ExtensionRecord collection[] = {
-    {extension_kind, "observer", 0, 0, 0, &first, &reader_motion},
-    {extension_kind, "writer", 1u, action_edit_notes | action_notify, 1u, &second, nullptr},
-    {extension_kind, "motion_writer", 0, action_monitor_input, 0, &motion_owner_hooks, &writer_motion}};
+    {extension_kind, "observer", 0, 0, 0, &first, &reader_motion, 0},
+    {extension_kind, "writer", 1u, action_edit_notes | action_notify, 1u, &second, nullptr, 0},
+    {extension_kind, "motion_writer", 0, action_monitor_input, 0, &motion_owner_hooks, &writer_motion, 0}};
 const ExtensionRecord* const listed[] = {&collection[0], &collection[1], &collection[2]};
 }
 namespace opxy { namespace platform {
@@ -110,7 +110,7 @@ void loaded_control(const extensions::Context& context, const extensions::Contro
 }
 int loaded_rows() {
     const extensions::Hooks hooks = extensions::Hooks().with_recordable_note_on(loaded_note).with_queued_control(loaded_control);
-    ExtensionRecord loaded = {extension_kind, "loaded", 1u, action_edit_notes, 1u, &hooks, nullptr};
+    ExtensionRecord loaded = {extension_kind, "loaded", 1u, action_edit_notes, 1u, &hooks, nullptr, 0};
     const char* other;
     initialized = false;
     CHECK(sdkExtensionsBuiltIn() == 3);  // the built-in writer holds the second claim
@@ -121,7 +121,7 @@ int loaded_rows() {
     const u32 before = writes;
     control(50, true); CHECK(writes == before);
     // A row is given once, and the later of two that clash is refused, by name.
-    ExtensionRecord late = {extension_kind, "late", 1u, 0, 0, &hooks, nullptr};
+    ExtensionRecord late = {extension_kind, "late", 1u, 0, 0, &hooks, nullptr, 0};
     CHECK(!sdkExtensionsHold(3, &late, &other) && !other);
     CHECK(!sdkExtensionsHold(4, &late, &other) && same_text(other, "loaded"));
     late.claims = 2u; CHECK(!sdkExtensionsHold(4, &late, &other) && same_text(other, "writer"));

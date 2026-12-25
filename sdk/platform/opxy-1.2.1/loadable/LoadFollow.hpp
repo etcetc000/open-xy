@@ -62,6 +62,10 @@ void followAudio()
             }
             if (s.extension) {
                 sdkExtensionsActivate(s.number);
+                s.running = true;
+                if (s.extension->sites) {
+                    switchSites();
+                }
                 shown = " active";
             }
         } else {
