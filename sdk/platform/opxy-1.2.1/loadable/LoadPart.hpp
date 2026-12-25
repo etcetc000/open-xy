@@ -53,7 +53,7 @@ const u32 kStandardMin = 4, kStandardMax = 4, kCritical = 1u << 16;
 /// The alignment of the manifest and of each section in the file, in bytes.
 const u32 kManifestLimit = 16384, kMaxSections = cont::kMaxSections, kAlign = 16;
 /// @var kOs
-/// The stock OS version a file must be made for.
+/// This base's stock OS version.
 /// @var kImport
 /// The name of the interface a file's parts import.
 const char kOs[] = OPXY_LOAD_OS, kImport[] = OPXY_LOAD_IMPORT;

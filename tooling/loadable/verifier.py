@@ -10,7 +10,7 @@ from .packing import preset_params
 from .part_link import SYNTHETIC_LINK_ADDRESS, synthetic_exports
 from .reference_loader import checked, marks_of, place, place_gui, place_machine
 from .xymod import (
-    DEVICE, DISPLAY_REASONS, HAS_GUI_PART, HEADER, IMPORT, OS, STANDARD, SYNTH, SYNTHETIC_NUMBERS, interface_reason
+    DEVICE, DISPLAY_REASONS, HAS_GUI_PART, HEADER, IMPORT, STANDARD, SYNTH, SYNTHETIC_NUMBERS, interface_reason
 )
 
 INDEX_SCHEMA = 'open-xy.catalog-packages'
@@ -92,7 +92,7 @@ def verify_package_index(directory, *, exports=None, address=None):
     index = json.loads((directory / 'index.json').read_text(encoding='utf-8'))
     require(index.get('schema') == INDEX_SCHEMA and index.get('schema_version') == 1,
             'Unsupported catalog packages index')
-    require(index.get('device') == DEVICE and index.get('os') == OS and
+    require(index.get('device') == DEVICE and
             index.get('format') == STANDARD and index.get('imports') == {IMPORT: index.get('interface')} and
             not interface_reason(index['interface']),
             'Catalog packages index header does not match this runtime')

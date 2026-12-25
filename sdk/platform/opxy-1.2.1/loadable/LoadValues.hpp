@@ -8,7 +8,7 @@
 #define OPXY_LOAD_SLOTS 2
 /// The folder of the contract's files.
 #define OPXY_LOAD_FOLDER "/loader"
-/// The stock OS version a file must be made for.
+/// This base's stock OS version.
 #define OPXY_LOAD_OS "1.2.1"
 /// The name of the interface a file's parts import.
 #define OPXY_LOAD_IMPORT "import"

@@ -163,6 +163,10 @@ class StartTests(unittest.TestCase):
                 self.assertTrue(start.startswith(f'whole {reason} '), start)
                 self.assertIn('held=0', start)
                 self.assertEqual(load, '')
+        for os, start in ((['1.2.1'], 'head 0 '), (['1.2.6', '1.2.1'], 'head 0 '), (['1.2.6'], 'whole 9 '), ([], 'whole 9 '),
+                          ('1.2.1', 'whole 9 '), (None, 'whole 9 ')):
+            with self.subTest(os=os):
+                self.assertTrue(self.run_files(package(os=os))[0].startswith(start))
         data = package()
         manifest = data.replace(b'service.loadable', b'service.someday!')
         self.assertIn('whole 21 ', self.run_files(sealed(manifest))[0])

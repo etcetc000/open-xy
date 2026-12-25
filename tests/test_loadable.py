@@ -100,8 +100,8 @@ class File(unittest.TestCase):
         data = packing.with_content(synthetic_file(), content)
         fields = container.unpack(data)
         m = fields['manifest']
-        self.assertEqual((m['id'], m['name'], m['kind'], m['device'], m['os'], m['imports'], fields['standard']),
-                         ('sift', 'Sift', 'synth', 'op-xy', ['1.2.1'], {'open-xy': f'{xymod.ABI_MAJOR}.{xymod.ABI_MINOR}'}, 4))
+        self.assertEqual((m['id'], m['name'], m['kind'], m['device'], 'os' in m, m['imports'], fields['standard']),
+                         ('sift', 'Sift', 'synth', 'op-xy', False, {'open-xy': f'{xymod.ABI_MAJOR}.{xymod.ABI_MINOR}'}, 4))
         self.assertEqual(m['content'], [{'path': 'display/sift.svg', 'bytes': 6}, {'path': 'presets/sift/a.json', 'bytes': 3}])
         self.assertEqual([t for t, *_ in fields['sections']], [b'DESC', b'REQS', b'AUDP', b'CONT'])
         sections = {t: (d, w) for t, d, w in fields['sections']}
@@ -136,6 +136,8 @@ class File(unittest.TestCase):
     def test_refusals(self):
         good = synthetic_file()
         self.assertEqual(refused(good), 0)
+        for os, reason in ((['1.2.1'], 0), (['1.2.6', '1.2.1'], 0), (['1.2.6'], 9), ([], 9), ('1.2.1', 9), (None, 9)):
+            self.assertEqual(refused(synthetic_file(os=os)), reason, os)
         bad_crc = bytearray(good)
         bad_crc[-1] ^= 1
         version = lambda major, minor: {'imports': {'open-xy': f'{major}.{minor}'}}
@@ -1930,7 +1932,7 @@ class StandalonePackaging(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
             (folder / 'sift.xymod').write_bytes(with_art)
-            index = dict(schema=verifier.INDEX_SCHEMA, schema_version=1, device=xymod.DEVICE, os=xymod.OS, format=xymod.STANDARD,
+            index = dict(schema=verifier.INDEX_SCHEMA, schema_version=1, device=xymod.DEVICE, format=xymod.STANDARD,
                          interface=info['interface'], imports={xymod.IMPORT: info['interface']},
                          packages=[dict(id='sift', file='sift.xymod', bytes=info['bytes'], sha256=info['sha256'],
                                         crc32=info['crc32'], format=xymod.STANDARD, interface=info['interface'],

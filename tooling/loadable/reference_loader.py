@@ -58,7 +58,7 @@ def manifest_reason(text, line_id, services=None, code=0):
         return 10, ''
     if m.get('device') != DEVICE:
         return 8, ''
-    if not isinstance(m.get('os'), list) or OS not in m['os']:
+    if 'os' in m and (not isinstance(m['os'], list) or OS not in m['os']):
         return 9, ''
     imports = m.get('imports')
     if not isinstance(imports, dict) or not all(isinstance(v, str) for v in imports.values()):
@@ -87,7 +87,7 @@ def checked(data, at, end, line_id, copy_room=True):
     """The checks both roles make on a file before placing anything (LoadFile.hpp
     place): the sections this runtime reads, by tag, the top of the room below the file's
     scratch copy at the area's top (`end`; with copy_room=False, as the audio role streams
-    the file, `end` itself), the stock-OS field, the name and the requests
+    the file, `end` itself), the name and the requests
     [(role, purpose, bytes, alignment)]. Raises Refused."""
     if len(data) < HEADER.size:
         raise Refused(2)

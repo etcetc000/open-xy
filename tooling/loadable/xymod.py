@@ -42,7 +42,7 @@ def head_kinds():
     return {**{kind.code: name for name, kind in KINDS.items()}, SYNTH | WHOLE: 'synth'}
 
 
-OS = '1.2.1'  # the one stock OS a file built here is for
+OS = '1.2.1'  # this base's stock OS; a file names one only if it depends on it
 IMPORT = 'open-xy'  # the one service table a part imports: the runtime interface (exports.json), "major.minor"
 # The package's head (format 4), 32 bytes: magic, format version,
 # head bytes, file bytes, CRC-32 (the whole file, this field read as 0), section count, flags,

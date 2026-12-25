@@ -11,6 +11,10 @@
   also in the status file (`needs-newer-open-xy`, before `interface-minor-differs`).
 - A `.xymod` names every address of the stock OS through the loader's interface, those in the chip's own memory too. The
   packer refuses a file whose code holds one as a number, and says where. Nothing in a machine's source changes.
+- The interface's version decides whether a `.xymod` loads, not the OS it was built for: a file names an OS only if it
+  depends on one. The format's document says
+  [what a mod may rely on](docs/loadable-standard.md#what-a-package-may-rely-on), so that one file can later serve a base on
+  another OS.
 
 - Keep loading machines after the OP-XY was switched off or restarted soon after two starts in a row. A start now counts
   as finished 3 seconds after its machines are in use, on each processor, not 30. One that hangs before that, on either

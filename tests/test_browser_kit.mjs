@@ -1911,7 +1911,7 @@ test('loader base links empty and built-in selections, installs nothing below co
   const pkgNexus = await makeXymod({id:'nexus', name:'Nexus', needs:['service.drum_locks', 'service.drums', 'service.step_pass', 'service.synth_shift']});
   const pkgGlobal = await makeXymod({id:'needsglobal', name:'NeedsGlobal', needs:['service.player_global']});
   kit.packages = {
-    schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', os: '1.2.1', format: 4, interface: '0.7',
+    schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', format: 4, interface: '0.7',
     imports: {'open-xy': '0.7'},
     packages: [pkgA.pkg, pkgB.pkg, pkgNew.pkg, pkgConductor.pkg, pkgNexus.pkg, pkgGlobal.pkg],
   };

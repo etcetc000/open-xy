@@ -541,7 +541,7 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
       capabilities: ['memory.voices'], exports: [],
     },
     packages: {
-      schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', os: '1.2.1', format: 4, interface: '0.7',
+      schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', format: 4, interface: '0.7',
       imports: {'open-xy': '0.7'},
       packages: [additive.pkg, nexus.pkg],
     },
@@ -686,7 +686,7 @@ test('loader bases hide experimental expanded memory and fall back to standard o
       capabilities: ['memory.voices'], exports: [],
     },
     packages: {
-      schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', os: '1.2.1', format: 4, interface: '0.7',
+      schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', format: 4, interface: '0.7',
       imports: {'open-xy': '0.7'}, packages: [],
     },
   };

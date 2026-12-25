@@ -1429,7 +1429,7 @@ export async function openKit(kit) {
     const index = kit.packages;
     check(index && typeof index === 'object' && !Array.isArray(index) &&
       index.schema === 'open-xy.catalog-packages' && index.schema_version === 1 &&
-      index.device === kit.loader.device && index.os === kit.loader.os &&
+      index.device === kit.loader.device &&
       Array.isArray(index.packages), 'Invalid loadable package index');
     const packageIds = new Set();
     for (const pkg of index.packages) {
@@ -3758,7 +3758,8 @@ export async function readXymod(bytes, {expectedId = null, expectedBytes = null,
   if (expectedId !== null) check(manifest.id === expectedId, `Module ID mismatch (${manifest.id} != ${expectedId})`);
   check(LOADABLE_KINDS.includes(manifest.kind), `${manifest.id}: unsupported module kind ${manifest.kind}`);
   check(manifest.device === 'op-xy', `${manifest.id}: module is not for op-xy`);
-  check(Array.isArray(manifest.os) && manifest.os.includes('1.2.1'), `${manifest.id}: module is not for OS 1.2.1`);
+  // Only a file that depends on one OS states `os`.
+  check(manifest.os === undefined || (Array.isArray(manifest.os) && manifest.os.includes('1.2.1')), `${manifest.id}: module is not for OS 1.2.1`);
   check(isPlainObject(manifest.imports) && Object.keys(manifest.imports).length === 1 &&
     typeof manifest.imports['open-xy'] === 'string' && /^\d{1,3}\.\d{1,3}$/.test(manifest.imports['open-xy']),
     `${manifest.id}: invalid module imports`);

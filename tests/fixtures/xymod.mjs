@@ -107,7 +107,7 @@ export async function makeXymod({
   const contEntries = Object.entries(contMap).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   const manifest = {
     schema: 'open-xy.module', schema_version: 1,
-    id, name, kind: 'synth', device: 'op-xy', os: ['1.2.1'],
+    id, name, kind: 'synth', device: 'op-xy',
     imports: {'open-xy': iface}, needs,
     own_page: Boolean(display),
     content: contEntries.map(([path, bytes]) => ({path, bytes: bytes.length})),
