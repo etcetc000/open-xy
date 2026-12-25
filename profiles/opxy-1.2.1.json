@@ -380,6 +380,9 @@
     "aux_brain": [
       "aux_brain"
     ],
+    "dev_tools": [
+      "dev_tools"
+    ],
     "load_governor": [
       "load_governor"
     ],
@@ -1507,6 +1510,16 @@
       "length": 4,
       "before": "ffe3c0fe",
       "symbol": "sdk_preset_type",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "The folder walk's call of itself: packs' names and presets without listing every file",
+      "address": "0x8c042a70",
+      "file_offset": "0x79cac",
+      "length": 12,
+      "before": "03c80018f3b0b8a0ffe35eff",
+      "symbol": "sdk_walk_folder_hook",
       "call": true
     },
     {
@@ -2973,14 +2986,16 @@
     },
     {
       "kind": "hook",
-      "name": "Late blocks: the audio task's wait for the next block boundary (the semaphore take 8c03e6f4), after each block",
+      "name": "The audio task's wait for the next block boundary (the semaphore take 8c03e6f4): overload relief (docs/abi-1.2.1.md#overload-relief)",
       "address": "0x8d4d247e",
       "file_offset": "0x1096da",
       "length": 8,
       "before": "00de038cf4e60000",
-      "symbol": "sdk_late_wait",
+      "symbol": "sdk_audio_wait",
       "call": true,
-      "service": "late_blocks"
+      "symbols": {
+        "late_blocks": "sdk_late_wait"
+      }
     },
     {
       "kind": "hook",
@@ -3058,6 +3073,17 @@
       "symbol": "sdk_aux_brain_cut_hook",
       "call": true,
       "service": "aux_brain"
+    },
+    {
+      "kind": "hook",
+      "name": "Developer tools: the USB MIDI command handler's call of the common dispatcher (8d5aeb58) for a type it does not switch on itself",
+      "address": "0x8d577530",
+      "file_offset": "0x1ae78c",
+      "length": 4,
+      "before": "01e314bb",
+      "symbol": "sdk_dev_tools_message",
+      "call": true,
+      "service": "dev_tools"
     },
     {
       "kind": "hook",
@@ -3262,6 +3288,53 @@
       "length": 1,
       "before": "01",
       "after": "00"
+    },
+    {
+      "kind": "hook",
+      "name": "Voice pool: the budget cut's recount (8d51cc4a), uninterrupted (docs/abi-1.2.1.md#voice-recount)",
+      "address": "0x8d51cf46",
+      "file_offset": "0x1541a2",
+      "length": 4,
+      "before": "ffe382fe",
+      "symbol": "sdk_voice_recount",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Voice pool: the note-on's recount (8d51cc4a), uninterrupted (docs/abi-1.2.1.md#voice-recount)",
+      "address": "0x8d51de08",
+      "file_offset": "0x155064",
+      "length": 4,
+      "before": "ffe321f7",
+      "symbol": "sdk_voice_recount",
+      "call": true
+    },
+    {
+      "kind": "limit",
+      "name": "Voice limiter, choosing the voices to cut (8d51ce6a): CC = R5 == R7 (stage 6, dying) becomes CC = R7 <= R5, so a voice that finished dying (stage 7, gate off, not freed yet) is passed over too, and the next block frees it (docs/abi-1.2.1.md)",
+      "address": "0x8d51ceac",
+      "file_offset": "0x154108",
+      "length": 2,
+      "before": "3d08",
+      "after": "2f09"
+    },
+    {
+      "kind": "limit",
+      "name": "Voice limiter, counting the voices over the budget (8d51cf3c): CC = R6 == R2 (stage 6, dying) becomes CC = R2 <= R6, so a voice that finished dying counts as gone (docs/abi-1.2.1.md)",
+      "address": "0x8d51d066",
+      "file_offset": "0x1542c2",
+      "length": 2,
+      "before": "1608",
+      "after": "3209"
+    },
+    {
+      "kind": "limit",
+      "name": "Voice limiter, the quiet-tail kill (8d51e3fc): CC = R1 == R5 (stage 6, dying) becomes CC = R5 <= R1, so it takes a voice that still sounds, not one that finished dying (docs/abi-1.2.1.md)",
+      "address": "0x8d51e442",
+      "file_offset": "0x15569e",
+      "length": 2,
+      "before": "2908",
+      "after": "0d09"
     },
     {
       "kind": "limit",
