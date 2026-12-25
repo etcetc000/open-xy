@@ -177,6 +177,10 @@ stay until restart so stock can hold their voice objects as it does for built-in
 - **Refuse.** A refused file, the heap refusing a block included (17, `does not fit in
   memory`), gives back every block its slot took.
 
+In full memory a loaded block is cut from the high end of the heap's largest free piece (`sdkPoolLoadedMalloc`), so what
+comes and goes doesn't split the room for samples. No reserve is kept for it. The cut is in stock's 32-byte units, since
+stock gets both pieces back and hands their room out again.
+
 ### Heap budgets
 
 The heap is stock's, shared with sample analysis, heap voices and the machines stock creates
