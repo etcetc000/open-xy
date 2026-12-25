@@ -1400,15 +1400,11 @@ export async function openKit(kit) {
     const primary = owned.filter(o => o.unlessService === undefined);
     const alternatives = owned.filter(o => o.unlessService !== undefined);
     const hasAccessor = o => o.symbols.some(s => s.section && s.binding === 1 &&
-      s.name === 'sdk_extension_' + id + '_hooks');
+      s.name === 'sdk_extension_' + id + '_entry');
     check(primary.length === 1 && hasAccessor(primary[0]) && alternatives.length <= 1 &&
       (primary[0].requiresService ? alternatives.length === 1 && hasAccessor(alternatives[0]) :
         alternatives.length === 0), 'Missing extension accessor: ' + id);
     const extension = extensions.find(e => e.id === id);
-    if (extension.motion) {
-      check(primary[0].symbols.some(s => s.section && s.binding === 1 &&
-        s.name === 'sdk_extension_' + id + '_motion'), 'Missing motion accessor: ' + id);
-    }
     if (extension.live_input) {
       check(['reset', 'process', 'controls', 'prepare'].every(callback => primary[0].symbols.some(s => s.section && s.binding === 1 &&
         s.name === 'sdk_live_input_' + callback)), 'Missing live input accessors: ' + id);
@@ -2545,7 +2541,7 @@ function placeObjects(kit, objects, definitions, extensions, services, limit, se
   // ones'): only an unselected extension's accessors and a service's entry points fall back.
   const aliases = new Map();
   for (const e of kit.extensions ?? []) if (!extensions.has(e.id) && e.linked !== false) {
-    for(const suffix of ['hooks', ...(e.motion ? ['motion'] : []), ...(processorOf(e) ? ['processor','panel','filter'].filter(suffix =>
+    for(const suffix of ['entry', ...(processorOf(e) ? ['processor','panel','filter'].filter(suffix =>
       kit.objects.some(o => o.extension===e.id && o.symbols.some(s => s.section && s.binding===1 && s.name==='sdk_extension_'+e.id+'_'+suffix))) : [])]) {
       const symbol = 'sdk_extension_' + e.id + '_' + suffix;
       check(!globals.has(symbol) && globals.has('kit_absent'), 'Invalid absent-extension accessor');

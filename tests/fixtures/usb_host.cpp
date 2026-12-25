@@ -135,11 +135,12 @@ const extensions::Hooks hooks_reverse = extensions::Hooks().with_input_activity(
 u32 claim_keys[] = {0}, action_claims[] = {0};
 const __UINT64_TYPE__ claim_chords[] = {{}};
 const ExtensionRegistry tables = {claim_keys, 0, action_claims, 0, claim_chords};
-ExtensionEntry collection[] = {{"usbtest", 0, 0, &hooks}};
+ExtensionRecord collection[] = {{extension_kind, "usbtest", 0, 0, 0, &hooks, nullptr}};
+const ExtensionRecord* const listed[] = {&collection[0]};
 }
 
 namespace opxy { namespace platform {
-const ExtensionEntry* extension_collection(u32& count) { count = 1; return collection; }
+const ExtensionRecord* const* extension_collection(u32& count) { count = 1; return listed; }
 const ExtensionRegistry& extension_registry() { return tables; }
 TrackPattern extension_pattern(u32) { return {0, 0, 0, false}; }
 RecordingContext extension_context(bool& playing) { playing = false; return {}; }
