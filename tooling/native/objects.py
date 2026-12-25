@@ -436,6 +436,8 @@ def audio_stack_bounds(disassembly, module, base, symbols, machines, native=None
             elif re.search(r'(?:CALL|JUMP) \(P\d\)', text):
                 if indirect:
                     callees |= {(target, False) for target in taken}
+            elif (m := _DIRECT.search(text)) and int(m.group(1), 16) in rom:  # a base's entry, outside a file's part
+                callees.add((int(m.group(1), 16), indirect))
             elif (m := _DIRECT.search(text)) and (target := owner(int(m.group(1), 16))) is not None:
                 if target != function or text.startswith('CALL'):
                     callees.add((target, indirect))
@@ -537,11 +539,12 @@ def check_module(directory, tools, profile, machines, profiling=True, runtime_me
                                    full_memory.place_for(profile)),
             'Unexpected startup label thunk')
     (directory / 'disassembly.txt').write_text(disassembly, encoding='utf-8')
-    # Every ROM float entry is in the module exactly when a machine declares romFloat, so each
-    # call of one counts its routine's stack.
+    # Every ROM float entry is in the module exactly when a machine declares romFloat or it is a loader base, so
+    # each call of one counts its routine's stack.
     rom = rom_float.stack_bytes(profile)
-    require(all((entry in symbols) == bool(rom_float.users(machines)) for entry in rom),
-            'Expected the ROM float entries exactly when a machine declares romFloat')
+    require(all((entry in symbols) == (rom_float.SERVICE in active_services(profile, service_users(machines)))
+                for entry in rom),
+            'Expected the ROM float entries exactly when a build uses the rom_float service')
     built = built_in(machines)
     stack = audio_stack_bounds(disassembly, module, low, symbols, built, native_entries(built, symbols),
                                {symbols[e]['value']: n for e, n in rom.items() if e in symbols})

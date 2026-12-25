@@ -4,8 +4,8 @@ import json
 import tempfile
 import threading
 from pathlib import Path
-from .. import (benchmark, contract, extensions, l2_escape, l2_hot, l2_loader, machine_modules, runtime, screen,
-                stock_content, track_stage)
+from .. import (benchmark, contract, extensions, l2_escape, l2_hot, l2_loader, machine_modules, rom_float, runtime,
+                screen, stock_content, track_stage)
 from ..adapters import aux_preset_files, preset_files, track_control
 from ..formats import elf32, require
 from ..loadable import container, eligible, packing, part_link, verifier, xymod
@@ -168,7 +168,7 @@ def l2_part(directory, tools, m, objects):
 def link_file(directory, tools, m, parts, exports_elf, exports, metadata=None):
     """The loaded machine's file from its parts (machine_parts), linked against part_link.write_exports_object's `exports`,
     so it holds nothing of a base: its bytes and summary, its audio entry's stack bound included (calls into the
-    base's routines are leaves)."""
+    base's routines are leaves, but for the ROM float entries, which count their routine's measured stack)."""
     from . import execute
     directory, address = Path(directory), part_link.SYNTHETIC_LINK_ADDRESS
     room = {part: part_link.room((read(directory / o) for o in objects), object_memory) for part, objects in parts.items()}
@@ -182,7 +182,9 @@ def link_file(directory, tools, m, parts, exports_elf, exports, metadata=None):
     elf = directory / f'{m.id}.loadable.{address:x}.elf'
     symbols = elf32(read(elf))[1]
     stack = audio_stack_bounds(execute([tools['objdump'], '-h', '-dr', elf]), image, address, symbols, [m],
-                               native_entries([m], symbols))
+                               native_entries([m], symbols),
+                               {exports[xymod.EXPORT_NAMES.index(entry)]: size
+                                for entry, size in rom_float.stack_bytes(config()).items()})
     if m.id in stack:  # not an extension without audio code
         summary['audio_stack_bytes'] = stack[m.id]
     return data, summary

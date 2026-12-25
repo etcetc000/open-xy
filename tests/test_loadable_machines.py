@@ -14,9 +14,10 @@ from unittest import mock
 import zlib
 
 from machine_fixtures import FOLDER, fixture
-from tooling import adapters, extensions, native, platform_files
+from tooling import adapters, extensions, native, platform_files, rom_float
 from tooling.language import PORTABLE_STD
 from tooling.loadable import budgets, container, eligible, packing, part_link, reference_loader, verifier, xymod
+from tooling.machines import machine_at
 from tooling.pipeline import resolve_toolchain
 import loadable_source
 from test_divide import blackfin_compiler
@@ -229,6 +230,69 @@ class EnabledKinds(unittest.TestCase):
         text = (xymod.ROOT / 'builder/core.mjs').read_text(encoding='utf-8')
         listed = text.split('export const LOADABLE_KINDS = [')[1].split(']')[0]
         self.assertEqual([kind.strip(" '") for kind in listed.split(',')], list(xymod.KINDS))
+
+
+@unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+class RomFloat(unittest.TestCase):
+    """Machines whose float maths run in the chip's boot ROM (romFloat): a file imports the base's entries."""
+
+    @staticmethod
+    def machines(root):
+        """The romFloat synth with float in its audio as well as on its screen, and a romFloat effect."""
+        for name in ('probefloat', 'probefx'):
+            shutil.copytree(FOLDER / name, root / name)
+        engine = root / 'probefloat/engine.cpp'
+        text = engine.read_text(encoding='utf-8').replace(
+            'parameters[0]);', 'static_cast<opxy::i32>(static_cast<float>(parameters[0]) * 0.5f));')
+        engine.write_text(text, encoding='utf-8')
+        effect = root / 'probefx/fx.cpp'
+        text = effect.read_text(encoding='utf-8')
+        assert text.count('drive = parameters[0],') == 1 and '* 0.5f' in engine.read_text(encoding='utf-8')
+        effect.write_text('#include <opxy/rom_float.hpp>\n' + text.replace(
+            'drive = parameters[0],', 'drive = static_cast<opxy::i32>(sinf(static_cast<float>(parameters[0]))),'),
+            encoding='utf-8')
+        for name, change in (('machine.json', dict(sdk='1.34')), ('definition.json', dict(resources=dict(romFloat=1)))):
+            path = root / 'probefx' / name
+            value = {**json.loads(path.read_text(encoding='utf-8')), **change}
+            value.pop('identity', None)  # SDK 1.5 on: each build gives the numbers
+            path.write_text(json.dumps(value), encoding='utf-8')
+        return [machine_at(root / name) for name in ('probefloat', 'probefx')]
+
+    def test_a_file_calls_the_entries_of_its_base(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            machines = self.machines(root)
+            self.assertEqual([native.package_refusal(m) for m in machines], [None, None])
+            native.package_machines(root / 'out', *resolve_toolchain(compiler=blackfin_compiler().parents[1]), machines)
+            files = {m.id: (root / f'out/{m.id}.xymod').read_bytes() for m in machines}
+        entries = {name: rom_float.entry(name) for name in rom_float.ROUTINES}
+        found = {(id, tag.decode()): set(EnabledKinds.imports(part)) for id, data in files.items()
+                 for tag, part, _word in container.unpack(data)['sections'] if tag in (b'AUDP', b'GUIP', b'MACH')}
+        self.assertEqual(set(found), {('probefloat', 'AUDP'), ('probefloat', 'GUIP'), ('probefx', 'MACH')})
+        self.assertLessEqual({entries['__mulsf3'], entries['__floatsisf']}, found['probefloat', 'AUDP'])
+        self.assertLessEqual({entries[name] for name in ('sinf', 'sqrtf', 'logf', 'log10f')}, found['probefloat', 'GUIP'])
+        self.assertIn(entries['sinf'], found['probefx', 'MACH'])
+        # The base alone knows where the ROM's routines are.
+        addresses = [int(r['address'], 16) for r in native.config()['boot_rom']['routines'].values()]
+        for id, data in files.items():
+            for address in addresses:
+                self.assertNotIn(struct.pack('<I', address), data, id)
+            # A base without the service refuses the file by name; every loader base offers it.
+            head = container.unpack(data)['manifest']
+            self.assertIn('service.rom_float', head['needs'])
+            services = native.active_services(native.config(), native.LOADER_BASE_USERS)
+            code = xymod.HEADER.unpack_from(data)[-1]
+            text = json.dumps(head).encode()
+            self.assertEqual(reference_loader.manifest_reason(text, id, services, code)[0], 0)
+            self.assertEqual(reference_loader.manifest_reason(text, id, services - {'rom_float'}, code),
+                             (21, 'service.rom_float'))
+        # The audio's on-chip copy is too far from the entries for a call: it goes through a veneer, at any base's address.
+        plan = container.section_bytes(files['probefloat'])[b'L2PL']
+        entry = xymod.EXPORT_NAMES.index(entries['__mulsf3'])
+        for shift in (0, 0x24680):
+            exports = [address + shift for address in EXPORTS]
+            halves = {half for _at, half in container.decode_l2pl(plan, AT, exports)['patches']}
+            self.assertLessEqual({exports[entry] >> 16, exports[entry] & 0xffff}, halves)
 
 
 class StartMarks(unittest.TestCase):

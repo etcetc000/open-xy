@@ -2,6 +2,10 @@
 
 ## 2.0 beta
 
+- Load machines that run their float maths in the chip's [boot ROM](docs/api.md#rom-float) (`romFloat`) from
+  [`.xymod` files](docs/loadable.md). The runtime interface is now 0.7, so files packaged for 0.6
+  need packaging again.
+
 - Load only the machines that a project uses. Each `.xymod` is registered at start and takes its memory when a project
   or a track names it: any number can be installed, and samples get the rest. A machine that finds no room says so and
   is tried again the next time it is asked for. A track keeps its old sound until the machine of a chosen preset is there.

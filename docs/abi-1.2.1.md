@@ -3635,9 +3635,10 @@ processor's boot ROM, not of stock's OS: the vendor's utility ROM at
 `boot_rom` record names each routine the SDK uses, its address, the vendor's
 name for it and the stack it takes. Every build checks the record
 ([`rom_float.py`](../tooling/rom_float.py) `check_profile`); a build with a
-declaring machine links the addresses from it natively, and a browser kit whose
-collection has one carries them for every selection (a selection without such
-a machine links the same bytes as without them).
+declaring machine, and every [loader base](loadable.md#a-machines-part), links the
+addresses from it natively, and a browser kit whose collection has one, or with a
+loader base, carries them for every selection (a selection that uses neither
+links the same bytes as without them).
 
 | Helper or function | ROM address | Vendor routine |
 | --- | --- | --- |
@@ -3678,7 +3679,9 @@ frame of its own: the routine returns straight to the machine and may use the
 caller's 12-byte argument area, as any GNU callee may. An object that defines one of these
 names itself is refused. Other machines' objects are not touched, their float
 operations link libgcc's members as before, and a build without a declaring
-machine links neither the unit nor any reference to the addresses.
+machine, other than a loader base, links neither the unit nor any reference to the
+addresses. A machine in its own file imports the entries from the base
+([interface](loadable.md#a-machines-part)), so no file holds a ROM address.
 
 **Calling convention.** Each routine takes its operands in R0 and R1 and
 returns R0, as the GNU helpers do. In the simulator, over 2000 to 3400 operands
