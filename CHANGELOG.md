@@ -5,6 +5,12 @@
 - Fix a loud click, or noise for as long as it stayed selected, when stock's `lofi` was chosen on a send after some
   effects (`lint`, `lustre`): stock builds an effect over the old one's memory, and `lofi` played what was left there.
 
+- Skip idle L2 retry scans and retry a shared synth adapter when the voice
+  blocking its placement ends.
+
+- Allow one large loaded synth to use the primary L2 arena when its shared
+  voice adapter would otherwise keep it in external memory.
+
 - Skip the kit registry scan for unrelated engines when kits are installed.
 
 - Keep the shared voice render loop and eligible calls between packaged audio
