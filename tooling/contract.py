@@ -288,7 +288,7 @@ def seed(state_data, numbers):
     added = dict(held)
     for id, given in sorted(numbers.items()):
         given = Numbers(*given)
-        if id in held or used & given.slots():
+        if id in held or used & given.slots() or len(added) >= MAX_HELD:
             continue
         added[id] = given
         used |= given.slots()
