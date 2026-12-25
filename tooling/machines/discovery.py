@@ -471,12 +471,12 @@ def read_collection(path=None, extra=(), extensions=()):
 COLLECTION_INPUTS = ('hot_code',)
 
 
-def collection(entries=None, layout=None):
+def collection(entries=None, layout=None, *, allow_empty=False):
     """Machines in firmware order, with their numbers in the layout: the order sets
     startup, catalog and link layout, never numbers. Entries come from read_collection."""
     from . import assign_numbers, check_kept_room, check_players_part
     entries = entries or []
-    require(any('path' in e or 'extension' in e for e in entries),
+    require(allow_empty or any('path' in e or 'extension' in e for e in entries),
             'Collection needs machines or extensions: pass --machine <folder>, --extension <folder>, '
             'or --collection local/catalog/collection.json after python sdk.py catalog fetch')
     machines = [machine_at(e['path']) for e in entries if 'path' in e]

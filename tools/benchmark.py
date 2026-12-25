@@ -257,8 +257,11 @@ def readout(decoded):
         metrics = item['metrics']
         suffix = ' (insufficient activity)' if item['insufficient_voice_activity'] else ''
         case = item['machine']
-        scope = ('track stage callback' if case.get('stage') else
-                 'whole voice' if case.get('kind', 'synth') == 'synth' else case['kind'] + ' callback')
+        kind = case.get('kind', 'synth')
+        scope = ('track stage callback' if case.get('stage') else 'whole voice' if kind == 'synth' else
+                 kind + ' callback')
+        if case.get('loaded'):
+            scope += ', loaded'
         metric = metrics[case.get('metric', 5)]
         value = metric['average_budget_percent']
         setting = case.get('setting')
@@ -317,12 +320,14 @@ def readout(decoded):
     return lines
 
 
-def results_of(decoded, package_identity):
+def results_of(decoded, package_identity, report=None):
     """results.json and the lines of results.md for decoded reports (tooling.benchmark.decode).
     The mixed workload's reports (tooling.benchmark.mix_results) are a section of their own,
     'mixes', present only when the build ran them; 'engines' keeps every other report as
-    before, so readers of earlier results read a build with them unchanged."""
-    from tooling.benchmark import mix_lines, mix_results
+    before, so readers of earlier results read a build with them unchanged. Given the
+    package's compile `report`, results.md says how each benchmarked machine was placed
+    (tooling.benchmark.placement_lines)."""
+    from tooling.benchmark import mix_lines, mix_results, placement_lines
     from tooling.benchmark import data_status
     engines = [item for item in decoded if item['machine'].get('kind') != 'mix']
     for item in engines:
@@ -337,6 +342,9 @@ def results_of(decoded, package_identity):
                                       'notes each at midpoint controls: no stock envelope, filter or mixing, so they '
                                       'compare a group with its members alone, not with whole-voice runs.')
     lines = readout(engines) + mix_lines(mixes)
+    placed = placement_lines(report or {})
+    if placed:
+        lines += ['', 'Placement:', *('- ' + line for line in placed)]
     lines += ['', 'Workload: ' + results['workload'] + '.', '', 'Normalization: ' + results['normalization'] + '.',
               '', *('- ' + item for item in results['limitations']), '',
               'Firmware SHA-256: `' + package_identity['firmware_sha256'] + '`']
@@ -522,7 +530,7 @@ def main(argv=None):
         (a.out / 'capture.json').write_text(json.dumps(record, indent=2), encoding='utf-8')
         (a.out / 'messages.txt').write_text('\n'.join((f['text'] for f in record['frames'])), encoding='utf-8')
     if expected is not None:
-        results, lines = results_of(decode(record, expected), package_identity)
+        results, lines = results_of(decode(record, expected), package_identity, report)
         (a.out / 'results.json').write_text(json.dumps(results, indent=2), encoding='utf-8')
         (a.out / 'results.md').write_text('\n'.join(lines) + '\n', encoding='utf-8')
         print('\n'.join(lines))

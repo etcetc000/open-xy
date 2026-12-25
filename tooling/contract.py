@@ -1,0 +1,329 @@
+"""The on-device contract between the loader and a manager: the files
+under /yaffs2/open-xy/ besides the packages, as the loader reads and writes them
+(LoadContract.hpp is the device's copy of these rules).
+
+    modules/<id>.xymod       packages (tooling/loadable/)
+    settings.json            enabled mods and options       written by a manager, never the loader
+    next-start.json          one-shot requests             written by a manager; consumed by the loader
+    state.json               held numbers, skipped mods    written by the loader (audio processor)
+    crash.json               the last crash                written by the loader at the start after it
+    logs/status-audio.json, logs/status-gui.json, logs/audio.log, logs/gui.log
+
+Every file the loader writes goes to `<name>.part` first, then is renamed over `<name>`
+(atomic on yaffs2); a leftover `.part` is deleted at start.
+"""
+import json
+import re
+
+from .formats import require
+
+FOLDER = 'open-xy'
+MODULES = 'modules'
+SETTINGS, NEXT_START, STATE, STATE_DAMAGED, CRASH = 'settings.json', 'next-start.json', 'state.json', \
+    'state.damaged.json', 'crash.json'
+LOGS = 'logs'
+PART = '.part'
+SCHEMAS = {SETTINGS: 'open-xy.settings', NEXT_START: 'open-xy.next-start', STATE: 'open-xy.state',
+           CRASH: 'open-xy.crash', 'status': 'open-xy.status', 'module': 'open-xy.module'}
+VERSION = 1  # every file's schema_version this loader writes; it reads 1 (there is no earlier one)
+CONTRACT = 1  # the contract version the base reports in its status
+JSON_BYTES = 32768  # the most of a settings, next-start or state file the loader reads
+TOKENS = 2048  # the most JSON values (keys included) one such file may hold
+ID = re.compile(r'[a-z][a-z0-9_]{0,14}')
+SALVAGED = re.compile(rb'"([a-z][a-z0-9_]{0,14})"\s*:\s*(\{[^{}]*\})')
+MAX_HELD = 256  # numbers state.json may hold, held mods
+MAX_ENABLED = 256
+MAX_SKIPPED = 32
+
+# Why a file reads as it does (status: settings / next_start / state).
+OK, MISSING, INVALID, TOO_NEW = 'ok', 'missing', 'invalid', 'too-new'
+
+
+def parse(data, name):
+    """(value, how) for a contract file's bytes (None: no file): `how` is OK, MISSING, INVALID
+    (not JSON, too big, not an object of this file's schema, or a version this loader does
+    not read) or TOO_NEW (a newer schema_version). Readers ignore keys they do not know."""
+    if data is None:
+        return None, MISSING
+    if len(data) > JSON_BYTES:
+        return None, INVALID
+    try:
+        value = json.loads(data.decode('utf-8'), parse_constant=refuse, object_pairs_hook=distinct)
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        return None, INVALID
+    if not isinstance(value, dict) or value.get('schema') != SCHEMAS[name] or \
+            type(value.get('schema_version')) is not int or count_values(value) > TOKENS or too_deep(value):
+        return None, INVALID
+    if value['schema_version'] > VERSION:
+        return value, TOO_NEW
+    if value['schema_version'] < VERSION:
+        return None, INVALID
+    return value, OK
+
+
+def refuse(constant):
+    raise ValueError(constant)  # NaN and Infinity are not JSON
+
+
+def distinct(pairs):
+    """An object, refused when it names a key twice."""
+    require_distinct = len({k for k, _v in pairs}) == len(pairs)
+    if not require_distinct:
+        raise ValueError('a key given twice')
+    return dict(pairs)
+
+
+DEPTH = 16  # the deepest a value may lie (the top value at 0)
+
+
+def too_deep(value, depth=0):
+    if depth > DEPTH:
+        return True
+    children = value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
+    return any(too_deep(v, depth + 1) for v in children)
+
+
+def count_values(value):
+    """JSON values in a document, keys included (the device's token count)."""
+    if isinstance(value, dict):
+        return 1 + sum(1 + count_values(v) for v in value.values())
+    if isinstance(value, list):
+        return 1 + sum(count_values(v) for v in value)
+    return 1
+
+
+def settings(data):
+    """(enabled ids, bytewise sorted; options; how). Missing, invalid or too new: nothing enabled."""
+    value, how = parse(data, SETTINGS)
+    if how != OK:
+        return [], {}, how
+    modules = value.get('modules', {})
+    options = value.get('options', {})
+    if not isinstance(modules, dict) or not isinstance(options, dict):
+        return [], {}, INVALID
+    enabled = sorted((id for id, m in modules.items() if ID.fullmatch(id) and isinstance(m, dict) and
+                      m.get('enabled') is True), key=lambda id: id.encode('ascii'))
+    if len(enabled) > MAX_ENABLED:
+        return [], {}, INVALID
+    return enabled, options, OK
+
+
+def next_start(data):
+    """(no_modules, how): missing or invalid reads as an ordinary start; too new as no modules."""
+    value, how = parse(data, NEXT_START)
+    if how == TOO_NEW:
+        return True, how
+    if how != OK:
+        return False, how
+    return value.get('no_modules') is True, how
+
+
+def crc_text(crc):
+    return f'{crc:08x}'
+
+
+def state(data):
+    """(numbers {id: (engine, page)}, skipped {id: (crc32, reason)}, how). MISSING starts with
+    no holds and lets the loader assign fresh numbers and write state.json (unless an unrepaired
+    state.damaged.json awaits repair); INVALID hands out no new numbers (the loader keeps it as
+    state.damaged.json, and what salvage reads of it); TOO_NEW is read but never assigned or written; an entry out of shape, a
+    number held twice or more than MAX_HELD numbers make it INVALID."""
+    value, how = parse(data, STATE)
+    if how in (MISSING, INVALID):
+        return {}, {}, how
+    numbers, skipped = value.get('numbers', {}), value.get('skipped', {})
+    if not isinstance(numbers, dict) or not isinstance(skipped, dict) or len(numbers) > MAX_HELD or \
+            len(skipped) > MAX_SKIPPED:
+        return {}, {}, INVALID
+    held, engines, pages = {}, set(), set()
+    for id, n in numbers.items():
+        if not ID.fullmatch(id) or not isinstance(n, dict) or not all(type(n.get(k)) is int and 1 <= n[k] <= 255
+                                                                      for k in ('engine', 'page')):
+            return {}, {}, INVALID
+        if n['engine'] in engines or n['page'] in pages:
+            return {}, {}, INVALID
+        engines.add(n['engine'])
+        pages.add(n['page'])
+        held[id] = (n['engine'], n['page'])
+    skips = {}
+    for id, s in skipped.items():
+        if not ID.fullmatch(id) or not isinstance(s, dict) or not isinstance(s.get('crc32'), str) or \
+                not re.fullmatch(r'[0-9a-f]{8}', s['crc32']) or not isinstance(s.get('reason'), str) or \
+                not re.fullmatch(r'[a-z0-9-]{1,23}', s['reason']):
+            return {}, {}, INVALID
+        skips[id] = (int(s['crc32'], 16), s['reason'])
+    return held, skips, how
+
+
+def salvage(data):
+    """The numbers a damaged state.json still gives, {id: (engine, page)}: every `"id": {"engine": n, "page": n}` in
+    it, in order. Of two that share an ID or a number the first counts. The loader keeps those mods registered with
+    their numbers and silent until a manager repairs the file."""
+    held, at = {}, 0
+    if data is None or len(data) > JSON_BYTES:
+        return held
+    while len(held) < MAX_HELD and (found := SALVAGED.search(data, at)):
+        at = found.start() + 1
+        try:
+            n = json.loads(found[2], object_pairs_hook=distinct)
+        except ValueError:
+            continue
+        engine, page = n.get('engine'), n.get('page')
+        id = found[1].decode('ascii')
+        if all(type(x) is int and 1 <= x <= 255 for x in (engine, page)) and id not in held and \
+                engine not in {e for e, _p in held.values()} and page not in {p for _e, p in held.values()}:
+            held[id] = engine, page
+    return held
+
+
+def write_state(numbers, skipped):
+    """state.json as the loader writes it: ids in bytewise order, one line each."""
+    order = lambda d: sorted(d, key=lambda id: id.encode('ascii'))
+    lines = [f'  "{id}": {{"engine": {numbers[id][0]}, "page": {numbers[id][1]}}}' for id in order(numbers)]
+    skips = [f'  "{id}": {{"crc32": "{crc_text(skipped[id][0])}", "reason": "{skipped[id][1]}"}}' for id in order(skipped)]
+    rows = lambda items: ''.join(x + (',\n' if k + 1 < len(items) else '\n') for k, x in enumerate(items))
+    return ('{"schema": "open-xy.state", "schema_version": 1,\n"numbers": {\n' + rows(lines) +
+            '},\n"skipped": {\n' + rows(skips) + '}}\n').encode('ascii')
+
+
+def fnv1a(text):
+    """FNV-1a, 32-bit, of the id's bytes (machines.fnv1a)."""
+    value = 0x811c9dc5
+    for byte in text.encode('ascii'):
+        value = (value ^ byte) * 0x01000193 & 0xffffffff
+    return value
+
+
+def pools(rules):
+    """(engine pool, page pool, engines never given, pages never given) from the profile's
+    identity rules, as the builder numbers a new machine (machines.number_pools,
+    number_layout): an engine is never given an effect number, nor a page the last page."""
+    from .machines import number_pools
+    p = number_pools(rules)
+    return p['engine'], p['page'], set(rules['effects']), {rules['pages'] - 1}
+
+
+def can_assign(how):
+    """Whether a state.json read status permits assigning fresh numbers and writing state.json."""
+    return how in (OK, MISSING)
+
+
+def assign(ids, held, engine_pool, page_pool, taken_engines, taken_pages):
+    """New or repaired numbers {id: (engine, page)} in bytewise id order: first any held
+    entry whose engine or page collides with taken_* (e.g. a built-in machine added to a new
+    base) moves to the first free number in that pool; then each id in `ids` holding none
+    gets its first free (engine, page) from FNV-1a(id) modulo the pool's size, upward and
+    wrapping (machines.preferred). Taken and held numbers are never given; an id for which a
+    pool has no free number keeps its old number (or gets none)."""
+    engines = set(taken_engines) | {e for e, _p in held.values()}
+    pages = set(taken_pages) | {p for _e, p in held.values()}
+    given = {}
+    for id in sorted(held, key=lambda i: i.encode('ascii')):
+        e, p = held[id]
+        ne, np = e, p
+        if e in taken_engines:
+            start = fnv1a(id) % len(engine_pool)
+            found = next((n for n in engine_pool[start:] + engine_pool[:start] if n not in engines), None)
+            if found is not None:
+                engines.add(found)
+                ne = found
+        if p in taken_pages:
+            start = fnv1a(id) % len(page_pool)
+            found = next((n for n in page_pool[start:] + page_pool[:start] if n not in pages), None)
+            if found is not None:
+                pages.add(found)
+                np = found
+        if (ne, np) != (e, p):
+            given[id] = (ne, np)
+    new_count = 0
+    for id in sorted((i for i in ids if i not in held), key=lambda i: i.encode('ascii')):
+        if len(held) + new_count == MAX_HELD:
+            break
+        found = []
+        for pool, used in ((engine_pool, engines), (page_pool, pages)):
+            start = fnv1a(id) % len(pool)
+            found.append(next((n for n in pool[start:] + pool[:start] if n not in used), None))
+        if None in found:
+            continue
+        engines.add(found[0])
+        pages.add(found[1])
+        given[id] = tuple(found)
+        new_count += 1
+    return given
+
+
+def seed(state_data, numbers):
+    """state.json bytes with `numbers` {id: (engine, page)} held as well (a manager's seed,
+    such as sdk.py build's from its layout), or None when the device's state should not be
+    touched: unreadable, too new, or already holding every given id. An id the device already
+    holds keeps its numbers, and a given number the device holds for another id is not seeded
+    (the loader numbers that mod itself)."""
+    held, skipped, how = state(state_data)
+    if how in (INVALID, TOO_NEW):
+        return None
+    engines, pages = {e for e, _p in held.values()}, {p for _e, p in held.values()}
+    added = dict(held)
+    for id, (engine, page) in sorted(numbers.items()):
+        if id in held or engine in engines or page in pages:
+            continue
+        added[id] = (engine, page)
+        engines.add(engine)
+        pages.add(page)
+    if how == OK and added == held:
+        return None
+    return write_state(added, skipped)
+
+
+def merge_settings(settings_data, enable):
+    """settings.json bytes with the mods in `enable` turned on, everything else the device's
+    settings hold kept. A newer contract file yields None. An unreadable file starts
+    with every mod off. Already enabled mods keep the original bytes."""
+    enable = tuple(enable)
+    value, how = parse(settings_data, SETTINGS)
+    if how == TOO_NEW:
+        return None
+    if how != OK or not isinstance(value.get('modules', {}), dict) or not isinstance(value.get('options', {}), dict):
+        value = {'schema': SCHEMAS[SETTINGS], 'schema_version': VERSION, 'modules': {}, 'options': {}}
+    else:
+        modules = value.get('modules', {})
+        if all(isinstance(modules.get(id), dict) and modules[id].get('enabled') is True for id in enable):
+            return settings_data
+    value.setdefault('modules', {})
+    value.setdefault('options', {})
+    for id in enable:
+        entry = value['modules'].get(id)
+        value['modules'][id] = dict(entry if isinstance(entry, dict) else {}, enabled=True)
+    result = (json.dumps(value, indent=1, sort_keys=False) + '\n').encode('utf-8')
+    require(settings(result)[2] == OK, 'The merged settings exceed the contract limits')
+    return result
+
+
+def plan(enabled, held, skipped, how, crcs, no_modules, slots=144):
+    """The start the loader makes, as [(id, engine, page, outcome)] in slot order: the
+    enabled mods (bytewise), then the held mods that are not enabled. Outcome: 'load', 'off'
+    (not enabled: registered silent with its numbers), 'skipped' (state.json skips this
+    package: crcs[id] is the CRC it was skipped at), 'no-modules', 'damaged' (state.json is, and `held`
+    what salvage read of it: registered silent with its numbers), or 'no-number'
+    (state damaged, too-new or full). `crcs`: each installed package's CRC, None when none
+    is installed. New numbers come from assign (state OK or MISSING). `slots`: the most a
+    start plans (loadable.SLOTS)."""
+    out = []
+    for id in enabled:
+        if id in held:
+            engine, page = held[id]
+        else:
+            out.append((id, 0, 0, 'no-number'))
+            continue
+        if no_modules:
+            outcome = 'no-modules'
+        elif how == INVALID:
+            outcome = 'damaged'
+        elif id in skipped and crcs.get(id) == skipped[id][0]:
+            outcome = 'skipped'
+        else:
+            outcome = 'load'
+        out.append((id, engine, page, outcome))
+    for id in sorted((i for i in held if i not in enabled), key=lambda i: i.encode('ascii')):
+        out.append((id, *held[id], 'off'))
+    numbered = [x for x in out if x[3] != 'no-number']
+    return numbered[:slots], [x for x in out if x[3] == 'no-number'] + numbered[slots:]

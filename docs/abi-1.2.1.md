@@ -47,7 +47,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Sample analysis | 10 | Schedules bounded background work, snapshots committed assignments, releases cached analysis and reports progress |
 | Drum-page services | 29 | Routes controls, source audition, assignment, waveform projection and held-pad slice/copy/paste and multi-edit actions |
 | Synthesis drum transport | 19 | Classifies owned drum kits for per-key editing, lookup, note start, project load, preset persistence and the track menu's scramble while retaining their registered engine IDs |
-| Send slot | 1 | Clears a send's 480 bytes before stock builds an effect there ([send effects](#send-effects)); linked with a send effect |
+| Send slot | 1 | Clears a send's 480 bytes before stock builds an effect there ([send effects](#send-effects)); linked with a send effect and in every loader base |
 | Per-key sends | 6, one the track call | Lets a drum kit's keys follow the track's FX I and FX II sends or send their own amounts; linked only with a `padMix` kit or a `drumline_page` extension |
 | Track stages | the track call | Runs a synth's [track stage](machines/synth.md#track-stage) on its tracks' voice sums ([track stage](#track-stage)); linked only with a synth declaring `trackStage` |
 | Step locks of a kit's Shift fields | 3 | Notes the [step-lock handle](#step-lock-handles) the sequencer's lock pass applied, and adds that step's locks for the played key to its pan, level, pad controls and sends when its note starts, or a synth's [Shift row](#a-synths-shift-row) locks to its live words; linked only with a `padMix` kit, a Shift-row synth or a `drumline_page` extension |
@@ -235,7 +235,9 @@ The heap starts at the first 64 KiB boundary after the module, so module and hea
 size into the stock heap setup. A build stops if the module would reach the stock bootloader
 at `0x88000000`. Samples always leave 21 MiB for the OS: its 20 MiB main heap and 1 MiB for
 the C library. The two buffers stock keeps for converting old projects (11 MiB) come from the
-heap when a project needs them.
+heap when a project needs them. What the [startup loader](loadable.md#heap-budgets)'s synths hold is kept besides the
+21 MiB. Below the moved stock image, `800c0000` holds the addresses of the two conversion buffers and `800c1000` the
+loader's crash record.
 
 The relocation map, `profiles/opxy-1.2.1-full-memory.json`, lists the moved ranges, every
 stock instruction, word and fill that holds a moved address, and the edits for the shared
@@ -1605,7 +1607,7 @@ bytes, and only `lofi` writes past `+0x80`, so in stock it finds zeros or what i
 left there itself. An SDK effect's state can be anything up to `+0x1df`: after one,
 `lofi` played it near full scale for as long as it was selected, with nothing
 sent to it. `delay`, `reverb`, `phaser` and `dist` set every word they read.
-A build with an effect therefore calls `sdk_effect_slot`
+A build with an effect or the startup loader therefore calls `sdk_effect_slot`
 (`effect_slot.s`) at `8d506f54` in `create_send_fx` (`8d506f10`), the only place that
 runs a factory: it clears the 480 bytes, then runs the factory. The old effect
 has faded out by then, so its tail is as long as before. `lofi` and `chorus` now start

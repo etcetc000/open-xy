@@ -6,10 +6,12 @@ from .. import benchmark, full_memory, local_platform
 from .. import hot_code, l2_loader, object_cache, runtime, startup_label
 from ..firmware import active_services, assemble, patch_active
 from ..formats import require, sha
+from ..loadable import xymod
 from ..machines import FIXED_NUMBERS, layout_document
-from ..memory import EXPANDED, FULL, STANDARD, mib_name as memory_label_size, summary as memory_label
+from ..memory import EXPANDED, FULL, STANDARD, build_memory, mib_name as memory_label_size, summary as memory_label
 from ..pipeline import ROOT, child, config, document, fresh_output, read, save_json
 from .artwork import prepare_assets
+from .loaded import loadable_files, with_loadable
 from .settings import ANALYSIS, TARGET, collection_inputs, subset
 from .units import hot_code_on
 
@@ -19,6 +21,12 @@ def linked_in(machines, report):
     return subset(machines, [m for m in machines if m.id in report['linked']])
 
 
+def package_loadable_base(package):
+    """Whether a package was built with --loader-base, as its manifest records it."""
+    manifest = Path(package) / 'manifest.json'
+    return bool(document(manifest).get('loadable', {}).get('base')) if manifest.is_file() else False
+
+
 def package_collection(package, *, for_builder=False):
     """Read the collection and its distribution policy together, before loading any sources."""
     manifest = document(Path(package) / 'manifest.json')
@@ -26,7 +34,7 @@ def package_collection(package, *, for_builder=False):
         require(not local_platform.ACTIVE.get() and 'platformExtensions' not in manifest,
                 'Local platform extensions cannot be exported to the browser builder')
     entries = manifest.get('collection')
-    require(isinstance(entries, list) and entries, 'Invalid package collection')
+    require(isinstance(entries, list) and (entries or package_loadable_base(package)), 'Invalid package collection')
     return entries
 
 
@@ -137,14 +145,19 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
     memory = package_memory(package)
     late = manifest.get('late_blocks', False)
     require(late is True or 'late_blocks' not in manifest, 'Manifest late_blocks must be true when present')
-    profile, machines, definitions = configuration(package_collection(package), package_layout(package), memory, late)
+    chosen = manifest.get('loadable', {})
+    profile, machines, definitions = configuration(package_collection(package), package_layout(package), memory, late,
+                                                   loader_base=bool(chosen.get('base')))
+    machines = with_loadable(machines, chosen.get('machines', ()))
     # A rebuild that compiles again every unit this build compiled, and every kept unit (object_cache) no earlier
     # verification proved; only proven kept units are taken. The comparison below proves the rest.
     with tempfile.TemporaryDirectory(prefix='opxy-verify-') as temporary, object_cache.verifying() as tally:
         temporary = Path(temporary)
         module, report, patch_profile = compile_collection(temporary, toolchain, compiler, profile, machines,
                                                            definitions, package_version(package), profiling, sweep,
-                                                           mix)
+                                                           mix, chosen.get('root', xymod.DEFAULT_ROOT),
+                                                           chosen.get('preload', False), chosen.get('disagree'),
+                                                           chosen.get('heap_budget'))
         require(report['profiling'] is profiling, 'Compile profiling differs from manifest')
         expected_assets = prepare_assets(catalog, profile, linked_in(machines, report))
         base = full_memory.base_image(stock, profile)
@@ -158,6 +171,7 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
         expected_assets['os.ldr'], hot_files = hot_code_step(temporary, base, expected_assets['os.ldr'], sized_prof,
                                                              sized_patch, machines, child(package, HOT_CODE_PLAN),
                                                              orig_stock=stock)
+        expected_assets.update(loadable_files(temporary, machines, report, profile))
         expected = {'candidate/' + name: data for name, data in expected_assets.items()}
         expected.update(hot_files)
         if runtime.uses_archive(report.get('runtime', ())):
@@ -199,23 +213,29 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
 
 
 def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layout=None, profiling=True, sweep=False,
-          overwrite=False, memory=STANDARD, late=False, mix=False):
+          overwrite=False, memory=None, late=False, mix=False, loadable_ids=(), loadable_root=xymod.DEFAULT_ROOT,
+          loadable_preload=False, loadable_disagree=None, loader_base=False, loadable_heap_budget=None):
     """A firmware package. Its machines take their numbers from `layout` (by machine ID);
     the package's layout.json is that layout after this build, for the next one. `memory`
-    is standard, or the builder's experimental larger memory, which the manifest and
-    layout.json then record as the builder records it. Only a
+    is standard (the default), or one of the builder's experimental larger ones, which the manifest and
+    layout.json then record as the builder records it; a base with the startup loader has full
+    memory by default (memory.build_memory). Only a
     package for hardware profiling sweeps synth controls: `sdk.py build` turns it on with
     profiling; release kits leave it off, so their sweep tables are empty and their voices
     never check the sweep override. `late`: with profiling, the late-block counter
     (docs/profiling.md#late-blocks-while-you-play), which `sdk.py build` turns on with profiling.
-    Likewise only such a package ends its diagnostic with the mixed workload (`mix`, docs/profiling.md)."""
+    Likewise only such a package ends its diagnostic with the mixed workload (`mix`, docs/profiling.md).
+    `loader_base` and the `loadable_` options: a base that loads synths from their files, and those files
+    (docs/loadable.md; compile_collection)."""
     from . import compile_collection, configuration
     require(type(profiling) is bool, 'Profiling must be a boolean')
     require(profiling or not late, 'The late-block counter needs a profiling build')
     entries = [] if entries is None else entries
+    memory = build_memory(memory, loader=loader_base or bool(loadable_ids))
     if local_platform.ACTIVE.get():
         require(Path(out).name.endswith('-dev'), 'A local platform extension package must end in -dev')
-    profile, machines, definitions = configuration(entries, layout, memory, late)
+    profile, machines, definitions = configuration(entries, layout, memory, late, loader_base=loader_base)
+    machines = with_loadable(machines, loadable_ids)
     require(not any(m.contains(out) for m in machines), 'Keep build output outside every machine folder')
     stock = read(stock_os)
     expected_stock = profile['full_memory']['stock_sha256'] if profile.get('full_memory') else profile['stock_sha256']
@@ -228,7 +248,8 @@ def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layou
     analysis.mkdir()
     version = startup_label.release_version()
     module, report, patch_profile = compile_collection(analysis, toolchain, compiler, profile, machines,
-                                                       definitions, version, profiling, sweep, mix)
+                                                       definitions, version, profiling, sweep, mix, loadable_root,
+                                                       loadable_preload, loadable_disagree, loadable_heap_budget)
     prepared = prepare_assets(catalog, profile, linked_in(machines, report))
     hot_bytes = hot_code.Facts(profile).home_bytes if hot_code_on(machines, profile) else 0
     sized_prof, sized_patch, pool_base, _ = full_memory.sized_profile(
@@ -238,6 +259,7 @@ def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layou
     prepared['os.ldr'] = full_memory.expand_heap_fill(prepared['os.ldr'], sized_prof, pool_base)
     prepared['os.ldr'], hot_files = hot_code_step(analysis, base, prepared['os.ldr'], sized_prof, sized_patch, machines,
                                                   orig_stock=stock)
+    prepared.update(loadable_files(analysis, machines, report, profile))
     for name, data in prepared.items():
         path = child(output / 'candidate', name)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -249,6 +271,9 @@ def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layou
     if runtime.uses_archive(report.get('runtime', ())):
         (output / 'runtime.LICENSE').write_bytes(read(ROOT / 'sdk/platform/blackfin/runtime.LICENSE'))
         tracked.append('runtime.LICENSE')
+    options = dict(machines=list(loadable_ids), root=loadable_root, **{key: value for key, value in dict(
+        base=loader_base, preload=loadable_preload, disagree=loadable_disagree, heap_budget=loadable_heap_budget).items()
+        if value not in (None, False)})
     save_json(output / 'manifest.json', dict(schema=1, target=TARGET, version=version, collection=entries, profiling=profiling,
                                              **local_platform.evidence(), **benchmark.probe_manifest(),
                                              **({'benchmark_sweep': True} if sweep else {}),
@@ -258,6 +283,7 @@ def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layou
                                              **({'memory': FULL} if memory == FULL
                                                 else {'memory': EXPANDED, 'reserved_bytes': profile['reserved_bytes']}
                                                 if memory == EXPANDED else {}),
+                                             **({'loadable': options} if loadable_ids or loader_base else {}),
                                              files={name: sha(read(output / name)) for name in tracked}))
     save_json(output / 'layout.json', layout_document(numbers_after(layout, machines),
                                                       profile['reserved_bytes'] if memory == EXPANDED else None,

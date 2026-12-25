@@ -69,6 +69,10 @@ u32 sdk_l2_remove(u32 number, u32 cls) __asm__("sdk_l2_remove");
 /// @param cls Its class.
 /// @return 1 it has no blob, 2 on-chip memory, 3 RAM, 4 RAM because on-chip memory had no room for it.
 u32 sdk_l2_where(u32 number, u32 cls) __asm__("sdk_l2_where");
+/// @brief Whose code an address in on-chip memory is. For the crash handler: it takes no lock and changes nothing.
+/// @param pc The address.
+/// @return The record of the blob copied there, or null.
+const ll::Blob* sdk_l2_owner(u32 pc) __asm__("sdk_l2_owner");
 /// @return Linker-supplied address for residency of relocated machine code in L2.
 extern const ll::Table sdk_l2_table __asm__("sdk_l2_table");   // the generated records
 #ifdef OPXY_L2_DATA
@@ -591,7 +595,7 @@ u32 sdk_l2_remove(u32 number, u32 cls) {
     if (post) post_job();
     return result;
 }
-// Where a machine's code runs, for the module loader's status (loadable.cpp.in l2_watch; 0, kit_absent's, is a build
+// Where a machine's code runs, for the module loader's status (LoadEntries.hpp l2Watch; 0, kit_absent's, is a build
 // without the on-chip loader): 1 it has no blob, 2 from L2, 3 from RAM (no track selects it, or its load has not run
 // yet), 4 from RAM because L2 had no room for it (its last miss, or held: what was in its way plays).
 u32 sdk_l2_where(u32 number, u32 cls) {
@@ -601,3 +605,4 @@ u32 sdk_l2_where(u32 number, u32 cls) {
     if (s.at[i] && !s.leaving[i]) return 2;
     return s.missed[i] == s.generation + 1 ? 4 : 3;
 }
+const ll::Blob* sdk_l2_owner(u32 pc) { return live_started ? ll::owner(sdk_l2_state, live.table, pc) : nullptr; }

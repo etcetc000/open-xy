@@ -1,7 +1,7 @@
 """Open-XY native / services."""
 from pathlib import Path
 import re
-from .. import audio_telemetry, data_moves, extensions, rom_float, track_stage
+from .. import audio_telemetry, data_moves, extensions, l2_loader, rom_float, track_stage
 from ..adapters import (
     kit_controls, kit_tone_pitch, pad_mix, played_pad, player_buttons, player_global_state,
     player_instrument, player_lifecycle, player_note_source, player_pattern_loop,
@@ -14,7 +14,8 @@ from ..machines import site_features
 from ..startup import LOCK_CALLS, PLAYER_CALLS
 from .settings import collection_inputs, extensions_of, linked_extensions
 from .units import (
-    LATE_BLOCKS, LATE_BLOCKS_USER, PROJECT_EXTRAS_DEFINE, PROJECT_SIZES_DEFINE, SDK_UNITS, UNIT_SERVICES, plan
+    LATE_BLOCKS, LATE_BLOCKS_USER, LOADER_BASE_USERS, PROJECT_EXTRAS_DEFINE, PROJECT_SIZES_DEFINE, SDK_UNITS,
+    UNIT_SERVICES, has_loader, is_loader_base, plan
 )
 
 
@@ -49,15 +50,19 @@ def service_users(machines):
     'extension' when it links extension code (native builds link all of the collection's;
     settings extensions link none), the capabilities they declare ('master_filter',
     'drumline_page', 'sampleStudio': a sample_studio extension, which needs a sample-family
-    machine or a drumline_page extension for the samples service) and the registry
-    capabilities its extensions declare."""
-    users = [m.kind for m in machines] + (['extension'] if linked_extensions(machines) else [])
+    machine or a drumline_page extension for the samples service), the registry
+    capabilities its extensions declare, and 'loadable' when it loads a synth from its file; a
+    loader base has every user a loaded synth can add (LOADER_BASE_USERS), so its services do
+    not depend on which are named."""
+    users = ([m.kind for m in machines] + (['extension'] if linked_extensions(machines) else []) +
+             (list(LOADER_BASE_USERS) if is_loader_base(machines)
+              else ['loadable'] if has_loader(machines) else []))
     studio = any(e.sample_studio for e in extensions_of(machines))
     require(not studio or 'sample' in users or 'drum' in users or
             any(e.drumline_page is not None for e in extensions_of(machines)),
             'Sample Studio needs a sample-family machine in the build (the samples service)')
     checkpoint = any('checkpoint' in e.actions for e in extensions_of(machines))
-    control = any(track_control(m) or 'hidePages' in m.definition for m in machines)
+    control = is_loader_base(machines) or any(track_control(m) or 'hidePages' in m.definition for m in machines)
     return (users + (['checkpoint'] if checkpoint else []) +
             (['checkpointControl'] if checkpoint and control else []) + ['trackControl' for m in machines if track_control(m)] +
             ['auxTrack' for m in machines if track_control(m) and track_control(m).get('aux')] +
@@ -175,6 +180,11 @@ KIT_CONTROLS_CALLS = ('sdk_drum_kit_unpack', 'sdk_drum_kit_keeps', 'sdk_drum_kit
 PLAYER_PROJECT_FALLBACKS = dict.fromkeys(('sdk_player_project_' + call[1] for call in PLAYER_CALLS), 'kit_absent')
 
 
+# The machine loader's entry points the preset scan and the aux track browser call in every build.
+LOADER_CONTENT_CALLS = ('sdk_loader_preset_type', 'sdk_loader_dir_open', 'sdk_loader_dir_next', 'sdk_loader_dir_close',
+                        'sdk_loader_content_read')
+
+
 def service_fallbacks(services, shared=False):
     """What a selection that does not use a service gets for the service's entry points
     that shared objects (startup's included) import: kit_absent, which answers 0. Track
@@ -219,6 +229,9 @@ def service_fallbacks(services, shared=False):
         fallbacks['player_global'] = {'sdk_player_global_frame': 'kit_absent'}
     # Every build: startup.cpp calls them whether or not a machine declares projectState (startup.PLAYER_CALLS).
     fallbacks['player_project'] = dict(PLAYER_PROJECT_FALLBACKS)
+    # Every build: the preset scan (Presets.cpp) and the aux track browser (AuxTracks.cpp) ask the machine loader for
+    # the content a loaded synth's .xymod carries; a build without it answers 0 (AuxTracks.cpp checks which).
+    fallbacks['loadable'] = dict.fromkeys(LOADER_CONTENT_CALLS, 'kit_absent')
     if 'checkpoint' in services:
         fallbacks['checkpoint'] = dict.fromkeys(('sdk_checkpoint_backend', 'sdk_checkpoint_discard'), 'kit_absent')
     if 'checkpoint_control' in services:
@@ -250,6 +263,16 @@ def service_fallbacks(services, shared=False):
         # when the selection has a player declaring tonePitch; kit_absent, which answers 0 (no
         # player gives offsets), otherwise, so a kit alone links none of its hooks or memory.
         fallbacks['tone_voices'] = {'sdk_tone_voice_offset': 'kit_absent'}
+    if 'loadable' in services:
+        # The loader's tick (loadable.cpp.in sdk_loader_tick_hook) runs stock's background service through the audio
+        # transport's handler and the on-chip loader's tick when the build links them; kit_absent tells it to call
+        # stock's own routine, and no L2 tick. It also adds a loaded machine's blob and asks where it runs
+        # (sdk_l2_add, sdk_l2_where), or whose code crashed there (sdk_l2_owner): 0 says the build has no on-chip loader. With full memory it counts its blocks in
+        # the shared pool (SharedPool.hpp); it reaches for neither symbol with standard memory.
+        fallbacks['full_memory'] = dict.fromkeys(('sdk_pool_state', 'sdk_pool_h_malloc'), 'kit_absent')
+        fallbacks.setdefault('telemetry', {})['sdk_telemetry_tick'] = 'kit_absent'
+        fallbacks.setdefault(l2_loader.SERVICE, {}).update(
+            dict.fromkeys(('sdk_l2_tick', 'sdk_l2_add', 'sdk_l2_where', 'sdk_l2_owner'), 'kit_absent'))
     if 'l2_loader' in services:
         # The on-chip loader's tick runs stock's background service through the audio transport's handler when
         # the build links it; kit_absent tells it to call stock's own routine (l2_loader_hooks.s).

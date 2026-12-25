@@ -362,7 +362,8 @@
       "synthShift"
     ],
     "effect_slot": [
-      "effect"
+      "effect",
+      "loadable"
     ],
     "idle": [
       "idle"
@@ -419,13 +420,17 @@
     ],
     "audio_tick": [
       "audioTransport",
-      "l2_loader"
+      "l2_loader",
+      "loadable"
     ],
     "fast_memory": [
       "fast_memory"
     ],
     "l2_data": [
       "l2_data"
+    ],
+    "loadable": [
+      "loadable"
     ]
   },
   "patches": [
@@ -1314,7 +1319,7 @@
     },
     {
       "kind": "hook",
-      "name": "Audio processor's background service, after stock's: the audio transport's, the on-chip loader's tick",
+      "name": "Audio processor's background service, after stock's: the audio transport's, the on-chip loader's tick, the machine loader's",
       "address": "0x8c0ba4f4",
       "file_offset": "0xf1730",
       "length": 8,
@@ -1323,6 +1328,7 @@
       "service": "audio_tick",
       "call": true,
       "symbols": {
+        "loadable": "sdk_loader_tick_hook",
         "l2_loader": "sdk_l2_tick_hook",
         "telemetry": "sdk_telemetry_tick"
       }
@@ -1336,6 +1342,105 @@
       "before": "f9e3d525",
       "symbol": "sdk_telemetry_receive_hook",
       "service": "telemetry",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: the processors' agreement message, in the board receiver's default case before stock's handler",
+      "address": "0x8d5b18c4",
+      "file_offset": "0x1e8b1c",
+      "length": 4,
+      "before": "ffe34ae9",
+      "symbol": "sdk_loader_board",
+      "service": "loadable",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: svg_loader's read of a page's SVG file, the generic page's and a loaded synth's artwork from the base and its .xymod",
+      "address": "0x8d56d6b6",
+      "file_offset": "0x1a4912",
+      "length": 4,
+      "before": "04e3a526",
+      "symbol": "sdk_loader_svg",
+      "service": "loadable",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: db2's read of content/op1_factory.json, with each loaded synth's engine entry added",
+      "address": "0x8d4e06e4",
+      "file_offset": "0x117940",
+      "length": 8,
+      "before": "00de048c90240000",
+      "symbol": "sdk_loader_factory_json",
+      "service": "loadable",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: FileManager::read_file's size of a file, the catalog's with the added entries, a preset from a .xymod",
+      "address": "0x8c0414a0",
+      "file_offset": "0x786dc",
+      "length": 8,
+      "before": "ffe39afa2830050d",
+      "symbol": "sdk_loader_file_size_hook",
+      "service": "loadable",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: FileManager::read_file's open, a preset from a .xymod",
+      "address": "0x8c0414fc",
+      "file_offset": "0x78738",
+      "length": 8,
+      "before": "00deed8f48030000",
+      "symbol": "sdk_loader_file_open",
+      "service": "loadable",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: FileManager::read_file's read, the catalog's entries spliced in",
+      "address": "0x8c041554",
+      "file_offset": "0x78790",
+      "length": 8,
+      "before": "00deed8fbc050000",
+      "symbol": "sdk_loader_file_read",
+      "service": "loadable",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: the preset scan's opendir, the folders loaded synths carry in their .xymod",
+      "address": "0x8d4eb948",
+      "file_offset": "0x122ba4",
+      "length": 8,
+      "before": "00de0b8c4ae50000",
+      "symbol": "sdk_loader_dir_open",
+      "service": "loadable",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: the preset scan's readdir",
+      "address": "0x8d4eb97c",
+      "file_offset": "0x122bd8",
+      "length": 8,
+      "before": "00de0b8ca4e60000",
+      "symbol": "sdk_loader_dir_next",
+      "service": "loadable",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: the preset scan's closedir",
+      "address": "0x8d4ebbf4",
+      "file_offset": "0x122e50",
+      "length": 8,
+      "before": "00de0b8cb2e70000",
+      "symbol": "sdk_loader_dir_close",
+      "service": "loadable",
       "call": true
     },
     {

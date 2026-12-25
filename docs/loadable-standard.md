@@ -1,0 +1,179 @@
+# Open-XY runtime contract
+
+A base with the startup loader reads synth packages from its device files. Open-XY
+owns the file formats. Managers write the installed packages and enabled settings
+while the OS is stopped. The loader prepares each enabled synth on both processors
+before activating it and keeps it in memory until restart. See the
+[loader implementation](loadable.md) for startup, placement and agreement.
+
+## Device files
+
+| Path under `/yaffs2/open-xy/` | Owner and purpose |
+| --- | --- |
+| `modules/<id>.xymod` | A manager or the user installs a package. |
+| `settings.json` | A manager or the user selects modules and stores options. |
+| `next-start.json` | A manager or the user requests one start with modules off. The loader consumes it after agreement. |
+| `state.json` | The audio processor holds engine and page numbers and crash skips. A manager can seed numbers while the OS is stopped. |
+| `state.damaged.json` | The loader keeps a damaged state file here when it can move it aside. |
+| `crash.json` | The loader records a retained crash on its next start. |
+| `logs/status-audio.json`, `logs/status-gui.json` | Each processor reports its result. The audio processor also lists installed packages. |
+| `logs/audio.log`, `logs/gui.log` | Each processor's trace, capped at 16 KiB. |
+| `logs/starting.json`, `logs/starting-gui.json` | Each processor tracks its unfinished starts with modules enabled. |
+
+A module ID is a lowercase ASCII letter followed by at most 14 lowercase ASCII
+letters, digits or underscores. The package's ID and file stem must agree.
+All JSON records have a `schema` and a `schema_version` of `1`. The loader
+reads settings, one-shot requests and state up to 32 KiB, 2,048 JSON values
+including keys, and 16 levels deep. Objects must have unique keys. Readers ignore
+unknown fields. Managers preserve a newer version of an existing record.
+
+**`settings.json`**
+
+```json
+{
+  "schema": "open-xy.settings",
+  "schema_version": 1,
+  "modules": {"karplus": {"enabled": true}},
+  "options": {}
+}
+```
+
+A package copied by hand stays off until its ID has `enabled: true`. A manager
+enables what it installs and preserves the device's other module entries and options.
+Settings can enable up to 256 IDs. Missing, invalid or newer settings enable nothing.
+Changes apply on the next start.
+
+**`next-start.json`**
+
+```json
+{"schema": "open-xy.next-start", "schema_version": 1, "no_modules": true}
+```
+
+The audio processor consumes the request after it receives the GUI processor's
+result. Missing or invalid requests leave the normal plan in effect. A newer
+version requests a start with modules off and stays on disk.
+
+**`state.json`**
+
+```json
+{
+  "schema": "open-xy.state",
+  "schema_version": 1,
+  "numbers": {"karplus": {"engine": 191, "page": 251}},
+  "skipped": {"weave": {"crc32": "9f3a12bc", "reason": "crashed"}}
+}
+```
+
+Held numbers remain held when a module is turned off or removed. The loader
+assigns enabled IDs in bytewise order from the base's engine and page pools.
+For each pool it starts at the ID's FNV-1a hash modulo pool size and walks to
+the next free number, skipping reservations, built-in IDs' numbers and held
+numbers. A manager can seed unused numbers from its build layout and preserves
+numbers the device already holds. When `state.json` is missing on a fresh
+device, the loader assigns numbers from the pools and writes the initial
+`state.json`. A held number that a new base takes for itself moves to a free one: the
+log names the module and the status counts it (`numbers_moved`), as projects that name the
+old number no longer find it. A damaged state file hands out no numbers and is moved aside as
+`state.damaged.json`, which continues to hold off new number assignment until a
+manager repairs or removes it. Until then the modules whose numbers can still be read from it
+stay registered with them and silent, the enabled ones with reason 26. A newer state file can contribute readable holds,
+and the loader leaves it as-is. The start plans up to 144 slots, with enabled IDs first.
+
+A skip applies only to the package with the recorded CRC. A replacement
+package can load at the next start. The loader uses a temporary `.part` file
+and rename for its writes, and discards unfinished package `.part` files at
+startup.
+
+**`crash.json` and status.** When the previous boot's crash record survives in
+SDRAM (at `8bfff800`, or `800c1000` with full memory), the loader records the processor, exception, cause, PC and active module
+count. A crash in a module's memory, or in its copy in on-chip memory, is attributed to it and records its ID and CRC. A crash with active
+mods and no attribution causes a start with modules off. Two unattributed crashes
+with mods active and no finished start with mods between them keep that setting in effect while the
+crash report remains unacknowledged. SDRAM is retained across the relevant soft
+reset only. Device qualification of the crash capture and restart path is pending.
+
+Each `open-xy.status` record reports the processor, contract and package versions,
+provided imports and capabilities, how the input files read, whether modules are
+off for this start, the result of agreement, and each module's state and reason.
+It also gives each processor's heap budget (`heap_budget` for the audio processor, `gui_budget` for the GUI
+processor; both depend on the base's memory layout, [budgets](loadable.md#heap-budgets)), the bytes counted against them (`budget_used`, `gui_used`)
+and each module's `counted` and `counted_gui` bytes: the audio memory and the page its manifest
+declares (`memory.audio`, `memory.gui`). Modules load in slot order until the next would cross either budget; it and
+every later module are refused with reason 28 (`heap-budget`), and `over` names the heap (`audio` or `gui`).
+A module can load in RAM when L2 placement is unavailable. See the
+[loader reasons](loadable.md#display-and-track-control).
+
+**Unfinished starts.** Each processor writes its own `open-xy.starting` version-1
+record before it reads a package in a start that would load modules. Its `attempts` counts
+consecutive marked starts. The audio processor clears its marker in the background worker after
+processor agreement, or after it has gone on without the GUI processor's results, and about 30
+seconds of audio-side progress. The GUI processor clears its own about 30 seconds after it has drawn its first frame. A one-shot
+start with modules off leaves the count as-is. After two marked starts without
+completion, that processor starts with modules off, before it reads any package, and the other follows it. An unreadable marker
+or a failed marker write also leaves modules off. When a start held that way finishes, its marker goes
+down to one attempt: the next start tries the modules once more, and is held again if it doesn't finish. Each status reports the
+reason and count. To resume loading at once, disable suspect modules
+and remove the markers with the OS stopped. A partial `.part` file
+leaves the last committed marker in effect.
+
+## Package format
+
+All package fields are little-endian. The fixed first 16 bytes identify the
+package and carry the checksum at the same offset across format versions.
+
+| Offset | Type | Field |
+| --- | --- | --- |
+| 0 | 4 bytes | `XYMD` |
+| 4 | `u16` | Package format version, currently `4` |
+| 6 | `u16` | Header size, `32` |
+| 8 | `u32` | Total file size |
+| 12 | `u32` | CRC-32 of the complete file with this word read as zero |
+| 16 | `u16` | Section count |
+| 18 | `u16` | Flags (`1` indicates a GUI part) |
+| 20 | `u32` | Manifest offset |
+| 24 | `u32` | Manifest size |
+| 28 | `u32` | Reserved, written as zero |
+
+The header is followed by a 16-byte row per section. Each row gives the
+four-character tag, offset, size and a version-and-flags word. Bits 0–7 give
+the minor version and bits 8–15 the major. Bit 16 marks a required section,
+bit 17 an audio section and bit 18 a GUI section. A reader refuses an unknown
+required tag or required major version and skips unknown optional sections.
+`DESC`, `REQS` and `AUDP` are mandatory. `GUIP`, `L2PL`, `SUMS`, `CONT` and
+`SRCD` are optional. `L2PL` 1.1 encodes veneers targeting base exports by export
+ordinal so the runtime patches them to the running base's export table (falling
+back to RAM if an ordinal is out of range or the record is malformed). The GUI
+can verify the sections it reads using the CRCs in `SUMS` instead of reading
+every section for the whole-file CRC.
+
+The file is at most 4 MiB with up to 32 sections. The manifest is at most
+16 KiB. Sections and the manifest start on 16-byte boundaries, lie within the
+file, and occupy disjoint ranges outside the header and table. Each part
+carries at most 16,384 fix-ups, with every target bounded by its section.
+
+## Package manifest and interface
+
+The manifest is UTF-8 JSON of schema `open-xy.module`, version `1`. It includes
+`id`, `name`, `kind`, `version`, `sdk`, `device`, `os` and `imports`, plus
+`needs`, `memory`, `content` and authoring metadata. The runtime reads synth
+packages targeting `op-xy` and stock `1.2.1`. `name` is 1–15 printable ASCII
+characters without quotes or backslashes. `needs` lists up to 32 capabilities,
+such as `service.control`, `memory.shared`, or `content.artwork`, `content.presets` and
+`content.catalog` when the base serves `CONT` directly from the package. The memory record describes
+per-processor costs including temporary space. Heap allocation determines
+whether a module fits at startup.
+
+The format version describes how to parse the file. The `sdk` field records
+source tooling information. `imports` describes the binary interface the file
+calls. The base exports `{"open-xy":"0.3"}` and accepts an exact match. A package of
+another version is refused as `for another Open-XY`; build
+it again for this one. A
+change to an export, a callback signature or a passed layout bumps `0.x`.
+The source check compares those declarations and the browser drawing ABI with
+the recorded interface layout in `sdk/abi/exports.json`. After changing the
+interface version, use `python -m tooling.loadable_abi --show` to record the
+new layout. Keep previous layout records intact so CI can compare the PR with
+its base.
+A base fix that preserves the interface reaches installed packages at the next
+start. The base supplies the voice pool, display renderer, and track-control
+handling around the machine's callbacks.
