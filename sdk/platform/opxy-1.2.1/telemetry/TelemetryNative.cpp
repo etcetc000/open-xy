@@ -208,7 +208,8 @@ void sdk_telemetry_forget(unsigned, bool) __asm__("sdk_telemetry_forget");
 /// @brief Advance scheduled snapshot delivery between audio updates.
 void sdk_telemetry_audio_service() { opxy::platform::telemetry::audio_service(); }
 /// @brief Drop what the audio endpoint holds of a machine whose memory is about to go.
-/// @param engine Its wire key.
+/// @param number Its number.
+/// @param effect Whether it is an effect's, whose wire key has effect_key too.
 void sdk_telemetry_forget(unsigned number, bool effect) {
     opxy::platform::telemetry::forget(effect ? opxy::platform::telemetry::effect_key | number : number);
 }
