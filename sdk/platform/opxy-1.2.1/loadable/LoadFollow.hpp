@@ -9,6 +9,7 @@
 #include "../track/TrackControl.hpp"
 #include "LoadActivate.hpp"
 #include "LoadBytes.hpp"
+#include "LoadGui.hpp"
 #include "LoadHeap.hpp"
 #include "LoadLog.hpp"
 #include "LoadMessages.hpp"

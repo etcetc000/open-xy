@@ -2,7 +2,7 @@
 import re
 import struct
 
-from .container import decode_cont, section_bytes
+from .container import section_bytes
 from .descriptors import VOICE, desc_record, display_of, renderer_bytes
 from .eligible import loaded
 from .xymod import PART, REQUEST, ROLE_AUDIO, ROLE_GUI
@@ -32,7 +32,10 @@ HEAP_BUDGET_REASON = 28
 # same time: each mod's page (counted_gui_bytes, the manifest's memory.gui) in slot order; a mod past either
 # budget, and every one after it, stays off. Stock fills that heap itself, so this is what is left of it
 # under the stress routine, less a buffer (docs/loadable.md).
-GUI_BUDGET = 5_767_168  # 5.5 MiB: leaves headroom for 8-track sample-heavy multisampler/drum projects (~12.3 MiB stock GUI peak of 18 MiB)
+# The loader keeps a mod's artwork only while its page shows (LoadGui.hpp showPage), so the budgets count none:
+# there is room for one at a time. A page over it would show the generic one, so it isn't packaged.
+ARTWORK_ROOM = 384 << 10
+GUI_BUDGET = 5_767_168 - ARTWORK_ROOM  # 5.5 MiB in all: leaves headroom for 8-track sample-heavy multisampler/drum projects (~12.3 MiB stock GUI peak of 18 MiB)
 # With full memory each processor's budget is this instead (kFullBudget): samples, the OS and loaded synths share
 # one heap there. The largest module a build accepts leaves that heap 128 MiB, less the OS's 21 MiB guarantee and
 # the 63 MiB stock itself has for samples: 44 MiB. This is well inside that, so no base gives samples less room than
@@ -40,8 +43,8 @@ GUI_BUDGET = 5_767_168  # 5.5 MiB: leaves headroom for 8-track sample-heavy mult
 FULL_BUDGET = 16 << 20
 # What stock keeps on that heap of a page's artwork once parsed, from the SVG's text (artwork_bytes): a fixed
 # part, and so much an element, an attribute and a path command. Measured on the device for the 72 pages
-# the catalog then held: at or above every one, 18% above in all. A file without artwork shows the generic page.
-ARTWORK, ARTWORK_ELEMENT, ARTWORK_ATTRIBUTE, ARTWORK_COMMAND, GENERIC_ARTWORK = 4096, 256, 16, 32, 9216
+# the catalog then held: at or above every one, 18% above in all.
+ARTWORK, ARTWORK_ELEMENT, ARTWORK_ATTRIBUTE, ARTWORK_COMMAND = 4096, 256, 16, 32
 
 
 def machine_gui_bytes(m):
@@ -99,9 +102,7 @@ def counted_bytes(data):
 
 def artwork_bytes(svg):
     """What stock keeps on the GUI processor's heap of a page's artwork (LoadFile.hpp svgBytes), from
-    the SVG's bytes; None is the generic page."""
-    if svg is None:
-        return GENERIC_ARTWORK
+    the SVG's bytes."""
     elements, attributes, commands, path = 0, 0, 0, None
     for token in re.finditer(rb'="|"|<(?=[A-Za-z])', svg):  # the runtime's scan, a byte at a time
         at = token.start()
@@ -122,14 +123,12 @@ def artwork_bytes(svg):
 
 def counted_gui_bytes(data):
     """The GUI heap a package counts against the start's GUI budget (LoadFile.hpp placeFile, on both
-    roles): its descriptor, its GUI part's image, bss and requests, its renderer and frame, and its
-    artwork as stock keeps it (artwork_bytes); the manifest's memory.gui code + data + working + page."""
+    roles): its descriptor, its GUI part's image, bss and requests, its renderer and frame; the
+    manifest's memory.gui code + data + working + page."""
     sections = section_bytes(data)
-    cont = decode_cont(sections[b'CONT']) if b'CONT' in sections else {}
-    art = next((body for path, body in sorted(cont.items()) if path.startswith('display/')), None)
     if b'MACH' in sections:
-        return sum(PART.unpack_from(sections[b'MACH'])[:2]) + artwork_bytes(art)
-    counted = len(sections[b'DESC']) + artwork_bytes(art)
+        return sum(PART.unpack_from(sections[b'MACH'])[:2])
+    counted = len(sections[b'DESC'])
     if len(sections.get(b'GUIP', b'')) >= 8:
         counted += sum(PART.unpack_from(sections[b'GUIP'])[:2])
     requests, stride = struct.unpack_from('<2I', sections[b'REQS'])

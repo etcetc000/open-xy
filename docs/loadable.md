@@ -106,8 +106,8 @@ run at boot before the screen initializer registers anything, so an answer that 
 registration would hide every loaded machine's factory presets, and with them its folder
 in the instrument browser (device test 8). The GUI log records when the scan first asks
 (`preset-check slots= registered=`), each slot's catalog decision with its parts
-(`catalog ... record= page= svg= admitted|refused`) and, at the first frame, which records
-are ours, pages ready and artwork loaded (`first frame record= page= svg=`, bit per slot). A failed file registers the same
+(`catalog ... record= page= admitted|refused`) and, at the first frame, which records
+are ours and pages ready (`first frame record= page=`, bit per slot). A failed file registers the same
 way with the ID as name and no parameters. Each `gui slot` line ends with the page the slot
 got: `display=part reason=ok at=<part> gui-bytes=<part, state, renderer, frame> part=<image
 and bss> imports=<n>`, or `display=generic reason=<why>` (`DISPLAY_REASONS`: `no-part` no
@@ -178,7 +178,7 @@ stock fails later, when it allocates. Each role therefore counts every file it p
 
 | Memory | Audio processor | GUI processor |
 | --- | --- | --- |
-| Standard | 5.5 MiB (`budgets.HEAP_BUDGET`) | 5.5 MiB (`budgets.GUI_BUDGET`) |
+| Standard | 5.5 MiB (`budgets.HEAP_BUDGET`) | 5.125 MiB (`budgets.GUI_BUDGET`) |
 | Full | 16 MiB (`budgets.FULL_BUDGET`) | 16 MiB |
 
 Development builds replace them all with `--loadable-heap-budget`. The audio processor's counts
@@ -188,20 +188,15 @@ The GUI processor's budget is less the estimated GUI heap of the base's own comp
 SVGs (`sdk_loader_built_in_gui_bytes`, computed with the same `budgets.artwork_bytes` formula so a base
 carrying built-in drums, effects, players, or sample engines keeps the same safety buffer), counted from
 the same file at the same time: it counts the page (`memory.gui` code, data, working and
-`page`; `budgets.counted_gui_bytes`), which is the descriptor, the GUI part's image, bss and blocks, the
-renderer, and what stock keeps of the page's artwork once it has parsed it. Stock parses every page's
-artwork at start and keeps the result, which is most of a synth's cost there, so it is estimated from the
-SVG's text (`budgets.artwork_bytes`: 4096 bytes, 256 an element, 16 an attribute, 32 a path command;
-9216 for the generic page). Measured for the catalog synths, the estimate is never under what stock
-kept (19 to 294 KB a synth) and ~18% over in total.
+`page`; `budgets.counted_gui_bytes`), which is the descriptor, the GUI part's image, bss and blocks and the
+renderer. Its [artwork](#a-pages-artwork) isn't counted.
 Both roles count the same figures from the file, so they agree. Slots are placed in slot order;
 the first file that would cross either budget, and every one after it, is refused with 28 (`over
 the memory budget`, `heap-budget` in the status file, where `over` names the heap and each role's log line
 ends `heap=audio` or `heap=gui`), so which machines load depends only on the
 enabled list (`budgets.budget_plan`, which the builder shows: its meter draws the tighter heap and lists
 both). `status-audio.json` gives `heap_budget`, `budget_used`, `gui_budget`, `gui_used` and each module's
-`counted` and `counted_gui` bytes. A synth left off keeps its engine with the generic page, 9 KB
-that no budget counts. The runtime picks the
+`counted` and `counted_gui` bytes. A synth left off keeps its engine with the generic page. The runtime picks the
 budgets by where its module region starts (`heapBudget()`, `guiBudget()`: below `84000000` is full
 memory), and the builder's meter counts against the same ones (`fullMemoryKit`).
 
@@ -211,13 +206,13 @@ memory), and the builder's meter counts against the same ones (`fullMemoryKit`).
 On the GUI processor (18.0 MiB standard heap), stock holds ~6.7 MB at boot/empty project, and rises to **12.88 MB
 (`12.28 MiB`)** peak when all 8 tracks hold unique heavy sample presets (4 large Multisamplers + 4 24-sample
 Drum Kits), leaving **5.72 MiB** of actual heap for all Open-XY mods (built-in display SVGs plus loaded
-synths). Setting `GUI_BUDGET = 5.5 MiB` (minus built-in SVGs) keeps ~1 MiB of actual headroom even under
+synths). `GUI_BUDGET` and the room for one page's artwork are 5.5 MiB together (minus built-in SVGs), which keeps ~1 MiB of actual headroom even under
 that 8-track sample-heavy worst case. The published catalog's synths need more than
 that: enabled together, the first in ID order load and the rest stay off.
 
 **Full memory.** Samples, the OS and loaded synths share one heap on each processor. Samples already leave the OS its
 21 MiB there ([full memory](abi-1.2.1.md#full-memory)). What loaded synths hold is counted besides that
-(`sdk_pool_state.loadedUsed`: their blocks, and stock's copy of their artwork), so synths never use up the OS's part:
+(`sdk_pool_state.loadedUsed`: their blocks, and the room for a page's artwork), so synths never use up the OS's part:
 samples get less room, and a sample that does not fit is refused as stock refuses one when its own sample pool is full.
 The 16 MiB is reasoned, not measured: the largest module a build accepts leaves a 128 MiB heap; less the OS's 21 MiB and
 the 63 MiB stock itself has for samples, 44 MiB remain. 16 MiB is well inside that and about twice what the whole catalog
@@ -242,6 +237,32 @@ what plays.
 makes the GUI role, where stock's diagnostic runs, place every enabled file's audio part too,
 and hand the benchmark its slots in bytewise ID order (`sdk_benchmark_loaded`: a slot's ID,
 engine number and factory, only once it is active; it reads no file).
+
+### A page's artwork
+
+Stock parses the artwork of all pages when it starts and keeps the result for good. For a mod's page that took 19 to
+356 KB of the GUI processor's heap, and 96 bytes of a smaller one for each `<text>` in it (a mutex, from the 512 KiB
+heap of stock's kernel). An empty base leaves about 200 KB of the kernel's, so some 100 mods, off or refused ones
+included, used it up and the start halted, with either memory layout.
+
+So a slot's page has its artwork only while it shows, and a start spends none of the kernel's heap on a mod:
+
+- `sdk_loader_page` (at `0x8d520d50`) leaves the slots' pages out of stock's pass.
+- A page counts as ready without its artwork, a player's and a sample engine's own too: `sdk_screen_ready` is bound to
+  the loader's `sdk_loader_screen_ready` for a part, as the compositor asks it before it names the page.
+- The screen order names the page of each frame before the page draws (`sdk_screen_show`, [`screen_order.cpp.in`](../sdk/platform/opxy-1.2.1/display/screen_order.cpp.in)).
+  When that is another slot's, `showPage` frees the artwork of the last one, then has stock load this one's, set its
+  letter spacing and set up the page, as at a start. The log names each (`page slot= us=`).
+- A page whose artwork wouldn't fit shows the generic page: over `budgets.ARTWORK_ROOM` (384 KiB, more than any
+  published mod's), or leaving the kernel's heap less than 64 KiB
+  (`kKernelReserve`). Stock keeps the lowest its kernel's heap has been (`0x11800048`): with all 111 published mods
+  enabled, it stayed at 198,320 bytes or more on both layouts while every synth, kit and sample engine showed its page
+  (in an emulator), against 201,392 in a session on an empty base. So the reserve is far more than a session takes.
+
+
+What stock keeps is estimated from the SVG's text (`budgets.artwork_bytes`: 4096 bytes, 256 an element, 16 an
+attribute, 32 a path command). Measured for the catalog synths, the estimate is never under what stock
+kept and ~18% over in total.
 
 ## Agreement
 
@@ -287,9 +308,7 @@ offers so an older base refuses them instead of missing their content.
 
 - **Artwork:** `sdk_loader_svg` (at `svg_loader`'s file read, `0x8d56d6b6`) parses the
   embedded generic page for `xymod.svg` and reads `display/<asset>` from the slot's
-  `.xymod` (re-checking the CRC taken at placement) when `show_part` loads a part page.
-  `show_part` then sets each text's letter spacing with stock's own pass (`8d521028`), which
-  stock runs over every page at startup.
+  `.xymod` (re-checking the CRC taken at placement) when the page shows ([a page's artwork](#a-pages-artwork)).
   A missing `display/<asset>` falls back to the generic page (`display=generic reason=no-artwork`).
 - **Engine chooser:** `sdk_loader_factory_json` (at `0x8d4e06e4`) splices each listed
   slot's `engine_types` entry into stock's `content/op1_factory.json` text while `db2`

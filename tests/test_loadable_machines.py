@@ -200,11 +200,11 @@ class MachinePackages(unittest.TestCase):
         self.assertEqual(refused(package(linked()), end=AT + 64), 17)
 
     @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
-    def test_the_device_counts_the_part_on_both_processors_and_its_page(self):
+    def test_the_device_counts_the_part_on_both_processors(self):
         part = linked()
         data = package(part)
         self.assertEqual((budgets.counted_bytes(data), budgets.counted_gui_bytes(data)),
-                         (len(part['image']) + part['bss'], len(part['image']) + part['bss'] + budgets.GENERIC_ARTWORK))
+                         (len(part['image']) + part['bss'],) * 2)
 
     @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
     def test_a_packaged_file_is_verified(self):

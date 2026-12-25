@@ -52,7 +52,7 @@ def with_content(data, files):
     for _ in range(3):
         memory = {role: dict(m, load_overhead=len(data) + 16 * 2048)
                   for role, m in fields['manifest'].get('memory', {}).items()}
-        # The rest of what its page counts on the GUI processor: the descriptor, further blocks and the artwork.
+        # The rest of what its page counts on the GUI processor: the descriptor and further blocks.
         if memory:
             gui = dict(memory.get('gui', dict(code=0, data=0, working=0, load_overhead=len(data) + 16 * 2048)), page=0)
             memory['gui'] = dict(gui, page=counted_gui_bytes(data) - gui['code'] - gui['data'] - gui['working'])

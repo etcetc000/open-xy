@@ -30,8 +30,9 @@ const u32 kSlots = OPXY_LOAD_SLOTS, kLine = 32, kMaxFixups = 16384, kMaxImports 
 // The heap the start's mods may take in all, on each processor (tooling/loadable/budgets.py
 // HEAP_BUDGET, GUI_BUDGET). Each mod counts, in slot order, its audio part's code, data and working
 // memory against the audio processor's (its manifest's memory.audio) and its page against the GUI
-// processor's (memory.gui: the descriptor, the GUI part, its renderer and what stock keeps of
-// its artwork); from the first one past either budget on, every mod stays off (28). With full
+// processor's (memory.gui: the descriptor, the GUI part and its renderer); from the first one
+// past either budget on, every mod stays off (28). A page's artwork is there only while the page
+// shows (showPage), so one has kArtworkRoom beside the budget. With full
 // memory each processor's budget is FULL_BUDGET. Which layout a base has shows in where its
 // module region starts: full memory puts it in SDRAM's first 64 MiB, below all of standard
 // memory's stock.
@@ -46,6 +47,8 @@ const u32 kSlots = OPXY_LOAD_SLOTS, kLine = 32, kMaxFixups = 16384, kMaxImports 
 /// The reason a mod is refused that would pass a budget.
 const u32 kHeapBudget = OPXY_LOAD_HEAP_BUDGET, kGuiBudget = OPXY_LOAD_GUI_BUDGET,
           kFullBudget = OPXY_LOAD_FULL_BUDGET, kOverBudget = 28;
+/// The most heap the showing page's artwork may take, in bytes, beside the budget (parseSvg).
+const u32 kArtworkRoom = OPXY_LOAD_ARTWORK_ROOM;
 /// How a module region address, divided by 64 MiB, reads with full memory.
 const u32 kFirstSdram = 32; // the first 64 MiB of SDRAM, as an address over 64 MiB
 /// @var budget_used
@@ -201,8 +204,6 @@ struct Slot {
     /// Bytes it counts against the GUI processor's budget.
     u32 counted,
         countedGui; // the heap it counts against each processor's budget (placeFile), once checked
-    /// Its page's part of that, in bytes.
-    u32 artwork; // of countedGui, what stock keeps of its page's artwork
     // Its content, served from CONT (contentScan): scanned once; its presets/<id>/ files, whether
     // it has aux_presets/, its catalog entry's default parameters (listed:
     // presets/<id>/default.json read, or for a kind without presets the manifest's default_params);

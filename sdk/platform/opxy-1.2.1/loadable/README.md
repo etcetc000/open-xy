@@ -24,6 +24,7 @@ Loads machine files at startup and registers them alongside built-in machines.
 - `LoadActivate.hpp` takes a slot from its file to a running machine.
 - `LoadMessages.hpp`: the messages between the two processors: the start's results, compared before a machine runs.
 - `LoadPages.hpp` draws the generic page and a file's own.
+- `LoadGui.hpp` registers, shows and stops slots on the GUI processor.
 - `LoadStatus.hpp`: the status file each processor writes.
 - `LoadPackage.hpp` reads a manifest's content list and a page's artwork.
 - `LoadCatalog.hpp` adds loaded machines to the engine chooser's list.

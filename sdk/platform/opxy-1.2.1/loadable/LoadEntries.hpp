@@ -12,10 +12,10 @@
 #include "LoadContract.hpp"
 #include "LoadFile.hpp"
 #include "LoadFollow.hpp"
+#include "LoadGui.hpp"
 #include "LoadLog.hpp"
 #include "LoadMessages.hpp"
 #include "LoadOnChip.hpp"
-#include "LoadPackage.hpp"
 #include "LoadPlan.hpp"
 #include "LoadRows.hpp"
 #include "LoadSlots.hpp"
@@ -34,14 +34,12 @@ void noteFirstFrame()
     frame_noted = true;
     u32 record[kMaskWords] = {};
     u32 page[kMaskWords] = {};
-    u32 svg[kMaskWords] = {};
     for (u32 k = 0; k < slot_count; ++k) {
         record[k / 32] |= static_cast<u32>(recordReadyOf(k) == 1) << k % 32;
         page[k / 32] |= static_cast<u32>(readyOf(k) == 1) << k % 32;
-        svg[k / 32] |= static_cast<u32>(pages[k].base.svg != nullptr) << k % 32;
     }
-    const u32 at = masks(put(0, "first frame t=", sdk_voice_ticks()), " record=", record);
-    emit(masks(masks(at, " page=", page), " svg=", svg));
+    emit(masks(masks(put(0, "first frame t=", sdk_voice_ticks()), " record=", record),
+               " page=", page));
 }
 /// Logs the catalog's answer for a slot when it changes.
 /// @param k The slot.
@@ -51,15 +49,14 @@ void noteCatalog(u32 k, u32 id, bool admitted)
 {
     const u32 record = recordReadyOf(k) == 1;
     const u32 page = readyOf(k) == 1;
-    const u32 svg = pages[k].base.svg != nullptr;
-    const u32 code = 1 + admitted + 2 * record + 4 * page + 8 * svg + 16 * (id == slots[k].number);
+    const u32 code = 1 + admitted + 2 * record + 4 * page + 8 * (id == slots[k].number);
     if (catalog_seen[k] == code) {
         return;
     }
     catalog_seen[k] = code;
     u32 at = put(put(put(put(0, "catalog t=", sdk_voice_ticks()), " slot=", k), " "), slots[k].id);
     at = put(put(put(at, " id=", id), " record=", record), " page=", page);
-    emit(put(put(at, " svg=", svg), admitted ? " admitted" : " refused"));
+    emit(put(at, admitted ? " admitted" : " refused"));
 }
 /// Stock's preset scan has asked for a name (sdkLoaderInstalled): it is logged once.
 bool presets_noted;
@@ -153,6 +150,14 @@ int sdkLoaderRegisterEffect(const Record* record)
 {
     return sdkLoaderRegisterEngine(record);
 }
+/// A part's own page is ready once it has its place. The compositor asks before it names the
+/// frame's page, which is what loads the artwork (showPage), so a page that waited for that would
+/// never show.
+// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
+int sdkLoaderScreenReady(const Record* record, const opxy::platform::Screen* screen)
+{
+    return reinterpret_cast<const char*>(stock_screen_slots[value(record->page)]) == screen->state;
+}
 /// Whether a page is a loaded machine's own. A machine that isn't running shows the generic page,
 /// which counts too.
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
@@ -213,23 +218,6 @@ int sdkLoaderInstalled(const void* name)
         }
     }
     return 0;
-}
-
-/// The SVG reader's call in svg_loader (8d56d6b6): see parseSvg.
-// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
-const void* sdkLoaderSvg(const char* path)
-{
-    const char* name = path;
-    for (const char* c = path; *c; ++c) {
-        if (*c == '/') {
-            name = c + 1;
-        }
-    }
-    if (art_slot >= slot_count && !sameText(name, kAsset)) {
-        return stock<const void*(const char*)>(OPXY_STOCK(8d5f2400))(path);
-    }
-    const void* const document = parseSvg(art_slot);
-    return document ? document : stock<const void*(const char*)>(OPXY_STOCK(8d5f2400))(path);
 }
 
 /// A project deserialized into the inactive buffer (GUI): which slots it uses, after its

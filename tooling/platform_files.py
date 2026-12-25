@@ -42,9 +42,9 @@ DOMAINS = {
     'loadable': (
         'loadable.cpp.in', 'loaded_voice.cpp.in', 'LoadActivate.hpp', 'LoadBytes.hpp', 'LoadCatalog.hpp',
         'LoadContent.hpp', 'LoadContract.hpp', 'LoadCrash.hpp', 'LoadDescriptor.hpp', 'LoadedVoices.hpp',
-        'LoadEntries.hpp', 'LoadFile.hpp', 'LoadFollow.hpp', 'LoadHeap.hpp', 'LoadLog.hpp', 'LoadMessages.hpp',
-        'LoadOnChip.hpp', 'LoadOverlay.hpp', 'LoadPackage.hpp', 'LoadPages.hpp', 'LoadPart.hpp', 'LoadPlan.hpp',
-        'LoadRows.hpp', 'LoadSlots.hpp', 'LoadStatus.hpp', 'LoadStock.hpp', 'LoadValues.hpp',
+        'LoadEntries.hpp', 'LoadFile.hpp', 'LoadFollow.hpp', 'LoadGui.hpp', 'LoadHeap.hpp', 'LoadLog.hpp',
+        'LoadMessages.hpp', 'LoadOnChip.hpp', 'LoadOverlay.hpp', 'LoadPackage.hpp', 'LoadPages.hpp', 'LoadPart.hpp',
+        'LoadPlan.hpp', 'LoadRows.hpp', 'LoadSlots.hpp', 'LoadStatus.hpp', 'LoadStock.hpp', 'LoadValues.hpp',
     ),
     'player/lifecycle': (
         'PlayerLifecycle.cpp', 'player_lifecycle_hooks.s', 'PlayerLoops.cpp', 'PlayerProject.cpp',
