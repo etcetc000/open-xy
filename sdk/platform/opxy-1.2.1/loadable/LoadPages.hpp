@@ -12,7 +12,6 @@
 #include "LoadDescriptor.hpp"
 #include "LoadHeap.hpp"
 #include "LoadLog.hpp"
-#include "LoadMessages.hpp"
 #include "LoadPart.hpp"
 #include "LoadPlan.hpp"
 #include "LoadRows.hpp"
@@ -239,12 +238,7 @@ bool slotsTake(u32 count, u32 left, u32 machines, u32 players)
         waiting_players = carve<WaitingPlayer>(at, players);
         left_out = carve<char[contract::kIdBytes]>(at, left);
         left_reason = carve<u32>(at, left);
-        if (audio_role) {
-            l2_seen = carve<u32>(at, count);
-            l2_logged = carve<u32>(at, count);
-        } else {
-            shown_tracks = carve<u32>(at, count);
-            catalog_seen = carve<u32>(at, count);
+        if (!audio_role) {
             loaded_controls = carve<LoadedControl>(at, count);
         }
         u8* const tables =

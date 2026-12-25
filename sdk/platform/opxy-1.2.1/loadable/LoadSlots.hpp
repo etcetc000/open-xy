@@ -296,15 +296,6 @@ u32 countedNow(bool gui)
 /// A slot's parameter names, from its descriptor or its part at the start.
 /// By slot and parameter, NUL-ended.
 char (*labels)[8][16];
-// Per slot, diagnostics: the L2 watch's last seen and logged answers (l2Watch), the catalog's last
-// decision (noteCatalog).
-/// @var l2_seen
-/// Where the code ran at the last look, plus one; 0 before the first.
-/// @var l2_logged
-/// What the log has of it.
-/// @var catalog_seen
-/// The catalog's last logged answer and what it found, packed; 0 before the first.
-u32 *l2_seen, *l2_logged, *catalog_seen;
 
 /// This is the audio processor. Set by its first synth-init event (sdkLoaderEvent); the GUI
 /// processor keeps false.

@@ -101,19 +101,11 @@ u32 text_room = kSmallText;
 /// Bytes in the log.
 /// @var saved
 /// How many of them the log file has.
-/// @var last_save
-/// When the log was last saved, in voice ticks.
-/// @var last_status
-/// When status last looked, in voice ticks.
-u32 used, saved, last_save, last_status;
+u32 used, saved;
+/// Lines written since boot, the ones a full log dropped too; Writes sees a change by it.
+u32 lines; // written so far, those past the end too (Writes)
 /// The log took its last line, "full"; later ones are dropped.
 bool full;
-// Ticks are 2^17 cycles, about 0.33 ms (voice_clock.s).
-/// @var kSaveTicks
-/// Voice ticks between two saves of a log that grew, about two seconds.
-/// @var kStatusTicks
-/// Voice ticks between two looks at the slots' tracks (status), about three seconds.
-const u32 kSaveTicks = 6000, kStatusTicks = 9000;
 
 /// Keeps an event for the log, stamped with the time now. Writes no file and takes no memory.
 /// @param kind A Kind.
@@ -201,6 +193,7 @@ u32 project_uses[kMaskWords]; // the slots the last project loaded uses (sdkLoad
 /// @param at Where the line ends.
 void emit(u32 at)
 {
+    ++lines;
     if (full) {
         return;
     }
@@ -217,22 +210,20 @@ void emit(u32 at)
         text[used++] = line[i];
     }
 }
-/// Writes the whole log to its file, unless the file has it all or an earlier write failed.
-/// @param now Whether to write even when the last save was less than kSaveTicks ago.
-/// @param path The file.
-void save(bool now, const char* path = kLog)
+/// Writes the whole log to this processor's log file, unless the file has it all or an earlier
+/// write failed.
+/// @param stop Asked before every piece; true gives the write up, to be tried again. Null: never.
+void save(bool (*stop)() = nullptr)
 {
-    const u32 t = sdk_voice_ticks();
     const u32 bytes = used;
-    if (log_off || saved == bytes || (!now && t - last_save < kSaveTicks)) {
+    if (log_off || saved == bytes) {
         return;
     }
-    last_save = t;
-    if (!writeWhole(path, text, bytes)) {
+    if (writeWhole(audio_role ? kAudioLog : kLog, text, bytes, stop)) {
+        saved = bytes;
+    } else if (!gave_way) {
         log_off = true;
-        return;
     }
-    saved = bytes;
 }
 /// A temporary block from stock's application heap (LoadHeap.hpp).
 /// @param bytes Its size.

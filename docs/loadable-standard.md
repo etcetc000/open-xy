@@ -17,7 +17,7 @@ before activating it, and a machine that the open project no longer uses [leaves
 | `state.damaged.json` | The loader keeps a damaged state file here when it can move it aside. |
 | `crash.json` | The loader records a retained crash on its next start. |
 | `logs/status-audio.json`, `logs/status-gui.json` | Each processor reports its result. The audio processor also lists installed packages. |
-| `logs/audio.log`, `logs/gui.log` | Each processor's trace, capped at 16 KiB. |
+| `logs/audio.log`, `logs/gui.log` | Each processor's trace, capped at 128 KiB. |
 | `logs/starting.json` | The audio processor tracks unfinished starts with modules enabled. |
 
 A module ID is a lowercase ASCII letter followed by at most 14 lowercase ASCII
@@ -104,7 +104,8 @@ It also gives each processor's heap budget (`heap_budget` for the audio processo
 processor; both depend on the base's memory layout, [budgets](loadable.md#heap-budgets)), the bytes counted against them (`budget_used`, `gui_used`)
 and each module's `counted` and `counted_gui` bytes: the audio memory and the page its manifest
 declares (`memory.audio`, `memory.gui`), 0 until it is first loaded. A file damaged past its manifest is `resting` until
-then, and `refused` after. Only modules in memory count. A machine is loaded when a project or a track
+then, and `refused` after. Only modules in memory count. In the audio processor's record an active synth or effect has `runs`, where its code
+ran as the file was written: `l2`, or `ram` or a longer name that says why ([logs](loadable.md#logs)). A machine is loaded when a project or a track
 names it; one that would cross a budget then is refused with reason 28 (`heap-budget`) until it is asked for again.
 An extension whose claim, exclusive action, live input, Drumline page, Sample Studio or master processor name an earlier one has is refused with
 reason 29, and `why` is `conflict:<id>` with that one's ID. One whose capability

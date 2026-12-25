@@ -26,43 +26,7 @@
 namespace {
 /// The GUI processor has drawn a frame (sdkLoaderFrame), so what is wanted is sent and waitLoaded
 /// can wait for it.
-bool frame_noted;
-/// Logs once, at the first GUI frame, which slots have their record, page and artwork by then.
-void noteFirstFrame()
-{
-    if (frame_noted || audio_role) {
-        return;
-    }
-    frame_noted = true;
-    u32 record[kMaskWords] = {};
-    u32 page[kMaskWords] = {};
-    for (u32 k = 0; k < slot_count; ++k) {
-        record[k / 32] |= static_cast<u32>(recordReadyOf(k) == 1) << k % 32;
-        page[k / 32] |= static_cast<u32>(readyOf(k) == 1) << k % 32;
-    }
-    emit(masks(masks(put(0, "first frame t=", sdk_voice_ticks()), " record=", record),
-               " page=", page));
-}
-/// Logs the catalog's answer for a slot when it changes.
-/// @param k The slot.
-/// @param id The number the catalog gives it.
-/// @param admitted Whether it was admitted.
-void noteCatalog(u32 k, u32 id, bool admitted)
-{
-    if (!catalog_seen || full || log_off) {
-        return;
-    }
-    const u32 record = recordReadyOf(k) == 1;
-    const u32 page = readyOf(k) == 1;
-    const u32 code = 1 + admitted + 2 * record + 4 * page + 8 * (id == slots[k].number);
-    if (catalog_seen[k] == code) {
-        return;
-    }
-    catalog_seen[k] = code;
-    u32 at = put(put(put(put(0, "catalog t=", sdk_voice_ticks()), " slot=", k), " "), slots[k].id);
-    at = put(put(put(at, " id=", id), " record=", record), " page=", page);
-    emit(put(at, admitted ? " admitted" : " refused"));
-}
+bool frame_noted; // the GUI role has drawn: waitLoaded can wait
 /// Stock's preset scan has asked for a name (sdkLoaderInstalled): it is logged once.
 bool presets_noted;
 
@@ -116,7 +80,9 @@ void sdkLoaderEvent(u32 kind)
             sdk_benchmark_loaded = benchmarkSlot;
         }
         formatEvents();
-        save(true);
+        if (!frame_noted) {
+            save(); // from then on the worker writes it
+        }
         return;
     }
     if (kind != EventSynthAudio || audio_inits++) {
@@ -124,7 +90,7 @@ void sdkLoaderEvent(u32 kind)
     }
     loadAll();
     formatEvents();
-    save(true, kAudioLog);
+    save();
 }
 
 /// The catalog adapter (startup.cpp.in): 0 when the name is no slot's; else 1 to admit it (its
@@ -136,9 +102,7 @@ int sdkLoaderCatalog(const void* name, u32 id)
     for (u32 k = 0; k < slot_count; ++k) {
         if (slots[k].pool == contract::Engines && slots[k].registered &&
             sdk_name_matches(&slots[k].record, name)) {
-            const bool admitted = id == slots[k].number && readyOf(k) == 1;
-            noteCatalog(k, id, admitted);
-            return admitted ? 1 : -1;
+            return id == slots[k].number && readyOf(k) == 1 ? 1 : -1;
         }
     }
     return 0;
@@ -401,18 +365,16 @@ void sdkLoaderPresetEnd(void* json)
 
 // END preset hold
 
-/// Once a GUI frame: events, status lines, and the log written every few seconds.
+/// Once a GUI frame.
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 void sdkLoaderFrame()
 {
     formatEvents();
-    noteFirstFrame();
-    status();
+    frame_noted = true;
     followTracks();
     followUse();
     followAudio();
     postGui();
-    save(false);
 }
 
 /// Stock's board receiver, default case (8d5b18c4): the loader's message (kBoardMessage); every
@@ -437,55 +399,27 @@ u32 sdkLoaderBoard(void* board, const unsigned char* message)
     return 0;
 }
 
-// Where each active slot's code runs (sdkL2Where: kWhere), checked every kWatchTicks (about
-// 170 ms) once it has worked on a set; a value seen twice in a row that differs from the last
-// logged one is logged by a job (l2Job: "l2 t=<ticks> slot <k> <id> runs=<where>"), so the audio
-// log says when a loaded synth runs from L2 and when from RAM, and why.
-/// Names in the status file for where a machine's code runs, by sdkL2Where's result.
-const char* const kWhere[] = {"ram-no-l2-loader", "ram-no-blob", "l2", "ram", "ram-l2-full"};
-/// Voice ticks between two looks at where the blobs are (l2Watch), about a sixth of a second.
-const u32 kWatchTicks = 512;
-/// When l2Watch last looked, in voice ticks.
-static u32 l2Checked;
-/// Logs each slot whose code has moved to or from on-chip memory, and saves the log (audio
-/// role, on the worker).
-static void l2Job(void*)
+namespace {
+/// Whether a job waits for the worker, or something to load does: a write stops for it.
+/// @return True when one does.
+bool loadWaits()
 {
+    const volatile u32* const queue =
+        reinterpret_cast<const volatile u32*>(atAddress(kWorkerQueue));
+    if (queue[128] != queue[129]) {
+        return true;
+    }
+    if (audio_role) {
+        return newest.heard != handled;
+    }
     for (u32 k = 0; k < slot_count; ++k) {
-        if (l2_seen[k] == l2_logged[k]) {
-            continue;
+        if (slots[k].asked) {
+            return true;
         }
-        l2_logged[k] = l2_seen[k];
-        emit(put(
-            put(put(put(put(put(0, "l2 t=", sdk_voice_ticks()), " slot ", k), " "), slots[k].id),
-                " runs="),
-            kWhere[(l2_seen[k] - 1) % 5]));
     }
-    opxy::platform::barrier();
-    job_posted = false;
+    return false;
 }
-/// Notes where each active slot's code runs, for the log.
-/// @param now The time, in voice ticks.
-/// @return Whether one moved and stayed there for two looks, so that l2Job has something to
-/// log.
-static bool l2Watch(u32 now)
-{
-    if (full || log_off) {
-        return false; // no more residency changes can be written
-    }
-    l2Checked = now;
-    bool changed = false;
-    for (u32 k = 0; k < slot_count; ++k) {
-        const Slot& s = slots[k];
-        if (!s.l2Entry) {
-            continue;
-        }
-        const u32 where = sdkL2Where(s.l2Entry, blobOf(s)) + 1; // 0: not checked yet
-        changed = changed || (where == l2_seen[k] && where != l2_logged[k]);
-        l2_seen[k] = where;
-    }
-    return changed;
-}
+} // namespace
 
 /// A worker job on the audio processor, once the start has proved good: deletes the startup marker,
 /// so the next start counts no failed attempt.
@@ -497,16 +431,15 @@ static void startupCompleteJob(void*)
         startup_attempts = 0;
     }
     emit(put(0, cleared ? "startup marker cleared" : "startup marker could not be cleared"));
-    writeStatus();
-    save(true, kAudioLog);
+    status_due = true;
     opxy::platform::barrier();
     job_posted = false;
 }
 
 /// The audio role's background tick (sdk_loader_tick_hook): once its machines are prepared and the
 /// GUI role's results came, a job (wantJob) for every set. Between those, the startup marker can be
-/// cleared, the L2 watch delivers changes, and the log and status that changed are written every
-/// few seconds. Disk I/O stays in worker jobs.
+/// cleared, and the log and status that changed are written (Writes). Disk I/O stays in worker
+/// jobs.
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 void sdkLoaderTick()
 {
@@ -530,9 +463,7 @@ void sdkLoaderTick()
     } else if (startup_state == StartupPending &&
                contract::startupComplete(startup_agreed, startup_agreed_at, now)) {
         job = &startupCompleteJob;
-    } else if (l2Enabled() && now - l2Checked >= kWatchTicks && l2Watch(now)) {
-        job = &l2Job;
-    } else if ((status_due || (saved != used && !log_off)) && now - last_save >= kSaveTicks) {
+    } else if (writesDue(now)) {
         job = &writeJob;
     }
     if (!job) {

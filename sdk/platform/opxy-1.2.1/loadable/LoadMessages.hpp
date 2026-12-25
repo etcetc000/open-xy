@@ -58,7 +58,8 @@ const u32 kResults = 1, kAnswer = 2, kWant = 3, kResultBytes = 7;
 const u32 kCrashBytes = 6;
 static_assert(kCrashBytes <= contract::kTailBytes && kSlots <= 254, "Board message rows and tail");
 /// Write this role's status file (LoadStatus.hpp).
-void writeStatus();
+/// @param stop Asked before each piece of the write; true gives it up. Null never does.
+void writeStatus(bool (*stop)() = nullptr);
 /// The reason for a slot the two processors prepared differently.
 const u32 kDisagree = 23;
 /// How many sdk_voice_ticks there are in a second.
@@ -224,19 +225,8 @@ void wantJob(void*)
     }
     if (first) {
         writeStatus();
-        save(true, kAudioLog);
+        save();
     }
-    opxy::platform::barrier();
-    job_posted = false;
-}
-/// What the first set's job wrote, again once it changed (sdkLoaderTick).
-void writeJob(void*)
-{
-    if (status_due) {
-        writeStatus();
-    }
-    formatEvents();
-    save(true, kAudioLog);
     opxy::platform::barrier();
     job_posted = false;
 }
@@ -323,37 +313,5 @@ void sendWants()
         sendResults();
     }
     sendNumbered(kWant, wants.sent, wants.number);
-}
-
-// Every few seconds on the GUI, a line for each slot whose tracks changed.
-/// Per slot, the tracks it was last logged with, a bit each.
-u32* shown_tracks;
-/// Logs each slot whose tracks changed since the last look, with its reason; it looks every
-/// kStatusTicks (GUI role).
-void status()
-{
-    const u32 t = sdk_voice_ticks();
-    if (t - last_status < kStatusTicks) {
-        return;
-    }
-    last_status = t;
-    for (u32 k = 0; k < slot_count; ++k) {
-        if (slots[k].pool != contract::Engines) {
-            continue;
-        }
-        u32 tracks = 0;
-        for (u32 track = 0; track < 8; ++track) {
-            if (opxy::platform::track_engine(track) == slots[k].number) {
-                tracks |= 1u << track;
-            }
-        }
-        if (tracks == shown_tracks[k]) {
-            continue;
-        }
-        shown_tracks[k] = tracks;
-        u32 at = put(put(put(put(put(0, "s t=", t), " slot=", k), " "), slots[k].id),
-                     " tracks=", tracks);
-        emit(put(at, " reason=", slots[k].reason));
-    }
 }
 } // namespace

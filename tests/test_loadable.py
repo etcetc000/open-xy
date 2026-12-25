@@ -684,8 +684,6 @@ class Glue(unittest.TestCase):
         self.assertIn('const bool damagedWaiting = o.state == contract::Missing && fileExists(kStateDamaged);', text)
         self.assertIn('if (audio_role && (o.state == contract::Ok || (o.state == contract::Missing && !damagedWaiting)) &&',
                       text)
-        self.assertIn('noteCatalog(k, id, admitted);', text)
-        self.assertIn('noteFirstFrame();', text)
 
     def test_activated_only_when_wanted_and_the_same_on_both(self):
         # Each role prepares and the GUI role sends its results and what it wants. The audio role frees
@@ -737,7 +735,7 @@ class Glue(unittest.TestCase):
         for head in ('void followAudio() {', 'void ask(u32 k) {', 'void followTracks() {', 'void followUse() {', 'void stopGui(u32 k) {', 'void sdkLoaderFrame() {'):
             for word in ('giveBack(', 'loadSlot(', 'workGui('):
                 self.assertNotIn(word, body(head))
-        self.assertIn('(OPXY_STOCK(8d4dd728))(nullptr, 0, guiJob, 0);', body('void postGui() {'))
+        self.assertIn('(OPXY_STOCK(8d4dd728))(nullptr, 0, work ? guiJob : writeJob, 0);', body('void postGui() {'))
         show = body('void rebuildPage(u32 k) {')
         # Built with ID 0 (stock asserts on an occupied page slot), then given its page back.
         self.assertIn('base_construct(&o->base, 0, assetOf(k));', show)
@@ -750,7 +748,7 @@ class Glue(unittest.TestCase):
                                           '(o->vtable)[4])(o)')]
         self.assertEqual(steps, sorted(steps))
         frame = body('void sdkLoaderFrame() {')
-        self.assertLess(frame.index('status();'), frame.index('followAudio();'))
+        self.assertLess(frame.index('followAudio();'), frame.index('postGui();'))
         self.assertEqual(xymod.MESSAGES[23], 'processors disagree')
         self.assertEqual(xymod.REASONS[17], 'no room')
 

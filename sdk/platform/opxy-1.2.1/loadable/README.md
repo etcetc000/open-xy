@@ -32,7 +32,7 @@ Loads machine files at startup and registers them alongside built-in machines.
 - `LoadMessages.hpp` exchanges results, wanted sets and answers between the processors.
 - `LoadPages.hpp` draws the generic page and a file's own.
 - `LoadGui.hpp` registers, shows and stops slots on the GUI processor.
-- `LoadStatus.hpp`: the status file each processor writes.
+- `LoadStatus.hpp` writes the status file, and says when to write.
 - `LoadPackage.hpp` reads a manifest's content list and a page's artwork.
 - `LoadCatalog.hpp` adds loaded machines to the engine chooser's list.
 - `LoadOverlay.hpp` gives stock the presets and samples only a package has.

@@ -109,9 +109,7 @@ files when necessary. Stock's preset scan can
 run at boot before the screen initializer registers anything, so an answer that waited for
 registration would hide every loaded machine's factory presets, and with them its folder
 in the instrument browser (device test 8). The GUI log records when the scan first asks
-(`preset-check slots= registered=`), each slot's catalog decision with its parts
-(`catalog ... record= page= admitted|refused`) and, at the first frame, which records
-are ours and pages ready (`first frame record= page=`, bit per slot). A failed file registers the same
+(`preset-check slots= registered=`). A failed file registers the same
 way with the ID as name and no parameters. Each `gui slot` line ends with the page the slot
 got: `display=part reason=ok at=<part> gui-bytes=<part, state, renderer, frame> part=<image
 and bss> imports=<n>`, or `display=generic reason=<why>` (`DISPLAY_REASONS`: `no-part` no
@@ -438,7 +436,7 @@ The packager tries the 63 KiB arena first. A part too large for that arena can
 still carry an L2 plan for a base with [wide L2](cpu-capabilities.md#l2_wide).
 The runtime checks the available ranges on the processor. If the plan cannot fit,
 the machine stays in the heap. An `accelerated` status means the runtime accepted
-the plan. The `runs=` lines in the audio log show where the entry points ran.
+the plan. The module's `runs` in `status-audio.json` says where its entry points ran as the file was written.
 
 Synths with separate audio and GUI parts share one voice adapter in L2
 (`tooling/l2_loader.py` `POOL`, class 2, number `sdk_loaded_engine_id`). The loader
@@ -762,9 +760,9 @@ and of those the four stages. Then
 with what the GUI role reported), a line on either role whenever one is loaded (`load t= slot <k> <id> ms= heap= at=`
 and the stages, or `refused reason=`), a line whenever a slot changes (`slot <k> <id> active|resting l2-added=<1 or 0>`),
 `wanted set <number> done t= heap used=` for the first set, and from then
-on a line whenever a machine has left (`leave t= slot <k> <id> heap used=`; the GUI's log says `gui t= slot <k> <id> unused`)
-and whenever an active slot's code moves (`l2 t= slot <k> <id> runs=l2 | ram |
-ram-l2-full | ram-no-blob | ram-no-l2-loader`; checked about every 170 ms).
+on a line whenever a machine has left (`leave t= slot <k> <id> heap used=`; the GUI's log says `gui t= slot <k> <id> unused`).
+Where an active machine's code runs is `runs` in `status-audio.json`: `l2`, `ram`, `ram-l2-full` (L2 had no room for it),
+`ram-no-blob` or `ram-no-l2-loader`, as it was when the file was written.
 
 `open-xy/logs/gui.log` (GUI): the start plan, one line per slot (`gui slot <k> <id> engine=
 page= ms= name= bytes= read-us= check-us= place-us= sync-us= parameters=`, then `display=part
@@ -782,7 +780,11 @@ manifests and `folders-ms=` for listing the presets to stock among them, `result
 slots its patterns name after its companion, and what the companion reader made of it: no
 companion, invalid or nothing for this firmware, the project saved since without it (by stock,
 which opens every engine above 32 as Prism and keeps that), a machines section for other
-firmware, or applied), the preset check (`preset-check slots= registered=`), the catalog's
-decisions and the first frame (above), and every few seconds a line per slot whose tracks
-changed (`s t= slot= <id> tracks=<bit per track> reason=`). Both logs are kept in RAM (at most
-16 KiB, then `full`) and rewritten whole.
+firmware, or applied), the preset check (`preset-check slots= registered=`). Both logs are kept in RAM (at most
+128 KiB, then `full`) and rewritten whole.
+
+The audio processor writes both files at the start, before and after its first set. From then on each processor writes its
+status file and then its log once nothing has been loaded, left or changed for
+2 seconds, and 30 seconds after the first change at the latest. So a failed load is in both files 2 to 30 seconds later.
+The same worker loads modules: a write gives way to a waiting load, keeps the old file and starts again after it. One that
+is 30 seconds late doesn't.

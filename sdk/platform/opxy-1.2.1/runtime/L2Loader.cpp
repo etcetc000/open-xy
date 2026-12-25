@@ -594,7 +594,7 @@ u32 sdk_l2_remove(u32 number, u32 cls) {
     if (post) post_job();
     return result;
 }
-// Where a machine's code runs, for the module loader's status (LoadEntries.hpp l2Watch; 0, kit_absent's, is a build
+// Where a machine's code runs, for the module loader's status (LoadStatus.hpp writeStatus; 0, kit_absent's, is a build
 // without the on-chip loader): 1 it has no blob, 2 from L2, 3 from RAM (no track selects it, or its load has not run
 // yet), 4 from RAM because L2 had no room for it (its last miss, or held: what was in its way plays).
 u32 sdk_l2_where(u32 entry, const ll::Blob* blob) {
