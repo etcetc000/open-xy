@@ -195,6 +195,22 @@ class Records(unittest.TestCase):
         self.assertEqual([t['bytes'] for t in wide['tables']], [20000])
 
     @unittest.skipUnless(shutil.which('node'), 'needs node')
+    def test_a_table_off_halfwords_stays_in_ddr(self):
+        # The loader copies halfwords: a table at an odd address (a byte table, say) stays in DDR in both builders.
+        odd = copy.deepcopy(FAKE)
+        odd['sections'][3] = ['m.o', '.rodata.t', 0x8d002005, 0x40]
+        blob, reason = l2_loader.finalize(odd['plan'], odd['verdicts'], FakeLink(odd), 0x08034c00 - 0x08025000)
+        self.assertIsNone(reason)
+        self.assertEqual((blob['tables'], blob['addresses']), ([], []))
+        self.assertEqual(blob['tables_kept'][0]['reason'], 'not on halfwords (the loader copies halfwords)')
+        js = json.dumps({**odd, 'halves': {str(k): v for k, v in odd['halves'].items()},
+                         'words': {str(k): v for k, v in odd['words'].items()}})
+        out = subprocess.run(['node', '--input-type=module', '-e', FAKE_JS, js], cwd=ROOT, capture_output=True,
+                             text=True)
+        self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+        self.assertEqual(out.stdout, l2_loader.records_data([blob], 0x8d0c0000).hex())
+
+    @unittest.skipUnless(shutil.which('node'), 'needs node')
     def test_a_blob_over_64_kib(self):
         # With l2_wide a blob may pass 64 KiB (32-bit record offsets): a 72 KiB code section whose last instruction
         # calls out of the blob (a veneer), and a 48 KiB table after it. The patch, the table and its address records
@@ -542,12 +558,14 @@ class Profile(unittest.TestCase):
         flush = header.index('p.flush(at, at + b.bytes);')
         self.assertLess(flush, header.index('p.store(', flush))
         loader = (PLATFORM / 'runtime/L2Loader.cpp').read_text(encoding='utf-8')
-        body = loader[loader.index('void flush(u32 first, u32 end) {'):]
-        body = body[:body.index('\n}\n')]
+        self.assertIn('void flush(u32 first, u32 end) { opxy::platform::publishCode(first, end); }', loader)
+        shared = (PLATFORM / 'runtime/CodeCache.hpp').read_text(encoding='utf-8')
+        body = shared[shared.index('void publishCode(u32 first, u32 end)'):]
+        body = body[:body.index('#else\n')]
         self.assertLess(body.index('FLUSHINV'), body.index('IFLUSH'))
         # Then the branch predictor is cleared (a stale prediction from code loaded there before crashed a device).
         self.assertTrue(body.rstrip().endswith('__asm__ __volatile__("SSYNC; CSYNC;" : : : "memory");\n'
-                                               '    clear_predictor();'))
+                                               '    clearBranchPredictor();'))
 
     def test_a_load_clears_the_branch_predictor_as_the_vendor_library_does(self):
         # The device flush, compiled: after the last IFLUSH it clears the Blackfin+ branch predictor (BP_CFG at
@@ -675,6 +693,8 @@ class Loader(unittest.TestCase):
                 # refused, the same pressure stays in the first range.
                 wide = '-DOPXY_L2_WIDE=1' in defines
                 self.assertIn('wide refused ok:' if wide else 're-adoption ok:', result.stdout)
+                if not wide:
+                    self.assertIn('shared pool ok:', result.stdout)
                 if wide:
                     self.assertIn('wide ok:', result.stdout)
                 if '-DOPXY_L2_PLACEMENT=1' in defines:
@@ -914,6 +934,14 @@ class Callees(unittest.TestCase):
 
 
 class KitOrder(unittest.TestCase):
+    def test_a_loaded_record_is_checked_with_interrupts_on(self):
+        # Thousands of patches take tens of microseconds, in which the audio task could not wake.
+        loader = (PLATFORM / 'runtime/L2Loader.cpp').read_text(encoding='utf-8')
+        body = loader[loader.index('u32 sdk_l2_add(const ll::Blob* blob) {'):]
+        body = body[:body.index('\n}\n')]
+        self.assertLess(body.index('ll::check('), body.index('Masked m;'))
+        self.assertNotIn('ll::add(', body)
+
     def test_the_kit_links_the_loader_units_where_a_native_build_does(self):
         # A kit carries the loader's units off (tooling/browser_kit.py loader_objects) and inserts them where a native
         # build with the loader on links them (native.sdk_plan): after every SDK unit, the SDK's own extension units

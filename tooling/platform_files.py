@@ -9,7 +9,7 @@ DOMAINS = {
         'AmpEnvelope.hpp', 'AudioOwner.hpp', 'DspBlock.cpp', 'dsp_block_hooks.s', 'effect_slot.s', 'fx_object.cpp.in',
         'IdleCut.cpp', 'IdleCut.hpp', 'MasterBus.cpp', 'Mixer.cpp', 'mixer_hooks.s', 'SendBus.hpp',
         'SendFade.hpp', 'SendFx.cpp', 'Settles.hpp', 'voice.cpp.in', 'voice_clock.s', 'VoiceHeap.hpp',
-        'voice_heap_arena.cpp.in', 'VoiceZero.hpp',
+        'voice_heap_arena.cpp.in', 'VoicePool.hpp', 'VoiceZero.hpp',
     ),
     'benchmark': (
         'Benchmark.cpp', 'Benchmark.hpp', 'benchmark_clock.s', 'benchmark_drum.cpp.in',
@@ -58,8 +58,8 @@ DOMAINS = {
         'ProjectFiles.hpp',
     ),
     'runtime': (
-        'AudioRelief.cpp', 'AudioRelief.hpp', 'Barrier.hpp', 'DeviceIdentity.cpp', 'device_identity_hooks.s',
-        'floor_hooks.s', 'hook.inc', 'hook.s',
+        'AudioRelief.cpp', 'AudioRelief.hpp', 'Barrier.hpp', 'CodeCache.hpp', 'DeviceIdentity.cpp',
+        'device_identity_hooks.s', 'floor_hooks.s', 'hook.inc', 'hook.s',
         'L2Data.hpp', 'L2Loader.cpp', 'L2Loader.hpp', 'l2_loader_hooks.s', 'LateBlocks.cpp',
         'LateBlocks.hpp', 'MachineRecord.hpp', 'MachineTables.cpp', 'OutputSlack.cpp', 'OutputSlack.hpp',
         'output_slack_hooks.s', 'profiling.s', 'Registration.cpp', 'Registration.hpp',
