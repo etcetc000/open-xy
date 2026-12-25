@@ -39,7 +39,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Boot log | 1 | The GUI board's log-sink switch (`8400ea65`, a data byte) goes from 1 to 0, so its log lines are not forwarded over the SPI bridge to the audio board. With forwarding on, a slow audio board at boot lets the GUI's log fill the bridge's 32 KB ring, and stock asserts in `comm_spibridge.cpp` on the splash (seen on several builds, intermittently). The only loss is that diagnostic log copy; not yet shown on a device to stop the crash |
 | Voice limiter | 3 | Stock's voice limiter passes over voices that already died, so it cuts a sounding one instead ([Voice limiter](#voice-limiter)) |
 | Voice recount | 2 | The note-on's and the budget cut's recount of the voice pool run with interrupts masked, so the audio task can't make the count too high ([Voice recount](#voice-recount)) |
-| Overload relief | 1 | The audio task's wait for the next block boundary; when it left the rest of the processor under 1/32 of the time for 64 blocks, it takes voices off stock's budget until there is ([Overload relief](#overload-relief)) |
+| Overload relief | 1 | The audio task's wait for the next block boundary; when it left the rest of the processor under 1/32 of the time for 64 blocks, it takes voices off stock's budget until there is, and with none left to take lets a late boundary pass ([Overload relief](#overload-relief)) |
 | Hooks | 5 | Branches from the synth initializer, both screen factories and both catalog-insertion calls into SDK startup code |
 | Sample dispatch | 2 | Recognizes owned SDK sample registrations and selects the stock sampler's (page 2) or multisampler's (page 7) audio payload |
 | Preset serialization | 1 | Includes owned sample engines in sample-file and slice-region export while preserving the saved engine identity |
@@ -1546,7 +1546,7 @@ The windows follow each other, so an overload is noticed after 64 to 128 blocks,
 rest gets a turn within about half a second, whatever the voices, effects and tracks cost.
 The limiter's floor and its thresholds are stock's, and it gives the budget back one voice
 every 32 blocks as the load falls. One long block or wait counts for at most 3.6 periods,
-so setting up a synth or a stopped transmit DMA is no overload. A profiling build reports
+so setting up a synth or a stopped transmit DMA is usually no overload. A profiling build reports
 the steps, the voices cut and the boundaries let pass
 ([late blocks](profiling.md#late-blocks-while-you-play)).
 

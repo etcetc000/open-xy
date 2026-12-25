@@ -81,6 +81,15 @@ int main() {
         for (u32 i = 0; i < 4096; ++i) passes += ar::block(stall, 580498, cost, false) && stall.none;
         if (!passes && cost < 580498 >> ar::kShare) { std::fprintf(stderr, "stall missed, wait %u\n", cost); return 1; }
     }
+    // Also after a time of blocks that were on time, and only when not one block of the window was.
+    ar::State later = {};
+    for (u32 i = 0; i < 2 * ar::kWindow; ++i) ar::block(later, 290249, 290249, true);
+    u32 passes = 0;
+    for (u32 i = 0; i < 2 * ar::kWindow; ++i) passes += ar::block(later, 580498, 0, false) && later.none;
+    if (!passes) { std::fprintf(stderr, "a stall after playing on time is missed\n"); return 1; }
+    ar::State once = {};
+    for (u32 i = 0; i < ar::kWindow; ++i) ar::block(once, 580498, 0, i == 9);
+    if (!once.starved || once.none) { std::fprintf(stderr, "one block on time still lets a boundary pass\n"); return 1; }
     r = play(985, 1, 4000, 4000);
     require(!r.given, "a fixed load that is on time keeps every block", r);
     if (ar::lower(24, 15) != 14 || ar::lower(12, 13) != 11 || ar::lower(1, 9) != 0) return 1;
