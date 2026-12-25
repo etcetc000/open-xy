@@ -108,7 +108,12 @@ class Services(unittest.TestCase):
         # an SDK before 1.21 (no played-pad snapshot) and none of the drum-kit controls:
         # those services stay off, a player's track instrument with them. None includes the
         # sample kernel's header, so no unit tied to a header is linked either.
-        units = [u for u in native.SDK_UNITS if u not in native.UNIT_HEADERS]
+        # Neither this fixture nor the Drumline variant uses a worker client.
+        units = [u for u in native.SDK_UNITS if u not in native.UNIT_HEADERS and u != 'extension_worker']
+        for params in ({'live_input': True}, {'sample_studio': True},
+                       {'live_input': True, 'sample_studio': True}):
+            client = replace(probe, **params)
+            self.assertEqual(steps(native.Collection(machines, [client])).count('extension_worker'), 1)
         self.assertIn('sample_kernel', native.SDK_UNITS)
         self.assertNotIn('sample_kernel', units)
         self.assertEqual(steps(machines), [u for u in units if native.UNIT_SERVICES.get(u) not in

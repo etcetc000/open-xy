@@ -345,6 +345,7 @@ def sdk_plan(services, headers, linked, shared=False):
              if (UNIT_SERVICES.get(step) is None or UNIT_SERVICES[step] in services) and
              (step not in UNIT_HEADERS or UNIT_HEADERS[step] in headers) and
              (step != 'input_monitor_absent' or 'input_monitor' not in services) and
+             (step != 'extension_worker' or 'live_input' in services or 'sample_studio' in services) and
              (step != 'master_bus' or shared)] +
             [(f'sdk/extension_{e.id}.o', None, 'extension:' + e.id) for e in linked])
 
@@ -369,7 +370,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'mixer', 'mixer_hooks', 'drum_send', 'drum_send_hooks', 'track_call', 'track_stage', 'drum_locks',
              'lock_handles', 'drumline', 'drumline_hooks', 'synth_shift_hooks', 'drum_kit_controls', 'drum_amp_envelope', 'drum_track_envelope',
              'telemetry_protocol', 'telemetry_native', 'telemetry_hooks', 'telemetry_registry', 'device_identity',
-             'device_identity_hooks', 'sample_studio_host', 'sample_studio_hooks', 'sample_studio_audio', 'master_bus',
+             'device_identity_hooks', 'extension_worker', 'sample_studio_host', 'sample_studio_hooks', 'sample_studio_audio', 'master_bus',
              'track_instrument', 'track_instrument_hooks', 'player_lifecycle', 'player_lifecycle_hooks', 'player_buttons', 'player_project', 'player_loops', 'player_global',
              'player_source_hooks', 'tone_pitch', 'tone_pitch_hooks', 'tone_voices', 'tone_voices_hooks',
              rom_float.UNIT, 'l2_loader', 'l2_loader_hooks', *full_memory.UNITS)

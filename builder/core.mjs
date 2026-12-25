@@ -2037,6 +2037,7 @@ export function linkModule(kit, selection, layout = null, extensionIds = [], set
   check(replaced.size === unitPairs.length + switchPairs.length, 'Two capabilities choose one unit');
   const objects = kit.objects.filter(o => !o.runtime && (!o.moduleUsers || o.moduleUsers.some(id => selected.has(id))) &&
     (o.extension === undefined || extensions.has(o.extension)) &&
+    (o.name !== 'sdk/extension_worker.o' || services.has('live_input') || services.has('sample_studio')) &&
     (!o.requiresService || services.has(o.requiresService)) && (!o.unlessService || !services.has(o.unlessService)) &&
     (o.owner === null ? !o.service || services.has(o.service) : selected.has(o.owner))).map(o => replaced.get(o.name) ?? o);
   // The selection's own object, its machines' records, after the kit's (tooling/native.py links it in
