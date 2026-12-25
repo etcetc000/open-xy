@@ -233,6 +233,16 @@ def package_record(m, data, verified, entry):
     return record
 
 
+def package_refusal(m):
+    """Why a synth cannot be a `.xymod` file, from what it declares, or None. Anything else that stops
+    package_synths is a failure."""
+    m = dataclasses.replace(m, loadable=1)
+    reason = eligible.refusal(m)
+    if reason is None and track_control(m) and not eligible.draws_part(m):
+        reason = 'a loadable machine with track control needs a display the runtime draws'
+    return reason
+
+
 def package_synths(out, toolchain, compiler, machines, *, catalog_entries=None, overwrite=False, profile=None):
     """Build standalone format-4 `.xymod` packages for `machines` (any number of synths,
     without `--stock-os`, a base `module.elf`, or the loader's slot limit) into `out`, verify
@@ -243,9 +253,8 @@ def package_synths(out, toolchain, compiler, machines, *, catalog_entries=None, 
     require(len({m.id for m in machines}) == len(machines), 'Duplicate machine ID in package list')
     for m in machines:
         require(m.kind == 'synth', f'{m.id}: only synths can be packaged as .xymod')
-        eligible.check_machine(m)
-        require(eligible.draws_part(m) or not track_control(m),
-                f'{m.id}: a loadable machine with track control needs a display the runtime draws')
+        reason = package_refusal(m)
+        require(reason is None, f'{m.id}: {reason}')
         if m.display != 'stock':
             validate_panel(m)
     check_sources(machines)

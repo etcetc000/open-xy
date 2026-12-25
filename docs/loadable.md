@@ -33,8 +33,10 @@ numbers and projects find it; only how many synths fit differs ([heap budgets](#
 ### Standalone catalog packages
 
 `sdk.py catalog package --out <folder>` builds a format-4 `<id>.xymod` (interface 0.3,
-with its display artwork and presets in `CONT`) for every published catalog synth without
-`--stock-os` or a base firmware link. Each synth links against
+with its display artwork and presets in `CONT`) for every published catalog synth that can be a file, without
+`--stock-os` or a base firmware link. It names each one it skips, with the reason; naming such a synth with `--id`
+is an error, as is any other failure. A kit builds a skipped synth into its base when the synth is in the kit's
+collection. Each synth links against
 a deterministic table covering every symbol in `sdk/abi/exports.json`, is checked with
 `reference_loader.checked`, `reference_loader.place` and `reference_loader.place_gui`, and is recorded in
 `<folder>/index.json` (`open-xy.catalog-packages`, schema version 1) with its catalog

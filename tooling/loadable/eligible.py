@@ -69,13 +69,20 @@ def disqualified(m):
     return None
 
 
-def check_machine(m):
-    """Check one loadable machine's eligibility and authored display support."""
+def refusal(m):
+    """Why one machine cannot be loadable, by its eligibility or its authored display, as a message; or None."""
     reason = disqualified(m)
-    require(reason is None, f'{m.id}: cannot be loadable: {reason}')
+    if reason is not None:
+        return f'cannot be loadable: {reason}'
     display = m.definition['resources'].get('display')
     unsupported = unsupported_display(display) if display else ()
-    require(not unsupported, f'{m.id}: loadable display does not support {", ".join(unsupported)}')
+    return f'loadable display does not support {", ".join(unsupported)}' if unsupported else None
+
+
+def check_machine(m):
+    """Check one loadable machine's eligibility and authored display support."""
+    reason = refusal(m)
+    require(reason is None, f'{m.id}: {reason}')
 
 
 def check_machines(machines, *, limit=SLOTS):
