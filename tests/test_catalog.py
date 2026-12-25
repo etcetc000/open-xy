@@ -752,9 +752,12 @@ class CatalogPackaging(unittest.TestCase):
         ]
         listed = [dict(PUBLISHED, id='ext_one', kind='extension'),
                   dict(PUBLISHED, id='ext_old', kind='extension', status='retired')]
-        captured, refusals = {}, {}
+        captured, refusals, unlinkable = {}, {}, {}
 
-        def fake_package_machines(out, toolchain, compiler, machines, *, catalog_entries=None, overwrite=False):
+        def fake_package_machines(out, toolchain, compiler, machines, *, catalog_entries=None, overwrite=False, refused=None):
+            for id in unlinkable:
+                machines = [m for m in machines if m.id != id]
+                refused[id] = unlinkable[id]
             captured['ids'] = [m.id for m in machines]
             captured['entries'] = catalog_entries
             captured['overwrite'] = overwrite
@@ -802,6 +805,16 @@ class CatalogPackaging(unittest.TestCase):
                 self.assertEqual(captured['ids'], [*(f'synth{i}' for i in range(40) if i != 7), 'ext_one'])
                 self.assertIn('SKIPPED: synth7: cannot be loadable: a track stage\n', out.getvalue())
                 self.assertIn('PASS: packaged 40 modules', out.getvalue())
+
+                # So is one that only its link shows the export table can't serve.
+                unlinkable['synth8'] = 'cannot be loadable: it calls sdk_other'
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                    status = catalog.main(['package', '--cache', str(cache), '--out', str(root / 'late')])
+                self.assertEqual(status, 0, out.getvalue())
+                self.assertNotIn('synth8', captured['ids'])
+                self.assertIn('SKIPPED: synth8: cannot be loadable: it calls sdk_other\n', out.getvalue())
+                unlinkable.clear()
 
                 # Named with --id it is not skipped: package_machines gets it, and refuses it.
                 with contextlib.redirect_stdout(io.StringIO()):
