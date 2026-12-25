@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -1747,6 +1748,24 @@ class StandalonePackaging(unittest.TestCase):
             self.assertEqual(refused, {'probeother': 'its GUI part imports native_latest, outside the export table'})
             with self.assertRaisesRegex(ValueError, 'native_latest, outside the export table'):
                 native.package_synths(Path(temp) / 'again', *toolchain(), [good, bad])
+
+    @unittest.skipUnless(toolchain(), 'No Blackfin toolchain in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_a_synth_with_a_table_aligned_to_2_kib_has_room_for_the_gap_before_it(self):
+        from tooling import native
+        from tooling.machines import machine_at
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            shutil.copytree(xymod.ROOT / 'tests/fixtures/machines/probesynth', root / 'probesynth')
+            engine = root / 'probesynth/engine.cpp'
+            text = engine.read_text(encoding='utf-8')
+            words = ', '.join(str(k * k) for k in range(512))
+            text = text.replace('namespace probesynth {\n', 'namespace probesynth {\nalignas(2048) const opxy::i32 squares[512] = {'
+                                f'{words}}};\n', 1).replace('voice.phase += pitch[i];', 'voice.phase += pitch[i] + squares[i & 511];')
+            engine.write_text(text, encoding='utf-8')
+            index = native.package_synths(root / 'out', *toolchain(), [machine_at(root / 'probesynth')])
+            self.assertEqual([p['id'] for p in index['packages']], ['probesynth'])
+            sections = {t: b for t, b, _w in container.unpack((root / 'out/probesynth.xymod').read_bytes())['sections']}
+            self.assertEqual(xymod.PART.unpack_from(sections[b'AUDP'])[2], 2048)
 
     def test_services_a_base_does_not_offer_are_refused_by_name(self):
         for resource, named in (('deviceIdentity', 'device identity'), ('deviceSeed', 'device seed'), ('romFloat', 'romFloat')):
