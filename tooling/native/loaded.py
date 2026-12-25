@@ -151,7 +151,7 @@ def link_loaded(directory, tools, machines, parts, exports, module_end):
     written into `directory`. Each part is linked at the module's end (and DELTA above it, for its fix-ups): any
     address would do, since the device places each in its own heap block."""
     directory = Path(directory)
-    address = -(-module_end // xymod.LINE) * xymod.LINE
+    address = -(-module_end // xymod.MAX_ALIGN) * xymod.MAX_ALIGN  # as aligned as any part asks
     summaries, numbers = {}, {}
     for m in sorted((m for m in machines if eligible.loaded(m)), key=eligible.loaded):
         _data, summary = link_synth(directory, tools, m, parts[m.id], address, exports)
