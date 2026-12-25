@@ -141,7 +141,9 @@ int loaded_rows() {
     CHECK(order_count == 3 && order[2] == 3 && seen == 1 && seen_running == &loaded && !sdkExtensionsRunning());
     control(50, true); CHECK(writes == before + 1);
     // Refused before it was active: its row and claims are free again.
-    sdkExtensionsRelease(5); CHECK(sdkExtensionsHold(5, &late, &other));
+    CHECK(sdkExtensionsRelease(5) && sdkExtensionsHold(5, &late, &other));
+    CHECK(!sdkExtensionsRelease(3));  // it runs: nothing changes
+    order_count = 0; extensions_recordable_note_on(0, 60, 100); CHECK(order_count == 3);
     return 0;
 }
 int main() {

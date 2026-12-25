@@ -489,7 +489,9 @@ void sdkExtensionsActivate(u32 row) {
     rows[row].active = true;
     ++active_count;
 }
-void sdkExtensionsRelease(u32 row) {
-    if (!rows[row].active) rows[row].record = nullptr;
+bool sdkExtensionsRelease(u32 row) {
+    if (rows[row].active) return false;
+    rows[row].record = nullptr;
+    return true;
 }
 const ExtensionRecord* sdkExtensionsRunning() { return running; }

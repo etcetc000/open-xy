@@ -2185,14 +2185,16 @@ class RuntimeControlOffTests(unittest.TestCase):
             root = Path(temp)
             (root / 'loaded_control.inc').write_text('\n'.join(parts), encoding='utf-8')
             program = host_writer(root, 'loaded_control_off.cpp')
-            refused, silent = (subprocess.run([str(program), case], capture_output=True, text=True, timeout=10)
-                               for case in ('refused', 'silent'))
+            refused, silent, extension = (subprocess.run([str(program), case], capture_output=True, text=True, timeout=10)
+                                          for case in ('refused', 'silent', 'extension'))
         # The audio processor refused the first synth: only the second one's byte ('b') is kept.
         self.assertEqual(refused.returncode, 0, refused.stdout)
         self.assertNotIn('"first"', refused.stdout)
         self.assertIn('"second": "Yg=="', refused.stdout)
         # No answer: both are off, and nothing is kept.
         self.assertEqual((silent.returncode, silent.stdout), (0, ''))
+        # An extension whose callbacks run keeps its row and memory; one only held gives both back.
+        self.assertEqual((extension.returncode, extension.stdout), (0, '01 10 '))
 
 
 class RuntimeL2PrepareTests(unittest.TestCase):

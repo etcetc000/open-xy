@@ -50,7 +50,8 @@ bool sdkExtensionsHold(opxy::u32 row, const opxy::platform::ExtensionRecord* rec
 void sdkExtensionsActivate(opxy::u32 row) __asm__("sdk_extensions_activate");
 /// @brief Give a held row back, with its claims.
 /// @param row The row.
-void sdkExtensionsRelease(opxy::u32 row) __asm__("sdk_extensions_release");
+/// @return False, with nothing changed, for a row whose callbacks run.
+bool sdkExtensionsRelease(opxy::u32 row) __asm__("sdk_extensions_release");
 /// @brief Name the extension whose callback runs, which a crash in stock's code is then put down
 /// to.
 /// @return Its record, or null between callbacks.
