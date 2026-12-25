@@ -185,7 +185,7 @@ class Drumline(unittest.TestCase):
             # The extension's own object carries the page's table.
             generated = extensions.generate_extension(Path(folder), paged.extensions[0]).read_text(encoding='utf-8')
             self.assertTrue(generated.endswith(extensions.generate_drumline_page(paged.extensions[0])))
-            self.assertIn('return &opxy::extensions::pagetwo::hooks;', generated)
+            self.assertIn('0x0u, &opxy::extensions::pagetwo::hooks, ', generated)
             generated = extensions.generate_extension(Path(folder), probed.extensions[0]).read_text(encoding='utf-8')
             self.assertNotIn('sdk_drumline_page_extension', generated)
 

@@ -1,7 +1,7 @@
 /// @file
 
 #pragma once
-#include <opxy/extension.hpp>
+#include "ExtensionRecord.hpp"
 
 namespace opxy { namespace platform {
 using extensions::RecordingContext;
@@ -12,9 +12,9 @@ using RecordedNote = extensions::Note;
 const u32 action_edit_notes = 1u << 0;
 /// Request a notification on the GUI.
 const u32 action_notify = 1u << 1;
-#ifndef OPXY_PLAIN_EXTENSIONS
 /// Request an input monitoring change.
 const u32 action_monitor_input = 1u << 2;
+#ifndef OPXY_PLAIN_EXTENSIONS
 /// Select the action scope policy for permission-checked extension events.
 enum class ActionScope : u32 {
     claimed_control, /**< Select claimed control for permission-checked extension events. */
@@ -24,29 +24,6 @@ enum class ActionScope : u32 {
 /// Request persistence of the current extension state.
 const u32 action_checkpoint = 1u << 3;
 
-/// Build-selected extension subscriptions and action permissions.
-struct ExtensionEntry {
-    /// Stable lookup key within the owning registry.
-    const char* id;
-    u32 claims, /**< Events routed to this extension. */
-        actions; /**< Operations granted by the firmware profile. */  // Bits in registry order.
-    /// Synchronous event callbacks supplied by the extension.
-    const extensions::Hooks* hooks;
-#ifndef OPXY_PLAIN_EXTENSIONS
-    /// Reference to motion hooks used by permission-checked extension events.
-    const extensions::MotionHooks* motion_hooks;
-    /// @brief Build-selected extension subscriptions and action permissions.
-    /// @param id Identifier used to resolve the registered entry.
-    /// @param claims Events routed to this extension.
-    /// @param actions Operations granted by the firmware profile.
-    /// @param hooks Read-only hooks borrowed for this call.
-    /// @param motion_hooks Read-only motion hooks borrowed for this call.
-    constexpr ExtensionEntry(const char* id = nullptr, u32 claims = 0, u32 actions = 0,
-                             const extensions::Hooks* hooks = nullptr,
-                             const extensions::MotionHooks* motion_hooks = nullptr)
-        : id(id), claims(claims), actions(actions), hooks(hooks), motion_hooks(motion_hooks) {}
-#endif
-};
 /// Build-selected extension subscriptions and action permissions.
 struct ExtensionRegistry {
     /// Reference to claim keys used by permission-checked extension events.
@@ -76,8 +53,8 @@ struct ExtensionRegistry {
 };
 /// @brief Generated with the collection (tooling.extensions.generate_collection).
 /// @param count Number of valid elements.
-/// @return Pointer into the storage used for permission-checked extension events.
-const ExtensionEntry* extension_collection(u32& count);
+/// @return The built-in extensions' records, in callback order.
+const ExtensionRecord* const* extension_collection(u32& count);
 /// @brief Resolve extension registry for permission-checked extension events.
 /// @return Reference into the active permission-checked extension events state.
 const ExtensionRegistry& extension_registry();

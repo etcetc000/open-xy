@@ -62,16 +62,18 @@ const extensions::Hooks second = extensions::Hooks().with_recordable_note_on(sec
 const extensions::Hooks motion_owner_hooks;
 const extensions::MotionHooks reader_motion = {observe_motion, nullptr};
 const extensions::MotionHooks writer_motion = {write_motion, nullptr};
-u32 claim_keys[] = {50, 51}, action_claims[] = {1u, 0, 0};
+u32 claim_keys[] = {50, 51}, action_claims[] = {0, 0, 0};
 const ActionScope action_scopes[] = {ActionScope::claimed_control, ActionScope::claimed_control, ActionScope::motion};
 const __UINT64_TYPE__ claim_chords[] = {0, 0};
 const ExtensionRegistry tables = {claim_keys, 2, action_claims, 3, claim_chords, action_scopes};
-ExtensionEntry collection[] = {{"observer", 0, 0, &first, &reader_motion},
-                               {"writer", 1u, action_edit_notes | action_notify, &second},
-                               {"motion_writer", 0, action_monitor_input, &motion_owner_hooks, &writer_motion}};
+ExtensionRecord collection[] = {
+    {extension_kind, "observer", 0, 0, 0, &first, &reader_motion},
+    {extension_kind, "writer", 1u, action_edit_notes | action_notify, 1u, &second, nullptr},
+    {extension_kind, "motion_writer", 0, action_monitor_input, 0, &motion_owner_hooks, &writer_motion}};
+const ExtensionRecord* const listed[] = {&collection[0], &collection[1], &collection[2]};
 }
 namespace opxy { namespace platform {
-const ExtensionEntry* extension_collection(u32& count) { count = 3; return collection; }
+const ExtensionRecord* const* extension_collection(u32& count) { count = 3; return listed; }
 const ExtensionRegistry& extension_registry() { return tables; }
 const CheckpointBackend& extension_checkpoint_backend() { static const CheckpointBackend b = {}; return b; }
 TrackPattern extension_pattern(u32 track) {
@@ -97,6 +99,51 @@ void control(u32 key, bool accepted) {
 void usb_ready(const usb::Registry&) {}
 void input_basic() {}
 void input_details(const extensions::InputActivity&) {}
+// The rows the startup loader gives its extensions, after the built-in ones.
+const ExtensionRecord* seen_running;
+u32 seen;
+void loaded_note(const extensions::Context&, const extensions::LiveNote&) {
+    ++seen; order[order_count++] = 3; seen_running = sdkExtensionsRunning();
+}
+void loaded_control(const extensions::Context& context, const extensions::Control&, const extensions::Actions& actions) {
+    result = actions.insert_notes(context, 0, &good, 1);
+}
+int loaded_rows() {
+    const extensions::Hooks hooks = extensions::Hooks().with_recordable_note_on(loaded_note).with_queued_control(loaded_control);
+    ExtensionRecord loaded = {extension_kind, "loaded", 1u, action_edit_notes, 1u, &hooks, nullptr};
+    const char* other;
+    initialized = false;
+    CHECK(sdkExtensionsBuiltIn() == 3);  // the built-in writer holds the second claim
+    // Held: its claims are taken, and nothing reaches it until it is active, after the built-in ones.
+    CHECK(sdkExtensionsHold(3, &loaded, &other) && !other);
+    order_count = 0;
+    extensions_recordable_note_on(0, 60, 100); CHECK(order_count == 2 && !seen);
+    const u32 before = writes;
+    control(50, true); CHECK(writes == before);
+    // A row is given once, and the later of two that clash is refused, by name.
+    ExtensionRecord late = {extension_kind, "late", 1u, 0, 0, &hooks, nullptr};
+    CHECK(!sdkExtensionsHold(3, &late, &other) && !other);
+    CHECK(!sdkExtensionsHold(4, &late, &other) && same_text(other, "loaded"));
+    late.claims = 2u; CHECK(!sdkExtensionsHold(4, &late, &other) && same_text(other, "writer"));
+    late.claims = 0; late.id = "writer"; CHECK(!sdkExtensionsHold(4, &late, &other) && same_text(other, "writer"));
+    late.id = "late"; late.motion = &writer_motion; late.actions = action_monitor_input;
+    CHECK(!sdkExtensionsHold(4, &late, &other) && same_text(other, "motion_writer"));
+    // Records this build can't run: another kind, an unknown claim or action, no callbacks, too many rows.
+    late.actions = 0; late.kind = 4; CHECK(!sdkExtensionsHold(4, &late, &other) && !other);
+    late.kind = extension_kind; late.claims = 4u; CHECK(!sdkExtensionsHold(4, &late, &other) && !other);
+    late.claims = 0; late.actions = 8u; CHECK(!sdkExtensionsHold(4, &late, &other) && !other);
+    late.actions = 0; late.hooks = nullptr; CHECK(!sdkExtensionsHold(4, &late, &other) && !other);
+    late.hooks = &hooks; CHECK(!sdkExtensionsHold(extension_rows, &late, &other) && !other);
+    CHECK(sdkExtensionsHold(5, &late, &other));  // a row left empty before it changes nothing
+    sdkExtensionsActivate(3);
+    order_count = 0;
+    extensions_recordable_note_on(0, 60, 100);
+    CHECK(order_count == 3 && order[2] == 3 && seen == 1 && seen_running == &loaded && !sdkExtensionsRunning());
+    control(50, true); CHECK(writes == before + 1);
+    // Refused before it was active: its row and claims are free again.
+    sdkExtensionsRelease(5); CHECK(sdkExtensionsHold(5, &late, &other));
+    return 0;
+}
 int main() {
     const auto combined = extensions::Hooks().with_usb_host_ready(usb_ready).with_context(nullptr)
         .with_recordable_note_on(first_note).with_selected_note_off(nullptr).with_recording_tick(nullptr)
@@ -141,15 +188,15 @@ int main() {
     control(12, true);
     CHECK(result == 0 && writes == 5 && notices == posted);
     // Guard the generated registry at runtime as well as build time.
-    initialized = false; entries = nullptr; collection[0].claims = 1u;
+    initialized = false; collection[0].claims = 1u;
     extensions_recordable_note_on(0, 60, 100); CHECK(order_count == 2);
     initialized = false; collection[0].claims = 0; collection[0].actions = action_edit_notes;
     extensions_recordable_note_on(0, 60, 100); CHECK(order_count == 2);
     initialized = false; collection[0].actions = 0; collection[0].id = "writer";
     extensions_recordable_note_on(0, 60, 100); CHECK(order_count == 2);
     // A second claim, on key 51, grants the same actions with no runtime change.
-    initialized = false; entries = nullptr; collection[0].id = "observer";
-    collection[1].claims = 2u; action_claims[0] = 0;  // edit_notes: any claim its holder owns
+    initialized = false; collection[0].id = "observer";
+    collection[1].claims = 2u; collection[1].editClaims = 0;  // edit_notes: any claim its holder owns
     const u32 before = writes;
     control(50, true); CHECK(writes == before);
     control(51, true); CHECK(writes == before + 1);
@@ -164,7 +211,10 @@ int main() {
     extensions_motion(); CHECK(motion_callbacks == 2);  // Exclusive at runtime too.
     initialized = false; collection[0].actions = 0;
     // An action whose claim its holder lacks disables the collection.
-    initialized = false; entries = nullptr; action_claims[0] = 1u;
+    initialized = false; collection[1].editClaims = 1u;
     control(51, true); CHECK(writes == before + 1);
-    return 0;
+    collection[1].editClaims = 0; action_claims[1] = 1u;
+    initialized = false; control(51, true); CHECK(writes == before + 1);
+    action_claims[1] = 0;
+    return loaded_rows();
 }

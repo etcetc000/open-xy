@@ -726,10 +726,10 @@ test('extensions omit code/state and resolve only shared registry imports to an 
   k.extensions = [{id:'capture', claims:['record_double_tap'], actions:['edit_notes']}];
   k.definitions.kit_absent = k.profile.module_base;
   const extension = {...readObject(elf()), name:'extension.o', owner:null, extension:'capture'};
-  extension.symbols[1].name = 'sdk_extension_capture_hooks';
+  extension.symbols[1].name = 'sdk_extension_capture_entry';
   extension.sections.push({index:5, name:'.bss', group:'bss', type:8, size:128, alignment:4});
   const registry = k.objects[0]; registry.owner = null;
-  registry.symbols.push({name:'sdk_extension_capture_hooks', section:0, value:0, size:0, binding:1, type:0});
+  registry.symbols.push({name:'sdk_extension_capture_entry', section:0, value:0, size:0, binding:1, type:0});
   registry.relocations.push({section:1, offset:0, type:18, symbol:2, addend:0});
   k.objects.push(extension);
   const on = linkKit(k, ['a'], null, ['capture']), off = linkKit(k, ['a'], null, []);
@@ -737,7 +737,7 @@ test('extensions omit code/state and resolve only shared registry imports to an 
   assert.equal(on.sizes.bss, 128); assert.equal(off.sizes.bss, 0);
   assert.equal(off.objects.length, 1); assert.equal(on.objects.length, 2);
   assert.notDeepEqual(on.module, off.module);
-  assert.equal(off.aliases.get('sdk_extension_capture_hooks'), k.definitions.kit_absent);
+  assert.equal(off.aliases.get('sdk_extension_capture_entry'), k.definitions.kit_absent);
   assert.deepEqual(linkKit(k, ['a'], null, ['capture']).module, on.module);
   registry.owner = 'a';
   assert.throws(() => linkKit(k, ['a'], null, []), /Unresolved import/);
@@ -750,15 +750,15 @@ test('master processors are independently selectable and omitted accessors resol
   const registry=k.objects[0];registry.owner=null;
   for(const id of ['first','second']) {
     const object={...readObject(elf()),name:id+'.o',owner:null,extension:id};
-    object.symbols[1].name='sdk_extension_'+id+'_hooks';
+    object.symbols[1].name='sdk_extension_'+id+'_entry';
     for(const suffix of ['processor','panel'])object.symbols.push({...object.symbols[1],name:'sdk_extension_'+id+'_'+suffix});
     object.sections.push({index:5,name:'.bss',group:'bss',type:8,size:128,alignment:4});
     k.objects.push(object);
-    for(const suffix of ['hooks','processor','panel'])registry.symbols.push({name:'sdk_extension_'+id+'_'+suffix,section:0,value:0,size:0,binding:1,type:0});
+    for(const suffix of ['entry','processor','panel'])registry.symbols.push({name:'sdk_extension_'+id+'_'+suffix,section:0,value:0,size:0,binding:1,type:0});
   }
   const both=linkKit(k,['a'],null,['second','first']),one=linkKit(k,['a'],null,['second']),none=linkKit(k,['a'],null,[]);
   assert.equal(both.sizes.bss,256);assert.equal(one.sizes.bss,128);assert.equal(none.sizes.bss,0);
-  for(const suffix of ['hooks','processor','panel']) {
+  for(const suffix of ['entry','processor','panel']) {
     assert.equal(one.aliases.get('sdk_extension_first_'+suffix),k.definitions.kit_absent);
     assert.equal(one.aliases.has('sdk_extension_second_'+suffix),false);
   }

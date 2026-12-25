@@ -230,6 +230,31 @@ class Extension:
     hooks: tuple = ()
     prototype: Path = None
     note_edit_claim: str = None
+    sdk: tuple = ()
+    loadable: int = False  # its place in --loadable (tooling/loadable/eligible.py loaded), or built in
+
+    # What the packager reads of any module (tooling/native/loaded.py): an extension has no number, page or controls.
+    kind = 'extension'
+    display = 'stock'
+    native = ()
+    definition = {'resources': {}}
+
+    @property
+    def prefix(self):
+        return 'sdk_extension_' + self.id
+
+    @property
+    def native_name(self):
+        """Its name in a file, which has room for 15 characters: its title, else its ID."""
+        return self.title if len(self.title) <= 15 else self.id
+
+    @property
+    def title(self):
+        return self.text.get('name', self.id)
+
+    @property
+    def description(self):
+        return self.text.get('description', '')
 
     @property
     def master_filter(self):
@@ -376,7 +401,8 @@ def extension_at(folder):
     return Extension(name, root, tuple(data['claims']), tuple(data['actions']),
                      {k: data[k] for k in TEXT_LIMITS if k in data}, master_filter, drumline_page,
                      sample_studio, tuple(declared), linked, dict(settings),
-                     input_spec is True or input_controls, input_controls, motion, hooks, note_edit_claim=note_edit_claim)
+                     input_spec is True or input_controls, input_controls, motion, hooks, note_edit_claim=note_edit_claim,
+                     sdk=version)
 
 
 def drumline_page_of(name, value):
@@ -513,23 +539,13 @@ def check_profile(profile):
 
 
 def generate_collection(folder, extensions, control=False, samples=False, *, input_features=True):
-    """The collection and the registry tables the runtime reads: each claim's
+    """The collection (its extensions' records) and the registry tables the runtime reads: each claim's
     key, and the claims that grant each action (0: any claim its holder owns)."""
     claims, actions = registry()
     # Action bits are registry IDs, including in a build without motion. Removing
     # an unused action would renumber later permissions such as checkpoint.
     claim_bit = {name: 1 << i for i, name in enumerate(claims)}
-    action_bit = {name: 1 << i for i, name in enumerate(actions)}
-    mask = lambda table, names: '0x%xu' % sum(table[n] for n in names)
     table = lambda values: ', '.join(values) or '0'
-    # Claims have one owner per collection. The runtime intersects this mask with
-    # the current extension's own fired claims and its explicit action grants.
-    def required_claims(action, rule):
-        if action == 'edit_notes':
-            owners = [e.note_edit_claim or rule['requires'] for e in extensions if action in e.actions]
-            if owners:
-                return set(owners)
-        return [rule['requires']] if 'requires' in rule else []
     lines = ['#include "ExtensionRuntime.hpp"']
     if input_features:
         tick = 'sdk_live_input_gui_tick'
@@ -552,22 +568,17 @@ def generate_collection(folder, extensions, control=False, samples=False, *, inp
                   *(['    if (const auto* s = sdk_checkpoint_control_support()) return *s;'] if control else []),
                   '    return absent;', '}', '}}}']
     for e in extensions:
-        symbol = 'sdk_extension_' + e.id + '_hooks'
-        lines.append('extern "C" const opxy::extensions::Hooks* ' + symbol + '() __asm__("' + symbol + '");')
-    if input_features:
-        for e in extensions:
-            if e.motion:
-                symbol = 'sdk_extension_' + e.id + '_motion'
-                lines.append(f'extern "C" const opxy::extensions::MotionHooks* {symbol}() __asm__("{symbol}");')
+        symbol = 'sdk_extension_' + e.id + '_entry'
+        lines.append(f'extern "C" const opxy::platform::ExtensionRecord* {symbol}() __asm__("{symbol}");')
     lines += ['namespace opxy { namespace platform {', 'namespace {',
-              'ExtensionEntry collection_entries[' + str(max(1, len(extensions))) + '];',
+              'const ExtensionRecord* collection_records[' + str(max(1, len(extensions))) + '];',
               '// ' + ', '.join(claims) if claims else '// no claims',
               'const u32 claim_keys[] = {' + table([str(c['key']) for c in claims.values()]) + '};',
               'const __UINT64_TYPE__ claim_chords[] = {' + table([
                   '0x%xull' % sum(1 << k for k in c.get('chords', [])) for c in claims.values()]) + '};',
               '// ' + ', '.join(actions) if actions else '// no actions',
               'const u32 action_claims[] = {' + table(
-                  [mask(claim_bit, required_claims(name, rule)) for name, rule in actions.items()]) + '};',
+                  ['0x%xu' % (claim_bit[rule['requires']] if 'requires' in rule else 0) for rule in actions.values()]) + '};',
               *(['const ActionScope action_scopes[] = {' + table(
                   ['ActionScope::motion' if a.get('event') == 'motion' else 'ActionScope::claimed_control'
                    for a in actions.values()]) + '};'] if input_features else []),
@@ -579,38 +590,48 @@ def generate_collection(folder, extensions, control=False, samples=False, *, inp
               '    static const CheckpointBackend absent = {};',
               *(['    if (const auto* b = sdk_checkpoint_backend()) return *b;'] if checkpoint else []),
               '    return absent;', '}',
-              'const ExtensionEntry* extension_collection(u32& count) {', '    count = 0;']
+              'const ExtensionRecord* const* extension_collection(u32& count) {', '    count = 0;']
     for e in extensions:
-        motion = f', sdk_extension_{e.id}_motion()' if e.motion and input_features else ''
-        lines += ['    if (const auto* hooks = sdk_extension_' + e.id + '_hooks())',
-                  '        collection_entries[count++] = {"%s", %s, %s, hooks%s};' % (
-                      e.id, mask(claim_bit, e.claims), mask(action_bit, e.actions), motion)]
-    lines += ['    return collection_entries;', '}', '}}', '']
+        lines += [f'    if (const auto* record = sdk_extension_{e.id}_entry())', '        collection_records[count++] = record;']
+    lines += ['    return collection_records;', '}', '}}', '']
     target = folder / 'extension_collection.cpp'
     target.write_text('\n'.join(lines), encoding='utf-8')
     return target
 
 
+def record_masks(extension):
+    """An extension's claims, actions and the claims that let it edit notes, as its record has them
+    (ExtensionRecord.hpp): bits in registry order."""
+    claims, actions = registry()
+    mask = lambda known, names: sum(1 << i for i, name in enumerate(known) if name in names)
+    edit = extension.note_edit_claim or actions['edit_notes'].get('requires') if 'edit_notes' in extension.actions else None
+    return mask(claims, extension.claims), mask(actions, extension.actions), mask(claims, [edit])
+
+
 def generate_extension(folder, extension):
-    """Stable C accessor; an omitted browser object resolves it to kit_absent."""
+    """An extension's object: its code, its record, which its .xymod file has as its part's entry, and a
+    build's accessor for it; an omitted browser object resolves that one to kit_absent."""
     target = folder / ('extension_' + extension.id + '.cpp')
     from .hook_points import bindings
     source = (extension.prototype or extension.root / 'extension.cpp').as_posix()
     extra = bindings(extension.id, extension.hooks, extend=not extension.prototype) if extension.hooks else ''
     table = 'subscribed_hooks' if extra else 'opxy::extensions::' + extension.id + '::hooks'
-    symbol = 'sdk_extension_' + extension.id + '_hooks'
-    target.write_text('#include "' + source + '"\n' + extra +
-                      'extern "C" const opxy::extensions::Hooks* ' + symbol + '() __asm__("' + symbol + '");\n'
-                      'extern "C" const opxy::extensions::Hooks* ' + symbol + '() {\n'
-                      '    return &' + table + ';\n}\n', encoding='utf-8')
+    namespace = 'opxy::extensions::' + extension.id
+    motion = ''
     if extension.motion:
-        namespace = 'opxy::extensions::' + extension.id
-        symbol = 'sdk_extension_' + extension.id + '_motion'
-        with target.open('a', encoding='utf-8') as out:
-            out.write('namespace { constexpr bool has_motion(const opxy::extensions::MotionHooks& hooks) { return hooks.motion != nullptr; } }\n'
-                      f'static_assert(has_motion({namespace}::motion_hooks), "Motion subscription requires a callback");\n'
-                      f'extern "C" const opxy::extensions::MotionHooks* {symbol}() __asm__("{symbol}");\n'
-                      f'const opxy::extensions::MotionHooks* {symbol}() {{ return &{namespace}::motion_hooks; }}\n')
+        motion = ('namespace { constexpr bool has_motion(const opxy::extensions::MotionHooks& hooks) { return hooks.motion != nullptr; } }\n'
+                  f'static_assert(has_motion({namespace}::motion_hooks), "Motion subscription requires a callback");\n')
+    prefix = 'sdk_extension_' + extension.id
+    record = 'extern "C" const opxy::platform::ExtensionRecord '
+    fields = ', '.join(['opxy::platform::extension_kind', f'"{extension.id}"', *('0x%xu' % m for m in record_masks(extension)),
+                        '&' + table, f'&{namespace}::motion_hooks' if extension.motion else 'nullptr'])
+    target.write_text('#include "' + source + '"\n#include "' +
+                      (ROOT / 'sdk/platform/common/extension/ExtensionRecord.hpp').as_posix() + '"\n' + extra + motion +
+                      f'{record}{prefix}_record __asm__("{prefix}_record");\n'
+                      f'const opxy::platform::ExtensionRecord {prefix}_record = {{{fields}}};\n'
+                      f'extern "C" const opxy::platform::ExtensionRecord* {prefix}_entry() __asm__("{prefix}_entry");\n'
+                      f'const opxy::platform::ExtensionRecord* {prefix}_entry() {{ return &{prefix}_record; }}\n',
+                      encoding='utf-8')
     if extension.live_input:
         namespace = 'opxy::extensions::' + extension.id
         with target.open('a', encoding='utf-8') as out:

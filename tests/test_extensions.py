@@ -138,8 +138,9 @@ class Extensions(unittest.TestCase):
             for input_features in (False, True):
                 source = extensions.generate_collection(Path(output), [configured],
                                                         input_features=input_features).read_text()
-                self.assertIn('{"probe", 0x2u, 0x8u, hooks}', source)
                 self.assertIn('claim_keys, 2, action_claims, 4, claim_chords', source)
+            source = extensions.generate_extension(Path(output), configured).read_text()
+            self.assertIn('sdk_extension_probe_record = {opxy::platform::extension_kind, "probe", 0x2u, 0x8u, 0x0u, ', source)
 
     def test_every_extension_hook_names_its_events_and_every_event_has_a_site(self):
         profile = config()
