@@ -7,6 +7,7 @@ namespace {
 const u32 host_project = 0x90000000;
 u32 host_project_word = host_project, host_tab, host_key, host_key_track;
 u32 host_loading;  // the word at 840a0528
+u32 host_opened;   // the one at 840a0538
 unsigned char host_selected = 11;
 unsigned char host_data[0xd7c + 16 * 0x53f44];
 i32 host_live[16][control::track_parameters];
@@ -66,7 +67,7 @@ opxy::platform::Address opxy::platform::host_stock_address(Address address) {
     if (address == kAuxTab) return reinterpret_cast<Address>(&host_tab);
     if (address == 0x840a0524) return reinterpret_cast<Address>(&host_project_word);
     if (address == 0x840a0528) return reinterpret_cast<Address>(&host_loading);
-    if (address == 0x840a0528) return reinterpret_cast<Address>(&host_loading);
+    if (address == 0x840a0538) return reinterpret_cast<Address>(&host_opened);
     if (address >= host_project && address < host_project + sizeof(host_data))
         return reinterpret_cast<Address>(host_data) + address - host_project;
     const u32 live_address = kProject + 0x4080;
@@ -134,7 +135,12 @@ int main() {
     host_off = true;
     aux_forget();
     const i32 cv_controls[8] = {100, 101, 102, 103, 104, 105, 106, 107};
+    host_engine(11) = 18;
     aux_restore(11, 0, cv_controls);
+    aux_tick();  // the old project's pattern, which holds none, until the loaded one replaces it
+    require(cv_kept.patterns & 1, "The controls kept for a loading project were given to the old one");
+    host_engine(11) = 40;
+    ++host_opened;
     aux_tick();
     require(host_engine(11) == 40 && host_base(11, 0) == 77 && host_live[11][57] == kAuxMark && aux_kept(11, 0),
             "A waiting machine's pattern was given back");

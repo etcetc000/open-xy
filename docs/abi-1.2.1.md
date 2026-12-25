@@ -1150,6 +1150,9 @@ the loaded project is in use: touching a track there (`8d587708` and the
 setters above) fails stock's assertion `data.cpp:985` at boot. The restore only
 records the holder; the next GUI tick marks the track.
 
+The patterns are still the old project's until stock swaps the loaded one in (`8d585cdc`), and with them the count at
+`840a0538` changes. Only then does the tick drop the controls kept for a pattern that holds no machine.
+
 A held aux track owns its input before stock's CV dispatch. The hook at
 `8c08fd30` covers 12 complete bytes after the unshifted key handler's prologue
 (`P2 = 50`, the parallel `R2 = R0; P1 = [P0]`, and `R7 = R0`). It consumes

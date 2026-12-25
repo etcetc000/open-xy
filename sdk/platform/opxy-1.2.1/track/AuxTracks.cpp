@@ -163,11 +163,16 @@ Kept* kept_of(u32 track) { return track == kCv ? &cv_kept : nullptr; }
 bool marked[control::all_tracks];
 /// Fixed storage for releasing in auxiliary track selection and retained assignments.
 u32 releasing[control::all_tracks];
-/// After a project loads, the next GUI tick gives back the role's controls of every pattern that no longer
+/// After a project loads, the first GUI tick with it gives back the role's controls of every pattern that no longer
 ///     holds a machine (one the build lacks).
 bool loaded;
-/// Nonzero while stock loads a project.
+/// Nonzero while a loaded project waits to replace the open one.
 OPXY_STOCK_AT(kProjectLoading, 840a0528);
+/// How many have (8d585cdc).
+OPXY_STOCK_AT(kProjectsOpened, 840a0538);
+/// That count when the controls kept for a loading project came: until it changes, the patterns are still the old
+///     project's, which say nothing about them.
+u32 loaded_over;
 // Each aux track's current pattern block as the last GUI tick saw it. In song
 // mode, stock's scene change between two patterns holding the same machine
 // leaves the track's live values as they were until the next change; manual
@@ -737,7 +742,7 @@ void aux_tick() {
     for (u32 t = kFirstAux; t < control::all_tracks; ++t) {
         if (!takeable(t)) continue;
         Kept* kept = kept_of(t);
-        if (loaded && kept && !loading) {
+        if (loaded && kept && !loading && word(kProjectsOpened) != loaded_over) {
             const u32 current = current_pattern(t), count = pattern_count(t);
             for (u32 p = 0; p < kPatterns; ++p) {
                 if (!(kept->patterns & 1u << p)) continue;
@@ -762,7 +767,7 @@ void aux_tick() {
             for (u32 i = 0; i < kControls; ++i) live_set(t, i, first_step_value(t, block, i));
         seen_block[t] = block;
     }
-    if (!loading) loaded = false;
+    if (!loading && word(kProjectsOpened) != loaded_over) loaded = false;
 }
 }
 
@@ -935,6 +940,7 @@ void aux_restore(u32 track, u32 pattern, const i32* controls) {
 void aux_forget() {
     cv_kept.patterns = 0;
     loaded = true;
+    loaded_over = word(kProjectsOpened);
     // Another project's pattern blocks: no pattern change to publish.
     for (u32 t = 0; t < control::all_tracks; ++t) seen_block[t] = 0;
 }
