@@ -3,6 +3,7 @@
 // slots, then the audio role's answer refuses the first one, or hasn't come yet. A project
 // saved after that has what both kept, without a call to code that has been given back. The refused one's part goes
 // back on the worker, and it can be loaded again.
+#include <initializer_list>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -103,7 +104,8 @@ template <class T, class V> u32 put(u32 at, T, V) { return at; }
 void emit(u32) {}
 const char* activateGui(u32 k) { slot_state[k].active = true; return nullptr; }
 void sendWants() {}
-void sdkExtensionsRelease(u32) {}
+bool extension_runs;
+bool sdkExtensionsRelease(u32) { return !extension_runs; }
 void noteExtensions() {}
 void sdk_input_monitor_startup() {}
 void sdk_master_loaded() {}
@@ -181,10 +183,21 @@ static int again() {
     return 0;
 }
 
-// loaded_control_off refused|silent|again: prints what the project keeps.
+// loaded_control_off refused|silent|again: prints what the project keeps; extension: that one whose callbacks run
+// keeps its memory.
 int main(int argc, char** argv) {
     using namespace loader;
     if (argc != 2) return 2;
+    if (!std::strcmp(argv[1], "extension")) {
+        static const Extension extension = {0};
+        slots[0].extension = &extension;
+        for (const bool runs : {true, false}) {
+            extension_runs = runs;
+            giveBack(slots[0]);
+            std::printf("%d%d ", given_back[0], slots[0].extension != nullptr);
+        }
+        return 0;
+    }
     LoadedControl controls[kSlots] = {};
     loaded_controls = controls;
     add<0>();

@@ -141,6 +141,13 @@ int loaded_master() {
     sdkExtensionsActivate(5);
     CHECK(!sdkExtensionsMaster(0) && !sdkExtensionsMaster(4) && sdkExtensionsMaster(5) == &two && !sdkExtensionsMaster(extension_rows));
     sdkExtensionsActivate(4); CHECK(sdkExtensionsMaster(4) == &one);
+    // One of the build's own that can't run is left out alone: its extension and the others go on.
+    static Registration broken = {"one", nullptr, nullptr, 0, nullptr};
+    collection[1].master = &broken; collection[1].artwork = "broken.svg"; initialized = false;
+    for (Row& row : rows) row = {};
+    CHECK(sdkExtensionsBuiltIn() == 3 && active_count == 3 && !sdkExtensionsMaster(1));
+    CHECK(sdkExtensionsHold(4, &first, &other));  // nor does it hold the name
+    collection[1].master = nullptr; collection[1].artwork = nullptr; initialized = false;
     return 0;
 }
 // Drumline's second page: the hooks see the active extension's, built in or from a file, and there is one.
@@ -241,7 +248,9 @@ int loaded_rows() {
     CHECK(order_count == 3 && order[2] == 3 && seen == 1 && seen_running == &loaded && !sdkExtensionsRunning());
     control(50, true); CHECK(writes == before + 1);
     // Refused before it was active: its row and claims are free again.
-    sdkExtensionsRelease(5); CHECK(sdkExtensionsHold(5, &late, &other));
+    CHECK(sdkExtensionsRelease(5) && sdkExtensionsHold(5, &late, &other));
+    CHECK(!sdkExtensionsRelease(3));  // it runs: nothing changes
+    order_count = 0; extensions_recordable_note_on(0, 60, 100); CHECK(order_count == 3);
     return 0;
 }
 int main() {

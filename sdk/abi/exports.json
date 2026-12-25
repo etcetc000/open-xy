@@ -15,19 +15,19 @@
     },
     "0.3": {
       "drawing_abi": 7,
-      "sha256": "25852b828754bdc3f89d1f8d09df4398ad3030f7e87c87a60c8fa8e3ae499763"
+      "sha256": "8993f6395f175b9fd4967659b96fe347ee0e99fbeba599d03b7c3e2c45afe75b"
     },
     "0.4": {
       "drawing_abi": 7,
-      "sha256": "7173f3b716e87f8e5cdf4f928ef3c09233938a265ca162b360f2e89c288a55fb"
+      "sha256": "3dcc9ae15fbfbc0b2fcb0ff44eee0e3665396fafc33cb27dde91aef5e59b7eef"
     },
     "0.5": {
       "drawing_abi": 7,
-      "sha256": "608168f2eb5bf6a98b27289e544c3bc39bb2418d483e3c62842182665f87d03a"
+      "sha256": "8f408ff505d9cd899c4ec01be71c78c39e000c041c09ac8f160b48f195d090a7"
     },
     "0.6": {
       "drawing_abi": 7,
-      "sha256": "993c6198265db24b699d45fea834d7907c2187b43109fa922f188f8419e3bbbe"
+      "sha256": "bcfd71c28423ac524c1fcaf83bc139a9b963659355e79ea8c4378a7c5fc9a982"
     }
   },
   "defined_by": {

@@ -167,10 +167,14 @@ void freeRows(u32 k);
 /// @param k The slot.
 void forgetPage(u32 k);
 /// Give back everything a slot took: its rows, its extension's row and changed sites, and every
-/// heap block. Nothing may run its part any more.
+/// heap block. Nothing may run its part any more: an extension whose callbacks run keeps
+/// everything.
 /// @param s The slot, which can be loaded again.
 void giveBack(Slot& s)
 {
+    if (s.extension && !sdkExtensionsRelease(s.number)) {
+        return;
+    }
     hideRows(s); // the machine was never activated, so its rows' places are free at once
     freeRows(&s - slots);
     s.placed = false;
@@ -178,9 +182,6 @@ void giveBack(Slot& s)
         forgetPage(&s - slots);
     }
     const bool switched = s.extension && s.extension->sites;
-    if (s.extension) {
-        sdkExtensionsRelease(s.number);
-    }
     s.extension = nullptr;
     if (switched) {
         switchSites();
