@@ -5,6 +5,7 @@
 #include "../runtime/CodeCache.hpp"
 #include "../runtime/SharedPool.hpp"
 #include "LoadBytes.hpp"
+#include "LoadExtensions.hpp"
 #include "LoadLog.hpp"
 #include "LoadSlots.hpp"
 #include "LoadStock.hpp"
@@ -138,12 +139,16 @@ void giveLast(Slot& s)
 /// Take a slot's rows out of the shared tables (LoadRows.hpp).
 /// @param s The slot.
 void hideRows(Slot& s);
-/// Give back everything a slot took: its rows and every heap block. Nothing may run its part any
-/// more.
+/// Give back everything a slot took: its rows, its extension's row, and every heap block. Nothing
+/// may run its part any more.
 /// @param s The slot.
 void giveBack(Slot& s)
 {
     hideRows(s);
+    if (s.extension) {
+        sdkExtensionsRelease(s.number);
+    }
+    s.extension = nullptr;
     loaded::bySlot[&s - slots] = nullptr;
     s.machine = nullptr;
     s.made = nullptr;

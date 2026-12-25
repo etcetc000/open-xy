@@ -41,10 +41,10 @@ u32 slotOf(const char* id, u32 n)
 {
     for (u32 k = 0; k < slot_count; ++k) {
         u32 i = 0;
-        while (i < n && i < 16 && slots[k].id[i] == id[i]) {
+        while (i < n && i < contract::kIdBytes && slots[k].id[i] == id[i]) {
             ++i;
         }
-        if (i == n && (n == 16 || !slots[k].id[n])) {
+        if (i == n && (n == contract::kIdBytes || !slots[k].id[n])) {
             return k;
         }
     }
@@ -69,7 +69,7 @@ void presetsPrefix(u32 k, char* out)
     for (const char* c = "presets/"; *c;) {
         out[n++] = *c++;
     }
-    for (u32 i = 0; i < 16 && slots[k].id[i]; ++i) {
+    for (u32 i = 0; i < contract::kIdBytes && slots[k].id[i]; ++i) {
         out[n++] = slots[k].id[i];
     }
     out[n++] = '/';
@@ -93,7 +93,7 @@ void contentScan(u32 k)
     for (u32 i = 0; i < 8; ++i) {
         s.params[i] = 16384;
     }
-    if (s.off) {
+    if (s.off || s.pool == contract::Extensions) {
         return;
     }
     File* const file = moduleOpen(k);

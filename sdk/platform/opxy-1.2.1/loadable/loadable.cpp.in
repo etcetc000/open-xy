@@ -37,6 +37,7 @@
 #pragma GCC optimize ("no-inline-small-functions")
 #include "LoadContent.hpp"
 #include "LoadManifest.hpp"
+#include "LoadExtensions.hpp"
 
 // This build's values (tooling/loadable/loader_source.py generate).
 #define OPXY_LOAD_SLOTS @SLOTS@

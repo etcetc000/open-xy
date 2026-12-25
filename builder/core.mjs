@@ -1448,8 +1448,8 @@ export async function openKit(kit) {
       Array.isArray(index.packages), 'Invalid loadable package index');
     const packageIds = new Set();
     for (const pkg of index.packages) {
-      check(pkg && typeof pkg === 'object' && typeof pkg.id === 'string' && /^[a-z][a-z0-9_]{0,14}$/.test(pkg.id) &&
-        !packageIds.has(pkg.id) && !ids.has(pkg.id) &&
+      check(pkg && typeof pkg === 'object' && typeof pkg.id === 'string' && CONTRACT_ID.test(pkg.id) &&
+        !packageIds.has(pkg.id) && !ids.has(pkg.id) && !(kit.extensions ?? []).some(e => e.id === pkg.id) &&
         LOADABLE_KINDS.includes(pkg.kind) && pkg.file === pkg.id + '.xymod' &&
         Number.isInteger(pkg.bytes) && pkg.bytes > 0 &&
         typeof pkg.sha256 === 'string' && /^[0-9a-f]{64}$/.test(pkg.sha256) &&
@@ -2316,7 +2316,7 @@ export function linkModule(kit, selection, layout = null, extensionIds = [], set
 export function packageMachine(pkg) {
   return {
     id: pkg.id,
-    name: pkg.name ?? pkg.id,
+    name: pkg.title ?? pkg.name ?? pkg.id,
     kind: pkg.kind,
     description: pkg.description ?? '',
     origin: pkg.source ? 'catalog' : 'personal',
@@ -2343,8 +2343,8 @@ export function packageMachine(pkg) {
   };
 }
 
-// The kinds of machine the loader loads (tooling/loadable/xymod.py KINDS).
-export const LOADABLE_KINDS = ['synth', 'drum', 'sample', 'effect', 'player'];
+// The kinds of mod the loader loads (tooling/loadable/xymod.py KINDS).
+export const LOADABLE_KINDS = ['synth', 'drum', 'sample', 'effect', 'player', 'extension'];
 // What every loader base links services for, whichever machines it names (tooling/native/units.py LOADER_BASE_USERS).
 export const LOADER_BASE_USERS = ['loadable', 'trackControl', 'auxTrack', 'controlNotes', 'synthShift',
   'audioTransport', 'trackStage',
@@ -3532,7 +3532,7 @@ const CONTRACT_JSON_BYTES = 32768;
 const CONTRACT_TOKENS = 2048;
 const CONTRACT_DEPTH = 16;
 const CONTRACT_MAX_ENABLED = 256;
-const CONTRACT_ID = /^[a-z][a-z0-9_]{0,14}$/;
+const CONTRACT_ID = /^[a-z][a-z0-9_]{0,18}$/;  // tooling/contract.py ID
 const byAscii = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 // Parse open-xy/settings.json bytes under the exact contract rules (tooling/contract.py settings).

@@ -8,6 +8,7 @@
 #include "LoadActivate.hpp"
 #include "LoadBytes.hpp"
 #include "LoadCrash.hpp"
+#include "LoadExtensions.hpp"
 #include "LoadHeap.hpp"
 #include "LoadLog.hpp"
 #include "LoadMessages.hpp"
@@ -185,6 +186,9 @@ void guiSlot(u32 k)
 void guiReregister(u32 k)
 {
     Slot& s = slots[k];
+    if (s.pool == contract::Extensions) {
+        return;
+    }
     if (s.running) {
         if (s.made->register_screen) {
             s.made->register_screen();
@@ -215,7 +219,11 @@ void guiLoadAll()
     crashRegister();
     if (readContract()) {
         for (u32 k = 0; k < slot_count; ++k) {
-            guiSlot(k);
+            if (slots[k].pool == contract::Extensions) {
+                registerSlot(k);
+            } else {
+                guiSlot(k);
+            }
         }
         heapHold(kArtworkRoom);
         sdk_screen_show = showPage;
@@ -266,5 +274,24 @@ bool showMachine(u32 k)
           static_cast<u32>(reinterpret_cast<Address>(o + 1)));
     stock_screen_slots[s.page] = nullptr;
     return s.made->register_screen() == 1 && stock_screen_slots[s.page];
+}
+/// What stock's popup says of the extensions that did not load, having no page to say it on: the
+/// one, or how many.
+char extension_note[32];
+/// Shows a notice on the screen for two seconds, naming the extensions that did not load.
+void noteExtensions()
+{
+    contract::ExtensionNote note{extension_note, 0, 0};
+    for (u32 k = 0; k < slot_count; ++k) {
+        const Slot& s = slots[k];
+        if (s.pool == contract::Extensions && s.reason && s.reason != 25) {
+            note.add(s.id, kMessages[s.reason & 31], s.reason == contract::kConflict ? s.need : "");
+        }
+    }
+    // For two seconds, as ProjectCompanion.cpp's notice.
+    if (note.count) {
+        stock<void(const char*, u32, u32, u32)>(OPXY_STOCK(8d549168))(extension_note, 1, 0,
+                                                                      0x40000000u);
+    }
 }
 } // namespace

@@ -1,6 +1,6 @@
 # Machine files (xymod, experimental)
 
-`sdk.py build --loadable <id>` (repeatable) links a machine into a format-4 package
+`sdk.py build --loadable <id>` (repeatable) links a machine or an [extension](#extensions) into a format-4 package
 `<id>.xymod` and writes the [runtime contract](loadable-standard.md) files. The loader loads the kinds the
 [package header](loadable-standard.md#package-format) names. What follows says synth where every kind does the same;
 [a machine's part](#a-machines-part) and the sections after it say what differs. A synth with hidden pages, the device
@@ -35,8 +35,8 @@ numbers and projects find it; only how many synths fit differs ([heap budgets](#
 
 ### Standalone catalog packages
 
-`sdk.py catalog package --out <folder>` builds a format-4 `<id>.xymod` (interface 0.4,
-with its display artwork and presets in `CONT`) for every published machine of a kind the loader loads that can be a file,
+`sdk.py catalog package --out <folder>` builds a format-4 `<id>.xymod` (interface 0.5,
+with its display artwork and presets in `CONT`) for every published extension and machine of a kind the loader loads that can be a file,
 without `--stock-os` or a base firmware link. It names each one it skips, with the reason; naming such a machine with
 `--id` is an error, as is any other failure. A kit builds a skipped machine into its base when the machine is in the
 kit's collection. Each links against
@@ -147,7 +147,7 @@ audio role failed, the reason in the audio role's answer: 1 `not installed`;
 2-4 and 12-16 `damaged file`; 5, 6 `for another Open-XY`; 7, 20, 21 `needs a newer
 Open-XY`; 8 `not for the OP-XY`; 9 `for another OS`; 10 `kind not supported`; 11 `wrong file
 name`; 17 `does not fit in memory`; 18 `engine number taken`; 19 `too many machines`;
-22 `turned off`; 23 `processors disagree`; 28 `over the memory budget` (`tooling/loadable/xymod.py` `MESSAGES`).
+22 `turned off`; 23 `processors disagree`; 28 `over the memory budget`; 29 `blocked by <id>` (extensions only) (`tooling/loadable/xymod.py` `MESSAGES`).
 
 **A machine turned off** (an `off` line) is the same: it takes a slot, is registered silent
 with its line's numbers and its companion row, and its file is never read. So a project
@@ -391,7 +391,7 @@ and assigns new IDs. Planning and writing the state reuse those records directly
 ## The file
 
 The [format-4 package](loadable-standard.md#package-format) uses magic `XYMD`, interface
-0.4, and a JSON manifest with the base service names. Its sections include `DESC` 1.5
+0.5, and a JSON manifest with the base service names. Its sections include `DESC` 1.5
 (below), `REQS` (GUI blocks for display and track control, at most 4 per role), `AUDP`
 (one `audio` entry, the callback table), optional `L2PL` 1.1, and optional `GUIP` 1.0
 (the display unit `display_binding.cpp` with entries
@@ -472,6 +472,29 @@ An effect that shows its own audio (`audioTransport`) keeps its snapshot banks i
 
 In a build with the deprecated [`idle`](cpu-capabilities.md#idle) capability a loaded effect gets stock's 6 s hold, so a
 longer tail is cut off.
+
+### Extensions
+
+An [extension](extensions.md)'s file (kind code 5) holds its sources in `MACH`, whose one entry is its `ExtensionRecord`
+([`ExtensionRecord.hpp`](../sdk/platform/common/extension/ExtensionRecord.hpp)): its ID, the claims and actions it may
+use, and its `hooks`. A build with the extension built in has the same record in its collection, so one table
+([`ExtensionRuntime.cpp`](../sdk/platform/common/extension/ExtensionRuntime.cpp)) calls both.
+
+- **Rows.** The table has 16 rows on each processor: the built-in extensions first, always active, then the enabled files
+  in ID order, which is also the order they are called in. An extension beyond the last is refused (19).
+- **No numbers.** It has no engine number, page or menu entry, so `state.json` holds none for it, and one its ID held from
+  another kind of mod is given back. Stock's tables never see it.
+- **Conflicts.** Its file holds its row when it is placed. When a row before it has one of its claims, an exclusive action
+  it asks for, or its ID, it is refused (29), and the one that was first stays on. Built-in extensions are always first.
+- **Activating.** A held row is called by nothing. Both processors make it active when they [agree](#agreement), and an
+  extension that is refused then gives its row back before its part is freed.
+- **Saying so.** With no page to say it on, the ones that are off for any reason but a start without modules are named in
+  stock's popup for two seconds after the start: `<id>: <message>`, or `<n> extensions off`.
+- **Crashes.** An exception inside its callback is blamed on it, also in the SDK's or stock's code the callback called.
+
+A file can't have capabilities, a master processor, a Drumline page, a Sample Studio editor, live input, motion or the
+`checkpoint` and `monitor_input` actions yet: these are parts of the base (`eligible.EXTENSION_REFUSED`,
+`disqualified_extension`). Such an extension is built in, beside the files.
 
 ### Note players
 
@@ -595,6 +618,7 @@ GUI request block of purpose 4 sized from the control record, and calls the part
 on the copy it picks through per-slot functions with the track control table's signatures; it
 bounds what `control_save` may keep to the saved bytes.
 
+Interface 0.5 adds the record an extension's part holds.
 Interface 0.4 exports the OS's own routines and data as `stock_<address>`, and the base routines
 every kind of machine's adapter calls. Interface 0.3 is `DESC` 1.5's captions and output level, and SDK 2.x's headers for the layouts the
 callbacks take. Interface 0.2 added display descriptor flags for affine nodes, counted paths,

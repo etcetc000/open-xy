@@ -13,7 +13,7 @@ from unittest import mock
 import zlib
 
 from machine_fixtures import FOLDER, fixture
-from tooling import native, platform_files
+from tooling import extensions, native, platform_files
 from tooling.language import PORTABLE_STD
 from tooling.loadable import budgets, container, eligible, part_link, reference_loader, verifier, xymod
 from tooling.pipeline import resolve_toolchain
@@ -261,6 +261,85 @@ class MachinePackages(unittest.TestCase):
             verifier.verify_package(package(linked(), default_params=[1]), 'echo')
 
 
+class ExtensionPackages(unittest.TestCase):
+    """An extension's file: the kinds' whole part, whose entry is its ExtensionRecord."""
+    PROBE = xymod.ROOT / 'tests/fixtures/extension_probe'
+
+    def test_what_a_loader_does_not_serve_is_refused(self):
+        plain = extensions.extension_at(self.PROBE)
+        self.assertIsNone(eligible.disqualified(plain))
+        refused = lambda **changes: eligible.disqualified(dataclasses.replace(plain, **changes))
+        for field in eligible.EXTENSION_REFUSED:
+            self.assertIn(f'({field})', refused(**{field: True}))
+        for action in ('checkpoint', 'monitor_input'):
+            self.assertIn(f'{action} (actions)', refused(actions=(action,)))
+        self.assertIn('part of the base', refused(capabilities=('aux_brain',)))
+        self.assertIn('19 characters', refused(id='a' * 20))
+
+    def test_a_loaded_extension_leaves_the_base(self):
+        machine, probe = fixture('probesynth'), extensions.extension_at(self.PROBE)
+        both = native.Collection([machine], [probe], {native.LOADABLE_BASE: True})
+        chosen = native.with_loadable(both, ['probe'])
+        self.assertEqual((native.extensions_of(chosen), [e.id for e in chosen.loaded_extensions]), ((), ['probe']))
+        self.assertEqual(native.plan(chosen), native.plan(native.Collection([machine], (), {native.LOADABLE_BASE: True})))
+        # A build that names one to load links the extension service, as one that has one built in.
+        self.assertIn('extensions', native.active_services(native.config(), native.service_users(
+            native.with_loadable(native.Collection([machine], [probe]), ['probe']))))
+        with self.assertRaisesRegex(ValueError, 'same ID'):
+            native.with_loadable(native.Collection([dataclasses.replace(machine, id='probe')], [probe]), ['probe'])
+
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_its_entry_is_its_record(self):
+        probe = dataclasses.replace(extensions.extension_at(self.PROBE), text={'name': 'A name of many characters', 'description': 'Text'})
+        with tempfile.TemporaryDirectory() as temporary:
+            out = Path(temporary) / 'out'
+            index = native.package_machines(out, *resolve_toolchain(compiler=blackfin_compiler().parents[1]), [probe])
+            data = (out / 'probe.xymod').read_bytes()
+        entry = index['packages'][0]
+        self.assertEqual((entry['kind'], entry['name'], entry['title'], entry['description'], entry['content']),
+                         ('extension', 'probe', 'A name of many characters', 'Text', []))
+        self.assertIn('service.extensions', entry['needs'])
+        self.assertEqual(xymod.HEADER.unpack_from(data)[-1], xymod.KINDS['extension'].code)
+        placed = reference_loader.place_machine(data, AT, END, EXPORTS, 'probe', ())
+        at = placed['entries'][0] - placed['at']
+        kind, _id, claims, actions, edits, hooks, motion = struct.unpack_from('<7I', placed['image'], at)
+        self.assertEqual((kind, claims, actions, edits, motion), (5, *extensions.record_masks(probe), 0))
+        self.assertTrue(placed['at'] <= hooks < placed['at'] + len(placed['image']))
+        # A file whose record is another extension's, or no extension's, is refused.
+        parts = container.unpack(data)
+        part = next(body for tag, body, _word in parts['sections'] if tag == b'MACH')
+        for wrong in (part.replace(b'probe\0', b'proba\0'), part.replace(struct.pack('<5I', 5, 0, claims, actions, edits),
+                                                                       struct.pack('<5I', 4, 0, claims, actions, edits))):
+            self.assertNotEqual(wrong, part)
+            broken = container.pack(parts['manifest'], [(tag, wrong if tag == b'MACH' else body) for tag, body, _word in parts['sections']])
+            with self.assertRaises(xymod.Refused) as caught:
+                reference_loader.place_machine(broken, AT, END, EXPORTS, 'probe', ())
+            self.assertEqual(caught.exception.reason, 13)
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_the_start_names_the_one_left_out_or_how_many(self):
+        harness = '''#include <cstdio>
+#include "LoadExtensions.hpp"
+int main() {
+    char text[32];
+    opxy::platform::contract::ExtensionNote note{text, 0, 0};
+    note.add("capture_b", "blocked by", "capture"); std::puts(text);
+    note.add("other", "damaged file", ""); std::puts(text);
+    for (int i = 0; i < 10; ++i) note.add("more", "damaged file", "");
+    std::puts(text);
+    note = {text, 0, 0}; note.add("fifteen_letters", "skipped after a crash", ""); std::puts(text);
+}'''
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / 'h.cpp').write_text(harness, encoding='utf-8')
+            subprocess.run([HOST_CXX, PORTABLE_STD, '-O1', '-Wno-unused-function', f'-I{xymod.ROOT / "sdk/include"}',
+                            f'-I{xymod.ROOT / "sdk/platform/opxy-1.2.1/loadable"}', '-o', str(root / 'h'), str(root / 'h.cpp')],
+                           check=True)
+            said = subprocess.run([str(root / 'h')], check=True, capture_output=True, text=True).stdout
+        self.assertEqual(said.splitlines(), ['capture_b: blocked by capture', '2 extensions off', '12 extensions off',
+                                             'fifteen_letters: skipped after '])
+
+
 def section(name):
     return loadable_source.piece(name)
 
@@ -410,10 +489,11 @@ int main(int, char** argv) {
 
 REGISTER_AGAIN_HARNESS = r'''#include <cstdio>
 typedef unsigned int u32;
+namespace contract { const u32 Engines = 0, Extensions = 4; }
 struct Record { u32 page; };
 struct Made { void (*register_screen)(); };
-struct Slot { bool running; const Made* made; Record record; };
-Slot slots[3];
+struct Slot { bool running; const Made* made; Record record; u32 pool; };
+Slot slots[4];
 void ownPage() { std::printf("own "); }
 // Stock refuses a page it already has: its own (2) here.
 int registerPage(u32 k) { return slots[k].record.page == 2 ? 0 : (std::printf("page "), 1); }
@@ -424,7 +504,8 @@ int main() {
     slots[0] = {true, &own, {180}};
     slots[1] = {true, &stock_page, {2}};
     slots[2] = {false, nullptr, {181}};
-    for (u32 k = 0; k < 3; ++k) { guiReregister(k); std::printf("\n"); }
+    slots[3] = {false, nullptr, {0}, contract::Extensions};  // has no page
+    for (u32 k = 0; k < 4; ++k) { guiReregister(k); std::printf("\n"); }
 }
 '''
 
@@ -700,9 +781,9 @@ class RuntimeMachines(unittest.TestCase):
         self.assertEqual(run(lists, '"none"', 'abc'), f'0 {lists}   ')
 
     def test_a_later_screen_initializer_registers_every_record_again(self):
-        # Its own page, a stock page (which stock would refuse), and a slot not running.
+        # Its own page, a stock page (which stock would refuse), a slot not running, and an extension.
         self.assertEqual(self.program('register again', REGISTER_AGAIN_HARNESS)().splitlines(),
-                         ['own record', 'record', 'page record'])
+                         ['own record', 'record', 'page record', ''])
 
     def test_an_effect_takes_its_send_over_once_activated(self):
         # Until then the send's sound and dry level are left alone; the effect is told its send.

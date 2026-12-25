@@ -66,7 +66,7 @@ struct CrashRecord {
     /// The blamed mod's package CRC-32, else 0.
     u32 magic, inverse, processor, exception, cause, pc, mods, crc;
     /// The blamed mod's ID, empty when the crash is no mod's.
-    char id[16];
+    char id[contract::kIdBytes];
     /// crashCheck of the words before it.
     u32 check;
 };
@@ -89,7 +89,8 @@ u32 crashCheck(const CrashRecord& r)
     return sum;
 }
 /// Stock's exception dispatcher calls it on the processor that crashed: writes the record, then
-/// hands over to stock's reporter. It blames the mod whose memory holds the faulting instruction.
+/// hands over to stock's reporter. It blames the mod whose memory holds the faulting instruction,
+/// or the extension whose callback was running.
 /// @param exception The exception's number.
 /// @param arg Stock's second argument, which is passed on.
 void crashHandler(u32 exception, u32 arg)
@@ -101,20 +102,21 @@ void crashHandler(u32 exception, u32 arg)
     r.exception = exception;
     r.cause = sdkLoaderSeqstat() & 63;
     r.pc = sdkLoaderRetx();
+    const opxy::platform::ExtensionRecord* const running = sdkExtensionsRunning();
     for (u32 k = 0; k < slot_count; ++k) {
         const Slot& s = slots[k];
         if (s.reason || !s.taken) {
             continue;
         }
         ++r.mods;
+        bool blamed = running && s.extension == running && !r.id[0]; // in what its callback called
         for (u32 b = 0; b < s.taken; ++b) {
             const u32 at = static_cast<u32>(reinterpret_cast<Address>(s.blocks[b]));
-            if (r.pc - at < s.blockBytes[b]) {
-                for (u32 i = 0; i < 16; ++i) {
-                    r.id[i] = s.id[i];
-                }
-                r.crc = s.crc;
-            }
+            blamed |= r.pc - at < s.blockBytes[b];
+        }
+        if (blamed) {
+            contract::copyId(r.id, s.id);
+            r.crc = s.crc;
         }
     }
     r.check = crashCheck(r);
@@ -146,7 +148,7 @@ void crashRegister()
 /// Its package's CRC-32.
 u32 crash_blamed_slot = 255, crash_blamed_crc;
 /// The ID of the mod a GUI crash is blamed on.
-char crash_blamed_id[16];
+char crash_blamed_id[contract::kIdBytes];
 /// On the audio processor: a crash was blamed on a mod at this start, so its skip is to be written
 /// to state.json.
 bool crash_skip_added;
@@ -188,7 +190,7 @@ void crashPolicy(contract::Start& o, unsigned char* text, contract::Token* token
     CrashRecord r = *crashSlot();
     const bool found = r.magic == kCrashMagic && r.inverse == ~kCrashMagic &&
                        r.check == crashCheck(r) && r.processor == (audio_role ? 1u : 2u) &&
-                       !r.id[15];
+                       !r.id[contract::kIdBytes - 1];
     if (found) {
         crashSlot()->magic = 0;
         sdkLoaderSync(crashAt(), crashAt() + sizeof r);

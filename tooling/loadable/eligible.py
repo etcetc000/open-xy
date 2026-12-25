@@ -1,4 +1,5 @@
 """Open-XY loadable / eligible: which mods can be loaded, and which of their objects go into the file."""
+from ..contract import ID
 from ..formats import require
 from .descriptors import DISPLAY_FLAGS
 from .xymod import GIVEN_NUMBER, GIVEN_PAGE, KINDS, SLOTS
@@ -66,6 +67,28 @@ PLAYER_REFUSED = {
     'tonePitch': 'tones moved in pitch',
 }
 
+# What an extension may declare that the loader does not serve yet.
+EXTENSION_REFUSED = {
+    'master_processor': 'a master processor',
+    'drumline_page': "stock Drumline's second page",
+    'sample_studio': 'a sample editor',
+    'live_input': 'live input',
+    'motion': 'motion',
+    'prototype': 'a local platform extension',
+}
+
+
+def disqualified_extension(e):
+    """Why an extension cannot be loadable, or None. Its events and note edits are the base's extension runtime's;
+    a firmware capability is part of the base itself."""
+    if e.capabilities:
+        return 'firmware capabilities (capabilities), which are part of the base'
+    refused = [f'{text} ({field})' for field, text in EXTENSION_REFUSED.items() if getattr(e, field)]
+    refused += [f'{action} (actions)' for action in ('checkpoint', 'monitor_input') if action in e.actions]
+    if refused:
+        return refused[0]
+    return None if ID.fullmatch(e.id) else 'an ID over 19 characters'
+
 
 def disqualified(m):
     """Why a machine cannot be loadable, or None. Shared state is a request block; a
@@ -75,6 +98,8 @@ def disqualified(m):
     from .. import rom_float, voice_heap
     from ..adapters import player_project_bytes
     from ..definitions import PROJECT_STATE_DEFAULT, device_identity
+    if m.kind == 'extension':
+        return disqualified_extension(m)
     if m.kind not in KINDS:
         return f'the loader does not load {m.kind} machines yet'
     definition = m.definition
@@ -100,6 +125,8 @@ def machine_numbers(m, stock_effect_page):
     """The number symbols a machine's part is linked with (link_part): the number and the page the device gives its
     slot, or, for a machine on a stock page, that page's constant."""
     p, own = m.prefix, m.display != 'stock'
+    if m.kind == 'extension':
+        return {}
     if m.kind == 'player':
         return {f'{p}_player_id': GIVEN_NUMBER, f'{p}_page_id': GIVEN_PAGE}
     if m.kind == 'effect':

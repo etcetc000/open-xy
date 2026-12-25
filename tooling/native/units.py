@@ -18,7 +18,7 @@ from ..machines import site_features
 from ..pipeline import ROOT, config, execute, read
 from ..startup import generate as generate_startup
 from .settings import (
-    KERNEL_ASM, RUNTIME_ASM, RUNTIME_CXX, TEMPLATES, collection_inputs, extensions_of,
+    KERNEL_ASM, RUNTIME_ASM, RUNTIME_CXX, TEMPLATES, collection_inputs, extensions_of, loaded_modules,
     linked_extensions
 )
 
@@ -202,8 +202,8 @@ def is_loader_base(machines):
 
 
 def has_loader(machines):
-    """Whether this build includes the startup loader (a loader base, or any --loadable synth)."""
-    return is_loader_base(machines) or any(eligible.loaded(m) for m in machines)
+    """Whether this build includes the startup loader (a loader base, or anything --loadable)."""
+    return is_loader_base(machines) or bool(loaded_modules(machines))
 
 
 def built_in(machines):

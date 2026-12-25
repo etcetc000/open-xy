@@ -48,13 +48,14 @@ def service_users(machines):
     'romFloat': a machine of any kind declaring romFloat),
     'lateBlocks' for a hardware-profiling build's late-block counter (configuration's `late`),
     'extension' when it links extension code (native builds link all of the collection's;
-    settings extensions link none), the capabilities they declare ('master_filter',
+    settings extensions link none) or loads one from its file, the capabilities they declare ('master_filter',
     'drumline_page', 'sampleStudio': a sample_studio extension, which needs a sample-family
     machine or a drumline_page extension for the samples service), the registry
     capabilities its extensions declare, and 'loadable' when it loads a machine from its file; a
     loader base has every user a loaded machine can add (LOADER_BASE_USERS), so its services do
     not depend on which are named."""
-    users = ([m.kind for m in machines] + (['extension'] if linked_extensions(machines) else []) +
+    users = ([m.kind for m in machines] +
+             (['extension'] if linked_extensions(machines) or getattr(machines, 'loaded_extensions', ()) else []) +
              (list(LOADER_BASE_USERS) if is_loader_base(machines)
               else ['loadable'] if has_loader(machines) else []))
     studio = any(e.sample_studio for e in extensions_of(machines))
@@ -190,6 +191,9 @@ LOADER_PLAYER_CALLS = ('__ZN4opxy8platform20register_player_pageEPKNS0_6RecordEP
 # And for the state a project saved for one (PlayerLifecycle.cpp player_keep_state, player_kept, player_kept_install).
 LOADER_LIFECYCLE_CALLS = ('__ZN4opxy8platform17player_keep_stateEPvm', '__ZN4opxy8platform11player_keptEmmPPKvPPKl',
                           '__ZN4opxy8platform19player_kept_installEmm')
+# And for an extension's slot (ExtensionRuntime.cpp).
+LOADER_EXTENSION_CALLS = ('sdk_extensions_built_in', 'sdk_extensions_hold', 'sdk_extensions_activate',
+                          'sdk_extensions_release', 'sdk_extensions_running')
 
 
 def service_fallbacks(services, shared=False):
@@ -276,6 +280,7 @@ def service_fallbacks(services, shared=False):
         # A build without the players' service has no player to register a page for or to activate.
         fallbacks['players'] = dict.fromkeys(LOADER_PLAYER_CALLS, 'kit_absent')
         fallbacks['player_lifecycle'] = dict.fromkeys(LOADER_LIFECYCLE_CALLS, 'kit_absent')
+        fallbacks['extensions'] = dict.fromkeys(LOADER_EXTENSION_CALLS, 'kit_absent')
         fallbacks['full_memory'] = dict.fromkeys(('sdk_pool_state', 'sdk_pool_h_malloc'), 'kit_absent')
         fallbacks.setdefault('telemetry', {})['sdk_telemetry_audio_service'] = 'kit_absent'
         fallbacks.setdefault(l2_loader.SERVICE, {}).update(

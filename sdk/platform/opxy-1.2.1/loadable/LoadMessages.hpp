@@ -126,6 +126,9 @@ void decide(bool timedOut)
             if (s.made) {
                 activateMachine(s);
             }
+            if (s.extension) {
+                sdkExtensionsActivate(s.number);
+            }
             // Its blob after its factory: the loader copies it once a track selects the machine
             // (L2Loader.cpp).
             if (s.l2) {
@@ -237,7 +240,7 @@ void sendResults()
         const Slot& s = slots[k];
         unsigned char* g = outgoing + static_cast<Address>(k * kResultBytes);
         bool forced = kForceDisagree[0] != 0;
-        for (u32 i = 0; forced && i < 16; ++i) {
+        for (u32 i = 0; forced && i < contract::kIdBytes; ++i) {
             forced = s.id[i] == kForceDisagree[i];
             if (!s.id[i]) {
                 break;

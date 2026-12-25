@@ -4,6 +4,7 @@
 #pragma once
 
 #include "../runtime/MachineRecord.hpp"
+#include "LoadExtensions.hpp"
 #include "LoadStock.hpp"
 
 namespace {
@@ -124,22 +125,22 @@ struct Slot {
     /// The mod's ID, padded with NULs.
     /// @var Slot::name
     /// Its display name; the start of its ID until the file has been read.
-    char id[16], name[16];
+    char id[contract::kIdBytes], name[16];
     /// @var Slot::number
-    /// Its engine, effect or player number.
+    /// Its engine, effect or player number, or an extension's row in the extension table.
     /// @var Slot::page
-    /// Its screen page number.
+    /// Its screen page number; 0 for an extension.
     /// @var reason
     /// Why it can't run until the restart, 1-31 (docs/loadable.md), or 0.
     u32 number, page, reason;
-    /// The contract::Pools value its number is from.
+    /// The contract::Pools value its number is from; Extensions for an extension.
     u32 pool; // what its number is (contract::Pools)
     /// The kind its installed package's head names; null when the package is missing or its kind
     /// unknown.
     const contract::Kind* kind; // its package's, or null
     /// The plan's outcome for it: nonzero, its file is never read.
     u32 off; // why the start does not load it (22 not enabled, 24 skipped, 25 no modules), else 0
-    /// The capability or import a refused file lacks.
+    /// The capability or import a refused file lacks, or the extension it conflicts with.
     char need[32]; // refused for a missing need or import (21, 27): its name
     /// The CRC-32 its file's head states; the processors compare it.
     u32 crc; // the file's CRC-32
@@ -156,11 +157,14 @@ struct Slot {
     Factory ownFactory;
     /// The page its own record came with: one of stock's for a machine without a screen of its own.
     const char* ownPage;
+    /// An extension's record inside its part, or null.
+    const opxy::platform::ExtensionRecord*
+        extension; // an extension's record, in its part, while it has its row
     /// Stock's registry took its record at the start (publishSlot).
     bool registered;
     /// A whole machine's rows are in the shared tables; set by showRows, cleared by hideRows.
     bool rows; // its rows are in the shared tables (showRows)
-    /// A whole machine is activated, so its own code may be called.
+    /// A whole machine or an extension is activated, so its own code may be called.
     bool running;
     /// Its number is from the effects' pool.
     bool effect; // its number is an effect's: stock calls its factory with a send's storage

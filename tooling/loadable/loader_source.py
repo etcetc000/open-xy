@@ -2,12 +2,13 @@
 from pathlib import Path
 
 from ..adapters import expand
+from ..contract import ID
 from ..formats import require
 from .budgets import ARTWORK_ROOM, FULL_BUDGET, GUI_BUDGET, HEAP_BUDGET, MACHINE_BYTES, built_in_gui_bytes
 from .eligible import loaded
 from .xymod import (
-    ABI_MAJOR, ABI_MINOR, CAPABILITIES, DEFAULT_ROOT, DISPLAY_REASONS, EXPORTS, EXPORT_NAMES, EXPORT_SYMBOLS, ID,
-    IMPORT, KINDS, MESSAGES, OS, SERVICE, SLOTS, WHY, head_kinds
+    ABI_MAJOR, ABI_MINOR, CAPABILITIES, DEFAULT_ROOT, DISPLAY_REASONS, EXPORTS, EXPORT_NAMES, EXPORT_SYMBOLS, IMPORT,
+    KINDS, MESSAGES, OS, SERVICE, SLOTS, WHY, head_kinds
 )
 
 TEMPLATE = 'loadable/loadable.cpp.in'
