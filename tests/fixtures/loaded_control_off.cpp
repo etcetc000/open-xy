@@ -32,7 +32,7 @@ opxy::platform::Address opxy::platform::host_stock_address(Address address) {
 namespace loader {
 const u32 kSlots = 2, kControlBytes = 52;
 #define OPXY_LOAD_EACH(f) {&f<0>, &f<1>}
-struct Slot { u32 engine, page, reason, l2; const char* id; void* machine; void* active; u32 taken; };
+struct Slot { u32 engine, page, reason, l2; const char* id; void* machine; void* active; u32 taken, artwork; };
 struct Gui { Address entries[8]; };
 struct Placed { u32 display; Gui gui; Address controlState; u32 controlBytes; };
 struct Display { const void* record; };
@@ -82,7 +82,9 @@ const char* const kMessages[32] = {};
 struct { u32 got; } assembly;
 unsigned char received[kSlots];
 u32 heard, sent_at, now;
-bool sent, answered;
+bool sent, answered, settled;
+const u32 kGenericArtwork = 9216;
+void heapHold(u32) {}
 u32 sdk_voice_ticks() { return now; }
 u32 sdkL2Add(const ll::Blob*) { return 0; }
 template <class T> u32 put(u32 at, T) { return at; }

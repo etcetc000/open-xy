@@ -18,6 +18,8 @@ READS = {b'DESC': 1, b'REQS': 1, b'AUDP': 1, b'GUIP': 1, b'L2PL': 1, b'CONT': 1}
 VENEER_BYTES = 10  # P2.H = target; P2.L = target; JUMP (P2): a call out of a part's reach (LoadPart.hpp fix)
 
 
+AUDIO_TABLE_BYTES = 20  # LoadedVoices.hpp Audio: five entry points
+MAX_NEEDS = 32  # as LoadContract.hpp kMaxNeeds
 JSON_VALUES, JSON_DEPTH = 2048, 16  # the runtime's parser: values in a file, keys included, and levels below the first
 
 
@@ -70,7 +72,7 @@ def manifest_reason(text, line_id, services=None):
     if int(version[2]) != ABI_MINOR:
         return 7, ''
     needs = m.get('needs', [])
-    if not isinstance(needs, list) or len(needs) > 16 or not all(isinstance(n, str) for n in needs):
+    if not isinstance(needs, list) or len(needs) > MAX_NEEDS or not all(isinstance(n, str) for n in needs):
         return 12, ''
     for n in needs:
         if not offered(n, services):
@@ -114,7 +116,7 @@ def checked(data, at, end, line_id, copy_room=True):
     for k in range(count):
         tag, offset, length, word = SECTION.unpack_from(data, HEADER.size + k * SECTION.size)
         if offset % ALIGN or offset < table_end or offset > size or length > size - offset or tag in found or \
-                any(offset < e and s_ < offset + length for s_, e in spans):
+                any(length and s_ < e and offset < e and s_ < offset + length for s_, e in spans):
             raise Refused(12)
         spans.append((offset, offset + length))
         found[tag] = None
@@ -125,6 +127,7 @@ def checked(data, at, end, line_id, copy_room=True):
         found[tag] = data[offset:offset + length]
     if any(found.get(tag) is None for tag in REQUIRED):
         raise Refused(12)
+    part_head(found[b'AUDP'], 1)
     name = json.loads(data[manifest_at:manifest_at + manifest_bytes])['name']
     desc, reqs, _audp = (found[tag] for tag in REQUIRED)
     if len(desc) < DESC_HEAD.size or DESC_HEAD.unpack_from(desc)[0] > 1 or not desc_valid(desc):
@@ -152,6 +155,9 @@ def place(data, at, end, exports, line_id):
     f = checked(data, at, end, line_id, copy_room=False)
     blocks = [(p, n, a) for role, p, n, a in f['requests'] if role == ROLE_AUDIO]
     placed = place_part(f['sections'][b'AUDP'], at, end, exports, blocks, len(ENTRIES))
+    table = placed['entries'][0] - placed['at']  # its callback table: words, all in the image
+    if table % 4 or table + AUDIO_TABLE_BYTES > len(placed['image']):
+        raise Refused(13)
     return dict(placed, name=f['name'], record_flag=DESC_HEAD.unpack_from(f['desc'])[0])
 
 
@@ -192,14 +198,12 @@ def place_gui(data, at, end, exports, line_id):
                 gui_bytes=renderer + size - part['at'], end=renderer + size)
 
 
-def place_part(part, at, limit, exports, blocks, entries_needed):
-    """A part (AUDP or GUIP) at the first address from `at` aligned as it asks, its request
-    blocks [(purpose, bytes, alignment)] after it, all below `limit`; fix-ups applied.
-    Returns at, image, bss, blocks [(address, bytes, purpose)], entries (addresses), end.
-    Raises Refused (13-17)."""
+def part_head(part, entries_needed):
+    """A part's head (LoadPart.hpp partHead): its fields, its entry offsets and where its image, imports and fix-ups
+    start. Raises Refused (13)."""
     if len(part) < PART.size:
         raise Refused(13)
-    image_bytes, bss, align, entry_table, entry_count, import_count, fixup_count, fixup_bytes = PART.unpack_from(part)
+    head = image_bytes, bss, align, entry_table, entry_count, import_count, fixup_count, fixup_bytes = PART.unpack_from(part)
     images_at = entry_table + 4 * entry_count
     imports_at = images_at + image_bytes + (-image_bytes % 4)
     fixups_at = imports_at + 4 * import_count
@@ -211,6 +215,16 @@ def place_part(part, at, limit, exports, blocks, entries_needed):
     entries = struct.unpack_from(f'<{entry_count}I', part, entry_table)
     if any(e >= image_bytes or e & 1 for e in entries):
         raise Refused(13)
+    return head, entries, images_at, imports_at, fixups_at
+
+
+def place_part(part, at, limit, exports, blocks, entries_needed):
+    """A part (AUDP or GUIP) at the first address from `at` aligned as it asks, its request
+    blocks [(purpose, bytes, alignment)] after it, all below `limit`; fix-ups applied.
+    Returns at, image, bss, blocks [(address, bytes, purpose)], entries (addresses), end.
+    Raises Refused (13-17)."""
+    ((image_bytes, bss, align, _table, _count, import_count, fixup_count, fixup_bytes), entries, images_at, imports_at,
+     fixups_at) = part_head(part, entries_needed)
     imports = struct.unpack_from(f'<{import_count}I', part, imports_at)
     if any(i >= len(exports) for i in imports):
         raise Refused(16)
@@ -221,6 +235,8 @@ def place_part(part, at, limit, exports, blocks, entries_needed):
         address = -(-cursor // alignment) * alignment
         placed.append((address, bytes_, purpose))
         cursor = address + bytes_
+        if cursor - start >= 1 << 30:
+            raise Refused(13)
     calls_out = sum(1 for k in range(fixup_count)
                     if FIXUP.unpack_from(part, fixups_at + k * fixup_bytes)[1:3] == (CALL, BASE_IMPORT))
     veneer_at = -(-cursor // 4) * 4

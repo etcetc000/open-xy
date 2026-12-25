@@ -92,12 +92,12 @@ void writeStatus()
     contract::putText(w, noModules ? "\", \"no_modules\": true" : "\", \"no_modules\": false");
     contract::putText(w, ", \"numbers_given\": ");
     contract::putNumber(w, numbers_given);
-    if (audio_role) {
-        contract::putText(w, ", \"startup\": \"");
-        contract::putText(w, kStartupStates[startup_state]);
-        contract::putText(w, "\", \"startup_attempts\": ");
-        contract::putNumber(w, startup_attempts);
-    }
+    contract::putText(w, ", \"numbers_moved\": ");
+    contract::putNumber(w, numbers_moved);
+    contract::putText(w, ", \"startup\": \"");
+    contract::putText(w, kStartupStates[startup_state]);
+    contract::putText(w, "\", \"startup_attempts\": ");
+    contract::putNumber(w, startup_attempts);
     contract::putText(w, audio_role ? ", \"agreed\": " : ", \"answered\": ");
     contract::putText(w, (audio_role ? decided : answered) ? "true" : "false");
     contract::putText(w, ", \"heap\": ");

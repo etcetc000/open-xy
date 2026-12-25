@@ -60,6 +60,7 @@ void followAudio()
             giveBack(s); // logs each block (emit): before this slot's line
             if (!s.reason) {
                 s.reason = audio;
+                heapHold(kGenericArtwork - s.artwork); // it keeps the generic page
             }
         }
         u32 at = put(put(put(put(0, "gui slot ", k), " "), s.id), " audio reason=", audio);
@@ -73,6 +74,7 @@ void followAudio()
         }
         emit(at);
     }
+    settled = true;
     emit(put(0, "gui heap used=", heapUsed()));
     writeStatus();
     save(true);
