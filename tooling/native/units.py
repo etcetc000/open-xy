@@ -190,7 +190,7 @@ LATE_BLOCKS_DEFINE = '-DOPXY_LATE_BLOCKS=1'
 # service a machine of any kind can need from its file (LOADER_BASE_USERS), whichever machines the build names.
 LOADABLE_BASE = 'loadable_base'
 LOADER_BASE_USERS = ('loadable', 'trackControl', 'auxTrack', 'controlNotes', 'synthShift',
-                     'audioTransport',
+                     'audioTransport', 'trackStage',
                      'drum', 'padMix', 'playedPad', 'kitControls', 'ampEnvelope', 'trackEnvelope', 'kitTonePitch',
                      'sample',
                      'player', 'trackInstrument', 'lifecycle', 'projectState')

@@ -93,6 +93,7 @@ template <class T, class V> u32 put(u32 at, T, V) { return at; }
 void emit(u32) {}
 void showPart(u32) {}
 void activateMachine(Slot&) {}  // for the other kinds
+void giveSavedStates() {}      // for players
 bool showMachine(u32) { return true; }
 u32 heapUsed() { return 0; }
 void writeStatus() {}

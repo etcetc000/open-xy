@@ -10,10 +10,19 @@ def loaded(m):
     return getattr(m, 'loadable', False)
 
 
+def whole(m):
+    """Whether a synth uses something its adapter or its page does itself, which a file in parts has no place for: a
+    track stage, its own audio on screen, or an authored display the runtime's renderer does not draw. Its file
+    then holds the whole machine, as any other kind's does."""
+    from .. import audio_telemetry, track_stage
+    return m.kind == 'synth' and (track_stage.track_stage(m) is not None or bool(audio_telemetry.users([m])) or
+                                  bool(unsupported_display(m.definition['resources'].get('display') or {})))
+
+
 def in_parts(m):
-    """Whether a machine is a loadable synth, whose file has an audio and a GUI part of their own. Any other
-    kind's holds its objects as a build links them in, as one part (link_machine)."""
-    return bool(loaded(m)) and m.kind == 'synth'
+    """Whether a machine is a loadable synth whose file has an audio and a GUI part of their own. Any other
+    file holds the machine's objects as a build links them in, as one part (link_machine)."""
+    return bool(loaded(m)) and m.kind == 'synth' and not whole(m)
 
 
 def is_body(m, step):
@@ -28,7 +37,7 @@ def is_gui_part(m, step):
 
 def draws_part(m):
     """Whether a loadable machine's page is its own GUI part: a display the runtime's renderer
-    draws. A machine with an unsupported authored display is refused by check_machines."""
+    draws. A synth with another authored display is packaged whole."""
     display = m.definition['resources'].get('display')
     return bool(display) and not unsupported_display(display)
 
@@ -47,23 +56,30 @@ def in_file(m, step):
     return bool(loaded(m)) and not in_parts(m) or is_body(m, step) or is_gui_part(m, step)
 
 
+# What a note player may declare that needs a service no loader base links (tooling/native/services.py).
+PLAYER_REFUSED = {
+    'patternLoop': 'loops kept with the pattern',
+    'globalState': 'state kept for the whole device',
+    'stateExtraBytes': 'more state than a player has',
+    'shiftButtons': 'Shift with a button',
+    'noteSource': 'where a note came from',
+    'tonePitch': 'tones moved in pitch',
+}
+
+
 def disqualified(m):
     """Why a machine cannot be loadable, or None. Shared state is a request block; a
-    service the base calls into per machine (track control, a Shift row, hidden pages, a
-    track stage, a synth's own audio on screen, the device identity, the boot ROM's floating
+    service no loader base links (hidden pages, the device identity, the boot ROM's floating
     point) is not yet, nor are voices in the stock heap (tooling/voice_heap.py), which a load
-    could not give back."""
-    from .. import audio_telemetry, rom_float, track_stage, voice_heap
-    from ..definitions import device_identity
+    could not give back. Nor is a player that needs a service no base links (PLAYER_REFUSED)."""
+    from .. import rom_float, voice_heap
+    from ..adapters import player_project_bytes
+    from ..definitions import PROJECT_STATE_DEFAULT, device_identity
     if m.kind not in KINDS:
         return f'the loader does not load {m.kind} machines yet'
     definition = m.definition
     if definition.get('hidePages'):
         return 'hidden pages (a page service)'
-    if track_stage.track_stage(m) is not None:
-        return 'a track stage (resources.trackStage)'
-    if m.kind == 'synth' and audio_telemetry.users([m]):
-        return 'its own audio on screen (the audio transport service)'
     if device_identity(definition):
         return 'the device identity (deviceIdentity)'
     if definition['resources'].get('deviceSeed'):
@@ -72,6 +88,11 @@ def disqualified(m):
         return "the boot ROM's floating point (romFloat)"
     if 'voiceBytes' in definition['resources'] and voice_heap.on_heap(m):
         return 'voices in the stock heap (a pool above the static limit)'
+    if m.kind == 'player' and player_project_bytes(m) > PROJECT_STATE_DEFAULT:
+        return f'more than {PROJECT_STATE_DEFAULT} bytes saved with the project (resources.projectStateBytes)'
+    refused = [f'{PLAYER_REFUSED[k]} (resources.{k})' for k in PLAYER_REFUSED if definition['resources'].get(k)]
+    if m.kind == 'player' and refused:
+        return refused[0]
     return None
 
 
@@ -90,17 +111,13 @@ def machine_numbers(m, stock_effect_page):
 
 
 def refusal(m):
-    """Why one machine cannot be loadable, by its eligibility or its authored display, as a message; or None."""
+    """Why one machine cannot be loadable, as a message; or None."""
     reason = disqualified(m)
-    if reason is not None:
-        return f'cannot be loadable: {reason}'
-    display = m.definition['resources'].get('display')
-    unsupported = unsupported_display(display) if display and m.kind == 'synth' else ()
-    return f'loadable display does not support {", ".join(unsupported)}' if unsupported else None
+    return None if reason is None else f'cannot be loadable: {reason}'
 
 
 def check_machine(m):
-    """Check one loadable machine's eligibility and authored display support."""
+    """Check one loadable machine's eligibility."""
     reason = refusal(m)
     require(reason is None, f'{m.id}: {reason}')
 

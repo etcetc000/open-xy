@@ -378,10 +378,16 @@ class GuiPart(unittest.TestCase):
                 self.assertEqual(placed['display'], 'part')
                 self.assertEqual(placed['renderer'][1], descriptors.renderer_bytes(display) + descriptors.frame_bytes(display))
 
-    def test_build_refuses_an_authored_display_option_it_cannot_draw(self):
-        unsupported = dict(DISPLAY, affine=1, openPaths=1)
-        with self.assertRaisesRegex(ValueError, 'sift: loadable display does not support openPaths'):
-            eligible.check_machines([machine(resources={'display': unsupported})])
+    def test_a_synth_uses_parts_unless_they_cannot_hold_what_it_declares(self):
+        display = dict(DISPLAY, affine=1)
+        for resources, whole in (({}, False), ({'display': display}, False), ({'trackControl': True}, False),
+                                 ({'display': dict(display, openPaths=1)}, True),  # an option the base does not draw
+                                 ({'display': dict(display, audioTransport=1)}, True), ({'trackStage': 48}, True)):
+            with self.subTest(resources=resources):
+                m = machine(resources=resources)
+                m.loadable = 1
+                eligible.check_machines([m])
+                self.assertEqual((eligible.whole(m), eligible.in_parts(m)), (whole, not whole))
 
     def test_fallbacks(self):
         def why(data, end=0x8d200000):
@@ -550,6 +556,7 @@ class Glue(unittest.TestCase):
         self.assertIn('    if (sdk_loader_owned(page)) return 1;\n    return 0;', text)
         self.assertIn('    if (sdk_loader_installed(name)) return 1;\n    return 0;', text)
         self.assertIn('    if (sdk_loader_waiting(engine)) return 1;\n    return 0;', text)
+        self.assertIn('    if (const u32 own = sdk_loader_sample_screen(engine)) return own;\n    return 0;', text)
         self.assertIn('    sdk_machine_tables();\n    if (stock_gui_role()) sdk_loader_event(2);\n', text)
         self.assertIn('void sdk_project_locks_frame() { sdk_loader_frame();', text)
         self.assertIn('void sdk_project_locks_loaded(void* a0, u32 a1) { sdk_loader_project(a0);', text)
@@ -603,10 +610,11 @@ class Glue(unittest.TestCase):
         self.assertEqual([(p['address'], p['symbol']) for p in own], [
             ('0x8d5b18c4', 'sdk_loader_board'),
             # The content a mod's .xymod carries (docs/loadable.md "Content"): artwork, the engine chooser's
-            # entries, presets read through FileManager::read_file, the preset scan's folders.
+            # entries, presets read through FileManager::read_file, samples the WAV reader opens, the preset scan's folders.
             ('0x8d520d50', 'sdk_loader_page'), ('0x8d56d6b6', 'sdk_loader_svg'), ('0x8d4e06e4', 'sdk_loader_factory_json'),
             ('0x8c0414a0', 'sdk_loader_file_size_hook'), ('0x8c0414fc', 'sdk_loader_file_open'),
-            ('0x8c041554', 'sdk_loader_file_read'), ('0x8d4eb948', 'sdk_loader_dir_open'),
+            ('0x8c041554', 'sdk_loader_file_read'), ('0x8d4fda5c', 'sdk_loader_wav_open'),
+            ('0x8d4fd85a', 'sdk_loader_wav_seek'), ('0x8d4eb948', 'sdk_loader_dir_open'),
             ('0x8d4eb97c', 'sdk_loader_dir_next'), ('0x8d4ebbf4', 'sdk_loader_dir_close')])
         self.assertTrue(all(p['call'] for p in own))
         tick = next(p for p in profile['patches'] if p['address'] == '0x8c0ba4f4')
@@ -903,7 +911,9 @@ class Glue(unittest.TestCase):
     def test_qualification(self):
         self.assertIsNone(eligible.disqualified(machine(resources={'sharedBytes': 131332})))
         self.assertIsNone(eligible.disqualified(machine(resources={'trackControl': True})))  # the GUI part runs it
-        self.assertIsNotNone(eligible.disqualified(machine(resources={'trackStage': True})))
+        hidden = machine()
+        hidden.definition['hidePages'] = [1]
+        self.assertIn('hidden pages', eligible.disqualified(hidden))
 
 
 BODY = r"""

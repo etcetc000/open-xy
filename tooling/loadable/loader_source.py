@@ -7,7 +7,7 @@ from .budgets import ARTWORK_ROOM, FULL_BUDGET, GUI_BUDGET, HEAP_BUDGET, MACHINE
 from .eligible import loaded
 from .xymod import (
     ABI_MAJOR, ABI_MINOR, CAPABILITIES, DEFAULT_ROOT, DISPLAY_REASONS, EXPORTS, EXPORT_NAMES, EXPORT_SYMBOLS, ID,
-    IMPORT, KINDS, MESSAGES, OS, SERVICE, SLOTS, WHY
+    IMPORT, KINDS, MESSAGES, OS, SERVICE, SLOTS, WHY, head_kinds
 )
 
 TEMPLATE = 'loadable/loadable.cpp.in'
@@ -179,7 +179,9 @@ def generate(directory, machines=(), root=DEFAULT_ROOT, preload=False, disagree=
                   MACHINE_BYTES=MACHINE_BYTES, **{pool.upper() + '_POOL': words(pools[pool]) for pool in TAKEN_POOLS},
                   OS=OS, IMPORT=IMPORT, SLOTS=SLOTS, HEAP_BUDGET=f'{audio}u',
                   GUI_BUDGET=f'{gui}u', ARTWORK_ROOM=f'{ARTWORK_ROOM}u', FULL_BUDGET=f'{full}u',
-                  KINDS=', '.join(f'{{{k.code}, "{name}", contract::Pool{k.pool.capitalize()}s}}' for name, k in KINDS.items()),
+                  KINDS=', '.join(f'{{{code}, "{name}", contract::Pool{KINDS[name].pool.capitalize()}s}}'
+                                  for code, name in head_kinds().items()),
+                  PLAYER_COUNT=len(pools['player']), PLAYER_REFS=', '.join(f'{{&f<{k}>}}' for k in range(len(pools['player']))),
                   SLOT_REFS=', '.join(f'&f<{k}>' for k in range(SLOTS)), SLOT_ROWS=', '.join(['OPXY_LOAD_ROW'] * SLOTS),
                   PRELOAD='true' if preload else 'false', DISAGREE=disagree or '',
                   ASSET=GENERIC_ASSET, GENERIC_PAGE=', '.join(map(str, generic_page())),

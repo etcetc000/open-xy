@@ -177,9 +177,11 @@ void auxNames()
         }
     }
 }
-// A CONT file for a content path (presets/<id>/<name> or aux_presets/<folder>/<name>) with no real
-// file: its slot, data offset and bytes.
-/// Find the packaged file for a content path that has no real file.
+// A CONT file for a content path (presets/<id>/<name>, samples/<id>/<name> or
+// aux_presets/<folder>/<name>) with no real file: its slot, data offset and bytes. A mod that is
+// off still gives its samples: a project may play one in another engine.
+/// Find the packaged file for a content path that has no real file. A mod that is off still gives
+/// its samples.
 /// @param path The path stock asks for.
 /// @param k Receives the slot.
 /// @param at Receives the data's offset in the slot's package.
@@ -192,6 +194,7 @@ bool contentFile(const char* path, u32& k, u32& at, u32& bytes)
         return false;
     }
     const char* inner = after(rest, "presets/");
+    const bool sample = !inner && (inner = after(rest, "samples/"));
     const bool aux = !inner;
     if (aux) {
         inner = after(rest, "aux_presets/");
@@ -209,13 +212,12 @@ bool contentFile(const char* path, u32& k, u32& at, u32& bytes)
     k = slot_count;
     if (!aux) {
         k = slotOf(inner, n);
-        if (k == slot_count || (contentScan(k), !slots[k].presets)) {
+        if (k == slot_count || (!sample && (contentScan(k), !slots[k].presets))) {
             return false;
         }
     }
     for (u32 j = aux ? 0 : k; j < (aux ? slot_count : k + 1); ++j) {
-        contentScan(j);
-        if (aux && !slots[j].aux) {
+        if (aux && (contentScan(j), !slots[j].aux)) {
             continue;
         }
         File* const file = moduleOpen(j);
@@ -254,6 +256,21 @@ struct Pending {
     /// The file's bytes.
     u32 k, at, bytes;
 } pending;
+/// Open a slot's package at an offset.
+/// @param k The slot.
+/// @param at The offset from the file's start, in bytes.
+/// @return The file, or null.
+File* openAt(u32 k, u32 at)
+{
+    File* const file = moduleOpen(k);
+    if (file && !stock<int(File*, u32, u32)>(OPXY_STOCK(8fed06cc))(file, at, 0)) {
+        return file;
+    }
+    if (file) {
+        fileClose(file);
+    }
+    return nullptr;
+}
 } // namespace
 
 // FileManager::read_file (8c041488): its size (8c0414a0, through sdk_loader_file_size_hook), open
@@ -283,14 +300,7 @@ void* sdkLoaderFileOpen(const char* path, const char* mode)
 {
     if (pending.path && pending.path == path) {
         pending.path = nullptr;
-        File* const file = moduleOpen(pending.k);
-        if (file && !stock<int(File*, u32, u32)>(OPXY_STOCK(8fed06cc))(file, pending.at, 0)) {
-            return file;
-        }
-        if (file) {
-            fileClose(file);
-        }
-        return nullptr;
+        return openAt(pending.k, pending.at);
     }
     File* const file = fileOpen(path, mode);
     if (catalog_on) {
@@ -298,6 +308,76 @@ void* sdkLoaderFileOpen(const char* path, const char* mode)
     }
     return file;
 }
+
+// BEGIN wav reader
+// Stock's WAV reader keeps a sample's file open and seeks in it (its open 8d4fda5c, its seek
+// 8d4fd85a): one only CONT has is its .xymod, opened where the sample starts, and a seek from the
+// start counts from there. Stock's seek goes from the start or the current position only (its third
+// argument is 0 or 1), so none needs the sample's end. `inside` has where each starts. The C
+// library reuses its files, so an entry is written over when a later sample is opened in the same
+// one.
+/// @var inside
+/// The open samples that lie in a package.
+/// @struct Inside
+/// Where a sample starts in the file stock's WAV reader has open.
+static struct Inside {
+    /// The open file, or null for a free entry.
+    File* file;
+    /// The sample's offset in it, in bytes; 0 for a real file.
+    u32 at;
+} inside[16];
+/// The entry of an open file.
+/// @param file The file, or null for a free entry.
+/// @return The entry, or null.
+static Inside* insideOf(const void* file)
+{
+    for (Inside& i : inside) {
+        if (i.file == file) {
+            return &i;
+        }
+    }
+    return nullptr;
+}
+// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
+void* sdkLoaderWavOpen(const char* path, const char* mode)
+{
+    File* file = fileOpen(path, mode);
+    u32 k;
+    u32 at = 0;
+    u32 bytes;
+    if (!file && contentFile(path, k, at, bytes)) {
+        file = openAt(k, at);
+    }
+    if (!file) {
+        return nullptr;
+    }
+    bool held = !at;
+    {
+        const opxy::platform::InterruptsMasked masked;
+        Inside* i = insideOf(file);
+        if (!i && at) {
+            i = insideOf(nullptr);
+        }
+        if (i) {
+            *i = {file, at};
+            held = true;
+        }
+    }
+    if (held) {
+        return file;
+    }
+    fileClose(file);
+    return nullptr;
+}
+// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
+int sdkLoaderWavSeek(void* file, opxy::i32 offset, u32 from)
+{
+    const Inside* const i = from ? nullptr : insideOf(file);
+    return stock<int(void*, opxy::i32, u32)>(OPXY_STOCK(8fed06cc))(
+        file, offset + static_cast<opxy::i32>(i ? i->at : 0), from);
+}
+
+// END wav reader
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 u32 sdkLoaderFileRead(void* to, u32 size, u32 count, void* file)
 {

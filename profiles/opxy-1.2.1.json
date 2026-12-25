@@ -1423,6 +1423,28 @@
     },
     {
       "kind": "hook",
+      "name": "Machine loader: the WAV reader's open, a sample from a .xymod",
+      "address": "0x8d4fda5c",
+      "file_offset": "0x134cb8",
+      "length": 8,
+      "before": "00deed8f48030000",
+      "symbol": "sdk_loader_wav_open",
+      "service": "loadable",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: the WAV reader's seek, in a sample from a .xymod",
+      "address": "0x8d4fd85a",
+      "file_offset": "0x134ab6",
+      "length": 8,
+      "before": "00deed8fcc060000",
+      "symbol": "sdk_loader_wav_seek",
+      "service": "loadable",
+      "call": true
+    },
+    {
+      "kind": "hook",
       "name": "Machine loader: the preset scan's opendir, the folders loaded synths carry in their .xymod",
       "address": "0x8d4eb948",
       "file_offset": "0x122ba4",

@@ -84,6 +84,7 @@ void followAudio()
         emit(at);
     }
     settled = true;
+    giveSavedStates();
     emit(put(0, "gui heap used=", heapUsed()));
     writeStatus();
     save(true);

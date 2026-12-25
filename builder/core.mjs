@@ -11,7 +11,7 @@ export const selectArtwork = Graphics.selectArtwork;
 // The init preset's authored settings, shared with tooling.adapters.default_preset
 // (write_builder inlines this same file's content for the offline export).
 import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };
-export const PROFILE_SHA256 = 'ff71e581c1bc035b5efaf8a871ac232a44d39f9d05cb4857db7fa9de08f7921a';
+export const PROFILE_SHA256 = '2139c78b16bbade3eef7df355aeab2dda3f4961e758073fec6fbf4ffe2bdf00e';
 export const FULL_MEMORY_MAP_SHA256 = 'b22be6b02a05ea1a94048205ea66ed44af05f503f9b22505628e83e89319ae44';
 export function requireThat(ok, message) { if (!ok) throw new Error(message); }
 const check = requireThat;
@@ -2348,10 +2348,10 @@ export function packageMachine(pkg) {
 }
 
 // The kinds of machine the loader loads (tooling/loadable/xymod.py KINDS).
-export const LOADABLE_KINDS = ['synth', 'effect'];
+export const LOADABLE_KINDS = ['synth', 'drum', 'sample', 'effect', 'player'];
 // What every loader base links services for, whichever machines it names (tooling/native/units.py LOADER_BASE_USERS).
 export const LOADER_BASE_USERS = ['loadable', 'trackControl', 'auxTrack', 'controlNotes', 'synthShift',
-  'audioTransport',
+  'audioTransport', 'trackStage',
   'drum', 'padMix', 'playedPad', 'kitControls', 'ampEnvelope', 'trackEnvelope', 'kitTonePitch',
   'sample',
   'player', 'trackInstrument', 'lifecycle', 'projectState'];
@@ -3656,9 +3656,11 @@ const XYMD_MANIFEST_LIMIT = 16384;
 const XYMD_ALIGN = 16;
 const XYMD_MAX_SECTIONS = 32;
 const XYMD_CRITICAL = 1 << 16;
-// Each manifest `kind`'s code in the head's last word (tooling/loadable/xymod.py KINDS).
-const XYMD_KIND_CODES = {synth: 0, effect: 3};
-const xymdRequired = kind => kind === 'synth' ? ['DESC', 'REQS', 'AUDP'] : ['MACH'];
+// Each manifest `kind`'s code in the head's last word (tooling/loadable/xymod.py KINDS), and what a synth held whole
+// has set there.
+const XYMD_KIND_CODES = {synth: 0, drum: 1, sample: 2, effect: 3, player: 4}, XYMD_WHOLE = 16;
+// A synth is in parts of its own, or whole (MACH) as every other kind is.
+const inParts = (kind, sections) => kind === 'synth' && sections.MACH === undefined;
 const XYMD_KNOWN_MAJORS = {DESC: 1, REQS: 1, AUDP: 1, GUIP: 1, MACH: 1, SUMS: 1, L2PL: 1, CONT: 1, SRCD: 1};
 
 function crc32WithZeroWord(bytes, zeroAt) {
@@ -3788,7 +3790,6 @@ export async function readXymod(bytes, {expectedId = null, expectedBytes = null,
   check(typeof manifest.id === 'string' && CONTRACT_ID.test(manifest.id), 'Invalid .xymod module ID');
   if (expectedId !== null) check(manifest.id === expectedId, `Module ID mismatch (${manifest.id} != ${expectedId})`);
   check(LOADABLE_KINDS.includes(manifest.kind), `${manifest.id}: unsupported module kind ${manifest.kind}`);
-  check(XYMD_KIND_CODES[manifest.kind] === kindCode, `${manifest.id}: the package's head names another kind`);
   check(manifest.device === 'op-xy', `${manifest.id}: module is not for op-xy`);
   check(Array.isArray(manifest.os) && manifest.os.includes('1.2.1'), `${manifest.id}: module is not for OS 1.2.1`);
   check(isPlainObject(manifest.imports) && Object.keys(manifest.imports).length === 1 &&
@@ -3825,7 +3826,9 @@ export async function readXymod(bytes, {expectedId = null, expectedBytes = null,
     }
     sections[tag] = bytes.subarray(offset, offset + length);
   }
-  for (const tag of xymdRequired(manifest.kind)) check(sections[tag] !== undefined, `${manifest.id}: missing required section ${tag}`);
+  for (const tag of inParts(manifest.kind, sections) ? ['DESC', 'REQS', 'AUDP'] : ['MACH']) check(sections[tag] !== undefined, `${manifest.id}: missing required section ${tag}`);
+  const whole = manifest.kind === 'synth' && !inParts(manifest.kind, sections);
+  check((XYMD_KIND_CODES[manifest.kind] | (whole ? XYMD_WHOLE : 0)) === kindCode, `${manifest.id}: the package's head names another kind`);
   if (sections.SUMS !== undefined) {
     const sums = sections.SUMS, sv = view(sums);
     check(sums.length >= 4, `${manifest.id}: truncated SUMS section`);
@@ -3838,7 +3841,7 @@ export async function readXymod(bytes, {expectedId = null, expectedBytes = null,
       if (sections[tag] !== undefined) check(crc32(sections[tag]) === expected, `${manifest.id}: section ${tag} CRC mismatch`);
     }
   }
-  const {display, control} = manifest.kind === 'synth' ? describedSynth(manifest.id, sections.DESC) :
+  const {display, control} = inParts(manifest.kind, sections) ? describedSynth(manifest.id, sections.DESC) :
     {display: null, control: null};
   const content = sections.CONT ? decodeCont(sections.CONT) : {};
   for (const path of Object.keys(content)) {
@@ -3858,7 +3861,7 @@ export async function readXymod(bytes, {expectedId = null, expectedBytes = null,
     !content[`presets/${manifest.id}/default.json`]);
   let catalogEntryText = '';
   if (manifest.kind === 'synth' && !isAux) {
-    let defaultParams = control?.defaults ?? [16384, 16384, 16384, 16384, 16384, 16384, 16384, 16384];
+    let defaultParams = control?.defaults ?? manifest.default_params ?? [16384, 16384, 16384, 16384, 16384, 16384, 16384, 16384];
     const defaultPresetBytes = content[`presets/${manifest.id}/default.json`];
     if (defaultPresetBytes) {
       const preset = JSON.parse(decoder.decode(defaultPresetBytes));

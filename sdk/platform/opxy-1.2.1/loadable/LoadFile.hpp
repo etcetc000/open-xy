@@ -250,7 +250,7 @@ bool findArtwork(Slot& s, unsigned char* f, u32 size, const char* path)
     }
     return false;
 }
-// ---- A machine of any kind but a synth ----
+// ---- A whole machine: any kind's, but a synth in parts ----
 // Its file holds the objects a build links in for it as one part (MACH), whose entry is its
 // MachineRecord (tooling/loadable/packing.py link_machine). Each processor places the whole part,
 // as each runs the whole module. Its registrars reach the loader's (sdkLoaderRegisterEngine), which
@@ -259,7 +259,7 @@ bool findArtwork(Slot& s, unsigned char* f, u32 size, const char* path)
 // be freed.
 /// The stock record the part being placed has just registered (sdkLoaderRegisterEngine).
 Record* offered_record;
-/// Place a whole machine's part and take its record from it.
+/// Place a whole machine's or player's part and take its record from it.
 /// @param s The slot.
 /// @param f The file's copy.
 /// @param size Its bytes.
@@ -293,7 +293,21 @@ u32 placeMachine(Slot& s, unsigned char* f, u32 size, const unsigned char* const
     }
     const opxy::platform::MachineRecord* const made =
         reinterpret_cast<const opxy::platform::MachineRecord*>(atAddress(at));
-    if (made->kind != s.kind->code || !made->register_machine) {
+    if (made->kind != (s.kind->code & ~contract::kWhole)) {
+        return 13;
+    }
+    if (s.pool == contract::PoolPlayers) { // it registers its row and its page alone
+        const opxy::platform::Player* const p = made->player ? made->player->player() : nullptr;
+        if (!p || p->type() != s.number || !p->vtable || !p->page_ready || !made->register_screen) {
+            return 13;
+        }
+        s.made = made;
+        if (!audio_role) {
+            findArtwork(s, f, size, nullptr);
+        }
+        return 0;
+    }
+    if (!made->register_machine) {
         return 13;
     }
     offered_record = nullptr;

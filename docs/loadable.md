@@ -3,14 +3,15 @@
 `sdk.py build --loadable <id>` (repeatable) links a machine into a format-4 package
 `<id>.xymod` and writes the [runtime contract](loadable-standard.md) files. The loader loads the kinds the
 [package header](loadable-standard.md#package-format) names. What follows says synth where every kind does the same;
-[a machine's part](#a-machines-part) and the sections after it say what differs. A synth with hidden pages, a track stage, its own audio on screen, the device
+[a machine's part](#a-machines-part) and the sections after it say what differs. A synth with hidden pages, the device
 identity or a device seed, the boot ROM's floating point or voices in the stock heap is refused (`tooling/loadable/eligible.py` `disqualified`), and can only be built
 into a base; shared state is a request block. Track control and a Shift row
 need their base service: the manifest names it in `needs` (`service.<name>`), and a base that
 does not link it refuses the file (21, `needs=`). SDK 1.x and 2.x synths, and SDK 2.x controllers,
 load alike: the callbacks' C signatures are the same, so one base plays both. The loader draws affine
 pages with closed, counted or quadratic paths, including full-canvas pages.
-The build refuses unsupported authored drawing options. Every enabled file loads into stock's heap at start and
+A synth whose page uses another drawing option, or that has a track stage or its own audio on screen, is
+packaged [whole](#a-machines-part). Every enabled file loads into stock's heap at start and
 stays ([loading](#loading-at-start)); with the `l2_loader` capability its hot code is copied
 to L2 as a built-in synth's is ([L2](#l2)).
 
@@ -386,8 +387,10 @@ build; `place` (the reference loader) must reproduce the link at the area's star
 
 ### A machine's part
 
-A synth's file holds what the base's own adapter calls. Every other kind's (those the loader
-loads are in `tooling/loadable/xymod.py` `KINDS`) holds the machine as a build links it in: its adapter, sources, page and
+A synth's file holds what the base's own adapter calls, so the base's fixes to voices and pages reach it. Two
+features don't fit that split: a [track stage](machines/synth.md#track-stage), and a page the base's renderer can't
+draw or that shows the synth's own audio. A synth that declares one is packaged whole (`tooling/loadable/eligible.py` `whole`),
+as every other kind is (those the loader loads are in `KINDS`), and its kind code is 16. Such a file holds the machine as a build links it in: its adapter, sources, page and
 `record.cpp`, in one part, `MACH` 1.0, whose one entry is its `MachineRecord`. Both processors place the whole part.
 
 - **Imports.** The interface exports what the adapters of every kind of published machine import, enabled or not, so
@@ -407,12 +410,21 @@ loads are in `tooling/loadable/xymod.py` `KINDS`) holds the machine as a build l
   (`sdk_engine_waiting`, [open-xy.locks](projects.md#open-xylocks)).
 - **Services.** Every loader base links the services a published machine of any kind can need, whichever machines it
   names and whether or not the kind is enabled (`LOADER_BASE_USERS`; the builder has the same list). Those of kits,
-  sample engines, players and audio on screen take 48,428 bytes of code and data and 153,976 of zeroed memory on
-  each processor, with either memory layout. A package names the ones it uses in `needs`, as a synth's does.
+  sample engines, players, audio on screen and track stages take 48,980 bytes of code and data and 154,136 of zeroed
+  memory on each processor, with either memory layout. A package names the ones it uses in `needs`, as a synth's does.
 - **What stays in the part.** The shared tables' rows, the page's object and vtable, and an effect's or voice's own vtable
   point into it, so it stays placed until restart. A record's diagnostic runs are not read.
 
 `place_machine` is the reference loader's.
+
+### Sample engines
+
+An engine with a screen of its own shows it once it is active, by its number (`sdk_loader_sample_screen`).
+
+[Samples an engine ships](rules.md#own-samples) are in its file too, in `CONT` as `samples/<id>/<name>.wav`. Stock
+keeps a sample's file open and reads from it as it goes, so its WAV reader's open and seek (`sdk_loader_wav_open`,
+`sdk_loader_wav_seek`) give it the `.xymod`, opened where the sample starts. A file at the same path in `content/` wins,
+and a mod that is off still gives its samples, as a project may use one in another engine.
 
 ### Send effects
 
@@ -423,14 +435,44 @@ object's next block builds the real one in its place. A project that uses an eff
 its number and its settings, and plays it again when the file is back.
 
 An effect that shows its own audio (`audioTransport`) keeps its snapshot banks in its part, and its row joins
-`sdk_audio_owners` with its other rows. A synth with its own audio on screen is refused.
+`sdk_audio_owners` with its other rows, as a whole synth's does.
 
 In a build with the deprecated [`idle`](cpu-capabilities.md#idle) capability a loaded effect gets stock's 6 s hold, so a
 longer tail is cut off.
 
+### Note players
+
+A player registers nothing with stock: a row in the shared player table (`sdk_players`) and its page are all of it.
+Its slot has that row from the moment the start's plan is read, before stock reads a project, and whether or not its
+file is there: stock replaces a player type no row has with Arpeggio.
+
+- **Before it is activated**, and for good in a refused slot, the row gives a player of the base's own
+  (`waiting_players`): a stock Maestro that tells stock it takes no notes, so the track's instrument plays and
+  releases each as it does with no player. Its encoders turn nothing, so the project keeps the player's values, and its page is the
+  generic one. Nothing of it points into the part.
+- **Once it is activated**, the row gives the part's player. An object stock built before then becomes the player's at
+  its next call, on the sequencer's thread, set up as a new one is (`sdk_player_become`). Notes held on the track end
+  then, as when stock changes a track's player: their release would go to the player.
+- **What is in use after a move away.** The object on a track holds the part's method table until stock builds another
+  one there.
+- **What a project saved for it** (`projectState`). A project loaded before the player is activated, or without its
+  file, gives its bytes to the base's own player, which holds them in the object's `State` as they came and saves
+  them again as they are. Activation hands them to the player's `load` (`giveSavedStates`), for a track's player and
+  the copies a track keeps of others.
+- **Options.** A player that declares an option whose service no loader base links is refused when it is packaged
+  (`PLAYER_REFUSED`), and so is one that saves more than the default 1,024 bytes or has extra state: a build sizes the
+  service's memory for those.
+
+### Whole synths
+
+A whole synth registers its engine as one in parts does, but its voices, page and controls are its own adapter's, as in
+a build that links it in. Its [track stage](machines/synth.md#track-stage) joins `sdk_track_stages` when it is
+activated. A track that looked for its engine's stage before then looks again, because the table has grown; a track
+whose stage is running keeps it. Until a loaded synth has one, each track's call returns without looking.
+
 ### Voices
 
-A loaded synth's voices are the base's, the same pool every built-in synth's adapter inlines
+The voices of a loaded synth in parts are the base's, the same pool every built-in synth's adapter inlines
 (`sdk/platform/opxy-1.2.1/audio/VoicePool.hpp`): the 256 handles stock calls, the method table, the
 pool (sweep, steal, the one-block fade of a taken note), voice zeroing, the Shift row's words
 (`SynthShift.hpp` `play`) and stock's pitch increments, around the file's engine

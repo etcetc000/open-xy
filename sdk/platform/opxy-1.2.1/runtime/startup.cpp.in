@@ -124,7 +124,7 @@ u32 sdk_sample_screen(u32 page) {
         if (m.kind == kind::kSample && m.screen_ready && engine == value(m.number))
             return m.ready() == 1 && m.screen_ready() == 1 ? value(m.screen_page) : 0;
     }
-    return 0;
+@LOADER_SAMPLE@    return 0;
 }
 
 // 1 when this build installs the engine named (Presets.cpp): a stock engine, or

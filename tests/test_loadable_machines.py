@@ -1,7 +1,6 @@
-"""Packages of any kind but a synth (tooling/loadable/, loadable.cpp.in): a machine's part whose entry is its
+"""Packages of whole machines (tooling/loadable/, loadable.cpp.in): a machine's part whose entry is its
 MachineRecord, the numbers the device gives it, its rows in the shared tables and its entry in stock's lists."""
 import dataclasses
-import json
 import re
 import shutil
 import struct
@@ -11,8 +10,9 @@ from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest import mock
+import zlib
 
-from machine_fixtures import FOLDER, fixture, machine_at
+from machine_fixtures import FOLDER, fixture
 from tooling import native, platform_files
 from tooling.language import PORTABLE_STD
 from tooling.loadable import budgets, container, eligible, reference_loader, verifier, xymod
@@ -115,9 +115,9 @@ class LoaderBaseServices(unittest.TestCase):
         self.assertEqual(tuple(re.findall(r"'(\w+)'", listed)), native.LOADER_BASE_USERS)
 
     def test_they_cover_what_a_machine_of_each_kind_declares(self):
-        # Every option of a kit, a sample engine, an effect with its own audio on screen, and a player.
+        # Every option of a kit, a sample engine, an effect with its own audio on screen, a player and a whole synth.
         machines = list(map(fixture, ('probekit16', 'probekit21', 'probekit25', 'probekittone', 'probesample',
-                                      'probemeter', 'probepads', 'probeplayer')))
+                                      'probemeter', 'probepads', 'probeplayer', 'probestagemeter')))
         profile = native.config()
         linked = set(native.active_services(profile, native.LOADER_BASE_USERS))
         for m in machines:
@@ -130,6 +130,19 @@ class LoaderBaseServices(unittest.TestCase):
 
 
 class EnabledKinds(unittest.TestCase):
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_a_synths_code_says_whether_it_is_whole(self):
+        head = container.manifest('echo', 'Echo', 'synth', licence='MIT', own_page=False)
+        whole = container.pack(head, [(b'MACH', container.encode_part(linked())), (b'CONT', container.encode_cont({}))])
+        self.assertEqual(xymod.HEADER.unpack_from(whole)[-1], xymod.SYNTH | xymod.WHOLE)
+        self.assertEqual(refused(whole), 0)
+        # A kind the head and the manifest disagree on is refused.
+        effect = bytearray(whole)
+        struct.pack_into('<I', effect, xymod.HEADER.size - 4, KIND)
+        struct.pack_into('<I', effect, 12, 0)
+        struct.pack_into('<I', effect, 12, zlib.crc32(effect))
+        self.assertEqual(refused(bytes(effect)), 10)
+
     @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
     def test_a_kind_is_refused_until_it_is_enabled(self):
         with mock.patch.dict(xymod.KINDS, {'effect': xymod.Kind(KIND, 'effect')}):
@@ -151,41 +164,47 @@ class EnabledKinds(unittest.TestCase):
         # The interface holds what the adapters of every kind use, enabled or not.
         kinds = {'effect': xymod.Kind(3, 'effect'), 'drum': xymod.Kind(1, 'engine'), 'sample': xymod.Kind(2, 'engine'),
                  'player': xymod.Kind(4, 'player')}
-        with tempfile.TemporaryDirectory() as temporary, mock.patch.dict(xymod.KINDS, kinds):
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.dict(xymod.KINDS, kinds), \
+                mock.patch.dict(eligible.PLAYER_REFUSED, clear=True):
             root = Path(temporary)
             shutil.copytree(FOLDER / 'probesample', root / 'probesample')
             source = root / 'probesample/sample.cpp'  # it carries its own sample kernel
             source.write_text('#include <opxy/sample_kernel.hpp>\n' + source.read_text(encoding='utf-8') + KERNEL_USER,
                               encoding='utf-8')
             sample = dataclasses.replace(fixture('probesample'), root=root / 'probesample')
-            # Its own audio on screen, without stock's output levels: the table holds nothing for those.
-            shutil.copytree(FOLDER / 'probemeter', root / 'probemeter')
-            source = root / 'probemeter/display.cpp'
-            text = source.read_text(encoding='utf-8').replace('(input.levels.output_left >> 27)', '0')
-            source.write_text(text.replace('opxy::draw::WithOutputLevels<opxy::draw::EncoderAudioInput>',
-                                           'opxy::draw::EncoderAudioInput'), encoding='utf-8')
-            source = root / 'probemeter/definition.json'
-            definition = json.loads(source.read_text(encoding='utf-8'))
-            del definition['resources']['display']['outputLevels']
-            source.write_text(json.dumps(definition), encoding='utf-8')
-            meter = machine_at(root / 'probemeter')
-            machines = [sample, meter, *map(fixture, ('probefx', 'probecurves', 'probekit16', 'probekit25', 'probekittone',
+            machines = [sample, *map(fixture, ('probemeter', 'probescope', 'probestagemeter', 'probefx', 'probecurves', 'probekit16', 'probekit25', 'probekittone',
                                                'probepads', 'probeplayer', 'probetones'))]
             index = native.package_machines(root / 'out', *resolve_toolchain(blackfin_compiler().parent, blackfin_compiler().parents[1]), machines)
-            parts = {p['id']: container.unpack((root / 'out' / p['file']).read_bytes()) for p in index['packages']}
+            files = {p['id']: (root / 'out' / p['file']).read_bytes() for p in index['packages']}
+            parts = {id: container.unpack(data) for id, data in files.items()}
             imports = {id: self.imports(next(d for tag, d, _word in part['sections'] if tag == b'MACH'))
                        for id, part in parts.items()}
         self.assertEqual({p['id']: p['kind'] for p in index['packages']}, {m.id: m.kind for m in machines})
+        # A synth with its own audio on screen or a track stage is whole, which its head's kind code says.
+        codes = {id: xymod.HEADER.unpack_from(files[id])[-1] for id in parts}
+        self.assertEqual({codes[id] for id in ('probescope', 'probestagemeter')}, {xymod.SYNTH | xymod.WHOLE})
+        self.assertEqual(codes['probemeter'], xymod.KINDS['effect'].code)
         needs = {id: set(part['manifest']['needs']) for id, part in parts.items()}
         self.assertLessEqual({'service.samples', 'service.octaves', 'service.drums'}, needs['probekit16'])
         self.assertLessEqual({'service.samples', 'service.octaves'}, needs['probesample'])
         self.assertLessEqual({'service.players', 'service.octaves', 'service.track_instrument'}, needs['probepads'])
         self.assertIn('service.telemetry', needs['probemeter'])
+        self.assertLessEqual({'service.telemetry', 'service.track_stage'}, needs['probestagemeter'])
         # A file needs the service behind each export it uses, but for a kit's tone offsets: 0 without a player giving any.
         for id, part in parts.items():
             used = {xymod.EXPORTS['services'].get(name) for name in imports[id]} - {None}
             missing = {'tone_voices'} if id == 'probekittone' else set()
             self.assertEqual({service for service in used if 'service.' + service not in needs[id]}, missing, id)
+
+    def test_a_player_that_needs_a_service_no_base_links_is_refused(self):
+        reason = lambda **resources: eligible.disqualified(SimpleNamespace(kind='player', definition={'resources': resources}))
+        for name in eligible.PLAYER_REFUSED:
+            self.assertIn(f'(resources.{name})', reason(**{name: 1}))
+            self.assertIsNone(reason(**{name: 0}))
+        self.assertIsNone(reason(trackInstrument=1, encoderTurns=1, lifecycle=1, controlUpdates=1, saveShift=1,
+                                 runAfterReset=1))
+        self.assertIsNone(reason(lifecycle=1, projectState=1, projectStateBytes=1024))
+        self.assertIn('(resources.projectStateBytes)', reason(lifecycle=1, projectState=1, projectStateBytes=1025))
 
     def test_the_builder_reads_the_same_kinds(self):
         text = (xymod.ROOT / 'builder/core.mjs').read_text(encoding='utf-8')
@@ -332,24 +351,30 @@ typedef int (*Render)(void*, opxy::i32*, const opxy::i32*);
 namespace opxy { const u32 block_frames = 64; }
 namespace opxy { namespace platform { struct { const void* pointer() const { return nullptr; } } kVoiceDefaultMethod; } }
 namespace loaded { struct Machine {}; void* factory(Machine&, u32) { return nullptr; } }
-struct Slot { loaded::Machine* active; bool running, effect; Factory ownFactory; };
-Slot slots[1];
+struct Slot { loaded::Machine* active; bool running, effect, kit; Factory ownFactory; };
+Slot slots[2] = {{}, {nullptr, false, false, true, nullptr}};
 void* waitingEffect(u32, u32 storage) { return reinterpret_cast<void*>(static_cast<__UINTPTR_TYPE__>(storage)); }
-const u32 slot_count = 1;
+const u32 slot_count = 2;
 #include "section.cpp"
+bool isKit(const Slot& s) { return s.kit; }
 u32 asked[2];
 void* own(u32 index, u32 track) { asked[0] = index; asked[1] = track; return asked; }
 int main() {
-    void* const voice = factoryOf(0, 5, 3);
-    opxy::i32 block[65];
-    for (opxy::i32& sample : block) sample = 7;
-    reinterpret_cast<Render>(const_cast<void*>((*static_cast<const void* const* const*>(voice))[2]))(voice, block, nullptr);
-    std::printf("%d %d %d\n", block[0], block[63], block[64]);
+    typedef int (*DrumRender)(void*, opxy::i32*, const void*, const void*);
+    for (u32 k = 0; k < 2; ++k) {
+        void* const voice = factoryOf(k, 5, 3);
+        const void* const* const methods = *static_cast<const void* const* const*>(voice);
+        opxy::i32 block[65];
+        for (opxy::i32& sample : block) sample = 7;
+        if (k) reinterpret_cast<DrumRender>(const_cast<void*>(methods[3]))(voice, block, nullptr, nullptr);
+        else reinterpret_cast<Render>(const_cast<void*>(methods[2]))(voice, block, nullptr);
+        std::printf("%d %d %d %d\n", block[0], block[63], block[64], methods[2] == methods[3]);
+    }
     slots[0].effect = true;  // it is asked with a send's storage
     std::printf("%d\n", factoryOf(0, 480, 0) == waitingEffect(0, 480));
-    slots[0].running = true;
-    slots[0].ownFactory = &own;
-    const bool given = factoryOf(0, 5, 3) == asked;
+    slots[1].running = true;
+    slots[1].ownFactory = &own;
+    const bool given = factoryOf(1, 5, 3) == asked;
     std::printf("%d %u %u\n", given, asked[0], asked[1]);
 }
 '''
@@ -372,10 +397,9 @@ struct Record { u32 page; };
 struct Made { void (*register_screen)(); };
 struct Slot { bool running; const Made* made; Record record; };
 Slot slots[3];
-int screens[3];
 void ownPage() { std::printf("own "); }
 // Stock refuses a page it already has: its own (2) here.
-int sdk_register_screen(Record* r, int*) { return r->page == 2 ? 0 : (std::printf("page "), 1); }
+int registerPage(u32 k) { return slots[k].record.page == 2 ? 0 : (std::printf("page "), 1); }
 int registerRecord(Slot&) { std::printf("record"); return 1; }
 #include "section.cpp"
 int main() {
@@ -384,6 +408,70 @@ int main() {
     slots[1] = {true, &stock_page, {2}};
     slots[2] = {false, nullptr, {181}};
     for (u32 k = 0; k < 3; ++k) { guiReregister(k); std::printf("\n"); }
+}
+'''
+
+SAMPLE_SCREEN_HARNESS = r'''#include <cstdio>
+#include "MachineRecord.hpp"
+typedef opxy::u32 u32;
+namespace contract { const u32 PoolEngines = 0, PoolEffects = 1; }
+struct Slot { bool running; u32 pool, number; const opxy::platform::MachineRecord* made; };
+Slot slots[4];
+const u32 slot_count = 4;
+u32 value(const void* p) { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(p)); }
+#include "section.cpp"
+int is_ready = 1;
+int ready() { return 1; }
+int screen_ready() { return is_ready; }
+int main() {
+    opxy::platform::MachineRecord own = {}, stock_page = {};
+    own.ready = stock_page.ready = &ready;
+    own.screen_ready = &screen_ready;
+    own.screen_page = reinterpret_cast<decltype(own.screen_page)>(180);
+    slots[0] = {true, contract::PoolEffects, 60, &own};  // another pool's number
+    slots[1] = {true, contract::PoolEngines, 60, &own};
+    slots[2] = {true, contract::PoolEngines, 61, &stock_page};
+    slots[3] = {false, contract::PoolEngines, 62, nullptr};  // refused, or not agreed yet
+    for (u32 engine = 60; engine < 64; ++engine) std::printf("%u ", sdkLoaderSampleScreen(engine));
+    is_ready = 0;
+    std::printf("%u", sdkLoaderSampleScreen(60));
+}
+'''
+
+WAV_HARNESS = r'''#include <cstdio>
+#include <cstring>
+typedef unsigned u32;
+namespace opxy { typedef int i32; namespace platform { struct InterruptsMasked { InterruptsMasked() {} }; } }
+struct File { long at; };
+File files[20];
+u32 opened;
+// "real" is a file of its own; "k:at" is in the .xymod of slot k.
+File* fileOpen(const char* path, const char*) { return std::strcmp(path, "real") ? nullptr : &files[opened++]; }
+void fileClose(File*) { --opened; }
+bool contentFile(const char* path, u32& k, u32& at, u32& bytes) { return std::sscanf(path, "%u:%u", &k, &at) == 2 && (bytes = 100); }
+int seek(void* file, opxy::i32 offset, u32 from) { long& at = static_cast<File*>(file)->at; at = from ? at + offset : offset; return 0; }
+File* openAt(u32, u32 at) { File* const f = &files[opened++]; f->at = at; return f; }
+template <class F> F* stock(int) { return &seek; }
+#define OPXY_STOCK(name) 0
+#include "section.cpp"
+int main() {
+    void* const real = sdkLoaderWavOpen("real", "rb");
+    void* const a = sdkLoaderWavOpen("0:1000", "rb");
+    void* const b = sdkLoaderWavOpen("1:2000", "rb");
+    void* const all[] = {real, a, b};
+    for (void* f : all) {
+        sdkLoaderWavSeek(f, 44, 0);
+        std::printf("%ld ", static_cast<File*>(f)->at);
+        sdkLoaderWavSeek(f, 6, 1);
+        std::printf("%ld ", static_cast<File*>(f)->at);
+    }
+    opened = 1;  // a's file, used again for a file of its own
+    void* const again = sdkLoaderWavOpen("real", "rb");
+    sdkLoaderWavSeek(again, 44, 0);
+    std::printf("%d %ld %d ", again == a, static_cast<File*>(again)->at, sdkLoaderWavOpen("none", "rb") == nullptr);
+    u32 n = 0;
+    for (opened = 3; opened < 20 && sdkLoaderWavOpen("0:8", "rb"); ) ++n;
+    std::printf("%u %u", n, opened);
 }
 '''
 
@@ -430,13 +518,130 @@ int main() {
 '''
 
 
+PLAYER_HARNESS = r'''#include <cstdio>
+#include <cstring>
+#include "Players.hpp"
+#include "MachineRecord.hpp"
+using opxy::u32; using opxy::u8; using opxy::platform::Address;
+template <class F> F function(const void* p) { return reinterpret_cast<F>(const_cast<void*>(p)); }
+struct Slot { u32 number, page; const char* id; char name[16]; bool running; const opxy::platform::MachineRecord* made; };
+Slot slots[3] = {{70, 180, "karplus", "karplus", false, nullptr}, {7, 181, "chords", "chords", false, nullptr},
+                 {9, 182, "gone", "gone", false, nullptr}};
+const u32 slot_count = 3;
+void sdkPlayerBecome(void* object, const opxy::platform::Player* player) {
+    *static_cast<const void* const**>(object) = player->vtable;
+}
+// Two tracks: each one's object, and the State it keeps of a player that left it (its type).
+struct Object { const void* const* vtable; alignas(8) unsigned char state[2048]; };
+Object objects[2];
+alignas(8) unsigned char kept[2][2048];
+u32 kept_type[2] = {};
+namespace opxy { namespace platform {
+void* player_state(void* object) { return static_cast<Object*>(object)->state; }
+void* player_object(u32 track, const void* const* vtable) {
+    return track < 2 && objects[track].vtable == vtable ? &objects[track] : nullptr;
+}
+void player_keep_state(void* object, u32 type) {
+    const int track = object == &objects[1];
+    kept_type[track] = type;
+    std::memcpy(kept[track], player_state(object), sizeof kept[track]);
+}
+const u32 kTracks = 2;
+void maestro_reset(void*) {}
+void maestro_all_off(void*) { std::printf("all off\n"); }
+void track_call(u32 track) { std::printf("stock %u\n", track); }
+template <class F> F* stock(Address);
+template <> void (*stock<void(void*)>(Address a))(void*) { return a == kMaestroAllOff ? &maestro_all_off : &maestro_reset; }
+template <> void (*stock<void(u32)>(Address))(u32) { return &track_call; }
+bool player_kept(u32 track, u32 type, const void** state, const i32** words) {
+    *words = nullptr;
+    *state = track < 2 && type == kept_type[track] ? kept[track] : nullptr;
+    return *state != nullptr;
+}
+void* player_kept_install(u32 track, u32 type) {
+    std::printf("install %u %u\n", track, type);
+    kept_type[track] = type;
+    return std::memset(kept[track], 0, sizeof kept[track]);
+}
+}}
+#include "section.cpp"
+u32 own_save(const void* state, opxy::u8* out, u32) { *out = *static_cast<const opxy::u8*>(state); return 1; }
+bool own_load(void* state, const opxy::u8* in, u32 size) { *static_cast<opxy::u8*>(state) = in[0]; return size == 3; }
+const opxy::platform::PlayerSaved own_saved = {"chords", &own_save, &own_load};
+u32 own_press(void*, u32 note, u32, u32, u32 velocity) { return note + velocity; }
+u32 own_active(void*) { return 5; }
+u32 own_takes(void*) { return 1; }
+const void* own_table[16];
+opxy::platform::Player own_player = {};
+const opxy::platform::Player* own() { return &own_player; }
+int ready() { return 1; }
+int main() {
+    own_table[4] = reinterpret_cast<const void*>(&own_takes);
+    own_table[5] = reinterpret_cast<const void*>(&own_press);
+    own_table[11] = reinterpret_cast<const void*>(&own_active);
+    own_player.vtable = own_table;
+    const opxy::platform::PlayerEntry entry = {&own};
+    opxy::platform::MachineRecord made = {};
+    made.player = &entry;
+    WaitingPlayer rows[2] = {};
+    waiting_players = rows;
+    waitForPlayer(rows[0], 1, &ready);
+    waitForPlayer(rows[1], 2, &ready);
+    std::printf("%d", kPlayerRows[0].player() == nullptr);
+    waiting_count = 2;
+    for (u32 i = 0; i < 2; ++i) {
+        const opxy::platform::Player* const p = kPlayerRows[i].player();
+        std::printf(" %u %s %u %d", p->type(), p->name, static_cast<u32>(reinterpret_cast<Address>(p->page)), p->page_ready());
+    }
+    std::printf(" %d\n", kPlayerRows[2].player() == nullptr);
+    objects[0].vtable = rows[0].player.vtable, objects[1].vtable = rows[1].player.vtable;
+    const auto entryOf = [&](int k, int i) { return objects[k].vtable[i]; };
+    const auto line = [&](int k) {
+        const u32 type = entryOf(k, 2) ? function<u32 (*)(void*)>(entryOf(k, 2))(&objects[k]) : 0;
+        const u32 active = function<u32 (*)(void*)>(entryOf(k, 11))(&objects[k]);
+        const u32 taken = function<u32 (*)(void*, u32, u32, u32, u32)>(entryOf(k, 5))(&objects[k], 60, 0, 0, 100);
+        const u32 takes = function<u32 (*)(void*)>(entryOf(k, 4))(&objects[k]);
+        std::printf("%u %u %u %u %d\n", type, active, takes, taken, objects[k].vtable == own_table);
+    };
+    line(0), line(1);
+    slots[1].made = &made;
+    slots[1].running = true;
+    std::printf("%d\n", kPlayerRows[0].player() == &own_player);
+    line(0), line(1);
+    for (u32 i = 0; i < 16; ++i) std::printf("%x ", static_cast<u32>(reinterpret_cast<Address>(rows[1].table[i])));
+    // What a project saved for each player: kept as it is for one that is not there, and given to the other's load.
+    const opxy::u8 bytes[3] = {5, 6, 7};
+    opxy::u8 out[opxy::player::project_state_bytes] = {};
+    const opxy::platform::PlayerSaved* const saved = rows[1].player.saved;
+    std::printf("\n%s %d", saved->id, saved->load(objects[1].state, bytes, 3));
+    std::printf(" %u", saved->save(objects[1].state, out, sizeof out));
+    std::printf(" %d %u %d\n", std::memcmp(out, bytes, 3), saved->save(objects[1].state, out, 2),
+                saved->load(objects[1].state, out, sizeof out + 1));
+    own_player.saved = &own_saved;
+    own_player.type_id = reinterpret_cast<const char*>(static_cast<Address>(7));
+    rows[0].player.saved->load(objects[0].state, bytes, 3);
+    objects[0].vtable = rows[0].player.vtable;
+    line(0);  // left to giveSavedStates
+    kept_type[1] = 7;
+    std::memcpy(kept[1], objects[0].state, sizeof kept[1]);
+    giveSavedStates();
+    std::printf("%u %u %u %u", kept[0][0], kept[0][4], kept[1][0], kept[1][4]);
+    std::printf(" %u\n", saved->save(objects[1].state, out, sizeof out));
+    kept_type[1] = 0;
+    function<void (*)(void*)>(rows[1].table[7])(&objects[1]);  // its reset keeps them for the track
+    std::printf("%u %u\n", kept_type[1], kept[1][4]);
+}
+'''
+
+
 @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
 class RuntimeMachines(unittest.TestCase):
     """The device's own code, cut from its files (loadable_source.py) and run on the host."""
 
     def program(self, name, harness):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        (folder / 'section.cpp').write_text(section(name), encoding='utf-8')
+        text = '#define OPXY_LOAD_PLAYER_COUNT 3\n#define OPXY_LOAD_EACH_PLAYER(f) {{&f<0>}, {&f<1>}, {&f<2>}}\n' + section(name)
+        (folder / 'section.cpp').write_text(text, encoding='utf-8')
         (folder / 'h.cpp').write_text(harness, encoding='utf-8')
         platform = xymod.ROOT / 'sdk/platform/opxy-1.2.1'
         done = subprocess.run([HOST_CXX, PORTABLE_STD, '-O1', *platform_files.FLAGS, f'-I{xymod.ROOT / "sdk/include"}',
@@ -464,10 +669,10 @@ class RuntimeMachines(unittest.TestCase):
         # A start with synths alone leaves the tables only machines add to as startup built them.
         self.assertEqual(run().splitlines()[3:], ['sdk_drum_kits 1 1 0', 'sdk_track_stages 1 1 0', 'sdk_players 1 1 0'])
 
-    def test_a_slot_is_silent_then_gives_the_parts_voices(self):
+    def test_a_kit_slot_is_silent_to_both_renderers_then_gives_the_parts_voices(self):
         # The part's factory gets the note's track too: kits and sample engines keep it.
         run = self.program('silent voices', VOICES_HARNESS)
-        self.assertEqual(run().splitlines(), ['0 0 7', '1', '1 5 3'])
+        self.assertEqual(run().splitlines(), ['0 0 7 0', '0 0 7 1', '1', '1 5 3'])
 
     def test_entries_join_the_list_they_belong_to(self):
         run = self.program('catalog splice', SPLICE_HARNESS)
@@ -485,6 +690,39 @@ class RuntimeMachines(unittest.TestCase):
     def test_an_effect_takes_its_send_over_once_activated(self):
         # Until then the send's sound and dry level are left alone; the effect is told its send.
         self.assertEqual(self.program('waiting effect', WAITING_HARNESS)().splitlines(), ['1', '7 8 0', '115 8 1', '115 8 1'])
+
+    def test_a_loaded_sample_engines_own_screen_is_known_by_its_number(self):
+        self.assertEqual(self.program('sample screen', SAMPLE_SCREEN_HARNESS)(), '180 0 0 0 0')
+
+    def test_a_sample_in_a_package_is_read_from_where_it_starts(self):
+        # A seek from the start counts from there, one from the current place doesn't; past 16 open at once, none opens.
+        self.assertEqual(self.program('wav reader', WAV_HARNESS)(), '44 50 1044 1050 2044 2050 1 44 1 14 17')
+
+    def test_a_track_waits_for_its_player(self):
+        lines = self.program('waiting player', PLAYER_HARNESS)().splitlines()
+        # Each player's slot has its row, with its type, name and page, whether or not its file is there.
+        self.assertEqual(lines[0], '1 7 chords 181 1 9 gone 182 1 1')
+        # Until it is activated an object is not stepped and tells stock it takes no notes, so that a key's release goes
+        # to the instrument as its press did. Then its next call ends the held notes and makes it the player's.
+        self.assertEqual(lines[1:3], ['7 0 0 0 0', '9 0 0 0 0'])
+        self.assertEqual(lines[3:5], ['1', 'all off'])
+        lines.pop(4)
+        self.assertEqual(lines[4:6], ['7 5 1 160 1', '9 0 0 0 0'])
+        # Its other methods are stock Maestro's, as a built-in player's are.
+        named = {}
+        for path in ('player/Players.hpp', 'player/player_object.cpp.in'):
+            text = (xymod.ROOT / 'sdk/platform/opxy-1.2.1' / path).read_text(encoding='utf-8')
+            named.update(re.findall(r'OPXY_STOCK_AT\((kMaestro\w+), ([0-9a-f]{8})\)', text))
+        # Bytes a project saved go back as they came, or not at all; an object with some keeps waiting for its load.
+        self.assertEqual(lines[7], 'gone 1 3 0 0 0')
+        self.assertEqual(lines[8], '7 0 0 0 0')
+        # Only for the player that is there: its track's object is removed and built again, and a kept copy loaded.
+        self.assertEqual(lines[9:13], ['stock 0', 'install 0 7', 'stock 0', 'install 1 7'])
+        self.assertEqual(lines[13:], ['5 0 5 0 3', '9 5'])
+        table = lines[6].split()
+        for i, name in ((0, '00'), (1, '04'), (6, 'Release'), (8, '20'), (9, '24'),
+                        (10, 'AllOff'), (12, '30'), (13, 'Step'), (14, '38'), (15, '3c')):
+            self.assertEqual(table[i], named['kMaestro' + name], name)
 
 
 if __name__ == '__main__':

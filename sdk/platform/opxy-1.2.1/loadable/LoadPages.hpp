@@ -9,6 +9,7 @@
 #include "../runtime/Barrier.hpp"
 #include "../synth/SynthControls.hpp"
 #include "LoadBytes.hpp"
+#include "LoadContract.hpp"
 #include "LoadDescriptor.hpp"
 #include "LoadHeap.hpp"
 #include "LoadLog.hpp"
@@ -84,11 +85,22 @@ struct GenericPage {
     /// @param o The page.
     static void frame(Page* o, opxy::i32)
     {
-        opxy::screen::Controls controls{};
-        if (!opxy::screen::refresh_controls(&o->base, controls)) {
+        opxy::screen::Controls controls = {};
+        const u32 k = static_cast<u32>(o - pages);
+        if (k < slot_count &&
+            slots[k].pool ==
+                contract::PoolPlayers) { // its controls, not the instrument's: none here
+            for (u32 i = 0; o->base.svg && i < opxy::page_controls; ++i) {
+                if (Leaf* leaf = opxy::screen::text_node(o->base.titles[i])) {
+                    opxy::screen::set_text(leaf, " ");
+                }
+                if (Leaf* leaf = opxy::screen::text_node(o->base.values[i])) {
+                    opxy::screen::set_text(leaf, " ");
+                }
+            }
+        } else if (!opxy::screen::refresh_controls(&o->base, controls)) {
             return;
         }
-        const u32 k = static_cast<u32>(o - pages);
         if (k < slot_count) {
             const Slot& s = slots[k];
             show(o, 0, s.name);
@@ -200,8 +212,9 @@ u32 slot_block_bytes;
 /// @param count The slots.
 /// @param left Room for the enabled mods left out.
 /// @param machines The slots that aren't plain synths.
+/// @param players The slots with a player's number.
 /// @return False when the heap refuses it.
-bool slotsTake(u32 count, u32 left, u32 machines)
+bool slotsTake(u32 count, u32 left, u32 machines, u32 players)
 {
     const u32 rows = count ? tableRows(count) : 0;
     sdk_machine_tables(); // startup's, whose rows are counted here
@@ -220,6 +233,7 @@ bool slotsTake(u32 count, u32 left, u32 machines)
         const u32 first = at;
         slots = carve<Slot>(at, count);
         labels = carve<char[8][16]>(at, count);
+        waiting_players = carve<WaitingPlayer>(at, players);
         left_out = carve<char[16]>(at, left);
         left_reason = carve<u32>(at, left);
         shown_tracks = carve<u32>(at, count);

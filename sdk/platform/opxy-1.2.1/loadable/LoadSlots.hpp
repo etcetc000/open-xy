@@ -89,8 +89,9 @@ u32 guiBudget()
 
 namespace contract {
 /// A kind of mod this runtime loads (tooling/loadable/xymod.py KINDS): its code in a package's
-/// head, its name in the manifest and the pool its number is from. A synth's file has parts of its
-/// own around the base's voices and page.
+/// head, its name in the manifest and the pool its number is from. A synth has two: its file has
+/// parts of its own around the base's voices and page, or, with kWhole set as well, holds the whole
+/// machine (MACH) as any other kind's does.
 struct Kind;
 } // namespace contract
 
@@ -165,8 +166,8 @@ struct Slot {
         machine; // its voice pool and storage (LoadedVoices.hpp), once its audio part is placed
     /// In use on this processor: its factory gives its own objects, and its page shows it.
     loaded::Machine* active; // the machine once activated, else null (silent)
-    /// Any other kind (placeMachine): its MachineRecord and its stock record, both in its part, the
-    /// factory and page that record came with, and whether it is activated.
+    /// A whole machine (placeMachine): its MachineRecord and its stock record, both in its part,
+    /// the factory and page that record came with, and whether it is activated.
     const opxy::platform::MachineRecord* made;
     /// The stock record inside its part, given the slot's numbers, name and factory when its rows
     /// appear (showRows).

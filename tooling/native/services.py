@@ -184,6 +184,13 @@ PLAYER_PROJECT_FALLBACKS = dict.fromkeys(('sdk_player_project_' + call[1] for ca
 LOADER_CONTENT_CALLS = ('sdk_loader_preset_type', 'sdk_loader_dir_open', 'sdk_loader_dir_next', 'sdk_loader_dir_close',
                         'sdk_loader_content_read')
 
+# What the machine loader calls for a player's slot (Players.cpp register_player_page, sdk_player_become).
+LOADER_PLAYER_CALLS = ('__ZN4opxy8platform20register_player_pageEPKNS0_6RecordEPKNS0_6ScreenE', 'sdk_player_become',
+                       '__ZN4opxy8platform13player_objectEmPKPKv', '__ZN4opxy8platform12player_stateEPv')
+# And for the state a project saved for one (PlayerLifecycle.cpp player_keep_state, player_kept, player_kept_install).
+LOADER_LIFECYCLE_CALLS = ('__ZN4opxy8platform17player_keep_stateEPvm', '__ZN4opxy8platform11player_keptEmmPPKvPPKl',
+                          '__ZN4opxy8platform19player_kept_installEmm')
+
 
 def service_fallbacks(services, shared=False):
     """What a selection that does not use a service gets for the service's entry points
@@ -269,6 +276,9 @@ def service_fallbacks(services, shared=False):
         # stock's own routine, and no L2 tick. It also adds a loaded machine's blob and asks where it runs
         # (sdk_l2_add, sdk_l2_where), or whose code crashed there (sdk_l2_owner): 0 says the build has no on-chip loader. With full memory it counts its blocks in
         # the shared pool (SharedPool.hpp); it reaches for neither symbol with standard memory.
+        # A build without the players' service has no player to register a page for or to activate.
+        fallbacks['players'] = dict.fromkeys(LOADER_PLAYER_CALLS, 'kit_absent')
+        fallbacks['player_lifecycle'] = dict.fromkeys(LOADER_LIFECYCLE_CALLS, 'kit_absent')
         fallbacks['full_memory'] = dict.fromkeys(('sdk_pool_state', 'sdk_pool_h_malloc'), 'kit_absent')
         fallbacks.setdefault('telemetry', {})['sdk_telemetry_tick'] = 'kit_absent'
         fallbacks.setdefault(l2_loader.SERVICE, {}).update(

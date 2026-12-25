@@ -84,12 +84,12 @@ function encodeDesc({display = null, control = null} = {}) {
   return body;
 }
 
-// Build a synthetic format-4 .xymod matching tooling/loadable/container.py:pack for host/JS tests.
+// Build a synthetic format-4 .xymod matching tooling/loadable/container.py:pack for host/JS tests (whole: a whole synth's).
 export async function makeXymod({
   id, name = id, iface = '0.4', format = 4, needs = ['service.audio_tick', 'service.loadable'],
   display = {stem: id, asset: `${id}.svg`}, control = null, content = null,
   manifestOverrides = {}, defaultParams = [1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000],
-  corruptSums = false, kindCode = 0,
+  corruptSums = false, whole = false, kindCode = whole ? 16 : 0,
 } = {}) {
   const contMap = content ?? (control?.auxMask ? {
     [`display/${display.asset}`]: utf8.encode(`<svg id="${id}"/>\n`),
@@ -114,7 +114,7 @@ export async function makeXymod({
     ...manifestOverrides,
   };
   const manifestBytes = utf8.encode(JSON.stringify(manifest));
-  const baseSections = [
+  const baseSections = whole ? [['MACH', new Uint8Array(16), (1 << 8) | (1 << 16)]] : [
     ['DESC', encodeDesc({display, control}), (1 << 8) | (1 << 16)],
     ['REQS', new Uint8Array(8), (1 << 8) | (1 << 16)],
     ['AUDP', new Uint8Array(16), (1 << 8) | (1 << 16)],

@@ -22,8 +22,19 @@ class Kind(NamedTuple):
     pool: str
 
 
-SYNTH = 0  # the one kind whose file has parts of its own (DESC, REQS, AUDP, GUIP); any other's has MACH
-KINDS = {'synth': Kind(SYNTH, 'engine'), 'effect': Kind(3, 'effect')}  # by the manifest's `kind`; any other package is refused (10)
+# A synth's file has parts of its own (DESC, REQS, AUDP, GUIP) around the base's voices and page, unless it uses what
+# those can't hold (whole): then, as any other kind's, it holds the whole machine (MACH), and its code has WHOLE set.
+SYNTH, WHOLE = 0, 16
+KINDS = {'synth': Kind(SYNTH, 'engine'), 'drum': Kind(1, 'engine'),  # by the manifest's `kind`; any other package is
+         'sample': Kind(2, 'engine'), 'effect': Kind(3, 'effect'),   # refused (10)
+         'player': Kind(4, 'player')}
+
+
+def head_kinds():
+    """Each kind code a package's head may have -> its manifest `kind`."""
+    return {**{kind.code: name for name, kind in KINDS.items()}, SYNTH | WHOLE: 'synth'}
+
+
 OS = '1.2.1'  # the one stock OS a file built here is for
 IMPORT = 'open-xy'  # the one service table a part imports: the runtime interface (exports.json), "major.minor"
 # The package's head (format 4), 32 bytes: magic, format version,
@@ -66,7 +77,7 @@ def offered(need, services=None):
 PART = struct.Struct('<8I')  # image bss align entry-table(=header bytes) entry-count import-count fixup-count fixup-bytes
 FIXUP = struct.Struct('<IBBHI')  # offset kind base index addend
 REQUEST = struct.Struct('<BBHIII')  # role purpose 0 bytes alignment 0
-REQUIRED = (b'DESC', b'REQS', b'AUDP')  # a synth's; any other kind's is MACH alone
+REQUIRED = (b'DESC', b'REQS', b'AUDP')  # a synth's in parts; any other file's is MACH alone
 MAX_SECTIONS, MAX_REQUESTS, ROLE_REQUESTS = 32, 8, 4  # requests in all, and a role's
 WORD, LOW, HIGH, CALL = 1, 2, 3, 4  # fix-up kinds
 BASE_PART, BASE_IMPORT, BASE_REQUEST, BASE_NUMBER = 0, 1, 2, 3

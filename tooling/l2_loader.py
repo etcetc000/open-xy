@@ -498,7 +498,7 @@ def machine_plan(program, machine, nodes, where):
         groups.append(mine)
     obj, slots = where
     o = program.objects[obj]
-    vtable = l2_hot.audio_vtable(machine.kind, bool(getattr(machine, 'loadable', False)))[0].format(machine.prefix)
+    vtable = l2_hot.audio_vtable(machine)[0].format(machine.prefix)
     found = [s for s in o.symbols if s['name'] == vtable and o.defined(s['section'])]
     if len(found) != 1:
         return None, f'{vtable}: not one definition'
