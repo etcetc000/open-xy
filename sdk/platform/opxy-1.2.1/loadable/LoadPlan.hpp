@@ -13,7 +13,7 @@
 namespace {
 // ---- The start's plan from the contract's files: both roles read them the same way ----
 // Each role makes the same plan from the same files (contract::assign is deterministic); the
-// agreement (decide) settles any difference, so a file the audio role rewrites meanwhile
+// comparison (compare) settles any difference, so a file the audio role rewrites meanwhile
 // (state.json) costs at most that start's mods, never a wrong number. Only the audio role
 // writes state.json and consumes next-start.json.
 /// A package's path: the modules folder, a slash, the ID, .xymod and a NUL.
@@ -171,9 +171,10 @@ StartupState startup_state;
 /// @var startup_attempts
 /// The unfinished starts the marker counts, this one included.
 /// @var startup_agreed_at
-/// When the audio role had decided what runs, or the GUI role had drawn, in sdk_voice_ticks.
+/// When the audio role first worked through a wanted set, or the GUI role had drawn, in
+/// sdk_voice_ticks.
 u32 startup_attempts, startup_agreed_at;
-/// Whether that is so, from when the time counts after which the marker is cleared.
+/// Whether it has, from when the time counts after which the marker is cleared.
 bool startup_agreed;
 
 /// Write this role's startup marker.
@@ -210,6 +211,12 @@ void settleStartup()
     if (ran && audio_role && active) {
         endCrashRow();
     }
+}
+/// Whether this start has a marker that a finished start will clear.
+/// @return True until then.
+bool startupPending()
+{
+    return startup_state == StartupPending;
 }
 /// Whether settleStartup is due.
 /// @return True once this start, which has a marker to settle, has run long enough.

@@ -4,7 +4,7 @@ A base with the startup loader reads machine packages from its device files. Ope
 owns the file formats. Managers write the installed packages and enabled settings
 while the OS is stopped. The loader prepares each enabled machine on both processors
 before activating it and keeps it in memory until restart. See the
-[loader implementation](loadable.md) for startup, placement and agreement.
+[loader implementation](loadable.md) for startup, placement and what the processors tell each other.
 
 ## Device files
 
@@ -12,7 +12,7 @@ before activating it and keeps it in memory until restart. See the
 | --- | --- |
 | `modules/<id>.xymod` | A manager or the user installs a package. |
 | `settings.json` | A manager or the user selects modules and stores options. |
-| `next-start.json` | A manager or the user requests one start with modules off. The loader consumes it after agreement. |
+| `next-start.json` | A manager or the user requests one start with modules off. The loader consumes it once the processors have compared their results. |
 | `state.json` | The audio processor holds each mod's number and page and crash skips. A manager can seed numbers while the OS is stopped. |
 | `state.previous.json`, `settings.previous.json` | A manager that can't replace a file in one step keeps the old one here until the new one is verified, then deletes it. |
 | `state.damaged.json` | The loader keeps a damaged state file here when it can move it aside. |
@@ -101,12 +101,14 @@ reset only. Device qualification of the crash capture and restart path is pendin
 
 Each `open-xy.status` record reports the processor, contract and package versions,
 provided imports and capabilities, how the input files read, whether modules are
-off for this start, the result of agreement, and each module's state and reason.
+off for this start, whether the processors compared their results, and each module's state and reason. The states are
+`loaded`, `accelerated` (loaded, and its code can run from L2), `resting` (ready to load but not
+in use now, which is no error), `off`, `skipped` and `refused`.
 It also gives each processor's heap budget (`heap_budget` for the audio processor, `gui_budget` for the GUI
 processor; both depend on the base's memory layout, [budgets](loadable.md#heap-budgets)), the bytes counted against them (`budget_used`, `gui_used`)
 and each module's `counted` and `counted_gui` bytes: the audio memory and the page its manifest
-declares (`memory.audio`, `memory.gui`). Modules load in slot order until the next would cross either budget; it and
-every later module are refused with reason 28 (`heap-budget`), and `over` names the heap (`audio` or `gui`).
+declares (`memory.audio`, `memory.gui`). Only modules in memory count. A machine is loaded when a project or a track
+names it; one that would cross a budget then is refused with reason 28 (`heap-budget`) until it is asked for again.
 An extension whose claim, exclusive action, live input, Drumline page, Sample Studio or master processor name an earlier one has is refused with
 reason 29, and `why` is `conflict:<id>` with that one's ID. One whose capability
 would change stock code that is not what the base expects is refused with reason
@@ -117,8 +119,8 @@ A module can load in RAM when L2 placement is unavailable. See the
 **Unfinished starts.** Each processor writes its own `open-xy.starting` version-1
 record before it reads a package in a start that would load modules. Its `attempts` counts
 consecutive marked starts. The audio processor clears its marker in the background worker after
-processor agreement, or after it has gone on without the GUI processor's results, and about 30
-seconds of audio-side progress. The GUI processor clears its own about 30 seconds after it has drawn its first frame. A one-shot
+the first [wanted set](loadable.md#wanted-set) and about 30 seconds of audio-side progress. The
+GUI processor clears its own, in its worker, about 30 seconds after it has drawn its first frame. A one-shot
 start with modules off leaves the count as-is. After two marked starts without
 completion, that processor starts with modules off, before it reads any package, and the other follows it. An unreadable marker
 or a failed marker write also leaves modules off. When a start held that way finishes, its marker goes

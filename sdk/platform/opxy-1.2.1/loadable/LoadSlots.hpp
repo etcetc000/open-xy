@@ -27,15 +27,14 @@ const u32 kExportCount = sizeof kExports / sizeof kExports[0];
 /// @var kMaxImports
 /// The most imports one part may have.
 const u32 kSlots = OPXY_LOAD_SLOTS, kLine = 32, kMaxFixups = 16384, kMaxImports = 128;
-// The heap the start's mods may take in all, on each processor (tooling/loadable/budgets.py
-// HEAP_BUDGET, GUI_BUDGET). Each mod counts, in slot order, its audio part's code, data and working
-// memory against the audio processor's (its manifest's memory.audio) and its page against the GUI
-// processor's (memory.gui: the descriptor, the GUI part and its renderer); from the first one
-// past either budget on, every mod stays off (28). A page's artwork is there only while the page
-// shows (showPage), so one has kArtworkRoom beside the budget. With full
-// memory each processor's budget is FULL_BUDGET. Which layout a base has shows in where its
-// module region starts: full memory puts it in SDRAM's first 64 MiB, below all of standard
-// memory's stock.
+// The heap the mods loaded at one time may take in all, on each processor
+// (tooling/loadable/budgets.py HEAP_BUDGET, GUI_BUDGET). Each counts its audio part's code, data
+// and working memory against the audio processor's (its manifest's memory.audio) and its page
+// against the GUI processor's (memory.gui: the descriptor, the GUI part and its renderer) while it
+// is loaded, and one that would pass the budget is not loaded then (28). A page's artwork is there
+// only while the page shows (showPage), so one has kArtworkRoom beside the budget. With full memory
+// each processor's budget is FULL_BUDGET. Which layout a base has shows in where its module region
+// starts: full memory puts it in SDRAM's first 64 MiB, below all of standard memory's stock.
 /// @var kHeapBudget
 /// The audio processor's budget with standard memory, in bytes.
 /// @var kGuiBudget
@@ -51,21 +50,6 @@ const u32 kHeapBudget = OPXY_LOAD_HEAP_BUDGET, kGuiBudget = OPXY_LOAD_GUI_BUDGET
 const u32 kArtworkRoom = OPXY_LOAD_ARTWORK_ROOM;
 /// How a module region address, divided by 64 MiB, reads with full memory.
 const u32 kFirstSdram = 32; // the first 64 MiB of SDRAM, as an address over 64 MiB
-/// @var budget_used
-/// What the mods count so far against the audio processor's budget, in bytes.
-/// @var gui_used
-/// And against the GUI processor's.
-u32 budget_used, gui_used;
-/// The heap whose budget is passed (kAudioHeap, kGuiHeap), or 0.
-u32 budget_over; // 0 while both budgets hold; then the heap whose budget the first mod left off
-                 // passed
-/// @var kAudioHeap
-/// The audio processor's heap, in budget_over.
-/// @var kGuiHeap
-/// The GUI processor's.
-const u32 kAudioHeap = 1, kGuiHeap = 2;
-/// The heaps' names in the log and the status file, by budget_over.
-const char* const kHeapNames[] = {"", "audio", "gui"};
 /// Whether this base has the full memory layout, told by where its module region starts.
 /// @return True with full memory.
 bool fullMemory()
@@ -130,9 +114,12 @@ struct Slot {
     /// Its engine, effect or player number, or an extension's row in the extension table.
     /// @var Slot::page
     /// Its screen page number; 0 for an extension.
-    /// @var reason
+    u32 number, page;
     /// Why it can't run until the restart, 1-31 (docs/loadable.md), or 0.
-    u32 number, page, reason;
+    u32 reason; // why it can't run this session: found at the start, or by both processors'
+                // comparison
+    /// Why the last attempt to load it failed, where a later one may succeed, or 0.
+    u32 refused; // why it isn't loaded now, though it is asked for: the next request tries again
     /// The contract::Pools value its number is from; Extensions for an extension.
     u32 pool; // what its number is (contract::Pools)
     /// The kind its installed package's head names; null when the package is missing or its kind
@@ -142,8 +129,12 @@ struct Slot {
     u32 off; // why the start does not load it (22 not enabled, 24 skipped, 25 no modules), else 0
     /// The capability or import a refused file lacks, or the extension it conflicts with.
     char need[32]; // refused for a missing need or import (21, 27): its name
-    /// The CRC-32 its file's head states; the processors compare it.
-    u32 crc; // the file's CRC-32
+    /// @var Slot::crc
+    /// The CRC-32 its file's head states; the processors compare it, and a later load must match
+    /// it.
+    /// @var Slot::fileBytes
+    /// The size of its file.
+    u32 crc, fileBytes; // the file's CRC-32 and bytes, from the start on
     /// A synth in parts: what the shared voice code keeps for it, else null.
     loaded::Machine*
         machine; // its voice pool and storage (LoadedVoices.hpp), once its audio part is placed
@@ -162,10 +153,19 @@ struct Slot {
         extension; // an extension's record, in its part, while it has its row
     /// Stock's registry took its record at the start (publishSlot).
     bool registered;
+    /// Its part is in memory and its rows are in the tables. Set last, after what it covers.
+    volatile bool placed; // its part is here, and whatever it brings is in place (loadSlot)
+    /// GUI: the worker is to load it. Set by ask, cleared by workGui.
+    volatile bool asked; // GUI: a project or a track names it, for the worker to load (ask)
+    /// GUI: it is off, and the worker gives its memory back once nothing can be in it.
+    volatile bool
+        leaving; // GUI: the audio processor refused it, for the worker to give its part back
     /// A whole machine's rows are in the shared tables; set by showRows, cleared by hideRows.
     bool rows; // its rows are in the shared tables (showRows)
+    /// In use on this processor: its factory gives its own objects, and its page shows it.
+    bool active; // in use on this processor, whatever its kind (activate, activateGui)
     /// A whole machine or an extension is activated, so its own code may be called.
-    bool running;
+    bool running; // the same, for a whole machine or an extension's part alone
     /// Its number is from the effects' pool.
     bool effect; // its number is an effect's: stock calls its factory with a send's storage
     /// @var Slot::taken
@@ -189,8 +189,8 @@ struct Slot {
     /// Bytes it counts against the audio processor's budget.
     /// @var Slot::countedGui
     /// Bytes it counts against the GUI processor's budget.
-    u32 counted,
-        countedGui; // the heap it counts against each processor's budget (placeFile), once checked
+    u32 counted, countedGui; // the heap it counts against each processor's budget while loaded,
+                             // from the start on
     // Its content, served from CONT (contentScan): scanned once; its presets/<id>/ files, whether
     // it has aux_presets/, its catalog entry's default parameters (listed:
     // presets/<id>/default.json read, or for a kind without presets the manifest's default_params);
@@ -221,8 +221,28 @@ struct Slot {
 Slot* slots;
 /// How many slots there are, at most kSlots; 0 until the plan is read.
 u32 slot_count;
-/// A slot's parameter names on the audio role, from its descriptor at boot (a machine's of any
-/// other kind on both roles, from its part).
+/// Why a slot isn't running: for good this session, or for now.
+/// @param s The slot.
+/// @return The reason, 1-31, or 0.
+u32 why(const Slot& s)
+{
+    return s.reason ? s.reason : s.refused;
+}
+/// What the slots loaded here count against a processor's budget.
+/// @param gui The GUI processor's budget, else the audio processor's.
+/// @return Bytes.
+u32 countedNow(bool gui)
+{
+    u32 n = 0;
+    for (u32 k = 0; k < slot_count; ++k) {
+        if (slots[k].placed) {
+            n += gui ? slots[k].countedGui : slots[k].counted;
+        }
+    }
+    return n;
+}
+/// A slot's parameter names, from its descriptor or its part at the start.
+/// By slot and parameter, NUL-ended.
 char (*labels)[8][16];
 // Per slot, diagnostics: the L2 watch's last seen and logged answers (l2Watch), the catalog's last
 // decision (noteCatalog).
@@ -264,13 +284,11 @@ template <class F> F function(const void* entry)
 
 /// @var prepared
 /// Audio: the start has read and registered every slot (loadAll).
-/// @var decided
-/// Whether the audio role has compared the results and activated its slots.
-bool prepared, decided;
-/// This role knows which slots run: those without a reason (decide, followAudio).
-bool settled;
+/// @var compared
+/// Audio: the GUI processor's results were compared with this one's (compare).
+bool prepared, compared;
 /// A job of the loader waits for stock's worker or runs on it: set when posted, cleared by the job.
 volatile bool job_posted;
-/// When this role had prepared its slots, in voice ticks.
-u32 prepared_at;
+/// A slot changed after this processor last wrote its status file.
+volatile bool status_due; // a slot changed since the status file was written
 } // namespace

@@ -2,6 +2,21 @@
 
 ## 2.0 beta
 
+- Load only the machines that a project uses. Each `.xymod` is registered at start and takes its memory when a project
+  or a track names it: any number can be installed, and samples get the rest. A machine that finds no room says so and
+  is tried again the next time it is asked for. A track keeps its old sound until the machine of a chosen preset is there.
+
+- Keep the CV controls that a project saved beside a controller on track 12: opening the project could lose them.
+
+- Recover from a message lost between the processors at startup: a loaded file
+  that went silent or lost its page for the session now starts a second later.
+
+- Leave the pads of a kit that is off or refused as they are when its knobs are turned, and read them as a kit's
+  while a project opens, so their step locks stay.
+
+- Keep what a track control machine saved with a [project](docs/projects.md#open-xycontrol) while its file is off,
+  refused or missing, and its track 12 patterns while it is off or refused.
+
 - Load [extensions from `.xymod` files](docs/loadable.md#extensions) at startup, as machines load. Of two with the
   same claim the first by ID loads. A loader build names the ones left off on screen after the start.
   Files can turn on `aux_brain` and `long_samples`, which the loader switches in stock's code, and can follow

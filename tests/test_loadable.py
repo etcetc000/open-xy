@@ -539,19 +539,22 @@ class RuntimeLayoutVersion(unittest.TestCase):
             header.parent.mkdir()
             seen = []
             for text in ('extern "C" i32 sdk_control_display(u32 index);  // one', 'extern "C" i32 sdk_control_display(u32 index, u32 more);',
-                         'i32 f() { return sdk_control_display(1); }'):
+                         'i32 f() { return sdk_control_display(1); }',
+                         'bool g() { while (ready && sdk_control_display(1) - at < 4 && more()) {} }',
+                         'bool h() { return x; ready && sdk_control_display(1); }'):
                 header.write_text(text, encoding='utf-8')
                 seen.append(loadable_abi.export_calls(['_sdk_control_display'])['sdk_control_display'])
-        self.assertEqual([len(x) for x in seen], [1, 1, 0])
+        self.assertEqual([len(x) for x in seen], [1, 1, 0, 0, 0])
         self.assertNotEqual(seen[0], seen[1])
 
 
 class Glue(unittest.TestCase):
     def test_a_base_without_the_services_its_calls_need_still_links(self):
-        # `--loadable <id>` alone: a selection with no extension, master processor or input monitor.
+        # `--loadable <id>` alone: a selection with no extension, master processor, input monitor or sample engine.
         fallbacks = native.service_fallbacks({'loadable', 'extensions'})
         for service, name in (('extensions', 'sdk_extension_parts'), ('extensions', 'sdk_extensions_running'),
-                              ('input_monitor', 'sdk_input_monitor_startup'), ('master_filter', 'sdk_master_loaded')):
+                              ('input_monitor', 'sdk_input_monitor_startup'), ('master_filter', 'sdk_master_loaded'),
+                              ('samples', '_sdk_sample_cache_again')):
             self.assertEqual(native.service_fallbacks({'loadable'})[service][name], 'kit_absent', name)
             self.assertEqual(fallbacks[service][name], 'kit_absent', name)
 
@@ -569,7 +572,7 @@ class Glue(unittest.TestCase):
                       'stock_catalog_insert(catalog, name, id) : 0;\n    return stock_catalog_insert', text)
         self.assertIn('    if (sdk_loader_owned(page)) return 1;\n    return 0;', text)
         self.assertIn('    if (sdk_loader_installed(name)) return 1;\n    return 0;', text)
-        self.assertIn('    if (sdk_loader_waiting(engine)) return 1;\n    return 0;', text)
+        self.assertIn('    if (const int waits = sdk_loader_waiting(engine)) return waits;\n    return 0;', text)
         self.assertIn('    if (const u32 own = sdk_loader_sample_screen(engine)) return own;\n    return 0;', text)
         self.assertIn('    sdk_machine_tables();\n    if (stock_gui_role()) sdk_loader_event(2);\n', text)
         self.assertIn('void sdk_project_locks_frame() { sdk_loader_frame();', text)
@@ -629,7 +632,9 @@ class Glue(unittest.TestCase):
             ('0x8c0414a0', 'sdk_loader_file_size_hook'), ('0x8c0414fc', 'sdk_loader_file_open'),
             ('0x8c041554', 'sdk_loader_file_read'), ('0x8d4fda5c', 'sdk_loader_wav_open'),
             ('0x8d4fd85a', 'sdk_loader_wav_seek'), ('0x8d4eb948', 'sdk_loader_dir_open'),
-            ('0x8d4eb97c', 'sdk_loader_dir_next'), ('0x8d4ebbf4', 'sdk_loader_dir_close')])
+            ('0x8d4eb97c', 'sdk_loader_dir_next'), ('0x8d4ebbf4', 'sdk_loader_dir_close'),
+            # Stock's preset jobs: the preset's machine is loaded before the job ends.
+            ('0x8d4e56e4', 'sdk_loader_preset'), ('0x8d4df15c', 'sdk_loader_preset_end')])
         self.assertTrue(all(p['call'] for p in own))
         tick = next(p for p in profile['patches'] if p['address'] == '0x8c0ba4f4')
         self.assertIn('loadable', profile['services']['audio_tick'])
@@ -733,40 +738,50 @@ class Glue(unittest.TestCase):
         self.assertIn('noteCatalog(k, id, admitted);', text)
         self.assertIn('noteFirstFrame();', text)
 
-    def test_activated_only_where_both_roles_agree(self):
-        # Contract section 6: each role prepares, the GUI role sends its results, the audio role
-        # activates only what both prepared alike, frees the rest and answers, and the GUI role
-        # follows the answer. Until then a slot's factory is the silent one and its page generic.
+    def test_activated_only_when_wanted_and_the_same_on_both(self):
+        # Each role prepares and the GUI role sends its results and what it wants. The audio role frees
+        # what the two prepared differently, activates what is wanted and answers, and the GUI role follows
+        # the answer. Until then a slot's factory is the silent one and its page generic.
         with tempfile.TemporaryDirectory() as folder:
             text = loadable_source.unit(loader_source.generate(folder, [machine('sift')], '/yaffs2'))
             forced = loadable_source.unit(loader_source.generate(folder, [machine('sift')], '/yaffs2', disagree='sift'))
+            lost = loadable_source.unit(loader_source.generate(folder, drop='answer'))
+            with self.assertRaises(ValueError):
+                loader_source.generate(folder, drop='other')
+        self.assertIn('const u32 kDrop = 0;', text)
+        types = dict(re.findall(r'(kResults|kAnswer|kWant) = (\d)', text))
+        self.assertEqual({'results': types['kResults'], 'answer': types['kAnswer'], 'want': types['kWant']},
+                         {name: str(number) for name, number in loader_source.DROPS.items()})
+        self.assertIn(f"const u32 kDrop = {types['kAnswer']};", lost)
         body = lambda head: text[text.index(head):][:text[text.index(head):].index('\n}\n')]
         self.assertIn('const char kForceDisagree[] = "";', text)
         self.assertIn('const char kForceDisagree[] = "sift";', forced)
         register = body('void registerSlot(u32 k) {')
         self.assertNotIn('loaded::bySlot[k] =', register)  # prepared, not activated
+        self.assertIn('endStart(s);', register)  # a machine's part goes back; it is loaded again when it is asked for
+        self.assertIn('s.pool != contract::Extensions && (audio_role || !kPreload)) giveBack(s);', body('void endStart(Slot& s) {'))
         self.assertIn('prepared = true;', body('void loadAll() {'))
         gui_load = body('void guiLoadAll() {')
         self.assertLess(gui_load.index('guiSlot(k);'), gui_load.index('sendResults();'))
-        self.assertIn('v.record = nullptr;', body('void guiSlot(u32 k) {'))  # the generic page until agreed
-        # Agreed: both prepared it (reason 0) with the same engine, page and file CRC.
+        # The same: both prepared it (reason 0) with the same engine, page and file CRC.
         verdict = body('u32 verdict(u32 k, u32 count) {')
         self.assertIn('!g[0] && g[1] == (s.number & 255) && g[2] == (s.page & 255) && get32(g + 3) == s.crc', verdict)
-        decide = body('void decide(bool timedOut) {')
-        self.assertIn('loaded::bySlot[k] = s.machine;', decide)
-        self.assertIn('giveBack(s); // logs each block (emit): before this slot\'s line\n            s.reason = v;', decide)
-        # The audio role decides in bg_worker, never in the receiver or the audio task.
+        compare = body('void compare() {')
+        self.assertNotIn('activate', compare)
+        self.assertIn('giveBack(s);\n            s.reason = v;', compare)
+        # The audio role works in bg_worker, never in the receiver or the audio task.
         tick = body('void sdkLoaderTick() {')
-        self.assertIn('void (*job)(void*) = &agreeJob;', tick)
+        self.assertIn('if (results_heard && (!compared || newest.heard != handled)) job = &wantJob;', tick)
         self.assertIn('(OPXY_STOCK(8d4dd728))(nullptr, 0, job, 0);', tick)
-        self.assertIn('kAudioWait', tick)
         receiver = body('u32 sdkLoaderBoard(void* board, const unsigned char* message) {')
         self.assertIn('stock<u32(void*, const unsigned char*)>(OPXY_STOCK(8d5aeb58))(board, message)', receiver)
         self.assertNotIn('give_back', receiver)
-        self.assertIn('kAudioWait = 15 * 3049, kGuiWait = 20 * 3049', text)  # the GUI waits longer
-        follow = body('void followAudio() {')
-        self.assertIn('if (kept[k]) showPart(k);', follow)
-        self.assertLess(follow.index('descs[k] = nullptr;'), follow.index('giveBack(s);'))
+        self.assertIn('if (kept[k]) showPart(k);', body('const char* activateGui(u32 k) {'))
+        # The frame never loads or frees: it asks, and the worker does both.
+        for head in ('void followAudio() {', 'void ask(u32 k) {', 'void followTracks() {', 'void sdkLoaderFrame() {'):
+            for word in ('giveBack(', 'loadSlot(', 'workGui('):
+                self.assertNotIn(word, body(head))
+        self.assertIn('(OPXY_STOCK(8d4dd728))(nullptr, 0, guiJob, 0);', body('void postGui() {'))
         show = body('void showPart(u32 k) {')
         # Built with ID 0 (stock asserts on an occupied page slot), then given its page back.
         self.assertIn('base_construct(&o->base, 0, assetOf(k));', show)
@@ -1072,7 +1087,7 @@ int startup_policy() {
 
 // The board messages (contract::chunk, take) for `total` rows of `per` bytes: per message
 // "<total> <per> <chunks> <largest>", then what take made of every chunk in order, and of
-// every chunk but the second.
+// every chunk but the second, the message then sent again whole.
 int chunks() {
     static unsigned char rows[255 * 7], got[255 * 7], m[kBoardBytes];
     const unsigned char tail[kTailBytes] = {1, 2, 3, 4, 5, 6};
@@ -1090,7 +1105,12 @@ int chunks() {
                     if (!bytes) break;
                     ++count;
                     largest = bytes > largest ? bytes : largest;
-                    if (index != drop) whole += take(a, m, bytes, got, per, 254, true);
+                    if (index != drop) whole += take(a, m, bytes, got, per, 254);
+                }
+                if (drop != ~0u && count > 1) {
+                    if (whole) return 3;
+                    for (u32 index = 0; const u32 bytes = chunk(m, 1, rows, total, per, index, per == 7 ? tail : nullptr, per == 7 ? 6 : 0); ++index)
+                        whole += take(a, m, bytes, got, per, 254);
                 }
                 const bool same = !std::memcmp(rows, got, a.got * per);
                 const bool tailed = a.tailBytes == (per == 7 ? 6u : 0u) && (per != 7 || !std::memcmp(a.tail, tail, 6));
@@ -1100,7 +1120,7 @@ int chunks() {
         }
     unsigned char bad[kBoardBytes] = {1, 3, 2, 2};  // two rows from row 2 of 3: past the end
     Assembly a = {};
-    std::printf("bad %d %d\n", take(a, bad, 4 + 14, got, 7, 254, true), take(a, bad, 3, got, 7, 254, true));
+    std::printf("bad %d %d\n", take(a, bad, 4 + 14, got, 7, 254), take(a, bad, 3, got, 7, 254));
     return 0;
 }
 
@@ -1466,9 +1486,8 @@ int main(int argc, char** argv) {{
             ])
 
     def test_board_messages_go_in_chunks_of_at_most_249_bytes(self):
-        # The roles' results and answers for more than 32 slots (one message held 34 at most):
-        # each chunk fits the board link, a whole message comes back row for row with its tail,
-        # and a lost chunk leaves only the rows before it, without the tail.
+        # Each chunk fits the board link and a whole message comes back row for row with its tail.
+        # With a chunk lost it isn't whole, and the same message sent again is.
         with tempfile.TemporaryDirectory() as temp:
             program = self.build_contract(Path(temp))
             lines = subprocess.run([str(program), 'chunks'], check=True, capture_output=True, text=True,
@@ -1481,13 +1500,8 @@ int main(int argc, char** argv) {{
                 largest = 4 + min(total, rows) * per + (6 if per == 7 and count == 1 else 0)
                 if per == 7 and count > 1:
                     largest = max(largest, 4 + (total - (count - 1) * rows) * per + 6)
-                tail = 1
-                expected.append(f'{total} {per} {count} {largest} all whole=1 got={total} same=1 tail={tail}')
-                if count > 1:  # the second chunk lost: the first chunk's rows, no tail
-                    expected.append(f'{total} {per} {count} {largest} lost whole={int(count > 2) or 0} '
-                                    f'got={rows} same=1 tail={int(per != 7)}')
-                else:
-                    expected.append(f'{total} {per} {count} {largest} lost whole=1 got={total} same=1 tail=1')
+                expected += [f'{total} {per} {count} {largest} {case} whole=1 got={total} same=1 tail=1'
+                             for case in ('all', 'lost')]
         expected.append('bad 0 0')
         self.assertEqual(lines, expected)
         self.assertTrue(all(int(line.split()[3]) <= 249 for line in lines[:-1]))
@@ -2138,6 +2152,14 @@ class RuntimeReadyTests(unittest.TestCase):
 class RuntimeStartTests(unittest.TestCase):
     """The loader's own marker and crash functions over files in memory (fixtures/loadable_start.cpp)."""
 
+    def test_the_gui_processors_marker_is_settled_on_its_worker(self):
+        text = loadable_source.unit()
+        body = lambda head: text.split('\n' + head)[1].split('\n}\n')[0]
+        self.assertIn('startupSettles()', body('void postGui() {'))
+        self.assertIn('if (answered && startupSettles()) {\n        settleStartup();', body('void guiJob(void*) {'))
+        self.assertNotIn('settleStartup', body('void sdkLoaderFrame() {'))
+        self.assertIn('startup_agreed = true;', body('void sdkLoaderFrame() {'))
+
     def test_markers_and_crash_rows_from_one_start_to_the_next(self):
         text = loadable_source.unit()
         def function(head):
@@ -2174,7 +2196,8 @@ class RuntimeStartTests(unittest.TestCase):
             'extension running: mod=b',
             'extension running: mod=a',
             'one off: mods=1',
-            'not agreed yet: mods=0',
+            'none active: mods=0',
+            'none active, start over: mods=1',
             'saved 0: restored=0 held=0 missing=0 invalid=0',
             'saved 1: restored=1 held=1 missing=0 invalid=0',
             'saved 2: restored=0 held=0 missing=1 invalid=0',  # held off until a manager repairs it
@@ -2192,7 +2215,7 @@ class RuntimeStartTests(unittest.TestCase):
 class RuntimeControlOffTests(unittest.TestCase):
     """The loader's track control rows under the real project writer (fixtures/loaded_control_off.cpp)."""
 
-    def test_a_project_saved_after_the_audio_processor_turns_a_synth_off_never_calls_it(self):
+    def test_a_project_saved_after_the_audio_processor_turns_a_synth_off_keeps_its_data_and_never_calls_it(self):
         from test_projects import host_writer
         text = loadable_source.unit()
         parts = [loadable_source.piece(name) for name in ('control entries', 'control rows')]
@@ -2202,16 +2225,19 @@ class RuntimeControlOffTests(unittest.TestCase):
             root = Path(temp)
             (root / 'loaded_control.inc').write_text('\n'.join(parts), encoding='utf-8')
             program = host_writer(root, 'loaded_control_off.cpp')
-            refused, silent, extension = (subprocess.run([str(program), case], capture_output=True, text=True, timeout=10)
-                                          for case in ('refused', 'silent', 'extension'))
-        # The audio processor refused the first synth: only the second one's byte ('b') is kept.
-        self.assertEqual(refused.returncode, 0, refused.stdout)
-        self.assertNotIn('"first"', refused.stdout)
-        self.assertIn('"second": "Yg=="', refused.stdout)
-        # No answer: both are off, and nothing is kept.
-        self.assertEqual((silent.returncode, silent.stdout), (0, ''))
+            refused, silent, again, extension, saving = (subprocess.run([str(program), case], capture_output=True, text=True, timeout=10)
+                                                 for case in ('refused', 'silent', 'again', 'extension', 'saving'))
+        # The audio processor refused the first synth, or never answered and both are off: the
+        # project has what each kept until then ('a', 'b').
+        for case in (refused, silent):
+            self.assertEqual(case.returncode, 0, case.stdout)
+            self.assertIn('"first": "YQ==",\n        "second": "Yg=="', case.stdout)
+        # One that goes and comes back has its row where it was.
+        self.assertEqual((again.returncode, again.stdout), (0, ''))
         # An extension whose callbacks run keeps its row and memory; one only held gives both back.
         self.assertEqual((extension.returncode, extension.stdout), (0, '01 10 '))
+        # One the main task stops while the worker saves it: that save is whole, the next has nothing.
+        self.assertEqual((saving.returncode, saving.stdout), (0, '1a0'))
 
 
 class RuntimeL2PrepareTests(unittest.TestCase):

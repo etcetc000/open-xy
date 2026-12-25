@@ -1,6 +1,8 @@
-// The startup loader for format-4 machines (docs/loadable.md). Both processors make the same plan from the same files,
-// and each reads, checks and places its parts of every enabled package. A machine runs once both could load it. A slot
-// that isn't loaded, or can't be, keeps its numbers and project data.
+// The startup loader for format-4 machines (docs/loadable.md). LoadContract.hpp plans both roles
+// from the same records. Each registers stable stand-ins for its slots from their files' manifests. The GUI
+// processor then loads the machines the project names, says which it wants, and those both could load take over. A
+// slot that isn't loaded, or can't be, keeps its numbers and project data.
+// Stock loads artwork for the visible page through the package reader in LoadContent.hpp.
 //
 // The loader is one compile unit: this file has what a build decides, and the files it includes at its end have the
 // code, a job each (README.md). They include one another as they need, all after the values below.
@@ -38,6 +40,7 @@
 #include "LoadContent.hpp"
 #include "LoadManifest.hpp"
 #include "LoadExtensions.hpp"
+#include "LoadWanted.hpp"
 #include "InputMonitor.hpp"
 #include "MasterProcessor.hpp"
 #include "LoadSites.hpp"
@@ -70,6 +73,7 @@
 // A development build's.
 #define OPXY_LOAD_PRELOAD @PRELOAD@
 #define OPXY_LOAD_DISAGREE "@DISAGREE@"
+#define OPXY_LOAD_DROP @DROP@
 // Tables of entry points, one for each slot or player's number: f<0>, f<1> and on.
 #define OPXY_LOAD_EACH(f) {@SLOT_REFS@}
 #define OPXY_LOAD_EACH_PLAYER(f) {@PLAYER_REFS@}

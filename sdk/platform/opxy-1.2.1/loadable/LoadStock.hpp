@@ -37,10 +37,22 @@ u32 sdkLoaderRetx() __asm__("sdk_loader_retx"); // in an exception handler: the 
 /// Reads SEQSTAT, in an exception handler.
 /// @return The register; bits 0-5 are the exception's cause.
 u32 sdkLoaderSeqstat() __asm__("sdk_loader_seqstat"); // and its cause (bits 0-5)
-/// Notes which slots a project uses, for the log. GUI.
+/// Loads what a project names before stock goes on with it. GUI, on stock's worker.
 /// @param project The project, read into the inactive buffer.
 void sdkLoaderProject(void* project) __asm__("sdk_loader_project");
-/// Writes the log and takes the audio processor's answer. Called once a GUI frame.
+/// Stock's read of a preset, and then the load of the engine it names if that isn't here. GUI, on
+/// stock's worker.
+/// @param preset Receives the preset; its engine number is word 74.
+/// @param track The track it is for.
+/// @param json The parsed file.
+/// @return What stock's read gives, 0 when it fails.
+u32 sdkLoaderPreset(u32* preset, u32 track, const void* json) __asm__("sdk_loader_preset");
+/// Stock's last call in an engine's job. It also drops the preset when the track's engine was
+/// chosen again meanwhile.
+/// @param json The parsed file, which stock frees.
+void sdkLoaderPresetEnd(void* json) __asm__("sdk_loader_preset_end");
+/// Follows what the tracks use, takes the audio processor's answers and posts work. Called once a
+/// GUI frame.
 void sdkLoaderFrame() __asm__("sdk_loader_frame");
 /// Startup's calls to the loader. The synth-init event starts it on the audio processor, the
 /// screen-init event on the GUI processor.
@@ -65,7 +77,7 @@ u32 sdkLoaderSampleScreen(u32 engine) __asm__("sdk_loader_sample_screen");
 int sdkLoaderInstalled(const void* name) __asm__("sdk_loader_installed");
 /// Whether an engine number is that of a slot that isn't active.
 /// @param engine The engine number.
-/// @return 1 when a slot has this number and its machine isn't active, else 0.
+/// @return 2 when it can be loaded, 1 when it is missing, off or refused, else 0.
 int sdkLoaderWaiting(u32 engine) __asm__("sdk_loader_waiting");
 /// The clock all of the loader's times use: 2^17 cycles a tick, about 0.328 ms.
 /// @return Ticks since boot; it wraps.
@@ -158,6 +170,8 @@ u32 sdkLoaderContentRead(const char* path, unsigned char* to,
 void sdkTelemetryAudioService() __asm__("sdk_telemetry_audio_service");
 /// The on-chip loader's part of the audio processor's background tick.
 void sdkL2Tick() __asm__("sdk_l2_tick");
+// NOLINTNEXTLINE(readability-identifier-naming) Named as its symbol (SampleCache.cpp).
+void sdk_sample_cache_again(); // SampleCache.cpp
 /// The on-chip loader's run-time blobs (L2Loader.cpp): ll::kAdded, else why not; 0 in a build
 /// without it.
 /// @param blob The machine's blob, valid until it is removed.

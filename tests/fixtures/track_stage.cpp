@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include "TrackStage.hpp"
+#include "MachineRecord.hpp"
 
 using namespace opxy;
 namespace stage = opxy::platform::track_stage;
@@ -100,14 +101,42 @@ int main() {
     CHECK(stage::block(tracks[4], stages, 3, 4, 40, sum, host_words, 1) == 1 && resets[4] == 0);
     registered = 1;
     CHECK(stage::block(tracks[4], stages, 3, 4, 40, sum, host_words, 1) == 1 && resets[4] == 1 && processes[4] == 1);
-    // A track whose engine had no stage looks again when the table grows (a loaded synth's row), and only then.
+    // A track whose engine had no stage looks again when the table has changed (a loaded synth's row), and only then.
     CHECK(stage::block(tracks[7], stages, 0, 7, 40, sum, host_words, 1) == 1 && tracks[7].known && !tracks[7].stage);
+    CHECK(stage::block(tracks[7], stages, 1, 7, 40, sum, host_words, 1) == 1 && !tracks[7].stage);
     registered = 0;
+    stage::look_again(tracks, stage::kTracks);
     CHECK(stage::block(tracks[7], stages, 1, 7, 40, sum, host_words, 1) == 1 && !tracks[7].known);
     registered = 1;
     CHECK(stage::block(tracks[7], stages, 1, 7, 40, sum, host_words, 1) == 1 && resets[7] == 1 && processes[7] == 1);
     // One that has its stage keeps it and its state as others join.
+    stage::look_again(tracks, stage::kTracks);
     CHECK(stage::block(tracks[7], stages, 3, 7, 40, sum, host_words, 1) == 1 && resets[7] == 1 && processes[7] == 2);
+    // Rows that come and go in the same place: the number of rows says nothing. Engine 40's row empties, takes engine
+    // 41's stage, then has 40's again, a new part: reset. In between its track plays without a stage; the last time
+    // the mixer passes over the track until the row is back, as it does with no stage in the table.
+    {
+        stage::Stage row[] = {stages[0]};
+        stage::Track t[1];
+        std::memset(t, 0, sizeof(t));
+        const u32 before = resets[6], calls = processes[6];
+        CHECK(stage::block(t[0], row, 1, 6, 40, sum, host_words, 1) == 1 && resets[6] == before + 1);
+        row[0].engine = reinterpret_cast<const char*>(opxy::platform::kEmptyRow);
+        CHECK(stage::block(t[0], row, 1, 6, 40, sum, host_words, 1) == 1 && processes[6] == calls + 2);  // until told
+        stage::look_again(t, 1);
+        CHECK(stage::block(t[0], row, 1, 6, 40, sum, host_words, 1) == 1 && !t[0].stage && processes[6] == calls + 2);
+        row[0].engine = reinterpret_cast<const char*>(41);
+        stage::look_again(t, 1);
+        CHECK(stage::block(t[0], row, 1, 6, 40, sum, host_words, 1) == 1 && !t[0].stage);
+        for (u32 passed_over = 0; passed_over < 2; ++passed_over) {
+            row[0].engine = reinterpret_cast<const char*>(opxy::platform::kEmptyRow);
+            stage::look_again(t, 1);
+            if (!passed_over) stage::block(t[0], row, 1, 6, 40, sum, host_words, 1);
+            row[0].engine = reinterpret_cast<const char*>(40);
+            stage::look_again(t, 1);
+            CHECK(stage::block(t[0], row, 1, 6, 40, sum, host_words, 1) == 1 && t[0].stage == row && resets[6] == before + 2 + passed_over);
+        }
+    }
     // An unselected synth's entry (engine number 0, never ready) neither matches nor waits.
     {
         static const stage::Stage absent_entry[] = {{reinterpret_cast<const char*>(0), absent, reset, process, 3}};

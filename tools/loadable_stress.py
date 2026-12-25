@@ -9,7 +9,7 @@ under a held chord; each aux track's page is visited; the transport starts and e
 patterns (on the arrange page: a new one on each track, then deleted again); and every engine plays again. The OP-XY's USB audio is recorded throughout. It fails when the OS stops answering pings (it crashed or hung), a played step is silent (an engine
 alone: that engine is), or the recording does not cover a step. The device's own records say the rest: read
 status-audio.json (`startup`, `budget_used`) and crash.json after it, from the menu
-(docs/loadable.md#loading-at-start).
+(docs/loadable.md#loading).
 
 Track 1 never gets an engine: on stock 1.2.1 a SET_SYNTH_ENGINE for track index 0 changes the engine the GUI
 processor shows, but the audio processor's engine-change function is never called for it (tracks 2-8: every time),

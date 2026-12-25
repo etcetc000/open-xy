@@ -22,15 +22,14 @@ def pool_bytes(voice):
     return shared_at + (shared or 4) + max(voice_align, shared_align, 4) - 1
 
 
-# The audio heap a start's mods may take in all (LoadSlots.hpp kHeapBudget), each its
-# audio part's code, data and working memory (counted_bytes, the manifest's memory.audio),
-# in slot order; the first one past it and every one after stay off (28, 'heap budget').
+# The audio heap the mods loaded at one time may take in all (LoadSlots.hpp kHeapBudget), each its
+# audio part's code, data and working memory (counted_bytes, the manifest's memory.audio);
+# one that would pass it is not loaded then (28, 'heap budget').
 # Tested on the device with tools/loadable_stress.py (stock takes more for aux tracks and master effects on demand).
 HEAP_BUDGET = 5_767_168  # 5.5 MiB; 7.6 MB passed the stress routine
 HEAP_BUDGET_REASON = 28
-# The GUI processor's heap has its own budget (LoadSlots.hpp kGuiBudget), counted the same way and at the
-# same time: each mod's page (counted_gui_bytes, the manifest's memory.gui) in slot order; a mod past either
-# budget, and every one after it, stays off. Stock fills that heap itself, so this is what is left of it
+# The GUI processor's heap has its own budget (LoadSlots.hpp kGuiBudget), counted the same way: each loaded
+# mod's page (counted_gui_bytes, the manifest's memory.gui). Stock fills that heap itself, so this is what is left of it
 # under the stress routine, less a buffer (docs/loadable.md).
 # The loader keeps a mod's artwork only while its page shows (LoadGui.hpp showPage), so the budgets count none:
 # there is room for one at a time. A page over it would show the generic one, so it isn't packaged.

@@ -45,6 +45,17 @@ OPXY_STOCK_AT(kBootScreen, 8c000000);
 const u32 kPoolAlignMask = 0xffffu;
 /// Bytes reserved for the system and C library together.
 const u32 kGuarantee = 21u << 20; // 20 MiB stock main heap + 1 MiB C library floor
+/// What loaded mods may have had of the guarantee before they were counted besides it: they leave the
+/// OS the rest of it.
+const u32 kLoadedShare = 11u << 19; // 5.5 MiB, standard memory's budget for them
+/// @var kBlockHeader
+/// Bytes of a block's header, and stock's unit (8c0487a8: n + 0x23, & -0x20): every block begins on a multiple of it, is
+/// a multiple of it with its header, and has at least one. The OS relies on it: its disk reads go straight into a block.
+/// @var kBlockUnit
+/// Stock's unit in bytes, a power of two.
+const u32 kBlockHeader = 4u, kBlockUnit = 32u;
+/// A block's two bits.
+const u32 kBlocksInUse = 3u;
 /// First address beyond the startup heap.
 const u32 kStartupEnd = 0x80040000u; // C-library allocations before main heap is ready
 /// Destination framebuffer address.
@@ -78,13 +89,26 @@ inline void* volatile& convertSlot(u32 address)
     return *reinterpret_cast<void* volatile*>(address);
 }
 
+/// Development (OPXY_POOL_CHECK): a block off stock's boundary stops the OS where it is given out, not at a later disk read.
+/// @param p Block pointer, or null.
+/// @return The same pointer.
+inline void* given(void* p)
+{
+#if defined(OPXY_POOL_CHECK)
+    if (reinterpret_cast<Address>(p) & (kBlockUnit - 1)) {
+        static const volatile u32 kStop = 0x00010001u; // what fills a freed part: no instruction of the processor's
+        reinterpret_cast<void (*)()>(reinterpret_cast<Address>(&kStop))();
+    }
+#endif
+    return p;
+}
 /// Allocate bytes in a locked stock mspace.
 /// @param ms Stock allocator state.
 /// @param n Requested size in bytes.
 /// @return Allocated storage, or null on failure.
 inline void* msMalloc(void* ms, u32 n)
 {
-    return stock<void*(void*, u32)>(OPXY_STOCK(8c048788))(ms, n);
+    return given(stock<void*(void*, u32)>(OPXY_STOCK(8c048788))(ms, n));
 }
 /// Allocate aligned storage in a locked stock mspace.
 /// @param ms Stock allocator state.
@@ -93,7 +117,7 @@ inline void* msMalloc(void* ms, u32 n)
 /// @return Allocated storage, or null on failure.
 inline void* msMemalign(void* ms, u32 align, u32 n)
 {
-    return stock<void*(void*, u32, u32)>(OPXY_STOCK(8c049060))(ms, align, n);
+    return given(stock<void*(void*, u32, u32)>(OPXY_STOCK(8c049060))(ms, align, n));
 }
 /// Release a block in a locked stock mspace.
 /// @param ms Stock allocator state.
@@ -245,6 +269,51 @@ void* sdkPoolHMalloc(void* ms, u32 n)
     void* p = msMalloc(ms, n);
     if (p) {
         addHeap(p);
+    }
+    return p;
+}
+
+void* sdkPoolLoadedMalloc(void* ms, u32 n)
+{
+    const u32 os = sdk_pool_state.heapUsed - sdk_pool_state.loadedUsed;
+    const u32 leave = kGuarantee - kLoadedShare > os ? kGuarantee - kLoadedShare - os : 0;
+    // The largest request that succeeds, asked for as the sample allocator does.
+    u32 low = n + leave;
+    u32 high = poolSize();
+    if (low < n || low >= high) {
+        return nullptr;
+    }
+    void* probe = msMalloc(ms, low);
+    if (!probe) {
+        return nullptr;
+    }
+    msFree(ms, probe);
+    while (high - low > kBlockUnit) {
+        const u32 middle = low + (high - low) / 2;
+        probe = msMalloc(ms, middle);
+        if (probe) {
+            low = middle;
+            msFree(ms, probe);
+        } else {
+            high = middle;
+        }
+    }
+    // All of the piece is taken, and what the block doesn't need of its low end is freed again: each block's size
+    // stands before it, with two bits that say whether it and the one before it are in use.
+    void* p = msMalloc(ms, low);
+    const u32 whole = p ? poolBlockBytes(p) : 0;
+    const u32 block = (n + kBlockHeader + kBlockUnit - 1) & ~(kBlockUnit - 1);
+    if (whole >= block + kBlockUnit) {
+        u32* const front = static_cast<u32*>(p);
+        u32* const back = front + (whole - block) / sizeof(u32);
+        back[-1] = block | kBlocksInUse;
+        front[-1] = (whole - block) | (front[-1] & kBlocksInUse);
+        msFree(ms, front);
+        p = given(back);
+    }
+    if (p) {
+        addHeap(p);
+        sdk_pool_state.loadedUsed += poolBlockBytes(p);
     }
     return p;
 }

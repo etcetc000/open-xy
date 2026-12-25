@@ -15,18 +15,24 @@
 #include "LoadRows.hpp"
 #include "LoadSlots.hpp"
 #include "LoadStock.hpp"
+#include "LoadWanted.hpp"
 
 namespace {
-/// Each role's result this start: logs/status-audio.json once the audio
-/// role has decided, logs/status-gui.json once the GUI role has followed the answer. Per mod:
-/// loaded or accelerated (its L2 blob added), off (not enabled, no modules this start, no
-/// number), skipped (after a crash) or refused, with the reason's number and name
-/// (docs/loadable.md); the audio role's also lists the installed packages.
-/// @param reason Why it isn't loaded, or 0.
+// Each role's state: logs/status-audio.json once the audio role has done the first
+// wanted set, logs/status-gui.json once the GUI role has followed the answer, and again a while
+// after a change. Per mod: loaded or accelerated (its L2 blob added), resting (not loaded now), off
+// (not enabled, no modules this start, no number), skipped (after a crash) or refused, with the
+// reason's number and name (docs/loadable.md); the audio role's also lists the installed packages.
+/// A mod's state as the status file names it.
+/// @param reason Why it isn't here, or 0.
+/// @param active Whether it is in use on this processor.
 /// @param accelerated Whether its on-chip blob is added.
-/// @return The state.
-const char* stateOf(u32 reason, bool accelerated)
+/// @return The name.
+const char* stateOf(u32 reason, bool active, bool accelerated)
 {
+    if (!reason && !active) {
+        return "resting";
+    }
     if (!reason) {
         return accelerated ? "accelerated" : "loaded";
     }
@@ -35,15 +41,17 @@ const char* stateOf(u32 reason, bool accelerated)
     }
     return reason == 24 ? "skipped" : "refused";
 }
-/// Writes a mod's entry up to its "why", leaving the object open.
+/// Write a mod's entry up to its "why", leaving the object open.
 /// @param w The output.
 /// @param id The mod's ID.
-/// @param reason Why it isn't loaded, or 0.
+/// @param reason Why it isn't here, or 0.
+/// @param active Whether it is in use on this processor.
 /// @param accelerated Whether its on-chip blob is added.
-/// @param need The missing service or import, for the reasons that name one.
-void statusRow(contract::Out& w, const char* id, u32 reason, bool accelerated, const char* need)
+/// @param need The missing service or the conflicting mod, for the reasons that name one.
+void statusRow(contract::Out& w, const char* id, u32 reason, bool active, bool accelerated,
+               const char* need)
 {
-    w << "  \"" << id << "\": {\"state\": \"" << stateOf(reason, accelerated)
+    w << "  \"" << id << "\": {\"state\": \"" << stateOf(reason, active, accelerated)
       << "\", \"reason\": " << reason << ", \"why\": \"" << (reason ? kWhy[reason & 31] : "");
     if ((reason == 21 || reason == 27 || reason == contract::kConflict) && need[0]) {
         w << ":";
@@ -58,6 +66,7 @@ void statusRow(contract::Out& w, const char* id, u32 reason, bool accelerated, c
 /// written.
 void writeStatus()
 {
+    status_due = false;
     const u32 room = 4096 + 256 * (slot_count + left_count) + 28 * installed_count;
     char* const json = static_cast<char*>(heapTake(room));
     if (!json) {
@@ -78,22 +87,19 @@ void writeStatus()
       << ", \"startup\": \"" << kStartupStates[startup_state]
       << "\", \"startup_attempts\": " << startup_attempts
       << (audio_role ? ", \"agreed\": " : ", \"answered\": ")
-      << ((audio_role ? decided : answered) ? "true" : "false") << ", \"heap\": " << heapUsed()
-      << ", \"heap_budget\": " << heapBudget() << ", \"budget_used\": " << budget_used
-      << ", \"gui_budget\": " << guiBudget() << ", \"gui_used\": " << gui_used
+      << ((audio_role ? compared : answered) ? "true" : "false") << ", \"heap\": " << heapUsed()
+      << ", \"heap_budget\": " << heapBudget() << ", \"budget_used\": " << countedNow(false)
+      << ", \"gui_budget\": " << guiBudget() << ", \"gui_used\": " << countedNow(true)
       << ", \"slot_block\": " << slot_block_bytes << ",\n\"modules\": {\n";
     for (u32 k = 0; k < slot_count; ++k) {
         const Slot& s = slots[k];
-        statusRow(w, s.id, s.reason, audio_role && s.l2Entry, s.need);
+        statusRow(w, s.id, why(s), s.active, audio_role && s.l2Entry, s.need);
         w << ", \"" << contract::kPoolNames[s.pool] << "\": " << s.number
           << ", \"page\": " << s.page << ", \"crc32\": \"";
         w.hex(s.crc) << "\", \"heap\": " << s.heap << ", \"counted\": " << s.counted
                      << ", \"counted_gui\": " << s.countedGui;
-        if (s.reason == kOverBudget) {
-            w << ", \"over\": \"" << kHeapNames[budget_over] << "\"";
-        }
         if (!audio_role) {
-            const char* display = s.reason || s.extension              ? "none"
+            const char* display = why(s) || s.extension                ? "none"
                                   : s.made && !s.made->register_screen ? "stock"
                                   : s.made || displays[k].record       ? "part"
                                                                        : "generic";
@@ -102,7 +108,7 @@ void writeStatus()
         w << (k + 1 < slot_count || left_count ? "},\n" : "}\n");
     }
     for (u32 k = 0; k < left_count; ++k) {
-        statusRow(w, left_out[k], left_reason[k], false, "");
+        statusRow(w, left_out[k], left_reason[k], false, false, "");
         w << (k + 1 < left_count ? "},\n" : "}\n");
     }
     w << "}";
@@ -116,6 +122,7 @@ void writeStatus()
     w << "}\n";
     const bool written = w.ok && writeWhole(audio_role ? kStatusAudio : kStatusGui, json, w.used);
     heapGive(json);
+    const opxy::platform::InterruptsMasked masked;
     emit(put(put(0, "status written bytes=", w.used), written ? " ok" : " failed"));
 }
 

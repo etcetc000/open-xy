@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from .. import startup_label
 from ..formats import require, sha
-from ..loadable import budgets, xymod
+from ..loadable import budgets, loader_source, xymod
 from ..machines import layout_memory, read_collection, read_layout
 from ..memory import CHOICES as MEMORY_CHOICES, EXPANDED, FULL, build_memory, summary as memory_label
 from ..pipeline import (
@@ -96,6 +96,9 @@ def main(argv=None, command=None):
         parser.add_argument('--loadable-disagree', metavar='ID',
                             help='development: the GUI role reports this loaded machine wrong, so the two '
                                  'processors disagree and leave it off (docs/loadable.md)')
+        parser.add_argument('--loadable-drop', choices=sorted(loader_source.DROPS),
+                            help='development: the first of these messages between the processors is not sent, '
+                                 'so the start has to recover (docs/loadable.md)')
         parser.add_argument('--loadable-heap-budget', type=int, default=None, metavar='BYTES',
                             help='development: the heap the start\'s mods may take in all on each processor, '
                                  f'instead of {budgets.FULL_BUDGET} (full memory), or {budgets.HEAP_BUDGET} audio and '
@@ -174,7 +177,8 @@ def main(argv=None, command=None):
             output, result = build(args.out, *tools, args.stock_os, args.stock_content, entries, layout,
                                    args.profiling == 'on', sweep, args.overwrite, memory, late, mix, args.loadable,
                                    args.loadable_root, args.loadable_preload, args.loadable_disagree,
-                                   loader_base=loader_base, loadable_heap_budget=args.loadable_heap_budget)
+                                   loader_base=loader_base, loadable_heap_budget=args.loadable_heap_budget,
+                                   loadable_drop=args.loadable_drop)
             print(json.dumps(result, indent=2))
             print('Local experimental package: ' + str(output))
             candidate = output / 'candidate'

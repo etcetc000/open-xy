@@ -15,7 +15,7 @@ namespace ll = opxy::platform::l2_loader;
 // L2PL 1.1 (tooling/loadable/container.py encode_l2pl, decode_l2pl): the part's on-chip-loader
 // blob, resolved at the placed part's address and against kExports (for base-export veneers) into a
 // block the slot holds (s.l2), its number the slot's engine; added when the slot is activated
-// (decide). 0, else why it has none: 1 a malformed record, 2 none in the file, 17 no room. The
+// (activate). 0, else why it has none: 1 a malformed record, 2 none in the file, 17 no room. The
 // loader checks the blob itself (L2Loader.hpp add); here that every part offset is inside the
 // part's image and every export ordinal is within kExportCount.
 

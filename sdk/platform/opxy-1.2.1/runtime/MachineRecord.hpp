@@ -108,6 +108,10 @@ struct MachineRecord {
 /// The bytes of table rows the shared tables may copy for one record, at most: a synth's or a kit's
 ///     (MachineTables.cpp checks it).
 const u32 kRecordTableBytes = 52 * sizeof(void*);
+/// The first word of a table row no machine has now, where a machine's row has its number or method table:
+///     no engine or effect has this number, and no table this address. The loader hides a row with this one
+///     write and never moves one, as readers on other tasks and in the audio interrupt keep no lock.
+const __UINTPTR_TYPE__ kEmptyRow = 0x80000001u;
 }}
 
 extern "C" {
@@ -124,7 +128,7 @@ extern const opxy::u32 sdk_machine_record_space_bytes __asm__("sdk_machine_recor
 // on both roles before registering anything, and project loads, saves and player lookups
 // before they read the tables; any build writes the same bytes at the same places.
 void sdk_machine_tables() __asm__("sdk_machine_tables");
-/// Published after loader agreement. 0 keeps mixer callbacks, 1 skips them,
+/// Published after each of the loader's wanted sets. 0 keeps mixer callbacks, 1 skips them,
 /// 2 also skips the stage wrapper (track_call.s).
 /// @return The word's address.
 extern opxy::u32 sdk_mixer_bypass __asm__("sdk_mixer_bypass");

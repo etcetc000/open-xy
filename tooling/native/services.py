@@ -284,11 +284,14 @@ def service_fallbacks(services, shared=False):
         # A build without the players' service has no player to register a page for or to activate.
         fallbacks['players'] = dict.fromkeys(LOADER_PLAYER_CALLS, 'kit_absent')
         fallbacks['player_lifecycle'] = dict.fromkeys(LOADER_LIFECYCLE_CALLS, 'kit_absent')
+        fallbacks['track_stage'] = {'sdk_track_stages_changed': 'kit_absent'}
         fallbacks['extensions'].update(dict.fromkeys(LOADER_EXTENSION_CALLS, 'kit_absent'))
         # What the first answer starts for an extension that monitors the input or processes the master bus.
         fallbacks.setdefault('input_monitor', {})['sdk_input_monitor_startup'] = 'kit_absent'
         fallbacks.setdefault('master_filter', {})['sdk_master_loaded'] = 'kit_absent'
-        fallbacks['full_memory'] = dict.fromkeys(('sdk_pool_state', 'sdk_pool_h_malloc'), 'kit_absent')
+        # What a sample engine's activation asks of the analyses' cache: no such engine loads without the service.
+        fallbacks.setdefault('samples', {})['_sdk_sample_cache_again'] = 'kit_absent'
+        fallbacks['full_memory'] = dict.fromkeys(('sdk_pool_state', 'sdk_pool_h_malloc', 'sdk_pool_loaded_malloc'), 'kit_absent')
         fallbacks.setdefault('telemetry', {})['sdk_telemetry_audio_service'] = 'kit_absent'
         fallbacks.setdefault(l2_loader.SERVICE, {}).update(
             dict.fromkeys(('sdk_l2_tick', 'sdk_l2_add', 'sdk_l2_where', 'sdk_l2_owner'), 'kit_absent'))

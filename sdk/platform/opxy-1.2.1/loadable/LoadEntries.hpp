@@ -21,9 +21,11 @@
 #include "LoadStandIns.hpp"
 #include "LoadStatus.hpp"
 #include "LoadStock.hpp"
+#include "LoadWanted.hpp"
 
 namespace {
-/// The GUI processor has drawn its first frame, which is logged once (noteFirstFrame).
+/// The GUI processor has drawn a frame (sdkLoaderFrame), so what is wanted is sent and waitLoaded
+/// can wait for it.
 bool frame_noted;
 /// How many GUI frames have begun, up to the second.
 u32 frames_begun;
@@ -177,15 +179,15 @@ int sdkLoaderOwned(u32 page)
     }
     return 0;
 }
-/// 1 when a slot has this engine number and no machine active there: not agreed yet, missing, off
-/// or refused. What a project keeps for it is still its machine's (startup.cpp.in
-/// sdk_engine_waiting).
+/// When a slot has this engine number and no machine active there: 2 for one that can be chosen, as
+/// it is only not loaded, 1 for one missing, off or refused; else 0. What a project keeps for it is
+/// still its machine's (startup.cpp.in sdk_engine_waiting).
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 int sdkLoaderWaiting(u32 engine)
 {
     for (u32 k = 0; k < slot_count; ++k) {
         if (slots[k].pool == contract::Engines && slots[k].number == engine) {
-            return slots[k].reason || !(audio_role ? decided : answered);
+            return slots[k].active ? 0 : slots[k].reason ? 1 : 2;
         }
     }
     return 0;
@@ -248,27 +250,165 @@ int sdkLoaderInstalled(const void* name)
     return 0;
 }
 
-/// A project deserialized into the inactive buffer (GUI): which slots it uses, after its
-/// companion, and what the companion reader made of it (a project saved since by stock keeps
-/// stock's numbers: Prism for every engine above 32).
-/// No track scan here: stock's track_engine asserts while a project is being deserialized.
+// BEGIN load wait
+/// On the worker: waits while `waits` says so, for a machine that both roles are to have before
+/// stock goes on. The one limit for all of them. Before the first frame, which sends what is
+/// wanted, there is nothing to wait for yet.
+/// In voice ticks: 5 seconds.
+const u32 kLoadWait = 5 * kTicksPerSecond;
+/// Sleep for one tick of the OS.
+static void oneTick()
+{
+    stock<void(u32)>(OPXY_STOCK(8c040188))(1);
+} // vTaskDelay
+/// Sleep on the worker until `waits` is false, for kLoadWait at most. Returns at once before the
+/// first frame.
+/// @param waits Called before each tick: whether something is still to load.
+template <class Waits> void waitLoaded(const Waits& waits)
+{
+    for (const u32 started = sdk_voice_ticks();
+         frame_noted && sdk_voice_ticks() - started < kLoadWait && waits();) {
+        oneTick();
+    }
+}
+/// Asked for, and still on its way to one of the roles.
+/// @param k The slot.
+/// @return False once both processors have it, or it was refused.
+static bool loading(u32 k)
+{
+    return !slots[k].active && !why(slots[k]);
+}
+
+// END load wait
+
+/// A project deserialized into the inactive buffer (GUI), on the worker, after its companion gave
+/// it this firmware's numbers (a project saved since by stock keeps stock's: Prism for every engine
+/// above 32): each mod a pattern names is loaded here, the first patterns' first. Stock goes on
+/// with the project, and stops the old one, once this returns, so it waits until the audio role has
+/// them too.
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 void sdkLoaderProject(void* project)
 {
     u32 count = 0;
-    for (u32 w = 0; w < kMaskWords; ++w) {
-        project_uses[w] = 0;
+    for (u32& w : project_uses) {
+        w = 0;
     }
-    for (u32 k = 0; k < slot_count; ++k) {
-        if (slots[k].pool == contract::Engines &&
-            uses(static_cast<const unsigned char*>(project), slots[k].number)) {
-            project_uses[k / 32] |= 1u << k % 32, ++count;
+    for (u32 at = 0; at < 16 * opxy::control::all_tracks; ++at) {
+        const u32 pattern = at / opxy::control::all_tracks;
+        const u32 track = at % opxy::control::all_tracks;
+        const unsigned char* const base = static_cast<const unsigned char*>(project) + 0xd7c +
+                                          static_cast<Address>(track * 0x53f44);
+        if (pattern >= *reinterpret_cast<const u32*>(base + 0x53f40)) {
+            continue;
         }
+        eachNamed(track,
+                  reinterpret_cast<const u32*>(base + static_cast<Address>(pattern * 0x53f4)),
+                  [&](u32 k) {
+                      if (project_uses[k / 32] >> k % 32 & 1) {
+                          return;
+                      }
+                      project_uses[k / 32] |= 1u << k % 32;
+                      ++count;
+                      ask(k);
+                      workGui(k);
+                  });
     }
     record(EventProject, count, sdk_companion_outcome);
-    formatEvents();
-    save(true);
+    waitLoaded([] {
+        for (u32 k = 0; k < slot_count; ++k) {
+            if ((project_uses[k / 32] >> k % 32 & 1) && loading(k)) {
+                return true;
+            }
+        }
+        return false;
+    });
 }
+
+// A chosen or auditioned preset, which stock's worker parses in a job of one of three types and
+// applies on another task once the job has run: until then the track plays its old sound (abi:
+// preset jobs).
+
+// BEGIN preset hold
+/// The first words of a job that reads a preset, in stock's worker queue.
+struct PresetJob {
+    /// @var type
+    /// Its vtable's address, which tells the three types apart.
+    /// @var key
+    /// Its second word, which nothing here reads.
+    /// @var track
+    /// The track the preset is for.
+    u32 type, key, track;
+};
+/// Stock's worker: the job that runs, or 0.
+OPXY_STOCK_AT(kWorkerJob, 8403984c); // the job that runs
+/// The type of the job for a preset in a USB MIDI message.
+OPXY_STOCK_AT(kMessageJob, 84039c68); // the type (vtable) for a preset in a USB MIDI message
+/// Stock's worker queue on the GUI processor: 128 job addresses, then two indices.
+const u32 kWorkerQueue =
+    0x08037d78; // 128 jobs, then the index of the next one and that of the first free place
+/// A byte in the job for an engine and its default preset: while it is set, the job's completion
+/// applies the preset.
+const u32 kEngineJobRead =
+    0xdcc; // in the job for an engine and its default preset, a byte: its completion applies it
+/// The job stock's worker is running.
+/// @return Its address, null between jobs.
+static unsigned char* runningJob()
+{
+    return atAddress(
+        *reinterpret_cast<const volatile u32*>(atAddress(static_cast<Address>(kWorkerJob))));
+}
+/// A newer choice of the same kind for its track waits, and this one won't be applied. Stock always
+/// applies a message's.
+/// @param job The job that runs.
+/// @return Whether the queue holds a newer one of its type for its track.
+static bool chosenAgain(const PresetJob& job)
+{
+    const volatile u32* const queue =
+        reinterpret_cast<const volatile u32*>(atAddress(kWorkerQueue));
+    if (job.type == static_cast<u32>(static_cast<Address>(kMessageJob))) {
+        return false;
+    }
+    for (u32 i = queue[128]; i != queue[129]; i = (i + 1) % 128) {
+        const PresetJob& other = *reinterpret_cast<const PresetJob*>(atAddress(queue[i]));
+        if (other.type == job.type && other.track == job.track) {
+            return true;
+        }
+    }
+    return false;
+}
+/// 8d4e56e4, where stock has read any preset's engine (+0x128): a machine that isn't loaded is,
+/// before the job ends.
+// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
+u32 sdkLoaderPreset(u32* preset, u32 track, const void* json)
+{
+    const u32 read = stock<u32(u32*, u32, const void*)>(OPXY_STOCK(8d4e4074))(preset, track, json);
+    const PresetJob& job = *reinterpret_cast<const PresetJob*>(runningJob());
+    for (u32 k = 0; read && k < slot_count; ++k) {
+        if (slots[k].pool != contract::Engines || slots[k].number != preset[74] ||
+            slots[k].active || chosenAgain(job)) {
+            continue;
+        }
+        ask(k);
+        workGui(k);
+        waitLoaded([&] {
+            return loading(k) && !chosenAgain(job);
+        });
+    }
+    return read;
+}
+/// 8d4df15c, the last call of an engine's job: one chosen again meanwhile is dropped. Stock drops a
+/// preset file's itself.
+// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
+void sdkLoaderPresetEnd(void* json)
+{
+    stock<void(void*)>(OPXY_STOCK(8c053fc0))(json);
+    unsigned char* const job = runningJob();
+    if (chosenAgain(*reinterpret_cast<const PresetJob*>(job))) {
+        job[kEngineJobRead] = 0;
+    }
+}
+
+// END preset hold
 
 /// Once a GUI frame: events, status lines, and the log written every few seconds.
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
@@ -277,23 +417,20 @@ void sdkLoaderFrame()
     formatEvents();
     noteFirstFrame();
     status();
+    followTracks();
     followAudio();
     // The second frame: the first has been drawn, artwork and all.
     if (!startup_agreed && ++frames_begun == 2) {
         startup_agreed_at = sdk_voice_ticks();
         startup_agreed = true;
     }
-    if (answered && startupSettles()) {
-        settleStartup();
-        writeStatus();
-    }
+    postGui();
     save(false);
 }
 
-/// Stock's board receiver, default case (8d5b18c4): the loader's message (kBoardMessage),
-/// its chunks taken the first time (contract::take) and each whole message counted; every
-/// other type goes to stock's handler (8d5aeb58) unchanged. The audio role takes the GUI
-/// role's results; the GUI role, the audio role's answer.
+/// Stock's board receiver, default case (8d5b18c4): the loader's message (kBoardMessage); every
+/// other type goes to stock's handler (8d5aeb58) unchanged. The audio role takes the GUI role's
+/// results, the first whole ones, and its sets; the GUI role, the audio role's answers.
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 u32 sdkLoaderBoard(void* board, const unsigned char* message)
 {
@@ -302,20 +439,21 @@ u32 sdkLoaderBoard(void* board, const unsigned char* message)
     }
     const u32 size = message[3];
     const unsigned char* m = message + 4;
-    if (size && (m[0] == kResults || m[0] == kAnswer)) {
-        const u32 per = m[0] == kResults ? kResultBytes : 1;
-        if (contract::take(assembly, m, size, received, per, kSlots, !heard)) {
+    if (size && m[0] == kResults) {
+        if (!results_heard && contract::take(assembly, m, size, received, kResultBytes, kSlots)) {
             opxy::platform::barrier();
-            heard = heard + 1;
+            results_heard = true;
         }
+    } else if (size && m[0] == (audio_role ? kWant : kAnswer)) {
+        newest.take(m, size);
     }
     return 0;
 }
 
 // Where each active slot's code runs (sdkL2Where: kWhere), checked every kWatchTicks (about
-// 170 ms) once agreed; a value seen twice in a row that differs from the last logged one is
-// logged by a job (l2Job: "l2 t=<ticks> slot <k> <id> runs=<where>"), so the audio log says
-// when a loaded synth runs from L2 and when from RAM, and why.
+// 170 ms) once it has worked on a set; a value seen twice in a row that differs from the last
+// logged one is logged by a job (l2Job: "l2 t=<ticks> slot <k> <id> runs=<where>"), so the audio
+// log says when a loaded synth runs from L2 and when from RAM, and why.
 /// Names in the status file for where a machine's code runs, by sdkL2Where's result.
 const char* const kWhere[] = {"ram-no-l2-loader", "ram-no-blob", "l2", "ram", "ram-l2-full"};
 /// Voice ticks between two looks at where the blobs are (l2Watch), about a sixth of a second.
@@ -336,7 +474,6 @@ static void l2Job(void*)
                 " runs="),
             kWhere[(l2_seen[k] - 1) % 5]));
     }
-    save(true, kAudioLog);
     opxy::platform::barrier();
     job_posted = false;
 }
@@ -373,10 +510,10 @@ static void startupCompleteJob(void*)
     job_posted = false;
 }
 
-/// The audio role's background tick (sdk_loader_tick_hook): once its machines are prepared,
-/// a job to decide (agreeJob) when the GUI role's results came or kAudioWait passed without
-/// them, and again to answer any results message after that. Once answered, the startup
-/// marker can be cleared and the L2 watch delivers changes. Disk I/O stays in worker jobs.
+/// The audio role's background tick (sdk_loader_tick_hook): once its machines are prepared and the
+/// GUI role's results came, a job (wantJob) for every set. Between those, the startup marker can be
+/// cleared, the L2 watch delivers changes, and the log and status that changed are written every
+/// few seconds. Disk I/O stays in worker jobs.
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 void sdkLoaderTick()
 {
@@ -390,18 +527,18 @@ void sdkLoaderTick()
     if (!prepared || job_posted) {
         return;
     }
-    void (*job)(void*) = &agreeJob;
-    if (decided && heard == handled) {
-        const u32 now = sdk_voice_ticks();
-        if (startupSettles()) {
-            job = &startupCompleteJob;
-        } else {
-            if (!l2Enabled() || now - l2Checked < kWatchTicks || !l2Watch(now)) {
-                return;
-            }
-            job = &l2Job;
-        }
-    } else if (!decided && !heard && sdk_voice_ticks() - prepared_at < kAudioWait) {
+    void (*job)(void*) = nullptr;
+    const u32 now = sdk_voice_ticks();
+    if (results_heard && (!compared || newest.heard != handled)) {
+        job = &wantJob;
+    } else if (startupSettles()) {
+        job = &startupCompleteJob;
+    } else if (l2Enabled() && now - l2Checked >= kWatchTicks && l2Watch(now)) {
+        job = &l2Job;
+    } else if ((status_due || (saved != used && !log_off)) && now - last_save >= kSaveTicks) {
+        job = &writeJob;
+    }
+    if (!job) {
         return;
     }
     job_posted = true;

@@ -159,7 +159,7 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
                                                            definitions, package_version(package), profiling, sweep,
                                                            mix, chosen.get('root', xymod.DEFAULT_ROOT),
                                                            chosen.get('preload', False), chosen.get('disagree'),
-                                                           chosen.get('heap_budget'))
+                                                           chosen.get('heap_budget'), chosen.get('drop'))
         require(report['profiling'] is profiling, 'Compile profiling differs from manifest')
         expected_assets = prepare_assets(catalog, profile, linked_in(machines, report))
         base = full_memory.base_image(stock, profile)
@@ -216,7 +216,8 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
 
 def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layout=None, profiling=True, sweep=False,
           overwrite=False, memory=None, late=False, mix=False, loadable_ids=(), loadable_root=xymod.DEFAULT_ROOT,
-          loadable_preload=False, loadable_disagree=None, loader_base=False, loadable_heap_budget=None):
+          loadable_preload=False, loadable_disagree=None, loader_base=False, loadable_heap_budget=None,
+          loadable_drop=None):
     """A firmware package. Its machines take their numbers from `layout` (by machine ID);
     the package's layout.json is that layout after this build, for the next one. `memory`
     is standard (the default), or one of the builder's experimental larger ones, which the manifest and
@@ -251,7 +252,8 @@ def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layou
     version = startup_label.release_version()
     module, report, patch_profile = compile_collection(analysis, toolchain, compiler, profile, machines,
                                                        definitions, version, profiling, sweep, mix, loadable_root,
-                                                       loadable_preload, loadable_disagree, loadable_heap_budget)
+                                                       loadable_preload, loadable_disagree, loadable_heap_budget,
+                                                       loadable_drop)
     prepared = prepare_assets(catalog, profile, linked_in(machines, report))
     hot_bytes = hot_code.Facts(profile).home_bytes if hot_code_on(machines, profile) else 0
     sized_prof, sized_patch, pool_base, _ = full_memory.sized_profile(
@@ -274,7 +276,8 @@ def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layou
         (output / 'runtime.LICENSE').write_bytes(read(ROOT / 'sdk/platform/blackfin/runtime.LICENSE'))
         tracked.append('runtime.LICENSE')
     options = dict(machines=list(loadable_ids), root=loadable_root, **{key: value for key, value in dict(
-        base=loader_base, preload=loadable_preload, disagree=loadable_disagree, heap_budget=loadable_heap_budget).items()
+        base=loader_base, preload=loadable_preload, disagree=loadable_disagree, heap_budget=loadable_heap_budget,
+        drop=loadable_drop).items()
         if value not in (None, False)})
     save_json(output / 'manifest.json', dict(schema=1, target=TARGET, version=version, collection=entries, profiling=profiling,
                                              **local_platform.evidence(), **benchmark.probe_manifest(),

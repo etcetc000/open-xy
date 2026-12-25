@@ -45,12 +45,13 @@ struct Slot {
     u32 reason, crc, taken, blockBytes[6], l2;
     void* blocks[6];
     const opxy::platform::ExtensionRecord* extension;
+    bool active;
 };
 const opxy::platform::ExtensionRecord* running_extension;
 const opxy::platform::ExtensionRecord* sdkExtensionsRunning() { return running_extension; }
 Slot slots[3];
 u32 slot_count, now;
-bool audio_role = true, settled;
+bool audio_role = true;
 u32 sdk_voice_ticks() { return now; }
 
 struct CrashRecord { u32 magic, inverse, processor, exception, cause, pc, mods, crc; char id[contract::kIdBytes]; u32 check; };
@@ -69,7 +70,9 @@ u32 crash_blamed_slot = 255, crash_blamed_crc;
 char crash_blamed_id[contract::kIdBytes];
 bool crash_skip_added;
 
+bool startupPending();
 #include "loadable_start.inc"
+bool startupPending() { return startup_state == StartupPending; }
 
 /// One start of a role: its marker read, mods planned, and what runs. @return Whether mods load.
 bool start(bool audio, bool modules, bool finishes) {
@@ -81,7 +84,6 @@ bool start(bool audio, bool modules, bool finishes) {
     startup_state = StartupIdle;
     startup_attempts = 0;
     startup_agreed = false;
-    settled = false;
     o.noModules = !modules;
     crashPolicy(o, text, tokens);
     const char* const marker = audio ? kStarting : kStartingGui;
@@ -95,7 +97,7 @@ bool start(bool audio, bool modules, bool finishes) {
     recordAttempt(prior, o, planned, 1);
     slot_count = 1;
     slots[0].reason = planned[0].outcome;
-    settled = true;
+    slots[0].active = !planned[0].outcome;
     if (finishes) {
         startup_agreed = true;
         startup_agreed_at = now;
@@ -139,10 +141,9 @@ int main() {
     files.clear();
     slot_count = 2;
     for (u32 k = 0; k < 2; ++k) {
-        slots[k] = Slot{{}, 0, 0x100 + k, 1, {0x1000}, 0x8d300000 + k * 0x100, {reinterpret_cast<void*>(Address(0x8d200000 + k * 0x1000))}, nullptr};
+        slots[k] = Slot{{}, 0, 0x100 + k, 1, {0x1000}, 0x8d300000 + k * 0x100, {reinterpret_cast<void*>(Address(0x8d200000 + k * 0x1000))}, nullptr, true};
         slots[k].id[0] = static_cast<char>('a' + k);
     }
-    settled = true;
     const u32 at[][2] = {{0x8d201004, 0}, {0x08012340, 0x8d300100}, {0x08012340, 0x8d400000}, {0x8c000000, 0}};
     for (const auto& c : at) {
         copy_of = c[1];
@@ -161,9 +162,13 @@ int main() {
     slots[0].reason = 22;
     crash(0x8c000000);
     std::printf("one off: mods=%u\n", crash_slot.mods);
-    settled = false;
+    slots[1].active = false;
+    startup_state = StartupPending;
     crash(0x8c000000);
-    std::printf("not agreed yet: mods=%u\n", crash_slot.mods);
+    std::printf("none active: mods=%u\n", crash_slot.mods);
+    startup_state = StartupReady;
+    crash(0x8c000000);
+    std::printf("none active, start over: mods=%u\n", crash_slot.mods);
 
     // The saved numbers: the file, else the copy an interrupted replacement left, unless a damaged file is set aside.
     const std::string saved = "{\"schema\":\"open-xy.state\",\"schema_version\":1,\"numbers\":{\"mine\":{\"engine\":40,\"page\":72}}}";

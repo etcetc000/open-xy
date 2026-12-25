@@ -7,7 +7,6 @@
 #include "../runtime/SharedPool.hpp"
 #include "LoadBytes.hpp"
 #include "LoadExtensions.hpp"
-#include "LoadLog.hpp"
 #include "LoadSites.hpp"
 #include "LoadSlots.hpp"
 #include "LoadStock.hpp"
@@ -19,10 +18,11 @@ namespace {
 // free gives a block back. Stock creates the heap on its first malloc (8d4d0380); before
 // that its mutex word is 0 and nothing is taken. With full memory samples share this heap
 // and leave the OS its guarantee (SharedPool.cpp): every block is then counted as stock's
-// own are, and those the start's mods keep (heapKeep) and what stock keeps of their pages
-// (heapHold) are counted again as theirs, so samples leave them besides the guarantee. Each
-// slot keeps what it took (at most kTaken blocks), so a refusal gives back exactly that; an
-// activated slot keeps its blocks until restart. Never called from an audio callback.
+// own are, and those the mods keep (heapKeep) and what stock keeps of their pages
+// (heapHold) are counted again as theirs, so samples leave them besides the guarantee; a mod's
+// come from the high end of the largest free piece (sdkPoolLoadedMalloc). Each
+// slot keeps what it took (at most kTaken blocks), so it gives back exactly that.
+// Never called from an audio callback.
 /// Stock's application heap: a word with its mutex, then one with its pool.
 const u32 kHeap = 0x08036aa4;
 /// Read a word of memory that stock may change.
@@ -55,11 +55,8 @@ void* heapBlock(u32 bytes, bool keep)
     void* block;
     heapLock();
     if (fullMemory()) {
-        block = sdkPoolHMalloc(reinterpret_cast<void*>(static_cast<Address>(heapWord(kHeap + 4))),
-                               bytes);
-        if (block && keep) {
-            sdk_pool_state.loadedUsed += opxy::platform::poolBlockBytes(block);
-        }
+        block = (keep ? sdkPoolLoadedMalloc : sdkPoolHMalloc)(
+            reinterpret_cast<void*>(static_cast<Address>(heapWord(kHeap + 4))), bytes);
     } else {
         block = stock<void*(u32, u32)>(OPXY_STOCK(8c048788))(heapWord(kHeap + 4), bytes);
     }
@@ -134,9 +131,6 @@ void giveLast(Slot& s)
     --s.taken;
     heapGiveKept(s.blocks[s.taken]);
     s.heap -= s.blockBytes[s.taken];
-    emit(put(hex(put(0, "  gave back block"),
-                 " at=", static_cast<u32>(reinterpret_cast<Address>(s.blocks[s.taken]))),
-             " bytes=", s.blockBytes[s.taken]));
 }
 
 /// The sites in stock's code this processor has switched on, a bit each in the order of `sites`.
@@ -166,16 +160,30 @@ void switchSites()
 /// Take a slot's rows out of the shared tables (LoadRows.hpp).
 /// @param s The slot.
 void hideRows(Slot& s);
+/// Free the places of a slot's hidden rows for another's (LoadRows.hpp).
+/// @param k The slot.
+void freeRows(u32 k);
+/// Drop the GUI processor's pointers to a slot's descriptor and display record (LoadPages.hpp).
+/// @param k The slot.
+void forgetPage(u32 k);
 /// Give back everything a slot took: its rows, its extension's row and changed sites, and every
 /// heap block. Nothing may run its part any more: an extension whose callbacks run keeps
 /// everything.
-/// @param s The slot.
+/// @param s The slot, which can be loaded again.
 void giveBack(Slot& s)
 {
     if (s.extension && !sdkExtensionsRelease(s.number)) {
         return;
     }
+    // Nothing reads its rows any more, so their places are free at once: on the audio processor it
+    // was never active, and on the GUI processor the main task hid them before it left this to the
+    // worker (followAudio).
     hideRows(s);
+    freeRows(&s - slots);
+    s.placed = false;
+    if (!audio_role) {
+        forgetPage(&s - slots);
+    }
     const bool switched = s.extension && s.extension->sites;
     s.extension = nullptr;
     if (switched) {

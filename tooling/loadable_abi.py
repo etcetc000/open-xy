@@ -103,8 +103,8 @@ def export_calls(names):
         for statement in re.split(r'[;{}]', text):
             for name in here:
                 # A declaration: a type, then the name, or another name bound to it.
-                named = re.match(rf'\s*(?!return\b|else\b)(?:extern\s*"C"\s*)?[\w:]+(?:\s+[\w:]+)*[\s*&]+{name}\s*\([^()]*\)', statement)
-                if named or re.search(rf'__asm__\("_?{name}"\)', statement):
+                named = re.match(rf'\s*(?!return\b|else\b)(?:extern\s*"C"\s*)?[\w:]+(?:\s+[\w:]+)*[\s*&]+{name}\s*\([^()]*\)\s*(?:__asm__\s*\([^()]*\)\s*)?$', statement)
+                if named and '&&' not in statement or re.search(rf'__asm__\("_?{name}"\)', statement):
                     found[name].add(' '.join(tokens(statement)))
     return {name: sorted(declared) for name, declared in found.items()}
 

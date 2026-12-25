@@ -39,7 +39,8 @@ opxy::u32 sdk_drum_lock_note(opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u
 opxy::u32 sdk_drum_lock_publish(opxy::u32, opxy::u32, opxy::u32, opxy::i32*) __asm__("sdk_drum_lock_publish");
 /// @brief 1 when `engine` is a loadable machine's that is not active (startup.cpp.in).
 /// @param engine Engine number.
-/// @return 1 for such a machine, else 0.
+/// @return Nonzero for such a machine: 1 when it is missing, off or refused, 2 when it is only not
+/// loaded.
 int sdk_engine_waiting(opxy::u32 engine) __asm__("sdk_engine_waiting");
 }
 

@@ -104,6 +104,28 @@ int registerPage(u32 k)
                : sdk_register_screen(&slots[k].record, &screens[k]);
 }
 
+/// A placed synth's descriptor and display. The part page shows once the slot is active
+/// (activateGui), the generic one until then.
+/// @param k The slot.
+/// @param o Its placed file.
+void keepPage(u32 k, const Placed& o)
+{
+    desc_bytes[k] = o.end - o.at;
+    if (o.at) {
+        descs[k] = atAddress(o.at);
+    }
+    if (slots[k].made || o.display) {
+        return;
+    }
+    Display& v = displays[k];
+    v.record = nullptr;
+    v.reset = reinterpret_cast<DisplayReset>(static_cast<Address>(o.gui.entries[0]));
+    v.render = reinterpret_cast<DisplayRender>(static_cast<Address>(o.gui.entries[1]));
+    v.state = atAddress(o.state);
+    displayLayout(v, *o.record, o.renderer);
+    kept[k] = o.record;
+}
+
 // One slot on the GUI role: read and check its file, keep its descriptor, place its GUI
 // part when it can be drawn, register its page and then its record (as a built-in synth's
 // screen comes first), then its rows.
@@ -121,20 +143,7 @@ void guiSlot(u32 k)
     const u32 preparedReason = prepareSlot(k, o, ticks);
     gui_ticks += ticks;
     if (!preparedReason) {
-        if (o.at) {
-            descs[k] = atAddress(o.at);
-        }
-        desc_bytes[k] = o.end - o.at;
-        if (!s.made && !o.display) { // the part page once both roles agree (followAudio); the
-                                     // generic page until then
-            Display& v = displays[k];
-            kept[k] = o.record;
-            v.record = nullptr;
-            v.reset = reinterpret_cast<DisplayReset>(static_cast<Address>(o.gui.entries[0]));
-            v.render = reinterpret_cast<DisplayRender>(static_cast<Address>(o.gui.entries[1]));
-            v.state = atAddress(o.state);
-            displayLayout(v, *o.record, o.renderer);
-        }
+        keepPage(k, o);
     }
     screens[k] = {reinterpret_cast<char*>(&pages[k]), sizeof(Page),
                   static_cast<const char*>(vtableOf(k)), assetOf(k), &constructPage};
@@ -150,11 +159,7 @@ void guiSlot(u32 k)
     if (reason) {
         at = put(put(put(at, s.id), ": "), kMessages[reason & 31]);
     }
-    if (reason == kOverBudget) {
-        at = put(put(at, " heap="), kHeapNames[budget_over]);
-    } else {
-        at = put(putStages(at, o.fileBytes), " parameters=", o.parameters);
-    }
+    at = put(putStages(at, o.fileBytes), " parameters=", o.parameters);
     if (kept[k]) {
         at = put(hex(put(at, " display=part reason=ok"), " at=", o.gui.at), " heap=", s.heap);
         at = put(put(put(at, " part=", o.gui.end - o.gui.at), " imports=", o.gui.imports),
@@ -175,6 +180,7 @@ void guiSlot(u32 k)
     emit(put(put(at, " screen=", static_cast<u32>(page)),
              result < 0 ? " registered=-" : " registered=",
              result < 0 ? static_cast<u32>(-result) : result));
+    endStart(s);
 }
 // Again at a later screen initializer (stock clears and refills its records): the same
 // page and record, from what the first one read. A running machine on one of stock's pages has no
@@ -232,10 +238,7 @@ void guiLoadAll()
     sendResults(); // with no plan too: then the audio role keeps nothing
 }
 
-// The audio role's answer (or, without one, kGuiWait after the results), at the start of a
-// GUI frame, before any page draws: each slot it says is active is activated here: its part
-// page, if it has one, replaces the generic page; every other slot gives back its blocks
-// (nothing calls its part, and its descriptor is no longer read) and its page says why. The
+// The part page of an active slot, if it has one, replaces the generic page. The
 // page object is built anew where it is, so stock's page slot keeps pointing at it: destroyed,
 // constructed with ID 0 (with an ID, stock's constructor asserts on the occupied slot) and
 // given its page back, its identity (screens[k]) following.
@@ -278,14 +281,17 @@ bool showMachine(u32 k)
 /// What stock's popup says of the extensions that did not load, having no page to say it on: the
 /// one, or how many.
 char extension_note[32];
-/// Shows a notice on the screen for two seconds, naming the extensions that did not load.
-void noteExtensions()
+// Out of line: inlined into the frame call, the toolchain's GCC 8 can run out of address registers
+// (spill_failure).
+/// Shows that note for two seconds, when an extension was refused. Called once, at the first
+/// answer.
+__attribute__((noinline)) void noteExtensions()
 {
     contract::ExtensionNote note{extension_note, 0, 0};
     for (u32 k = 0; k < slot_count; ++k) {
         const Slot& s = slots[k];
-        if (s.pool == contract::Extensions && s.reason && s.reason != 25) {
-            note.add(s.id, kMessages[s.reason & 31], s.reason == contract::kConflict ? s.need : "");
+        if (const u32 reason = s.pool == contract::Extensions && why(s) != 25 ? why(s) : 0) {
+            note.add(s.id, kMessages[reason & 31], reason == contract::kConflict ? s.need : "");
         }
     }
     // For two seconds, as ProjectCompanion.cpp's notice.
@@ -293,5 +299,44 @@ void noteExtensions()
         stock<void(const char*, u32, u32, u32)>(OPXY_STOCK(8d549168))(extension_note, 1, 0,
                                                                       0x40000000u);
     }
+}
+/// A slot starts to run on the GUI role: how its page shows, or null.
+/// @param k The slot.
+/// @return The log's words for how a machine or an extension shows; null for a synth in parts.
+const char* activateGui(u32 k)
+{
+    Slot& s = slots[k];
+    const char* shown = nullptr;
+    s.active = true;
+    if (kPreload) {
+        loaded::bySlot[k] = s.machine;
+    }
+    // Preloading, the benchmark's loads take its blob into L2 on this role too (L2Loader.cpp
+    // sdkL2Add).
+    if (kPreload && s.l2) {
+        addL2(s);
+    }
+    if (kept[k]) {
+        showPart(k);
+    }
+    if (s.made) {
+        activateMachine(s);
+        if (s.pool == contract::Players) {
+            giveSavedStates(k);
+        }
+        shown = !s.made->register_screen ? " active display=stock"
+                : showMachine(k)         ? " active display=part"
+                                         : " active display=failed";
+    }
+    if (s.extension) {
+        sdkExtensionsActivate(s.number);
+        s.running = true;
+        heapHold(s.countedGui - s.counted); // its artwork's
+        if (s.extension->sites) {
+            switchSites();
+        }
+        shown = " active";
+    }
+    return shown;
 }
 } // namespace

@@ -9,6 +9,7 @@
 #include <SynthControls.cpp>
 // This fixture has no synthesis drum kits, Drumline page or other services.
 const opxy::platform::DrumMachine* sdk_drum_machine(opxy::u32) { return nullptr; }
+bool sdk_drum_kit_engine(opxy::u32) { return false; }
 bool sdk_drum_values(opxy::u32, opxy::u8*, opxy::u8*) { return false; }
 void sdk_drum_pad_values(opxy::u32, opxy::i32*) { std::abort(); }
 const void* sdk_drumline_get() { return nullptr; }

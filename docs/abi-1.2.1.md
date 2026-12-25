@@ -235,7 +235,7 @@ The heap starts at the first 64 KiB boundary after the module, so module and hea
 size into the stock heap setup. A build stops if the module would reach the stock bootloader
 at `0x88000000`. Samples always leave 21 MiB for the OS: its 20 MiB main heap and 1 MiB for
 the C library. The two buffers stock keeps for converting old projects (11 MiB) come from the
-heap when a project needs them. What the [startup loader](loadable.md#heap-budgets)'s synths hold is kept besides the
+heap when a project needs them. What the [loader](loadable.md#heap-budgets)'s synths hold is kept besides the
 21 MiB. Below the moved stock image, `800c0000` holds the addresses of the two conversion buffers and `800c1000` the
 loader's crash record.
 
@@ -1154,6 +1154,9 @@ the loaded project is in use: touching a track there (`8d587708` and the
 setters above) fails stock's assertion `data.cpp:985` at boot. The restore only
 records the holder; the next GUI tick marks the track.
 
+The patterns are still the old project's until stock swaps the loaded one in (`8d585cdc`), and with them the count at
+`840a0538` changes. Only then does the tick drop the controls kept for a pattern that holds no machine.
+
 A held aux track owns its input before stock's CV dispatch. The hook at
 `8c08fd30` covers 12 complete bytes after the unshifted key handler's prologue
 (`P2 = 50`, the parallel `R2 = R0; P1 = [P0]`, and `R7 = R0`). It consumes
@@ -1267,6 +1270,9 @@ its output writes alternating 32-bit left/right words.
 
 Requirements: flag 1, an engine ID of 34–255, and page 2 or 7. The engine never
 touches the sample cache or its lock.
+
+A nonzero byte at `840a052d` has the next GUI frame gather every track's samples again (`8d593594`). The loader sets it
+when a machine becomes active, as stock gathered none for an engine that wasn't there.
 
 Stock's sample predicate and note-region dispatcher also have explicit engine
 ID checks. One table, built at startup from the selected sample machines'
@@ -1502,6 +1508,24 @@ only `.json` files there, and only `patch.json` in a `.preset` folder.
 One difference: a preset inside another preset's `.preset` folder, as a folder or a
 `.json` file, is no longer found. The file browsers, factory presets, user presets and MTP do not use this walk;
 the files of a single preset (`8d4e3018`) are still listed in full.
+
+### Preset jobs
+
+Stock reads a preset on `bg_worker` and applies it (`8d4e35a8`) in the job's completion, on the events task. A job has
+its type (a vtable) at `+0`, a key at `+4` and its track at `+8`. Vtable entries: run at `+8`, cancel at `+0xc`,
+whether it has a completion at `+0x14`, completion at `+0x18`.
+
+| Type | Posted by | Run | The parsed preset | Applied when |
+|---|---|---|---|---|
+| `84039c44` | `8d4df688`: a track's engine is chosen, with that engine's default preset | `8d4dec40` | `+0x10` | its byte `+0xdcc` is set |
+| `84039c68` | `8d4df400`: a preset in a USB MIDI message | `8d4de7bc` | `+0x28` | always |
+| `84039c8c` | `8d4df490`: a preset file is chosen or auditioned | `8d4ddcec` | `+0x30` | its ticket `+0xc` is the track's newest (`84039bd8 + 4 track`) |
+
+All three read the preset with `8d4e556c(preset, track, json)`, which stores its engine's number at `+0x128`, then the rest
+with `8d4e4074` (called at `8d4e56e4`). The queue is at `08037d78`: 128 jobs, the index of the next one, that of the first
+free place. The running job is at `8403984c`. The worker skips a job when the next in the queue has the same key: `0` for the
+first two types, `-1` (never the same) for a file's. So only a file's jobs can queue up, and those with an old ticket return at once.
+Confirmed by disassembly.
 
 ## Stock voice allocation
 
@@ -1769,7 +1793,7 @@ nonzero count also has stock put back, after the buses (`8d518d36`, from
 block (`8d518ec4`).
 
 With a track stage, the record at `8d510bea` enters `sdk_track_call`
-(`track_call.s`). After loader agreement, a single word tells it which work
+(`track_call.s`). After each of the loader's wanted sets, a single word tells it which work
 can be skipped. With neither a mixer client nor a stage it jumps directly to
 the voice loop. Otherwise it saves RETS and R5–R7, reserves the loop's 12-byte
 argument area and calls the loop with the original R0–R2. A mixer client
@@ -2948,9 +2972,14 @@ object), which the drum services already call, and stock's drum predicate
 `8d5b79f0` on that engine (1 for engine 3 or 4, else 0). The drums service
 hooks the predicate's entry (`extensions_drum_classify`) to alias an SDK kit
 to 4 first. Both built-in and loaded kits mark their engine's low byte in
-`sdk_drum_possible` before publishing their rows. A zero byte skips the registry
-scan. A marked byte still requires an exact engine match and a ready kit, so a
-collision or removed row cannot turn another engine into a kit. `8d587708` indexes the project at `[0x840a0524]` by track
+`sdk_drum_possible` before publishing their rows (`DrumMark`, `DrumMachines.hpp`).
+A zero byte skips the registry scan. A built-in kit's mark still requires an exact
+engine match and a ready kit. A loadable kit's number is marked as a kit's for good
+when its slot registers, and answers 4 without a scan while the kit is off, refused
+or not loaded: stock asks this inside project load, and otherwise drops the pads'
+step locks. Its callbacks come only from its row, and the hooks of stock's pad
+editor `8d4d5f60` and track scramble `8d4d622c` leave the pads of a kit without one
+as they are. `8d587708` indexes the project at `[0x840a0524]` by track
 (stride `0x53f44`) and checks its indices only with stock's assert
 `8c042f2c`: the publication calls it for tracks 0..7 only, on the GUI, where
 stock calls it too; note callbacks read only the published byte, and any other

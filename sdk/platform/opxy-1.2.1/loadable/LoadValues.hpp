@@ -56,6 +56,8 @@
 #define OPXY_LOAD_PRELOAD false
 /// Development: the ID of a machine the GUI processor reports with a wrong CRC, or empty.
 #define OPXY_LOAD_DISAGREE ""
+/// Development: the type of the board message whose first one isn't sent, or 0.
+#define OPXY_LOAD_DROP 0
 // NOLINTBEGIN(bugprone-macro-parentheses) f is the name of a template.
 /// A pointer to each slot's instance of a function template.
 /// @param f The template, whose argument is the slot.

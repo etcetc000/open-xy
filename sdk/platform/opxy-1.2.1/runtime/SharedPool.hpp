@@ -35,6 +35,15 @@ extern PoolState sdk_pool_state __asm__("sdk_pool_state");
 /// @return Allocated storage, or null on failure.
 void* sdkPoolHMalloc(void* ms, opxy::u32 n) __asm__("sdk_pool_h_malloc");
 
+/// @brief A loaded mod's block (called with main heap lock held), counted in heapUsed and
+/// loadedUsed. It is cut from the high end of the largest free piece, away from the OS's blocks and
+/// samples, so that piece is whole again once the block is freed.
+/// @param ms Stock allocator state.
+/// @param n Requested size in bytes.
+/// @return Allocated storage, or null when the largest free piece has no room for it besides what
+/// the OS is still to have of its guarantee.
+void* sdkPoolLoadedMalloc(void* ms, opxy::u32 n) __asm__("sdk_pool_loaded_malloc");
+
 } // extern "C"
 
 namespace opxy {

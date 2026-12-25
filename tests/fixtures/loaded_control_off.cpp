@@ -1,13 +1,17 @@
 // The loader's track control rows and followAudio (LoadRows.hpp, LoadFollow.hpp, extracted by
 // tests/test_loadable.py) under the real project writer: the GUI role has accepted both
-// slots, then the audio role's answer turns the first one off, or never comes. A project
-// saved after that must not call the first slot's code, which has been given back.
+// slots, then the audio role's answer refuses the first one, or hasn't come yet. A project
+// saved after that has what both kept, without a call to code that has been given back. The refused one's part goes
+// back on the worker, and it can be loaded again.
 #include <initializer_list>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <MachineRecord.hpp>
+#include "host_heap.hpp"
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include <LoadWanted.hpp>
 #include <TrackControlProject.cpp>
 
 typedef opxy::u32 u32;
@@ -27,20 +31,26 @@ u32 write_file(const void* data, u32 size, u32 count, void* file) {
 }
 opxy::platform::Address opxy::platform::host_stock_address(Address address) {
     if (address == 0x8fed0780) return reinterpret_cast<Address>(&write_file);
+    if (const Address at = host_heap::at(address)) return at;
     std::abort();
 }
 
 // The loader's side, in a namespace of its own: both sides have a `kept`.
 namespace loader {
-namespace contract { const u32 kConflict = 29; }
+namespace contract { using namespace opxy::platform::contract; }
 const u32 kSlots = 2, kControlBytes = 52;
 #define OPXY_LOAD_EACH(f) {&f<0>, &f<1>}
 struct Extension { u32 sites; };
-struct Slot { u32 number, page, reason, l2; const char* id; void* machine; u32 taken, l2Entry; const opxy::platform::MachineRecord* made; void* own; const Extension* extension; const char* need; bool running; u32 counted, countedGui; };
+struct Slot { u32 number, page, reason, l2; const char* id; void* machine; u32 taken, l2Entry; const opxy::platform::MachineRecord* made; void* own; const Extension* extension; const char* need; bool active, running, placed, leaving; u32 refused, counted, countedGui; };
 struct Gui { Address entries[8]; };
 struct Placed { u32 display; Gui gui; Address controlState; u32 controlBytes; };
 struct Display { const void* record; };
-Slot slot_state[kSlots] = {{100, 200, 0, 0, "first", nullptr, 1}, {101, 201, 0, 0, "second", nullptr, 1}};
+Slot slotOf(u32 number, const char* id) {
+    Slot s = {};
+    s.number = number, s.page = number + 100, s.id = id, s.taken = 1, s.placed = true;
+    return s;
+}
+Slot slot_state[kSlots] = {slotOf(100, "first"), slotOf(101, "second")};
 Slot* slots = slot_state;
 namespace loaded { void* bySlot[kSlots]; }
 const u32 slot_count = kSlots, runtime_rows = kSlots;
@@ -72,32 +82,31 @@ void called(u32 k) {
 }
 template <u32 K> void part_reset(void*) { called(K); }
 template <u32 K> void part_control(void*, const opxy::control::Input*, opxy::control::Overlay*) { called(K); }
+void (*during_save)();  // what the GUI's main task does while the worker saves
 template <u32 K> u32 part_save(void*, unsigned char* data, u32) {
     called(K);
+    if (reinterpret_cast<Address>(data) % 4) std::puts("a save's buffer is not on a word"), std::exit(1);
+    if (during_save) during_save();
     data[0] = static_cast<unsigned char>('a' + K);
     return 1;
 }
 template <u32 K> void part_load(void*, const unsigned char*, u32) { called(K); }
 
 // What followAudio uses besides.
-const bool kPreload = false;
-const u32 kDisagree = 23, kGuiWait = 20;
+const u32 kDisagree = 23;
+bool audio_role, status_due;
+void forgetPage(u32) {}
 const char* const kMessages[32] = {};
-struct { u32 got; } assembly;
-unsigned char received[kSlots];
-u32 heard, sent_at, now;
-bool sent, answered, settled;
-
-
-u32 sdk_voice_ticks() { return now; }
-u32 addL2(Slot&) { return 0; }
+contract::Newest<kSlots> newest;
+contract::Wanted<kSlots> wants;
+u32 handled;
+bool answered;
+u32 sdk_voice_ticks() { return 0; }
 template <class T> u32 put(u32 at, T) { return at; }
 template <class T, class V> u32 put(u32 at, T, V) { return at; }
 void emit(u32) {}
-void showPart(u32) {}
-void activateMachine(Slot&) {}  // for the other kinds
-void giveSavedStates() {}      // for players
-void sdkExtensionsActivate(u32) {}
+const char* activateGui(u32 k) { slot_state[k].active = true; return nullptr; }
+void sendWants() {}
 bool extension_runs;
 bool sdkExtensionsRelease(u32) { return !extension_runs; }
 void noteExtensions() {}
@@ -105,7 +114,6 @@ void sdk_input_monitor_startup() {}
 void sdk_master_loaded() {}
 void heapHold(u32) {}
 void switchSites() {}
-bool showMachine(u32) { return true; }
 u32 heapUsed() { return 0; }
 void writeStatus() {}
 void save(bool) {}
@@ -113,12 +121,16 @@ void save(bool) {}
 extern "C" {
 const ControlMachine* sdk_control_machines = loader::runtime_control;
 u32 sdk_control_machine_count = 0;
+void (*sdk_control_stopping)(const ControlMachine&) = nullptr;
+void (*sdk_control_starting)(const ControlMachine&) = nullptr;
 static const opxy::platform::CompanionMachine no_companions[] = {{nullptr, nullptr, nullptr, false}};
 const opxy::platform::CompanionMachine* sdk_companion_machines = no_companions;
 u32 sdk_companion_reserved = 0;
 }
 namespace loader {
-static void hideRows(Slot&) {}  // no machine's rows here
+static void stopControl(u32);
+static void hideRows(Slot& s) { stopControl(static_cast<u32>(&s - slots)); }  // no other rows here
+static void freeRows(u32) {}
 #include "loaded_control.inc"
 
 template <u32 K> void add() {
@@ -137,8 +149,45 @@ template <u32 K> void add() {
 }
 }
 
-// loaded_control_off refused|silent: prints what the project keeps; extension: that one whose callbacks run keeps its
-// memory.
+// A slot that rests and is loaded again, as itself or as a whole machine: one row, in its place, that others may
+// keep a pointer to. While it rests it is not ready, and its callbacks reach nothing.
+static int again() {
+    using namespace loader;
+    const ControlMachine* const row = &sdk_control_machines[0];
+    static ControlMachine own = {};
+    own.id = row->id;
+    own.name = "part's";
+    own.saved_bytes = 1;
+    own.reset = [](u32) { called(0); };
+    own.control = [](u32, const opxy::control::Input*, opxy::control::Overlay*) { called(0); };
+    own.save = [](u8* data) -> u32 { called(0); data[0] = 'w'; return 1; };
+    own.load = [](const u8*, u32) { called(0); };
+    opxy::platform::MachineRecord record = {};
+    record.control = &own;
+    alignas(4) u8 data[4] = {};
+    for (u32 turn = 0; turn < 3; ++turn) {
+        hideRows(slots[0]);
+        slots[0].made = nullptr;
+        given_back[0] = true;
+        if (row->ready() == 1 || sdk_control_machine_count != kSlots) return 5;
+        row->reset(0);
+        row->control(0, nullptr, nullptr);
+        row->load(data, 1);
+        if (row->save(data)) return 6;
+        given_back[0] = false;
+        if (turn == 1) slots[0].made = &record, putControl(0, own);
+        else add<0>();
+        if (row->ready() != 1 || sdk_control_machine_count != kSlots || std::strcmp(row->name, "first")) return 7;
+        row->reset(0);
+        row->control(0, nullptr, nullptr);
+        row->load(data, 1);
+        if (row->save(data) != 1 || data[0] != (turn == 1 ? 'w' : 'a')) return 8;
+    }
+    return 0;
+}
+
+// loaded_control_off refused|silent|again: prints what the project keeps; saving: one stopped during a save; extension: that one whose callbacks run
+// keeps its memory.
 int main(int argc, char** argv) {
     using namespace loader;
     if (argc != 2) return 2;
@@ -153,21 +202,36 @@ int main(int argc, char** argv) {
         return 0;
     }
     LoadedControl controls[kSlots] = {};
+    if (!std::strcmp(argv[1], "saving")) {
+        loaded_controls = controls;
+        add<0>();
+        during_save = [] { during_save = nullptr; stopControl(0); };
+        alignas(4) u8 data[4] = {};
+        const u32 bytes = controlSaveFor(0, data);  // the copy it began with is whole
+        std::printf("%u%c%u", bytes, data[0], controlSaveFor(0, data));
+        return 0;
+    }
     loaded_controls = controls;
     add<0>();
     add<1>();
-    sent = true;
+    forget_kept();  // the project open meanwhile
+    if (!std::strcmp(argv[1], "again")) return again();
+    for (u32 k = 0; k < kSlots; ++k) wants.want(k, true);
+    wants.due(0);
     if (!std::strcmp(argv[1], "refused")) {
-        received[0] = 17;
-        assembly.got = kSlots;
-        heard = 1;
-    } else {
-        now = kGuiWait;
+        unsigned char m[contract::kBoardBytes];
+        const unsigned char states[kSlots] = {17, contract::kActive};
+        if (!newest.take(m, contract::numbered(m, 2, states, kSlots, wants.number))) return 9;
     }
+    const bool silent = !newest.heard;
     followAudio();
-    if (!answered) return 3;
+    if (answered == silent || slots[1].active == silent || slots[0].active || !wants.wanted[0]) return 3;
+    if (!silent) {
+        if (slots[0].refused != 17 || slots[0].reason || !slots[0].leaving) return 10;
+        giveBack(slots[0]);  // as the worker does
+    }
     sdk_control_kept_write(stdout);
-    // A new project gives each machine nothing back.
+    // A new project gives each machine nothing back, and holds nothing.
     forget_kept();
-    return 0;
+    return host_heap::blocks ? 4 : 0;
 }

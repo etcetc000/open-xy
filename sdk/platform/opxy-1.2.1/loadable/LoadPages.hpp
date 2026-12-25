@@ -25,13 +25,6 @@ namespace {
 // ----
 using opxy::screen::Leaf;
 using opxy::screen::PathNode;
-/// The reason a slot's page shows: the GUI role's own, or the audio role's answer.
-/// @param k The slot.
-/// @return The reason, or 0.
-u32 reasonOf(u32 k)
-{
-    return slots[k].reason;
-}
 /// Show text in one of the generic page's lines, if it changed.
 /// @param i The line, by kTexts.
 /// @param text The text, cut to 39 characters.
@@ -105,16 +98,17 @@ struct GenericPage {
         if (k < slot_count) {
             const Slot& s = slots[k];
             show(0, s.name);
-            const u32 reason = reasonOf(k);
+            const u32 reason = why(s); // the GUI role's own, or the audio role's answer
             char line[40];
             u32 n = 0;
-            if (reason) {
-                for (u32 i = 0; s.id[i] && i < contract::kIdBytes; ++i) {
-                    line[n++] = s.id[i];
+            if (reason || !s.active) {
+                for (const char* c = reason ? s.id : s.name; *c && n < 15; ++c) {
+                    line[n++] = *c;
                 }
                 line[n++] = ':';
                 line[n++] = ' ';
-                for (const char* c = kMessages[reason & 31]; *c && n < 39; ++c) {
+                for (const char* c = reason ? kMessages[reason & 31] : "loading"; *c && n < 39;
+                     ++c) {
                     line[n++] = *c;
                 }
             }
@@ -187,8 +181,16 @@ struct Display {
 };
 /// One renderer for each slot, in the slot block.
 Display* displays;
-/// For each slot its placed GUI part's record, or null: showPart puts it in displays.
-const DisplayRecord** kept; // each placed GUI part's record (followAudio)
+/// For each slot its placed GUI part's record, or null: activateGui puts it in displays.
+const DisplayRecord** kept; // each placed GUI part's record (activateGui)
+/// Forget a slot's descriptor and display record before its memory is given back (GUI role).
+/// @param k The slot.
+void forgetPage(u32 k)
+{
+    descs[k] = nullptr;
+    kept[k] = nullptr;
+    opxy::platform::barrier();
+}
 /// The input handed to a part's render call, filled anew each frame; one page shows at a time.
 opxy::draw::Input display_input;
 
@@ -246,7 +248,8 @@ bool slotsTake(u32 count, u32 left, u32 machines, u32 players)
             loaded_controls = carve<LoadedControl>(at, count);
         }
         u8* const tables =
-            carve<u8>(at, static_cast<Address>(rows) * kRowBytes + sizeof(CompanionMachine));
+            carve<u8>(at, static_cast<Address>(rows) * kRowBytes + sizeof(CompanionMachine) +
+                              static_cast<Address>(kSynthTables) * (rows + 8));
         u8* const moreTables = carve<u8>(at, machineTableBytes(machines));
         if (!audio_role) {
             shift_rows = carve<SynthShift>(at, count);

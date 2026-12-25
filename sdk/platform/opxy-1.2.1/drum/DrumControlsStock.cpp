@@ -122,6 +122,10 @@ const SynthControls* own_controls(u32 id) {
         if (sdk_synth_controls[i].engine() == id && !sdk_synth_controls[i].effect) return &sdk_synth_controls[i];
     return nullptr;
 }
+/// @brief Whether an engine draws its own screen (own_controls), loaded or not.
+/// @param id Identifier used to resolve the registered entry.
+/// @return Whether its words are its controls, as a synth's.
+bool owns_controls(u32 id) { return own_controls(id) || (id < 256 && sdk_drum_possible[id] & kSampleOwn); }
 /// Engine that supplied the copied pad.
 u32 clipboard_engine = kNoEngine;
 // These are separate role-local objects. The stock note packet transports the
@@ -537,7 +541,7 @@ u32 sdk_sample_key(u32 track, u32 key) {
     if (track >= kTracks) return kNotOwned;
     const u32 engine = track_engine(track);
     if (sample_page(engine) == 2) return 0;
-    if (sample_page(engine) != 7 && !sdk_drum_machine(engine)) return kNotOwned;
+    if (sample_page(engine) != 7 && !sdk_drum_kit_engine(engine)) return kNotOwned;
     const i32 octave = stock<i32(u32)>(OPXY_STOCK(8d58f65c))(track);
     sdk_publish_octave(track, octave);
     return stock<u32(u32, i32)>(OPXY_STOCK(8d5b8688))(key, octave) + 53;
@@ -551,7 +555,7 @@ u32 sdk_sample_key(u32 track, u32 key) {
 /// @param id Identifier used to resolve the registered entry.
 /// @return Stock pitch handling mode for the selected sample engine.
 u32 sdk_sample_live_pitch_kind(u32 id) {
-    if (sdk_drum_machine(id)) return 0;
+    if (sdk_drum_kit_engine(id)) return 0;
     if (drum_controls(id)) return 1;
     return stock<u32(u32)>(OPXY_STOCK(8d5b79f0))(id);
 }
@@ -572,7 +576,7 @@ u32 sdk_sample_press_engine_owned(u32 track, u32 button) {
     // other press takes the path below, as before SDK 1.10.
     if (button >= 4 && button < 8 && shift_held() && sdk_drum_shift_press(track, button - 4)) return id;
     // An own screen's press switches its controls' page (SynthControls.cpp), never stock's mode.
-    if (own_controls(id)) return id;
+    if (owns_controls(id)) return id;
     if (!pad_settings(id)) return sdk_sample_alias(id);
     const bool shifted = shift_held();
     if (drum_controls(id) && (shifted ? button == 5 || button == 6 : button == 4 || button == 7)) {
@@ -751,7 +755,7 @@ u32 sdk_sample_page_shift() {
 /// @return Layout identifier for this selection.
 u32 sdk_sample_param_engine(u32 track) {
     const u32 id = track_engine(track);
-    return own_controls(id) ? 0 : id;
+    return owns_controls(id) ? 0 : id;
 }
 
 /// @brief 8d5214b0: whether the compositor paints page this frame, stock's answer (8d51fc78: the selected
@@ -775,7 +779,7 @@ u32 sdk_screen_visible(u32 page) {
 /// @param id Identifier used to resolve the registered entry.
 /// @return The encoded result `own_controls(id) ? 0 : stock<u32(u32)>(0x8d5b79c0)(id)`.
 u32 sdk_sample_neutral_engine(u32 id) {
-    return own_controls(id) ? 0 : stock<u32(u32)>(OPXY_STOCK(8d5b79c0))(id);
+    return owns_controls(id) ? 0 : stock<u32(u32)>(OPXY_STOCK(8d5b79c0))(id);
 }
 
 // 8c094710: stock's edit-multiple controller already iterates its selection

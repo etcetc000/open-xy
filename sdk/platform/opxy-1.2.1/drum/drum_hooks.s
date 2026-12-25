@@ -33,9 +33,9 @@
 .global extensions_drum_classify
 .type extensions_drum_classify, STT_FUNC
 extensions_drum_classify:
-    /* No registered kit can need an alias. The next stock instruction replaces CC. */
+    /* With no kit marked, no engine can need an alias. The next stock instruction replaces CC. */
     [--SP] = P0;
-    P0.H = sdk_drum_machine_count; P0.L = sdk_drum_machine_count;
+    P0.H = sdk_drum_mark_count; P0.L = sdk_drum_mark_count;
     P0 = [P0];
     CC = P0 == 0;
     P0 = [SP++];

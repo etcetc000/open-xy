@@ -22,6 +22,8 @@ namespace {
 /// The largest file read (the standard's limit).
 /// 4 MiB.
 const u32 kFileLimit = 4u << 20;
+/// The reason for a file that is no longer the one the start read.
+const u32 kChanged = 31; // the file isn't the one the start read
 /// Check a whole file's sections and place what this processor runs of it.
 /// @param s The slot.
 /// @param f The file's copy, with room for kTokens tokens after it.
@@ -163,7 +165,7 @@ u32 place(Slot& s, File* file, Placed& o)
     if (size < kHead || size % 4 || size > kFileLimit) {
         return 3;
     }
-    o.fileBytes = size;
+    o.fileBytes = s.fileBytes = size;
     // The file, then room for the manifest's values (contract::Token, word-aligned after the file).
     unsigned char* const f =
         static_cast<unsigned char*>(heapTake(size + contract::kTokens * sizeof(contract::Token)));
@@ -197,26 +199,29 @@ bool overlap(u32 a, u32 n, u32 b, u32 m)
 {
     return n && m && a < b + m && b < a + n;
 }
-/// Counts one mod against both budgets; false once either has been passed.
-/// @param s The slot, which keeps what it counts.
-/// @param counted Its bytes of the audio processor's budget.
-/// @param countedGui Its bytes of the GUI processor's.
-/// @return Whether it fits.
-bool budgetTake(Slot& s, u32 counted, u32 countedGui)
+/// Whether this processor's budget has room for the slot beside what is loaded. In standard memory
+/// that room holds the file too while it is read. The start gives each machine's part back before
+/// the next, so only an extension's counts.
+/// @param s The slot.
+/// @return Whether it may be loaded.
+bool inBudget(const Slot& s)
 {
-    if (!budget_over) {
-        budget_over = counted > heapBudget() - budget_used  ? kAudioHeap
-                      : countedGui > guiBudget() - gui_used ? kGuiHeap
-                                                            : 0;
-    }
-    if (budget_over) {
-        return false;
-    }
-    budget_used += counted;
-    gui_used += countedGui;
+    const u32 budget = audio_role ? heapBudget() : guiBudget();
+    const u32 held = countedNow(!audio_role);
+    return held + (audio_role ? s.counted : s.countedGui) + (fullMemory() ? 0 : s.fileBytes) <=
+           budget;
+}
+/// What the slot counts against each processor's budget, known from here on.
+/// @param s The slot.
+/// @param counted Bytes on the audio processor.
+/// @param countedGui Bytes on the GUI processor.
+/// @return False when it doesn't fit beside what is loaded now. At a start only an extension is
+/// asked.
+bool counts(Slot& s, u32 counted, u32 countedGui)
+{
     s.counted = counted;
     s.countedGui = countedGui;
-    return true;
+    return (s.pool != contract::Extensions && !s.registered) || inBudget(s);
 }
 /// Where the file's CONT holds the artwork at `path`, or (null) its first, for sdkLoaderSvg.
 /// @param s The slot, given the artwork's offset, size and CRC-32.
@@ -277,7 +282,7 @@ u32 placeMachine(Slot& s, unsigned char* f, u32 size, const unsigned char* const
     if (s.pool == contract::Extensions && findArtwork(s, f, size, nullptr)) {
         artwork = svgBytes(f + s.artAt, s.artBytes, texts);
     }
-    if (!budgetTake(s, counted, counted + artwork)) {
+    if (!counts(s, counted, counted + artwork)) {
         return kOverBudget;
     }
     if (const u32 reason =
@@ -353,6 +358,9 @@ u32 placeFile(Slot& s, unsigned char* f, u32 size, Placed& o)
         return 4;
     }
     stageEnd(StageCheck);
+    if (s.registered && crc != s.crc) {
+        return kChanged; // both processors run the file they compared
+    }
     s.crc = crc;
     if (get16(f + 4) < kStandardMin || get16(f + 4) > kStandardMax) {
         return 5;
@@ -491,9 +499,9 @@ u32 placeFile(Slot& s, unsigned char* f, u32 size, Placed& o)
         blockAlign[b][blocks[b]] = a;
         purposes[b][blocks[b]++] = purpose;
     }
-    // The budgets, on both roles alike: what the audio part takes on the audio role, and what the
+    // The budgets, known to both roles: what the audio part takes on the audio role, and what the
     // page takes on the GUI role: the descriptor, the GUI part and its blocks, its renderer and
-    // frame, and its artwork as stock keeps it.
+    // frame.
     u32 counted = audioHead.image + audioHead.bss + loaded::blockBytes(o.shape) +
                   loaded::blockAlign(o.shape) - 1;
     for (u32 k = 0; k < blocks[0]; ++k) {
@@ -513,7 +521,7 @@ u32 placeFile(Slot& s, unsigned char* f, u32 size, Placed& o)
     if (!displayRecord(d, bytes[kDesc], shown)) {
         countedGui += rendererBytes(*shown) + shown->frame;
     }
-    if (!budgetTake(s, counted, countedGui)) {
+    if (!counts(s, counted, countedGui)) {
         return kOverBudget;
     }
     // AUDP: the audio part, placed now on the audio role (and, preloading, on the GUI role

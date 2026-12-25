@@ -317,7 +317,7 @@ A synth built with `--loadable` (a machine file, [loadable.md](loadable.md)) is
 measured only in a build with `--loadable-preload`. Stock's diagnostic runs on
 the GUI role, which then places every enabled file's audio part in its heap, in
 bytewise ID order at its screen initializer, as the audio role does for
-playback ([loading](loadable.md#loading-at-start)), and, with `l2_loader`, adds its
+playback ([loading](loadable.md#loading)), and, with `l2_loader`, adds its
 L2 blob. After every built-in machine's runs, the runtime hands the benchmark each
 loaded synth's ID, engine number, factory and activation status in bytewise ID order.
 This includes whole synths and synths with separate parts. Loaded effects, kits, sample

@@ -201,6 +201,7 @@ u32 masks(u32 at, const char* label, const u32* words)
 /// (sdkLoaderProject).
 u32 project_uses[kMaskWords]; // the slots the last project loaded uses (sdkLoaderProject)
 /// One finished line into the RAM log; past the end, one "full" line and nothing more.
+/// On the GUI processor two tasks write lines, so the worker's are written with interrupts masked.
 /// @param at Where the line ends.
 void emit(u32 at)
 {
@@ -225,19 +226,17 @@ void emit(u32 at)
 /// @param path The file.
 void save(bool now, const char* path = kLog)
 {
-    if (log_off || saved == used) {
-        return;
-    }
     const u32 t = sdk_voice_ticks();
-    if (!now && t - last_save < kSaveTicks) {
+    const u32 bytes = used;
+    if (log_off || saved == bytes || (!now && t - last_save < kSaveTicks)) {
         return;
     }
-    if (!writeWhole(path, text, used)) {
+    last_save = t;
+    if (!writeWhole(path, text, bytes)) {
         log_off = true;
         return;
     }
-    saved = used;
-    last_save = t;
+    saved = bytes;
 }
 /// A temporary block from stock's application heap (LoadHeap.hpp).
 /// @param bytes Its size.
