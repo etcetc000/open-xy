@@ -75,7 +75,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Aux tracks | 13 | Lets a track control machine take over aux track 12 (CV): its chooser on Shift + M1 (the effect list on the sends), its presets on Shift + track key, its page on M1, its parameter names on the LFO's destinations, its own LFO whichever track is selected, and CV and gate kept silent; four MTP allowlist edits show the user's aux presets |
 | Aux Shift menu | 1 shared | Reuses the existing Shift + M1 dispatch for aux machine choices and the optional input-monitoring preference |
 | Automatic input envelope | 1 optional | Fades only live-input scratch before dry/FX additions, preserving manual monitoring and stock protection |
-| Preset scan | 1 | Hides factory presets whose engine the build does not install ([presets](#presets)) |
+| Preset scan | 2 | Hides factory presets whose engine the build does not install; finds packs and their presets without listing every sample ([presets](#presets)) |
 | Startup label | 1 | Shows `OPEN <version>-1.2.1` at boot, `<version>` from [`VERSION`](../VERSION), through the stock startup text renderer |
 | Device identity | 1, and the global parameter receiver call | Reads the [device identity](api.md#device-identity) on the GUI processor and sends it to the audio processor ([device identity](#device-identity)); linked only with a machine declaring `"deviceIdentity": 1` |
 | Extension events | 8 | Observes live input, stock transport and queued controls for extensions, lets a Record double-tap owner edit notes through stock editing and undo, and lets an extension add [USB host drivers](#usb-host-drivers) while the host stack starts; linked when an extension is selected or a track-control machine subscribes to input notes |
@@ -1452,6 +1452,24 @@ preset of a machine a later build left out, is then not listed; its file stays
 on the device. Until stock's engine name map exists, every name counts as
 installed. User presets stay listed: stock deletes a user folder that lists no
 presets, so hiding them could delete them.
+
+Sound packs (`content/dlc/<id>`) go through stock's folder walk `8c042934`, which
+lists a folder, hands its folders and files to a callback, and walks each of those
+folders. Stock walks all of `content/dlc` for the names of the packs, on both
+processors for the sample browser's shortcuts (callback `8d5b92c6`) and once in the
+preset scan (`8d4e97a0`), then each pack's `presets` folder (`8d4ea9fc`). It keeps
+only `.json` files there, and only `patch.json` in a `.preset` folder.
+`sdk_walk_folder` takes over the walk's call of itself at `8c042a78`:
+
+| Callback | A folder in the listed one |
+|---|---|
+| Pack names (`8d5b92c6`, `8d4e97a0`) | Not entered |
+| A pack's presets (`8d4ea9fc`), `.preset` folder | Not listed: `patch.json` is looked up by name, and a folder without one is left out, as in stock |
+| Anything else | Stock |
+
+One difference: a preset inside another preset's `.preset` folder, as a folder or a
+`.json` file, is no longer found. The file browsers, factory presets, user presets and MTP do not use this walk;
+the files of a single preset (`8d4e3018`) are still listed in full.
 
 ## Stock voice allocation
 

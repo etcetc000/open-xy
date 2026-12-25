@@ -176,8 +176,11 @@ inline void advance(Clock& c, u32 t, u32 period) {
     c.fraction = 0;
 }
 
-// The task woke from the semaphore at `t`. One that waited woke at a boundary: count it (the grid's boundary
-// within half a period of `t`) and anchor the next one period after `t`. The first anchors without judging.
+// The task woke from the semaphore at `t`. One that waited woke at a boundary, or a little after it when something had
+// interrupts masked: count it (the grid's boundary within half a period of `t`). The earliest wakes set the grid: an
+// early one anchors the next boundary one period after `t`, a late one moves it by period / 4096 at most, for clocks
+// that drift apart. Anchored at every wake, a late one made the next block, handed over just after its boundary, look
+// like a glitch. The first anchors without judging.
 /// @brief The task woke from the semaphore at t.
 /// @param c Live clock used by audio deadline monitoring.
 /// @param k Live counters used by audio deadline monitoring.
@@ -188,6 +191,8 @@ inline void wake(Clock& c, Counters& k, u32 t, bool waited, u32 period) {
     if (!waited) { ++k.behind; return; }
     if (c.anchored) {
         advance(c, t + (period >> 9), period);
+        const u32 held = t - (c.next - (period >> 8)), drift = period >> 20;
+        if (reached(held, drift)) { c.next += drift; return; }
     } else {
         c.anchored = 1;
         c.since = 1;   // the hand-over before is taken as on time

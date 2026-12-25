@@ -54,7 +54,8 @@ DOMAINS = {
     ),
     'project': (
         'Checkpoint.cpp', 'Checkpoint.hpp', 'CheckpointControl.cpp', 'CheckpointControl.hpp',
-        'FileDelete.hpp', 'Presets.cpp', 'ProjectCompanion.cpp', 'ProjectCompanion.hpp', 'ProjectFiles.hpp',
+        'FileDelete.hpp', 'folder_hooks.s', 'Presets.cpp', 'ProjectCompanion.cpp', 'ProjectCompanion.hpp',
+        'ProjectFiles.hpp',
     ),
     'runtime': (
         'AudioRelief.cpp', 'AudioRelief.hpp', 'Barrier.hpp', 'DeviceIdentity.cpp', 'device_identity_hooks.s',
