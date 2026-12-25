@@ -332,24 +332,30 @@ typedef int (*Render)(void*, opxy::i32*, const opxy::i32*);
 namespace opxy { const u32 block_frames = 64; }
 namespace opxy { namespace platform { struct { const void* pointer() const { return nullptr; } } kVoiceDefaultMethod; } }
 namespace loaded { struct Machine {}; void* factory(Machine&, u32) { return nullptr; } }
-struct Slot { loaded::Machine* active; bool running, effect; Factory ownFactory; };
-Slot slots[1];
+struct Slot { loaded::Machine* active; bool running, effect, kit; Factory ownFactory; };
+Slot slots[2] = {{}, {nullptr, false, false, true, nullptr}};
 void* waitingEffect(u32, u32 storage) { return reinterpret_cast<void*>(static_cast<__UINTPTR_TYPE__>(storage)); }
-const u32 slot_count = 1;
+const u32 slot_count = 2;
 #include "section.cpp"
+bool isKit(const Slot& s) { return s.kit; }
 u32 asked[2];
 void* own(u32 index, u32 track) { asked[0] = index; asked[1] = track; return asked; }
 int main() {
-    void* const voice = factoryOf(0, 5, 3);
-    opxy::i32 block[65];
-    for (opxy::i32& sample : block) sample = 7;
-    reinterpret_cast<Render>(const_cast<void*>((*static_cast<const void* const* const*>(voice))[2]))(voice, block, nullptr);
-    std::printf("%d %d %d\n", block[0], block[63], block[64]);
+    typedef int (*DrumRender)(void*, opxy::i32*, const void*, const void*);
+    for (u32 k = 0; k < 2; ++k) {
+        void* const voice = factoryOf(k, 5, 3);
+        const void* const* const methods = *static_cast<const void* const* const*>(voice);
+        opxy::i32 block[65];
+        for (opxy::i32& sample : block) sample = 7;
+        if (k) reinterpret_cast<DrumRender>(const_cast<void*>(methods[3]))(voice, block, nullptr, nullptr);
+        else reinterpret_cast<Render>(const_cast<void*>(methods[2]))(voice, block, nullptr);
+        std::printf("%d %d %d %d\n", block[0], block[63], block[64], methods[2] == methods[3]);
+    }
     slots[0].effect = true;  // it is asked with a send's storage
     std::printf("%d\n", factoryOf(0, 480, 0) == waitingEffect(0, 480));
-    slots[0].running = true;
-    slots[0].ownFactory = &own;
-    const bool given = factoryOf(0, 5, 3) == asked;
+    slots[1].running = true;
+    slots[1].ownFactory = &own;
+    const bool given = factoryOf(1, 5, 3) == asked;
     std::printf("%d %u %u\n", given, asked[0], asked[1]);
 }
 '''
@@ -464,10 +470,10 @@ class RuntimeMachines(unittest.TestCase):
         # A start with synths alone leaves the tables only machines add to as startup built them.
         self.assertEqual(run().splitlines()[3:], ['sdk_drum_kits 1 1 0', 'sdk_track_stages 1 1 0', 'sdk_players 1 1 0'])
 
-    def test_a_slot_is_silent_then_gives_the_parts_voices(self):
+    def test_a_kit_slot_is_silent_to_both_renderers_then_gives_the_parts_voices(self):
         # The part's factory gets the note's track too: kits and sample engines keep it.
         run = self.program('silent voices', VOICES_HARNESS)
-        self.assertEqual(run().splitlines(), ['0 0 7', '1', '1 5 3'])
+        self.assertEqual(run().splitlines(), ['0 0 7 0', '0 0 7 1', '1', '1 5 3'])
 
     def test_entries_join_the_list_they_belong_to(self):
         run = self.program('catalog splice', SPLICE_HARNESS)

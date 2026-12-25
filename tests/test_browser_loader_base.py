@@ -304,13 +304,13 @@ class BrowserLoaderBaseParity(KitExport, unittest.TestCase):
         }), encoding='utf-8')
         return ext
 
-    def make_two_synth_packages(self):
-        """Package two disjoint standalone .xymod synths for invariance and validation checks."""
+    def make_packages(self):
+        """Package a synth, and another with a drum kit, for invariance and validation checks."""
         from machine_fixtures import fixture
-        synth_a, synth_b = fixture('probesynth'), fixture('probesources')
+        synth, *others = fixture('probesynth'), fixture('probesources'), fixture('probekit16')
         out = self.work() / 'packages'
-        native.package_machines(out, toolchain() / 'bin', toolchain(), [synth_a, synth_b])
-        return out, [synth_a.id], [synth_b.id]
+        native.package_machines(out, toolchain() / 'bin', toolchain(), [synth, *others])
+        return out, [synth.id], sorted(m.id for m in others)
 
     def test_empty_and_mixed_loader_bases_match_native_byte_for_byte_and_stay_synth_invariant(self):
         # 1. Empty loader base (0 built-ins, no L2): native vs browser os.ldr exact byte parity.
@@ -347,7 +347,7 @@ class BrowserLoaderBaseParity(KitExport, unittest.TestCase):
 
         # 2 & 3. Mixed non-synth loader base WITH and WITHOUT L2 extension + standalone .xymod packages.
         l2_ext = self.make_l2_extension()
-        pkgs_dir, sel_a, sel_b = self.make_two_synth_packages()
+        pkgs_dir, sel_a, sel_b = self.make_packages()
         non_synths = (FIXTURES / 'probefx', FIXTURES / 'probekit21', FIXTURES / 'probepads')
         kit_mixed = self.export_loader(*non_synths, extensions=[l2_ext], packages_dir=pkgs_dir)
         # Loader+packages builder allows same-origin fetch('packages/<id>.xymod').
@@ -362,7 +362,7 @@ class BrowserLoaderBaseParity(KitExport, unittest.TestCase):
                 self.assertFalse((built / 'candidate/content/display/xymod.svg').exists())
                 report = json.loads((built / 'analysis/compile-report.json').read_text(encoding='utf-8'))['loadable']
 
-                # 0 synths vs two disjoint synth selections -> byte-identical os.ldr!
+                # No packages vs two disjoint selections of them -> byte-identical os.ldr!
                 info0, mod0, ldr0 = self.run_browser(
                     kit_mixed, ids, layout_file=built / 'layout.json', extensions=ext_ids,
                     loadable_ids=[], packages_dir=kit_mixed / 'packages', check_rejections=not with_l2, memory=memory)
