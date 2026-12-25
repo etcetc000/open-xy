@@ -57,6 +57,10 @@ int sdkLoaderOwned(u32 page) __asm__("sdk_loader_owned");
 /// @param name The type, a stock string.
 /// @return 1 for an enabled engine of this start's plan, loaded or not, else 0.
 int sdkLoaderInstalled(const void* name) __asm__("sdk_loader_installed");
+/// Whether an engine number is that of a slot that isn't active.
+/// @param engine The engine number.
+/// @return 1 when a slot has this number and its machine isn't active, else 0.
+int sdkLoaderWaiting(u32 engine) __asm__("sdk_loader_waiting");
 /// The clock all of the loader's times use: 2^17 cycles a tick, about 0.328 ms.
 /// @return Ticks since boot; it wraps.
 u32 sdk_voice_ticks() __asm__("sdk_voice_ticks");

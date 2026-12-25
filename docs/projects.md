@@ -182,7 +182,8 @@ most 24 KiB before base64.
 The project itself holds which step carries which handle, in lock word 37. When
 the firmware loads a project whose companion matches it and holds a valid
 version 1 section, every handle the section does not give values for is cleared
-from it. Without one (no companion, a mismatched one, a newer version, or a pool
+from it. A save keeps the values of every handle that a pattern on such a client
+holds, or on a [loadable machine](loadable.md) that is not active. Without one (no companion, a mismatched one, a newer version, or a pool
 that is not valid base64 or whose blocks break these rules) the handles stay as
 saved and play nothing; the rest of the companion still applies. The section is
 sized before `open-xy.control`, which gets the room it leaves.

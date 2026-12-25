@@ -165,6 +165,19 @@ int sdkLoaderOwned(u32 page)
     }
     return 0;
 }
+/// 1 when a slot has this engine number and no machine active there: not agreed yet, missing, off
+/// or refused. What a project keeps for it is still its machine's (startup.cpp.in
+/// sdk_engine_waiting).
+// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
+int sdkLoaderWaiting(u32 engine)
+{
+    for (u32 k = 0; k < slot_count; ++k) {
+        if (slots[k].pool == contract::PoolEngines && slots[k].number == engine) {
+            return slots[k].reason || !(audio_role ? decided : answered);
+        }
+    }
+    return 0;
+}
 /// The preset check (startup.cpp.in sdk_engine_installed): 1 for the name of every enabled
 /// mod the start plans to load, loaded or not. Stock's preset scan runs at boot before the GUI
 /// role's screen initializer registers anything, so the answer comes from the plan alone (read here

@@ -509,6 +509,7 @@ class Glue(unittest.TestCase):
                       'stock_catalog_insert(catalog, name, id) : 0;\n    return stock_catalog_insert', text)
         self.assertIn('    if (sdk_loader_owned(page)) return 1;\n    return 0;', text)
         self.assertIn('    if (sdk_loader_installed(name)) return 1;\n    return 0;', text)
+        self.assertIn('    if (sdk_loader_waiting(engine)) return 1;\n    return 0;', text)
         self.assertIn('    sdk_machine_tables();\n    if (stock_gui_role()) sdk_loader_event(2);\n', text)
         self.assertIn('void sdk_project_locks_frame() { sdk_loader_frame();', text)
         self.assertIn('void sdk_project_locks_loaded(void* a0, u32 a1) { sdk_loader_project(a0);', text)
