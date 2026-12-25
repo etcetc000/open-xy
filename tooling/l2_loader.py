@@ -752,8 +752,8 @@ def finalize(plan, proven, link, capacity, table_cap=TABLE_CAP):
     return record, None
 
 
-def plans(program, machines):
-    """Every served machine's plan, or why it has none: ({owner: plan}, [left])."""
+def plans(program, machines, *, stage=None):
+    """Return ({owner: plan}, refusals). A single-machine package can request a stage root."""
     roots, where = l2_hot.entries(program, machines)
     found, left = {}, []
     for m in machines:
@@ -763,6 +763,12 @@ def plans(program, machines):
         if not nodes:
             left.append(dict(owner=m.id, reason='no audio entry found'))
             continue
+        if stage:
+            node = program.resolve(where[m.id][0], stage)
+            if not node or node[0] != 'F' or program.problem(node):
+                left.append(dict(owner=m.id, reason='no copyable track stage'))
+                continue
+            nodes.add(node)
         hot, out = l2_hot.hot_set(program, nodes)
         reason = l2_hot.judge(program, m.id, hot, out)
         plan_, reason = (None, reason) if reason else machine_plan(program, m, hot, where[m.id])
@@ -786,10 +792,9 @@ def loop_calls(program, machines):
     return out
 
 
-def _package_calls(plan, blob, link, code, compiled):
+def _package_calls(plan, blob, link, code, compiled, runs):
     """Point proven long calls at the same blob's code, using ordinary L2 address records."""
     from .loadable.container import L2PL_LIMITS
-    runs = [(a, a + n, o) for a, n, o in blob['segments'] if o < blob['code_bytes']]
     addresses = blob['addresses']
     for obj, section in plan['code']:
         if obj not in compiled:
@@ -812,14 +817,23 @@ def _package_calls(plan, blob, link, code, compiled):
             addresses.extend(((blob_offset(runs, site), 1, dest), (blob_offset(runs, low + 2), 0, dest)))
 
 
-def finalize_package(plan, proven, link, code, compiled):
-    """Prefer a portable blob and try a wide arena only if necessary."""
+def finalize_package(plan, proven, link, code, compiled, stage=None):
+    """Add a stage only when both entries fit the portable arena. Otherwise the
+    caller retries the original voice plan, which may use the wide arena."""
     blob, reason = finalize(plan, proven, link, blob_limit(False))
-    if not blob:
+    if not blob and not stage:
         blob, reason = finalize(plan, proven, link, BLOB_LIMIT)
-    if blob:
-        _package_calls(plan, blob, link, code, compiled)
-    return blob, reason
+    if not blob:
+        return None, reason
+    runs = [(a, a + n, o) for a, n, o in blob['segments'] if o < blob['code_bytes']]
+    if stage:
+        word, original = map(link.symbol, stage)
+        offset = blob_offset(runs, original) if original in code.starts else None
+        if offset is None or not word or word % 4 or link.word(word) != original:
+            return None, 'unresolved track stage entry'
+        blob['entries'].append((word, original, offset))
+    _package_calls(plan, blob, link, code, compiled, runs)
+    return blob, None
 
 
 def finalize_all(found, left, proven, link, order, wide=False):

@@ -503,6 +503,12 @@ a build that links it in. Its [track stage](machines/synth.md#track-stage) joins
 activated. A track that looked for its engine's stage before then looks again, because the table has grown; a track
 whose stage is running keeps it. Until a loaded synth has one, each track's call returns without looking.
 
+The stage table holds a copy of the registration row. A packaged stage therefore
+calls through a pointer in the machine file's RAM image. When both the voice
+and the stage fit in the primary arena, the packager includes the stage as a
+second entry in the same L2 plan. Eviction restores both original pointers.
+If the combined plan cannot be built, the packager retries the voice alone.
+
 ### Voices
 
 The voices of a loaded synth in parts are the base's, the same pool every built-in synth's adapter inlines

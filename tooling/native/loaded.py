@@ -4,7 +4,8 @@ import json
 import tempfile
 import threading
 from pathlib import Path
-from .. import benchmark, contract, l2_escape, l2_hot, l2_loader, machine_modules, runtime, screen, stock_content
+from .. import (benchmark, contract, l2_escape, l2_hot, l2_loader, machine_modules, runtime, screen,
+                stock_content, track_stage)
 from ..adapters import aux_preset_files, preset_files, track_control
 from ..formats import elf32, require
 from ..loadable import container, eligible, packing, part_link, verifier, xymod
@@ -118,19 +119,31 @@ def l2_part(directory, tools, m, objects):
         program = l2_hot.Program(l2_hot.read_objects(directory, names, ()),
                                  {n: (directory / n).with_suffix('.s') for n in names
                                   if (directory / n).with_suffix('.s').is_file()}, (), set())
-        found, left = l2_loader.plans(program, [m])
-        if m.id not in found:
-            return None, dict(reason=left[0]['reason'] if left else 'no plan')
+        if m.kind not in l2_loader.SERVED_KINDS:
+            return None, dict(reason='no plan')
         sections, symbols = elf32(read(directory / f'{name}.elf'))
-        symbols = dict(symbols, **{found[m.id]['number']: dict(value=0)})
+        symbols = dict(symbols, **{l2_loader.number_symbol(m): dict(value=0)})
         # The part's map names each object by its path: the plan names them as the module's map does.
         prefix = directory.as_posix().rstrip('/') + '/'
         sections_at = {(o[len(prefix):] if o.startswith(prefix) else o, s): at for (o, s), at in
                        l2_loader.input_sections((directory / f'{name}.elf.map').read_text(encoding='utf-8')).items()}
         view = l2_loader.Link(program.objects, sections_at, l2_loader.Image(sections), symbols)
-        code = l2_escape.Code(execute([tools['objdump'], '-d', directory / f'{name}.elf']))
-        proven = l2_loader.verdicts(found[m.id], view, code)
-        b, reason = l2_loader.finalize_package(found[m.id], proven, view, code, program.units)
+        text = execute([tools['objdump'], '-d', directory / f'{name}.elf'])
+
+        def build(stage=None):
+            found, left = l2_loader.plans(program, [m], stage=stage[1] if stage else None)
+            if m.id not in found:
+                return None, left[0]['reason'] if left else 'no plan'
+            plan = found[m.id]
+            code = l2_escape.Code(text)
+            proven = l2_loader.verdicts(plan, view, code)
+            return l2_loader.finalize_package(plan, proven, view, code, program.units, stage)
+
+        stage = track_stage.package_entry(m)
+        b, reason = build(stage)
+        # Do not lose a valid voice plan if adding a stage would overfill L2PL.
+        if stage and (not b or any(len(b[k]) > limit for k, limit in container.L2PL_LIMITS.items())):
+            b, reason = build()
         if not b:
             return None, dict(reason=reason)
         return b, dict(bytes=b['bytes'], code_bytes=b['code_bytes'], veneers=b['veneers'],

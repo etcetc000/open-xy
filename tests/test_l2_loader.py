@@ -188,6 +188,27 @@ class Records(unittest.TestCase):
             broken['halves'][start + 4 + i * 2] ^= 1
             self.assertFalse(build(broken)['addresses'])
 
+    def test_package_stage_requires_a_linked_word_and_a_portable_copy(self):
+        case = copy.deepcopy(FAKE)
+        word, target = 0x8d003000, 0x8d000010
+        case['symbols'].update(pointer=word, process=target)
+        case['words'][word] = target
+        code = l2_escape.Code(f'{target:08x} <process>:\n{target:08x}:\t10 00 \tRTS;')
+
+        def build(stage=('pointer', 'process')):
+            return l2_loader.finalize_package(case['plan'], {}, FakeLink(case), code, (), stage)[0]
+
+        blob = build()
+        self.assertEqual(blob['entries'][-1], (word, target, blob['segments'][0][2]))
+        self.assertEqual(len(build(None)['entries']), 1)
+        case['words'][word] += 4
+        self.assertIsNone(build())
+        case['words'][word] = target
+        case['plan']['code'].append(['m.o', '.text.extra'])
+        case['sections'].append(['m.o', '.text.extra', 0x8d010000, l2_loader.blob_limit(False)])
+        self.assertIsNone(build())
+        self.assertIsNotNone(build(None))
+
     def test_package_uses_extra_capacity_only_if_the_normal_plan_cannot_fit(self):
         def package(link):
             return l2_loader.finalize_package(link['plan'], link['verdicts'], FakeLink(link), None, ())
