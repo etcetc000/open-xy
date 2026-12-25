@@ -176,7 +176,7 @@ class EnabledKinds(unittest.TestCase):
             sample = dataclasses.replace(fixture('probesample'), root=root / 'probesample')
             machines = [sample, *map(fixture, ('probemeter', 'probescope', 'probestagemeter', 'probefx', 'probecurves', 'probekit16', 'probekit25', 'probekittone',
                                                'probepads', 'probeplayer', 'probetones'))]
-            index = native.package_machines(root / 'out', *resolve_toolchain(compiler=blackfin_compiler().parents[1]), machines)
+            index = native.package_machines(root / 'out', *resolve_toolchain(blackfin_compiler().parent, blackfin_compiler().parents[1]), machines)
             files = {p['id']: (root / 'out' / p['file']).read_bytes() for p in index['packages']}
             parts = {id: container.unpack(data) for id, data in files.items()}
             imports = {id: self.imports(next(d for tag, d, _word in part['sections'] if tag == b'MACH'))
@@ -296,7 +296,7 @@ class ExtensionPackages(unittest.TestCase):
         probe = dataclasses.replace(extensions.extension_at(self.PROBE), text={'name': 'A name of many characters', 'description': 'Text'})
         with tempfile.TemporaryDirectory() as temporary:
             out = Path(temporary) / 'out'
-            index = native.package_machines(out, *resolve_toolchain(compiler=blackfin_compiler().parents[1]), [probe])
+            index = native.package_machines(out, *resolve_toolchain(blackfin_compiler().parent, blackfin_compiler().parents[1]), [probe])
             data = (out / 'probe.xymod').read_bytes()
         entry = index['packages'][0]
         self.assertEqual((entry['kind'], entry['name'], entry['title'], entry['description'], entry['content']),

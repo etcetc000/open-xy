@@ -167,15 +167,16 @@ void switchSites()
 /// @param s The slot.
 void hideRows(Slot& s);
 /// Give back everything a slot took: its rows, its extension's row and changed sites, and every
-/// heap block. Nothing may run its part any more.
+/// heap block. Nothing may run its part any more: an extension whose callbacks run keeps
+/// everything.
 /// @param s The slot.
 void giveBack(Slot& s)
 {
+    if (s.extension && !sdkExtensionsRelease(s.number)) {
+        return;
+    }
     hideRows(s);
     const bool switched = s.extension && s.extension->sites;
-    if (s.extension) {
-        sdkExtensionsRelease(s.number);
-    }
     s.extension = nullptr;
     if (switched) {
         switchSites();

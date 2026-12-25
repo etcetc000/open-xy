@@ -529,8 +529,10 @@ void sdkExtensionsActivate(u32 row) {
     supply(*rows[row].record);
     ++active_count;
 }
-void sdkExtensionsRelease(u32 row) {
-    if (!rows[row].active) rows[row].record = nullptr;
+bool sdkExtensionsRelease(u32 row) {
+    if (rows[row].active) return false;
+    rows[row].record = nullptr;
+    return true;
 }
 const master_processor::Registration* sdkExtensionsMaster(u32 row) {
     return ready() && row < extension_rows && rows[row].active ? rows[row].record->master : nullptr;

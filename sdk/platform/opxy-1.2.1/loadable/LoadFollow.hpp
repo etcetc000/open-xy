@@ -95,6 +95,7 @@ void followAudio()
         }
         emit(at);
     }
+    settled = true;
     giveSavedStates();
     sdk_input_monitor_startup(); // the saved choice of an extension that monitors the input
     sdk_master_loaded();         // the project's master processor
