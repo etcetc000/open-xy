@@ -319,11 +319,24 @@ void atomic_queue_preflight() {
     q.state.read = 0; q.state.vtable = 0; CHECK(!try_send(q, p));
     CHECK(q.sends == sends && !q.locked);
 }
+// Its machine's memory goes with a snapshot under way: nothing is given back to the bank, then or later.
+void forgotten_bank() {
+    Fixture f; f.select(1, 1, Mode::AccumulatePacked16);
+    f.registry.accumulator.bank.add(0, 100); Packet late = f.publish(0);
+    f.audio.forget(2); CHECK(f.audio.in_flight());
+    f.audio.deactivate(); f.audio.forget(1); CHECK(!f.audio.in_flight());
+    f.receive(late); u32 out[1]; CHECK(f.gui.take(out, 1) == 1 && f.gui.service(1, Pipe::send, &f.up));
+    const Packet ack = f.up.pop(); CHECK(!f.audio.receive(ack.bytes, ack.size, 1));
+    f.select(2, 16, Mode::Persistent, 2, false, 2);
+    CHECK(f.registry.accumulator.storage[0] == 0 && f.registry.accumulator.bank.update_version == 0);
+    f.publish(2);
+    f.audio.forget(2); CHECK(!f.audio.in_flight() && !f.audio.service(1000, Pipe::send, &f.down));
+}
 int main() {
     wire_validation(); accumulator_loss_and_duplicate(); accumulator_backpressure_and_cancel();
     fragmented_coherence(); fragment_loss_retry_and_generation(); reset_acknowledgment();
     deferred_command_keeps_lease(); steady_stream_keeps_lease(); clock_wrap(); producer_transaction(); lost_ack_selection_switch();
-    lost_ack_lease_resume(); undelivered_lease_resume(); atomic_queue_preflight();
-    std::puts("telemetry protocol: 14 scenarios passed");
+    lost_ack_lease_resume(); undelivered_lease_resume(); atomic_queue_preflight(); forgotten_bank();
+    std::puts("telemetry protocol: 15 scenarios passed");
     return 0;
 }

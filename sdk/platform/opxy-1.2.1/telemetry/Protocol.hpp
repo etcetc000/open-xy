@@ -271,6 +271,9 @@ public:
     // can determine whether its packed contribution was already consumed.
     /// @brief Stop serving the previous selection and abandon incomplete delivery.
     void deactivate();
+    /// @brief Drop the selection, its flight and its bank, whose memory is about to go.
+    /// @param engine Wire key of the machine that leaves; another's selection stays.
+    void forget(u32 engine);
     /// @brief Test whether a snapshot still needs delivery or acknowledgment.
     /// @return True when `flying_`.
     bool in_flight() const { return flying_; }

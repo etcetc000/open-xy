@@ -177,6 +177,11 @@ void audio_service() {
     wire::XYQueue queue;
     endpoint.service(now, wire::xy_send, &queue);
 }
+/// @brief Drop what the audio endpoint holds of a machine whose memory is about to go.
+/// @param engine Its wire key.
+void forget(u32 engine) {
+    if (audio) audio->forget(engine);
+}
 /// @brief Returns true for every packet with the full SDK header, including malformed versions; false
 ///     forwards it to stock with the original registers (telemetry_hooks.s).
 /// @param bytes Read-only u8 borrowed for this call.
@@ -199,12 +204,16 @@ bool receive(const wire::u8* bytes, u32 length) {
 extern "C" {
 void sdk_telemetry_audio_service() __asm__("sdk_telemetry_audio_service");
 int sdk_telemetry_receive(const unsigned char*, unsigned) __asm__("sdk_telemetry_receive");
+void sdk_telemetry_forget(unsigned) __asm__("sdk_telemetry_forget");
 /// @brief Advance scheduled snapshot delivery between audio updates.
 void sdk_telemetry_audio_service() { opxy::platform::telemetry::audio_service(); }
-/// @brief Validate and route incoming transport packets.
-/// @param bytes Extent in bytes.
-/// @param length Extent of the current range.
-/// @return Value of `opxy::platform::telemetry::receive(bytes, length)` on completion.
+/// @brief Drop what the audio endpoint holds of a machine whose memory is about to go.
+/// @param engine Its wire key.
+void sdk_telemetry_forget(unsigned engine) { opxy::platform::telemetry::forget(engine); }
+/// @brief Take a packet from the other processor when it is the SDK's own.
+/// @param bytes The packet, borrowed for this call.
+/// @param length Its bytes.
+/// @return Nonzero for a packet with the SDK's header, malformed ones too. Zero leaves it to stock.
 int sdk_telemetry_receive(const unsigned char* bytes, unsigned length) {
     return opxy::platform::telemetry::receive(bytes, length);
 }
