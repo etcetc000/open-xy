@@ -207,11 +207,13 @@ Anything else raises the major: moving or removing an export, changing its argum
 other structure. New data for one of those goes behind a new pointer at the end of the main record. An export no longer
 wanted keeps its place and does something harmless.
 
-The source check compares those declarations and the browser drawing ABI with
-the recorded interface layout in `sdk/abi/exports.json`. After changing the
-interface version, use `python -m tooling.loadable_abi --show` to record the
-new layout. Keep previous layout records intact so CI can compare the PR with
-its base.
+`sdk/abi/layout.json` records those structures and the arguments of the exports with plain C names (a C++ name holds its
+own). CI compares a pull request with its base (`python -m tooling.loadable_abi --base main` does the same) and says
+what to do when an old export moved, a structure or argument changed, or something was added under the same version. After
+a change you mean, raise `abi` in `sdk/abi/exports.json` and run `python -m tooling.loadable_abi --record`. The check
+reads declarations: a changed meaning, or a routine that writes a new field of a shorter `Context` or `Input`, is for
+the reviewer. It also counts a renamed field and an enumerator added at the end as a change.
+
 A base fix that preserves the interface reaches installed packages at the next
 start. The base supplies the voice pool, display renderer, and track-control
 handling around the machine's callbacks.
