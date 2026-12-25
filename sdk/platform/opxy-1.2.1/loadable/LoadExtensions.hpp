@@ -28,6 +28,29 @@ static u32 holdExtension(u32 row, const char* id, u32 at, u32 first, u32 end,
         const u32 from = static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(p));
         return from % 4 == 0 && from >= first && from <= end && bytes <= end - from;
     };
+    const auto named = [first, end](const char* p) { // a name of at most 63 characters
+        const u32 from = static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(p));
+        for (u32 i = 0; from >= first && from < end && i < end - from && i < 64; ++i) {
+            if (!p[i]) {
+                return true;
+            }
+        }
+        return false;
+    };
+    const auto placedMaster = [&](const master_processor::Registration* m) {
+        if (!inside(m, sizeof *m) || !inside(m->processor, sizeof *m->processor) ||
+            !inside(m->display, sizeof *m->display) || !named(m->id) ||
+            !named(m->processor->label) || m->parameterCount > parameter_slots ||
+            !inside(m->parameters, m->parameterCount * sizeof *m->parameters)) {
+            return false;
+        }
+        for (u32 i = 0; i < m->parameterCount; ++i) {
+            if (!named(m->parameters[i].id) || !named(m->parameters[i].label)) {
+                return false;
+            }
+        }
+        return true;
+    };
     const auto* const record =
         reinterpret_cast<const ExtensionRecord*>(static_cast<__UINTPTR_TYPE__>(at));
     if (!inside(record, sizeof *record) || record->kind != extension_kind ||
@@ -38,17 +61,14 @@ static u32 holdExtension(u32 row, const char* id, u32 at, u32 first, u32 end,
            !inside(record->motion->monitor_text, sizeof *record->motion->monitor_text)))) ||
         (record->live && (!inside(record->live, sizeof *record->live) ||
                           (record->live->controls &&
-                           !inside(record->live->controls, sizeof *record->live->controls))))) {
+                           !inside(record->live->controls, sizeof *record->live->controls)))) ||
+        (record->master && !placedMaster(record->master)) ||
+        (record->artwork && !named(record->artwork)) || !named(record->id)) {
         return 13;
     }
-    const u32 name = static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(record->id));
-    for (u32 i = 0;; ++i) {
-        if (name < first || name >= end || i >= end - name || i == kIdBytes ||
-            record->id[i] != id[i]) {
+    for (u32 i = 0; record->id[i] || id[i]; ++i) {
+        if (record->id[i] != id[i]) {
             return 13;
-        }
-        if (!id[i]) {
-            break;
         }
     }
     const char* other;

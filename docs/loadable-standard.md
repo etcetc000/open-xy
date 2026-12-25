@@ -103,7 +103,7 @@ processor; both depend on the base's memory layout, [budgets](loadable.md#heap-b
 and each module's `counted` and `counted_gui` bytes: the audio memory and the page its manifest
 declares (`memory.audio`, `memory.gui`). Modules load in slot order until the next would cross either budget; it and
 every later module are refused with reason 28 (`heap-budget`), and `over` names the heap (`audio` or `gui`).
-An extension whose claim, exclusive action or live input an earlier one has is refused with
+An extension whose claim, exclusive action, live input or master processor name an earlier one has is refused with
 reason 29, and `why` is `conflict:<id>` with that one's ID. One whose capability
 would change stock code that is not what the base expects is refused with reason
 30 (`stock-code-differs`).
@@ -165,7 +165,7 @@ The manifest is UTF-8 JSON of schema `open-xy.module`, version `1`. It includes
 packages targeting `op-xy` and stock `1.2.1`. `id` is a lowercase letter, then letters,
 digits or `_`: at most 15 characters for a machine and 19 for an extension. `name` is 1–15 printable ASCII
 characters without quotes or backslashes. A mod whose own name is longer, as an
-extension's may be, has its ID there and that name in `title`, which the builder
+extension's may be, has its ID there, cut to 15 characters, and that name in `title`, which the builder
 shows and the runtime does not read. `needs` lists up to 16 capabilities,
 such as `service.control`, `memory.shared`, or `content.artwork`, `content.presets` and
 `content.catalog` when the base serves `CONT` directly from the package. The memory record describes

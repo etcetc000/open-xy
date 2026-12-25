@@ -172,10 +172,12 @@ def pack_mach(m, part, l2=None, memory=None, metadata=None):
     from ..adapters import catalog_defaults
     from ..roles import preset_kind
     if m.kind == 'extension':
+        own_page = m.master_processor is not None
         more = {} if m.title == m.native_name else {'title': m.title}
     else:
+        own_page = m.display != 'stock'
         more = {} if preset_kind(m) else {'default_params': catalog_defaults(m.definition)}
-    head = manifest(m.id, m.native_name, m.kind, needs=needs(m, part), own_page=m.display != 'stock', memory=memory,
+    head = manifest(m.id, m.native_name, m.kind, needs=needs(m, part), own_page=own_page, memory=memory,
                     **package_metadata(m, metadata), **more)
     return pack(head, [(b'MACH', encode_part(part)), *([(b'L2PL', l2)] if l2 else [])])
 

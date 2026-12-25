@@ -63,6 +63,7 @@ void followAudio()
             if (s.extension) {
                 sdkExtensionsActivate(s.number);
                 s.running = true;
+                heapHold(s.countedGui - s.counted); // its artwork's
                 if (s.extension->sites) {
                     switchSites();
                 }
@@ -95,6 +96,7 @@ void followAudio()
     }
     giveSavedStates();
     sdk_input_monitor_startup(); // the saved choice of an extension that monitors the input
+    sdk_master_loaded();         // the project's master processor
     noteExtensions();
     emit(put(0, "gui heap used=", heapUsed()));
     writeStatus();

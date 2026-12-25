@@ -20,6 +20,7 @@ from tooling.loadable import budgets, container, eligible, packing, part_link, r
 from tooling.pipeline import resolve_toolchain
 import loadable_source
 from test_divide import blackfin_compiler
+from test_extensions import Folder
 from test_loadable import EXPORTS, HOST_CXX, LinkedPart
 
 KERNEL_USER = """
@@ -348,6 +349,57 @@ extern constexpr MotionHooks motion_hooks = {motion, nullptr};
         controls, reset, prepare, process = struct.unpack_from('<4I', placed['image'], live - placed['at'])
         self.assertEqual((controls, prepare), (0, 0))
         self.assertTrue(inside(reset) and inside(process))
+
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_a_master_processors_file_carries_its_page(self):
+        svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 222"><path id="a_long_filter_id_node_0" d="M 0 0 L 1 1" '
+               'fill="none" stroke="#000000" stroke-width="1"/><path id="a_long_filter_id_palette_0" d="M 0 0 L 1 0 L 1 1 Z" '
+               'fill="#000000" stroke="#000000" stroke-width="1"/></svg>')
+        with Folder() as folder, tempfile.TemporaryDirectory() as temporary:
+            (folder.root / 'long.svg').write_text(svg, encoding='utf-8')
+            namespace = 'namespace opxy { namespace extensions { namespace a_long_filter_id {\n'
+            (folder.root / 'extension.cpp').write_text('#include <opxy/extension.hpp>\n#include <opxy/master_filter.hpp>\n' + namespace + '''
+extern constexpr Hooks hooks = Hooks();
+u32 blocks;
+void reset() { blocks = 0; }
+void prepare(Parameters) {}
+void process(i32* left, i32*) { left[0] = static_cast<i32>(++blocks); }
+extern const master::Filter filter = {"a filter", reset, prepare, process};
+}}}
+''', encoding='utf-8')
+            source = extensions.extension_at(folder.declare(id='a_long_filter_id', claims=[], actions=[],
+                                                            master_filter={'artwork': 'long.svg', 'state_id': 'long'}))
+            (folder.root / 'display.h').write_text('#pragma once\n#include <opxy/draw.hpp>\n' + namespace + '''
+struct DisplayState { u32 count; };
+using Frame = draw::Frame<0, 0, 1, 0, 1>;
+void display_reset(DisplayState&);
+void display(DisplayState&, const draw::Input&, Frame&);
+}}}
+''', encoding='utf-8')
+            (folder.root / 'display.cpp').write_text('#include "display.h"\n' + namespace + '''
+void display_reset(DisplayState& s) { s.count = 0; }
+void display(DisplayState& s, const draw::Input&, Frame& f) { ++s.count; f = {}; }
+}}}
+''', encoding='utf-8')
+            self.assertIsNone(eligible.disqualified(source))
+            out = Path(temporary) / 'out'
+            index = native.package_machines(out, *resolve_toolchain(compiler=blackfin_compiler().parents[1]), [source])
+            data = (out / 'a_long_filter_id.xymod').read_bytes()
+        entry, id = index['packages'][0], 'a_long_filter_id'
+        self.assertLessEqual({'service.master_filter', 'content.artwork'}, set(entry['needs']))
+        self.assertTrue(entry['own_page'])
+        parts = container.unpack(data)
+        sections = {tag: body for tag, body, _word in parts['sections']}
+        self.assertEqual(container.decode_cont(sections[b'CONT']), {'display/long.svg': svg.encode('utf-8')})
+        # Stock keeps the page's artwork once it has shown, so it counts on the GUI processor.
+        self.assertEqual(budgets.counted_gui_bytes(data) - budgets.counted_bytes(data), budgets.artwork_bytes(svg.encode('utf-8')))
+        placed = reference_loader.place_machine(data, AT, END, EXPORTS, id, ())
+        word = lambda address: struct.unpack_from('<I', placed['image'], address - placed['at'])[0]
+        text = lambda address: placed['image'][address - placed['at']:].split(b'\0')[0].decode('ascii')
+        master, artwork = (word(placed['entries'][0] + at) for at in (36, 40))
+        self.assertEqual((text(word(master)), text(word(word(master + 4))), text(artwork)), ('long', 'a filter', 'long.svg'))
+        with self.assertRaisesRegex(ValueError, 'artwork exactly when it has a page'):
+            verifier.verify_package(packing.with_content(data, {}), id, exports=EXPORTS)
 
     def test_a_settings_extension_the_loader_can_switch_on(self):
         with tempfile.TemporaryDirectory() as temporary:

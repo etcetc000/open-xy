@@ -94,7 +94,8 @@ def machine_parts(directory, gcc, tools, units, m, compiled):
             to = name if part != 'GUI' else f'{folder}/{name.removeprefix(m.id + "/").replace("/", "_")}'
             obj = directory / to
             obj.parent.mkdir(parents=True, exist_ok=True)
-            stock_imports(name, steps[name], runtime.symbols(compiled[name])[1])
+            stock_imports(name, steps[name], runtime.symbols(compiled[name])[1],
+                          [m] if m.kind == 'extension' else ())
             module = steps[name].startswith('module:')
             obj.write_bytes(normalize_object(compiled[name]) if module else
                             finish_machine_object(compiled[name], m, steps[name], seen))
@@ -239,7 +240,12 @@ def machine_content(m, profile=None):
     """A machine's content files below content/ (composed display SVG, presets and samples), without
     reading any stock files, checked against stock_content."""
     outputs = {}
-    if m.kind == 'extension':
+    if m.kind == 'extension':  # its page's artwork
+        if m.master_processor is not None:
+            path = m.root / m.master_processor['artwork']
+            outputs['display/' + path.name] = extensions.validate_master_artwork(path)
+        for path in outputs:
+            stock_content.check_output('content/' + path, 'Extension ' + m.id, profile)
         return outputs
     if m.display != 'stock':
         outputs[f'display/{m.native_name}.svg'] = screen.compose(

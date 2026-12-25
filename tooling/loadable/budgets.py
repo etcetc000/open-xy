@@ -2,10 +2,10 @@
 import re
 import struct
 
-from .container import section_bytes
+from .container import decode_cont, section_bytes
 from .descriptors import VOICE, desc_record, display_of, renderer_bytes
 from .eligible import loaded
-from .xymod import PART, REQUEST, ROLE_AUDIO, ROLE_GUI
+from .xymod import HEADER, KINDS, PART, REQUEST, ROLE_AUDIO, ROLE_GUI
 
 # The base's own bytes per loaded synth (LoadedVoices.hpp Machine: its method table and voice
 # pool), which the runtime checks (LoadFile.hpp), so the memory figures are exact.
@@ -124,10 +124,12 @@ def artwork_bytes(svg):
 def counted_gui_bytes(data):
     """The GUI heap a package counts against the start's GUI budget (LoadFile.hpp placeFile, on both
     roles): its descriptor, its GUI part's image, bss and requests, its renderer and frame; the
-    manifest's memory.gui code + data + working + page."""
+    manifest's memory.gui code + data + working + page. An extension's artwork counts too: stock keeps it."""
     sections = section_bytes(data)
     if b'MACH' in sections:
-        return sum(PART.unpack_from(sections[b'MACH'])[:2])
+        kept = [body for path, body in sorted(decode_cont(sections[b'CONT']).items()) if path.startswith('display/')] \
+            if b'CONT' in sections and HEADER.unpack_from(data)[-1] == KINDS['extension'].code else []
+        return sum(PART.unpack_from(sections[b'MACH'])[:2]) + sum(map(artwork_bytes, kept[:1]))
     counted = len(sections[b'DESC'])
     if len(sections.get(b'GUIP', b'')) >= 8:
         counted += sum(PART.unpack_from(sections[b'GUIP'])[:2])

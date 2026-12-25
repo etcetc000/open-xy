@@ -478,7 +478,7 @@ longer tail is cut off.
 
 An [extension](extensions.md)'s file (kind code 5) holds its sources in `MACH`, whose one entry is its `ExtensionRecord`
 ([`ExtensionRecord.hpp`](../sdk/platform/common/extension/ExtensionRecord.hpp)): its ID, the claims and actions it may
-use, its `hooks`, and its motion callback and live input processor when it has them. A build with the extension built in has the same record in its collection, so one table
+use, its `hooks`, and its motion callback, live input processor and master processor when it has them. A build with the extension built in has the same record in its collection, so one table
 ([`ExtensionRuntime.cpp`](../sdk/platform/common/extension/ExtensionRuntime.cpp)) calls both.
 
 - **Rows.** The table has 16 rows on each processor: the built-in extensions first, always active, then the enabled files
@@ -498,7 +498,13 @@ use, its `hooks`, and its motion callback and live input processor when it has t
   active extension uses them. One extension may have the `monitor_input` action and one a live input processor: the next
   is refused (29). The GUI processor reads the monitor's saved choice when the extension becomes active, so a file that
   is off or refused never monitors and its `user/<id>.cfg` stays as it was.
-
+- **Master processors.** Any number may be on, listed in the [`filter` selector](extensions/master-filter.md) in row
+  order. A processor's number is its row, the same on both processors, so a refused file leaves a gap and changes no
+  other's number. One with the `state_id` or artwork file name of an earlier one is refused (29). Its artwork is served
+  from `CONT` by file name, and counts against the GUI processor's budget as a machine's page does. The first project
+  loads before any file is active: its choice waits, with stock's EQ playing, and takes over with the usual fade
+  when the extension becomes active. While the file is off, refused or missing, saving the project keeps the choice as it was;
+  choosing in the `filter` selector replaces it.
 - **Capabilities.** A file may ask for `aux_brain` and `long_samples` ([settings extensions](extensions.md#settings-extensions)
   too, which have no code). Both only replace whole instructions of stock's code, seven in all. The base links what they
   call and holds the fixed table of them ([`LoadSites.hpp`](../sdk/platform/opxy-1.2.1/loadable/LoadSites.hpp), from the
@@ -509,7 +515,7 @@ use, its `hooks`, and its motion callback and live input processor when it has t
   with the capability built in already holds the base's bytes and keeps them. A build with the loader refuses a
   [`hot_code`](cpu-capabilities.md#hot_code) plan that copies one of these sites, whose copy would keep stock's instruction.
 
-A file can't have other capabilities, a master processor, a Drumline page, a Sample Studio editor or the `checkpoint`
+A file can't have other capabilities, a Drumline page, a Sample Studio editor or the `checkpoint`
 action yet: these are parts of the base (`eligible.EXTENSION_REFUSED`, `disqualified_extension`). Such an extension is built in, beside the files.
 
 ### Note players

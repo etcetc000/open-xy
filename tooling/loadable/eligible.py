@@ -69,7 +69,6 @@ PLAYER_REFUSED = {
 
 # What an extension may declare that the loader does not serve yet.
 EXTENSION_REFUSED = {
-    'master_processor': 'a master processor',
     'drumline_page': "stock Drumline's second page",
     'sample_studio': 'a sample editor',
     'prototype': 'a local platform extension',

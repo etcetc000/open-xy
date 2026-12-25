@@ -260,6 +260,14 @@ const void* sdkLoaderSvg(const char* path)
         }
     }
     const bool generic = sameText(name, kAsset);
+    if (!loading_page) {
+        for (u32 k = 0; k < slot_count; ++k) {
+            if (slots[k].running && slots[k].extension && slots[k].extension->artwork &&
+                sameText(name, slots[k].extension->artwork)) {
+                return parseSvg(k);
+            }
+        }
+    }
     if (!loading_page && !generic) {
         return stock<const void*(const char*)>(OPXY_STOCK(8d5f2400))(path);
     }
