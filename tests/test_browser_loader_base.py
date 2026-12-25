@@ -138,8 +138,9 @@ class LoaderRecordsParity(unittest.TestCase):
         ]
         payload = [dict(name=n, raw=None if d is None else d.decode('latin1'), enable=e) for n, d, e in cases]
         script = r'''
+import {readFileSync} from 'node:fs';
 import {parseSettings, mergeSettings} from './builder/core.mjs';
-const cases = JSON.parse(process.argv[1]);
+const cases = JSON.parse(readFileSync(0, 'utf8'));
 const enc = s => Uint8Array.from(s, c => c.charCodeAt(0));
 const dec = b => b === null ? null : Buffer.from(b).toString('base64');
 const out = {};
@@ -155,7 +156,7 @@ for (const c of cases) {
 }
 console.log(JSON.stringify(out));
 '''
-        result = subprocess.run(['node', '--input-type=module', '-e', script, json.dumps(payload)],
+        result = subprocess.run(['node', '--input-type=module', '-e', script], input=json.dumps(payload),  # past Windows' command line
                                 cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         js = json.loads(result.stdout)
