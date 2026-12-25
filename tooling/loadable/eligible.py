@@ -90,10 +90,9 @@ def disqualified_extension(e):
 
 def disqualified(m):
     """Why a machine cannot be loadable, or None. Shared state is a request block; a
-    service no loader base links (hidden pages, the device identity, the boot ROM's floating
-    point) is not yet, nor are voices in the stock heap (tooling/voice_heap.py), which a load
-    could not give back. Nor is a player that needs a service no base links (PLAYER_REFUSED)."""
-    from .. import rom_float, voice_heap
+    service no loader base links (hidden pages, the device identity) is not yet, nor are voices
+    in the stock heap (tooling/voice_heap.py), which a load could not give back. Nor is a player that needs a service no base links (PLAYER_REFUSED)."""
+    from .. import voice_heap
     from ..adapters import player_project_bytes
     from ..definitions import PROJECT_STATE_DEFAULT, device_identity
     if m.kind == 'extension':
@@ -107,8 +106,6 @@ def disqualified(m):
         return 'the device identity (deviceIdentity)'
     if definition['resources'].get('deviceSeed'):
         return 'a device seed (deviceSeed, read from the device identity)'
-    if rom_float.declares(definition):
-        return "the boot ROM's floating point (romFloat)"
     if 'voiceBytes' in definition['resources'] and voice_heap.on_heap(m):
         return 'voices in the stock heap (a pool above the static limit)'
     if m.kind == 'player' and player_project_bytes(m) > PROJECT_STATE_DEFAULT:

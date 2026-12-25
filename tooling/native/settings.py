@@ -167,7 +167,7 @@ def configuration(entries=None, layout=None, memory=STANDARD, late=False, loader
     definitions = {k: place(v) for k, v in DEFINITIONS.items()}
     if loader_base or audio_telemetry.users(machines):
         definitions.update({k: place(v) for k, v in TELEMETRY_DEFINITIONS.items()})
-    if rom_float.users(machines):
+    if loader_base or rom_float.users(machines):
         definitions.update(rom_float.definitions(profile))
     for m in machines:
         if m.kind == 'player':

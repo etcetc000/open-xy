@@ -4,7 +4,7 @@
 `<id>.xymod` and writes the [runtime contract](loadable-standard.md) files. The loader loads the kinds the
 [package header](loadable-standard.md#package-format) names. What follows says synth where every kind does the same;
 [a machine's part](#a-machines-part) and the sections after it say what differs. A synth with hidden pages, the device
-identity or a device seed, the boot ROM's floating point or voices in the stock heap is refused (`tooling/loadable/eligible.py` `disqualified`), and can only be built
+identity, a device seed or voices in the stock heap is refused (`tooling/loadable/eligible.py` `disqualified`), and can only be built
 into a base; shared state is a request block. Track control and a Shift row
 need their base service: the manifest names it in `needs` (`service.<name>`), and a base that
 does not link it refuses the file (21, `needs=`). SDK 1.x and 2.x synths, and SDK 2.x controllers,
@@ -35,7 +35,7 @@ numbers and projects find it; only how many synths fit differs ([heap budgets](#
 
 ### Standalone catalog packages
 
-`sdk.py catalog package --out <folder>` builds a format-4 `<id>.xymod` (interface 0.6,
+`sdk.py catalog package --out <folder>` builds a format-4 `<id>.xymod` (interface 0.7,
 with its display artwork and presets in `CONT`) for every published extension and machine of a kind the loader loads that can be a file,
 without `--stock-os` or a base firmware link. It names each one it skips, with the reason; naming such a machine with
 `--id` is an error, as is any other failure. A kit builds a skipped machine into its base when the machine is in the
@@ -469,7 +469,7 @@ and assigns new IDs. Planning and writing the state reuse those records directly
 ## The file
 
 The [format-4 package](loadable-standard.md#package-format) uses magic `XYMD`, interface
-0.6, and a JSON manifest with the base service names. Its sections include `DESC` 1.5
+0.7, and a JSON manifest with the base service names. Its sections include `DESC` 1.5
 (below), `REQS` (GUI blocks for display and track control, at most 4 per role), `AUDP`
 (one `audio` entry, the callback table), optional `L2PL` 1.1, and optional `GUIP` 1.0
 (the display unit `display_binding.cpp` with entries
@@ -506,6 +506,12 @@ as every other kind is (those the loader loads are in `KINDS`), and its kind cod
 
 - **Imports.** The interface exports what the adapters of every kind of published machine import, enabled or not, so
   enabling a kind leaves its version alone. A part with the sample kernel (`opxy/sampling/Kernel.hpp`) carries its own copy.
+- **Boot ROM float.** Every loader base links the entries to the chip's [boot ROM routines](api.md#rom-float)
+  (`rom_float`), which a synth's parts and any other file import by name if the machine declares `romFloat`. Its on-chip
+  copy reaches them through veneers, and its audio stack bound counts the routines' stack.
+- **Last control touched.** Every loader base captures it and exports its reader (`control_interaction`), so a synth's
+  screen in a file can use [`opxy/ui/ControlInteraction.hpp`](display.md#the-last-control-touched). Presses and turns are
+  recorded under the number the device gave the synth.
 - **Numbers.** The part is linked without the number and the page its slot gets (`machine_numbers`): each use of one is a
   fix-up of base 3 (index 0 the number, 1 the page). A stock page's number is a constant.
 - **Registering.** The slot registers with stock under its own number, name, page and factory, as a synth's does. The
@@ -728,7 +734,7 @@ GUI request block of purpose 4 sized from the control record, and calls the part
 on the copy it picks through per-slot functions with the track control table's signatures; it
 bounds what `control_save` may keep to the saved bytes.
 
-Interface 0.6 adds what a live input or master processor, a Drumline page and Sample Studio need to that record
+Interface 0.7 adds the [boot ROM's float routines and the last control touched](#a-machines-part). Interface 0.6 adds what a live input or master processor, a Drumline page and Sample Studio need to that record
 and the exports. Interface 0.5 adds the record an extension's part holds.
 Interface 0.4 exports the OS's own routines and data as `stock_<address>`, and the base routines
 every kind of machine's adapter calls. Interface 0.3 is `DESC` 1.5's captions and output level, and SDK 2.x's headers for the layouts the

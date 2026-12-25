@@ -195,7 +195,7 @@ LOADER_BASE_USERS = ('loadable', 'trackControl', 'auxTrack', 'controlNotes', 'sy
                      'sample',
                      'player', 'trackInstrument', 'lifecycle', 'projectState',
                      'motion', 'inputMonitor', 'live_input', 'master_filter', 'drumline_page',
-                     'sampleStudio')
+                     'sampleStudio', 'romFloat', 'controlInteraction')
 
 
 def is_loader_base(machines):
@@ -309,9 +309,11 @@ def sdk_defines(machines):
 
 def shared_headers(machines):
     """The header-tied units and shared-unit forms a build's machines include (SHARED_HEADERS), and the last control
-    touched where its site declares it (site_features): synth_controls is then always built with it captured."""
+    touched where its site declares it (site_features), in a loader base and for a machine loaded from its file, which
+    reads it from the base: synth_controls is then always built with it captured."""
     return [h for h in SHARED_HEADERS if includes_header(built_in(machines), h) or
-            h == 'control_interaction' and 'control_interaction' in site_features()]
+            h == 'control_interaction' and (is_loader_base(machines) or includes_header(machines, h) or
+                                            'control_interaction' in site_features())]
 
 
 def includes_header(machines, header):
@@ -565,7 +567,8 @@ UNIT_SERVICES['dev_tools'] = 'dev_tools'
 # processor's receive, and opxy_device_identity, linked only with a machine declaring it.
 UNIT_SERVICES.update(dict.fromkeys(('device_identity', 'device_identity_hooks'), 'device_identity'))
 # ROM float (SDK 1.34, rom_float.s): the entries into the boot ROM's float routines, linked only
-# with a machine declaring romFloat, whose own references the build renames to them.
+# with a machine declaring romFloat, whose own references the build renames to them, or in a loader base, for the
+# machines loaded from files.
 UNIT_SERVICES[rom_float.UNIT] = rom_float.SERVICE
 
 

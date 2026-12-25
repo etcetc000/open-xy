@@ -16,6 +16,7 @@ RECORDS = {
     'ui/Frame.hpp': ('Point', 'Path', 'Node', 'Text', 'Frame'),
     'ui/ExtendedFrame.hpp': ('AffineNode', 'QuadraticCommand', 'QuadraticPath', 'CountedPath', 'ExtendedFrame'),
     'ui/ScreenInput.hpp': ('Envelope', 'Input'),
+    'ui/ControlEvent.hpp': ('Event',),
     'track_control/TrackControl.hpp': ('InputNote', 'Entry', 'Note', 'Turn', 'Input', 'Overlay'),
     'time/Transport.hpp': ('Transport',),
     'synth/Synth.hpp': ('ShiftRow',),

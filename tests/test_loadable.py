@@ -1963,7 +1963,7 @@ class StandalonePackaging(unittest.TestCase):
             self.assertEqual(xymod.PART.unpack_from(sections[b'AUDP'])[2], 2048)
 
     def test_services_a_base_does_not_offer_are_refused_by_name(self):
-        for resource, named in (('deviceIdentity', 'device identity'), ('deviceSeed', 'device seed'), ('romFloat', 'romFloat')):
+        for resource, named in (('deviceIdentity', 'device identity'), ('deviceSeed', 'device seed')):
             with self.subTest(resource=resource), self.assertRaisesRegex(ValueError, f'cannot be loadable: .*{named}'):
                 eligible.check_machine(machine(resources={'outputPeakQ31': 1, 'voiceBytes': 4, resource: 1}))
 

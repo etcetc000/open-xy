@@ -352,7 +352,8 @@ its screen: declaring it is the machine's choice that **its audio follows the
 ROM routines' results** on the device, with the differences below, in return
 for their speed. Only the declaring machine's compiled objects change (its own units and the
 adapter code the SDK generates for it): other machines in the same firmware
-keep libgcc's helpers, and a firmware without such a machine is unchanged. A
+keep libgcc's helpers, and a firmware without such a machine is unchanged,
+except a loader base, which links the ROM entries for the files it may load. A
 call to one of the four functions without the key fails the native link with
 a message that says so (the browser preview's link names only the missing
 function); a machine that defines one of them itself while

@@ -15,7 +15,7 @@ from ..startup import LOCK_CALLS, PLAYER_CALLS
 from .settings import collection_inputs, extensions_of, linked_extensions
 from .units import (
     LATE_BLOCKS, LATE_BLOCKS_USER, LOADER_BASE_USERS, PROJECT_EXTRAS_DEFINE, PROJECT_SIZES_DEFINE, SDK_UNITS,
-    UNIT_SERVICES, has_loader, is_loader_base, plan
+    UNIT_SERVICES, has_loader, includes_header, is_loader_base, plan
 )
 
 
@@ -45,7 +45,8 @@ def service_users(machines):
     deviceIdentity; 'trackInstrument': a note player declaring it; 'controlUpdates', 'lifecycle',
     'saveShift', 'shiftButtons', 'noteSource', 'tonePitch': a note player declaring them;
     'kitTonePitch': a drum kit declaring tonePitch;
-    'romFloat': a machine of any kind declaring romFloat),
+    'romFloat': a machine of any kind declaring romFloat; 'controlInteraction': a synth whose screen
+    reads the last control touched),
     'lateBlocks' for a hardware-profiling build's late-block counter (configuration's `late`),
     'extension' when it links extension code (native builds link all of the collection's;
     settings extensions link none) or loads one from its file, the capabilities they declare ('master_filter',
@@ -92,6 +93,7 @@ def service_users(machines):
             ['deviceIdentity' for m in machines if declares_device_identity(m.definition) or
              m.definition['resources'].get('deviceSeed')] +
             [rom_float.KEY for m in rom_float.users(machines)] +
+            ['controlInteraction' for m in machines if m.kind == 'synth' and includes_header([m], 'control_interaction')] +
             (['master_filter'] if any(e.master_processor is not None for e in inputs) else []) +
             (['drumline_page'] if any(e.drumline_page is not None for e in inputs) else []) +
             (['sampleStudio'] if studio else []) +

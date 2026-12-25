@@ -104,7 +104,7 @@ const char* const offered[] = {"service.loadable"};
 u32 checkManifest(const Slot& s, const contract::Kind* kind, const unsigned char* text, u32 bytes, contract::Token* tokens,
                    char* name, char (&need)[32])
 {
-    return contract::checkManifest(text, bytes, tokens, s.id, kind, "1.2.1", "open-xy", 0, 6, offered, 1, name, need, sizeof need);
+    return contract::checkManifest(text, bytes, tokens, s.id, kind, "1.2.1", "open-xy", 0, 7, offered, 1, name, need, sizeof need);
 }
 void giveBack(Slot& s) { s.placed = false, s.made = nullptr; }
 void keepPage(u32, const Placed&) {}

@@ -376,7 +376,8 @@ class BrowserLoaderBaseParity(KitExport, unittest.TestCase):
                     'service.telemetry', 'service.samples', 'service.octaves', 'service.drum_sends', 'service.mixer',
                     'service.track_call', 'service.played_pad', 'service.kit_controls', 'service.amp_envelope',
                     'service.track_envelope', 'service.kit_tone', 'service.players', 'service.track_instrument',
-                    'service.player_lifecycle', 'service.player_project'):
+                    'service.player_lifecycle', 'service.player_project', 'service.rom_float',
+                    'service.control_interaction'):
             self.assertIn(cap, info_empty['loader']['capabilities'])
         # Single-file kit without packages keeps connect-src 'none'.
         self.assertIn("connect-src 'none'", (kit_empty / 'opxy-builder.html').read_text(encoding='utf-8'))
