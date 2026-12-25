@@ -29,25 +29,25 @@ sdk_track_call:
      * and its original return address. P0 and CC are caller scratch at this call. */
     P0.H = sdk_mixer_bypass; P0.L = sdk_mixer_bypass;
     P0 = [P0];
-    CC = P0 == 0;
-    IF CC JUMP .Lprocess;
-    P0.H = sdk_track_stage_count; P0.L = sdk_track_stage_count;
-    P0 = [P0];
-    CC = P0 == 0;
+    CC = P0 == 2;
     IF !CC JUMP .Lprocess;
     P0.H = stock_8d51c708; P0.L = stock_8d51c708;
     JUMP (P0);
 .Lprocess:
-    LINK 0;
+    [--SP] = RETS;
     [--SP] = (R7:5);
     SP += -12;
     R5 = R0;
     R6 = R1;
     R7 = R2;
+    /* Stage only: R0-R2 still hold the voice loop arguments. */
+    CC = P0 == 1;
+    IF CC JUMP .Lvoice;
     CALL sdk_mixer_begin;
     R0 = R5;
     R1 = R6;
     R2 = R7;
+.Lvoice:
     P0.H = stock_8d51c708; P0.L = stock_8d51c708;
     CALL (P0);
     P0.H = sdk_track_stage_count; P0.L = sdk_track_stage_count;
@@ -61,6 +61,6 @@ sdk_track_call:
 .Lno_stage:
     SP += 12;
     (R7:5) = [SP++];
-    UNLINK;
+    RETS = [SP++];
     RTS;
 .size sdk_track_call, .-sdk_track_call

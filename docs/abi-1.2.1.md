@@ -1660,14 +1660,14 @@ nonzero count also has stock put back, after the buses (`8d518d36`, from
 block (`8d518ec4`).
 
 With a track stage, the record at `8d510bea` enters `sdk_track_call`
-(`track_call.s`): it resets the per-key send state (a no-op without per-key
-sends), calls the voice loop with the engine's R0..R2 from its own frame, which
-holds the 12-byte argument area, then passes the track, the buffer and the
-count to `sdk_track_stage` (`TrackStage.cpp`) and returns what that returns. With no
-stage in the table (a loader base before a synth with one is active) it returns the count.
-That reads the track's engine word; on a track whose engine has no stage it
-returns the count and leaves the buffer alone, so every such track mixes as
-stock mixes it. On a stage's track it zeroes the stage's state and calls its
+(`track_call.s`). After loader agreement, a single word tells it which work
+can be skipped. With neither a mixer client nor a stage it jumps directly to
+the voice loop. Otherwise it saves RETS and R5–R7, reserves the loop's 12-byte
+argument area and calls the loop with the original R0–R2. A mixer client
+gets its reset before the loop. When stage rows exist, `sdk_track_stage`
+(`TrackStage.cpp`) receives the track, buffer and voice count after the loop.
+It reads the track's engine word. A track with no stage keeps the original
+count and buffer. On a stage's track it zeroes the stage's state and calls its
 reset when the engine changed, processes the buffer in place, and returns the
 count, or, when no voice rendered, 1 if any word of the processed buffer is
 nonzero: stock then post-processes and mixes the stage's tail, and puts back the
