@@ -594,6 +594,18 @@ def generate_collection(folder, extensions, control=False, samples=False, *, inp
                   '        collection_entries[count++] = {"%s", %s, %s, hooks%s};' % (
                       e.id, mask(claim_bit, e.claims), mask(action_bit, e.actions), motion)]
     lines += ['    return collection_entries;', '}', '}}', '']
+    # Resolve immutable accessors directly. A boot load can precede controller setup.
+    lines += ['extern "C" unsigned sdk_extension_project(const void*) __asm__("sdk_extension_project");',
+              'unsigned sdk_extension_project(const void* event) {',
+              '    const auto* file = static_cast<const opxy::extensions::ProjectFile*>(event);',
+              '    unsigned count = 0;']
+    for e in extensions:
+        lines += [f'    if (const auto* hooks = sdk_extension_{e.id}_hooks()) {{',
+                  '        if (hooks->projectFile) {',
+                  '            ++count;',
+                  '            if (file) hooks->projectFile(*file);',
+                  '        }', '    }']
+    lines += ['    (void)file;', '    return count;', '}', '']
     target = folder / 'extension_collection.cpp'
     target.write_text('\n'.join(lines), encoding='utf-8')
     return target

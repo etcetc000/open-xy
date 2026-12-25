@@ -11,6 +11,15 @@
 
 // What startup.cpp gives a build without the control service.
 extern "C" opxy::u32 sdk_project_kept(void*) { return 0; }
+static unsigned events = 0;
+static opxy::extensions::ProjectFile observed{};
+extern "C" opxy::u32 sdk_project_observe(const void* event) {
+    if (event) {
+        ++events;
+        observed = *static_cast<const opxy::extensions::ProjectFile*>(event);
+    }
+    return 1;
+}
 extern "C" void sdk_project_loaded(const char*) {}
 // What startup.cpp gives a build without the step-lock handles.
 extern "C" opxy::u32 sdk_project_locks_size(void*, opxy::u32) { return 0; }
@@ -115,6 +124,7 @@ int main(int argc, char** argv) {
     if (!allocation) return 2;
     project = allocation + (static_cast<opxy::u32>(reinterpret_cast<Address>(allocation)) ? 0 : 16);
     if (sdk_project_load(project, argv[1]) != deserialize_result) return 1;
+    if (events != (deserialize_result ? 1u : 0u) || (events && (observed.saved || observed.path != argv[1]))) return 1;
     for (int i = 0; i < tracks; ++i) {
         const unsigned track = static_cast<unsigned>(std::strtoul(specs[i], nullptr, 10));
         std::printf("%u:", track);

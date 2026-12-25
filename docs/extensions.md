@@ -51,7 +51,7 @@ while playing. A subscriber that wants a narrower scope filters; one that needs
 a wider scope widens the event (below), never adds a nearby site. The same
 holds for time (transport, GUI tick), controls (queued keys, keyboard keys,
 encoder edits, page keys) and the project lifecycle (loading, starting a new
-project, saving); of these, only queued keys are exposed.
+project, saving). A successful file read does not establish that the project became active.
 
 Adjacent sites are still separate sites. The controller update behind `context`
 follows stock's GUI tick in the same main loop; a GUI-tick event would be a site
@@ -89,7 +89,7 @@ request for that interface, which the feature then uses.
 
 ## Events
 
-Callbacks run synchronously on the controller path, in collection order. Keep
+Controller callbacks run synchronously in collection order. Keep
 them bounded: no allocation, blocking, I/O or logging. Borrow event references
 only for the callback. The SDK does not sandbox native code.
 
@@ -103,6 +103,21 @@ only for the callback. The SDK does not sandbox native code.
 | `queued_control` | A queued key (not keyboard keys 26–49) after stock handled it or the SDK consumed a registered chord, with a microsecond time. `accepted`: stock took it as input, or the chord was accepted; `unmodified`: no other key or Shift held. `modifier` is the chord's modifier key, otherwise `keys::none`. Key numbers are in `keys` | Key queue |
 | `motion` | Three signed stock motion channels and a monotonic microsecond time, plus live input-monitor status and scoped actions; once after each stock controller update, playing or stopped | Existing controller update |
 | `usb_host_ready` | Once, while the stock USB host stack starts and before any device is enumerated: add USB host class drivers to the `Registry` ([USB host drivers](#usb-host-drivers)). Not on the controller path | Host stack start |
+| `projectFile` | Project file path and optional length and CRC-32 after a successful save or deserialization | Stock project I/O |
+
+Use `Hooks().withProjectFile(observer)` to subscribe. The observer takes a
+`const ProjectFile&`. Check `saved` for the operation and `measured` before using
+`bytes` or `crc`. Copy the path before returning if you need it later. Keep work
+on the project I/O path short. Limit synchronous file access to small metadata
+and defer large transfers to a worker. Do not start a project operation from
+the callback.
+
+A load event can occur before controller startup. It reports deserialization
+into an inactive buffer. Stock can still reject the project before activation.
+Compare the event token with `extensions::activeProjectToken()` on the GUI
+processor when the project changes. A token identifies a buffer, not a saved
+project. Discard pending state on a new load or a different activation.
+Do not discard the current project state based on this event alone.
 
 Project and pattern IDs are opaque equality tokens. Lengths use pattern ticks;
 scale 1 has 480 ticks per step. Stock's pickup gives negative positions near

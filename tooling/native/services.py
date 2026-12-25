@@ -198,6 +198,7 @@ def service_fallbacks(services, shared=False):
     if 'aux' in services:
         fallbacks['aux'] = dict.fromkeys(('sdk_aux_startup', 'sdk_aux_machine_menu', 'sdk_aux_machine_turn'), 'kit_absent')
     if 'extensions' in services:
+        fallbacks['extensions'] = {'sdk_extension_project': 'kit_absent'}
         fallbacks['input_monitor'] = {'sdk_input_monitor_startup': 'kit_absent'}
     if 'extensions' in services or 'aux_menu' in services:
         fallbacks['live_input'] = dict.fromkeys(('sdk_live_input_publish', 'sdk_live_input_option_bits',

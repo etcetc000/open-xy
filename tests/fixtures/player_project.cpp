@@ -66,6 +66,7 @@ opxy::u8* alpha_state_extra_bank(opxy::u32 index) {
 
 // What startup.cpp gives a build without the control service or the step-lock handles.
 extern "C" opxy::u32 sdk_project_kept(void*) { return 0; }
+extern "C" opxy::u32 sdk_project_observe(const void*) { return 0; }
 extern "C" void sdk_project_loaded(const char*) {}
 // With FIXTURE_LOCKS (the worst mode), open-xy.locks at its most: the step-lock pool's whole
 // saved form (LockPool.hpp kSavedBytes, 24 KiB), as LockHandles.cpp writes it, given its budget.
