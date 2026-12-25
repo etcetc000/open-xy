@@ -24,6 +24,8 @@ namespace {
 OPXY_STOCK_AT(kTake, 8c03e6f4);
 /// Stock's cut of every voice over the budget, for the limiter.
 OPXY_STOCK_AT(kCut, 8d51cf3c);
+/// The semaphore's count: nonzero when a boundary passed before the wait for it.
+const u32 kGiven = 0x38;
 /// The voice manager's word of active voices.
 const u32 kActive = 0xd4 / 4;
 /// The voice manager's voice budget.
@@ -47,11 +49,12 @@ audio_relief::Acts sdk_audio_relief_acts;
 /// @return Stock's result.
 u32 sdkAudioWait(u32 semaphore, u32 timeout)
 {
+    const bool waited = !*reinterpret_cast<const volatile u32*>(semaphore + kGiven);
     const u32 asleep = sdkCycles();
     u32 result = stock<u32(u32, u32)>(kTake)(semaphore, timeout);
     const u32 now = sdkCycles();
     sdk_audio_relief_acts.waited = now;
-    if (!audio_relief::block(state, woke ? asleep - woke : 0, now - asleep)) {
+    if (!audio_relief::block(state, woke ? asleep - woke : 0, now - asleep, waited)) {
         woke = now;
         return result;
     }

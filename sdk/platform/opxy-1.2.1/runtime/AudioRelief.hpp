@@ -7,9 +7,9 @@
 // nothing else runs there: no note-off, synth change or file write. This measures what the audio
 // task leaves to the rest: the time it waits for the next block boundary. After kWindow blocks with
 // less than 1/32 of the time left over, it takes one voice off stock's budget every kStep blocks
-// until there is time again. With no voice left to take and no time left at all, it lets a boundary
-// pass every kStep blocks instead, so the rest always gets a turn; blocks that are close to the
-// boundary but on time are never repeated. Stock's limiter gives the budget back one voice at a
+// until there is time again. With no voice left to take, and only when every block since the last
+// step ended after its boundary, it lets a boundary pass every kStep blocks instead, so the rest
+// always gets a turn; blocks that are on time are never repeated. Stock's limiter gives the budget back one voice at a
 // time as the load falls.
 //
 // The decision is pure and runs in a host test (tests/test_voice_limiter.py).
@@ -25,9 +25,6 @@ const u32 kWindow = 64;
 const u32 kStep = 8;
 /// The rest is starved below 1/2^kShare of the time.
 const u32 kShare = 5;
-/// It has no time at all below 1/2^kNone (1,134 cycles a block at 400 MHz): blocks end after their
-/// boundary, and what is left is the cost of asking for the next.
-const u32 kNone = 9;
 /// The most cycles one block or wait counts for (3.6 periods at 400 MHz): a single long block, such
 /// as a synth being set up, is not an overload, and a stopped transmit DMA can't overflow the sums.
 const u32 kMost = 1u << 21;
@@ -42,7 +39,9 @@ struct State {
     u32 total;
     /// The rest was starved at the last decision.
     u32 starved;
-    /// It had no time at all, so a boundary may pass.
+    /// Waits since the last decision that found their boundary still to come.
+    u32 waits;
+    /// There was none, so the rest had no time at all and a boundary may pass.
     u32 none;
 };
 
@@ -50,8 +49,9 @@ struct State {
 /// @param s Accounting to update.
 /// @param busy Cycles from the previous wait's end to this one's start.
 /// @param idle Cycles the audio task waited.
+/// @param waited Whether the boundary was still to come when the wait began.
 /// @return True when the rest needs a turn now.
-inline bool block(State& s, u32 busy, u32 idle)
+inline bool block(State& s, u32 busy, u32 idle, bool waited)
 {
     if (busy > kMost) {
         busy = kMost;
@@ -60,13 +60,14 @@ inline bool block(State& s, u32 busy, u32 idle)
         idle = kMost;
     }
     s.idle += idle;
+    s.waits += waited;
     s.total += busy + idle;
     if (++s.blocks < (s.starved ? kStep : kWindow)) {
         return false;
     }
     s.starved = s.idle < s.total >> kShare;
-    s.none = s.idle < s.total >> kNone;
-    s.blocks = s.idle = s.total = 0;
+    s.none = !s.waits;
+    s.blocks = s.idle = s.total = s.waits = 0;
     return s.starved != 0;
 }
 

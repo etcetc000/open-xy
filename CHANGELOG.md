@@ -2,6 +2,9 @@
 
 ## 2.0 beta
 
+- Fix heavy chords that could leave the audio processor stuck with notes held, in stock too, by finishing what
+  stock's [voice limiter](docs/abi-1.2.1.md#voice-limiter) starts and always giving the rest of the processor a turn.
+
 - Fix a loud click, or noise for as long as it stayed selected, when stock's `lofi` was chosen on a send after some
   effects (`lint`, `lustre`): stock builds an effect over the old one's memory, and `lofi` played what was left there.
 

@@ -26,7 +26,7 @@ Run play(u32 fixed, u32 voice, u32 blocks, u32 overload, bool relief = true) {
         behind = at < kPeriod ? 0 : (at - kPeriod) % kPeriod;   // a binary semaphore forgets whole periods
         starved = idle ? 0 : starved + 1;
         if (starved > r.longest) r.longest = starved;
-        if (!relief || !ar::block(s, cost, idle)) continue;
+        if (!relief || !ar::block(s, cost, idle, idle != 0)) continue;
         if (ar::cuts(r.budget, r.active)) {
             r.budget = ar::lower(r.budget, r.active);
             if (r.active > r.budget + 1) r.active = r.budget + 1;
@@ -67,12 +67,19 @@ int main() {
         const u32 device = 580498, cost = device / 100 * percent;
         ar::State near = {};
         for (u32 i = 0; i < 6890; ++i) {
-            const bool acts = ar::block(near, cost, device - cost);
+            const bool acts = ar::block(near, cost, device - cost, true);
             if ((acts && percent < 97) || near.none) {
                 std::fprintf(stderr, "on time at %u %%: block %u\n", percent, i);
                 return 1;
             }
         }
+    }
+    // A stall is told from blocks that are on time by the boundary, whatever the wait itself costs.
+    for (u32 cost = 100; cost < 20000; cost *= 3) {
+        ar::State stall = {};
+        u32 passes = 0;
+        for (u32 i = 0; i < 4096; ++i) passes += ar::block(stall, 580498, cost, false) && stall.none;
+        if (!passes && cost < 580498 >> ar::kShare) { std::fprintf(stderr, "stall missed, wait %u\n", cost); return 1; }
     }
     r = play(985, 1, 4000, 4000);
     require(!r.given, "a fixed load that is on time keeps every block", r);
@@ -88,7 +95,7 @@ int main() {
         // One block of about 1 s, one wait of about 10 s (the DMA stopped), or one that ends at once.
         const u32 b = odd && which % 3 == 0 ? 400000000u : busy;
         const u32 w = odd && which % 3 == 1 ? 4000000000u : odd && which % 3 == 2 ? 0 : period - busy;
-        if (ar::block(s, b, w)) { std::fprintf(stderr, "not an overload: block %u\n", i); return 1; }
+        if (ar::block(s, b, w, w != 0)) { std::fprintf(stderr, "not an overload: block %u\n", i); return 1; }
     }
     std::puts("ok");
     return 0;

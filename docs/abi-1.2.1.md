@@ -1519,9 +1519,9 @@ time the rest of the processor gets. When that was under 1/32 over 64 blocks (93
 acts every 8 blocks (12 ms) until there is time again:
 
 1. It lowers stock's voice budget by one and calls stock's own cut (`8d51cf3c`).
-2. With no voice left to take (one active, or the budget at 0) and no time left at all (under
-   1/512, so blocks end after their boundary), it waits for one more boundary instead. Blocks
-   that are on time are never repeated, however close. The DMA repeats the last block it was given, as it does after any
+2. With no voice left to take (one active, or the budget at 0) and every block since the
+   last step late for its boundary, it waits for one more boundary instead. Blocks that are on
+   time are never repeated. The DMA repeats the last block it was given, as it does after any
    block that long, and the rest of the processor gets the time.
 
 The windows follow each other, so an overload is noticed after 64 to 128 blocks, and the
