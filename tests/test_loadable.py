@@ -302,7 +302,7 @@ class L2Part(unittest.TestCase):
         self.assertIn('const u32 base = 24 + 12 * (segments + entries + addresses + halves) + 8 * patches;', prepare)
         self.assertIn('if (high > 1 || ordinal >= kExportCount)', prepare)
         self.assertIn('value(static_cast<const char*>(kExports[ordinal]))', prepare)
-        self.assertIn('*b = {s.number, 0, get32(d)', prepare)
+        self.assertIn('*b = {s.number, s.effect ? 1u : 0u, get32(d)', prepare)
         self.assertEqual(xymod.KNOWN[b'L2PL'], (1, 1, False, xymod.FOR_AUDIO))
         self.assertIn('"L2PL"', text)
 
@@ -1863,7 +1863,7 @@ static u32 value(const char* symbol) { return static_cast<u32>(reinterpret_cast<
 
 static unsigned char heap_arena[1 << 18];
 static u32 heapUsed = 0, heap_last = 0, allocations = 0, frees = 0;
-struct Slot { u32 number, l2; };
+struct Slot { u32 number, l2; bool effect; };
 struct Part { u32 at, image; };
 
 static u32 take(Slot&, u32 bytes, u32 align) {

@@ -371,7 +371,7 @@ def unit_sources(output, tools, compiler, profile, machines, objects):
 def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, personal=False, compiler=None,
            packages_dir=None):
     loader_base = native.package_loadable_base(package)
-    require(packages_dir is None or loader_base, 'Packaged loadable synths require a --loader-base kit')
+    require(packages_dir is None or loader_base, 'Packaged loadable machines require a --loader-base kit')
     profile, machines, definitions = native.configuration(native.package_collection(package, for_builder=True),
                                                           loader_base=loader_base)
     refuse_adapter_capabilities(native.extensions_of(machines))
@@ -701,8 +701,8 @@ def list_bundles(kit, personal, catalog=None):
 
 
 def kit_collection_entries(args, packaged_ids):
-    """Collection entries for `sdk.py kit`: when `--packages` supplies loadable synths alongside
-    `--collection` (such as local/catalog/collection.json), omit those packaged synths from the
+    """Collection entries for `sdk.py kit`: when `--packages` supplies loadable machines alongside
+    `--collection` (such as local/catalog/collection.json), omit those from the
     collection's compiled-in list while still preserving explicit `--machine` and `--extension`
     arguments (so an explicit collision with `--packages` is still refused)."""
     if not packaged_ids or not args.collection:

@@ -1,8 +1,8 @@
 # Open-XY runtime contract
 
-A base with the startup loader reads synth packages from its device files. Open-XY
+A base with the startup loader reads machine packages from its device files. Open-XY
 owns the file formats. Managers write the installed packages and enabled settings
-while the OS is stopped. The loader prepares each enabled synth on both processors
+while the OS is stopped. The loader prepares each enabled machine on both processors
 before activating it and keeps it in memory until restart. See the
 [loader implementation](loadable.md) for startup, placement and agreement.
 
@@ -133,7 +133,7 @@ package and carry the checksum at the same offset across format versions.
 | 18 | `u16` | Flags (`1` indicates a GUI part) |
 | 20 | `u32` | Manifest offset |
 | 24 | `u32` | Manifest size |
-| 28 | `u32` | Kind, as the manifest names it: `0` synth |
+| 28 | `u32` | Kind, as the manifest names it: `0` synth, `3` effect |
 
 The header is followed by a 16-byte row per section. Each row gives the
 four-character tag, offset, size and a version-and-flags word. Bits 0–7 give

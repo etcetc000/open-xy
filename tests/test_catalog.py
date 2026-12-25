@@ -749,7 +749,7 @@ class CatalogPackaging(unittest.TestCase):
         entries = [dict(PUBLISHED, id=f'synth{i}') for i in range(40)] + [
             dict(PUBLISHED, id='draft_synth', status='draft'),
             dict(PUBLISHED, id='retired_synth', status='retired'),
-            dict(PUBLISHED, id='fx_one', kind='effect'),
+            dict(PUBLISHED, id='ext_one', kind='extension'),
         ]
         captured, refusals = {}, {}
 
@@ -780,7 +780,7 @@ class CatalogPackaging(unittest.TestCase):
                 self.assertTrue(captured['overwrite'])
                 self.assertIn('PASS: packaged 40 machines (format 4, interface 0.4)', out.getvalue())
 
-                # Filtering with --id selects only the named published synths; unknown/non-synth fails.
+                # Filtering with --id selects only the named published machines; any other name fails.
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
                     status = catalog.main(['package', '--cache', str(cache), '--out', str(root / 'one'), '--id', 'synth3'])
@@ -789,9 +789,9 @@ class CatalogPackaging(unittest.TestCase):
 
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-                    status = catalog.main(['package', '--cache', str(cache), '--out', str(root / 'bad'), '--id', 'fx_one'])
+                    status = catalog.main(['package', '--cache', str(cache), '--out', str(root / 'bad'), '--id', 'ext_one'])
                 self.assertEqual(status, 1)
-                self.assertIn('Not a published catalog machine the loader loads: fx_one', out.getvalue())
+                self.assertIn('Not a published catalog machine the loader loads: ext_one', out.getvalue())
 
                 # A machine that cannot be a file is skipped by name with its reason, and the rest are packaged.
                 refusals['synth7'] = 'cannot be loadable: a track stage'

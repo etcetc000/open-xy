@@ -1,6 +1,7 @@
 """Packages of any kind but a synth (tooling/loadable/, loadable.cpp.in): a machine's part whose entry is its
 MachineRecord, the numbers the device gives it, its rows in the shared tables and its entry in stock's lists."""
 import dataclasses
+import json
 import re
 import shutil
 import struct
@@ -11,7 +12,7 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from machine_fixtures import FOLDER, fixture
+from machine_fixtures import FOLDER, fixture, machine_at
 from tooling import native, platform_files
 from tooling.language import PORTABLE_STD
 from tooling.loadable import budgets, container, eligible, reference_loader, verifier, xymod
@@ -157,7 +158,18 @@ class EnabledKinds(unittest.TestCase):
             source.write_text('#include <opxy/sample_kernel.hpp>\n' + source.read_text(encoding='utf-8') + KERNEL_USER,
                               encoding='utf-8')
             sample = dataclasses.replace(fixture('probesample'), root=root / 'probesample')
-            machines = [sample, *map(fixture, ('probefx', 'probecurves', 'probekit16', 'probekit25', 'probekittone',
+            # Its own audio on screen, without stock's output levels: the table holds nothing for those.
+            shutil.copytree(FOLDER / 'probemeter', root / 'probemeter')
+            source = root / 'probemeter/display.cpp'
+            text = source.read_text(encoding='utf-8').replace('(input.levels.output_left >> 27)', '0')
+            source.write_text(text.replace('opxy::draw::WithOutputLevels<opxy::draw::EncoderAudioInput>',
+                                           'opxy::draw::EncoderAudioInput'), encoding='utf-8')
+            source = root / 'probemeter/definition.json'
+            definition = json.loads(source.read_text(encoding='utf-8'))
+            del definition['resources']['display']['outputLevels']
+            source.write_text(json.dumps(definition), encoding='utf-8')
+            meter = machine_at(root / 'probemeter')
+            machines = [sample, meter, *map(fixture, ('probefx', 'probecurves', 'probekit16', 'probekit25', 'probekittone',
                                                'probepads', 'probeplayer', 'probetones'))]
             index = native.package_machines(root / 'out', *resolve_toolchain(compiler=blackfin_compiler().parents[1]), machines)
             parts = {p['id']: container.unpack((root / 'out' / p['file']).read_bytes()) for p in index['packages']}
@@ -168,6 +180,7 @@ class EnabledKinds(unittest.TestCase):
         self.assertLessEqual({'service.samples', 'service.octaves', 'service.drums'}, needs['probekit16'])
         self.assertLessEqual({'service.samples', 'service.octaves'}, needs['probesample'])
         self.assertLessEqual({'service.players', 'service.octaves', 'service.track_instrument'}, needs['probepads'])
+        self.assertIn('service.telemetry', needs['probemeter'])
         # A file needs the service behind each export it uses, but for a kit's tone offsets: 0 without a player giving any.
         for id, part in parts.items():
             used = {xymod.EXPORTS['services'].get(name) for name in imports[id]} - {None}
@@ -319,8 +332,9 @@ typedef int (*Render)(void*, opxy::i32*, const opxy::i32*);
 namespace opxy { const u32 block_frames = 64; }
 namespace opxy { namespace platform { struct { const void* pointer() const { return nullptr; } } kVoiceDefaultMethod; } }
 namespace loaded { struct Machine {}; void* factory(Machine&, u32) { return nullptr; } }
-struct Slot { loaded::Machine* active; bool running; Factory ownFactory; };
+struct Slot { loaded::Machine* active; bool running, effect; Factory ownFactory; };
 Slot slots[1];
+void* waitingEffect(u32, u32 storage) { return reinterpret_cast<void*>(static_cast<__UINTPTR_TYPE__>(storage)); }
 const u32 slot_count = 1;
 #include "section.cpp"
 u32 asked[2];
@@ -331,6 +345,8 @@ int main() {
     for (opxy::i32& sample : block) sample = 7;
     reinterpret_cast<Render>(const_cast<void*>((*static_cast<const void* const* const*>(voice))[2]))(voice, block, nullptr);
     std::printf("%d %d %d\n", block[0], block[63], block[64]);
+    slots[0].effect = true;  // it is asked with a send's storage
+    std::printf("%d\n", factoryOf(0, 480, 0) == waitingEffect(0, 480));
     slots[0].running = true;
     slots[0].ownFactory = &own;
     const bool given = factoryOf(0, 5, 3) == asked;
@@ -372,6 +388,48 @@ int main() {
 '''
 
 
+WAITING_HARNESS = r'''#include <cstdio>
+#include <opxy/types.hpp>
+typedef opxy::u32 u32; typedef __UINTPTR_TYPE__ Address;
+template <class F> F function(const void* p) { return reinterpret_cast<F>(const_cast<void*>(p)); }
+struct Slot { bool running; void* (*ownFactory)(Address, u32); };
+Slot slots[1];
+const u32 slot_count = 1;
+#include "section.cpp"
+struct Echo { const void* const* vtable; u32 send; };
+void echo_init(void* self, u32 send) { static_cast<Echo*>(self)->send = send; }
+void echo_process(void* self, opxy::i32* left, opxy::i32*, const opxy::i32* parameters) {
+    left[0] = parameters[0] + static_cast<opxy::i32>(static_cast<Echo*>(self)->send);
+}
+const void* const echo_vtable[8] = {nullptr, nullptr, nullptr, nullptr, reinterpret_cast<const void*>(&echo_process),
+                                    reinterpret_cast<const void*>(&echo_init), nullptr, nullptr};
+void* echo(Address storage, u32) {
+    Echo* const o = reinterpret_cast<Echo*>(storage);
+    o->vtable = echo_vtable;
+    o->send = 0;
+    return o;
+}
+alignas(8) unsigned char storage[480];
+int main() {
+    slots[0].ownFactory = &echo;
+    void* const o = waitingEffect(0, reinterpret_cast<Address>(storage));
+    // As stock's mixer calls it: the vtable is read from the object each block.
+    const auto entry = [&](int i) { return (*static_cast<const void* const* const*>(o))[i]; };
+    opxy::i32 left[64] = {7}, right[64] = {8}, parameters[8] = {100};
+    const auto block = [&] {
+        function<void (*)(void*, opxy::i32*, opxy::i32*, const opxy::i32*)>(entry(4))(o, left, right, parameters);
+        std::printf("%d %d %d\n", left[0], right[0], entry(4) == echo_vtable[4]);
+    };
+    function<void (*)(void*, u32)>(entry(5))(o, 15);
+    std::printf("%d\n", function<opxy::i32 (*)(void*, const opxy::i32*)>(entry(7))(o, parameters) == 0x7fffffff);
+    block();
+    slots[0].running = true;
+    block();
+    block();
+}
+'''
+
+
 @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
 class RuntimeMachines(unittest.TestCase):
     """The device's own code, cut from its files (loadable_source.py) and run on the host."""
@@ -409,7 +467,7 @@ class RuntimeMachines(unittest.TestCase):
     def test_a_slot_is_silent_then_gives_the_parts_voices(self):
         # The part's factory gets the note's track too: kits and sample engines keep it.
         run = self.program('silent voices', VOICES_HARNESS)
-        self.assertEqual(run().splitlines(), ['0 0 7', '1 5 3'])
+        self.assertEqual(run().splitlines(), ['0 0 7', '1', '1 5 3'])
 
     def test_entries_join_the_list_they_belong_to(self):
         run = self.program('catalog splice', SPLICE_HARNESS)
@@ -423,6 +481,10 @@ class RuntimeMachines(unittest.TestCase):
         # Its own page, a stock page (which stock would refuse), and a slot not running.
         self.assertEqual(self.program('register again', REGISTER_AGAIN_HARNESS)().splitlines(),
                          ['own record', 'record', 'page record'])
+
+    def test_an_effect_takes_its_send_over_once_activated(self):
+        # Until then the send's sound and dry level are left alone; the effect is told its send.
+        self.assertEqual(self.program('waiting effect', WAITING_HARNESS)().splitlines(), ['1', '7 8 0', '115 8 1', '115 8 1'])
 
 
 if __name__ == '__main__':

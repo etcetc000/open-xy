@@ -769,7 +769,7 @@ test('loader bases hide experimental expanded memory and fall back to standard o
       {...saved, selected, memoryMode: 'full'});
     const note = $('full-memory-note').textContent;
     notes.push([Number(/share up to ([\d.]+) MiB/.exec(note)[1]), Number(/^([\d.]+) MiB/.exec($('capacity-foot').textContent)[1])]);
-    assert.equal(/OS reserve and the 3 MiB the loaded synths use\./.test(note), selected.includes('gem'));
+    assert.equal(/OS reserve and the 3 MiB the loaded machines use\./.test(note), selected.includes('gem'));
     restoreGlobals();
   }
   assert.deepEqual(notes[1].map((n, i) => Math.round((notes[0][i] - n) * 100) / 100), [3, 3]);

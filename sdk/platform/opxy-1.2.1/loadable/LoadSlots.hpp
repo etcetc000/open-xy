@@ -179,6 +179,8 @@ struct Slot {
     bool rows; // its rows are in the shared tables (showRows)
     /// A whole machine is activated, so its own code may be called.
     bool running;
+    /// Its number is from the effects' pool.
+    bool effect; // its number is an effect's: stock calls its factory with a send's storage
     /// Its audio part: where it is and what was found while placing it.
     Part audio; // the audio part as placed (audio role; GUI role preloading), or the machine's
     /// @var Slot::taken
@@ -276,81 +278,6 @@ template <class F> F function(const void* entry)
 {
     return reinterpret_cast<F>(const_cast<void*>(entry));
 }
-
-// A slot's factory (audio role). An activated slot gives the part's own voice objects, as a
-// built-in synth's factory does: nothing is ever released, so stock never holds an object
-// whose memory goes away. A slot that is not active (refused, turned off, or not agreed yet)
-// gives the silent object for the voice index: render writes zeros, every other method does
-// nothing. Stock keeps one object per voice index (0-255) and asks the factory again before
-// each note there (abi-1.2.1.md, synth voices), so one silent object per index, of the
-// silent object's size (stock may own its other words).
-
-// BEGIN silent voices
-/// The object a voice gets for a slot that isn't active (audio role): it renders silence.
-struct Silent {
-    /// silent_vtable.
-    const void* const* vtable;
-    /// Not used by the loader; stock may write these words.
-    u32 unused[2];
-};
-/// One silent object for each of stock's voice indexes, 0-255.
-Silent silent[256];
-/// Every method but the render: does nothing.
-/// @return 0.
-int silentMethod(void*, u32, u32)
-{
-    return 0;
-}
-/// The render: a block of silence.
-/// @param output Receives block_frames zeros.
-/// @return 0.
-int silentRender(void*, opxy::i32* output, const opxy::i32*)
-{
-    for (u32 n = 0; n < opxy::block_frames; ++n) {
-        output[n] = 0;
-    }
-    return 0;
-}
-/// A silent synth or sample engine voice's methods: method 2 renders.
-const void* const silent_vtable[11] = {
-    reinterpret_cast<const void*>(&silentMethod), reinterpret_cast<const void*>(&silentMethod),
-    reinterpret_cast<const void*>(&silentRender), reinterpret_cast<const void*>(&silentMethod),
-    reinterpret_cast<const void*>(&silentMethod), reinterpret_cast<const void*>(&silentMethod),
-    reinterpret_cast<const void*>(&silentMethod), reinterpret_cast<const void*>(&silentMethod),
-    reinterpret_cast<const void*>(&silentMethod), reinterpret_cast<const void*>(&silentMethod),
-    opxy::platform::kVoiceDefaultMethod.pointer()};
-/// The object stock gets for a slot (audio role): the machine's own when active, else a waiting
-/// effect or a silent voice.
-/// @param k The slot.
-/// @param index The voice index or, for an effect, the address of the send's storage.
-/// @param track The note's track, which only a whole machine's factory gets.
-/// @return The object.
-void* factoryOf(u32 k, u32 index, u32 track)
-{
-    if (loaded::Machine* const m = k < slot_count ? slots[k].active : nullptr) {
-        return loaded::factory(*m, index);
-    }
-    if (k < slot_count && slots[k].running) {
-        return slots[k].ownFactory(index, track);
-    }
-    Silent& o = silent[index & 255];
-    o.vtable = silent_vtable;
-    return &o;
-}
-
-// END silent voices
-/// A slot's factory as stock calls it, with the slot in its type.
-/// @tparam K The slot.
-/// @param index As factoryOf.
-/// @param track As factoryOf.
-/// @return As factoryOf.
-template <u32 K> void* slotFactory(u32 index, u32 track)
-{
-    return factoryOf(K, index, track);
-}
-/// Each slot's factory, for its engine or effect record.
-const Factory kFactories[] = OPXY_LOAD_EACH(slotFactory);
-static_assert(sizeof kFactories / sizeof kFactories[0] == kSlots, "One factory per slot");
 
 /// @var prepared
 /// Audio: the start has read and registered every slot (loadAll).

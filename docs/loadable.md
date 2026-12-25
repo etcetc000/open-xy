@@ -1,9 +1,11 @@
 # Machine files (xymod, experimental)
 
-`sdk.py build --loadable <id>` (repeatable) links a synth into a format-4 package
-`<id>.xymod` and writes the [runtime contract](loadable-standard.md) files. A synth with hidden pages, a track stage, its own audio on screen, the device
-identity or a device seed, the boot ROM's floating point or voices in the stock heap is refused (`tooling/loadable/eligible.py` `disqualified`), and can only be built into
-a base; shared state is a request block. Track control and a Shift row
+`sdk.py build --loadable <id>` (repeatable) links a machine into a format-4 package
+`<id>.xymod` and writes the [runtime contract](loadable-standard.md) files. The loader loads the kinds the
+[package header](loadable-standard.md#package-format) names. What follows says synth where every kind does the same;
+[a machine's part](#a-machines-part) and the sections after it say what differs. A synth with hidden pages, a track stage, its own audio on screen, the device
+identity or a device seed, the boot ROM's floating point or voices in the stock heap is refused (`tooling/loadable/eligible.py` `disqualified`), and can only be built
+into a base; shared state is a request block. Track control and a Shift row
 need their base service: the manifest names it in `needs` (`service.<name>`), and a base that
 does not link it refuses the file (21, `needs=`). SDK 1.x and 2.x synths, and SDK 2.x controllers,
 load alike: the callbacks' C signatures are the same, so one base plays both. The loader draws affine
@@ -33,10 +35,10 @@ numbers and projects find it; only how many synths fit differs ([heap budgets](#
 ### Standalone catalog packages
 
 `sdk.py catalog package --out <folder>` builds a format-4 `<id>.xymod` (interface 0.4,
-with its display artwork and presets in `CONT`) for every published catalog synth that can be a file, without
-`--stock-os` or a base firmware link. It names each one it skips, with the reason; naming such a synth with `--id`
-is an error, as is any other failure. A kit builds a skipped synth into its base when the synth is in the kit's
-collection. Each synth links against
+with its display artwork and presets in `CONT`) for every published machine of a kind the loader loads that can be a file,
+without `--stock-os` or a base firmware link. It names each one it skips, with the reason; naming such a machine with
+`--id` is an error, as is any other failure. A kit builds a skipped machine into its base when the machine is in the
+kit's collection. Each links against
 a deterministic table covering every symbol in `sdk/abi/exports.json`, is checked with
 `reference_loader.checked`, `reference_loader.place` and `reference_loader.place_gui`, and is recorded in
 `<folder>/index.json` (`open-xy.catalog-packages`, schema version 1) with its catalog
@@ -384,8 +386,8 @@ build; `place` (the reference loader) must reproduce the link at the area's star
 
 ### A machine's part
 
-A synth's file holds what the base's own adapter calls. Every other kind's (none is enabled in
-`tooling/loadable/xymod.py` `KINDS` yet) holds the machine as a build links it in: its adapter, sources, page and
+A synth's file holds what the base's own adapter calls. Every other kind's (those the loader
+loads are in `tooling/loadable/xymod.py` `KINDS`) holds the machine as a build links it in: its adapter, sources, page and
 `record.cpp`, in one part, `MACH` 1.0, whose one entry is its `MachineRecord`. Both processors place the whole part.
 
 - **Imports.** The interface exports what the adapters of every kind of published machine import, enabled or not, so
@@ -411,6 +413,20 @@ A synth's file holds what the base's own adapter calls. Every other kind's (none
   point into it, so it stays placed until restart. A record's diagnostic runs are not read.
 
 `place_machine` is the reference loader's.
+
+### Send effects
+
+Stock builds an effect in a send's own 480 bytes when a project or the FX list picks it, which can be before the
+processors [agree](#agreement). Until they do, and in a refused slot, the slot's factory builds an object that leaves the
+send's sound alone and its dry level full (`waiting effect` in `LoadStandIns.hpp`); once the effect is active, that
+object's next block builds the real one in its place. A project that uses an effect that is off, missing or refused keeps
+its number and its settings, and plays it again when the file is back.
+
+An effect that shows its own audio (`audioTransport`) keeps its snapshot banks in its part, and its row joins
+`sdk_audio_owners` with its other rows. A synth with its own audio on screen is refused.
+
+In a build with the deprecated [`idle`](cpu-capabilities.md#idle) capability a loaded effect gets stock's 6 s hold, so a
+longer tail is cut off.
 
 ### Voices
 

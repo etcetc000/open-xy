@@ -19,6 +19,7 @@
 #include "LoadPlan.hpp"
 #include "LoadRows.hpp"
 #include "LoadSlots.hpp"
+#include "LoadStandIns.hpp"
 #include "LoadStatus.hpp"
 #include "LoadStock.hpp"
 
@@ -319,7 +320,7 @@ static bool l2Watch()
         if (!(s.active || s.running) || s.l2Added != ll::kAdded) {
             continue;
         }
-        const u32 where = sdkL2Where(s.number, 0) + 1; // 0: not checked yet
+        const u32 where = sdkL2Where(s.number, s.effect ? 1 : 0) + 1; // 0: not checked yet
         changed = changed || (where == l2_seen[k] && where != l2_logged[k]);
         l2_seen[k] = where;
     }

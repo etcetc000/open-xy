@@ -82,16 +82,16 @@ def main(argv=None, command=None):
                                  'else standard; full with --loader-base or --loadable, which take full or standard '
                                  'alone)')
         parser.add_argument('--loader-base', action='store_true',
-                            help='include the startup loader of synths kept in their own files, even with none named '
+                            help='include the startup loader of machines kept in their own files, even with none named '
                                  '(docs/loadable.md)')
     if command == 'build':
         parser.add_argument('--loadable', action='append', default=[], metavar='ID',
-                            help='experimental: link this synth apart, loaded on the device at run time (docs/loadable.md)')
+                            help='experimental: link this machine apart, loaded on the device at run time (docs/loadable.md)')
         parser.add_argument('--loadable-root', default=xymod.DEFAULT_ROOT,
                             help=f'the device folder holding open-xy/ (default {xymod.DEFAULT_ROOT})')
         parser.add_argument('--loadable-preload', action='store_true',
                             help='development: the GUI role, where the benchmark runs, places every enabled '
-                                 'machine\'s audio part too; a profiling build then measures loaded synths '
+                                 'machine\'s audio part too; a profiling build then measures loaded machines '
                                  '(docs/profiling.md)')
         parser.add_argument('--loadable-disagree', metavar='ID',
                             help='development: the GUI role reports this loaded machine wrong, so the two '

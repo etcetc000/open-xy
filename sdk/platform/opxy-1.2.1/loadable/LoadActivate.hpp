@@ -14,6 +14,7 @@
 #include "LoadPlan.hpp"
 #include "LoadRows.hpp"
 #include "LoadSlots.hpp"
+#include "LoadStandIns.hpp"
 #include "LoadStock.hpp"
 
 namespace {

@@ -90,7 +90,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   fullMemoryInput.checked = false; fullMemoryInput.disabled = true;
   const memoryMode = () => fullMemoryInput.checked ? 'full' : memoryInput.checked ? 'expanded' : 'standard';
   const expandedMemory = () => memoryMode() === 'expanded', fullMemory = () => memoryMode() === 'full';
-  // Loader-base builds never offer experimental expanded memory: it shrinks the working heap loaded synths share.
+  // Loader-base builds never offer experimental expanded memory: it shrinks the working heap loaded machines share.
   const offersExpanded = value => !value.loader && core.offersExpandedMemory(value.profile);
   // Each link also takes the machine graphics chosen (core.graphicsKit): a grayscale design with its own display
   // units links them.
@@ -1459,11 +1459,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('full-memory-note').textContent = boot + (samples == null ? '' :
       ' Sampler and Multisampler share up to ' + mib(samples) + ' of RAM after the ' +
       mib(fullKit.profile.full_memory.guarantee_bytes) + ' OS reserve' +
-      (loadedBytes ? ' and the ' + mib(loadedBytes) + ' the loaded synths use' : '') + '.');
+      (loadedBytes ? ' and the ' + mib(loadedBytes) + ' the loaded machines use' : '') + '.');
   }
-  // The loaded synths' share of the OP–XY's working memory, against the base's tested-safe budgets
-  // (core.loadableBudget): the bar is the tighter of the two processors' budgets, each synth's memory there as a
-  // segment; the details give both, and which selected synths stay off, and why. Returns the memory they take on the
+  // The loaded machines' share of the OP–XY's working memory, against the base's tested-safe budgets
+  // (core.loadableBudget): the bar is the tighter of the two processors' budgets, each machine's memory there as a
+  // segment; the details give both, and which selected machines stay off, and why. Returns the memory they take on the
   // fuller processor: with shared RAM samples, kept on both, get that much less (SharedPool.cpp reserve).
   function runtimeMeter(memory, packages, builtInGui = 0) {
     if (!memory.loader || !packages.length) return 0;
@@ -1485,13 +1485,13 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     }
     map.setAttribute('aria-label', segments.map(a => a.name + ': ' + kib(a.size)).join(', '));
     $('runtime-value').textContent = mib(plan.used) + ' of ' + mib(plan.budget) + ' used (' + (screen ? 'screen' : 'audio') + ')';
-    facts($('runtime-details'), {'Loaded synths': both.loaded.length + ' of ' + packages.length,
+    facts($('runtime-details'), {'Loaded machines': both.loaded.length + ' of ' + packages.length,
       'Audio': kib(both.used) + ' of ' + kib(both.budget),
       'Screen': kib(both.gui) + ' of ' + kib(both.guiBudget) + (builtInGui ? ' (' + kib(builtInGui) + ' built-in)' : '')});
     const why = reason => reason === 'heap budget' ? 'over the ' + (both.over === 'gui' ? 'screen' : 'audio') + ' memory budget'
       : 'no free slot';
     $('runtime-off').textContent = plan.off.length ? 'Will stay off: ' + plan.off.map(({pkg, reason}) =>
-      (pkg.name ?? pkg.id) + ' (' + why(reason) + ')').join(', ') + '. Deselect a synth earlier in A to Z order to make room.' : '';
+      (pkg.name ?? pkg.id) + ' (' + why(reason) + ')').join(', ') + '. Deselect a machine earlier in A to Z order to make room.' : '';
     $('runtime-off').title = $('runtime-off').textContent;
     return Math.max(both.used, both.gui);
   }
@@ -1590,7 +1590,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       const checked = core.checkLoadableSelection(memory, result, loadable);
       const artifacts = {};
       if (checked.packages.length) {
-        status(`Downloading ${checked.packages.length} synth ${checked.packages.length === 1 ? 'package' : 'packages'}…`);
+        status(`Downloading ${checked.packages.length} machine ${checked.packages.length === 1 ? 'package' : 'packages'}…`);
         for (const pkg of checked.packages) {
           const cacheKey = `${pkg.file}:${pkg.sha256}`;
           let bytes = packageCache.get(cacheKey);

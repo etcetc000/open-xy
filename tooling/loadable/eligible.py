@@ -50,7 +50,7 @@ def in_file(m, step):
 def disqualified(m):
     """Why a machine cannot be loadable, or None. Shared state is a request block; a
     service the base calls into per machine (track control, a Shift row, hidden pages, a
-    track stage, its own audio on screen, the device identity, the boot ROM's floating
+    track stage, a synth's own audio on screen, the device identity, the boot ROM's floating
     point) is not yet, nor are voices in the stock heap (tooling/voice_heap.py), which a load
     could not give back."""
     from .. import audio_telemetry, rom_float, track_stage, voice_heap
@@ -62,7 +62,7 @@ def disqualified(m):
         return 'hidden pages (a page service)'
     if track_stage.track_stage(m) is not None:
         return 'a track stage (resources.trackStage)'
-    if audio_telemetry.users([m]):
+    if m.kind == 'synth' and audio_telemetry.users([m]):
         return 'its own audio on screen (the audio transport service)'
     if device_identity(definition):
         return 'the device identity (deviceIdentity)'
