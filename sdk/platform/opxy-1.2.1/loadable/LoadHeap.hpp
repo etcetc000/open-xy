@@ -175,7 +175,10 @@ void giveBack(Slot& s)
     if (s.extension && !sdkExtensionsRelease(s.number)) {
         return;
     }
-    hideRows(s); // the machine was never activated, so its rows' places are free at once
+    // Nothing reads its rows any more, so their places are free at once: on the audio processor it
+    // was never active, and on the GUI processor the main task hid them before it left this to the
+    // worker (followAudio).
+    hideRows(s);
     freeRows(&s - slots);
     s.placed = false;
     if (!audio_role) {

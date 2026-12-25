@@ -2141,6 +2141,14 @@ class RuntimeReadyTests(unittest.TestCase):
 class RuntimeStartTests(unittest.TestCase):
     """The loader's own marker and crash functions over files in memory (fixtures/loadable_start.cpp)."""
 
+    def test_the_gui_processors_marker_is_settled_on_its_worker(self):
+        text = loadable_source.unit()
+        body = lambda head: text.split('\n' + head)[1].split('\n}\n')[0]
+        self.assertIn('startupSettles()', body('void postGui() {'))
+        self.assertIn('if (answered && startupSettles()) {\n        settleStartup();', body('void guiJob(void*) {'))
+        self.assertNotIn('settleStartup', body('void sdkLoaderFrame() {'))
+        self.assertIn('startup_agreed = true;', body('void sdkLoaderFrame() {'))
+
     def test_markers_and_crash_rows_from_one_start_to_the_next(self):
         text = loadable_source.unit()
         def function(head):
@@ -2196,8 +2204,8 @@ class RuntimeControlOffTests(unittest.TestCase):
             root = Path(temp)
             (root / 'loaded_control.inc').write_text('\n'.join(parts), encoding='utf-8')
             program = host_writer(root, 'loaded_control_off.cpp')
-            refused, silent, again, extension = (subprocess.run([str(program), case], capture_output=True, text=True, timeout=10)
-                                                 for case in ('refused', 'silent', 'again', 'extension'))
+            refused, silent, again, extension, saving = (subprocess.run([str(program), case], capture_output=True, text=True, timeout=10)
+                                                 for case in ('refused', 'silent', 'again', 'extension', 'saving'))
         # The audio processor refused the first synth, or never answered and both are off: the
         # project has what each kept until then ('a', 'b').
         for case in (refused, silent):
@@ -2207,6 +2215,8 @@ class RuntimeControlOffTests(unittest.TestCase):
         self.assertEqual((again.returncode, again.stdout), (0, ''))
         # An extension whose callbacks run keeps its row and memory; one only held gives both back.
         self.assertEqual((extension.returncode, extension.stdout), (0, '01 10 '))
+        # One the main task stops while the worker saves it: that save is whole, the next has nothing.
+        self.assertEqual((saving.returncode, saving.stdout), (0, '1a0'))
 
 
 class RuntimeL2PrepareTests(unittest.TestCase):

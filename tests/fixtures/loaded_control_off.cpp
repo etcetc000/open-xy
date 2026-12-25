@@ -82,8 +82,11 @@ void called(u32 k) {
 }
 template <u32 K> void part_reset(void*) { called(K); }
 template <u32 K> void part_control(void*, const opxy::control::Input*, opxy::control::Overlay*) { called(K); }
+void (*during_save)();  // what the GUI's main task does while the worker saves
 template <u32 K> u32 part_save(void*, unsigned char* data, u32) {
     called(K);
+    if (reinterpret_cast<Address>(data) % 4) std::puts("a save's buffer is not on a word"), std::exit(1);
+    if (during_save) during_save();
     data[0] = static_cast<unsigned char>('a' + K);
     return 1;
 }
@@ -161,7 +164,7 @@ static int again() {
     own.load = [](const u8*, u32) { called(0); };
     opxy::platform::MachineRecord record = {};
     record.control = &own;
-    u8 data[2] = {};
+    alignas(4) u8 data[4] = {};
     for (u32 turn = 0; turn < 3; ++turn) {
         hideRows(slots[0]);
         slots[0].made = nullptr;
@@ -183,7 +186,7 @@ static int again() {
     return 0;
 }
 
-// loaded_control_off refused|silent|again: prints what the project keeps; extension: that one whose callbacks run
+// loaded_control_off refused|silent|again: prints what the project keeps; saving: one stopped during a save; extension: that one whose callbacks run
 // keeps its memory.
 int main(int argc, char** argv) {
     using namespace loader;
@@ -199,6 +202,15 @@ int main(int argc, char** argv) {
         return 0;
     }
     LoadedControl controls[kSlots] = {};
+    if (!std::strcmp(argv[1], "saving")) {
+        loaded_controls = controls;
+        add<0>();
+        during_save = [] { during_save = nullptr; stopControl(0); };
+        alignas(4) u8 data[4] = {};
+        const u32 bytes = controlSaveFor(0, data);  // the copy it began with is whole
+        std::printf("%u%c%u", bytes, data[0], controlSaveFor(0, data));
+        return 0;
+    }
     loaded_controls = controls;
     add<0>();
     add<1>();
