@@ -48,7 +48,10 @@ opxy::platform::Address opxy::platform::host_stock_address(Address address) {
     }
 }
 
+static const opxy::live_input::Controls* custom;
+static u32 pending_message;
 const opxy::live_input::Controls* sdk_live_input_controls() {
+    if (custom) return custom;
     static const char* modes[] = {"off", "auto", "chromatic"};
     static const char* speeds[] = {"smooth", "hard"};
     static constexpr const char* amounts[] = {"0%", "7%", "13%", "20%", "27%", "33%", "40%", "47%", "53%", "60%", "67%", "73%", "80%", "87%", "93%", "100%"};
@@ -180,6 +183,19 @@ int main() {
     CHECK((packed & ~option_mask) == 0 && roundtrip.brain == 0xd9au);
     CHECK(roundtrip.performance == 0);
     auto checked = controls;
+    checked.message = [](const u32* rows, u32 scale) -> u32 {
+        return rows[0] | (scale << 3) | 0xffc00000u;
+    };
+    CHECK(!live_input::valid_controls(checked));
+    checked.performance = nullptr;
+    CHECK(live_input::valid_controls(checked));
+    const auto wire = option_bits(checked, choices, 23);
+    CHECK(!(wire & ~option_mask));
+    const auto message = parameters(checked, wire | input_monitor::mark | 63u);
+    CHECK(message.performance == (choices[0] | (23u << 3) | 0x400000u));
+    CHECK(!message.brain);
+    for (auto value : message.choices) CHECK(!value);
+    checked.message = nullptr;
     auto mode = *controls.performance;
     checked.performance = &mode;
     CHECK(live_input::valid_controls(checked));
@@ -206,4 +222,40 @@ int main() {
     CHECK(live.choices[3] == 1 && live.performance == 0xfffffu && (gui_word & ~option_mask) == tag);
     CHECK(sdk_live_input_turn(0, &down));
     CHECK(parameters(controls, gui_word).choices[3] == 0 && brain(gui_word) == 0xcd6u);
+    const unsigned before = writes;
+    live_input::publishMessage();
+    CHECK(writes == before);
+    checked = controls;
+    checked.performance = nullptr;
+    checked.message = [](const u32*, u32) { return pending_message; };
+    custom = &checked;
+    gui_word = input_monitor::mark | 3u;
+    pending_message = 0xffffffffu;
+    live_input::publishMessage();
+    CHECK(writes == before + 1 && (gui_word & ~option_mask) == (input_monitor::mark | 3u));
+    CHECK(parameters(checked, gui_word).performance == 0x7fffffu);
+    sdk_live_input_finish();
+    const u32 start = reset_count;
+    audio_word = gui_word;
+    sdk_live_input_rendered(0);
+    sdk_live_input_finish();
+    CHECK(audio_parameters.performance == 0x7fffffu && !audio_parameters.brain);
+    audio_word = 0; // No new tagged value after a source change or missed block.
+    sdk_live_input_rendered(0x40000000u);
+    sdk_live_input_finish();
+    CHECK(reset_count == start + 1 && audio_parameters.performance == 0x7fffffu);
+    sdk_live_input_finish();
+    sdk_live_input_rendered(0x40000000u);
+    sdk_live_input_finish();
+    CHECK(reset_count == start + 2 && audio_parameters.performance == 0x7fffffu);
+    live_input::publishMessage();
+    CHECK(writes == before + 1);
+    pending_message = 0;
+    live_input::publishMessage();
+    CHECK(writes == before + 2 && gui_word == (input_monitor::mark | 3u));
+    audio_word = gui_word;
+    sdk_live_input_rendered(0x40000000u);
+    sdk_live_input_finish();
+    CHECK(!audio_parameters.performance && reset_count == start + 2 && !bad);
+    custom = nullptr;
 }

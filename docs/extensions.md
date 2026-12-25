@@ -464,9 +464,25 @@ buses. Stock controls source selection, monitoring, feedback protection and
 routing. This capability covers the Aux 5 monitoring path. The raw sampler
 input uses its own path.
 
+### Custom live input messages
+
+Set `Controls::message` to a bounded GUI callback to use the full 23-bit
+control payload. Leave `performance` null. The callback receives the seven
+row indices and the Brain code. Do not retain the array or call back into
+the menu. The SDK preserves the monitor lease and tag. The audio callback
+receives the low 23 bits in `Parameters::performance`. All row indices and
+the Brain mask in that callback are zero. Rebuild extensions after changing
+the SDK.
+
+Call `live_input::publishMessage()` from the GUI thread after a change
+outside the menu. The latest value can repeat or replace an earlier value
+before audio sees it. Treat zero as the initial state. Use sequence numbers
+for edges. The last tagged value survives an input change or a missed block.
+Establish a fresh baseline in the first block after each reset.
+
 ### Optional live input performance setting
 
-The last member of `live_input::Controls` can point to a
+The `performance` field of `live_input::Controls` can point to a
 `live_input::Performance` with a zero-based row, a choice index in that
 row and a bounded GUI callback. When selected, the callback receives all
 choice indices and the Brain code (0 unavailable, 1–12 major, 13–24 minor,
