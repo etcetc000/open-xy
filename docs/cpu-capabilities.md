@@ -817,6 +817,7 @@ one passed to a direct call is followed into the callee, which must keep it the 
 a copy the callee leaves in R0 or R1 is followed on in the caller; an address of the
 caller's own frame is never followed), writes the records and links again. A table that
 does not fit beside its blob's code in the arena stays in DDR.
+[Packaged machines](loadable.md#l2) also relocate proven register calls within a blob.
 
 The hot set is found from the code alone: no machine lists its functions, and a machine needs no change to be served.
 A call out of the hot set (to a hand-written routine with writable data, say) is a long call through a veneer, also

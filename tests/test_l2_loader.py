@@ -16,7 +16,7 @@ import unittest
 from test_divide import blackfin_compiler
 import test_floor_hooks
 from test_sample_services import HOST_CXX
-from tooling import extensions, l2_hot, l2_loader, pipeline
+from tooling import extensions, l2_escape, l2_hot, l2_loader, pipeline
 from tooling.formats import elf32, ldr
 from tooling.pipeline import config, document
 from tooling.language import DEVICE_STD, PORTABLE_STD
@@ -149,9 +149,48 @@ class Records(unittest.TestCase):
                 self.assertEqual([t['name'] for t in blob['tables']], ['tab'] if copied else [])
                 self.assertEqual(len(blob['addresses']), 2 if copied else 0)
 
+    def test_package_rebinds_only_a_proven_render_tail_jump(self):
+        start, target = 0x8d000010, 0x8d000060
+        fake = copy.deepcopy(FAKE)
+        fake['words'][0x8d003004] = start
+        fake['relocations']['m.o|.text.a'] = [[6, 7, target], [10, 6, target]]
+        words = [0xe14a, target >> 16, 0xe10a, target & 65535, 0x0052]
+        fake['halves'].update({start + 4 + 2 * i: value for i, value in enumerate(words)})
+
+        def build(case, prefix='R0 = [SP + 0x10]', compiled=('m.o',)):
+            lines = [f'{start:08x} <entry>:', f'{start:08x}:\t00 00 00 00 \t{prefix};',
+                     f'{start+4:08x}:\t4a e1 00 8d \tP2.H = 0x8d00;',
+                     f'{start+8:08x}:\t0a e1 60 00 \tP2.L = 0x60;',
+                     f'{start+12:08x}:\t52 00 \tJUMP (P2);',
+                     f'{target:08x} <render>:', f'{target:08x}:\t10 00 \tRTS;']
+            code = l2_escape.Code('\n'.join(lines))
+            blob, reason = l2_loader.finalize_package(case['plan'], {}, FakeLink(case), code, compiled)
+            self.assertIsNone(reason)
+            return blob
+
+        blob = build(fake)
+        entry = blob['entries'][0]
+        self.assertEqual(entry[1], start)  # Eviction restores the original DDR adapter.
+        at = entry[2] + 4
+        dest = next(o + target - a for a, n, o in blob['segments'] if a <= target < a + n)
+        self.assertEqual(blob['addresses'], [(at + 2, 1, dest), (at + 6, 0, dest)])
+        for base in (0x08025000, 0x08040000):
+            data = l2_loader.apply([bytes(n) for _, n, _ in blob['segments']], blob, base)
+            self.assertEqual(struct.unpack_from('<H', data, at + 2)[0] << 16 |
+                             struct.unpack_from('<H', data, at + 6)[0], base + dest)
+        self.assertFalse(build(fake, 'IF CC JUMP 0x8d000018')['addresses'])
+        self.assertFalse(build(fake, compiled=())['addresses'])
+        broken = copy.deepcopy(fake)
+        broken['relocations']['m.o|.text.a'].pop()
+        self.assertFalse(build(broken)['addresses'])
+        for i in range(4):
+            broken = copy.deepcopy(fake)
+            broken['halves'][start + 4 + i * 2] ^= 1
+            self.assertFalse(build(broken)['addresses'])
+
     def test_package_uses_extra_capacity_only_if_the_normal_plan_cannot_fit(self):
         def package(link):
-            return l2_loader.finalize_package(link['plan'], link['verdicts'], FakeLink(link))
+            return l2_loader.finalize_package(link['plan'], link['verdicts'], FakeLink(link), None, ())
 
         narrow = l2_loader.blob_limit(False)
         self.assertEqual(package(FAKE), l2_loader.finalize(FAKE['plan'], FAKE['verdicts'], FakeLink(FAKE), narrow))

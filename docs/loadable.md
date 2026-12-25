@@ -347,11 +347,18 @@ numbered with the slot's engine, and adds it to the loader when the slot is acti
 it to L2 when a track selects the machine, and evicts it, as for a built-in synth. Without
 `L2PL`, without the capability, or when the loader refuses the blob, the part runs from the heap.
 
+The packager can redirect a long call or tail jump to a helper in the same L2 copy.
+It checks both relocations and the linked instructions. The register must hold the
+address only for calls until the call clobbers it or the caller restores it. Any
+uncertain use keeps the original address. The existing address rows in `L2PL` cover
+these targets. The heap copy remains valid after eviction. Repackage a machine to
+pick up these call fixes and rebuild the base to update the shared voice loop.
+
 The packager tries the 63 KiB arena first. A part too large for that arena can
 still carry an L2 plan for a base with [wide L2](cpu-capabilities.md#l2_wide).
 The runtime checks the available ranges on the processor. If the plan cannot fit,
 the machine stays in the heap. An `accelerated` status means the runtime accepted
-the plan. The `runs=` lines in the audio log show where the code actually ran.
+the plan. The `runs=` lines in the audio log show where the entry points ran.
 
 Synths with separate audio and GUI parts share one voice adapter in L2
 (`tooling/l2_loader.py` `POOL`, class 2, number `sdk_loaded_engine_id`). The loader brings it
@@ -519,10 +526,10 @@ and shared state, all zeroed (`loaded::blockBytes`: about 3.5 KB plus the voices
 and the shared state); a record it cannot hold refuses the file (12).
 
 `L2PL` 1.1: the audio part's L2 blob (`tooling/loadable/container.py` `encode_l2pl`, `decode_l2pl`), six
-words (blob bytes, then the counts of segments, entries, patches, table addresses and part
+words (blob bytes, then the counts of segments, entries, patches, internal addresses and part
 veneer halves) and rows of words: per segment its part offset, bytes and blob offset; per
 entry the part offsets of the vtable word and of the function it names, and its blob offset;
-per patch an offset and a value; per table address its blob offset, high or low half, and
+per patch an offset and a value; per internal address (table or code) its blob offset, high or low half, and
 target blob offset; per part veneer half its blob offset, high or low half, and target part
 offset (a veneer into the part's code left in the heap); optionally followed by an export
 veneer half count and rows of (blob offset, high or low half, export ordinal) for veneers

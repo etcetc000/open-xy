@@ -502,8 +502,11 @@ template <class Policy> Handle* Pool<Policy>::factory(u32 index, const void* con
     return handle;
 }
 
+// L2 copies the render entry. Inline its loop so it stays on chip even when GCC
+// would call a separate template instantiation by its absolute address in DDR.
 template <class Policy>
-void Pool<Policy>::render(Handle* handle, i32* output, const i32* parameters)
+[[gnu::always_inline]] inline void Pool<Policy>::render(Handle* handle, i32* output,
+                                                        const i32* parameters)
 {
     if (__builtin_expect(handle->seen == blocks(), 0)) {
         ++blockCount;
