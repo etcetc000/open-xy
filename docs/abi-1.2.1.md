@@ -65,6 +65,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Project companions | 7 | Writes a [companion](projects.md) after every project save, maps a project's machine numbers through its companion on every load, gives track control machines what they kept after every load (and nothing after a new project), and shows companions beside projects over MTP |
 | DSP block hook | 1 | After the DSP callback for each block (`8c0c6ffe`) calls `sdk_dsp_block` (`DspBlock.cpp`), which arms the output slack (`OutputSlack.hpp`). Nothing is shown or reported; [`output_slack` capability](cpu-capabilities.md#output_slack) only |
 | Aux Brain | 3 | Maps each note start's pitch on the MIDI and CV aux tracks through stock's Brain, and sends the same pitch at its release and retrigger cut ([Aux Brain](#aux-brain)); [`aux_brain` capability](extensions.md#aux-brain) only |
+| Developer tools | 1 | Answers a computer's requests of types `0xd0` to `0xd3` over USB MIDI and passes every other one to stock ([Developer tools](#developer-tools)); [`dev_tools` capability](dev-tools.md) only |
 | Diagnostic benchmark | 1 | Extends explicit command 0xc8 with the selected machines; no normal-playback callbacks added |
 | Per-voice profiling | 10 optional (11 with `block_trims`) | Bypasses diagnostic timing in both stock voice renderers, and (with [`block_trims`](cpu-capabilities.md#block_trims)) the audio loop's per-track monitor-tap timer, when built with profiling off |
 | Track control | 6 | Runs a synth's track control once per GUI tick, after stock's own call at that site, notes encoder edits, lets it play notes and take its own encoder turns, shows its overlays as parameter values, and keeps overlays off a parameter a step's lock holds (three lock writes) |
@@ -1213,6 +1214,35 @@ The record's +0xd stays the source pitch, so every stock lookup by pitch (a key'
 `8d5941ac`, MIDI in's `8d57d6d0`, the retrigger's) finds the note as stock does. Tracks
 other than 10 (MIDI) and 11 (CV) pass unchanged. The Brain map runs on the controller
 path, where stock runs its remap.
+
+## Developer tools
+
+The `dev_tools` capability ([messages](dev-tools.md#messages)) is `DevTools.cpp`, linked with its one hook.
+
+**Messages.** te-serial frames from USB MIDI are queued for the MIDI command handler, whose update
+(`8d5774b8`) runs in the GUI main loop just before the controller update. It copies each frame to a stack
+buffer (route, number, type, length, payload, CRC), handles types `0xba` to `0xc2` through a table, and
+calls the common dispatcher `8d5aeb58(handler, frame)` for every other type. The dispatcher handles types 1 to
+14, `0x70`, `0x71`, `0x73`, `0x93`, `0xb0`, `0xbd` and `0xc8`; any other only reaches a log line. The hook
+replaces that call at `8d577530`. Answers go out as stock's do, through `11a00cbc(link, frame)` with the link
+at handler + 4: it numbers the frame and fills a zero route with the link's reply route. On a device,
+answers of 248 payload bytes arrived and longer ones never did.
+
+**The screen.** The display task (`8c0b5888`) draws into two buffers in turn, whose addresses are the words
+at `84017a60` and `84017a64`. It stores the one it is about to draw into at `08035d44`, draws and presents it,
+then clears the byte at `8400e6f1`, which the vsync callback (`8c0b5994`) sets when it wakes the task. So
+the finished frame is the buffer at `08035d44` while that byte is clear, otherwise the other one. A buffer is 480
+columns stored right to left, each 256 RGB565 pixels from the top, of which 222 are visible.
+
+**Keys.** The MIDI router (word `840706cc`) holds eight port records of 0x6c bytes from +4: in use when the
+first word is not 0, the port's id at +4 (`a5bd0000` is the computer) and flags at +0x2c. Bit 3 is remote
+mode. Stock's SysEx `0x70` sets the same bit (`8d576f26`), only if the file `/yaffs2/op1.dev` was there at
+start-up.
+
+**Patterns.** `8d585c34(track, pattern)` selects a track's pattern in the current scene, as stock does after
+adding one (`8d587d58`). The project (word `840a0524`) holds the current scene at +6, each scene's 33-byte record
+from +0x98, starting with the tracks' selected patterns, and track t's pattern count at
++0xd7c + t * 0x53f44 + 0x53f40.
 
 ## Sample engines
 

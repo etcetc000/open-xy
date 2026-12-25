@@ -357,7 +357,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'pad_assignment_stock', 'drum_page', 'drum_controls_stock', 'sample_slice_entry', 'sample_slice_clock', 'drum_display_stock', 'screen_order',
              'screen_hooks', 'synth_controls', 'machine_tables', 'note_activity', 'project_companion',
              'profiling', 'lfo', 'lfo_stock', 'lfo_hooks', 'dsp_block', 'dsp_block_hooks', 'output_slack', 'output_slack_hooks', 'late_blocks', 'aux_brain', 'aux_brain_hooks',
-             'stock_browser',
+             'dev_tools', 'stock_browser',
              'extension_runtime', 'extension_collection', 'extension_stock', 'usb_host', 'checkpoint', 'checkpoint_control', 'track_control',
              'input_monitor_stock', 'input_monitor_absent', 'live_input_stock', 'live_input_menu', 'live_input_hooks',
              'input_monitor_audio', 'input_monitor_hooks', 'input_monitor_ui', 'aux_menu', 'aux_menu_hooks',
@@ -513,6 +513,8 @@ UNIT_SERVICES.update(dict.fromkeys(('dsp_block', 'dsp_block_hooks', 'output_slac
 UNIT_SERVICES[LATE_BLOCKS] = LATE_BLOCKS
 # The aux_brain capability (docs/extensions.md#aux-brain): stock's Brain on the MIDI and CV aux tracks' notes.
 UNIT_SERVICES.update(dict.fromkeys(('aux_brain', 'aux_brain_hooks'), 'aux_brain'))
+# The dev_tools capability (docs/dev-tools.md): a developer's requests over USB MIDI. No other build links it.
+UNIT_SERVICES['dev_tools'] = 'dev_tools'
 # The device identity (SDK 1.30, DeviceIdentity.cpp): the GUI's read and send, the audio
 # processor's receive, and opxy_device_identity, linked only with a machine declaring it.
 UNIT_SERVICES.update(dict.fromkeys(('device_identity', 'device_identity_hooks'), 'device_identity'))

@@ -379,6 +379,9 @@
     "aux_brain": [
       "aux_brain"
     ],
+    "dev_tools": [
+      "dev_tools"
+    ],
     "load_governor": [
       "load_governor"
     ],
@@ -2930,6 +2933,17 @@
       "symbol": "sdk_aux_brain_cut_hook",
       "call": true,
       "service": "aux_brain"
+    },
+    {
+      "kind": "hook",
+      "name": "Developer tools: the USB MIDI command handler's call of the common dispatcher (8d5aeb58) for a type it does not switch on itself",
+      "address": "0x8d577530",
+      "file_offset": "0x1ae78c",
+      "length": 4,
+      "before": "01e314bb",
+      "symbol": "sdk_dev_tools_message",
+      "call": true,
+      "service": "dev_tools"
     },
     {
       "kind": "hook",
