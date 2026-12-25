@@ -1,6 +1,7 @@
 """Packages of any kind but a synth (tooling/loadable/, loadable.cpp.in): a machine's part whose entry is its
 MachineRecord, the numbers the device gives it, its rows in the shared tables and its entry in stock's lists."""
 import dataclasses
+import re
 import shutil
 import struct
 import subprocess
@@ -102,6 +103,29 @@ class GivenNumbers(unittest.TestCase):
                               (m('sample', 'own'), {'x_engine_id': number, 'x_page_id': (7,), 'x_screen_page_id': page}),
                               (m('player', 'own'), {'x_player_id': number, 'x_page_id': page})):
             self.assertEqual(eligible.machine_numbers(made, STOCK_PAGE), symbols)
+
+
+class LoaderBaseServices(unittest.TestCase):
+    """What every loader base links, whichever machines it names (LOADER_BASE_USERS)."""
+
+    def test_the_builder_links_the_same_services(self):
+        text = (xymod.ROOT / 'builder/core.mjs').read_text(encoding='utf-8')
+        listed = text.split('export const LOADER_BASE_USERS = [')[1].split('];')[0]
+        self.assertEqual(tuple(re.findall(r"'(\w+)'", listed)), native.LOADER_BASE_USERS)
+
+    def test_they_cover_what_a_machine_of_each_kind_declares(self):
+        # Every option of a kit, a sample engine, an effect with its own audio on screen, and a player.
+        machines = list(map(fixture, ('probekit16', 'probekit21', 'probekit25', 'probekittone', 'probesample',
+                                      'probemeter', 'probepads', 'probeplayer')))
+        profile = native.config()
+        linked = set(native.active_services(profile, native.LOADER_BASE_USERS))
+        for m in machines:
+            self.assertLessEqual(set(native.active_services(profile, native.service_users([m]))), linked, m.id)
+        options = ('padMix', 'trackEnvelope', 'lifecycle', 'projectState')
+        self.assertLessEqual(set(native.active_services(profile, options)), linked)
+        # The shared drum editor turns across models for a kit loaded later, as for one built in.
+        base = native.Collection(inputs={native.LOADABLE_BASE: True})
+        self.assertEqual(native.units.sdk_defines(base), native.units.sdk_defines([fixture('probekit25')]))
 
 
 class EnabledKinds(unittest.TestCase):

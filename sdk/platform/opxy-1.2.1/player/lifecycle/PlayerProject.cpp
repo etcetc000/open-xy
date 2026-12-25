@@ -1,7 +1,7 @@
 /// @file
 
 // Players' project state (SDK 1.41, docs/machines/player.md#a-players-project-state): the
-// player_project service, linked only with a player declaring resources.projectState
+// player_project service, linked only in a loader base or with a player declaring resources.projectState
 // (which needs lifecycle). The project companion (ProjectCompanion.cpp) and the
 // player_lifecycle service reach it through startup.cpp's sdk_project_players_* calls,
 // which call these entry points in every build; a build without the service resolves

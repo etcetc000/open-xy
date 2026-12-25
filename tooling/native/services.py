@@ -51,8 +51,8 @@ def service_users(machines):
     settings extensions link none), the capabilities they declare ('master_filter',
     'drumline_page', 'sampleStudio': a sample_studio extension, which needs a sample-family
     machine or a drumline_page extension for the samples service), the registry
-    capabilities its extensions declare, and 'loadable' when it loads a synth from its file; a
-    loader base has every user a loaded synth can add (LOADER_BASE_USERS), so its services do
+    capabilities its extensions declare, and 'loadable' when it loads a machine from its file; a
+    loader base has every user a loaded machine can add (LOADER_BASE_USERS), so its services do
     not depend on which are named."""
     users = ([m.kind for m in machines] + (['extension'] if linked_extensions(machines) else []) +
              (list(LOADER_BASE_USERS) if is_loader_base(machines)

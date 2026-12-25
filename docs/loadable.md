@@ -384,6 +384,10 @@ A synth's file holds what the base's own adapter calls. Every other kind's (none
   machine refused after that has its rows taken out before its part is freed (`hideRows`).
 - **Not active.** The step locks a project holds for a machine that is missing, off or refused stay in it
   (`sdk_engine_waiting`, [open-xy.locks](projects.md#open-xylocks)).
+- **Services.** Every loader base links the services a published machine of any kind can need, whichever machines it
+  names and whether or not the kind is enabled (`LOADER_BASE_USERS`; the builder has the same list). Those of kits,
+  sample engines, players and audio on screen take 48,428 bytes of code and data and 153,976 of zeroed memory on
+  each processor, with either memory layout. A package names the ones it uses in `needs`, as a synth's does.
 - **What stays in the part.** The shared tables' rows, the page's object and vtable, and an effect's or voice's own vtable
   point into it, so it stays placed until restart. A record's diagnostic runs are not read.
 

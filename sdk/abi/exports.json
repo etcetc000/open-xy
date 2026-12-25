@@ -19,7 +19,7 @@
     },
     "0.4": {
       "drawing_abi": 7,
-      "sha256": "4952940938979909bfcbce6f6c38fb0bf5a27e3da5ce95d0ef03a4364342f3d0"
+      "sha256": "7173f3b716e87f8e5cdf4f928ef3c09233938a265ca162b360f2e89c288a55fb"
     }
   },
   "defined_by": {
@@ -95,6 +95,19 @@
     "__ZN4opxy8platform9tone_stepEPv",
     "__ZN4opxy8platform16player_mute_gateEPv",
     "__ZN4opxy8platform13player_outputEPvRNS_6player7DisplayE",
+    "__ZN4opxy8platform12player_inputEPv",
+    "__ZN4opxy8platform17player_keep_stateEPvm",
+    "sdk_life_routing",
+    "__ZN4opxy8platform19player_global_bytesEmRmS1_",
+    "__ZN4opxy8platform9telemetry5enterEv",
+    "__ZN4opxy8platform9telemetry5leaveEm",
+    "__ZN4opxy8platform9telemetry14construct_bankEPvPVmmmbm",
+    "__ZN4opxy8platform9telemetry7captureEmmPmm",
+    "__ZN4opxy8platform9telemetry9frame_endEmmm",
+    "__ZN4opxy8platform9telemetry12reset_screenEm",
+    "__ZN14opxy_transport9telemetry4Bank12begin_updateEv",
+    "__ZN14opxy_transport9telemetry4Bank10end_updateEv",
+    "__ZN14opxy_transport9telemetry4Bank5clearEv",
     "stock_audio_tempo",
     "stock_84042700",
     "stock_8404650c",
@@ -106,6 +119,7 @@
     "stock_8405488c",
     "stock_840c4d74",
     "stock_840c5158",
+    "stock_84a50b98",
     "stock_84eab39c",
     "stock_84eb3dd4",
     "stock_84eb3ddc",
@@ -145,12 +159,14 @@
     "stock_8d57d834",
     "stock_8d57d8cc",
     "stock_8d57d9a2",
+    "stock_8d586150",
     "stock_8d58781c",
     "stock_8d5f06a6",
     "stock_8d5fa966",
     "stock_8d5fa986",
     "stock_8d5fa9c4",
-    "stock_8d6011f0"
+    "stock_8d6011f0",
+    "stock_86c05ca4"
   ],
   "services": {
     "comment": "The base service that defines an export; a base without it binds kit_absent there, and a file using the service needs it (NEED service.<name>), so the runtime refuses it first.",
@@ -178,6 +194,19 @@
     "sdk_tone_voice_offset": "tone_voices",
     "sdk_instrument_controls_into": "track_instrument",
     "sdk_player_note_source": "player_source",
+    "__ZN4opxy8platform12player_inputEPv": "players",
+    "__ZN4opxy8platform17player_keep_stateEPvm": "player_lifecycle",
+    "sdk_life_routing": "player_lifecycle",
+    "__ZN4opxy8platform19player_global_bytesEmRmS1_": "player_global",
+    "__ZN4opxy8platform9telemetry5enterEv": "telemetry",
+    "__ZN4opxy8platform9telemetry5leaveEm": "telemetry",
+    "__ZN4opxy8platform9telemetry14construct_bankEPvPVmmmbm": "telemetry",
+    "__ZN4opxy8platform9telemetry7captureEmmPmm": "telemetry",
+    "__ZN4opxy8platform9telemetry9frame_endEmmm": "telemetry",
+    "__ZN4opxy8platform9telemetry12reset_screenEm": "telemetry",
+    "__ZN14opxy_transport9telemetry4Bank12begin_updateEv": "telemetry",
+    "__ZN14opxy_transport9telemetry4Bank10end_updateEv": "telemetry",
+    "__ZN14opxy_transport9telemetry4Bank5clearEv": "telemetry",
     "__ZN4opxy8platform9tone_playEPvmRKNS_6player4PlanE": "tone_pitch",
     "__ZN4opxy8platform11tone_updateEPvRKNS_6player2v16UpdateE": "tone_pitch",
     "__ZN4opxy8platform9tone_stepEPv": "tone_pitch"

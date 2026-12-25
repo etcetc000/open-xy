@@ -333,10 +333,14 @@ class BrowserLoaderBaseParity(KitExport, unittest.TestCase):
         self.assertEqual(mod_full, (native_full / 'analysis/module.bin').read_bytes())
         self.assertEqual(ldr_full, (native_full / 'candidate/os.ldr').read_bytes())
         self.assertEqual((info_empty['recovered_memory'], info_full['recovered_memory']), ('standard', 'full'))
-        # Loader base automatically offers every service a loadable catalog synth can need.
+        # Loader base automatically offers every service a loadable machine of any kind can need.
         for cap in ('service.loadable', 'service.audio_tick', 'service.control', 'service.aux', 'service.aux_menu',
                     'service.extensions', 'service.control_keys',
-                    'service.drums', 'service.drum_locks', 'service.step_pass', 'service.synth_shift'):
+                    'service.drums', 'service.drum_locks', 'service.step_pass', 'service.synth_shift',
+                    'service.telemetry', 'service.samples', 'service.octaves', 'service.drum_sends', 'service.mixer',
+                    'service.track_call', 'service.played_pad', 'service.kit_controls', 'service.amp_envelope',
+                    'service.track_envelope', 'service.kit_tone', 'service.players', 'service.track_instrument',
+                    'service.player_lifecycle', 'service.player_project'):
             self.assertIn(cap, info_empty['loader']['capabilities'])
         # Single-file kit without packages keeps connect-src 'none'.
         self.assertIn("connect-src 'none'", (kit_empty / 'opxy-builder.html').read_text(encoding='utf-8'))

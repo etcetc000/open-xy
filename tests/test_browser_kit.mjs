@@ -1916,11 +1916,11 @@ test('loader base links empty and built-in selections, installs nothing below co
   const pkgOld = await makeXymod({id:'oldabi', name:'Old', iface:'0.2', needs:['service.loadable']});
   const pkgConductor = await makeXymod({id:'conductor', name:'Conductor', needs:['service.aux', 'service.aux_menu', 'service.control']});
   const pkgNexus = await makeXymod({id:'nexus', name:'Nexus', needs:['service.drum_locks', 'service.drums', 'service.step_pass', 'service.synth_shift']});
-  const pkgPlayers = await makeXymod({id:'needsplayers', name:'NeedsPlayers', needs:['service.players']});
+  const pkgGlobal = await makeXymod({id:'needsglobal', name:'NeedsGlobal', needs:['service.player_global']});
   kit.packages = {
     schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', os: '1.2.1', format: 4, interface: '0.4',
     imports: {'open-xy': '0.4'},
-    packages: [pkgA.pkg, pkgB.pkg, pkgOld.pkg, pkgConductor.pkg, pkgNexus.pkg, pkgPlayers.pkg],
+    packages: [pkgA.pkg, pkgB.pkg, pkgOld.pkg, pkgConductor.pkg, pkgNexus.pkg, pkgGlobal.pkg],
   };
   // Empty loader base (0 built-ins) links loadable + catalog synth services, installs only stock's catalog below
   // content/ (the generic page's artwork is the base's own), and recovers.
@@ -1958,5 +1958,5 @@ test('loader base links empty and built-in selections, installs nothing below co
   await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['additive'], {'additive.xymod': new Uint8Array(pkgA.bytes.length)}),
     /SHA-256 mismatch/);
   await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['oldabi']), /does not match base interface 0\.4/);
-  await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['needsplayers']), /requires service\.players/);
+  await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['needsglobal']), /requires service\.player_global/);
 });
