@@ -156,7 +156,7 @@ export function createWizard({getKit, getSelected, hasDownload, getFiles, getBui
         'Keep your OP–XY in file transfer mode. This reads and verifies the original OS, then loads it into the patcher.',
         [action(busy ? 'Reading…' : log.length ? 'Try again' : 'Read original OS', null, 'mtp-read'),
           ...(busy ? [] : [action('Copy it myself instead', null, 'mtp-manual')])]] : install && sendsDirectly() ? ['Send the files to your OP–XY.',
-        delivered && baseUnchanged ? 'Base OS matches your OP–XY — only synth packages, content and settings were updated. No OS reflash is needed.'
+        delivered && baseUnchanged ? 'Base OS matches your OP–XY — only machine packages, content and settings were updated. No OS reflash is needed.'
           : resumed ? stillInTransfer : 'Quit OpenMTP or Android File Transfer if either is open. Your device’s other content stays in place.',
         delivered ? [action('Files sent · Continue', baseUnchanged ? 'exit-transfer' : 'restart-com')]
           : [action(busy ? 'Sending…' : log.length ? 'Try again' : 'Send to OP–XY', null, 'mtp-send'),

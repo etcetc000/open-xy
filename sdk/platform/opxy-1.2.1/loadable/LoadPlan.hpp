@@ -297,6 +297,7 @@ bool readContract()
         }
         s.number = planned[k].number;
         s.pool = planned[k].pool;
+        s.effect = s.pool == contract::PoolEffects;
         s.kind = planned[k].kind;
         s.page = planned[k].page;
         s.off = planned[k].outcome;

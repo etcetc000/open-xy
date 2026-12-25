@@ -69,6 +69,7 @@
 #include "LoadContract.hpp"
 #include "LoadContent.hpp"
 #include "LoadSlots.hpp"
+#include "LoadStandIns.hpp"
 #include "LoadLog.hpp"
 #include "LoadHeap.hpp"
 #include "LoadCrash.hpp"

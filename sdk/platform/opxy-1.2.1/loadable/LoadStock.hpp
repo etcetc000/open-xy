@@ -360,8 +360,8 @@ namespace {
 namespace loaded = opxy::platform::loaded;
 /// Makes an engine's or an effect's object. The words are the voice index and the note's track, or
 /// for an effect its storage first.
-using Factory =
-    void* (*)(u32, u32); // the voice index; the note's track, which kits and sample engines keep
+using Factory = void* (*)(u32, u32); // the voice index and the note's track, which kits and sample
+                                     // engines keep; an effect's storage
 /// A machine's routine that names its parameters, by index.
 using ParameterName = char* (*)(u32);
 /// What the C library's routines take; only pointers to it are used.

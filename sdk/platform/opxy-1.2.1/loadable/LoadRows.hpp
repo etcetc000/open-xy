@@ -27,6 +27,7 @@
 #include "LoadPart.hpp"
 #include "LoadPlan.hpp"
 #include "LoadSlots.hpp"
+#include "LoadStandIns.hpp"
 #include "LoadStock.hpp"
 
 namespace {

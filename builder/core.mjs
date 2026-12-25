@@ -1125,7 +1125,7 @@ export const fullMemoryKit = kit => {
   const place = fullMemoryPlace(profile);
   const definitions = Object.fromEntries(Object.entries(kit.definitions ?? {}).map(([k, v]) => [k, place(v)]));
   const moved = new Map((kit.layoutObjects?.expanded ?? []).map(o => [o.name, o]));
-  // The loaded synths' budget on each processor is this layout's (LoadSlots.hpp heapBudget, guiBudget).
+  // The loaded machines' budget on each processor is this layout's (LoadSlots.hpp heapBudget, guiBudget).
   const loader = kit.loader && {...kit.loader, heapBudget: kit.loader.fullBudget, guiBudget: kit.loader.fullBudget};
   return {...kit, profile, definitions, experimental: true, fullMemoryMode: true, ...(loader ? {loader} : {}),
     objects: kit.objects.map(o => moved.get(o.name) ?? o), moduleVoices: new Set([...moved.values()].map(o => o.owner))};
@@ -2348,7 +2348,7 @@ export function packageMachine(pkg) {
 }
 
 // The kinds of machine the loader loads (tooling/loadable/xymod.py KINDS).
-export const LOADABLE_KINDS = ['synth'];
+export const LOADABLE_KINDS = ['synth', 'effect'];
 // What every loader base links services for, whichever machines it names (tooling/native/units.py LOADER_BASE_USERS).
 export const LOADER_BASE_USERS = ['loadable', 'trackControl', 'auxTrack', 'controlNotes', 'synthShift',
   'audioTransport',
@@ -2356,13 +2356,13 @@ export const LOADER_BASE_USERS = ['loadable', 'trackControl', 'auxTrack', 'contr
   'sample',
   'player', 'trackInstrument', 'lifecycle', 'projectState'];
 
-// Every selectable machine in a kit: compiled-in machines followed by loadable synth packages.
+// Every selectable machine in a kit: compiled-in machines followed by loadable packages.
 export function allMachines(kit) {
   if (!kit) return [];
   return [...(kit.machines ?? []), ...(kit.packages?.packages ?? []).map(packageMachine)];
 }
 
-// Split a combined UI selection into compiled-in machine IDs and loadable synth package IDs.
+// Split a combined UI selection into compiled-in machine IDs and loadable package IDs.
 export function partitionSelection(kit, ids = []) {
   const builtInSet = new Set((kit?.machines ?? []).map(m => m.id));
   const loadableSet = new Set((kit?.packages?.packages ?? []).map(p => p.id));
@@ -2388,21 +2388,21 @@ export function unmetLoadableNeeds(kit, linked, pkg) {
   return needs.filter(need => !offered.has(need));
 }
 
-// Synchronous validation of loadable synth catalog metadata, interface version, and base capabilities.
+// Synchronous validation of loadable package catalog metadata, interface version, and base capabilities.
 export function checkLoadableSelection(kit, linked, synthIds = []) {
-  check(Array.isArray(synthIds) && new Set(synthIds).size === synthIds.length, 'Choose each loadable synth once.');
+  check(Array.isArray(synthIds) && new Set(synthIds).size === synthIds.length, 'Choose each loadable machine once.');
   if (!synthIds.length) {
     return {interface: kit.loader?.interface ?? null, format: kit.loader?.format ?? null, packages: []};
   }
   check(kit.loader && linked.services?.has('loadable'), 'This firmware base does not include the startup loader.');
-  check(kit.packages && Array.isArray(kit.packages.packages), 'This kit has no loadable synth package catalog.');
+  check(kit.packages && Array.isArray(kit.packages.packages), 'This kit has no loadable package catalog.');
   const byId = new Map(kit.packages.packages.map(p => [p.id, p]));
   const offered = offeredLoadableCapabilities(kit, linked);
   const ordered = [...synthIds].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   const resolved = [];
   for (const id of ordered) {
     const pkg = byId.get(id);
-    check(pkg !== undefined, `${id}: loadable synth package is missing from this kit.`);
+    check(pkg !== undefined, `${id}: loadable package is missing from this kit.`);
     check(LOADABLE_KINDS.includes(pkg.kind), `${id}: the loader does not load ${pkg.kind} machines yet.`);
     check(pkg.format === kit.loader.format, `${id}: package format ${pkg.format} is not supported (expected ${kit.loader.format}).`);
     check(pkg.interface === kit.loader.interface && (!pkg.imports || pkg.imports['open-xy'] === kit.loader.interface),
@@ -2427,7 +2427,7 @@ export const packageGuiBytes = pkg => {
   return (g.code ?? 0) + (g.data ?? 0) + (g.working ?? 0) + (g.page ?? 0);
 };
 
-// Which selected loadable synths the device will load under its heap budgets, as both roles decide at start
+// Which selected loadable machines the device will load under its heap budgets, as both roles decide at start
 // (tooling/loadable/budgets.py budget_plan): in slot order (bytewise ID), until the next would cross the audio or the
 // GUI budget; it and every later one stay off ('heap budget'; `over` names the heap the first one crossed).
 // Beyond the base's slots, the rest stay off too ('no free slot').
@@ -2449,10 +2449,10 @@ export function loadableBudget(kit, packages = [], builtInGui = 0) {
   return {budget, used, guiBudget, gui, over, loaded, off};
 }
 
-// Validate a selection of loadable synth packages against a linked loader base (and optional
+// Validate a selection of loadable packages against a linked loader base (and optional
 // artifact bytes keyed by filename). Rejects missing packages/artifacts, mismatched interface
 // versions (!= kit.loader.interface), wrong format, digest/size/CRC mismatches, corrupt headers
-// or CONT sections, or unmet base service needs before installation. Selected loadable synths
+// or CONT sections, or unmet base service needs before installation. Selected loadable machines
 // never enter linkKit.
 export async function validateLoadableSelection(kit, linked, synthIds = [], artifacts = null) {
   const checked = checkLoadableSelection(kit, linked, synthIds);
@@ -2478,7 +2478,7 @@ export async function validateLoadableSelection(kit, linked, synthIds = [], arti
 }
 
 // Link the base (built-in non-synth machines, optional compiled-in local synths, extensions, and
-// startup loader) and validate the selected loadable synth packages separately so loadable synths
+// startup loader) and validate the selected loadable packages separately so loadable machines
 // contribute zero objects to os.ldr.
 export async function planLoadableBuild(kit, {selection = [], loadable = [], layout = null, extensions = [],
   settings = {}, artifacts = null} = {}) {
