@@ -99,6 +99,10 @@ def main(argv=None, command=None):
         parser.add_argument('--loadable-drop', choices=sorted(loader_source.DROPS),
                             help='development: the first of these messages between the processors is not sent, '
                                  'so the start has to recover (docs/loadable.md)')
+        parser.add_argument('--loadable-leave', type=int, default=None, metavar='MS',
+                            help='development: a machine nothing uses leaves memory after this long instead of '
+                                 f'{loader_source.LEAVE_MS} ms, and an illegal instruction fills what it gives back, so a '
+                                 'late call into it stops the OS (docs/loadable.md)')
         parser.add_argument('--loadable-heap-budget', type=int, default=None, metavar='BYTES',
                             help='development: the heap the start\'s mods may take in all on each processor, '
                                  f'instead of {budgets.FULL_BUDGET} (full memory), or {budgets.HEAP_BUDGET} audio and '
@@ -178,7 +182,7 @@ def main(argv=None, command=None):
                                    args.profiling == 'on', sweep, args.overwrite, memory, late, mix, args.loadable,
                                    args.loadable_root, args.loadable_preload, args.loadable_disagree,
                                    loader_base=loader_base, loadable_heap_budget=args.loadable_heap_budget,
-                                   loadable_drop=args.loadable_drop)
+                                   loadable_drop=args.loadable_drop, loadable_leave=args.loadable_leave)
             print(json.dumps(result, indent=2))
             print('Local experimental package: ' + str(output))
             candidate = output / 'candidate'

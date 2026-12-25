@@ -238,15 +238,13 @@ void guiLoadAll()
     sendResults(); // with no plan too: then the audio role keeps nothing
 }
 
-// The part page of an active slot, if it has one, replaces the generic page. The
-// page object is built anew where it is, so stock's page slot keeps pointing at it: destroyed,
-// constructed with ID 0 (with an ID, stock's constructor asserts on the occupied slot) and
-// given its page back, its identity (screens[k]) following.
-/// Builds a slot's page object anew where it is, with its part's page or the generic one.
+/// The page object as displays[k] says, the part page or the generic one. The
+/// page object is built anew where it is, so stock's page slot keeps pointing at it: destroyed,
+/// constructed with ID 0 (with an ID, stock's constructor asserts on the occupied slot) and
+/// given its page back, its identity (screens[k]) following.
 /// @param k The slot.
-void showPart(u32 k)
+void rebuildPage(u32 k)
 {
-    displays[k].record = kept[k];
     screens[k].vtable = static_cast<const char*>(vtableOf(k));
     screens[k].asset = assetOf(k);
     Page* o = &pages[k];
@@ -317,7 +315,8 @@ const char* activateGui(u32 k)
         addL2(s);
     }
     if (kept[k]) {
-        showPart(k);
+        displays[k].record = kept[k];
+        rebuildPage(k);
     }
     if (s.made) {
         activateMachine(s);
@@ -338,5 +337,25 @@ const char* activateGui(u32 k)
         shown = " active";
     }
     return shown;
+}
+/// And stops, before a frame draws: the generic page, no rows, and the project holds what its
+/// controller kept. Nothing finds its part from then on.
+/// @param k The slot.
+void stopGui(u32 k)
+{
+    Slot& s = slots[k];
+    const bool ownScreen = s.made && s.made->register_screen;
+    stopMachine(s);
+    if (ownScreen) {
+        leavePage(k);
+        if (opxy::screen::Base* const o = pageObject(k)) {
+            opxy::screen::base_destroy(o);
+        }
+        stock_screen_slots[s.page] = nullptr;
+        registerPage(k);
+    } else if (displays[k].record) {
+        displays[k].record = nullptr;
+        rebuildPage(k);
+    }
 }
 } // namespace

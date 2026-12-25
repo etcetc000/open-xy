@@ -157,9 +157,42 @@ struct Slot {
     volatile bool placed; // its part is here, and whatever it brings is in place (loadSlot)
     /// GUI: the worker is to load it. Set by ask, cleared by workGui.
     volatile bool asked; // GUI: a project or a track names it, for the worker to load (ask)
-    /// GUI: it is off, and the worker gives its memory back once nothing can be in it.
-    volatile bool
-        leaving; // GUI: the audio processor refused it, for the worker to give its part back
+    /// GUI: it is off, and the worker gives its memory back once no page or sequencer pass can be
+    /// in it (mayGo).
+    volatile bool leaving; // GUI: off here, for the worker to give its part back (workGui)
+    // Leaving memory (LoadLeaving.hpp), counted in sdk_voice_ticks.
+    /// GUI: set when something asks for it, cleared once stock's worker rests and no project is
+    /// loading.
+    volatile bool coming; // GUI: asked for, and what asked may still be on its way to the project
+    /// GUI: a set without it was made, so it waits for the audio processor's answer even if it is
+    /// active here.
+    bool away; // GUI: wanted no more, so the audio role may not have it
+    /// GUI: a pattern named it, or a track held it, at the last scan (followUse).
+    bool used; // GUI: something used it since the last scan that found nothing
+    /// @var Slot::usedAt
+    /// GUI: when it was last in use, in voice ticks.
+    /// @var Slot::left
+    /// GUI: the frame count when it went off (went).
+    /// @var Slot::leftPass
+    /// GUI: stock's count of sequencer passes then.
+    u32 usedAt, left, leftPass; // GUI: when something last used it; the frame and the sequencer's
+                                // pass it went off in
+    /// @var Slot::wanted
+    /// Audio: the newest set has it.
+    /// @var Slot::quiet
+    /// Audio: no voice or send has used it since quietAt (look).
+    bool wanted, quiet; // audio: in the newest set; nothing has played it since quietAt
+    /// Audio: off with its rows hidden, waiting until its memory can go (leave).
+    bool hidden; // audio: off for good, its part still here since hiddenAt
+    /// @var Slot::quietAt
+    /// Audio: when it became quiet, in voice ticks.
+    /// @var Slot::hiddenAt
+    /// Audio: when it was hidden, in voice ticks.
+    /// @var Slot::hiddenPass
+    /// Audio: the count of background ticks then.
+    /// @var Slot::hiddenBlock
+    /// Audio: the count of audio blocks seen by then.
+    u32 quietAt, hiddenAt, hiddenPass, hiddenBlock;
     /// A whole machine's rows are in the shared tables; set by showRows, cleared by hideRows.
     bool rows; // its rows are in the shared tables (showRows)
     /// In use on this processor: its factory gives its own objects, and its page shows it.

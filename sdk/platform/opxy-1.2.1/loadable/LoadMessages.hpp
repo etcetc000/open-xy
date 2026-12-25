@@ -37,7 +37,8 @@ namespace {
 // until the first one, so a lost message is only a delay. An answer to the same set again changes
 // nothing on either role.
 // There is no timeout: until the other role is heard, a page says `loading` and the slot is silent.
-// No memory is freed after a slot was active, so neither side frees a machine the other is running.
+// A machine nothing uses leaves the audio role first, and the GUI role once the answer says so
+// (LoadLeaving.hpp).
 /// The board message type the loader uses; no stock handler takes it.
 const u32 kBoardMessage = 0xe0;
 /// Stock's link to the other processor, which its sender is given.
@@ -149,71 +150,6 @@ void compare()
                                            : "next-start.json not deleted"));
     }
 }
-
-// BEGIN work slots
-// A loaded slot starts to run on the audio role, and stops: from then on a new note gets the silent
-// object, and an effect newly put on a send the waiting one. Its part, rows and L2 blob stay, so
-// what stock still holds of it plays on, and it can start again. An extension doesn't stop.
-/// Start a loaded slot on the audio role: new notes and sends get the machine from here on.
-/// @param s The slot, placed.
-void activate(Slot& s)
-{
-    const u32 k = &s - slots;
-    loaded::bySlot[k] = s.machine;
-    if (s.made) {
-        activateMachine(s);
-    }
-    if (s.extension) {
-        sdkExtensionsActivate(s.number);
-    }
-    // Its blob after its factory: the loader copies it once a track selects the machine
-    // (L2Loader.cpp).
-    if (s.l2 && !s.l2Entry) {
-        addL2(s);
-    }
-    opxy::platform::barrier();
-    s.active = true;
-}
-/// Stop a slot without giving its part back: new notes and sends get the stand-in, and what sounds
-/// plays on. An extension goes on.
-/// @param s The slot.
-void rest(Slot& s)
-{
-    if (s.extension) {
-        return;
-    }
-    s.running = s.active = false; // bySlot stays: the methods of its sounding voices go through it
-}
-/// One slot, wanted or not: its state then (LoadWanted.hpp work). One refused for now is tried
-/// again whenever it is asked for.
-/// @param k The slot.
-/// @param wanted Whether the newest set has it.
-/// @return kActive, kResting or kLeaving, or the reason it was refused.
-u32 workSlot(u32 k, bool wanted)
-{
-    Slot& s = slots[k];
-    if (s.reason) {
-        return s.reason;
-    }
-    if (wanted != s.active) {
-        status_due = true;
-        if (wanted) {
-            s.refused = s.placed ? 0 : loadSlot(k);
-            if (s.refused) {
-                return s.refused;
-            }
-            activate(s);
-        } else {
-            rest(s);
-        }
-        const u32 line =
-            put(put(put(put(0, "slot ", k), " "), s.id), s.active ? " active" : " resting");
-        emit(s.l2 ? put(line, " l2-added=", s.l2Entry != 0) : line);
-    }
-    return s.active ? contract::kActive : contract::kResting;
-}
-
-// END work slots
 
 // A message's chunks, sent in order.
 /// Whether to lose this message, for a test (kDrop).
@@ -354,15 +290,32 @@ void sendResults()
     emit(put(put(0, "results sent t=", sent_at), " slots=", slot_count));
 }
 
-/// GUI role: what it wants: every mod that is loaded here.
+/// GUI role: what it wants: every mod that is loaded here, but a machine nothing used for kRest.
 contract::Wanted<kSlots> wants;
+
+// BEGIN unused
+/// Whether a machine may leave: nothing has used it for kRest (GUI role).
+/// @param s The slot.
+/// @param now The time, in sdk_voice_ticks.
+/// @return True when it may.
+bool unused(const Slot& s, u32 now)
+{
+    return leaves(s) && static_cast<opxy::i32>(now - s.usedAt) >= static_cast<opxy::i32>(kRest);
+}
 /// Work out which slots are wanted and send the set when it changed or has no answer yet, with the
 /// results until the first answer (GUI role).
 void sendWants()
 {
+    const u32 now = sdk_voice_ticks();
     for (u32 k = 0; k < slot_count; ++k) {
-        wants.want(k, slots[k].placed && !slots[k].leaving);
+        Slot& s = slots[k];
+        const bool on = s.placed && !s.leaving && !unused(s, now);
+        if (!on) {
+            s.away = true;
+        }
+        wants.want(k, on);
     }
+    // END unused
     if (!sent || !wants.due(sdk_voice_ticks())) {
         return;
     }

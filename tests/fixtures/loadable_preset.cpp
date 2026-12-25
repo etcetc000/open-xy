@@ -8,12 +8,13 @@ typedef unsigned u32;
 typedef u32 Address;
 #define CHECK(x) ((x) ? void() : (std::printf("line %d: %s\n", __LINE__, #x), std::exit(1)))
 #define OPXY_STOCK(hex) 0x##hex##u
+const u32 kWorkerJob = 0x8403984c;
 #define OPXY_STOCK_AT(name, hex) const u32 name = 0x##hex##u
 
 namespace contract { enum { Engines, Players }; }
-struct Slot { u32 number, pool, reason, refused; bool active; };
-Slot slots[4] = {{200, contract::Engines, 0, 0, false}, {201, contract::Engines, 0, 0, false},
-                 {202, contract::Engines, 22, 0, false}, {200, contract::Players, 0, 0, false}};
+struct Slot { u32 number, pool, reason, refused; bool active, away, asked; };
+Slot slots[4] = {{200, contract::Engines, 0, 0, false, false, false}, {201, contract::Engines, 0, 0, false, false, false},
+                 {202, contract::Engines, 22, 0, false, false, false}, {200, contract::Players, 0, 0, false, false, false}};
 const u32 slot_count = 4, kTicksPerSecond = 3052;
 bool frame_noted = true;
 u32 why(const Slot& s) { return s.reason ? s.reason : s.refused; }
@@ -40,8 +41,17 @@ template <class F> F* stock(u32 address)
     CHECK(address == 0x8d4e4074);
     return reinterpret_cast<F*>(&read_preset);
 }
-void ask(u32 k) { slots[k].refused = 0; }
-void workGui(u32 k) { if (!slots[k].reason) ++loads, slots[k].refused = refusal; }
+u32 asks;
+bool stays;  // its old part still has to go, so it is loaded at a later look
+void ask(u32 k) {
+    ++asks;
+    if (slots[k].reason || slots[k].active) return;
+    slots[k].refused = 0, slots[k].asked = true;
+}
+void workGui(u32 k) {
+    if (!slots[k].asked || stays) return;
+    slots[k].asked = false, ++loads, slots[k].refused = refusal;
+}
 #include "preset.inc"
 
 const u32 kEngine = 0x84039c44, kMessage = 0x84039c68, kFile = 0x84039c8c;
@@ -59,7 +69,8 @@ u32 choose(u32 type, u32 engine)
 }
 void reset()
 {
-    for (Slot& s : slots) s.active = false, s.refused = 0;
+    for (Slot& s : slots) s.active = s.away = s.asked = false, s.refused = 0;
+    stays = false;
     queue[128] = queue[129] = 126;  // it wraps
     loads = refusal = 0, tick = nullptr;
 }
@@ -70,11 +81,19 @@ int main()
         reset();
         tick = [] { static u32 n; if (++n % 10 == 0) slots[1].active = true; };
         CHECK(choose(type, 201) == 30 && loads == 1);
-        CHECK(choose(type, 201) == 0 && loads == 1);  // loaded by now
+        asks = 0;
+        CHECK(choose(type, 201) == 0 && loads == 1 && asks == 1);  // loaded by now, and kept for this choice
+        slots[1].away = true;                                      // the audio processor may have let it go
+        tick = [] { static u32 n; if (++n % 10 == 0) slots[1].away = false; };
+        CHECK(choose(type, 201) == 30 && loads == 1);
         CHECK(choose(type, 18) == 0 && loads == 1);   // stock's own
         CHECK(choose(type, 202) == 0 && loads == 1);  // off
         refusal = 20;
         CHECK(choose(type, 200) == 0 && loads == 2);  // refused here
+        reset();
+        stays = true;
+        tick = [] { if (loads) slots[0].active = true; else stays = false; };
+        CHECK(choose(type, 200) == 6 && loads == 1);  // chosen again just as it left
         reset();
         tick = [] { slots[0].refused = 20; };
         CHECK(choose(type, 200) == 3);                // refused by the audio processor

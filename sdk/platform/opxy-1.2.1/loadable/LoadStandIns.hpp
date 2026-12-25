@@ -263,9 +263,9 @@ void waitingReset(void* self)
         opxy::platform::player_keep_state(self, waitingType(self));
     }
 }
-/// Once slot k's player is activated, and never again: what a project published before then saved
-/// for it goes through its own load, for the player on a track, which is built again as
-/// PlayerLifecycle.cpp does for a project, and for those the track keeps.
+/// Once slot k's player is activated: what a project published before then saved for it goes
+/// through its own load, for the player on a track, which is built again as PlayerLifecycle.cpp
+/// does for a project, and for those the track keeps.
 /// @param k The player's slot.
 void giveSavedStates(u32 k)
 {
@@ -360,8 +360,8 @@ void waitForPlayer(WaitingPlayer& w, u32 k, int (*ready)())
 // END waiting player
 
 // A slot's factory (audio role). An activated slot gives the part's own voice objects, as a
-// built-in synth's factory does: nothing is ever released, so stock never holds an object
-// whose memory goes away. A slot that is not active (refused, turned off or resting)
+// built-in synth's factory does. Before their memory goes, stock's voices get the silent object
+// instead (leave). A slot that is not active (refused, turned off or resting)
 // gives the silent object for the voice index: render writes zeros, every other method does
 // nothing. Stock keeps one object per voice index (0-255) and asks the factory again before
 // each note there (abi-1.2.1.md, synth voices), so one silent object per index, of the
@@ -410,6 +410,16 @@ const void* const silent_kit_vtable[11] = {
     reinterpret_cast<const void*>(&silentMethod), reinterpret_cast<const void*>(&silentMethod),
     reinterpret_cast<const void*>(&silentMethod), reinterpret_cast<const void*>(&silentMethod),
     opxy::platform::kVoiceDefaultMethod.pointer()};
+/// The silent object for a voice.
+/// @param kit True for a drum kit's voice.
+/// @param index The voice index; its low 8 bits count.
+/// @return The object, with the matching method table.
+void* silentObject(bool kit, u32 index)
+{
+    Silent& o = silent[index & 255];
+    o.vtable = kit ? silent_kit_vtable : silent_vtable;
+    return &o;
+}
 /// Whether a slot's mod is a drum kit.
 /// @param s The slot.
 /// @return True for a kit.
@@ -431,9 +441,7 @@ void* factoryOf(u32 k, u32 index, u32 track)
     if (k < slot_count && slots[k].effect) {
         return waitingEffect(k, index);
     }
-    Silent& o = silent[index & 255];
-    o.vtable = k < slot_count && isKit(slots[k]) ? silent_kit_vtable : silent_vtable;
-    return &o;
+    return silentObject(k < slot_count && isKit(slots[k]), index);
 }
 
 // END silent voices

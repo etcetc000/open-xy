@@ -70,10 +70,12 @@
 #define OPXY_LOAD_MESSAGES @MESSAGES@
 #define OPXY_LOAD_WHY @WHY@
 #define OPXY_LOAD_DISPLAY_REASONS @DISPLAY_REASONS@
+#define OPXY_LOAD_REST @REST@
 // A development build's.
 #define OPXY_LOAD_PRELOAD @PRELOAD@
 #define OPXY_LOAD_DISAGREE "@DISAGREE@"
 #define OPXY_LOAD_DROP @DROP@
+#define OPXY_LOAD_FILL @FILL@
 // Tables of entry points, one for each slot or player's number: f<0>, f<1> and on.
 #define OPXY_LOAD_EACH(f) {@SLOT_REFS@}
 #define OPXY_LOAD_EACH_PLAYER(f) {@PLAYER_REFS@}

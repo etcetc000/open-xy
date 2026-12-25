@@ -22,6 +22,23 @@ namespace {
 OPXY_STOCK_AT(
     kSamplesChanged,
     840a052d); // a byte: the next GUI frame gathers every track's samples again (8d593594)
+/// The page of a slot's record, in stock's table and the companions' too.
+/// @param s The slot.
+/// @param page The page's number, as the stock record holds it.
+void setPage(Slot& s, const char* page)
+{
+    if (s.record.page == page) {
+        return;
+    }
+    s.record.page = page;
+    reinterpret_cast<u32*>(kRegistrars[s.pool].records + static_cast<Address>(48 * s.number))[3] =
+        value(page);
+    for (u32 i = 0; i < companion_count; ++i) {
+        if (runtime_companions[i].id == s.id) {
+            runtime_companions[i].page = page;
+        }
+    }
+}
 /// Both roles: a machine takes its slot's place: its record and rows, and the slot's factory gives
 /// its objects. A machine on one of stock's pages shows that one from here on.
 /// @param s The slot, whose part is placed.
@@ -32,16 +49,7 @@ void activateMachine(Slot& s)
         s.running = true;
         return;
     }
-    if (s.ownPage != s.record.page) {
-        s.record.page = s.ownPage;
-        reinterpret_cast<u32*>(kRegistrars[s.pool].records +
-                               static_cast<Address>(48 * s.number))[3] = value(s.ownPage);
-        for (u32 i = 0; i < companion_count; ++i) {
-            if (runtime_companions[i].id == s.id) {
-                runtime_companions[i].page = s.ownPage;
-            }
-        }
-    }
+    setPage(s, s.ownPage);
     showRows(s);
     opxy::platform::barrier();
     s.running = true;
@@ -55,6 +63,17 @@ void activateMachine(Slot& s)
     } else {
         *reinterpret_cast<volatile unsigned char*>(static_cast<Address>(kSamplesChanged)) = 1;
     }
+}
+
+/// Both roles: a machine's slot is as before it was active, but for the part, which something may
+/// still be in.
+/// @param s The slot.
+void stopMachine(Slot& s)
+{
+    s.running = s.active = false;
+    opxy::platform::barrier();
+    setPage(s, reinterpret_cast<const char*>(static_cast<Address>(s.page)));
+    hideRows(s);
 }
 
 /// The slot's file, read, checked and placed: 0, or the reason.

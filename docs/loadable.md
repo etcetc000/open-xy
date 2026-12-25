@@ -176,8 +176,8 @@ part is loaded again when something names it:
 - **A track** (`followTracks`, each frame): whatever else puts an engine, effect, controller or player there, such as a
   chooser for an effect or player, or a pattern change. The track is silent and its page says `<id>: loading` until both roles have it.
 
-The frame only asks. Reading, placing and giving back happen in stock's `bg_worker` on both roles. Once loaded, a
-machine stays until the restart, so stock can hold its voice objects as it does a built-in synth's.
+The frame only asks. Reading, placing and giving back happen in stock's `bg_worker` on both roles. A loaded synth
+[leaves](#leaving) once nothing uses it; other machines stay until the restart.
 
 - **Read.** The whole file into a temporary block of stock's application heap (the bounded
   allocation sample analysis and heap voices use; lock `8c03e6f4`, allocate `8c048788`, free
@@ -191,11 +191,56 @@ machine stays until the restart, so stock can hold its voice objects as it does 
   address, and another part may have run there.
 - **Refuse.** A refused file gives back every block its slot took. What a start finds wrong with a file stands until
   the restart, as do a file that changed since (31) and roles that disagree (23). A refusal while loading, such as no
-  room (17) or the budget (28), is for now: the next project or track that names the machine tries again.
+  room (17) or the budget (28), is for now: the next project or track that names the machine tries again. One without
+  room that the open project names is also tried again whenever a machine has left.
 
 In full memory a loaded block is cut from the high end of the heap's largest free piece (`sdkPoolLoadedMalloc`), so what
 comes and goes doesn't split the room for samples. No reserve is kept for it. The cut is in stock's 32-byte units, since
 stock gets both pieces back and hands their room out again.
+
+### Leaving
+
+A synth, drum kit, sample engine, send effect or note player gives its memory back on both processors when no pattern of any
+track of the open project names it, nothing is bringing it there, and it is silent. Stock keeps pointers into a machine it has used,
+and following one after its memory went crashes the OS, so every step waits for the one before, and whatever is unsure
+is looked at again later. `kRest` is the margin, 3 s (`loader_source.LEAVE_MS`). It has to pass both without use and without sound, counted at
+the same time: a silent machine leaves 3 to 3.5 s after its last use, one with a tail 3 s after that ends.
+
+1. **Unused** (GUI, `followUse`): about three times a second all patterns are read. What was asked for by a project, a preset or a
+   track counts as used until stock's worker rests. The first scan that misses a use counts as its end. After `kRest`
+   without use the GUI role drops the machine from the [wanted set](#wanted-set), and changes nothing else.
+2. **Silent** (audio, `look`, `inUse`): the machine runs on, so its notes and tails end as stock ends them. About every 21 ms one
+   scan of the voices tells for all machines, wanted or not, since when each is silent. A sounding voice of
+   stock's 27 uses an engine if it has its number or one of its objects. The audio engine word of a track is no sign of use:
+   stock leaves it as it was when another engine is chosen there, until that one's first note. A send uses an effect while its
+   number is the requested or the current one, or its object is the effect's: stock builds the next effect over the old one
+   once it has faded it out, and calls no destructor.
+3. **Hidden** (audio, `hide`): once it isn't wanted and `kRest` has passed without such a voice or send, the slot goes off and its rows
+   are hidden, unless a last look with interrupts masked finds it in use. Its factory gives the silent object, or the waiting effect, so nothing
+   new reaches the part. A sample engine's analysis runs in jobs of the worker that does this, so none is under way.
+4. **Freed** (audio, `leave`): its L2 copy is removed, then 100 ms, two passes of the background loop and three audio blocks go by. No sounding
+   voice or send may hold one of its objects. Free voices keep their last object, and stock still calls it at a note's start and at a
+   note-off before the next block: those get the silent object, a kit's voices the one for kits, with interrupts masked. The telemetry endpoint drops
+   the part's bank. Then the blocks go back and the answer says resting.
+5. **The GUI's part** (`stopGui`, `workGui`): only after that answer, at the start of a frame and with stock's worker at rest, the
+   page becomes the generic one, the rows go, and the project holds what the machine's controller kept. The worker frees
+   the part 16 frames later, a player's not before the sequencer has ended two passes too.
+
+**A player** runs on the GUI processor only, so steps 2 to 4 find nothing of it on the audio side. The GUI role counts it as used while a
+pattern names it (word 13, tracks 1 to 8), while a track has its object, or while a track keeps its `State` ([lifecycle](machines/player.md#a-players-lifecycle)),
+whose words may point into the part (`playerHeld`). So it is never taken from a track: stock does that when the track gets another player
+or pattern, and releases the notes it held. With the transport stopped that can wait until the track is next played, and a `lifecycle` player stays until
+the project changes. Stock's sequencer builds players at any time, so the last look (`letGo`) and turning it off happen with interrupts masked;
+if a track took the player up again, it runs on, also while the audio role's part is away. The sequencer counts its passes with the transport
+stopped too, so the wait always ends.
+
+Used again before step 3, it was never gone. After it, it leaves first and is loaded again. A sample's analysis stays
+with the sample until stock evicts it, so an engine that comes back finds it, or has it made again. A send whose effect was
+set to none keeps that effect loaded, as stock keeps its object. Extensions always stay (`leaves`).
+
+For development, `--loadable-leave MS` replaces the margin and fills freed blocks with an instruction the processor doesn't
+have, so a late call stops the run. In full memory it also stops the run where stock's allocator gives out a block that
+isn't on a 32-byte boundary.
 
 ### Heap budgets
 
@@ -314,7 +359,7 @@ after the last chunk (`contract::chunk`).
    blocks and is `processors disagree` (23).
 3. It then brings every slot to where the newest set has it. A slot that is wanted is loaded and becomes active: its factory
    becomes the part's. One that isn't rests: a new note is silent and a new send is empty, while what already sounds
-   ends as it would. It looks for a newer set after every slot and starts again with that one, so a slot only an older
+   ends as it would. A machine [leaves](#leaving) instead: it answers leaving (33), still running until it is silent, then resting. It looks for a newer set after every slot and starts again with that one, so a slot only an older
    set wanted doesn't start. An extension stays active once it is.
 4. The GUI role follows an answer to its newest set at the start of its next frame: the part page for a slot that
    became active, and for a refused one the worker gives the blocks back. That slot's track control row is turned off
@@ -476,7 +521,7 @@ as every other kind is (those the loader loads are in `KINDS`), and its kind cod
   sample engines, players, audio on screen and track stages take 48,980 bytes of code and data and 154,136 of zeroed
   memory on each processor, with either memory layout. A package names the ones it uses in `needs`, as a synth's does.
 - **What stays in the part.** The shared tables' rows, the page's object and vtable, and an effect's or voice's own vtable
-  point into it, so it stays placed until restart. A record's diagnostic runs are not read.
+  point into it, so it stays placed while anything can reach them ([leaving](#leaving)). A record's diagnostic runs are not read.
 
 `place_machine` is the reference loader's.
 
@@ -562,7 +607,7 @@ A player registers nothing with stock: a row in the shared player table (`sdk_pl
 Its slot has that row from the moment the start's plan is read, before stock reads a project, and whether or not its
 file is there: stock replaces a player type no row has with Arpeggio.
 
-- **Before it is activated**, and for good in a refused slot, the row gives a player of the base's own
+- **While it is not active**, and for good in a refused slot, the row gives a player of the base's own
   (`waiting_players`): a stock Maestro that tells stock it takes no notes, so the track's instrument plays and
   releases each as it does with no player. Its encoders turn nothing, so the project keeps the player's values, and its page is the
   generic one. Nothing of it points into the part.
@@ -570,7 +615,7 @@ file is there: stock replaces a player type no row has with Arpeggio.
   its next call, on the sequencer's thread, set up as a new one is (`sdk_player_become`). Notes held on the track end
   then, as when stock changes a track's player: their release would go to the player.
 - **What is in use after a move away.** The object on a track holds the part's method table until stock builds another
-  one there.
+  one there, so the part [stays](#leaving) until then.
 - **What a project saved for it** (`projectState`). A project loaded before the player is activated, or without its
   file, gives its bytes to the base's own player, which holds them in the object's `State` as they came and saves
   them again as they are. Activation hands them to the player's `load` (`giveSavedStates`), for a track's player and
@@ -707,7 +752,8 @@ temporary block> read-us= check-us= place-us= sync-us= registered=`, the cycle c
 with what the GUI role reported), a line on either role whenever one is loaded (`load t= slot <k> <id> ms= heap= at=`
 and the stages, or `refused reason=`), a line whenever a slot changes (`slot <k> <id> active|resting l2-added=<1 or 0>`),
 `wanted set <number> done t= heap used=` for the first set, and from then
-on a line whenever an active slot's code moves (`l2 t= slot <k> <id> runs=l2 | ram |
+on a line whenever a machine has left (`leave t= slot <k> <id> heap used=`; the GUI's log says `gui t= slot <k> <id> unused`)
+and whenever an active slot's code moves (`l2 t= slot <k> <id> runs=l2 | ram |
 ram-l2-full | ram-no-blob | ram-no-l2-loader`; checked about every 170 ms).
 
 `open-xy/logs/gui.log` (GUI): the start plan, one line per slot (`gui slot <k> <id> engine=

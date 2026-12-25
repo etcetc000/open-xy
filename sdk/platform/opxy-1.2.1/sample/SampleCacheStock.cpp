@@ -89,7 +89,11 @@ bool analysis_ready() {
 /// @return Previous checksum, adjusted to force a refresh when the assigned keys change.
 u32 sdk_sample_cache_old_sum(u32 new_sum) {
     const u32 old_sum = word(kOldSum);
-    if (!analysis_ready()) return old_sum;
+    if (!analysis_ready()) {
+        // The messages carry no marks now (sdk_sample_cache_message_priority), so the audio role forgets them.
+        sdk_sample_cache_forget_keys();
+        return old_sum;
+    }
     const bool browsing = word(opxy::platform::kScreen) == opxy::platform::kSampleBrowserScreen;
     return sdk_sample_cache_snapshot_keys(new_sum, old_sum, browsing ? nullptr : opxy::platform::at<const void>(kPendingTracks),
                                           browsing ? 0 : word(kPendingCount));
@@ -147,7 +151,8 @@ u32 sdk_sample_cache_destroy(void* object) {
     return stock<u32(void*)>(OPXY_STOCK(8d508230))(object);
 }
 // Desired-list additions from the GUI (8d4daa06) and audio (8d4d8544) roles.
-// Only GUI additions mark assigned keys; both admit them to the wanted list.
+// Only GUI additions mark assigned keys; both admit them to the wanted list, with or without a machine that analyzes
+// samples now: a loadable one may come later, and stock must never see a mark.
 /// @brief Desired-list additions from the GUI (8d4daa06) and audio (8d4d8544) roles.
 /// @param manager Owning stock service.
 /// @param entry Item in the owning registry.
@@ -155,7 +160,7 @@ u32 sdk_sample_cache_destroy(void* object) {
 /// @param priority Scheduling order for the requested work.
 /// @return Stock enqueue result with the assigned key priority applied.
 u32 sdk_sample_cache_gui_add(u32 manager, u32 entry, u32 key, u32 priority) {
-    if (analysis_ready()) priority = sdk_sample_cache_accept_key(key, sdk_sample_cache_tag_priority(key, priority));
+    priority = sdk_sample_cache_accept_key(key, sdk_sample_cache_tag_priority(key, priority));
     return stock<u32(u32, u32, u32, u32)>(OPXY_STOCK(8d50b7f4))(manager, entry, key, priority);
 }
 /// @brief Collect a sample reference for the next analysis pass.
@@ -165,7 +170,7 @@ u32 sdk_sample_cache_gui_add(u32 manager, u32 entry, u32 key, u32 priority) {
 /// @param priority Scheduling order for the requested work.
 /// @return Stock enqueue result with the assigned key priority applied.
 u32 sdk_sample_cache_audio_add(u32 manager, u32 entry, u32 key, u32 priority) {
-    if (analysis_ready()) priority = sdk_sample_cache_accept_key(key, priority);
+    priority = sdk_sample_cache_accept_key(key, priority);
     return stock<u32(u32, u32, u32, u32)>(OPXY_STOCK(8d50b7f4))(manager, entry, key, priority);
 }
 /// @brief Stock reset locks manager+0 until commit; wanted keys reset in the same transaction (8d4da9be,
@@ -174,7 +179,7 @@ u32 sdk_sample_cache_audio_add(u32 manager, u32 entry, u32 key, u32 priority) {
 /// @return Original cache operation status.
 u32 sdk_sample_cache_reset(u32 manager) {
     const u32 result = stock<u32(u32)>(OPXY_STOCK(8d509d4c))(manager);
-    if (analysis_ready()) sdk_sample_cache_reset_keys();
+    sdk_sample_cache_reset_keys();
     return result;
 }
 /// @brief 8d50c59c: after the stock file worker loads assigned samples, prepare analysis.

@@ -27,8 +27,6 @@ namespace {
 /// The GUI processor has drawn a frame (sdkLoaderFrame), so what is wanted is sent and waitLoaded
 /// can wait for it.
 bool frame_noted;
-/// How many GUI frames have begun, up to the second.
-u32 frames_begun;
 /// Logs once, at the first GUI frame, which slots have their record, page and artwork by then.
 void noteFirstFrame()
 {
@@ -271,12 +269,16 @@ template <class Waits> void waitLoaded(const Waits& waits)
         oneTick();
     }
 }
-/// Asked for, and still on its way to one of the roles.
+/// Asked for, and still on its way to one of the roles. One that was just leaving here is loaded
+/// once it has gone.
 /// @param k The slot.
 /// @return False once both processors have it, or it was refused.
 static bool loading(u32 k)
 {
-    return !slots[k].active && !why(slots[k]);
+    if (slots[k].asked) {
+        workGui(k);
+    }
+    return (!slots[k].active || slots[k].away) && !why(slots[k]);
 }
 
 // END load wait
@@ -293,26 +295,17 @@ void sdkLoaderProject(void* project)
     for (u32& w : project_uses) {
         w = 0;
     }
-    for (u32 at = 0; at < 16 * opxy::control::all_tracks; ++at) {
-        const u32 pattern = at / opxy::control::all_tracks;
-        const u32 track = at % opxy::control::all_tracks;
-        const unsigned char* const base = static_cast<const unsigned char*>(project) + 0xd7c +
-                                          static_cast<Address>(track * 0x53f44);
-        if (pattern >= *reinterpret_cast<const u32*>(base + 0x53f40)) {
-            continue;
-        }
-        eachNamed(track,
-                  reinterpret_cast<const u32*>(base + static_cast<Address>(pattern * 0x53f4)),
-                  [&](u32 k) {
-                      if (project_uses[k / 32] >> k % 32 & 1) {
-                          return;
-                      }
-                      project_uses[k / 32] |= 1u << k % 32;
-                      ++count;
-                      ask(k);
-                      workGui(k);
-                  });
-    }
+    eachPattern(project, [&](u32 track, const u32* block) {
+        eachNamed(track, block, [&](u32 k) {
+            if (project_uses[k / 32] >> k % 32 & 1) {
+                return;
+            }
+            project_uses[k / 32] |= 1u << k % 32;
+            ++count;
+            ask(k);
+            workGui(k);
+        });
+    });
     record(EventProject, count, sdk_companion_outcome);
     waitLoaded([] {
         for (u32 k = 0; k < slot_count; ++k) {
@@ -339,8 +332,6 @@ struct PresetJob {
     /// The track the preset is for.
     u32 type, key, track;
 };
-/// Stock's worker: the job that runs, or 0.
-OPXY_STOCK_AT(kWorkerJob, 8403984c); // the job that runs
 /// The type of the job for a preset in a USB MIDI message.
 OPXY_STOCK_AT(kMessageJob, 84039c68); // the type (vtable) for a preset in a USB MIDI message
 /// Stock's worker queue on the GUI processor: 128 job addresses, then two indices.
@@ -385,10 +376,10 @@ u32 sdkLoaderPreset(u32* preset, u32 track, const void* json)
     const PresetJob& job = *reinterpret_cast<const PresetJob*>(runningJob());
     for (u32 k = 0; read && k < slot_count; ++k) {
         if (slots[k].pool != contract::Engines || slots[k].number != preset[74] ||
-            slots[k].active || chosenAgain(job)) {
+            chosenAgain(job)) {
             continue;
         }
-        ask(k);
+        ask(k); // one that is here stays
         workGui(k);
         waitLoaded([&] {
             return loading(k) && !chosenAgain(job);
@@ -418,9 +409,10 @@ void sdkLoaderFrame()
     noteFirstFrame();
     status();
     followTracks();
+    followUse();
     followAudio();
     // The second frame: the first has been drawn, artwork and all.
-    if (!startup_agreed && ++frames_begun == 2) {
+    if (!startup_agreed && frames == 2) {
         startup_agreed_at = sdk_voice_ticks();
         startup_agreed = true;
     }
@@ -524,12 +516,15 @@ void sdkLoaderTick()
     if (l2Enabled()) {
         sdkL2Tick();
     }
+    const u32 now = sdk_voice_ticks();
+    if (prepared) {
+        look(now);
+    }
     if (!prepared || job_posted) {
         return;
     }
     void (*job)(void*) = nullptr;
-    const u32 now = sdk_voice_ticks();
-    if (results_heard && (!compared || newest.heard != handled)) {
+    if (results_heard && (!compared || newest.heard != handled || leave_due)) {
         job = &wantJob;
     } else if (startupSettles()) {
         job = &startupCompleteJob;
@@ -540,6 +535,9 @@ void sdkLoaderTick()
     }
     if (!job) {
         return;
+    }
+    if (job == &wantJob) {
+        leave_due = false;
     }
     job_posted = true;
     stock<void(void*, u32, void (*)(void*), u32)>(OPXY_STOCK(8d4dd728))(nullptr, 0, job, 0);

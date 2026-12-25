@@ -399,6 +399,9 @@ extern "C" u32 sdk_sample_cache_take_force_send() {
     return result;
 }
 
+/// @brief No machine analyzes samples now: the next snapshot with one is a change, and is sent again.
+extern "C" void sdk_sample_cache_forget_keys() { assigned_count = 0; }
+
 /// @brief Schedule work for the latest set of assigned keys.
 extern "C" void sdk_sample_cache_prepare_keys() {
     // The maintenance callback has returned, releasing both stock mutexes.

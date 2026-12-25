@@ -195,10 +195,14 @@ def check_hot_code(plan, profile):
 
 # The processors' messages a build can lose one of (--loadable-drop), by their type in LoadMessages.hpp.
 DROPS = {'results': 1, 'answer': 2, 'want': 3}
+# How long nothing may use a machine before the GUI role wants it no more, and then play it before the audio role lets it
+# go. Generous on purpose.
+LEAVE_MS = 3000
+TICKS_PER_SECOND = 3049  # of sdk_voice_ticks
 
 
 def generate(directory, machines=(), root=DEFAULT_ROOT, preload=False, disagree=None, l2=False, services=(),
-             heap_budget=None, drop=None):
+             heap_budget=None, drop=None, leave=None):
     """loadable.cpp: the shared startup loader runtime (index, slots, loader, generic page and
     searched-table migration). Base-specific values (L2 flag, each pool's occupied numbers,
     export bindings, offered capabilities, and searched-table row budget/space) are linked
@@ -207,6 +211,8 @@ def generate(directory, machines=(), root=DEFAULT_ROOT, preload=False, disagree=
     place every enabled machine's audio part as well, for the benchmark. `disagree`
     (--loadable-disagree, development) is a machine ID the GUI role reports with a wrong CRC. `drop`
     (--loadable-drop, development) is a board message (DROPS) whose first one is not sent.
+    `leave` (--loadable-leave, development): a machine leaves memory this many ms after nothing uses it instead of
+    LEAVE_MS, and what it gives back is filled with an illegal instruction.
     `heap_budget` (--loadable-heap-budget, development: a stress test past it) replaces HEAP_BUDGET,
     GUI_BUDGET and FULL_BUDGET."""
     require(type(preload) is bool and type(l2) is bool, 'Preload and l2 must be booleans')
@@ -215,6 +221,7 @@ def generate(directory, machines=(), root=DEFAULT_ROOT, preload=False, disagree=
     audio, gui, full = (HEAP_BUDGET, GUI_BUDGET, FULL_BUDGET) if heap_budget is None else (heap_budget,) * 3
     require(disagree is None or isinstance(disagree, str) and ID.fullmatch(disagree), 'Invalid machine ID to disagree on')
     require(drop is None or drop in DROPS, 'Unknown board message to drop')
+    require(leave is None or type(leave) is int and 0 < leave <= 60000, 'The leaving time must be 1 to 60000 ms')
     folder = folder_of(root)
     pools, _taken = base_numbers(())
     words = lambda numbers: ', '.join(str(n) for n in numbers)
@@ -228,6 +235,7 @@ def generate(directory, machines=(), root=DEFAULT_ROOT, preload=False, disagree=
                   PLAYER_COUNT=len(pools['player']), PLAYER_REFS=', '.join(f'{{&f<{k}>}}' for k in range(len(pools['player']))),
                   SLOT_REFS=', '.join(f'&f<{k}>' for k in range(SLOTS)),
                   PRELOAD='true' if preload else 'false', DISAGREE=disagree or '', DROP=DROPS[drop] if drop else 0,
+                  REST=((leave or LEAVE_MS) * TICKS_PER_SECOND + 999) // 1000, FILL='true' if leave else 'false',
                   SITES=site_table(json.loads((ROOT / 'profiles/opxy-1.2.1.json').read_text(encoding='utf-8'))),
                   ASSET=GENERIC_ASSET, GENERIC_PAGE=', '.join(map(str, generic_page())),
                   MESSAGES=', '.join('"' + MESSAGES.get(r, 'did not load') + '"' for r in range(32)),
