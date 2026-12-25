@@ -5,6 +5,9 @@
 - Fix a loud click, or noise for as long as it stayed selected, when stock's `lofi` was chosen on a send after some
   effects (`lint`, `lustre`): stock builds an effect over the old one's memory, and `lofi` played what was left there.
 
+- Decide the track mixer bypass at startup. A loaded synth's track stage
+  can run without resetting an unused mixer on every block.
+
 - Skip idle L2 retry scans and retry a shared synth adapter when the voice
   blocking its placement ends.
 

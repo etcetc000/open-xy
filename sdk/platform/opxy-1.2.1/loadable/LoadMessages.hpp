@@ -148,8 +148,10 @@ void decide(bool timedOut)
     }
     // Rows are final for this start. Drumline and Sample Studio also use the mixer without a kit.
     opxy::platform::barrier();
-    sdk_mixer_bypass = !sdk_drum_send_kit_count && !hasService("service.drumline") &&
-                       !hasService("service.sample_studio");
+    if (!sdk_drum_send_kit_count && !hasService("service.drumline") &&
+        !hasService("service.sample_studio")) {
+        sdk_mixer_bypass = sdk_track_stage_count ? 1 : 2;
+    }
     emit(put(0, "heap used=", heapUsed()));
     if (timedOut) {
         return;

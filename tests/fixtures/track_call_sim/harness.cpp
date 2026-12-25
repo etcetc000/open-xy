@@ -75,11 +75,12 @@ extern "C" unsigned sim_probe(unsigned* out) {
         for (u32 i = 0; i < 128; ++i) direct[i] = ((i32*)SUM)[i];
         for (u32 i = 0; i < 128; ++i) ((i32*)SUM)[i] = 0;
         // Exercise all combinations, including the direct jump when neither service has work.
-        sdk_mixer_bypass = (n / 8) & 1;
+        const bool mix = (n / 8) & 1;
         sdk_track_stage_count = (n / 16) & 1;
+        sdk_mixer_bypass = mix ? 0 : (sdk_track_stage_count ? 1 : 2);
         const u32 before = begins;
         run_call(&b, 1);
-        bool ok = same_call(a, b) && begins == before + (!sdk_mixer_bypass || sdk_track_stage_count) && a.r0 == voices[track];
+        bool ok = same_call(a, b) && begins == before + mix && a.r0 == voices[track];
         for (u32 i = 0; i < 128; ++i) ok = ok && ((i32*)SUM)[i] == direct[i];
         if (!ok) { ++bad; if (w < 32) out[w++] = 0xbad00000u | n; }
         direct_cycles += a.cycles; handler_cycles += b.cycles;
@@ -92,6 +93,8 @@ extern "C" unsigned sim_probe(unsigned* out) {
     V(ENGINES + 12) = 40;
     u32 stage_bad = 0;
     for (u32 k = 0; k < 4; ++k) {
+        sdk_mixer_bypass = k & 1;
+        const u32 before = begins;
         voices[3] = k < 2 ? 2 : 0;
         Call a, b;
         prepare(a, 3);
@@ -102,7 +105,7 @@ extern "C" unsigned sim_probe(unsigned* out) {
         if (!voices[3]) direct[1] = 100;
         for (u32 i = 0; i < 128; ++i) ((i32*)SUM)[i] = 0;
         run_call(&b, 1);
-        bool ok = b.r0 == (voices[3] ? 2u : 1u) && b.sp == 0 && seen_voices == voices[3];
+        bool ok = begins == before + !(k & 1) && b.r0 == (voices[3] ? 2u : 1u) && b.sp == 0 && seen_voices == voices[3];
         for (u32 j = 0; j < 8; ++j) ok = ok && b.out[j] == b.in[j];
         for (u32 i = 0; i < 128; ++i) ok = ok && ((i32*)SUM)[i] == direct[i];
         if (!ok) ++stage_bad;
