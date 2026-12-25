@@ -35,8 +35,8 @@ export const isPlayable = machine => Boolean(machine.preview && ['synth','drum']
 export async function packageScreens(files) {
   const screens = {};
   for (const {fileName, source} of files.filter(file => file.fileName.endsWith('.xymod'))) {
-    const {id, display, content} = await readXymod(new Uint8Array(source), {expectedId:fileName.slice('packages/'.length, -'.xymod'.length)});
-    const screen = display && content['display/' + display.asset];
+    const {id, content} = await readXymod(new Uint8Array(source), {expectedId:fileName.slice('packages/'.length, -'.xymod'.length)});
+    const screen = Object.entries(content).find(([path]) => path.startsWith('display/'))?.[1];  // the machine's own
     if (screen) screens[id] = new TextDecoder().decode(screen);
   }
   return screens;

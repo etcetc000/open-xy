@@ -103,6 +103,13 @@ def unpack(data):
                 sections=sections)
 
 
+def section_bytes(data):
+    """{tag: bytes} of a package's sections."""
+    count = HEADER.unpack_from(data)[5]
+    rows = [SECTION.unpack_from(data, HEADER.size + k * SECTION.size) for k in range(count)]
+    return {tag: data[offset:offset + length] for tag, offset, length, _word in rows}
+
+
 # L2PL 1.1 (the audio part's on-chip-loader blob): blob bytes, then the counts of segments,
 # entries, patches, table addresses and part halves; then those rows, 32-bit words each,
 # optionally followed by an export-halves count and (blob offset, high, export ordinal) rows.

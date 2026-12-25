@@ -125,6 +125,9 @@ void decide(bool timedOut)
         u32 added = 0;
         if (!v) {
             s.active = s.machine;
+            if (s.made) {
+                activateMachine(s);
+            }
             // Its blob after its factory: the loader copies it once a track selects the machine
             // (L2Loader.cpp).
             if (s.l2) {
@@ -275,6 +278,9 @@ void status()
     }
     last_status = t;
     for (u32 k = 0; k < slot_count; ++k) {
+        if (slots[k].pool != contract::PoolEngines) {
+            continue;
+        }
         u32 tracks = 0;
         for (u32 track = 0; track < 8; ++track) {
             if (opxy::platform::track_engine(track) == slots[k].number) {

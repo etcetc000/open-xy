@@ -1,18 +1,29 @@
-"""Packages of any kind but a synth (tooling/loadable/, loadable.cpp.in): the numbers the device
-gives a part and the entries stock's lists get."""
+"""Packages of any kind but a synth (tooling/loadable/, loadable.cpp.in): a machine's part whose entry is its
+MachineRecord, the numbers the device gives it, its rows in the shared tables and its entry in stock's lists."""
+import dataclasses
+import shutil
 import struct
 import subprocess
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
+from unittest import mock
 
-from tooling import platform_files
+from machine_fixtures import FOLDER, fixture
+from tooling import native, platform_files
 from tooling.language import PORTABLE_STD
-from tooling.loadable import container, reference_loader, xymod
+from tooling.loadable import budgets, container, eligible, reference_loader, verifier, xymod
+from tooling.pipeline import resolve_toolchain
 import loadable_source
 from test_divide import blackfin_compiler
 from test_loadable import EXPORTS, HOST_CXX, LinkedPart
 
+KERNEL_USER = """
+void kernel_user(opxy::i32* output, const opxy::u32* positions, opxy::u32 count, const opxy::SampleTaps& taps) {
+    opxy::sample_interpolate(output, positions, count, taps);
+}
+"""
 FX, FX_PAGE, STOCK_PAGE = 'echo_fx_id', 'echo_fx_page_id', 21
 KIND = 3
 # Its record (kind, then the 25 words after it) in .data, after code that reads its number and its page.
@@ -36,6 +47,20 @@ AT, END = 0x8d110000, 0x8d200000
 
 def linked(page=xymod.GIVEN_PAGE):
     return LinkedPart.link(SOURCE, numbers={FX: xymod.GIVEN_NUMBER, FX_PAGE: page})
+
+
+def package(part, drop=(), extra=(), own_page=False, **fields):
+    sections = [(b'MACH', container.encode_part(part)), (b'CONT', container.encode_cont({}))]
+    head = container.manifest('echo', 'Echo', 'effect', licence='MIT', own_page=own_page, **fields)
+    return container.pack(head, [s for s in sections if s[0] not in drop] + list(extra))
+
+
+def refused(data, end=END):
+    try:
+        reference_loader.place_machine(data, AT, end, EXPORTS, 'echo', (11, 251))
+    except xymod.Refused as error:
+        return error.reason
+    return 0
 
 
 class GivenNumbers(unittest.TestCase):
@@ -67,6 +92,103 @@ class GivenNumbers(unittest.TestCase):
             reference_loader.place_part(container.encode_part(linked()), AT, END, EXPORTS, [], 1)
         self.assertEqual(caught.exception.reason, 14)
 
+    def test_the_symbols_of_each_kind(self):
+        m = lambda kind, display='stock': SimpleNamespace(prefix='x', kind=kind, display=display, sample_page=7)
+        number, page = xymod.GIVEN_NUMBER, xymod.GIVEN_PAGE
+        for made, symbols in ((m('effect'), {'x_fx_id': number, 'x_fx_page_id': (STOCK_PAGE,)}),
+                              (m('effect', 'own'), {'x_fx_id': number, 'x_fx_page_id': page}),
+                              (m('drum', 'own'), {'x_engine_id': number, 'x_page_id': page}),
+                              (m('sample'), {'x_engine_id': number, 'x_page_id': (7,)}),
+                              (m('sample', 'own'), {'x_engine_id': number, 'x_page_id': (7,), 'x_screen_page_id': page}),
+                              (m('player', 'own'), {'x_player_id': number, 'x_page_id': page})):
+            self.assertEqual(eligible.machine_numbers(made, STOCK_PAGE), symbols)
+
+
+class EnabledKinds(unittest.TestCase):
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_a_kind_is_refused_until_it_is_enabled(self):
+        with mock.patch.dict(xymod.KINDS, {'effect': xymod.Kind(KIND, 'effect')}):
+            data = package(linked())
+            self.assertEqual(refused(data), 0)
+        with mock.patch.dict(xymod.KINDS, {'synth': xymod.KINDS['synth']}, clear=True):
+            self.assertEqual(refused(data), 10)
+            self.assertEqual(eligible.disqualified(SimpleNamespace(kind='effect', definition={'resources': {}})),
+                             'the loader does not load effect machines yet')
+
+    @staticmethod
+    def imports(part):
+        image, _bss, _align, entries_at, entries, count = xymod.PART.unpack_from(part)[:6]
+        at = entries_at + 4 * entries + -(-image // 4) * 4
+        return [xymod.EXPORT_NAMES[i] for i in struct.unpack_from(f'<{count}I', part, at)]
+
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_a_machine_of_every_kind_imports_only_the_export_table(self):
+        # The interface holds what the adapters of every kind use, enabled or not.
+        kinds = {'effect': xymod.Kind(3, 'effect'), 'drum': xymod.Kind(1, 'engine'), 'sample': xymod.Kind(2, 'engine'),
+                 'player': xymod.Kind(4, 'player')}
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.dict(xymod.KINDS, kinds):
+            root = Path(temporary)
+            shutil.copytree(FOLDER / 'probesample', root / 'probesample')
+            source = root / 'probesample/sample.cpp'  # it carries its own sample kernel
+            source.write_text('#include <opxy/sample_kernel.hpp>\n' + source.read_text(encoding='utf-8') + KERNEL_USER,
+                              encoding='utf-8')
+            sample = dataclasses.replace(fixture('probesample'), root=root / 'probesample')
+            machines = [sample, *map(fixture, ('probefx', 'probecurves', 'probekit16', 'probekit25', 'probekittone',
+                                               'probepads', 'probeplayer', 'probetones'))]
+            index = native.package_machines(root / 'out', *resolve_toolchain(compiler=blackfin_compiler().parents[1]), machines)
+            parts = {p['id']: container.unpack((root / 'out' / p['file']).read_bytes()) for p in index['packages']}
+            imports = {id: self.imports(next(d for tag, d, _word in part['sections'] if tag == b'MACH'))
+                       for id, part in parts.items()}
+        self.assertEqual({p['id']: p['kind'] for p in index['packages']}, {m.id: m.kind for m in machines})
+        needs = {id: set(part['manifest']['needs']) for id, part in parts.items()}
+        self.assertLessEqual({'service.samples', 'service.octaves', 'service.drums'}, needs['probekit16'])
+        self.assertLessEqual({'service.samples', 'service.octaves'}, needs['probesample'])
+        self.assertLessEqual({'service.players', 'service.octaves', 'service.track_instrument'}, needs['probepads'])
+        # A file needs the service behind each export it uses, but for a kit's tone offsets: 0 without a player giving any.
+        for id, part in parts.items():
+            used = {xymod.EXPORTS['services'].get(name) for name in imports[id]} - {None}
+            missing = {'tone_voices'} if id == 'probekittone' else set()
+            self.assertEqual({service for service in used if 'service.' + service not in needs[id]}, missing, id)
+
+    def test_the_builder_reads_the_same_kinds(self):
+        text = (xymod.ROOT / 'builder/core.mjs').read_text(encoding='utf-8')
+        listed = text.split('export const LOADABLE_KINDS = [')[1].split(']')[0]
+        self.assertEqual([kind.strip(" '") for kind in listed.split(',')], list(xymod.KINDS))
+
+
+class MachinePackages(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(mock.patch.dict(xymod.KINDS, {'effect': xymod.Kind(KIND, 'effect')}))
+
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_the_entry_is_the_machines_record(self):
+        placed = reference_loader.place_machine(package(linked()), AT, END, EXPORTS, 'echo', (11, 251))
+        at = placed['entries'][0] - placed['at']
+        self.assertEqual(struct.unpack_from('<2I', placed['image'], at), (KIND, placed['at']))
+        self.assertEqual(struct.unpack_from('<2I', placed['image'], at + reference_loader.MACHINE_RECORD_BYTES - 8), (13, 251))
+
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_it_holds_the_machines_part_alone(self):
+        self.assertEqual(refused(package(linked(), drop=[b'MACH'])), 12)
+        cut = dict(linked())
+        cut['entries'] = [len(cut['image']) - 4]
+        self.assertEqual(refused(package(cut)), 13)  # a record past the part's end
+        self.assertEqual(refused(package(linked()), end=AT + 64), 17)
+
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_the_device_counts_the_part_on_both_processors_and_its_page(self):
+        part = linked()
+        data = package(part)
+        self.assertEqual((budgets.counted_bytes(data), budgets.counted_gui_bytes(data)),
+                         (len(part['image']) + part['bss'], len(part['image']) + part['bss'] + budgets.GENERIC_ARTWORK))
+
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_a_packaged_file_is_verified(self):
+        verifier.verify_package(package(linked()), 'echo')
+        with self.assertRaisesRegex(ValueError, 'artwork exactly when'):
+            verifier.verify_package(package(linked(), own_page=True), 'echo')
+        with self.assertRaisesRegex(ValueError, 'default_params'):
+            verifier.verify_package(package(linked(), default_params=[1]), 'echo')
 
 
 def section(name):
@@ -96,6 +218,101 @@ int main() {
 }
 '''
 
+ROWS_HARNESS = r'''#include <cstdio>
+#include <cstring>
+#include "AudioOwner.hpp"
+#include "DrumKitControls.hpp"
+#include "DrumMachines.hpp"
+#include "DrumModelEdit.hpp"
+#include "DrumSend.hpp"
+#include "Lfo.hpp"
+#include "MachineRecord.hpp"
+#include "Players.hpp"
+#include "SampleMachines.hpp"
+#include "SynthControls.hpp"
+#include "TrackControl.hpp"
+#include "TrackStage.hpp"
+typedef opxy::u32 u32; typedef opxy::u8 u8;
+using namespace opxy::platform;
+namespace opxy { namespace platform { void barrier() {} } }
+#define TABLE(T, name, count) static T built_##name[2]; const T* name = built_##name; u32 count = 1;
+TABLE(SampleMachine, sdk_sample_machines, sdk_sample_machine_count)
+TABLE(PlayerEntry, sdk_players, sdk_player_count)
+TABLE(DrumMachine, sdk_drum_machines, sdk_drum_machine_count)
+TABLE(DrumModelEdit, sdk_drum_model_edits, sdk_drum_model_edit_count)
+TABLE(DrumKit, sdk_drum_kits, sdk_drum_kit_count)
+TABLE(DrumSendKit, sdk_drum_send_kits, sdk_drum_send_kit_count)
+TABLE(opxy::platform::track_stage::Stage, sdk_track_stages, sdk_track_stage_count)
+TABLE(opxy::platform::telemetry::Owner, sdk_audio_owners, sdk_audio_owner_count)
+TABLE(SynthControls, sdk_synth_controls, sdk_synth_control_count)
+TABLE(LfoMachine, sdk_lfo_machines, sdk_lfo_machine_count)
+TABLE(ControlMachine, sdk_control_machines, sdk_control_machine_count)
+u32 runtime_rows = 2;
+#include "section.cpp"
+alignas(16) u8 room[65536];
+template <class T> const T* row(int byte) {
+    static T made;
+    std::memset(static_cast<void*>(&made), byte, sizeof made);
+    return &made;
+}
+template <class T> void show(const char* name, const T* table, const T* built, u32 count) {
+    std::printf("%s %u %d %d\n", name, count, table == built, count > 1 ? *reinterpret_cast<const u8*>(table + 1) : 0);
+}
+int main(int argc, char**) {
+    const u32 more = argc > 1 ? 1 : 0;
+    machineTablesStart(room, more);
+    MachineRecord m = {};
+    m.controls = row<SynthControls>(1);
+    m.kit = row<DrumKit>(2);
+    m.stage = row<opxy::platform::track_stage::Stage>(3);
+    addMachineRows(m);
+    std::printf("%d %d\n", machineTableBytes(more) <= sizeof room, machineTableBytes(0) == 0);
+#define SHOW(name, count) show(#name, name, built_##name, count);
+    SHOW(sdk_synth_controls, sdk_synth_control_count)
+    SHOW(sdk_lfo_machines, sdk_lfo_machine_count)
+    SHOW(sdk_drum_kits, sdk_drum_kit_count)
+    SHOW(sdk_track_stages, sdk_track_stage_count)
+    SHOW(sdk_players, sdk_player_count)
+    if (!more) return 0;
+    // A second machine's kit row, then the first machine's rows taken out again.
+    MachineRecord other = {};
+    static DrumKit kit;
+    std::memset(static_cast<void*>(&kit), 4, sizeof kit);
+    other.kit = &kit;
+    addMachineRows(other);
+    removeMachineRows(m);
+    SHOW(sdk_synth_controls, sdk_synth_control_count)
+    SHOW(sdk_drum_kits, sdk_drum_kit_count)
+    SHOW(sdk_track_stages, sdk_track_stage_count)
+}
+'''
+
+VOICES_HARNESS = r'''#include <cstdio>
+#include <opxy/types.hpp>
+typedef opxy::u32 u32;
+typedef void* (*Factory)(u32, u32);
+typedef int (*Render)(void*, opxy::i32*, const opxy::i32*);
+namespace opxy { const u32 block_frames = 64; }
+namespace opxy { namespace platform { struct { const void* pointer() const { return nullptr; } } kVoiceDefaultMethod; } }
+namespace loaded { struct Machine {}; void* factory(Machine&, u32) { return nullptr; } }
+struct Slot { loaded::Machine* active; bool running; Factory ownFactory; };
+Slot slots[1];
+const u32 slot_count = 1;
+#include "section.cpp"
+u32 asked[2];
+void* own(u32 index, u32 track) { asked[0] = index; asked[1] = track; return asked; }
+int main() {
+    void* const voice = factoryOf(0, 5, 3);
+    opxy::i32 block[65];
+    for (opxy::i32& sample : block) sample = 7;
+    reinterpret_cast<Render>(const_cast<void*>((*static_cast<const void* const* const*>(voice))[2]))(voice, block, nullptr);
+    std::printf("%d %d %d\n", block[0], block[63], block[64]);
+    slots[0].running = true;
+    slots[0].ownFactory = &own;
+    const bool given = factoryOf(0, 5, 3) == asked;
+    std::printf("%d %u %u\n", given, asked[0], asked[1]);
+}
+'''
 
 SPLICE_HARNESS = r'''#include <cstdio>
 #include <cstring>
@@ -106,6 +323,27 @@ int main(int, char** argv) {
     std::strcpy(to, argv[1]);
     const bool found = spliceList(to, static_cast<u32>(std::strlen(to)), argv[2], argv[3], static_cast<u32>(std::strlen(argv[3])));
     std::printf("%d %s", found, to);
+}
+'''
+
+REGISTER_AGAIN_HARNESS = r'''#include <cstdio>
+typedef unsigned int u32;
+struct Record { u32 page; };
+struct Made { void (*register_screen)(); };
+struct Slot { bool running; const Made* made; Record record; };
+Slot slots[3];
+int screens[3];
+void ownPage() { std::printf("own "); }
+// Stock refuses a page it already has: its own (2) here.
+int sdk_register_screen(Record* r, int*) { return r->page == 2 ? 0 : (std::printf("page "), 1); }
+int registerRecord(Slot&) { std::printf("record"); return 1; }
+#include "section.cpp"
+int main() {
+    const Made own = {&ownPage}, stock_page = {nullptr};
+    slots[0] = {true, &own, {180}};
+    slots[1] = {true, &stock_page, {2}};
+    slots[2] = {false, nullptr, {181}};
+    for (u32 k = 0; k < 3; ++k) { guiReregister(k); std::printf("\n"); }
 }
 '''
 
@@ -135,6 +373,19 @@ class RuntimeMachines(unittest.TestCase):
             value += 0x10002
             self.assertEqual((reason, int(got, 16)), ('0', {'1': value, '2': value & 0xffff, '3': value >> 16}[kind]))
 
+    def test_a_machines_rows_join_the_shared_tables(self):
+        run = self.program('machine rows', ROWS_HARNESS)
+        self.assertEqual(run('machine').splitlines(), [
+            '1 1', 'sdk_synth_controls 2 1 1', 'sdk_lfo_machines 1 1 0', 'sdk_drum_kits 2 0 2', 'sdk_track_stages 2 0 3',
+            'sdk_players 1 0 0',
+            'sdk_synth_controls 1 1 0', 'sdk_drum_kits 2 0 4', 'sdk_track_stages 1 0 0'])
+        # A start with synths alone leaves the tables only machines add to as startup built them.
+        self.assertEqual(run().splitlines()[3:], ['sdk_drum_kits 1 1 0', 'sdk_track_stages 1 1 0', 'sdk_players 1 1 0'])
+
+    def test_a_slot_is_silent_then_gives_the_parts_voices(self):
+        # The part's factory gets the note's track too: kits and sample engines keep it.
+        run = self.program('silent voices', VOICES_HARNESS)
+        self.assertEqual(run().splitlines(), ['0 0 7', '1 5 3'])
 
     def test_entries_join_the_list_they_belong_to(self):
         run = self.program('catalog splice', SPLICE_HARNESS)
@@ -143,6 +394,11 @@ class RuntimeMachines(unittest.TestCase):
                          '1 ' + lists.replace('"x]"}]', '"x]"},{"n":"echo"}]'))
         self.assertEqual(run(lists, '"engine_types"', ',{}'), '1 ' + lists.replace('[1,2]}]', '[1,2]},{}]'))
         self.assertEqual(run(lists, '"none"', 'abc'), f'0 {lists}   ')
+
+    def test_a_later_screen_initializer_registers_every_record_again(self):
+        # Its own page, a stock page (which stock would refuse), and a slot not running.
+        self.assertEqual(self.program('register again', REGISTER_AGAIN_HARNESS)().splitlines(),
+                         ['own record', 'record', 'page record'])
 
 
 if __name__ == '__main__':

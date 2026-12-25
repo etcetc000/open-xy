@@ -200,10 +200,12 @@ u32 slot_block_bytes;
 /// Take the slot block and point every table into it.
 /// @param count The slots.
 /// @param left Room for the enabled mods left out.
+/// @param machines The slots that aren't plain synths.
 /// @return False when the heap refuses it.
-bool slotsTake(u32 count, u32 left)
+bool slotsTake(u32 count, u32 left, u32 machines)
 {
     const u32 rows = count ? tableRows(count) : 0;
+    sdk_machine_tables(); // startup's, whose rows are counted here
     u32 at = 0;
     for (u32 pass = 0; pass < 2; ++pass) {
         if (pass) {
@@ -228,6 +230,7 @@ bool slotsTake(u32 count, u32 left)
         loaded_controls = carve<LoadedControl>(at, count);
         u8* const tables =
             carve<u8>(at, static_cast<Address>(rows) * kRowBytes + sizeof(CompanionMachine));
+        u8* const moreTables = carve<u8>(at, machineTableBytes(machines));
         if (!audio_role) {
             shift_rows = carve<SynthShift>(at, count);
             shift_titles = carve<char[8][16]>(at, count);
@@ -241,8 +244,11 @@ bool slotsTake(u32 count, u32 left)
         }
         if (!pass) {
             at -= first;
-        } else if (rows) {
-            tablesStart(tables, rows);
+        } else {
+            if (rows) {
+                tablesStart(tables, rows);
+            }
+            machineTablesStart(moreTables, machines);
         }
     }
     emit(
@@ -757,11 +763,18 @@ void guiSlot(u32 k)
         for (u32 i = 0; i < 16; ++i) {
             s.name[i] = o.name[i];
         }
-        descs[k] = atAddress(o.at);
+        for (u32 i = 0; i < 8; ++i) {
+            for (u32 j = 0; j < 16; ++j) {
+                labels[k][i][j] = o.labels[i][j];
+            }
+        }
+        if (o.at) {
+            descs[k] = atAddress(o.at);
+        }
         desc_bytes[k] = o.end - o.at;
-        s.audio = o.audio; // placed only preloading, for the benchmark
-        if (!o.display) {  // the part page once both roles agree (followAudio); the generic page
-                           // until then
+        s.audio = o.audio;           // a synth's is placed only preloading, for the benchmark
+        if (!s.made && !o.display) { // the part page once both roles agree (followAudio); the
+                                     // generic page until then
             Display& v = displays[k];
             kept[k] = o.record;
             v.record = nullptr;
@@ -781,7 +794,7 @@ void guiSlot(u32 k)
     screens[k] = {reinterpret_cast<char*>(&pages[k]), sizeof(Page),
                   static_cast<const char*>(vtableOf(k)), assetOf(k), &constructPage};
     const int page = sdk_register_screen(&s.record, &screens[k]);
-    const int result = page == 1 ? sdk_register_engine(&s.record) : -6;
+    const int result = page == 1 ? registerRecord(s) : -6;
     s.registered = static_cast<u32>(result);
     if (!reason && result < 1) {
         reason = 18;
@@ -789,6 +802,9 @@ void guiSlot(u32 k)
     s.reason = reason;
     for (u32 i = 0; i < sizeof s.need; ++i) {
         s.need[i] = o.need[i];
+    }
+    if (s.made && !reason) {
+        showRows(s);
     }
     addRows(k, o, result >= 1);
     u32 at = put(
@@ -809,6 +825,12 @@ void guiSlot(u32 k)
         at = put(hex(put(at, " display=part reason=ok"), " at=", o.gui.at), " heap=", s.heap);
         at = put(put(put(at, " part=", o.gui.end - o.gui.at), " imports=", o.gui.imports),
                  " veneers=", o.gui.veneers);
+    } else if (s.made && !reason) {
+        at = put(hex(put(at, s.made->register_screen ? " display=part" : " display=stock"),
+                     " at=", o.audio.at),
+                 " heap=", s.heap);
+        at = put(put(put(at, " part=", o.audio.end - o.audio.at), " imports=", o.imports),
+                 " veneers=", o.audio.veneers);
     } else {
         at = put(put(at, " display=generic reason="),
                  kDisplayReasons[(reason ? 18 : o.display) & 31]);
@@ -820,16 +842,27 @@ void guiSlot(u32 k)
              result < 0 ? " registered=-" : " registered=",
              result < 0 ? static_cast<u32>(-result) : result));
 }
-/// Again at a later screen initializer (stock clears and refills its records): the same
-/// page and record, from what the first one read.
+// Again at a later screen initializer (stock clears and refills its records): the same
+// page and record, from what the first one read. A running machine on one of stock's pages has no
+// page of its own to register, only its record.
+
+// BEGIN register again
+/// Registers a slot once more at a later screen initializer: its page, then its record.
 /// @param k The slot.
 void guiReregister(u32 k)
 {
     Slot& s = slots[k];
-    if (sdk_register_screen(&s.record, &screens[k]) == 1) {
-        sdk_register_engine(&s.record);
+    if (s.running) {
+        if (s.made->register_screen) {
+            s.made->register_screen();
+        }
+        registerRecord(s);
+    } else if (sdk_register_screen(&s.record, &screens[k]) == 1) {
+        registerRecord(s);
     }
 }
+
+// END register again
 /// The first screen initializer has run, so a later one only registers again.
 bool gui_loaded;
 /// The GUI processor's start: reads the plan, registers every slot and sends the results to the
@@ -899,5 +932,36 @@ void showPart(u32 k)
     // artwork.
     stock<void(const void*)>(OPXY_STOCK(8d521028))(o->base.svg);
     PartPage::init(o);
+}
+/// A machine with a page of its own: the generic page gives up the slot's page number, the
+/// machine's screen object is constructed there as at a start, then its artwork is loaded and its
+/// page set up, which stock does for every page it finds when it starts.
+/// @param k The slot, with its machine placed.
+/// @return True when the machine's screen took the page number.
+bool showMachine(u32 k)
+{
+    const Slot& s = slots[k];
+    Page* const o = &pages[k];
+    if (o->base.vtable) {
+        opxy::screen::base_destroy(&o->base);
+    }
+    clear(static_cast<u32>(reinterpret_cast<Address>(o)),
+          static_cast<u32>(reinterpret_cast<Address>(o + 1)));
+    opxy::screen::Base** const page = &stock_screen_slots[s.page];
+    *page = nullptr;
+    if (s.made->register_screen() != 1 || !*page) {
+        return false;
+    }
+    opxy::screen::Base* const own = *page;
+    art_slot = k; // its artwork from its .xymod (sdkLoaderSvg)
+    stock<void(opxy::screen::Base*)>(OPXY_STOCK(8d520ce0))(own);
+    art_slot = ~0u;
+    if (!own->svg) {
+        return false;
+    }
+    stock<void(const void*)>(OPXY_STOCK(8d521028))(own->svg);
+    function<void (*)(opxy::screen::Base*)>(static_cast<const void* const*>(own->vtable)[4])(
+        own); // init
+    return true;
 }
 } // namespace

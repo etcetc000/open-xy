@@ -309,7 +309,7 @@ class BrowserLoaderBaseParity(KitExport, unittest.TestCase):
         from machine_fixtures import fixture
         synth_a, synth_b = fixture('probesynth'), fixture('probesources')
         out = self.work() / 'packages'
-        native.package_synths(out, toolchain() / 'bin', toolchain(), [synth_a, synth_b])
+        native.package_machines(out, toolchain() / 'bin', toolchain(), [synth_a, synth_b])
         return out, [synth_a.id], [synth_b.id]
 
     def test_empty_and_mixed_loader_bases_match_native_byte_for_byte_and_stay_synth_invariant(self):

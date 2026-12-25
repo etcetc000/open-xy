@@ -10,11 +10,11 @@ from .xymod import (
     ABI_MAJOR, ABI_MINOR, ALIGN, BASE_IMPORT, BASE_NUMBER, BASE_PART, BASE_REQUEST, CALL, CRITICAL, DEVICE,
     DISPLAY_STATE, ENTRIES, FILE_LIMIT, FIXUP, GUI_ENTRIES, HEADER, HIGH, IMPORT, KINDS, LINE, LOW, MAGIC,
     MANIFEST_LIMIT, MANIFEST_SCHEMA, MAX_ALIGN, MAX_FIXUPS, MAX_IMPORTS, MAX_REQUESTS, MAX_SECTIONS, OS, PART, REQUEST,
-    REQUIRED, ROLE_AUDIO, ROLE_GUI, ROLE_REQUESTS, Refused, SECTION, STANDARDS, WORD, offered
+    REQUIRED, ROLE_AUDIO, ROLE_GUI, ROLE_REQUESTS, Refused, SECTION, STANDARDS, SYNTH, WORD, offered
 )
 
 # The runtime's side: the tags it reads and the majors it knows.
-READS = {b'DESC': 1, b'REQS': 1, b'AUDP': 1, b'GUIP': 1, b'SUMS': 1, b'L2PL': 1, b'CONT': 1}
+READS = {b'DESC': 1, b'REQS': 1, b'AUDP': 1, b'GUIP': 1, b'SUMS': 1, b'L2PL': 1, b'CONT': 1, b'MACH': 1}
 MACHINE_RECORD_BYTES = 104  # sizeof MachineRecord (MachineRecord.hpp): a machine's part's entry
 VENEER_BYTES = 10  # P2.H = target; P2.L = target; JUMP (P2): a call out of a part's reach (LoadPart.hpp fix)
 
@@ -106,9 +106,11 @@ def checked(data, at, end, line_id, copy_room=True):
                 raise Refused(20)
             continue  # skipped: not this runtime's, or a newer major it may ignore
         found[tag] = data[offset:offset + length]
-    if any(found.get(tag) is None for tag in REQUIRED):
+    if any(found.get(tag) is None for tag in (REQUIRED if kind == SYNTH else (b'MACH',))):
         raise Refused(12)
     name = json.loads(data[manifest_at:manifest_at + manifest_bytes])['name']
+    if kind != SYNTH:
+        return dict(sections=found, limit=limit, name=name, desc=b'', requests=[])
     desc, reqs, _audp = (found[tag] for tag in REQUIRED)
     if len(desc) < DESC_HEAD.size or DESC_HEAD.unpack_from(desc)[0] > 1 or not desc_valid(desc):
         raise Refused(12)
@@ -136,6 +138,17 @@ def place(data, at, end, exports, line_id):
     blocks = [(p, n, a) for role, p, n, a in f['requests'] if role == ROLE_AUDIO]
     placed = place_part(f['sections'][b'AUDP'], at, end, exports, blocks, len(ENTRIES))
     return dict(placed, name=f['name'], record_flag=DESC_HEAD.unpack_from(f['desc'])[0])
+
+
+def place_machine(data, at, end, exports, line_id, numbers):
+    """The reference loader for any kind but a synth, on either role: the machine's part (MACH)
+    placed at the first address from `at`, with the `numbers` the device gave it (its number,
+    its page); its entry is its MachineRecord. As place, without blocks."""
+    f = checked(data, at, end, line_id, copy_room=False)
+    placed = place_part(f['sections'][b'MACH'], at, end, exports, [], 1, numbers)
+    if placed['entries'][0] + MACHINE_RECORD_BYTES > placed['at'] + len(placed['image']):
+        raise Refused(13)
+    return dict(placed, name=f['name'])
 
 
 def place_gui(data, at, end, exports, line_id):

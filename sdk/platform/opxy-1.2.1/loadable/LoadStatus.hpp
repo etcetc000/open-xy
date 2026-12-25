@@ -115,7 +115,7 @@ void writeStatus()
     contract::putText(w, ",\n\"modules\": {\n");
     for (u32 k = 0; k < slot_count; ++k) {
         const Slot& s = slots[k];
-        const bool accelerated = audio_role && s.active && s.l2Added == ll::kAdded;
+        const bool accelerated = audio_role && (s.active || s.running) && s.l2Added == ll::kAdded;
         contract::putText(w, "  \"");
         contract::putId(w, s.id);
         contract::putText(w, "\": {\"state\": \"");
@@ -144,9 +144,10 @@ void writeStatus()
             contract::putText(w, "\"");
         }
         if (!audio_role) {
-            contract::putText(w, s.reason             ? ", \"display\": \"none\""
-                                 : displays[k].record ? ", \"display\": \"part\""
-                                                      : ", \"display\": \"generic\"");
+            contract::putText(w, s.reason                             ? ", \"display\": \"none\""
+                                 : s.made && !s.made->register_screen ? ", \"display\": \"stock\""
+                                 : s.made || displays[k].record ? ", \"display\": \"part\""
+                                                                : ", \"display\": \"generic\"");
         }
         contract::putText(w, k + 1 < slot_count || left_count ? "},\n" : "}\n");
     }

@@ -1,7 +1,7 @@
 """Open-XY loadable / eligible: which mods can be loaded, and which of their objects go into the file."""
 from ..formats import require
 from .descriptors import DISPLAY_FLAGS
-from .xymod import SLOTS
+from .xymod import GIVEN_NUMBER, GIVEN_PAGE, KINDS, SLOTS
 
 
 def loaded(m):
@@ -10,14 +10,20 @@ def loaded(m):
     return getattr(m, 'loadable', False)
 
 
+def in_parts(m):
+    """Whether a machine is a loadable synth, whose file has an audio and a GUI part of their own. Any other
+    kind's holds its objects as a build links them in, as one part (link_machine)."""
+    return bool(loaded(m)) and m.kind == 'synth'
+
+
 def is_body(m, step):
-    """A loadable machine's objects that make its audio part instead of the base."""
-    return loaded(m) and (step == 'voice' or step.startswith(('source:', 'native:', 'module:')))
+    """A loadable synth's objects that make its audio part instead of the base."""
+    return in_parts(m) and (step == 'voice' or step.startswith(('source:', 'native:', 'module:')))
 
 
 def is_gui_part(m, step):
-    """A loadable machine's object that makes its GUI part: its display unit."""
-    return loaded(m) and step in ('display', 'control')
+    """A loadable synth's object that makes its GUI part: its display unit."""
+    return in_parts(m) and step in ('display', 'control')
 
 
 def draws_part(m):
@@ -37,8 +43,8 @@ def unsupported_display(display):
 
 
 def in_file(m, step):
-    """A loadable machine's objects that go into its file, either part, never the base."""
-    return is_body(m, step) or is_gui_part(m, step)
+    """A loadable machine's objects that go into its file, never the base."""
+    return bool(loaded(m)) and not in_parts(m) or is_body(m, step) or is_gui_part(m, step)
 
 
 def disqualified(m):
@@ -49,8 +55,8 @@ def disqualified(m):
     could not give back."""
     from .. import audio_telemetry, rom_float, track_stage, voice_heap
     from ..definitions import device_identity
-    if m.kind != 'synth':
-        return 'not a synth'
+    if m.kind not in KINDS:
+        return f'the loader does not load {m.kind} machines yet'
     definition = m.definition
     if definition.get('hidePages'):
         return 'hidden pages (a page service)'
@@ -69,13 +75,27 @@ def disqualified(m):
     return None
 
 
+def machine_numbers(m, stock_effect_page):
+    """The number symbols a machine's part is linked with (link_part): the number and the page the device gives its
+    slot, or, for a machine on a stock page, that page's constant."""
+    p, own = m.prefix, m.display != 'stock'
+    if m.kind == 'player':
+        return {f'{p}_player_id': GIVEN_NUMBER, f'{p}_page_id': GIVEN_PAGE}
+    if m.kind == 'effect':
+        return {f'{p}_fx_id': GIVEN_NUMBER, f'{p}_fx_page_id': GIVEN_PAGE if own else (stock_effect_page,)}
+    if m.kind == 'sample':
+        return {f'{p}_engine_id': GIVEN_NUMBER, f'{p}_page_id': (m.sample_page,),
+                **({f'{p}_screen_page_id': GIVEN_PAGE} if own else {})}
+    return {f'{p}_engine_id': GIVEN_NUMBER, f'{p}_page_id': GIVEN_PAGE}
+
+
 def refusal(m):
     """Why one machine cannot be loadable, by its eligibility or its authored display, as a message; or None."""
     reason = disqualified(m)
     if reason is not None:
         return f'cannot be loadable: {reason}'
     display = m.definition['resources'].get('display')
-    unsupported = unsupported_display(display) if display else ()
+    unsupported = unsupported_display(display) if display and m.kind == 'synth' else ()
     return f'loadable display does not support {", ".join(unsupported)}' if unsupported else None
 
 

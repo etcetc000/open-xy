@@ -42,8 +42,8 @@ DELTA = 0x12340  # the second link's distance: changes both halves of every addr
 R_LOW, R_HIGH, R_CALL, R_JUMP, R_WORD = 6, 7, 10, 13, 18
 
 
-def check_imports(m, bodies, part='audio'):
-    """A part may import only the export table's routines. It reaches stock through the base alone, so no file holds a
+def check_imports(m, bodies, part='audio', numbers=()):
+    """A part may import only the export table's routines, and its own `numbers`. It reaches stock through the base alone, so no file holds a
     stock address, and one file serves every base of its interface version."""
     from ..runtime import symbols
     defined, wanted = set(), set()
@@ -51,7 +51,7 @@ def check_imports(m, bodies, part='audio'):
         own, imports = symbols(data)
         defined |= own
         wanted |= imports
-    outside = sorted(wanted - defined - set(EXPORT_NAMES))
+    outside = sorted(wanted - defined - set(EXPORT_NAMES) - set(numbers))
     require(not outside, f'{m.id}: its {part} part imports {", ".join(outside)}, outside the export table')
 
 

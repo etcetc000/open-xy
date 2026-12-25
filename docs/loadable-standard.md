@@ -140,7 +140,8 @@ four-character tag, offset, size and a version-and-flags word. Bits 0–7 give
 the minor version and bits 8–15 the major. Bit 16 marks a required section,
 bit 17 an audio section and bit 18 a GUI section. A reader refuses an unknown
 required tag or required major version and skips unknown optional sections.
-`DESC`, `REQS` and `AUDP` are mandatory. `GUIP`, `L2PL`, `SUMS`, `CONT` and
+A synth's mandatory sections are `DESC`, `REQS` and `AUDP`; any other kind's is
+`MACH` ([a machine's part](loadable.md#a-machines-part)). `GUIP`, `L2PL`, `SUMS`, `CONT` and
 `SRCD` are optional. `L2PL` 1.1 encodes veneers targeting base exports by export
 ordinal so the runtime patches them to the running base's export table (falling
 back to RAM if an ordinal is out of range or the record is malformed). The GUI

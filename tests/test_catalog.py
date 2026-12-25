@@ -753,7 +753,7 @@ class CatalogPackaging(unittest.TestCase):
         ]
         captured, refusals = {}, {}
 
-        def fake_package_synths(out, toolchain, compiler, machines, *, catalog_entries=None, overwrite=False):
+        def fake_package_machines(out, toolchain, compiler, machines, *, catalog_entries=None, overwrite=False):
             captured['ids'] = [m.id for m in machines]
             captured['entries'] = catalog_entries
             captured['overwrite'] = overwrite
@@ -769,7 +769,7 @@ class CatalogPackaging(unittest.TestCase):
                   mock.patch.object(catalog, 'fetch', lambda entry, c: SimpleNamespace(id=entry['id'], root=c / entry['id'])),
                   mock.patch.object(catalog, 'resolve_toolchain', lambda tc, comp: (root / 'bin', root / 'tc')),
                   mock.patch('tooling.native.package_refusal', lambda m: refusals.get(m.id)),
-                  mock.patch('tooling.native.package_synths', side_effect=fake_package_synths) as packaging):
+                  mock.patch('tooling.native.package_machines', side_effect=fake_package_machines) as packaging):
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
                     status = catalog.main(['package', '--cache', str(cache), '--out', str(root / 'out'), '--overwrite'])
@@ -778,7 +778,7 @@ class CatalogPackaging(unittest.TestCase):
                 self.assertEqual(captured['ids'], [f'synth{i}' for i in range(40)])
                 self.assertEqual(set(captured['entries']), set(captured['ids']))
                 self.assertTrue(captured['overwrite'])
-                self.assertIn('PASS: packaged 40 synths (format 4, interface 0.4)', out.getvalue())
+                self.assertIn('PASS: packaged 40 machines (format 4, interface 0.4)', out.getvalue())
 
                 # Filtering with --id selects only the named published synths; unknown/non-synth fails.
                 out = io.StringIO()
@@ -791,9 +791,9 @@ class CatalogPackaging(unittest.TestCase):
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
                     status = catalog.main(['package', '--cache', str(cache), '--out', str(root / 'bad'), '--id', 'fx_one'])
                 self.assertEqual(status, 1)
-                self.assertIn('Not a published catalog synth: fx_one', out.getvalue())
+                self.assertIn('Not a published catalog machine the loader loads: fx_one', out.getvalue())
 
-                # A synth that cannot be a file is skipped by name with its reason, and the rest are packaged.
+                # A machine that cannot be a file is skipped by name with its reason, and the rest are packaged.
                 refusals['synth7'] = 'cannot be loadable: a track stage'
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
@@ -801,9 +801,9 @@ class CatalogPackaging(unittest.TestCase):
                 self.assertEqual(status, 0, out.getvalue())
                 self.assertEqual(captured['ids'], [f'synth{i}' for i in range(40) if i != 7])
                 self.assertIn('SKIPPED: synth7: cannot be loadable: a track stage\n', out.getvalue())
-                self.assertIn('PASS: packaged 39 synths', out.getvalue())
+                self.assertIn('PASS: packaged 39 machines', out.getvalue())
 
-                # Named with --id it is not skipped: package_synths gets it, and refuses it.
+                # Named with --id it is not skipped: package_machines gets it, and refuses it.
                 with contextlib.redirect_stdout(io.StringIO()):
                     catalog.main(['package', '--cache', str(cache), '--out', str(root / 'named'), '--id', 'synth7'])
                 self.assertEqual(captured['ids'], ['synth7'])

@@ -22,7 +22,8 @@ class Kind(NamedTuple):
     pool: str
 
 
-KINDS = {'synth': Kind(0, 'engine')}  # by the manifest's `kind`; any other package is refused (10)
+SYNTH = 0  # the one kind whose file has parts of its own (DESC, REQS, AUDP, GUIP); any other's has MACH
+KINDS = {'synth': Kind(SYNTH, 'engine')}  # by the manifest's `kind`; any other package is refused (10)
 OS = '1.2.1'  # the one stock OS a file built here is for
 IMPORT = 'open-xy'  # the one service table a part imports: the runtime interface (exports.json), "major.minor"
 # The package's head (format 4), 32 bytes: magic, format version,
@@ -41,7 +42,8 @@ FOR_AUDIO, FOR_GUI = 1 << 17, 1 << 18
 # L2PL: without it (or without the on-chip loader) the part runs from the heap.
 KNOWN = {b'DESC': (1, 5, True, FOR_AUDIO | FOR_GUI), b'REQS': (1, 0, True, FOR_AUDIO | FOR_GUI),
          b'AUDP': (1, 0, True, FOR_AUDIO), b'GUIP': (1, 0, False, FOR_GUI), b'CONT': (1, 0, False, 0),
-         b'SRCD': (1, 0, False, 0), b'SUMS': (1, 0, False, FOR_GUI), b'L2PL': (1, 1, False, FOR_AUDIO)}
+         b'SRCD': (1, 0, False, 0), b'SUMS': (1, 0, False, FOR_GUI), b'L2PL': (1, 1, False, FOR_AUDIO),
+         b'MACH': (1, 0, True, FOR_AUDIO | FOR_GUI)}
 STANDARDS = (4, 4)  # the format versions this runtime loads, oldest to newest
 FILE_LIMIT, MANIFEST_LIMIT, ALIGN = 4 << 20, 16384, 16
 MANIFEST_SCHEMA = 'open-xy.module'
@@ -64,7 +66,7 @@ def offered(need, services=None):
 PART = struct.Struct('<8I')  # image bss align entry-table(=header bytes) entry-count import-count fixup-count fixup-bytes
 FIXUP = struct.Struct('<IBBHI')  # offset kind base index addend
 REQUEST = struct.Struct('<BBHIII')  # role purpose 0 bytes alignment 0
-REQUIRED = (b'DESC', b'REQS', b'AUDP')
+REQUIRED = (b'DESC', b'REQS', b'AUDP')  # a synth's; any other kind's is MACH alone
 MAX_SECTIONS, MAX_REQUESTS, ROLE_REQUESTS = 32, 8, 4  # requests in all, and a role's
 WORD, LOW, HIGH, CALL = 1, 2, 3, 4  # fix-up kinds
 BASE_PART, BASE_IMPORT, BASE_REQUEST, BASE_NUMBER = 0, 1, 2, 3

@@ -363,6 +363,30 @@ runtime sees). The part is linked twice, 0x12340 apart, keeping relocations (`ld
 relocation in the image becomes a fix-up by base, and any other changed byte refuses the
 build; `place` (the reference loader) must reproduce the link at the area's start.
 
+### A machine's part
+
+A synth's file holds what the base's own adapter calls. Every other kind's (none is enabled in
+`tooling/loadable/xymod.py` `KINDS` yet) holds the machine as a build links it in: its adapter, sources, page and
+`record.cpp`, in one part, `MACH` 1.0, whose one entry is its `MachineRecord`. Both processors place the whole part.
+
+- **Imports.** The interface exports what the adapters of every kind of published machine import, enabled or not, so
+  enabling a kind leaves its version alone. A part with the sample kernel (`opxy/sampling/Kernel.hpp`) carries its own copy.
+- **Numbers.** The part is linked without the number and the page its slot gets (`machine_numbers`): each use of one is a
+  fix-up of base 3 (index 0 the number, 1 the page). A stock page's number is a constant.
+- **Registering.** The slot registers with stock under its own number, name, page and factory, as a synth's does. The
+  part's registrar is bound to the loader's (`defined_by` in `sdk/abi/exports.json`), which only hands the `Record` it is
+  given to the slot, so stock holds nothing of the part before the processors [agree](#agreement).
+- **Activating.** The slot's factory answers with the part's (the voice index and the note's track, which kits and
+  sample engines keep) and the GUI role registers its own page over the slot's. Until then, and in a refused slot, it
+  shows the generic page and its voices are silent. A machine on a stock page moves its slot there now.
+- **Rows.** Its rows join the shared tables (`showRows`) at activation on the audio role, and at registration on the GUI
+  role, as a synth's do: stock loads the project before the audio role answers, and must know a kit as one by then. A
+  machine refused after that has its rows taken out before its part is freed (`hideRows`).
+- **What stays in the part.** The shared tables' rows, the page's object and vtable, and an effect's or voice's own vtable
+  point into it, so it stays placed until restart. A record's diagnostic runs are not read.
+
+`place_machine` is the reference loader's.
+
 ### Voices
 
 A loaded synth's voices are the base's, the same pool every built-in synth's adapter inlines
