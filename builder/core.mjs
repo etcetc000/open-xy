@@ -1454,7 +1454,7 @@ export async function openKit(kit) {
     for (const pkg of index.packages) {
       check(pkg && typeof pkg === 'object' && typeof pkg.id === 'string' && /^[a-z][a-z0-9_]{0,14}$/.test(pkg.id) &&
         !packageIds.has(pkg.id) && !ids.has(pkg.id) &&
-        pkg.kind === 'synth' && pkg.file === pkg.id + '.xymod' &&
+        LOADABLE_KINDS.includes(pkg.kind) && pkg.file === pkg.id + '.xymod' &&
         Number.isInteger(pkg.bytes) && pkg.bytes > 0 &&
         typeof pkg.sha256 === 'string' && /^[0-9a-f]{64}$/.test(pkg.sha256) &&
         typeof pkg.crc32 === 'string' && /^[0-9a-f]{8}$/.test(pkg.crc32) &&
@@ -2347,6 +2347,9 @@ export function packageMachine(pkg) {
   };
 }
 
+// The kinds of machine the loader loads (tooling/loadable/xymod.py KINDS).
+export const LOADABLE_KINDS = ['synth'];
+
 // Every selectable machine in a kit: compiled-in machines followed by loadable synth packages.
 export function allMachines(kit) {
   if (!kit) return [];
@@ -2394,7 +2397,7 @@ export function checkLoadableSelection(kit, linked, synthIds = []) {
   for (const id of ordered) {
     const pkg = byId.get(id);
     check(pkg !== undefined, `${id}: loadable synth package is missing from this kit.`);
-    check(pkg.kind === 'synth', `${id}: only synth packages are loadable.`);
+    check(LOADABLE_KINDS.includes(pkg.kind), `${id}: the loader does not load ${pkg.kind} machines yet.`);
     check(pkg.format === kit.loader.format, `${id}: package format ${pkg.format} is not supported (expected ${kit.loader.format}).`);
     check(pkg.interface === kit.loader.interface && (!pkg.imports || pkg.imports['open-xy'] === kit.loader.interface),
       `${id}: package interface ${pkg.interface} does not match base interface ${kit.loader.interface}.`);
@@ -3603,8 +3606,8 @@ const XYMD_MANIFEST_LIMIT = 16384;
 const XYMD_ALIGN = 16;
 const XYMD_MAX_SECTIONS = 32;
 const XYMD_CRITICAL = 1 << 16;
-const XYMD_REQUIRED = ['DESC', 'REQS', 'AUDP'];
-const XYMD_KNOWN_MAJORS = {DESC: 1, REQS: 1, AUDP: 1, GUIP: 1, SUMS: 1, L2PL: 1, CONT: 1, SRCD: 1};
+const xymdRequired = kind => kind === 'synth' ? ['DESC', 'REQS', 'AUDP'] : ['MACH'];
+const XYMD_KNOWN_MAJORS = {DESC: 1, REQS: 1, AUDP: 1, GUIP: 1, MACH: 1, SUMS: 1, L2PL: 1, CONT: 1, SRCD: 1};
 
 function crc32WithZeroWord(bytes, zeroAt) {
   let c = 0xffffffff;
@@ -3667,8 +3670,42 @@ function validContPathFor(id, path, displayAsset) {
   return false;
 }
 
-// Parse and verify a format-4 .xymod package, extracting its manifest, DESC metadata, CONT files,
-// and stock op1_factory.json catalog entry (empty string for aux-track synths).
+// A synth's display artwork names and its track control record, from its DESC section.
+function describedSynth(id, desc) {
+  const dv = view(desc);
+  check(desc.length >= 32, `${id}: truncated DESC section`);
+  const recordFlag = dv.getUint32(0, true), paramCount = dv.getUint32(16, true);
+  const descHead = dv.getUint32(20, true), paramStride = dv.getUint32(24, true), choices = dv.getUint32(28, true);
+  check(recordFlag <= 1 && paramCount <= 8 && descHead >= 32 && descHead % 4 === 0 && descHead <= 256 &&
+    paramStride >= 20 && paramStride % 4 === 0 && paramStride <= 256 && choices <= 4096 &&
+    descHead + paramStride * paramCount + 16 * choices <= desc.length, `${id}: invalid DESC section`);
+  let display = null, control = null;
+  if (descHead >= 40) {
+    const dispAt = dv.getUint32(32, true), dispSize = dv.getUint32(36, true);
+    if (dispSize > 0) {
+      check(dispAt % 4 === 0 && dispAt >= descHead && dispSize >= 96 && dispAt + dispSize <= desc.length,
+        `${id}: invalid DESC display record`);
+      const stem = readCString(desc, dispAt + 32, 32), asset = readCString(desc, dispAt + 64, 32);
+      check(/^[a-z][a-z0-9_]{0,30}$/.test(stem) && asset.length > 0 && asset.length <= 31,
+        `${id}: invalid DESC display names`);
+      display = {stem, asset};
+    }
+  }
+  if (descHead >= 48) {
+    const ctrlAt = dv.getUint32(40, true), ctrlSize = dv.getUint32(44, true);
+    if (ctrlAt > 0 && ctrlSize > 0) {
+      check(ctrlAt % 4 === 0 && ctrlAt >= descHead && ctrlSize >= 52 && ctrlAt + ctrlSize <= desc.length,
+        `${id}: invalid DESC control record`);
+      const defaults = Array.from({length: 8}, (_, i) => dv.getInt32(ctrlAt + 12 + 4 * i, true) >> 16);
+      control = {savedBytes: dv.getUint32(ctrlAt, true), auxMask: dv.getUint32(ctrlAt + 4, true),
+        flags: dv.getUint32(ctrlAt + 8, true), defaults};
+    }
+  }
+  return {display, control};
+}
+
+// Parse and verify a format-4 .xymod package, extracting its manifest, a synth's DESC metadata, CONT files,
+// and a synth's stock op1_factory.json catalog entry (empty string for the others and aux-track synths).
 export async function readXymod(bytes, {expectedId = null, expectedBytes = null, expectedSha256 = null,
   expectedCrc32 = null, expectedInterface = null, offeredCapabilities = null} = {}) {
   check(bytes instanceof Uint8Array && bytes.length >= XYMD_HEADER_BYTES, 'Corrupt .xymod package: truncated header');
@@ -3698,7 +3735,7 @@ export async function readXymod(bytes, {expectedId = null, expectedBytes = null,
     'Unsupported .xymod manifest schema or version');
   check(typeof manifest.id === 'string' && CONTRACT_ID.test(manifest.id), 'Invalid .xymod module ID');
   if (expectedId !== null) check(manifest.id === expectedId, `Module ID mismatch (${manifest.id} != ${expectedId})`);
-  check(manifest.kind === 'synth', `${manifest.id}: unsupported module kind ${manifest.kind}`);
+  check(LOADABLE_KINDS.includes(manifest.kind), `${manifest.id}: unsupported module kind ${manifest.kind}`);
   check(manifest.device === 'op-xy', `${manifest.id}: module is not for op-xy`);
   check(Array.isArray(manifest.os) && manifest.os.includes('1.2.1'), `${manifest.id}: module is not for OS 1.2.1`);
   check(isPlainObject(manifest.imports) && Object.keys(manifest.imports).length === 1 &&
@@ -3735,7 +3772,7 @@ export async function readXymod(bytes, {expectedId = null, expectedBytes = null,
     }
     sections[tag] = bytes.subarray(offset, offset + length);
   }
-  for (const tag of XYMD_REQUIRED) check(sections[tag] !== undefined, `${manifest.id}: missing required section ${tag}`);
+  for (const tag of xymdRequired(manifest.kind)) check(sections[tag] !== undefined, `${manifest.id}: missing required section ${tag}`);
   if (sections.SUMS !== undefined) {
     const sums = sections.SUMS, sv = view(sums);
     check(sums.length >= 4, `${manifest.id}: truncated SUMS section`);
@@ -3748,36 +3785,8 @@ export async function readXymod(bytes, {expectedId = null, expectedBytes = null,
       if (sections[tag] !== undefined) check(crc32(sections[tag]) === expected, `${manifest.id}: section ${tag} CRC mismatch`);
     }
   }
-  // Inspect DESC for display artwork name and track-control aux flag.
-  const desc = sections.DESC, dv = view(desc);
-  check(desc.length >= 32, `${manifest.id}: truncated DESC section`);
-  const recordFlag = dv.getUint32(0, true), paramCount = dv.getUint32(16, true);
-  const descHead = dv.getUint32(20, true), paramStride = dv.getUint32(24, true), choices = dv.getUint32(28, true);
-  check(recordFlag <= 1 && paramCount <= 8 && descHead >= 32 && descHead % 4 === 0 && descHead <= 256 &&
-    paramStride >= 20 && paramStride % 4 === 0 && paramStride <= 256 && choices <= 4096 &&
-    descHead + paramStride * paramCount + 16 * choices <= desc.length, `${manifest.id}: invalid DESC section`);
-  let display = null, control = null;
-  if (descHead >= 40) {
-    const dispAt = dv.getUint32(32, true), dispSize = dv.getUint32(36, true);
-    if (dispSize > 0) {
-      check(dispAt % 4 === 0 && dispAt >= descHead && dispSize >= 96 && dispAt + dispSize <= desc.length,
-        `${manifest.id}: invalid DESC display record`);
-      const stem = readCString(desc, dispAt + 32, 32), asset = readCString(desc, dispAt + 64, 32);
-      check(/^[a-z][a-z0-9_]{0,30}$/.test(stem) && asset.length > 0 && asset.length <= 31,
-        `${manifest.id}: invalid DESC display names`);
-      display = {stem, asset};
-    }
-  }
-  if (descHead >= 48) {
-    const ctrlAt = dv.getUint32(40, true), ctrlSize = dv.getUint32(44, true);
-    if (ctrlAt > 0 && ctrlSize > 0) {
-      check(ctrlAt % 4 === 0 && ctrlAt >= descHead && ctrlSize >= 52 && ctrlAt + ctrlSize <= desc.length,
-        `${manifest.id}: invalid DESC control record`);
-      const defaults = Array.from({length: 8}, (_, i) => dv.getInt32(ctrlAt + 12 + 4 * i, true) >> 16);
-      control = {savedBytes: dv.getUint32(ctrlAt, true), auxMask: dv.getUint32(ctrlAt + 4, true),
-        flags: dv.getUint32(ctrlAt + 8, true), defaults};
-    }
-  }
+  const {display, control} = manifest.kind === 'synth' ? describedSynth(manifest.id, sections.DESC) :
+    {display: null, control: null};
   const content = sections.CONT ? decodeCont(sections.CONT) : {};
   for (const path of Object.keys(content)) {
     check(validContPathFor(manifest.id, path, display?.asset ?? null), `${manifest.id}: unexpected CONT path ${path}`);
@@ -3795,7 +3804,7 @@ export async function readXymod(bytes, {expectedId = null, expectedBytes = null,
   const isAux = Boolean(control?.auxMask) || (Object.keys(content).some(p => p.startsWith('aux_presets/')) &&
     !content[`presets/${manifest.id}/default.json`]);
   let catalogEntryText = '';
-  if (!isAux) {
+  if (manifest.kind === 'synth' && !isAux) {
     let defaultParams = control?.defaults ?? [16384, 16384, 16384, 16384, 16384, 16384, 16384, 16384];
     const defaultPresetBytes = content[`presets/${manifest.id}/default.json`];
     if (defaultPresetBytes) {

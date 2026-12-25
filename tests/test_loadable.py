@@ -137,7 +137,7 @@ class File(unittest.TestCase):
         cases = {
             2: good[:20], 3: good[:-4], 4: bytes(bad_crc), 5: synthetic_file(standard=5),
             6: synthetic_file(**version(xymod.ABI_MAJOR + 1, 0)), 7: synthetic_file(**version(xymod.ABI_MAJOR, xymod.ABI_MINOR + 1)),
-            8: synthetic_file(device='op-z'), 9: synthetic_file(os=['1.2.5']), 10: synthetic_file(kind='effect'),
+            8: synthetic_file(device='op-z'), 9: synthetic_file(os=['1.2.5']), 10: synthetic_file(kind='extension'),
             11: synthetic_file(id='karplus'), 12: synthetic_file(drop=(b'REQS',)),
             13: synthetic_file(synthetic_part() | dict(align=16)),
             14: synthetic_file(synthetic_part([(22, xymod.WORD, xymod.BASE_PART, 0, 0)])),
@@ -622,7 +622,7 @@ class Glue(unittest.TestCase):
         self.assertIn('sdk_loader_l2:\n    .long 1', asm_l2_ctrl)
         self.assertIn('.asciz "service.control"', asm_l2_ctrl)
         # The GUI role reads GUIP (all majors 1) and logs why a slot got the generic page.
-        self.assertIn('const char* const kTags[] = {"DESC", "REQS", "AUDP", "GUIP", "L2PL", "CONT"};', text)
+        self.assertIn('const char* const kTags[] = {"DESC", "REQS", "AUDP", "GUIP", "L2PL", "CONT", "MACH"};', text)
         self.assertIn('const u32 kStandardMin = 4, kStandardMax = 4', text)
         self.assertIn('const char* const kDisplayReasons[32] = {"ok", "no-part", "no-display", "budget", "no-state", ', text)
         self.assertEqual({t: v for t, v in reference_loader.READS.items()}, dict.fromkeys(reference_loader.READS, 1))
@@ -638,8 +638,8 @@ class Glue(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             text = loadable_source.unit(loader_source.generate(folder, [machine('sift')], '/yaffs2'))
         taken = int(text.split('const u32 kTaken = ')[1].split(';')[0])
-        sites = text.count('take(s, ')
-        self.assertEqual(text.count('placePart(section['), 2)  # AUDP and GUIP, one block each
+        sites = text.count('= take(s, ')
+        self.assertEqual(text.count('placePart(section['), 3)  # AUDP and GUIP, or MACH alone, one block each
         self.assertGreaterEqual(taken, sites + 1)
 
     def test_a_placed_part_is_not_predicted_from_the_code_before_it(self):
@@ -1459,7 +1459,8 @@ class RuntimeMultiplyTests(unittest.TestCase):
 
     def test_the_export_table_binds_the_runtimes_own_definitions(self):
         own = {name: symbol for name, symbol in zip(xymod.EXPORT_NAMES, xymod.EXPORT_SYMBOLS) if symbol != name}
-        self.assertEqual(own, {'___muldi3': 'sdk_muldi3',
+        self.assertEqual(own, {'___muldi3': 'sdk_muldi3', 'sdk_register_engine': 'sdk_loader_register_engine',
+                               'sdk_register_effect': 'sdk_loader_register_effect',
                                '__ZN4opxy8platform17descriptorCaptionERKNS_10parameters19ParameterDescriptorElPc':
                                    'sdk_loader_descriptor_caption'})
 
@@ -1683,7 +1684,7 @@ class StandalonePackaging(unittest.TestCase):
         m = SimpleNamespace(id='alpha', prefix='alpha', native_name='alpha_screen', kind='synth', loadable=1,
                             definition={'parameters': [], 'resources': {'outputPeakQ31': 1}})
         content = {'display/alpha_screen.svg': b'<svg id="screen"/>', 'presets/alpha/default.json': b'{}\n'}
-        with tempfile.TemporaryDirectory() as temp, mock.patch.object(native.loaded, 'synth_content', lambda *a: content):
+        with tempfile.TemporaryDirectory() as temp, mock.patch.object(native.loaded, 'machine_content', lambda *a: content):
             root = Path(temp)
             (root / 'alpha.xymod').write_bytes(synthetic_file(id='alpha', name='alpha_screen'))
             (root / contract.SETTINGS).write_bytes(b'{}')
@@ -1769,7 +1770,7 @@ class StandalonePackaging(unittest.TestCase):
             (folder / 'control.cpp').write_text(CONTROLLER, encoding='utf-8')
             synth, controller = machine_at(root / 'sdktwo'), machine_at(folder)
             self.assertEqual([m.sdk[0] for m in (synth, controller)], [2, 2])
-            index = native.package_synths(root / 'out', *resolve_toolchain(), [synth, controller])
+            index = native.package_machines(root / 'out', *resolve_toolchain(), [synth, controller])
             self.assertEqual(sorted(p['id'] for p in index['packages'] if p['has_gui_part']), ['auxtwo', 'sdktwo'])
             needs = {p['id']: 'service.control' in p['needs'] for p in index['packages']}
             self.assertEqual(needs, dict(auxtwo=True, sdktwo=False))
@@ -1781,7 +1782,7 @@ class StandalonePackaging(unittest.TestCase):
             self.assertEqual((desc['control'][1], desc['control'][2]), (1 << 11, descriptors.CONTROL_UNIQUE))
 
     @unittest.skipUnless(blackfin_tools(), 'No Blackfin toolchain in local/toolchain (set OPXY_TEST_COMPILER)')
-    def test_standalone_package_synths_builds_with_cont_and_is_deterministic(self):
+    def test_standalone_packages_build_with_cont_and_is_deterministic(self):
         from tooling import native
         from tooling.pipeline import resolve_toolchain
         from machine_fixtures import fixture
@@ -1800,8 +1801,8 @@ class StandalonePackaging(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             out1, out2 = root / 'run1', root / 'run2'
-            idx1 = native.package_synths(out1, *tools, [m], catalog_entries={m.id: entry})
-            idx2 = native.package_synths(out2, *tools, [m], catalog_entries={m.id: entry})
+            idx1 = native.package_machines(out1, *tools, [m], catalog_entries={m.id: entry})
+            idx2 = native.package_machines(out2, *tools, [m], catalog_entries={m.id: entry})
             self.assertEqual(idx1, idx2)
             self.assertEqual((out1 / f'{m.id}.xymod').read_bytes(), (out2 / f'{m.id}.xymod').read_bytes())
             self.assertEqual((out1 / 'index.json').read_bytes(), (out2 / 'index.json').read_bytes())

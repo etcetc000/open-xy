@@ -312,10 +312,10 @@ def adapter_source(folder, m, step, sweep, services, memory=voice_heap.STANDARD)
 
     def display_unit():
         generate_display(folder, machine=m)
-        if not eligible.loaded(m):  # a loaded synth's binding is all in its source
+        if not eligible.in_parts(m):  # a loaded synth's binding is all in its source
             boundary.internal_includes(folder / 'display_binding.hpp', platform)
         return folder / 'display_binding.cpp'
-    source = {'voice': lambda: generate_loaded_voice(folder, m) if eligible.loaded(m) else
+    source = {'voice': lambda: generate_loaded_voice(folder, m) if eligible.in_parts(m) else
               generate_voice(folder, m, sweep, idle='idle' in services, memory=memory), 'display': display_unit,
             'screen': lambda: generate_screen(folder, m),
             'fx_object': lambda: generate_fx_object(folder, m, benchmark=True, idle='idle' in services,
@@ -347,7 +347,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
         stack_usage, validate_panel, write_l2_records
     )
     from .loaded import (  # which compiles with this module
-        benchmark_placement, compile_unit, link_loaded, synth_parts
+        benchmark_placement, compile_unit, link_loaded, machine_parts
     )
     require(type(profiling) is bool and type(sweep) is bool and type(mix) is bool,
             'Profiling, sweep and mix must be booleans')
@@ -462,7 +462,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
                 continue
             sdk_how[name] = (sdk_unit if input_features else plain_sdk_unit)(obj.parent, step)
 
-    compiled = {m.id: {} for m in loaded}  # a loaded synth's units, which synth_parts finishes part by part
+    compiled = {m.id: {} for m in loaded}  # a loaded machine's units, which machine_parts finishes part by part
     inline_seen = {m.id: {} for m in machines}  # each machine runs serially in its own job
 
     def finished_unit(name, m, step):
@@ -487,7 +487,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     parts, outside = {}, []
     for m in loaded:
         try:
-            parts[m.id] = synth_parts(directory, gcc, tools, units, m, compiled[m.id])
+            parts[m.id] = machine_parts(directory, gcc, tools, units, m, compiled[m.id])
         except ValueError as error:  # every loaded machine's, so one build names them all
             outside.append(str(error))
     require(not outside, '\n'.join(outside))

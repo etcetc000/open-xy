@@ -111,8 +111,8 @@ from .artwork import (
     panel_root, player_header_ids, player_page_ids, prepare_assets, validate_panel
 )
 from .loaded import (
-    benchmark_placement, l2_part, link_loaded, link_synth, loadable_files, package_refusal, package_synths, synth_content, synth_parts,
-    with_loadable
+    benchmark_placement, l2_part, link_loaded, link_file, loadable_files, machine_content, machine_parts,
+    package_machines, package_refusal, with_loadable
 )
 from .package import (
     HOT_CODE_PLAN, TAIL_CLAIMS, build, hot_code_step, linked_in, numbers_after, package_collection,

@@ -89,7 +89,8 @@ int benchmarkSlot(u32 k, const char** id, u32* engine, void* (**factory)(u32))
         *engine = s.number;
     }
     if (factory) {
-        *factory = kFactories[k];
+        *factory =
+            reinterpret_cast<void* (*)(u32)>(kFactories[k]); // a synth's takes the index alone
     }
     return 1;
 }
@@ -129,7 +130,7 @@ void sdkLoaderEvent(u32 kind)
 int sdkLoaderCatalog(const void* name, u32 id)
 {
     for (u32 k = 0; k < slot_count; ++k) {
-        if (static_cast<int>(slots[k].registered) >= 1 &&
+        if (slots[k].pool == contract::PoolEngines && static_cast<int>(slots[k].registered) >= 1 &&
             sdk_name_matches(&slots[k].record, name)) {
             const bool admitted = id == slots[k].number && readyOf(k) == 1;
             noteCatalog(k, id, admitted);
@@ -138,6 +139,20 @@ int sdkLoaderCatalog(const void* name, u32 id)
     }
     return 0;
 }
+/// Take the stock record a placed machine registers. placeMachine reads it from offered_record, and
+/// registers the slot's own record instead.
+// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
+int sdkLoaderRegisterEngine(const Record* record)
+{
+    offered_record = const_cast<Record*>(record);
+    return 1;
+}
+/// The same for an effect's record.
+// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
+int sdkLoaderRegisterEffect(const Record* record)
+{
+    return sdkLoaderRegisterEngine(record);
+}
 /// Whether a page is a loaded machine's own. A machine that isn't running shows the generic page,
 /// which counts too.
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
@@ -145,7 +160,7 @@ int sdkLoaderOwned(u32 page)
 {
     for (u32 k = 0; k < slot_count; ++k) {
         if (slots[k].page == page && static_cast<int>(slots[k].registered) >= 1) {
-            return readyOf(k) == 1;
+            return readyOf(k) == 1 && (!slots[k].running || slots[k].made->page);
         }
     }
     return 0;
@@ -171,7 +186,7 @@ int sdkLoaderInstalled(const void* name)
         record(EventPresets, slot_count | registered << 16);
     }
     for (u32 k = 0; k < slot_count; ++k) {
-        if (slots[k].off) {
+        if (slots[k].off || slots[k].pool != contract::PoolEngines) {
             continue; // a machine turned off hides its presets
         }
         Record r = {};
@@ -216,7 +231,8 @@ void sdkLoaderProject(void* project)
         project_uses[w] = 0;
     }
     for (u32 k = 0; k < slot_count; ++k) {
-        if (uses(static_cast<const unsigned char*>(project), slots[k].number)) {
+        if (slots[k].pool == contract::PoolEngines &&
+            uses(static_cast<const unsigned char*>(project), slots[k].number)) {
             project_uses[k / 32] |= 1u << k % 32, ++count;
         }
     }
@@ -299,7 +315,7 @@ static bool l2Watch()
     bool changed = false;
     for (u32 k = 0; k < slot_count; ++k) {
         const Slot& s = slots[k];
-        if (!s.active || s.l2Added != ll::kAdded) {
+        if (!(s.active || s.running) || s.l2Added != ll::kAdded) {
             continue;
         }
         const u32 where = sdkL2Where(s.number, 0) + 1; // 0: not checked yet

@@ -41,6 +41,7 @@ void followAudio()
         const u32 audio = k < count ? received[k] : kDisagree;
         const bool active = !s.reason && !audio;
         u32 added = 0;
+        const char* shown = nullptr;
         if (active) {
             if (kPreload) {
                 s.active = s.machine;
@@ -53,6 +54,12 @@ void followAudio()
             if (kept[k]) {
                 showPart(k);
             }
+            if (s.made) {
+                activateMachine(s);
+                shown = !s.made->register_screen ? " active display=stock"
+                        : showMachine(k)         ? " active display=part"
+                                                 : " active display=failed";
+            }
         } else {
             stopControl(k);
             descs[k] = nullptr;
@@ -64,7 +71,9 @@ void followAudio()
         }
         u32 at = put(put(put(put(0, "gui slot ", k), " "), s.id), " audio reason=", audio);
         if (active) {
-            at = put(at, displays[k].record ? " active display=part" : " active display=generic");
+            at = put(at, shown                ? shown
+                         : displays[k].record ? " active display=part"
+                                              : " active display=generic");
             if (kPreload && s.l2) {
                 at = put(at, " l2-added=", added);
             }

@@ -19,7 +19,7 @@ Loads machine files at startup and registers them alongside built-in machines.
 - `LoadPart.hpp` has the package format's constants and places one part.
 - `LoadOnChip.hpp` prepares a slot's blob for on-chip memory.
 - `LoadDescriptor.hpp` reads a file's descriptor.
-- `LoadFile.hpp`: a package file read, checked and placed, within the processor's budget.
+- `LoadFile.hpp` reads, checks and places a whole file.
 - `LoadRows.hpp` adds machines to stock's and the SDK's tables.
 - `LoadActivate.hpp` takes a slot from its file to a running machine.
 - `LoadMessages.hpp`: the messages between the two processors: the start's results, compared before a machine runs.

@@ -17,9 +17,9 @@ namespace {
 // required: one this runtime does not read, or knows only at a lower major, refuses the file; any
 // other is skipped. The package formats it loads: kStandardMin..kStandardMax.
 /// The section tags this runtime reads, in the order of the kDesc.. indexes below.
-const char* const kTags[] = {"DESC", "REQS", "AUDP", "GUIP", "L2PL", "CONT"};
+const char* const kTags[] = {"DESC", "REQS", "AUDP", "GUIP", "L2PL", "CONT", "MACH"};
 /// For each tag, the highest major version this runtime knows (bits 8-15 of a section's word).
-const u32 kTagMajors[] = {1, 1, 1, 1, 1, 1};
+const u32 kTagMajors[] = {1, 1, 1, 1, 1, 1, 1};
 /// @var kTagCount
 /// How many tags there are.
 /// @var kDesc
@@ -34,7 +34,10 @@ const u32 kTagMajors[] = {1, 1, 1, 1, 1, 1};
 /// The index of the on-chip loader's blob.
 /// @var kCont
 /// The index of the packaged content.
-const u32 kTagCount = 6, kDesc = 0, kReqs = 1, kAudp = 2, kGuip = 3, kL2pl = 4, kCont = 5;
+/// @var kMach
+/// The index of a whole machine.
+const u32 kTagCount = 7, kDesc = 0, kReqs = 1, kAudp = 2, kGuip = 3, kL2pl = 4, kCont = 5,
+          kMach = 6;
 /// @var kStandardMin
 /// The oldest package format this runtime loads.
 /// @var kStandardMax

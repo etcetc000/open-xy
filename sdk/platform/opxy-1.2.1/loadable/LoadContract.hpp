@@ -605,6 +605,9 @@ struct Kind {
     /// The Pools value its number is from.
     u32 pool;
 };
+/// The code of a synth whose file has parts of its own.
+const u32 kSynth =
+    0; // the one kind whose file has parts of its own; any other's holds the machine's (MACH)
 /// A mod and the numbers it holds from one start to the next, as state.json keeps them.
 struct Held {
     /// Its ID, padded with NULs.

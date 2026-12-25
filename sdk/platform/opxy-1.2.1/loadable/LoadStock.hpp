@@ -49,7 +49,7 @@ void sdkLoaderEvent(u32 kind) __asm__("sdk_loader_event");
 /// @param id The number it has there.
 /// @return 1 to admit it, -1 to refuse it, 0 when no slot has that name.
 int sdkLoaderCatalog(const void* name, u32 id) __asm__("sdk_loader_catalog");
-/// Whether a page belongs to a slot and may show.
+/// Whether a page belongs to a slot, a player's excepted, and may show.
 /// @param page The page number.
 /// @return 1 when it does, else 0.
 int sdkLoaderOwned(u32 page) __asm__("sdk_loader_owned");
@@ -169,6 +169,26 @@ extern const char extensions_reserved_start[] __asm__("__extensions_reserved_sta
 /// The routines a part may call.
 /// @return Their addresses, by a file's import ordinals.
 extern const void* const kExports[OPXY_LOAD_EXPORT_COUNT] __asm__("sdk_loader_exports");
+/// Stock's engine records, 48 bytes each, by engine number.
+/// @return The first record.
+extern char stock_engine_records[] __asm__("__stock_engine_records");
+/// Stock's page table: each page's screen object, by page number, or null.
+/// @return The table.
+extern opxy::screen::Base* stock_screen_slots[] __asm__("__stock_screen_slots");
+/// What a machine in a part calls to register its engine: the loader keeps the record for its slot
+/// instead.
+/// @param record The machine's record.
+/// @return 1.
+int sdkLoaderRegisterEngine(const opxy::platform::Record* record) __asm__(
+    "sdk_loader_register_engine");
+/// Stock's effect records, 48 bytes each, by effect number.
+/// @return The first record.
+extern char stock_effect_records[] __asm__("__stock_effect_records");
+/// The same for an effect.
+/// @param record The effect's record.
+/// @return 1.
+int sdkLoaderRegisterEffect(const opxy::platform::Record* record) __asm__(
+    "sdk_loader_register_effect");
 /// Stands in for an export whose service this base does not have.
 /// @return 0.
 int kitAbsent() __asm__(
@@ -322,9 +342,10 @@ sdk_loader_file_size_hook:
 
 namespace {
 namespace loaded = opxy::platform::loaded;
-/// Makes an engine's or an effect's object. The word is the voice index, or for an effect its
-/// storage.
-using Factory = void* (*)(u32);
+/// Makes an engine's or an effect's object. The words are the voice index and the note's track, or
+/// for an effect its storage first.
+using Factory =
+    void* (*)(u32, u32); // the voice index; the note's track, which kits and sample engines keep
 /// A machine's routine that names its parameters, by index.
 using ParameterName = char* (*)(u32);
 /// What the C library's routines take; only pointers to it are used.

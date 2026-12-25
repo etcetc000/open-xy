@@ -2,10 +2,10 @@
 import re
 import struct
 
-from .container import decode_cont
+from .container import decode_cont, section_bytes
 from .descriptors import VOICE, desc_record, display_of, renderer_bytes
 from .eligible import loaded
-from .xymod import HEADER, PART, REQUEST, ROLE_AUDIO, ROLE_GUI, SECTION
+from .xymod import PART, REQUEST, ROLE_AUDIO, ROLE_GUI
 
 # The base's own bytes per loaded synth (LoadedVoices.hpp Machine: its method table and voice
 # pool), which the runtime checks (LoadFile.hpp), so the memory figures are exact.
@@ -85,12 +85,11 @@ def built_in_gui_bytes(machines):
 def counted_bytes(data):
     """The audio heap a package counts against the start's budget (LoadFile.hpp placeFile,
     on both roles): its audio part's image and bss, its audio requests and its voice pool
-    block, as the audio role takes them; the manifest's memory.audio code + data + working."""
-    _magic, _standard, _head, _size, _crc, count, _flags, _m_at, _m_bytes, _zero = HEADER.unpack_from(data)
-    sections = {}
-    for k in range(count):
-        tag, offset, length, _word = SECTION.unpack_from(data, HEADER.size + k * SECTION.size)
-        sections[tag] = data[offset:offset + length]
+    block, as the audio role takes them; the manifest's memory.audio code + data + working.
+    A machine's part (MACH) counts its image and bss on each role."""
+    sections = section_bytes(data)
+    if b'MACH' in sections:
+        return sum(PART.unpack_from(sections[b'MACH'])[:2])
     image, bss = PART.unpack_from(sections[b'AUDP'])[:2]
     requests, stride = struct.unpack_from('<2I', sections[b'REQS'])
     audio = sum(REQUEST.unpack_from(sections[b'REQS'], 8 + k * stride)[3] for k in range(requests)
@@ -125,13 +124,11 @@ def counted_gui_bytes(data):
     """The GUI heap a package counts against the start's GUI budget (LoadFile.hpp placeFile, on both
     roles): its descriptor, its GUI part's image, bss and requests, its renderer and frame, and its
     artwork as stock keeps it (artwork_bytes); the manifest's memory.gui code + data + working + page."""
-    _magic, _standard, _head, _size, _crc, count, _flags, _m_at, _m_bytes, _zero = HEADER.unpack_from(data)
-    sections = {}
-    for k in range(count):
-        tag, offset, length, _word = SECTION.unpack_from(data, HEADER.size + k * SECTION.size)
-        sections[tag] = data[offset:offset + length]
+    sections = section_bytes(data)
     cont = decode_cont(sections[b'CONT']) if b'CONT' in sections else {}
     art = next((body for path, body in sorted(cont.items()) if path.startswith('display/')), None)
+    if b'MACH' in sections:
+        return sum(PART.unpack_from(sections[b'MACH'])[:2]) + artwork_bytes(art)
     counted = len(sections[b'DESC']) + artwork_bytes(art)
     if len(sections.get(b'GUIP', b'')) >= 8:
         counted += sum(PART.unpack_from(sections[b'GUIP'])[:2])

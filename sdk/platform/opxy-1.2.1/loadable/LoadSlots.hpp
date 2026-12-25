@@ -162,8 +162,22 @@ struct Slot {
         machine; // its voice pool and storage (LoadedVoices.hpp), once its audio part is placed
     /// In use on this processor: its factory gives its own objects, and its page shows it.
     loaded::Machine* active; // the machine once activated, else null (silent)
+    /// Any other kind (placeMachine): its MachineRecord and its stock record, both in its part, the
+    /// factory and page that record came with, and whether it is activated.
+    const opxy::platform::MachineRecord* made;
+    /// The stock record inside its part, given the slot's numbers, name and factory when its rows
+    /// appear (showRows).
+    Record* own;
+    /// The factory its own record came with, which the slot's factory calls while it is active.
+    Factory ownFactory;
+    /// The page its own record came with: one of stock's for a machine without a screen of its own.
+    const char* ownPage;
+    /// A whole machine's rows are in the shared tables; set by showRows, cleared by hideRows.
+    bool rows; // its rows are in the shared tables (showRows)
+    /// A whole machine is activated, so its own code may be called.
+    bool running;
     /// Its audio part: where it is and what was found while placing it.
-    Part audio; // the audio part as placed (audio role; GUI role preloading)
+    Part audio; // the audio part as placed (audio role; GUI role preloading), or the machine's
     /// @var Slot::taken
     /// How many of the blocks it holds.
     /// @var Slot::heap
@@ -221,7 +235,8 @@ struct Slot {
 Slot* slots;
 /// How many slots there are, at most kSlots; 0 until the plan is read.
 u32 slot_count;
-/// A slot's parameter names on the audio role, from its descriptor at boot.
+/// A slot's parameter names on the audio role, from its descriptor at boot (a machine's of any
+/// other kind on both roles, from its part).
 char (*labels)[8][16];
 // Per slot, diagnostics: the L2 watch's last seen and logged answers (l2Watch), the catalog's last
 // decision (noteCatalog).
@@ -261,13 +276,16 @@ template <class F> F function(const void* entry)
     return reinterpret_cast<F>(const_cast<void*>(entry));
 }
 
-/// A slot's factory (audio role). An activated slot gives the part's own voice objects, as a
-/// built-in synth's factory does: nothing is ever released, so stock never holds an object
-/// whose memory goes away. A slot that is not active (refused, turned off, or not agreed yet)
-/// gives the silent object for the voice index: render writes zeros, every other method does
-/// nothing. Stock keeps one object per voice index (0-255) and asks the factory again before
-/// each note there (abi-1.2.1.md, synth voices), so one silent object per index, of the
-/// silent object's size (stock may own its other words).
+// A slot's factory (audio role). An activated slot gives the part's own voice objects, as a
+// built-in synth's factory does: nothing is ever released, so stock never holds an object
+// whose memory goes away. A slot that is not active (refused, turned off, or not agreed yet)
+// gives the silent object for the voice index: render writes zeros, every other method does
+// nothing. Stock keeps one object per voice index (0-255) and asks the factory again before
+// each note there (abi-1.2.1.md, synth voices), so one silent object per index, of the
+// silent object's size (stock may own its other words).
+
+// BEGIN silent voices
+/// The object a voice gets for a slot that isn't active (audio role): it renders silence.
 struct Silent {
     /// silent_vtable.
     const void* const* vtable;
@@ -300,27 +318,34 @@ const void* const silent_vtable[11] = {
     reinterpret_cast<const void*>(&silentMethod), reinterpret_cast<const void*>(&silentMethod),
     reinterpret_cast<const void*>(&silentMethod), reinterpret_cast<const void*>(&silentMethod),
     opxy::platform::kVoiceDefaultMethod.pointer()};
-/// What a slot's factory gives stock: the machine's voice, or a silent one while it isn't
-/// active.
+/// The object stock gets for a slot (audio role): the machine's own when active, else a waiting
+/// effect or a silent voice.
 /// @param k The slot.
-/// @param index The voice stock asks for.
-/// @return The voice.
-void* factoryOf(u32 k, u32 index)
+/// @param index The voice index or, for an effect, the address of the send's storage.
+/// @param track The note's track, which only a whole machine's factory gets.
+/// @return The object.
+void* factoryOf(u32 k, u32 index, u32 track)
 {
     if (loaded::Machine* const m = k < slot_count ? slots[k].active : nullptr) {
         return loaded::factory(*m, index);
+    }
+    if (k < slot_count && slots[k].running) {
+        return slots[k].ownFactory(index, track);
     }
     Silent& o = silent[index & 255];
     o.vtable = silent_vtable;
     return &o;
 }
-/// A slot's own factory, which its stock record points to.
+
+// END silent voices
+/// A slot's factory as stock calls it, with the slot in its type.
 /// @tparam K The slot.
-/// @param index The voice stock asks for.
-/// @return The voice.
-template <u32 K> void* slotFactory(u32 index)
+/// @param index As factoryOf.
+/// @param track As factoryOf.
+/// @return As factoryOf.
+template <u32 K> void* slotFactory(u32 index, u32 track)
 {
-    return factoryOf(K, index);
+    return factoryOf(K, index, track);
 }
 /// Each slot's factory, for its engine or effect record.
 const Factory kFactories[] = OPXY_LOAD_EACH(slotFactory);

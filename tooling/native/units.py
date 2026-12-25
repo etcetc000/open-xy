@@ -340,7 +340,7 @@ def plan(machines, profile=None):
     units = []
     from ..machine_modules import selection
     for m in machines:
-        if eligible.loaded(m):  # its audio part, then its GUI part (display); the base holds nothing of it
+        if eligible.in_parts(m):  # its audio part, then its GUI part (display); the base holds nothing of it
             require(eligible.draws_part(m) or not track_control(m),
                     f'{m.id}: a loadable machine with track control needs a display the runtime draws')
             steps = ('voice', *('source:' + s for s in m.sources), *(('display',) if eligible.draws_part(m) else ()),
@@ -354,7 +354,7 @@ def plan(machines, profile=None):
             steps = ('registration', 'fx_object', *(('display', 'screen') if m.display != 'stock' else ()))
         else:
             steps = ('registration', 'sample_voice', *(('display', 'screen') if m.display != 'stock' else ()))
-        if not eligible.loaded(m):  # the runtime registers a loadable machine from its file
+        if not eligible.in_parts(m):  # the runtime registers a loadable synth from its file
             steps += ('record',)
         units += [(f'{m.id}/{Path(step.removeprefix("source:")).stem}.o', m, step) for step in steps]
         # A machine's own routines (native/<name>.s), assembled into it alone.

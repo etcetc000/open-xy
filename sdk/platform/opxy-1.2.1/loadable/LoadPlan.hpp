@@ -212,8 +212,9 @@ void recordAttempt(u32 prior, contract::Start& start, contract::Planned* planned
 /// Take the slot block (LoadPages.hpp).
 /// @param count The slots.
 /// @param left Room for the enabled mods left out.
+/// @param machines The slots that aren't plain synths.
 /// @return False when the heap refuses it.
-bool slotsTake(u32 count, u32 left);
+bool slotsTake(u32 count, u32 left, u32 machines);
 /// Read the contract's files once, plan the start and fill in the slots. The audio role also writes
 /// state.json and the startup marker.
 /// @return False when there was no memory to read them.
@@ -280,8 +281,12 @@ bool readContract()
     }
     noModules = o.noModules;
     // Every planned slot and every enabled mod left out, else none: each left out with why.
-    const bool taken = slotsTake(count, o.enabledCount);
-    if (!taken && !slotsTake(0, o.enabledCount)) {
+    u32 machines = 0;
+    for (u32 k = 0; k < count; ++k) {
+        machines += planned[k].kind && planned[k].kind->code != contract::kSynth;
+    }
+    const bool taken = slotsTake(count, o.enabledCount, machines);
+    if (!taken && !slotsTake(0, o.enabledCount, 0)) {
         emit(put(0, "slots no-room"));
     }
     slot_count = taken ? count : 0;
