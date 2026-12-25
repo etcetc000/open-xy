@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import re
 import struct
+from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[2]
 EXPORTS = json.loads((ROOT / 'sdk/abi/exports.json').read_text(encoding='utf-8'))
@@ -11,12 +12,22 @@ EXPORT_NAMES = tuple(EXPORTS['exports'])
 # The base symbol each export binds: its own name, or the runtime's definition of it.
 EXPORT_SYMBOLS = tuple(EXPORTS['defined_by'].get(name, name) for name in EXPORT_NAMES)
 MAGIC, STANDARD = b'XYMD', 4
-DEVICE, KIND = 'op-xy', 'synth'
+DEVICE = 'op-xy'
+
+
+class Kind(NamedTuple):
+    """A kind of mod the runtime loads: its code in the package's head (the last word; the machine
+    kinds' are MachineRecord.hpp's) and the pool its number is from (tooling/contract.py)."""
+    code: int
+    pool: str
+
+
+KINDS = {'synth': Kind(0, 'engine')}  # by the manifest's `kind`; any other package is refused (10)
 OS = '1.2.1'  # the one stock OS a file built here is for
 IMPORT = 'open-xy'  # the one service table a part imports: the runtime interface (exports.json), "major.minor"
 # The package's head (format 4), 32 bytes: magic, format version,
 # head bytes, file bytes, CRC-32 (the whole file, this field read as 0), section count, flags,
-# the manifest's offset and bytes, a reserved zero word. The first 16 bytes keep their meaning
+# the manifest's offset and bytes, its kind's code (KINDS). The first 16 bytes keep their meaning
 # in every format version.
 HEADER = struct.Struct('<4sHHIIHHIII')
 SECTION = struct.Struct('<4sIII')  # tag offset bytes version-and-flags
@@ -97,7 +108,7 @@ REASONS = {1: 'no file', 2: 'bad header', 3: 'bad length', 4: 'CRC mismatch', 5:
 # The status files' name for each reason (logs/status-*.json "why"; 21 and 27 add ":<name>").
 WHY = {1: 'not-installed', 2: 'damaged', 3: 'damaged', 4: 'damaged', 5: 'needs-newer-open-xy',
        6: 'interface-major-differs', 7: 'interface-minor-differs', 8: 'other-device', 9: 'other-os',
-       10: 'not-a-synth', 11: 'wrong-file-name', 12: 'damaged', 13: 'damaged', 14: 'damaged', 15: 'damaged',
+       10: 'kind-not-supported', 11: 'wrong-file-name', 12: 'damaged', 13: 'damaged', 14: 'damaged', 15: 'damaged',
        16: 'damaged', 17: 'no-room', 18: 'number-taken', 19: 'no-free-slot', 20: 'needs-newer-open-xy',
        21: 'missing-capability', 22: 'not-enabled', 23: 'processors-disagree', 24: 'crashed', 25: 'no-modules',
        26: 'no-number', 27: 'missing-import', 28: 'heap-budget'}
@@ -106,7 +117,7 @@ WHY = {1: 'not-installed', 2: 'damaged', 3: 'damaged', 4: 'damaged', 5: 'needs-n
 # "<id>: <message>", from the GUI role's own reason or the audio role's telemetry word.
 MESSAGES = {1: 'not installed', 2: 'damaged file', 3: 'damaged file', 4: 'damaged file', 5: 'for another Open-XY',
             6: 'for another Open-XY', 7: 'needs a newer Open-XY', 8: 'not for the OP-XY', 9: 'for another OS',
-            10: 'not a synth', 11: 'wrong file name', 12: 'damaged file', 13: 'damaged file', 14: 'damaged file',
+            10: 'kind not supported', 11: 'wrong file name', 12: 'damaged file', 13: 'damaged file', 14: 'damaged file',
             15: 'damaged file', 16: 'damaged file', 17: 'does not fit in memory', 18: 'engine number taken',
             19: 'too many machines', 20: 'needs a newer Open-XY', 21: 'needs a newer Open-XY', 22: 'turned off',
             23: 'processors disagree', 24: 'skipped after a crash', 25: 'modules off this start',

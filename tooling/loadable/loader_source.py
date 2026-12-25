@@ -7,7 +7,7 @@ from .budgets import FULL_BUDGET, GUI_BUDGET, HEAP_BUDGET, MACHINE_BYTES, built_
 from .eligible import loaded
 from .xymod import (
     ABI_MAJOR, ABI_MINOR, CAPABILITIES, DEFAULT_ROOT, DISPLAY_REASONS, EXPORTS, EXPORT_NAMES, EXPORT_SYMBOLS, ID,
-    IMPORT, MESSAGES, OS, SERVICE, SLOTS, WHY
+    IMPORT, KINDS, MESSAGES, OS, SERVICE, SLOTS, WHY
 )
 
 TEMPLATE = 'loadable/loadable.cpp.in'
@@ -52,6 +52,7 @@ def folder_of(root):
 
 
 RECORDS_OBJECT = 'sdk/loadable_records.o'
+TAKEN_POOLS = ('engine', 'effect', 'player', 'page')  # the pools, in the runtime's order (LoadContract.hpp Pools)
 # Byte sizes of one searched-table row across all four tables on 32-bit Blackfin
 # (SynthControls 56 + LfoMachine 20 + ControlMachine 80 + CompanionMachine 16), plus the
 # trailing empty CompanionMachine row (LoadRows.hpp tablesStart static_assert).
@@ -77,7 +78,7 @@ def bitmask_words(numbers):
 
 
 def base_numbers(machines, *, rules=None, fixed=None, reserved=None):
-    """(engine pool, page pool, engines never given, pages never given) for a base: the
+    """(each pool's numbers, each pool's numbers never given), by pool name, for a base: the
     builder's pools (contract.pools), every number the base's built-in machines hold, the
     fixed machines' and the site's reserved ones. The loader gives a new mod numbers from
     these, as the builder would (contract.assign)."""
@@ -87,25 +88,32 @@ def base_numbers(machines, *, rules=None, fixed=None, reserved=None):
     rules = config()['identities'] if rules is None else rules
     fixed = FIXED_NUMBERS if fixed is None else fixed
     reserved = site_reserved() if reserved is None else reserved
-    engine_pool, page_pool, engines, pages = contract.pools(rules)
+    pools, taken = contract.pools(rules)
     identities = [*fixed.values(), *(r['numbers'] for r in reserved),
                   *(m.identity for m in machines if not loaded(m) and getattr(m, 'identity', None))]
     for identity in identities:
         for slot, n in occupied(rules, identity):
-            (pages if slot == 'page' else engines if slot == 'engine' else set()).add(n)
-    return engine_pool, page_pool, engines, pages
+            taken[slot].add(n)
+            if slot == contract.ENGINE:  # stock reads an effect's number as its engine
+                taken[contract.EFFECT].add(n)
+    return pools, taken
+
+
+def taken_words(taken):
+    """Each pool's occupied numbers as bitmask words, in TAKEN_POOLS's order."""
+    return [bitmask_words(taken[pool]) for pool in TAKEN_POOLS]
 
 
 def records_assembly(machines, *, services=(), l2=False, rules=None, fixed=None, reserved=None):
-    """loadable_records.s: the base-specific loader records (L2 flag, occupied engine/page
-    bitmasks, the built-in machines' searched-table rows and their bytes, built-in GUI SVG
+    """loadable_records.s: the base-specific loader records (L2 flag, each pool's occupied
+    numbers, the built-in machines' searched-table rows and their bytes, built-in GUI SVG
     heap bytes, export bindings, and offered capability strings). builder/core.mjs
     loaderRecordsObject writes the exact same ELF32 object."""
     require(type(l2) is bool, 'l2 must be a boolean')
     built = sum(1 for m in machines if not loaded(m))
     rows, space = records_space_bytes(built)
     built_gui = built_in_gui_bytes(machines)
-    _ep, _pp, taken_engines, taken_pages = base_numbers(machines, rules=rules, fixed=fixed, reserved=reserved)
+    _pools, taken = base_numbers(machines, rules=rules, fixed=fixed, reserved=reserved)
     exports = export_symbols(services)
     offers = offered_capabilities(services)
     for cap in offers:
@@ -118,12 +126,9 @@ def records_assembly(machines, *, services=(), l2=False, rules=None, fixed=None,
         '.global sdk_loader_l2',
         'sdk_loader_l2:',
         f'    .long {1 if l2 else 0}',
-        '.global sdk_loader_taken_engines',
-        'sdk_loader_taken_engines:',
-        *(f'    .long {word:#010x}' for word in bitmask_words(taken_engines)),
-        '.global sdk_loader_taken_pages',
-        'sdk_loader_taken_pages:',
-        *(f'    .long {word:#010x}' for word in bitmask_words(taken_pages)),
+        '.global sdk_loader_taken',
+        'sdk_loader_taken:',
+        *(f'    .long {word:#010x}' for words in taken_words(taken) for word in words),
         '.global sdk_loader_table_rows',
         'sdk_loader_table_rows:',
         f'    .long {rows}',
@@ -153,7 +158,7 @@ def records_assembly(machines, *, services=(), l2=False, rules=None, fixed=None,
 def generate(directory, machines=(), root=DEFAULT_ROOT, preload=False, disagree=None, l2=False, services=(),
              heap_budget=None):
     """loadable.cpp: the shared startup loader runtime (index, slots, loader, generic page and
-    searched-table migration). Base-specific values (L2 flag, occupied engine/page bitmasks,
+    searched-table migration). Base-specific values (L2 flag, each pool's occupied numbers,
     export bindings, offered capabilities, and searched-table row budget/space) are linked
     separately via sdk/loadable_records.o (records_assembly), so this object is invariant across
     built-in machine and extension selections. `preload` (--loadable-preload) has the GUI role
@@ -167,12 +172,13 @@ def generate(directory, machines=(), root=DEFAULT_ROOT, preload=False, disagree=
     audio, gui, full = (HEAP_BUDGET, GUI_BUDGET, FULL_BUDGET) if heap_budget is None else (heap_budget,) * 3
     require(disagree is None or isinstance(disagree, str) and ID.fullmatch(disagree), 'Invalid machine ID to disagree on')
     folder = folder_of(root)
-    engine_pool, page_pool, _taken_engines, _taken_pages = base_numbers(())
+    pools, _taken = base_numbers(())
     words = lambda numbers: ', '.join(str(n) for n in numbers)
     values = dict(FOLDER=folder, ABI_MAJOR=ABI_MAJOR, ABI_MINOR=ABI_MINOR, EXPORT_COUNT=len(EXPORT_NAMES),
-                  MACHINE_BYTES=MACHINE_BYTES, ENGINE_POOL=words(engine_pool), PAGE_POOL=words(page_pool),
+                  MACHINE_BYTES=MACHINE_BYTES, **{pool.upper() + '_POOL': words(pools[pool]) for pool in TAKEN_POOLS},
                   OS=OS, IMPORT=IMPORT, SLOTS=SLOTS, HEAP_BUDGET=f'{audio}u',
                   GUI_BUDGET=f'{gui}u', FULL_BUDGET=f'{full}u',
+                  KINDS=', '.join(f'{{{k.code}, "{name}", contract::Pool{k.pool.capitalize()}s}}' for name, k in KINDS.items()),
                   SLOT_REFS=', '.join(f'&f<{k}>' for k in range(SLOTS)), SLOT_ROWS=', '.join(['OPXY_LOAD_ROW'] * SLOTS),
                   PRELOAD='true' if preload else 'false', DISAGREE=disagree or '',
                   ASSET=GENERIC_ASSET, GENERIC_PAGE=', '.join(map(str, generic_page())),

@@ -542,7 +542,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
         exports = [symbols[name]['value'] for name in loader_source.export_symbols(linked_services)]
         address, summaries = link_loaded(directory, tools, linked, parts, exports,
                                          symbols['__extensions_module_end']['value'])
-        _engines, _pages, taken_engines, taken_pages = loader_source.base_numbers(linked, rules=profile['identities'])
+        _pools, taken = loader_source.base_numbers(linked, rules=profile['identities'])
         loading = dict(folder=loader_source.folder_of(loadable_root),
                        **({'base': True} if is_loader_base(linked) else {}),
                        **({'link_address': address} if summaries else {}),
@@ -551,8 +551,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
                        l2=l2_loader.SERVICE in linked_services,
                        capabilities=loader_source.offered_capabilities(linked_services),
                        built_rows=loader_source.records_space_bytes(len(built_in(linked)))[0],
-                       taken_engines=loader_source.bitmask_words(taken_engines),
-                       taken_pages=loader_source.bitmask_words(taken_pages),
+                       taken=dict(zip(loader_source.TAKEN_POOLS, loader_source.taken_words(taken))),
                        exports=dict(zip(xymod.EXPORT_NAMES, exports)),
                        order=list(summaries), machines=summaries)
     if stage := local_platform.ACTIVE.get():

@@ -37,28 +37,71 @@ void modulePath(const char* id, Path& path)
     }
     path[n] = 0;
 }
-/// An installed package's CRC-32 (its head's), ~0u when none (contract::plan's skip check).
+/// The kinds of mod this runtime loads.
+// The kinds of mod this runtime loads, and the one a package's head names, or null.
+const contract::Kind kModKinds[] = {OPXY_LOAD_KINDS};
+/// Bytes of a package's head.
+const u32 kHead = 32;
+/// The kind a package's head names.
+/// @param head The package's first kHead bytes.
+/// @return The kind, or null when this runtime doesn't load it.
+const contract::Kind* kindOf(const unsigned char* head)
+{
+    for (const contract::Kind& kind : kModKinds) {
+        if (kind.code == get32(head + 28)) {
+            return &kind;
+        }
+    }
+    return nullptr;
+}
+/// An installed package's head, read alone; false when there is none.
 /// @param id The mod's ID.
-/// @return The CRC-32 its head gives, or ~0u.
-u32 packageCrc(const char* id, void*)
+/// @param head Receives kHead bytes.
+/// @return True for a package that could be read and starts with XYMD.
+bool packageHead(const char* id, unsigned char* head)
 {
     Path path;
     modulePath(id, path);
     File* file = fileOpen(path, "rb");
     if (!file) {
-        return ~0u;
+        return false;
     }
-    unsigned char head[16];
-    const bool read = fileRead(head, 1, 16, file) == 16;
+    const bool read = fileRead(head, 1, kHead, file) == kHead;
     fileClose(file);
-    return read && same(head, "XYMD") ? get32(head + 12) : ~0u;
+    return read && same(head, "XYMD");
 }
-// Pools (tooling/loadable/loader_source.py base_numbers); occupied engine/page bitmasks come from
+/// Its CRC-32, ~0u when none (contract::plan's skip check).
+/// @param id The mod's ID.
+/// @return The CRC-32 its head gives, or ~0u.
+u32 packageCrc(const char* id, void*)
+{
+    unsigned char head[kHead];
+    return packageHead(id, head) ? get32(head + 12) : ~0u;
+}
+/// Its kind, null when there is none or this runtime does not load it.
+/// @param id The mod's ID.
+/// @return The kind, or null.
+const contract::Kind* packageKind(const char* id, void*)
+{
+    unsigned char head[kHead];
+    return packageHead(id, head) ? kindOf(head) : nullptr;
+}
+// Pools (tooling/loadable/loader_source.py base_numbers); each one's occupied numbers come from
 // sdk/loadable_records.o.
 /// The engine numbers a base may give a mod.
 const u32 kEnginePool[] = {OPXY_LOAD_ENGINE_POOL};
+/// The effect numbers a base may give a mod.
+const u32 kEffectPool[] = {OPXY_LOAD_EFFECT_POOL};
+/// The player numbers a base may give a mod.
+const u32 kPlayerPool[] = {OPXY_LOAD_PLAYER_POOL};
 /// The page numbers a base may give a mod.
 const u32 kPagePool[] = {OPXY_LOAD_PAGE_POOL};
+/// Each pool with the numbers this base's own machines hold, by contract::Pools.
+const contract::Pool kNumberPools[contract::PoolCount] = {
+    {kEnginePool, sizeof kEnginePool / 4, kTakenNumbers[contract::PoolEngines]},
+    {kEffectPool, sizeof kEffectPool / 4, kTakenNumbers[contract::PoolEffects]},
+    {kPlayerPool, sizeof kPlayerPool / 4, kTakenNumbers[contract::PoolPlayers]},
+    {kPagePool, sizeof kPagePool / 4, kTakenNumbers[contract::PoolPages]}};
 // What the start read, for the status files; enabled mods left out (no number, or past the
 // last slot: `left_reason`).
 /// @var settings_how
@@ -213,8 +256,7 @@ bool readContract()
         o.given = 0;
         emit(put(0, "state.damaged.json present: no new numbers"));
     } else {
-        contract::assign(o, kEnginePool, sizeof kEnginePool / 4, kPagePool, sizeof kPagePool / 4,
-                         kTakenEngines, kTakenPages);
+        contract::assign(o, kNumberPools, &packageKind, nullptr);
     }
     settings_how = o.settings;
     next_start_how = o.nextStart;
@@ -248,7 +290,9 @@ bool readContract()
         for (u32 i = 0; i < 16; ++i) {
             s.id[i] = s.name[i] = planned[k].id[i];
         }
-        s.engine = planned[k].engine;
+        s.number = planned[k].number;
+        s.pool = planned[k].pool;
+        s.kind = planned[k].kind;
         s.page = planned[k].page;
         s.off = planned[k].outcome;
         if (crash_blamed_slot == 254 && !contract::compare(s.id, crash_blamed_id)) {

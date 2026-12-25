@@ -124,8 +124,10 @@ void writeStatus()
         contract::putNumber(w, s.reason);
         contract::putText(w, ", \"why\": \"");
         putWhy(w, s.reason, s.need);
-        contract::putText(w, "\", \"engine\": ");
-        contract::putNumber(w, s.engine);
+        contract::putText(w, "\", \"");
+        contract::putText(w, contract::kPoolNames[s.pool]);
+        contract::putText(w, "\": ");
+        contract::putNumber(w, s.number);
         contract::putText(w, ", \"page\": ");
         contract::putNumber(w, s.page);
         contract::putText(w, ", \"crc32\": \"");

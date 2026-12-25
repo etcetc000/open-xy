@@ -322,8 +322,7 @@ class BrowserLoaderBaseParity(KitExport, unittest.TestCase):
         self.assertEqual(ldr_empty, (native_empty / 'candidate/os.ldr').read_bytes())
         self.assertFalse(info_empty['has_xymod_svg'])
         empty_report = json.loads((native_empty / 'analysis/compile-report.json').read_text(encoding='utf-8'))['loadable']
-        self.assertEqual(info_empty['loader']['takenEngines'], empty_report['taken_engines'])
-        self.assertEqual(info_empty['loader']['takenPages'], empty_report['taken_pages'])
+        self.assertEqual(info_empty['loader']['taken'], empty_report['taken'])
         self.assertEqual(info_empty['exports'], empty_report['exports'])
         self.assertFalse(info_empty['loader']['l2'])
         # With full memory, a loader base's default, the same kit gives the native module and OS too.
@@ -385,8 +384,7 @@ class BrowserLoaderBaseParity(KitExport, unittest.TestCase):
                 self.assertEqual(info_a['op1_factory_sha256'], info0['op1_factory_sha256'])
                 self.assertEqual(info_b['op1_factory_sha256'], info0['op1_factory_sha256'])
                 self.assertEqual(info0['loader']['l2'], with_l2)
-                self.assertEqual(info0['loader']['takenEngines'], report['taken_engines'])
-                self.assertEqual(info0['loader']['takenPages'], report['taken_pages'])
+                self.assertEqual(info0['loader']['taken'], report['taken'])
                 self.assertEqual(info0['loader']['capabilities'], report['capabilities'])
                 self.assertEqual(info0['exports'], report['exports'])
                 self.assertFalse(info0['has_xymod_svg'])
@@ -396,15 +394,13 @@ class BrowserLoaderBaseParity(KitExport, unittest.TestCase):
                 from tooling.formats import elf32
                 _sections, symbols = elf32((built / 'analysis/module.elf').read_bytes())
                 base_addr = memory_profile(config(), memory)['module_base']
-                for sym_name, expected_words in (('sdk_loader_taken_engines', report['taken_engines']),
-                                                 ('sdk_loader_taken_pages', report['taken_pages'])):
-                    offset = symbols[sym_name]['value'] - base_addr
-                    actual_words = [int.from_bytes(mod0[offset + 4 * i:offset + 4 * (i + 1)], 'little') for i in range(8)]
-                    self.assertEqual(actual_words, expected_words, sym_name)
-                engine_pool, page_pool, _e, _p = contract.pools(config()['identities'])
-                taken_e = {w * 32 + b for w, word in enumerate(report['taken_engines']) for b in range(32) if word & (1 << b)}
-                taken_p = {w * 32 + b for w, word in enumerate(report['taken_pages']) for b in range(32) if word & (1 << b)}
-                assigned = contract.assign(['additive', 'gem'], {}, engine_pool, page_pool, taken_e, taken_p)
+                offset = symbols['sdk_loader_taken']['value'] - base_addr
+                actual_words = [int.from_bytes(mod0[offset + 4 * i:offset + 4 * (i + 1)], 'little') for i in range(32)]
+                self.assertEqual(actual_words, [w for words in report['taken'].values() for w in words])
+                pools, _taken = contract.pools(config()['identities'])
+                taken = {pool: {w * 32 + b for w, word in enumerate(words) for b in range(32) if word & (1 << b)}
+                         for pool, words in report['taken'].items()}
+                assigned = contract.assign(['additive', 'gem'], {}, pools, taken)
                 self.assertEqual(set(assigned), {'additive', 'gem'})
                 if not with_l2:
                     self.assertEqual(set(info0['rejected']),

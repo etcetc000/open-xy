@@ -53,7 +53,7 @@ void noteCatalog(u32 k, u32 id, bool admitted)
     const u32 record = recordReadyOf(k) == 1;
     const u32 page = readyOf(k) == 1;
     const u32 svg = pages[k].base.svg != nullptr;
-    const u32 code = 1 + admitted + 2 * record + 4 * page + 8 * svg + 16 * (id == slots[k].engine);
+    const u32 code = 1 + admitted + 2 * record + 4 * page + 8 * svg + 16 * (id == slots[k].number);
     if (catalog_seen[k] == code) {
         return;
     }
@@ -87,7 +87,7 @@ int benchmarkSlot(u32 k, const char** id, u32* engine, void* (**factory)(u32))
         *id = s.id;
     }
     if (engine) {
-        *engine = s.engine;
+        *engine = s.number;
     }
     if (factory) {
         *factory = kFactories[k];
@@ -132,7 +132,7 @@ int sdkLoaderCatalog(const void* name, u32 id)
     for (u32 k = 0; k < slot_count; ++k) {
         if (static_cast<int>(slots[k].registered) >= 1 &&
             sdk_name_matches(&slots[k].record, name)) {
-            const bool admitted = id == slots[k].engine && readyOf(k) == 1;
+            const bool admitted = id == slots[k].number && readyOf(k) == 1;
             noteCatalog(k, id, admitted);
             return admitted ? 1 : -1;
         }
@@ -273,7 +273,7 @@ void sdkLoaderProject(void* project)
         project_uses[w] = 0;
     }
     for (u32 k = 0; k < slot_count; ++k) {
-        if (uses(static_cast<const unsigned char*>(project), slots[k].engine)) {
+        if (uses(static_cast<const unsigned char*>(project), slots[k].number)) {
             project_uses[k / 32] |= 1u << k % 32, ++count;
         }
     }
@@ -359,7 +359,7 @@ static bool l2Watch()
         if (!s.active || s.l2Added != ll::kAdded) {
             continue;
         }
-        const u32 where = sdkL2Where(s.engine, 0) + 1; // 0: not checked yet
+        const u32 where = sdkL2Where(s.number, 0) + 1; // 0: not checked yet
         changed = changed || (where == l2_seen[k] && where != l2_logged[k]);
         l2_seen[k] = where;
     }

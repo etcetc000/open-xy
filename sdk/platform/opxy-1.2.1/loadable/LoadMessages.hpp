@@ -102,7 +102,7 @@ u32 verdict(u32 k, u32 count)
     }
     const unsigned char* g = received + static_cast<Address>(k * kResultBytes);
     const bool same =
-        !g[0] && g[1] == (s.engine & 255) && g[2] == (s.page & 255) && get32(g + 3) == s.crc;
+        !g[0] && g[1] == (s.number & 255) && g[2] == (s.page & 255) && get32(g + 3) == s.crc;
     if (g[0] == 24 || g[0] == 25) {
         return g[0]; // the GUI role skipped it, or has no modules (its crash)
     }
@@ -240,7 +240,7 @@ void sendResults()
         }
         const u32 crc = s.crc ^ (forced ? 1 : 0);
         g[0] = static_cast<unsigned char>(s.reason);
-        g[1] = static_cast<unsigned char>(s.engine);
+        g[1] = static_cast<unsigned char>(s.number);
         g[2] = static_cast<unsigned char>(s.page);
         for (u32 i = 0; i < 4; ++i) {
             g[3 + i] = static_cast<unsigned char>(crc >> (8 * i));
@@ -277,7 +277,7 @@ void status()
     for (u32 k = 0; k < slot_count; ++k) {
         u32 tracks = 0;
         for (u32 track = 0; track < 8; ++track) {
-            if (opxy::platform::track_engine(track) == slots[k].engine) {
+            if (opxy::platform::track_engine(track) == slots[k].number) {
                 tracks |= 1u << track;
             }
         }

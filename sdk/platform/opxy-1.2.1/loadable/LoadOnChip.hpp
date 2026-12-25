@@ -109,7 +109,7 @@ u32 l2Prepare(const unsigned char* d, u32 n, Slot& s, const Part& p)
             patch[patches + halves + k] = {get32(row), high ? there >> 16 : there & 0xffff};
         }
     }
-    *b = {s.engine,     0,     get32(d),  segments, segment, entries, entry,
+    *b = {s.number,     0,     get32(d),  segments, segment, entries, entry,
           totalPatches, patch, addresses, address};
     if (!ok) {
         giveLast(s);

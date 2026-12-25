@@ -19,6 +19,7 @@
 #include "../synth/TrackStage.hpp"
 #include "../track/TrackControl.hpp"
 #include "LoadBytes.hpp"
+#include "LoadContract.hpp"
 #include "LoadDescriptor.hpp"
 #include "LoadFile.hpp"
 #include "LoadLog.hpp"
@@ -378,7 +379,7 @@ void addControl(u32 k, const Placed& o)
     c.saved = saved;
     ControlMachine& m = runtime_control[sdk_control_machine_count];
     m = ControlMachine();
-    m.id = reinterpret_cast<const char*>(static_cast<Address>(s.engine));
+    m.id = reinterpret_cast<const char*>(static_cast<Address>(s.number));
     m.ready = kReady[k];
     m.reset = kControlResets[k];
     m.control = kControls[k];
@@ -433,7 +434,7 @@ void addRows(u32 k, const Placed& o, bool registered)
     if (!audio_role) {
         addControl(k, o);
     }
-    const char* engine = reinterpret_cast<const char*>(static_cast<Address>(s.engine));
+    const char* engine = reinterpret_cast<const char*>(static_cast<Address>(s.number));
     if (companion_count < runtime_rows) {
         CompanionMachine& m = runtime_companions[companion_count++];
         m.number = engine;
@@ -522,7 +523,7 @@ void registerSlot(u32 k)
     s.record.factory = reinterpret_cast<const char*>(kFactories[k]);
     s.record.parameter_name = reinterpret_cast<const char*>(kNames[k]);
     s.record.name = s.name;
-    s.record.id = reinterpret_cast<const char*>(static_cast<Address>(s.engine));
+    s.record.id = reinterpret_cast<const char*>(static_cast<Address>(s.number));
     s.record.page = reinterpret_cast<const char*>(static_cast<Address>(s.page));
     s.record.flag = 0;
     if (!reason) {
@@ -553,7 +554,9 @@ void registerSlot(u32 k)
         giveBack(s); // a prepared slot waits for the GUI role's results (decide)
     }
     addRows(k, o, result >= 1);
-    u32 at = put(put(put(put(0, "slot ", k), " "), s.id), " engine=", s.engine);
+    u32 at =
+        put(put(put(put(put(put(0, "slot ", k), " "), s.id), " "), contract::kPoolNames[s.pool]),
+            "=", s.number);
     at = put(at, " page=", s.page);
     if (!reason) {
         at = put(put(put(put(at, " ready ms=", ticks * 328 / 1000), " name="), s.name),
