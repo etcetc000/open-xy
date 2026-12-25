@@ -37,6 +37,8 @@
 #pragma GCC optimize ("no-inline-small-functions")
 #include "LoadContent.hpp"
 #include "LoadManifest.hpp"
+#include "LoadExtensions.hpp"
+#include "LoadSites.hpp"
 
 // This build's values (tooling/loadable/loader_source.py generate).
 #define OPXY_LOAD_SLOTS @SLOTS@
@@ -73,6 +75,12 @@
 #include "LoadStock.hpp"
 
 opxy::platform::loaded::Machine* opxy::platform::loaded::bySlot[OPXY_LOAD_SLOTS];
+
+namespace {
+// The base's changes to stock's code that an extension's file may switch on, from the firmware profile's
+// (tooling/loadable/loader_source.py site_table): the only addresses this writes stock's code at.
+@SITES@
+}
 
 #include "LoadBytes.hpp"
 #include "LoadSlots.hpp"

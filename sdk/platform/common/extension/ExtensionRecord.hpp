@@ -1,0 +1,59 @@
+/// @file
+
+// An extension's record: all the runtime needs from one extension, defined by its own
+// generated object (tooling/extensions.py generate_extension) as sdk_extension_<id>_record.
+// A build lists its extensions' records in extension_collection; an extension's .xymod file
+// has it as its part's entry (docs/loadable.md), so its layout is the same in every build.
+#pragma once
+#include <opxy/extension.hpp>
+
+namespace opxy {
+namespace platform {
+/// The kind code in a record, and in an extension's file, after the machines' (MachineRecord.hpp
+/// machine_kind).
+const u32 extension_kind = 5;
+/// The most extensions one start has, built in and loaded.
+const u32 extension_rows = 16;
+
+/// One extension's subscriptions and permissions. Claims and actions are bits in
+/// profiles/extensions.json registry order; a null pointer is a part the extension lacks.
+struct ExtensionRecord {
+    u32 kind;                              ///< extension_kind.
+    const char* id;                        ///< Its ID, distinct among a start's extensions.
+    u32 claims;                            ///< Keys and chords it alone holds.
+    u32 actions;                           ///< Operations it may ask for.
+    u32 editClaims;                        ///< Claims that let it edit notes, 0 for any it holds.
+    const extensions::Hooks* hooks;        ///< Event callbacks, never null.
+    const extensions::MotionHooks* motion; ///< Motion subscription, or null.
+    u32 sites; ///< Groups of the base's changes to stock's code its file switches on
+               ///< (tooling/extensions.py SITES).
+};
+} // namespace platform
+} // namespace opxy
+
+// The extension table (ExtensionRuntime.cpp): a row for each extension of the start, the
+// built-in ones first and active from the start. The startup loader gives its extensions the
+// rows after them. A held row has its claims but gets no events until it is active.
+extern "C" {
+/// @brief Count the rows the built-in extensions take.
+/// @return The first row the loader may give.
+opxy::u32 sdkExtensionsBuiltIn() __asm__("sdk_extensions_built_in");
+/// @brief Check a loaded extension's record and hold its row.
+/// @param row Its row.
+/// @param record Its record, which outlives the row.
+/// @param other Set to the ID of the extension it conflicts with, else null.
+/// @return Whether the row is held.
+bool sdkExtensionsHold(opxy::u32 row, const opxy::platform::ExtensionRecord* record,
+                       const char** other) __asm__("sdk_extensions_hold");
+/// @brief Start a held row's events.
+/// @param row The row.
+void sdkExtensionsActivate(opxy::u32 row) __asm__("sdk_extensions_activate");
+/// @brief Give a held row back, with its claims.
+/// @param row The row.
+/// @return False, with nothing changed, for a row whose callbacks run.
+bool sdkExtensionsRelease(opxy::u32 row) __asm__("sdk_extensions_release");
+/// @brief Name the extension whose callback runs, which a crash in stock's code is then put down
+/// to.
+/// @return Its record, or null between callbacks.
+const opxy::platform::ExtensionRecord* sdkExtensionsRunning() __asm__("sdk_extensions_running");
+}

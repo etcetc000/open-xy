@@ -494,7 +494,7 @@ const unsigned char* sdkLoaderDirNext(void* dir)
             const u32 k = root.next++;
             if (virtualPresets(k)) {
                 u32 n = 0;
-                while (n < 16 && slots[k].id[n]) {
+                while (n < contract::kIdBytes && slots[k].id[n]) {
                     ++n;
                 }
                 return entryOf(4, slots[k].id, n);

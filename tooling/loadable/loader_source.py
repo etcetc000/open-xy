@@ -1,13 +1,16 @@
 """Open-XY loadable / loader_source: the loader's source with a build's values, and its records."""
+import json
 from pathlib import Path
+import struct
 
 from ..adapters import expand
+from ..contract import ID
 from ..formats import require
 from .budgets import ARTWORK_ROOM, FULL_BUDGET, GUI_BUDGET, HEAP_BUDGET, MACHINE_BYTES, built_in_gui_bytes
 from .eligible import loaded
 from .xymod import (
-    ABI_MAJOR, ABI_MINOR, CAPABILITIES, DEFAULT_ROOT, DISPLAY_REASONS, EXPORTS, EXPORT_NAMES, EXPORT_SYMBOLS, ID,
-    IMPORT, KINDS, MESSAGES, OS, SERVICE, SLOTS, WHY, head_kinds
+    ABI_MAJOR, ABI_MINOR, CAPABILITIES, DEFAULT_ROOT, DISPLAY_REASONS, EXPORTS, EXPORT_NAMES, EXPORT_SYMBOLS, IMPORT,
+    KINDS, MESSAGES, OS, ROOT, SERVICE, SLOTS, WHY, head_kinds
 )
 
 TEMPLATE = 'loadable/loadable.cpp.in'
@@ -155,6 +158,41 @@ def records_assembly(machines, *, services=(), l2=False, rules=None, fixed=None,
     return '\n'.join(lines)
 
 
+def site_table(profile):
+    """The loader's table of the changes to stock's code a file may switch on (loadable/LoadSites.hpp Site): the
+    profile's edits of each capability in extensions.SITES. kSitesPlaced: the groups of fixed bytes, which are on
+    from when a file is placed; the others call the base's code."""
+    from ..extensions import SITES
+    edits = [(1 << SITES.index(p['service']), p) for p in profile['patches'] if p.get('service') in SITES]
+    halves = lambda text: ', '.join('0x%04x' % h for h in struct.unpack(f'<{len(text) // 4}H', bytes.fromhex(text)))
+    lines, rows, placed = [], [], 0
+    for i, (group, p) in enumerate(edits):
+        address = p['address'][2:]
+        require(p['length'] in (4, 8) and len(p['before']) == 2 * p['length'] and int(address, 16) % 2 == 0 and
+                (p['kind'] == 'limit' and not set(p) & {'choices', 'setting'} or
+                 p['kind'] == 'hook' and p.get('call') and p['length'] == 4), f'A file cannot switch on the edit at {address}')
+        lines.append(f'OPXY_STOCK_AT(kSite{i}, {address});')
+        if p['kind'] == 'hook':
+            lines.append(f'extern const unsigned char site_hook{i}[] __asm__("{p["symbol"]}");')
+        else:
+            placed |= group
+        ours, hook = ('', f'site_hook{i}') if p['kind'] == 'hook' else (halves(p['after']), 'nullptr')
+        rows.append(f'    {{kSite{i}.pointer(), {group}, {p["length"] // 2}, {{{halves(p["before"])}}}, {{{ours}}}, {hook}}},')
+    return '\n'.join([*lines, 'const contract::Site sites[] = {', *rows, '};', f'const u32 kSitesPlaced = {placed};'])
+
+
+def check_hot_code(plan, profile):
+    """Refuse a hot-code plan with a region that holds one of site_table's instructions: the copy that runs from L1
+    would keep stock's, so a file that switches the change on would do nothing. Both at stock's addresses."""
+    from ..extensions import SITES
+    for p in profile['patches']:
+        at = int(p['address'], 16)
+        if p.get('service') in SITES:
+            require(not any(int(r['entry'], 16) < at + p['length'] and at < int(r['end'], 16) for r in plan['regions']),
+                    f'The hot-code plan copies {at:#x}, which the startup loader changes for {p["service"]}: '
+                    'leave its region out of the plan')
+
+
 def generate(directory, machines=(), root=DEFAULT_ROOT, preload=False, disagree=None, l2=False, services=(),
              heap_budget=None):
     """loadable.cpp: the shared startup loader runtime (index, slots, loader, generic page and
@@ -184,6 +222,7 @@ def generate(directory, machines=(), root=DEFAULT_ROOT, preload=False, disagree=
                   PLAYER_COUNT=len(pools['player']), PLAYER_REFS=', '.join(f'{{&f<{k}>}}' for k in range(len(pools['player']))),
                   SLOT_REFS=', '.join(f'&f<{k}>' for k in range(SLOTS)),
                   PRELOAD='true' if preload else 'false', DISAGREE=disagree or '',
+                  SITES=site_table(json.loads((ROOT / 'profiles/opxy-1.2.1.json').read_text(encoding='utf-8'))),
                   ASSET=GENERIC_ASSET, GENERIC_PAGE=', '.join(map(str, generic_page())),
                   MESSAGES=', '.join('"' + MESSAGES.get(r, 'did not load') + '"' for r in range(32)),
                   WHY=', '.join('"' + WHY.get(r, 'refused') + '"' for r in range(32)),

@@ -17,10 +17,12 @@ from .xymod import (
 def needs(m, part):
     """The capabilities a machine's file needs (NEED): request memory, and the base services
     it uses (native.service_users: track control, aux tracks, the Shift row's drums and locks)."""
-    from ..native import active_services, config, service_users
+    from ..native import Collection, active_services, config, service_users
     purposes = {p for p, _n, _a in part['requests']}
     memory = [name for name, purpose in (('memory.voices', VOICES), ('memory.shared', SHARED)) if purpose in purposes]
-    services = active_services(config(), service_users([m]))
+    services = active_services(config(), service_users(Collection([], [m]) if m.kind == 'extension' else [m]))
+    if m.kind == 'extension' and m.capabilities:  # switched on by the loader, not linked with the file
+        services = services - set(m.capabilities) | {'extensions', 'site_switch'}
     return memory + [SERVICE + s for s in sorted(services)]
 
 
@@ -166,11 +168,15 @@ def pack_machine(m, part, gui=None, l2=None, voice=None, memory=None, metadata=N
 def pack_mach(m, part, l2=None, memory=None, metadata=None):
     """The package of a whole machine from its linked part (link_body) and, when
     given, its on-chip-loader blob (CONT added by the package). A machine without an init preset states
-    its catalog defaults in the manifest."""
+    its catalog defaults in the manifest; an extension, which has no values, its title where that is too long for a name."""
     from ..adapters import catalog_defaults
     from ..roles import preset_kind
+    if m.kind == 'extension':
+        more = {} if m.title == m.native_name else {'title': m.title}
+    else:
+        more = {} if preset_kind(m) else {'default_params': catalog_defaults(m.definition)}
     head = manifest(m.id, m.native_name, m.kind, needs=needs(m, part), own_page=m.display != 'stock', memory=memory,
-                    **package_metadata(m, metadata), **({} if preset_kind(m) else {'default_params': catalog_defaults(m.definition)}))
+                    **package_metadata(m, metadata), **more)
     return pack(head, [(b'MACH', encode_part(part)), *([(b'L2PL', l2)] if l2 else [])])
 
 

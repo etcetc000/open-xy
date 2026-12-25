@@ -7,6 +7,8 @@ Loads machine files at startup and registers them alongside built-in machines.
 - `LoadManifest.hpp` checks compatibility and required services.
 - `LoadContent.hpp` reads embedded files from memory or storage.
 - `LoadedVoices.hpp` connects the shared synth voice pool to engine callbacks.
+- `LoadExtensions.hpp` runs the extensions that come from files.
+- `LoadSites.hpp` switches the base's own changes to stock's code on for them.
 
 `loadable.cpp.in` is the loader itself, one compile unit. It has a build's values and includes the rest, in this order:
 
@@ -16,7 +18,7 @@ Loads machine files at startup and registers them alongside built-in machines.
 - `LoadSlots.hpp` has the limits and the slots, a row for each mod.
 - `LoadStandIns.hpp` is what stock holds for a slot that isn't running.
 - `LoadLog.hpp` keeps the log and a load's times.
-- `LoadHeap.hpp`: the slots' memory from stock's application heap, given back with all that points into it.
+- `LoadHeap.hpp` takes a slot's memory from stock's heap and gives it back.
 - `LoadCrash.hpp` records a crash and skips the mod it blames.
 - `LoadPlan.hpp` reads the contract's files into a start's plan.
 - `LoadPart.hpp` has the package format's constants and places one part.

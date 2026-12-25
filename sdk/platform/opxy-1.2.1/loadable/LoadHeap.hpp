@@ -1,11 +1,14 @@
 /// @file
-/// @brief The slots' memory from stock's application heap, given back with all that points into it.
+/// @brief The slots' memory from stock's application heap, given back with all that points into it,
+/// and the changes to stock's code that come and go with an extension.
 #pragma once
 
 #include "../runtime/CodeCache.hpp"
 #include "../runtime/SharedPool.hpp"
 #include "LoadBytes.hpp"
+#include "LoadExtensions.hpp"
 #include "LoadLog.hpp"
+#include "LoadSites.hpp"
 #include "LoadSlots.hpp"
 #include "LoadStock.hpp"
 
@@ -135,15 +138,49 @@ void giveLast(Slot& s)
                  " at=", static_cast<u32>(reinterpret_cast<Address>(s.blocks[s.taken]))),
              " bytes=", s.blockBytes[s.taken]));
 }
+
+/// The sites in stock's code this processor has switched on, a bit each in the order of `sites`.
+u32 sites_written;
+/// On, what the extensions this processor holds ask for; off, whatever else was switched on. Long
+/// samples from the moment the file is placed, before stock reads the first project; the Brain only
+/// while the extension runs, on the GUI processor, whose main loop alone plays the aux tracks.
+/// Rewriting stock's code while it runs is safe here: a processor has one core and its own copy of
+/// the code, and nothing of it runs while interrupts are masked. A site is one whole instruction
+/// (tests/test_loadable_sites.py), so an interrupted thread is before it or past it, never inside,
+/// and fetches it afresh once it is published.
+void switchSites()
+{
+    u32 wanted = 0;
+    for (u32 k = 0; k < slot_count; ++k) {
+        if (const auto* const e = slots[k].extension) {
+            wanted |= e->sites & (slots[k].running && !audio_role ? ~0u : kSitesPlaced);
+        }
+    }
+    const opxy::platform::InterruptsMasked masked;
+    contract::sitesSet(sites, sizeof sites / sizeof *sites, wanted, sites_written,
+                       [](const unsigned char* at, u32 bytes) {
+                           const u32 first = static_cast<u32>(reinterpret_cast<Address>(at));
+                           opxy::platform::publishCode(first, first + bytes);
+                       });
+}
 /// Take a slot's rows out of the shared tables (LoadRows.hpp).
 /// @param s The slot.
 void hideRows(Slot& s);
-/// Give back everything a slot took: its rows and every heap block. Nothing may run its part any
-/// more.
+/// Give back everything a slot took: its rows, its extension's row and changed sites, and every
+/// heap block. Nothing may run its part any more: an extension whose callbacks run keeps
+/// everything.
 /// @param s The slot.
 void giveBack(Slot& s)
 {
+    if (s.extension && !sdkExtensionsRelease(s.number)) {
+        return;
+    }
     hideRows(s);
+    const bool switched = s.extension && s.extension->sites;
+    s.extension = nullptr;
+    if (switched) {
+        switchSites();
+    }
     loaded::bySlot[&s - slots] = nullptr;
     s.machine = nullptr;
     s.made = nullptr;

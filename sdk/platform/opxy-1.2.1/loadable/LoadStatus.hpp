@@ -45,7 +45,7 @@ void statusRow(contract::Out& w, const char* id, u32 reason, bool accelerated, c
 {
     w << "  \"" << id << "\": {\"state\": \"" << stateOf(reason, accelerated)
       << "\", \"reason\": " << reason << ", \"why\": \"" << (reason ? kWhy[reason & 31] : "");
-    if ((reason == 21 || reason == 27) && need[0]) {
+    if ((reason == 21 || reason == 27 || reason == contract::kConflict) && need[0]) {
         w << ":";
         for (u32 i = 0; i < 31 && need[i]; ++i) {
             const char c[2] = {need[i] == '"' || need[i] == '\\' ? '?' : need[i], 0};
@@ -58,7 +58,7 @@ void statusRow(contract::Out& w, const char* id, u32 reason, bool accelerated, c
 /// written.
 void writeStatus()
 {
-    const u32 room = 4096 + 256 * (slot_count + left_count) + 24 * installed_count;
+    const u32 room = 4096 + 256 * (slot_count + left_count) + 28 * installed_count;
     char* const json = static_cast<char*>(heapTake(room));
     if (!json) {
         return;
@@ -93,7 +93,7 @@ void writeStatus()
             w << ", \"over\": \"" << kHeapNames[budget_over] << "\"";
         }
         if (!audio_role) {
-            const char* display = s.reason                             ? "none"
+            const char* display = s.reason || s.extension              ? "none"
                                   : s.made && !s.made->register_screen ? "stock"
                                   : s.made || displays[k].record       ? "part"
                                                                        : "generic";

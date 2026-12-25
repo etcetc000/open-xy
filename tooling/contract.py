@@ -30,15 +30,16 @@ VERSION = 1  # every file's schema_version this loader writes; it reads 1 (there
 CONTRACT = 1  # the contract version the base reports in its status
 JSON_BYTES = 32768  # the most of a settings, next-start or state file the loader reads
 TOKENS = 2048  # the most JSON values (keys included) one such file may hold
-ID = re.compile(r'[a-z][a-z0-9_]{0,14}')
-SALVAGED = re.compile(rb'"([a-z][a-z0-9_]{0,14})"\s*:\s*(\{[^{}]*\})')
+ID = re.compile(r'[a-z][a-z0-9_]{0,18}')  # a machine's is at most 15 characters (tooling/definitions.py)
+SALVAGED = re.compile(rb'"([a-z][a-z0-9_]{0,18})"\s*:\s*(\{[^{}]*\})')
 MAX_HELD = 256  # numbers state.json may hold, held mods
 MAX_ENABLED = 256
 MAX_SKIPPED = 32
 # The pools a mod's number can come from, as state.json names it. Stock reads a send track's effect number as
 # its engine, so an engine and an effect never share a number; players are numbered apart. PAGE is every mod's
 # page, whichever pool its number is from.
-ENGINE, EFFECT, PLAYER, PAGE = 'engine', 'effect', 'player', 'page'
+# An EXTENSION takes no number: its slot has its row in the device's extension table instead.
+ENGINE, EFFECT, PLAYER, PAGE, EXTENSION = 'engine', 'effect', 'player', 'page', 'extension'
 NUMBER_POOLS = (ENGINE, EFFECT, PLAYER)
 
 
@@ -237,8 +238,11 @@ def assign(ids, held, pools, taken, kinds=None):
     held numbers are never given; an id for which a pool has no free number keeps its old number
     (or gets none). `pools`, `taken`: as contract.pools gives them. `kinds`: {id: the pool its
     installed package's number is from}; an id not in it keeps its pool, and a new one takes an
-    engine number."""
+    engine number. An extension takes none, and gives back what its id holds: None in the result."""
     kinds = kinds or {}
+    dropped = {id: None for id in held if kinds.get(id) == EXTENSION}
+    held = {id: n for id, n in held.items() if id not in dropped}
+    ids = [id for id in ids if kinds.get(id) != EXTENSION]
     used = set().union(*(Numbers(*n).slots() for n in held.values()))
 
     def free(id, pool):
@@ -247,7 +251,7 @@ def assign(ids, held, pools, taken, kinds=None):
         return next((n for n in pools[pool][start:] + pools[pool][:start]
                      if n not in taken[pool] and (space, n) not in used), None)
 
-    given = {}
+    given = dict(dropped)
     for id in sorted(held, key=lambda i: i.encode('ascii')):
         old = now = Numbers(*held[id])
         pool = kinds.get(id, old.pool)
@@ -321,11 +325,11 @@ def merge_settings(settings_data, enable):
     return result
 
 
-def plan(enabled, held, skipped, how, crcs, no_modules, slots=144):
+def plan(enabled, held, skipped, how, crcs, no_modules, slots=144, extensions=()):
     """The start the loader makes, as [(id, number, page, outcome)] in slot order: the
-    enabled mods (bytewise), then the held mods that are not enabled. Outcome: 'load', 'off'
-    (not enabled: registered silent with its numbers), 'skipped' (state.json skips this
-    package: crcs[id] is the CRC it was skipped at), 'no-modules', 'damaged' (state.json is, and `held`
+    enabled mods (bytewise; of these, the `extensions` hold no number and have 0 for each), then the held mods that
+    are not enabled. Outcome: 'load', 'off' (not enabled: registered silent with its numbers), 'skipped' (state.json
+    skips this package: crcs[id] is the CRC it was skipped at), 'no-modules', 'damaged' (state.json is, and `held`
     what salvage read of it: registered silent with its numbers), or 'no-number'
     (state damaged, too-new or full). `crcs`: each installed package's CRC, None when none
     is installed. New numbers come from assign (state OK or MISSING). `slots`: the most a
@@ -334,12 +338,14 @@ def plan(enabled, held, skipped, how, crcs, no_modules, slots=144):
     for id in enabled:
         if id in held:
             number, page = held[id][:2]
+        elif id in extensions:
+            number = page = 0
         else:
             out.append((id, 0, 0, 'no-number'))
             continue
         if no_modules:
             outcome = 'no-modules'
-        elif how == INVALID:
+        elif how == INVALID and id in held:
             outcome = 'damaged'
         elif id in skipped and crcs.get(id) == skipped[id][0]:
             outcome = 'skipped'

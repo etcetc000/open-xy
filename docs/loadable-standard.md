@@ -107,6 +107,10 @@ processor; both depend on the base's memory layout, [budgets](loadable.md#heap-b
 and each module's `counted` and `counted_gui` bytes: the audio memory and the page its manifest
 declares (`memory.audio`, `memory.gui`). Modules load in slot order until the next would cross either budget; it and
 every later module are refused with reason 28 (`heap-budget`), and `over` names the heap (`audio` or `gui`).
+An extension whose claim or exclusive action an earlier one has is refused with
+reason 29, and `why` is `conflict:<id>` with that one's ID. One whose capability
+would change stock code that is not what the base expects is refused with reason
+30 (`stock-code-differs`).
 A module can load in RAM when L2 placement is unavailable. See the
 [loader reasons](loadable.md#display-and-track-control).
 
@@ -139,7 +143,7 @@ package and carry the checksum at the same offset across format versions.
 | 18 | `u16` | Flags (`1` indicates a GUI part) |
 | 20 | `u32` | Manifest offset |
 | 24 | `u32` | Manifest size |
-| 28 | `u32` | Kind, as the manifest names it: `0` synth, `1` drum, `2` sample engine, `3` effect, `4` player, `16` a whole synth |
+| 28 | `u32` | Kind, as the manifest names it: `0` synth, `1` drum, `2` sample engine, `3` effect, `4` player, `5` extension, `16` a whole synth |
 
 The header is followed by a 16-byte row per section. Each row gives the
 four-character tag, offset, size and a version-and-flags word. Bits 0–7 give
@@ -147,7 +151,7 @@ the minor version and bits 8–15 the major. Bit 16 marks a required section,
 bit 17 an audio section and bit 18 a GUI section. A reader refuses an unknown
 required tag or required major version and skips unknown optional sections.
 A synth's mandatory sections are `DESC`, `REQS` and `AUDP`; any other kind's, and a whole
-synth's, is `MACH` ([a machine's part](loadable.md#a-machines-part)). `GUIP`, `L2PL`, `SUMS`, `CONT` and
+synth's, is `MACH` ([a machine's part](loadable.md#a-machines-part), [an extension's](loadable.md#extensions)). `GUIP`, `L2PL`, `SUMS`, `CONT` and
 `SRCD` are optional. `L2PL` 1.1 encodes veneers targeting base exports by export
 ordinal so the runtime patches them to the running base's export table (falling
 back to RAM if an ordinal is out of range or the record is malformed). The GUI
@@ -164,8 +168,11 @@ carries at most 16,384 fix-ups, with every target bounded by its section.
 The manifest is UTF-8 JSON of schema `open-xy.module`, version `1`. It includes
 `id`, `name`, `kind`, `version`, `sdk`, `device`, `os` and `imports`, plus
 `needs`, `memory`, `content` and authoring metadata. The runtime reads synth
-packages targeting `op-xy` and stock `1.2.1`. `name` is 1–15 printable ASCII
-characters without quotes or backslashes. `needs` lists up to 32 capabilities,
+packages targeting `op-xy` and stock `1.2.1`. `id` is a lowercase letter, then letters,
+digits or `_`: at most 15 characters for a machine and 19 for an extension. `name` is 1–15 printable ASCII
+characters without quotes or backslashes. A mod whose own name is longer, as an
+extension's may be, has its ID there and that name in `title`, which the builder
+shows and the runtime does not read. `needs` lists up to 32 capabilities,
 such as `service.control`, `memory.shared`, or `content.artwork`, `content.presets` and
 `content.catalog` when the base serves `CONT` directly from the package. The memory record describes
 per-processor costs including temporary space. Heap allocation determines
@@ -173,7 +180,7 @@ whether a module fits at startup.
 
 The format version describes how to parse the file. The `sdk` field records
 source tooling information. `imports` describes the binary interface the file
-calls. The base exports `{"open-xy":"0.4"}` and accepts an exact match. A package of
+calls. The base exports `{"open-xy":"0.5"}` and accepts an exact match. A package of
 another version is refused as `for another Open-XY`; build
 it again for this one. A
 change to an export, a callback signature or a passed layout bumps `0.x`.

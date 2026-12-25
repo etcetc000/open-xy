@@ -110,7 +110,7 @@ struct Placed {
     /// @var name
     /// The mod's name, which ends in a NUL.
     /// @var need
-    /// The missing need or import that a refusal names.
+    /// The missing need or import, or the conflicting mod, that a refusal names.
     /// @var labels
     /// Each parameter's label, which ends in a NUL.
     char name[16]{}, need[32]{}, labels[8][16]{};

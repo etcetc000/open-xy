@@ -2,7 +2,7 @@
   "comment": "The runtime's export table (docs/loadable-standard.md, section 3): a part imports these by ordinal (the list index). A stock_<address> is the OS's own routine or data at that address of the standard memory layout, which each base binds for its own layout. The interface is versioned with no compatibility promise until 1.0: any change to an export, a callback signature or a layout the runtime passes bumps the 0.x number, and a runtime loads only a file of exactly its version.",
   "abi": [
     0,
-    4
+    5
   ],
   "layouts": {
     "0.1": {
@@ -20,6 +20,10 @@
     "0.4": {
       "drawing_abi": 7,
       "sha256": "3dcc9ae15fbfbc0b2fcb0ff44eee0e3665396fafc33cb27dde91aef5e59b7eef"
+    },
+    "0.5": {
+      "drawing_abi": 7,
+      "sha256": "8f408ff505d9cd899c4ec01be71c78c39e000c041c09ac8f160b48f195d090a7"
     }
   },
   "defined_by": {

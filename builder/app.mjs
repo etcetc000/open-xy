@@ -487,8 +487,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       ' · ', link(core.sourceName(source), source.repository),
       ' · ', link('Source at ' + source.tag, core.sourceUrl(source))];
   }
-  const KIND_TITLES = {synth: 'Synthesizer', effect: 'Send effect', drum: 'Synthesis drum kit', sample: 'Sample engine', player: 'Note player', controller: 'Controller · Aux 12 (CV)'};
-  const KIND_NAMES = {synth: 'Synth', effect: 'Effect', drum: 'Drum kit', sample: 'Sample', player: 'Player', controller: 'Aux controller'};
+  const KIND_TITLES = {synth: 'Synthesizer', effect: 'Send effect', drum: 'Synthesis drum kit', sample: 'Sample engine', player: 'Note player', controller: 'Controller · Aux 12 (CV)', extension: 'Extension'};
+  const KIND_NAMES = {synth: 'Synth', effect: 'Effect', drum: 'Drum kit', sample: 'Sample', player: 'Player', controller: 'Aux controller', extension: 'Extension'};
   function describeMachine(target, m) {
     const part = name => target.querySelector('.' + name);
     // A builder title (SDK 1.32) names the machine here; the OP–XY shows its name.

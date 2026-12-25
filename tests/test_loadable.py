@@ -142,7 +142,7 @@ class File(unittest.TestCase):
         cases = {
             2: good[:20], 3: good[:-4], 4: bytes(bad_crc), 5: synthetic_file(standard=5),
             6: synthetic_file(**version(xymod.ABI_MAJOR + 1, 0)), 7: synthetic_file(**version(xymod.ABI_MAJOR, xymod.ABI_MINOR + 1)),
-            8: synthetic_file(device='op-z'), 9: synthetic_file(os=['1.2.5']), 10: synthetic_file(kind='extension'),
+            8: synthetic_file(device='op-z'), 9: synthetic_file(os=['1.2.5']), 10: synthetic_file(kind='controller'),
             11: synthetic_file(id='karplus'), 12: synthetic_file(drop=(b'REQS',)),
             13: synthetic_file(synthetic_part() | dict(align=16)),
             14: synthetic_file(synthetic_part([(22, xymod.WORD, xymod.BASE_PART, 0, 0)])),
@@ -485,6 +485,9 @@ class Contract(unittest.TestCase):
         self.assertIn(b'"fxa": {"effect": ', state)
         self.assertIn(b'"ena": {"engine": ', state)
         self.assertEqual(C.state(state)[0], given)
+        # An extension takes no number, and gives back one its ID holds from a machine it replaces.
+        self.assertEqual(C.assign(['ena', 'xta'], {'xta': (90, 90)}, *self.POOLS, {**kinds, 'xta': 'extension'}),
+                         {'ena': given['ena'], 'xta': None})
         # Held numbers stay, unless the installed package is of a kind numbered from another pool.
         self.assertEqual(C.assign([], given, *self.POOLS, kinds), {})
         moved = C.assign([], given, *self.POOLS, {**kinds, 'fxa': 'engine'})
@@ -503,6 +506,8 @@ class Contract(unittest.TestCase):
         held = {'a': (90, 90), 'b': (91, 91), 'off': (92, 92)}
         slots, left = C.plan(['a', 'b', 'c'], held, {'b': (7, 'crashed')}, C.OK, {'b': 7}, False)
         self.assertEqual(slots, [('a', 90, 90, 'load'), ('b', 91, 91, 'skipped'), ('off', 92, 92, 'off')])
+        self.assertEqual(C.plan(['a', 'aa'], {'a': (90, 90)}, {}, C.OK, {}, False, extensions=['aa']),
+                         ([('a', 90, 90, 'load'), ('aa', 0, 0, 'load')], []))
         self.assertEqual(left, [('c', 0, 0, 'no-number')])
         self.assertEqual(C.plan(['b'], held, {'b': (7, 'crashed')}, C.OK, {'b': 8}, False)[0][0][3], 'load')  # changed
         self.assertEqual(C.plan(['a'], held, {}, C.OK, {}, True)[0][0][3], 'no-modules')
@@ -1026,13 +1031,13 @@ u32 read(const char* path, unsigned char* text, u32 room) {
 }
 
 u32 packageCrc(const char* id, void*) {
-    static const char crashy[16] = "crashy";
+    static const char crashy[kIdBytes] = "crashy";
     return compare(id, crashy) ? ~0u : 0x9f3a12bcu;
 }
 
 // The installed packages' kinds, by the first letters of their ids.
 const Kind* packageKind(const char* id, void*) {
-    static const Kind kinds[] = {{0, "en", Engines}, {3, "fx", Effects}, {4, "np", Players}};
+    static const Kind kinds[] = {{0, "en", Engines}, {3, "fx", Effects}, {4, "np", Players}, {5, "xt", Extensions}};
     for (const Kind& kind : kinds)
         if (!std::strncmp(id, kind.name, 2)) return &kind;
     return nullptr;
@@ -1122,7 +1127,7 @@ int main(int argc, char** argv) {
         if (start.held[i].moved) std::printf("moved %s\n", start.held[i].id);
 
     static Planned slots[144];
-    const u32 count = plan(start, slots, 144, packageCrc, nullptr);
+    const u32 count = plan(start, slots, 144, packageCrc, packageKind, nullptr);
     for (u32 i = 0; i < count; ++i) {
         const Planned& slot = slots[i];
         std::printf("slot %s %u %u %u %s\n", slot.id, slot.number, slot.page, slot.outcome, slot.kind ? slot.kind->name : "none");
@@ -1173,6 +1178,8 @@ class RuntimeContractTests(unittest.TestCase):
         many = document('settings', modules={f'm{i:03d}': {'enabled': True} for i in range(100)})
         too_many = document('settings', modules={f'm{i:03d}': {'enabled': True} for i in range(150)})
         kinds = document('settings', modules={id: {'enabled': True} for id in ('fxa', 'fxb', 'npa', 'npb', 'ena', 'zeta')})
+        extensions = document('settings', modules={id: {'enabled': id != 'xtc'} for id in ('xta', 'xtb', 'xtc', 'ena', 'zeta',
+                                                                                    'xt' + 'x' * 17, 'xt' + 'x' * 18)})
         effects = document('settings', modules={f'fx{i}': {'enabled': True} for i in range(6)})
         kinds_held = C.write_state({'fxa': (8, 90, 'effect'), 'fxb': (35, 91, 'effect'), 'npa': (6, 92, 'player'),
                                     'npb': (8, 93, 'player'), 'ena': (90, 82)}, {})
@@ -1219,6 +1226,12 @@ class RuntimeContractTests(unittest.TestCase):
             'a player beside an engine of its number': (enabled, None, apart),
             'a number of two kinds': (enabled, None, two_kinds),
             'a number of no kind': (enabled, None, no_kind),
+            'extensions among the machines': (extensions, None, C.write_state({'zeta': (90, 90)}, {'xtb': (7, 'crashed')})),
+            'extensions with no state': (extensions, None, None),
+            'extensions with a damaged state': (extensions, None, b'{not json'),
+            'extensions this start without modules': (extensions, no_modules, None),
+            'an extension installed under a held id': (extensions, None, C.write_state(
+                {'xta': (90, 90), 'xtz': (91, 91)}, {})),
         }
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -1236,17 +1249,19 @@ class RuntimeContractTests(unittest.TestCase):
                     ids, _, settings_how = C.settings(settings)
                     no_mods, next_how = C.next_start(next_start)
                     numbers, skipped, state_how = C.state(state)
-                    kinds = {'fx': 'effect', 'np': 'player', 'en': 'engine'}
+                    kinds = {'fx': 'effect', 'np': 'player', 'en': 'engine', 'xt': 'extension'}
                     kinds = {id: kinds[id[:2]] for id in {*ids, *numbers} if id[:2] in kinds}
                     damaged = state_how == C.INVALID
                     if damaged:
                         taken = Contract.POOLS[1]
                         numbers = {id: n for id, n in C.salvage(state).items()
-                                   if n.number not in taken[n.pool] and n.page not in taken[C.PAGE]}
+                                   if n.number not in taken[n.pool] and n.page not in taken[C.PAGE] and kinds.get(id) != 'extension'}
                     assigned = C.assign(ids, numbers, *Contract.POOLS, kinds) if C.can_assign(state_how) else {}
-                    moved = [id for id in assigned if id in numbers]
+                    moved = [id for id in assigned if id in numbers and assigned[id] is not None]
                     numbers.update(assigned)
-                    slots, _ = C.plan(ids, numbers, skipped, state_how, {'crashy': 0x9F3A12BC}, no_mods)
+                    numbers = {id: held for id, held in numbers.items() if held is not None}
+                    slots, _ = C.plan(ids, numbers, skipped, state_how, {'crashy': 0x9F3A12BC}, no_mods,
+                                      extensions=[id for id, kind in kinds.items() if kind == 'extension'])
                     outcomes = {'load': 0, 'off': 22, 'skipped': 24, 'no-modules': 25, 'damaged': 26}
                     lines = [f'{settings_how} {next_how} {int(no_mods)} {state_how}']
                     lines += [f'enabled {id}' for id in ids] + ['salvaged'] * damaged + [f'given {len(assigned)}']
@@ -1293,7 +1308,7 @@ int main(int argc, char** argv) {{
 {self.pools_source(pools, taken)}
     assign(s, pools, no_package, nullptr);
     Planned slots[32];
-    const u32 count = plan(s, slots, 32, no_crc, nullptr);
+    const u32 count = plan(s, slots, 32, no_crc, no_package, nullptr);
     std::printf("%s %u %u\\n", kHows[s.state], s.given, count);
     for (u32 k = 0; k < count; ++k)
         std::printf("%s %u %u %u\\n", slots[k].id, slots[k].number, slots[k].page, slots[k].outcome);
@@ -1385,7 +1400,7 @@ int main(int argc, char** argv) {{
 {self.pools_source(pools, taken)}
     assign(s, pools, no_package, nullptr);
     Planned slots[32];
-    const u32 count = plan(s, slots, 32, no_crc, nullptr);
+    const u32 count = plan(s, slots, 32, no_crc, no_package, nullptr);
     std::printf("%s %u %u\\n", kHows[s.state], s.given, count);
     for (u32 k = 0; k < count; ++k)
         std::printf("%s %u %u %u\\n", slots[k].id, slots[k].number, slots[k].page, slots[k].outcome);
@@ -2148,6 +2163,8 @@ class RuntimeStartTests(unittest.TestCase):
             'crash mod=b crc=101 mods=2',  # its copy in on-chip memory
             'crash mod= crc=0 mods=2',  # another machine's copy there
             'crash mod= crc=0 mods=2',
+            'extension running: mod=b',
+            'extension running: mod=a',
             'one off: mods=1',
             'not agreed yet: mods=0',
             'saved 0: restored=0 held=0 missing=0 invalid=0',
@@ -2177,14 +2194,16 @@ class RuntimeControlOffTests(unittest.TestCase):
             root = Path(temp)
             (root / 'loaded_control.inc').write_text('\n'.join(parts), encoding='utf-8')
             program = host_writer(root, 'loaded_control_off.cpp')
-            refused, silent = (subprocess.run([str(program), case], capture_output=True, text=True, timeout=10)
-                               for case in ('refused', 'silent'))
+            refused, silent, extension = (subprocess.run([str(program), case], capture_output=True, text=True, timeout=10)
+                                          for case in ('refused', 'silent', 'extension'))
         # The audio processor refused the first synth: only the second one's byte ('b') is kept.
         self.assertEqual(refused.returncode, 0, refused.stdout)
         self.assertNotIn('"first"', refused.stdout)
         self.assertIn('"second": "Yg=="', refused.stdout)
         # No answer: both are off, and nothing is kept.
         self.assertEqual((silent.returncode, silent.stdout), (0, ''))
+        # An extension whose callbacks run keeps its row and memory; one only held gives both back.
+        self.assertEqual((extension.returncode, extension.stdout), (0, '01 10 '))
 
 
 class RuntimeL2PrepareTests(unittest.TestCase):

@@ -243,13 +243,10 @@ class Roles(unittest.TestCase):
                 extensions.extension_at(folder.declare(actions=['notify'], **choice))
             with self.assertRaisesRegex(ValueError, 'multiple owners'):
                 extensions.check_collection([other, replace(other, id='another')])
-            for features in (False, True):
-                table = extensions.generate_collection(self.root, [other], input_features=features).read_text()
-                self.assertIn('action_claims[] = {0x2u,', table)
-                capture = replace(other, id='capture', claims=('record_double_tap',), note_edit_claim=None)
-                extensions.check_collection([capture, other])
-                table = extensions.generate_collection(self.root, [capture, other], input_features=features).read_text()
-                self.assertIn('action_claims[] = {0x3u,', table)
+            # Each record names the claim that lets its extension edit notes, so two owners don't share theirs.
+            capture = replace(other, id='capture', claims=('record_double_tap',), note_edit_claim=None)
+            extensions.check_collection([capture, other])
+            self.assertEqual([extensions.record_masks(e)[0::2] for e in (capture, other)], [(1, 1), (2, 2)])
 
     @unittest.skipUnless(shutil.which(HOST[0]), 'Host compiler required')
     def test_kit_offset_is_per_machine(self):

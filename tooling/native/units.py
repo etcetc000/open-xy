@@ -18,7 +18,7 @@ from ..machines import site_features
 from ..pipeline import ROOT, config, execute, read
 from ..startup import generate as generate_startup
 from .settings import (
-    KERNEL_ASM, RUNTIME_ASM, RUNTIME_CXX, TEMPLATES, collection_inputs, extensions_of,
+    KERNEL_ASM, RUNTIME_ASM, RUNTIME_CXX, TEMPLATES, collection_inputs, extensions_of, loaded_modules,
     linked_extensions
 )
 
@@ -202,8 +202,8 @@ def is_loader_base(machines):
 
 
 def has_loader(machines):
-    """Whether this build includes the startup loader (a loader base, or any --loadable synth)."""
-    return is_loader_base(machines) or any(eligible.loaded(m) for m in machines)
+    """Whether this build includes the startup loader (a loader base, or anything --loadable)."""
+    return is_loader_base(machines) or bool(loaded_modules(machines))
 
 
 def built_in(machines):
@@ -554,8 +554,9 @@ UNIT_SERVICES.update(dict.fromkeys(('dsp_block', 'dsp_block_hooks', 'output_slac
 # A hardware-profiling build's late-block counter (LateBlocks.hpp): never a machine's or an extension's choice, so
 # no other build (a kit, the builder, sdk.py build --profiling off) links it or changes a byte for it.
 UNIT_SERVICES[LATE_BLOCKS] = LATE_BLOCKS
-# The aux_brain capability (docs/extensions.md#aux-brain): stock's Brain on the MIDI and CV aux tracks' notes.
-UNIT_SERVICES.update(dict.fromkeys(('aux_brain', 'aux_brain_hooks'), 'aux_brain'))
+# The aux_brain capability (docs/extensions.md#aux-brain): stock's Brain on the MIDI and CV aux tracks' notes. Also
+# in every build with the startup loader, which points stock's code at it for an extension's file that asks.
+UNIT_SERVICES.update(dict.fromkeys(('aux_brain', 'aux_brain_hooks'), 'site_switch'))
 # The dev_tools capability (docs/dev-tools.md): a developer's requests over USB MIDI. No other build links it.
 UNIT_SERVICES['dev_tools'] = 'dev_tools'
 # The device identity (SDK 1.30, DeviceIdentity.cpp): the GUI's read and send, the audio

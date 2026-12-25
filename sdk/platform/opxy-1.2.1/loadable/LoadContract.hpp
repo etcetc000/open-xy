@@ -5,6 +5,8 @@
 #include "LoadJson.hpp"
 
 namespace opxy::platform::contract {
+/// A mod ID with its NUL. A machine's has at most 15 characters, an extension's 19.
+inline constexpr u32 kIdBytes = 20;
 /// @var kJsonBytes
 /// The largest contract file read, in bytes; a longer one is Invalid.
 /// @var kMaxHeld
@@ -41,12 +43,13 @@ static bool modId(const Json& j, u32 t, char* id)
     u32 n = 0;
     for (u32 at = k.start; at < k.end;) {
         const u32 c = character(j.text, at, k.end);
-        if (n == 15 || !((c >= 'a' && c <= 'z') || (n && ((c >= '0' && c <= '9') || c == '_')))) {
+        if (n == kIdBytes - 1 ||
+            !((c >= 'a' && c <= 'z') || (n && ((c >= '0' && c <= '9') || c == '_')))) {
             return false;
         }
         id[n++] = static_cast<char>(c);
     }
-    while (n < 16) {
+    while (n < kIdBytes) {
         id[n++] = 0;
     }
     return true;
@@ -81,7 +84,7 @@ static How open(Json& j, const unsigned char* text, u32 bytes, Token* tokens, co
 /// @return -1, 0 or 1, as a comes before b, is the same or comes after.
 static int compare(const char* a, const char* b)
 { // bytewise, NUL-padded ids
-    for (u32 i = 0; i < 16; ++i) {
+    for (u32 i = 0; i < kIdBytes; ++i) {
         if (a[i] != b[i]) {
             return static_cast<unsigned char>(a[i]) < static_cast<unsigned char>(b[i]) ? -1 : 1;
         }
@@ -93,7 +96,7 @@ static int compare(const char* a, const char* b)
 /// @param from The ID.
 static void copyId(char* to, const char* from)
 {
-    for (u32 i = 0; i < 16; ++i) {
+    for (u32 i = 0; i < kIdBytes; ++i) {
         to[i] = from[i];
     }
 }
@@ -112,9 +115,12 @@ enum Pools : u32 {
     Pages,
     /// How many pools there are.
     Pools,
+    /// An extension takes no number, so state.json never has one: its slot has its row in the
+    /// extension table instead (LoadPlan.hpp readContract), under this name.
+    Extensions = Pools,
 };
-/// Each pool's key in state.json.
-inline constexpr const char* kPoolNames[Pools] = {"engine", "effect", "player", "page"};
+/// Each pool's key in state.json, and "extension" for the log and the status files.
+inline constexpr const char* kPoolNames[] = {"engine", "effect", "player", "page", "extension"};
 /// The numbers mods may get from one pool.
 struct Pool {
     /// The pool's numbers, 1-255, in the order they are tried.
@@ -143,8 +149,8 @@ struct Kind {
 inline constexpr u32 kSynth = 0, kWhole = 16;
 /// A mod and the numbers it holds from one start to the next, as state.json keeps them.
 struct Held {
-    /// Its ID, padded with NULs.
-    char id[16];
+    /// Its ID.
+    char id[kIdBytes];
     /// @var Held::number
     /// Its engine, effect or player number, 1-255.
     /// @var Held::page
@@ -168,7 +174,7 @@ static bool sameSpace(u32 a, u32 b)
 /// A package a start leaves out because a crash was blamed on it.
 struct Skip {
     /// The mod's ID.
-    char id[16];
+    char id[kIdBytes];
     /// The package's CRC-32: a changed package isn't skipped.
     u32 crc;
     /// Why, NUL-padded: at most 23 of a-z, 0-9 and '-'.
@@ -178,7 +184,7 @@ struct Skip {
 /// one-shot request, and how each file read.
 struct Start {
     /// The enabled mods' IDs.
-    char enabled[kMaxIds][16];
+    char enabled[kMaxIds][kIdBytes];
     /// How many there are.
     u32 enabledCount;
     /// The mods that hold numbers, enabled or not, in bytewise order: plan and writeState go by it,
@@ -227,7 +233,7 @@ template <class T> static void insertRecord(T* rows, u32& count, const T& row)
 /// @param ids The IDs, in order, with room for one more.
 /// @param count How many; one more afterwards.
 /// @param id The ID to insert.
-static void insertSorted(char (*ids)[16], u32& count, const char* id)
+static void insertSorted(char (*ids)[kIdBytes], u32& count, const char* id)
 {
     u32 k = count++;
     for (; k && compare(ids[k - 1], id) > 0; --k) {
@@ -259,7 +265,7 @@ static void readSettings(Start& o, const unsigned char* text, u32 bytes, Token* 
         return;
     }
     for (u32 t = modules + 1; t < j.tokens[modules].next; t = j.tokens[t + 1].next) {
-        char id[16];
+        char id[kIdBytes];
         const u32 on = member(j, t + 1, "enabled");
         if (!modId(j, t, id) || !on || j.tokens[on].type != True) {
             continue;
@@ -557,7 +563,7 @@ static const Held* heldOf(const Start& o, const char* id)
 static u32 fnv1a(const char* id)
 {
     u32 h = 0x811c9dc5u;
-    for (u32 i = 0; i < 16 && id[i]; ++i) {
+    for (u32 i = 0; i < kIdBytes && id[i]; ++i) {
         h = (h ^ static_cast<unsigned char>(id[i])) * 0x01000193u;
     }
     return h;
@@ -597,7 +603,8 @@ static u32 firstFree(const char* id, const Pool* pools, u32 which, const Start& 
 /// number or page that now collides with the base's occupied bitmasks (e.g. a built-in player,
 /// effect, or kit added to a new base), or whose number is from another pool than its installed
 /// package's kind takes, then assign numbers to enabled ids that hold none. `kindOf` gives an
-/// installed package's kind, or null.
+/// installed package's kind, or null. An extension takes no number, and gives back one its ID
+/// holds.
 /// @param o The start; its held numbers and `given` change.
 /// @param pools All pools, by Pools value.
 /// @param kindOf Called with an ID and `context`.
@@ -605,12 +612,18 @@ static u32 firstFree(const char* id, const Pool* pools, u32 which, const Start& 
 static void assign(Start& o, const Pool* pools,
                    const Kind* (*kindOf)(const char* id, void* context), void* context)
 {
-    o.given = o.moved = 0;
-    for (u32 k = 0; k < o.heldCount; ++k) { // also when none is renumbered: a slot's rows go by it
-        o.held[k].kind = kindOf(o.held[k].id, context);
+    u32 kept = 0;
+    for (u32 k = 0; k < o.heldCount;
+         ++k) { // the kind also when none is renumbered: a slot's rows go by it
+        o.held[kept] = o.held[k];
+        o.held[kept].kind = kindOf(o.held[k].id, context);
+        kept += !o.held[kept].kind || o.held[kept].kind->pool != Extensions;
     }
+    o.given = o.heldCount - kept;
+    o.moved = 0;
+    o.heldCount = kept;
     if (o.salvaged) { // a number the base has now is no mod's, and none is given
-        u32 kept = 0;
+        o.given = kept = 0;
         for (u32 k = 0; k < o.heldCount; ++k) {
             if (!bit(pools[o.held[k].pool].taken, o.held[k].number) &&
                 !bit(pools[Pages].taken, o.held[k].page)) {
@@ -654,6 +667,9 @@ static void assign(Start& o, const Pool* pools,
         }
         const Kind* const kind = kindOf(o.enabled[k], context);
         const u32 pool = kind ? kind->pool : static_cast<u32>(Engines);
+        if (pool == Extensions) {
+            continue;
+        }
         const u32 n = firstFree(o.enabled[k], pools, pool, o);
         const u32 p = firstFree(o.enabled[k], pools, Pages, o);
         if (!n || !p) {
@@ -665,10 +681,11 @@ static void assign(Start& o, const Pool* pools,
         ++o.given;
     }
 }
-/// The start's slots (contract.plan): the enabled mods with numbers, then the held mods not
-/// enabled, each bytewise, at most `slots`. Outcome: 0 load, 22 off (not enabled), 24
-/// skipped (its package's CRC is the one state.json skips; crcOf gives an installed one's,
-/// ~0u none), 25 no modules this start, 26 state.json is damaged and only its number could be read.
+/// The start's slots (contract.plan): the enabled mods with numbers and the enabled extensions,
+/// then the held mods not enabled, each bytewise, at most `slots`. Outcome: 0 load, 22 off (not
+/// enabled), 24 skipped (its package's CRC is the one state.json skips; crcOf gives an installed
+/// one's, ~0u none), 25 no modules this start, 26 state.json is damaged and
+/// only its number could be read.
 struct Planned : Held {
     /// 0 to load it, else the reason it stays off: 22, 24, 25 or 26.
     u32 outcome;
@@ -678,32 +695,48 @@ struct Planned : Held {
 /// @param out Receives the slots; room for `slots`.
 /// @param slots The most slots to make.
 /// @param crcOf Gives an installed package's CRC-32, ~0u when there is none.
-/// @param context Passed on to `crcOf`.
+/// @param kindOf Gives an installed package's kind, or null.
+/// @param context Passed on to both.
 /// @return How many slots there are.
 static u32 plan(const Start& o, Planned* out, u32 slots,
-                u32 (*crcOf)(const char* id, void* context), void* context)
+                u32 (*crcOf)(const char* id, void* context),
+                const Kind* (*kindOf)(const char* id, void* context), void* context)
 {
     u32 n = 0;
-    // Merge the two ordered lists twice. Enabled machines have first claim on slots.
-    for (u32 group = 0; group < 2 && n < slots; ++group) {
-        u32 e = 0;
-        for (u32 k = 0; k < o.heldCount && n < slots; ++k) {
-            const Held& h = o.held[k];
-            while (e < o.enabledCount && compare(o.enabled[e], h.id) < 0) {
-                ++e;
+    // Merge the two ordered lists twice. Enabled mods have first claim on slots.
+    u32 k = 0;
+    for (u32 e = 0; e < o.enabledCount && n < slots; ++e) {
+        const char* const id = o.enabled[e];
+        while (k < o.heldCount && compare(o.held[k].id, id) < 0) {
+            ++k;
+        }
+        Held h{};
+        if (k < o.heldCount && !compare(o.held[k].id, id)) {
+            h = o.held[k];
+        } else {
+            h.kind = kindOf(id, context);
+            if (!h.kind || h.kind->pool != Extensions) {
+                continue; // no number
             }
-            const bool enabled = e < o.enabledCount && !compare(o.enabled[e], h.id);
-            if (enabled != (group == 0)) {
-                continue;
+            copyId(h.id, id);
+            h.pool = Extensions;
+        }
+        u32 outcome = o.noModules ? 25u : o.salvaged && h.number ? 26u : 0u;
+        for (u32 i = 0; !outcome && i < o.skippedCount; ++i) {
+            const Skip& skip = o.skipped[i];
+            if (!compare(skip.id, id) && crcOf(id, context) == skip.crc) {
+                outcome = 24;
             }
-            u32 outcome = !enabled ? 22u : o.noModules ? 25u : o.salvaged ? 26u : 0u;
-            for (u32 i = 0; !outcome && i < o.skippedCount; ++i) {
-                const Skip& skip = o.skipped[i];
-                if (!compare(skip.id, h.id) && crcOf(h.id, context) == skip.crc) {
-                    outcome = 24;
-                }
-            }
-            out[n++] = {h, outcome};
+        }
+        out[n++] = {h, outcome};
+    }
+    u32 e = 0;
+    for (k = 0; k < o.heldCount && n < slots; ++k) {
+        while (e < o.enabledCount && compare(o.enabled[e], o.held[k].id) < 0) {
+            ++e;
+        }
+        if (e == o.enabledCount || compare(o.enabled[e], o.held[k].id)) {
+            out[n++] = {o.held[k], 22u};
         }
     }
     return n;

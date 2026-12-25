@@ -4,7 +4,7 @@ import json
 import tempfile
 import threading
 from pathlib import Path
-from .. import (benchmark, contract, l2_escape, l2_hot, l2_loader, machine_modules, runtime, screen,
+from .. import (benchmark, contract, extensions, l2_escape, l2_hot, l2_loader, machine_modules, runtime, screen,
                 stock_content, track_stage)
 from ..adapters import aux_preset_files, preset_files, track_control
 from ..formats import elf32, require
@@ -21,31 +21,44 @@ from .objects import (
     runtime_objects
 )
 from .services import stock_imports
-from .settings import KERNEL_ASM, Collection, collection_inputs, extensions_of
+from .settings import KERNEL_ASM, Collection, collection_inputs, extensions_of, loaded_modules
 from .units import UNIT_HEADERS, build_sdk_unit, includes_header, plan
 
 
 def with_loadable(machines, ids):
-    """The collection with the machines named run-time loadable (tooling/loadable/)."""
+    """The collection with the machines and extensions named run-time loadable (tooling/loadable/). An extension
+    leaves the base's own, so the base is the same without it."""
     ids = list(ids)
-    require(set(ids) <= {m.id for m in machines}, 'A loadable machine must be in the collection')
-    require(len(set(ids)) == len(ids), 'A loadable machine is named twice')
+    known = [m.id for m in (*machines, *extensions_of(machines))]
+    require(set(ids) <= set(known), 'A loadable machine or extension must be in the collection')
+    require(len(set(ids)) == len(ids), 'A loadable machine or extension is named twice')
+    require(all(known.count(id) == 1 for id in ids), 'A loadable machine and extension have the same ID')
     # Its slot (from 1): the device loads the enabled mods in bytewise order of their ids (tooling/contract.py plan).
     order = sorted(ids, key=lambda i: i.encode('ascii'))
-    machines = Collection([dataclasses.replace(m, loadable=order.index(m.id) + 1) if m.id in ids else m for m in machines],
-                          extensions_of(machines), collection_inputs(machines))
-    eligible.check_machines(machines)
+    placed = lambda modules: [dataclasses.replace(m, loadable=order.index(m.id) + 1) if m.id in ids else m for m in modules]
+    chosen = placed(extensions_of(machines))
+    machines = Collection(placed(machines), [e for e in chosen if not e.loadable], collection_inputs(machines),
+                          [e for e in chosen if e.loadable])
+    eligible.check_machines(loaded_modules(machines))
     return machines
+
+
+def extension_units(e):
+    """The one unit of a loaded extension: its generated object, as a base links it (extensions.generate_extension)."""
+    return [(f'{e.id}/extension.o', e, 'extension')]
 
 
 def compile_unit(directory, gcc, tools, name, m, step):
     """Compile one unit (plan) of the loaded machine `m` into `directory`: the same bytes in every build, since
     nothing of a base's selection reaches it. Returns the object as compiled; machine_parts finishes it."""
-    from . import execute
+    from . import execute, includes
     obj = Path(directory) / name
     obj.parent.mkdir(parents=True, exist_ok=True)
     kind, _, rest = step.partition(':')
-    if kind == 'source':
+    if kind == 'extension':
+        source = extensions.generate_extension(obj.parent, m)
+        compile_cxx(gcc['cxx'], tools['as'], str(source), obj, [*includes(), str(m.root)])
+    elif kind == 'source':
         compile_machine_cxx(gcc, tools, m, m.source(rest), obj, False)
     elif kind == 'native':
         unit = next(u for u in m.native if u.name == rest)
@@ -165,7 +178,9 @@ def link_file(directory, tools, m, parts, exports_elf, exports, metadata=None):
     data, image, summary = packing.link_body(
         directory, tools, execute, m, parts[key], address, room[key], exports, exports_elf,
         gui_objects=parts.get('GUI', ()), gui_room=room.get('GUI', 0), numbers=numbers,
-        l2=l2_part(directory, tools, m, parts[key]), metadata=metadata)
+        l2=None if m.kind == 'extension' else l2_part(directory, tools, m, parts[key]), metadata=metadata)
+    if m.kind == 'extension':  # no audio entry
+        return data, summary
     elf = directory / f'{m.id}.loadable.{address:x}.elf'
     symbols = elf32(read(elf))[1]
     summary['audio_stack_bytes'] = audio_stack_bounds(execute([tools['objdump'], '-h', '-dr', elf]), image, address,
@@ -179,17 +194,20 @@ def link_loaded(directory, tools, machines, parts):
     from . import execute
     directory = Path(directory)
     summaries, numbers = {}, {}
-    if any(eligible.loaded(m) for m in machines):
+    loaded = loaded_modules(machines)
+    if loaded:
         exports_elf, exports = part_link.write_exports_object(directory, tools, execute)
-    for m in sorted((m for m in machines if eligible.loaded(m)), key=eligible.loaded):
+    for m in loaded:
         _data, summary = link_file(directory, tools, m, parts[m.id], exports_elf, exports)
+        summaries[m.id] = summary
+        if m.kind == 'extension':  # no number, so none in state.json
+            continue
         # state.json holds the layout's numbers for it (seeded, never renumbered: tooling/contract.py).
         # One on a stock page has none of its own there, so the device numbers it.
         pool = xymod.KINDS[m.kind].pool
         summary.update({pool: m.identity[pool]}, page=m.identity['page'])
         if m.kind in ('synth', 'drum', 'player') or m.display != 'stock':
             numbers[m.id] = contract.Numbers(summary[pool], summary['page'], pool)
-        summaries[m.id] = summary
     if summaries:
         # The contract's files a build ships (sdk.py device push merges them with the device's).
         (directory / contract.SETTINGS).write_bytes(contract.merge_settings(None, summaries))
@@ -222,6 +240,8 @@ def machine_content(m, profile=None):
     """A machine's content files below content/ (composed display SVG, presets and samples), without
     reading any stock files, checked against stock_content."""
     outputs = {}
+    if m.kind == 'extension':
+        return outputs
     if m.display != 'stock':
         outputs[f'display/{m.native_name}.svg'] = screen.compose(
             page_artwork(m), full_canvas=bool(m.definition['resources'].get('display', {}).get('fullCanvas')),
@@ -244,7 +264,7 @@ def loadable_files(directory, machines, report, profile=None):
     the device's: tooling/device.py)."""
     chosen = report.get('loadable', {})
     files = {}
-    for m in machines:
+    for m in loaded_modules(machines):
         if m.id in chosen.get('machines', {}):
             data = packing.with_content(read(Path(directory) / f'{m.id}{xymod.EXTENSION}'), machine_content(m, profile))
             files[f"{chosen['folder']}/{contract.MODULES}/{m.id}{xymod.EXTENSION}".split('/', 2)[2]] = data
@@ -261,7 +281,8 @@ def package_record(m, data, verified, entry):
                   **{key: verified[key] for key in ('bytes', 'sha256', 'crc32', 'format', 'interface')},
                   imports=head['imports'], version=head['version'], sdk=head['sdk'], own_page=head['own_page'],
                   has_gui_part=verified['has_gui_part'], has_l2=verified['has_l2'],
-                  **{key: head[key] for key in ('needs', 'memory', 'content', 'licence', 'description')})
+                  **{key: head[key] for key in ('needs', 'memory', 'content', 'licence', 'description')},
+                  **({'title': head['title']} if 'title' in head else {}))
     source = ('repository', 'tag', 'commit', 'path', 'maintainer')
     if entry and all(key in entry for key in source):
         record['source'] = {key: entry[key] for key in source}
@@ -269,7 +290,7 @@ def package_record(m, data, verified, entry):
 
 
 def package_refusal(m):
-    """Why a machine cannot be a `.xymod` file, from what it declares, or None. Anything else that stops
+    """Why a machine or extension cannot be a `.xymod` file, from what it declares, or None. Anything else that stops
     package_machines is a failure."""
     m = dataclasses.replace(m, loadable=1)
     reason = eligible.refusal(m)
@@ -293,8 +314,10 @@ def package_machines(out, toolchain, compiler, machines, *, catalog_entries=None
         require(reason is None, f'{m.id}: {reason}')
         if m.display != 'stock':
             validate_panel(m)
-    check_sources(machines)
-    require(not any(m.contains(out) for m in machines), 'Keep build output outside every machine folder')
+    collection = Collection([m for m in machines if m.kind != 'extension'], (), None,
+                            [m for m in machines if m.kind == 'extension'])
+    check_sources(collection)  # an extension's are checked as it is read (extension_at)
+    require(not any(Path(out).resolve().is_relative_to(m.root) for m in machines), 'Keep build output outside every machine folder')
     profile = config() if profile is None else profile
     tools, gcc = tool_paths(toolchain), compiler_paths(compiler)
     output = fresh_output(out, overwrite, [toolchain, compiler, *(m.root for m in machines)])
@@ -310,7 +333,8 @@ def package_machines(out, toolchain, compiler, machines, *, catalog_entries=None
         def build_one(m):
             work = scratch / m.id
             work.mkdir()
-            units = [unit for unit in plan([m], profile) if unit[1] is m]
+            units = (extension_units(m) if m.kind == 'extension' else
+                     [unit for unit in plan([m], profile) if unit[1] is m])
             compiled = {name: compile_unit(work, gcc, tools, name, m, step) for name, _m, step in units}
             entry = catalog_by_id.get(m.id)
             metadata = dict(

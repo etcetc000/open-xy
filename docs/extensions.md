@@ -168,7 +168,8 @@ SDK's claims and actions. Each extension's `extension.json` lists those it uses.
 
 - **A claim** is an exclusive control on one key: a `label` the site shows and
   the `key` it governs. One owner per build; two extensions with the same claim
-  cannot be built together, and the site will not offer both. The owner
+  cannot be built together, and the site will not offer both. Of two loaded from
+  files, the first by ID loads and the other stays off. The owner
   recognizes its gesture itself; the shared
   [`DoubleTap`](../sdk/include/opxy/extension/DoubleTap.hpp) helper handles taps, holds,
   repeats and timeouts on any key without delaying stock controls.
@@ -309,8 +310,12 @@ show as Core, others as Community, and folders outside the catalog as Yours.
 The SDK's own extensions (`extensions/`, such as `cpu`, tracked and unchanged in
 the checkout) show as Core without a catalog entry ([builder](builder.md)).
 
+A build with the loader can also take an extension from a file at start
+([machine files](loadable.md#extensions)): `--loadable <id>` beside `--extension <folder>`, or a package of
+`sdk.py catalog package`. The same source serves both.
+
 A build's collection lists its extensions after its machines; that order is the
-callback order. Native builds include the whole collection. The site's Extensions step follows
+callback order, and those loaded from files come after it. Native builds include the whole collection. The site's Extensions step follows
 Machines, starts with none selected, saves choices with the layout and omits
 unselected extensions entirely. The SDK's extension hooks form the profile's
 `extensions` service: a build with no extension selected and no track-control
@@ -411,8 +416,10 @@ A settings extension turns it on:
  "claims": [], "actions": [], "capabilities": ["aux_brain"]}
 ```
 
+It also loads [from a file](loadable.md#extensions), as `long_samples` does.
+
 Off, its three sites keep stock's bytes and its units (`aux_brain`, `aux_brain_hooks`)
-are not linked. The sites, and why each is where it is, are in
+are linked only in a build with the startup loader. The sites, and why each is where it is, are in
 [the firmware contract](abi-1.2.1.md#aux-brain). OS 1.2.1 only.
 
 ## Master processor

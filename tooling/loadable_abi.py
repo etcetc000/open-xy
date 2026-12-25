@@ -41,6 +41,13 @@ MACHINE_RECORDS = {
     'telemetry/Protocol.hpp': ('Bank',),
     'telemetry/AudioTransportNative.hpp': ('Snapshot',),
 }
+# What an extension's part holds: its ExtensionRecord, its subscriptions and what each callback is given.
+EXTENSION_RECORDS = {
+    'sdk/platform/common/extension/ExtensionRecord.hpp': ('ExtensionRecord',),
+    PUBLIC + 'extension/Extension.hpp': ('RecordingContext', 'Context', 'LiveNote', 'NoteOff', 'Tick', 'Note', 'Control', 'Actions',
+                                         'InputActivity', 'Hooks', 'Motion', 'InputMonitor', 'MotionActions', 'InputMonitorText',
+                                         'MotionHooks'),
+}
 
 
 def source(path):
@@ -113,6 +120,8 @@ def snapshot():
                     for file, names in RECORDS.items()},
         'machineRecords': {file: {name: tokens(record(code(PLATFORM + file), name)) for name in names}
                            for file, names in MACHINE_RECORDS.items()},
+        'extensionRecords': {file: {name: tokens(record(code(file), name)) for name in names}
+                             for file, names in EXTENSION_RECORDS.items()},
         'types': declarations(types, r'^(using .+?;|const unsigned (?:page_controls|parameter_slots) = .+?;)'),
         'drawConstants': declarations(draw, r'^(const u32 text_capacity .+?;|enum Paint\s*:\s*u32\s*\{[^}]+\};)'),
         'trackConstants': declarations(control, r'^(const u32 \w+_capacity = .+?;|const u32 (?:all_tracks|track_parameters|display_words) = .+?;)'),

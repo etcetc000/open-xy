@@ -74,7 +74,7 @@ static u32 checkManifest(const unsigned char* text, u32 bytes, Token* tokens, co
     u32 version;
     u32 major = 0;
     u32 minor = 0;
-    char id[16];
+    char id[kIdBytes];
     const u32 schema = member(j, 0, "schema");
     const u32 v = member(j, 0, "schema_version");
     const u32 idt = member(j, 0, "id");

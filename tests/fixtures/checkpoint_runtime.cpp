@@ -28,15 +28,16 @@ const extensions::Hooks owners = extensions::Hooks().with_queued_control(owner);
 const u32 keys[] = {50, 1}, permissions[] = {1, 0, 0, 2};
 const __UINT64_TYPE__ chords[] = {0, (1ull << 50) | (1ull << 53) | (1ull << 54)};
 const ExtensionRegistry known_registry = {keys, 2, permissions, 4, chords};
-const ExtensionEntry known_entries[] = {{"observer", 1, action_notify, &observers},
-                                 {"checkpoint", 2, action_checkpoint, &owners}};
+const ExtensionRecord observer_record = {extension_kind, "observer", 1, action_notify, 0, &observers, nullptr, 0};
+const ExtensionRecord owner_record = {extension_kind, "checkpoint", 2, action_checkpoint, 0, &owners, nullptr, 0};
+const ExtensionRecord* const known_records[] = {&observer_record, &owner_record};
 Result backend(Command) { ++calls; return Result::success; }
 }
 namespace opxy { namespace platform {
 extensions::Motion extension_motion() { return {}; }
 extensions::InputMonitor extension_input_monitor() { return {}; }
 bool extension_monitor_input(bool) { return false; }
-const ExtensionEntry* extension_collection(u32& count) { count = 2; return known_entries; }
+const ExtensionRecord* const* extension_collection(u32& count) { count = 2; return known_records; }
 const ExtensionRegistry& extension_registry() { return known_registry; }
 const CheckpointBackend& extension_checkpoint_backend() { static const CheckpointBackend b = {nullptr, backend}; return b; }
 RecordingContext extension_context(bool& playing) { playing = true; return context; }

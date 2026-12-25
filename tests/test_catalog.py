@@ -749,8 +749,9 @@ class CatalogPackaging(unittest.TestCase):
         entries = [dict(PUBLISHED, id=f'synth{i}') for i in range(40)] + [
             dict(PUBLISHED, id='draft_synth', status='draft'),
             dict(PUBLISHED, id='retired_synth', status='retired'),
-            dict(PUBLISHED, id='ext_one', kind='extension'),
         ]
+        listed = [dict(PUBLISHED, id='ext_one', kind='extension'),
+                  dict(PUBLISHED, id='ext_old', kind='extension', status='retired')]
         captured, refusals, unlinkable = {}, {}, {}
 
         def fake_package_machines(out, toolchain, compiler, machines, *, catalog_entries=None, overwrite=False, refused=None):
@@ -760,7 +761,7 @@ class CatalogPackaging(unittest.TestCase):
             captured['ids'] = [m.id for m in machines]
             captured['entries'] = catalog_entries
             captured['overwrite'] = overwrite
-            return dict(schema='open-xy.catalog-packages', schema_version=1, format=4, interface='0.4',
+            return dict(schema='open-xy.catalog-packages', schema_version=1, format=4, interface='0.5',
                         packages=[{'id': m.id} for m in machines])
 
         with tempfile.TemporaryDirectory() as temp:
@@ -768,7 +769,7 @@ class CatalogPackaging(unittest.TestCase):
             cache = root / 'cache'
             cache.mkdir()
             with (mock.patch.object(catalog, 'load', lambda: entries),
-                  mock.patch.object(catalog, 'load_extensions', lambda: []),
+                  mock.patch.object(catalog, 'load_extensions', lambda: listed),
                   mock.patch.object(catalog, 'fetch', lambda entry, c: SimpleNamespace(id=entry['id'], root=c / entry['id'])),
                   mock.patch.object(catalog, 'resolve_toolchain', lambda tc, comp: (root / 'bin', root / 'tc')),
                   mock.patch('tooling.native.package_refusal', lambda m: refusals.get(m.id)),
@@ -777,11 +778,10 @@ class CatalogPackaging(unittest.TestCase):
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
                     status = catalog.main(['package', '--cache', str(cache), '--out', str(root / 'out'), '--overwrite'])
                 self.assertEqual(status, 0, out.getvalue())
-                self.assertEqual(len(captured['ids']), 40)
-                self.assertEqual(captured['ids'], [f'synth{i}' for i in range(40)])
+                self.assertEqual(captured['ids'], [*(f'synth{i}' for i in range(40)), 'ext_one'])
                 self.assertEqual(set(captured['entries']), set(captured['ids']))
                 self.assertTrue(captured['overwrite'])
-                self.assertIn('PASS: packaged 40 machines (format 4, interface 0.4)', out.getvalue())
+                self.assertIn('PASS: packaged 41 modules (format 4, interface 0.5)', out.getvalue())
 
                 # Filtering with --id selects only the named published machines; any other name fails.
                 out = io.StringIO()
@@ -792,9 +792,9 @@ class CatalogPackaging(unittest.TestCase):
 
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-                    status = catalog.main(['package', '--cache', str(cache), '--out', str(root / 'bad'), '--id', 'ext_one'])
+                    status = catalog.main(['package', '--cache', str(cache), '--out', str(root / 'bad'), '--id', 'ext_old'])
                 self.assertEqual(status, 1)
-                self.assertIn('Not a published catalog machine the loader loads: ext_one', out.getvalue())
+                self.assertIn('Not a published catalog machine or extension the loader loads: ext_old', out.getvalue())
 
                 # A machine that cannot be a file is skipped by name with its reason, and the rest are packaged.
                 refusals['synth7'] = 'cannot be loadable: a track stage'
@@ -802,9 +802,9 @@ class CatalogPackaging(unittest.TestCase):
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
                     status = catalog.main(['package', '--cache', str(cache), '--out', str(root / 'skip')])
                 self.assertEqual(status, 0, out.getvalue())
-                self.assertEqual(captured['ids'], [f'synth{i}' for i in range(40) if i != 7])
+                self.assertEqual(captured['ids'], [*(f'synth{i}' for i in range(40) if i != 7), 'ext_one'])
                 self.assertIn('SKIPPED: synth7: cannot be loadable: a track stage\n', out.getvalue())
-                self.assertIn('PASS: packaged 39 machines', out.getvalue())
+                self.assertIn('PASS: packaged 40 modules', out.getvalue())
 
                 # So is one that only its link shows the export table can't serve.
                 unlinkable['synth8'] = 'cannot be loadable: it calls sdk_other'

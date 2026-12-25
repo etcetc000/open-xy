@@ -11,7 +11,7 @@ export const selectArtwork = Graphics.selectArtwork;
 // The init preset's authored settings, shared with tooling.adapters.default_preset
 // (write_builder inlines this same file's content for the offline export).
 import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };
-export const PROFILE_SHA256 = '2139c78b16bbade3eef7df355aeab2dda3f4961e758073fec6fbf4ffe2bdf00e';
+export const PROFILE_SHA256 = '8090a1186290d5cab8ecfa02d44de8d2b08136202923c8c9b8f8dc725a0893a9';
 export const FULL_MEMORY_MAP_SHA256 = 'b22be6b02a05ea1a94048205ea66ed44af05f503f9b22505628e83e89319ae44';
 export function requireThat(ok, message) { if (!ok) throw new Error(message); }
 const check = requireThat;
@@ -1400,15 +1400,11 @@ export async function openKit(kit) {
     const primary = owned.filter(o => o.unlessService === undefined);
     const alternatives = owned.filter(o => o.unlessService !== undefined);
     const hasAccessor = o => o.symbols.some(s => s.section && s.binding === 1 &&
-      s.name === 'sdk_extension_' + id + '_hooks');
+      s.name === 'sdk_extension_' + id + '_entry');
     check(primary.length === 1 && hasAccessor(primary[0]) && alternatives.length <= 1 &&
       (primary[0].requiresService ? alternatives.length === 1 && hasAccessor(alternatives[0]) :
         alternatives.length === 0), 'Missing extension accessor: ' + id);
     const extension = extensions.find(e => e.id === id);
-    if (extension.motion) {
-      check(primary[0].symbols.some(s => s.section && s.binding === 1 &&
-        s.name === 'sdk_extension_' + id + '_motion'), 'Missing motion accessor: ' + id);
-    }
     if (extension.live_input) {
       check(['reset', 'process', 'controls', 'prepare'].every(callback => primary[0].symbols.some(s => s.section && s.binding === 1 &&
         s.name === 'sdk_live_input_' + callback)), 'Missing live input accessors: ' + id);
@@ -1452,8 +1448,8 @@ export async function openKit(kit) {
       Array.isArray(index.packages), 'Invalid loadable package index');
     const packageIds = new Set();
     for (const pkg of index.packages) {
-      check(pkg && typeof pkg === 'object' && typeof pkg.id === 'string' && /^[a-z][a-z0-9_]{0,14}$/.test(pkg.id) &&
-        !packageIds.has(pkg.id) && !ids.has(pkg.id) &&
+      check(pkg && typeof pkg === 'object' && typeof pkg.id === 'string' && CONTRACT_ID.test(pkg.id) &&
+        !packageIds.has(pkg.id) && !ids.has(pkg.id) && !(kit.extensions ?? []).some(e => e.id === pkg.id) &&
         LOADABLE_KINDS.includes(pkg.kind) && pkg.file === pkg.id + '.xymod' &&
         Number.isInteger(pkg.bytes) && pkg.bytes > 0 &&
         typeof pkg.sha256 === 'string' && /^[0-9a-f]{64}$/.test(pkg.sha256) &&
@@ -2320,7 +2316,7 @@ export function linkModule(kit, selection, layout = null, extensionIds = [], set
 export function packageMachine(pkg) {
   return {
     id: pkg.id,
-    name: pkg.name ?? pkg.id,
+    name: pkg.title ?? pkg.name ?? pkg.id,
     kind: pkg.kind,
     description: pkg.description ?? '',
     origin: pkg.source ? 'catalog' : 'personal',
@@ -2347,8 +2343,8 @@ export function packageMachine(pkg) {
   };
 }
 
-// The kinds of machine the loader loads (tooling/loadable/xymod.py KINDS).
-export const LOADABLE_KINDS = ['synth', 'drum', 'sample', 'effect', 'player'];
+// The kinds of mod the loader loads (tooling/loadable/xymod.py KINDS).
+export const LOADABLE_KINDS = ['synth', 'drum', 'sample', 'effect', 'player', 'extension'];
 // What every loader base links services for, whichever machines it names (tooling/native/units.py LOADER_BASE_USERS).
 export const LOADER_BASE_USERS = ['loadable', 'trackControl', 'auxTrack', 'controlNotes', 'synthShift',
   'audioTransport', 'trackStage',
@@ -2545,7 +2541,7 @@ function placeObjects(kit, objects, definitions, extensions, services, limit, se
   // ones'): only an unselected extension's accessors and a service's entry points fall back.
   const aliases = new Map();
   for (const e of kit.extensions ?? []) if (!extensions.has(e.id) && e.linked !== false) {
-    for(const suffix of ['hooks', ...(e.motion ? ['motion'] : []), ...(processorOf(e) ? ['processor','panel','filter'].filter(suffix =>
+    for(const suffix of ['entry', ...(processorOf(e) ? ['processor','panel','filter'].filter(suffix =>
       kit.objects.some(o => o.extension===e.id && o.symbols.some(s => s.section && s.binding===1 && s.name==='sdk_extension_'+e.id+'_'+suffix))) : [])]) {
       const symbol = 'sdk_extension_' + e.id + '_' + suffix;
       check(!globals.has(symbol) && globals.has('kit_absent'), 'Invalid absent-extension accessor');
@@ -3539,7 +3535,7 @@ const CONTRACT_JSON_BYTES = 32768;
 const CONTRACT_TOKENS = 2048;
 const CONTRACT_DEPTH = 16;
 const CONTRACT_MAX_ENABLED = 256;
-const CONTRACT_ID = /^[a-z][a-z0-9_]{0,14}$/;
+const CONTRACT_ID = /^[a-z][a-z0-9_]{0,18}$/;  // tooling/contract.py ID
 const byAscii = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 // Parse open-xy/settings.json bytes under the exact contract rules (tooling/contract.py settings).
@@ -3658,7 +3654,7 @@ const XYMD_MAX_SECTIONS = 32;
 const XYMD_CRITICAL = 1 << 16;
 // Each manifest `kind`'s code in the head's last word (tooling/loadable/xymod.py KINDS), and what a synth held whole
 // has set there.
-const XYMD_KIND_CODES = {synth: 0, drum: 1, sample: 2, effect: 3, player: 4}, XYMD_WHOLE = 16;
+const XYMD_KIND_CODES = {synth: 0, drum: 1, sample: 2, effect: 3, player: 4, extension: 5}, XYMD_WHOLE = 16;
 // A synth is in parts of its own, or whole (MACH) as every other kind is.
 const inParts = (kind, sections) => kind === 'synth' && sections.MACH === undefined;
 const XYMD_KNOWN_MAJORS = {DESC: 1, REQS: 1, AUDP: 1, GUIP: 1, MACH: 1, SUMS: 1, L2PL: 1, CONT: 1, SRCD: 1};

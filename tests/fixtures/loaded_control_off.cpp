@@ -2,6 +2,7 @@
 // tests/test_loadable.py) under the real project writer: the GUI role has accepted both
 // slots, then the audio role's answer turns the first one off, or never comes. A project
 // saved after that must not call the first slot's code, which has been given back.
+#include <initializer_list>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -31,9 +32,11 @@ opxy::platform::Address opxy::platform::host_stock_address(Address address) {
 
 // The loader's side, in a namespace of its own: both sides have a `kept`.
 namespace loader {
+namespace contract { const u32 kConflict = 29; }
 const u32 kSlots = 2, kControlBytes = 52;
 #define OPXY_LOAD_EACH(f) {&f<0>, &f<1>}
-struct Slot { u32 number, page, reason, l2; const char* id; void* machine; u32 taken, l2Entry; const opxy::platform::MachineRecord* made; void* own; };
+struct Extension { u32 sites; };
+struct Slot { u32 number, page, reason, l2; const char* id; void* machine; u32 taken, l2Entry; const opxy::platform::MachineRecord* made; void* own; const Extension* extension; const char* need; bool running; };
 struct Gui { Address entries[8]; };
 struct Placed { u32 display; Gui gui; Address controlState; u32 controlBytes; };
 struct Display { const void* record; };
@@ -94,6 +97,11 @@ void emit(u32) {}
 void showPart(u32) {}
 void activateMachine(Slot&) {}  // for the other kinds
 void giveSavedStates() {}      // for players
+void sdkExtensionsActivate(u32) {}
+bool extension_runs;
+bool sdkExtensionsRelease(u32) { return !extension_runs; }
+void noteExtensions() {}
+void switchSites() {}
 bool showMachine(u32) { return true; }
 u32 heapUsed() { return 0; }
 void writeStatus() {}
@@ -126,10 +134,21 @@ template <u32 K> void add() {
 }
 }
 
-// loaded_control_off refused|silent: prints what the project keeps.
+// loaded_control_off refused|silent: prints what the project keeps; extension: that one whose callbacks run keeps its
+// memory.
 int main(int argc, char** argv) {
     using namespace loader;
     if (argc != 2) return 2;
+    if (!std::strcmp(argv[1], "extension")) {
+        static const Extension extension = {0};
+        slots[0].extension = &extension;
+        for (const bool runs : {true, false}) {
+            extension_runs = runs;
+            giveBack(slots[0]);
+            std::printf("%d%d ", given_back[0], slots[0].extension != nullptr);
+        }
+        return 0;
+    }
     LoadedControl controls[kSlots] = {};
     loaded_controls = controls;
     add<0>();

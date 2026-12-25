@@ -41,12 +41,13 @@ CXX_FLAGS = [runtime.TABLES, '-mcpu=bf707', '-O2', DEVICE_STD, '-ffreestanding',
 
 class Collection(list):
     """A build's machines, in firmware order, the extensions it links, in callback order
-    (`extensions`), and the files it names for build capabilities (`inputs`,
-    machines.COLLECTION_INPUTS). A subset of its machines keeps both."""
+    (`extensions`), those it keeps in files of their own (`loaded_extensions`), and the files
+    it names for build capabilities (`inputs`, machines.COLLECTION_INPUTS). A subset of its machines keeps them all."""
 
-    def __init__(self, machines=(), extensions_=(), inputs=None):
+    def __init__(self, machines=(), extensions_=(), inputs=None, loaded_extensions=()):
         super().__init__(machines)
         self.extensions = tuple(extensions_)
+        self.loaded_extensions = tuple(loaded_extensions)
         self.inputs = dict(inputs or {})
 
 
@@ -58,6 +59,13 @@ def collection_inputs(machines):
 def extensions_of(machines):
     """The extensions a machine list carries: none for a plain list."""
     return getattr(machines, 'extensions', ())
+
+
+def loaded_modules(machines):
+    """The machines and extensions a build keeps in files of their own (eligible.loaded), in slot order."""
+    from ..loadable import eligible
+    return sorted((m for m in (*machines, *getattr(machines, 'loaded_extensions', ())) if eligible.loaded(m)),
+                  key=eligible.loaded)
 
 
 def linked_extensions(machines):
@@ -89,7 +97,7 @@ def subset(machines, chosen, chosen_extensions=None):
     chosen_extensions when it is given."""
     carried = extensions_of(machines)
     return Collection(chosen, carried if chosen_extensions is None else [e for e in carried if e in chosen_extensions],
-                      collection_inputs(machines))
+                      collection_inputs(machines), getattr(machines, 'loaded_extensions', ()))
 
 
 def configuration(entries=None, layout=None, memory=STANDARD, late=False, loader_base=False):

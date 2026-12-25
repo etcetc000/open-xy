@@ -6,14 +6,14 @@ from .. import benchmark, full_memory, local_platform
 from .. import hot_code, l2_loader, object_cache, runtime, startup_label
 from ..firmware import active_services, assemble, patch_active
 from ..formats import require, sha
-from ..loadable import xymod
+from ..loadable import loader_source, xymod
 from ..machines import FIXED_NUMBERS, layout_document
 from ..memory import EXPANDED, FULL, STANDARD, build_memory, mib_name as memory_label_size, summary as memory_label
 from ..pipeline import ROOT, child, config, document, fresh_output, read, save_json
 from .artwork import prepare_assets
 from .loaded import loadable_files, with_loadable
 from .settings import ANALYSIS, TARGET, collection_inputs, subset
-from .units import hot_code_on
+from .units import has_loader, hot_code_on
 
 
 def linked_in(machines, report):
@@ -120,6 +120,8 @@ def hot_code_step(directory, stock, linked, profile, patch_profile, machines, pl
         return linked, {}
     plan = Path(plan or collection_inputs(machines)[hot_code.SERVICE])
     require(plan.is_file(), 'No hot-code plan at ' + str(plan))
+    if has_loader(machines):
+        loader_source.check_hot_code(hot_code.read_plan(plan, config()), config())
     image, record = hot_code.run(linked, stock, Path(directory) / 'module.elf', plan, profile, patch_profile,
                                  tail_claims(profile, active_services(profile, service_users(machines))),
                                  orig_stock_raw=orig_stock)

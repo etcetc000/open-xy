@@ -431,6 +431,10 @@
     ],
     "loadable": [
       "loadable"
+    ],
+    "site_switch": [
+      "aux_brain",
+      "loadable"
     ]
   },
   "patches": [

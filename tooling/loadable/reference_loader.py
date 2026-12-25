@@ -8,14 +8,15 @@ from .descriptors import DESC_HEAD, desc_valid, display_of, power_of_two, render
 from .part_link import encode_call
 from .xymod import (
     ABI_MAJOR, ABI_MINOR, ALIGN, BASE_IMPORT, BASE_NUMBER, BASE_PART, BASE_REQUEST, CALL, CRITICAL, DEVICE,
-    DISPLAY_STATE, ENTRIES, FILE_LIMIT, FIXUP, GUI_ENTRIES, HEADER, HIGH, IMPORT, LINE, LOW, MAGIC, MANIFEST_LIMIT,
-    MANIFEST_SCHEMA, MAX_ALIGN, MAX_FIXUPS, MAX_IMPORTS, MAX_REQUESTS, MAX_SECTIONS, OS, PART, REQUEST, REQUIRED,
-    ROLE_AUDIO, ROLE_GUI, ROLE_REQUESTS, Refused, SECTION, STANDARDS, SYNTH, WORD, head_kinds, offered
+    DISPLAY_STATE, ENTRIES, FILE_LIMIT, FIXUP, GUI_ENTRIES, HEADER, HIGH, IMPORT, KINDS, LINE, LOW, MAGIC,
+    MANIFEST_LIMIT, MANIFEST_SCHEMA, MAX_ALIGN, MAX_FIXUPS, MAX_IMPORTS, MAX_REQUESTS, MAX_SECTIONS, OS, PART, REQUEST,
+    REQUIRED, ROLE_AUDIO, ROLE_GUI, ROLE_REQUESTS, Refused, SECTION, STANDARDS, SYNTH, WORD, head_kinds, offered
 )
 
 # The runtime's side: the tags it reads and the majors it knows. It checks the whole file's CRC, so not SUMS.
 READS = {b'DESC': 1, b'REQS': 1, b'AUDP': 1, b'GUIP': 1, b'L2PL': 1, b'CONT': 1, b'MACH': 1}
 MACHINE_RECORD_BYTES = 104  # sizeof MachineRecord (MachineRecord.hpp): a machine's part's entry
+EXTENSION_RECORD_BYTES = 32  # sizeof ExtensionRecord (ExtensionRecord.hpp): an extension's part's entry
 VENEER_BYTES = 10  # P2.H = target; P2.L = target; JUMP (P2): a call out of a part's reach (LoadPart.hpp fix)
 AUDIO_TABLE_BYTES = 20  # LoadedVoices.hpp Audio: five entry points
 MAX_NEEDS = 32  # as LoadContract.hpp kMaxNeeds
@@ -168,8 +169,15 @@ def place_machine(data, at, end, exports, line_id, numbers):
     its page); its entry is its MachineRecord. As place, without blocks."""
     f = checked(data, at, end, line_id, copy_room=False)
     placed = place_part(f['sections'][b'MACH'], at, end, exports, [], 1, numbers)
-    if placed['entries'][0] + MACHINE_RECORD_BYTES > placed['at'] + len(placed['image']):
+    code = KINDS['extension'].code if 'extension' in KINDS else 0
+    extension = code if HEADER.unpack_from(data)[-1] == code else 0
+    if placed['entries'][0] + (EXTENSION_RECORD_BYTES if extension else MACHINE_RECORD_BYTES) > placed['at'] + len(placed['image']):
         raise Refused(13)
+    if extension:  # and is the package's own (loadable/LoadExtensions.hpp holdExtension)
+        record = placed['entries'][0] - placed['at']
+        kind, name = struct.unpack_from('<2I', placed['image'], record)
+        if kind != extension or not placed['image'][max(0, name - placed['at']):].startswith(line_id.encode('ascii') + b'\0'):
+            raise Refused(13)
     return dict(placed, name=f['name'])
 
 

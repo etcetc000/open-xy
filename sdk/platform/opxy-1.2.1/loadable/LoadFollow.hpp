@@ -60,6 +60,14 @@ void followAudio()
                         : showMachine(k)         ? " active display=part"
                                                  : " active display=failed";
             }
+            if (s.extension) {
+                sdkExtensionsActivate(s.number);
+                s.running = true;
+                if (s.extension->sites) {
+                    switchSites();
+                }
+                shown = " active";
+            }
         } else {
             stopControl(k);
             descs[k] = nullptr;
@@ -79,11 +87,15 @@ void followAudio()
             }
         } else {
             at = put(put(put(put(at, " off shows="), s.id), ": "), kMessages[s.reason & 31]);
+            if (s.reason == contract::kConflict) {
+                at = put(put(at, " "), s.need);
+            }
         }
         emit(at);
     }
     settled = true;
     giveSavedStates();
+    noteExtensions();
     emit(put(0, "gui heap used=", heapUsed()));
     writeStatus();
     save(true);

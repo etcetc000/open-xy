@@ -16,7 +16,7 @@ test('readXymod parses format-4 packages, extracts CONT, derives catalog entry, 
   const {bytes, pkg} = await makeXymod({id: 'additive', name: 'Additive', defaultParams: [1, 2, 3, 4, 5, 6, 7, 8]});
   const parsed = await Core.readXymod(bytes, {
     expectedId: 'additive', expectedBytes: pkg.bytes, expectedSha256: pkg.sha256,
-    expectedCrc32: pkg.crc32, expectedInterface: '0.4',
+    expectedCrc32: pkg.crc32, expectedInterface: '0.5',
     offeredCapabilities: new Set(['service.audio_tick', 'service.loadable']),
   });
   assert.equal(parsed.id, 'additive');
@@ -67,9 +67,9 @@ test('readXymod parses format-4 packages, extracts CONT, derives catalog entry, 
   const badFmt = await makeXymod({id: 'additive', format: 3});
   await assert.rejects(Core.readXymod(badFmt.bytes), /Unsupported \.xymod format 3/);
 
-  // Wrong interface != 0.4 -> rejected.
+  // Wrong interface != 0.5 -> rejected.
   const badIface = await makeXymod({id: 'additive', iface: '0.2'});
-  await assert.rejects(Core.readXymod(badIface.bytes, {expectedInterface: '0.4'}), /does not match 0\.4/);
+  await assert.rejects(Core.readXymod(badIface.bytes, {expectedInterface: '0.5'}), /does not match 0\.5/);
 
   // Corrupt section SUMS -> rejected.
   const badSums = await makeXymod({id: 'additive', corruptSums: true});
@@ -560,14 +560,14 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
     objects: [],
     extensions: [],
     loader: {
-      interface: '0.4', abi: [0, 4], format: 4, device: 'op-xy', os: '1.2.1',
+      interface: '0.5', abi: [0, 5], format: 4, device: 'op-xy', os: '1.2.1',
       slots: 144, heapBudget: 3984588, guiBudget: 3984588, fullBudget: 16777216, heapBudgetReason: 28, rowBytes: 172, companionBytes: 16, asset: 'xymod.svg',
       genericPage: genericSvg, genericPageSha256: await Core.sha256(utf8.encode(genericSvg)),
       capabilities: ['memory.voices'], exports: [],
     },
     packages: {
-      schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', os: '1.2.1', format: 4, interface: '0.4',
-      imports: {'open-xy': '0.4'},
+      schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', os: '1.2.1', format: 4, interface: '0.5',
+      imports: {'open-xy': '0.5'},
       packages: [additive.pkg, nexus.pkg],
     },
   };
@@ -709,15 +709,15 @@ test('loader bases hide experimental expanded memory and fall back to standard o
   const loaderKit = {
     ...baseKit,
     loader: {
-      interface: '0.4', abi: [0, 4], format: 4, device: 'op-xy', os: '1.2.1',
+      interface: '0.5', abi: [0, 5], format: 4, device: 'op-xy', os: '1.2.1',
       slots: 144, heapBudget: 5767168, guiBudget: 5767168, fullBudget: 16777216,
       heapBudgetReason: 28, rowBytes: 172, companionBytes: 16, asset: 'xymod.svg',
       genericPage: '<svg/>', genericPageSha256: await Core.sha256(utf8.encode('<svg/>')),
       capabilities: ['memory.voices'], exports: [],
     },
     packages: {
-      schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', os: '1.2.1', format: 4, interface: '0.4',
-      imports: {'open-xy': '0.4'}, packages: [],
+      schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', os: '1.2.1', format: 4, interface: '0.5',
+      imports: {'open-xy': '0.5'}, packages: [],
     },
   };
 

@@ -39,17 +39,21 @@ void emit(u32) {}
 template <class... T> u32 put(T...) { return 0; }
 template <class... T> u32 hex(T...) { return 0; }
 
+namespace opxy { namespace platform { struct ExtensionRecord {}; } }
 struct Slot {
-    char id[16];
+    char id[contract::kIdBytes];
     u32 reason, crc, taken, blockBytes[6], l2;
     void* blocks[6];
+    const opxy::platform::ExtensionRecord* extension;
 };
+const opxy::platform::ExtensionRecord* running_extension;
+const opxy::platform::ExtensionRecord* sdkExtensionsRunning() { return running_extension; }
 Slot slots[3];
 u32 slot_count, now;
 bool audio_role = true, settled;
 u32 sdk_voice_ticks() { return now; }
 
-struct CrashRecord { u32 magic, inverse, processor, exception, cause, pc, mods, crc; char id[16]; u32 check; };
+struct CrashRecord { u32 magic, inverse, processor, exception, cause, pc, mods, crc; char id[contract::kIdBytes]; u32 check; };
 CrashRecord crash_slot;
 const u32 kCrashMagic = 0x52435850;
 CrashRecord* crashSlot() { return &crash_slot; }
@@ -62,7 +66,7 @@ const void* sdkL2Owner(u32 pc) { return pc >> 16 == 0x0801 ? reinterpret_cast<co
 const u32 kStockReporter = 0;
 template <class F> void (*stock(u32))(u32, u32) { return [](u32, u32) {}; }
 u32 crash_blamed_slot = 255, crash_blamed_crc;
-char crash_blamed_id[16];
+char crash_blamed_id[contract::kIdBytes];
 bool crash_skip_added;
 
 #include "loadable_start.inc"
@@ -135,7 +139,7 @@ int main() {
     files.clear();
     slot_count = 2;
     for (u32 k = 0; k < 2; ++k) {
-        slots[k] = Slot{{}, 0, 0x100 + k, 1, {0x1000}, 0x8d300000 + k * 0x100, {reinterpret_cast<void*>(Address(0x8d200000 + k * 0x1000))}};
+        slots[k] = Slot{{}, 0, 0x100 + k, 1, {0x1000}, 0x8d300000 + k * 0x100, {reinterpret_cast<void*>(Address(0x8d200000 + k * 0x1000))}, nullptr};
         slots[k].id[0] = static_cast<char>('a' + k);
     }
     settled = true;
@@ -145,6 +149,15 @@ int main() {
         crash(c[0]);
         std::printf("crash mod=%s crc=%x mods=%u\n", crash_slot.id, crash_slot.crc, crash_slot.mods);
     }
+    // In what the second's callback called; and in the first's own block while it runs.
+    const opxy::platform::ExtensionRecord extension;
+    slots[1].extension = running_extension = &extension;
+    copy_of = 0;
+    for (const u32 pc : {0x8c000000u, 0x8d200004u}) {
+        crash(pc);
+        std::printf("extension running: mod=%s\n", crash_slot.id);
+    }
+    running_extension = nullptr;
     slots[0].reason = 22;
     crash(0x8c000000);
     std::printf("one off: mods=%u\n", crash_slot.mods);

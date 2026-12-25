@@ -252,7 +252,7 @@ bool findArtwork(Slot& s, unsigned char* f, u32 size, const char* path)
 // be freed.
 /// The stock record the part being placed has just registered (sdkLoaderRegisterEngine).
 Record* offered_record;
-/// Place a whole machine's or player's part and take its record from it.
+/// Place a whole machine's, player's or extension's part and take its record from it.
 /// @param s The slot.
 /// @param f The file's copy.
 /// @param size Its bytes.
@@ -279,6 +279,18 @@ u32 placeMachine(Slot& s, unsigned char* f, u32 size, const unsigned char* const
         return reason;
     }
     const u32 at = o.audio.entries[0];
+    if (s.pool == contract::Extensions) {
+        const u32 reason = contract::holdExtension(s.number, s.id, at, o.audio.at,
+                                                   o.audio.at + o.audio.image, s.extension, o.need);
+        if (reason || !s.extension->sites) {
+            return reason;
+        }
+        if (!contract::sitesReady(sites, sizeof sites / sizeof *sites, s.extension->sites)) {
+            return contract::kSiteDiffers;
+        }
+        switchSites();
+        return 0;
+    }
     if (at % 4 || o.audio.at + o.audio.image - at < sizeof(opxy::platform::MachineRecord)) {
         return 13;
     }
@@ -388,7 +400,7 @@ u32 placeFile(Slot& s, unsigned char* f, u32 size, Placed& o)
         if (const u32 reason = placeMachine(s, f, size, section, bytes, o)) {
             return reason;
         }
-        if (s.pool != contract::Players &&
+        if (s.pool != contract::Players && s.pool != contract::Extensions &&
             (audio_role || (kPreload && s.kind->code == contract::kWhole))) {
             prepareL2(s, section, bytes, o.audio);
         }

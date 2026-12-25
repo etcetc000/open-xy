@@ -28,7 +28,7 @@ from ..pipeline import (
     tool_paths
 )
 from .layout import PLACED_SCRIPT, place_audio_code
-from .settings import CXX_FLAGS, LINKER, MAX_COMPILER_FILE, TARGET, TEMPLATES, extensions_of
+from .settings import CXX_FLAGS, LINKER, MAX_COMPILER_FILE, TARGET, TEMPLATES, extensions_of, loaded_modules
 from .units import (
     base_plan, build_sdk_unit, built_in, has_loader, hot_code_offered, hot_code_on, is_loader_base,
     own_unit_defines, plan, sdk_assembler_flags, sdk_unit_defines, sdk_unit_source, shared_headers, unit_sources
@@ -61,10 +61,11 @@ def provenance(machines):
     hashes = sdk_sources()
     for m in machines:
         hashes.update({name: sha(read(path)) for name, path in m.files().items()})
-    for e in extensions_of(machines):
+    chosen = [*extensions_of(machines), *getattr(machines, 'loaded_extensions', ())]
+    for e in chosen:
         hashes.update({f'extension:{e.id}/{name}': sha(read(path)) for name, path in e.sources().items()})
     hashes['collection'] = sha(json.dumps([m.id for m in machines] +
-                                          ['extension:' + e.id for e in extensions_of(machines)]).encode('utf-8'))
+                                          ['extension:' + e.id for e in chosen]).encode('utf-8'))
     return dict(sorted(hashes.items()))
 
 
@@ -347,13 +348,13 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
         stack_usage, validate_panel, write_l2_records
     )
     from .loaded import (  # which compiles with this module
-        benchmark_placement, compile_unit, link_loaded, machine_parts
+        benchmark_placement, compile_unit, extension_units, link_loaded, machine_parts
     )
     require(type(profiling) is bool and type(sweep) is bool and type(mix) is bool,
             'Profiling, sweep and mix must be booleans')
     require(profiling or not sweep, 'A control sweep needs a profiling build')
     require(profiling or not mix, 'The mixed workload needs a profiling build')
-    loaded = [m for m in machines if eligible.loaded(m)]
+    loaded = loaded_modules(machines)
     require(type(loadable_preload) is bool, 'Preload must be a boolean')
     require(not loadable_preload or loaded, 'Preloading needs a loadable machine')
     require(loadable_disagree is None or any(m.id == loadable_disagree for m in loaded),
@@ -446,7 +447,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     # folder). The jobs run side by side (build_jobs); every object is the same as built one at a time.
     from .. import machine_modules
     modules = machine_modules.selection(built_in(machines))
-    units = plan(machines, profile)
+    units = plan(machines, profile) + [unit for m in loaded if m.kind == 'extension' for unit in extension_units(m)]
     sdk_how = {}
     for name, m, step in units:
         if m is None:
@@ -482,7 +483,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
         obj.write_bytes(normalize_object(read(obj)) if m is None else finish_machine_object(read(obj), m, step, inline_seen[m.id]))
         no_truncated_relocations(tools, obj, name)
 
-    in_parallel([*([u for u in units if u[1] is m] for m in machines), *([u] for u in units if u[1] is None)],
+    in_parallel([*([u for u in units if u[1] is m] for m in [*built_in(machines), *loaded]), *([u] for u in units if u[1] is None)],
                 lambda unit: finished_unit(*unit))
     parts, outside = {}, []
     for m in loaded:
