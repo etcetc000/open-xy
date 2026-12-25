@@ -316,6 +316,8 @@ static_assert(sizeof kFactories / sizeof kFactories[0] == kSlots, "One factory p
 /// @var decided
 /// Whether the audio role has compared the results and activated its slots.
 bool prepared, decided;
+/// This role knows which slots run: those without a reason (decide, followAudio).
+bool settled;
 /// A job of the loader waits for stock's worker or runs on it: set when posted, cleared by the job.
 volatile bool job_posted;
 /// When this role had prepared its slots, in voice ticks.

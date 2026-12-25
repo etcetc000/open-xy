@@ -30,6 +30,7 @@ CONTRACT = 1  # the contract version the base reports in its status
 JSON_BYTES = 32768  # the most of a settings, next-start or state file the loader reads
 TOKENS = 2048  # the most JSON values (keys included) one such file may hold
 ID = re.compile(r'[a-z][a-z0-9_]{0,14}')
+SALVAGED = re.compile(rb'"([a-z][a-z0-9_]{0,14})"\s*:\s*(\{[^{}]*\})')
 MAX_HELD = 256  # numbers state.json may hold, held mods
 MAX_ENABLED = 256
 MAX_SKIPPED = 32
@@ -125,7 +126,7 @@ def state(data):
     """(numbers {id: (engine, page)}, skipped {id: (crc32, reason)}, how). MISSING starts with
     no holds and lets the loader assign fresh numbers and write state.json (unless an unrepaired
     state.damaged.json awaits repair); INVALID hands out no new numbers (the loader keeps it as
-    state.damaged.json); TOO_NEW is read but never assigned or written; an entry out of shape, a
+    state.damaged.json, and what salvage reads of it); TOO_NEW is read but never assigned or written; an entry out of shape, a
     number held twice or more than MAX_HELD numbers make it INVALID."""
     value, how = parse(data, STATE)
     if how in (MISSING, INVALID):
@@ -152,6 +153,27 @@ def state(data):
             return {}, {}, INVALID
         skips[id] = (int(s['crc32'], 16), s['reason'])
     return held, skips, how
+
+
+def salvage(data):
+    """The numbers a damaged state.json still gives, {id: (engine, page)}: every `"id": {"engine": n, "page": n}` in
+    it, in order. Of two that share an ID or a number the first counts. The loader keeps those mods registered with
+    their numbers and silent until a manager repairs the file."""
+    held, at = {}, 0
+    if data is None or len(data) > JSON_BYTES:
+        return held
+    while len(held) < MAX_HELD and (found := SALVAGED.search(data, at)):
+        at = found.start() + 1
+        try:
+            n = json.loads(found[2], object_pairs_hook=distinct)
+        except ValueError:
+            continue
+        engine, page = n.get('engine'), n.get('page')
+        id = found[1].decode('ascii')
+        if all(type(x) is int and 1 <= x <= 255 for x in (engine, page)) and id not in held and \
+                engine not in {e for e, _p in held.values()} and page not in {p for _e, p in held.values()}:
+            held[id] = engine, page
+    return held
 
 
 def write_state(numbers, skipped):
@@ -280,7 +302,8 @@ def plan(enabled, held, skipped, how, crcs, no_modules, slots=144):
     """The start the loader makes, as [(id, engine, page, outcome)] in slot order: the
     enabled mods (bytewise), then the held mods that are not enabled. Outcome: 'load', 'off'
     (not enabled: registered silent with its numbers), 'skipped' (state.json skips this
-    package: crcs[id] is the CRC it was skipped at), 'no-modules', or 'no-number'
+    package: crcs[id] is the CRC it was skipped at), 'no-modules', 'damaged' (state.json is, and `held`
+    what salvage read of it: registered silent with its numbers), or 'no-number'
     (state damaged, too-new or full). `crcs`: each installed package's CRC, None when none
     is installed. New numbers come from assign (state OK or MISSING). `slots`: the most a
     start plans (loadable.SLOTS)."""
@@ -293,6 +316,8 @@ def plan(enabled, held, skipped, how, crcs, no_modules, slots=144):
             continue
         if no_modules:
             outcome = 'no-modules'
+        elif how == INVALID:
+            outcome = 'damaged'
         elif id in skipped and crcs.get(id) == skipped[id][0]:
             outcome = 'skipped'
         else:

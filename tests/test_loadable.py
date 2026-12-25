@@ -175,6 +175,21 @@ class File(unittest.TestCase):
         reqs = struct.pack('<2I', 2, 20) + xymod.REQUEST.pack(1, 1, 0, 40, 8, 0) + bytes(4) + xymod.REQUEST.pack(1, 2, 0, 64, 4, 0) + bytes(4)
         self.assertEqual(refused(synthetic_file(drop=(b'REQS',), extra=[(b'REQS', reqs)])), 0)
 
+    def test_the_reference_loader_refuses_in_the_runtimes_order(self):
+        part = container.encode_part(synthetic_part())
+        requests = container.encode_reqs([(xymod.VOICES, (1 << 28) - 4, 4)] * 4)
+        self.assertEqual(refused(synthetic_file(drop=(b'REQS',), extra=[(b'REQS', requests)]), end=1 << 32), 13)  # 1 GiB and more
+        both = dict(drop=(b'DESC', b'AUDP'), extra=[(b'DESC', bytes(8)), (b'AUDP', part[:-4])])
+        self.assertEqual(refused(synthetic_file(**both)), 13)  # the audio part's head before the descriptor
+        # An empty section shares no byte with another.
+        self.assertEqual(refused(synthetic_file(extra=[(b'NONE', b'')])), 0)
+
+    def test_the_audio_parts_first_entry_is_a_whole_aligned_table(self):
+        self.assertEqual(refused(synthetic_file()), 0)
+        for entry in (2, 8, 22):  # not on a word, past the image with its five words, both
+            with self.subTest(entry=entry):
+                self.assertEqual(refused(synthetic_file(dict(synthetic_part(), entries=[entry, 16]))), 13)
+
     def test_call_reach(self):
         image = bytearray(struct.pack('<HH', 0xe200, 0))
         self.assertTrue(part_link.encode_call(image, 0, 0x01000000, 0x01000000 + (1 << 24) - 2))
@@ -377,6 +392,9 @@ class Contract(unittest.TestCase):
         self.assertEqual(C.state(state), ({'karplus': (191, 251)}, {'weave': (0x9f3a12bc, 'crashed')}, C.OK))
         clash = C.write_state({'a': (100, 100), 'b': (100, 101)}, {})
         self.assertEqual(C.state(clash), ({}, {}, C.INVALID))  # a number held twice is damage, never resolved here
+        self.assertEqual(C.salvage(clash), {'a': (100, 100)})  # what can be read stays registered, silent
+        self.assertEqual(C.salvage(state[:-9]), {'karplus': (191, 251)})
+        self.assertEqual(C.salvage(b'nonsense'), {})
 
     def test_numbers_are_held_for_good(self):
         from tooling import contract as C
@@ -611,6 +629,7 @@ class Glue(unittest.TestCase):
         self.assertIn('r.name = slots[k].id;', body)
         self.assertIn('bool readContract() {\n    if (contract_read) return contract_ok;', text)  # once per role
         self.assertIn('const bool damagedWaiting = o.state == contract::FileMissing && fileExists(kStateDamaged);', text)
+        self.assertIn('if (damagedWaiting) contract::salvageState(o, text, readWhole(kStateDamaged, text, contract::kJsonBytes), tokens);', text)
         self.assertIn('if (audio_role && (o.state == contract::FileOk || (o.state == contract::FileMissing && !damagedWaiting)) &&',
                       text)
         self.assertIn('noteCatalog(k, id, admitted);', text)
@@ -704,6 +723,15 @@ class Glue(unittest.TestCase):
         with mock.patch('tooling.runtime.symbols', return_value=(set(), {xymod.EXPORT_NAMES[0], 'stock_8c048788'})):
             with self.assertRaisesRegex(ValueError, 'gem: its audio part imports stock_8c048788, outside the export table'):
                 part_link.check_imports(SimpleNamespace(id='gem'), [b''])
+
+    def test_a_gui_parts_sizes_count_only_once_its_head_is_checked(self):
+        # Unchecked sizes could wrap the sum, so a file would fit any budget.
+        text = loadable_source.unit()
+        self.assertIn('if (section[kGuip] && !partHead(section[kGuip], bytes[kGuip], 1, guiHead)) countedGui += guiHead.image + guiHead.bss;',
+                      text)
+        self.assertNotIn('get32(section[kGuip])', text)
+        # A slot that prepared and is then turned off keeps the generic page: its own artwork's room goes back.
+        self.assertIn('heapHold(kGenericArtwork - s.artwork);', text)
 
     def test_failure_messages(self):
         self.assertEqual(set(xymod.MESSAGES), set(xymod.REASONS))
@@ -975,6 +1003,7 @@ int main(int argc, char** argv) {
     for (u32 i = 0; i < start.enabledCount; ++i) std::printf("enabled %s\n", start.enabled[i]);
 
     u32 engines[193], pages[173], takenEngines[8] = {}, takenPages[8] = {};
+    if (start.salvaged) std::printf("salvaged\n");
     for (u32 i = 0; i < 193; ++i) engines[i] = 63 + i;
     for (u32 i = 0; i < 173; ++i) pages[i] = 82 + i;
     takenEngines[1] = 1u << 31;
@@ -982,6 +1011,8 @@ int main(int argc, char** argv) {
     takenPages[2] = 1u << 18;
     assign(start, engines, 193, pages, 173, takenEngines, takenPages);
     std::printf("given %u\n", start.given);
+    for (u32 i = 0; i < start.heldCount; ++i)
+        if (start.held[i].moved) std::printf("moved %s\n", start.held[i].id);
 
     static Planned slots[144];
     const u32 count = plan(start, slots, 144, packageCrc, nullptr);
@@ -1018,6 +1049,8 @@ class RuntimeContractTests(unittest.TestCase):
         enabled = document('settings', modules={'zeta': {'enabled': True}, 'a': {'enabled': True},
                                                'crashy': {'enabled': True}, 'off': {'enabled': False}})
         held = C.write_state({'crashy': (200, 220), 'off': (95, 96)}, {'crashy': (0x9F3A12BC, 'crashed')})
+        several = C.write_state({'a': (90, 91), 'crashy': (200, 220), 'off': (95, 96), 'zeta': (97, 98)},
+                                {'crashy': (0x9F3A12BC, 'crashed')})
         no_modules = document('next-start', no_modules=True)
         newer = held.replace(b'"schema_version": 1', b'"schema_version": 2')
         duplicate = enabled.replace(b'"zeta":', b'"a":')
@@ -1041,6 +1074,12 @@ class RuntimeContractTests(unittest.TestCase):
             'equivalent duplicate keys': (escaped_duplicate, None, held),
             'wrong types': (bad_types, document('next-start', no_modules='yes'), held),
             'colliding held engine IDs': (enabled, None, clash),
+            'one bad entry': (enabled, None, held.replace(b'"engine": 95', b'"engine": 999')),
+            'state cut off': (enabled, None, several[:several.index(b'"zeta"') + 9]),
+            'a quote lost in state': (enabled, None, several.replace(b'"a":', b'a":')),
+            'a skip that is damaged': (enabled, None, several.replace(b'9f3a12bc', b'9f3a12b')),
+            'a damaged state holds a number the base has': (enabled, None, several.replace(b'"engine": 90', b'"engine": 64') + b'}'),
+            'held numbers the base has now': (enabled, None, C.write_state({'a': (64, 100), 'zeta': (101, 82), 'off': (102, 103)}, {})),
             'oversized settings': (overflow, None, held),
             'more than 64 slots': (many, None, None),
             'more than the slots': (too_many, None, None),
@@ -1061,12 +1100,18 @@ class RuntimeContractTests(unittest.TestCase):
                     ids, _, settings_how = C.settings(settings)
                     no_mods, next_how = C.next_start(next_start)
                     numbers, skipped, state_how = C.state(state)
+                    damaged = state_how == C.INVALID
+                    if damaged:
+                        engines, pages = Contract.POOLS[2:]
+                        numbers = {id: n for id, n in C.salvage(state).items() if n[0] not in engines and n[1] not in pages}
                     assigned = C.assign(ids, numbers, *Contract.POOLS) if C.can_assign(state_how) else {}
+                    moved = [id for id in assigned if id in numbers]
                     numbers.update(assigned)
                     slots, _ = C.plan(ids, numbers, skipped, state_how, {'crashy': 0x9F3A12BC}, no_mods)
-                    outcomes = {'load': 0, 'off': 22, 'skipped': 24, 'no-modules': 25}
+                    outcomes = {'load': 0, 'off': 22, 'skipped': 24, 'no-modules': 25, 'damaged': 26}
                     lines = [f'{settings_how} {next_how} {int(no_mods)} {state_how}']
-                    lines += [f'enabled {id}' for id in ids] + [f'given {len(assigned)}']
+                    lines += [f'enabled {id}' for id in ids] + ['salvaged'] * damaged + [f'given {len(assigned)}']
+                    lines += [f'moved {id}' for id in moved]
                     lines += [f'slot {id} {engine} {page} {outcomes[outcome]}' for id, engine, page, outcome in slots]
                     expected = '\n'.join(lines) + '\n'
                     if state_how == C.OK or (state_how == C.MISSING and assigned):
@@ -1660,8 +1705,13 @@ class StandalonePackaging(unittest.TestCase):
     def test_the_reference_loader_has_the_runtime_parsers_limits(self):
         from tooling.loadable import reference_loader as R
         contract = (xymod.ROOT / 'sdk/platform/opxy-1.2.1/loadable/LoadContract.hpp').read_text(encoding='utf-8')
-        limits = {name: int(re.search(rf'\b{name} = (\d+)', contract)[1]) for name in ('kTokens', 'kDepth')}
-        self.assertEqual((R.JSON_VALUES, R.JSON_DEPTH), (limits['kTokens'], limits['kDepth']))
+        limits = {name: int(re.search(rf'\b{name} = (\d+)', contract)[1]) for name in ('kTokens', 'kDepth', 'kMaxNeeds')}
+        self.assertEqual((R.JSON_VALUES, R.JSON_DEPTH, R.MAX_NEEDS), (limits['kTokens'], limits['kDepth'], limits['kMaxNeeds']))
+        # A synth with track control and a Shift row needs 16 services and more.
+        needs = [f'service.s{k}' for k in range(R.MAX_NEEDS)]
+        for count, reason in ((R.MAX_NEEDS, 0), (R.MAX_NEEDS + 1, 12)):
+            data = json.dumps(container.manifest('a', 'A', needs=(needs + ['service.more'])[:count], licence='MIT')).encode()
+            self.assertEqual(R.manifest_reason(data, 'a')[0], reason)
         self.assertEqual(R.json_fits({'a': [1, 2]}), 5)  # as the parser counts: the object, its key, the list, two numbers
         self.assertEqual(R.json_fits([0] * 2047), 2048)
         self.assertIsNone(R.json_fits([0] * 2048))
@@ -1862,6 +1912,49 @@ int main(int argc, char** argv) {
     return 0;
 }
 '''
+
+
+@unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+class RuntimeStartTests(unittest.TestCase):
+    """The loader's own marker and crash functions over files in memory (fixtures/loadable_start.cpp)."""
+
+    def test_markers_and_crash_rows_from_one_start_to_the_next(self):
+        text = loadable_source.unit()
+        def function(head):
+            return head + text.split('\n' + head)[1].split('\n}\n')[0] + '\n}\n'
+        states = text[text.index('enum StartupState {'):text.index('bool startup_agreed;')] + 'bool startup_agreed;\n'
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'contract.cpp').write_text(loadable_source.piece('contract'), encoding='utf-8')
+            heads = ('u32 crashCheck(const CrashRecord& r) {', 'void crashHandler(u32 exception, u32 arg) {',
+                     'void addSkip(contract::Start& o, const char* id, u32 crc) {',
+                     'void crashPolicy(contract::Start& o, unsigned char* text, contract::Token* tokens) {',
+                     'void endCrashRow() {', 'bool writeAttempts(u32 attempts) {', 'void settleStartup() {',
+                     'bool startupSettles() {',
+                     'void recordAttempt(u32 prior, contract::Start& start, contract::Planned* planned, u32 count) {')
+            (root / 'loadable_start.inc').write_text(states + '\n'.join(map(function, heads)), encoding='utf-8')
+            program = root / ('start.exe' if os.name == 'nt' else 'start')
+            built = subprocess.run([HOST_CXX, PORTABLE_STD, '-O1', '-Wno-int-to-pointer-cast', '-I', str(root), '-o', str(program),
+                                    str(xymod.ROOT / 'tests/fixtures/loadable_start.cpp')], capture_output=True, text=True)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            run = subprocess.run([str(program)], capture_output=True, text=True, timeout=10)
+        self.assertEqual(run.returncode, 0, run.stdout)
+        self.assertEqual(run.stdout.splitlines(), [
+            # Two unfinished starts hold the third without mods, and a held start that isn't finished holds on. One that
+            # finishes lets the next try again, once: unfinished, it is held again, and that start clears the way too.
+            'audio: 11 held=00 retry=1 after=0 next=1 marker=0 other=0',
+            'gui: 11 held=00 retry=1 after=0 next=1 marker=0 other=0',
+            'damaged marker: 0 then 1',
+            'marker not written: 0',
+            'crash mod=b crc=101 mods=2',
+            'crash mod=b crc=101 mods=2',  # its copy in on-chip memory
+            'crash mod= crc=0 mods=2',  # another machine's copy there
+            'crash mod= crc=0 mods=2',
+            'one off: mods=1',
+            'not agreed yet: mods=0',
+            'row: 0 row=1 1 row=0 0 row=1 11',
+            'row: 0 row=1 1 row=1 0 row=2 00',
+        ])
 
 
 @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')

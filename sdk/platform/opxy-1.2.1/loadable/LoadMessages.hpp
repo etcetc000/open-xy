@@ -147,13 +147,13 @@ void decide(bool timedOut)
         emit(line);
     }
     opxy::platform::barrier();
+    settled = true;
+    // Without results too: this processor's start goes on, with every mod off.
+    startup_agreed_at = sdk_voice_ticks();
+    startup_agreed = true;
     emit(put(0, "heap used=", heapUsed()));
     if (timedOut) {
         return;
-    }
-    if (startup_state == StartupPending) {
-        startup_agreed_at = sdk_voice_ticks();
-        startup_agreed = true;
     }
     const unsigned char* c = assembly.tail;
     if (assembly.tailBytes == kCrashBytes && c[0] == 1 && c[1] < slot_count) {
