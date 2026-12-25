@@ -18,11 +18,11 @@
 #include "LoadWanted.hpp"
 
 namespace {
-// Each role's result this start: logs/status-audio.json once the audio role has done the first
-// wanted set, logs/status-gui.json once the GUI role has followed the answer. Per mod: loaded or
-// accelerated (its L2 blob added), resting (not wanted, or not started), off (not enabled, no
-// modules this start, no number), skipped (after a crash) or refused, with the reason's number
-// and name (docs/loadable.md); the audio role's also lists the installed packages.
+// Each role's state: logs/status-audio.json once the audio role has done the first
+// wanted set, logs/status-gui.json once the GUI role has followed the answer, and again a while
+// after a change. Per mod: loaded or accelerated (its L2 blob added), resting (not loaded now), off
+// (not enabled, no modules this start, no number), skipped (after a crash) or refused, with the
+// reason's number and name (docs/loadable.md); the audio role's also lists the installed packages.
 /// A mod's state as the status file names it.
 /// @param reason Why it isn't here, or 0.
 /// @param active Whether it is in use on this processor.
@@ -66,6 +66,7 @@ void statusRow(contract::Out& w, const char* id, u32 reason, bool active, bool a
 /// written.
 void writeStatus()
 {
+    status_due = false;
     const u32 room = 4096 + 256 * (slot_count + left_count) + 28 * installed_count;
     char* const json = static_cast<char*>(heapTake(room));
     if (!json) {
@@ -89,21 +90,18 @@ void writeStatus()
     }
     w << (audio_role ? ", \"agreed\": " : ", \"answered\": ")
       << ((audio_role ? compared : answered) ? "true" : "false") << ", \"heap\": " << heapUsed()
-      << ", \"heap_budget\": " << heapBudget() << ", \"budget_used\": " << budget_used
-      << ", \"gui_budget\": " << guiBudget() << ", \"gui_used\": " << gui_used
+      << ", \"heap_budget\": " << heapBudget() << ", \"budget_used\": " << countedNow(false)
+      << ", \"gui_budget\": " << guiBudget() << ", \"gui_used\": " << countedNow(true)
       << ", \"slot_block\": " << slot_block_bytes << ",\n\"modules\": {\n";
     for (u32 k = 0; k < slot_count; ++k) {
         const Slot& s = slots[k];
-        statusRow(w, s.id, s.reason, s.active, audio_role && s.l2Entry, s.need);
+        statusRow(w, s.id, why(s), s.active, audio_role && s.l2Entry, s.need);
         w << ", \"" << contract::kPoolNames[s.pool] << "\": " << s.number
           << ", \"page\": " << s.page << ", \"crc32\": \"";
         w.hex(s.crc) << "\", \"heap\": " << s.heap << ", \"counted\": " << s.counted
                      << ", \"counted_gui\": " << s.countedGui;
-        if (s.reason == kOverBudget) {
-            w << ", \"over\": \"" << kHeapNames[budget_over] << "\"";
-        }
         if (!audio_role) {
-            const char* display = s.reason || s.extension              ? "none"
+            const char* display = why(s) || s.extension                ? "none"
                                   : s.made && !s.made->register_screen ? "stock"
                                   : s.made || displays[k].record       ? "part"
                                                                        : "generic";
@@ -126,6 +124,7 @@ void writeStatus()
     w << "}\n";
     const bool written = w.ok && writeWhole(audio_role ? kStatusAudio : kStatusGui, json, w.used);
     heapGive(json);
+    const opxy::platform::InterruptsMasked masked;
     emit(put(put(0, "status written bytes=", w.used), written ? " ok" : " failed"));
 }
 

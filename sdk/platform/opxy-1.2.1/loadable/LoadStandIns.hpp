@@ -263,18 +263,19 @@ void waitingReset(void* self)
         opxy::platform::player_keep_state(self, waitingType(self));
     }
 }
-/// Once players are activated: what a project published before then saved for each goes through its
-/// own load, for the player on a track, which is built again as PlayerLifecycle.cpp does for a
-/// project, and for those the track keeps.
-void giveSavedStates()
+/// Once slot k's player is activated, and never again: what a project published before then saved
+/// for it goes through its own load, for the player on a track, which is built again as
+/// PlayerLifecycle.cpp does for a project, and for those the track keeps.
+/// @param k The player's slot.
+void giveSavedStates(u32 k)
 {
     static SavedBytes saved;
     for (u32 track = 0; track < opxy::platform::kTracks; ++track) {
         for (u32 i = 0; i < waiting_count; ++i) {
-            const opxy::platform::Player* const own = playerAt(i);
-            if (own == &waiting_players[i].player) {
+            if (waiting_players[i].k != k) {
                 continue;
             }
+            const opxy::platform::Player* const own = playerAt(i);
             const u32 type = own->type();
             void* const object = opxy::platform::player_object(track, waiting_players[i].table);
             const void* state = object ? opxy::platform::player_state(object) : nullptr;

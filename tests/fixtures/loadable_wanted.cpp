@@ -40,11 +40,19 @@ struct Slot {
     int* machine;
     const Made* made;
     const Extension* extension;
-    bool active, running;
+    bool active, running, placed;
+    u32 refused;
 };
 Slot slots[kSlots];
 namespace loaded { int* bySlot[kSlots]; }
-u32 blobs[kSlots], extensions_started, lines;
+u32 blobs[kSlots], extensions_started, lines, refusal, loads;
+bool status_due;
+u32 loadSlot(u32 k)
+{
+    ++loads;
+    if (!refusal) slots[k].placed = true;
+    return refusal;
+}
 void activateMachine(Slot& s) { s.running = true; }
 void sdkExtensionsActivate(u32) { ++extensions_started; }
 u32 addL2(Slot& s) { return ++blobs[&s - slots], s.l2Entry = 1; }
@@ -349,6 +357,15 @@ void slots()
             CHECK(workSlot(3, false) == 23);
         }
     }
+    CHECK(loads == 3);  // each on demand, once
+    // One refused for now is tried again whenever it is asked for, and what it was asked for last is what it does.
+    loader::slots[4].machine = &pool;
+    refusal = 25;
+    CHECK(workSlot(4, false) == kResting && loads == 3);
+    CHECK(workSlot(4, true) == 25 && workSlot(4, true) == 25 && loads == 5 && !loaded::bySlot[4]);
+    CHECK(workSlot(4, false) == kResting);
+    refusal = 0;
+    CHECK(workSlot(4, true) == kActive && loads == 6 && loaded::bySlot[4] == &pool);
     CHECK(extensions_started == 1 && blobs[0] == 1 && blobs[1] == 1 && !blobs[3]);
 }
 

@@ -104,6 +104,28 @@ int registerPage(u32 k)
                : sdk_register_screen(&slots[k].record, &screens[k]);
 }
 
+/// A placed synth's descriptor and display. The part page shows once the slot is active
+/// (activateGui), the generic one until then.
+/// @param k The slot.
+/// @param o Its placed file.
+void keepPage(u32 k, const Placed& o)
+{
+    desc_bytes[k] = o.end - o.at;
+    if (o.at) {
+        descs[k] = atAddress(o.at);
+    }
+    if (slots[k].made || o.display) {
+        return;
+    }
+    Display& v = displays[k];
+    v.record = nullptr;
+    v.reset = reinterpret_cast<DisplayReset>(static_cast<Address>(o.gui.entries[0]));
+    v.render = reinterpret_cast<DisplayRender>(static_cast<Address>(o.gui.entries[1]));
+    v.state = atAddress(o.state);
+    displayLayout(v, *o.record, o.renderer);
+    kept[k] = o.record;
+}
+
 // One slot on the GUI role: read and check its file, keep its descriptor, place its GUI
 // part when it can be drawn, register its page and then its record (as a built-in synth's
 // screen comes first), then its rows.
@@ -121,20 +143,7 @@ void guiSlot(u32 k)
     const u32 preparedReason = prepareSlot(k, o, ticks);
     gui_ticks += ticks;
     if (!preparedReason) {
-        if (o.at) {
-            descs[k] = atAddress(o.at);
-        }
-        desc_bytes[k] = o.end - o.at;
-        if (!s.made && !o.display) { // the part page once the slot is active (showPart); the
-                                     // generic page until then
-            Display& v = displays[k];
-            kept[k] = o.record;
-            v.record = nullptr;
-            v.reset = reinterpret_cast<DisplayReset>(static_cast<Address>(o.gui.entries[0]));
-            v.render = reinterpret_cast<DisplayRender>(static_cast<Address>(o.gui.entries[1]));
-            v.state = atAddress(o.state);
-            displayLayout(v, *o.record, o.renderer);
-        }
+        keepPage(k, o);
     }
     screens[k] = {reinterpret_cast<char*>(&pages[k]), sizeof(Page),
                   static_cast<const char*>(vtableOf(k)), assetOf(k), &constructPage};
@@ -150,11 +159,7 @@ void guiSlot(u32 k)
     if (reason) {
         at = put(put(put(at, s.id), ": "), kMessages[reason & 31]);
     }
-    if (reason == kOverBudget) {
-        at = put(put(at, " heap="), kHeapNames[budget_over]);
-    } else {
-        at = put(putStages(at, o.fileBytes), " parameters=", o.parameters);
-    }
+    at = put(putStages(at, o.fileBytes), " parameters=", o.parameters);
     if (kept[k]) {
         at = put(hex(put(at, " display=part reason=ok"), " at=", o.gui.at), " heap=", s.heap);
         at = put(put(put(at, " part=", o.gui.end - o.gui.at), " imports=", o.gui.imports),
@@ -175,6 +180,7 @@ void guiSlot(u32 k)
     emit(put(put(at, " screen=", static_cast<u32>(page)),
              result < 0 ? " registered=-" : " registered=",
              result < 0 ? static_cast<u32>(-result) : result));
+    endStart(s);
 }
 // Again at a later screen initializer (stock clears and refills its records): the same
 // page and record, from what the first one read. A running machine on one of stock's pages has no
@@ -228,9 +234,6 @@ void guiLoadAll()
         heapHold(kArtworkRoom);
         sdk_screen_show = showPage;
         emit(put(put(put(0, "gui heap prepared=", heapUsed()), " ms="), gui_ticks * 328 / 1000));
-    }
-    for (u32 k = 0; k < slot_count; ++k) {
-        wants.want(k, !slots[k].reason);
     }
     sendResults(); // with no plan too: then the audio role keeps nothing
 }
@@ -287,8 +290,8 @@ __attribute__((noinline)) void noteExtensions()
     contract::ExtensionNote note{extension_note, 0, 0};
     for (u32 k = 0; k < slot_count; ++k) {
         const Slot& s = slots[k];
-        if (s.pool == contract::Extensions && s.reason && s.reason != 25) {
-            note.add(s.id, kMessages[s.reason & 31], s.reason == contract::kConflict ? s.need : "");
+        if (const u32 reason = s.pool == contract::Extensions && why(s) != 25 ? why(s) : 0) {
+            note.add(s.id, kMessages[reason & 31], reason == contract::kConflict ? s.need : "");
         }
     }
     // For two seconds, as ProjectCompanion.cpp's notice.
@@ -318,6 +321,9 @@ const char* activateGui(u32 k)
     }
     if (s.made) {
         activateMachine(s);
+        if (s.pool == contract::Players) {
+            giveSavedStates(k);
+        }
         shown = !s.made->register_screen ? " active display=stock"
                 : showMachine(k)         ? " active display=part"
                                          : " active display=failed";
@@ -333,9 +339,4 @@ const char* activateGui(u32 k)
     }
     return shown;
 }
-// The audio role's newest answer (or, without any, kGuiWait after the results), at the start of a
-// GUI frame, before any page draws: a slot it says is active is activated here too; one that either
-// role refused gives back its blocks (nothing calls its part, and its descriptor is no longer read)
-// and its page says why. One that is here already stays as it is. Then a set that changed, or has
-// no answer yet, is sent.
 } // namespace

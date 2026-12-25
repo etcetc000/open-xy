@@ -20,11 +20,7 @@
 #include "../track/TrackControl.hpp"
 #include "LoadBytes.hpp"
 #include "LoadDescriptor.hpp"
-#include "LoadFile.hpp"
-#include "LoadLog.hpp"
-#include "LoadOnChip.hpp"
 #include "LoadPart.hpp"
-#include "LoadPlan.hpp"
 #include "LoadSlots.hpp"
 #include "LoadStandIns.hpp"
 #include "LoadStock.hpp"
@@ -598,11 +594,7 @@ int recordReadyOf(u32 k)
 /// @return Its name, empty past the last.
 const char* nameOf(u32 k, u32 i)
 {
-    if (audio_role || (k < slot_count && !inParts(slots[k]))) {
-        return k < slot_count && i < 8 ? labels[k][i] : "";
-    }
-    const unsigned char* r = parameter(k, i);
-    return r ? reinterpret_cast<const char*>(r) : "";
+    return k < slot_count && i < 8 ? labels[k][i] : "";
 }
 /// A saved value as the slot's descriptor has it shown.
 /// @param k The slot.
@@ -711,6 +703,9 @@ void putControl(u32 k, ControlMachine row)
     if (added) {
         ++sdk_control_machine_count;
     }
+    if (sdk_control_starting) {
+        sdk_control_starting(*to); // before the first save that could ask it
+    }
     to->ready = kReady[k];
 }
 /// A slot with track control, on the GUI role, once its GUI part is placed: its row in the track
@@ -805,31 +800,33 @@ void addPlayers()
     }
 }
 
-/// A registered slot's rows. One that did not load has its companion row alone (its numbers).
+/// A registered slot's companion row, loaded or not (its numbers). A player has none.
+/// @param s The slot.
+void addCompanion(const Slot& s)
+{
+    if (s.pool == contract::Players || companion_count >= runtime_rows) {
+        return;
+    }
+    CompanionMachine& m = runtime_companions[companion_count++];
+    m.number = reinterpret_cast<const char*>(static_cast<Address>(s.number));
+    m.page = reinterpret_cast<const char*>(static_cast<Address>(s.page));
+    m.effect = s.pool == contract::Effects;
+    opxy::platform::barrier();
+    m.id = s.id;
+}
+/// A loaded synth's rows, from its descriptor. A machine's come with its record (showRows).
 /// @param k The slot.
 /// @param o Its placed file.
-/// @param registered Whether its record is registered; nothing is added otherwise.
-void addRows(u32 k, const Placed& o, bool registered)
+void addRows(u32 k, const Placed& o)
 {
-    if (!registered || slots[k].pool == contract::Players) {
-        return; // a player has its row, and none in a companion
-    }
     const Slot& s = slots[k];
-    if (!audio_role && inParts(s)) {
+    if (!inParts(s)) {
+        return;
+    }
+    if (!audio_role) {
         addControl(k, o);
     }
     const char* engine = reinterpret_cast<const char*>(static_cast<Address>(s.number));
-    if (companion_count < runtime_rows) {
-        CompanionMachine& m = runtime_companions[companion_count++];
-        m.number = engine;
-        m.page = reinterpret_cast<const char*>(static_cast<Address>(s.page));
-        m.effect = s.pool == contract::Effects;
-        opxy::platform::barrier();
-        m.id = s.id;
-    }
-    if (!inParts(s) || s.reason) {
-        return; // a machine's come with its record (showRows)
-    }
     if (o.parameters > opxy::page_controls) {
         LfoMachine l;
         l.id = engine;
@@ -853,7 +850,7 @@ void addRows(u32 k, const Placed& o, bool registered)
         c.hidden_pages = static_cast<u8>(get32(d + 12));
         if (const unsigned char* r =
                 descRecord(d, desc_bytes[k], 1, kShiftBytes)) { // a Shift row (SDK 1.13)
-            SynthShift& row = shift_rows[k];
+            SynthShift& row = shift_rows[k];                    // the same words at every load
             row.count = r[0] <= 8 ? r[0] : 8;
             for (u32 i = 0; i < 8; ++i) {
                 row.choices[i] = r[1 + i];
@@ -883,10 +880,9 @@ void addRows(u32 k, const Placed& o, bool registered)
 }
 
 /// A machine's own record takes the slot's numbers, name and factory (so its checks find what stock
-/// holds) and its rows appear. On the GUI role that is at registration, as a synth's rows do: stock
-/// loads the project before the audio role answers, and a kit must be known as one there, or its
-/// pads' step locks are dropped. On the audio role it is at activation. A refused machine's rows go
-/// again.
+/// holds) and its rows appear. On the GUI role that is as soon as it is loaded, as a synth's rows
+/// do: stock checks a project as soon as its mods are loaded, whether or not the audio role has
+/// them yet. On the audio role it is at activation. A refused machine's rows go again.
 /// @param s The machine's slot.
 void showRows(Slot& s)
 {
@@ -916,153 +912,5 @@ void hideRows(Slot& s)
         sdk_track_stages_changed();
     }
     s.rows = false;
-}
-/// Both roles: a machine takes its slot's place: its record and rows, and the slot's factory gives
-/// its objects. A machine on one of stock's pages shows that one from here on.
-/// @param s The slot, whose part is placed.
-void activateMachine(Slot& s)
-{
-    if (s.pool == contract::Players) { // its row gives the part's player from here on
-        opxy::platform::barrier();
-        s.running = true;
-        return;
-    }
-    if (s.ownPage != s.record.page) {
-        s.record.page = s.ownPage;
-        reinterpret_cast<u32*>(kRegistrars[s.pool].records +
-                               static_cast<Address>(48 * s.number))[3] = value(s.ownPage);
-        for (u32 i = 0; i < companion_count; ++i) {
-            if (runtime_companions[i].id == s.id) {
-                runtime_companions[i].page = s.ownPage;
-            }
-        }
-    }
-    showRows(s);
-    opxy::platform::barrier();
-    s.running = true;
-}
-
-/// Both roles publish the same stable record. Temporary relocation data dies with the caller's
-/// Placed, before the next slot is read. An off or missing slot keeps its ID as its name.
-/// @param k The slot.
-/// @param o Set to what was placed.
-/// @param ticks Set to the voice ticks it took, 0 for one that is off.
-/// @return 0, or the reason it can't run.
-u32 prepareSlot(u32 k, Placed& o, u32& ticks)
-{
-    Slot& s = slots[k];
-    const u32 started = sdk_voice_ticks();
-    stagesStart();
-    u32 reason = s.off;
-    if (!reason) {
-        Path path;
-        modulePath(s.id, path);
-        File* file = fileOpen(path, "rb");
-        reason = file ? place(s, file, o) : 1;
-        if (file) {
-            fileClose(file);
-        }
-    }
-    ticks = sdk_voice_ticks() - started;
-    if (!reason) {
-        __builtin_memcpy(s.name, o.name, sizeof s.name);
-        __builtin_memcpy(labels[k], o.labels, sizeof o.labels);
-    }
-    __builtin_memcpy(s.need, o.need, sizeof s.need);
-    s.record.factory = reinterpret_cast<const char*>(kFactories[k]);
-    s.record.parameter_name = reinterpret_cast<const char*>(kNames[k]);
-    s.record.name = s.name;
-    s.record.id = reinterpret_cast<const char*>(static_cast<Address>(s.number));
-    s.record.page = reinterpret_cast<const char*>(static_cast<Address>(s.page));
-    s.record.flag = reason ? 0 : o.flag;
-    return reason;
-}
-
-/// GUI publishes the page before the record. Keep failed slots registered so projects keep their
-/// IDs.
-/// @param k The slot, whose reason and place are set.
-/// @param o What preparing it found.
-/// @param reason Why it can't run, or 0.
-/// @param page Whether its page registered: 1 when it did or has none here.
-/// @return The registration's result, at least 1 when stock took it; 0 for an extension; -6 without
-/// its page.
-int publishSlot(u32 k, const Placed& o, u32 reason, int page = 1)
-{
-    Slot& s = slots[k];
-    if (s.pool == contract::Extensions) { // nothing in stock's tables, on either role
-        s.reason = reason;
-        return 0;
-    }
-    const int result = page == 1 ? registerRecord(s) : -6;
-    s.registered = result >= 1;
-    s.reason = !reason && !s.registered ? 18 : reason;
-    if (s.registered && isKit(s)) { // from here on, whatever becomes of its part
-        opxy::platform::drum_mark_engine(
-            s.number, opxy::platform::kDrumKnown |
-                          (s.made && s.made->drum->pad_mix ? opxy::platform::kDrumPadMix : 0));
-    }
-    if (audio_role && s.reason && s.taken) {
-        giveBack(s);
-    }
-    if (!audio_role && s.made && !s.reason && s.pool != contract::Players) {
-        showRows(s);
-    }
-    addRows(k, o, s.registered);
-    return result;
-}
-
-/// At a start: prepare and register one slot, log it, and free the part of one that is refused.
-/// @param k The slot.
-void registerSlot(u32 k)
-{
-    Slot& s = slots[k];
-    Placed o = {};
-    u32 ticks;
-    const u32 preparedReason = prepareSlot(k, o, ticks);
-    const int result = publishSlot(k, o, preparedReason);
-    const u32 reason = s.reason;
-    u32 at =
-        put(put(put(put(put(put(0, "slot ", k), " "), s.id), " "), contract::kPoolNames[s.pool]),
-            "=", s.number);
-    at = put(at, " page=", s.page);
-    if (!reason) {
-        at = put(put(put(put(at, " ready ms=", ticks * 328 / 1000), " name="), s.name),
-                 " heap=", s.heap);
-        at = put(put(put(hex(at, " at=", o.audio.at), " file=", o.fileBytes),
-                     " fixups=", o.audio.fixups),
-                 " veneers=", o.audio.veneers);
-        if (!l2Enabled()) {
-            at = put(at, " l2=off"); // the build has no on-chip loader: it runs from RAM
-        } else {
-            at = s.l2 ? put(at,
-                            " l2-bytes=", reinterpret_cast<const ll::Blob*>(atAddress(s.l2))->bytes)
-                      : put(at, " l2-none=", s.l2Why);
-        }
-        at = putStages(at, o.fileBytes);
-    } else {
-        at = put(at, " failed reason=", reason);
-        if (reason == 21 || reason == 27) {
-            at = put(put(at, " needs="), o.need);
-        }
-        if (reason == contract::kConflict) {
-            at = put(put(at, " by="), o.need);
-        }
-        if (reason == kOverBudget) {
-            at = put(put(at, " heap="), kHeapNames[budget_over]);
-        }
-    }
-    emit(put(at, result < 0 ? " registered=-" : " registered=",
-             result < 0 ? static_cast<u32>(-result) : result));
-}
-
-/// The heap the slots hold, for the log's summary line.
-/// @return Bytes, on this processor.
-u32 heapUsed()
-{
-    u32 n = 0;
-    for (u32 k = 0; k < slot_count; ++k) {
-        n += slots[k].heap;
-    }
-    return n;
 }
 } // namespace

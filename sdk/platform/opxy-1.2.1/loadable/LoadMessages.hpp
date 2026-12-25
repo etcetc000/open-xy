@@ -18,27 +18,26 @@
 
 namespace {
 // ---- What runs: the GUI role wants, the audio role works towards it ----
-// Each role prepares every enabled machine on its own: read, checked, placed in its heap
-// blocks and registered, its factory still the silent one (audio) and its page the generic
-// one (GUI). They then exchange board messages (stock's sender 11a00ec0 on the board link
-// 841460b4, type kBoardMessage, which no stock handler takes; received in stock's board
-// receiver, at the default case, 8d5b18c4, sdkLoaderBoard):
+// At the start each role reads, checks, places and registers every enabled mod on its own, a
+// machine's factory still the silent one (audio) and its page the generic one (GUI), and gives each
+// machine's part back; extensions stay. Later the GUI role loads what a project or a track names
+// (ask), wants it, and the audio role loads it too (loadSlot). They exchange board messages
+// (stock's sender 11a00ec0 on the board link 841460b4, type kBoardMessage, which no stock handler
+// takes; received in stock's board receiver, at the default case, 8d5b18c4, sdkLoaderBoard):
 // - kResults, once a start: each slot's reason, number, page and file CRC on the GUI role. The
 //   audio role compares them with its own (compare), in a job its background tick
 //   (sdkLoaderTick) posts to stock's bg_worker (8d4dd728). A slot the two prepared
-//   differently gives back its heap blocks and is `processors disagree` (23).
+//   differently is `processors disagree` (23) until the next start.
 // - kWant: which slots the GUI role wants, all of them each time, with a number. The same job
 //   brings each slot there (workSlot), always towards the newest set.
 // - kAnswer: each slot's state on the audio role, with the number of the set it is for. At the
-//   start of its next frame the GUI role activates the slots that are active, gives back the
-//   blocks of those refused, and ignores an answer to an older set.
+//   start of its next frame the GUI role activates the slots that are active, wants those refused
+//   no more and gives back their blocks, and ignores an answer to an older set.
 // The GUI role sends its set again each second until it has the answer, and the results with it
 // until the first one, so a lost message is only a delay. An answer to the same set again changes
 // nothing on either role.
-// Timeouts: with no results kAudioWait after its own preparation, the audio role's slots all
-// disagree; with no answer kGuiWait after its results (longer, so the audio role has always
-// compared first), the GUI role's do, and it wants none of them. No memory is freed after a
-// slot was active, so neither side frees a machine the other is running.
+// There is no timeout: until the other role is heard, a page says `loading` and the slot is silent.
+// No memory is freed after a slot was active, so neither side frees a machine the other is running.
 /// The board message type the loader uses; no stock handler takes it.
 const u32 kBoardMessage = 0xe0;
 /// Stock's link to the other processor, which its sender is given.
@@ -61,12 +60,8 @@ static_assert(kCrashBytes <= contract::kTailBytes && kSlots <= 254, "Board messa
 void writeStatus();
 /// The reason for a slot the two processors prepared differently.
 const u32 kDisagree = 23;
-/// @var kAudioWait
-/// How long the audio role waits for the GUI role's results after its own preparation: 15
-/// seconds.
-/// @var kGuiWait
-/// How long the GUI role waits for the audio role's answer after its results: 20 seconds.
-const u32 kAudioWait = 15 * 3049, kGuiWait = 20 * 3049; // voice ticks (about 3049 a second)
+/// How many sdk_voice_ticks there are in a second.
+const u32 kTicksPerSecond = 3049; // of sdk_voice_ticks
 /// Development (--loadable-disagree): the GUI role reports this machine's CRC wrong.
 const char kForceDisagree[] = OPXY_LOAD_DISAGREE;
 /// Development (--loadable-drop): the first message of this type is not sent (0: none).
@@ -118,15 +113,15 @@ u32 verdict(u32 k, u32 count)
     return same ? 0 : kDisagree;
 }
 
-/// Once a start, before any slot is active.
-/// @param timedOut Whether the GUI role's results never came, so that every slot differs.
-void compare(bool timedOut)
+/// Compare the GUI role's results with this role's, turn off every slot that differs, and keep a
+/// crash the GUI role blamed on a mod (audio role, on the worker). It runs once a start, before any
+/// slot is active.
+// Once a start, before any slot is active.
+void compare()
 {
     compared = true;
-    const u32 count = timedOut ? 0 : assembly.got;
-    const u32 at =
-        put(put(0, "compare t=", sdk_voice_ticks()), timedOut ? " no gui results" : " gui slots=");
-    emit(timedOut ? at : put(at, count));
+    const u32 count = assembly.got;
+    emit(put(put(0, "compare t=", sdk_voice_ticks()), " gui slots=", count));
     for (u32 k = 0; k < slot_count; ++k) {
         Slot& s = slots[k];
         const u32 v = verdict(k, count);
@@ -134,7 +129,7 @@ void compare(bool timedOut)
             continue;
         }
         if (!s.reason) {
-            giveBack(s); // logs each block (emit): before this slot's line
+            giveBack(s);
             s.reason = v;
         }
         u32 line = put(put(put(put(0, "slot ", k), " "), s.id), " off reason=", v);
@@ -143,9 +138,6 @@ void compare(bool timedOut)
             line = hex(put(line, " gui reason=", g[0]), " gui crc=", get32(g + 3));
         }
         emit(line);
-    }
-    if (timedOut) {
-        return;
     }
     const unsigned char* c = assembly.tail;
     if (assembly.tailBytes == kCrashBytes && c[0] == 1 && c[1] < slot_count) {
@@ -159,7 +151,7 @@ void compare(bool timedOut)
 }
 
 // BEGIN work slots
-// A slot starts to run on the audio role, and stops: from then on a new note gets the silent
+// A loaded slot starts to run on the audio role, and stops: from then on a new note gets the silent
 // object, and an effect newly put on a send the waiting one. Its part, rows and L2 blob stay, so
 // what stock still holds of it plays on, and it can start again. An extension doesn't stop.
 /// Start a loaded slot on the audio role: new notes and sends get the machine from here on.
@@ -192,7 +184,8 @@ void rest(Slot& s)
     }
     s.running = s.active = false; // bySlot stays: the methods of its sounding voices go through it
 }
-/// One slot, wanted or not: its state then (LoadWanted.hpp work).
+/// One slot, wanted or not: its state then (LoadWanted.hpp work). One refused for now is tried
+/// again whenever it is asked for.
 /// @param k The slot.
 /// @param wanted Whether the newest set has it.
 /// @return kActive, kResting or kLeaving, or the reason it was refused.
@@ -203,7 +196,12 @@ u32 workSlot(u32 k, bool wanted)
         return s.reason;
     }
     if (wanted != s.active) {
+        status_due = true;
         if (wanted) {
+            s.refused = s.placed ? 0 : loadSlot(k);
+            if (s.refused) {
+                return s.refused;
+            }
             activate(s);
         } else {
             rest(s);
@@ -269,9 +267,8 @@ unsigned char outgoing[kSlots * kResultBytes];
 /// bg_worker: compare once, then work towards the newest set and answer it.
 void wantJob(void*)
 {
-    const bool comparing = !compared;
-    if (comparing) {
-        compare(!results_heard);
+    if (!compared) {
+        compare();
     }
     const u32 nowHeard = newest.heard;
     const bool first = nowHeard && !handled;
@@ -284,12 +281,22 @@ void wantJob(void*)
                      " heap used=", heapUsed()));
         }
         handled = nowHeard;
-        if (first && results_heard && startup_state == StartupPending) {
+        if (first && startup_state == StartupPending) {
             startup_agreed_at = sdk_voice_ticks();
             startup_agreed = true;
         }
     }
-    if (first || (comparing && !results_heard)) {
+    if (first) {
+        writeStatus();
+        save(true, kAudioLog);
+    }
+    opxy::platform::barrier();
+    job_posted = false;
+}
+/// What the first set's job wrote, again once it changed (sdkLoaderTick).
+void writeJob(void*)
+{
+    if (status_due) {
         writeStatus();
     }
     formatEvents();
@@ -346,12 +353,16 @@ void sendResults()
     sent_at = sdk_voice_ticks();
     emit(put(put(0, "results sent t=", sent_at), " slots=", slot_count));
 }
-/// GUI role: what it wants. Every enabled mod that loaded here, from its results on.
+
+/// GUI role: what it wants: every mod that is loaded here.
 contract::Wanted<kSlots> wants;
 /// Work out which slots are wanted and send the set when it changed or has no answer yet, with the
 /// results until the first answer (GUI role).
 void sendWants()
 {
+    for (u32 k = 0; k < slot_count; ++k) {
+        wants.want(k, slots[k].placed && !slots[k].leaving);
+    }
     if (!sent || !wants.due(sdk_voice_ticks())) {
         return;
     }

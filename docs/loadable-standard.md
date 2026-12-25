@@ -98,13 +98,13 @@ reset only. Device qualification of the crash capture and restart path is pendin
 Each `open-xy.status` record reports the processor, contract and package versions,
 provided imports and capabilities, how the input files read, whether modules are
 off for this start, whether the processors compared their results, and each module's state and reason. The states are
-`loaded`, `accelerated` (loaded, and its code can run from L2), `resting` (in place but not
-wanted now, which is no error), `off`, `skipped` and `refused`.
+`loaded`, `accelerated` (loaded, and its code can run from L2), `resting` (ready to load but not
+in use now, which is no error), `off`, `skipped` and `refused`.
 It also gives each processor's heap budget (`heap_budget` for the audio processor, `gui_budget` for the GUI
 processor; both depend on the base's memory layout, [budgets](loadable.md#heap-budgets)), the bytes counted against them (`budget_used`, `gui_used`)
 and each module's `counted` and `counted_gui` bytes: the audio memory and the page its manifest
-declares (`memory.audio`, `memory.gui`). Modules load in slot order until the next would cross either budget; it and
-every later module are refused with reason 28 (`heap-budget`), and `over` names the heap (`audio` or `gui`).
+declares (`memory.audio`, `memory.gui`). Only modules in memory count. A machine is loaded when a project or a track
+names it; one that would cross a budget then is refused with reason 28 (`heap-budget`) until it is asked for again.
 An extension whose claim, exclusive action, live input, Drumline page, Sample Studio or master processor name an earlier one has is refused with
 reason 29, and `why` is `conflict:<id>` with that one's ID. One whose capability
 would change stock code that is not what the base expects is refused with reason

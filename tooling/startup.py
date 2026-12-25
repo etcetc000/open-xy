@@ -158,7 +158,7 @@ def render(control=False, aux=False, locks=False, drumline=False, extensions=Fal
                  LOADER_OWNED='    if (sdk_loader_owned(page)) return 1;\n',
                  LOADER_SAMPLE='    if (const u32 own = sdk_loader_sample_screen(engine)) return own;\n',
                  LOADER_INSTALLED='    if (sdk_loader_installed(name)) return 1;\n',
-                 LOADER_WAITING='    if (sdk_loader_waiting(engine)) return 1;\n')
+                 LOADER_WAITING='    if (const int waits = sdk_loader_waiting(engine)) return waits;\n')
     values = dict(DECLARATIONS='\n'.join(declarations), AUX_STARTUP='\n'.join(screens),
                   EXTENSIONS='    sdk_extensions_built_in();\n' if extensions else '',
                   ENGINE_SENTINEL=str(ENGINE_SENTINEL), PROJECT_KEPT=kept,

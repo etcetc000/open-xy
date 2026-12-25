@@ -36,7 +36,7 @@ Loads machine files at startup and registers them alongside built-in machines.
 - `LoadPackage.hpp` reads a manifest's content list and a page's artwork.
 - `LoadCatalog.hpp` adds loaded machines to the engine chooser's list.
 - `LoadOverlay.hpp` gives stock the presets and samples only a package has.
-- `LoadFollow.hpp`: what the GUI processor does with the audio processor's answers.
+- `LoadFollow.hpp`: what the GUI processor loads: what the project, a pattern or a track names, and the audio processor's answers.
 - `LoadEntries.hpp` has the other entry points: startup, projects, presets, the frame, the board and the tick.
 
 The SDK platform maintainers own this internal OP-XY 1.2.1 code.

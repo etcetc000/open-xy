@@ -176,14 +176,15 @@ int sdkLoaderOwned(u32 page)
     }
     return 0;
 }
-/// 1 when a slot has this engine number and no machine active there: resting, missing, off or
-/// refused. What a project keeps for it is still its machine's (startup.cpp.in sdk_engine_waiting).
+/// When a slot has this engine number and no machine active there: 2 for one that can be chosen, as
+/// it is only not loaded, 1 for one missing, off or refused; else 0. What a project keeps for it is
+/// still its machine's (startup.cpp.in sdk_engine_waiting).
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 int sdkLoaderWaiting(u32 engine)
 {
     for (u32 k = 0; k < slot_count; ++k) {
         if (slots[k].pool == contract::Engines && slots[k].number == engine) {
-            return !slots[k].active;
+            return slots[k].active ? 0 : slots[k].reason ? 1 : 2;
         }
     }
     return 0;
@@ -246,26 +247,59 @@ int sdkLoaderInstalled(const void* name)
     return 0;
 }
 
-/// A project deserialized into the inactive buffer (GUI): which slots it uses, after its
-/// companion, and what the companion reader made of it (a project saved since by stock keeps
-/// stock's numbers: Prism for every engine above 32).
-/// No track scan here: stock's track_engine asserts while a project is being deserialized.
+// A project deserialized into the inactive buffer (GUI), on the worker, after its companion gave it
+// this firmware's numbers (a project saved since by stock keeps stock's: Prism for every engine
+// above 32): each mod a pattern names is loaded here, the first patterns' first. Stock goes on with
+// the project, and stops the old one, once this returns, so it waits until the audio role has them
+// too, for kOpenWait at most. The project a start opens comes before the first frame, which sends
+// what is wanted: nothing to wait for yet.
+/// In voice ticks: 5 seconds.
+const u32 kOpenWait = 5 * kTicksPerSecond;
+/// A project deserialized into the inactive buffer (GUI), on the worker, after its companion gave
+/// it this firmware's numbers (a project saved since by stock keeps stock's: Prism for every engine
+/// above 32): each mod a pattern names is loaded here, the first patterns' first. Stock goes on
+/// with the project, and stops the old one, once this returns, so it waits until the audio role has
+/// them too.
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 void sdkLoaderProject(void* project)
 {
     u32 count = 0;
-    for (u32 w = 0; w < kMaskWords; ++w) {
-        project_uses[w] = 0;
+    for (u32& w : project_uses) {
+        w = 0;
     }
-    for (u32 k = 0; k < slot_count; ++k) {
-        if (slots[k].pool == contract::Engines &&
-            uses(static_cast<const unsigned char*>(project), slots[k].number)) {
-            project_uses[k / 32] |= 1u << k % 32, ++count;
+    for (u32 at = 0; at < 16 * opxy::control::all_tracks; ++at) {
+        const u32 pattern = at / opxy::control::all_tracks;
+        const u32 track = at % opxy::control::all_tracks;
+        const unsigned char* const base = static_cast<const unsigned char*>(project) + 0xd7c +
+                                          static_cast<Address>(track * 0x53f44);
+        if (pattern >= *reinterpret_cast<const u32*>(base + 0x53f40)) {
+            continue;
         }
+        eachNamed(track,
+                  reinterpret_cast<const u32*>(base + static_cast<Address>(pattern * 0x53f4)),
+                  [&](u32 k) {
+                      if (project_uses[k / 32] >> k % 32 & 1) {
+                          return;
+                      }
+                      project_uses[k / 32] |= 1u << k % 32;
+                      ++count;
+                      ask(k);
+                      workGui(k);
+                  });
     }
     record(EventProject, count, sdk_companion_outcome);
-    formatEvents();
-    save(true);
+    for (const u32 started = sdk_voice_ticks();
+         frame_noted && sdk_voice_ticks() - started < kOpenWait;) {
+        bool waits = false;
+        for (u32 k = 0; k < slot_count; ++k) {
+            waits = waits ||
+                    ((project_uses[k / 32] >> k % 32 & 1) && !slots[k].active && !why(slots[k]));
+        }
+        if (!waits) {
+            return;
+        }
+        stock<void(u32)>(OPXY_STOCK(8c040188))(1); // vTaskDelay
+    }
 }
 
 /// Once a GUI frame: events, status lines, and the log written every few seconds.
@@ -275,7 +309,9 @@ void sdkLoaderFrame()
     formatEvents();
     noteFirstFrame();
     status();
+    followTracks();
     followAudio();
+    postGui();
     save(false);
 }
 
@@ -325,7 +361,6 @@ static void l2Job(void*)
                 " runs="),
             kWhere[(l2_seen[k] - 1) % 5]));
     }
-    save(true, kAudioLog);
     opxy::platform::barrier();
     job_posted = false;
 }
@@ -368,10 +403,10 @@ static void startupCompleteJob(void*)
     job_posted = false;
 }
 
-/// The audio role's background tick (sdk_loader_tick_hook): once its machines are prepared,
-/// a job (wantJob) when the GUI role's results came or kAudioWait passed without them, and
-/// for every set after that. Between those, the startup marker can be cleared and the L2
-/// watch delivers changes. Disk I/O stays in worker jobs.
+/// The audio role's background tick (sdk_loader_tick_hook): once its machines are prepared and the
+/// GUI role's results came, a job (wantJob) for every set. Between those, the startup marker can be
+/// cleared, the L2 watch delivers changes, and the log and status that changed are written every
+/// few seconds. Disk I/O stays in worker jobs.
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 void sdkLoaderTick()
 {
@@ -385,19 +420,19 @@ void sdkLoaderTick()
     if (!prepared || job_posted) {
         return;
     }
-    void (*job)(void*) = &wantJob;
-    if (compared && newest.heard == handled) {
-        const u32 now = sdk_voice_ticks();
-        if (startup_state == StartupPending &&
-            contract::startupComplete(startup_agreed, startup_agreed_at, now)) {
-            job = &startupCompleteJob;
-        } else {
-            if (!l2Enabled() || now - l2Checked < kWatchTicks || !l2Watch(now)) {
-                return;
-            }
-            job = &l2Job;
-        }
-    } else if (!compared && !results_heard && sdk_voice_ticks() - prepared_at < kAudioWait) {
+    void (*job)(void*) = nullptr;
+    const u32 now = sdk_voice_ticks();
+    if (results_heard && (!compared || newest.heard != handled)) {
+        job = &wantJob;
+    } else if (startup_state == StartupPending &&
+               contract::startupComplete(startup_agreed, startup_agreed_at, now)) {
+        job = &startupCompleteJob;
+    } else if (l2Enabled() && now - l2Checked >= kWatchTicks && l2Watch(now)) {
+        job = &l2Job;
+    } else if ((status_due || (saved != used && !log_off)) && now - last_save >= kSaveTicks) {
+        job = &writeJob;
+    }
+    if (!job) {
         return;
     }
     job_posted = true;

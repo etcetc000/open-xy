@@ -966,7 +966,9 @@ int main() {
     line(0);  // left to giveSavedStates
     kept_type[1] = 7;
     std::memcpy(kept[1], objects[0].state, sizeof kept[1]);
-    giveSavedStates();
+    giveSavedStates(1);
+    std::printf("%u ", kept[1][0]);  // another's: left alone
+    giveSavedStates(0);
     std::printf("%u %u %u %u", kept[0][0], kept[0][4], kept[1][0], kept[1][4]);
     std::printf(" %u\n", saved->save(objects[1].state, out, sizeof out));
     kept_type[1] = 0;
@@ -1066,7 +1068,7 @@ class RuntimeMachines(unittest.TestCase):
         self.assertEqual(lines[8], '7 0 0 0 0')
         # Only for the player that is there: its track's object is removed and built again, and a kept copy loaded.
         self.assertEqual(lines[9:13], ['stock 0', 'install 0 7', 'stock 0', 'install 1 7'])
-        self.assertEqual(lines[13:], ['5 0 5 0 3', '9 5'])
+        self.assertEqual(lines[13:], ['5 5 0 5 0 3', '9 5'])
         table = lines[6].split()
         for i, name in ((0, '00'), (1, '04'), (6, 'Release'), (8, '20'), (9, '24'),
                         (10, 'AllOff'), (12, '30'), (13, 'Step'), (14, '38'), (15, '3c')):

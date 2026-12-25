@@ -522,7 +522,7 @@ class Glue(unittest.TestCase):
                       'stock_catalog_insert(catalog, name, id) : 0;\n    return stock_catalog_insert', text)
         self.assertIn('    if (sdk_loader_owned(page)) return 1;\n    return 0;', text)
         self.assertIn('    if (sdk_loader_installed(name)) return 1;\n    return 0;', text)
-        self.assertIn('    if (sdk_loader_waiting(engine)) return 1;\n    return 0;', text)
+        self.assertIn('    if (const int waits = sdk_loader_waiting(engine)) return waits;\n    return 0;', text)
         self.assertIn('    if (const u32 own = sdk_loader_sample_screen(engine)) return own;\n    return 0;', text)
         self.assertIn('    sdk_machine_tables();\n    if (stock_gui_role()) sdk_loader_event(2);\n', text)
         self.assertIn('void sdk_project_locks_frame() { sdk_loader_frame();', text)
@@ -705,28 +705,30 @@ class Glue(unittest.TestCase):
         self.assertIn('const char kForceDisagree[] = "sift";', forced)
         register = body('void registerSlot(u32 k) {')
         self.assertNotIn('loaded::bySlot[k] =', register)  # prepared, not activated
+        self.assertIn('endStart(s);', register)  # a machine's part goes back; it is loaded again when it is asked for
+        self.assertIn('s.pool != contract::Extensions && (audio_role || !kPreload)) giveBack(s);', body('void endStart(Slot& s) {'))
         self.assertIn('prepared = true;', body('void loadAll() {'))
         gui_load = body('void guiLoadAll() {')
         self.assertLess(gui_load.index('guiSlot(k);'), gui_load.index('sendResults();'))
-        self.assertIn('v.record = nullptr;', body('void guiSlot(u32 k) {'))  # the generic page until active
         # The same: both prepared it (reason 0) with the same engine, page and file CRC.
         verdict = body('u32 verdict(u32 k, u32 count) {')
         self.assertIn('!g[0] && g[1] == (s.number & 255) && g[2] == (s.page & 255) && get32(g + 3) == s.crc', verdict)
-        compare = body('void compare(bool timedOut) {')
+        compare = body('void compare() {')
         self.assertNotIn('activate', compare)
-        self.assertIn('giveBack(s); // logs each block (emit): before this slot\'s line\n            s.reason = v;', compare)
+        self.assertIn('giveBack(s);\n            s.reason = v;', compare)
         # The audio role works in bg_worker, never in the receiver or the audio task.
         tick = body('void sdkLoaderTick() {')
-        self.assertIn('void (*job)(void*) = &wantJob;', tick)
+        self.assertIn('if (results_heard && (!compared || newest.heard != handled)) job = &wantJob;', tick)
         self.assertIn('(OPXY_STOCK(8d4dd728))(nullptr, 0, job, 0);', tick)
-        self.assertIn('kAudioWait', tick)
         receiver = body('u32 sdkLoaderBoard(void* board, const unsigned char* message) {')
         self.assertIn('stock<u32(void*, const unsigned char*)>(OPXY_STOCK(8d5aeb58))(board, message)', receiver)
         self.assertNotIn('give_back', receiver)
-        self.assertIn('kAudioWait = 15 * 3049, kGuiWait = 20 * 3049', text)  # the GUI waits longer
-        follow = body('void followAudio() {')
         self.assertIn('if (kept[k]) showPart(k);', body('const char* activateGui(u32 k) {'))
-        self.assertLess(follow.index('descs[k] = nullptr;'), follow.index('giveBack(s);'))
+        # The frame never loads or frees: it asks, and the worker does both.
+        for head in ('void followAudio() {', 'void ask(u32 k) {', 'void followTracks() {', 'void sdkLoaderFrame() {'):
+            for word in ('giveBack(', 'loadSlot(', 'workGui('):
+                self.assertNotIn(word, body(head))
+        self.assertIn('(OPXY_STOCK(8d4dd728))(nullptr, 0, guiJob, 0);', body('void postGui() {'))
         show = body('void showPart(u32 k) {')
         # Built with ID 0 (stock asserts on an occupied page slot), then given its page back.
         self.assertIn('base_construct(&o->base, 0, assetOf(k));', show)
