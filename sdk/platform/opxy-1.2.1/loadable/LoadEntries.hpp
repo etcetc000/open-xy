@@ -298,7 +298,8 @@ struct PresetJob {
 };
 /// The type of the job for a preset in a USB MIDI message.
 OPXY_STOCK_AT(kMessageJob, 84039c68); // the type (vtable) for a preset in a USB MIDI message
-/// Stock's worker queue on the GUI processor: 128 job addresses, then two indices.
+/// Stock's worker queue, at the same address on both processors: 128 job addresses, then two
+/// indices.
 const u32 kWorkerQueue =
     0x08037d78; // 128 jobs, then the index of the next one and that of the first free place
 /// A byte in the job for an engine and its default preset: while it is set, the job's completion

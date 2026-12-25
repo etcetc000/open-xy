@@ -185,6 +185,14 @@ class EnabledKinds(unittest.TestCase):
         # Each states what a start marks its number as.
         self.assertEqual({id: part['manifest'].get('start_marks') for id, part in parts.items()},
                          {m.id: packing.start_marks(m) for m in machines})
+        for id, data in files.items():
+            verifier.verify_package(data, id)
+            stated = parts[id]['manifest'].get('start_marks')
+            for marks in {0, 2, 6, 8, 16, 32} - {stated}:
+                fields = container.unpack(data)
+                fields['manifest']['start_marks'] = marks
+                with self.subTest(id=id, marks=marks), self.assertRaisesRegex(ValueError, 'start_marks'):
+                    verifier.verify_package(container.pack(**fields), id)
         # A synth with its own audio on screen or a track stage is whole, which its head's kind code says.
         codes = {id: xymod.HEADER.unpack_from(files[id])[-1] for id in parts}
         self.assertEqual({codes[id] for id in ('probescope', 'probestagemeter')}, {xymod.SYNTH | xymod.WHOLE})

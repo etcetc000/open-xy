@@ -199,8 +199,8 @@ void readManifest(u32 k)
         }
         const u32 marks = reason ? 0 : contract::member(j, 0, "start_marks");
         if (marks && contract::integer(j, marks, s.marks) &&
-            opxy::platform::known_marks(s.marks,
-                                        kind->code == opxy::platform::machine_kind::kDrum)) {
+            opxy::platform::known_marks(s.marks, kind->code == opxy::platform::machine_kind::kDrum,
+                                        kind->code == opxy::platform::machine_kind::kSample)) {
             s.kind = kind;
             s.crc = get32(head + 12);
             s.fileBytes = size;

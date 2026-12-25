@@ -61,7 +61,8 @@ class StartTests(unittest.TestCase):
         text, part = loadable_source.unit(), loadable_source.piece
         rule = text[text.index('bool forNow('):].split('\n')[0] + '\n'
         kit = text[text.index('bool isKit(const Slot& s) {'):].split('\n')[0] + '\n'
-        (cls.folder / 'loader_start.inc').write_text(rule + kit + part('crc32') + part('read manifest') + part('read file') + part('place slot') + part('load slot'),
+        marks = text[text.index('u32 statedMarks('):text.index('\n}\n', text.index('u32 marksOf(')) + 3]
+        (cls.folder / 'loader_start.inc').write_text(rule + kit + marks + part('crc32') + part('read manifest') + part('read file') + part('place slot') + part('load slot'),
                                                      encoding='utf-8')
         cls.program = cls.folder / ('start.exe' if os.name == 'nt' else 'start')
         subprocess.run([HOST_CXX, PORTABLE_STD, '-O1', '-Wall', '-Werror', '-I' + folder.name, '-I' + str(root / 'sdk/include'),
@@ -133,7 +134,8 @@ class StartTests(unittest.TestCase):
         cases = [(package('extension', 5, 0), EXTENSIONS), (package(marks=None), ENGINES)]
         cases += [(package(kind, code, mark), pool) for kind, code, pool, mark in (
             ('drum', 1, ENGINES, 0), ('drum', 1, ENGINES, 8), ('synth', 0, ENGINES, 2), ('sample', 2, ENGINES, 24),
-            ('sample', 2, ENGINES, 64), ('synth', 0, ENGINES, -1), ('synth', 0, ENGINES, '0'), ('synth', 0, ENGINES, 0.5))]
+            ('sample', 2, ENGINES, 64), ('sample', 2, ENGINES, 0), ('synth', 0, ENGINES, 8), ('synth', 16, ENGINES, 32),
+            ('effect', 3, EFFECTS, 8), ('player', 4, PLAYERS, 16), ('synth', 0, ENGINES, -1), ('synth', 0, ENGINES, '0'), ('synth', 0, ENGINES, 0.5))]
         for data, pool in cases:
             start, _ = self.run_files(data, pool=pool)
             self.assertTrue(start.startswith('whole 0 '), start)
@@ -161,6 +163,16 @@ class StartTests(unittest.TestCase):
         manifest = data.replace(b'service.loadable', b'service.someday!')
         self.assertIn('whole 21 ', self.run_files(sealed(manifest))[0])
         self.assertIn('need=service.someday!', self.run_files(sealed(manifest))[0])
+
+    def test_a_manifest_whose_marks_are_not_its_parts_is_refused_when_loaded(self):
+        for code, kind, pool, marks in KINDS[1:3]:
+            for stated in marks:
+                for part in marks:
+                    with self.subTest(kind=kind, stated=stated, part=part):
+                        start, load = self.run_files(package(kind, code, stated), pool=pool, refused=(0, part))
+                        self.assertTrue(start.startswith('head 0 '), start)
+                        self.assertEqual(load, '0 stays=0 placed=1 label=label held=0' if stated == part else
+                                         '4 stays=4 placed=0 label=label held=0')
 
     def test_a_fault_past_the_manifest_is_refused_when_the_machine_is_loaded(self):
         for code, kind, pool, marks in KINDS:

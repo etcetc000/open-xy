@@ -8,7 +8,7 @@ from .container import decode_cont, decode_l2pl, unpack
 from .descriptors import display_of
 from .packing import preset_params
 from .part_link import SYNTHETIC_LINK_ADDRESS, synthetic_exports
-from .reference_loader import checked, place, place_gui, place_machine
+from .reference_loader import checked, marks_of, place, place_gui, place_machine
 from .xymod import (
     ABI_MAJOR, ABI_MINOR, DEVICE, DISPLAY_REASONS, HAS_GUI_PART, HEADER, IMPORT, OS, STANDARD, SYNTH, SYNTHETIC_NUMBERS
 )
@@ -33,6 +33,9 @@ def verify_package(data, line_id, *, exports=None, address=None):
     placed = place(data, address, end, exports, line_id) if synth else \
         place_machine(data, address, end, exports, line_id, SYNTHETIC_NUMBERS)
     drawn = place_gui(data, address, end, exports, line_id) if synth else None
+    marks = unpacked['manifest'].get('start_marks')  # none: each start reads the file whole
+    require(marks is None or type(marks) is int and marks == marks_of(placed, kind),
+            f'{line_id}: start_marks are not those of its machine')
     sections = {tag: body for tag, body, _word in unpacked['sections']}
     if flags & HAS_GUI_PART or b'GUIP' in sections:
         require(drawn['display'] == 'part' and drawn['why'] == 0,
