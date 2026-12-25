@@ -471,40 +471,11 @@ test('a copy left by an interrupted send restores a missing or cut-off file, nev
   assert.deepEqual(read('open-xy/state.damaged.json'), damaged);
 });
 
-test('loadableBudget loads synths A to Z until the next would cross either heap budget, as the device does', () => {
-  const pkg = (id, code, data = 0, working = 0, gui = 0, page = 0) => ({id, memory: {audio: {code, data, working, load_overhead: 9},
-    gui: {code: gui, data: 0, working: 0, page}}});
-  const kit = {loader: {heapBudget: 950, guiBudget: 100, slots: 144}};
-  const chosen = [pkg('zeta', 100), pkg('alpha', 400, 100, 100, 7, 3), pkg('beta', 300, 0, 0, 20), pkg('gamma', 50), pkg('delta', 10)];
-  assert.equal(Core.packageAudioBytes(chosen[1]), 600);  // code + data + working: what both roles count
-  assert.equal(Core.packageGuiBytes(chosen[1]), 10);  // and its page, on the GUI processor
-  const plan = Core.loadableBudget(kit, chosen);
-  // gamma would cross the budget: it and every synth after it stay off, though zeta alone would fit.
-  assert.deepEqual(plan.loaded.map(p => p.id), ['alpha', 'beta', 'delta']);
-  assert.deepEqual(plan.off.map(({pkg, reason}) => [pkg.id, reason]), [['gamma', 'heap budget'], ['zeta', 'heap budget']]);
-  assert.deepEqual([plan.budget, plan.used, plan.guiBudget, plan.gui, plan.over], [950, 910, 100, 30, 'audio']);
-  // The GUI processor's budget ends the list the same way: beta's page would cross it.
-  const tight = Core.loadableBudget({loader: {heapBudget: 950, guiBudget: 29, slots: 144}}, chosen);
-  assert.deepEqual([tight.loaded.map(p => p.id), tight.over, tight.used, tight.gui], [['alpha'], 'gui', 600, 10]);
-  assert.deepEqual(tight.off.map(({pkg}) => pkg.id), ['beta', 'delta', 'gamma', 'zeta']);
-  // Past the base's slots the rest stay off too, for that reason.
-  const few = Core.loadableBudget({loader: {heapBudget: 1e9, guiBudget: 1e9, slots: 2}}, chosen);
-  assert.deepEqual(few.off.map(({pkg, reason}) => [pkg.id, reason]),
-    [['delta', 'no free slot'], ['gamma', 'no free slot'], ['zeta', 'no free slot']]);
-  // With full memory the meter counts against that layout's budget, the same on both processors.
-  const read = file => JSON.parse(readFileSync(new URL('../profiles/' + file, import.meta.url), 'utf8'));
-  const both = {profile: read('opxy-1.2.1.json'), fullMemory: read('opxy-1.2.1-full-memory.json'), objects: [],
-    loader: {heapBudget: 950, guiBudget: 100, fullBudget: 2000, slots: 144}};
-  const full = Core.loadableBudget(Core.fullMemoryKit(both), chosen);
-  assert.deepEqual([full.budget, full.guiBudget, full.off], [2000, 2000, []]);
-  assert.equal(Core.loadableBudget(both, chosen).budget, 950);
-  // Built-in machines' and extensions' parsed SVGs subtract from the screen runtime budget.
-  const withBuiltIn = Core.loadableBudget(kit, chosen, 75);
-  assert.equal(withBuiltIn.guiBudget, 25);
-  assert.deepEqual([withBuiltIn.loaded.map(p => p.id), withBuiltIn.over], [['alpha'], 'gui']);
-  const clamped = Core.loadableBudget(kit, chosen, 200);
-  assert.equal(clamped.guiBudget, 0);
-  assert.deepEqual(clamped.loaded, []);
+test('a package counts its audio memory and its page as its manifest declares them', () => {
+  const pkg = {id: 'alpha', memory: {audio: {code: 400, data: 100, working: 100, load_overhead: 9},
+    gui: {code: 7, data: 0, working: 0, page: 3}}};
+  assert.equal(Core.packageAudioBytes(pkg), 600);  // code + data + working: what both roles count
+  assert.equal(Core.packageGuiBytes(pkg), 10);  // and its page, on the GUI processor
 });
 
 test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on demand, and rejects corrupt downloads', async t => {
@@ -561,7 +532,7 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
     extensions: [],
     loader: {
       interface: '0.7', abi: [0, 7], format: 4, device: 'op-xy', os: '1.2.1',
-      slots: 144, heapBudget: 3984588, guiBudget: 3984588, fullBudget: 16777216, heapBudgetReason: 28, rowBytes: 172, companionBytes: 16, asset: 'xymod.svg',
+      slots: 144, rowBytes: 172, companionBytes: 16, asset: 'xymod.svg',
       genericPage: genericSvg, genericPageSha256: await Core.sha256(utf8.encode(genericSvg)),
       capabilities: ['memory.voices'], exports: [],
     },
@@ -655,10 +626,6 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   byLabel('Nexus').checked = false;
   byLabel('Nexus').onchange();
   assert.equal($('build').disabled, false);
-  // The Runtime memory meter shows the selected synths against the base's tested-safe budget, beside Base firmware.
-  assert.equal($('runtime-capacity').hidden, false);
-  assert.equal($('runtime-value').textContent, '0 MiB of 3.8 MiB used (audio)');
-  assert.equal($('runtime-off').textContent, '');
 
   // Corrupt package download is rejected before producing a build.
   serveCorrupt = true;
@@ -710,8 +677,7 @@ test('loader bases hide experimental expanded memory and fall back to standard o
     ...baseKit,
     loader: {
       interface: '0.7', abi: [0, 7], format: 4, device: 'op-xy', os: '1.2.1',
-      slots: 144, heapBudget: 5767168, guiBudget: 5767168, fullBudget: 16777216,
-      heapBudgetReason: 28, rowBytes: 172, companionBytes: 16, asset: 'xymod.svg',
+      slots: 144, rowBytes: 172, companionBytes: 16, asset: 'xymod.svg',
       genericPage: '<svg/>', genericPageSha256: await Core.sha256(utf8.encode('<svg/>')),
       capabilities: ['memory.voices'], exports: [],
     },
@@ -863,20 +829,6 @@ test('loader bases hide experimental expanded memory and fall back to standard o
     assert.equal($('full-memory').checked, full);
     restoreGlobals();
   }
-
-  // Samples get less shared RAM by what the selected loaded synths take on the fuller processor, here the screen's.
-  const {pkg} = await makeXymod({id: 'gem', name: 'Gem'});
-  const gem = {...pkg, memory: {audio: {code: 2 << 20}, gui: {code: 1 << 20, page: 2 << 20}}};
-  const notes = [];
-  for (const selected of [['probefx'], ['probefx', 'gem']]) {
-    const {$, restoreGlobals} = await mountBuilder({...fullKit, packages: {...fullKit.packages, packages: [gem]}},
-      {...saved, selected, memoryMode: 'full'});
-    const note = $('full-memory-note').textContent;
-    notes.push([Number(/share up to ([\d.]+) MiB/.exec(note)[1]), Number(/^([\d.]+) MiB/.exec($('capacity-foot').textContent)[1])]);
-    assert.equal(/OS reserve and the 3 MiB the loaded machines use\./.test(note), selected.includes('gem'));
-    restoreGlobals();
-  }
-  assert.deepEqual(notes[1].map((n, i) => Math.round((notes[0][i] - n) * 100) / 100), [3, 3]);
 
   // 2. Compiled-in base (no loader): still offers expanded memory, visible and on by default.
   {

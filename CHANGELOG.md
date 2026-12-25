@@ -6,6 +6,8 @@
   [`.xymod` files](docs/loadable.md). Synths whose screen reads the
   [last control touched](docs/display.md#the-last-control-touched) load too. The runtime interface is now 0.7, so files
   packaged for 0.6 need packaging again.
+- Remove the memory bars from the builder. Machines load from files as a project needs them, so a total of the
+  selection said little. A selection that does not fit is still refused, with the reason beside the button.
 
 - Load only the machines that a project uses. Each `.xymod` is registered at start and takes its memory when a project
   or a track names it: any number can be installed, and samples get the rest. A machine that finds no room says so and
