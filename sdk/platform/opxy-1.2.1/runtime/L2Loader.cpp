@@ -39,6 +39,7 @@
 // (sdk_l2_data_buffer, audio task: a lookup, else stock's scratch). The benchmark's effect runs borrow a region the same way
 // (sdk_l2_data_borrow / sdk_l2_data_return, on the board that runs the diagnostic). Nothing is copied or zeroed.
 #include "L2Loader.hpp"
+#include "CodeCache.hpp"
 #include "Stock.hpp"
 
 namespace ll = opxy::platform::l2_loader;
@@ -136,42 +137,10 @@ void copy(u32 to, u32 from, u32 bytes) {
 /// @param at Current position within the bounded range.
 /// @param value Source value in the caller's representation.
 void half(u32 at, u16 value) { *reinterpret_cast<volatile u16*>(at) = value; }
-// The Blackfin+ branch predictor remembers branches by address. Code rewritten at an address it has predicted (a
-// blob loaded where another machine's code ran) must not be predicted from the old code: a stale entry sends the new
-// code to the old branch's target with whatever its registers hold (seen on a device: a store through a null pointer
-// in a blob loaded over another). As the vendor's run-time library clears it after changing code
-// (adi_code_cache_invalidate): interrupts off, the predictor enabled while BP_CFG's clear bit is set, then disabled
-// for the clear's 150 cycles, and SYSCFG restored. Costs about 200 cycles per load; a no-op for the predictions of a
-// predictor stock left disabled.
-const u32 kBpCfg = 0x1fc0a000, /**< Stock address for bp cfg in this firmware profile. */
-    kClearPredictions = 1, /**< Profile constant for clear predictions in residency of relocated machine code in L2. */
-    kPredictorEnable = 0x100, /**< Profile layout value for predictor enable in residency of relocated machine code in L2. */
-    kClearCycles = 150; /**< Profile constant for clear cycles in residency of relocated machine code in L2. */
-/// @brief Invalidate old branch predictions before entering reused code space.
-void clear_predictor() {
-    u32 mask, syscfg;
-    __asm__ __volatile__("CLI %0;" : "=d"(mask) : : "memory");
-    __asm__ __volatile__("CSYNC; %0 = SYSCFG;" : "=d"(syscfg) : : "memory");
-    __asm__ __volatile__("SYSCFG = %0; CSYNC;" : : "d"(syscfg | kPredictorEnable) : "memory");
-    word(kBpCfg) = word(kBpCfg) | kClearPredictions;
-    __asm__ __volatile__("SSYNC;" : : : "memory");
-    __asm__ __volatile__("SYSCFG = %0; CSYNC;" : : "d"(syscfg & ~kPredictorEnable) : "memory");
-    for (u32 i = 0; i < kClearCycles; ++i) __asm__ __volatile__("NOP;" : : : "memory");
-    __asm__ __volatile__("SYSCFG = %0; CSYNC;" : : "d"(syscfg) : "memory");
-    __asm__ __volatile__("STI %0;" : : "d"(mask) : "memory");
-}
-/// @brief Synchronize data and instruction caches before publishing executable addresses.
-/// @param first Endpoint of the selected range.
-/// @param end Boundary of the selected range.
-void flush(u32 first, u32 end) {
-    for (u32 line = first & ~(ll::kLine - 1); line < end; line += ll::kLine)
-        __asm__ __volatile__("FLUSHINV [%0];" : : "a"(line) : "memory");
-    __asm__ __volatile__("SSYNC;" : : : "memory");
-    for (u32 line = first & ~(ll::kLine - 1); line < end; line += ll::kLine)
-        __asm__ __volatile__("IFLUSH [%0];" : : "a"(line) : "memory");
-    __asm__ __volatile__("SSYNC; CSYNC;" : : : "memory");
-    clear_predictor();
-}
+/// @brief Make copied code safe to run.
+/// @param first Its first address.
+/// @param end One past its last.
+void flush(u32 first, u32 end) { opxy::platform::publishCode(first, end); }
 // Stock's voice wrapper pointers (84c69838) through a data symbol (the profile's "data_symbols"): stock's
 // address, or where a capability that moves stock data puts them, so the loader never reads a stale copy.
 /// @return Linker-supplied address for residency of relocated machine code in L2.

@@ -558,12 +558,14 @@ class Profile(unittest.TestCase):
         flush = header.index('p.flush(at, at + b.bytes);')
         self.assertLess(flush, header.index('p.store(', flush))
         loader = (PLATFORM / 'runtime/L2Loader.cpp').read_text(encoding='utf-8')
-        body = loader[loader.index('void flush(u32 first, u32 end) {'):]
+        self.assertIn('void flush(u32 first, u32 end) { opxy::platform::publishCode(first, end); }', loader)
+        shared = (PLATFORM / 'runtime/CodeCache.hpp').read_text(encoding='utf-8')
+        body = shared[shared.index('void publishCode(u32 first, u32 end)'):]
         body = body[:body.index('#else\n')]
         self.assertLess(body.index('FLUSHINV'), body.index('IFLUSH'))
         # Then the branch predictor is cleared (a stale prediction from code loaded there before crashed a device).
         self.assertTrue(body.rstrip().endswith('__asm__ __volatile__("SSYNC; CSYNC;" : : : "memory");\n'
-                                               '    clear_predictor();'))
+                                               '    clearBranchPredictor();'))
 
     def test_a_load_clears_the_branch_predictor_as_the_vendor_library_does(self):
         # The device flush, compiled: after the last IFLUSH it clears the Blackfin+ branch predictor (BP_CFG at
