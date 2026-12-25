@@ -248,7 +248,9 @@ Sending over USB writes, in this order:
   came from anywhere else keep their settings. A file a newer Open-XY wrote is left alone, and the guide says so.
 
 The device can't replace a file in one step, so `open-xy/settings.previous.json` and `open-xy/state.previous.json` keep
-what a file held before its last change. The next send reads one if its file is missing.
+what a file held until its replacement is verified, and are then deleted. After an interrupted send, the next send
+restores a missing or cut-off file from its copy. While `open-xy/state.damaged.json` waits for repair, the state's copy is
+not used.
 
 A ZIP can't read the device. Its `open-xy/settings.json` replaces the device's, which turns off synths from
 anywhere else, and it has no `state.json`: the device numbers a synth it holds no numbers for.

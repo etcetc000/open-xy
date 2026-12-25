@@ -88,6 +88,9 @@ u32 crashCheck(const CrashRecord& r)
     }
     return sum;
 }
+/// Whether this start has a marker that a finished start will clear (LoadPlan.hpp).
+/// @return True until then.
+bool startupPending();
 /// Stock's exception dispatcher calls it on the processor that crashed: writes the record, then
 /// hands over to stock's reporter. It blames the mod whose memory, or copy in on-chip memory, holds
 /// the faulting instruction, or the extension whose callback was running.
@@ -109,7 +112,9 @@ void crashHandler(u32 exception, u32 arg)
         if (s.reason || !s.taken) {
             continue;
         }
-        r.mods += s.active;
+        // After the start, also one still loading or on its way out: its code may be what runs.
+        // During it the startup marker counts.
+        r.mods += s.active || !startupPending();
         // A running extension's: in what its callback called.
         bool blamed = (copied && s.l2 == copied) || (running && s.extension == running && !r.id[0]);
         for (u32 b = 0; b < s.taken; ++b) {
@@ -254,6 +259,25 @@ void endCrashRow()
     }
     heapGive(text);
 }
+/// Read the saved numbers and skips: state.json, or, when it is missing with no damaged one set
+/// aside, the copy a manager keeps while it replaces the file (an interrupted copy, then a start).
+/// @param o Receives them.
+/// @param text Room for the file, contract::kJsonBytes.
+/// @param tokens Room for its tokens.
+/// @return True when they come from the copy, so state.json is still to be written.
+bool readSaved(contract::Start& o, unsigned char* text, contract::Token* tokens)
+{
+    contract::readState(o, text, readWhole(kState, text, contract::kJsonBytes), tokens);
+    if (o.state != contract::Missing || fileExists(kStateDamaged)) {
+        return false;
+    }
+    contract::readState(o, text, readWhole(kStatePrevious, text, contract::kJsonBytes), tokens);
+    if (o.state == contract::Ok) {
+        return true;
+    }
+    contract::readState(o, text, ~0u, tokens); // no usable copy: as without one
+    return false;
+}
 /// The audio role keeps a skip the GUI role reports (compare): state.json read again and rewritten.
 /// @param id The mod's ID.
 /// @param crc Its package's CRC-32.
@@ -267,8 +291,7 @@ void persistSkip(const char* id, u32 crc)
     }
     contract::Start& o = *reinterpret_cast<contract::Start*>(scratch);
     unsigned char* const text = scratch + sizeof(contract::Start);
-    contract::readState(o, text, readWhole(kState, text, contract::kJsonBytes),
-                        reinterpret_cast<contract::Token*>(text + room));
+    readSaved(o, text, reinterpret_cast<contract::Token*>(text + room));
     if (o.state == contract::Ok || (o.state == contract::Missing && !fileExists(kStateDamaged))) {
         addSkip(o, id, crc);
         const u32 bytes = contract::writeState(o, reinterpret_cast<char*>(text), room);

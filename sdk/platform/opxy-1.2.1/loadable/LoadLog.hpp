@@ -37,6 +37,8 @@ const char kStartingGui[] = OPXY_LOAD_FOLDER "/logs/starting-gui.json";
 /// The numbers mods hold and the packages skipped after a crash. Only the audio processor writes
 /// it.
 const char kState[] = OPXY_LOAD_FOLDER "/state.json";
+/// The copy of it a manager keeps while it replaces the file, deleted once the new one is verified.
+const char kStatePrevious[] = OPXY_LOAD_FOLDER "/state.previous.json";
 /// What a damaged state file is renamed to. While it is there and the state file isn't, no new
 /// numbers are given.
 const char kStateDamaged[] = OPXY_LOAD_FOLDER "/state.damaged.json";
