@@ -193,7 +193,7 @@ LOADER_LIFECYCLE_CALLS = ('__ZN4opxy8platform17player_keep_stateEPvm', '__ZN4opx
                           '__ZN4opxy8platform19player_kept_installEmm')
 # And for an extension's slot (ExtensionRuntime.cpp).
 LOADER_EXTENSION_CALLS = ('sdk_extensions_built_in', 'sdk_extensions_hold', 'sdk_extensions_activate',
-                          'sdk_extensions_release', 'sdk_extensions_running')
+                          'sdk_extensions_release', 'sdk_extensions_running', 'sdk_extension_parts')
 
 
 def service_fallbacks(services, shared=False):
@@ -286,6 +286,11 @@ def service_fallbacks(services, shared=False):
         fallbacks['player_lifecycle'] = dict.fromkeys(LOADER_LIFECYCLE_CALLS, 'kit_absent')
         fallbacks['track_stage'] = {'sdk_track_stages_changed': 'kit_absent'}
         fallbacks['extensions'].update(dict.fromkeys(LOADER_EXTENSION_CALLS, 'kit_absent'))
+        # What the first answer starts for an extension that monitors the input or processes the master bus.
+        fallbacks.setdefault('input_monitor', {})['sdk_input_monitor_startup'] = 'kit_absent'
+        fallbacks.setdefault('master_filter', {})['sdk_master_loaded'] = 'kit_absent'
+        # What a sample engine's activation asks of the analyses' cache: no such engine loads without the service.
+        fallbacks.setdefault('samples', {})['_sdk_sample_cache_again'] = 'kit_absent'
         fallbacks['full_memory'] = dict.fromkeys(('sdk_pool_state', 'sdk_pool_h_malloc', 'sdk_pool_loaded_malloc'), 'kit_absent')
         fallbacks.setdefault('telemetry', {}).update(
             dict.fromkeys(('sdk_telemetry_audio_service', 'sdk_telemetry_forget'), 'kit_absent'))

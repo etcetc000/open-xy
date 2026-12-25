@@ -14,7 +14,7 @@ import unittest
 from unittest import mock
 import zlib
 
-from tooling import platform_files, startup
+from tooling import native, platform_files, startup
 from tooling.language import PORTABLE_STD
 from tooling.loadable import (
     budgets, container, descriptors, eligible, loader_source, packing, part_link, reference_loader, verifier, xymod
@@ -547,6 +547,15 @@ class RuntimeLayoutVersion(unittest.TestCase):
 
 
 class Glue(unittest.TestCase):
+    def test_a_base_without_the_services_its_calls_need_still_links(self):
+        # `--loadable <id>` alone: a selection with no extension, master processor, input monitor or sample engine.
+        fallbacks = native.service_fallbacks({'loadable', 'extensions'})
+        for service, name in (('extensions', 'sdk_extension_parts'), ('extensions', 'sdk_extensions_running'),
+                              ('input_monitor', 'sdk_input_monitor_startup'), ('master_filter', 'sdk_master_loaded'),
+                              ('samples', '_sdk_sample_cache_again')):
+            self.assertEqual(native.service_fallbacks({'loadable'})[service][name], 'kit_absent', name)
+            self.assertEqual(fallbacks[service][name], 'kit_absent', name)
+
     def test_startup_without_loadable_is_unchanged(self):
         self.assertNotIn('sdk_loader', startup.render())
         self.assertNotIn('@', startup.render())
