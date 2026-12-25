@@ -83,38 +83,33 @@ replaced by `kEmptyRow`, which matches nothing, and its place is taken again onl
 still be reading it (`hideRows`, `freeRows`). A slot's rows for a player, for track control and for
 project companions stay for good, as others keep pointers to them.
 
-Both processors use `prepareSlot` to read and validate a file and `publishSlot` to register
+Both processors use `prepareSlot` to read a file, as far as its [start](#loading) needs, and `publishSlot` to register
 the result. The placement records used for relocation and diagnostics last only for that
 registration. The slot retains the blocks containing live code and data.
 
 **Audio role**, at its synth initializer, after the built-in engines register: reads
-the contract files, then for each enabled ID in bytewise order reads `<id>.xymod`, checks it and
-places its audio part ([loading](#loading)), registers the engine with a record
-built from the manifest (name), `DESC` (record flag, parameter names) and the held numbers, whose
-factory is the slot's, and appends its LFO row (from `DESC`, so a loaded machine with five to
-eight parameters routes LFOs on the audio role as when built in) and its companion row. The
+the contract files, then for each enabled ID in bytewise order reads the head and manifest of `<id>.xymod`
+([loading](#loading)) and registers the engine with a record built from the manifest (name), the kind (record flag) and the
+held numbers, whose factory is the slot's. Its parameter names and its LFO row (from `DESC`, so a loaded machine with five to
+eight parameters routes LFOs on the audio role as when built in) come when it is loaded. The
 slot's factory gives silent voices until the slot is active ([wanted set](#wanted-set)). A
 refused file registers a silent record with its held numbers, named by its ID.
 
 **GUI role**, at its screen initializer (`sdk_startup_screen`, after the built-in
 screens and before aux startup, so built-in machines always keep their screen slots; the
-experiment's logs show `synth-init gui`, `screen-init`, then the first project load): reads the same contract files and each enabled module's whole file, as the
-audio role does (so both count the same [budgets](#loading) from it), makes the same
-checks, keeps `DESC` (0.2-1 KB), places the GUI part when it can draw it (below), and registers, in the
-slot: its page (the part page with the machine's own artwork, or the generic page with
-asset `xymod.svg`; a stock screen object with the runtime's method table), then the record (name from
-the manifest, parameter names from `DESC` through the slot's trampoline, and held numbers),
-then its synth control row (encoder cycles, enum steps, continuous and absent
-masks, paged flag and a value formatter that reads `DESC`'s [captions](#the-file)), LFO row and companion
-row. The catalog adapter and the owned-page check (`startup.cpp.in`) ask the runtime for
+experiment's logs show `synth-init gui`, `screen-init`, then the first project load): reads the same contract files and as much of each enabled module's file as the
+audio role does, makes the same checks and registers, in the slot: its page (a stock screen object with the runtime's
+method table, the generic page with asset `xymod.svg` until the machine is loaded), then the record (name from
+the manifest, parameter names through the slot's trampoline, and held numbers) and its companion row. Loading it keeps
+`DESC` (0.2-1 KB), places the GUI part when it can draw it (below), and adds
+its synth control row (encoder cycles, enum steps, continuous and absent
+masks, paged flag and a value formatter that reads `DESC`'s [captions](#the-file)) and LFO row. The catalog adapter and the owned-page check (`startup.cpp.in`) ask the runtime for
 its registered slots. The preset check answers from the start plan, reading the contract
 files when necessary. Stock's preset scan can
 run at boot before the screen initializer registers anything, so an answer that waited for
 registration would hide every loaded machine's factory presets, and with them its folder
 in the instrument browser (device test 8). The GUI log records when the scan first asks
-(`preset-check slots= registered=`), each slot's catalog decision with its parts
-(`catalog ... record= page= admitted|refused`) and, at the first frame, which records
-are ours and pages ready (`first frame record= page=`, bit per slot). A failed file registers the same
+(`preset-check slots= registered=`). A failed file registers the same
 way with the ID as name and no parameters. Each `gui slot` line ends with the page the slot
 got: `display=part reason=ok at=<part> gui-bytes=<part, state, renderer, frame> part=<image
 and bss> imports=<n>`, or `display=generic reason=<why>` (`DISPLAY_REASONS`: `no-part` no
@@ -160,10 +155,14 @@ Prism, and saving keeps it. Its factory presets stay hidden.
 
 ## Loading
 
-At its initializer each role reads, checks, places and registers every enabled file in bytewise ID order. An
-[extension](#extensions) stays. A machine gives its blocks back at once and keeps only what stock asks about one that
-doesn't run: its numbers, name, rows, marks and the CRC of its file (about 2 KB for each file on the audio role). Its
-part is loaded again when something names it:
+At its initializer each role registers every enabled file in bytewise ID order. Of a machine's file it reads only the
+head and the manifest, about 2 KB, once, and checks those (`readManifest`). They hold all that stock asks about a machine that
+doesn't run: its kind and name, the CRC of its file, its [presets and default parameters](#content), and in `start_marks` what
+the engine list and the project reader need to know of a kit or a sample engine. An [extension](#extensions) is read whole, placed and stays. So is, and then given back, a
+file with something wrong in its head or manifest, which gives the reason, and one that states no known marks: a controller's,
+whose track control row comes from its part, or one packaged before the field existed.
+
+A machine's part is loaded when something names it, and the rest of its file is checked then:
 
 - **A project** (`sdk_loader_project`, in stock's load job): the engines and players of every pattern of all 16 tracks.
   The GUI role loads its side in the call, asks the audio role for the same, and waits for it, `kLoadWait` (5 s) at
@@ -189,10 +188,12 @@ The frame only asks. Reading, placing and giving back happen in stock's `bg_work
   loader writes after the part (`tooling/loadable/reference_loader.py` `place_part`, the reference, does the
   same). Then the code's caches are synced and the branch predictor is cleared: it keeps branches by
   address, and another part may have run there.
-- **Refuse.** A refused file gives back every block its slot took. What a start finds wrong with a file stands until
-  the restart, as do a file that changed since (31) and roles that disagree (23). A refusal while loading, such as no
-  room (17) or the budget (28), is for now: the next project or track that names the machine tries again. One without
-  room that the open project names is also tried again whenever a machine has left.
+- **Refuse.** A refused file gives back every block its slot took. What is wrong with a file stands until the restart,
+  whether the start or its first load finds it, as do a file that changed since the start (31) and roles that disagree (23).
+  A file damaged past its manifest, or cut short, is registered like any other and refused when it is first loaded: its
+  track is silent and its page says why. Only a refusal that depends on what else is in memory (`forNow`: no room
+  (17), the budget (28), a call out of reach (15)) is for now: the next project or track that names the machine tries again.
+  One without room that the open project names is also tried again whenever a machine has left.
 
 In full memory a loaded block is cut from the high end of the heap's largest free piece (`sdkPoolLoadedMalloc`), so what
 comes and goes doesn't split the room for samples. No reserve is kept for it. The cut is in stock's 32-byte units, since
@@ -268,7 +269,7 @@ One that would cross its role's budget is refused with 28 (`over the memory budg
 and tried again when it is next asked for. The enabled list doesn't count: every file is registered, whatever they take
 together. (`budgets.budget_plan` and the builder's meter still add up every file, as if all were loaded.)
 `status-audio.json` gives `heap_budget`, `budget_used`, `gui_budget`, `gui_used` and each module's
-`counted` and `counted_gui` bytes. A synth refused keeps its engine with the generic page. The runtime picks the
+`counted` and `counted_gui` bytes, 0 for a machine not loaded since the start. A synth refused keeps its engine with the generic page. The runtime picks the
 budgets by where its module region starts (`heapBudget()`, `guiBudget()`: below `84000000` is full
 memory), and the builder's meter counts against the same ones (`fullMemoryKit`).
 
@@ -378,8 +379,10 @@ For development, `--loadable-disagree ID` makes the GUI role report that machine
 ## Content
 
 A loaded synth's artwork, presets, aux presets and engine-chooser entry stay inside its
-`.xymod` (`CONT`): managers install nothing below `content/` for loaded synths, and the
-loader keeps no content bytes resident in RAM. Packages carrying those entries declare
+`.xymod` (`CONT`): managers install nothing below `content/` for loaded synths. A start takes
+what there is from the manifest (`readManifest`), without reading `CONT`: the paths in `content` and
+`default_params`. The GUI role keeps the presets' paths, about 30 bytes each, and no content. If a manifest names a
+file `CONT` lacks, stock lists it and then finds none, as with a deleted file. Packages carrying those entries declare
 `content.artwork`, `content.presets` and `content.catalog` in `needs`, which the base
 offers so an older base refuses them instead of missing their content.
 
@@ -389,7 +392,9 @@ offers so an older base refuses them instead of missing their content.
   A missing `display/<asset>` falls back to the generic page (`display=generic reason=no-artwork`).
 - **Engine chooser:** `sdk_loader_factory_json` (at `0x8d4e06e4`) splices each listed
   slot's `engine_types` entry into stock's `content/op1_factory.json` text while `db2`
-  reads it, taking the name and `default_params` from `presets/<id>/default.json` in `CONT`.
+  reads it, with the manifest's `name` and `default_params`: an effect or player always, an engine when `content` names its
+  `presets/<id>/default.json`. The packager takes an engine's `default_params` from that preset and `verify` compares them. An
+  engine without them is listed with every parameter at its centre.
 - **Presets and aux presets:** `sdk_loader_dir_open`, `sdk_loader_dir_next` and
   `sdk_loader_dir_close` overlay each enabled slot's `presets/<id>/` and `aux_presets/`
   after any real folders on disk (real files win). `sdk_loader_preset_type` types a
@@ -431,7 +436,7 @@ The packager tries the 63 KiB arena first. A part too large for that arena can
 still carry an L2 plan for a base with [wide L2](cpu-capabilities.md#l2_wide).
 The runtime checks the available ranges on the processor. If the plan cannot fit,
 the machine stays in the heap. An `accelerated` status means the runtime accepted
-the plan. The `runs=` lines in the audio log show where the entry points ran.
+the plan. The module's `runs` in `status-audio.json` says where its entry points ran as the file was written.
 
 Synths with separate audio and GUI parts share one voice adapter in L2
 (`tooling/l2_loader.py` `POOL`, class 2, number `sdk_loaded_engine_id`). The loader
@@ -747,14 +752,17 @@ disagree, 24 skipped after a crash, 25 modules off this start, 26 no held number
 per slot (`slot <k> <id> engine= page= ready ms= name= heap=<its blocks' bytes> at=<part>
 file=<bytes> fixups= veneers= l2-bytes=<blob>|l2-none=<why>|l2=off bytes=<read> copy-at=<the
 temporary block> read-us= check-us= place-us= sync-us= registered=`, the cycle clock taken as
-400 MHz, or `... failed reason=<n> [needs=<capability>] registered=`), and `heap prepared=<bytes>`. Then
+400 MHz, `... head ms= name= bytes=<the file's>` and the stages for one read no further than its manifest, or
+`... failed reason=<n> [needs=<capability>] registered=`), and `heap prepared=<bytes>` with what the start
+took: `t=`, `list-ms=` tidying the folders, `plan-ms=` the contract files and the packages' heads, `slots-ms=` all slots,
+and of those the four stages. Then
 `compare t= gui slots=<n>` and a line per slot that is off (`slot <k> <id> off reason=<n>`,
 with what the GUI role reported), a line on either role whenever one is loaded (`load t= slot <k> <id> ms= heap= at=`
 and the stages, or `refused reason=`), a line whenever a slot changes (`slot <k> <id> active|resting l2-added=<1 or 0>`),
 `wanted set <number> done t= heap used=` for the first set, and from then
-on a line whenever a machine has left (`leave t= slot <k> <id> heap used=`; the GUI's log says `gui t= slot <k> <id> unused`)
-and whenever an active slot's code moves (`l2 t= slot <k> <id> runs=l2 | ram |
-ram-l2-full | ram-no-blob | ram-no-l2-loader`; checked about every 170 ms).
+on a line whenever a machine has left (`leave t= slot <k> <id> heap used=`; the GUI's log says `gui t= slot <k> <id> unused`).
+Where an active machine's code runs is `runs` in `status-audio.json`: `l2`, `ram`, `ram-l2-full` (L2 had no room for it),
+`ram-no-blob` or `ram-no-l2-loader`, as it was when the file was written.
 
 `open-xy/logs/gui.log` (GUI): the start plan, one line per slot (`gui slot <k> <id> engine=
 page= ms= name= bytes= read-us= check-us= place-us= sync-us= parameters=`, then `display=part
@@ -764,14 +772,19 @@ beyond the SDK's limits, `no-state` no display-state request, `no-artwork` missi
 `bad-part`, `bad-fixup`, `reach`,
 `needs-export` an export this runtime lacks, `no-room`, `failed` the machine did not load), in a
 preloading build `audio-at= audio-bytes=` (the audio part's place, which the CPU comparison
-reads), then `screen= registered=`; or `... failed reason=<n> shows=<id>: <message>`), `gui heap
-prepared= ms=`, `results sent t= slots=`, and at the first answer `answer t= slots=`, a line per slot as it changes (`gui slot <k> <id> audio reason=<n> active display=part|generic` or
+reads), `head` for one read no further than its manifest, then `screen= registered=`; or `... failed reason=<n> shows=<id>:
+<message>`), `gui heap prepared=` with the same times as the audio role's, `manifests-ms=` for reading the heads and
+manifests and `folders-ms=` for listing the presets to stock among them, `results sent t= slots=`, and at the first answer `answer t= slots=`, a line per slot as it changes (`gui slot <k> <id> audio reason=<n> active display=part|generic` or
 `off shows=<id>: <message>`) and `gui heap used=`. Boot and project events (a project load:
 `project-load uses=<bit per slot> companion=<none | ignored | stale | other | applied>`, the
 slots its patterns name after its companion, and what the companion reader made of it: no
 companion, invalid or nothing for this firmware, the project saved since without it (by stock,
 which opens every engine above 32 as Prism and keeps that), a machines section for other
-firmware, or applied), the preset check (`preset-check slots= registered=`), the catalog's
-decisions and the first frame (above), and every few seconds a line per slot whose tracks
-changed (`s t= slot= <id> tracks=<bit per track> reason=`). Both logs are kept in RAM (at most
-16 KiB, then `full`) and rewritten whole.
+firmware, or applied), the preset check (`preset-check slots= registered=`). Both logs are kept in RAM (at most
+128 KiB, then `full`) and rewritten whole.
+
+The audio processor writes both files at the start, before and after its first set. From then on each processor writes its
+status file and then its log once nothing has been loaded, left or changed for
+2 seconds, and 30 seconds after the first change at the latest. So a failed load is in both files 2 to 30 seconds later.
+The same worker loads modules: a write gives way to a waiting load, keeps the old file and starts again after it. One that
+is 30 seconds late doesn't.

@@ -76,7 +76,13 @@ void stopMachine(Slot& s)
     hideRows(s);
 }
 
-/// The slot's file, read, checked and placed: 0, or the reason.
+// BEGIN place slot
+/// Read a slot's manifest, once (LoadPackage.hpp).
+/// @param k The slot.
+void readManifest(u32 k);
+/// The slot's file, read, checked and placed: 0, or the reason. At a start a machine's manifest has
+/// all that registering it needs (readManifest). Its sections and whole CRC are checked when it is
+/// loaded, against the CRC its head gave.
 /// @param s The slot.
 /// @param o Set to what was placed, or to what the manifest gave (head).
 /// @param ticks Set to the voice ticks it took.
@@ -85,16 +91,37 @@ u32 placeSlot(Slot& s, Placed& o, u32& ticks)
 {
     const u32 started = sdk_voice_ticks();
     stagesStart();
-    Path path;
-    modulePath(s.id, path);
-    File* const file = fileOpen(path, "rb");
-    const u32 reason = file ? place(s, file, o) : 1;
-    if (file) {
-        fileClose(file);
+    if (!s.registered && !kPreload && s.pool != contract::Extensions) {
+        readManifest(static_cast<u32>(&s - slots));
+        o.head = s.headed;
+        stageEnd(StageRead);
     }
+    u32 reason = 0;
+    if (o.head) {
+        const u32 kind = s.kind->code;
+        o.flag = kind == opxy::platform::machine_kind::kDrum ||
+                 kind == opxy::platform::machine_kind::kSample;
+        o.marks = s.marks;
+        o.fileBytes = s.fileBytes;
+        __builtin_memcpy(o.name, s.name, sizeof o.name);
+    } else {
+        Path path;
+        modulePath(s.id, path);
+        File* const file = fileOpen(path, "rb");
+        reason = file ? place(s, file, o) : 1;
+        if (file) {
+            fileClose(file);
+        }
+    }
+    if (!reason) {
+        __builtin_memcpy(labels[&s - slots], o.labels, sizeof o.labels);
+    }
+    __builtin_memcpy(s.need, o.need, sizeof s.need);
     ticks = sdk_voice_ticks() - started;
     return reason;
 }
+
+// END place slot
 /// Both roles publish the same stable record. Temporary relocation data dies with the caller's
 /// Placed, before the next slot is read. An off or missing slot keeps its ID as its name.
 /// @param k The slot.
@@ -108,9 +135,7 @@ u32 prepareSlot(u32 k, Placed& o, u32& ticks)
     const u32 reason = s.off ? s.off : placeSlot(s, o, ticks);
     if (!reason) {
         __builtin_memcpy(s.name, o.name, sizeof s.name);
-        __builtin_memcpy(labels[k], o.labels, sizeof o.labels);
     }
-    __builtin_memcpy(s.need, o.need, sizeof s.need);
     s.record.factory = reinterpret_cast<const char*>(kFactories[k]);
     s.record.parameter_name = reinterpret_cast<const char*>(kNames[k]);
     s.record.name = s.name;
@@ -120,11 +145,22 @@ u32 prepareSlot(u32 k, Placed& o, u32& ticks)
     return reason;
 }
 
-/// What stock and the SDK ask of a kit or a sample engine whether or not it is loaded.
+/// What a slot's manifest states a start marks its number as, on this processor.
 /// @param s The slot.
 /// @return DrumMark bits, 0 for any other machine.
-u32 marksOf(const Slot& s)
+u32 statedMarks(const Slot& s)
 {
+    return audio_role && !isKit(s) ? 0 : s.marks;
+}
+/// What stock and the SDK ask of a kit or a sample engine whether or not it is loaded.
+/// @param s The slot.
+/// @param o What preparing it found.
+/// @return DrumMark bits, 0 for any other machine.
+u32 marksOf(const Slot& s, const Placed& o)
+{
+    if (o.head) {
+        return statedMarks(s);
+    }
     if (isKit(s)) {
         return opxy::platform::kDrumKnown |
                (s.made && s.made->drum->pad_mix ? opxy::platform::kDrumPadMix : 0);
@@ -173,13 +209,13 @@ int publishSlot(u32 k, const Placed& o, u32 reason, int page = 1)
     s.registered = result >= 1;
     s.reason = !reason && !s.registered ? 18 : reason;
     if (const u32 marks =
-            s.registered ? marksOf(s) : 0) { // from here on, whatever becomes of its part
+            s.registered ? marksOf(s, o) : 0) { // from here on, whatever becomes of its part
         opxy::platform::drum_mark_engine(s.number, marks);
     }
     if (s.registered) {
         addCompanion(s);
     }
-    if (!s.reason) {
+    if (!s.reason && !o.head) {
         showSlot(k, o);
     }
     return result;
@@ -189,17 +225,22 @@ int publishSlot(u32 k, const Placed& o, u32 reason, int page = 1)
 /// @param s The slot.
 void endStart(Slot& s)
 {
-    if (s.reason ? s.taken != 0 : s.pool != contract::Extensions && (audio_role || !kPreload)) {
+    if (s.reason ? s.taken != 0
+                 : s.placed && s.pool != contract::Extensions && (audio_role || !kPreload)) {
         giveBack(s);
     }
 }
 
-// Later, on the worker: the slot's part again, as the start found it. 0, or why not this time.
+// Later, on the worker: the slot's part, from the file the start found, checked whole here. 0, or
+// why not (forNow).
 /// Take a placed synth's descriptor and display for its page (LoadGui.hpp).
 /// @param k The slot.
 /// @param o What was placed.
 void keepPage(u32 k, const Placed& o);
-/// Load a slot's part on the worker, from the file the start found, checked whole here.
+
+// BEGIN load slot
+/// Load a slot's part on the worker, from the file the start found, checked whole here. A reason
+/// that may pass (forNow) is not kept.
 /// @param k The slot.
 /// @return 0, or the reason it is refused.
 u32 loadSlot(u32 k)
@@ -207,12 +248,18 @@ u32 loadSlot(u32 k)
     Slot& s = slots[k];
     Placed o = {};
     u32 ticks = 0;
-    const u32 reason = inBudget(s) ? placeSlot(s, o, ticks) : kOverBudget;
+    u32 reason = inBudget(s) ? placeSlot(s, o, ticks) : kOverBudget;
+    if (!reason && s.headed && marksOf(s, o) != statedMarks(s)) {
+        giveBack(s); // its number was marked as another kind of machine's at the start
+        reason = 4;
+    }
     if (!reason) {
         if (!audio_role) {
             keepPage(k, o);
         }
         showSlot(k, o);
+    } else if (!forNow(reason)) {
+        s.reason = reason;
     }
     const opxy::platform::InterruptsMasked masked;
     u32 at = put(put(put(put(put(0, "load t=", sdk_voice_ticks()), " slot ", k), " "), s.id),
@@ -222,6 +269,8 @@ u32 loadSlot(u32 k)
     emit(at);
     return reason;
 }
+
+// END load slot
 
 /// At a start: prepare and register one slot, log it, and free a part that is not to stay.
 /// @param k The slot.
@@ -237,7 +286,10 @@ void registerSlot(u32 k)
         put(put(put(put(put(put(0, "slot ", k), " "), s.id), " "), contract::kPoolNames[s.pool]),
             "=", s.number);
     at = put(at, " page=", s.page);
-    if (!reason) {
+    if (!reason && o.head) {
+        at = putStages(put(put(put(at, " head ms=", ticks * 328 / 1000), " name="), s.name),
+                       o.fileBytes);
+    } else if (!reason) {
         at = put(put(put(put(at, " ready ms=", ticks * 328 / 1000), " name="), s.name),
                  " heap=", s.heap);
         at = put(put(put(hex(at, " at=", o.audio.at), " file=", o.fileBytes),
@@ -282,14 +334,20 @@ void loadAll()
     logRoom();
     startLog();
     makeFolder(kLogs);
-    tidy(kFolder, false);
-    tidy(kModules, true);
+    {
+        const Timer timer{list_cycles};
+        tidy(kFolder, false);
+        tidy(kModules, true);
+    }
     crashRegister();
     if (readContract()) {
-        for (u32 k = 0; k < slot_count; ++k) {
-            registerSlot(k);
+        {
+            const Timer timer{slot_cycles};
+            for (u32 k = 0; k < slot_count; ++k) {
+                registerSlot(k);
+            }
         }
-        emit(put(0, "heap prepared=", heapUsed()));
+        emit(putStart(put(0, "heap prepared=", heapUsed())));
     }
     opxy::platform::barrier();
     prepared = true;

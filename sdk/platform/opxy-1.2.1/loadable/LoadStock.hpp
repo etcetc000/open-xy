@@ -491,14 +491,20 @@ void folderClose(void* folder)
     stock<int(void*)>(OPXY_STOCK(8c0be7b2))(folder);
 }
 // A file written whole as <path>.part, closed, then renamed over <path> (the contract's
-// atomic replace): <path> is always the old copy or the new one.
+// atomic replace): <path> is always the old copy or the new one. With `stop`, asked before every
+// piece, it can be given up (gave_way), and the old copy stays.
+/// The last writeWhole was given up because its `stop` asked for it, so its false is no failure.
+bool gave_way;
 /// Writes a whole file, or leaves the old one as it was.
 /// @param path The file.
 /// @param data Its bytes.
 /// @param bytes How many.
+/// @param stop Asked before every 8 KiB; true gives the write up. Null: never.
 /// @return Whether the file has the new bytes now.
-bool writeWhole(const char* path, const void* data, u32 bytes)
+bool writeWhole(const char* path, const void* data, u32 bytes, bool (*stop)() = nullptr)
 {
+    const u32 kPiece = 8192;
+    gave_way = false;
     char part[160];
     u32 n = 0;
     while (path[n] && n < sizeof part - 6) {
@@ -512,8 +518,20 @@ bool writeWhole(const char* path, const void* data, u32 bytes)
     if (!file) {
         return false;
     }
-    const bool written = fileWrite(data, 1, bytes, file) == bytes;
+    bool written = true;
+    for (u32 at = 0; at < bytes && written && !gave_way; at += kPiece) {
+        const u32 n = bytes - at < kPiece ? bytes - at : kPiece;
+        if (stop && stop()) {
+            gave_way = true;
+        } else {
+            written = fileWrite(static_cast<const unsigned char*>(data) + at, 1, n, file) == n;
+        }
+    }
     fileClose(file);
+    if (gave_way) {
+        fileUnlink(part);
+        return false;
+    }
     return written && fileRename(part, path);
 }
 /// A small file read whole into `to` (room + 1 bytes): its bytes, room + 1 when longer, ~0u when

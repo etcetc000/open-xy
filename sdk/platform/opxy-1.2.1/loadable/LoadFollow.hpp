@@ -297,10 +297,6 @@ void workGui(u32 k)
     }
     status_due = true;
 }
-/// Whether the GUI role's write job is with the worker.
-volatile bool gui_posted;
-/// When its status file was last written, in voice ticks.
-u32 gui_written;
 /// The GUI processor's worker job: workGui for every slot, and this start's marker once it is good.
 void guiJob(void*)
 {
@@ -311,27 +307,26 @@ void guiJob(void*)
         settleStartup();
         status_due = true;
     }
-    if (status_due && sdk_voice_ticks() - gui_written >= kSaveTicks) {
-        gui_written = sdk_voice_ticks();
-        writeStatus();
-    }
     opxy::platform::barrier();
-    gui_posted = false;
+    job_posted = false;
 }
 
 /// Once a frame: post one worker job when there is something to load or free, or else to write.
 void postGui()
 {
-    bool due = answered &&
-               ((status_due && sdk_voice_ticks() - gui_written >= kSaveTicks) || startupSettles());
-    for (u32 k = 0; k < slot_count; ++k) {
-        due = due || (slots[k].leaving ? mayGo(slots[k]) : slots[k].asked);
-    }
-    if (gui_posted || !due) {
+    if (job_posted) {
         return;
     }
-    gui_posted = true;
-    stock<void(void*, u32, void (*)(void*), u32)>(OPXY_STOCK(8d4dd728))(nullptr, 0, guiJob, 0);
+    bool work = answered && startupSettles();
+    for (u32 k = 0; k < slot_count; ++k) {
+        work = work || (slots[k].leaving ? mayGo(slots[k]) : slots[k].asked);
+    }
+    if (!work && !writesDue(sdk_voice_ticks())) {
+        return;
+    }
+    job_posted = true;
+    stock<void(void*, u32, void (*)(void*), u32)>(OPXY_STOCK(8d4dd728))(
+        nullptr, 0, work ? guiJob : writeJob, 0);
 }
 /// The audio role's newest answer, at the start of a GUI frame, before any page draws: a slot it
 /// says is active is activated here too; one it refused is wanted no more, its page says why and
@@ -373,7 +368,7 @@ void followAudio()
             if (starts) {
                 shown = activateGui(k);
             } else {
-                (wants.sent[k] && audio != kDisagree ? s.refused : s.reason) = audio;
+                (wants.sent[k] && forNow(audio) ? s.refused : s.reason) = audio;
                 if (stops) {
                     stopGui(k);
                 } else {
@@ -402,8 +397,7 @@ void followAudio()
             sdk_master_loaded();         // the project's master processor
             noteExtensions();
             emit(put(0, "gui heap used=", heapUsed()));
-            writeStatus();
-            save(true);
+            status_due = true;
         }
     }
     sendWants();

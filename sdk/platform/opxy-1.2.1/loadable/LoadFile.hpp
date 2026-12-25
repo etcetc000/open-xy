@@ -133,17 +133,49 @@ u32 svgBytes(const unsigned char* t, u32 n, u32& texts)
 }
 /// The manifest's checks (contract::checkManifest) against this runtime.
 /// @param s The slot, whose ID the manifest must have.
+/// @param kind The kind the file's head names, or null.
 /// @param text The manifest.
 /// @param bytes Its size.
 /// @param tokens Scratch for its values: kTokens.
-/// @param o Its name and need are set.
+/// @param name Set to its display name (16 bytes).
+/// @param need Set to the service or import that is missing.
 /// @return 0, or the reason it is refused.
-u32 checkManifest(const Slot& s, const unsigned char* text, u32 bytes, contract::Token* tokens,
-                  Placed& o)
+u32 checkManifest(const Slot& s, const contract::Kind* kind, const unsigned char* text, u32 bytes,
+                  contract::Token* tokens, char* name, char (&need)[32])
 {
-    return contract::checkManifest(text, bytes, tokens, s.id, s.kind, kOs, kImport, kAbiMajor,
+    return contract::checkManifest(text, bytes, tokens, s.id, kind, kOs, kImport, kAbiMajor,
                                    kAbiMinor, sdk_loader_capabilities, sdk_loader_capability_count,
-                                   o.name, o.need, sizeof o.need);
+                                   name, need, sizeof need);
+}
+/// Whether a slot's package is a drum kit.
+/// @param s The slot.
+/// @return False too when its kind isn't known.
+bool isKit(const Slot& s)
+{
+    return s.kind && s.kind->code == opxy::platform::machine_kind::kDrum;
+}
+
+// BEGIN read file
+/// A whole file in memory: 0, or why it isn't the one its head's CRC names (4) or the start found
+/// (31).
+/// @param s The slot, given the file's CRC-32 the first time.
+/// @param f The file's copy, whose CRC field is cleared.
+/// @param size Its bytes.
+/// @return 0, 4 or 31.
+u32 checkWhole(Slot& s, unsigned char* f, u32 size)
+{
+    const u32 crc = get32(f + 12);
+    put16(f + 12, 0);
+    put16(f + 14, 0);
+    if (crc32(0, f, size) != crc) {
+        return 4;
+    }
+    stageEnd(StageCheck);
+    if (s.registered && crc != s.crc) {
+        return kChanged; // both processors run the file they compared
+    }
+    s.crc = crc;
+    return 0;
 }
 /// One file: read whole into a temporary heap block (its load overhead, given back before the next
 /// file), its whole CRC checked, then placed from that copy (placeFile). A refused file gives back
@@ -155,7 +187,7 @@ u32 checkManifest(const Slot& s, const unsigned char* text, u32 bytes, contract:
 u32 place(Slot& s, File* file, Placed& o)
 {
     unsigned char head[kHead];
-    if (fileRead(head, 1, kHead, file) != kHead) {
+    if (!fileReadAt(file, 0, head, kHead)) {
         return 2;
     }
     const u32 size = get32(head + 8);
@@ -189,6 +221,8 @@ u32 place(Slot& s, File* file, Placed& o)
     }
     return reason;
 }
+
+// END read file
 /// Whether [a, a + n) and [b, b + m) share a byte.
 /// @param a The first range's start.
 /// @param n Its size.
@@ -200,8 +234,8 @@ bool overlap(u32 a, u32 n, u32 b, u32 m)
     return n && m && a < b + m && b < a + n;
 }
 /// Whether this processor's budget has room for the slot beside what is loaded. In standard memory
-/// that room holds the file too while it is read. The start gives each machine's part back before
-/// the next, so only an extension's counts.
+/// that room holds the file too while it is read. What the slot itself counts is known once it was
+/// loaded (counts).
 /// @param s The slot.
 /// @return Whether it may be loaded.
 bool inBudget(const Slot& s)
@@ -351,17 +385,9 @@ u32 placeMachine(Slot& s, unsigned char* f, u32 size, const unsigned char* const
 }
 u32 placeFile(Slot& s, unsigned char* f, u32 size, Placed& o)
 {
-    const u32 crc = get32(f + 12);
-    put16(f + 12, 0);
-    put16(f + 14, 0);
-    if (crc32(0, f, size) != crc) {
-        return 4;
+    if (const u32 reason = checkWhole(s, f, size)) {
+        return reason;
     }
-    stageEnd(StageCheck);
-    if (s.registered && crc != s.crc) {
-        return kChanged; // both processors run the file they compared
-    }
-    s.crc = crc;
     if (get16(f + 4) < kStandardMin || get16(f + 4) > kStandardMax) {
         return 5;
     }
@@ -375,8 +401,9 @@ u32 placeFile(Slot& s, unsigned char* f, u32 size, Placed& o)
         manifestBytes > size - manifestAt) {
         return 12;
     }
-    if (const u32 reason = checkManifest(s, f + manifestAt, manifestBytes,
-                                         reinterpret_cast<contract::Token*>(f + size), o)) {
+    if (const u32 reason =
+            checkManifest(s, s.kind, f + manifestAt, manifestBytes,
+                          reinterpret_cast<contract::Token*>(f + size), o.name, o.need)) {
         return reason;
     }
     const unsigned char* section[kTagCount] = {};

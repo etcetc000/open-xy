@@ -50,6 +50,8 @@ u32 slotOf(const char* id, u32 n)
     }
     return slot_count;
 }
+
+// BEGIN read manifest
 /// Open a slot's package to read.
 /// @param k The slot.
 /// @return The file, or null.
@@ -75,23 +77,94 @@ void presetsPrefix(u32 k, char* out)
     out[n++] = '/';
     out[n] = 0;
 }
-// A slot's content, read once (any role, at its first need): which presets/<id>/ files and aux
-// presets its CONT holds, and from presets/<id>/default.json its name ("type", the manifest's name:
-// tooling/loadable/ verify) and its catalog entry's default parameters ("engine" "params"). A mod
-// turned off has none.
-/// The most bytes a default preset may have to be read.
-const u32 kPresetLimit = 4096;
-/// Reads a slot's content once: its presets, and its default parameters where it lists them.
+// What a manifest says of its file's content: the presets/<id>/ files and aux presets and, for the
+// engine list, the name and default parameters. It may be wrong: whatever serves a file looks for
+// it in CONT.
+/// Take what a manifest says of its file's presets and engine list entry. It may be wrong: whatever
+/// serves a file looks for it in the package.
+/// @param k The slot, given its counts, name, default parameters and, on the GUI processor, the
+/// paths.
+/// @param j The parsed manifest.
+void readContent(u32 k, const contract::Json& j)
+{
+    Slot& s = slots[k];
+    char prefix[32];
+    presetsPrefix(k, prefix);
+    s.listed =
+        s.pool !=
+        contract::Engines; // an engine is listed for its default preset, any other kind always
+    const u32 content = contract::member(j, 0, "content");
+    const u32 params = contract::member(j, 0, "default_params");
+    const u32 end =
+        content && j.tokens[content].type == contract::Array ? j.tokens[content].next : 0;
+    u32 bytes = 0;
+    for (u32 keep = 0; keep < 2; ++keep) { // count them, then keep their paths
+        if (keep) {
+            if (!bytes || audio_role) {
+                break;
+            }
+            s.paths = static_cast<char*>(heapKeep(bytes + 1));
+            if (!s.paths) {
+                break;
+            }
+        }
+        bytes = 0;
+        for (u32 e = content + 1; e < end; e = j.tokens[e].next) {
+            const u32 path = contract::member(j, e, "path");
+            const u32 from = j.tokens[path].start;
+            const u32 n = j.tokens[path].end - from;
+            const bool preset = contract::startsWith(j, path, prefix);
+            if (!preset && !contract::startsWith(j, path, "aux_presets/")) {
+                continue;
+            }
+            if (keep) {
+                for (u32 i = 0; i < n; ++i) {
+                    s.paths[bytes + i] = static_cast<char>(j.text[from + i]);
+                }
+                s.paths[bytes + n] = 0;
+            } else {
+                preset ? ++s.presets : s.aux = 1;
+                if (preset && contract::endsWith(j, path, "/default.json")) {
+                    s.listed = 1;
+                }
+            }
+            bytes += n + 1;
+        }
+        if (keep) {
+            s.paths[bytes] = 0;
+        }
+    }
+    if (!contract::displayName(j, s.name)) {
+        s.listed = 0;
+    }
+    u32 v[8];
+    u32 n = 0;
+    if (params && j.tokens[params].type == contract::Array) {
+        for (u32 e = params + 1; e < j.tokens[params].next && n < 9; e = j.tokens[e].next, ++n) {
+            if (n == 8 || !contract::integer(j, e, v[n]) || v[n] > 32767) {
+                n = 9;
+            }
+        }
+    }
+    if (n == 8) {
+        __builtin_memcpy(s.params, v, sizeof v);
+    }
+}
+/// A slot's file read no further than its manifest, once, by whichever asks first: the start
+/// (placeSlot) or stock, for content. `headed` once it is good and states marks
+/// (tooling/loadable/packing.py start_marks); else the start reads the file whole, which gives the
+/// reason. A mod turned off has no content.
 /// @param k The slot.
-void contentScan(u32 k)
+void readManifest(u32 k)
 {
     Slot& s = slots[k];
     if (s.scanned) {
         return;
     }
+    const Timer timer{manifest_cycles};
     s.scanned = 1;
-    for (u32 i = 0; i < 8; ++i) {
-        s.params[i] = 16384;
+    for (u32& v : s.params) {
+        v = 16384;
     }
     if (s.off || s.pool == contract::Extensions) {
         return;
@@ -100,70 +173,39 @@ void contentScan(u32 k)
     if (!file) {
         return;
     }
-    char prefix[32];
-    presetsPrefix(k, prefix);
+    unsigned char head[kHead];
+    unsigned char* text = nullptr;
+    u32 size = 0;
     u32 at = 0;
     u32 bytes = 0;
-    cont::Walk w{};
-    if (cont::start(w, file, &fileReadAt)) {
-        while (cont::next(w)) {
-            if (const char* rest = after(w.name, prefix)) {
-                ++s.presets;
-                if (sameText(rest, "default.json")) {
-                    at = w.data, bytes = w.size;
-                }
-            } else if (after(w.name, "aux_presets/")) {
-                s.aux = 1;
-            }
+    if (fileReadAt(file, 0, head, kHead) && same(head, "XYMD") && get16(head + 6) == kHead) {
+        size = get32(head + 8), at = get32(head + 20), bytes = get32(head + 24);
+        if (get16(head + 4) >= kStandardMin && get16(head + 4) <= kStandardMax && size % 4 == 0 &&
+            size <= kFileLimit && bytes && bytes <= kManifestLimit && at % kAlign == 0 &&
+            at >= kHead + 16 * get16(head + 16) && at <= size && bytes <= size - at) {
+            text = static_cast<unsigned char*>(
+                heapTake(alignUp(bytes, 4) + contract::kTokens * sizeof(contract::Token)));
         }
     }
-    // Only an engine has presets: any other kind's manifest gives its name and defaults.
-    const bool fromManifest = s.pool != contract::Engines;
-    unsigned char head[kHead];
-    if (fromManifest && fileReadAt(file, 0, head, kHead)) {
-        at = get32(head + 20), bytes = get32(head + 24);
-    }
-    unsigned char* const text =
-        bytes && bytes <= (fromManifest ? kManifestLimit : kPresetLimit)
-            ? static_cast<unsigned char*>(
-                  heapTake(alignUp(bytes, 4) + contract::kTokens * sizeof(contract::Token)))
-            : nullptr;
-    contract::Json j{};
-    if (text && fileReadAt(file, at, text, bytes) &&
-        contract::parse(j, text, bytes,
-                        reinterpret_cast<contract::Token*>(text + alignUp(bytes, 4))) &&
-        j.tokens[0].type == contract::Object) {
-        const u32 t = contract::member(j, 0, fromManifest ? "name" : "type");
-        const contract::Token& name = j.tokens[t];
-        bool plain = t && name.type == contract::String && name.end > name.start &&
-                     name.end - name.start < 16;
-        for (u32 i = name.start; plain && i < name.end; ++i) {
-            plain = text[i] >= ' ' && text[i] < 127 && text[i] != '"' && text[i] != '\\';
+    if (text && fileReadAt(file, at, text, bytes)) {
+        contract::Token* const tokens =
+            reinterpret_cast<contract::Token*>(text + alignUp(bytes, 4));
+        const contract::Kind* const kind = kindOf(head);
+        char need[32];
+        const u32 reason = checkManifest(s, kind, text, bytes, tokens, s.name, need);
+        const contract::Json j{text, bytes, 0, 0, tokens, true}; // the values checkManifest found
+        if (reason != 12) {
+            readContent(k, j); // 12: there may be none
         }
-        if (plain) {
-            for (u32 i = 0; i < 16; ++i) {
-                s.name[i] = i < name.end - name.start ? static_cast<char>(text[name.start + i]) : 0;
-            }
-            s.listed = 1;
-            const u32 engine = fromManifest ? 0 : contract::member(j, 0, "engine");
-            const u32 params = fromManifest ? contract::member(j, 0, "default_params")
-                               : engine     ? contract::member(j, engine, "params")
-                                            : 0;
-            u32 v[8];
-            u32 n = 0;
-            if (params && j.tokens[params].type == contract::Array) {
-                for (u32 e = params + 1; e < j.tokens[params].next && n < 9;
-                     e = j.tokens[e].next, ++n) {
-                    if (n == 8 || !contract::integer(j, e, v[n]) || v[n] > 32767) {
-                        n = 9;
-                    }
-                }
-            }
-            if (n == 8) {
-                for (u32 i = 0; i < 8; ++i) {
-                    s.params[i] = v[i];
-                }
-            }
+        const u32 marks = reason ? 0 : contract::member(j, 0, "start_marks");
+        if (marks && contract::integer(j, marks, s.marks) &&
+            opxy::platform::known_marks(s.marks, kind->code == opxy::platform::machine_kind::kDrum,
+                                        kind->code == opxy::platform::machine_kind::kSample)) {
+            s.kind = kind;
+            s.crc = get32(head + 12);
+            s.fileBytes = size;
+            opxy::platform::barrier();
+            s.headed = true;
         }
     }
     if (text) {
@@ -174,6 +216,8 @@ void contentScan(u32 k)
                  " aux=", s.aux),
              s.listed ? " listed" : " unlisted"));
 }
+
+// END read manifest
 
 // The artwork: stock's SVG reader (8d5f2400, which aborts on a missing file) for every page but
 // the loader's. The generic page's artwork is the base's own copy (xymod.svg); a mod's own page's

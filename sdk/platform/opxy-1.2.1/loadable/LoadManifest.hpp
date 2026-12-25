@@ -46,6 +46,33 @@ static u32 needOf(const Json& j, u32 t, char* need, u32 room, u32 reason)
     need[room - 1] = 0;
     return reason;
 }
+/// The display name, 1-15 printable ASCII characters, none of them '"' or '\\', into nameOut (16
+/// bytes): false without one.
+/// @param j The manifest.
+/// @param nameOut Set to the name, padded with zeros.
+/// @return Whether it has a valid one.
+static bool displayName(const Json& j, char* nameOut)
+{
+    const u32 name = member(j, 0, "name");
+    if (!name || j.tokens[name].type != String) {
+        return false;
+    }
+    const u32 start = j.tokens[name].start;
+    const u32 n = j.tokens[name].end - start;
+    if (n < 1 || n > 15) {
+        return false;
+    }
+    for (u32 i = 0; i < n; ++i) {
+        const u32 c = j.text[start + i];
+        if (c < 32 || c > 126 || c == '\\' || c == '"') {
+            return false;
+        }
+    }
+    for (u32 i = 0; i < 16; ++i) {
+        nameOut[i] = i < n ? static_cast<char>(j.text[start + i]) : 0;
+    }
+    return true;
+}
 /// Check a package's manifest against this base, in the standard's order.
 /// @param text The manifest.
 /// @param bytes Its size.
@@ -164,21 +191,8 @@ static u32 checkManifest(const unsigned char* text, u32 bytes, Token* tokens, co
             }
         }
     }
-    // The display name: 1-15 printable ASCII characters, none of them '"' or '\'.
-    const u32 name = member(j, 0, "name");
-    if (!name || j.tokens[name].type != String) {
+    if (!displayName(j, nameOut)) {
         return 12;
-    }
-    const u32 n = j.tokens[name].end - j.tokens[name].start;
-    if (n < 1 || n > 15) {
-        return 12;
-    }
-    for (u32 i = 0; i < 16; ++i) {
-        const u32 c = i < n ? j.text[j.tokens[name].start + i] : 0;
-        if (i < n && (c < 32 || c > 126 || c == '\\' || c == '"')) {
-            return 12;
-        }
-        nameOut[i] = static_cast<char>(c);
     }
     return 0;
 }

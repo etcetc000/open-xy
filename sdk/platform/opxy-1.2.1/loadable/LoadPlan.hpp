@@ -279,6 +279,7 @@ bool readContract()
         return contract_ok;
     }
     contract_read = true;
+    const Timer timer{plan_cycles};
     const u32 room = contract::kJsonBytes + 4;
     unsigned char* const scratch = static_cast<unsigned char*>(
         heapTake(sizeof(contract::Start) + room + contract::kTokens * sizeof(contract::Token) +

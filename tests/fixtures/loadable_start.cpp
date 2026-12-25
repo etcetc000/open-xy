@@ -1,208 +1,178 @@
-// The loader's startup markers and crash policy over files in memory (tests/test_loadable.py RuntimeStartTests): each
-// role's marker from arming to the end of its start, a crash in a synth's memory or its on-chip copy, and a row of
-// crashes that ends with a finished start.
-#include <cstdint>
+// What a start reads of a file and what its load does (LoadPackage.hpp "read manifest", LoadFile.hpp "read file",
+// LoadActivate.hpp "place slot" and "load slot"), run by tests/test_loadable_start.py: `ID POOL AT_START AT_LOAD [REFUSED [MARKS]]` prints both, then what the
+// manifest says of the content.
+// `crc32 FILE` prints the loader's CRC-32 of the file's bytes at each alignment, of each short length and to its end, from two starting values.
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <map>
-#include <string>
-#include "LoadContract.hpp"
-using opxy::u32;
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "LoadManifest.hpp"
+#include "DrumMachines.hpp"
+#include "MachineRecord.hpp"
+#include "SampleMachines.hpp"
+
+typedef opxy::u32 u32;
+typedef __UINTPTR_TYPE__ Address;
 namespace contract = opxy::platform::contract;
-
-using Address = std::uintptr_t;
-
-std::map<std::string, std::string> files;
-std::string made;
-bool disk_full;
-const char kLogs[] = "logs", kStarting[] = "logs/starting.json", kStartingGui[] = "logs/starting-gui.json",
-           kCrash[] = "crash.json", kState[] = "state.json", kStatePrevious[] = "state.previous.json",
-           kStateDamaged[] = "state.damaged.json";
-u32 readWhole(const char* path, unsigned char* to, u32 room) {
-    if (!files.count(path)) return ~0u;
-    const std::string& f = files[path];
-    std::memcpy(to, f.data(), f.size() < room ? f.size() : room);
-    return static_cast<u32>(f.size());
+extern "C" {
+opxy::u8 sdk_drum_possible[256];
+opxy::u32 sdk_drum_mark_count;
 }
-bool writeWhole(const char* path, const void* from, u32 bytes) {
-    if (disk_full || (!std::strncmp(path, "logs/", 5) && made != "logs")) return false;
-    files[path] = std::string(static_cast<const char*>(from), bytes);
-    return true;
+namespace opxy {
+namespace platform {
+struct InterruptsMasked { InterruptsMasked() {} ~InterruptsMasked() {} };
+void barrier() {}
 }
-bool fileUnlink(const char* path) { return files.erase(path) == 1; }
-bool fileExists(const char* path) { return files.count(path) == 1; }
-bool makeFolder(const char* path) { made = path; return true; }
-void* heapTake(u32 bytes) { return std::calloc(1, bytes); }
-void heapGive(void* p) { std::free(p); }
-void emit(u32) {}
-template <class... T> u32 put(T...) { return 0; }
-template <class... T> u32 hex(T...) { return 0; }
-
-namespace opxy { namespace platform { struct ExtensionRecord {}; } }
+}
+const bool kPreload = false;
+const u32 kAlign = 16, kManifestLimit = 16384, kFileLimit = 4u << 20, kChanged = 31, kOverBudget = 28;
+const u32 kHead = 32;
+bool audio_role = false;
 struct Slot {
-    char id[contract::kIdBytes];
-    u32 reason, crc, taken, blockBytes[6], l2;
-    void* blocks[6];
-    const opxy::platform::ExtensionRecord* extension;
-    bool active;
+    char id[contract::kIdBytes], name[16];
+    u32 reason, pool;
+    const contract::Kind* kind;
+    char need[32];
+    u32 crc, fileBytes, heap, off;
+    u32 scanned, marks, presets, aux, listed, params[8];
+    char* paths;
+    volatile bool headed;
+    bool registered;
+    volatile bool placed;
+    const opxy::platform::MachineRecord* made;
 };
-const opxy::platform::ExtensionRecord* running_extension;
-const opxy::platform::ExtensionRecord* sdkExtensionsRunning() { return running_extension; }
-Slot slots[3];
-u32 slot_count, now;
-bool audio_role = true;
-u32 sdk_voice_ticks() { return now; }
+struct Placed {
+    bool head;
+    u32 at, end, flag, marks, parameters, fileBytes;
+    struct { u32 at; } audio;
+    char name[16], need[32], labels[8][16];
+};
+Slot slots[1];
+char labels[1][8][16];
+u32 file_at, held, bytes_read, place_reason;
+// The record in the file's part: a kit's or a sample engine's, as part_marks says.
+u32 part_marks;
+opxy::platform::DrumMachine drum;
+opxy::platform::SampleMachine sample;
+opxy::platform::MachineRecord record;
+alignas(16) unsigned char controls[16];
+bool full_budget = true;
+bool inBudget(const Slot&) { return full_budget; }
 
-struct CrashRecord { u32 magic, inverse, processor, exception, cause, pc, mods, crc; char id[contract::kIdBytes]; u32 check; };
-CrashRecord crash_slot;
-const u32 kCrashMagic = 0x52435850;
-CrashRecord* crashSlot() { return &crash_slot; }
-u32 crashAt() { return 0; }
-void sdkLoaderSync(u32, u32) {}
-u32 fault, copy_of;
-u32 sdkLoaderSeqstat() { return 0x26; }
-u32 sdkLoaderRetx() { return fault; }
-const void* sdkL2Owner(u32 pc) { return pc >> 16 == 0x0801 ? reinterpret_cast<const void*>(Address(copy_of)) : nullptr; }
-const u32 kStockReporter = 0;
-template <class F> void (*stock(u32))(u32, u32) { return [](u32, u32) {}; }
-u32 crash_blamed_slot = 255, crash_blamed_crc;
-char crash_blamed_id[contract::kIdBytes];
-bool crash_skip_added;
-
-bool startupPending();
-#include "loadable_start.inc"
-bool startupPending() { return startup_state == StartupPending; }
-
-/// One start of a role: its marker read, mods planned, and what runs. @return Whether mods load.
-bool start(bool audio, bool modules, bool finishes) {
-    static contract::Start o;
-    static unsigned char text[contract::kJsonBytes + 4];
-    static contract::Token tokens[contract::kTokens];
-    std::memset(&o, 0, sizeof o);
-    audio_role = audio;
-    startup_state = StartupIdle;
-    startup_attempts = 0;
-    startup_agreed = false;
-    o.noModules = !modules;
-    crashPolicy(o, text, tokens);
-    const char* const marker = audio ? kStarting : kStartingGui;
-    const u32 prior = contract::priorStartupAttempts(text, readWhole(marker, text, contract::kJsonBytes), tokens);
-    if (contract::startupFallback(prior)) {
-        o.noModules = true;
-        startup_state = prior == contract::kInvalidStartup ? StartupDamaged : StartupHeld;
-    }
-    contract::Planned planned[1] = {};
-    planned[0].outcome = o.noModules ? 25 : 0;
-    recordAttempt(prior, o, planned, 1);
-    slot_count = 1;
-    slots[0].reason = planned[0].outcome;
-    slots[0].active = !planned[0].outcome;
-    if (finishes) {
-        startup_agreed = true;
-        startup_agreed_at = now;
-        now += contract::kStartupTicks - 1;
-        if (startupSettles()) std::printf("settled early\n");
-        ++now;
-        if (startupSettles()) settleStartup();
-    }
-    return !planned[0].outcome;
+enum Stage : u32 { StageRead, StageCheck, StagePlace };
+struct Timer { u32& sum; ~Timer() {} };
+u32 manifest_cycles;
+void stagesStart() {}
+void stageEnd(Stage) {}
+u32 sdk_voice_ticks() { return 0; }
+typedef FILE File;
+typedef char Path[256];
+const char* installed;
+void modulePath(const char*, Path& path) { std::snprintf(path, sizeof path, "%s", installed); }
+File* fileOpen(const char* path, const char* mode) { return std::fopen(path, mode); }
+void fileClose(File* file) { std::fclose(file); }
+u32 fileRead(void* to, u32 size, u32 count, File* file)
+{
+    const u32 n = static_cast<u32>(std::fread(to, size, count, file));
+    bytes_read += n * size;
+    return n;
 }
-void crash(u32 pc) {
-    fault = pc;
-    crashHandler(0x130003, 0);
+bool fileReadAt(File* file, u32 at, unsigned char* to, u32 n)
+{
+    return !std::fseek(file, static_cast<long>(at), SEEK_SET) && fileRead(to, 1, n, file) == n;
 }
-int row() {
-    const std::string& f = files[kCrash];
-    return std::atoi(f.c_str() + f.find("unattributed_in_a_row\":") + 23);
+u32 get16(const unsigned char* p) { return p[0] | p[1] << 8; }
+u32 get32(const unsigned char* p) { return get16(p) | get16(p + 2) << 16; }
+void put16(unsigned char* p, u32 v) { p[0] = static_cast<unsigned char>(v), p[1] = static_cast<unsigned char>(v >> 8); }
+bool same(const unsigned char* p, const char* text) { return !std::memcmp(p, text, std::strlen(text)); }
+void copy(unsigned char* to, const unsigned char* from, u32 n) { std::memcpy(to, from, n); }
+u32 alignUp(u32 v, u32 to) { return (v + to - 1) / to * to; }
+void* heapTake(u32 bytes) { return ++held, std::malloc(bytes); }
+void* heapKeep(u32 bytes) { return std::malloc(bytes); }
+void heapGive(void* p) { --held, std::free(p); }
+// Every kind code a head may have, as the test names them.
+const contract::Kind kinds[] = {{0, "synth", contract::Engines}, {1, "drum", contract::Engines}, {2, "sample", contract::Engines},
+                                {3, "effect", contract::Effects}, {4, "player", contract::Players},
+                                {5, "extension", contract::Extensions}, {16, "synth", contract::Engines}};
+const contract::Kind* kindOf(const unsigned char* head)
+{
+    for (const contract::Kind& kind : kinds)
+        if (kind.code == get32(head + 28)) return &kind;
+    return nullptr;
+}
+const char* const offered[] = {"service.loadable"};
+u32 checkManifest(const Slot& s, const contract::Kind* kind, const unsigned char* text, u32 bytes, contract::Token* tokens,
+                   char* name, char (&need)[32])
+{
+    return contract::checkManifest(text, bytes, tokens, s.id, kind, "1.2.1", "open-xy", 0, 6, offered, 1, name, need, sizeof need);
+}
+void giveBack(Slot& s) { s.placed = false, s.made = nullptr; }
+void keepPage(u32, const Placed&) {}
+void showSlot(u32 k, const Placed&) { slots[k].placed = true; }
+u32 put(u32, const char*, u32 = 0) { return 0; }
+u32 hex(u32, const char*, u32) { return 0; }
+u32 putStages(u32, u32) { return 0; }
+void emit(u32) {}
+u32 checkWhole(Slot& s, unsigned char* f, u32 size);
+u32 placeFile(Slot& s, unsigned char* f, u32 size, Placed& o)
+{
+    if (const u32 reason = checkWhole(s, f, size)) return reason;
+    if (get16(f + 4) != 4) return 5;
+    s.kind = kindOf(f);
+    if (const u32 reason = checkManifest(s, s.kind, f + get32(f + 20), get32(f + 24), reinterpret_cast<contract::Token*>(f + size), o.name, o.need)) return reason;
+    std::strcpy(o.labels[0], "label");
+    namespace marks = opxy::platform;
+    drum.pad_mix = part_marks & marks::kDrumPadMix;
+    sample.page = part_marks == marks::kSamplePads ? 7 : 2;
+    record.drum = part_marks & marks::kDrumKnown ? &drum : nullptr;
+    record.sample = part_marks & (marks::kSampleKeys | marks::kSampleOwn | marks::kSamplePads) ? &sample : nullptr;
+    record.controls = part_marks == marks::kSampleOwn ? reinterpret_cast<const marks::SynthControls*>(controls) : nullptr;
+    s.made = &record;
+    return place_reason;
+}
+const u32 kStandardMin = 4, kStandardMax = 4;
+#include "loader_start.inc"
+
+int crcs(const char* path)
+{
+    alignas(16) static unsigned char data[1 << 16];
+    FILE* const file = std::fopen(path, "rb");
+    const u32 size = file ? static_cast<u32>(std::fread(data, 1, sizeof data, file)) : 0;
+    for (u32 at = 0; at < 8; ++at)
+        for (u32 n = 0; n < 72; ++n)
+            for (u32 from = 0; from < 2; ++from) std::printf("%u\n", crc32(from * 0x89abcdefu, data + at, n < 71 ? n : size - at));
+    return size ? 0 : 1;
 }
 
-int main() {
-    for (const bool audio : {true, false}) {
-        files.clear();
-        made.clear();
-        const int first = start(audio, true, false), second = start(audio, true, false), held = start(audio, true, false);
-        const int still = start(audio, true, true), again = start(audio, true, false), back = start(audio, true, true);
-        const int other = files.count(audio ? kStartingGui : kStarting) != 0;
-        std::printf("%s: %d%d held=%d%d retry=%d after=%d", audio ? "audio" : "gui", first, second, held, still, again, back);
-        const int next = start(audio, true, true);
-        std::printf(" next=%d marker=%d other=%d\n", next, static_cast<int>(files.count(audio ? kStarting : kStartingGui)), other);
+int main(int argc, char** argv)
+{
+    if (argc == 3) return crcs(argv[2]);
+    if (argc < 5) return 2;
+    Slot& s = slots[0];
+    std::strncpy(s.id, argv[1], sizeof s.id - 1);
+    s.pool = static_cast<u32>(std::atoi(argv[2]));
+    installed = argv[3];
+    Placed o = {};
+    u32 ticks;
+    s.reason = placeSlot(s, o, ticks);
+    std::printf("%s %u crc=%08x kind=%u flag=%u marks=%u name=%s label=%s need=%s", o.head ? "head" : "whole", s.reason, s.crc,
+                s.kind ? s.kind->code : 99, o.head ? o.flag : 0, o.marks, o.name, labels[0][0], s.need);
+    std::printf(" read=%u held=%u\n", bytes_read, held);
+    std::printf("%s presets=%u aux=%u listed=%u params=", s.name, s.presets, s.aux, s.listed);
+    for (u32 v : s.params) std::printf("%u,", v);
+    for (const char* at = s.paths; at && *at; at += std::strlen(at) + 1) std::printf(" %s", at);
+    std::printf("\n");
+    if (s.reason) return 0;
+    s.registered = true;
+    installed = argv[4];
+    part_marks = argc > 6 ? static_cast<u32>(std::atoi(argv[6])) : o.marks;
+    if (argc > 5 && std::atoi(argv[5])) {  // refused for now, then asked for again
+        place_reason = static_cast<u32>(std::atoi(argv[5]));
+        const u32 first = loadSlot(0);
+        std::printf("%u stays=%u ", first, s.reason);
+        place_reason = 0;
+        if (s.reason) return std::printf("\n"), 0;
     }
-    audio_role = true;
-    files.clear();
-    files[kStarting] = "torn";
-    std::printf("damaged marker: %d", start(true, true, true));
-    std::printf(" then %d\n", start(true, true, true));
-    disk_full = true;
-    std::printf("marker not written: %d\n", start(true, true, true));
-    disk_full = false;
-
-    // A crash in a synth's block, in its copy in on-chip memory, and in a built-in synth's copy there.
-    files.clear();
-    slot_count = 2;
-    for (u32 k = 0; k < 2; ++k) {
-        slots[k] = Slot{{}, 0, 0x100 + k, 1, {0x1000}, 0x8d300000 + k * 0x100, {reinterpret_cast<void*>(Address(0x8d200000 + k * 0x1000))}, nullptr, true};
-        slots[k].id[0] = static_cast<char>('a' + k);
-    }
-    const u32 at[][2] = {{0x8d201004, 0}, {0x08012340, 0x8d300100}, {0x08012340, 0x8d400000}, {0x8c000000, 0}};
-    for (const auto& c : at) {
-        copy_of = c[1];
-        crash(c[0]);
-        std::printf("crash mod=%s crc=%x mods=%u\n", crash_slot.id, crash_slot.crc, crash_slot.mods);
-    }
-    // In what the second's callback called; and in the first's own block while it runs.
-    const opxy::platform::ExtensionRecord extension;
-    slots[1].extension = running_extension = &extension;
-    copy_of = 0;
-    for (const u32 pc : {0x8c000000u, 0x8d200004u}) {
-        crash(pc);
-        std::printf("extension running: mod=%s\n", crash_slot.id);
-    }
-    running_extension = nullptr;
-    slots[0].reason = 22;
-    crash(0x8c000000);
-    std::printf("one off: mods=%u\n", crash_slot.mods);
-    slots[1].active = false;
-    startup_state = StartupPending;
-    crash(0x8c000000);
-    std::printf("none active: mods=%u\n", crash_slot.mods);
-    startup_state = StartupReady;
-    crash(0x8c000000);
-    std::printf("none active, start over: mods=%u\n", crash_slot.mods);
-
-    // The saved numbers: the file, else the copy an interrupted replacement left, unless a damaged file is set aside.
-    const std::string saved = "{\"schema\":\"open-xy.state\",\"schema_version\":1,\"numbers\":{\"mine\":{\"engine\":40,\"page\":72}}}";
-    for (const int c : {0, 1, 2, 3, 4, 5, 6, 7}) {
-        files.clear();
-        if (c == 0) files[kState] = "{\"schema\":\"open-xy.state\",\"schema_version\":1,\"numbers\":{}}";
-        if (c == 2) files[kStateDamaged] = "torn";
-        if (c == 5 || c == 6) files[kState] = saved.substr(0, 70);
-        if (c != 4 && c != 6) files[kStatePrevious] = c == 3 ? saved.substr(0, 60) : saved;
-        if (c == 7) files[kStatePrevious].replace(files[kStatePrevious].find("version\":1") + 9, 1, "2");
-        static contract::Start o;
-        static unsigned char text[contract::kJsonBytes + 4];
-        static contract::Token tokens[contract::kTokens];
-        std::memset(&o, 0, sizeof o);
-        const bool restored = readSaved(o, text, tokens);
-        std::printf("saved %d: restored=%d held=%u missing=%d invalid=%d\n", c, restored, o.heldCount,
-                    o.state == contract::Missing, o.state == contract::Invalid);
-    }
-
-    // Two crashes no mod is blamed for, with a finished start between them and without.
-    for (const bool between : {true, false}) {
-        files.clear();
-        crash_slot = {};
-        std::printf("row:");
-        start(true, true, false);
-        crash(0x8c000000);
-        std::printf(" %d", start(true, true, true));   // off after it: that start doesn't end the row
-        std::printf(" row=%d", row());
-        std::printf(" %d", start(true, true, between));
-        std::printf(" row=%d", row());
-        crash(0x8c000000);
-        std::printf(" %d", start(true, true, true));
-        std::printf(" row=%d", row());
-        std::printf(" %d", start(true, true, true));
-        std::printf("%d\n", start(true, true, true));
-    }
+    const u32 reason = loadSlot(0);
+    std::printf("%u stays=%u placed=%d label=%s held=%u\n", reason, s.reason, s.placed, labels[0][0], held);
 }

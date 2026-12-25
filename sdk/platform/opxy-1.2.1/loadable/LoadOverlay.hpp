@@ -17,9 +17,9 @@ namespace {
 // The preset overlay. Stock lists content/presets (db2's preset scan, 8d4eb928) and the SDK's aux
 // track browser lists content/aux_presets through these: after a root's real folders come the
 // slots' folders that only CONT holds (presets/<id>/, aux_presets/<folder>/; a real folder of the
-// same name wins), each a virtual folder whose files are CONT's. A listing entry is stock's: its
-// type at +0xa (4 folder, 8 file), its name at +0xb. One root and one virtual folder are open at a
-// time (stock's walk recurses one level).
+// same name wins), each a virtual folder whose files are CONT's, as the manifest names them
+// (Slot::paths). A listing entry is stock's: its type at +0xa (4 folder, 8 file), its name at +0xb.
+// One root and one virtual folder are open at a time (stock's walk recurses one level).
 /// Which of the two listed roots a path is.
 enum RootKind : u32 {
     /// Neither: stock's own listing serves it.
@@ -83,10 +83,8 @@ struct Root {
 struct Folder {
     /// Whether it is open.
     bool open;
-    /// The open package, or null.
-    File* file;
-    /// Where the listing has got to in its content.
-    cont::Walk walk;
+    /// The slot's next path to look at (Slot::paths).
+    const char* at; // the slot's next path
     /// The folder's path below content/, with its slash.
     char prefix[48];
 };
@@ -115,6 +113,22 @@ const unsigned char* entryOf(u32 type, const char* name, u32 n)
     entry[0xb + (n < 47 ? n : 47)] = 0;
     return entry;
 }
+/// What follows `prefix` in the next of a slot's paths that starts with it, or null.
+/// @param at Where to look from, moved past the path that matched.
+/// @param prefix What the path must start with.
+/// @return The rest of that path, or null after the last.
+const char* nextPath(const char*& at, const char* prefix)
+{
+    while (at && *at) {
+        const char* const rest = after(at, prefix);
+        while (*at++) {
+        }
+        if (rest) {
+            return rest;
+        }
+    }
+    return nullptr;
+}
 /// Whether the open presets root listed a real folder for a slot.
 /// @param k The slot.
 /// @return True when it did.
@@ -132,7 +146,7 @@ bool virtualPresets(u32 k)
     if (k >= slot_count) {
         return false;
     }
-    contentScan(k);
+    readManifest(k);
     return slots[k].presets && !seen(k);
 }
 // The aux root's CONT folders: each aux_presets/<folder>/ of the slots, by its first slot, after
@@ -142,38 +156,31 @@ bool virtualPresets(u32 k)
 void auxNames()
 {
     for (u32 k = 0; k < slot_count && root.names < kRootNames; ++k) {
-        contentScan(k);
-        if (!slots[k].aux) {
-            continue;
-        }
-        File* const file = moduleOpen(k);
-        cont::Walk w{};
-        if (file && cont::start(w, file, &fileReadAt)) {
-            while (cont::next(w) && root.names < kRootNames) {
-                const char* const rest = after(w.name, "aux_presets/");
-                u32 n = 0;
-                while (rest && rest[n] && rest[n] != '/') {
-                    ++n;
-                }
-                if (!rest || !rest[n] || n >= 16) {
-                    continue;
-                }
-                u32 i = 0;
-                while (i < root.names &&
-                       !(after(rest, root.name[i]) == rest + n && !root.name[i][n])) {
-                    ++i;
-                }
-                if (i < root.names) {
-                    continue;
-                }
-                for (u32 c = 0; c < 16; ++c) {
-                    root.name[root.names][c] = c < n ? rest[c] : 0;
-                }
-                root.slot[root.names++] = k;
+        readManifest(k);
+        const char* at = slots[k].paths;
+        while (root.names < kRootNames) {
+            const char* const rest = nextPath(at, "aux_presets/");
+            if (!rest) {
+                break;
             }
-        }
-        if (file) {
-            fileClose(file);
+            u32 n = 0;
+            while (rest[n] && rest[n] != '/') {
+                ++n;
+            }
+            if (!n || !rest[n] || n >= 16) {
+                continue;
+            }
+            u32 i = 0;
+            while (i < root.names && !(after(rest, root.name[i]) == rest + n && !root.name[i][n])) {
+                ++i;
+            }
+            if (i < root.names) {
+                continue;
+            }
+            for (u32 c = 0; c < 16; ++c) {
+                root.name[root.names][c] = c < n ? rest[c] : 0;
+            }
+            root.slot[root.names++] = k;
         }
     }
 }
@@ -212,12 +219,12 @@ bool contentFile(const char* path, u32& k, u32& at, u32& bytes)
     k = slot_count;
     if (!aux) {
         k = slotOf(inner, n);
-        if (k == slot_count || (!sample && (contentScan(k), !slots[k].presets))) {
+        if (k == slot_count || (!sample && (readManifest(k), !slots[k].presets))) {
             return false;
         }
     }
     for (u32 j = aux ? 0 : k; j < (aux ? slot_count : k + 1); ++j) {
-        if (aux && (contentScan(j), !slots[j].aux)) {
+        if (aux && (readManifest(j), !slots[j].aux)) {
             continue;
         }
         File* const file = moduleOpen(j);
@@ -393,6 +400,7 @@ u32 sdkLoaderFileRead(void* to, u32 size, u32 count, void* file)
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 void* sdkLoaderDirOpen(const char* path)
 {
+    const Timer timer{folder_cycles};
     const char* const rest = contentPath(path);
     const RootKind kind = rootKind(rest);
     if (kind != NoRoot && contentSlots()) {
@@ -434,15 +442,9 @@ void* sdkLoaderDirOpen(const char* path)
             }
             folder.prefix[p++] = '/';
             folder.prefix[p] = 0;
-            folder.file = moduleOpen(k);
-            folder.open = folder.file && cont::start(folder.walk, folder.file, &fileReadAt);
-            if (folder.open) {
-                return &folder;
-            }
-            if (folder.file) {
-                fileClose(folder.file);
-            }
-            return nullptr;
+            folder.at = slots[k].paths;
+            folder.open = true;
+            return &folder;
         }
     }
     return folderOpen(path);
@@ -450,14 +452,14 @@ void* sdkLoaderDirOpen(const char* path)
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 const unsigned char* sdkLoaderDirNext(void* dir)
 {
+    const Timer timer{folder_cycles};
     if (dir == &folder && folder.open) {
-        while (cont::next(folder.walk)) {
-            const char* const name = after(folder.walk.name, folder.prefix);
+        while (const char* const name = nextPath(folder.at, folder.prefix)) {
             u32 n = 0;
-            while (name && name[n] && name[n] != '/') {
+            while (name[n] && name[n] != '/') {
                 ++n;
             }
-            if (name && n && !name[n]) {
+            if (n && !name[n]) {
                 return entryOf(8, name, n);
             }
         }
@@ -521,9 +523,6 @@ const unsigned char* sdkLoaderDirNext(void* dir)
 int sdkLoaderDirClose(void* dir)
 {
     if (dir == &folder) {
-        if (folder.open) {
-            fileClose(folder.file);
-        }
         folder.open = false;
         return 0;
     }

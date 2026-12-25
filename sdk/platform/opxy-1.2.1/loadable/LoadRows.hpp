@@ -522,13 +522,6 @@ bool inParts(const Slot& s)
 {
     return s.kind ? s.kind->code == contract::kSynth : s.pool == contract::Engines;
 }
-/// Whether a slot is a drum kit's.
-/// @param s The slot.
-/// @return Whether its package's kind is a kit.
-bool isKit(const Slot& s)
-{
-    return s.kind && s.kind->code == opxy::platform::machine_kind::kDrum;
-}
 /// Stock's registry of each pool's numbers: the SDK's checked registration and check, and stock's
 /// records.
 struct Registrar {

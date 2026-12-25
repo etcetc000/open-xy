@@ -735,8 +735,6 @@ class Glue(unittest.TestCase):
         self.assertIn('if (damagedWaiting) contract::salvageState(o, text, readWhole(kStateDamaged, text, contract::kJsonBytes), tokens);', text)
         self.assertIn('if (audio_role && (o.state == contract::Ok || (o.state == contract::Missing && !damagedWaiting)) &&',
                       text)
-        self.assertIn('noteCatalog(k, id, admitted);', text)
-        self.assertIn('noteFirstFrame();', text)
 
     def test_activated_only_when_wanted_and_the_same_on_both(self):
         # Each role prepares and the GUI role sends its results and what it wants. The audio role frees
@@ -788,7 +786,7 @@ class Glue(unittest.TestCase):
         for head in ('void followAudio() {', 'void ask(u32 k) {', 'void followTracks() {', 'void followUse() {', 'void stopGui(u32 k) {', 'void sdkLoaderFrame() {'):
             for word in ('giveBack(', 'loadSlot(', 'workGui('):
                 self.assertNotIn(word, body(head))
-        self.assertIn('(OPXY_STOCK(8d4dd728))(nullptr, 0, guiJob, 0);', body('void postGui() {'))
+        self.assertIn('(OPXY_STOCK(8d4dd728))(nullptr, 0, work ? guiJob : writeJob, 0);', body('void postGui() {'))
         show = body('void rebuildPage(u32 k) {')
         # Built with ID 0 (stock asserts on an occupied page slot), then given its page back.
         self.assertIn('base_construct(&o->base, 0, assetOf(k));', show)
@@ -801,7 +799,7 @@ class Glue(unittest.TestCase):
                                           '(o->vtable)[4])(o)')]
         self.assertEqual(steps, sorted(steps))
         frame = body('void sdkLoaderFrame() {')
-        self.assertLess(frame.index('status();'), frame.index('followAudio();'))
+        self.assertLess(frame.index('followAudio();'), frame.index('postGui();'))
         self.assertEqual(xymod.MESSAGES[23], 'processors disagree')
         self.assertEqual(xymod.REASONS[17], 'no room')
 
@@ -1733,6 +1731,33 @@ class RuntimeContTests(unittest.TestCase):
             self.assertEqual(walk(packing.with_content(synthetic_file(), {})), {})
 
 
+class StartContentTests(unittest.TestCase):
+    """What a start takes from the manifest instead of CONT is what CONT has."""
+    @staticmethod
+    def preset(params):
+        return json.dumps({'type': 'Sift', 'engine': {'params': params}}).encode()
+
+    def test_an_engine_states_its_default_presets_parameters(self):
+        fields = lambda files, data=None: container.unpack(packing.with_content(data or synthetic_file(), files))['manifest']
+        data = packing.with_content(synthetic_file(), {'presets/sift/default.json': self.preset(list(range(8)))})
+        self.assertEqual(container.unpack(data)['manifest']['default_params'], list(range(8)))
+        self.assertEqual(fields({'presets/sift/default.json': self.preset([7] * 8)}, data)['default_params'], [7] * 8)
+        for files in ({}, {'presets/sift/a.json': self.preset([7] * 8)}, {'presets/sift/default.json': b'[]'}):
+            self.assertNotIn('default_params', fields(files, data))
+
+    def test_verify_compares_them(self):
+        files = {'presets/sift/default.json': self.preset(list(range(8)))}
+        data = packing.with_content(synthetic_file(), files)
+        verifier.verify_package(data, 'sift')
+        fields = container.unpack(data)
+        for wrong in ({}, {'default_params': [0] * 8}):
+            manifest = {**{k: v for k, v in fields['manifest'].items() if k != 'default_params'}, **wrong}
+            with self.assertRaisesRegex(ValueError, 'default_params are not those'):
+                verifier.verify_package(container.pack(manifest, fields['sections'], fields['flags']), 'sift')
+        with self.assertRaisesRegex(ValueError, 'the manifest cannot give as it is'):
+            verifier.verify_package(packing.with_content(synthetic_file(), {**files, 'presets/sift/\u00e9.json': files['presets/sift/default.json']}), 'sift')
+
+
 CONTROLLER = '''#include <opxy/track_control/TrackControl.hpp>
 namespace auxtwo {
 struct ControlState { opxy::u32 ticks; };
@@ -2157,7 +2182,7 @@ class RuntimeReadyTests(unittest.TestCase):
 
 @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
 class RuntimeStartTests(unittest.TestCase):
-    """The loader's own marker and crash functions over files in memory (fixtures/loadable_start.cpp)."""
+    """The loader's own marker and crash functions over files in memory (fixtures/loadable_startup.cpp)."""
 
     def test_the_gui_processors_marker_is_settled_on_its_worker(self):
         text = loadable_source.unit()
@@ -2181,11 +2206,11 @@ class RuntimeStartTests(unittest.TestCase):
                      'void endCrashRow() {', 'bool writeAttempts(u32 attempts) {', 'void settleStartup() {',
                      'bool startupSettles() {',
                      'void recordAttempt(u32 prior, contract::Start& start, contract::Planned* planned, u32 count) {')
-            (root / 'loadable_start.inc').write_text(states + '\n'.join(map(function, heads)), encoding='utf-8')
+            (root / 'loadable_startup.inc').write_text(states + '\n'.join(map(function, heads)), encoding='utf-8')
             program = root / ('start.exe' if os.name == 'nt' else 'start')
             built = subprocess.run([HOST_CXX, PORTABLE_STD, '-O1', '-Wno-int-to-pointer-cast', '-I', str(root), '-I', str(xymod.ROOT / 'sdk/include'),
                                     '-I', str(loadable_source.FOLDER), '-o', str(program),
-                                    str(xymod.ROOT / 'tests/fixtures/loadable_start.cpp')], capture_output=True, text=True)
+                                    str(xymod.ROOT / 'tests/fixtures/loadable_startup.cpp')], capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             run = subprocess.run([str(program)], capture_output=True, text=True, timeout=10)
         self.assertEqual(run.returncode, 0, run.stdout)
@@ -2226,17 +2251,19 @@ class RuntimeControlOffTests(unittest.TestCase):
         from test_projects import host_writer
         text = loadable_source.unit()
         parts = [loadable_source.piece(name) for name in ('control entries', 'control rows')]
+        parts += [text[text.index('bool forNow('):].split('\n')[0] + '\n']
         parts += [head + text.split('\n' + head)[1].split('\n}\n')[0] + '\n}\n'
                   for head in ('void giveBack(Slot& s) {', 'void followAudio() {')]
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             (root / 'loaded_control.inc').write_text('\n'.join(parts), encoding='utf-8')
             program = host_writer(root, 'loaded_control_off.cpp')
-            refused, silent, again, extension, saving = (subprocess.run([str(program), case], capture_output=True, text=True, timeout=10)
-                                                 for case in ('refused', 'silent', 'again', 'extension', 'saving'))
+            refused, damaged, silent, again, extension, saving = (
+                subprocess.run([str(program), case], capture_output=True, text=True, timeout=10)
+                for case in ('refused', 'damaged', 'silent', 'again', 'extension', 'saving'))
         # The audio processor refused the first synth, or never answered and both are off: the
         # project has what each kept until then ('a', 'b').
-        for case in (refused, silent):
+        for case in (refused, damaged, silent):
             self.assertEqual(case.returncode, 0, case.stdout)
             self.assertIn('"first": "YQ==",\n        "second": "Yg=="', case.stdout)
         # One that goes and comes back has its row where it was.

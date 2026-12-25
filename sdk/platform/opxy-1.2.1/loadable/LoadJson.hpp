@@ -426,6 +426,47 @@ static bool equals(const Json& j, u32 t, const char* s)
     }
     return !*s;
 }
+/// A string token's text, as it is written, starts or ends with `s`. Token 0, the whole value, does
+/// neither.
+/// @param j The parsed text.
+/// @param t The token.
+/// @param s The text to look for.
+/// @param last True for the end, false for the start.
+/// @return True when it does.
+static bool matches(const Json& j, u32 t, const char* s, bool last)
+{
+    const Token& k = j.tokens[t];
+    u32 n = 0;
+    while (s[n]) {
+        ++n;
+    }
+    if (k.type != String || k.end - k.start < n) {
+        return false;
+    }
+    const unsigned char* const p = j.text + (last ? k.end - n : k.start);
+    while (n && p[n - 1] == static_cast<unsigned char>(s[n - 1])) {
+        --n;
+    }
+    return !n;
+}
+/// Whether a string token's text, as it is written, starts with `s`.
+/// @param j The parsed text.
+/// @param t The token.
+/// @param s The text to look for.
+/// @return True when it does.
+static bool startsWith(const Json& j, u32 t, const char* s)
+{
+    return matches(j, t, s, false);
+}
+/// Whether a string token's text, as it is written, ends with `s`.
+/// @param j The parsed text.
+/// @param t The token.
+/// @param s The text to look for.
+/// @return True when it does.
+static bool endsWith(const Json& j, u32 t, const char* s)
+{
+    return matches(j, t, s, true);
+}
 /// An object's member `key`: its value's token, or 0.
 /// @param j The parsed text.
 /// @param object The object's token.

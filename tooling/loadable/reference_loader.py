@@ -181,6 +181,18 @@ def place_machine(data, at, end, exports, line_id, numbers):
     return dict(placed, name=f['name'])
 
 
+def marks_of(placed, kind):
+    """The marks of a placed machine's record (LoadActivate.hpp marksOf), which its manifest's `start_marks` repeats: a
+    kit's, a sample engine's, or 0 for any other kind."""
+    word = lambda address: struct.unpack_from('<I', placed['image'], address - placed['at'])[0]
+    record = placed['entries'][0]
+    if kind == KINDS['drum'].code:
+        return 6 if word(word(record + 60) + 40) else 2  # MachineRecord::drum, DrumMachine::pad_mix
+    if kind == KINDS['sample'].code:  # MachineRecord::sample and controls, SampleMachine::page
+        return {7: 32, 2: 16 if word(record + 40) else 8}.get(word(word(record + 36) + 4), 0)
+    return 0
+
+
 def place_gui(data, at, end, exports, line_id):
     """The reference loader, GUI role: the descriptor copied at `at` (4-aligned); then, when
     the file has a GUI part the runtime can draw (display record, budget, display state),

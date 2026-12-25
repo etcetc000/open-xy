@@ -14,7 +14,7 @@ from unittest import mock
 import zlib
 
 from machine_fixtures import FOLDER, fixture
-from tooling import extensions, native, platform_files
+from tooling import adapters, extensions, native, platform_files
 from tooling.language import PORTABLE_STD
 from tooling.loadable import budgets, container, eligible, packing, part_link, reference_loader, verifier, xymod
 from tooling.pipeline import resolve_toolchain
@@ -182,6 +182,17 @@ class EnabledKinds(unittest.TestCase):
             imports = {id: self.imports(next(d for tag, d, _word in part['sections'] if tag == b'MACH'))
                        for id, part in parts.items()}
         self.assertEqual({p['id']: p['kind'] for p in index['packages']}, {m.id: m.kind for m in machines})
+        # Each states what a start marks its number as.
+        self.assertEqual({id: part['manifest'].get('start_marks') for id, part in parts.items()},
+                         {m.id: packing.start_marks(m) for m in machines})
+        for id, data in files.items():
+            verifier.verify_package(data, id)
+            stated = parts[id]['manifest'].get('start_marks')
+            for marks in {0, 2, 6, 8, 16, 32} - {stated}:
+                fields = container.unpack(data)
+                fields['manifest']['start_marks'] = marks
+                with self.subTest(id=id, marks=marks), self.assertRaisesRegex(ValueError, 'start_marks'):
+                    verifier.verify_package(container.pack(**fields), id)
         # A synth with its own audio on screen or a track stage is whole, which its head's kind code says.
         codes = {id: xymod.HEADER.unpack_from(files[id])[-1] for id in parts}
         self.assertEqual({codes[id] for id in ('probescope', 'probestagemeter')}, {xymod.SYNTH | xymod.WHOLE})
@@ -226,6 +237,29 @@ class EnabledKinds(unittest.TestCase):
         text = (xymod.ROOT / 'builder/core.mjs').read_text(encoding='utf-8')
         listed = text.split('export const LOADABLE_KINDS = [')[1].split(']')[0]
         self.assertEqual([kind.strip(" '") for kind in listed.split(',')], list(xymod.KINDS))
+
+
+class StartMarks(unittest.TestCase):
+    """What a manifest states for the start is what the loader finds in the machine's part (LoadActivate.hpp marksOf)."""
+    def test_each_kind_states_its_marks(self):
+        kit, sample = fixture('probekit16'), fixture('probesample')
+        self.assertEqual([packing.start_marks(fixture(id)) for id in ('probesynth', 'probescope', 'probefx', 'probeplayer')], [0] * 4)
+        self.assertEqual(packing.start_marks(sample), 32)
+        for mixes in (False, True):
+            with mock.patch.object(adapters, 'pad_mix', return_value=mixes):
+                self.assertEqual(packing.start_marks(kit), 6 if mixes else 2)
+        keys = SimpleNamespace(kind='sample', sample_page=2, definition={'resources': {}})
+        for controls, marks in ((None, 8), (object(), 16)):
+            with mock.patch.object(adapters, 'synth_control_row', return_value=controls):
+                self.assertEqual(packing.start_marks(keys), marks)
+        marks = dict(re.findall(r'(k(?:Drum|Sample)\w+) = (\d+)', (xymod.ROOT / 'sdk/platform/opxy-1.2.1/drum/DrumMachines.hpp').read_text()))
+        self.assertEqual([marks[name] for name in ('kDrumKnown', 'kDrumPadMix', 'kSampleKeys', 'kSampleOwn', 'kSamplePads')],
+                         ['2', '4', '8', '16', '32'])
+
+    def test_a_controllers_file_states_none(self):
+        with mock.patch.object(adapters, 'track_control_row', return_value=object()):
+            self.assertIsNone(packing.start_marks(fixture('probesynth')))
+            self.assertEqual(packing.start_facts(fixture('probesynth')), {})
 
 
 class MachinePackages(unittest.TestCase):

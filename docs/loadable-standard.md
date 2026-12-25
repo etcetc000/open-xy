@@ -18,7 +18,7 @@ before activating it, and a machine that the open project no longer uses [leaves
 | `state.damaged.json` | The loader keeps a damaged state file here when it can move it aside. |
 | `crash.json` | The loader records a retained crash on its next start. |
 | `logs/status-audio.json`, `logs/status-gui.json` | Each processor reports its result. The audio processor also lists installed packages. |
-| `logs/audio.log`, `logs/gui.log` | Each processor's trace, capped at 16 KiB. |
+| `logs/audio.log`, `logs/gui.log` | Each processor's trace, capped at 128 KiB. |
 | `logs/starting.json`, `logs/starting-gui.json` | Each processor tracks its unfinished starts with modules enabled. |
 
 A module ID is a lowercase ASCII letter followed by at most 14 lowercase ASCII
@@ -107,7 +107,9 @@ in use now, which is no error), `off`, `skipped` and `refused`.
 It also gives each processor's heap budget (`heap_budget` for the audio processor, `gui_budget` for the GUI
 processor; both depend on the base's memory layout, [budgets](loadable.md#heap-budgets)), the bytes counted against them (`budget_used`, `gui_used`)
 and each module's `counted` and `counted_gui` bytes: the audio memory and the page its manifest
-declares (`memory.audio`, `memory.gui`). Only modules in memory count. A machine is loaded when a project or a track
+declares (`memory.audio`, `memory.gui`), 0 until it is first loaded. A file damaged past its manifest is `resting` until
+then, and `refused` after. Only modules in memory count. In the audio processor's record an active synth or effect has `runs`, where its code
+ran as the file was written: `l2`, or `ram` or a longer name that says why ([logs](loadable.md#logs)). A machine is loaded when a project or a track
 names it; one that would cross a budget then is refused with reason 28 (`heap-budget`) until it is asked for again.
 An extension whose claim, exclusive action, live input, Drumline page, Sample Studio or master processor name an earlier one has is refused with
 reason 29, and `why` is `conflict:<id>` with that one's ID. One whose capability
@@ -178,7 +180,12 @@ shows and the runtime does not read. `needs` lists up to 32 capabilities,
 such as `service.control`, `memory.shared`, or `content.artwork`, `content.presets` and
 `content.catalog` when the base serves `CONT` directly from the package. The memory record describes
 per-processor costs including temporary space. Heap allocation determines
-whether a module fits at startup.
+whether a module fits when it is loaded. `start_marks` lets a start register a machine from the head and manifest
+alone: `2` for a kit, `6` for one with `padMix`, `8` for a sample engine on the sampler's page, `16` for one there with its own
+controls, `32` for one on the drum page, `0` for any other machine. A controller and an extension state none. A
+file without a value that fits its kind is read whole at each start. `content` lists every file of `CONT`, and
+`default_params` gives an effect's or player's eight default parameters, 0 to 32767, or those of an engine's
+`presets/<id>/default.json`: a start lists both from here alone.
 
 The format version describes how to parse the file. The `sdk` field records
 source tooling information. `imports` describes the binary interface the file

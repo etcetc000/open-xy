@@ -126,11 +126,6 @@ void keepPage(u32 k, const Placed& o)
     kept[k] = o.record;
 }
 
-// One slot on the GUI role: read and check its file, keep its descriptor, place its GUI
-// part when it can be drawn, register its page and then its record (as a built-in synth's
-// screen comes first), then its rows.
-/// What preparing the slots took on the GUI role, in voice ticks, for the log.
-u32 gui_ticks;
 /// One slot on the GUI role: read and check its file, keep its descriptor, place its GUI
 /// part when it can be drawn, register its page and then its record (as a built-in synth's
 /// screen comes first), then its rows.
@@ -141,8 +136,7 @@ void guiSlot(u32 k)
     Placed o = {};
     u32 ticks;
     const u32 preparedReason = prepareSlot(k, o, ticks);
-    gui_ticks += ticks;
-    if (!preparedReason) {
+    if (!preparedReason && !o.head) {
         keepPage(k, o);
     }
     screens[k] = {reinterpret_cast<char*>(&pages[k]), sizeof(Page),
@@ -170,6 +164,8 @@ void guiSlot(u32 k)
                  " heap=", s.heap);
         at = put(put(put(at, " part=", o.audio.end - o.audio.at), " imports=", o.audio.imports),
                  " veneers=", o.audio.veneers);
+    } else if (o.head) {
+        at = put(at, " head");
     } else {
         at = put(put(at, " display=generic reason="),
                  kDisplayReasons[(reason ? 18 : o.display) & 31]);
@@ -224,16 +220,19 @@ void guiLoadAll()
     makeFolder(kLogs);
     crashRegister();
     if (readContract()) {
-        for (u32 k = 0; k < slot_count; ++k) {
-            if (slots[k].pool == contract::Extensions) {
-                registerSlot(k);
-            } else {
-                guiSlot(k);
+        {
+            const Timer timer{slot_cycles};
+            for (u32 k = 0; k < slot_count; ++k) {
+                if (slots[k].pool == contract::Extensions) {
+                    registerSlot(k);
+                } else {
+                    guiSlot(k);
+                }
             }
         }
         heapHold(kArtworkRoom);
         sdk_screen_show = showPage;
-        emit(put(put(put(0, "gui heap prepared=", heapUsed()), " ms="), gui_ticks * 328 / 1000));
+        emit(putStart(put(0, "gui heap prepared=", heapUsed())));
     }
     sendResults(); // with no plan too: then the audio role keeps nothing
 }

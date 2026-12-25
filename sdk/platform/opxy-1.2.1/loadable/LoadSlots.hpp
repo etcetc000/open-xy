@@ -118,7 +118,7 @@ struct Slot {
     /// Why it can't run until the restart, 1-31 (docs/loadable.md), or 0.
     u32 reason; // why it can't run this session: found at the start, or by both processors'
                 // comparison
-    /// Why the last attempt to load it failed, where a later one may succeed, or 0.
+    /// Why the last attempt to load it failed, where a later one may succeed (forNow), or 0.
     u32 refused; // why it isn't loaded now, though it is asked for: the next request tries again
     /// The contract::Pools value its number is from; Extensions for an extension.
     u32 pool; // what its number is (contract::Pools)
@@ -223,13 +223,16 @@ struct Slot {
     /// @var Slot::countedGui
     /// Bytes it counts against the GUI processor's budget.
     u32 counted, countedGui; // the heap it counts against each processor's budget while loaded,
-                             // from the start on
-    // Its content, served from CONT (contentScan): scanned once; its presets/<id>/ files, whether
-    // it has aux_presets/, its catalog entry's default parameters (listed:
-    // presets/<id>/default.json read, or for a kind without presets the manifest's default_params);
-    // its page's artwork (placeFile): file offset, bytes and CRC-32.
+                             // once it has been
+    // From its file's manifest, read once (readManifest): whether that is all a start needs of the
+    // file (headed), its marks; how many presets/<id>/ files CONT has, whether it has aux_presets/,
+    // whether the engine list has it, and its default parameters there; on the GUI role the paths
+    // of those files, one after the other, an empty one last.
     /// @var Slot::scanned
     /// Its manifest has been read, or there was none to read.
+    /// @var Slot::marks
+    /// What stock and the SDK ask of a kit or sample engine that isn't loaded (kDrumKnown and
+    /// others).
     /// @var Slot::presets
     /// How many of its files are presets.
     /// @var Slot::aux
@@ -238,7 +241,14 @@ struct Slot {
     /// 1 when the engine chooser's list gets an entry for it.
     /// @var Slot::params
     /// Its default parameters in that list, 0-32767; 16384 each when the manifest gives none.
-    u32 scanned, presets, aux, listed, params[8];
+    u32 scanned, marks, presets, aux, listed, params[8];
+    /// GUI: its preset and aux preset paths, each ended by a NUL and the list by an empty one; null
+    /// when none.
+    char* paths;
+    /// Its head and manifest are good, so the start registers it without reading the rest of the
+    /// file.
+    volatile bool headed;
+    // Its page's artwork (placeFile): file offset, bytes and CRC-32.
     /// @var Slot::artAt
     /// Where its page's artwork starts in the file.
     /// @var Slot::artBytes
@@ -261,6 +271,15 @@ u32 why(const Slot& s)
 {
     return s.reason ? s.reason : s.refused;
 }
+/// Whether a load refused for this reason may go well later, as it depends on what else is in
+/// memory: a call out of reach, no room, the budget. Any other is the file's own and stands until
+/// the restart.
+/// @param reason A reason, 1-31.
+/// @return True for 15, 17 and 28.
+bool forNow(u32 reason)
+{
+    return reason == 15 || reason == 17 || reason == 28;
+}
 /// What the slots loaded here count against a processor's budget.
 /// @param gui The GUI processor's budget, else the audio processor's.
 /// @return Bytes.
@@ -277,15 +296,6 @@ u32 countedNow(bool gui)
 /// A slot's parameter names, from its descriptor or its part at the start.
 /// By slot and parameter, NUL-ended.
 char (*labels)[8][16];
-// Per slot, diagnostics: the L2 watch's last seen and logged answers (l2Watch), the catalog's last
-// decision (noteCatalog).
-/// @var l2_seen
-/// Where the code ran at the last look, plus one; 0 before the first.
-/// @var l2_logged
-/// What the log has of it.
-/// @var catalog_seen
-/// The catalog's last logged answer and what it found, packed; 0 before the first.
-u32 *l2_seen, *l2_logged, *catalog_seen;
 
 /// This is the audio processor. Set by its first synth-init event (sdkLoaderEvent); the GUI
 /// processor keeps false.
