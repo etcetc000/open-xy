@@ -2,12 +2,10 @@
 
 #include "LiveInputTransport.hpp"
 #include "Stock.hpp"
+#include "../../common/extension/ExtensionRuntime.hpp"
 #include <opxy/live_input.hpp>
 
 extern "C" {
-/// @brief Resolve the registered rows for the external audio page.
-/// @return Pointer into the storage used for the external audio page.
-const opxy::live_input::Controls* sdk_live_input_controls() __asm__("sdk_live_input_controls");
 opxy::u32 sdk_live_input_page() __asm__("sdk_live_input_page");
 bool sdk_live_input_toggle_page() __asm__("sdk_live_input_toggle_page");
 bool sdk_live_input_turn(opxy::u32, const opxy::i32*) __asm__("sdk_live_input_turn");
@@ -36,7 +34,8 @@ bool initialized, /**< Tracks whether initialized applies during the external au
 /// @brief Resolve shift controls for the external audio page.
 /// @return Pointer into the storage used for the external audio page.
 const live_input::Controls* shift_controls() {
-    const auto* controls = sdk_live_input_controls();
+    const auto* live = extensions_live_input();
+    const auto* controls = live ? live->controls : nullptr;
     if (controls && !initialized) {
         for (u32 row = 0; row < live_input::row_count; ++row) selected[row] = controls->rows[row].initial;
         initialized = true;

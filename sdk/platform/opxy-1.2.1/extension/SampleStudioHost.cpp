@@ -7,6 +7,7 @@
 #include <opxy/sample_engine.hpp>
 #include "Barrier.hpp"
 #include "DrumMachines.hpp"
+#include "ExtensionRecord.hpp"
 #include "FileDelete.hpp"
 #include "RetainedDrawing.hpp"
 #include "Stock.hpp"
@@ -46,9 +47,6 @@ u32 sdk_sample_studio_stock_release(unsigned char*, u32) __asm__("sdk_sample_stu
 void sdk_sample_studio_stock_turn(unsigned char*, u32, const i32*) __asm__("sdk_sample_studio_stock_turn");
 /// @brief Delegate frame to the original sample studio implementation.
 void sdk_sample_studio_stock_frame(void*, i32) __asm__("sdk_sample_studio_stock_frame");
-/// @brief The extension's editor (generated beside its object, tooling/extensions.py).
-/// @return Pointer into the storage used for the sample library on the main board.
-const opxy::studio::Editor* sdk_sample_studio_editor() __asm__("sdk_sample_studio_editor");
 u32 sdk_sample_cache_stock_hash(const char*) __asm__("sdk_sample_cache_stock_hash");
 /// @brief Return the worker's reference to the stock sample manager.
 void sdk_sample_cache_sample_release(u32) __asm__("sdk_sample_cache_sample_release");
@@ -342,7 +340,7 @@ const opxy::screen::VTable<Renderer> methods = {&opxy::screen::destroy<Object>, 
                                                opxy::screen::kStock20.pointer()};
 /// @brief Resolve editor for the sample library on the main board.
 /// @return Pointer into the storage used for the sample library on the main board.
-const studio::Editor* editor() { return sdk_sample_studio_editor(); }
+const studio::Editor* editor() { return sdk_extension_parts.editor; }
 /// @brief The library's keys and turns go to the editor only while the library is on top, as its methods
 ///     only run then; anything else is stock's, unchanged.
 /// @return The encoded result `studio::library_on_top() ? editor() : nullptr`.

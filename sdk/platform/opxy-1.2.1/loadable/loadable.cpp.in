@@ -38,6 +38,8 @@
 #include "LoadContent.hpp"
 #include "LoadManifest.hpp"
 #include "LoadExtensions.hpp"
+#include "InputMonitor.hpp"
+#include "MasterProcessor.hpp"
 #include "LoadSites.hpp"
 
 // This build's values (tooling/loadable/loader_source.py generate).
@@ -95,6 +97,7 @@ namespace {
 #include "LoadFile.hpp"
 #include "LoadRows.hpp"
 #include "LoadActivate.hpp"
+#include "LoadLeaving.hpp"
 #include "LoadMessages.hpp"
 #include "LoadPages.hpp"
 #include "LoadGui.hpp"

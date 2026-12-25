@@ -58,11 +58,11 @@ def service_users(machines):
              (['extension'] if linked_extensions(machines) or getattr(machines, 'loaded_extensions', ()) else []) +
              (list(LOADER_BASE_USERS) if is_loader_base(machines)
               else ['loadable'] if has_loader(machines) else []))
-    studio = any(e.sample_studio for e in extensions_of(machines))
-    require(not studio or 'sample' in users or 'drum' in users or
-            any(e.drumline_page is not None for e in extensions_of(machines)),
-            'Sample Studio needs a sample-family machine in the build (the samples service)')
     checkpoint = any('checkpoint' in e.actions for e in extensions_of(machines))
+    inputs = (*extensions_of(machines), *getattr(machines, 'loaded_extensions', ()))
+    studio = any(e.sample_studio for e in inputs)
+    require(not studio or 'sample' in users or 'drum' in users or any(e.drumline_page is not None for e in inputs),
+            'Sample Studio needs a sample-family machine in the build (the samples service)')
     control = is_loader_base(machines) or any(track_control(m) or 'hidePages' in m.definition for m in machines)
     return (users + (['checkpoint'] if checkpoint else []) +
             (['checkpointControl'] if checkpoint and control else []) + ['trackControl' for m in machines if track_control(m)] +
@@ -70,9 +70,9 @@ def service_users(machines):
             ['controlNotes' for m in machines if track_control(m).get('inputNotes')] +
             ['hidePages' for m in machines if 'hidePages' in m.definition] +
             ['padMix' for m in machines if pad_mix(m)] +
-            (['motion'] if any(e.motion for e in extensions_of(machines)) else []) +
-            (['inputMonitor'] if any('monitor_input' in e.actions for e in extensions_of(machines)) else []) +
-            (['live_input'] if any(e.live_input for e in extensions_of(machines)) else []) +
+            (['motion'] if any(e.motion for e in inputs) else []) +
+            (['inputMonitor'] if any('monitor_input' in e.actions for e in inputs) else []) +
+            (['live_input'] if any(e.live_input for e in inputs) else []) +
             ['synthShift' for m in machines if m.kind == 'synth' and synth_shift(m.definition)] +
             ['playedPad' for m in machines if m.kind == 'drum' and played_pad(m)] +
             ['trackStage' for m in machines if track_stage.track_stage(m) is not None] +
@@ -92,8 +92,8 @@ def service_users(machines):
             ['deviceIdentity' for m in machines if declares_device_identity(m.definition) or
              m.definition['resources'].get('deviceSeed')] +
             [rom_float.KEY for m in rom_float.users(machines)] +
-            (['master_filter'] if any(e.master_processor is not None for e in extensions_of(machines)) else []) +
-            (['drumline_page'] if any(e.drumline_page is not None for e in extensions_of(machines)) else []) +
+            (['master_filter'] if any(e.master_processor is not None for e in inputs) else []) +
+            (['drumline_page'] if any(e.drumline_page is not None for e in inputs) else []) +
             (['sampleStudio'] if studio else []) +
             [c for e in extensions_of(machines) for c in extensions.active_capabilities(e)] +
             ([LATE_BLOCKS_USER] if collection_inputs(machines).get(LATE_BLOCKS) else []))
@@ -148,9 +148,9 @@ def stock_imports(name, step, symbols, extensions=()):
         platform = name.startswith('sdk/') and step in SDK_UNITS
         adapter = step in ('voice', 'display', 'screen', 'registration', 'control', 'fx_object',
                            'sample_voice', 'player_object')
-        # generate_processor_panel compiles the SDK display adapter into the extension's object.
-        panel = any(e.master_processor is not None and step == 'extension:' + e.id and
-                    name == f'sdk/extension_{e.id}.o' for e in extensions)
+        # generate_processor_panel compiles the SDK display adapter into the extension's object, a build's or a file's.
+        panel = any(e.master_processor is not None and (step, name) in (
+            ('extension:' + e.id, f'sdk/extension_{e.id}.o'), ('extension', f'{e.id}/extension.o')) for e in extensions)
         require(platform or adapter or panel, f'{name}: stock symbols are private to platform code and generated adapters')
         for symbol in sorted(imports):
             require(0x84000000 <= int(symbol[6:], 16) < 0x90000000, f'{name}: {symbol} outside stock SDRAM')
@@ -193,7 +193,7 @@ LOADER_LIFECYCLE_CALLS = ('__ZN4opxy8platform17player_keep_stateEPvm', '__ZN4opx
                           '__ZN4opxy8platform19player_kept_installEmm')
 # And for an extension's slot (ExtensionRuntime.cpp).
 LOADER_EXTENSION_CALLS = ('sdk_extensions_built_in', 'sdk_extensions_hold', 'sdk_extensions_activate',
-                          'sdk_extensions_release', 'sdk_extensions_running')
+                          'sdk_extensions_release', 'sdk_extensions_running', 'sdk_extension_parts')
 
 
 def service_fallbacks(services, shared=False):
@@ -238,6 +238,10 @@ def service_fallbacks(services, shared=False):
         # Players.cpp's GUI frame calls the players' device-wide state (PlayerGlobal.cpp);
         # kit_absent, which does nothing, in a build without a player declaring globalState.
         fallbacks['player_global'] = {'sdk_player_global_frame': 'kit_absent'}
+    # Every build: project companions ask for the current master processor (MasterFilterState.cpp), an extension's.
+    # A build with extensions: startup.cpp has the runtime take the built-in ones, which a selection may leave out.
+    fallbacks['extensions'] = dict.fromkeys(('sdk_extensions_master', *(('sdk_extensions_built_in',) if 'extensions' in services
+                                                                        else ())), 'kit_absent')
     # Every build: startup.cpp calls them whether or not a machine declares projectState (startup.PLAYER_CALLS).
     fallbacks['player_project'] = dict(PLAYER_PROJECT_FALLBACKS)
     # Every build: the preset scan (Presets.cpp) and the aux track browser (AuxTracks.cpp) ask the machine loader for
@@ -280,7 +284,10 @@ def service_fallbacks(services, shared=False):
         # A build without the players' service has no player to register a page for or to activate.
         fallbacks['players'] = dict.fromkeys(LOADER_PLAYER_CALLS, 'kit_absent')
         fallbacks['player_lifecycle'] = dict.fromkeys(LOADER_LIFECYCLE_CALLS, 'kit_absent')
-        fallbacks['extensions'] = dict.fromkeys(LOADER_EXTENSION_CALLS, 'kit_absent')
+        fallbacks['extensions'].update(dict.fromkeys(LOADER_EXTENSION_CALLS, 'kit_absent'))
+        # What the first answer starts for an extension that monitors the input or processes the master bus.
+        fallbacks.setdefault('input_monitor', {})['sdk_input_monitor_startup'] = 'kit_absent'
+        fallbacks.setdefault('master_filter', {})['sdk_master_loaded'] = 'kit_absent'
         fallbacks['full_memory'] = dict.fromkeys(('sdk_pool_state', 'sdk_pool_h_malloc'), 'kit_absent')
         fallbacks.setdefault('telemetry', {})['sdk_telemetry_audio_service'] = 'kit_absent'
         fallbacks.setdefault(l2_loader.SERVICE, {}).update(
@@ -306,10 +313,9 @@ MASTER_STUDIO_BUS = ('sdk_studio_master', 'sdk_studio_receive')
 
 
 def absent_extension_symbols(e):
-    """The accessors an unselected extension's object defines, each resolving to
-    kit_absent (null), as builder/core.mjs linkKit resolves them."""
-    suffixes = ('entry',) + (('processor', 'panel') if e.master_processor is not None else ())
-    return {f'sdk_extension_{e.id}_{suffix}': 'kit_absent' for suffix in suffixes}
+    """The accessor an unselected extension's object defines, which resolves to
+    kit_absent (null), as builder/core.mjs linkKit resolves it."""
+    return {f'sdk_extension_{e.id}_entry': 'kit_absent'}
 
 
 def absent_numbers(absent):

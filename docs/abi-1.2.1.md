@@ -249,7 +249,7 @@ so the same objects link for every layout. `tests/test_full_memory.py` compares 
 ## Live input
 
 The `live_input` service is enabled for a collection with a selected
-[live input processor](extensions.md#live-input-processor). The stock Aux 5
+[live input processor](extensions.md#live-input-processor), and for one with the startup loader. The stock Aux 5
 mixer at `8d50fdc0` checks monitoring and the microphone feedback guard
 before producing interleaved Q31 scratch at `11903600`. The input gain has
 nine bits of headroom (`8d50fe12`), so the processor receives much smaller
@@ -492,10 +492,10 @@ The stock frame reads routing values into this private presenter; no routing
 setter is called. Releasing Shift hides it, and reopening restarts the native
 animation. No additional artwork is installed.
 Shift + M1 also opens the stock Off/Auto selector through the shared menu hook.
-GUI startup reads bounded, versioned `user/<extension-id>.cfg`; an actual mode change
+GUI startup, or the loader once it activates the owner, reads bounded, versioned `user/<extension-id>.cfg`; an actual mode change
 writes it, and failed saves retain the previous mode. Motion callbacks perform
 no file I/O; the GUI presenter uses the stock SVG loader. These controls and the audio hook are selected
-only for a collection with a `monitor_input` action owner.
+only for a collection with a `monitor_input` action owner or the startup loader.
 
 The eight hooks replace the controller-update call at `0x8c0baaf0`, queued key
 dispatch at `0x8c0b6184` (a site shared with [players' Shift buttons](#players-shift-buttons)), normalized live onset/release at `0x8d594376` and
@@ -3633,7 +3633,7 @@ continuous stepping is `8d4d6cc8`; an actual edit uses dirty marker `8d585ee8`.
 B3 virtual IDs 128–137, and in a build with the [device identity](#device-identity)
 138–145, are consumed before stock's unbounded parameter setter
 `8d50eb8c`, including malformed values. ID 128 begins a parameter transaction:
-selection in bits 0–4 (0 is EQ, 1–16 are registered processors), count in bits
+selection in bits 0–4 (0 is EQ, 1–16 the extension's row plus one), count in bits
 5–8, explicit audio reset in bit 9, and a 21-bit sequence in bits 10–30.
 IDs 129–136 stage full nonnegative Q31 slot values. ID 137 commits the sequence
 only if every declared slot has arrived. Incomplete/mismatched transactions leave

@@ -69,11 +69,6 @@ PLAYER_REFUSED = {
 
 # What an extension may declare that the loader does not serve yet.
 EXTENSION_REFUSED = {
-    'master_processor': 'a master processor',
-    'drumline_page': "stock Drumline's second page",
-    'sample_studio': 'a sample editor',
-    'live_input': 'live input',
-    'motion': 'motion',
     'prototype': 'a local platform extension',
 }
 
@@ -86,7 +81,8 @@ def disqualified_extension(e):
     if built_in:
         return f'the {built_in[0]} capability (capabilities), which is part of the base'
     refused = [f'{text} ({field})' for field, text in EXTENSION_REFUSED.items() if getattr(e, field)]
-    refused += [f'{action} (actions)' for action in ('checkpoint', 'monitor_input') if action in e.actions]
+    refused += ['checkpoint (actions)'] if 'checkpoint' in e.actions else []
+    refused += ['a sample editor beside a master processor'] if e.sample_studio and e.master_processor is not None else []
     if refused:
         return refused[0]
     return None if ID.fullmatch(e.id) else 'an ID over 19 characters'

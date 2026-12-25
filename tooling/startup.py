@@ -81,6 +81,8 @@ def render(control=False, aux=False, locks=False, drumline=False, extensions=Fal
     sdk_drumline_get, defined here: without the service it answers null; with it,
     the service's sdk_drumline_service, which the browser builder resolves to
     kit_absent (null) when the selection leaves the extension out.
+    extensions: the build links the extension runtime, which takes the built-in
+    extensions first, so hooks can read what they supply (ExtensionParts).
     loadable: the build has run-time loadable synths (loadable.cpp.in). The menu, the
     owned-page check and the preset check then also ask its slots; the step-lock calls
     every build links also reach its loader, "loaded" with each deserialized project and
@@ -139,6 +141,8 @@ def render(control=False, aux=False, locks=False, drumline=False, extensions=Fal
         screens.append('    sdk_input_monitor_startup();')
     if menu_fallbacks:
         kept += '\n' + '\n'.join(menu_fallbacks)
+    if extensions:
+        declarations.append('u32 sdk_extensions_built_in() __asm__("sdk_extensions_built_in");')
     declarations.append('const void* sdk_drumline_get() __asm__("sdk_drumline_get");')
     if drumline:
         declarations.append('const void* sdk_drumline_service() __asm__("sdk_drumline_service");')
@@ -156,6 +160,7 @@ def render(control=False, aux=False, locks=False, drumline=False, extensions=Fal
                  LOADER_INSTALLED='    if (sdk_loader_installed(name)) return 1;\n',
                  LOADER_WAITING='    if (sdk_loader_waiting(engine)) return 1;\n')
     values = dict(DECLARATIONS='\n'.join(declarations), AUX_STARTUP='\n'.join(screens),
+                  EXTENSIONS='    sdk_extensions_built_in();\n' if extensions else '',
                   ENGINE_SENTINEL=str(ENGINE_SENTINEL), PROJECT_KEPT=kept,
                   **{key: text if loadable else '' for key, text in hooks.items()})
     source = (ROOT / TEMPLATE).read_text(encoding='utf-8')

@@ -365,9 +365,20 @@ def merge_contract(device, files):
             continue
         supplied, _, how = parse(files[parts])
         require(how == contract.OK, f'The source {"/".join(parts)} is not supported or well-formed')
-        theirs = device_file(device, parts)
+        theirs = stored = device_file(device, parts)
+        if stored is None and name == contract.STATE and \
+                device_file(device, (contract.FOLDER, contract.STATE_DAMAGED)) is not None:
+            del out[parts]  # it holds off new numbers until it is repaired (docs/loadable-standard.md)
+            print('the device\'s damaged state waits for repair: no numbers added', flush=True)
+            continue
+        if parse(stored)[2] in (contract.MISSING, contract.INVALID):  # what a browser's interrupted send left
+            copy = device_file(device, (contract.FOLDER, name.replace('.json', '.previous.json')))
+            if parse(copy)[2] in (contract.OK, contract.TOO_NEW):
+                theirs = copy
         merged = merge(theirs, supplied)
-        if merged is None or merged == theirs:
+        if merged is None and theirs is not stored:
+            merged = theirs
+        if merged is None or merged == stored:
             del out[parts]
             print(f'kept the device\'s {"/".join(parts)}', flush=True)
         else:

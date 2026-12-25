@@ -232,9 +232,25 @@ def audio_slots(m):
     return table, ((0x14, 0x18, 0x1c, 0x28, 0x34) if m.kind == 'player' else (slot,))
 
 
+# An extension's callbacks that run on the audio processor, by where its record has them (ExtensionRecord.hpp): the
+# pointers to follow from the record, then the callbacks' offsets in what the last one points at.
+EXTENSION_AUDIO = (((32,), (4, 8, 12)),  # live: LiveInput's reset, prepare and process
+                   ((36, 4), (4, 8, 12)),  # master: its Processor's reset, prepare and process
+                   ((44, 4), (0, 4)),  # page: its Processor's start and process
+                   ((52,), (0, 4, 8, 12, 16, 20)))  # player: every callback
+
+
 def audio_entries(m, symbols, word):
-    """The functions stock calls for machine `m` every block (audio_slots). `symbols` as formats.elf32 gives
-    them, `word` reads the module."""
+    """The functions stock calls for machine `m` every block (audio_slots), or an extension's audio callbacks: none
+    in most. `symbols` as formats.elf32 gives them, `word` reads the module."""
+    if m.kind == 'extension':
+        entries = []
+        for path, slots in EXTENSION_AUDIO:
+            at = symbols[m.prefix + '_record']['value']
+            for offset in path:
+                at = at and word(at + offset)
+            entries += [word(at + slot) for slot in slots] if at else []
+        return [entry for entry in entries if entry]
     table, slots = audio_slots(m)
     return [word(symbols[table]['value'] + offset) for offset in slots]
 

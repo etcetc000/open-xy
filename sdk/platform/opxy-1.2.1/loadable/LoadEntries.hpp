@@ -12,6 +12,7 @@
 #include "LoadFile.hpp"
 #include "LoadFollow.hpp"
 #include "LoadGui.hpp"
+#include "LoadLeaving.hpp"
 #include "LoadLog.hpp"
 #include "LoadMessages.hpp"
 #include "LoadPlan.hpp"

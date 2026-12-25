@@ -17,10 +17,16 @@ from .xymod import (
 def needs(m, part):
     """The capabilities a machine's file needs (NEED): request memory, and the base services
     it uses (native.service_users: track control, aux tracks, the Shift row's drums and locks)."""
+    from dataclasses import replace
+
     from ..native import Collection, active_services, config, service_users
     purposes = {p for p, _n, _a in part['requests']}
     memory = [name for name, purpose in (('memory.voices', VOICES), ('memory.shared', SHARED)) if purpose in purposes]
-    services = active_services(config(), service_users(Collection([], [m]) if m.kind == 'extension' else [m]))
+    studio = m.kind == 'extension' and m.sample_studio
+    users = service_users(Collection([], [replace(m, sample_studio=False) if studio else m]) if m.kind == 'extension' else [m])
+    services = active_services(config(), users)
+    if studio:  # its editor also uses the samples service, which a build with one gets from another user
+        services = services | active_services(config(), ['sampleStudio']) | {'samples'}
     if m.kind == 'extension' and m.capabilities:  # switched on by the loader, not linked with the file
         services = services - set(m.capabilities) | {'extensions', 'site_switch'}
     return memory + [SERVICE + s for s in sorted(services)]
@@ -172,10 +178,12 @@ def pack_mach(m, part, l2=None, memory=None, metadata=None):
     from ..adapters import catalog_defaults
     from ..roles import preset_kind
     if m.kind == 'extension':
+        own_page = m.master_processor is not None or m.sample_studio
         more = {} if m.title == m.native_name else {'title': m.title}
     else:
+        own_page = m.display != 'stock'
         more = {} if preset_kind(m) else {'default_params': catalog_defaults(m.definition)}
-    head = manifest(m.id, m.native_name, m.kind, needs=needs(m, part), own_page=m.display != 'stock', memory=memory,
+    head = manifest(m.id, m.native_name, m.kind, needs=needs(m, part), own_page=own_page, memory=memory,
                     **package_metadata(m, metadata), **more)
     return pack(head, [(b'MACH', encode_part(part)), *([(b'L2PL', l2)] if l2 else [])])
 

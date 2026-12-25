@@ -9,6 +9,7 @@
 #include "LoadBytes.hpp"
 #include "LoadCrash.hpp"
 #include "LoadHeap.hpp"
+#include "LoadLeaving.hpp"
 #include "LoadLog.hpp"
 #include "LoadPlan.hpp"
 #include "LoadSlots.hpp"
@@ -149,12 +150,7 @@ void decide(bool timedOut)
         }
         emit(line);
     }
-    // Rows are final for this start. Drumline and Sample Studio also use the mixer without a kit.
-    opxy::platform::barrier();
-    if (!sdk_drum_send_kit_count && !hasService("service.drumline") &&
-        !hasService("service.sample_studio")) {
-        sdk_mixer_bypass = sdk_track_stage_count ? 1 : 2;
-    }
+    setMixerBypass();
     settled = true;
     // Without results too: this processor's start goes on, with every mod off.
     startup_agreed_at = sdk_voice_ticks();

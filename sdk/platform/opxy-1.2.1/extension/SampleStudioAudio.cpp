@@ -4,6 +4,7 @@
 // master bus, the B3 receiver and the mixer's hooks handed to the extension's player, and the
 // services it uses on this board, each a stock call or global of OS 1.2.1.
 #include <opxy/sample_studio.hpp>
+#include "ExtensionRecord.hpp"
 #include "Stock.hpp"
 
 /// Local name for `__INT32_TYPE__` in sample library playback on the audio board.
@@ -34,9 +35,6 @@ void sdk_studio_voice(i32* out, u32 track) __asm__("sdk_studio_voice");
 void sdk_studio_gain(u32 track, i32 gain) __asm__("sdk_studio_gain");
 void sdk_studio_level(u32 track, i32 level) __asm__("sdk_studio_level");
 void sdk_studio_mixer_begin() __asm__("sdk_studio_mixer_begin");
-/// @brief The extension's player (generated beside its object, tooling/extensions.py).
-/// @return Pointer into the storage used for sample library playback on the audio board.
-const opxy::studio::Player* sdk_sample_studio_player() __asm__("sdk_sample_studio_player");
 }
 
 namespace {
@@ -65,7 +63,7 @@ const u32 kNodeObject = 0x14, /**< Profile layout value for node object in sampl
     kNodeLoaded = 0x1d; /**< Profile layout value for node loaded in sample library playback on the audio board. */
 /// @brief Resolve player for sample library playback on the audio board.
 /// @return Pointer into the storage used for sample library playback on the audio board.
-const studio::Player* player() { return sdk_sample_studio_player(); }
+const studio::Player* player() { return sdk_extension_parts.player; }
 }  // namespace
 
 namespace opxy { namespace studio {

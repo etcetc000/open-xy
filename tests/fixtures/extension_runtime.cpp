@@ -67,9 +67,9 @@ const ActionScope action_scopes[] = {ActionScope::claimed_control, ActionScope::
 const __UINT64_TYPE__ claim_chords[] = {0, 0};
 const ExtensionRegistry tables = {claim_keys, 2, action_claims, 3, claim_chords, action_scopes};
 ExtensionRecord collection[] = {
-    {extension_kind, "observer", 0, 0, 0, &first, &reader_motion, 0},
-    {extension_kind, "writer", 1u, action_edit_notes | action_notify, 1u, &second, nullptr, 0},
-    {extension_kind, "motion_writer", 0, action_monitor_input, 0, &motion_owner_hooks, &writer_motion, 0}};
+    {extension_kind, "observer", 0, 0, 0, &first, &reader_motion, 0, nullptr, nullptr, nullptr},
+    {extension_kind, "writer", 1u, action_edit_notes | action_notify, 1u, &second, nullptr, 0, nullptr, nullptr, nullptr},
+    {extension_kind, "motion_writer", 0, action_monitor_input, 0, &motion_owner_hooks, &writer_motion, 0, nullptr, nullptr, nullptr}};
 const ExtensionRecord* const listed[] = {&collection[0], &collection[1], &collection[2]};
 }
 namespace opxy { namespace platform {
@@ -108,9 +108,116 @@ void loaded_note(const extensions::Context&, const extensions::LiveNote&) {
 void loaded_control(const extensions::Context& context, const extensions::Control&, const extensions::Actions& actions) {
     result = actions.insert_notes(context, 0, &good, 1);
 }
+void reset_input() {}
+void process_input(i32*) {}
+void master_reset() {}
+void master_prepare(Parameters) {}
+void master_process(i32*, i32*) {}
+void page_frame(i32, const i32*, const u8*) {}
+void page_reset() {}
+void page_parameter(u32) {}
+// Master processors: any number, each with a name of its own in projects and an artwork file of its own.
+int loaded_master() {
+    using namespace master_processor;
+    const extensions::Hooks hooks;
+    master::Processor audio = {"filter", master_reset, master_prepare, master_process};
+    const Display page = {page_frame, page_reset, page_parameter};
+    const Parameter parameters[9] = {};
+    Registration one = {"one", &audio, parameters, 1, &page}, two = {"two", &audio, parameters, 1, &page};
+    initialized = false;
+    for (Row& row : rows) row = {};
+    const char* other;
+    const ExtensionRecord first = {extension_kind, "first", 0, 0, 0, &hooks, nullptr, 0, nullptr, &one, "one.svg"};
+    ExtensionRecord next = {extension_kind, "next", 0, 0, 0, &hooks, nullptr, 0, nullptr, &two, "one.svg"};
+    CHECK(sdkExtensionsHold(4, &first, &other) && !sdkExtensionsMaster(4));  // held: not yet
+    CHECK(!sdkExtensionsHold(5, &next, &other) && same_text(other, "first"));
+    next.artwork = "two.svg"; two.id = "one";
+    CHECK(!sdkExtensionsHold(5, &next, &other) && same_text(other, "first"));
+    two.id = "two"; next.artwork = nullptr; CHECK(!sdkExtensionsHold(5, &next, &other) && !other);
+    next.artwork = "two.svg"; two.parameterCount = 9; CHECK(!sdkExtensionsHold(5, &next, &other) && !other);
+    two.parameterCount = 1; audio.label = "sixteen letters!"; CHECK(!sdkExtensionsHold(5, &next, &other) && !other);
+    audio.label = "filter"; audio.process = nullptr; CHECK(!sdkExtensionsHold(5, &next, &other) && !other);
+    audio.process = master_process; CHECK(sdkExtensionsHold(5, &next, &other));
+    sdkExtensionsActivate(5);
+    CHECK(!sdkExtensionsMaster(0) && !sdkExtensionsMaster(4) && sdkExtensionsMaster(5) == &two && !sdkExtensionsMaster(extension_rows));
+    sdkExtensionsActivate(4); CHECK(sdkExtensionsMaster(4) == &one);
+    // One of the build's own that can't run is left out alone: its extension and the others go on.
+    static Registration broken = {"one", nullptr, nullptr, 0, nullptr};
+    collection[1].master = &broken; collection[1].artwork = "broken.svg"; initialized = false;
+    for (Row& row : rows) row = {};
+    CHECK(sdkExtensionsBuiltIn() == 3 && active_count == 3 && !sdkExtensionsMaster(1));
+    CHECK(sdkExtensionsHold(4, &first, &other));  // nor does it hold the name
+    collection[1].master = nullptr; collection[1].artwork = nullptr; initialized = false;
+    return 0;
+}
+// Drumline's second page: the hooks see the active extension's, built in or from a file, and there is one.
+int loaded_page() {
+    static const extensions::Hooks hooks;  // the built-in row keeps its address
+    const DrumlinePage* const page = reinterpret_cast<const DrumlinePage*>(&hooks);  // never read here
+    for (Row& row : rows) row = {};
+    collection[0].page = page; initialized = false; sdk_extension_parts = {};
+    CHECK(sdkExtensionsBuiltIn() == 3 && sdk_extension_parts.page == page && !sdk_extension_parts.live);
+    const char* other;
+    const ExtensionRecord first = {extension_kind, "first", 0, 0, 0, &hooks, nullptr, 0, nullptr, nullptr, nullptr, page};
+    const ExtensionRecord next = {extension_kind, "next", 0, 0, 0, &hooks, nullptr, 0, nullptr, nullptr, nullptr, page};
+    CHECK(!sdkExtensionsHold(3, &first, &other) && same_text(other, collection[0].id));
+    collection[0].page = nullptr; initialized = false; sdk_extension_parts = {};
+    for (Row& row : rows) row = {};
+    CHECK(sdkExtensionsBuiltIn() == 3 && !sdk_extension_parts.page);
+    CHECK(sdkExtensionsHold(3, &first, &other) && !sdk_extension_parts.page);  // held: not yet
+    CHECK(!sdkExtensionsHold(4, &next, &other) && same_text(other, "first"));
+    sdkExtensionsActivate(3); CHECK(sdk_extension_parts.page == page);
+    return 0;
+}
+// A Sample Studio's editor and player, as a page: from one extension, and only once it is active.
+int loaded_studio() {
+    const extensions::Hooks hooks;
+    const auto* const editor = reinterpret_cast<const studio::Editor*>(&hooks);  // neither read here
+    const auto* const player = reinterpret_cast<const studio::Player*>(&hooks);
+    for (Row& row : rows) row = {};
+    initialized = false; sdk_extension_parts = {};
+    CHECK(sdkExtensionsBuiltIn() == 3 && !sdk_extension_parts.editor && !sdk_extension_parts.player);
+    const char* other;
+    const ExtensionRecord first = {extension_kind, "first", 0, 0, 0, &hooks, nullptr, 0, nullptr, nullptr, nullptr, nullptr, editor, player};
+    const ExtensionRecord next = {extension_kind, "next", 0, 0, 0, &hooks, nullptr, 0, nullptr, nullptr, nullptr, nullptr, editor, player};
+    CHECK(sdkExtensionsHold(3, &first, &other) && !sdk_extension_parts.editor);  // held: not yet
+    CHECK(!sdkExtensionsHold(4, &next, &other) && same_text(other, "first"));
+    sdkExtensionsActivate(3); CHECK(sdk_extension_parts.editor == editor && sdk_extension_parts.player == player);
+    return 0;
+}
+// The live input processor and the input monitor of files: one of each, and only once its file is active.
+int loaded_input() {
+    const extensions::Hooks hooks;
+    const LiveInput live = {nullptr, reset_input, nullptr, process_input}, broken = {nullptr, reset_input, nullptr, nullptr};
+    static const char* const choices[] = {"off", "auto"};
+    static const extensions::InputMonitorText text = {"tilt", {choices[0], choices[1]}, "idle", "live", "failed"};
+    const extensions::MotionHooks motion = {write_motion, &text};
+    collection[2].actions = 0; collection[2].motion = nullptr;  // no built-in input monitor
+    initialized = false; sdk_extension_parts = {};
+    for (Row& row : rows) row = {};
+    const char* other;
+    ExtensionRecord tuner = {extension_kind, "tuner", 0, 0, 0, &hooks, nullptr, 0, &live, nullptr, nullptr};
+    ExtensionRecord tilt = {extension_kind, "tilt", 0, action_monitor_input, 0, &hooks, &motion, 0, nullptr, nullptr, nullptr};
+    CHECK(!extensions_live_input() && !extensions_monitor_owner());
+    CHECK(sdkExtensionsHold(3, &tuner, &other) && sdkExtensionsHold(4, &tilt, &other));
+    CHECK(!extensions_live_input() && !extensions_monitor_owner() && !extensions_monitor_text());
+    ExtensionRecord late = {extension_kind, "late", 0, 0, 0, &hooks, nullptr, 0, &live, nullptr, nullptr};
+    CHECK(!sdkExtensionsHold(5, &late, &other) && same_text(other, "tuner"));
+    late.live = &broken; CHECK(!sdkExtensionsHold(5, &late, &other) && !other);
+    // A refused file leaves nothing behind, and its place goes to the next.
+    sdkExtensionsRelease(3); late.live = &live;
+    CHECK(!extensions_live_input() && sdkExtensionsHold(5, &late, &other));
+    sdkExtensionsActivate(5); CHECK(extensions_live_input() == &live);
+    const u32 calls = motion_callbacks;
+    extensions_motion(); CHECK(motion_callbacks == calls);
+    sdkExtensionsActivate(4);
+    CHECK(same_text(extensions_monitor_owner(), "tilt") && extensions_monitor_text() == &text);
+    extensions_motion(); CHECK(motion_callbacks == calls + 1);
+    return 0;
+}
 int loaded_rows() {
     const extensions::Hooks hooks = extensions::Hooks().with_recordable_note_on(loaded_note).with_queued_control(loaded_control);
-    ExtensionRecord loaded = {extension_kind, "loaded", 1u, action_edit_notes, 1u, &hooks, nullptr, 0};
+    ExtensionRecord loaded = {extension_kind, "loaded", 1u, action_edit_notes, 1u, &hooks, nullptr, 0, nullptr, nullptr, nullptr};
     const char* other;
     initialized = false;
     CHECK(sdkExtensionsBuiltIn() == 3);  // the built-in writer holds the second claim
@@ -121,7 +228,7 @@ int loaded_rows() {
     const u32 before = writes;
     control(50, true); CHECK(writes == before);
     // A row is given once, and the later of two that clash is refused, by name.
-    ExtensionRecord late = {extension_kind, "late", 1u, 0, 0, &hooks, nullptr, 0};
+    ExtensionRecord late = {extension_kind, "late", 1u, 0, 0, &hooks, nullptr, 0, nullptr, nullptr, nullptr};
     CHECK(!sdkExtensionsHold(3, &late, &other) && !other);
     CHECK(!sdkExtensionsHold(4, &late, &other) && same_text(other, "loaded"));
     late.claims = 2u; CHECK(!sdkExtensionsHold(4, &late, &other) && same_text(other, "writer"));
@@ -218,5 +325,9 @@ int main() {
     collection[1].editClaims = 0; action_claims[1] = 1u;
     initialized = false; control(51, true); CHECK(writes == before + 1);
     action_claims[1] = 0;
-    return loaded_rows();
+    if (const int line = loaded_rows()) return line;
+    if (const int line = loaded_page()) return line;
+    if (const int line = loaded_studio()) return line;
+    const int input = loaded_input();
+    return input ? input : loaded_master();
 }

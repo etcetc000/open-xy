@@ -35,7 +35,7 @@ numbers and projects find it; only how many synths fit differs ([heap budgets](#
 
 ### Standalone catalog packages
 
-`sdk.py catalog package --out <folder>` builds a format-4 `<id>.xymod` (interface 0.5,
+`sdk.py catalog package --out <folder>` builds a format-4 `<id>.xymod` (interface 0.6,
 with its display artwork and presets in `CONT`) for every published extension and machine of a kind the loader loads that can be a file,
 without `--stock-os` or a base firmware link. It names each one it skips, with the reason; naming such a machine with
 `--id` is an error, as is any other failure. A kit builds a skipped machine into its base when the machine is in the
@@ -329,7 +329,7 @@ offers so an older base refuses them instead of missing their content.
 ## Playback
 
 After agreement, the audio role bypasses mixer callbacks when no kit has per-key sends
-and neither Drumline nor Sample Studio is linked. The track stage still runs if the
+and no Drumline page or Sample Studio is active. The track stage still runs if the
 stage table has entries. An empty drum table leaves engine classification to stock.
 
 The background tick runs the stock service once, then shares a register save across
@@ -392,7 +392,7 @@ and assigns new IDs. Planning and writing the state reuse those records directly
 ## The file
 
 The [format-4 package](loadable-standard.md#package-format) uses magic `XYMD`, interface
-0.5, and a JSON manifest with the base service names. Its sections include `DESC` 1.5
+0.6, and a JSON manifest with the base service names. Its sections include `DESC` 1.5
 (below), `REQS` (GUI blocks for display and track control, at most 4 per role), `AUDP`
 (one `audio` entry, the callback table), optional `L2PL` 1.1, and optional `GUIP` 1.0
 (the display unit `display_binding.cpp` with entries
@@ -478,7 +478,7 @@ longer tail is cut off.
 
 An [extension](extensions.md)'s file (kind code 5) holds its sources in `MACH`, whose one entry is its `ExtensionRecord`
 ([`ExtensionRecord.hpp`](../sdk/platform/common/extension/ExtensionRecord.hpp)): its ID, the claims and actions it may
-use, and its `hooks`. A build with the extension built in has the same record in its collection, so one table
+use, its `hooks`, and its motion callback, live input processor, master processor, Drumline page and Sample Studio editor and player when it has them. A build with the extension built in has the same record in its collection, so one table
 ([`ExtensionRuntime.cpp`](../sdk/platform/common/extension/ExtensionRuntime.cpp)) calls both.
 
 - **Rows.** The table has 16 rows on each processor: the built-in extensions first, always active, then the enabled files
@@ -492,7 +492,29 @@ use, and its `hooks`. A build with the extension built in has the same record in
 - **Saying so.** With no page to say it on, the ones that are off for any reason but a start without modules are named in
   stock's popup for two seconds after the start: `<id>: <message>`, or `<n> extensions off`.
 - **Crashes.** An exception inside its callback is blamed on it, also in the SDK's or stock's code the callback called.
-
+  A live input processor runs in stock's audio block, where only an exception in its own code is.
+- **Live input.** The base links the [motion](extensions.md#subscribe-to-motion), input monitor and
+  [live input](extensions.md#live-input-processor) services, whose hooks are part of its image and do nothing while no
+  active extension uses them. One extension may have the `monitor_input` action and one a live input processor: the next
+  is refused (29). The GUI processor reads the monitor's saved choice when the extension becomes active, so a file that
+  is off or refused never monitors and its `user/<id>.cfg` stays as it was.
+- **Master processors.** Any number may be on, listed in the [`filter` selector](extensions/master-filter.md) in row
+  order. A processor's number is its row, the same on both processors, so a refused file leaves a gap and changes no
+  other's number. One with the `state_id` or artwork file name of an earlier one is refused (29). Its artwork is served
+  from `CONT` by file name, and counts against the GUI processor's budget as a machine's page does. The first project
+  loads before any file is active: its choice waits, with stock's EQ playing, and takes over with the usual fade
+  when the extension becomes active. While the file is off, refused or missing, saving the project keeps the choice as it was;
+  choosing in the `filter` selector replaces it.
+- **Drumline page.** One extension may give stock Drumline its [second page](extensions/drumline-page.md); the next is
+  refused (29). While none is active, Drumline sounds and edits as stock's, and what pads and steps hold for a page is
+  neither read nor changed, so saving a project with the file off loses nothing. A voice that began before the page
+  was active stays stock's to its end.
+- **Sample Studio.** One extension may give stock's sample library its [editor and player](extensions/sample-studio.md);
+  the next is refused (29). Its artwork is served from `CONT` and counted as a master processor's is, so a file is not both.
+  The services of `opxy/extension/SampleStudio.hpp` that the published one uses are exports. While none is active, the library's
+  keys and screen are stock's and no sample file is touched.
+- **Mixer.** Stock's mixer runs without the base's hooks unless a kit with sends, a Drumline page or a Sample Studio
+  is active.
 - **Capabilities.** A file may ask for `aux_brain` and `long_samples` ([settings extensions](extensions.md#settings-extensions)
   too, which have no code). Both only replace whole instructions of stock's code, seven in all. The base links what they
   call and holds the fixed table of them ([`LoadSites.hpp`](../sdk/platform/opxy-1.2.1/loadable/LoadSites.hpp), from the
@@ -503,9 +525,7 @@ use, and its `hooks`. A build with the extension built in has the same record in
   with the capability built in already holds the base's bytes and keeps them. A build with the loader refuses a
   [`hot_code`](cpu-capabilities.md#hot_code) plan that copies one of these sites, whose copy would keep stock's instruction.
 
-A file can't have other capabilities, a master processor, a Drumline page, a Sample Studio editor, live input, motion or the
-`checkpoint` and `monitor_input` actions yet: these are parts of the base (`eligible.EXTENSION_REFUSED`,
-`disqualified_extension`). Such an extension is built in, beside the files.
+A file can't have other capabilities or the `checkpoint` action yet: these are parts of the base (`eligible.EXTENSION_REFUSED`, `disqualified_extension`). Such an extension is built in, beside the files.
 
 ### Note players
 
@@ -629,7 +649,8 @@ GUI request block of purpose 4 sized from the control record, and calls the part
 on the copy it picks through per-slot functions with the track control table's signatures; it
 bounds what `control_save` may keep to the saved bytes.
 
-Interface 0.5 adds the record an extension's part holds.
+Interface 0.6 adds what a live input or master processor, a Drumline page and Sample Studio need to that record
+and the exports. Interface 0.5 adds the record an extension's part holds.
 Interface 0.4 exports the OS's own routines and data as `stock_<address>`, and the base routines
 every kind of machine's adapter calls. Interface 0.3 is `DESC` 1.5's captions and output level, and SDK 2.x's headers for the layouts the
 callbacks take. Interface 0.2 added display descriptor flags for affine nodes, counted paths,

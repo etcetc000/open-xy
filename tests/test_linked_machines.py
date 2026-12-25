@@ -105,8 +105,7 @@ class AbsentExtensions(unittest.TestCase):
         page = SimpleNamespace(id='page', master_processor=None, motion=False)
         master = SimpleNamespace(id='master', master_processor={'artwork': 'a.svg'}, motion=False)
         self.assertEqual(native.absent_extension_symbols(page), {'sdk_extension_page_entry': 'kit_absent'})
-        self.assertEqual(native.absent_extension_symbols(master), dict.fromkeys(
-            ('sdk_extension_master_entry', 'sdk_extension_master_processor', 'sdk_extension_master_panel'), 'kit_absent'))
+        self.assertEqual(native.absent_extension_symbols(master), {'sdk_extension_master_entry': 'kit_absent'})
         page.motion = True
         self.assertEqual(native.absent_extension_symbols(page), {'sdk_extension_page_entry': 'kit_absent'})
 

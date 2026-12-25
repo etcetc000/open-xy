@@ -470,8 +470,7 @@ def drumline_tag(name):
 
 
 def generate_drumline_page(extension):
-    """The page table and its accessor, sdk_drumline_page_extension, in the extension's
-    own object (one drumline_page extension per build)."""
+    """The page table its record names, in the extension's own object."""
     rows = extension.drumline_page
     quote = lambda text: '"' + text.replace('\\', '\\\\').replace('"', '\\"') + '"'
     lines = ['#include "' + (ROOT / 'sdk/platform/opxy-1.2.1/drum/DrumlinePage.hpp').as_posix() + '"', 'namespace {']
@@ -482,9 +481,7 @@ def generate_drumline_page(extension):
             quote(r['label']), i, len(r['choices']), r['default'], r['role'], r['shift'], r['bits'])
         for i, r in enumerate(rows)) + '};')
     lines += ['const opxy::platform::DrumlinePage sdk_drumline_page_table = {%du, &opxy::extensions::%s::drumline_processor, '
-              'sdk_drumline_parameters, %du};' % (drumline_tag(rows[0]['state_id']), extension.id, len(rows)), '}',
-              'extern "C" const opxy::platform::DrumlinePage* sdk_drumline_page_extension() __asm__("sdk_drumline_page_extension");',
-              'extern "C" const opxy::platform::DrumlinePage* sdk_drumline_page_extension() { return &sdk_drumline_page_table; }', '']
+              'sdk_drumline_parameters, %du};' % (drumline_tag(rows[0]['state_id']), extension.id, len(rows)), '}', '']
     return '\n'.join(lines)
 
 
@@ -560,15 +557,6 @@ def generate_collection(folder, extensions, control=False, samples=False, *, inp
     claim_bit = {name: 1 << i for i, name in enumerate(claims)}
     table = lambda values: ', '.join(values) or '0'
     lines = ['#include "ExtensionRuntime.hpp"']
-    if input_features:
-        tick = 'sdk_live_input_gui_tick'
-        publish = 'sdk_live_input_publish'
-        lines.append(f'extern "C" void {tick}() __asm__("{tick}");')
-        if any(e.live_input_controls for e in extensions):
-            lines += [f'extern "C" void {publish}() __asm__("{publish}");',
-                      f'void {tick}() {{ {publish}(); }}']
-        else:
-            lines.append(f'void {tick}() {{}}')
     checkpoint = any('checkpoint' in e.actions for e in extensions)
     if checkpoint:
         lines += ['#include "Checkpoint.hpp"']
@@ -636,57 +624,38 @@ def generate_extension(folder, extension):
     if extension.motion:
         motion = ('namespace { constexpr bool has_motion(const opxy::extensions::MotionHooks& hooks) { return hooks.motion != nullptr; } }\n'
                   f'static_assert(has_motion({namespace}::motion_hooks), "Motion subscription requires a callback");\n')
+    live = ''
+    if extension.live_input:
+        controls = f'&{namespace}::input_controls' if extension.live_input_controls else 'nullptr'
+        prepare = (f'[](const opxy::live_input::Parameters& parameters) {{ {namespace}::prepare_input(parameters); }}'
+                   if extension.live_input_controls else 'nullptr')
+        if extension.live_input_controls:
+            live = (f'static_assert(opxy::live_input::valid_controls({namespace}::input_controls), '
+                    '"Live input controls exceed the choice or caption limits");\n')
+        live += ('namespace { constexpr opxy::platform::LiveInput live_input_processor = {'
+                 f'{controls}, []() {{ {namespace}::reset_input(); }}, {prepare}, '
+                 f'[](opxy::i32* stereo) {{ {namespace}::process_input(stereo); }}}}; }}\n')
+    master = ''
+    if extension.master_processor is not None:
+        master = '#include "' + generate_processor_panel(folder / ('panel_' + extension.id), extension).as_posix() + '"\n'
+    page = generate_drumline_page(extension) if extension.drumline_page is not None else ''
     prefix = 'sdk_extension_' + extension.id
     record = 'extern "C" const opxy::platform::ExtensionRecord '
     fields = ', '.join(['opxy::platform::extension_kind', f'"{extension.id}"', *('0x%xu' % m for m in record_masks(extension)),
                         '&' + table, f'&{namespace}::motion_hooks' if extension.motion else 'nullptr',
-                        '0x%xu' % sum(1 << i for i, name in enumerate(SITES) if name in extension.capabilities)])
+                        '0x%xu' % sum(1 << i for i, name in enumerate(SITES) if name in extension.capabilities),
+                        '&live_input_processor' if extension.live_input else 'nullptr',
+                        '&master_registration' if master else 'nullptr',
+                        'OPXY_MASTER_ASSET' if master else f'"{SAMPLE_STUDIO_ARTWORK}"' if extension.sample_studio else 'nullptr',
+                        '&sdk_drumline_page_table' if page else 'nullptr',
+                        *((f'&{namespace}::editor', f'&{namespace}::player') if extension.sample_studio else ('nullptr', 'nullptr'))])
     target.write_text('#include "' + source + '"\n#include "' +
-                      (ROOT / 'sdk/platform/common/extension/ExtensionRecord.hpp').as_posix() + '"\n' + extra + motion +
+                      (ROOT / 'sdk/platform/common/extension/ExtensionRecord.hpp').as_posix() + '"\n' + extra + motion + live + master + page +
                       f'{record}{prefix}_record __asm__("{prefix}_record");\n'
                       f'const opxy::platform::ExtensionRecord {prefix}_record = {{{fields}}};\n'
                       f'extern "C" const opxy::platform::ExtensionRecord* {prefix}_entry() __asm__("{prefix}_entry");\n'
                       f'const opxy::platform::ExtensionRecord* {prefix}_entry() {{ return &{prefix}_record; }}\n',
                       encoding='utf-8')
-    if extension.live_input:
-        namespace = 'opxy::extensions::' + extension.id
-        with target.open('a', encoding='utf-8') as out:
-            for callback, args, values in (('reset', '', ''), ('process', 'opxy::i32* stereo', 'stereo')):
-                entry = 'sdk_live_input_' + callback
-                out.write(f'extern "C" void {entry}({args}) __asm__("{entry}");\n'
-                          f'void {entry}({args}) {{ {namespace}::{callback}_input({values}); }}\n')
-            controls = f'&{namespace}::input_controls' if extension.live_input_controls else 'nullptr'
-            prepare = f'{namespace}::prepare_input(parameters);' if extension.live_input_controls else ''
-            out.write('#include <opxy/live_input.hpp>\n')
-            if extension.live_input_controls:
-                out.write(f'static_assert(opxy::live_input::valid_controls({namespace}::input_controls), '
-                          '"Live input controls exceed the choice or caption limits");\n')
-            out.write('extern "C" const opxy::live_input::Controls* sdk_live_input_controls() __asm__("sdk_live_input_controls");\n'
-                      'extern "C" void sdk_live_input_prepare(const opxy::live_input::Parameters&) __asm__("sdk_live_input_prepare");\n'
-                      f'const opxy::live_input::Controls* sdk_live_input_controls() {{ return {controls}; }}\n'
-                      f'void sdk_live_input_prepare(const opxy::live_input::Parameters& parameters) {{ {prepare} }}\n')
-    if extension.master_processor is not None:
-        legacy = 'master_filter' in document(extension.root/'extension.json')
-        symbol = 'sdk_extension_' + extension.id + '_processor'
-        with target.open('a', encoding='utf-8') as out:
-            out.write('#include <opxy/master_processor.hpp>\n')
-            out.write('extern "C" const opxy::master::Processor* ' + symbol + '() __asm__("' + symbol + '");\n'
-                      'extern "C" const opxy::master::Processor* ' + symbol + '() { return '
-                      '&opxy::extensions::' + extension.id + ('::filter' if legacy else '::processor') + '; }\n')
-            source, _ = generate_processor_panel(folder / ('panel_' + extension.id), extension)
-            out.write('#include "' + source.as_posix() + '"\n')
-    if extension.drumline_page is not None:
-        with target.open('a', encoding='utf-8') as out:
-            out.write(generate_drumline_page(extension))
-    if extension.sample_studio:
-        # The editor and player the SDK's library and master-bus sites call (SampleStudioHost.cpp,
-        # SampleStudioAudio.cpp); one sample_studio extension per build.
-        with target.open('a', encoding='utf-8') as out:
-            for part, kind in (('editor', 'Editor'), ('player', 'Player')):
-                symbol = 'sdk_sample_studio_' + part
-                out.write('extern "C" const opxy::studio::' + kind + '* ' + symbol + '() __asm__("' + symbol + '");\n'
-                          'extern "C" const opxy::studio::' + kind + '* ' + symbol + '() { return &opxy::extensions::' +
-                          extension.id + '::' + part + '; }\n')
     return target
 
 
@@ -754,54 +723,39 @@ def validate_master_artwork(path, definition=None):
     return data
 
 
-def generate_master_collection(folder, entries):
-    """Immutable registration accessors: omitted extension objects return nullptr."""
-    entries = [e for e in entries if e.master_processor is not None]
-    lines = ['#include "MasterProcessor.hpp"']
-    for e in entries:
-        symbol='sdk_extension_'+e.id
-        lines += ['extern "C" const opxy::master::Processor* '+symbol+'_processor() __asm__("'+symbol+'_processor");',
-                  'extern "C" const opxy::platform::master_processor::Display* '+symbol+'_panel() __asm__("'+symbol+'_panel");']
-    lines += ['namespace opxy { namespace platform { namespace master_processor {',
-              'Registration registration(u32 type) {', '    if(!type)return {};', '    u32 selected=0;']
-    from .definitions import control_positions
-    for e in entries:
-        definition=document(e.root/'definition.json');positions=control_positions(definition)
-        rows=[]
-        for i,p in enumerate(definition['parameters']):
-            steps=len(p['mapping']['labels']) if p['mapping']['kind']=='enum' else 0
-            rows.append('{"%s","%s",%d,%d,%d}' % (p['id'],p['label'],round(p['default']*0x7fffffff),positions[i],steps))
-        symbol='sdk_extension_'+e.id
-        lines += ['    if(const auto* p='+symbol+'_processor()) {',
-                  '        if(p->label && p->reset && p->prepare && p->process) {',
-                  '            u32 n=0;while(n<16 && p->label[n])++n;',
-                  '            if(n && n<16 && ++selected==type) {',
-                  '                static const Parameter parameters[] = {'+','.join(rows)+'};',
-                  '                return {"'+e.master_processor.get('state_id',e.id)+'",p,parameters,'+str(len(rows))+','+symbol+'_panel()};',
-                  '            }', '        }', '    }']
-    lines += ['    return {};','}', 'u32 processor_count() {', '    u32 n=0;',
-              '    while(n<max_processors && registration(n+1).processor)++n;', '    return n;', '}', '}}}', '']
-    target=folder/'master_filter_collection.cpp';target.write_text('\n'.join(lines),encoding='utf-8');return target
-
-
 def generate_processor_panel(folder, extension):
-    """One bounded GUI instance per included processor, using the shared display binding."""
+    """A master processor's page and its registration, for its extension's object: one bounded GUI instance per
+    processor, using the shared display binding."""
     from .adapters import generate_display
+    from .definitions import control_positions
     from .native import display_ids, header_ids
-    folder=Path(folder);folder.mkdir(exist_ok=True)
-    e=extension;definition=document(e.root/'definition.json')
-    generate_display(folder,definition=definition,kind='master',namespace='opxy::extensions::'+e.id,
-                     symbol_prefix='sdk_master_'+e.id, binding_namespace='master_binding_'+e.id)
-    ids=display_ids(e.id,definition['resources']['display'])
-    source='#include "display_binding.cpp"\n'
-    source+='#define OPXY_MASTER_PANEL_ID '+e.id+'\n#define OPXY_MASTER_BINDING master_binding_'+e.id+'\n'
-    source+='static const char* const master_display_ids[] = {'+','.join('"'+i+'"' for i in ids)+'};\n'
-    source+='static const char* const master_header_ids[] = {'+','.join('"'+i+'"' for i in header_ids(e.id))+'};\n'
-    source+='#define OPXY_MASTER_ASSET "'+Path(e.master_processor['artwork']).name+'"\n'
-    source+='#include "'+(ROOT/'sdk/platform/opxy-1.2.1/extension/MasterProcessorPanel.hpp').as_posix()+'"\n'
-    symbol='sdk_extension_'+e.id+'_panel'
-    source+='extern "C" const opxy::platform::master_processor::Display* '+symbol+'() __asm__("'+symbol+'");\n'
-    source+='extern "C" const opxy::platform::master_processor::Display* '+symbol+'() {\n'
-    source+='    using namespace opxy::platform::master_processor::panels::'+e.id+';\n'
-    source+='    static const opxy::platform::master_processor::Display display={frame,reset_project,parameter_reset};return &display;\n}\n'
-    target=folder/'panel.cpp';target.write_text(source,encoding='utf-8');return target,e.root
+    folder = Path(folder)
+    folder.mkdir(exist_ok=True)
+    e = extension
+    data = document(e.root / 'extension.json')
+    definition = document(e.root / 'definition.json')
+    generate_display(folder, definition=definition, kind='master', namespace='opxy::extensions::' + e.id,
+                     symbol_prefix='sdk_master_' + e.id, binding_namespace='master_binding_' + e.id)
+    strings = lambda ids: ', '.join(f'"{i}"' for i in ids)
+    rows = [f'{{"{p["id"]}", "{p["label"]}", {round(p["default"] * 0x7fffffff)}, {position}, '
+            f'{len(p["mapping"]["labels"]) if p["mapping"]["kind"] == "enum" else 0}}}'
+            for p, position in zip(definition['parameters'], control_positions(definition))]
+    processor = 'filter' if 'master_filter' in data else 'processor'
+    host = 'opxy::platform::master_processor'
+    target = folder / 'panel.cpp'
+    target.write_text(f'''#include "display_binding.cpp"
+#include "{(ROOT / 'sdk/platform/common/extension/ExtensionRecord.hpp').as_posix()}"
+#define OPXY_MASTER_PANEL_ID {e.id}
+#define OPXY_MASTER_BINDING master_binding_{e.id}
+#define OPXY_MASTER_ASSET "{Path(e.master_processor['artwork']).name}"
+static const char* const master_display_ids[] = {{{strings(display_ids(e.id, definition['resources']['display']))}}};
+static const char* const master_header_ids[] = {{{strings(header_ids(e.id))}}};
+static const {host}::Parameter master_parameters[] = {{{', '.join(rows)}}};
+const opxy::u32 master_parameter_count = {len(rows)};
+#include "{(ROOT / 'sdk/platform/opxy-1.2.1/extension/MasterProcessorPanel.hpp').as_posix()}"
+static const {host}::Display master_display = {{
+    {host}::panels::{e.id}::frame, {host}::panels::{e.id}::reset_project, {host}::panels::{e.id}::parameter_reset}};
+static const {host}::Registration master_registration = {{
+    "{e.master_processor.get('state_id', e.id)}", &opxy::extensions::{e.id}::{processor}, master_parameters, master_parameter_count, &master_display}};
+''', encoding='utf-8')
+    return target

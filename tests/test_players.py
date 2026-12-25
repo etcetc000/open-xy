@@ -2054,8 +2054,9 @@ class PlayerShiftButtons(unittest.TestCase):
         self.assertEqual(hook_symbol(patch, {'control_keys', 'extensions'}), KEY_HOOK)
         self.assertEqual(hook_symbol(patch, {'control_keys', 'extensions', 'player_buttons'}), 'sdk_buttons_key_queue')
         # Its next step: the extensions' router, or kit_absent (stock's dispatcher) without them.
-        self.assertEqual(native.service_fallbacks(services)['extensions'], {'sdk_extensions_key': 'kit_absent'})
-        self.assertNotIn('extensions', native.service_fallbacks(plain_services))
+        self.assertEqual(native.service_fallbacks(services)['extensions'],
+                         {'sdk_extensions_master': 'kit_absent', 'sdk_extensions_key': 'kit_absent'})
+        self.assertNotIn('sdk_extensions_key', native.service_fallbacks(plain_services)['extensions'])
         # The extensions still feed queued_control from that site.
         from tooling.extensions import check_profile
         check_profile(profile)

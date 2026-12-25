@@ -1404,15 +1404,6 @@ export async function openKit(kit) {
     check(primary.length === 1 && hasAccessor(primary[0]) && alternatives.length <= 1 &&
       (primary[0].requiresService ? alternatives.length === 1 && hasAccessor(alternatives[0]) :
         alternatives.length === 0), 'Missing extension accessor: ' + id);
-    const extension = extensions.find(e => e.id === id);
-    if (extension.live_input) {
-      check(['reset', 'process', 'controls', 'prepare'].every(callback => primary[0].symbols.some(s => s.section && s.binding === 1 &&
-        s.name === 'sdk_live_input_' + callback)), 'Missing live input accessors: ' + id);
-    }
-    if (processorOf(extension)) {
-      const has = suffix => primary[0].symbols.some(s => s.section && s.binding===1 && s.name==='sdk_extension_'+id+'_'+suffix);
-      check((has('processor') && has('panel')) || has('filter'), 'Missing master processor accessors: '+id);
-    }
   }
   if (kit.loader !== undefined) {
     const loader = kit.loader;
@@ -2350,7 +2341,8 @@ export const LOADER_BASE_USERS = ['loadable', 'trackControl', 'auxTrack', 'contr
   'audioTransport', 'trackStage',
   'drum', 'padMix', 'playedPad', 'kitControls', 'ampEnvelope', 'trackEnvelope', 'kitTonePitch',
   'sample',
-  'player', 'trackInstrument', 'lifecycle', 'projectState'];
+  'player', 'trackInstrument', 'lifecycle', 'projectState',
+  'motion', 'inputMonitor', 'live_input', 'master_filter', 'drumline_page', 'sampleStudio'];
 
 // Every selectable machine in a kit: compiled-in machines followed by loadable packages.
 export function allMachines(kit) {
@@ -2541,12 +2533,9 @@ function placeObjects(kit, objects, definitions, extensions, services, limit, se
   // ones'): only an unselected extension's accessors and a service's entry points fall back.
   const aliases = new Map();
   for (const e of kit.extensions ?? []) if (!extensions.has(e.id) && e.linked !== false) {
-    for(const suffix of ['entry', ...(processorOf(e) ? ['processor','panel','filter'].filter(suffix =>
-      kit.objects.some(o => o.extension===e.id && o.symbols.some(s => s.section && s.binding===1 && s.name==='sdk_extension_'+e.id+'_'+suffix))) : [])]) {
-      const symbol = 'sdk_extension_' + e.id + '_' + suffix;
-      check(!globals.has(symbol) && globals.has('kit_absent'), 'Invalid absent-extension accessor');
-      aliases.set(symbol, globals.get('kit_absent'));
-    }
+    const symbol = 'sdk_extension_' + e.id + '_entry';
+    check(!globals.has(symbol) && globals.has('kit_absent'), 'Invalid absent-extension accessor');
+    aliases.set(symbol, globals.get('kit_absent'));
   }
   // Any object may import a service's entry points (shared ones, and a machine's own: a drum kit reading its voice's
   // tone offset), which resolve to their fallbacks while the selection does not use the service, as the native

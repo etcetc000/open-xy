@@ -117,7 +117,8 @@ void selected(void*, u32 choice) {
 
 using namespace opxy;
 using namespace opxy::platform;
-/// @brief Prepare the monitor before its first GUI update.
+/// @brief Read the owner's saved choice before its first GUI update: at startup for a built-in one, else once
+///     the loader has activated it.
 void sdk_input_monitor_startup() {
     if (!stock_gui_role() || !extensions_monitor_available()) return;
     u32 choice = 0;

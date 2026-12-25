@@ -384,7 +384,8 @@ def _frame_delta(text):
 
 
 def audio_stack_bounds(disassembly, module, base, symbols, machines, native=None, rom=None):
-    """Worst-case stack bytes of each machine's audio entry; recursion fails the build.
+    """Worst-case stack bytes of each machine's audio entry, and of a loaded extension's audio callbacks; recursion
+    fails the build.
 
     Frames are the deepest SP excursion along each function (LINK counts its
     saved RETS/FP). Edges are direct calls and tail jumps; an indirect call may
@@ -467,6 +468,8 @@ def audio_stack_bounds(disassembly, module, base, symbols, machines, native=None
             handler_frame = max(handler_frame, frame)
     for m in machines:
         entries = audio_entries(m, symbols, word)
+        if not entries:
+            continue  # an extension without audio code
         require(all(entry in body for entry in entries), 'Audio entry of ' + m.id + ' is not a function start')
         bounds[m.id] = max(depth(entry) for entry in entries)
         if handler is not None and m.kind in ('synth', 'drum', 'sample'):

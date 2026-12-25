@@ -71,6 +71,7 @@ void extensions_motion();
 const char* extensions_monitor_owner();
 const extensions::InputMonitorText* extensions_monitor_text();
 bool extensions_monitor_available();
+const LiveInput* extensions_live_input();
 #endif
 bool extensions_modifier(u32 key);
 bool extensions_chord(u32 modifier, u32 key);

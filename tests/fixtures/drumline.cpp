@@ -6,7 +6,7 @@
 // (sdk_param_steps), scramble and the frame's refresh, note start's payload
 // builder and its publication (DrumLocks.cpp), project load's track check,
 // the dbox page's texts and the dbox render wrapper. The extension's part, its
-// page table (sdk_drumline_page_extension) and processor, is this fixture's:
+// page table (in sdk_extension_parts) and processor, is this fixture's:
 // MD KIT's shape (FILTER, SRR, FX I, FX II) as tooling/extensions.py lays it
 // out (test_drumline.py PAGE), with a processor that records its calls.
 #include <cmath>
@@ -18,6 +18,7 @@
 #include <opxy/audio.hpp>
 #include "Stock.hpp"
 #include "Drumline.hpp"
+#include "ExtensionRecord.hpp"
 #include "DrumLocks.hpp"
 #include "LockHandles.hpp"
 #include "SynthControls.hpp"
@@ -325,11 +326,10 @@ const DrumlinePage line_page = {kTag, &probe, line_parameters, 4};
 // The same page's first two parameters only: encoders 2 and 3 have none.
 const DrumlinePage short_page = {kTag, &probe, line_parameters, 2};
 #endif
-const DrumlinePage* shown_page = &line_page;
 }
 
-// The extension's object's accessor (tooling/extensions.py generate_drumline_page).
-const DrumlinePage* sdk_drumline_page_extension() { return shown_page; }
+// The active extensions' parts (ExtensionRuntime.cpp): none until its extension is active.
+ExtensionParts sdk_extension_parts;
 // The generated startup's (tooling/startup.py): the service while the build links it.
 const void* sdk_drumline_get() {
 #ifdef DRUMLINE_ON
@@ -652,14 +652,14 @@ void pages() {
         CHECK(fields(kLine, 53) == (kTag << 16 | 1u << 11));
     }
     // An encoder past the page's parameters: nothing, and not stock's either.
-    shown_page = &short_page;
+    sdk_extension_parts.page = &short_page;
     {
         const u32 kept = fields(kLine, 53), reps = republished, edits = stock_edits;
         sdk_drum_edit(53, 2, up, 0);
         sdk_drum_edit(53, 3, down, 0);
         CHECK(fields(kLine, 53) == kept && republished == reps && stock_edits == edits);
     }
-    shown_page = &line_page;
+    sdk_extension_parts.page = &line_page;
     // Each track keeps its own page.
     const u32 edits1 = stock_edits;
     selected = kOther;
@@ -777,11 +777,11 @@ void page_texts() {
     sdk_drumline_page(page);
     CHECK(values("L4", "S5", "33", "TRK"));
     // A page of two parameters: encoders 2 and 3 show blank titles and values.
-    shown_page = &short_page;
+    sdk_extension_parts.page = &short_page;
     stock_texts();
     sdk_drumline_page(page);
     CHECK(shows(4, "FILTER") && shows(5, "SRR") && shows(6, "") && shows(7, "") && values("L4", "S5", "", ""));
-    shown_page = &line_page;
+    sdk_extension_parts.page = &line_page;
     sdk_synth_press(1);                       // back to page 1
     // Another engine's page is left alone.
     selected = kKit;
@@ -851,13 +851,13 @@ void locks() {
     sdk_synth_turn(kProject, kLine, 3, turning(3));
     CHECK(step_locks::held_value(kLine, 53, drumline_pool_field(3), v) && v == drum_send_lock_of(drum_send_index_of_amount(2)));
     // Past a two-parameter page's parameters a turn does nothing, stock's lock neither.
-    shown_page = &short_page;
+    sdk_extension_parts.page = &short_page;
     {
         const u32 t = turns, s = held_sets;
         CHECK(sdk_synth_turn(kProject, kLine, 2, turning(1)) == 0 && sdk_synth_turn(kProject, kLine, 3, turning(-1)) == 0);
         CHECK(turns == t && held_sets == s);
     }
-    shown_page = &line_page;
+    sdk_extension_parts.page = &line_page;
     // Shift: stock's own lock of words 4..7, as before.
     shifted = true;
     sdk_synth_turn(kProject, kLine, 6, 0);
@@ -965,13 +965,38 @@ void render_wrapper() {
     CHECK(!std::memcmp(rendered, filtered, sizeof(rendered)) && plain(out, filtered) && processes == processes1);
     std::puts("render ok");
 }
-#else
-// Without the service the per-key editor and the dbox page are stock's, a
-// press switches nothing, publications are the builder's own and Drumline is
-// no step-lock handle client.
-void stock_behaviour() {
+// A voice that sounds when the page becomes active stays stock's to its end; its next hit is the page's.
+void a_page_that_starts_late() {
+    const i32 params[58] = {};
+    i32 out[block_frames];
+    unsigned char* voice = dbox_objects[2];   // index 6
+    std::memset(voice, 0, 0x230);
+    i32 region[8] = {0x12345600, 1, 2, 3, 4, 0x40000000, 0x00500000, 0x08000000};
+    carry(region, 16, 3, 7, 7);
+    sdk_extension_parts.page = nullptr;
+    const u32 starts0 = starts, processes0 = processes;
+    sdk_dbox_render(voice, out, region, params);
+    CHECK(plain(out, region) && !sdk_drum_send_dbox[6]);
+    sdk_extension_parts.page = &line_page;
+    sdk_dbox_render(voice, out, region, params);
+    CHECK(!std::memcmp(rendered, region, sizeof(rendered)) && plain(out, region) && !sdk_drum_send_dbox[6]);
+    CHECK(starts == starts0 && processes == processes0);
+    std::memset(voice + 0x30, 0, 4);
+    sdk_dbox_render(voice, out, region, params);
+    CHECK(starts == starts0 + 1 && plain(out, region, kProcessed) && sdk_drum_send_dbox[6] == old_pair(7, 7));
+}
+#endif
+// Without a page, linked or not, the per-key editor and the dbox page are stock's, a
+// press switches nothing and publications are the builder's own. What a pad holds for a
+// page stays. Only a build that can have a page keeps its steps' locks (`linked`).
+void stock_behaviour(bool linked) {
     selected = kLine;
     stock_pad(kLine);
+    fields(kLine, 53) = kTag << 16 | 0x7ff;
+    record(kLine, 53)[kDrumSendByte[0]] = 0x55;
+    unsigned char pad[0x80];
+    std::memcpy(pad, record(kLine, 53), sizeof(pad));
+    republished = 0;
     const u32 before = fields(kLine, 53);
     sdk_synth_press(2);
     for (u32 control = 0; control < 8; ++control) {
@@ -979,7 +1004,7 @@ void stock_behaviour() {
         sdk_drum_edit(53, control, up, 0);
         CHECK(stock_edits == edits + 1 && edited_control == control);
     }
-    CHECK(fields(kLine, 53) == before && !republished);
+    CHECK(fields(kLine, 53) == before && !republished && !std::memcmp(pad, record(kLine, 53), sizeof(pad)));
     neutral_live();
     note(kLine, 53);
     CHECK(!std::memcmp(published, built, sizeof(built)));
@@ -987,23 +1012,25 @@ void stock_behaviour() {
     stock_texts();
     sdk_drumline_page(page);
     CHECK(text_sets == 0 && icons[2][0x5c] == 1 && values("", "40", "64", "47"));
-    CHECK(!drumline_track(kLine) && !step_locks::handle_client(kLine) && step_locks::handle_client(kKit));
+    CHECK(!drumline_track(kLine) && step_locks::handle_client(kLine) == linked && step_locks::handle_client(kKit));
     std::puts("stock behaviour ok");
 }
-#endif
 }
 
 int main() {
     packing();
     filter_words_are_stocks();
 #ifdef DRUMLINE_ON
+    stock_behaviour(true);
+    sdk_extension_parts.page = &line_page;
     pages();
     publications_carry_the_choices();
     page_texts();
     locks();
     render_wrapper();
+    a_page_that_starts_late();
 #else
-    stock_behaviour();
+    stock_behaviour(false);
 #endif
     return 0;
 }

@@ -565,15 +565,16 @@ u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
     }
     w.put(listed ? "\n      },\n" : "},\n");
     w.put("      \"profile\": \"opxy-1.2.1\",\n      \"version\": 1\n    }");
-    if(master_processor::processor_count()) {
-        const auto controls=master_processor::current();
-        u32 count=0;const auto* parameters=master_processor::parameters(count,controls.type ? controls.type : 1);
+    master_processor::Saved master;
+    if (master_processor::save_state(master)) {
         w.put(",\n    \"open-xy.master-filter\": {\n      \"version\": 2,\n      \"processor\": \"");
-        w.put(controls.type ? master_processor::owner(controls.type) : "eq");
+        w.put(master.owner);
         w.put("\",\n      \"parameters\": {");
-        for(u32 i=0;i<count;++i) {
-            w.put(i ? ", " : "");w.put("\"");w.put(parameters[i].id);w.put("\": ");
-            w.number(static_cast<u32>(controls.values[i]));
+        for (u32 i = 0; i < master.count; ++i) {
+            w.put(i ? ", \"" : "\"");
+            w.put(master.values[i].id);
+            w.put("\": ");
+            w.number(static_cast<u32>(master.values[i].value));
         }
         w.put("}\n    }");
     }
@@ -1295,63 +1296,74 @@ bool parts_section(Parser& p, bool& ok, u32& bytes, u32& crc, bool& named) {
     return read;
 }
 
-/// Master settings carried by the companion file.
-master_processor::State master_state;
-/// Tracks whether master applies applies during project companion serialization.
+/// The master processor's choice in the companion file, and whether it has a valid one.
+master_processor::Saved master_saved;
+/// Whether master_saved holds a complete, valid choice from the project being read, to give the
+/// master processor.
 bool master_applies;
-/// Fixed storage for parsed master in project companion serialization.
-master_processor::State parsed_master[master_processor::max_processors+1];
-/// Tracks whether master values ok applies during project companion serialization.
-bool master_values_ok[master_processor::max_processors+1];
-/// @brief Handle master defaults during project companion serialization.
-void master_defaults() {
-    for(u32 i=0;i<=master_processor::max_processors;++i){parsed_master[i]=master_processor::defaults(i);master_values_ok[i]=true;}
-    master_state=master_processor::defaults();
+/// @brief Copy a name a companion may give a processor or parameter (tooling/definitions.py identifier), which a save
+///     writes back as it is.
+/// @param to Set to the name.
+/// @param from The parsed text.
+/// @return Whether it is one.
+bool saved_name(char (&to)[master_processor::Saved::name_bytes], const Text& from) {
+    if (!from.length || from.length >= sizeof to) return false;
+    for (u32 i = 0; i < from.length; ++i) {
+        const char c = from.bytes[i];
+        if (!((c >= 'a' && c <= 'z') || digit(c) || c == '_' || c == '-')) return false;
+        to[i] = c;
+    }
+    to[from.length] = 0;
+    return true;
 }
-/// @brief Process the master section within the current companion bounds.
+/// @brief Process the master section within the current companion bounds. Its processor may not be active, or not yet:
+///     the names are kept, and MasterFilterState.cpp adopt matches them.
 /// @param p Live parser used by project companion serialization.
 /// @param valid Success indicator propagated to the caller.
 /// @return Whether the section was parsed or safely skipped.
-bool master_section(Parser& p,bool& valid) {
-    master_applies=false;master_defaults();valid=false;
-    if(p.peek()!='{')return p.skip();
-    bool version_ok=false,sweep_ok=false,processor_ok=false,available=false,known_eq=false;
-    u32 version=0,sweep=512,type=0;
-    const bool read=p.object([&](const Text& key){
-        if(key.is("version"))return p.natural(version,version_ok);
-        if(key.is("sweep"))return p.natural(sweep,sweep_ok);
-        if(key.is("parameters")) {
-            master_defaults();
-            if(p.peek()!='{'){for(u32 i=0;i<=master_processor::max_processors;++i)master_values_ok[i]=false;return p.skip();}
-            return p.object([&](const Text& id){
-                // Keep bounded candidate values until processor identity is known;
-                // JSON field order must not select another processor's parameter map.
-                bool matched=false,ok=false;u32 value=0;
-                for(u32 t=0;t<=master_processor::processor_count();++t) {
-                    u32 count=0;const auto* params=master_processor::parameters(count,t ? t : 1);
-                    for(u32 i=0;i<count;++i)if(id.is(params[i].id)) {
-                        if(!matched){matched=true;if(!p.natural(value,ok))return false;}
-                        if(!ok || value>0x7fffffffu)master_values_ok[t]=false;
-                        else parsed_master[t].values[i]=static_cast<i32>(value);
-                    }
-                }
-                return matched ? true : p.skip();
+bool master_section(Parser& p, bool& valid) {
+    master_applies = valid = false;
+    if (p.peek() != '{') return p.skip();
+    bool version_ok = false, sweep_ok = false, processor_ok = false, values_ok = true;
+    u32 version = 0, sweep = 0;
+    master_saved.count = 0;
+    const bool read = p.object([&](const Text& key) {
+        if (key.is("version")) return p.natural(version, version_ok);
+        if (key.is("sweep")) return p.natural(sweep, sweep_ok);
+        if (key.is("parameters")) {
+            master_saved.count = 0;
+            values_ok = p.peek() == '{';
+            if (!values_ok) return p.skip();
+            return p.object([&](const Text& id) {
+                if (master_saved.count == opxy::parameter_slots) return p.skip();
+                auto& to = master_saved.values[master_saved.count];
+                if (!saved_name(to.id, id)) return p.skip();
+                u32 value = 0;
+                bool ok = false;
+                if (!p.natural(value, ok)) return false;
+                values_ok = values_ok && ok && value <= 0x7fffffffu;
+                to.value = static_cast<i32>(value);
+                ++master_saved.count;
+                return true;
             });
         }
-        if(!key.is("processor"))return p.skip();
-        processor_ok=false;available=false;known_eq=false;type=0;
-        if(p.peek()!='"')return p.skip();
-        Text id;if(!p.string(id))return false;
-        for(u32 i=1;i<=master_processor::processor_count();++i)if(id.is(master_processor::owner(i))){type=i;available=true;break;}
-        known_eq=id.is("eq");processor_ok=true;return true;
+        if (!key.is("processor")) return p.skip();
+        processor_ok = false;
+        if (p.peek() != '"') return p.skip();
+        Text id;
+        if (!p.string(id)) return false;
+        processor_ok = saved_name(master_saved.owner, id);
+        return true;
     });
-    valid=version_ok && version>=1;
-    master_applies=valid && processor_ok && ((version==1 && sweep_ok && sweep<=1023) || (version==2 && (!available || master_values_ok[type])));
-    if(master_applies) {
-        master_state=parsed_master[type];master_state.type=type;
-        if(!available && !known_eq)master_state=master_processor::defaults();
-        if(version==1 && (available || known_eq))master_state.values[0]=static_cast<i32>(sweep<<21);
+    valid = version_ok && version >= 1;
+    if (version == 1) {  // the one value it had, in 10 bits
+        static const char name[] = "sweep";
+        for (u32 i = 0; i < sizeof name; ++i) master_saved.values[0].id[i] = name[i];
+        master_saved.values[0].value = static_cast<i32>(sweep << 21);
+        master_saved.count = 1;
+        values_ok = sweep_ok && sweep <= 1023;
     }
+    master_applies = valid && version <= 2 && processor_ok && values_ok;
     return read;
 }
 
@@ -1516,7 +1528,7 @@ u32 part_bytes, /**< Stored size of the separately encoded section. */
 bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
     Parser p(file, kCompanionLimit);
     bool format = false, version = false, binding = false, sections = false, valid = false;
-    applies=false;master_applies=false;master_defaults();
+    applies=false;master_applies=false;
     locks_ok = false;
     players_ok = false;
     clear_maps();
@@ -1539,7 +1551,7 @@ bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
         if (!key.is("sections")) return p.skip();
         // Only the last sections object counts.
         applies = false;
-        master_applies=false;master_defaults();
+        master_applies=false;
         locks_ok = false;
         players_ok = false;
         players_listed = players_parted = false;
@@ -1573,7 +1585,7 @@ bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
                 if (!note_section(name, ok)) valid = false;
                 return true;
             }
-            if(name.is("open-xy.master-filter") && master_processor::processor_count()) {
+            if(name.is("open-xy.master-filter")) {
                 if(!master_section(p,ok))return false;
                 if(!note_section(name,ok))valid=false;
                 return true;
@@ -1679,7 +1691,7 @@ bool apply_companion(void* project, const char* path) {
         return false;
     sdk_companion_outcome = machines_apply ? 4 : 3;
     if(machines_apply)remap(static_cast<unsigned char*>(project));
-    if(master_applies)master_processor::loaded_state(static_cast<u32>(reinterpret_cast<opxy::platform::Address>(project)),master_state);
+    if(master_applies)master_processor::loaded_state(static_cast<u32>(reinterpret_cast<opxy::platform::Address>(project)),master_saved);
     // Its players in its part: they load only from the part this companion names (its size and
     // CRC-32, as written with it), binding the same project, read whole. Missing, another save's
     // or invalid: the players start fresh, as without a companion.

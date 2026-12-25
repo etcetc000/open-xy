@@ -271,7 +271,13 @@ u32 placeMachine(Slot& s, unsigned char* f, u32 size, const unsigned char* const
         return 13;
     }
     const u32 counted = head.image + head.bss;
-    if (!budgetTake(s, counted, counted)) {
+    // An extension's page is never the generic one, so stock keeps its artwork once it has shown.
+    u32 artwork = 0;
+    u32 texts;
+    if (s.pool == contract::Extensions && findArtwork(s, f, size, nullptr)) {
+        artwork = svgBytes(f + s.artAt, s.artBytes, texts);
+    }
+    if (!budgetTake(s, counted, counted + artwork)) {
         return kOverBudget;
     }
     if (const u32 reason =

@@ -101,10 +101,10 @@ def sdk_assembler_flags(defines):
 
 
 def master_shared(machines):
-    """Whether a collection has both Sample Studio and a master processor, whose master bus
-    entries the shared handler then runs (MasterBus.cpp)."""
+    """Whether a collection has both Sample Studio and a master processor, as a loader base does for
+    those in files: the shared handler then runs their master bus entries (MasterBus.cpp)."""
     found = extensions_of(machines)
-    return any(e.sample_studio for e in found) and any(e.master_processor is not None for e in found)
+    return is_loader_base(machines) or any(e.sample_studio for e in found) and any(e.master_processor is not None for e in found)
 
 
 def compile_unit_source(gcc, tools, source, obj, defines):
@@ -193,7 +193,9 @@ LOADER_BASE_USERS = ('loadable', 'trackControl', 'auxTrack', 'controlNotes', 'sy
                      'audioTransport', 'trackStage',
                      'drum', 'padMix', 'playedPad', 'kitControls', 'ampEnvelope', 'trackEnvelope', 'kitTonePitch',
                      'sample',
-                     'player', 'trackInstrument', 'lifecycle', 'projectState')
+                     'player', 'trackInstrument', 'lifecycle', 'projectState',
+                     'motion', 'inputMonitor', 'live_input', 'master_filter', 'drumline_page',
+                     'sampleStudio')
 
 
 def is_loader_base(machines):
@@ -404,7 +406,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'input_monitor_audio', 'input_monitor_hooks', 'input_monitor_ui', 'aux_menu', 'aux_menu_hooks',
              'track_control_hooks', 'track_control_project',
              'synth_pages', 'aux_tracks', 'aux_hooks', 'presets', 'folder_hooks',
-             'master_filter_state', 'master_filter_collection', 'master_filter_stock', 'master_filter_hooks', 'master_filter_panel',
+             'master_filter_state', 'master_filter_stock', 'master_filter_hooks', 'master_filter_panel',
              'players', 'player_hooks', 'keyboard_octaves', 'sample_overview', 'sample_overview_stock',
              'drum_machines', 'drum_values_stock', 'drum_synthesis_stock', 'drum_trigger', 'drum_hooks',
              'mixer', 'mixer_hooks', 'drum_send', 'drum_send_hooks', 'track_call', 'track_stage', 'drum_locks',
@@ -631,8 +633,6 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
                 extra = stage.paths(next(item for item in stage.items if item.name == chosen))
             return ('cxx', str(extensions.generate_extension(folder, extension)), includes() + [str(extension.root), *extra],
                     () if input_features else ('-DOPXY_PLAIN_EXTENSIONS',))
-        if step == 'master_filter_collection':
-            return cxx(extensions.generate_master_collection(folder, extensions_of(machines)))
         if step == 'extension_runtime':
             return extension_cxx('sdk/platform/common/extension/ExtensionRuntime.cpp')
         if step == 'extension_stock':
