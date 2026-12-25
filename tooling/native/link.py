@@ -6,13 +6,13 @@ from pathlib import Path
 from .. import full_memory, l2_loader, object_cache, records, rom_float, runtime
 from ..firmware import active_services
 from ..formats import require
-from ..loadable import eligible, loader_source
+from ..loadable import eligible, loader_source, xymod
 from ..memory import EXPANDED_SCRIPT, FULL, FULL_SCRIPT, STANDARD, linker_text, memory_of
 from ..pipeline import NO_WINDOW, ROOT, config, execute, read
 from .objects import memory_by_owner, memory_summary, module_bytes, normalize_object, selected_members
 from .services import (
-    absent_extension_symbols, absent_numbers, data_symbols, number_suffixes, selection_variants, service_fallbacks,
-    stock_imports, stock_symbols
+    STOCK_SYMBOL, absent_extension_symbols, absent_numbers, data_symbols, number_suffixes, selection_variants,
+    service_fallbacks, stock_imports, stock_symbols
 )
 from .settings import LINKER, extensions_of, subset
 from .units import base_plan, built_in, has_loader, master_shared
@@ -118,6 +118,8 @@ def link(directory, tools, profile, definitions, machines, selected, name='modul
         path = Path(directory) / unit
         if path.is_file():
             imports.update(stock_imports(unit, step, runtime.symbols(read(path))[1], extensions_of(chosen)))
+    if loadable_records:  # the export table binds the stock symbols a loaded machine imports
+        imports.update(name for name in xymod.EXPORT_SYMBOLS if STOCK_SYMBOL.fullmatch(name))
     definitions = {**definitions, **stock_symbols(imports, full_memory.place_for(profile))}
     # GNU ld synthesizes FILE symbols from object arguments; relative names keep
     # independent rebuilds byte-identical.

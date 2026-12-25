@@ -24,7 +24,9 @@ const u32 kExportCount = sizeof kExports / sizeof kExports[0];
 /// Bytes in a cache line, the least alignment of a part.
 /// @var kMaxFixups
 /// The most fix-ups one part may have.
-const u32 kSlots = OPXY_LOAD_SLOTS, kLine = 32, kMaxFixups = 16384;
+/// @var kMaxImports
+/// The most imports one part may have.
+const u32 kSlots = OPXY_LOAD_SLOTS, kLine = 32, kMaxFixups = 16384, kMaxImports = 128;
 // The heap the start's mods may take in all, on each processor (tooling/loadable/budgets.py
 // HEAP_BUDGET, GUI_BUDGET). Each mod counts, in slot order, its audio part's code, data and working
 // memory against the audio processor's (its manifest's memory.audio) and its page against the GUI

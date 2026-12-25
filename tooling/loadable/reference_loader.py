@@ -9,8 +9,8 @@ from .part_link import encode_call
 from .xymod import (
     ABI_MAJOR, ABI_MINOR, ALIGN, BASE_IMPORT, BASE_PART, BASE_REQUEST, CALL, CRITICAL, DEVICE, DISPLAY_STATE, ENTRIES,
     FILE_LIMIT, FIXUP, GUI_ENTRIES, HEADER, HIGH, IMPORT, KINDS, LINE, LOW, MAGIC, MANIFEST_LIMIT, MANIFEST_SCHEMA,
-    MAX_ALIGN, MAX_FIXUPS, MAX_REQUESTS, MAX_SECTIONS, OS, PART, REQUEST, REQUIRED, ROLE_AUDIO, ROLE_GUI, ROLE_REQUESTS,
-    Refused, SECTION, STANDARDS, WORD, offered
+    MAX_ALIGN, MAX_FIXUPS, MAX_IMPORTS, MAX_REQUESTS, MAX_SECTIONS, OS, PART, REQUEST, REQUIRED, ROLE_AUDIO, ROLE_GUI,
+    ROLE_REQUESTS, Refused, SECTION, STANDARDS, WORD, offered
 )
 
 # The runtime's side: the tags it reads and the majors it knows.
@@ -187,7 +187,7 @@ def place_part(part, at, limit, exports, blocks, entries_needed):
     fixups_at = imports_at + 4 * import_count
     if not power_of_two(align, LINE, MAX_ALIGN) or entry_table < PART.size or entry_table % 4 or entry_table > 256 or \
             not entries_needed <= entry_count <= 8 or not image_bytes or image_bytes >= 1 << 24 or bss >= 1 << 28 or \
-            fixup_count > MAX_FIXUPS or import_count > 64 or fixup_bytes < FIXUP.size or fixup_bytes % 4 or \
+            fixup_count > MAX_FIXUPS or import_count > MAX_IMPORTS or fixup_bytes < FIXUP.size or fixup_bytes % 4 or \
             fixup_bytes > 64 or fixups_at + fixup_bytes * fixup_count != len(part):
         raise Refused(13)
     entries = struct.unpack_from(f'<{entry_count}I', part, entry_table)

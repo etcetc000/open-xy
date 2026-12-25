@@ -95,7 +95,7 @@ EXTENSION = '.xymod'
 SLOTS = 144
 ID = re.compile(r'[a-z][a-z0-9_]{0,14}')
 LINE = 32  # cache line: every part starts on one
-MAX_FIXUPS = 16384
+MAX_FIXUPS, MAX_IMPORTS = 16384, 128  # a part's (LoadSlots.hpp kMaxFixups, kMaxImports)
 MAX_ALIGN = 4096
 DEFAULT_ROOT = '/yaffs2'  # the contract's files go in <root>/open-xy (tooling/contract.py)
 # Why a file was refused (the device logs the number; docs/loadable.md).

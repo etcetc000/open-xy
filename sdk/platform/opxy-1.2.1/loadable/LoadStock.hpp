@@ -178,6 +178,13 @@ int kitAbsent() __asm__(
 /// @param b The other.
 /// @return The product.
 unsigned long long sdkMuldi3(unsigned long long a, unsigned long long b) __asm__("sdk_muldi3");
+/// A parameter's value as its descriptor has it shown, for a part that asks.
+/// @param item The parameter's descriptor.
+/// @param value The value.
+/// @param text Receives the caption, 16 bytes with its NUL.
+/// @return False when the descriptor has no caption for it.
+bool sdkLoaderDescriptorCaption(const opxy::parameters::ParameterDescriptor& item, opxy::i32 value,
+                                char* text) __asm__("sdk_loader_descriptor_caption");
 }
 
 // The export ___muldi3 (a 64-bit product's low 64 bits, the compiler's call for a long long
@@ -203,6 +210,14 @@ unsigned long long sdkMuldi3(unsigned long long a, unsigned long long b)
 }
 
 // END sdk_muldi3
+// The export descriptorCaption: SynthControls.cpp's is compiled only for a built-in machine with
+// such captions.
+// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
+bool sdkLoaderDescriptorCaption(const opxy::parameters::ParameterDescriptor& item, opxy::i32 value,
+                                char* text)
+{
+    return opxy::parameters::caption(item, value, text, 16);
+}
 
 /// R0 = first byte, R1 = end: write back every data cache line of the range, then
 /// invalidate its instruction cache lines (32-byte lines), so fetches see the copy.

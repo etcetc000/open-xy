@@ -16,6 +16,7 @@ from tooling.loadable import (
     budgets, container, descriptors, eligible, loader_source, packing, part_link, reference_loader, verifier, xymod
 )
 import loadable_source
+from test_divide import blackfin_compiler
 
 EXPORTS = [0x8d000100 + 0x10 * k for k in range(len(xymod.EXPORT_NAMES))]
 # A voice record (DESC 1.4): 16-byte voices, 4-aligned, all zeroed, capacity 2, no shared state.
@@ -183,6 +184,48 @@ class File(unittest.TestCase):
         self.assertEqual(part_link.call_target(image, 0, 0x01000000), 0x01000000 + (1 << 24) - 2)
         self.assertFalse(part_link.encode_call(image, 0, 0x01000000, 0x01000000 + (1 << 24)))
         self.assertFalse(part_link.encode_call(bytearray(4), 0, 0, 2))
+
+
+@unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+class LinkedPart(unittest.TestCase):
+    """link_part on assembled parts: what it records of each symbol a part uses."""
+
+    @staticmethod
+    def link(source, address=part_link.SYNTHETIC_LINK_ADDRESS, **given):
+        """The part linked from `source`, whose entry is `_entry`, and it placed against other exports."""
+        bin_ = blackfin_compiler().parent
+        tools = {'ld': bin_ / 'bfin-elf-ld', 'as': bin_ / 'bfin-elf-as'}
+        execute = lambda args: subprocess.run([str(a) for a in args], check=True, capture_output=True, text=True, timeout=60)
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            (folder / 'part.s').write_text(source, encoding='utf-8')
+            execute([tools['as'], '-mcpu=bf707', '-o', folder / 'part.o', folder / 'part.s'])
+            symbols, _exports = part_link.write_exports_object(folder, tools, execute)
+            return part_link.link_part(folder, tools, execute, 'part', [folder / 'part.o'], symbols, address, 0x10000, ['_entry'],
+                                       **given)
+
+    def test_an_address_past_an_import_stays_that_import(self):
+        # Stock data 8 bytes apart: one's third word is not the other.
+        first, second = 'stock_84eb3dd4', 'stock_84eb3ddc'
+        part = self.link(f'''.text
+.global _entry
+_entry:
+    P0.L = {first} + 8;
+    P0.H = {first} + 8;
+    CALL _memset;
+    RTS;
+.data
+    .long {second}, {first} + 0x20
+''')
+        self.assertEqual([xymod.EXPORT_NAMES[i] for i in part['imports']], [first, '_memset', second])
+        self.assertEqual(sorted((base, xymod.EXPORT_NAMES[part['imports'][index]], addend)
+                                for _at, _kind, base, index, addend in part['fixups']),
+                         sorted([(xymod.BASE_IMPORT, first, 8)] * 2 + [(xymod.BASE_IMPORT, first, 0x20), (xymod.BASE_IMPORT, second, 0),
+                                                                       (xymod.BASE_IMPORT, '_memset', 0)]))
+        exports = list(EXPORTS)
+        exports[xymod.EXPORT_NAMES.index(first)], exports[xymod.EXPORT_NAMES.index(second)] = 0x91000000, 0x92000000
+        placed = reference_loader.place_part(container.encode_part(part), 0x8d110000, 0x8d200000, exports, [], 1)
+        self.assertEqual(struct.unpack_from('<2I', placed['image'], len(placed['image']) - 8), (0x92000000, 0x91000020))
 
 
 class L2Part(unittest.TestCase):
@@ -785,6 +828,7 @@ class Glue(unittest.TestCase):
         self.assertEqual((plain['control'], plain['shift']), (None, None))
 
     def test_service_needs_and_exports(self):
+        from tooling.pipeline import config
         conductor = machine(resources={'outputPeakQ31': 5, 'voiceBytes': 4,
                                        'trackControl': {'stateBytes': 4, 'stateAlignment': 4, 'unique': True, 'aux': [12]}})
         self.assertIn('service.control', packing.needs(conductor, dict(requests=[])))
@@ -798,6 +842,10 @@ class Glue(unittest.TestCase):
         bare = loader_source.export_symbols(())
         self.assertEqual(bare[xymod.EXPORT_NAMES.index('_sdk_control_display')], 'kit_absent')
         self.assertEqual(loader_source.export_symbols({'control'})[xymod.EXPORT_NAMES.index('_sdk_control_display')], '_sdk_control_display')
+        services = {name: service for name, service in xymod.EXPORTS['services'].items() if name != 'comment'}
+        self.assertEqual({name for name, symbol in zip(xymod.EXPORT_NAMES, bare) if symbol == 'kit_absent'}, set(services))
+        self.assertEqual(loader_source.export_symbols(set(services.values())), xymod.EXPORT_SYMBOLS)
+        self.assertLessEqual(set(services.values()), set(config()['services']))
 
     def test_qualification(self):
         self.assertIsNone(eligible.disqualified(machine(resources={'sharedBytes': 131332})))
@@ -1409,10 +1457,11 @@ class RuntimeMultiplyTests(unittest.TestCase):
             out = subprocess.run([str(program)], check=True, capture_output=True, text=True).stdout.split()
         self.assertEqual([int(x) for x in out], [a * b % 2 ** 64 for a, b in cases])
 
-    def test_the_export_table_binds_the_runtime_multiply(self):
-        self.assertEqual(xymod.EXPORT_SYMBOLS[xymod.EXPORT_NAMES.index('___muldi3')], 'sdk_muldi3')
-        self.assertTrue(all(symbol == name for name, symbol in zip(xymod.EXPORT_NAMES, xymod.EXPORT_SYMBOLS)
-                            if name != '___muldi3'))
+    def test_the_export_table_binds_the_runtimes_own_definitions(self):
+        own = {name: symbol for name, symbol in zip(xymod.EXPORT_NAMES, xymod.EXPORT_SYMBOLS) if symbol != name}
+        self.assertEqual(own, {'___muldi3': 'sdk_muldi3',
+                               '__ZN4opxy8platform17descriptorCaptionERKNS_10parameters19ParameterDescriptorElPc':
+                                   'sdk_loader_descriptor_caption'})
 
 
 CAPTION_HARNESS = r'''#include <cstdio>
@@ -1825,7 +1874,7 @@ static void giveLast(Slot&) {
 }
 static unsigned char* atAddress(u32 handle) { return heap_arena + (handle - 1); }
 
-static const void* kExports[16];
+static const void* kExports[512];
 static u32 kExportCount = 0;
 
 #include "l2Prepare.cpp"
@@ -1835,6 +1884,7 @@ int main(int argc, char** argv) {
     const u32 part_at = static_cast<u32>(std::strtoul(argv[2], nullptr, 0));
     const u32 part_image = static_cast<u32>(std::strtoul(argv[3], nullptr, 0));
     kExportCount = static_cast<u32>(argc - 4);
+    if (kExportCount > sizeof kExports / sizeof *kExports) return 4;
     for (u32 i = 0; i < kExportCount; ++i)
         kExports[i] = reinterpret_cast<const void*>(static_cast<Address>(std::strtoul(argv[4 + i], nullptr, 0)));
     FILE* f = std::fopen(argv[1], "rb");

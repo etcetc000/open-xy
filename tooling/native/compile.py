@@ -19,7 +19,7 @@ from ..adapters import (
 from ..contributors import validate_source_boundary
 from ..firmware import active_services
 from ..formats import elf32, require, sha
-from ..loadable import eligible, loader_source, xymod
+from ..loadable import eligible, loader_source, part_link, xymod
 from ..machines import tree
 from .. import hook_points, local_platform
 from ..memory import EXPANDED, FULL, memory_of
@@ -540,12 +540,11 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     symbols, summaries, loading = elf32(read(directory / 'module.elf'))[1], {}, {}
     if has_loader(linked):
         exports = [symbols[name]['value'] for name in loader_source.export_symbols(linked_services)]
-        address, summaries = link_loaded(directory, tools, linked, parts, exports,
-                                         symbols['__extensions_module_end']['value'])
+        summaries = link_loaded(directory, tools, linked, parts)
         _pools, taken = loader_source.base_numbers(linked, rules=profile['identities'])
         loading = dict(folder=loader_source.folder_of(loadable_root),
                        **({'base': True} if is_loader_base(linked) else {}),
-                       **({'link_address': address} if summaries else {}),
+                       **({'link_address': part_link.SYNTHETIC_LINK_ADDRESS} if summaries else {}),
                        **({'preload': True} if loadable_preload else {}),
                        abi=[xymod.ABI_MAJOR, xymod.ABI_MINOR],
                        l2=l2_loader.SERVICE in linked_services,

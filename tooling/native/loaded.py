@@ -18,6 +18,7 @@ from .objects import (
     audio_stack_bounds, check_native_object, native_entries, no_truncated_relocations, normalize_object, object_memory,
     runtime_objects
 )
+from .services import stock_imports
 from .settings import Collection, collection_inputs, extensions_of
 from .units import plan
 
@@ -75,6 +76,7 @@ def synth_parts(directory, gcc, tools, units, m, compiled):
             to = name if part == 'audio' else f'{folder}/{name.removeprefix(m.id + "/").replace("/", "_")}'
             obj = directory / to
             obj.parent.mkdir(parents=True, exist_ok=True)
+            stock_imports(name, steps[name], runtime.symbols(compiled[name])[1])
             module = steps[name].startswith('module:')
             obj.write_bytes(normalize_object(compiled[name]) if module else
                             finish_machine_object(compiled[name], m, steps[name], seen))
@@ -128,16 +130,16 @@ def l2_part(directory, tools, m, objects):
     return l2
 
 
-def link_synth(directory, tools, m, parts, address, exports, **given):
-    """The loaded synth's file from its parts (synth_parts), linked at `address` against the base's `exports`
-    (packing.link_body, which `given` reaches): its bytes and summary, its audio entry's stack bound included (calls
-    into the base's routines are leaves)."""
+def link_synth(directory, tools, m, parts, exports_elf, exports, metadata=None):
+    """The loaded synth's file from its parts (synth_parts), linked against part_link.write_exports_object's `exports`,
+    so it holds nothing of a base: its bytes and summary, its audio entry's stack bound included (calls into the
+    base's routines are leaves)."""
     from . import execute
-    directory = Path(directory)
+    directory, address = Path(directory), part_link.SYNTHETIC_LINK_ADDRESS
     room = {part: part_link.room((read(directory / o) for o in objects), object_memory) for part, objects in parts.items()}
     data, image, summary = packing.link_body(directory, tools, execute, m, parts['audio'], address, room['audio'], exports,
-                                             parts['GUI'], room['GUI'], l2_part(directory, tools, m, parts['audio']),
-                                             **given)
+                                             exports_elf, parts['GUI'], room['GUI'],
+                                             l2_part(directory, tools, m, parts['audio']), metadata=metadata)
     elf = directory / f'{m.id}.loadable.{address:x}.elf'
     symbols = elf32(read(elf))[1]
     summary['audio_stack_bytes'] = audio_stack_bounds(execute([tools['objdump'], '-h', '-dr', elf]), image, address,
@@ -145,15 +147,16 @@ def link_synth(directory, tools, m, parts, address, exports, **given):
     return data, summary
 
 
-def link_loaded(directory, tools, machines, parts, exports, module_end):
+def link_loaded(directory, tools, machines, parts):
     """Every loaded synth of a build, in slot order: {its ID: its summary}, its file and the contract's two files
-    written into `directory`. Each part is linked at the module's end (and DELTA above it, for its fix-ups): any
-    address would do, since the device places each in its own heap block."""
+    written into `directory`."""
+    from . import execute
     directory = Path(directory)
-    address = -(-module_end // xymod.LINE) * xymod.LINE
     summaries, numbers = {}, {}
+    if any(eligible.loaded(m) for m in machines):
+        exports_elf, exports = part_link.write_exports_object(directory, tools, execute)
     for m in sorted((m for m in machines if eligible.loaded(m)), key=eligible.loaded):
-        _data, summary = link_synth(directory, tools, m, parts[m.id], address, exports)
+        _data, summary = link_synth(directory, tools, m, parts[m.id], exports_elf, exports)
         # state.json holds the layout's numbers for it (seeded, never renumbered: tooling/contract.py).
         summary.update(engine=m.identity['engine'], page=m.identity['page'])
         numbers[m.id] = summary['engine'], summary['page']
@@ -162,7 +165,7 @@ def link_loaded(directory, tools, machines, parts, exports, module_end):
         # The contract's files a build ships (sdk.py device push merges them with the device's).
         (directory / contract.SETTINGS).write_bytes(contract.merge_settings(None, numbers))
         (directory / contract.STATE).write_bytes(contract.seed(None, numbers))
-    return address, summaries
+    return summaries
 
 
 def benchmark_placement(symbols, linked, summaries, preload):
@@ -270,7 +273,6 @@ def package_synths(out, toolchain, compiler, machines, *, catalog_entries=None, 
     with tempfile.TemporaryDirectory(prefix='opxy-xymod-') as temporary:
         scratch = Path(temporary).resolve()
         exports_elf, exports = part_link.write_exports_object(scratch, tools, execute)
-        address = part_link.SYNTHETIC_LINK_ADDRESS
 
         def build_one(m):
             work = scratch / m.id
@@ -284,10 +286,10 @@ def package_synths(out, toolchain, compiler, machines, *, catalog_entries=None, 
                 licence=packing.machine_licence(m),
                 description=m.description,
             )
-            data, _summary = link_synth(work, tools, m, synth_parts(work, gcc, tools, units, m, compiled), address, exports,
-                                        symbols_elf=exports_elf, metadata=metadata)
+            data, _summary = link_synth(work, tools, m, synth_parts(work, gcc, tools, units, m, compiled), exports_elf, exports,
+                                        metadata=metadata)
             data = packing.with_content(data, synth_content(m, profile))
-            verified = verifier.verify_package(data, m.id, exports=exports, address=address)
+            verified = verifier.verify_package(data, m.id, exports=exports, address=part_link.SYNTHETIC_LINK_ADDRESS)
             (output / (m.id + xymod.EXTENSION)).write_bytes(data)
             with lock:
                 results[m.id] = package_record(m, data, verified, entry)
@@ -305,5 +307,5 @@ def package_synths(out, toolchain, compiler, machines, *, catalog_entries=None, 
         packages=[results[pid] for pid in sorted(results, key=lambda name: name.encode('ascii'))],
     )
     save_json(output / 'index.json', index)
-    verifier.verify_package_index(output, exports=exports, address=address)
+    verifier.verify_package_index(output, exports=exports, address=part_link.SYNTHETIC_LINK_ADDRESS)
     return index
