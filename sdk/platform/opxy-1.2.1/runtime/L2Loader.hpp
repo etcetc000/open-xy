@@ -292,6 +292,16 @@ inline u32 find(const Table& t, u32 number, u32 cls) {
         if (t.blob[i]->number == number && t.blob[i]->cls == cls) return i;
     return kNone;
 }
+/// @brief The blob whose copy in the arena holds an address, one that is leaving included.
+/// @param s Current loader state.
+/// @param t The table it works on.
+/// @param pc The address.
+/// @return Its record, or null.
+inline const Blob* owner(const State& s, const Table& t, u32 pc) {
+    for (u32 i = 0; i < t.count && i < kMaxBlobs; ++i)
+        if (s.at[i] && pc - s.at[i] < t.blob[i]->bytes) return t.blob[i];
+    return nullptr;
+}
 
 // Whether a request for the machine a slot already selects would change nothing: it has no blob, its blob is in
 // the arena (and not leaving), or it missed since the last change (a job would miss again). A selected blob that is
