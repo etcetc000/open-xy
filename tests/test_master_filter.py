@@ -250,7 +250,7 @@ class MasterFilter(unittest.TestCase):
             for name in ('MasterProcessorPanel.hpp','RetainedDrawing.hpp','ScreenHeader.hpp','Screen.hpp'):
                 text=host_source(name)
                 if name=='Screen.hpp':
-                    text=text.replace('static_assert(sizeof(Base) == 76 && __builtin_offsetof(Base, values) == 24, "Stock 1.2.1 screen object");','')
+                    pass
                 (folder/name).write_text(text)
             for index,fixture in enumerate((first,second)):
                 name=('first','second')[index]
