@@ -8,9 +8,9 @@ from .descriptors import DESC_HEAD, desc_valid, display_of, power_of_two, render
 from .part_link import encode_call
 from .xymod import (
     ABI_MAJOR, ABI_MINOR, ALIGN, BASE_IMPORT, BASE_NUMBER, BASE_PART, BASE_REQUEST, CALL, CRITICAL, DEVICE,
-    DISPLAY_STATE, ENTRIES, FILE_LIMIT, FIXUP, GUI_ENTRIES, HEADER, HIGH, IMPORT, KINDS, LINE, LOW, MAGIC,
-    MANIFEST_LIMIT, MANIFEST_SCHEMA, MAX_ALIGN, MAX_FIXUPS, MAX_IMPORTS, MAX_REQUESTS, MAX_SECTIONS, OS, PART, REQUEST,
-    REQUIRED, ROLE_AUDIO, ROLE_GUI, ROLE_REQUESTS, Refused, SECTION, STANDARDS, SYNTH, WORD, offered
+    DISPLAY_STATE, ENTRIES, FILE_LIMIT, FIXUP, GUI_ENTRIES, HEADER, HIGH, IMPORT, LINE, LOW, MAGIC, MANIFEST_LIMIT,
+    MANIFEST_SCHEMA, MAX_ALIGN, MAX_FIXUPS, MAX_IMPORTS, MAX_REQUESTS, MAX_SECTIONS, OS, PART, REQUEST, REQUIRED,
+    ROLE_AUDIO, ROLE_GUI, ROLE_REQUESTS, Refused, SECTION, STANDARDS, SYNTH, WORD, head_kinds, offered
 )
 
 # The runtime's side: the tags it reads and the majors it knows.
@@ -33,7 +33,7 @@ def manifest_reason(text, line_id, services=None, code=0):
         return 5, ''
     if m.get('id') != line_id:
         return 11, ''
-    if not isinstance(m.get('kind'), str) or m['kind'] not in KINDS or KINDS[m['kind']].code != code:
+    if not isinstance(m.get('kind'), str) or head_kinds().get(code) != m['kind']:
         return 10, ''
     if m.get('device') != DEVICE:
         return 8, ''
@@ -141,7 +141,7 @@ def place(data, at, end, exports, line_id):
 
 
 def place_machine(data, at, end, exports, line_id, numbers):
-    """The reference loader for any kind but a synth, on either role: the machine's part (MACH)
+    """The reference loader for a whole machine, on either role: the machine's part (MACH)
     placed at the first address from `at`, with the `numbers` the device gave it (its number,
     its page); its entry is its MachineRecord. As place, without blocks."""
     f = checked(data, at, end, line_id, copy_room=False)

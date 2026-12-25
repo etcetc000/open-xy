@@ -359,10 +359,16 @@ class GuiPart(unittest.TestCase):
                 self.assertEqual(placed['display'], 'part')
                 self.assertEqual(placed['renderer'][1], descriptors.renderer_bytes(display) + descriptors.frame_bytes(display))
 
-    def test_build_refuses_an_authored_display_option_it_cannot_draw(self):
-        unsupported = dict(DISPLAY, affine=1, openPaths=1)
-        with self.assertRaisesRegex(ValueError, 'sift: loadable display does not support openPaths'):
-            eligible.check_machines([machine(resources={'display': unsupported})])
+    def test_a_synth_uses_parts_unless_they_cannot_hold_what_it_declares(self):
+        display = dict(DISPLAY, affine=1)
+        for resources, whole in (({}, False), ({'display': display}, False), ({'trackControl': True}, False),
+                                 ({'display': dict(display, openPaths=1)}, True),  # an option the base does not draw
+                                 ({'display': dict(display, audioTransport=1)}, True), ({'trackStage': 48}, True)):
+            with self.subTest(resources=resources):
+                m = machine(resources=resources)
+                m.loadable = 1
+                eligible.check_machines([m])
+                self.assertEqual((eligible.whole(m), eligible.in_parts(m)), (whole, not whole))
 
     def test_fallbacks(self):
         def why(data, end=0x8d200000):
@@ -857,7 +863,9 @@ class Glue(unittest.TestCase):
     def test_qualification(self):
         self.assertIsNone(eligible.disqualified(machine(resources={'sharedBytes': 131332})))
         self.assertIsNone(eligible.disqualified(machine(resources={'trackControl': True})))  # the GUI part runs it
-        self.assertIsNotNone(eligible.disqualified(machine(resources={'trackStage': True})))
+        hidden = machine()
+        hidden.definition['hidePages'] = [1]
+        self.assertIn('hidden pages', eligible.disqualified(hidden))
 
 
 BODY = r"""

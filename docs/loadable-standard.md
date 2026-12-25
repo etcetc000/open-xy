@@ -133,15 +133,15 @@ package and carry the checksum at the same offset across format versions.
 | 18 | `u16` | Flags (`1` indicates a GUI part) |
 | 20 | `u32` | Manifest offset |
 | 24 | `u32` | Manifest size |
-| 28 | `u32` | Kind, as the manifest names it: `0` synth, `1` drum, `2` sample engine, `3` effect, `4` player |
+| 28 | `u32` | Kind, as the manifest names it: `0` synth, `1` drum, `2` sample engine, `3` effect, `4` player, `16` a whole synth |
 
 The header is followed by a 16-byte row per section. Each row gives the
 four-character tag, offset, size and a version-and-flags word. Bits 0–7 give
 the minor version and bits 8–15 the major. Bit 16 marks a required section,
 bit 17 an audio section and bit 18 a GUI section. A reader refuses an unknown
 required tag or required major version and skips unknown optional sections.
-A synth's mandatory sections are `DESC`, `REQS` and `AUDP`; any other kind's is
-`MACH` ([a machine's part](loadable.md#a-machines-part)). `GUIP`, `L2PL`, `SUMS`, `CONT` and
+A synth's mandatory sections are `DESC`, `REQS` and `AUDP`; any other kind's, and a whole
+synth's, is `MACH` ([a machine's part](loadable.md#a-machines-part)). `GUIP`, `L2PL`, `SUMS`, `CONT` and
 `SRCD` are optional. `L2PL` 1.1 encodes veneers targeting base exports by export
 ordinal so the runtime patches them to the running base's export table (falling
 back to RAM if an ordinal is out of range or the record is malformed). The GUI

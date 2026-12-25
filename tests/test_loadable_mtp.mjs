@@ -30,6 +30,17 @@ test('readXymod parses format-4 packages, extracts CONT, derives catalog entry, 
     type: 'Additive', default_params: [1, 2, 3, 4, 5, 6, 7, 8],
   });
 
+  // A whole synth's file has one part in place of a synth's own, and is listed alike.
+  const whole = await makeXymod({id: 'troupe', name: 'Troupe', whole: true, defaultParams: [1, 2, 3, 4, 5, 6, 7, 8]});
+  const parsedWhole = await Core.readXymod(whole.bytes);
+  assert.deepEqual([parsedWhole.isAux, parsedWhole.display, parsedWhole.control], [false, null, null]);
+  assert.deepEqual(JSON.parse(parsedWhole.catalogEntry.trim().replace(/^,/, '')), {
+    type: 'Troupe', default_params: [1, 2, 3, 4, 5, 6, 7, 8],
+  });
+  const bare = await makeXymod({id: 'troupe', whole: true, content: {'display/troupe.svg': utf8.encode('<svg/>')},
+    manifestOverrides: {default_params: [8, 7, 6, 5, 4, 3, 2, 1]}});
+  assert.match((await Core.readXymod(bare.bytes)).catalogEntry, /\[8, 7, 6, 5, 4, 3, 2, 1\]/);
+
   // Aux-track synth produces no op1_factory.json entry and allows long aux preset names.
   const aux = await makeXymod({
     id: 'conductor', name: 'Conductor', control: {auxMask: 1 << 11},

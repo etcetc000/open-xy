@@ -36,7 +36,7 @@ AUDIO_VTABLES = {'effect': ('_{}_fx_vtable', (0x10,)), 'player': ('_{}_player_vt
                  'drum': ('_{}_vtable', (12,))}
 DEFAULT_VTABLE = ('_{}_vtable', (8,))
 # The loaded synths' shared methods (LoadedVoices.hpp Methods, LoadFile.hpp sdk_loaded_vtables): a row of 16 words
-# per slot (loadable.SLOTS, 144), every row's render word (+8) naming the base's one pool render path, served as one
+# per slot (xymod.SLOTS, 144), every row's render word (+8) naming the base's one pool render path, served as one
 # blob (l2_loader.POOL).
 POOL_VTABLES = ('sdk_loaded_vtables', tuple(64 * k + 8 for k in range(144)))
 AUDIO_VTABLES['pool'] = POOL_VTABLES
@@ -76,13 +76,14 @@ ENDS = ('rts', 'rti', 'jump', 'jump.l', 'jump.s', 'jump.x', 'raise')
 
 
 
-# A loaded synth's audio part holds no method table: the base's voice pool calls
+# The audio part of a loaded synth in parts holds no method table: the base's voice pool calls
 # its callback table (loaded_voice.cpp.in), whose render word (+12) stock's every block reaches.
 LOADED_VTABLE = ('{}_audio', (12,))
 
 
-def audio_vtable(kind, loaded=False):
-    return LOADED_VTABLE if loaded and kind == 'synth' else AUDIO_VTABLES.get(kind, DEFAULT_VTABLE)
+def audio_vtable(m):
+    from .loadable.eligible import in_parts
+    return LOADED_VTABLE if in_parts(m) else AUDIO_VTABLES.get(m.kind, DEFAULT_VTABLE)
 
 
 # ---------------------------------------------------------------------------------------------- the objects
@@ -510,7 +511,7 @@ def entries(program, machines):
     location ((unit, name), {slot offset: target name})."""
     found, where = {}, {}
     for m in machines:
-        name, slots = audio_vtable(m.kind, bool(getattr(m, 'loadable', False)))
+        name, slots = audio_vtable(m)
         name = name.format(m.prefix)
         units = [u for u in program.units.values() if name in u.blocks]
         if len(units) != 1:
