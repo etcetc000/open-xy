@@ -229,9 +229,17 @@ bool needsVeneer(const unsigned char* x)
 {
     return x[4] == 4 && x[5] == 1;
 }
-/// One fix-up record applied to a part placed at `start` (its image at `place`, `image`
-/// bytes, then `bss`), with its import table (ordinals, 4 bytes each, already checked) and
-/// its blocks; `veneer`: where the next veneer goes. 0, or the reason (14, 15).
+// One fix-up record applied to a part placed at `start` (its image at `place`, `image`
+// bytes, then `bss`), with its import table (ordinals, 4 bytes each, already checked) and
+// its blocks; `given`: the slot's number and page, which a machine's part is linked without;
+// `veneer`: where the next veneer goes. 0, or the reason (14, 15).
+
+// BEGIN fix
+/// How many values the loader gives a part: the slot's number and its page.
+const u32 kGiven = 2;
+/// Apply one fix-up record to a placed part. Its value is an address in the part, an import, a
+/// block or a given value, plus an addend. It goes in as a 32-bit word, a low half, a high half or
+/// a call's distance.
 /// @param x The fix-up record, at least 12 bytes.
 /// @param place The part's image in memory.
 /// @param start The image's address.
@@ -242,11 +250,12 @@ bool needsVeneer(const unsigned char* x)
 /// @param blockAt The blocks' addresses.
 /// @param blockBytes The blocks' bytes.
 /// @param blocks How many blocks there are.
+/// @param given The slot's number and page.
 /// @param veneer The address for the next veneer, moved on when one is written.
 /// @return 0, 14 for a malformed record, or 15 for a call out of reach.
 u32 fix(const unsigned char* x, unsigned char* place, u32 start, u32 image, u32 bss,
         const unsigned char* importTable, u32 imports, const u32* blockAt, const u32* blockBytes,
-        u32 blocks, u32& veneer)
+        u32 blocks, const u32* given, u32& veneer)
 {
     const u32 offset = get32(x);
     const u32 kind = x[4];
@@ -267,6 +276,8 @@ u32 fix(const unsigned char* x, unsigned char* place, u32 start, u32 image, u32 
             addend;
     } else if (base == 2 && index < blocks && addend <= blockBytes[index]) {
         v = blockAt[index] + addend;
+    } else if (base == 3 && index < kGiven) {
+        v = given[index] + addend;
     } else {
         return 14;
     }
@@ -303,6 +314,8 @@ u32 fix(const unsigned char* x, unsigned char* place, u32 start, u32 image, u32 
     }
     return 0;
 }
+
+// END fix
 
 // One part (AUDP or GUIP) from the file's copy into a heap block of slot s, aligned as it
 // and its blocks ask, its blocks after it; fix-ups applied, caches synced. 0, or the reason
@@ -361,11 +374,12 @@ u32 placePart(const unsigned char* part, u32 partBytes, Slot& s, const u32* bloc
     unsigned char* place = atAddress(start);
     copy(place, part + h.imagesAt, h.image);
     clear(start + h.image, start + next); // bss and blocks start zeroed
+    const u32 given[kGiven] = {s.number, s.page};
     u32 veneer = start + veneers;
     for (u32 k = 0; k < h.fixups; ++k) {
         if (const u32 reason = fix(part + h.fixupsAt + static_cast<Address>(h.fixupBytes * k),
                                    place, start, h.image, h.bss, part + h.importsAt, h.imports,
-                                   o.blockAt, blockBytes, blocks, veneer)) {
+                                   o.blockAt, blockBytes, blocks, given, veneer)) {
             return reason;
         }
     }

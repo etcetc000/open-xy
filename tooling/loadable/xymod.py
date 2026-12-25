@@ -67,7 +67,11 @@ REQUEST = struct.Struct('<BBHIII')  # role purpose 0 bytes alignment 0
 REQUIRED = (b'DESC', b'REQS', b'AUDP')
 MAX_SECTIONS, MAX_REQUESTS, ROLE_REQUESTS = 32, 8, 4  # requests in all, and a role's
 WORD, LOW, HIGH, CALL = 1, 2, 3, 4  # fix-up kinds
-BASE_PART, BASE_IMPORT, BASE_REQUEST = 0, 1, 2
+BASE_PART, BASE_IMPORT, BASE_REQUEST, BASE_NUMBER = 0, 1, 2, 3
+# What a BASE_NUMBER fix-up's index names: the number the device gave the mod, or its page. The value is an
+# absolute symbol's (<prefix>_fx_id), which every part is linked with at one of these stand-in addresses.
+GIVEN_NUMBER, GIVEN_PAGE = 0, 1
+SYNTHETIC_NUMBERS = (0x8d0f0010, 0x8d0f0020)
 ROLE_AUDIO, ROLE_GUI = 1, 2
 VOICES, SHARED, DISPLAY_STATE, CONTROL_STATE = 1, 2, 3, 4  # request purposes
 HAS_GUI_PART = 1  # header flag
