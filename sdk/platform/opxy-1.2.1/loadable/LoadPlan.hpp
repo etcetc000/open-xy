@@ -171,9 +171,12 @@ StartupState startup_state;
 /// @var startup_attempts
 /// The unfinished starts the marker counts, this one included.
 /// @var startup_agreed_at
-/// When the audio role first worked through a wanted set, or the GUI role had drawn, in
-/// sdk_voice_ticks.
+/// When the audio role first worked through a wanted set, or the GUI role had drawn and had its
+/// answer, in sdk_voice_ticks.
 u32 startup_attempts, startup_agreed_at;
+/// This start's marker is gone, but it hasn't run for long enough to end a row of crashes (the
+/// audio role).
+bool crash_row_open;
 /// Whether it has, from when the time counts after which the marker is cleared.
 bool startup_agreed;
 
@@ -189,10 +192,21 @@ bool writeAttempts(u32 attempts)
     return out.ok && writeWhole(audio_role ? kStarting : kStartingGui, json, out.used);
 }
 /// The start has run for a while (startupComplete): clear its marker, or, held without mods, let
-/// the next start try them again. A start that ran mods also ends a row of crashes no mod is blamed
-/// for (the audio role).
+/// the next start try them again. One that ran mods for longer (kCrashRowTicks) also ends a row of
+/// crashes no mod is blamed for (the audio role), in a second call.
 void settleStartup()
 {
+    if (crash_row_open) {
+        crash_row_open = false;
+        bool active = false;
+        for (u32 k = 0; k < slot_count; ++k) {
+            active |= !slots[k].reason && slots[k].taken;
+        }
+        if (active) {
+            endCrashRow();
+        }
+        return;
+    }
     const bool ran = startup_state == StartupPending;
     if (ran) {
         const bool cleared = fileUnlink(audio_role ? kStarting : kStartingGui);
@@ -204,13 +218,7 @@ void settleStartup()
         startup_attempts = written ? contract::kMaxStartupAttempts - 1 : startup_attempts;
     }
     emit(put(put(0, "startup marker: "), kStartupStates[startup_state]));
-    bool active = false;
-    for (u32 k = 0; k < slot_count; ++k) {
-        active |= !slots[k].reason && slots[k].taken;
-    }
-    if (ran && audio_role && active) {
-        endCrashRow();
-    }
+    crash_row_open = ran && audio_role;
 }
 /// Whether this start has a marker that a finished start will clear.
 /// @return True until then.
@@ -219,12 +227,15 @@ bool startupPending()
     return startup_state == StartupPending;
 }
 /// Whether settleStartup is due.
-/// @return True once this start, which has a marker to settle, has run long enough.
+/// @return True once this start, which has a marker or a row of crashes to settle, has run long
+/// enough.
 bool startupSettles()
 {
-    return (startup_state == StartupPending || startup_state == StartupHeld ||
-            startup_state == StartupDamaged) &&
-           contract::startupComplete(startup_agreed, startup_agreed_at, sdk_voice_ticks());
+    const bool marked = startup_state == StartupPending || startup_state == StartupHeld ||
+                        startup_state == StartupDamaged;
+    return (marked || crash_row_open) &&
+           contract::startupComplete(startup_agreed, startup_agreed_at, sdk_voice_ticks(),
+                                     marked ? contract::kStartupTicks : contract::kCrashRowTicks);
 }
 /// Write the startup marker when this start loads a mod. If it can't be written, no mod loads.
 /// @param prior The unfinished starts the marker had counted.
