@@ -1660,7 +1660,7 @@ nonzero count also has stock put back, after the buses (`8d518d36`, from
 block (`8d518ec4`).
 
 With a track stage, the record at `8d510bea` enters `sdk_track_call`
-(`track_call.s`). After loader agreement, a single word tells it which work
+(`track_call.s`). After each of the loader's wanted sets, a single word tells it which work
 can be skipped. With neither a mixer client nor a stage it jumps directly to
 the voice loop. Otherwise it saves RETS and R5–R7, reserves the loop's 12-byte
 argument area and calls the loop with the original R0–R2. A mixer client

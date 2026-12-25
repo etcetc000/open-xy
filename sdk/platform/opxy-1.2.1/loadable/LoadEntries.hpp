@@ -21,6 +21,7 @@
 #include "LoadStandIns.hpp"
 #include "LoadStatus.hpp"
 #include "LoadStock.hpp"
+#include "LoadWanted.hpp"
 
 namespace {
 /// The GUI processor has drawn its first frame, which is logged once (noteFirstFrame).
@@ -175,15 +176,14 @@ int sdkLoaderOwned(u32 page)
     }
     return 0;
 }
-/// 1 when a slot has this engine number and no machine active there: not agreed yet, missing, off
-/// or refused. What a project keeps for it is still its machine's (startup.cpp.in
-/// sdk_engine_waiting).
+/// 1 when a slot has this engine number and no machine active there: resting, missing, off or
+/// refused. What a project keeps for it is still its machine's (startup.cpp.in sdk_engine_waiting).
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 int sdkLoaderWaiting(u32 engine)
 {
     for (u32 k = 0; k < slot_count; ++k) {
         if (slots[k].pool == contract::Engines && slots[k].number == engine) {
-            return slots[k].reason || !(audio_role ? decided : answered);
+            return !slots[k].active;
         }
     }
     return 0;
@@ -279,10 +279,9 @@ void sdkLoaderFrame()
     save(false);
 }
 
-/// Stock's board receiver, default case (8d5b18c4): the loader's message (kBoardMessage),
-/// its chunks taken the first time (contract::take) and each whole message counted; every
-/// other type goes to stock's handler (8d5aeb58) unchanged. The audio role takes the GUI
-/// role's results; the GUI role, the audio role's answer.
+/// Stock's board receiver, default case (8d5b18c4): the loader's message (kBoardMessage); every
+/// other type goes to stock's handler (8d5aeb58) unchanged. The audio role takes the GUI role's
+/// results, the first whole ones, and its sets; the GUI role, the audio role's answers.
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 u32 sdkLoaderBoard(void* board, const unsigned char* message)
 {
@@ -291,20 +290,21 @@ u32 sdkLoaderBoard(void* board, const unsigned char* message)
     }
     const u32 size = message[3];
     const unsigned char* m = message + 4;
-    if (size && (m[0] == kResults || m[0] == kAnswer)) {
-        const u32 per = m[0] == kResults ? kResultBytes : 1;
-        if (contract::take(assembly, m, size, received, per, kSlots, !heard)) {
+    if (size && m[0] == kResults) {
+        if (!results_heard && contract::take(assembly, m, size, received, kResultBytes, kSlots)) {
             opxy::platform::barrier();
-            heard = heard + 1;
+            results_heard = true;
         }
+    } else if (size && m[0] == (audio_role ? kWant : kAnswer)) {
+        newest.take(m, size);
     }
     return 0;
 }
 
 // Where each active slot's code runs (sdkL2Where: kWhere), checked every kWatchTicks (about
-// 170 ms) once agreed; a value seen twice in a row that differs from the last logged one is
-// logged by a job (l2Job: "l2 t=<ticks> slot <k> <id> runs=<where>"), so the audio log says
-// when a loaded synth runs from L2 and when from RAM, and why.
+// 170 ms) once it has worked on a set; a value seen twice in a row that differs from the last
+// logged one is logged by a job (l2Job: "l2 t=<ticks> slot <k> <id> runs=<where>"), so the audio
+// log says when a loaded synth runs from L2 and when from RAM, and why.
 /// Names in the status file for where a machine's code runs, by sdkL2Where's result.
 const char* const kWhere[] = {"ram-no-l2-loader", "ram-no-blob", "l2", "ram", "ram-l2-full"};
 /// Voice ticks between two looks at where the blobs are (l2Watch), about a sixth of a second.
@@ -369,9 +369,9 @@ static void startupCompleteJob(void*)
 }
 
 /// The audio role's background tick (sdk_loader_tick_hook): once its machines are prepared,
-/// a job to decide (agreeJob) when the GUI role's results came or kAudioWait passed without
-/// them, and again to answer any results message after that. Once answered, the startup
-/// marker can be cleared and the L2 watch delivers changes. Disk I/O stays in worker jobs.
+/// a job (wantJob) when the GUI role's results came or kAudioWait passed without them, and
+/// for every set after that. Between those, the startup marker can be cleared and the L2
+/// watch delivers changes. Disk I/O stays in worker jobs.
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 void sdkLoaderTick()
 {
@@ -385,8 +385,8 @@ void sdkLoaderTick()
     if (!prepared || job_posted) {
         return;
     }
-    void (*job)(void*) = &agreeJob;
-    if (decided && heard == handled) {
+    void (*job)(void*) = &wantJob;
+    if (compared && newest.heard == handled) {
         const u32 now = sdk_voice_ticks();
         if (startup_state == StartupPending &&
             contract::startupComplete(startup_agreed, startup_agreed_at, now)) {
@@ -397,7 +397,7 @@ void sdkLoaderTick()
             }
             job = &l2Job;
         }
-    } else if (!decided && !heard && sdk_voice_ticks() - prepared_at < kAudioWait) {
+    } else if (!compared && !results_heard && sdk_voice_ticks() - prepared_at < kAudioWait) {
         return;
     }
     job_posted = true;

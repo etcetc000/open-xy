@@ -125,7 +125,7 @@ void guiSlot(u32 k)
             descs[k] = atAddress(o.at);
         }
         desc_bytes[k] = o.end - o.at;
-        if (!s.made && !o.display) { // the part page once both roles agree (followAudio); the
+        if (!s.made && !o.display) { // the part page once the slot is active (showPart); the
                                      // generic page until then
             Display& v = displays[k];
             kept[k] = o.record;
@@ -229,13 +229,13 @@ void guiLoadAll()
         sdk_screen_show = showPage;
         emit(put(put(put(0, "gui heap prepared=", heapUsed()), " ms="), gui_ticks * 328 / 1000));
     }
+    for (u32 k = 0; k < slot_count; ++k) {
+        wants.want(k, !slots[k].reason);
+    }
     sendResults(); // with no plan too: then the audio role keeps nothing
 }
 
-// The audio role's answer (or, without one, kGuiWait after the results), at the start of a
-// GUI frame, before any page draws: each slot it says is active is activated here: its part
-// page, if it has one, replaces the generic page; every other slot gives back its blocks
-// (nothing calls its part, and its descriptor is no longer read) and its page says why. The
+// The part page of an active slot, if it has one, replaces the generic page. The
 // page object is built anew where it is, so stock's page slot keeps pointing at it: destroyed,
 // constructed with ID 0 (with an ID, stock's constructor asserts on the occupied slot) and
 // given its page back, its identity (screens[k]) following.
@@ -278,8 +278,11 @@ bool showMachine(u32 k)
 /// What stock's popup says of the extensions that did not load, having no page to say it on: the
 /// one, or how many.
 char extension_note[32];
-/// Shows a notice on the screen for two seconds, naming the extensions that did not load.
-void noteExtensions()
+// Out of line: inlined into the frame call, the toolchain's GCC 8 can run out of address registers
+// (spill_failure).
+/// Shows that note for two seconds, when an extension was refused. Called once, at the first
+/// answer.
+__attribute__((noinline)) void noteExtensions()
 {
     contract::ExtensionNote note{extension_note, 0, 0};
     for (u32 k = 0; k < slot_count; ++k) {
@@ -294,4 +297,45 @@ void noteExtensions()
                                                                       0x40000000u);
     }
 }
+/// A slot starts to run on the GUI role: how its page shows, or null.
+/// @param k The slot.
+/// @return The log's words for how a machine or an extension shows; null for a synth in parts.
+const char* activateGui(u32 k)
+{
+    Slot& s = slots[k];
+    const char* shown = nullptr;
+    s.active = true;
+    if (kPreload) {
+        loaded::bySlot[k] = s.machine;
+    }
+    // Preloading, the benchmark's loads take its blob into L2 on this role too (L2Loader.cpp
+    // sdkL2Add).
+    if (kPreload && s.l2) {
+        addL2(s);
+    }
+    if (kept[k]) {
+        showPart(k);
+    }
+    if (s.made) {
+        activateMachine(s);
+        shown = !s.made->register_screen ? " active display=stock"
+                : showMachine(k)         ? " active display=part"
+                                         : " active display=failed";
+    }
+    if (s.extension) {
+        sdkExtensionsActivate(s.number);
+        s.running = true;
+        heapHold(s.countedGui - s.counted); // its artwork's
+        if (s.extension->sites) {
+            switchSites();
+        }
+        shown = " active";
+    }
+    return shown;
+}
+// The audio role's newest answer (or, without any, kGuiWait after the results), at the start of a
+// GUI frame, before any page draws: a slot it says is active is activated here too; one that either
+// role refused gives back its blocks (nothing calls its part, and its descriptor is no longer read)
+// and its page says why. One that is here already stays as it is. Then a set that changed, or has
+// no answer yet, is sent.
 } // namespace

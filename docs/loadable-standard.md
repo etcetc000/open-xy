@@ -4,7 +4,7 @@ A base with the startup loader reads machine packages from its device files. Ope
 owns the file formats. Managers write the installed packages and enabled settings
 while the OS is stopped. The loader prepares each enabled machine on both processors
 before activating it and keeps it in memory until restart. See the
-[loader implementation](loadable.md) for startup, placement and agreement.
+[loader implementation](loadable.md) for startup, placement and what the processors tell each other.
 
 ## Device files
 
@@ -12,7 +12,7 @@ before activating it and keeps it in memory until restart. See the
 | --- | --- |
 | `modules/<id>.xymod` | A manager or the user installs a package. |
 | `settings.json` | A manager or the user selects modules and stores options. |
-| `next-start.json` | A manager or the user requests one start with modules off. The loader consumes it after agreement. |
+| `next-start.json` | A manager or the user requests one start with modules off. The loader consumes it once the processors have compared their results. |
 | `state.json` | The audio processor holds each mod's number and page and crash skips. A manager can seed numbers while the OS is stopped. |
 | `state.damaged.json` | The loader keeps a damaged state file here when it can move it aside. |
 | `crash.json` | The loader records a retained crash on its next start. |
@@ -97,7 +97,9 @@ reset only. Device qualification of the crash capture and restart path is pendin
 
 Each `open-xy.status` record reports the processor, contract and package versions,
 provided imports and capabilities, how the input files read, whether modules are
-off for this start, the result of agreement, and each module's state and reason.
+off for this start, whether the processors compared their results, and each module's state and reason. The states are
+`loaded`, `accelerated` (loaded, and its code can run from L2), `resting` (in place but not
+wanted now, which is no error), `off`, `skipped` and `refused`.
 It also gives each processor's heap budget (`heap_budget` for the audio processor, `gui_budget` for the GUI
 processor; both depend on the base's memory layout, [budgets](loadable.md#heap-budgets)), the bytes counted against them (`budget_used`, `gui_used`)
 and each module's `counted` and `counted_gui` bytes: the audio memory and the page its manifest
@@ -113,7 +115,7 @@ A module can load in RAM when L2 placement is unavailable. See the
 **Unfinished starts.** The audio processor writes an `open-xy.starting` version-1
 record before preparing a start that would load modules. Its `attempts` counts
 consecutive marked starts. The marker is cleared by the background worker after
-processor agreement and about 30 seconds of audio-side progress. A one-shot
+the first [wanted set](loadable.md#wanted-set) and about 30 seconds of audio-side progress. A one-shot
 start with modules off leaves the count as-is. After two marked starts without
 completion, the audio processor refuses module activation. An unreadable marker
 or a failed marker write also leaves modules off. The audio status reports the

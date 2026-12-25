@@ -40,7 +40,8 @@ u32 sdkLoaderSeqstat() __asm__("sdk_loader_seqstat"); // and its cause (bits 0-5
 /// Notes which slots a project uses, for the log. GUI.
 /// @param project The project, read into the inactive buffer.
 void sdkLoaderProject(void* project) __asm__("sdk_loader_project");
-/// Writes the log and takes the audio processor's answer. Called once a GUI frame.
+/// Writes the log, takes the audio processor's answers and sends it what is wanted. Called once a
+/// GUI frame.
 void sdkLoaderFrame() __asm__("sdk_loader_frame");
 /// Startup's calls to the loader. The synth-init event starts it on the audio processor, the
 /// screen-init event on the GUI processor.

@@ -164,8 +164,10 @@ struct Slot {
     bool registered;
     /// A whole machine's rows are in the shared tables; set by showRows, cleared by hideRows.
     bool rows; // its rows are in the shared tables (showRows)
+    /// In use on this processor: its factory gives its own objects, and its page shows it.
+    bool active; // in use on this processor, whatever its kind (activate, activateGui)
     /// A whole machine or an extension is activated, so its own code may be called.
-    bool running;
+    bool running; // the same, for a whole machine or an extension's part alone
     /// Its number is from the effects' pool.
     bool effect; // its number is an effect's: stock calls its factory with a send's storage
     /// @var Slot::taken
@@ -264,9 +266,9 @@ template <class F> F function(const void* entry)
 
 /// @var prepared
 /// Audio: the start has read and registered every slot (loadAll).
-/// @var decided
-/// Whether the audio role has compared the results and activated its slots.
-bool prepared, decided;
+/// @var compared
+/// Audio: the GUI processor's results were compared with this one's (compare).
+bool prepared, compared;
 /// A job of the loader waits for stock's worker or runs on it: set when posted, cleared by the job.
 volatile bool job_posted;
 /// When this role had prepared its slots, in voice ticks.

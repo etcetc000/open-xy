@@ -199,7 +199,8 @@ struct Machine {
     pool::Pool<Voices> pool{};
 };
 
-/// Only agreed slots publish their pools. Handles retain their slot until restart.
+/// A slot publishes its pool when it first starts, until its memory goes. Handles retain their slot
+/// until restart.
 extern Machine* bySlot[];
 
 /// @param self A handle, as stock passes it to a method.

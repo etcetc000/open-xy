@@ -2,6 +2,9 @@
 
 ## 2.0 beta
 
+- Recover from a message lost between the processors at startup: a loaded file
+  that went silent or lost its page for the session now starts a second later.
+
 - Leave the pads of a kit that is off or refused as they are when its knobs are turned, and read them as a kit's
   while a project opens, so their step locks stay.
 

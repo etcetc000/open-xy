@@ -769,7 +769,8 @@ void addControl(u32 k, const Placed& o)
     m.input_notes = (flags & 4) != 0;
     putControl(k, m);
 }
-/// Turns off a slot's control row, whose callbacks are in the part about to go.
+/// A slot whose part is about to go: the project holds what its controller kept, and its row stays
+/// without it.
 /// @param k The slot.
 void stopControl(u32 k)
 {

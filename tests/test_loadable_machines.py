@@ -663,8 +663,8 @@ typedef void* (*Factory)(u32, u32);
 typedef int (*Render)(void*, opxy::i32*, const opxy::i32*);
 namespace opxy { const u32 block_frames = 64; }
 namespace opxy { namespace platform { struct { const void* pointer() const { return nullptr; } } kVoiceDefaultMethod; } }
-namespace loaded { struct Machine {}; Machine* bySlot[2]; void* factory(Machine&, u32) { return nullptr; } }
-struct Slot { bool running, effect, kit; Factory ownFactory; };
+namespace loaded { struct Machine {}; Machine* bySlot[2]; void* factory(Machine& m, u32) { return &m; } }
+struct Slot { bool active, effect, kit; Factory ownFactory; };
 Slot slots[2] = {{}, {false, false, true, nullptr}};
 void* waitingEffect(u32, u32 storage) { return reinterpret_cast<void*>(static_cast<__UINTPTR_TYPE__>(storage)); }
 const u32 slot_count = 2;
@@ -685,10 +685,18 @@ int main() {
     }
     slots[0].effect = true;  // it is asked with a send's storage
     std::printf("%d\n", factoryOf(0, 480, 0) == waitingEffect(0, 480));
-    slots[1].running = true;
+    slots[1].active = true;
     slots[1].ownFactory = &own;
     const bool given = factoryOf(1, 5, 3) == asked;
     std::printf("%d %u %u\n", given, asked[0], asked[1]);
+    // A synth that rests: a new note gets the silent object, while those that sound still find their machine.
+    static loaded::Machine pool;
+    slots[0] = {}, loaded::bySlot[0] = &pool;
+    void* const quiet = factoryOf(0, 5, 3);
+    slots[0].active = true;
+    void* const sounds = factoryOf(0, 5, 3);
+    slots[0].active = false;
+    std::printf("%d %d\n", quiet != &pool && factoryOf(0, 5, 3) == quiet, sounds == &pool);
 }
 '''
 
@@ -1005,10 +1013,10 @@ class RuntimeMachines(unittest.TestCase):
             'then free 2: -1 -1 -1 1 0', 'none 1: -1 -1 -1 -1 0'])
         self.assertEqual(run(), '1 1 1\n')
 
-    def test_a_kit_slot_is_silent_to_both_renderers_then_gives_the_parts_voices(self):
+    def test_a_slot_that_rests_is_silent_to_both_renderers_and_an_active_one_gives_the_parts_voices(self):
         # The part's factory gets the note's track too: kits and sample engines keep it.
         run = self.program('silent voices', VOICES_HARNESS)
-        self.assertEqual(run().splitlines(), ['0 0 7 0', '0 0 7 1', '1', '1 5 3'])
+        self.assertEqual(run().splitlines(), ['0 0 7 0', '0 0 7 1', '1', '1 5 3', '1 1'])
 
     def test_entries_join_the_list_they_belong_to(self):
         run = self.program('catalog splice', SPLICE_HARNESS)

@@ -88,7 +88,7 @@ u32 sdk_drum_kit_count = 0;
 const DrumSendKit* sdk_drum_send_kits = nullptr;
 /// Valid SDK drum send kit entries in the adjacent storage.
 u32 sdk_drum_send_kit_count = 0;
-/// Until loader agreement, or in a static build, leave all linked mixer users enabled.
+/// Until the loader's first wanted set, or in a static build, leave all linked mixer users enabled.
 u32 sdk_mixer_bypass = 0;
 /// Reference to SDK track stages used by binding machine IDs to firmware layout slots.
 const track_stage::Stage* sdk_track_stages = nullptr;

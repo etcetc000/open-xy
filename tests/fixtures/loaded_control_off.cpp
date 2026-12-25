@@ -8,6 +8,8 @@
 #include <cstring>
 #include <MachineRecord.hpp>
 #include "host_heap.hpp"
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include <LoadWanted.hpp>
 #include <TrackControlProject.cpp>
 
 typedef opxy::u32 u32;
@@ -33,11 +35,14 @@ opxy::platform::Address opxy::platform::host_stock_address(Address address) {
 
 // The loader's side, in a namespace of its own: both sides have a `kept`.
 namespace loader {
-namespace contract { const u32 kConflict = 29; }
+namespace contract {
+using namespace opxy::platform::contract;
+const u32 kConflict = 29;
+}
 const u32 kSlots = 2, kControlBytes = 52;
 #define OPXY_LOAD_EACH(f) {&f<0>, &f<1>}
 struct Extension { u32 sites; };
-struct Slot { u32 number, page, reason, l2; const char* id; void* machine; u32 taken, l2Entry; const opxy::platform::MachineRecord* made; void* own; const Extension* extension; const char* need; bool running; u32 counted, countedGui; };
+struct Slot { u32 number, page, reason, l2; const char* id; void* machine; u32 taken, l2Entry; const opxy::platform::MachineRecord* made; void* own; const Extension* extension; const char* need; bool active, running; u32 counted, countedGui; };
 struct Gui { Address entries[8]; };
 struct Placed { u32 display; Gui gui; Address controlState; u32 controlBytes; };
 struct Display { const void* record; };
@@ -81,29 +86,25 @@ template <u32 K> u32 part_save(void*, unsigned char* data, u32) {
 template <u32 K> void part_load(void*, const unsigned char*, u32) { called(K); }
 
 // What followAudio uses besides.
-const bool kPreload = false;
 const u32 kDisagree = 23, kGuiWait = 20;
 const char* const kMessages[32] = {};
-struct { u32 got; } assembly;
-unsigned char received[kSlots];
-u32 heard, sent_at, now;
+contract::Newest<kSlots> newest;
+contract::Wanted<kSlots> wants;
+u32 handled, sent_at, now;
 bool sent, answered;
 u32 sdk_voice_ticks() { return now; }
-u32 addL2(Slot&) { return 0; }
 template <class T> u32 put(u32 at, T) { return at; }
 template <class T, class V> u32 put(u32 at, T, V) { return at; }
 void emit(u32) {}
-void showPart(u32) {}
-void activateMachine(Slot&) {}  // for the other kinds
-void giveSavedStates() {}      // for players
-void sdkExtensionsActivate(u32) {}
+const char* activateGui(u32 k) { slot_state[k].active = true; return nullptr; }
+void sendWants() {}
+void giveSavedStates() {}  // for players
 void sdkExtensionsRelease(u32) {}
 void noteExtensions() {}
 void sdk_input_monitor_startup() {}
 void sdk_master_loaded() {}
 void heapHold(u32) {}
 void switchSites() {}
-bool showMachine(u32) { return true; }
 u32 heapUsed() { return 0; }
 void writeStatus() {}
 void save(bool) {}
@@ -186,15 +187,18 @@ int main(int argc, char** argv) {
     forget_kept();  // the project open meanwhile
     if (!std::strcmp(argv[1], "again")) return again();
     sent = true;
+    for (u32 k = 0; k < kSlots; ++k) wants.want(k, true);
+    wants.due(0);
     if (!std::strcmp(argv[1], "refused")) {
-        received[0] = 17;
-        assembly.got = kSlots;
-        heard = 1;
+        unsigned char m[contract::kBoardBytes];
+        const unsigned char states[kSlots] = {17, contract::kActive};
+        if (!newest.take(m, contract::numbered(m, 2, states, kSlots, wants.number))) return 9;
     } else {
         now = kGuiWait;
     }
+    const bool silent = !newest.heard;
     followAudio();
-    if (!answered) return 3;
+    if (!answered || slots[1].active != !silent || wants.wanted[1] != !silent) return 3;
     sdk_control_kept_write(stdout);
     // A new project gives each machine nothing back, and holds nothing.
     forget_kept();

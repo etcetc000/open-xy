@@ -3,6 +3,7 @@ the contract's files, glue."""
 import json
 import os
 from pathlib import Path
+import re
 import struct
 import subprocess
 import tempfile
@@ -684,13 +685,21 @@ class Glue(unittest.TestCase):
         self.assertIn('noteCatalog(k, id, admitted);', text)
         self.assertIn('noteFirstFrame();', text)
 
-    def test_activated_only_where_both_roles_agree(self):
-        # Contract section 6: each role prepares, the GUI role sends its results, the audio role
-        # activates only what both prepared alike, frees the rest and answers, and the GUI role
-        # follows the answer. Until then a slot's factory is the silent one and its page generic.
+    def test_activated_only_when_wanted_and_the_same_on_both(self):
+        # Each role prepares and the GUI role sends its results and what it wants. The audio role frees
+        # what the two prepared differently, activates what is wanted and answers, and the GUI role follows
+        # the answer. Until then a slot's factory is the silent one and its page generic.
         with tempfile.TemporaryDirectory() as folder:
             text = loadable_source.unit(loader_source.generate(folder, [machine('sift')], '/yaffs2'))
             forced = loadable_source.unit(loader_source.generate(folder, [machine('sift')], '/yaffs2', disagree='sift'))
+            lost = loadable_source.unit(loader_source.generate(folder, drop='answer'))
+            with self.assertRaises(ValueError):
+                loader_source.generate(folder, drop='other')
+        self.assertIn('const u32 kDrop = 0;', text)
+        types = dict(re.findall(r'(kResults|kAnswer|kWant) = (\d)', text))
+        self.assertEqual({'results': types['kResults'], 'answer': types['kAnswer'], 'want': types['kWant']},
+                         {name: str(number) for name, number in loader_source.DROPS.items()})
+        self.assertIn(f"const u32 kDrop = {types['kAnswer']};", lost)
         body = lambda head: text[text.index(head):][:text[text.index(head):].index('\n}\n')]
         self.assertIn('const char kForceDisagree[] = "";', text)
         self.assertIn('const char kForceDisagree[] = "sift";', forced)
@@ -699,16 +708,16 @@ class Glue(unittest.TestCase):
         self.assertIn('prepared = true;', body('void loadAll() {'))
         gui_load = body('void guiLoadAll() {')
         self.assertLess(gui_load.index('guiSlot(k);'), gui_load.index('sendResults();'))
-        self.assertIn('v.record = nullptr;', body('void guiSlot(u32 k) {'))  # the generic page until agreed
-        # Agreed: both prepared it (reason 0) with the same engine, page and file CRC.
+        self.assertIn('v.record = nullptr;', body('void guiSlot(u32 k) {'))  # the generic page until active
+        # The same: both prepared it (reason 0) with the same engine, page and file CRC.
         verdict = body('u32 verdict(u32 k, u32 count) {')
         self.assertIn('!g[0] && g[1] == (s.number & 255) && g[2] == (s.page & 255) && get32(g + 3) == s.crc', verdict)
-        decide = body('void decide(bool timedOut) {')
-        self.assertIn('loaded::bySlot[k] = s.machine;', decide)
-        self.assertIn('giveBack(s); // logs each block (emit): before this slot\'s line\n            s.reason = v;', decide)
-        # The audio role decides in bg_worker, never in the receiver or the audio task.
+        compare = body('void compare(bool timedOut) {')
+        self.assertNotIn('activate', compare)
+        self.assertIn('giveBack(s); // logs each block (emit): before this slot\'s line\n            s.reason = v;', compare)
+        # The audio role works in bg_worker, never in the receiver or the audio task.
         tick = body('void sdkLoaderTick() {')
-        self.assertIn('void (*job)(void*) = &agreeJob;', tick)
+        self.assertIn('void (*job)(void*) = &wantJob;', tick)
         self.assertIn('(OPXY_STOCK(8d4dd728))(nullptr, 0, job, 0);', tick)
         self.assertIn('kAudioWait', tick)
         receiver = body('u32 sdkLoaderBoard(void* board, const unsigned char* message) {')
@@ -716,7 +725,7 @@ class Glue(unittest.TestCase):
         self.assertNotIn('give_back', receiver)
         self.assertIn('kAudioWait = 15 * 3049, kGuiWait = 20 * 3049', text)  # the GUI waits longer
         follow = body('void followAudio() {')
-        self.assertIn('if (kept[k]) showPart(k);', follow)
+        self.assertIn('if (kept[k]) showPart(k);', body('const char* activateGui(u32 k) {'))
         self.assertLess(follow.index('descs[k] = nullptr;'), follow.index('giveBack(s);'))
         show = body('void showPart(u32 k) {')
         # Built with ID 0 (stock asserts on an occupied page slot), then given its page back.
@@ -1010,7 +1019,7 @@ int startup_policy() {
 
 // The board messages (contract::chunk, take) for `total` rows of `per` bytes: per message
 // "<total> <per> <chunks> <largest>", then what take made of every chunk in order, and of
-// every chunk but the second.
+// every chunk but the second, the message then sent again whole.
 int chunks() {
     static unsigned char rows[255 * 7], got[255 * 7], m[kBoardBytes];
     const unsigned char tail[kTailBytes] = {1, 2, 3, 4, 5, 6};
@@ -1028,7 +1037,12 @@ int chunks() {
                     if (!bytes) break;
                     ++count;
                     largest = bytes > largest ? bytes : largest;
-                    if (index != drop) whole += take(a, m, bytes, got, per, 254, true);
+                    if (index != drop) whole += take(a, m, bytes, got, per, 254);
+                }
+                if (drop != ~0u && count > 1) {
+                    if (whole) return 3;
+                    for (u32 index = 0; const u32 bytes = chunk(m, 1, rows, total, per, index, per == 7 ? tail : nullptr, per == 7 ? 6 : 0); ++index)
+                        whole += take(a, m, bytes, got, per, 254);
                 }
                 const bool same = !std::memcmp(rows, got, a.got * per);
                 const bool tailed = a.tailBytes == (per == 7 ? 6u : 0u) && (per != 7 || !std::memcmp(a.tail, tail, 6));
@@ -1038,7 +1052,7 @@ int chunks() {
         }
     unsigned char bad[kBoardBytes] = {1, 3, 2, 2};  // two rows from row 2 of 3: past the end
     Assembly a = {};
-    std::printf("bad %d %d\n", take(a, bad, 4 + 14, got, 7, 254, true), take(a, bad, 3, got, 7, 254, true));
+    std::printf("bad %d %d\n", take(a, bad, 4 + 14, got, 7, 254), take(a, bad, 3, got, 7, 254));
     return 0;
 }
 
@@ -1383,9 +1397,8 @@ int main(int argc, char** argv) {{
             ])
 
     def test_board_messages_go_in_chunks_of_at_most_249_bytes(self):
-        # The roles' results and answers for more than 32 slots (one message held 34 at most):
-        # each chunk fits the board link, a whole message comes back row for row with its tail,
-        # and a lost chunk leaves only the rows before it, without the tail.
+        # Each chunk fits the board link and a whole message comes back row for row with its tail.
+        # With a chunk lost it isn't whole, and the same message sent again is.
         with tempfile.TemporaryDirectory() as temp:
             program = self.build_contract(Path(temp))
             lines = subprocess.run([str(program), 'chunks'], check=True, capture_output=True, text=True,
@@ -1398,13 +1411,8 @@ int main(int argc, char** argv) {{
                 largest = 4 + min(total, rows) * per + (6 if per == 7 and count == 1 else 0)
                 if per == 7 and count > 1:
                     largest = max(largest, 4 + (total - (count - 1) * rows) * per + 6)
-                tail = 1
-                expected.append(f'{total} {per} {count} {largest} all whole=1 got={total} same=1 tail={tail}')
-                if count > 1:  # the second chunk lost: the first chunk's rows, no tail
-                    expected.append(f'{total} {per} {count} {largest} lost whole={int(count > 2) or 0} '
-                                    f'got={rows} same=1 tail={int(per != 7)}')
-                else:
-                    expected.append(f'{total} {per} {count} {largest} lost whole=1 got={total} same=1 tail=1')
+                expected += [f'{total} {per} {count} {largest} {case} whole=1 got={total} same=1 tail=1'
+                             for case in ('all', 'lost')]
         expected.append('bad 0 0')
         self.assertEqual(lines, expected)
         self.assertTrue(all(int(line.split()[3]) <= 249 for line in lines[:-1]))

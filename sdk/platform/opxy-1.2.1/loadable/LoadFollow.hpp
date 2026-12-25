@@ -19,87 +19,85 @@
 #include "LoadSlots.hpp"
 #include "LoadStatus.hpp"
 #include "LoadStock.hpp"
+#include "LoadWanted.hpp"
 
 namespace {
-/// The audio role's answer, or none within kGuiWait, at the start of a GUI frame, before any page
-/// draws: a slot it says is active shows its part's page; every other one gives back its blocks,
-/// and its page says why.
+/// The audio role's newest answer, at the start of a GUI frame, before any page draws: a slot it
+/// says is active is activated here too; one it refused gives back its blocks, and its page says
+/// why. With no answer within kGuiWait every slot is refused. Then a set that changed, or has no
+/// answer yet, is sent.
 void followAudio()
 {
-    if (answered || !sent) {
-        return;
-    }
-    const bool answerHeard = heard != 0;
-    if (!answerHeard && sdk_voice_ticks() - sent_at < kGuiWait) {
-        return;
-    }
-    answered = true;
-    const u32 count = answerHeard ? assembly.got : 0;
-    emit(put(put(0, "answer t=", sdk_voice_ticks()),
-             answerHeard ? " slots=" : " none slots=", count));
-    for (u32 k = 0; k < slot_count; ++k) {
-        Slot& s = slots[k];
-        const u32 audio = k < count ? received[k] : kDisagree;
-        const bool active = !s.reason && !audio;
-        u32 added = 0;
-        const char* shown = nullptr;
-        if (active) {
-            if (kPreload) {
-                loaded::bySlot[k] = s.machine;
+    const bool heard = newest.heard != handled;
+    handled = newest.heard;
+    const bool silent = sent && !answered && !heard && sdk_voice_ticks() - sent_at >= kGuiWait;
+    if (silent || (heard && wants.answered(newest))) {
+        const bool first = !answered;
+        bool activated = false;
+        bool refused = false;
+        answered = true;
+        const u32 count = silent ? 0 : newest.total;
+        if (first) {
+            emit(put(put(0, "answer t=", sdk_voice_ticks()),
+                     silent ? " none slots=" : " slots=", count));
+        }
+        for (u32 k = 0; k < slot_count; ++k) {
+            Slot& s = slots[k];
+            const u32 audio = k < count ? newest.rows[k] : kDisagree;
+            const bool starts = !s.reason && !s.active && audio == contract::kActive;
+            const bool refuses =
+                !s.active && (s.reason ? first : audio && audio < contract::kResting);
+            if (!starts && !refuses) {
+                continue;
             }
-            // Preloading, the benchmark's loads take its blob into L2 on this role too
-            // (L2Loader.cpp sdkL2Add).
-            if (kPreload && s.l2) {
-                added = addL2(s);
-            }
-            if (kept[k]) {
-                showPart(k);
-            }
-            if (s.made) {
-                activateMachine(s);
-                shown = !s.made->register_screen ? " active display=stock"
-                        : showMachine(k)         ? " active display=part"
-                                                 : " active display=failed";
-            }
-            if (s.extension) {
-                sdkExtensionsActivate(s.number);
-                s.running = true;
-                heapHold(s.countedGui - s.counted); // its artwork's
-                if (s.extension->sites) {
-                    switchSites();
+            const char* shown = nullptr;
+            if (starts) {
+                shown = activateGui(k);
+                activated = true;
+            } else {
+                descs[k] = nullptr;
+                kept[k] = nullptr;
+                giveBack(s); // logs each block (emit): before this slot's line
+                if (!s.reason) {
+                    s.reason = audio;
                 }
-                shown = " active";
+                if (silent) {
+                    wants.want(k, false);
+                }
+                refused = true;
             }
-        } else {
-            descs[k] = nullptr;
-            kept[k] = nullptr;
-            giveBack(s); // logs each block (emit): before this slot's line
-            if (!s.reason) {
-                s.reason = audio;
+            u32 at = put(put(put(put(0, "gui slot ", k), " "), s.id), " audio reason=", audio);
+            if (starts) {
+                at = put(at, shown                ? shown
+                             : displays[k].record ? " active display=part"
+                                                  : " active display=generic");
+                if (s.l2Entry) {
+                    at = put(at, " l2-added=1"); // preloading
+                }
+            } else {
+                at = put(put(put(put(at, " off shows="), s.id), ": "), kMessages[s.reason & 31]);
+                if (s.reason == contract::kConflict) {
+                    at = put(put(at, " "), s.need);
+                }
             }
+            emit(at);
         }
-        u32 at = put(put(put(put(0, "gui slot ", k), " "), s.id), " audio reason=", audio);
-        if (active) {
-            at = put(at, shown                ? shown
-                         : displays[k].record ? " active display=part"
-                                              : " active display=generic");
-            if (kPreload && s.l2) {
-                at = put(at, " l2-added=", added);
-            }
-        } else {
-            at = put(put(put(put(at, " off shows="), s.id), ": "), kMessages[s.reason & 31]);
-            if (s.reason == contract::kConflict) {
-                at = put(put(at, " "), s.need);
-            }
+        if (activated) {
+            giveSavedStates();
         }
-        emit(at);
+        if (first) {
+            sdk_input_monitor_startup(); // the saved choice of an extension that monitors the input
+            sdk_master_loaded();         // the project's master processor
+            noteExtensions();
+            emit(put(0, "gui heap used=", heapUsed()));
+        }
+        if (first || refused) {
+            writeStatus();
+        }
+        if (first || activated || refused) {
+            save(true);
+        }
     }
-    giveSavedStates();
-    sdk_input_monitor_startup(); // the saved choice of an extension that monitors the input
-    sdk_master_loaded();         // the project's master processor
-    noteExtensions();
-    emit(put(0, "gui heap used=", heapUsed()));
-    writeStatus();
-    save(true);
+    sendWants();
 }
 } // namespace

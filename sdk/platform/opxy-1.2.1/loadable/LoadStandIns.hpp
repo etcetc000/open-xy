@@ -360,7 +360,7 @@ void waitForPlayer(WaitingPlayer& w, u32 k, int (*ready)())
 
 // A slot's factory (audio role). An activated slot gives the part's own voice objects, as a
 // built-in synth's factory does: nothing is ever released, so stock never holds an object
-// whose memory goes away. A slot that is not active (refused, turned off, or not agreed yet)
+// whose memory goes away. A slot that is not active (refused, turned off or resting)
 // gives the silent object for the voice index: render writes zeros, every other method does
 // nothing. Stock keeps one object per voice index (0-255) and asks the factory again before
 // each note there (abi-1.2.1.md, synth voices), so one silent object per index, of the
@@ -421,10 +421,10 @@ bool isKit(const Slot& s);
 /// @return The object.
 void* factoryOf(u32 k, u32 index, u32 track)
 {
-    if (loaded::Machine* const m = k < slot_count ? loaded::bySlot[k] : nullptr) {
-        return loaded::factory(*m, index);
-    }
-    if (k < slot_count && slots[k].running) {
+    if (k < slot_count && slots[k].active) {
+        if (loaded::Machine* const m = loaded::bySlot[k]) {
+            return loaded::factory(*m, index);
+        }
         return slots[k].ownFactory(index, track);
     }
     if (k < slot_count && slots[k].effect) {

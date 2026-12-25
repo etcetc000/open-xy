@@ -331,7 +331,7 @@ def adapter_source(folder, m, step, sweep, services, memory=voice_heap.STANDARD)
 
 def compile_collection(directory, toolchain, compiler, profile, machines, definitions, version, profiling=True,
                        sweep=False, mix=False, loadable_root=xymod.DEFAULT_ROOT, loadable_preload=False,
-                       loadable_disagree=None, loadable_heap_budget=None):
+                       loadable_disagree=None, loadable_heap_budget=None, loadable_drop=None):
     """Compile every machine and link those that fit (linked_machines), labelled with the
     release version; return the module bytes, report and patched profile. With `mix` the
     diagnostic runner ends with the mixed workload (tooling/benchmark.py mix_unit); without
@@ -339,7 +339,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     parts too, and a profiling build measures them (docs/profiling.md). `loadable_disagree`: a loaded machine
     the GUI role reports wrong, so the processors disagree about it (development). `loadable_heap_budget`: the
     heap the start's mods may take on each processor (None: tooling/loadable/budgets.py's; another only for a stress test,
-    development)."""
+    development). `loadable_drop`: the first of these board messages is lost (development)."""
     from . import (
         active_services, check_companion_room, check_l2_services, check_module, check_native_object,
         compile_machine_cxx, execute, in_parallel, l2_loader_step, l2_wide_on, linked_machines,
@@ -458,7 +458,8 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
             if step == 'loadable':
                 # The startup loader, with this build's development options (tooling/loadable/loader_source.py generate).
                 sdk_how[name] = ('cxx', str(loader_source.generate(obj.parent, (), loadable_root, loadable_preload,
-                                                                   loadable_disagree, heap_budget=loadable_heap_budget)),
+                                                                   loadable_disagree, heap_budget=loadable_heap_budget,
+                                                                   drop=loadable_drop)),
                                  includes(), defines)
                 continue
             sdk_how[name] = (sdk_unit if input_features else plain_sdk_unit)(obj.parent, step)

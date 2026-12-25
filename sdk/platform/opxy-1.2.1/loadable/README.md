@@ -4,6 +4,7 @@ Loads machine files at startup and registers them alongside built-in machines.
 
 - `LoadJson.hpp` reads bounded JSON without allocation.
 - `LoadContract.hpp` plans a start, assigns numbers and exchanges processor results.
+- `LoadWanted.hpp` says which mods should run, and answers what does.
 - `LoadManifest.hpp` checks compatibility and required services.
 - `LoadContent.hpp` reads embedded files from memory or storage.
 - `LoadedVoices.hpp` connects the shared synth voice pool to engine callbacks.
@@ -27,8 +28,8 @@ Loads machine files at startup and registers them alongside built-in machines.
 - `LoadFile.hpp` reads, checks and places a whole file.
 - `LoadRows.hpp` adds machines to stock's and the SDK's tables.
 - `LoadActivate.hpp` takes a slot from its file to a running machine.
-- `LoadLeaving.hpp`: what the audio callbacks skip while no slot needs it.
-- `LoadMessages.hpp`: the messages between the two processors: the start's results, compared before a machine runs.
+- `LoadLeaving.hpp`: the audio processor's slots: working towards the wanted set.
+- `LoadMessages.hpp` exchanges results, wanted sets and answers between the processors.
 - `LoadPages.hpp` draws the generic page and a file's own.
 - `LoadGui.hpp` registers, shows and stops slots on the GUI processor.
 - `LoadStatus.hpp`: the status file each processor writes.

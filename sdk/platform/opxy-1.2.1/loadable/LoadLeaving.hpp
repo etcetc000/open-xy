@@ -1,5 +1,5 @@
 /// @file
-/// @brief What the audio callbacks skip while no slot needs it.
+/// @brief The audio processor's slots: working towards the wanted set.
 #pragma once
 
 #include "../drum/DrumSend.hpp"
@@ -16,6 +16,7 @@
 #include "LoadSlots.hpp"
 #include "LoadStandIns.hpp"
 #include "LoadStock.hpp"
+#include "LoadWanted.hpp"
 
 namespace {
 // What the track call and stock's mixer skip (track_call.s, mixer_hooks.s): 0 nothing, as a kit

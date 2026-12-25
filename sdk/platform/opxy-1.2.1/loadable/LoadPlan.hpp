@@ -13,7 +13,7 @@
 namespace {
 // ---- The start's plan from the contract's files: both roles read them the same way ----
 // Each role makes the same plan from the same files (contract::assign is deterministic); the
-// agreement (decide) settles any difference, so a file the audio role rewrites meanwhile
+// comparison (compare) settles any difference, so a file the audio role rewrites meanwhile
 // (state.json) costs at most that start's mods, never a wrong number. Only the audio role
 // writes state.json and consumes next-start.json.
 /// A package's path: the modules folder, a slash, the ID, .xymod and a NUL.
@@ -163,9 +163,9 @@ StartupState startup_state;
 /// @var startup_attempts
 /// The unfinished starts the marker counts, this one included.
 /// @var startup_agreed_at
-/// When the audio role had decided what runs, in sdk_voice_ticks.
+/// When the audio role first worked through a wanted set, in sdk_voice_ticks.
 u32 startup_attempts, startup_agreed_at;
-/// Whether that is so, from when the time counts after which the marker is cleared.
+/// Whether it has, from when the time counts after which the marker is cleared.
 bool startup_agreed;
 
 /// Write the startup marker when this start loads a mod (audio role). If it can't be written, no

@@ -234,7 +234,7 @@ void crashPolicy(contract::Start& o, unsigned char* text, contract::Token* token
         o.noModules = true;
     }
 }
-/// The audio role keeps a skip the GUI role reports (decide): state.json read again and rewritten.
+/// The audio role keeps a skip the GUI role reports (compare): state.json read again and rewritten.
 /// @param id The mod's ID.
 /// @param crc Its package's CRC-32.
 void persistSkip(const char* id, u32 crc)

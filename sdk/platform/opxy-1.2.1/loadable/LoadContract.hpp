@@ -289,7 +289,7 @@ static void readNextStart(Start& o, const unsigned char* text, u32 bytes, Token*
 /// @var kMaxStartupAttempts
 /// Unfinished starts in a row after which a start loads no modules.
 /// @var kStartupTicks
-/// How long a start must run after the processors agreed to count as finished, in voice ticks (30
+/// How long a start must run after its first wanted set to count as finished, in voice ticks (30
 /// s).
 inline constexpr u32 kInvalidStartup = ~0u, kMaxStartupAttempts = 2, kStartupTicks = 30 * 3049;
 /// How many starts before this one did not finish.
@@ -330,7 +330,7 @@ static u32 armStartupAttempt(u32 prior, bool loadsModules)
     return loadsModules && !startupFallback(prior) ? prior + 1 : 0;
 }
 /// Whether a start has run long enough to clear its marker.
-/// @param agreed Whether the processors have agreed what runs.
+/// @param agreed Whether the first wanted set was done.
 /// @param at When, in voice ticks.
 /// @param now The time, in voice ticks.
 /// @return True from kStartupTicks after it.
@@ -706,11 +706,10 @@ static u32 writeState(const Start& o, char* text, u32 room)
     w << "}}\n";
     return w.ok ? w.used : 0;
 }
-// Board messages between the roles (agreement, below): a message of `total` rows of `per`
-// bytes each goes in chunks of at most kBoardBytes, each [type, total, first, n] and n rows;
-// the last chunk adds the message's tail. A role takes a message's chunks in order (take):
-// a chunk out of order or lost leaves only the rows before it taken, so the slots after it
-// are decided as if their results never came.
+// Board messages between the roles (LoadMessages.hpp kResults, kWant, kAnswer): a message of
+// `total` rows of `per` bytes each goes in chunks of at most kBoardBytes, each [type, total, first,
+// n] and n rows; the last chunk adds the message's tail. A role takes a message's chunks in order
+// (take): with one out of order or lost, the message is not whole, and the next one starts anew.
 /// @var kBoardBytes
 /// The most bytes one chunk has.
 /// @var kChunkHead
@@ -770,18 +769,16 @@ struct Assembly {
     unsigned char tail[kTailBytes];
 };
 /// One chunk of `size` bytes (its type the caller's) taken into `rows` (room for `most` rows of
-/// `per` bytes) when `keep`: true when it is a message's last chunk, the message then whole
-/// up to a.got rows (the tail kept only when every row came).
+/// `per` bytes): true when it makes a message whole.
 /// @param a How far the message has got.
 /// @param m The chunk.
 /// @param size Its bytes.
 /// @param rows Where the message's rows go.
 /// @param per Bytes in a row.
 /// @param most The most rows there is room for.
-/// @param keep False only checks the chunk and leaves `a` and `rows` alone.
-/// @return Whether it is a message's last chunk.
+/// @return Whether the message is whole now.
 static bool take(Assembly& a, const unsigned char* m, u32 size, unsigned char* rows, u32 per,
-                 u32 most, bool keep)
+                 u32 most)
 {
     if (size < kChunkHead || size > kBoardBytes || !per) {
         return false;
@@ -793,9 +790,6 @@ static bool take(Assembly& a, const unsigned char* m, u32 size, unsigned char* r
         size - kChunkHead - n * per > kTailBytes) {
         return false;
     }
-    if (!keep) {
-        return first + n == total;
-    }
     if (!first) {
         a.total = total, a.got = 0, a.tailBytes = 0;
     }
@@ -805,14 +799,12 @@ static bool take(Assembly& a, const unsigned char* m, u32 size, unsigned char* r
         }
         a.got += n;
     }
-    if (first + n != total) {
+    if (first + n != total || a.got != total) {
         return false;
     }
-    if (a.got == total) {
-        a.tailBytes = size - kChunkHead - n * per;
-        for (u32 i = 0; i < a.tailBytes; ++i) {
-            a.tail[i] = m[kChunkHead + n * per + i];
-        }
+    a.tailBytes = size - kChunkHead - n * per;
+    for (u32 i = 0; i < a.tailBytes; ++i) {
+        a.tail[i] = m[kChunkHead + n * per + i];
     }
     return true;
 }

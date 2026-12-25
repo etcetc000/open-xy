@@ -187,7 +187,7 @@ struct Display {
 };
 /// One renderer for each slot, in the slot block.
 Display* displays;
-/// For each slot its placed GUI part's record, or null: showPart puts it in displays.
+/// For each slot its placed GUI part's record, or null: activateGui puts it in displays.
 const DisplayRecord** kept; // each placed GUI part's record (followAudio)
 /// The input handed to a part's render call, filled anew each frame; one page shows at a time.
 opxy::draw::Input display_input;

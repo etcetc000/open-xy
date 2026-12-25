@@ -93,7 +93,7 @@ places its audio part ([loading](#loading-at-start)), registers the engine with 
 built from the manifest (name), `DESC` (record flag, parameter names) and the held numbers, whose
 factory is the slot's, and appends its LFO row (from `DESC`, so a loaded machine with five to
 eight parameters routes LFOs on the audio role as when built in) and its companion row. The
-slot's factory gives silent voices until both roles agree ([agreement](#agreement)). A
+slot's factory gives silent voices until the slot is active ([wanted set](#wanted-set)). A
 refused file registers a silent record with its held numbers, named by its ID.
 
 **GUI role**, at its screen initializer (`sdk_startup_screen`, after the built-in
@@ -132,7 +132,7 @@ per palette entry its IDs, per path its geometry and key, then the frame (`draw:
 the record's budget). The page's asset is the record's artwork (`display/<name>.svg`,
 read directly from `CONT`); each frame it fills the display input as `ScreenDrawing.hpp` does for a
 synth, calls `display_render`, and when `display_valid` accepts the frame applies it to the
-artwork and the header values. Until the audio role's answer ([agreement](#agreement)) the
+artwork and the header values. Until the audio role's answer ([wanted set](#wanted-set)) the
 slot shows the generic page; at the start of the frame after the answer, an active slot's
 page object is rebuilt in place as the part page, and every other slot gives back its blocks
 and shows the failure page (below).
@@ -273,40 +273,47 @@ What stock keeps is estimated from the SVG's text (`budgets.artwork_bytes`: 4096
 attribute, 32 a path command). Measured for the catalog synths, the estimate is never under what stock
 kept and ~18% over in total.
 
-## Agreement
+## Wanted set
 
 Each role prepares every enabled machine on its own (read, checked, placed, registered)
 without activating it: the audio role's factory stays the silent one, the GUI role's page the
-generic one. Then:
+generic one. What runs is then the GUI role's choice. Today it wants every enabled file that it could prepare.
 
-1. The GUI role, at the end of its screen initializer, sends one board message (stock's sender
-   `11a00ec0` on the board link `841460b4`, type `0xe0`, which no stock handler takes) with each
-   slot's reason, engine, page and file CRC, in chunks within the link's 249-byte payload:
-   `[type, total, first row, rows]` and up to 32 rows of 7 bytes, the last chunk followed by the
-   crash record's tail (`contract::chunk`). The receiver keeps rows only in order and a message
-   only once its last chunk arrives (`contract::take`); a lost chunk leaves the message unheard.
-2. The audio role takes it in the board receiver's default case (`8d5b18c4`, `sdk_loader_board`;
-   every other type still reaches stock's handler). Its background tick (`sdk_loader_tick`, on
-   the shared audio tick site `8c0ba4f4`) posts a job to stock's `bg_worker` (`8d4dd728`), where
-   it decides: a slot both roles prepared with the same numbers and CRC is activated (its
-   factory becomes the part's); every other slot it prepared gives back its blocks and is
-   `processors disagree` (23). It answers with each slot's final reason, and again for any
-   later results message.
-3. The GUI role follows the answer at the start of its next frame: the part page for an active
-   slot, and its blocks given back for every other one. That slot's track control row is turned off
+The roles exchange board messages (stock's sender `11a00ec0` on the board link `841460b4`, type `0xe0`, which
+no stock handler takes) within the link's 249-byte payload: `[type, total, first row, rows]`, the rows, and a tail
+after the last chunk (`contract::chunk`).
+
+| Message | Rows | When |
+|---|---|---|
+| results (1), GUI to audio | reason, number, page and file CRC, 7 bytes a slot, up to 34 slots a chunk; the crash record as the tail | once a start |
+| set (3), GUI to audio | 1 for a slot that is wanted, else 0; the set's number as the tail | whenever it changes |
+| answer (2), audio to GUI | 0 active, 1-31 the refusal's reason, 32 resting, 33 leaving; the number of the set it is for | after working on a set |
+
+1. The audio role takes messages in the board receiver's default case (`8d5b18c4`, `sdk_loader_board`;
+   every other type still reaches stock's handler). Its background tick (`sdk_loader_tick`, on the shared audio
+   tick site `8c0ba4f4`) posts a job to stock's `bg_worker` (`8d4dd728`), which does the rest.
+2. The job compares the results with its own, once. A slot the two roles prepared differently gives back its
+   blocks and is `processors disagree` (23).
+3. It then brings every slot to where the newest set has it. A slot that is wanted becomes active: its factory
+   becomes the part's. One that isn't rests: a new note is silent and a new send is empty, while what already sounds
+   ends as it would. It looks for a newer set after every slot and starts again with that one, so a slot only an older
+   set wanted doesn't start. An extension stays active once it is.
+4. The GUI role follows an answer to its newest set at the start of its next frame: the part page for a slot that
+   became active, and the blocks given back for a refused one. That slot's track control row is turned off
    first: its callbacks are in those blocks, and a project save would call them. What it kept
    until then is held for the project's saves (docs/projects.md, `open-xy.control`).
 
+A set always names every slot, so the newest alone says what to do, and repeating it changes nothing. The GUI role
+sends it again each second until it has the answer to it, and the results with it until the first answer. An
+older set or answer that arrives late is ignored by its number.
+
 With no results 15 s after its own preparation, the audio role leaves every slot off; with no
-answer 20 s after its results, the GUI role does the same. The GUI waits longer, so the audio
-role has always decided first, and neither frees a machine the other runs.
+answer 20 s after its results, the GUI role does the same and wants none of them. The GUI waits longer, so the audio
+role has always compared first, and neither frees a machine the other runs. The page of every synth that was loading
+then says `<id>: processors disagree`, and a loaded controller no longer runs. The next start tries again.
 
-What the user sees then: the page of every synth that was loading says `<id>: processors disagree`, and a loaded
-controller no longer runs. With no results the synths are silent. When only the answer was lost, the audio role has
-activated them, so they keep sounding under that page. The next start tries again.
-
-`--loadable-disagree ID` (development) makes the GUI role report that machine's CRC wrong, to
-test this.
+For development, `--loadable-disagree ID` makes the GUI role report that machine's CRC wrong, and
+`--loadable-drop results|want|answer` leaves out the first message of that kind.
 
 ## Content
 
@@ -333,7 +340,7 @@ offers so an older base refuses them instead of missing their content.
 
 ## Playback
 
-After agreement, the audio role bypasses mixer callbacks when no kit has per-key sends
+After each wanted set, the audio role bypasses mixer callbacks when no kit has per-key sends
 and no Drumline page or Sample Studio is active. The track stage still runs if the
 stage table has entries. An empty drum table leaves engine classification to stock.
 
@@ -377,8 +384,8 @@ that the same blob still occupies that entry.
 
 The eight method tables in `sdk_loaded_vtables` cover every combination of release callback,
 stereo output and output gain. Each voice handle uses its last byte for the slot index.
-The factory and the shared methods use `loaded::bySlot` to find the pool published after
-agreement. Moving the adapter to L2 redirects eight render words regardless of slot count.
+The factory and the shared methods use `loaded::bySlot` to find the pool. A slot
+publishes it when it first becomes active, and keeps it while it rests, as voices that still sound use it. Moving the adapter to L2 redirects eight render words regardless of slot count.
 
 The loader copies halfwords, so a table at an odd address or of an odd size stays in the heap
 (the record's `tables_kept` says why), for a built-in blob as for a loaded one. Veneers in
@@ -438,7 +445,7 @@ as every other kind is (those the loader loads are in `KINDS`), and its kind cod
   fix-up of base 3 (index 0 the number, 1 the page). A stock page's number is a constant.
 - **Registering.** The slot registers with stock under its own number, name, page and factory, as a synth's does. The
   part's registrar is bound to the loader's (`defined_by` in `sdk/abi/exports.json`), which only hands the `Record` it is
-  given to the slot, so stock holds nothing of the part before the processors [agree](#agreement).
+  given to the slot, so stock holds nothing of the part before it is [active](#wanted-set).
 - **Activating.** The slot's factory answers with the part's (the voice index and the note's track, which kits and
   sample engines keep) and the GUI role registers its own page over the slot's. Until then, and in a refused slot, it
   shows the generic page and its voices are silent. A machine on a stock page moves its slot there now.
@@ -469,8 +476,8 @@ and a mod that is off still gives its samples, as a project may use one in anoth
 
 ### Send effects
 
-Stock builds an effect in a send's own 480 bytes when a project or the FX list picks it, which can be before the
-processors [agree](#agreement). Until they do, and in a refused slot, the slot's factory builds an object that leaves the
+Stock builds an effect in a send's own 480 bytes when a project or the FX list picks it, which can be before it
+is [active](#wanted-set). Until it is, and in a refused slot, the slot's factory builds an object that leaves the
 send's sound alone and its dry level full (`waiting effect` in `LoadStandIns.hpp`); once the effect is active, that
 object's next block builds the real one in its place. A project that uses an effect that is off, missing or refused keeps
 its number and its settings, and plays it again when the file is back.
@@ -494,7 +501,7 @@ use, its `hooks`, and its motion callback, live input processor, master processo
   another kind of mod is given back. Stock's tables never see it.
 - **Conflicts.** Its file holds its row when it is placed. When a row before it has one of its claims, an exclusive action
   it asks for, or its ID, it is refused (29), and the one that was first stays on. Built-in extensions are always first.
-- **Activating.** A held row is called by nothing. Both processors make it active when they [agree](#agreement), and an
+- **Activating.** A held row is called by nothing. Both processors make it [active](#wanted-set) at the start, and an
   extension that is refused then gives its row back before its part is freed.
 - **Saying so.** With no page to say it on, the ones that are off for any reason but a start without modules are named in
   stock's popup for two seconds after the start: `<id>: <message>`, or `<n> extensions off`.
@@ -681,9 +688,10 @@ per slot (`slot <k> <id> engine= page= ready ms= name= heap=<its blocks' bytes> 
 file=<bytes> fixups= veneers= l2-bytes=<blob>|l2-none=<why>|l2=off bytes=<read> copy-at=<the
 temporary block> read-us= check-us= place-us= sync-us= registered=`, the cycle clock taken as
 400 MHz, or `... failed reason=<n> [needs=<capability>] registered=`), `gave back block at=
-bytes=` per block a refused slot gave back, and `heap prepared=<bytes>`. Then the agreement:
-`agree t= gui slots=<n>` (or `no gui results`), a line per slot (`slot <k> <id> active
-l2-added=<n>` or `off reason=<n>`, with what the GUI role reported), `heap used=`, and from then
+bytes=` per block a refused slot gave back, and `heap prepared=<bytes>`. Then
+`compare t= gui slots=<n>` (or `no gui results`) and a line per slot that is off (`slot <k> <id> off reason=<n>`,
+with what the GUI role reported), a line whenever a slot changes (`slot <k> <id> active|resting l2-added=<1 or 0>`),
+`wanted set <number> done t= heap used=` for the first set, and from then
 on a line whenever an active slot's code moves (`l2 t= slot <k> <id> runs=l2 | ram |
 ram-l2-full | ram-no-blob | ram-no-l2-loader`; checked about every 170 ms).
 

@@ -128,7 +128,7 @@ extern const opxy::u32 sdk_machine_record_space_bytes __asm__("sdk_machine_recor
 // on both roles before registering anything, and project loads, saves and player lookups
 // before they read the tables; any build writes the same bytes at the same places.
 void sdk_machine_tables() __asm__("sdk_machine_tables");
-/// Published after loader agreement. 0 keeps mixer callbacks, 1 skips them,
+/// Published after each of the loader's wanted sets. 0 keeps mixer callbacks, 1 skips them,
 /// 2 also skips the stage wrapper (track_call.s).
 /// @return The word's address.
 extern opxy::u32 sdk_mixer_bypass __asm__("sdk_mixer_bypass");
