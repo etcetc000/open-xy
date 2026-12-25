@@ -462,8 +462,7 @@ def drumline_tag(name):
 
 
 def generate_drumline_page(extension):
-    """The page table and its accessor, sdk_drumline_page_extension, in the extension's
-    own object (one drumline_page extension per build)."""
+    """The page table its record names, in the extension's own object."""
     rows = extension.drumline_page
     quote = lambda text: '"' + text.replace('\\', '\\\\').replace('"', '\\"') + '"'
     lines = ['#include "' + (ROOT / 'sdk/platform/opxy-1.2.1/drum/DrumlinePage.hpp').as_posix() + '"', 'namespace {']
@@ -474,9 +473,7 @@ def generate_drumline_page(extension):
             quote(r['label']), i, len(r['choices']), r['default'], r['role'], r['shift'], r['bits'])
         for i, r in enumerate(rows)) + '};')
     lines += ['const opxy::platform::DrumlinePage sdk_drumline_page_table = {%du, &opxy::extensions::%s::drumline_processor, '
-              'sdk_drumline_parameters, %du};' % (drumline_tag(rows[0]['state_id']), extension.id, len(rows)), '}',
-              'extern "C" const opxy::platform::DrumlinePage* sdk_drumline_page_extension() __asm__("sdk_drumline_page_extension");',
-              'extern "C" const opxy::platform::DrumlinePage* sdk_drumline_page_extension() { return &sdk_drumline_page_table; }', '']
+              'sdk_drumline_parameters, %du};' % (drumline_tag(rows[0]['state_id']), extension.id, len(rows)), '}', '']
     return '\n'.join(lines)
 
 
@@ -633,23 +630,22 @@ def generate_extension(folder, extension):
     master = ''
     if extension.master_processor is not None:
         master = '#include "' + generate_processor_panel(folder / ('panel_' + extension.id), extension).as_posix() + '"\n'
+    page = generate_drumline_page(extension) if extension.drumline_page is not None else ''
     prefix = 'sdk_extension_' + extension.id
     record = 'extern "C" const opxy::platform::ExtensionRecord '
     fields = ', '.join(['opxy::platform::extension_kind', f'"{extension.id}"', *('0x%xu' % m for m in record_masks(extension)),
                         '&' + table, f'&{namespace}::motion_hooks' if extension.motion else 'nullptr',
                         '0x%xu' % sum(1 << i for i, name in enumerate(SITES) if name in extension.capabilities),
                         '&live_input_processor' if extension.live_input else 'nullptr',
-                        *(('&master_registration', 'OPXY_MASTER_ASSET') if master else ('nullptr', 'nullptr'))])
+                        *(('&master_registration', 'OPXY_MASTER_ASSET') if master else ('nullptr', 'nullptr')),
+                        '&sdk_drumline_page_table' if page else 'nullptr'])
     target.write_text('#include "' + source + '"\n#include "' +
-                      (ROOT / 'sdk/platform/common/extension/ExtensionRecord.hpp').as_posix() + '"\n' + extra + motion + live + master +
+                      (ROOT / 'sdk/platform/common/extension/ExtensionRecord.hpp').as_posix() + '"\n' + extra + motion + live + master + page +
                       f'{record}{prefix}_record __asm__("{prefix}_record");\n'
                       f'const opxy::platform::ExtensionRecord {prefix}_record = {{{fields}}};\n'
                       f'extern "C" const opxy::platform::ExtensionRecord* {prefix}_entry() __asm__("{prefix}_entry");\n'
                       f'const opxy::platform::ExtensionRecord* {prefix}_entry() {{ return &{prefix}_record; }}\n',
                       encoding='utf-8')
-    if extension.drumline_page is not None:
-        with target.open('a', encoding='utf-8') as out:
-            out.write(generate_drumline_page(extension))
     if extension.sample_studio:
         # The editor and player the SDK's library and master-bus sites call (SampleStudioHost.cpp,
         # SampleStudioAudio.cpp); one sample_studio extension per build.

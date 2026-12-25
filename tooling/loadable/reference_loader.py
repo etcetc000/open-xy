@@ -16,7 +16,7 @@ from .xymod import (
 # The runtime's side: the tags it reads and the majors it knows.
 READS = {b'DESC': 1, b'REQS': 1, b'AUDP': 1, b'GUIP': 1, b'SUMS': 1, b'L2PL': 1, b'CONT': 1, b'MACH': 1}
 MACHINE_RECORD_BYTES = 104  # sizeof MachineRecord (MachineRecord.hpp): a machine's part's entry
-EXTENSION_RECORD_BYTES = 44  # sizeof ExtensionRecord (ExtensionRecord.hpp): an extension's part's entry
+EXTENSION_RECORD_BYTES = 48  # sizeof ExtensionRecord (ExtensionRecord.hpp): an extension's part's entry
 VENEER_BYTES = 10  # P2.H = target; P2.L = target; JUMP (P2): a call out of a part's reach (LoadPart.hpp fix)
 
 

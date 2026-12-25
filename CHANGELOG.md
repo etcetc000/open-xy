@@ -5,7 +5,7 @@
 - Load [extensions from `.xymod` files](docs/loadable.md#extensions) at startup, as machines load. Of two with the
   same claim the first by ID loads. A loader build names the ones left off on screen after the start.
   Files can turn on `aux_brain` and `long_samples`, which the loader switches in stock's code, and can follow
-  motion, monitor the input, process it live and replace the master EQ. A project keeps the choice of a master
+  motion, monitor the input, process it live, replace the master EQ and give Drumline its second page. A project keeps the choice of a master
   processor whose file is off. Extension IDs in files have up to 19 characters.
 
 - Include a loaded synth's track processor in its L2 copy when it fits

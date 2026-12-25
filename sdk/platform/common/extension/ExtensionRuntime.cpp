@@ -2,6 +2,9 @@
 
 #include "ExtensionRuntime.hpp"
 
+/// This processor's parts, from its active extensions (ExtensionRecord.hpp).
+opxy::platform::ExtensionParts sdk_extension_parts;
+
 namespace opxy { namespace platform {
 namespace {
 /// Selection observed by this update.
@@ -42,8 +45,6 @@ struct Transaction {
 Transaction transaction;
 /// Tracks whether monitor requested applies during permission-checked extension events.
 bool monitor_requested;
-/// The active extension's live input processor: conflict() lets a start have one.
-const LiveInput* live_input_processor;
 #endif
 
 /// @brief Check the same text condition for permission-checked extension events.
@@ -113,7 +114,7 @@ bool valid(const ExtensionRecord& record) {
     return true;
 }
 /// @brief Find the extension that already has something a new one can't share: an ID, a claim, a master processor's
-///     name in projects, an artwork file, or the one input monitor, live input processor or checkpoint.
+///     name in projects, an artwork file, or the one input monitor, live input processor, Drumline page or checkpoint.
 /// @param record The new extension's record.
 /// @return The other's record, or null.
 const ExtensionRecord* conflict(const ExtensionRecord& record) {
@@ -121,12 +122,18 @@ const ExtensionRecord* conflict(const ExtensionRecord& record) {
         const ExtensionRecord* const other = rows[i].record;
         if (other && ((other->claims & record.claims) ||
                       (other->actions & record.actions & (action_monitor_input | action_checkpoint)) ||
-                      (other->live && record.live) ||
+                      (other->live && record.live) || (other->page && record.page) ||
                       (other->master && record.master && same_text(other->master->id, record.master->id)) ||
                       same_text(other->artwork, record.artwork) ||
                       same_text(other->id, record.id))) return other;
     }
     return nullptr;
+}
+/// @brief Give the hooks what an active extension supplies: conflict() lets a start have one of each.
+/// @param record The extension's record.
+void supply(const ExtensionRecord& record) {
+    if (record.live) sdk_extension_parts.live = record.live;
+    if (record.page) sdk_extension_parts.page = record.page;
 }
 /// @brief Take the build's registry and collection, once. One bad record turns the whole collection off.
 /// @return Whether extensions can run.
@@ -149,12 +156,11 @@ bool ready() {
         if (!record || !valid(*record) || conflict(*record)) {
             registry = nullptr;
             row_count = active_count = 0;
+            sdk_extension_parts = {};
             return false;
         }
         rows[row_count] = {record, true};
-#ifndef OPXY_PLAIN_EXTENSIONS
-        if (record->live) live_input_processor = record->live;
-#endif
+        supply(*record);
     }
     active_count = built_in = count;
     return true;
@@ -320,7 +326,7 @@ bool extensions_monitor_available() { return monitor_owner() != nullptr; }
 
 /// @brief Find the live input processor, on either processor and from an audio block.
 /// @return Its callbacks, or null while no active extension has one.
-const LiveInput* extensions_live_input() { return ready() ? live_input_processor : nullptr; }
+const LiveInput* extensions_live_input() { return ready() ? sdk_extension_parts.live : nullptr; }
 #endif
 
 /// @brief Handle extensions sync during permission-checked extension events.
@@ -514,9 +520,7 @@ bool sdkExtensionsHold(u32 row, const ExtensionRecord* record, const char** othe
 void sdkExtensionsActivate(u32 row) {
     // Its record has been in place since before both processors agreed: the flag alone starts its events.
     rows[row].active = true;
-#ifndef OPXY_PLAIN_EXTENSIONS
-    if (rows[row].record->live) live_input_processor = rows[row].record->live;
-#endif
+    supply(*rows[row].record);
     ++active_count;
 }
 void sdkExtensionsRelease(u32 row) {

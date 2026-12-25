@@ -11,6 +11,7 @@
 #include "LoadBytes.hpp"
 #include "LoadGui.hpp"
 #include "LoadHeap.hpp"
+#include "LoadLeaving.hpp"
 #include "LoadLog.hpp"
 #include "LoadMessages.hpp"
 #include "LoadPages.hpp"

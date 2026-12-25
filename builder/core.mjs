@@ -2342,7 +2342,7 @@ export const LOADER_BASE_USERS = ['loadable', 'trackControl', 'auxTrack', 'contr
   'drum', 'padMix', 'playedPad', 'kitControls', 'ampEnvelope', 'trackEnvelope', 'kitTonePitch',
   'sample',
   'player', 'trackInstrument', 'lifecycle', 'projectState',
-  'motion', 'inputMonitor', 'live_input', 'master_filter'];
+  'motion', 'inputMonitor', 'live_input', 'master_filter', 'drumline_page'];
 
 // Every selectable machine in a kit: compiled-in machines followed by loadable packages.
 export function allMachines(kit) {

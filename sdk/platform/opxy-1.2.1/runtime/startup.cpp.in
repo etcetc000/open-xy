@@ -57,7 +57,7 @@ int kit_absent() { return 0; }
 // register here on the audio role only. Both roles build the shared tables first.
 void sdk_startup_synth() {
     sdk_machine_tables();
-@LOADER_SYNTH@    for (u32 i = 0; i < sdk_machine_record_count; ++i)
+@EXTENSIONS@@LOADER_SYNTH@    for (u32 i = 0; i < sdk_machine_record_count; ++i)
         if (record(i).kind == kind::kEffect) record(i).register_machine();
     if (stock_gui_role()) return;
     for (u32 i = 0; i < sdk_machine_record_count; ++i)

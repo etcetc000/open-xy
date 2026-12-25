@@ -184,10 +184,11 @@ class Drumline(unittest.TestCase):
             self.assertIn('extension:pagetwo/extension.json', native.provenance(paged))
             # The extension's own object carries the page's table.
             generated = extensions.generate_extension(Path(folder), paged.extensions[0]).read_text(encoding='utf-8')
-            self.assertTrue(generated.endswith(extensions.generate_drumline_page(paged.extensions[0])))
+            self.assertIn(extensions.generate_drumline_page(paged.extensions[0]), generated)
             self.assertIn('0x0u, &opxy::extensions::pagetwo::hooks, ', generated)
+            self.assertIn(', &sdk_drumline_page_table};', generated)
             generated = extensions.generate_extension(Path(folder), probed.extensions[0]).read_text(encoding='utf-8')
-            self.assertNotIn('sdk_drumline_page_extension', generated)
+            self.assertNotIn('sdk_drumline', generated)
 
     def test_the_shared_hooks_reach_the_service_through_the_startups_accessor(self):
         with_page = startup.render(drumline=True)
@@ -205,8 +206,6 @@ class Drumline(unittest.TestCase):
         self.assertNotIn('drumline', native.service_fallbacks({'drums', 'drum_sends', 'drum_locks'}))
         header = (PLATFORM / 'drum/Drumline.hpp').read_text(encoding='utf-8')
         self.assertIn('const void* sdk_drumline_get() __asm__("sdk_drumline_get");', header)
-        self.assertIn('sdk_drumline_page_extension() __asm__("sdk_drumline_page_extension");', header)
-        self.assertNotIn('sdk_drumline_page_extension', (PLATFORM / 'drum/DrumLocks.cpp').read_text(encoding='utf-8'))
 
     def test_a_page_declaration_is_checked_and_packed(self):
         rows = extensions.drumline_page_of('pagetwo', PAGE)
@@ -311,8 +310,6 @@ class Drumline(unittest.TestCase):
                           '{"FX II", sdk_drumline_choices_3, 8u, 0u, 2u, 3u, 3u}};', source)
             self.assertIn('const opxy::platform::DrumlinePage sdk_drumline_page_table = {%du, '
                           '&opxy::extensions::pagetwo::drumline_processor, sdk_drumline_parameters, 4u};' % 0x580a, source)
-            self.assertIn('extern "C" const opxy::platform::DrumlinePage* sdk_drumline_page_extension() '
-                          '{ return &sdk_drumline_page_table; }', source)
             # Captions are C strings: quotes and backslashes escaped.
             quoted = extensions.extension_at(page_extension(folder, 'quoted', {'parameters': [
                 {'label': 'Q"T', 'choices': ['a"b', 'c\\d']}]}))

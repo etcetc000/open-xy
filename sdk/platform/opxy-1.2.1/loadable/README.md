@@ -27,6 +27,7 @@ Loads machine files at startup and registers them alongside built-in machines.
 - `LoadFile.hpp` reads, checks and places a whole file.
 - `LoadRows.hpp` adds machines to stock's and the SDK's tables.
 - `LoadActivate.hpp` takes a slot from its file to a running machine.
+- `LoadLeaving.hpp`: what the audio callbacks skip while no slot needs it.
 - `LoadMessages.hpp`: the messages between the two processors: the start's results, compared before a machine runs.
 - `LoadPages.hpp` draws the generic page and a file's own.
 - `LoadGui.hpp` registers, shows and stops slots on the GUI processor.

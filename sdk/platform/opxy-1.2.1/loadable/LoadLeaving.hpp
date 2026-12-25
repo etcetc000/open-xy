@@ -1,0 +1,31 @@
+/// @file
+/// @brief What the audio callbacks skip while no slot needs it.
+#pragma once
+
+#include "../drum/DrumSend.hpp"
+#include "../player/Players.hpp"
+#include "../runtime/Barrier.hpp"
+#include "../synth/TrackStage.hpp"
+#include "LoadActivate.hpp"
+#include "LoadBytes.hpp"
+#include "LoadExtensions.hpp"
+#include "LoadFile.hpp"
+#include "LoadHeap.hpp"
+#include "LoadLog.hpp"
+#include "LoadOnChip.hpp"
+#include "LoadSlots.hpp"
+#include "LoadStandIns.hpp"
+#include "LoadStock.hpp"
+
+namespace {
+/// What the track call and stock's mixer skip (track_call.s, mixer_hooks.s): 0 nothing, as a kit
+/// with sends or a Drumline page is active, 1 the mixer's callbacks, 2 the track stages too, as
+/// there are none. Call it after a change to any of them (audio role).
+void setMixerBypass()
+{
+    opxy::platform::barrier();
+    const bool mixes =
+        sdk_drum_send_kit_count || sdk_extension_parts.page || hasService("service.sample_studio");
+    sdk_mixer_bypass = mixes ? 0 : sdk_track_stage_count ? 1 : 2;
+}
+} // namespace

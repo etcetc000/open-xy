@@ -3,6 +3,7 @@
 #pragma once
 
 #include "../../common/extension/ExtensionRecord.hpp"
+#include "../drum/DrumlinePage.hpp"
 #include "LoadContract.hpp"
 
 namespace opxy::platform::contract {
@@ -51,6 +52,28 @@ static u32 holdExtension(u32 row, const char* id, u32 at, u32 first, u32 end,
         }
         return true;
     };
+    const auto placedPage = [&](const DrumlinePage* page) {
+        if (!inside(page, sizeof *page) || !page->tag || page->tag >> 16 ||
+            !inside(page->processor, sizeof *page->processor) || !page->count ||
+            page->count > drumline::max_parameters ||
+            !inside(page->parameters, page->count * sizeof *page->parameters)) {
+            return false;
+        }
+        for (u32 i = 0; i < page->count; ++i) {
+            const DrumlinePageParameter& p = page->parameters[i];
+            if (!named(p.label) || p.count < 2 || p.count > 32 || p.neutral >= p.count ||
+                p.role > kDrumlineSend2 || p.bits > 5 || p.shift + p.bits > 16 ||
+                !inside(static_cast<const void*>(p.choices), p.count * sizeof *p.choices)) {
+                return false;
+            }
+            for (u32 c = 0; c < p.count; ++c) {
+                if (!named(p.choices[c])) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    };
     const auto* const record =
         reinterpret_cast<const ExtensionRecord*>(static_cast<__UINTPTR_TYPE__>(at));
     if (!inside(record, sizeof *record) || record->kind != extension_kind ||
@@ -63,6 +86,7 @@ static u32 holdExtension(u32 row, const char* id, u32 at, u32 first, u32 end,
                           (record->live->controls &&
                            !inside(record->live->controls, sizeof *record->live->controls)))) ||
         (record->master && !placedMaster(record->master)) ||
+        (record->page && !placedPage(record->page)) ||
         (record->artwork && !named(record->artwork)) || !named(record->id)) {
         return 13;
     }

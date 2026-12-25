@@ -11,6 +11,8 @@
 
 namespace opxy {
 namespace platform {
+struct DrumlinePage; // drum/DrumlinePage.hpp
+
 /// The kind code in a record, and in an extension's file, after the machines' (MachineRecord.hpp
 /// machine_kind).
 const u32 extension_kind = 5;
@@ -55,18 +57,25 @@ struct Registration {
 /// One extension's subscriptions and permissions. Claims and actions are bits in
 /// profiles/extensions.json registry order; a null pointer is a part the extension lacks.
 struct ExtensionRecord {
-    u32 kind;                              ///< extension_kind.
-    const char* id;                        ///< Its ID, distinct among a start's extensions.
-    u32 claims;                            ///< Keys and chords it alone holds.
-    u32 actions;                           ///< Operations it may ask for.
-    u32 editClaims;                        ///< Claims that let it edit notes, 0 for any it holds.
-    const extensions::Hooks* hooks;        ///< Event callbacks, never null.
-    const extensions::MotionHooks* motion; ///< Motion subscription, or null.
-    u32 sites;             ///< Groups of the base's changes to stock's code its file switches on
-                           ///< (tooling/extensions.py SITES).
-    const LiveInput* live; ///< Live input processor, or null.
-    const master_processor::Registration* master; ///< Master processor, or null.
-    const char* artwork; ///< File name of its page's artwork in content/display, or null.
+    u32 kind = 0;             ///< extension_kind.
+    const char* id = nullptr; ///< Its ID, distinct among a start's extensions.
+    u32 claims = 0;           ///< Keys and chords it alone holds.
+    u32 actions = 0;          ///< Operations it may ask for.
+    u32 editClaims = 0;       ///< Claims that let it edit notes, 0 for any it holds.
+    const extensions::Hooks* hooks = nullptr;        ///< Event callbacks, never null.
+    const extensions::MotionHooks* motion = nullptr; ///< Motion subscription, or null.
+    u32 sites = 0; ///< Groups of the base's changes to stock's code its file switches on
+                   ///< (tooling/extensions.py SITES).
+    const LiveInput* live = nullptr;                        ///< Live input processor, or null.
+    const master_processor::Registration* master = nullptr; ///< Master processor, or null.
+    const char* artwork = nullptr; ///< File name of its page's artwork in content/display, or null.
+    const DrumlinePage* page = nullptr; ///< Stock Drumline's second page, or null.
+};
+
+/// What a start has one of, from the active extension that supplies it: null while none does.
+struct ExtensionParts {
+    const LiveInput* live;    ///< ExtensionRecord::live.
+    const DrumlinePage* page; ///< ExtensionRecord::page.
 };
 } // namespace platform
 } // namespace opxy
@@ -75,7 +84,12 @@ struct ExtensionRecord {
 // built-in ones first and active from the start. The startup loader gives its extensions the
 // rows after them. A held row has its claims but gets no events until it is active.
 extern "C" {
-/// @brief Count the rows the built-in extensions take.
+/// The active extensions' parts, on each processor. Hooks read them directly, so an unused one
+/// costs a test.
+/// @return The parts' address. Each is null until an extension that has it is active.
+extern opxy::platform::ExtensionParts sdk_extension_parts __asm__("sdk_extension_parts");
+/// @brief Take the built-in extensions, unless that is done, and count their rows. Startup calls it
+/// on both processors.
 /// @return The first row the loader may give.
 opxy::u32 sdkExtensionsBuiltIn() __asm__("sdk_extensions_built_in");
 /// @brief Check a loaded extension's record and hold its row.

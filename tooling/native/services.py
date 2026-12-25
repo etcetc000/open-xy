@@ -94,7 +94,7 @@ def service_users(machines):
              m.definition['resources'].get('deviceSeed')] +
             [rom_float.KEY for m in rom_float.users(machines)] +
             (['master_filter'] if any(e.master_processor is not None for e in inputs) else []) +
-            (['drumline_page'] if any(e.drumline_page is not None for e in extensions_of(machines)) else []) +
+            (['drumline_page'] if any(e.drumline_page is not None for e in inputs) else []) +
             (['sampleStudio'] if studio else []) +
             [c for e in extensions_of(machines) for c in extensions.active_capabilities(e)] +
             ([LATE_BLOCKS_USER] if collection_inputs(machines).get(LATE_BLOCKS) else []))
@@ -240,7 +240,9 @@ def service_fallbacks(services, shared=False):
         # kit_absent, which does nothing, in a build without a player declaring globalState.
         fallbacks['player_global'] = {'sdk_player_global_frame': 'kit_absent'}
     # Every build: project companions ask for the current master processor (MasterFilterState.cpp), an extension's.
-    fallbacks['extensions'] = {'sdk_extensions_master': 'kit_absent'}
+    # A build with extensions: startup.cpp has the runtime take the built-in ones, which a selection may leave out.
+    fallbacks['extensions'] = dict.fromkeys(('sdk_extensions_master', *(('sdk_extensions_built_in',) if 'extensions' in services
+                                                                        else ())), 'kit_absent')
     # Every build: startup.cpp calls them whether or not a machine declares projectState (startup.PLAYER_CALLS).
     fallbacks['player_project'] = dict(PLAYER_PROJECT_FALLBACKS)
     # Every build: the preset scan (Presets.cpp) and the aux track browser (AuxTracks.cpp) ask the machine loader for

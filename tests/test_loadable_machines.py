@@ -351,6 +351,36 @@ extern constexpr MotionHooks motion_hooks = {motion, nullptr};
         self.assertTrue(inside(reset) and inside(process))
 
     @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_a_drumline_pages_file_carries_its_table(self):
+        page = {'parameters': [{'label': 'GRIT', 'choices': ['OFF', 'LOW', 'HIGH'], 'default': 1}, {'label': 'FX I', 'role': 'send1'}]}
+        with Folder() as folder, tempfile.TemporaryDirectory() as temporary:
+            (folder.root / 'extension.cpp').write_text('''#include <opxy/drumline_page.hpp>
+#include <opxy/extension.hpp>
+namespace opxy { namespace extensions { namespace grit {
+extern constexpr Hooks hooks = Hooks();
+void start(drumline::Voice& voice, const drumline::Choices&) { voice.word[0] = 1; }
+void process(drumline::Voice& voice, const drumline::Choices& choices, i32* block) { block[0] += voice.word[0] << choices.choice[0]; }
+extern const drumline::Processor drumline_processor = {start, process};
+}}}
+''', encoding='utf-8')
+            source = extensions.extension_at(folder.declare(id='grit', claims=[], actions=[], drumline_page=page))
+            self.assertIsNone(eligible.disqualified(source))
+            out = Path(temporary) / 'out'
+            index = native.package_machines(out, *resolve_toolchain(compiler=blackfin_compiler().parents[1]), [source])
+            data = (out / 'grit.xymod').read_bytes()
+        self.assertIn('service.drumline', index['packages'][0]['needs'])
+        placed = reference_loader.place_machine(data, AT, END, EXPORTS, 'grit', ())
+        read = lambda form, address: struct.unpack_from(form, placed['image'], address - placed['at'])
+        text = lambda address: placed['image'][address - placed['at']:].split(b'\0')[0].decode('ascii')
+        record = read(f'<{reference_loader.EXTENSION_RECORD_BYTES // 4}I', placed['entries'][0])
+        tag, processor, parameters, count = read('<4I', record[11])
+        self.assertEqual((record[8:11], tag, count), ((0, 0, 0), extensions.drumline_tag('grit'), 2))
+        self.assertTrue(all(placed['at'] <= a < placed['at'] + len(placed['image']) for a in read('<2I', processor)))
+        label, choices, choice_count, neutral = read('<4I', parameters)
+        self.assertEqual((text(label), choice_count, neutral), ('GRIT', 3, 1))
+        self.assertEqual([text(a) for a in read('<3I', choices)], ['OFF', 'LOW', 'HIGH'])
+
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
     def test_a_master_processors_file_carries_its_page(self):
         svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 222"><path id="a_long_filter_id_node_0" d="M 0 0 L 1 1" '
                'fill="none" stroke="#000000" stroke-width="1"/><path id="a_long_filter_id_palette_0" d="M 0 0 L 1 0 L 1 1 Z" '
@@ -413,7 +443,7 @@ void display(DisplayState& s, const draw::Input&, Frame& f) { ++s.count; f = {};
             self.assertEqual(packing.needs(longer, {'requests': []}), ['service.extensions', 'service.site_switch'])
             source = extensions.generate_extension(Path(temporary), longer).read_text(encoding='utf-8')
         self.assertNotIn('extension.cpp', source)
-        self.assertIn('0x0u, 0x0u, 0x0u, &subscribed_hooks, nullptr, 0x2u, nullptr, nullptr, nullptr};', source)
+        self.assertIn('0x0u, 0x0u, 0x0u, &subscribed_hooks, nullptr, 0x2u, nullptr, nullptr, nullptr, nullptr};', source)
         base = native.active_services(native.config(), native.service_users(native.Collection([], (), {native.LOADABLE_BASE: True})))
         self.assertIn('site_switch', base)
         self.assertFalse(base & {'aux_brain', 'long_samples'})  # their sites keep stock's bytes

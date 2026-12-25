@@ -143,6 +143,25 @@ int loaded_master() {
     sdkExtensionsActivate(4); CHECK(sdkExtensionsMaster(4) == &one);
     return 0;
 }
+// Drumline's second page: the hooks see the active extension's, built in or from a file, and there is one.
+int loaded_page() {
+    static const extensions::Hooks hooks;  // the built-in row keeps its address
+    const DrumlinePage* const page = reinterpret_cast<const DrumlinePage*>(&hooks);  // never read here
+    for (Row& row : rows) row = {};
+    collection[0].page = page; initialized = false; sdk_extension_parts = {};
+    CHECK(sdkExtensionsBuiltIn() == 3 && sdk_extension_parts.page == page && !sdk_extension_parts.live);
+    const char* other;
+    const ExtensionRecord first = {extension_kind, "first", 0, 0, 0, &hooks, nullptr, 0, nullptr, nullptr, nullptr, page};
+    const ExtensionRecord next = {extension_kind, "next", 0, 0, 0, &hooks, nullptr, 0, nullptr, nullptr, nullptr, page};
+    CHECK(!sdkExtensionsHold(3, &first, &other) && same_text(other, collection[0].id));
+    collection[0].page = nullptr; initialized = false; sdk_extension_parts = {};
+    for (Row& row : rows) row = {};
+    CHECK(sdkExtensionsBuiltIn() == 3 && !sdk_extension_parts.page);
+    CHECK(sdkExtensionsHold(3, &first, &other) && !sdk_extension_parts.page);  // held: not yet
+    CHECK(!sdkExtensionsHold(4, &next, &other) && same_text(other, "first"));
+    sdkExtensionsActivate(3); CHECK(sdk_extension_parts.page == page);
+    return 0;
+}
 // The live input processor and the input monitor of files: one of each, and only once its file is active.
 int loaded_input() {
     const extensions::Hooks hooks;
@@ -151,7 +170,7 @@ int loaded_input() {
     static const extensions::InputMonitorText text = {"tilt", {choices[0], choices[1]}, "idle", "live", "failed"};
     const extensions::MotionHooks motion = {write_motion, &text};
     collection[2].actions = 0; collection[2].motion = nullptr;  // no built-in input monitor
-    initialized = false; live_input_processor = nullptr;
+    initialized = false; sdk_extension_parts = {};
     for (Row& row : rows) row = {};
     const char* other;
     ExtensionRecord tuner = {extension_kind, "tuner", 0, 0, 0, &hooks, nullptr, 0, &live, nullptr, nullptr};
@@ -282,6 +301,7 @@ int main() {
     initialized = false; control(51, true); CHECK(writes == before + 1);
     action_claims[1] = 0;
     if (const int line = loaded_rows()) return line;
+    if (const int line = loaded_page()) return line;
     const int input = loaded_input();
     return input ? input : loaded_master();
 }

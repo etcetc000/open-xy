@@ -155,8 +155,9 @@ u32 sdk_drum_lock_publish(u32 project, u32 track, u32 kind, i32* payload) {
 
 // The step-lock handles' client checks (LockHandles.hpp): an owned padMix kit, or a
 // synth with a Shift row, on an instrument track or as a pattern's machine,
-// or stock Drumline with a drumline_page extension (its page 2's locks), or a loadable
-// machine that is not active (startup.cpp.in): its locks stay for when it is.
+// or stock Drumline in a build that can have a second page (its locks, kept while no
+// extension with one is active), or a loadable machine that is not active
+// (startup.cpp.in): its locks stay for when it is.
 bool opxy::platform::step_locks::pattern_client(u32 engine) {
     const DrumMachine* kit = sdk_drum_machine(engine);
     return (kit && kit->pad_mix) || sdk_synth_shift_engine(engine) ||
