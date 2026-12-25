@@ -145,6 +145,13 @@ u32 prepareSlot(u32 k, Placed& o, u32& ticks)
     return reason;
 }
 
+/// What a slot's manifest states a start marks its number as, on this processor.
+/// @param s The slot.
+/// @return DrumMark bits, 0 for any other machine.
+u32 statedMarks(const Slot& s)
+{
+    return audio_role && !isKit(s) ? 0 : s.marks;
+}
 /// What stock and the SDK ask of a kit or a sample engine whether or not it is loaded.
 /// @param s The slot.
 /// @param o What preparing it found.
@@ -152,7 +159,7 @@ u32 prepareSlot(u32 k, Placed& o, u32& ticks)
 u32 marksOf(const Slot& s, const Placed& o)
 {
     if (o.head) {
-        return audio_role && !isKit(s) ? 0 : o.marks;
+        return statedMarks(s);
     }
     if (isKit(s)) {
         return opxy::platform::kDrumKnown |
@@ -241,7 +248,11 @@ u32 loadSlot(u32 k)
     Slot& s = slots[k];
     Placed o = {};
     u32 ticks = 0;
-    const u32 reason = inBudget(s) ? placeSlot(s, o, ticks) : kOverBudget;
+    u32 reason = inBudget(s) ? placeSlot(s, o, ticks) : kOverBudget;
+    if (!reason && s.headed && marksOf(s, o) != statedMarks(s)) {
+        giveBack(s); // its number was marked as another kind of machine's at the start
+        reason = 4;
+    }
     if (!reason) {
         if (!audio_role) {
             keepPage(k, o);

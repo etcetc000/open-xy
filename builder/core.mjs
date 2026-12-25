@@ -11,7 +11,7 @@ export const selectArtwork = Graphics.selectArtwork;
 // The init preset's authored settings, shared with tooling.adapters.default_preset
 // (write_builder inlines this same file's content for the offline export).
 import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };
-export const PROFILE_SHA256 = 'e826f7c4ed4c8e9ffe6ce205487204aab5502235afa65784b7b45aadc7b103de';
+export const PROFILE_SHA256 = 'f31e4ca6aa8daf4529b218b1266b0fd8afd617b6440f2d9dd8eb3ac3027418ae';
 export const FULL_MEMORY_MAP_SHA256 = 'b22be6b02a05ea1a94048205ea66ed44af05f503f9b22505628e83e89319ae44';
 export function requireThat(ok, message) { if (!ok) throw new Error(message); }
 const check = requireThat;
@@ -3516,6 +3516,9 @@ function parseStrictJson(bytes, {maxDepth = Infinity, maxTokens = Infinity} = {}
 
 // Contract constants (tooling/contract.py, LoadContract.hpp).
 const CONTRACT_SETTINGS_SCHEMA = 'open-xy.settings';
+const CONTRACT_STATE_SCHEMA = 'open-xy.state';
+const CONTRACT_MAX_HELD = 256;
+const CONTRACT_MAX_SKIPPED = 32;
 const CONTRACT_VERSION = 1;
 const CONTRACT_JSON_BYTES = 32768;
 const CONTRACT_TOKENS = 2048;
@@ -3546,42 +3549,83 @@ export function parseSettings(bytes) {
   return {enabled, options, value, how: 'ok'};
 }
 
+// A mod's numbers in state.json: one from its kind's pool, and a page (tooling/contract.py Numbers). Engines and
+// effects are one space, as stock's are; players' numbers and pages are each their own.
+const heldPool = n => ['engine', 'effect', 'player'].filter(p => Object.hasOwn(n, p)).join();
+const heldNumbers = n => isPlainObject(n) && [n[heldPool(n)], n.page].every(k => Number.isInteger(k) && k >= 1 && k <= 255);
+const heldSlots = n => [`${heldPool(n) === 'player' ? 'player' : 'engine'} ${n[heldPool(n)]}`, `page ${n.page}`];
+
+// open-xy/state.json bytes: the numbers held and packages skipped, as tooling/contract.py state reads them.
+export function parseState(bytes) {
+  const no = how => ({numbers: {}, skipped: {}, how});
+  if (bytes === null || bytes === undefined) return no('missing');
+  if (!(bytes instanceof Uint8Array) || bytes.length > CONTRACT_JSON_BYTES) return no('invalid');
+  let value;
+  try { value = parseStrictJson(bytes, {maxDepth: CONTRACT_DEPTH, maxTokens: CONTRACT_TOKENS}); }
+  catch { return no('invalid'); }
+  if (!isPlainObject(value) || value.schema !== CONTRACT_STATE_SCHEMA || !Number.isInteger(value.schema_version) ||
+    value.schema_version < CONTRACT_VERSION) return no('invalid');
+  const numbers = value.numbers === undefined ? {} : value.numbers, skipped = value.skipped === undefined ? {} : value.skipped;
+  if (!isPlainObject(numbers) || !isPlainObject(skipped)) return no('invalid');
+  const held = Object.entries(numbers), skips = Object.entries(skipped);
+  const valid = held.length <= CONTRACT_MAX_HELD && skips.length <= CONTRACT_MAX_SKIPPED &&
+    held.every(([id, n]) => CONTRACT_ID.test(id) && heldNumbers(n)) &&
+    new Set(held.flatMap(([, n]) => heldSlots(n))).size === 2 * held.length &&
+    skips.every(([id, s]) => CONTRACT_ID.test(id) && isPlainObject(s) && typeof s.crc32 === 'string' &&
+      /^[0-9a-f]{8}$/.test(s.crc32) && typeof s.reason === 'string' && /^[a-z0-9-]{1,23}$/.test(s.reason));
+  if (!valid) return no('invalid');
+  return {numbers, skipped, how: value.schema_version > CONTRACT_VERSION ? 'too-new' : 'ok'};
+}
+
+// state.json bytes with `numbers` {id: {engine, page}} (or effect, or player) held as well (tooling/contract.py seed), or null when the
+// device's file stays as it is: unreadable, too new, or with nothing to add. An ID the device holds keeps its
+// numbers, and a number it holds for another ID isn't given.
+export function seedState(existingBytesOrNull, numbers) {
+  const {numbers: held, skipped, how} = parseState(existingBytesOrNull);
+  if (how === 'invalid' || how === 'too-new') return null;
+  const taken = new Set(Object.values(held).flatMap(heldSlots)), all = {...held};
+  let added = 0;
+  for (const [id, given] of Object.entries(numbers).sort(([a], [b]) => byAscii(a, b))) {
+    const slots = heldSlots(given);
+    if (Object.hasOwn(held, id) || slots.some(s => taken.has(s)) || Object.keys(all).length >= CONTRACT_MAX_HELD) continue;
+    all[id] = given; slots.forEach(s => taken.add(s)); added++;
+  }
+  if (!added) return null;
+  const rows = items => items.sort(([a], [b]) => byAscii(a, b)).map(([, text]) => text).join(',\n') + (items.length ? '\n' : '');
+  const result = utf8.encode('{"schema": "open-xy.state", "schema_version": 1,\n"numbers": {\n' +
+    rows(Object.entries(all).map(([id, n]) => [id, `  "${id}": {"${heldPool(n)}": ${n[heldPool(n)]}, "page": ${n.page}}`])) + '},\n"skipped": {\n' +
+    rows(Object.entries(skipped).map(([id, x]) => [id, `  "${id}": {"crc32": "${x.crc32}", "reason": "${x.reason}"}`])) + '}}\n');
+  check(parseState(result).how === 'ok', 'The seeded numbers exceed the contract limits');
+  return result;
+}
+
+// The numbers this build's layout holds for the packages it installs: their projects open them by these. One on a
+// stock page (`rules`: the profile's identities) has no page of its own there, so the device numbers it.
+export const packagedNumbers = (numbers, ids, rules = null) => Object.fromEntries(ids.flatMap(id => {
+  const n = Object.hasOwn(numbers ?? {}, id) ? numbers[id] : null;
+  const stockPage = rules !== null && !Object.hasOwn(n ?? {}, 'player') && (n?.page === rules.effect_page || rules.sample_pages.includes(n?.page));
+  return heldNumbers(n) && !stockPage ? [[id, {[heldPool(n)]: n[heldPool(n)], page: n.page}]] : [];
+}));
+
 // Merge selected synth IDs into open-xy/settings.json bytes (matching tooling/contract.py merge_settings).
 // Preserves options, unknown top-level keys, and unknown per-module keys. Never overwrites a newer
 // schema_version (> 1, returning null). Unreadable or missing input starts fresh with every other mod off.
-// In default website sync mode (additive: false), previously installed IDs not in selectedSynthIds are
-// preserved with enabled: false; with {additive: true}, other existing entries keep their enabled flag.
-export function mergeSettings(existingBytesOrNull, selectedSynthIds = [], {additive = false} = {}) {
+// The IDs in `packaged` (this site's own) that are not selected are turned off; any other mod on the
+// device came from elsewhere and keeps its setting.
+export function mergeSettings(existingBytesOrNull, selectedSynthIds = [], {packaged = []} = {}) {
   check(Array.isArray(selectedSynthIds), 'Selected synth IDs must be an array');
   const selected = [...new Set(selectedSynthIds)].sort(byAscii);
   for (const id of selected) check(typeof id === 'string' && CONTRACT_ID.test(id), 'Invalid module ID: ' + id);
-  const selectedSet = new Set(selected);
   const parsed = parseSettings(existingBytesOrNull);
   if (parsed.how === 'too-new') return null;
-  let value;
-  if (parsed.how === 'ok') {
-    const modules = parsed.value.modules ?? {};
-    const allSelectedEnabled = selected.every(id => isPlainObject(modules[id]) && modules[id].enabled === true);
-    const noExtraEnabled = additive || Object.entries(modules).every(
-      ([id, entry]) => !CONTRACT_ID.test(id) || selectedSet.has(id) || !(isPlainObject(entry) && entry.enabled === true)
-    );
-    if (allSelectedEnabled && noExtraEnabled) return existingBytesOrNull;
-    value = {...parsed.value, modules: {...modules}, options: {...(parsed.value.options ?? {})}};
-  } else {
-    value = {schema: CONTRACT_SETTINGS_SCHEMA, schema_version: CONTRACT_VERSION, modules: {}, options: {}};
-  }
-  if (!additive) {
-    for (const id of Object.keys(value.modules)) {
-      if (CONTRACT_ID.test(id) && !selectedSet.has(id)) {
-        const entry = isPlainObject(value.modules[id]) ? value.modules[id] : {};
-        value.modules[id] = {...entry, enabled: false};
-      }
-    }
-  }
-  for (const id of selected) {
-    const entry = isPlainObject(value.modules[id]) ? value.modules[id] : {};
-    value.modules[id] = {...entry, enabled: true};
-  }
+  const fresh = {schema: CONTRACT_SETTINGS_SCHEMA, schema_version: CONTRACT_VERSION, modules: {}, options: {}};
+  const value = parsed.how === 'ok' ? {...parsed.value, modules: {...(parsed.value.modules ?? {})},
+    options: {...(parsed.value.options ?? {})}} : fresh;
+  const isOn = id => isPlainObject(value.modules[id]) && value.modules[id].enabled === true;
+  const off = packaged.filter(id => !selected.includes(id) && Object.hasOwn(value.modules, id) && isOn(id));
+  if (parsed.how === 'ok' && !off.length && selected.every(isOn)) return existingBytesOrNull;
+  for (const [ids, enabled] of [[off, false], [selected, true]])
+    for (const id of ids) value.modules[id] = {...(isPlainObject(value.modules[id]) ? value.modules[id] : {}), enabled};
   const result = utf8.encode(JSON.stringify(value, null, 1) + '\n');
   check(parseSettings(result).how === 'ok', 'The merged settings exceed the contract limits');
   return result;
@@ -3597,6 +3641,9 @@ const XYMD_MANIFEST_LIMIT = 16384;
 const XYMD_ALIGN = 16;
 const XYMD_MAX_SECTIONS = 32;
 const XYMD_CRITICAL = 1 << 16;
+// Each manifest `kind`'s code in the head's last word (tooling/loadable/xymod.py KINDS), and what a synth held whole
+// has set there.
+const XYMD_KIND_CODES = {synth: 0, drum: 1, sample: 2, effect: 3, player: 4, extension: 5}, XYMD_WHOLE = 16;
 // A synth is in parts of its own, or whole (MACH) as every other kind is.
 const inParts = (kind, sections) => kind === 'synth' && sections.MACH === undefined;
 const XYMD_KNOWN_MAJORS = {DESC: 1, REQS: 1, AUDP: 1, GUIP: 1, MACH: 1, SUMS: 1, L2PL: 1, CONT: 1, SRCD: 1};
@@ -3710,7 +3757,7 @@ export async function readXymod(bytes, {expectedId = null, expectedBytes = null,
   const standard = d.getUint16(4, true), headBytes = d.getUint16(6, true);
   const fileSize = d.getUint32(8, true), crc = d.getUint32(12, true);
   const sectionCount = d.getUint16(16, true), flags = d.getUint16(18, true);
-  const manifestAt = d.getUint32(20, true), manifestBytes = d.getUint32(24, true);
+  const manifestAt = d.getUint32(20, true), manifestBytes = d.getUint32(24, true), kindCode = d.getUint32(28, true);
   check(headBytes === XYMD_HEADER_BYTES, 'Corrupt .xymod package: unexpected header size');
   check(standard === XYMD_STANDARD, `Unsupported .xymod format ${standard} (expected ${XYMD_STANDARD})`);
   check(fileSize === bytes.length, `Corrupt .xymod package: header length mismatch (${fileSize} != ${bytes.length})`);
@@ -3738,7 +3785,7 @@ export async function readXymod(bytes, {expectedId = null, expectedBytes = null,
       `${manifest.id}: module interface ${manifest.imports['open-xy']} does not match ${expectedInterface}`);
   }
   const needs = manifest.needs === undefined ? [] : manifest.needs;
-  check(Array.isArray(needs) && needs.length <= 16 && needs.every(n => typeof n === 'string' && n.length > 0),
+  check(Array.isArray(needs) && needs.length <= 32 && needs.every(n => typeof n === 'string' && n.length > 0),
     `${manifest.id}: invalid module needs`);
   if (offeredCapabilities !== null) {
     for (const need of needs) {
@@ -3765,6 +3812,8 @@ export async function readXymod(bytes, {expectedId = null, expectedBytes = null,
     sections[tag] = bytes.subarray(offset, offset + length);
   }
   for (const tag of inParts(manifest.kind, sections) ? ['DESC', 'REQS', 'AUDP'] : ['MACH']) check(sections[tag] !== undefined, `${manifest.id}: missing required section ${tag}`);
+  const whole = manifest.kind === 'synth' && !inParts(manifest.kind, sections);
+  check((XYMD_KIND_CODES[manifest.kind] | (whole ? XYMD_WHOLE : 0)) === kindCode, `${manifest.id}: the package's head names another kind`);
   if (sections.SUMS !== undefined) {
     const sums = sections.SUMS, sv = view(sums);
     check(sums.length >= 4, `${manifest.id}: truncated SUMS section`);
@@ -3818,9 +3867,14 @@ export async function readXymod(bytes, {expectedId = null, expectedBytes = null,
 const transferOrder = path => path === 'open-xy/settings.json' ? 4 : path === 'os.ldr' ? 3 :
   path.startsWith('content/') ? 0 : path.startsWith('open-xy/modules/') ? 1 : 2;
 
+// Where a contract file's contents are kept while it is replaced.
+const previousOf = path => path.replace(/\.json$/, '.previous.json');
+
 // Transfer a build onto an open MTP device with base-unchanged detection, per-file readback verification,
-// skip-unchanged optimization, and open-xy/settings.json merged and written strictly last.
-export async function transferBuild(device, {files, loadableIds = null, hasLoader = false}, {
+// skip-unchanged optimization, and open-xy/settings.json merged and written strictly last. `packagedIds` are the
+// machines this site packages (mergeSettings) and `numbers` its layout's (by `numberRules`), seeded into open-xy/state.json.
+// baseUnchanged says the device's os.ldr is this one, not that the OS it runs is: only the person knows that.
+export async function transferBuild(device, {files, loadableIds = null, packagedIds = [], numbers = {}, numberRules = null, hasLoader = false}, {
   isCurrent = () => true, onNote = () => {}, onFileStart = () => {}, onProgress = () => {},
 } = {}) {
   const entries = Object.entries(files ?? {}).filter(([path]) => path !== 'open-xy/settings.json');
@@ -3835,7 +3889,7 @@ export async function transferBuild(device, {files, loadableIds = null, hasLoade
       if (!isCurrent()) return null;
       if (currentOs && await sha256(currentOs) === await sha256(files['os.ldr'])) {
         baseUnchanged = true;
-        onNote('Base OS matches your OP–XY — skipping os.ldr transfer.', 'done');
+        onNote('The same os.ldr is already on your OP–XY — not copied again.', 'done');
       } else {
         osCheckedMismatch = true;
       }
@@ -3889,52 +3943,87 @@ export async function transferBuild(device, {files, loadableIds = null, hasLoade
   }
   let settingsWritten = false, settingsKept = null;
   if (loadableIds !== null || hasLoader) {
-    if (!isCurrent()) return null;
-    const settingsPath = 'open-xy/settings.json';
-    let existingSettings = null;
-    if (typeof device.stat === 'function') {
-      const st = await device.stat(settingsPath);
-      if (!isCurrent()) return null;
-      if (st) {
-        check(!st.folder, `Your OP–XY already has a folder named ${settingsPath}.`);
-        existingSettings = st.size > CONTRACT_JSON_BYTES
-          ? new Uint8Array(CONTRACT_JSON_BYTES + 1)
-          : await device.read(settingsPath, {maxBytes: Math.max(1, st.size)});
-      }
-    } else if (typeof device.readOptional === 'function') {
-      existingSettings = await device.readOptional(settingsPath, {maxBytes: CONTRACT_JSON_BYTES + 1});
-    }
-    if (!isCurrent()) return null;
-    const merged = mergeSettings(existingSettings, loadableIds ?? []);
-    if (merged === null) {
-      settingsKept = 'too-new';
-      onNote('Kept the device’s open-xy/settings.json (newer contract version).', 'info');
-    } else if (existingSettings && equal(merged, existingSettings)) {
-      settingsKept = 'unchanged';
-      unchanged.push(settingsPath);
-      onNote('Unchanged open-xy/settings.json · verified', 'done');
-    } else {
+    // One of the contract's files on the device, or null.
+    const readContract = async path => {
+      if (typeof device.stat !== 'function') return device.readOptional(path, {maxBytes: CONTRACT_JSON_BYTES + 1});
+      const st = await device.stat(path);
+      if (!st || !isCurrent()) return null;
+      check(!st.folder, `Your OP–XY already has a folder named ${path}.`);
+      return st.size > CONTRACT_JSON_BYTES ? new Uint8Array(CONTRACT_JSON_BYTES + 1) : device.read(path, {maxBytes: Math.max(1, st.size)});
+    };
+    let doneExtra = 0;
+    const put = async (path, bytes) => {
       let replaced = false;
-      const finalTotal = totalBytes + merged.length;
-      onFileStart({path: settingsPath, index: planned.length, count: planned.length + 1, doneBefore, totalBytes: finalTotal, fileSize: merged.length});
-      await device.send(settingsPath, merged, {
+      const finalTotal = totalBytes + doneExtra + bytes.length, before = doneBefore + doneExtra;
+      onFileStart({path, index: planned.length, count: planned.length + 1, doneBefore: before, totalBytes: finalTotal, fileSize: bytes.length});
+      await device.send(path, bytes, {
         replace: async () => true,
         onStep: (kind, at) => { if (!isCurrent()) return; if (kind === 'folder') onNote('Created ' + at + '/', 'info'); else replaced = true; },
         onProgress: part => {
           if (!isCurrent()) return;
-          const fileDone = Math.round(part * merged.length);
-          onProgress(settingsPath, fileDone, doneBefore + fileDone, finalTotal);
+          const fileDone = Math.round(part * bytes.length);
+          onProgress(path, fileDone, before + fileDone, finalTotal);
         },
       });
-      if (!isCurrent()) return null;
-      onNote('Verifying ' + settingsPath + '…', 'info');
-      const readback = await device.read(settingsPath, {maxBytes: Math.max(1, merged.length)});
-      if (!isCurrent()) return null;
-      if (await sha256(readback) !== await sha256(merged)) throw new Error('Readback mismatch: ' + settingsPath + '. Do not flash this copy.');
-      if (!isCurrent()) return null;
+      if (!isCurrent()) return false;
+      onNote('Verifying ' + path + '…', 'info');
+      const readback = await device.read(path, {maxBytes: Math.max(1, bytes.length)});
+      if (!isCurrent()) return false;
+      if (await sha256(readback) !== await sha256(bytes)) throw new Error('Readback mismatch: ' + path + '. Do not flash this copy.');
+      if (!isCurrent()) return false;
+      doneExtra += bytes.length;
+      onNote(`${replaced ? 'Replaced' : 'Added'} ${path} · ${bytes.length} bytes · verified`, 'done');
+      return true;
+    };
+    // MTP has no rename: a replacement deletes the file first. Its contents are kept beside it until the new file is
+    // verified, so a copy here is what an interrupted send left: the next send reads it for a file missing or cut short.
+    const replace = async (path, before, after) => {
+      if (before && !equal(before, await readContract(previousOf(path)) ?? new Uint8Array()) &&
+        (!isCurrent() || !await put(previousOf(path), before))) return false;
+      return isCurrent() && put(path, after);
+    };
+    // A file and what to go on from: itself, or its copy (`restored`) when it is missing or unreadable.
+    const usable = parsed => parsed.how === 'ok' || parsed.how === 'too-new';
+    const current = async (path, parse) => {
+      const stored = await readContract(path);
+      if (usable(parse(stored))) return {stored, before: stored, restored: false};
+      const copy = await readContract(previousOf(path));
+      return usable(parse(copy)) ? {stored, before: copy, restored: true} : {stored, before: stored, restored: false};
+    };
+    // The file is whole on the device: its copy goes. One that stays is only read if the file is lost again.
+    const settle = async path => { if (isCurrent() && typeof device.remove === 'function') await device.remove(previousOf(path)).catch(() => {}); };
+    if (!isCurrent()) return null;
+    const statePath = 'open-xy/state.json', seeds = packagedNumbers(numbers, loadableIds ?? [], numberRules);
+    const state = await current(statePath, parseState);
+    // A damaged state set aside holds off new numbers, and its copy, until it is repaired (docs/loadable-standard.md).
+    const waiting = state.stored === null && await readContract('open-xy/state.damaged.json') !== null;
+    if (!isCurrent()) return null;
+    if (!waiting) {
+      const seeded = (Object.keys(seeds).length ? seedState(state.before, seeds) : null) ?? (state.restored ? state.before : null);
+      if (seeded) {
+        if (!await replace(statePath, state.before, seeded)) return null;
+        written.push(statePath);
+      }
+      if (seeded || usable(parseState(state.stored))) await settle(statePath);
+    }
+    const settingsPath = 'open-xy/settings.json', {stored, before: existingSettings, restored} = await current(settingsPath, parseSettings);
+    if (!isCurrent()) return null;
+    const merged = mergeSettings(existingSettings, loadableIds ?? [], {packaged: packagedIds});
+    if (merged === null) {
+      if (restored && !await put(settingsPath, existingSettings)) return null;
+      await settle(settingsPath);
+      settingsKept = 'too-new';
+      onNote('Kept the device’s open-xy/settings.json: a newer Open-XY wrote it, so your synth choices were not saved.', 'error');
+    } else if (stored && equal(merged, stored)) {
+      settingsKept = 'unchanged';
+      await settle(settingsPath);
+      unchanged.push(settingsPath);
+      onNote('Unchanged open-xy/settings.json · verified', 'done');
+    } else {
+      if (!await replace(settingsPath, usable(parseSettings(existingSettings)) ? existingSettings : null, merged)) return null;
+      await settle(settingsPath);
       settingsWritten = true;
       written.push(settingsPath);
-      onNote(`${replaced ? 'Replaced' : 'Added'} ${settingsPath} · ${merged.length} bytes · verified`, 'done');
     }
   }
   return {baseUnchanged, written, unchanged, settingsWritten, settingsKept, totalBytes};

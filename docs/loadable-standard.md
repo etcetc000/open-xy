@@ -14,11 +14,12 @@ before activating it, and a machine that the open project no longer uses [leaves
 | `settings.json` | A manager or the user selects modules and stores options. |
 | `next-start.json` | A manager or the user requests one start with modules off. The loader consumes it once the processors have compared their results. |
 | `state.json` | The audio processor holds each mod's number and page and crash skips. A manager can seed numbers while the OS is stopped. |
+| `state.previous.json`, `settings.previous.json` | A manager that can't replace a file in one step keeps the old one here until the new one is verified, then deletes it. |
 | `state.damaged.json` | The loader keeps a damaged state file here when it can move it aside. |
 | `crash.json` | The loader records a retained crash on its next start. |
 | `logs/status-audio.json`, `logs/status-gui.json` | Each processor reports its result. The audio processor also lists installed packages. |
 | `logs/audio.log`, `logs/gui.log` | Each processor's trace, capped at 128 KiB. |
-| `logs/starting.json` | The audio processor tracks unfinished starts with modules enabled. |
+| `logs/starting.json`, `logs/starting-gui.json` | Each processor tracks its unfinished starts with modules enabled. |
 
 A module ID is a lowercase ASCII letter followed by at most 14 lowercase ASCII
 letters, digits or underscores. The package's ID and file stem must agree.
@@ -77,9 +78,12 @@ the next free number, skipping reservations, built-in IDs' numbers and held
 numbers. A manager can seed unused numbers from its build layout and preserves
 numbers the device already holds. When `state.json` is missing on a fresh
 device, the loader assigns numbers from the pools and writes the initial
-`state.json`. A damaged state file hands out no numbers and is moved aside as
+`state.json`. When it is missing or cut short and an interrupted replacement left a `state.previous.json`, it restores that instead. A held number that a new base takes for itself moves to a free one: the
+log names the module and the status counts it (`numbers_moved`), as projects that name the
+old number no longer find it. A damaged state file hands out no numbers and is moved aside as
 `state.damaged.json`, which continues to hold off new number assignment until a
-manager repairs or removes it. A newer state file can contribute readable holds,
+manager repairs or removes it. Until then the modules whose numbers can still be read from it
+stay registered with them and silent, the enabled ones with reason 26. A newer state file can contribute readable holds,
 and the loader leaves it as-is. The start plans up to 144 slots, with enabled IDs first.
 
 A skip applies only to the package with the recorded CRC. A replacement
@@ -89,9 +93,9 @@ startup.
 
 **`crash.json` and status.** When the previous boot's crash record survives in
 SDRAM (at `8bfff800`, or `800c1000` with full memory), the loader records the processor, exception, cause, PC and active module
-count. A crash attributed to a module records its ID and CRC. A crash with active
-mods and no attribution causes a start with modules off. Two consecutive
-unattributed crashes with mods active keep that setting in effect while the
+count. A crash in a module's memory, or in its copy in on-chip memory, is attributed to it and records its ID and CRC. A crash with active
+mods and no attribution causes a start with modules off. Two unattributed crashes
+with mods active and no finished start with mods between them keep that setting in effect while the
 crash report remains unacknowledged. SDRAM is retained across the relevant soft
 reset only. Device qualification of the crash capture and restart path is pending.
 
@@ -114,15 +118,17 @@ would change stock code that is not what the base expects is refused with reason
 A module can load in RAM when L2 placement is unavailable. See the
 [loader reasons](loadable.md#display-and-track-control).
 
-**Unfinished starts.** The audio processor writes an `open-xy.starting` version-1
-record before preparing a start that would load modules. Its `attempts` counts
-consecutive marked starts. The marker is cleared by the background worker after
-the first [wanted set](loadable.md#wanted-set) and about 30 seconds of audio-side progress. A one-shot
+**Unfinished starts.** Each processor writes its own `open-xy.starting` version-1
+record before it reads a package in a start that would load modules. Its `attempts` counts
+consecutive marked starts. The audio processor clears its marker in the background worker after
+the first [wanted set](loadable.md#wanted-set) and about 30 seconds of audio-side progress. The
+GUI processor clears its own, in its worker, about 30 seconds after it has drawn its first frame. A one-shot
 start with modules off leaves the count as-is. After two marked starts without
-completion, the audio processor refuses module activation. An unreadable marker
-or a failed marker write also leaves modules off. The audio status reports the
-reason and count. To resume loading after a fallback, disable suspect modules
-and remove `logs/starting.json` with the OS stopped. A partial `.part` file
+completion, that processor starts with modules off, before it reads any package, and the other follows it. An unreadable marker
+or a failed marker write also leaves modules off. When a start held that way finishes, its marker goes
+down to one attempt: the next start tries the modules once more, and is held again if it doesn't finish. Each status reports the
+reason and count. To resume loading at once, disable suspect modules
+and remove the markers with the OS stopped. A partial `.part` file
 leaves the last committed marker in effect.
 
 ## Package format
@@ -170,7 +176,7 @@ packages targeting `op-xy` and stock `1.2.1`. `id` is a lowercase letter, then l
 digits or `_`: at most 15 characters for a machine and 19 for an extension. `name` is 1–15 printable ASCII
 characters without quotes or backslashes. A mod whose own name is longer, as an
 extension's may be, has its ID there, cut to 15 characters, and that name in `title`, which the builder
-shows and the runtime does not read. `needs` lists up to 16 capabilities,
+shows and the runtime does not read. `needs` lists up to 32 capabilities,
 such as `service.control`, `memory.shared`, or `content.artwork`, `content.presets` and
 `content.catalog` when the base serves `CONT` directly from the package. The memory record describes
 per-processor costs including temporary space. Heap allocation determines
@@ -184,7 +190,7 @@ file without a value that fits its kind is read whole at each start. `content` l
 The format version describes how to parse the file. The `sdk` field records
 source tooling information. `imports` describes the binary interface the file
 calls. The base exports `{"open-xy":"0.7"}` and accepts an exact match. A package of
-another version is refused as `needs a newer Open-XY` or `for another Open-XY`; build
+another version is refused as `for another Open-XY`; build
 it again for this one. A
 change to an export, a callback signature or a passed layout bumps `0.x`.
 The source check compares those declarations and the browser drawing ABI with

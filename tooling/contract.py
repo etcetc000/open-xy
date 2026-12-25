@@ -31,6 +31,7 @@ CONTRACT = 1  # the contract version the base reports in its status
 JSON_BYTES = 32768  # the most of a settings, next-start or state file the loader reads
 TOKENS = 2048  # the most JSON values (keys included) one such file may hold
 ID = re.compile(r'[a-z][a-z0-9_]{0,18}')  # a machine's is at most 15 characters (tooling/definitions.py)
+SALVAGED = re.compile(rb'"([a-z][a-z0-9_]{0,18})"\s*:\s*(\{[^{}]*\})')
 MAX_HELD = 256  # numbers state.json may hold, held mods
 MAX_ENABLED = 256
 MAX_SKIPPED = 32
@@ -139,11 +140,19 @@ def crc_text(crc):
     return f'{crc:08x}'
 
 
+def numbers_of(n):
+    """An entry of state.json's "numbers" as Numbers, or None for one out of shape."""
+    pools = [p for p in NUMBER_POOLS if p in n] if isinstance(n, dict) else []
+    if len(pools) != 1 or not all(type(n.get(k)) is int and 1 <= n[k] <= 255 for k in (pools[0], PAGE)):
+        return None
+    return Numbers(n[pools[0]], n[PAGE], pools[0])
+
+
 def state(data):
     """(numbers {id: Numbers}, skipped {id: (crc32, reason)}, how). MISSING starts with
     no holds and lets the loader assign fresh numbers and write state.json (unless an unrepaired
     state.damaged.json awaits repair); INVALID hands out no new numbers (the loader keeps it as
-    state.damaged.json); TOO_NEW is read but never assigned or written; an entry out of shape, a
+    state.damaged.json, and what salvage reads of it); TOO_NEW is read but never assigned or written; an entry out of shape, a
     number held twice or more than MAX_HELD numbers make it INVALID."""
     value, how = parse(data, STATE)
     if how in (MISSING, INVALID):
@@ -154,12 +163,8 @@ def state(data):
         return {}, {}, INVALID
     held, taken = {}, set()
     for id, n in numbers.items():
-        pools = [p for p in NUMBER_POOLS if p in n] if isinstance(n, dict) else []
-        if not ID.fullmatch(id) or len(pools) != 1 or not all(type(n.get(k)) is int and 1 <= n[k] <= 255
-                                                              for k in (pools[0], PAGE)):
-            return {}, {}, INVALID
-        entry = Numbers(n[pools[0]], n[PAGE], pools[0])
-        if taken & entry.slots():
+        entry = numbers_of(n)
+        if not ID.fullmatch(id) or entry is None or taken & entry.slots():
             return {}, {}, INVALID
         taken |= entry.slots()
         held[id] = entry
@@ -171,6 +176,25 @@ def state(data):
             return {}, {}, INVALID
         skips[id] = (int(s['crc32'], 16), s['reason'])
     return held, skips, how
+
+
+def salvage(data):
+    """The numbers a damaged state.json still gives, {id: Numbers}: every `"id": {"engine": n, "page": n}` in
+    it, of any pool, in order. Of two that share an ID or a number the first counts. The loader keeps those mods registered with
+    their numbers and silent until a manager repairs the file."""
+    held, at = {}, 0
+    if data is None or len(data) > JSON_BYTES:
+        return held
+    while len(held) < MAX_HELD and (found := SALVAGED.search(data, at)):
+        at = found.start() + 1
+        try:
+            n = json.loads(found[2], object_pairs_hook=distinct)
+        except ValueError:
+            continue
+        id, entry = found[1].decode('ascii'), numbers_of(n)
+        if entry and id not in held and not entry.slots() & set().union(*(h.slots() for h in held.values())):
+            held[id] = entry
+    return held
 
 
 def write_state(numbers, skipped):
@@ -268,7 +292,7 @@ def seed(state_data, numbers):
     added = dict(held)
     for id, given in sorted(numbers.items()):
         given = Numbers(*given)
-        if id in held or used & given.slots():
+        if id in held or used & given.slots() or len(added) >= MAX_HELD:
             continue
         added[id] = given
         used |= given.slots()
@@ -303,9 +327,10 @@ def merge_settings(settings_data, enable):
 
 def plan(enabled, held, skipped, how, crcs, no_modules, slots=144, extensions=()):
     """The start the loader makes, as [(id, number, page, outcome)] in slot order: the
-    enabled mods (bytewise; of these, the `extensions` hold no number and have 0 for each),
-    then the held mods that are not enabled. Outcome: 'load', 'off' (not enabled: registered silent with its numbers), 'skipped' (state.json skips this
-    package: crcs[id] is the CRC it was skipped at), 'no-modules', or 'no-number'
+    enabled mods (bytewise; of these, the `extensions` hold no number and have 0 for each), then the held mods that
+    are not enabled. Outcome: 'load', 'off' (not enabled: registered silent with its numbers), 'skipped' (state.json
+    skips this package: crcs[id] is the CRC it was skipped at), 'no-modules', 'damaged' (state.json is, and `held`
+    what salvage read of it: registered silent with its numbers), or 'no-number'
     (state damaged, too-new or full). `crcs`: each installed package's CRC, None when none
     is installed. New numbers come from assign (state OK or MISSING). `slots`: the most a
     start plans (loadable.SLOTS)."""
@@ -320,6 +345,8 @@ def plan(enabled, held, skipped, how, crcs, no_modules, slots=144, extensions=()
             continue
         if no_modules:
             outcome = 'no-modules'
+        elif how == INVALID and id in held:
+            outcome = 'damaged'
         elif id in skipped and crcs.get(id) == skipped[id][0]:
             outcome = 'skipped'
         else:

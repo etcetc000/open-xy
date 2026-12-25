@@ -1,5 +1,5 @@
 // What a start reads of a file and what its load does (LoadPackage.hpp "read manifest", LoadFile.hpp "read file",
-// LoadActivate.hpp "place slot" and "load slot"), run by tests/test_loadable_start.py: `ID POOL AT_START AT_LOAD [REFUSED]` prints both, then what the
+// LoadActivate.hpp "place slot" and "load slot"), run by tests/test_loadable_start.py: `ID POOL AT_START AT_LOAD [REFUSED [MARKS]]` prints both, then what the
 // manifest says of the content.
 // `crc32 FILE` prints the loader's CRC-32 of the file's bytes at each alignment, of each short length and to its end, from two starting values.
 #include <cstdio>
@@ -9,6 +9,7 @@
 #include "LoadManifest.hpp"
 #include "DrumMachines.hpp"
 #include "MachineRecord.hpp"
+#include "SampleMachines.hpp"
 
 typedef opxy::u32 u32;
 typedef __UINTPTR_TYPE__ Address;
@@ -38,6 +39,7 @@ struct Slot {
     volatile bool headed;
     bool registered;
     volatile bool placed;
+    const opxy::platform::MachineRecord* made;
 };
 struct Placed {
     bool head;
@@ -48,6 +50,12 @@ struct Placed {
 Slot slots[1];
 char labels[1][8][16];
 u32 file_at, held, bytes_read, place_reason;
+// The record in the file's part: a kit's or a sample engine's, as part_marks says.
+u32 part_marks;
+opxy::platform::DrumMachine drum;
+opxy::platform::SampleMachine sample;
+opxy::platform::MachineRecord record;
+alignas(16) unsigned char controls[16];
 bool full_budget = true;
 bool inBudget(const Slot&) { return full_budget; }
 
@@ -98,7 +106,7 @@ u32 checkManifest(const Slot& s, const contract::Kind* kind, const unsigned char
 {
     return contract::checkManifest(text, bytes, tokens, s.id, kind, "1.2.1", "open-xy", 0, 7, offered, 1, name, need, sizeof need);
 }
-void giveBack(Slot& s) { s.placed = false; }
+void giveBack(Slot& s) { s.placed = false, s.made = nullptr; }
 void keepPage(u32, const Placed&) {}
 void showSlot(u32 k, const Placed&) { slots[k].placed = true; }
 u32 put(u32, const char*, u32 = 0) { return 0; }
@@ -113,6 +121,13 @@ u32 placeFile(Slot& s, unsigned char* f, u32 size, Placed& o)
     s.kind = kindOf(f);
     if (const u32 reason = checkManifest(s, s.kind, f + get32(f + 20), get32(f + 24), reinterpret_cast<contract::Token*>(f + size), o.name, o.need)) return reason;
     std::strcpy(o.labels[0], "label");
+    namespace marks = opxy::platform;
+    drum.pad_mix = part_marks & marks::kDrumPadMix;
+    sample.page = part_marks == marks::kSamplePads ? 7 : 2;
+    record.drum = part_marks & marks::kDrumKnown ? &drum : nullptr;
+    record.sample = part_marks & (marks::kSampleKeys | marks::kSampleOwn | marks::kSamplePads) ? &sample : nullptr;
+    record.controls = part_marks == marks::kSampleOwn ? reinterpret_cast<const marks::SynthControls*>(controls) : nullptr;
+    s.made = &record;
     return place_reason;
 }
 const u32 kStandardMin = 4, kStandardMax = 4;
@@ -150,7 +165,8 @@ int main(int argc, char** argv)
     if (s.reason) return 0;
     s.registered = true;
     installed = argv[4];
-    if (argc > 5) {  // refused for now, then asked for again
+    part_marks = argc > 6 ? static_cast<u32>(std::atoi(argv[6])) : o.marks;
+    if (argc > 5 && std::atoi(argv[5])) {  // refused for now, then asked for again
         place_reason = static_cast<u32>(std::atoi(argv[5]));
         const u32 first = loadSlot(0);
         std::printf("%u stays=%u ", first, s.reason);

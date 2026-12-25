@@ -429,12 +429,14 @@ void hold_value(const Reader::Member& m) {
 /// @param m Its row, whose save still works.
 void hold_running(const opxy::platform::ControlMachine& m) {
     if (!keeps(m)) return;
-    const u32 room = 4 * ((m.saved_bytes + 2) / 3) + 2;
+    const u32 room = 4 * ((m.saved_bytes + 2) / 3) + 2 + 3;
     Held* const h = new_held(m.name, length_of(m.name), room);
     if (!h) return;
-    // Saved at the end of its text's room, then encoded from the front: the text never catches up with the bytes.
+    // Saved at the end of its text's room, on a word as a save may write words, then encoded from the front: the text
+    // never catches up with the bytes.
     char* const text = h->text();
-    unsigned char* const data = reinterpret_cast<unsigned char*>(text) + room - m.saved_bytes;
+    unsigned char* data = reinterpret_cast<unsigned char*>(text) + room - m.saved_bytes;
+    data -= reinterpret_cast<opxy::platform::Address>(data) & 3;
     const u32 count = m.save(data);
     text[0] = '"';
     for (u32 i = 0; i < count && count <= m.saved_bytes; i += 3) encode(data + i, count - i, text + 1 + i / 3 * 4);

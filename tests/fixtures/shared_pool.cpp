@@ -165,8 +165,9 @@ void* sdkPoolCReallocStock(u32, void*, u32) { std::abort(); }
 int sdkPoolConvertStock(void*, u32, u32, void*) { std::abort(); }
 }
 int main(int, char** arguments) {
-    void* const memory = std::aligned_alloc(1 << 16, kArena);
-    arena = static_cast<unsigned char*>(memory);
+    const Address align = 1 << 16;
+    void* const memory = std::malloc(kArena + align);  // aligned here: not every host's library has aligned_alloc
+    arena = reinterpret_cast<unsigned char*>((reinterpret_cast<Address>(memory) + align - 1) & ~(align - 1));
     host_heap = {nullptr, arena};
     host_pool_end = arena + kArena;
     if (!std::strcmp(arguments[1], "reused")) reused();

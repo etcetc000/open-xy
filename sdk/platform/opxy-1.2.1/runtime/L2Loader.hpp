@@ -300,6 +300,16 @@ inline u32 find(const Table& t, u32 number, u32 cls) {
         if (t.blob[i]->number == number && t.blob[i]->cls == cls) return i;
     return kNone;
 }
+/// @brief The blob whose copy in the arena holds an address, one that is leaving included.
+/// @param s Current loader state.
+/// @param t The table it works on.
+/// @param pc The address.
+/// @return Its record, or null.
+inline const Blob* owner(const State& s, const Table& t, u32 pc) {
+    for (u32 i = 0; i < t.count && i < kMaxBlobs; ++i)
+        if (s.at[i] && pc - s.at[i] < t.blob[i]->bytes) return t.blob[i];
+    return nullptr;
+}
 
 // Whether a request for the machine a slot already selects would change nothing: it has no blob, its blob is in
 // the arena (and not leaving), or it missed since the last change (a job would miss again). A selected blob that is
@@ -699,8 +709,9 @@ inline bool kick(State& s, const Table& t, const Platform& p) {
 // A machine loaded from a file while the OS runs (loadable/loadable.cpp.in) registers its blob here, so built-in and loaded
 // machines share one path. The generated Table stays as the build made it; the loader works on a live copy in RAM
 // (Live: a Table with room for kMaxBlobs): the generated blobs first (indices below `built`), then the runtime ones.
-// Both calls run where the job runs (bg_worker), between its steps, with the request's and the tick's threads held off,
-// as they are.
+// On the audio processor both calls run where the job runs (bg_worker), between its steps, with the request's and the
+// tick's threads held off, as they are. Preloading (--loadable-preload), the GUI processor's main task adds too, for the
+// benchmark's synchronous loads; it posts no job and removes nothing.
 //
 // add: the record is checked against fixed bounds first: at most kMaxSegments segments, kMaxEntries entries,
 // kMaxPatches patches and kMaxAddresses table addresses, every offset inside the blob, the blob no larger than the

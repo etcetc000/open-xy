@@ -41,6 +41,14 @@ void ask(u32 k)
     s.refused = 0;
     s.asked = !s.placed || s.leaving;
 }
+/// Whether a track's patterns hold a machine number: the aux tracks but 11 and the sends hold
+/// other things there.
+/// @param track A track, 0-15.
+/// @return True for one that holds an engine's or effect's.
+bool holdsNumber(u32 track)
+{
+    return track < 8 || track == 11 || track >= 14;
+}
 /// The pool a track's machine number is from.
 /// @param track A track, 0-15. The last two are the sends.
 /// @return contract::Engines or contract::Effects.
@@ -54,8 +62,8 @@ u32 poolOf(u32 track)
 /// @param each Called with each slot it names.
 template <class Each> void eachNamed(u32 track, const u32* block, const Each& each)
 {
-    if (track >= 8 && track < 14 && track != 11) {
-        return; // the other aux tracks hold no machine number
+    if (!holdsNumber(track)) {
+        return;
     }
     const u32 pool = poolOf(track);
     for (u32 k = 0; k < slot_count; ++k) {
@@ -192,7 +200,9 @@ void followUse()
             }
         };
         eachPattern(atAddress(project), [&](u32 track, const u32* block) {
-            note(poolOf(track), block[6]);
+            if (holdsNumber(track)) {
+                note(poolOf(track), block[6]);
+            }
             if (track < 8) {
                 note(contract::Players, block[13]);
             }
@@ -287,11 +297,15 @@ void workGui(u32 k)
     }
     status_due = true;
 }
-/// The GUI processor's worker job: workGui for every slot.
+/// The GUI processor's worker job: workGui for every slot, and this start's marker once it is good.
 void guiJob(void*)
 {
     for (u32 k = 0; k < slot_count; ++k) {
         workGui(k);
+    }
+    if (answered && startupSettles()) {
+        settleStartup();
+        status_due = true;
     }
     opxy::platform::barrier();
     job_posted = false;
@@ -303,7 +317,7 @@ void postGui()
     if (job_posted) {
         return;
     }
-    bool work = false;
+    bool work = answered && startupSettles();
     for (u32 k = 0; k < slot_count; ++k) {
         work = work || (slots[k].leaving ? mayGo(slots[k]) : slots[k].asked);
     }

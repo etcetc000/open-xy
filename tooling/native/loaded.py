@@ -114,10 +114,11 @@ def machine_parts(directory, gcc, tools, units, m, compiled):
         objects += [f'{folder}/{runtime.object_name(member)}' for member in members]
         try:
             part_link.check_imports(m, [read(directory / o) for o in objects], part, numbers)
-        except ValueError as error:
+        except part_link.OutsideExports as error:
             outside.append(str(error))
         parts[part] = objects
-    require(not outside, '\n'.join(outside))
+    if outside:
+        raise part_link.OutsideExports('\n'.join(outside))
     return parts
 
 
@@ -308,10 +309,12 @@ def package_refusal(m):
     return reason
 
 
-def package_machines(out, toolchain, compiler, machines, *, catalog_entries=None, overwrite=False, profile=None):
+def package_machines(out, toolchain, compiler, machines, *, catalog_entries=None, overwrite=False, profile=None,
+                     refused=None):
     """Build standalone format-4 `.xymod` packages for `machines` (any number,
     without `--stock-os`, a base `module.elf`, or the loader's slot limit) into `out`, verify
-    each on the current runtime interface, and write `out/index.json`."""
+    each on the current runtime interface, and write `out/index.json`. One whose parts need a routine the export
+    table doesn't have stops it, or, with `refused` (a dict), is left out and its reason noted there by ID."""
     from . import execute
     machines = [dataclasses.replace(m, loadable=1) for m in machines]
     require(machines, 'At least one machine is required to package')
@@ -350,8 +353,15 @@ def package_machines(out, toolchain, compiler, machines, *, catalog_entries=None
                 licence=packing.machine_licence(m),
                 description=m.description,
             )
-            data, _summary = link_file(work, tools, m, machine_parts(work, gcc, tools, units, m, compiled), exports_elf, exports,
-                                        metadata=metadata)
+            try:
+                parts = machine_parts(work, gcc, tools, units, m, compiled)
+            except part_link.OutsideExports as error:
+                if refused is None:
+                    raise
+                with lock:
+                    refused[m.id] = str(error).replace(f'{m.id}: ', '')
+                return
+            data, _summary = link_file(work, tools, m, parts, exports_elf, exports, metadata=metadata)
             data = packing.with_content(data, machine_content(m, profile))
             verified = verifier.verify_package(data, m.id, exports=exports, address=part_link.SYNTHETIC_LINK_ADDRESS)
             (output / (m.id + xymod.EXTENSION)).write_bytes(data)
@@ -360,6 +370,7 @@ def package_machines(out, toolchain, compiler, machines, *, catalog_entries=None
 
         in_parallel([[m] for m in machines], build_one)
 
+    require(results, 'No machine here can be a file: ' + '; '.join(f'{k}: {v}' for k, v in sorted((refused or {}).items())))
     index = dict(
         schema=verifier.INDEX_SCHEMA,
         schema_version=1,

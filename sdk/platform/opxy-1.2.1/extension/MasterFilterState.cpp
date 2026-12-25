@@ -72,7 +72,8 @@ State defaults(u32 type) {
 /// @param saved Its companion's choice.
 void loaded_state(u32 project,const Saved& saved) {pending_project=project;pending=saved;}
 /// @brief Take the current project's kept choice, once the processor it names is active. The EQ's values are the
-///     first processor's: they wait too, until that one has them all.
+///     first processor's: they wait too, until that one has them all. A project saved before a choice named its
+///     parameters (ProjectCompanion.cpp master_section) has one value, "sweep": the first parameter's, whatever its name.
 /// @param state Set to the choice.
 /// @return Whether there was one to take.
 bool adopt(State& state) {
@@ -88,6 +89,7 @@ bool adopt(State& state) {
     for(u32 v=0;v<kept.count;++v) {
         u32 slot=0;
         while(slot<count && !same(p[slot].id,kept.values[v].id))++slot;
+        if(slot==count && count && kept.count==1 && same(kept.values[v].id,"sweep"))slot=0;
         if(slot<count)found.values[slot]=kept.values[v].value;
         else if(eq)return false;
     }

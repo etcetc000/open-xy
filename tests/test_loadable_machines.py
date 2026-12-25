@@ -177,7 +177,7 @@ class EnabledKinds(unittest.TestCase):
             sample = dataclasses.replace(fixture('probesample'), root=root / 'probesample')
             machines = [sample, *map(fixture, ('probemeter', 'probescope', 'probestagemeter', 'probefx', 'probecurves', 'probekit16', 'probekit25', 'probekittone',
                                                'probepads', 'probeplayer', 'probetones'))]
-            index = native.package_machines(root / 'out', *resolve_toolchain(compiler=blackfin_compiler().parents[1]), machines)
+            index = native.package_machines(root / 'out', *resolve_toolchain(blackfin_compiler().parent, blackfin_compiler().parents[1]), machines)
             files = {p['id']: (root / 'out' / p['file']).read_bytes() for p in index['packages']}
             parts = {id: container.unpack(data) for id, data in files.items()}
             imports = {id: self.imports(next(d for tag, d, _word in part['sections'] if tag == b'MACH'))
@@ -186,6 +186,14 @@ class EnabledKinds(unittest.TestCase):
         # Each states what a start marks its number as.
         self.assertEqual({id: part['manifest'].get('start_marks') for id, part in parts.items()},
                          {m.id: packing.start_marks(m) for m in machines})
+        for id, data in files.items():
+            verifier.verify_package(data, id)
+            stated = parts[id]['manifest'].get('start_marks')
+            for marks in {0, 2, 6, 8, 16, 32} - {stated}:
+                fields = container.unpack(data)
+                fields['manifest']['start_marks'] = marks
+                with self.subTest(id=id, marks=marks), self.assertRaisesRegex(ValueError, 'start_marks'):
+                    verifier.verify_package(container.pack(**fields), id)
         # A synth with its own audio on screen or a track stage is whole, which its head's kind code says.
         codes = {id: xymod.HEADER.unpack_from(files[id])[-1] for id in parts}
         self.assertEqual({codes[id] for id in ('probescope', 'probestagemeter')}, {xymod.SYNTH | xymod.WHOLE})
@@ -386,7 +394,7 @@ class ExtensionPackages(unittest.TestCase):
         probe = dataclasses.replace(extensions.extension_at(self.PROBE), text={'name': 'A name of many characters', 'description': 'Text'})
         with tempfile.TemporaryDirectory() as temporary:
             out = Path(temporary) / 'out'
-            index = native.package_machines(out, *resolve_toolchain(compiler=blackfin_compiler().parents[1]), [probe])
+            index = native.package_machines(out, *resolve_toolchain(blackfin_compiler().parent, blackfin_compiler().parents[1]), [probe])
             data = (out / 'probe.xymod').read_bytes()
         entry = index['packages'][0]
         self.assertEqual((entry['kind'], entry['name'], entry['title'], entry['description'], entry['content']),
@@ -428,7 +436,7 @@ extern constexpr MotionHooks motion_hooks = {motion, nullptr};
 }}}
 ''', encoding='utf-8')
             out = Path(temporary) / 'out'
-            index = native.package_machines(out, *resolve_toolchain(compiler=blackfin_compiler().parents[1]),
+            index = native.package_machines(out, *resolve_toolchain(blackfin_compiler().parent, blackfin_compiler().parents[1]),
                                             [extensions.extension_at(root)])
             data = (out / 'monitor.xymod').read_bytes()
         self.assertLessEqual({'service.motion_runtime', 'service.input_monitor', 'service.live_input'}, set(index['packages'][0]['needs']))
@@ -456,7 +464,7 @@ extern const drumline::Processor drumline_processor = {start, process};
             source = extensions.extension_at(folder.declare(id='grit', claims=[], actions=[], drumline_page=page))
             self.assertIsNone(eligible.disqualified(source))
             out = Path(temporary) / 'out'
-            index = native.package_machines(out, *resolve_toolchain(compiler=blackfin_compiler().parents[1]), [source])
+            index = native.package_machines(out, *resolve_toolchain(blackfin_compiler().parent, blackfin_compiler().parents[1]), [source])
             data = (out / 'grit.xymod').read_bytes()
         self.assertIn('service.drumline', index['packages'][0]['needs'])
         placed = reference_loader.place_machine(data, AT, END, EXPORTS, 'grit', ())
@@ -496,7 +504,7 @@ extern const studio::Player player = {receive, mixer_begin, voice, level, level,
             self.assertIsNone(eligible.disqualified(source))
             self.assertIn('beside a master processor', eligible.disqualified(dataclasses.replace(source, master_processor={'artwork': 'x.svg'})))
             out = Path(temporary) / 'out'
-            index = native.package_machines(out, *resolve_toolchain(compiler=blackfin_compiler().parents[1]), [source])
+            index = native.package_machines(out, *resolve_toolchain(blackfin_compiler().parent, blackfin_compiler().parents[1]), [source])
             data = (out / 'editor_test.xymod').read_bytes()
         needed = index['packages'][0]['needs']
         self.assertTrue({'service.sample_studio', 'service.samples', 'service.mixer', 'service.master_bus', 'content.artwork'} <= set(needed), needed)
@@ -541,7 +549,7 @@ void display(DisplayState& s, const draw::Input&, Frame& f) { ++s.count; f = {};
 ''', encoding='utf-8')
             self.assertIsNone(eligible.disqualified(source))
             out = Path(temporary) / 'out'
-            index = native.package_machines(out, *resolve_toolchain(compiler=blackfin_compiler().parents[1]), [source])
+            index = native.package_machines(out, *resolve_toolchain(blackfin_compiler().parent, blackfin_compiler().parents[1]), [source])
             data = (out / 'a_long_filter_id.xymod').read_bytes()
         entry, id = index['packages'][0], 'a_long_filter_id'
         self.assertLessEqual({'service.master_filter', 'content.artwork'}, set(entry['needs']))
@@ -894,6 +902,8 @@ BYPASS_HARNESS = r'''#include <cstdio>
 namespace opxy { namespace platform { void barrier() {} } }
 opxy::u32 sdk_drum_send_kit_count, sdk_track_stage_count, sdk_mixer_bypass;
 struct { const void *page, *player; } sdk_extension_parts;
+bool linked = true;
+bool extensionsLinked() { return linked; }
 #include "section.cpp"
 void show() { setMixerBypass(); std::printf("%u ", sdk_mixer_bypass); }
 int main() {
@@ -905,6 +915,7 @@ int main() {
     sdk_extension_parts.page = "page"; show();
     sdk_extension_parts.page = nullptr; sdk_extension_parts.player = "player"; show();
     sdk_extension_parts.player = nullptr; show();
+    linked = false; sdk_extension_parts.page = "code"; show();
 }
 '''
 
@@ -1124,8 +1135,9 @@ class RuntimeMachines(unittest.TestCase):
                          ['own record', 'record', 'page record', ''])
 
     def test_the_mixer_bypass_follows_what_comes_and_goes(self):
-        # Nothing, a track stage, a kit with sends too, the kit alone, nothing, a Drumline page, Sample Studio, nothing.
-        self.assertEqual(self.program('mixer bypass', BYPASS_HARNESS)().split(), list('21002002'))
+        # Nothing, a track stage, a kit with sends too, the kit alone, nothing, a Drumline page, Sample Studio, nothing;
+        # and nothing in a base without the extensions' runtime, whatever is at its parts' address.
+        self.assertEqual(self.program('mixer bypass', BYPASS_HARNESS)().split(), list('210020022'))
 
     def test_an_effect_takes_its_send_over_once_activated(self):
         # Until then the send's sound and dry level are left alone; the effect is told its send.

@@ -169,8 +169,9 @@ u32 sdkLoaderContentRead(const char* path, unsigned char* to,
 /// Sends page telemetry snapshots that are due. Audio, from the background tick.
 void sdkTelemetryAudioService() __asm__("sdk_telemetry_audio_service");
 /// Drops any telemetry snapshot of a machine whose memory is about to go.
-/// @param engine The machine's number.
-void sdkTelemetryForget(u32 engine) __asm__("sdk_telemetry_forget");
+/// @param number The machine's number.
+/// @param effect Whether it is an effect's.
+void sdkTelemetryForget(u32 number, bool effect) __asm__("sdk_telemetry_forget");
 /// The on-chip loader's part of the audio processor's background tick.
 void sdkL2Tick() __asm__("sdk_l2_tick");
 // NOLINTNEXTLINE(readability-identifier-naming) Named as its symbol (SampleCache.cpp).
@@ -194,6 +195,10 @@ u32 sdkL2Remove(u32 number, u32 cls) __asm__("sdk_l2_remove");
 /// @return 0 no on-chip loader, 1 no blob, 2 on-chip memory, 3 RAM, 4 RAM as on-chip memory is
 /// full.
 u32 sdkL2Where(u32 entry, const opxy::platform::l2_loader::Blob* blob) __asm__("sdk_l2_where");
+/// Whose copy in on-chip memory an address is in.
+/// @param pc The address.
+/// @return The blob, or null: no blob's, or a build without the on-chip loader.
+const opxy::platform::l2_loader::Blob* sdkL2Owner(u32 pc) __asm__("sdk_l2_owner");
 // Link-supplied loader records (sdk/loadable_records.o: tooling/loadable/loader_source.py
 // records_assembly, builder/core.mjs loaderRecordsObject): the build's L2 flag, each pool's
 // occupied numbers, searched-table rows the built-in machines hold (with the trailing companion

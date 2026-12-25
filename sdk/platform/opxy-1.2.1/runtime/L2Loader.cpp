@@ -71,6 +71,10 @@ u32 sdk_l2_remove(u32 number, u32 cls) __asm__("sdk_l2_remove");
 /// @param blob Record held by the calling slot.
 /// @return 1 it has no blob, 2 on-chip memory, 3 RAM, 4 RAM because on-chip memory had no room for it.
 u32 sdk_l2_where(u32 entry, const ll::Blob* blob) __asm__("sdk_l2_where");
+/// @brief Whose code an address in on-chip memory is. For the crash handler: it takes no lock and changes nothing.
+/// @param pc The address.
+/// @return The record of the blob copied there, or null.
+const ll::Blob* sdk_l2_owner(u32 pc) __asm__("sdk_l2_owner");
 /// @return Linker-supplied address for residency of relocated machine code in L2.
 extern const ll::Table sdk_l2_table __asm__("sdk_l2_table");   // the generated records
 #ifdef OPXY_L2_DATA
@@ -600,3 +604,4 @@ u32 sdk_l2_remove(u32 number, u32 cls) {
 u32 sdk_l2_where(u32 entry, const ll::Blob* blob) {
     return ll::where(sdk_l2_state, table(), entry, blob);
 }
+const ll::Blob* sdk_l2_owner(u32 pc) { return live_started ? ll::owner(sdk_l2_state, live.table, pc) : nullptr; }

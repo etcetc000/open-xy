@@ -1,5 +1,9 @@
 # Settings extensions of this SDK
 
+`dev` ("Developer tools") is for developers: a computer reads the screen and state, presses keys
+and selects patterns over USB MIDI ([docs/dev-tools.md](../docs/dev-tools.md)). It names one build capability,
+`dev_tools`. No release or published kit holds it. The rest of this page is about `cpu`.
+
 `cpu` ("CPU (experimental)") names nine CPU capabilities
 ([docs/cpu-capabilities.md](../docs/cpu-capabilities.md)):
 `block_trims`, `output_slack`, `load_governor`, `pitch_constants`, `fast_helpers`,
@@ -42,7 +46,7 @@ the values, so every capability it declares is on.
 A collection that wants only some of the capabilities selects them with a settings
 extension of its own that names just those, in place of `cpu`.
 
-This is the SDK's only extension: others live in repositories of their own and
+These two are the SDK's only extensions: others live in repositories of their own and
 reach the builder through `catalog/extensions/<id>.json`. `cpu` stays with the SDK
 because everything it names is SDK code chosen when the firmware is built; the
 release kit carries it as one of the SDK's own (`sdk.py release`).

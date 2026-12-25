@@ -256,10 +256,12 @@ inline void drum_mark_engine(u32 engine, u32 marks) {
 /// @brief Whether a loadable machine's file may state these marks for its number.
 /// @param marks DrumMark bits, 0 for a machine that is neither a kit nor a sample engine.
 /// @param kit Whether the file is a kit's.
-/// @return Whether they are a kit's for a kit, and at most one sample engine's for anything else.
-inline bool known_marks(u32 marks, bool kit) {
-    return kit ? marks == kDrumKnown || marks == (kDrumKnown | kDrumPadMix)
-               : !marks || marks == kSampleKeys || marks == kSampleOwn || marks == kSamplePads;
+/// @param sample Whether it is a sample engine's.
+/// @return Whether they are a kit's for a kit, one sample engine's for a sample engine, and none for anything else.
+inline bool known_marks(u32 marks, bool kit, bool sample) {
+    return kit      ? marks == kDrumKnown || marks == (kDrumKnown | kDrumPadMix)
+           : sample ? marks == kSampleKeys || marks == kSampleOwn || marks == kSamplePads
+                    : !marks;
 }
 /// @brief The marks of a loadable kit's own number.
 /// @param engine Firmware engine assigned by this layout.
