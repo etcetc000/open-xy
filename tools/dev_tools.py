@@ -192,12 +192,12 @@ def ask(ports, kind, payload, sleep, clock, seconds=ANSWER_SECONDS, prefix=b''):
     return None
 
 
-def set_remote(ports, on, sleep, clock, ask_tools=True):
-    """Remote mode on or off for the USB MIDI port: through dev_tools, else (or with ask_tools False) through stock's
-    SysEx, which needs /yaffs2/op1.dev. Returns whether dev_tools did it."""
-    answer = ask(ports, REMOTE_REQUEST, bytes([1 if on else 0]), sleep, clock) if ask_tools else None
+def enter_remote(ports, sleep, clock):
+    """Remote mode on for the USB MIDI port: through dev_tools, else through stock's SysEx, which needs
+    /yaffs2/op1.dev. Returns whether dev_tools answered."""
+    answer = ask(ports, REMOTE_REQUEST, b'\x01', sleep, clock)
     if answer is None:
-        ports.send(remote_message(on))
+        ports.send(remote_message(True))
         return False
     if answer[:1] != b'\x01':
         raise RuntimeError('The OS found no USB MIDI port to switch')
@@ -210,17 +210,31 @@ def chord_messages(chord):
     return [press for press, _ in pairs] + [release for _, release in reversed(pairs)]
 
 
+def leave_remote(ports, tools, sleep, clock):
+    """Remote mode off, by every way it may have been turned on. tools: whether dev_tools answered that it turned it on.
+    Without its answer it may still have done so, so it is asked too; the caller's echo then shows both arrived."""
+    if not tools:
+        ports.send(message(REMOTE_REQUEST, b'\x00', next(_sequence)))
+        ports.send(remote_message(False))
+        return
+    for _ in range(2):
+        if ask(ports, REMOTE_REQUEST, b'\x00', sleep, clock) is not None:
+            return
+    raise RuntimeError('The OS did not confirm that remote mode is off: until it restarts, MIDI from this computer may '
+                       'press keys instead of playing notes')
+
+
 def press_keys(ports, names, seconds, sleep, clock):
     """Remote mode on, each key (or chord) pressed and released, remote mode off (plain notes play again only then)."""
     messages = [m for name in names for m in chord_messages(name)]
-    tools = set_remote(ports, True, sleep, clock)
+    tools = enter_remote(ports, sleep, clock)
     try:
         for index, message in enumerate(messages):
             if index:
                 sleep(seconds)
             ports.send(message)
     finally:
-        set_remote(ports, False, sleep, clock, tools)
+        leave_remote(ports, tools, sleep, clock)
 
 
 def screen_answer(payload):
@@ -292,7 +306,7 @@ def read_screen(ports, sleep, clock):
 
 
 def _text(payload, at):
-    n = payload[at]
+    n = payload[at] if at < len(payload) else 0
     if at + 1 + n > len(payload):
         raise ValueError('Malformed state answer')
     return payload[at + 1:at + 1 + n].decode('latin-1'), at + 1 + n
@@ -331,7 +345,7 @@ def decode_track(payload, track):
     _check(payload, bytes([TRACK, track - 1]), 5)
     kind, number = payload[2:4]
     name, at = _text(payload, 4)
-    player = payload[at]
+    player = payload[at] if at < len(payload) else 0  # _text refuses a payload that ends here
     player_name, at = _text(payload, at + 1)
     if len(payload) != at + 32:
         raise ValueError('Malformed state answer')
@@ -501,7 +515,7 @@ def main(argv=None, open_ports=Ports, sleep=time.sleep, clock=time.monotonic):
     p = commands.add_parser('pattern', help="Select a track's pattern in the current scene, or print the selection "
                                             '(needs dev_tools in the build)')
     p.add_argument('--track', type=int, required=True, help='track 1-16')
-    p.add_argument('--pattern', type=int, help='pattern 1-9; without it, only print the selection')
+    p.add_argument('--pattern', type=int, help='pattern number, from 1; without it, only print the selection')
     args = parser.parse_args(argv)
     if args.command == 'screenshot':
         return take_screenshot(parser, args, open_ports, sleep, clock)

@@ -159,8 +159,26 @@ class OsControlTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(kinds(ports.sent), ['echo', (dev_tools.REMOTE_REQUEST, b'\x01'), dev_tools.remote_message(True),
                                              bytes([0xb0, 56, 127]), bytes([0xb0, 56, 0]),
-                                             dev_tools.remote_message(False), 'echo'])
+                                             (dev_tools.REMOTE_REQUEST, b'\x00'), dev_tools.remote_message(False), 'echo'])
         self.assertLessEqual(sum(waits), dev_tools.ANSWER_SECONDS + 0.11)
+
+    def test_remote_mode_is_left_when_an_answer_is_lost(self):
+        class Deaf(FakePorts):  # dev_tools does what it is asked; its answers from `heard` on are lost
+            heard = 0
+
+            def send(self, message):
+                before = len(self.remote)
+                super().send(message)
+                if len(self.remote) > before and before >= self.heard:
+                    self.inbox.pop()
+
+        code, ports, _ = self.run_main(['key', '--key', 'KPlay'], Deaf(ports=1))
+        self.assertEqual((code, ports.remote), (0, [1, 0]))
+        ports = Deaf(ports=1)
+        ports.heard = 1  # "on" was answered, "off" is not: asked again, and never reported as done
+        code, ports, _ = self.run_main(['key', '--key', 'KPlay'], ports)
+        self.assertEqual((code, ports.remote), (1, [1, 0, 0]))
+        self.assertTrue(ports.closed)
 
     def run_main(self, argv, ports=None):
         ports, clock, waits = ports or FakePorts(), Clock(), []
@@ -478,6 +496,8 @@ class StateTest(unittest.TestCase):
         self.assertIsNone(dev_tools.decode_summary(bytes([0, 0, 1, 2, 3, 4, 5, 6, 7, 0, 0, 0, 0, 0, 0]))['pattern'])
         with self.assertRaises(ValueError):
             dev_tools.decode_track(bytes([1, 4, 0, 1, 0, 0, 0]), 1)  # an answer for another track
+        with self.assertRaises(ValueError):
+            dev_tools.decode_track(bytes([1, 0, 0, 1, 2]) + b'ab', 1)  # ends after the engine's name
         with self.assertRaises(ValueError):
             dev_tools.decode_list(bytes([2, 0, 0, 0, 0, 0, 5, 0]), 0)  # from another first row
         self.assertIsNone(dev_tools.parse_patch(b'1{"type": "pri'))
