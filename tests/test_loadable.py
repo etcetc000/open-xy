@@ -539,10 +539,12 @@ class RuntimeLayoutVersion(unittest.TestCase):
             header.parent.mkdir()
             seen = []
             for text in ('extern "C" i32 sdk_control_display(u32 index);  // one', 'extern "C" i32 sdk_control_display(u32 index, u32 more);',
-                         'i32 f() { return sdk_control_display(1); }'):
+                         'i32 f() { return sdk_control_display(1); }',
+                         'bool g() { while (ready && sdk_control_display(1) - at < 4 && more()) {} }',
+                         'bool h() { return x; ready && sdk_control_display(1); }'):
                 header.write_text(text, encoding='utf-8')
                 seen.append(loadable_abi.export_calls(['_sdk_control_display'])['sdk_control_display'])
-        self.assertEqual([len(x) for x in seen], [1, 1, 0])
+        self.assertEqual([len(x) for x in seen], [1, 1, 0, 0, 0])
         self.assertNotEqual(seen[0], seen[1])
 
 
