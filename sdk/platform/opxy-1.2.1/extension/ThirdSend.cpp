@@ -612,6 +612,11 @@ const char* sdkThirdSendName(u32 track, u32 page)
 // Both hold 64 interleaved stereo frames.
 void sdkThirdSendStage(u32 a, u32 b, const i32* aux)
 {
+    // Stock's engine reset (8d50f23c, at the end of this block) re-inits the FX slots in
+    // 11b01d88 when the engine's first byte (at `a`) is set. FX III's object lives here
+    // instead, so it watches that byte too: an active block finishes (8d50f23c fades it to
+    // zero), then drops `built` so the next block rebuilds and re-initializes the effect.
+    const bool reset = *at<const volatile unsigned char>(a) != 0;
     const u32 input = stock<u32(u32, u32)>(0x8d4ff264)(a, b);
     // Input steps through ten buckets, two per stock input, storing each centre.
     // Of main out (index 4, 0.8..1), 0.85 stays that and 0.95 is send.
@@ -631,6 +636,9 @@ void sdkThirdSendStage(u32 a, u32 b, const i32* aux)
         }
     }
     if (!send) {
+        if (reset) {
+            built = 0;
+        }
         quiet = 0;
         return;
     }
@@ -641,12 +649,19 @@ void sdkThirdSendStage(u32 a, u32 b, const i32* aux)
     }
     enabled = written = !off;
     if (off) {
+        if (reset) {
+            built = 0;
+        }
         quiet = 0;
         return;
     }
     i32* buffer = at<i32>(kInput);
     const bool idle = silent(aux, 2 * kFrames);
     if (idle && quiet >= kTail) {
+        if (reset) {
+            built = 0;
+            quiet = 0;
+        }
         for (u32 i = 0; i < 2 * kFrames; ++i) {
             buffer[i] = 0;
         }
@@ -655,6 +670,10 @@ void sdkThirdSendStage(u32 a, u32 b, const i32* aux)
     // A choice whose effect this build lacks leaves the return silent, as its page leaves M1
     // on the Input page; a word that isn't a choice yet plays the first effect.
     if (tagged(choice) && !chosen(choice, false)) {
+        if (reset) {
+            built = 0;
+            quiet = 0;
+        }
         for (u32 i = 0; i < 2 * kFrames; ++i) {
             buffer[i] = 0;
         }
@@ -707,7 +726,10 @@ void sdkThirdSendStage(u32 a, u32 b, const i32* aux)
         buffer[pair] = toAux(left[i]);
         buffer[pair + 1] = toAux(right[i]);
     }
-    if (idle && silent(buffer, 2 * kFrames)) {
+    if (reset) {
+        built = 0;
+        quiet = 0;
+    } else if (idle && silent(buffer, 2 * kFrames)) {
         if (quiet < kTail) {
             ++quiet;
         }
