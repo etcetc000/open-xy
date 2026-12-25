@@ -37,6 +37,10 @@ opxy::u32 sdk_drum_lock_note(opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u
 /// @brief Make the completed set of drum step locks visible to playback.
 /// @return Result of publishing the locked controls to the track.
 opxy::u32 sdk_drum_lock_publish(opxy::u32, opxy::u32, opxy::u32, opxy::i32*) __asm__("sdk_drum_lock_publish");
+/// @brief 1 when `engine` is a loadable machine's that is not active (startup.cpp.in).
+/// @param engine Engine number.
+/// @return 1 for such a machine, else 0.
+int sdk_engine_waiting(opxy::u32 engine) __asm__("sdk_engine_waiting");
 }
 
 namespace {
@@ -151,11 +155,12 @@ u32 sdk_drum_lock_publish(u32 project, u32 track, u32 kind, i32* payload) {
 
 // The step-lock handles' client checks (LockHandles.hpp): an owned padMix kit, or a
 // synth with a Shift row, on an instrument track or as a pattern's machine,
-// or stock Drumline with a drumline_page extension (its page 2's locks).
+// or stock Drumline with a drumline_page extension (its page 2's locks), or a loadable
+// machine that is not active (startup.cpp.in): its locks stay for when it is.
 bool opxy::platform::step_locks::pattern_client(u32 engine) {
     const DrumMachine* kit = sdk_drum_machine(engine);
     return (kit && kit->pad_mix) || sdk_synth_shift_engine(engine) ||
-           (engine == kDrumlineEngine && drumline_service());
+           (engine == kDrumlineEngine && drumline_service()) || sdk_engine_waiting(engine);
 }
 // After a step's lock pass: a synth with a Shift row plays the step's locks of its row
 // (its handle's step-wide entry, field = entry) from its live words, which the pass

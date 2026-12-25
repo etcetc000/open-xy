@@ -106,7 +106,8 @@ def render(control=False, aux=False, locks=False, drumline=False, extensions=Fal
                          'void sdk_loader_event(u32) __asm__("sdk_loader_event");',
                          'int sdk_loader_catalog(const void*, u32) __asm__("sdk_loader_catalog");',
                          'int sdk_loader_owned(u32) __asm__("sdk_loader_owned");',
-                         'int sdk_loader_installed(const void*) __asm__("sdk_loader_installed");']
+                         'int sdk_loader_installed(const void*) __asm__("sdk_loader_installed");',
+                         'int sdk_loader_waiting(u32) __asm__("sdk_loader_waiting");']
     for result, name, types, empty in LOCK_CALLS:
         arguments = ', '.join(f'a{i}' for i in range(len(types)))
         if locks:
@@ -150,7 +151,8 @@ def render(control=False, aux=False, locks=False, drumline=False, extensions=Fal
                  LOADER_CATALOG='    if (const int loaded = sdk_loader_catalog(name, id))\n'
                                 '        return loaded > 0 ? stock_catalog_insert(catalog, name, id) : 0;\n',
                  LOADER_OWNED='    if (sdk_loader_owned(page)) return 1;\n',
-                 LOADER_INSTALLED='    if (sdk_loader_installed(name)) return 1;\n')
+                 LOADER_INSTALLED='    if (sdk_loader_installed(name)) return 1;\n',
+                 LOADER_WAITING='    if (sdk_loader_waiting(engine)) return 1;\n')
     values = dict(DECLARATIONS='\n'.join(declarations), AUX_STARTUP='\n'.join(screens),
                   ENGINE_SENTINEL=str(ENGINE_SENTINEL), PROJECT_KEPT=kept,
                   **{key: text if loadable else '' for key, text in hooks.items()})

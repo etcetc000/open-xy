@@ -382,6 +382,8 @@ A synth's file holds what the base's own adapter calls. Every other kind's (none
 - **Rows.** Its rows join the shared tables (`showRows`) at activation on the audio role, and at registration on the GUI
   role, as a synth's do: stock loads the project before the audio role answers, and must know a kit as one by then. A
   machine refused after that has its rows taken out before its part is freed (`hideRows`).
+- **Not active.** The step locks a project holds for a machine that is missing, off or refused stay in it
+  (`sdk_engine_waiting`, [open-xy.locks](projects.md#open-xylocks)).
 - **What stays in the part.** The shared tables' rows, the page's object and vtable, and an effect's or voice's own vtable
   point into it, so it stays placed until restart. A record's diagnostic runs are not read.
 
