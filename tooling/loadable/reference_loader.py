@@ -7,14 +7,15 @@ import zlib
 from .descriptors import DESC_HEAD, desc_valid, display_of, power_of_two, renderer_bytes
 from .part_link import encode_call
 from .xymod import (
-    ABI_MAJOR, ABI_MINOR, ALIGN, BASE_IMPORT, BASE_PART, BASE_REQUEST, CALL, CRITICAL, DEVICE, DISPLAY_STATE, ENTRIES,
-    FILE_LIMIT, FIXUP, GUI_ENTRIES, HEADER, HIGH, IMPORT, KINDS, LINE, LOW, MAGIC, MANIFEST_LIMIT, MANIFEST_SCHEMA,
-    MAX_ALIGN, MAX_FIXUPS, MAX_IMPORTS, MAX_REQUESTS, MAX_SECTIONS, OS, PART, REQUEST, REQUIRED, ROLE_AUDIO, ROLE_GUI,
-    ROLE_REQUESTS, Refused, SECTION, STANDARDS, WORD, offered
+    ABI_MAJOR, ABI_MINOR, ALIGN, BASE_IMPORT, BASE_NUMBER, BASE_PART, BASE_REQUEST, CALL, CRITICAL, DEVICE,
+    DISPLAY_STATE, ENTRIES, FILE_LIMIT, FIXUP, GUI_ENTRIES, HEADER, HIGH, IMPORT, KINDS, LINE, LOW, MAGIC,
+    MANIFEST_LIMIT, MANIFEST_SCHEMA, MAX_ALIGN, MAX_FIXUPS, MAX_IMPORTS, MAX_REQUESTS, MAX_SECTIONS, OS, PART, REQUEST,
+    REQUIRED, ROLE_AUDIO, ROLE_GUI, ROLE_REQUESTS, Refused, SECTION, STANDARDS, WORD, offered
 )
 
 # The runtime's side: the tags it reads and the majors it knows.
 READS = {b'DESC': 1, b'REQS': 1, b'AUDP': 1, b'GUIP': 1, b'SUMS': 1, b'L2PL': 1, b'CONT': 1}
+MACHINE_RECORD_BYTES = 104  # sizeof MachineRecord (MachineRecord.hpp): a machine's part's entry
 VENEER_BYTES = 10  # P2.H = target; P2.L = target; JUMP (P2): a call out of a part's reach (LoadPart.hpp fix)
 
 
@@ -174,7 +175,7 @@ def place_gui(data, at, end, exports, line_id):
                 gui_bytes=renderer + size - part['at'], end=renderer + size)
 
 
-def place_part(part, at, limit, exports, blocks, entries_needed):
+def place_part(part, at, limit, exports, blocks, entries_needed, numbers=()):
     """A part (AUDP or GUIP) at the first address from `at` aligned as it asks, its request
     blocks [(purpose, bytes, alignment)] after it, all below `limit`; fix-ups applied.
     Returns at, image, bss, blocks [(address, bytes, purpose)], entries (addresses), end.
@@ -221,6 +222,8 @@ def place_part(part, at, limit, exports, blocks, entries_needed):
             value = exports[imports[index]] + addend
         elif base == BASE_REQUEST and index < len(placed) and addend <= placed[index][1]:
             value = placed[index][0] + addend
+        elif base == BASE_NUMBER and index < len(numbers):
+            value = numbers[index] + addend
         else:
             raise Refused(14)
         value &= 0xffffffff

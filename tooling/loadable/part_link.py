@@ -4,8 +4,8 @@ import struct
 
 from ..formats import elf32, elf_sections, require
 from .xymod import (
-    BASE_IMPORT, BASE_PART, BASE_REQUEST, CALL, EXPORT_NAMES, EXPORT_SYMBOLS, HIGH, LINE, LOW, MAX_FIXUPS, MAX_IMPORTS,
-    SHARED, VOICES, WORD
+    BASE_IMPORT, BASE_NUMBER, BASE_PART, BASE_REQUEST, CALL, EXPORT_NAMES, EXPORT_SYMBOLS, HIGH, LINE, LOW, MAX_FIXUPS,
+    MAX_IMPORTS, SHARED, SYNTHETIC_NUMBERS, VOICES, WORD
 )
 
 # A part is linked against no base: every symbol in EXPORT_SYMBOLS gets a unique address
@@ -84,8 +84,8 @@ SECTIONS {{
 IMAGE_SECTIONS = ('.text', '.rodata', '.data')
 
 
-def link_at(directory, tools, execute, name, objects, symbols_elf, address, room, keep_relocations=False):
-    """Link the body objects at `address`; the ELF's path."""
+def link_at(directory, tools, execute, name, objects, symbols_elf, address, room, keep_relocations=False, defines=None):
+    """Link the body objects at `address`, with the absolute symbols of `defines`; the ELF's path."""
     directory = Path(directory)
     stem = f'{name}.{address:x}'
     script = directory / f'{stem}.ld'
@@ -95,6 +95,7 @@ def link_at(directory, tools, execute, name, objects, symbols_elf, address, room
              '--just-symbols', symbols_elf, '-o', elf,
              # An export the runtime defines itself under another name (sdk/abi/exports.json defined_by).
              *(f'--defsym={name}={symbol}' for name, symbol in zip(EXPORT_NAMES, EXPORT_SYMBOLS) if name != symbol),
+             *(f'--defsym={symbol}={value:#x}' for symbol, value in (defines or {}).items()),
              *(Path(o) for o in objects)])
     return elf
 
@@ -177,14 +178,19 @@ def request_blocks(elf):
             for name, purpose in REQUEST_SECTIONS if name in headers and headers[name][5]]
 
 
-def link_part(directory, tools, execute, name, objects, symbols_elf, address, room, entries):
+def link_part(directory, tools, execute, name, objects, symbols_elf, address, room, entries, numbers=None):
     """The audio part: its image with every fix-up site cleared, its fix-ups (offset, kind,
     base, index, addend), imports (ordinals), request blocks (purpose, bytes, alignment) and
     entry offsets; with the image and blocks as linked at `address`. An import is known by its
-    symbol, so a part may reach past one (stock's data) into its neighbour's addresses."""
-    first = link_at(directory, tools, execute, name, objects, symbols_elf, address, room, keep_relocations=True)
-    linked_elf = link_at(directory, tools, execute, name, objects, symbols_elf, address, room)
-    moved_elf = link_at(directory, tools, execute, name, objects, symbols_elf, address + DELTA, room)
+    symbol, so a part may reach past one (stock's data) into its neighbour's addresses. `numbers`:
+    the machine's number symbols, each GIVEN_NUMBER or GIVEN_PAGE where the device gives it, or a constant (a stock page) as
+    a tuple of one."""
+    given = {symbol: which for symbol, which in (numbers or {}).items() if type(which) is int}
+    constant = set(numbers or {}) - set(given)
+    defines = {symbol: SYNTHETIC_NUMBERS[which] if type(which) is int else which[0] for symbol, which in (numbers or {}).items()}
+    first = link_at(directory, tools, execute, name, objects, symbols_elf, address, room, keep_relocations=True, defines=defines)
+    linked_elf = link_at(directory, tools, execute, name, objects, symbols_elf, address, room, defines=defines)
+    moved_elf = link_at(directory, tools, execute, name, objects, symbols_elf, address + DELTA, room, defines=defines)
     linked, bss, align, symbols = image_of(linked_elf, address)
     moved, bss2, align2, _ = image_of(moved_elf, address + DELTA)
     blocks, blocks2 = request_blocks(linked_elf), request_blocks(moved_elf)
@@ -201,16 +207,20 @@ def link_part(directory, tools, execute, name, objects, symbols_elf, address, ro
             continue
         changed = linked[offset:offset + width] != moved[offset:offset + width]
         if kind not in (R_WORD, R_LOW, R_HIGH, R_CALL, R_JUMP):
-            require(not changed and symbol not in ordinals,
+            require(not changed and symbol not in ordinals and symbol not in given,
                     f'{name}: relocation kind {kind} at {offset:#x} depends on the address')
             continue
         if call and address <= value < address + len(linked):
             continue  # a branch within the part
+        if symbol in constant:
+            continue
         block = next((k for k, (_p, start, size, _a) in enumerate(blocks) if start <= value <= start + size), None)
         if symbol in ordinals:
             if ordinals[symbol] not in imports:
                 imports.append(ordinals[symbol])
             base, index, addend = BASE_IMPORT, imports.index(ordinals[symbol]), past
+        elif symbol in given:
+            base, index, addend = BASE_NUMBER, given[symbol], past
         elif address <= value <= stop:
             base, index, addend = BASE_PART, 0, value - address
         elif block is not None:
