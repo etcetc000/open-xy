@@ -838,6 +838,8 @@ BYPASS_HARNESS = r'''#include <cstdio>
 namespace opxy { namespace platform { void barrier() {} } }
 opxy::u32 sdk_drum_send_kit_count, sdk_track_stage_count, sdk_mixer_bypass;
 struct { const void *page, *player; } sdk_extension_parts;
+bool linked = true;
+bool extensionsLinked() { return linked; }
 #include "section.cpp"
 void show() { setMixerBypass(); std::printf("%u ", sdk_mixer_bypass); }
 int main() {
@@ -849,6 +851,7 @@ int main() {
     sdk_extension_parts.page = "page"; show();
     sdk_extension_parts.page = nullptr; sdk_extension_parts.player = "player"; show();
     sdk_extension_parts.player = nullptr; show();
+    linked = false; sdk_extension_parts.page = "code"; show();
 }
 '''
 
@@ -1068,8 +1071,9 @@ class RuntimeMachines(unittest.TestCase):
                          ['own record', 'record', 'page record', ''])
 
     def test_the_mixer_bypass_follows_what_comes_and_goes(self):
-        # Nothing, a track stage, a kit with sends too, the kit alone, nothing, a Drumline page, Sample Studio, nothing.
-        self.assertEqual(self.program('mixer bypass', BYPASS_HARNESS)().split(), list('21002002'))
+        # Nothing, a track stage, a kit with sends too, the kit alone, nothing, a Drumline page, Sample Studio, nothing;
+        # and nothing in a base without the extensions' runtime, whatever is at its parts' address.
+        self.assertEqual(self.program('mixer bypass', BYPASS_HARNESS)().split(), list('210020022'))
 
     def test_an_effect_takes_its_send_over_once_activated(self):
         # Until then the send's sound and dry level are left alone; the effect is told its send.
