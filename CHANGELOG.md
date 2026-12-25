@@ -2,6 +2,9 @@
 
 ## 2.0 beta
 
+- Start faster with sound packs installed: the OS no longer lists every sample of
+  every pack to find [the packs and their presets](docs/abi-1.2.1.md#presets).
+
 - Count only real glitches in `sdk.py profile late`. At a high load the counter also reported a repeated and a dropped
   block when the audio task woke a few hundredths of a block late.
 
