@@ -350,9 +350,9 @@ typedef void* (*Factory)(u32, u32);
 typedef int (*Render)(void*, opxy::i32*, const opxy::i32*);
 namespace opxy { const u32 block_frames = 64; }
 namespace opxy { namespace platform { struct { const void* pointer() const { return nullptr; } } kVoiceDefaultMethod; } }
-namespace loaded { struct Machine {}; void* factory(Machine&, u32) { return nullptr; } }
-struct Slot { loaded::Machine* active; bool running, effect, kit; Factory ownFactory; };
-Slot slots[2] = {{}, {nullptr, false, false, true, nullptr}};
+namespace loaded { struct Machine {}; Machine* bySlot[2]; void* factory(Machine&, u32) { return nullptr; } }
+struct Slot { bool running, effect, kit; Factory ownFactory; };
+Slot slots[2] = {{}, {false, false, true, nullptr}};
 void* waitingEffect(u32, u32 storage) { return reinterpret_cast<void*>(static_cast<__UINTPTR_TYPE__>(storage)); }
 const u32 slot_count = 2;
 #include "section.cpp"
@@ -414,7 +414,7 @@ int main() {
 SAMPLE_SCREEN_HARNESS = r'''#include <cstdio>
 #include "MachineRecord.hpp"
 typedef opxy::u32 u32;
-namespace contract { const u32 PoolEngines = 0, PoolEffects = 1; }
+namespace contract { const u32 Engines = 0, Effects = 1; }
 struct Slot { bool running; u32 pool, number; const opxy::platform::MachineRecord* made; };
 Slot slots[4];
 const u32 slot_count = 4;
@@ -428,10 +428,10 @@ int main() {
     own.ready = stock_page.ready = &ready;
     own.screen_ready = &screen_ready;
     own.screen_page = reinterpret_cast<decltype(own.screen_page)>(180);
-    slots[0] = {true, contract::PoolEffects, 60, &own};  // another pool's number
-    slots[1] = {true, contract::PoolEngines, 60, &own};
-    slots[2] = {true, contract::PoolEngines, 61, &stock_page};
-    slots[3] = {false, contract::PoolEngines, 62, nullptr};  // refused, or not agreed yet
+    slots[0] = {true, contract::Effects, 60, &own};  // another pool's number
+    slots[1] = {true, contract::Engines, 60, &own};
+    slots[2] = {true, contract::Engines, 61, &stock_page};
+    slots[3] = {false, contract::Engines, 62, nullptr};  // refused, or not agreed yet
     for (u32 engine = 60; engine < 64; ++engine) std::printf("%u ", sdkLoaderSampleScreen(engine));
     is_ready = 0;
     std::printf("%u", sdkLoaderSampleScreen(60));

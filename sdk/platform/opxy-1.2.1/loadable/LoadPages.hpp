@@ -9,7 +9,6 @@
 #include "../runtime/Barrier.hpp"
 #include "../synth/SynthControls.hpp"
 #include "LoadBytes.hpp"
-#include "LoadContract.hpp"
 #include "LoadDescriptor.hpp"
 #include "LoadHeap.hpp"
 #include "LoadLog.hpp"
@@ -34,15 +33,14 @@ u32 reasonOf(u32 k)
     return slots[k].reason;
 }
 /// Show text in one of the generic page's lines, if it changed.
-/// @param o The page.
-/// @param i The line, 0-9.
+/// @param i The line, by kTexts.
 /// @param text The text, cut to 39 characters.
-void show(Page* o, u32 i, const char* text)
+void show(u32 i, const char* text)
 {
     if (!text[0]) {
         text = " "; // stock keeps a text leaf's last string; a space clears it
     }
-    char* last = o->shown[i];
+    char* last = generic_text.shown[i];
     u32 n = 0;
     while (n < 39 && text[n] && text[n] == last[n]) {
         ++n;
@@ -54,8 +52,8 @@ void show(Page* o, u32 i, const char* text)
         last[n] = text[n];
     }
     last[n] = 0;
-    if (o->texts[i]) {
-        opxy::screen::set_text(o->texts[i], last);
+    if (generic_text.texts[i]) {
+        opxy::screen::set_text(generic_text.texts[i], last);
     }
 }
 /// The IDs of the generic page's text elements: the machine's name, the status line and eight
@@ -71,13 +69,14 @@ struct GenericPage {
     /// @param o The page.
     static void init(Page* o)
     {
-        opxy::screen::clear(o);
         if (!o->base.svg) {
             return;
         }
+        __builtin_memset(&generic_text, 0, sizeof generic_text);
         opxy::screen::bind_controls(&o->base);
         for (u32 i = 0; i < 10; ++i) {
-            o->texts[i] = opxy::screen::text_node(opxy::screen::find(&o->base, kTexts[i]));
+            generic_text.texts[i] =
+                opxy::screen::text_node(opxy::screen::find(&o->base, kTexts[i]));
         }
     }
     /// Draw a frame: the header, then the name, why the mod isn't running or "loading", and the
@@ -85,11 +84,13 @@ struct GenericPage {
     /// @param o The page.
     static void frame(Page* o, opxy::i32)
     {
+        if (!o->base.svg) {
+            return;
+        }
         opxy::screen::Controls controls = {};
         const u32 k = static_cast<u32>(o - pages);
         if (k < slot_count &&
-            slots[k].pool ==
-                contract::PoolPlayers) { // its controls, not the instrument's: none here
+            slots[k].pool == contract::Players) { // its controls, not the instrument's: none here
             for (u32 i = 0; o->base.svg && i < opxy::page_controls; ++i) {
                 if (Leaf* leaf = opxy::screen::text_node(o->base.titles[i])) {
                     opxy::screen::set_text(leaf, " ");
@@ -103,7 +104,7 @@ struct GenericPage {
         }
         if (k < slot_count) {
             const Slot& s = slots[k];
-            show(o, 0, s.name);
+            show(0, s.name);
             const u32 reason = reasonOf(k);
             char line[40];
             u32 n = 0;
@@ -118,7 +119,7 @@ struct GenericPage {
                 }
             }
             line[n] = 0;
-            show(o, 1, line);
+            show(1, line);
             for (u32 i = 0; i < 8; ++i) {
                 const unsigned char* r = reason ? nullptr : parameter(k, i);
                 n = 0;
@@ -135,7 +136,7 @@ struct GenericPage {
                     }
                 }
                 line[n] = 0;
-                show(o, 2 + i, line);
+                show(2 + i, line);
             }
         }
         opxy::screen::draw(&o->base);
@@ -236,11 +237,14 @@ bool slotsTake(u32 count, u32 left, u32 machines, u32 players)
         waiting_players = carve<WaitingPlayer>(at, players);
         left_out = carve<char[16]>(at, left);
         left_reason = carve<u32>(at, left);
-        shown_tracks = carve<u32>(at, count);
-        l2_seen = carve<u32>(at, count);
-        l2_logged = carve<u32>(at, count);
-        catalog_seen = carve<u32>(at, count);
-        loaded_controls = carve<LoadedControl>(at, count);
+        if (audio_role) {
+            l2_seen = carve<u32>(at, count);
+            l2_logged = carve<u32>(at, count);
+        } else {
+            shown_tracks = carve<u32>(at, count);
+            catalog_seen = carve<u32>(at, count);
+            loaded_controls = carve<LoadedControl>(at, count);
+        }
         u8* const tables =
             carve<u8>(at, static_cast<Address>(rows) * kRowBytes + sizeof(CompanionMachine));
         u8* const moreTables = carve<u8>(at, machineTableBytes(machines));

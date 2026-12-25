@@ -151,7 +151,7 @@ struct Table {
 /// No selection or assignment.
 const u32 kNone = 0xffffffffu;
 /// A shared blob's class: the loaded synths' voice pool (tooling/l2_loader.py POOL), which no slot selects. A step
-///     wants it, first, while a slot selects a machine whose blob was added at run time (add: State::added), so one
+///     wants it, first, while a slot selects a synth using the base voice pool (State::uses_pool), so one
 ///     copy serves every loaded synth; otherwise it is a blob like any other, evicted when its space is needed.
 const u32 kShared = 2;
 /// The shared blob's number: LoadFile.hpp sdk_loaded_engine_id.
@@ -262,8 +262,8 @@ struct State {
         seen_ticks[kSlots]; /**< Fixed storage for seen ticks in residency of relocated machine code in L2. */   // reconcile: the differing number last seen, and on how many ticks in a row
     /// A runtime blob being removed (remove): never loaded or re-adopted again.
     u32 removing[kMaxBlobs];
-    /// A blob added at run time (add): a machine loaded from a file.
-    unsigned char added[kMaxBlobs];
+    /// Only split synths call the shared voice adapter. Whole machines have their own.
+    unsigned char uses_pool[kMaxBlobs];
 #ifdef OPXY_L2_WIDE
     u32 wide;                      // the second range: 0 not checked yet, 1 usable, 2 refused (L2Loader.cpp wide_check)
 #endif
@@ -517,10 +517,10 @@ inline Result step(State& s, const Table& t, const Platform& p) {
         if (want[k] != kNone) { referenced[want[k]] = true; s.used[want[k]] = s.clock; }
     }
     const u32 only = s.focus ? s.focus - 1 : kNone;
-    // The shared pool, first, while a slot (the focus slot alone, with a focus) selects a loaded machine.
+    // The shared pool, first, while a slot (the focus slot alone, with a focus) selects a synth that uses it.
     u32 shared = kNone;
     for (u32 k = 0; k < kSlots && shared == kNone; ++k)
-        if (want[k] != kNone && s.added[want[k]] && (only == kNone || k == only)) shared = find(t, kSharedNumber, kShared);
+        if (want[k] != kNone && s.uses_pool[want[k]] && (only == kNone || k == only)) shared = find(t, kSharedNumber, kShared);
     u32 list[kSlots + 1];
     u32 m = 0;
     if (shared != kNone) { list[m++] = shared; referenced[shared] = true; s.used[shared] = s.clock; }
@@ -783,8 +783,10 @@ inline u32 check(const Blob* blob, const Table& t) {
 /// @param live The live table.
 /// @param b The blob's record, which check accepted.
 /// @param post Set when a slot selects the machine already, so a job should run.
+/// @param uses_pool Whether this render callback needs the shared synth adapter.
+/// @param entry Receives a one-based table index for status calls, zero on failure.
 /// @return An Added.
-inline u32 enter(State& s, Live& live, const Blob* b, bool* post) {
+inline u32 enter(State& s, Live& live, const Blob* b, bool* post, bool uses_pool, u32* entry) {
     Table& t = live.table;
     if (find(t, b->number, b->cls) != kNone) return kDuplicate;
     u32 i = kNone;
@@ -794,7 +796,8 @@ inline u32 enter(State& s, Live& live, const Blob* b, bool* post) {
         if (t.count >= kMaxBlobs) return kFull;
         i = t.count;
     }
-    s.at[i] = 0; s.leaving[i] = 0; s.used[i] = 0; s.missed[i] = 0; s.held[i] = 0; s.removing[i] = 0; s.added[i] = 1;
+    s.at[i] = 0; s.leaving[i] = 0; s.used[i] = 0; s.missed[i] = 0; s.held[i] = 0; s.removing[i] = 0; s.uses_pool[i] = uses_pool;
+    if (entry) *entry = i + 1;
     t.blob[i] = b;
     __asm__ __volatile__("" : : : "memory");   // the record before the count that shows it
     if (i == t.count) t.count = i + 1;
@@ -806,11 +809,26 @@ inline u32 enter(State& s, Live& live, const Blob* b, bool* post) {
 /// @param live The live table.
 /// @param b The blob's record.
 /// @param post Set when a slot selects the machine already, so a job should run.
+/// @param uses_pool Whether this render callback needs the shared synth adapter.
+/// @param entry Receives a one-based table index for status calls, zero on failure.
 /// @return An Added.
-inline u32 add(State& s, Live& live, const Blob* b, bool* post) {
+inline u32 add(State& s, Live& live, const Blob* b, bool* post, bool uses_pool = false, u32* entry = nullptr) {
+    if (entry) *entry = 0;
     *post = false;
     const u32 why = check(b, live.table);
-    return why ? why : enter(s, live, b, post);
+    return why ? why : enter(s, live, b, post, uses_pool, entry);
+}
+/// @brief Read residency in constant time. A removed or reused entry never reports a different machine.
+/// @param s Live state on this processor.
+/// @param t Live relocation table.
+/// @param entry One-based index from add, or zero.
+/// @param blob Record belonging to the slot.
+/// @return 1 absent, 2 in L2, 3 in RAM, 4 in RAM after a miss.
+inline u32 where(const State& s, const Table& t, u32 entry, const Blob* blob) {
+    const u32 i = entry - 1;
+    if (i >= t.count || t.blob[i] != blob) return 1;
+    if (s.at[i] && !s.leaving[i]) return 2;
+    return s.missed[i] == s.generation + 1 ? 4 : 3;
 }
 /// How far a removal is.
 enum Removed : u32 {

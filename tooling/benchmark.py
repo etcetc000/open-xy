@@ -51,7 +51,7 @@ def benchmarked(machines, preload=False):
     them (--loadable-preload), each loaded synth in bytewise ID order, which the
     runtime gives the benchmark (benchmark.hpp sdk_benchmark_loaded)."""
     built = [m for m in record_order([m for m in machines if not loaded(m)]) if m.kind in METHODS]
-    filed = sorted((m for m in machines if loaded(m) and m.kind in METHODS), key=lambda m: m.loadable)
+    filed = sorted((m for m in machines if loaded(m) and m.kind == 'synth'), key=lambda m: m.loadable)
     return built + (filed if preload else [])
 
 

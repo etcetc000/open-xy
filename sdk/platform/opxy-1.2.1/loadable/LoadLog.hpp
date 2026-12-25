@@ -321,8 +321,6 @@ void stageEnd(Stage stage)
 }
 /// Each stage's label in a log line.
 const char* const kStageNames[StageCount] = {" read-us=", " check-us=", " place-us=", " sync-us="};
-/// The last file's size in bytes, as its header states it.
-u32 fileBytes; // the last file's size (header)
 /// The address of the temporary copy the last file was read into.
 u32 file_at; // where the last file's temporary copy was
 /// Adds a load's file size, where its copy was, and its stage times in microseconds.
@@ -336,54 +334,5 @@ u32 putStages(u32 at, u32 bytes)
         at = put(at, kStageNames[i], stage_cycles[i] / 400);
     }
     return at;
-}
-/// Read a little-endian 16-bit number.
-/// @param p Its first byte, at any address.
-/// @return The number.
-u32 get16(const unsigned char* p)
-{
-    return p[0] | static_cast<u32>(p[1]) << 8;
-}
-/// Read a little-endian 32-bit number.
-/// @param p Its first byte, at any address.
-/// @return The number.
-u32 get32(const unsigned char* p)
-{
-    return get16(p) | get16(p + 2) << 16;
-}
-/// Write the low 16 bits of a value, low byte first, at any alignment.
-/// @param p Where.
-/// @param v The value.
-void put16(unsigned char* p, u32 v)
-{
-    p[0] = static_cast<unsigned char>(v);
-    p[1] = static_cast<unsigned char>(v >> 8);
-}
-/// Whether four bytes are a section's tag or a file's magic.
-/// @param p The bytes.
-/// @param tag Four characters.
-/// @return True when all four match.
-bool same(const unsigned char* p, const char* tag)
-{
-    return p[0] == static_cast<unsigned char>(tag[0]) &&
-           p[1] == static_cast<unsigned char>(tag[1]) &&
-           p[2] == static_cast<unsigned char>(tag[2]) && p[3] == static_cast<unsigned char>(tag[3]);
-}
-/// Whether a value from a file is a power of two in a range.
-/// @param v The value.
-/// @param low The least allowed, at least 1.
-/// @param high The most allowed.
-/// @return True when it is.
-bool powerOfTwo(u32 v, u32 low, u32 high)
-{
-    return v >= low && v <= high && !(v & (v - 1));
-}
-/// Round up to a multiple of an alignment.
-/// @param v The value.
-/// @param a The alignment, a power of two.
-/// @return The multiple.
-u32 alignUp(u32 v, u32 a)
-{
-    return (v + a - 1) & ~(a - 1);
 }
 } // namespace

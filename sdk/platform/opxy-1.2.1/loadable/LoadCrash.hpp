@@ -3,7 +3,6 @@
 #pragma once
 
 #include "LoadBytes.hpp"
-#include "LoadContract.hpp"
 #include "LoadHeap.hpp"
 #include "LoadLog.hpp"
 #include "LoadSlots.hpp"
@@ -184,7 +183,7 @@ void crashPolicy(contract::Start& o, unsigned char* text, contract::Token* token
     contract::Json j{};
     u32 inARow = 0;
     if (contract::open(j, text, readWhole(kCrash, text, contract::kJsonBytes), tokens,
-                       "open-xy.crash") == contract::FileOk) {
+                       "open-xy.crash") == contract::Ok) {
         const u32 n = contract::member(j, 0, "unattributed_in_a_row");
         if (!n || !contract::integer(j, n, inARow)) {
             inARow = 0;
@@ -264,8 +263,7 @@ void persistSkip(const char* id, u32 crc)
     unsigned char* const text = scratch + sizeof(contract::Start);
     contract::readState(o, text, readWhole(kState, text, contract::kJsonBytes),
                         reinterpret_cast<contract::Token*>(text + room));
-    if (o.state == contract::FileOk ||
-        (o.state == contract::FileMissing && !fileExists(kStateDamaged))) {
+    if (o.state == contract::Ok || (o.state == contract::Missing && !fileExists(kStateDamaged))) {
         addSkip(o, id, crc);
         const u32 bytes = contract::writeState(o, reinterpret_cast<char*>(text), room);
         emit(put(put(put(0, "gui crash: "), id), bytes && writeWhole(kState, text, bytes)

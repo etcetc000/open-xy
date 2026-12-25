@@ -51,7 +51,7 @@ const u32 kStandardMin = 4, kStandardMax = 4, kCritical = 1u << 16;
 /// The most sections in a file.
 /// @var kAlign
 /// The alignment of the manifest and of each section in the file, in bytes.
-const u32 kManifestLimit = 16384, kMaxSections = 32, kAlign = 16;
+const u32 kManifestLimit = 16384, kMaxSections = cont::kMaxSections, kAlign = 16;
 /// @var kOs
 /// The stock OS version a file must be made for.
 /// @var kImport
@@ -89,8 +89,6 @@ struct DisplayRecord {
     char stem[32], asset[32];
 };
 static_assert(sizeof(DisplayRecord) == 96, "DESC display record");
-/// The size in bytes of the part read last, for the log.
-u32 prefix_bytes; // the last prefix read: the file's first part
 /// What a slot's file gave: filled in as the file is read and placed, used to register the slot,
 /// then dropped.
 struct Placed {
@@ -98,17 +96,13 @@ struct Placed {
     /// The address of the descriptor's copy (GUI role), or 0.
     /// @var end
     /// The address after the descriptor's copy.
-    /// @var entries
-    /// The addresses of its entry points; 0 for one it lacks.
     /// @var flag
     /// The engine record's flag: 1 for an engine that receives samples, else 0.
-    /// @var imports
-    /// How many exports it imports.
-    /// @var fixups
-    /// How many fix-ups were applied to it.
     /// @var parameters
     /// How many parameters it names, 0-8.
-    u32 at{}, end{}, entries[2]{}, flag{}, imports{}, fixups{}, parameters{};
+    /// @var fileBytes
+    /// The file's bytes.
+    u32 at{}, end{}, flag{}, parameters{}, fileBytes{};
     /// DESC's voice record: what the base's voice pool holds for a synth.
     loaded::Shape shape; // DESC's voice record
     /// For each parameter, its position in the LFO's strip of targets (0-3), from the descriptor.

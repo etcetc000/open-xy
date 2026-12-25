@@ -9,13 +9,11 @@
 #include "../runtime/Barrier.hpp"
 #include "LoadActivate.hpp"
 #include "LoadBytes.hpp"
-#include "LoadContract.hpp"
 #include "LoadFile.hpp"
 #include "LoadFollow.hpp"
 #include "LoadGui.hpp"
 #include "LoadLog.hpp"
 #include "LoadMessages.hpp"
-#include "LoadOnChip.hpp"
 #include "LoadPlan.hpp"
 #include "LoadRows.hpp"
 #include "LoadSlots.hpp"
@@ -48,6 +46,9 @@ void noteFirstFrame()
 /// @param admitted Whether it was admitted.
 void noteCatalog(u32 k, u32 id, bool admitted)
 {
+    if (!catalog_seen || full || log_off) {
+        return;
+    }
     const u32 record = recordReadyOf(k) == 1;
     const u32 page = readyOf(k) == 1;
     const u32 code = 1 + admitted + 2 * record + 4 * page + 8 * (id == slots[k].number);
@@ -77,7 +78,9 @@ int benchmarkSlot(u32 k, const char** id, u32* engine, void* (**factory)(u32))
         return 0;
     }
     const Slot& s = slots[k];
-    if (s.off || static_cast<int>(s.registered) < 1 || s.reason || !s.active) {
+    const bool synth =
+        loaded::bySlot[k] || (s.running && s.kind && s.kind->code == contract::kWhole);
+    if (!s.registered || s.reason || !synth) {
         return 2;
     }
     if (id) {
@@ -128,7 +131,7 @@ void sdkLoaderEvent(u32 kind)
 int sdkLoaderCatalog(const void* name, u32 id)
 {
     for (u32 k = 0; k < slot_count; ++k) {
-        if (slots[k].pool == contract::PoolEngines && static_cast<int>(slots[k].registered) >= 1 &&
+        if (slots[k].pool == contract::Engines && slots[k].registered &&
             sdk_name_matches(&slots[k].record, name)) {
             const bool admitted = id == slots[k].number && readyOf(k) == 1;
             noteCatalog(k, id, admitted);
@@ -165,8 +168,7 @@ int sdkLoaderScreenReady(const Record* record, const opxy::platform::Screen* scr
 int sdkLoaderOwned(u32 page)
 {
     for (u32 k = 0; k < slot_count; ++k) {
-        if (slots[k].page == page && slots[k].pool != contract::PoolPlayers &&
-            static_cast<int>(slots[k].registered) >= 1) {
+        if (slots[k].page == page && slots[k].pool != contract::Players && slots[k].registered) {
             return readyOf(k) == 1 && (!slots[k].running || slots[k].made->page);
         }
     }
@@ -179,7 +181,7 @@ int sdkLoaderOwned(u32 page)
 int sdkLoaderWaiting(u32 engine)
 {
     for (u32 k = 0; k < slot_count; ++k) {
-        if (slots[k].pool == contract::PoolEngines && slots[k].number == engine) {
+        if (slots[k].pool == contract::Engines && slots[k].number == engine) {
             return slots[k].reason || !(audio_role ? decided : answered);
         }
     }
@@ -196,7 +198,7 @@ u32 sdkLoaderSampleScreen(u32 engine)
 {
     for (u32 k = 0; k < slot_count; ++k) {
         const Slot& s = slots[k];
-        if (!s.running || s.pool != contract::PoolEngines || s.number != engine) {
+        if (!s.running || s.pool != contract::Engines || s.number != engine) {
             continue;
         }
         const opxy::platform::MachineRecord& m = *s.made;
@@ -222,12 +224,12 @@ int sdkLoaderInstalled(const void* name)
         presets_noted = true;
         u32 registered = 0;
         for (u32 k = 0; k < slot_count; ++k) {
-            registered += static_cast<int>(slots[k].registered) >= 1;
+            registered += slots[k].registered;
         }
         record(EventPresets, slot_count | registered << 16);
     }
     for (u32 k = 0; k < slot_count; ++k) {
-        if (slots[k].off || slots[k].pool != contract::PoolEngines) {
+        if (slots[k].off || slots[k].pool != contract::Engines) {
             continue; // a machine turned off hides its presets
         }
         Record r = {};
@@ -255,7 +257,7 @@ void sdkLoaderProject(void* project)
         project_uses[w] = 0;
     }
     for (u32 k = 0; k < slot_count; ++k) {
-        if (slots[k].pool == contract::PoolEngines &&
+        if (slots[k].pool == contract::Engines &&
             uses(static_cast<const unsigned char*>(project), slots[k].number)) {
             project_uses[k / 32] |= 1u << k % 32, ++count;
         }
@@ -331,6 +333,9 @@ static void l2Job(void*)
 /// log.
 static bool l2Watch()
 {
+    if (full || log_off) {
+        return false; // no more residency changes can be written
+    }
     const u32 now = sdk_voice_ticks();
     if (now - l2Checked < kWatchTicks) {
         return false;
@@ -339,10 +344,10 @@ static bool l2Watch()
     bool changed = false;
     for (u32 k = 0; k < slot_count; ++k) {
         const Slot& s = slots[k];
-        if (!(s.active || s.running) || s.l2Added != ll::kAdded) {
+        if (!s.l2Entry) {
             continue;
         }
-        const u32 where = sdkL2Where(s.number, s.effect ? 1 : 0) + 1; // 0: not checked yet
+        const u32 where = sdkL2Where(s.l2Entry, blobOf(s)) + 1; // 0: not checked yet
         changed = changed || (where == l2_seen[k] && where != l2_logged[k]);
         l2_seen[k] = where;
     }

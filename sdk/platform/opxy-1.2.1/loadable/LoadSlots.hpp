@@ -4,7 +4,6 @@
 #pragma once
 
 #include "../runtime/MachineRecord.hpp"
-#include "LoadContract.hpp"
 #include "LoadStock.hpp"
 
 namespace {
@@ -87,14 +86,6 @@ u32 guiBudget()
     return sdk_loader_built_in_gui_bytes < total ? total - sdk_loader_built_in_gui_bytes : 0;
 }
 
-namespace contract {
-/// A kind of mod this runtime loads (tooling/loadable/xymod.py KINDS): its code in a package's
-/// head, its name in the manifest and the pool its number is from. A synth has two: its file has
-/// parts of its own around the base's voices and page, or, with kWhole set as well, holds the whole
-/// machine (MACH) as any other kind's does.
-struct Kind;
-} // namespace contract
-
 /// A placed part: where it is, its entries (addresses), its blocks' addresses and purposes.
 struct Part {
     /// @var Part::at
@@ -127,7 +118,7 @@ const u32 kTaken = 6;
 /// What one processor knows of one planned mod. Each processor has its own; the plan sets the ID,
 /// numbers and kind.
 struct Slot {
-    /// The record stock's registry gets for it: name, number, page, factory and flag.
+    /// The record stock's registry gets for it: name, number, page, factory and flag (prepareSlot).
     Record record; // built from the file and state.json's numbers
     /// @var Slot::id
     /// The mod's ID, padded with NULs.
@@ -140,16 +131,7 @@ struct Slot {
     /// Its screen page number.
     /// @var reason
     /// Why it can't run until the restart, 1-31 (docs/loadable.md), or 0.
-    /// @var registered
-    /// What registering its record gave: 1 or more once stock has it, else the reason as a
-    /// negative number.
-    /// @var imports
-    /// How many exports its parts import.
-    /// @var fixups
-    /// How many fix-ups its parts had.
-    /// @var bytes
-    /// The size of its file.
-    u32 number, page, reason, registered, imports, fixups, bytes; // bytes: the file's
+    u32 number, page, reason;
     /// The contract::Pools value its number is from.
     u32 pool; // what its number is (contract::Pools)
     /// The kind its installed package's head names; null when the package is missing or its kind
@@ -164,8 +146,6 @@ struct Slot {
     /// A synth in parts: what the shared voice code keeps for it, else null.
     loaded::Machine*
         machine; // its voice pool and storage (LoadedVoices.hpp), once its audio part is placed
-    /// In use on this processor: its factory gives its own objects, and its page shows it.
-    loaded::Machine* active; // the machine once activated, else null (silent)
     /// A whole machine (placeMachine): its MachineRecord and its stock record, both in its part,
     /// the factory and page that record came with, and whether it is activated.
     const opxy::platform::MachineRecord* made;
@@ -176,14 +156,14 @@ struct Slot {
     Factory ownFactory;
     /// The page its own record came with: one of stock's for a machine without a screen of its own.
     const char* ownPage;
+    /// Stock's registry took its record at the start (publishSlot).
+    bool registered;
     /// A whole machine's rows are in the shared tables; set by showRows, cleared by hideRows.
     bool rows; // its rows are in the shared tables (showRows)
     /// A whole machine is activated, so its own code may be called.
     bool running;
     /// Its number is from the effects' pool.
     bool effect; // its number is an effect's: stock calls its factory with a send's storage
-    /// Its audio part: where it is and what was found while placing it.
-    Part audio; // the audio part as placed (audio role; GUI role preloading), or the machine's
     /// @var Slot::taken
     /// How many of the blocks it holds.
     /// @var Slot::heap
@@ -199,8 +179,8 @@ struct Slot {
     /// Why it has no blob: 1 a malformed record, 2 none in the file, 17 no room.
     u32 l2, l2Why; // the on-chip loader's blob (an ll::Blob in a block it holds), or why none
                    // (l2Prepare)
-    /// What the on-chip loader said to its blob, an ll::Added value; 0 before it is active.
-    u32 l2Added; // sdkL2Add's answer at activation (ll::kAdded: the loader serves it)
+    /// Its place in the on-chip loader's live table, counted from 1; 0 while it has none there.
+    u32 l2Entry; // one-based live table index while this slot is served, else zero
     /// @var Slot::counted
     /// Bytes it counts against the audio processor's budget.
     /// @var Slot::countedGui
@@ -230,10 +210,8 @@ struct Slot {
     /// The CRC-32 the artwork must have when it is read again.
     u32 artAt, artBytes, artCrc;
 };
-// Every slot's state on this role is in one heap block taken once the start's plan is known
-// (slotsTake), slot_count of each: a start with more machines takes more heap, never a
-// bigger base. kSlots bounds only the per-slot entry points below, which stock calls without
-// a slot argument.
+// Once the plan is known, slotsTake allocates slot_count rows in one block. Only the
+// stock entry points and the published voice pool pointers (bySlot) are fixed at kSlots.
 /// The start's slots, in the plan's order; the same on both processors when they read the same
 /// files.
 Slot* slots;

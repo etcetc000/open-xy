@@ -56,7 +56,7 @@ VENEER_BYTES = 10
 INSTRUMENT, SEND, SHARED = 0, 1, 2
 SERVED_KINDS = {'synth': INSTRUMENT, 'drum': INSTRUMENT, 'sample': INSTRUMENT, 'effect': SEND, 'pool': SHARED}
 # The loaded synths' shared voice pool (LoadFile.hpp sdk_loaded_vtables): one blob of class SHARED, number
-# sdk_loaded_engine_id, which the loader wants while a slot selects a machine whose blob was added at run time
+# sdk_loaded_engine_id, which the loader wants while a slot selects a split synth with an L2 blob
 # (L2Loader.hpp kShared), so one copy serves every loaded synth.
 POOL = type('Pool', (), dict(id='loaded-pool', kind='pool', prefix='sdk_loaded', loadable=False))()
 

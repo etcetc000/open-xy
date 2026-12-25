@@ -18,6 +18,7 @@ from tooling.loadable import (
 import loadable_source
 from test_divide import blackfin_compiler
 
+LOADER_INCLUDES = [f'-I{xymod.ROOT / "sdk/include"}', f'-I{platform_files.PLATFORM / "loadable"}']
 EXPORTS = [0x8d000100 + 0x10 * k for k in range(len(xymod.EXPORT_NAMES))]
 # A voice record (DESC 1.4): 16-byte voices, 4-aligned, all zeroed, capacity 2, no shared state.
 VOICE = (16, 4, 16, 2, 0, 4, 0)
@@ -672,8 +673,8 @@ class Glue(unittest.TestCase):
         self.assertIn('readContract();', body)
         self.assertIn('r.name = slots[k].id;', body)
         self.assertIn('bool readContract() {\n    if (contract_read) return contract_ok;', text)  # once per role
-        self.assertIn('const bool damagedWaiting = o.state == contract::FileMissing && fileExists(kStateDamaged);', text)
-        self.assertIn('if (audio_role && (o.state == contract::FileOk || (o.state == contract::FileMissing && !damagedWaiting)) &&',
+        self.assertIn('const bool damagedWaiting = o.state == contract::Missing && fileExists(kStateDamaged);', text)
+        self.assertIn('if (audio_role && (o.state == contract::Ok || (o.state == contract::Missing && !damagedWaiting)) &&',
                       text)
         self.assertIn('noteCatalog(k, id, admitted);', text)
         self.assertIn('noteFirstFrame();', text)
@@ -689,7 +690,7 @@ class Glue(unittest.TestCase):
         self.assertIn('const char kForceDisagree[] = "";', text)
         self.assertIn('const char kForceDisagree[] = "sift";', forced)
         register = body('void registerSlot(u32 k) {')
-        self.assertNotIn('s.active =', register)  # prepared, not activated
+        self.assertNotIn('loaded::bySlot[k] =', register)  # prepared, not activated
         self.assertIn('prepared = true;', body('void loadAll() {'))
         gui_load = body('void guiLoadAll() {')
         self.assertLess(gui_load.index('guiSlot(k);'), gui_load.index('sendResults();'))
@@ -698,7 +699,7 @@ class Glue(unittest.TestCase):
         verdict = body('u32 verdict(u32 k, u32 count) {')
         self.assertIn('!g[0] && g[1] == (s.number & 255) && g[2] == (s.page & 255) && get32(g + 3) == s.crc', verdict)
         decide = body('void decide(bool timedOut) {')
-        self.assertIn('s.active = s.machine;', decide)
+        self.assertIn('loaded::bySlot[k] = s.machine;', decide)
         self.assertIn('giveBack(s); // logs each block (emit): before this slot\'s line\n            s.reason = v;', decide)
         # The audio role decides in bg_worker, never in the receiver or the audio task.
         tick = body('void sdkLoaderTick() {')
@@ -958,9 +959,9 @@ CONTRACT_HARNESS = r'''
 #include <cstdio>
 #include <cstring>
 typedef unsigned int u32;
-#include "contract.cpp"
+#include "LoadContract.hpp"
 
-using namespace contract;
+using namespace opxy::platform::contract;
 
 u32 read(const char* path, unsigned char* text, u32 room) {
     FILE* file = std::fopen(path, "rb");
@@ -977,7 +978,7 @@ u32 packageCrc(const char* id, void*) {
 
 // The installed packages' kinds, by the first letters of their ids.
 const Kind* packageKind(const char* id, void*) {
-    static const Kind kinds[] = {{0, "en", PoolEngines}, {3, "fx", PoolEffects}, {4, "np", PoolPlayers}};
+    static const Kind kinds[] = {{0, "en", Engines}, {3, "fx", Effects}, {4, "np", Players}};
     for (const Kind& kind : kinds)
         if (!std::strncmp(id, kind.name, 2)) return &kind;
     return nullptr;
@@ -1053,13 +1054,13 @@ int main(int argc, char** argv) {
     const u32 effects[] = {1, 8, 34, 35}, players[] = {6, 7, 8};
     for (u32 i = 0; i < 193; ++i) engines[i] = 63 + i;
     for (u32 i = 0; i < 173; ++i) pages[i] = 82 + i;
-    taken[PoolEngines][1] = 1u << 31;
-    taken[PoolEngines][2] = 1u;
-    taken[PoolEffects][1] = 1u << 3;
-    taken[PoolPlayers][0] = 1u << 6;
-    taken[PoolPages][2] = 1u << 18;
-    const Pool pools[] = {{engines, 193, taken[PoolEngines]}, {effects, 4, taken[PoolEffects]}, {players, 3, taken[PoolPlayers]},
-                          {pages, 173, taken[PoolPages]}};
+    taken[Engines][1] = 1u << 31;
+    taken[Engines][2] = 1u;
+    taken[Effects][1] = 1u << 3;
+    taken[Players][0] = 1u << 6;
+    taken[Pages][2] = 1u << 18;
+    const Pool pools[] = {{engines, 193, taken[Engines]}, {effects, 4, taken[Effects]}, {players, 3, taken[Players]},
+                          {pages, 173, taken[Pages]}};
     assign(start, pools, packageKind, nullptr);
     std::printf("given %u\n", start.given);
 
@@ -1069,7 +1070,7 @@ int main(int argc, char** argv) {
         const Planned& slot = slots[i];
         std::printf("slot %s %u %u %u\n", slot.id, slot.number, slot.page, slot.outcome);
     }
-    if (start.state == FileOk || (start.state == FileMissing && start.given)) {
+    if (start.state == Ok || (start.state == Missing && start.given)) {
         const u32 n = writeState(start, reinterpret_cast<char*>(text), sizeof text);
         std::fwrite(text, 1, n, stdout);
     }
@@ -1088,12 +1089,9 @@ class RuntimeContractTests(unittest.TestCase):
 
     @staticmethod
     def build_contract(root):
-        platform = xymod.ROOT / 'sdk/platform/opxy-1.2.1'
-        body = loadable_source.piece('contract')
-        (root / 'contract.cpp').write_text(body, encoding='utf-8')
         harness, program = root / 'contract_test.cpp', root / ('contract_test.exe' if os.name == 'nt' else 'contract_test')
         harness.write_text(CONTRACT_HARNESS, encoding='utf-8')
-        subprocess.run([HOST_CXX, PORTABLE_STD, '-O1', '-o', str(program), str(harness)], check=True, capture_output=True)
+        subprocess.run([HOST_CXX, PORTABLE_STD, *LOADER_INCLUDES, '-O1', '-o', str(program), str(harness)], check=True, capture_output=True)
         return program
 
     def test_firmware_reads_the_same_contract_files_and_makes_the_same_start_plan(self):
@@ -1193,8 +1191,8 @@ class RuntimeContractTests(unittest.TestCase):
 #include <cstring>
 namespace opxy {{ using u8 = uint8_t; using u32 = uint32_t; }}
 using opxy::u32;
-#include "contract.cpp"
-using namespace contract;
+#include "LoadContract.hpp"
+using namespace opxy::platform::contract;
 static u32 read_all(const char* path, unsigned char* to, u32 room) {{
     FILE* f = std::fopen(path, "rb");
     if (!f) return ~0u;
@@ -1219,7 +1217,7 @@ int main(int argc, char** argv) {{
     std::printf("%s %u %u\\n", kHows[s.state], s.given, count);
     for (u32 k = 0; k < count; ++k)
         std::printf("%s %u %u %u\\n", slots[k].id, slots[k].number, slots[k].page, slots[k].outcome);
-    if ((s.state == FileOk || s.state == FileMissing) && s.given) {{
+    if ((s.state == Ok || s.state == Missing) && s.given) {{
         const u32 n = writeState(s, reinterpret_cast<char*>(text), sizeof text);
         FILE* out = std::fopen(argv[3], "wb");
         if (!out || std::fwrite(text, 1, n, out) != n) return 2;
@@ -1229,12 +1227,9 @@ int main(int argc, char** argv) {{
 '''
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            platform = xymod.ROOT / 'sdk/platform/opxy-1.2.1'
-            body = loadable_source.piece('contract')
-            (root / 'contract.cpp').write_text(body, encoding='utf-8')
             src, exe = root / 'fresh.cpp', root / ('fresh.exe' if os.name == 'nt' else 'fresh')
             src.write_text(harness, encoding='utf-8')
-            subprocess.run([HOST_CXX, PORTABLE_STD, '-O1', '-o', str(exe), str(src)], check=True, capture_output=True)
+            subprocess.run([HOST_CXX, PORTABLE_STD, *LOADER_INCLUDES, '-O1', '-o', str(exe), str(src)], check=True, capture_output=True)
             settings_path = root / 'settings.json'
             state_path = root / 'state.json'
             settings_path.write_bytes(C.merge_settings(None, ['additive', 'gem']))
@@ -1288,8 +1283,8 @@ int main(int argc, char** argv) {{
 #include <cstring>
 namespace opxy {{ using u8 = uint8_t; using u32 = uint32_t; }}
 using opxy::u32;
-#include "contract.cpp"
-using namespace contract;
+#include "LoadContract.hpp"
+using namespace opxy::platform::contract;
 static u32 read_all(const char* path, unsigned char* to, u32 room) {{
     FILE* f = std::fopen(path, "rb");
     if (!f) return ~0u;
@@ -1314,7 +1309,7 @@ int main(int argc, char** argv) {{
     std::printf("%s %u %u\\n", kHows[s.state], s.given, count);
     for (u32 k = 0; k < count; ++k)
         std::printf("%s %u %u %u\\n", slots[k].id, slots[k].number, slots[k].page, slots[k].outcome);
-    if ((s.state == FileOk || s.state == FileMissing) && s.given) {{
+    if ((s.state == Ok || s.state == Missing) && s.given) {{
         const u32 n = writeState(s, reinterpret_cast<char*>(text), sizeof text);
         FILE* out = std::fopen(argv[3], "wb");
         if (!out || std::fwrite(text, 1, n, out) != n) return 2;
@@ -1324,12 +1319,9 @@ int main(int argc, char** argv) {{
 '''
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            platform = xymod.ROOT / 'sdk/platform/opxy-1.2.1'
-            body = loadable_source.piece('contract')
-            (root / 'contract.cpp').write_text(body, encoding='utf-8')
             src, exe = root / 'repair.cpp', root / ('repair.exe' if os.name == 'nt' else 'repair')
             src.write_text(harness, encoding='utf-8')
-            subprocess.run([HOST_CXX, PORTABLE_STD, '-O1', '-o', str(exe), str(src)], check=True, capture_output=True)
+            subprocess.run([HOST_CXX, PORTABLE_STD, *LOADER_INCLUDES, '-O1', '-o', str(exe), str(src)], check=True, capture_output=True)
             settings_path, state_path = root / 'settings.json', root / 'state.json'
             ids = ['alpha', 'hwander', 'mmens', 'safe']
             settings_path.write_bytes(C.merge_settings(None, ids))
@@ -1569,7 +1561,8 @@ class CaptionTests(unittest.TestCase):
 CONT_HARNESS = r'''
 #include <cstdio>
 typedef unsigned int u32;
-#include "cont.cpp"
+#include "LoadContent.hpp"
+namespace cont = opxy::platform::cont;
 bool read_at(void* file, u32 at, unsigned char* to, u32 n) {
     FILE* f = static_cast<FILE*>(file);
     return !std::fseek(f, at, SEEK_SET) && std::fread(to, 1, n, f) == n;
@@ -1598,10 +1591,9 @@ class RuntimeContTests(unittest.TestCase):
         struct.pack_into('<H', bad_name, cont_at + 4, 0xfff)  # a path past the section
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            (root / 'cont.cpp').write_text(loadable_source.piece('cont'), encoding='utf-8')
             (root / 'h.cpp').write_text(CONT_HARNESS, encoding='utf-8')
             program = root / 'h'
-            subprocess.run([HOST_CXX, PORTABLE_STD, '-O1', '-Wall', '-Werror', '-o', str(program), str(root / 'h.cpp')], check=True,
+            subprocess.run([HOST_CXX, PORTABLE_STD, *LOADER_INCLUDES, '-O1', '-Wall', '-Werror', '-o', str(program), str(root / 'h.cpp')], check=True,
                            capture_output=True)
 
             def walk(blob):
@@ -1665,13 +1657,12 @@ class StandalonePackaging(unittest.TestCase):
         self.assertIn(f'const u32 kSlots = {xymod.SLOTS},', text)
         self.assertIn(f'#define OPXY_LOAD_EACH(f) {{&f<0>, &f<1>, ', text)
         self.assertIn(f'&f<{xymod.SLOTS - 1}>}}', text)
-        self.assertEqual(text.partition('#define OPXY_LOAD_EACH(f)')[2].count('OPXY_LOAD_ROW, ') + 1, xymod.SLOTS)
         self.assertIn(f'kHeapBudget = {budgets.HEAP_BUDGET}u, kGuiBudget = {budgets.GUI_BUDGET}u, kFullBudget = {budgets.FULL_BUDGET}u', text)
         self.assertIn(f'kHeapBudget = {5 << 20}u, kGuiBudget = {5 << 20}u, kFullBudget = {5 << 20}u', tested)
         self.assertIn(f'kArtwork = {budgets.ARTWORK}, kArtworkElement = {budgets.ARTWORK_ELEMENT}, kArtworkAttribute = '
                       f'{budgets.ARTWORK_ATTRIBUTE}, kArtworkCommand = {budgets.ARTWORK_COMMAND};', text)
         self.assertIn(f'kArtworkRoom = {budgets.ARTWORK_ROOM}u;', text)
-        self.assertEqual(len(l2_hot.POOL_VTABLES[1]), xymod.SLOTS)  # every row's render word served from L2
+        self.assertEqual(l2_hot.POOL_VTABLES[1], tuple(range(8, 8 * 44, 44)))
         # Every slot's state is on the heap: no per-slot array in the base but the entry points' tables.
         self.assertNotIn('slots[kSlots]', text)
         self.assertNotIn('pages[kSlots]', text)

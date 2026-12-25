@@ -5,7 +5,6 @@
 #include "../runtime/Barrier.hpp"
 #include "../runtime/CodeCache.hpp"
 #include "LoadActivate.hpp"
-#include "LoadContract.hpp"
 #include "LoadHeap.hpp"
 #include "LoadLog.hpp"
 #include "LoadMessages.hpp"
@@ -115,7 +114,7 @@ void writeStatus()
     contract::putText(w, ",\n\"modules\": {\n");
     for (u32 k = 0; k < slot_count; ++k) {
         const Slot& s = slots[k];
-        const bool accelerated = audio_role && (s.active || s.running) && s.l2Added == ll::kAdded;
+        const bool accelerated = audio_role && s.l2Entry;
         contract::putText(w, "  \"");
         contract::putId(w, s.id);
         contract::putText(w, "\": {\"state\": \"");

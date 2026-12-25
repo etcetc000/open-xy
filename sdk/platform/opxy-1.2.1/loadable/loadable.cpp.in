@@ -32,6 +32,12 @@
 #include "ExtendedRetained.hpp"
 #include "SharedPool.hpp"
 
+// Keep the voice pool and audio callbacks above at the SDK's normal optimization level.
+// Avoid replicating the same helper in every per-slot callback and contract reader.
+#pragma GCC optimize ("no-inline-small-functions")
+#include "LoadContent.hpp"
+#include "LoadManifest.hpp"
+
 // This build's values (tooling/loadable/loader_source.py generate).
 #define OPXY_LOAD_SLOTS @SLOTS@
 #define OPXY_LOAD_FOLDER "@FOLDER@"
@@ -57,7 +63,6 @@
 #define OPXY_LOAD_MESSAGES @MESSAGES@
 #define OPXY_LOAD_WHY @WHY@
 #define OPXY_LOAD_DISPLAY_REASONS @DISPLAY_REASONS@
-#define OPXY_LOAD_SLOT_ROWS @SLOT_ROWS@
 // A development build's.
 #define OPXY_LOAD_PRELOAD @PRELOAD@
 #define OPXY_LOAD_DISAGREE "@DISAGREE@"
@@ -67,9 +72,9 @@
 
 #include "LoadStock.hpp"
 
+opxy::platform::loaded::Machine* opxy::platform::loaded::bySlot[OPXY_LOAD_SLOTS];
+
 #include "LoadBytes.hpp"
-#include "LoadContract.hpp"
-#include "LoadContent.hpp"
 #include "LoadSlots.hpp"
 #include "LoadStandIns.hpp"
 #include "LoadLog.hpp"

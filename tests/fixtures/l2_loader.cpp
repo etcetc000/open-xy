@@ -937,7 +937,7 @@ int main() {
     }
     {
         // 9. The loaded synths' shared pool (kShared): a generated blob no slot selects, loaded first while a slot
-        // selects a runtime blob, and only then; kept while one does, in focus too; evicted like any other after.
+        // selects a split synth, and only then; kept while one does, in focus too; evicted like any other after.
         reset();
         ll::Table* generated = table;
         ll::Table* first = static_cast<ll::Table*>(std::malloc(sizeof(ll::Table) + 16 * sizeof(void*)));
@@ -956,23 +956,40 @@ int main() {
         ll::request(s, *table, 0, blobs[0].number);
         s.pending = 0; job();
         require(s.at[0] && !s.at[15], "the pool was loaded with no loaded machine selected");
-        // A loaded machine selected: the pool, then it.
+        // A whole machine, even though added at runtime, uses no shared voice code.
         ll::request(s, *table, 14, blobs[16].number);
+        s.pending = 0; job();
+        require(s.at[16] && !s.at[15], "a loaded effect pulled the synth adapter into L2");
+        require(ll::where(s, *table, 17, &blobs[16]) == 2 && ll::where(s, *table, 0, &blobs[16]) == 1,
+                "incorrect residency for live or missing entry");
+        // Reuse its entry for a synth. The previous owner's lookup must now miss.
+        ll::request(s, *table, 14, blobs[12].number);
+        require(ll::remove(s, live, blobs[16].number, 1, plat) == ll::kRemoving, "effect did not drain");
+        s.pending = 0; job();
+        require(ll::remove(s, live, blobs[16].number, 1, plat) == ll::kGone, "effect stayed resident");
+        ll::Blob synth = blobs[16];
+        synth.cls = 0;
+        synth.number = 242;
+        u32 entry = 0;
+        require(ll::add(s, live, &synth, &post, true, &entry) == ll::kAdded && entry == 17,
+                "split synth did not reuse the effect entry");
+        require(ll::where(s, *table, entry, &blobs[16]) == 1, "stale entry reported the new owner");
+        ll::request(s, *table, 7, synth.number);
         s.pending = 0; job();
         require(s.at[15] && !s.leaving[15] && s.at[16], "the pool or the loaded machine was not loaded");
         require(word(ents[15][0].word) == s.at[15] + ents[15][0].offset, "the pool's word does not name its copy");
         // Pressure from the other slots: the pool stays while the loaded machine is selected.
         for (u32 k = 1; k < 60; ++k) {
-            ll::request(s, *table, k % 8, blobs[k % 12].number);
+            ll::request(s, *table, k % 7, blobs[k % 12].number);
             s.pending = 0; job();
             require(s.at[15] && !s.leaving[15], "the pool was evicted while a loaded machine is selected");
         }
         // Focus on the loaded machine (the benchmark's load): the pool stays beside it, whatever else goes.
         require(ll::slot_of(14) == 8, "track 14 is not slot 8");
-        s.focus = 9; s.pending = 0; job(); s.focus = 0;
+        s.focus = 8; s.pending = 0; job(); s.focus = 0;
         require(s.at[15] && !s.leaving[15] && s.at[16] && !s.leaving[16], "focus on a loaded machine lost the pool");
         // The loaded machine deselected: the pool is an ordinary blob, evicted when its space is needed.
-        ll::request(s, *table, 14, blobs[12].number);
+        ll::request(s, *table, 7, blobs[0].number);
         bool evicted = false;
         for (u32 round = 0; round < 200 && !evicted; ++round) {
             ll::request(s, *table, round % 8, blobs[round % 12].number);
