@@ -99,7 +99,7 @@ class Sites(unittest.TestCase):
             self.assertIn(fallback, body.group(1), symbol)              # what the editor doesn't take is stock's
             self.assertIn('const studio::Editor* e = editor();' if symbol.endswith('frame') else
                           'const studio::Editor* e = keys_editor();', body.group(1), symbol)
-        self.assertIn('const studio::Editor* editor() { return sdk_sample_studio_editor(); }', host)
+        self.assertIn('const studio::Editor* editor() { return sdk_extension_parts.editor; }', host)
         frame = re.search(r'\nvoid sdk_sample_studio_frame\(void\* screen, i32 elapsed\) \{(.*?)\n\}', host, re.S).group(1)
         self.assertIn('e->frame(elapsed)', frame)
 
@@ -320,7 +320,7 @@ class Tooling(unittest.TestCase):
         text = (ROOT / 'tooling/extensions.py').read_text()
         self.assertIn("require(len(studios) <= 1, 'Sample Studio has multiple owners: '", text)
         self.assertNotIn('build them apart', text)   # a master processor shares the build (MasterBus.cpp)
-        self.assertIn('sdk_sample_studio_', text)   # the editor and player accessors the SDK's sites call
+        self.assertIn('const studio::Player* player() { return sdk_extension_parts.player; }', AUDIO.read_text())
 
     def test_service_user_from_the_extension(self):
         from tooling import native
@@ -336,6 +336,9 @@ class Tooling(unittest.TestCase):
         self.assertIn('sampleStudio', native.service_users(Built([Machine()], [Studio()])))
         with self.assertRaises(Exception):
             native.service_users(Built([Synth()], [Studio()]))   # needs the samples service
+        base = Built([], [Studio()])
+        base.inputs = {native.LOADABLE_BASE: True}   # which every loader base links
+        self.assertIn('sampleStudio', native.service_users(base))
 
         class Identity(Machine):
             definition = {'resources': {'deviceIdentity': 1}}

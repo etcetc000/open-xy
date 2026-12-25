@@ -114,7 +114,8 @@ bool valid(const ExtensionRecord& record) {
     return true;
 }
 /// @brief Find the extension that already has something a new one can't share: an ID, a claim, a master processor's
-///     name in projects, an artwork file, or the one input monitor, live input processor, Drumline page or checkpoint.
+///     name in projects, an artwork file, or the one input monitor, live input processor, Drumline page,
+///     Sample Studio or checkpoint.
 /// @param record The new extension's record.
 /// @return The other's record, or null.
 const ExtensionRecord* conflict(const ExtensionRecord& record) {
@@ -123,6 +124,7 @@ const ExtensionRecord* conflict(const ExtensionRecord& record) {
         if (other && ((other->claims & record.claims) ||
                       (other->actions & record.actions & (action_monitor_input | action_checkpoint)) ||
                       (other->live && record.live) || (other->page && record.page) ||
+                      (other->editor && record.editor) ||
                       (other->master && record.master && same_text(other->master->id, record.master->id)) ||
                       same_text(other->artwork, record.artwork) ||
                       same_text(other->id, record.id))) return other;
@@ -134,6 +136,10 @@ const ExtensionRecord* conflict(const ExtensionRecord& record) {
 void supply(const ExtensionRecord& record) {
     if (record.live) sdk_extension_parts.live = record.live;
     if (record.page) sdk_extension_parts.page = record.page;
+    if (record.editor) {
+        sdk_extension_parts.editor = record.editor;
+        sdk_extension_parts.player = record.player;
+    }
 }
 /// @brief Take the build's registry and collection, once. One bad record turns the whole collection off.
 /// @return Whether extensions can run.

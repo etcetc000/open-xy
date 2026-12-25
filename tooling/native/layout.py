@@ -236,7 +236,8 @@ def audio_slots(m):
 # pointers to follow from the record, then the callbacks' offsets in what the last one points at.
 EXTENSION_AUDIO = (((32,), (4, 8, 12)),  # live: LiveInput's reset, prepare and process
                    ((36, 4), (4, 8, 12)),  # master: its Processor's reset, prepare and process
-                   ((44, 4), (0, 4)))  # page: its Processor's start and process
+                   ((44, 4), (0, 4)),  # page: its Processor's start and process
+                   ((52,), (0, 4, 8, 12, 16, 20)))  # player: every callback
 
 
 def audio_entries(m, symbols, word):

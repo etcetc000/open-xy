@@ -244,6 +244,8 @@ def machine_content(m, profile=None):
         if m.master_processor is not None:
             path = m.root / m.master_processor['artwork']
             outputs['display/' + path.name] = extensions.validate_master_artwork(path)
+        if m.sample_studio:
+            outputs['display/' + extensions.SAMPLE_STUDIO_ARTWORK] = (m.root / extensions.SAMPLE_STUDIO_ARTWORK).read_bytes()
         for path in outputs:
             stock_content.check_output('content/' + path, 'Extension ' + m.id, profile)
         return outputs

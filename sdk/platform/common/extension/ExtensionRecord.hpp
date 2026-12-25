@@ -10,6 +10,10 @@
 #include <opxy/master_processor.hpp>
 
 namespace opxy {
+namespace studio {
+struct Editor; // opxy/extension/SampleStudio.hpp
+struct Player;
+} // namespace studio
 namespace platform {
 struct DrumlinePage; // drum/DrumlinePage.hpp
 
@@ -69,13 +73,17 @@ struct ExtensionRecord {
     const LiveInput* live = nullptr;                        ///< Live input processor, or null.
     const master_processor::Registration* master = nullptr; ///< Master processor, or null.
     const char* artwork = nullptr; ///< File name of its page's artwork in content/display, or null.
-    const DrumlinePage* page = nullptr; ///< Stock Drumline's second page, or null.
+    const DrumlinePage* page = nullptr;     ///< Stock Drumline's second page, or null.
+    const studio::Editor* editor = nullptr; ///< Sample Studio's editor in stock's library, or null.
+    const studio::Player* player = nullptr; ///< Its player on the audio processor, with an editor.
 };
 
 /// What a start has one of, from the active extension that supplies it: null while none does.
 struct ExtensionParts {
-    const LiveInput* live;    ///< ExtensionRecord::live.
-    const DrumlinePage* page; ///< ExtensionRecord::page.
+    const LiveInput* live;        ///< ExtensionRecord::live.
+    const DrumlinePage* page;     ///< ExtensionRecord::page.
+    const studio::Editor* editor; ///< ExtensionRecord::editor.
+    const studio::Player* player; ///< ExtensionRecord::player.
 };
 } // namespace platform
 } // namespace opxy

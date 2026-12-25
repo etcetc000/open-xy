@@ -101,10 +101,10 @@ def sdk_assembler_flags(defines):
 
 
 def master_shared(machines):
-    """Whether a collection has both Sample Studio and a master processor, whose master bus
-    entries the shared handler then runs (MasterBus.cpp)."""
+    """Whether a collection has both Sample Studio and a master processor, as a loader base does for
+    those in files: the shared handler then runs their master bus entries (MasterBus.cpp)."""
     found = extensions_of(machines)
-    return any(e.sample_studio for e in found) and any(e.master_processor is not None for e in found)
+    return is_loader_base(machines) or any(e.sample_studio for e in found) and any(e.master_processor is not None for e in found)
 
 
 def compile_unit_source(gcc, tools, source, obj, defines):
@@ -194,7 +194,8 @@ LOADER_BASE_USERS = ('loadable', 'trackControl', 'auxTrack', 'controlNotes', 'sy
                      'drum', 'padMix', 'playedPad', 'kitControls', 'ampEnvelope', 'trackEnvelope', 'kitTonePitch',
                      'sample',
                      'player', 'trackInstrument', 'lifecycle', 'projectState',
-                     'motion', 'inputMonitor', 'live_input', 'master_filter', 'drumline_page')
+                     'motion', 'inputMonitor', 'live_input', 'master_filter', 'drumline_page',
+                     'sampleStudio')
 
 
 def is_loader_base(machines):

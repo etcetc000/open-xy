@@ -2,6 +2,8 @@
 /// @brief An extension's placed record, checked for its row, and the note of those left out.
 #pragma once
 
+#include <opxy/extension/SampleStudio.hpp>
+
 #include "../../common/extension/ExtensionRecord.hpp"
 #include "../drum/DrumlinePage.hpp"
 #include "LoadContract.hpp"
@@ -74,6 +76,24 @@ static u32 holdExtension(u32 row, const char* id, u32 at, u32 first, u32 end,
         }
         return true;
     };
+    const auto placedStudio = [&](const studio::Editor* editor, const studio::Player* player) {
+        if (!inside(editor, sizeof *editor) || !inside(player, sizeof *player)) {
+            return false;
+        }
+        // Every callback is set: a table is its callbacks alone.
+        static_assert(sizeof *editor == 4 * sizeof(void*) && sizeof *player == 6 * sizeof(void*),
+                      "");
+        const auto* const keys = reinterpret_cast<const void* const*>(editor);
+        const auto* const sound = reinterpret_cast<const void* const*>(player);
+        bool set = true;
+        for (u32 i = 0; i < 4; ++i) {
+            set &= inside(keys[i], 1);
+        }
+        for (u32 i = 0; i < 6; ++i) {
+            set &= inside(sound[i], 1);
+        }
+        return set;
+    };
     const auto* const record =
         reinterpret_cast<const ExtensionRecord*>(static_cast<__UINTPTR_TYPE__>(at));
     if (!inside(record, sizeof *record) || record->kind != extension_kind ||
@@ -87,6 +107,7 @@ static u32 holdExtension(u32 row, const char* id, u32 at, u32 first, u32 end,
                            !inside(record->live->controls, sizeof *record->live->controls)))) ||
         (record->master && !placedMaster(record->master)) ||
         (record->page && !placedPage(record->page)) ||
+        ((record->editor || record->player) && !placedStudio(record->editor, record->player)) ||
         (record->artwork && !named(record->artwork)) || !named(record->id)) {
         return 13;
     }

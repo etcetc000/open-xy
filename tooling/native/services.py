@@ -58,12 +58,11 @@ def service_users(machines):
              (['extension'] if linked_extensions(machines) or getattr(machines, 'loaded_extensions', ()) else []) +
              (list(LOADER_BASE_USERS) if is_loader_base(machines)
               else ['loadable'] if has_loader(machines) else []))
-    studio = any(e.sample_studio for e in extensions_of(machines))
-    require(not studio or 'sample' in users or 'drum' in users or
-            any(e.drumline_page is not None for e in extensions_of(machines)),
-            'Sample Studio needs a sample-family machine in the build (the samples service)')
     checkpoint = any('checkpoint' in e.actions for e in extensions_of(machines))
     inputs = (*extensions_of(machines), *getattr(machines, 'loaded_extensions', ()))
+    studio = any(e.sample_studio for e in inputs)
+    require(not studio or 'sample' in users or 'drum' in users or any(e.drumline_page is not None for e in inputs),
+            'Sample Studio needs a sample-family machine in the build (the samples service)')
     control = is_loader_base(machines) or any(track_control(m) or 'hidePages' in m.definition for m in machines)
     return (users + (['checkpoint'] if checkpoint else []) +
             (['checkpointControl'] if checkpoint and control else []) + ['trackControl' for m in machines if track_control(m)] +

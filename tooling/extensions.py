@@ -637,8 +637,10 @@ def generate_extension(folder, extension):
                         '&' + table, f'&{namespace}::motion_hooks' if extension.motion else 'nullptr',
                         '0x%xu' % sum(1 << i for i, name in enumerate(SITES) if name in extension.capabilities),
                         '&live_input_processor' if extension.live_input else 'nullptr',
-                        *(('&master_registration', 'OPXY_MASTER_ASSET') if master else ('nullptr', 'nullptr')),
-                        '&sdk_drumline_page_table' if page else 'nullptr'])
+                        '&master_registration' if master else 'nullptr',
+                        'OPXY_MASTER_ASSET' if master else f'"{SAMPLE_STUDIO_ARTWORK}"' if extension.sample_studio else 'nullptr',
+                        '&sdk_drumline_page_table' if page else 'nullptr',
+                        *((f'&{namespace}::editor', f'&{namespace}::player') if extension.sample_studio else ('nullptr', 'nullptr'))])
     target.write_text('#include "' + source + '"\n#include "' +
                       (ROOT / 'sdk/platform/common/extension/ExtensionRecord.hpp').as_posix() + '"\n' + extra + motion + live + master + page +
                       f'{record}{prefix}_record __asm__("{prefix}_record");\n'
@@ -646,15 +648,6 @@ def generate_extension(folder, extension):
                       f'extern "C" const opxy::platform::ExtensionRecord* {prefix}_entry() __asm__("{prefix}_entry");\n'
                       f'const opxy::platform::ExtensionRecord* {prefix}_entry() {{ return &{prefix}_record; }}\n',
                       encoding='utf-8')
-    if extension.sample_studio:
-        # The editor and player the SDK's library and master-bus sites call (SampleStudioHost.cpp,
-        # SampleStudioAudio.cpp); one sample_studio extension per build.
-        with target.open('a', encoding='utf-8') as out:
-            for part, kind in (('editor', 'Editor'), ('player', 'Player')):
-                symbol = 'sdk_sample_studio_' + part
-                out.write('extern "C" const opxy::studio::' + kind + '* ' + symbol + '() __asm__("' + symbol + '");\n'
-                          'extern "C" const opxy::studio::' + kind + '* ' + symbol + '() { return &opxy::extensions::' +
-                          extension.id + '::' + part + '; }\n')
     return target
 
 

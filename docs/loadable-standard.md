@@ -103,7 +103,7 @@ processor; both depend on the base's memory layout, [budgets](loadable.md#heap-b
 and each module's `counted` and `counted_gui` bytes: the audio memory and the page its manifest
 declares (`memory.audio`, `memory.gui`). Modules load in slot order until the next would cross either budget; it and
 every later module are refused with reason 28 (`heap-budget`), and `over` names the heap (`audio` or `gui`).
-An extension whose claim, exclusive action, live input, Drumline page or master processor name an earlier one has is refused with
+An extension whose claim, exclusive action, live input, Drumline page, Sample Studio or master processor name an earlier one has is refused with
 reason 29, and `why` is `conflict:<id>` with that one's ID. One whose capability
 would change stock code that is not what the base expects is refused with reason
 30 (`stock-code-differs`).

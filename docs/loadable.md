@@ -329,7 +329,7 @@ offers so an older base refuses them instead of missing their content.
 ## Playback
 
 After agreement, the audio role bypasses mixer callbacks when no kit has per-key sends
-and neither Drumline nor Sample Studio is linked. The track stage still runs if the
+and no Drumline page or Sample Studio is active. The track stage still runs if the
 stage table has entries. An empty drum table leaves engine classification to stock.
 
 The background tick runs the stock service once, then shares a register save across
@@ -478,7 +478,7 @@ longer tail is cut off.
 
 An [extension](extensions.md)'s file (kind code 5) holds its sources in `MACH`, whose one entry is its `ExtensionRecord`
 ([`ExtensionRecord.hpp`](../sdk/platform/common/extension/ExtensionRecord.hpp)): its ID, the claims and actions it may
-use, its `hooks`, and its motion callback, live input processor, master processor and Drumline page when it has them. A build with the extension built in has the same record in its collection, so one table
+use, its `hooks`, and its motion callback, live input processor, master processor, Drumline page and Sample Studio editor and player when it has them. A build with the extension built in has the same record in its collection, so one table
 ([`ExtensionRuntime.cpp`](../sdk/platform/common/extension/ExtensionRuntime.cpp)) calls both.
 
 - **Rows.** The table has 16 rows on each processor: the built-in extensions first, always active, then the enabled files
@@ -509,8 +509,12 @@ use, its `hooks`, and its motion callback, live input processor, master processo
   refused (29). While none is active, Drumline sounds and edits as stock's, and what pads and steps hold for a page is
   neither read nor changed, so saving a project with the file off loses nothing. A voice that began before the page
   was active stays stock's to its end.
-- **Mixer.** Stock's mixer runs without the base's hooks unless a kit with sends or a Drumline page is active, or the
-  image has a Sample Studio editor.
+- **Sample Studio.** One extension may give stock's sample library its [editor and player](extensions/sample-studio.md);
+  the next is refused (29). Its artwork is served from `CONT` and counted as a master processor's is, so a file is not both.
+  The services of `opxy/extension/SampleStudio.hpp` that the published one uses are exports. While none is active, the library's
+  keys and screen are stock's and no sample file is touched.
+- **Mixer.** Stock's mixer runs without the base's hooks unless a kit with sends, a Drumline page or a Sample Studio
+  is active.
 - **Capabilities.** A file may ask for `aux_brain` and `long_samples` ([settings extensions](extensions.md#settings-extensions)
   too, which have no code). Both only replace whole instructions of stock's code, seven in all. The base links what they
   call and holds the fixed table of them ([`LoadSites.hpp`](../sdk/platform/opxy-1.2.1/loadable/LoadSites.hpp), from the
@@ -521,8 +525,7 @@ use, its `hooks`, and its motion callback, live input processor, master processo
   with the capability built in already holds the base's bytes and keeps them. A build with the loader refuses a
   [`hot_code`](cpu-capabilities.md#hot_code) plan that copies one of these sites, whose copy would keep stock's instruction.
 
-A file can't have other capabilities, a Sample Studio editor or the `checkpoint`
-action yet: these are parts of the base (`eligible.EXTENSION_REFUSED`, `disqualified_extension`). Such an extension is built in, beside the files.
+A file can't have other capabilities or the `checkpoint` action yet: these are parts of the base (`eligible.EXTENSION_REFUSED`, `disqualified_extension`). Such an extension is built in, beside the files.
 
 ### Note players
 

@@ -381,6 +381,44 @@ extern const drumline::Processor drumline_processor = {start, process};
         self.assertEqual([text(a) for a in read('<3I', choices)], ['OFF', 'LOW', 'HIGH'])
 
     @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_a_sample_studios_file_carries_its_tables_and_artwork(self):
+        svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 222"><path id="a" d="M0 0 L1 1"/></svg>'
+        with Folder() as folder, tempfile.TemporaryDirectory() as temporary:
+            (folder.root / 'sample_studio.svg').write_text(svg, encoding='utf-8')
+            (folder.root / 'extension.cpp').write_text('''#include <opxy/extension.hpp>
+#include <opxy/sample_studio.hpp>
+namespace opxy { namespace extensions { namespace editor_test {
+extern constexpr Hooks hooks = Hooks();
+bool press(u32, bool) { return studio::library_on_top(); }
+bool release(u32) { return false; }
+bool turn(u32, i32) { return false; }
+bool frame(i32) { return false; }
+void receive(u32, i32) {}
+void mixer_begin() {}
+void voice(i32*, u32) {}
+void level(u32, i32) {}
+void master_bus(i32*, i32*) {}
+extern const studio::Editor editor = {press, release, turn, frame};
+extern const studio::Player player = {receive, mixer_begin, voice, level, level, master_bus};
+}}}
+''', encoding='utf-8')
+            source = extensions.extension_at(folder.declare(id='editor_test', claims=[], actions=[], sample_studio={}))
+            self.assertIsNone(eligible.disqualified(source))
+            self.assertIn('beside a master processor', eligible.disqualified(dataclasses.replace(source, master_processor={'artwork': 'x.svg'})))
+            out = Path(temporary) / 'out'
+            index = native.package_machines(out, *resolve_toolchain(compiler=blackfin_compiler().parents[1]), [source])
+            data = (out / 'editor_test.xymod').read_bytes()
+        needed = index['packages'][0]['needs']
+        self.assertTrue({'service.sample_studio', 'service.samples', 'service.mixer', 'service.master_bus', 'content.artwork'} <= set(needed), needed)
+        placed = reference_loader.place_machine(data, AT, END, EXPORTS, 'editor_test', ())
+        read = lambda form, address: struct.unpack_from(form, placed['image'], address - placed['at'])
+        record = read(f'<{reference_loader.EXTENSION_RECORD_BYTES // 4}I', placed['entries'][0])
+        inside = lambda a: placed['at'] <= a < placed['at'] + len(placed['image'])
+        self.assertEqual((record[8], record[9], record[11]), (0, 0, 0))   # live, master and page
+        self.assertTrue(all(map(inside, read('<4I', record[12]) + read('<6I', record[13]))))
+        self.assertEqual(placed['image'][record[10] - placed['at']:].split(b'\0')[0], b'sample_studio.svg')
+
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
     def test_a_master_processors_file_carries_its_page(self):
         svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 222"><path id="a_long_filter_id_node_0" d="M 0 0 L 1 1" '
                'fill="none" stroke="#000000" stroke-width="1"/><path id="a_long_filter_id_palette_0" d="M 0 0 L 1 0 L 1 1 Z" '
@@ -443,7 +481,7 @@ void display(DisplayState& s, const draw::Input&, Frame& f) { ++s.count; f = {};
             self.assertEqual(packing.needs(longer, {'requests': []}), ['service.extensions', 'service.site_switch'])
             source = extensions.generate_extension(Path(temporary), longer).read_text(encoding='utf-8')
         self.assertNotIn('extension.cpp', source)
-        self.assertIn('0x0u, 0x0u, 0x0u, &subscribed_hooks, nullptr, 0x2u, nullptr, nullptr, nullptr, nullptr};', source)
+        self.assertIn('0x0u, 0x0u, 0x0u, &subscribed_hooks, nullptr, 0x2u, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};', source)
         base = native.active_services(native.config(), native.service_users(native.Collection([], (), {native.LOADABLE_BASE: True})))
         self.assertIn('site_switch', base)
         self.assertFalse(base & {'aux_brain', 'long_samples'})  # their sites keep stock's bytes

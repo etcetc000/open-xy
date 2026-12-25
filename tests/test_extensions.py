@@ -181,7 +181,7 @@ class Extensions(unittest.TestCase):
             self.assertIn('opxy::extensions::probe::reset_input()', adapter)
             self.assertIn('opxy::extensions::probe::process_input(stereo)', adapter)
             self.assertIn('live_input_processor = {nullptr, ', adapter)
-            self.assertIn(', &live_input_processor, nullptr, nullptr, nullptr};', adapter)
+            self.assertIn(', &live_input_processor, nullptr, nullptr, nullptr, nullptr, nullptr};', adapter)
             configured = extensions.extension_at(folder.declare(live_input={'controls': True}))
             adapter = extensions.generate_extension(output, configured).read_text()
             self.assertIn('live_input_processor = {&opxy::extensions::probe::input_controls, ', adapter)

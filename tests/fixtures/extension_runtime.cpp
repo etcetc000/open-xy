@@ -162,6 +162,22 @@ int loaded_page() {
     sdkExtensionsActivate(3); CHECK(sdk_extension_parts.page == page);
     return 0;
 }
+// A Sample Studio's editor and player, as a page: from one extension, and only once it is active.
+int loaded_studio() {
+    const extensions::Hooks hooks;
+    const auto* const editor = reinterpret_cast<const studio::Editor*>(&hooks);  // neither read here
+    const auto* const player = reinterpret_cast<const studio::Player*>(&hooks);
+    for (Row& row : rows) row = {};
+    initialized = false; sdk_extension_parts = {};
+    CHECK(sdkExtensionsBuiltIn() == 3 && !sdk_extension_parts.editor && !sdk_extension_parts.player);
+    const char* other;
+    const ExtensionRecord first = {extension_kind, "first", 0, 0, 0, &hooks, nullptr, 0, nullptr, nullptr, nullptr, nullptr, editor, player};
+    const ExtensionRecord next = {extension_kind, "next", 0, 0, 0, &hooks, nullptr, 0, nullptr, nullptr, nullptr, nullptr, editor, player};
+    CHECK(sdkExtensionsHold(3, &first, &other) && !sdk_extension_parts.editor);  // held: not yet
+    CHECK(!sdkExtensionsHold(4, &next, &other) && same_text(other, "first"));
+    sdkExtensionsActivate(3); CHECK(sdk_extension_parts.editor == editor && sdk_extension_parts.player == player);
+    return 0;
+}
 // The live input processor and the input monitor of files: one of each, and only once its file is active.
 int loaded_input() {
     const extensions::Hooks hooks;
@@ -302,6 +318,7 @@ int main() {
     action_claims[1] = 0;
     if (const int line = loaded_rows()) return line;
     if (const int line = loaded_page()) return line;
+    if (const int line = loaded_studio()) return line;
     const int input = loaded_input();
     return input ? input : loaded_master();
 }
