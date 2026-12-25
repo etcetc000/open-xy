@@ -1464,8 +1464,8 @@ only `.json` files there, and only `patch.json` in a `.preset` folder.
 | A pack's presets (`8d4ea9fc`), `.preset` folder | Not listed: `patch.json` is looked up by name, and a folder without one is left out, as in stock |
 | Anything else | Stock |
 
-One difference: a `.preset` folder inside another `.preset` folder is no longer
-found. The file browsers, factory presets, user presets and MTP do not use this walk;
+One difference: a preset inside another preset's `.preset` folder, as a folder or a
+`.json` file, is no longer found. The file browsers, factory presets, user presets and MTP do not use this walk;
 the files of a single preset (`8d4e3018`) are still listed in full.
 
 ## Stock voice allocation
