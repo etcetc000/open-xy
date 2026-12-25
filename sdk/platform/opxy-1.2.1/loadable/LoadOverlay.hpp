@@ -319,8 +319,10 @@ void* sdkLoaderFileOpen(const char* path, const char* mode)
 // BEGIN wav reader
 // Stock's WAV reader keeps a sample's file open and seeks in it (its open 8d4fda5c, its seek
 // 8d4fd85a): one only CONT has is its .xymod, opened where the sample starts, and a seek from the
-// start counts from there. `inside` has where each starts. The C library reuses its files, so an
-// entry is written over when a later sample is opened in the same one.
+// start counts from there. Stock's seek goes from the start or the current position only (its third
+// argument is 0 or 1), so none needs the sample's end. `inside` has where each starts. The C
+// library reuses its files, so an entry is written over when a later sample is opened in the same
+// one.
 /// @var inside
 /// The open samples that lie in a package.
 /// @struct Inside

@@ -218,7 +218,7 @@ void wantJob(void*)
                      " heap used=", heapUsed()));
         }
         handled = nowHeard;
-        if (first && startup_state == StartupPending) {
+        if (first) {
             startup_agreed_at = sdk_voice_ticks();
             startup_agreed = true;
         }

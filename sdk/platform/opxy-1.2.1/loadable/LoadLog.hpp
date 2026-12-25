@@ -32,6 +32,8 @@ const char kNextStart[] = OPXY_LOAD_FOLDER "/next-start.json";
 /// The marker of an unfinished start and how many there were in a row. Only the audio processor
 /// uses it.
 const char kStarting[] = OPXY_LOAD_FOLDER "/logs/starting.json";
+/// The GUI processor's own.
+const char kStartingGui[] = OPXY_LOAD_FOLDER "/logs/starting-gui.json";
 /// The numbers mods hold and the packages skipped after a crash. Only the audio processor writes
 /// it.
 const char kState[] = OPXY_LOAD_FOLDER "/state.json";

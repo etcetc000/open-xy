@@ -176,7 +176,7 @@ class EnabledKinds(unittest.TestCase):
             sample = dataclasses.replace(fixture('probesample'), root=root / 'probesample')
             machines = [sample, *map(fixture, ('probemeter', 'probescope', 'probestagemeter', 'probefx', 'probecurves', 'probekit16', 'probekit25', 'probekittone',
                                                'probepads', 'probeplayer', 'probetones'))]
-            index = native.package_machines(root / 'out', *resolve_toolchain(compiler=blackfin_compiler().parents[1]), machines)
+            index = native.package_machines(root / 'out', *resolve_toolchain(blackfin_compiler().parent, blackfin_compiler().parents[1]), machines)
             files = {p['id']: (root / 'out' / p['file']).read_bytes() for p in index['packages']}
             parts = {id: container.unpack(data) for id, data in files.items()}
             imports = {id: self.imports(next(d for tag, d, _word in part['sections'] if tag == b'MACH'))
@@ -322,7 +322,7 @@ class ExtensionPackages(unittest.TestCase):
         probe = dataclasses.replace(extensions.extension_at(self.PROBE), text={'name': 'A name of many characters', 'description': 'Text'})
         with tempfile.TemporaryDirectory() as temporary:
             out = Path(temporary) / 'out'
-            index = native.package_machines(out, *resolve_toolchain(compiler=blackfin_compiler().parents[1]), [probe])
+            index = native.package_machines(out, *resolve_toolchain(blackfin_compiler().parent, blackfin_compiler().parents[1]), [probe])
             data = (out / 'probe.xymod').read_bytes()
         entry = index['packages'][0]
         self.assertEqual((entry['kind'], entry['name'], entry['title'], entry['description'], entry['content']),
@@ -364,7 +364,7 @@ extern constexpr MotionHooks motion_hooks = {motion, nullptr};
 }}}
 ''', encoding='utf-8')
             out = Path(temporary) / 'out'
-            index = native.package_machines(out, *resolve_toolchain(compiler=blackfin_compiler().parents[1]),
+            index = native.package_machines(out, *resolve_toolchain(blackfin_compiler().parent, blackfin_compiler().parents[1]),
                                             [extensions.extension_at(root)])
             data = (out / 'monitor.xymod').read_bytes()
         self.assertLessEqual({'service.motion_runtime', 'service.input_monitor', 'service.live_input'}, set(index['packages'][0]['needs']))
@@ -392,7 +392,7 @@ extern const drumline::Processor drumline_processor = {start, process};
             source = extensions.extension_at(folder.declare(id='grit', claims=[], actions=[], drumline_page=page))
             self.assertIsNone(eligible.disqualified(source))
             out = Path(temporary) / 'out'
-            index = native.package_machines(out, *resolve_toolchain(compiler=blackfin_compiler().parents[1]), [source])
+            index = native.package_machines(out, *resolve_toolchain(blackfin_compiler().parent, blackfin_compiler().parents[1]), [source])
             data = (out / 'grit.xymod').read_bytes()
         self.assertIn('service.drumline', index['packages'][0]['needs'])
         placed = reference_loader.place_machine(data, AT, END, EXPORTS, 'grit', ())
@@ -432,7 +432,7 @@ extern const studio::Player player = {receive, mixer_begin, voice, level, level,
             self.assertIsNone(eligible.disqualified(source))
             self.assertIn('beside a master processor', eligible.disqualified(dataclasses.replace(source, master_processor={'artwork': 'x.svg'})))
             out = Path(temporary) / 'out'
-            index = native.package_machines(out, *resolve_toolchain(compiler=blackfin_compiler().parents[1]), [source])
+            index = native.package_machines(out, *resolve_toolchain(blackfin_compiler().parent, blackfin_compiler().parents[1]), [source])
             data = (out / 'editor_test.xymod').read_bytes()
         needed = index['packages'][0]['needs']
         self.assertTrue({'service.sample_studio', 'service.samples', 'service.mixer', 'service.master_bus', 'content.artwork'} <= set(needed), needed)
@@ -477,7 +477,7 @@ void display(DisplayState& s, const draw::Input&, Frame& f) { ++s.count; f = {};
 ''', encoding='utf-8')
             self.assertIsNone(eligible.disqualified(source))
             out = Path(temporary) / 'out'
-            index = native.package_machines(out, *resolve_toolchain(compiler=blackfin_compiler().parents[1]), [source])
+            index = native.package_machines(out, *resolve_toolchain(blackfin_compiler().parent, blackfin_compiler().parents[1]), [source])
             data = (out / 'a_long_filter_id.xymod').read_bytes()
         entry, id = index['packages'][0], 'a_long_filter_id'
         self.assertLessEqual({'service.master_filter', 'content.artwork'}, set(entry['needs']))

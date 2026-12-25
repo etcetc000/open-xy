@@ -374,6 +374,11 @@ void sdkLoaderFrame()
     followTracks();
     followUse();
     followAudio();
+    // The second frame: the first has been drawn, artwork and all.
+    if (!startup_agreed && frames == 2) {
+        startup_agreed_at = sdk_voice_ticks();
+        startup_agreed = true;
+    }
     postGui();
 }
 
@@ -421,16 +426,10 @@ bool loadWaits()
 }
 } // namespace
 
-/// A worker job on the audio processor, once the start has proved good: deletes the startup marker,
-/// so the next start counts no failed attempt.
+/// A worker job on the audio processor, once the start has run for a while (settleStartup).
 static void startupCompleteJob(void*)
 {
-    const bool cleared = fileUnlink(kStarting);
-    startup_state = cleared ? StartupReady : StartupClearFailed;
-    if (cleared) {
-        startup_attempts = 0;
-    }
-    emit(put(0, cleared ? "startup marker cleared" : "startup marker could not be cleared"));
+    settleStartup();
     status_due = true;
     opxy::platform::barrier();
     job_posted = false;
@@ -460,8 +459,7 @@ void sdkLoaderTick()
     void (*job)(void*) = nullptr;
     if (results_heard && (!compared || newest.heard != handled || leave_due)) {
         job = &wantJob;
-    } else if (startup_state == StartupPending &&
-               contract::startupComplete(startup_agreed, startup_agreed_at, now)) {
+    } else if (startupSettles()) {
         job = &startupCompleteJob;
     } else if (writesDue(now)) {
         job = &writeJob;

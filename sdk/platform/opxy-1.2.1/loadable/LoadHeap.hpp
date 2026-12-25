@@ -185,20 +185,24 @@ void freeRows(u32 k);
 /// @param k The slot.
 void forgetPage(u32 k);
 /// Give back everything a slot took: its rows, its extension's row and changed sites, and every
-/// heap block. Nothing may run its part any more.
+/// heap block. Nothing may run its part any more: an extension whose callbacks run keeps
+/// everything.
 /// @param s The slot, which can be loaded again.
 void giveBack(Slot& s)
 {
-    hideRows(s); // nothing runs it (or ever did), so its rows' places are free at once
+    if (s.extension && !sdkExtensionsRelease(s.number)) {
+        return;
+    }
+    // Nothing reads its rows any more, so their places are free at once: on the audio processor it
+    // never ran or was hidden (hide), and on the GUI processor the main task hid them before it
+    // left this to the worker (followAudio, followUse).
+    hideRows(s);
     freeRows(&s - slots);
     s.placed = false;
     if (!audio_role) {
         forgetPage(&s - slots);
     }
     const bool switched = s.extension && s.extension->sites;
-    if (s.extension) {
-        sdkExtensionsRelease(s.number);
-    }
     s.extension = nullptr;
     if (switched) {
         switchSites();

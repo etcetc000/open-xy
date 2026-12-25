@@ -204,12 +204,15 @@ bool receive(const wire::u8* bytes, u32 length) {
 extern "C" {
 void sdk_telemetry_audio_service() __asm__("sdk_telemetry_audio_service");
 int sdk_telemetry_receive(const unsigned char*, unsigned) __asm__("sdk_telemetry_receive");
-void sdk_telemetry_forget(unsigned) __asm__("sdk_telemetry_forget");
+void sdk_telemetry_forget(unsigned, bool) __asm__("sdk_telemetry_forget");
 /// @brief Advance scheduled snapshot delivery between audio updates.
 void sdk_telemetry_audio_service() { opxy::platform::telemetry::audio_service(); }
 /// @brief Drop what the audio endpoint holds of a machine whose memory is about to go.
-/// @param engine Its wire key.
-void sdk_telemetry_forget(unsigned engine) { opxy::platform::telemetry::forget(engine); }
+/// @param number Its number.
+/// @param effect Whether it is an effect's, whose wire key has effect_key too.
+void sdk_telemetry_forget(unsigned number, bool effect) {
+    opxy::platform::telemetry::forget(effect ? opxy::platform::telemetry::effect_key | number : number);
+}
 /// @brief Take a packet from the other processor when it is the SDK's own.
 /// @param bytes The packet, borrowed for this call.
 /// @param length Its bytes.

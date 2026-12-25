@@ -133,6 +133,11 @@ class MasterFilter(unittest.TestCase):
             self.assertEqual(load('master-two'),'parameters:2,777,888,0,0,0')
             self.assertEqual(load('master-two-reverse'),'parameters:1,777,888,0,0,0')
             self.assertEqual(load('master-multi'),'parameters:0,1073741824,100,200,0,300')
+            # The first version kept one value, the first parameter's whatever its name, in 10 bits.
+            section.clear();section.update(processor='second',version=1,sweep=600)
+            path.write_text(json.dumps(document))
+            self.assertEqual(load('master-two'),f'parameters:2,{600<<21},4321,0,0,0')
+            section.clear();section.update(version=2)
             section['processor']='probe';section['parameters']={'sweep':12345}
             path.write_text(json.dumps(document))
             self.assertEqual(load('master-two'),'parameters:1,12345,0,0,0,0')
@@ -249,8 +254,6 @@ class MasterFilter(unittest.TestCase):
             # Native release verification checks the unchanged 32-bit assertion.
             for name in ('MasterProcessorPanel.hpp','RetainedDrawing.hpp','ScreenHeader.hpp','Screen.hpp'):
                 text=host_source(name)
-                if name=='Screen.hpp':
-                    pass
                 (folder/name).write_text(text)
             for index,fixture in enumerate((first,second)):
                 name=('first','second')[index]

@@ -291,8 +291,8 @@ bool leave(Slot& s)
         if (held) {
             return false;
         }
-        sdkTelemetryForget(
-            s.number); // a page's last snapshot can still be on its way from the part
+        // A page's last snapshot can still be on its way from the part.
+        sdkTelemetryForget(s.number, s.pool == contract::Effects);
         eachVoice([&](unsigned char* voice) {
             if (!holds(s, objectOf(voice))) {
                 return;
