@@ -1,7 +1,7 @@
 /// @file
 
-// Note players' lifecycle: the player_lifecycle service, linked only with a
-// player declaring resources.controlUpdates, lifecycle or saveShift (tooling/native.py).
+// Note players' lifecycle: the player_lifecycle service, linked only in a loader
+// base or with a player declaring resources.controlUpdates, lifecycle or saveShift (tooling/native.py).
 // Every other build links neither this unit nor its hooks, and compiles Players.cpp and
 // every player's own unit as it is without them.
 //

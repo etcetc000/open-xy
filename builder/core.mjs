@@ -2206,7 +2206,7 @@ export function linkModule(kit, selection, layout = null, extensionIds = [], set
   const control = hasLoader || kit.machines.some(m => selected.has(m.id) &&
     (m.features ?? []).some(f => f === 'trackControl' || f === 'hidePages'));
   const services = activeServices(kit.profile, [...kit.machines.filter(m => selected.has(m.id)),
-    ...(hasLoader ? [{kind: 'loadable'}, {kind: 'trackControl'}, {kind: 'auxTrack'}, {kind: 'controlNotes'}, {kind: 'synthShift'}] : []),
+    ...(hasLoader ? LOADER_BASE_USERS.map(kind => ({kind})) : []),
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.linked !== false) ? [{kind: 'extension'}] : []),
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.motion) ? [{kind: 'motion'}] : []),
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.actions.includes('monitor_input')) ? [{kind: 'inputMonitor'}] : []),
@@ -2349,6 +2349,12 @@ export function packageMachine(pkg) {
 
 // The kinds of machine the loader loads (tooling/loadable/xymod.py KINDS).
 export const LOADABLE_KINDS = ['synth'];
+// What every loader base links services for, whichever machines it names (tooling/native/units.py LOADER_BASE_USERS).
+export const LOADER_BASE_USERS = ['loadable', 'trackControl', 'auxTrack', 'controlNotes', 'synthShift',
+  'audioTransport',
+  'drum', 'padMix', 'playedPad', 'kitControls', 'ampEnvelope', 'trackEnvelope', 'kitTonePitch',
+  'sample',
+  'player', 'trackInstrument', 'lifecycle', 'projectState'];
 
 // Every selectable machine in a kit: compiled-in machines followed by loadable synth packages.
 export function allMachines(kit) {

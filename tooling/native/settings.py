@@ -157,7 +157,7 @@ def configuration(entries=None, layout=None, memory=STANDARD, late=False, loader
         profile = stage.profile(profile)
     place = full_memory.place_for(profile)
     definitions = {k: place(v) for k, v in DEFINITIONS.items()}
-    if audio_telemetry.users(machines):
+    if loader_base or audio_telemetry.users(machines):
         definitions.update({k: place(v) for k, v in TELEMETRY_DEFINITIONS.items()})
     if rom_float.users(machines):
         definitions.update(rom_float.definitions(profile))

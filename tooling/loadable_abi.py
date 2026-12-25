@@ -37,6 +37,8 @@ MACHINE_RECORDS = {
     'drum/DrumKitControls.hpp': ('DrumKit',),
     'drum/DrumSend.hpp': ('DrumSendKit',),
     'audio/AudioOwner.hpp': ('Owner',),
+    'telemetry/Protocol.hpp': ('Bank',),
+    'telemetry/AudioTransportNative.hpp': ('Snapshot',),
 }
 
 
