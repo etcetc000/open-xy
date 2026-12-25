@@ -126,7 +126,9 @@ class TrackCall(unittest.TestCase):
         # to the loop; the loop's count (R0) goes to the stage as its third argument.
         self.assertIn('    LINK 0;\n    [--SP] = (R7:5);\n    SP += -12;\n    R5 = R0;\n    R6 = R1;\n    R7 = R2;\n', body)
         self.assertIn('    R0 = R5;\n    R1 = R6;\n    R2 = R7;\n    P0.H', body)
-        self.assertIn('    R2 = R0;\n    R0 = R6;\n    R1 = R7;\n    CALL sdk_track_stage;\n    SP += 12;\n'
+        # With no stage in the table (a loader base) the loop's count goes straight back.
+        self.assertIn('    R1 = [P0];\n    CC = R1 == 0;\n    IF CC JUMP .Lno_stage;\n'
+                      '    R2 = R0;\n    R0 = R6;\n    R1 = R7;\n    CALL sdk_track_stage;\n.Lno_stage:\n    SP += 12;\n'
                       '    (R7:5) = [SP++];\n    UNLINK;\n    RTS;\n', body)
 
     def test_the_track_call_is_used_by_every_user_of_its_services(self):
