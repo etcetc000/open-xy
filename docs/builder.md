@@ -276,7 +276,10 @@ the stock heap with standard memory keeps it in module memory with this
 option, where the meter counts it ([memory and limits](rules.md#memory-and-limits)).
 The selection summary shows the choice,
 `build.json` and `layout.json` record it (`reserved_bytes`, and
-`"memory": "expanded"` in the layout). Loading an open-xy OS sets the option to what that OS
+`"memory": "expanded"` in the layout). Loader-base sites do not offer this
+option because expanding module memory shrinks the working heap that loaded
+synths share with stock; loading an expanded-memory OS there keeps the current
+choice. Loading an open-xy OS sets the option to what that OS
 used (a stock OS keeps the current choice), and so does restoring a `layout.json`
 that lists machines. An OS built at the earlier 4 MiB is recovered as stock OS
 1.2.1 with its machines to choose again, keeping the current choice. A layout
@@ -303,7 +306,9 @@ allows up to 192 MiB for samples. The boot partition and transfer tool can have
 lower file size limits. The choice is saved with the selection, `layout.json` records it as
 `"memory": "full"`, and `build.json` adds the heap's address and size (`pool_base`,
 `pool_bytes`). Loading an open-xy OS or a `layout.json` that used it turns it on, and recovering
-such an OS gives back stock OS 1.2.1. `sdk.py build --memory full` builds the same module and OS.
+such an OS gives back stock OS 1.2.1. A loader-base site starts with this option on, and with it off
+uses standard memory; the runtime memory meter follows ([budgets](loadable.md#heap-budgets)).
+`sdk.py build --memory full` builds the same module and OS.
 
 Projects save each track's machine by number, so a machine keeps its numbers
 in your firmware for good ([layouts](rules.md#identity)). The builder remembers
@@ -399,7 +404,8 @@ the SDK preview gate, without device envelopes or effects, and require no
 device access.
 
 Both pages read the public `showcase.json`, which lists every machine's name,
-kind, author and description. Artwork and browser modules load from
+kind, author and description, the loadable synths of a loader-base kit included. Those show the screen
+from their package and can't be played in the browser. Artwork and browser modules load from
 `showcase/<id>.json`, only for the machines a page shows. These files exclude
 firmware objects and stock content. Release builds derive them from the
 installer's verified kit.
