@@ -399,7 +399,7 @@ test('transferBuild seeds state.json with the layout\'s numbers and keeps what t
     const fake = fakeDevice({files}), device = new Device(fake.device);
     await device.open();
     const res = await Core.transferBuild(device, {files: {'os.ldr': os, 'open-xy/modules/gem.xymod': gem.bytes},
-      loadableIds, packagedIds: ['gem', 'additive'], numbers, hasLoader: true});
+      loadableIds, packagedIds: ['gem', 'additive'], numbers, numberRules: {effect_page: 21, sample_pages: [3, 4]}, hasLoader: true});
     await device.close();
     return {res, read: fake.state.read};
   };
@@ -408,6 +408,8 @@ test('transferBuild seeds state.json with the layout\'s numbers and keeps what t
   assert.deepEqual(Core.parseState(fresh.read('open-xy/state.json')).numbers,
     {gem: {engine: 40, page: 90}, additive: {engine: 41, page: 91}, fx: {effect: 25, page: 92}});  // not sift: not installed
   assert.deepEqual(fresh.res.written.slice(-2), ['open-xy/state.json', 'open-xy/settings.json']);
+  // On stock's FX page: that page isn't its own, so the device numbers it.
+  assert.equal((await send({}, {fx: {effect: 25, page: 21}})).read('open-xy/state.json'), undefined);
   const held = utf8.encode('{"schema":"open-xy.state","schema_version":1,"numbers":{"gem":{"engine":70,"page":71},"mine":{"engine":41,"page":72}},' +
     '"skipped":{"mine":{"crc32":"0123abcd","reason":"crashed"}}}');
   const kept = await send({'open-xy/state.json': held}, {gem: numbers.gem, additive: numbers.additive});  // gem has its own; additive's number is taken
@@ -649,7 +651,7 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   assert.ok(lastWizardFiles['os.ldr']);
   assert.deepEqual(Object.keys(lastWizardFiles).filter(path => path.startsWith('content/')), ['content/op1_factory.json']);
   assert.deepEqual(lastWizardFiles['open-xy/modules/additive.xymod'], additive.bytes);
-  assert.deepEqual(lastWizardMeta, {loadableIds: ['additive'], hasLoader: true, packagedIds: ['additive', 'nexus'],
+  assert.deepEqual(lastWizardMeta, {loadableIds: ['additive'], hasLoader: true, numberRules: kitData.profile.identities, packagedIds: ['additive', 'nexus'],
     numbers: {probefx: {effect: 25, page: 120}}});
   const factory = JSON.parse(dec.decode(lastWizardFiles['content/op1_factory.json']));
   assert.deepEqual(factory.engine_types, [{type: 'prism'}]);

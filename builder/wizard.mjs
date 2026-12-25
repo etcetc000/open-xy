@@ -408,7 +408,7 @@ export function createWizard({getKit, getSelected, hasDownload, getFiles, getBui
         files: builtFiles,
         loadableIds: meta.loadableIds ?? null,
         packagedIds: meta.packagedIds ?? [],
-        numbers: meta.numbers ?? {},
+        numbers: meta.numbers ?? {}, numberRules: meta.numberRules ?? null,
         hasLoader: Boolean(meta.hasLoader),
       }, {
         isCurrent: () => ticket === revision,
