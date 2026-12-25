@@ -532,7 +532,7 @@ def write_builder(kit, output):
     if 'stockCatalog' in kit:
         catalog = base64.b64decode(kit['stockCatalog'], validate=True)
         require(sha(catalog) == kit['profile']['stock_catalog_sha256'], 'Bundled stock catalog hash mismatch')
-    template = read(ROOT / 'builder/index.html').decode('utf-8')
+    template = read(ROOT / 'builder/install.html').decode('utf-8')
     script = read(ROOT / 'builder/core.mjs').decode('utf-8')
     preset_import = "import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };\n"
     require(preset_import in script, 'Unexpected core imports')
@@ -624,6 +624,9 @@ def write_builder(kit, output):
     kit['notices'] += '\n\nFerret device setup — Bag of Waffles\n\n' + read(
         ROOT / 'builder/ferret.LICENSE').decode('utf-8')
     html = template.replace('<!-- styles -->', '<style>' + read(ROOT / 'builder/style.css').decode('utf-8') + '</style>')
+    # The site's icon, as a data URI: the page's Content-Security-Policy admits no other image.
+    html = html.replace('<!-- icon -->', '<link rel="icon" href="data:image/x-icon;base64,' +
+                        base64.b64encode(read(ROOT / 'builder/favicon.ico')).decode('ascii') + '">')
     html = html.replace('<!-- kit -->', '<script id="kit-data" type="application/json">' +
                         json.dumps(kit, separators=(',', ':')).replace('<', '\\u003c') + '</script>')
     require('</script' not in bundled.lower(), 'Unsafe inline script boundary')

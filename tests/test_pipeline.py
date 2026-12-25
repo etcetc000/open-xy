@@ -86,7 +86,8 @@ class Services(unittest.TestCase):
         from tooling.firmware import active_services
         from machine_fixtures import NAMES, fixture
         profile = config()
-        self.assertEqual(active_services(profile, ['synth', 'effect']), set())
+        self.assertEqual(active_services(profile, ['synth']), set())
+        self.assertEqual(active_services(profile, ['synth', 'effect']), {'effect_slot'})
         self.assertEqual(active_services(profile, ['sample']), {'samples', 'octaves'})
         self.assertEqual(active_services(profile, ['drum']), {'samples', 'octaves', 'drums'})
         # control_keys: the queued key site the extensions share with players' Shift buttons (SDK 1.39).
@@ -126,7 +127,7 @@ class Services(unittest.TestCase):
         # and Sample Studio, and the master EQ call with Sample Studio.
         self.assertEqual(active_services(profile, ['master_filter']), {'master_filter', 'master_bus', 'parameter_receive'})
         self.assertEqual(active_services(profile, ['synth', 'deviceIdentity']), {'device_identity', 'parameter_receive'})
-        self.assertEqual(active_services(profile, ['effect', 'romFloat']), {'rom_float'})
+        self.assertEqual(active_services(profile, ['effect', 'romFloat']), {'effect_slot', 'rom_float'})
         # A drumline_page extension uses the drum hooks it extends and its own.
         self.assertEqual(active_services(profile, ['synth', 'drumline_page']),
                          {'samples', 'octaves', 'drums', 'mixer', 'drum_sends', 'track_call', 'drum_locks', 'drumline', 'step_pass'})
@@ -140,9 +141,9 @@ class Services(unittest.TestCase):
                                          'device_identity', 'telemetry', 'sample_studio', 'master_bus', 'track_instrument', 'player_lifecycle', 'player_buttons', 'player_project', 'player_loops', 'player_global', 'player_source', 'tone_pitch', 'tone_voices', 'rom_float', 'l2_loader', 'fast_memory', 'full_memory')])
         self.assertEqual(native.subset(paged, paged[:1]).extensions, (page,))
         without = [m for m in machines if m.kind not in ('sample', 'drum')]  # nor any extension
-        self.assertEqual(steps(without), [u for u in units if u not in native.UNIT_SERVICES])
-        self.assertEqual(set(native.object_services(machines).values()), {'samples', 'octaves', 'drums', 'extensions'})
-        self.assertEqual(native.object_services(without), {})
+        self.assertEqual(steps(without), [u for u in units if native.UNIT_SERVICES.get(u) in (None, 'effect_slot')])  # an effect is left
+        self.assertEqual(set(native.object_services(machines).values()), {'samples', 'octaves', 'drums', 'extensions', 'effect_slot'})
+        self.assertEqual(set(native.object_services(without).values()), {'effect_slot'})
 
     def test_only_a_service_edit_may_stay_stock(self):
         profile = copy.deepcopy(config())

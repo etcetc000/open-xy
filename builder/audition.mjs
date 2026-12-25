@@ -11,8 +11,8 @@ export class Audition {
   constructor(module, parameters, onState) {
     this.module = module; this.parameters = [...parameters]; this.onState = onState;
     this.volume = 0.5; this.revision = 0; this.disposed = false; this.playing = false;
-    // The note a key holds, from its press: a release during audio setup still ends it.
-    this.held = null;
+    // The notes keys hold, from their press: a release during audio setup still ends them.
+    this.held = new Set();
     // A drum kit's model for the next note (engine.mjs setModel); null for other machines.
     this.model = null;
     // An audio display's snapshot requests (takeAudio), by id.
@@ -61,23 +61,27 @@ export class Audition {
     });
     context.onstatechange = () => { if (context.state !== 'running' && this.playing) this.stop(); };
   }
-  async play(note) {
+  // A note replaces whatever sounds, unless {exclusive:false}: then it joins the
+  // notes already sounding (polyphony, up to the machine's voices), and only
+  // stop() cancels it before audio starts.
+  async play(note, {exclusive = true} = {}) {
     if (this.disposed) return;
-    const revision = ++this.revision;
-    this.held = note;
+    const revision = exclusive ? ++this.revision : this.revision;
+    if (exclusive) this.held.clear();
+    this.held.add(note);
     try {
       // Create/resume during the click gesture, before asynchronous worklet setup.
       this.starting ??= this.start();
       const resume = this.context?.resume() ?? Promise.resolve();
       await Promise.all([this.starting, resume]);
       if (this.disposed || revision !== this.revision) return;
-      this.processor.port.postMessage({type:'panic'});
+      if (exclusive) this.processor.port.postMessage({type:'panic'});
       this.processor.port.postMessage({type:'parameters', value:this.parameters});
       if (this.model !== null) this.processor.port.postMessage({type:'model', value:this.model});
       this.gain.gain.value = this.volume;
       this.processor.port.postMessage({type:'on', note, velocity:0.8});
       this.playing = true; this.onState(true);
-      if (this.held !== note) this.processor.port.postMessage({type:'off', note});
+      if (!this.held.has(note)) this.processor.port.postMessage({type:'off', note});
     } catch (error) {
       if (this.disposed || revision !== this.revision) return;
       this.endAudio(); this.stop();
@@ -89,11 +93,11 @@ export class Audition {
   }
   // A key let go: the note fades over the preview engine's short release.
   release(note) {
-    if (this.held === note) this.held = null;
+    this.held.delete(note);
     if (this.playing) this.processor?.port.postMessage({type:'off', note});
   }
   stop() {
-    this.revision++; this.playing = false;
+    this.revision++; this.playing = false; this.held.clear();
     if (this.gain && this.context.state !== 'closed') this.gain.gain.value = 0;
     this.processor?.port.postMessage({type:'panic'});
     this.onState(false);

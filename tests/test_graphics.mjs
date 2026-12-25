@@ -397,7 +397,7 @@ test('Extensions graphics defaults to original designs without firmware extensio
   // The gallery's check boxes, one per machine card, in order.
   const below = element => element.children.flatMap(child => child instanceof Element ? [child, ...below(child)] : []);
   const machineChecks = () => below($('machines')).filter(e => e.className === 'card-check');
-  const html = readFileSync(new URL('../builder/index.html', import.meta.url), 'utf8');
+  const html = readFileSync(new URL('../builder/install.html', import.meta.url), 'utf8');
   const nav = html.match(/<nav class="steps"[\s\S]*?<\/nav>/)[0];
   assert.deepEqual([...nav.matchAll(/data-step="(\d)"/g)].map(m => Number(m[1])), [1, 2, 3, 4]);
   assert.ok(!html.includes('id="settings-title"'));
