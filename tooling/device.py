@@ -371,10 +371,12 @@ def merge_contract(device, files):
             del out[parts]  # it holds off new numbers until it is repaired (docs/loadable-standard.md)
             print('the device\'s damaged state waits for repair: no numbers added', flush=True)
             continue
-        if stored is None:  # what a browser's interrupted send left (docs/builder.md)
-            theirs = device_file(device, (contract.FOLDER, name.replace('.json', '.previous.json')))
+        if parse(stored)[2] in (contract.MISSING, contract.INVALID):  # what a browser's interrupted send left
+            copy = device_file(device, (contract.FOLDER, name.replace('.json', '.previous.json')))
+            if parse(copy)[2] in (contract.OK, contract.TOO_NEW):
+                theirs = copy
         merged = merge(theirs, supplied)
-        if stored is None and theirs is not None and merged is None and parse(theirs)[2] != contract.INVALID:
+        if merged is None and theirs is not stored:
             merged = theirs
         if merged is None or merged == stored:
             del out[parts]
