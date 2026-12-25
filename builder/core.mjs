@@ -3746,7 +3746,7 @@ export async function readXymod(bytes, {expectedId = null, expectedBytes = null,
       `${manifest.id}: module interface ${manifest.imports['open-xy']} does not match ${expectedInterface}`);
   }
   const needs = manifest.needs === undefined ? [] : manifest.needs;
-  check(Array.isArray(needs) && needs.length <= 16 && needs.every(n => typeof n === 'string' && n.length > 0),
+  check(Array.isArray(needs) && needs.length <= 32 && needs.every(n => typeof n === 'string' && n.length > 0),
     `${manifest.id}: invalid module needs`);
   if (offeredCapabilities !== null) {
     for (const need of needs) {
