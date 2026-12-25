@@ -100,6 +100,14 @@ int main() {
     CHECK(stage::block(tracks[4], stages, 3, 4, 40, sum, host_words, 1) == 1 && resets[4] == 0);
     registered = 1;
     CHECK(stage::block(tracks[4], stages, 3, 4, 40, sum, host_words, 1) == 1 && resets[4] == 1 && processes[4] == 1);
+    // A track whose engine had no stage looks again when the table grows (a loaded synth's row), and only then.
+    CHECK(stage::block(tracks[7], stages, 0, 7, 40, sum, host_words, 1) == 1 && tracks[7].known && !tracks[7].stage);
+    registered = 0;
+    CHECK(stage::block(tracks[7], stages, 1, 7, 40, sum, host_words, 1) == 1 && !tracks[7].known);
+    registered = 1;
+    CHECK(stage::block(tracks[7], stages, 1, 7, 40, sum, host_words, 1) == 1 && resets[7] == 1 && processes[7] == 1);
+    // One that has its stage keeps it and its state as others join.
+    CHECK(stage::block(tracks[7], stages, 3, 7, 40, sum, host_words, 1) == 1 && resets[7] == 1 && processes[7] == 2);
     // An unselected synth's entry (engine number 0, never ready) neither matches nor waits.
     {
         static const stage::Stage absent_entry[] = {{reinterpret_cast<const char*>(0), absent, reset, process, 3}};

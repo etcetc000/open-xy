@@ -63,6 +63,8 @@ struct Track {
     u32 quiet;
     /// Stage is the stage of engine.
     bool known;
+    /// The stages the table held at its last look: a loaded synth's comes later (LoadRows.hpp showRows).
+    u32 seen;
 };
 
 // The stage a track holding `engine` runs, or null. `settled` is false while the
@@ -102,7 +104,8 @@ inline i32 peak(const i32* sum) {
 // One block of `track`, which holds `engine`, after stock's voice loop rendered
 // `voices` voices into `sum`; `words` are the track's words (words(track) on the
 // device). Returns the voice count stock's silence check gets.
-// A change of engine resets the stage of the new one before it processes. With
+// A change of engine resets the stage of the new one before it processes. A track
+// without a stage looks again when the table has another. With
 // no voice, stock's loop added nothing, so the sum is the zeros stock cleared it
 // to: a stage that has been quiet for its hold sleeps then, touching nothing,
 // until a block with a voice wakes it on its state as it was.
@@ -119,8 +122,9 @@ inline i32 peak(const i32* sum) {
 /// @return Block with an explicit zero fallback.
 inline u32 block(Track& t, const Stage* stages, u32 count, u32 track, u32 engine, i32* sum, const i32* words,
                  u32 voices) {
-    if (!t.known || engine != t.engine) {
+    if (!t.known || engine != t.engine || (!t.stage && count != t.seen)) {
         t.engine = engine;
+        t.seen = count;
         t.stage = find(stages, count, engine, t.known);
         t.quiet = 0;
         if (t.stage) t.stage->reset(track);
