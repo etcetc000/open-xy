@@ -1,6 +1,6 @@
 """The late-block counter (sdk/platform/opxy-1.2.1/runtime/LateBlocks.hpp, docs/profiling.md#late-blocks-while-you-play):
-its pure counting on the host against a model of the audio task and the DMA; its five hook sites, each a stock
-call the wrapper makes itself; linked only into a hardware-profiling build (never a kit's, the builder's or a
+its pure counting on the host against a model of the audio task and the DMA; its hook sites, each a stock call
+the wrapper makes itself, and the audio task's wait, which every build hooks (AudioRelief.cpp); linked only into a hardware-profiling build (never a kit's, the builder's or a
 --profiling off build); and the host's reading of its report."""
 from tooling import platform_files
 import os
@@ -12,15 +12,14 @@ import tempfile
 import unittest
 
 from tooling import late_blocks, native
-from tooling.firmware import absolute_target, decode_branch, patch_active
+from tooling.firmware import absolute_target, decode_branch, hook_symbol, patch_active
 from tooling.pipeline import ROOT, config
 from test_sample_services import HOST_CXX
 from tooling.language import PORTABLE_STD
 
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
 # Site -> (the wrapper the hook enters, the stock function the replaced call reached, which the wrapper calls).
-SITES = {'0x8d4d247e': ('sdk_late_wait', 0x8c03e6f4, 'OPXY_STOCK_AT(kTake, 8c03e6f4);'),
-         '0x8d51e5b2': ('sdk_late_cut', 0x8d51cf3c, 'OPXY_STOCK_AT(kCutKill, 8d51cf3c);'),
+SITES = {'0x8d51e5b2': ('sdk_late_cut', 0x8d51cf3c, 'OPXY_STOCK_AT(kCutKill, 8d51cf3c);'),
          '0x8d51e5d2': ('sdk_late_tails', 0x8d51e3fc, 'OPXY_STOCK_AT(kTailKill, 8d51e3fc);'),
          '0x8c0c7b80': ('sdk_late_send', 0x11a00ec0, 'stock_whole<Send, 0x11a00ec0>()'),
          '0x8d5aee38': ('sdk_late_subscribe', 0x8d5ae858, 'OPXY_STOCK_AT(kSubscribe, 8d5ae858);')}
@@ -68,6 +67,14 @@ class Sites(unittest.TestCase):
                 self.assertRegex(source, r'\b%s\(' % symbol)
                 # The neighbouring reviewed edits place the site in the stock image.
                 self.assertTrue(patch['file_offset'].startswith('0x'))
+
+    def test_the_wait_is_the_overload_reliefs_and_the_counter_enters_it(self):
+        patch, = (p for p in config()['patches'] if p['address'] == '0x8d4d247e')
+        self.assertNotIn('service', patch)
+        self.assertEqual(hook_symbol(patch, ()), 'sdk_audio_wait')
+        self.assertEqual(hook_symbol(patch, {native.LATE_BLOCKS}), 'sdk_late_wait')
+        source = (PLATFORM / 'runtime/LateBlocks.cpp').read_text(encoding='utf-8')
+        self.assertIn('= sdk_audio_wait(semaphore, timeout);', source)
 
     def test_the_report_fits_one_frame_and_matches_the_host(self):
         header = (PLATFORM / 'runtime/LateBlocks.hpp').read_text(encoding='utf-8')
