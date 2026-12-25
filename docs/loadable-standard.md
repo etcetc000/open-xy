@@ -78,7 +78,7 @@ the next free number, skipping reservations, built-in IDs' numbers and held
 numbers. A manager can seed unused numbers from its build layout and preserves
 numbers the device already holds. When `state.json` is missing on a fresh
 device, the loader assigns numbers from the pools and writes the initial
-`state.json`. With a `state.previous.json` there, from an interrupted replacement, it restores that instead. A held number that a new base takes for itself moves to a free one: the
+`state.json`. When it is missing or cut short and an interrupted replacement left a `state.previous.json`, it restores that instead. A held number that a new base takes for itself moves to a free one: the
 log names the module and the status counts it (`numbers_moved`), as projects that name the
 old number no longer find it. A damaged state file hands out no numbers and is moved aside as
 `state.damaged.json`, which continues to hold off new number assignment until a

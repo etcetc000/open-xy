@@ -374,6 +374,14 @@ class DeviceTransferTests(unittest.TestCase):
             self.assertNotIn(parts, merge({'/open-xy/state.damaged.json': b'torn', '/open-xy/state.previous.json': held}))
             self.assertEqual(merge({'/open-xy/state.previous.json': held})[parts], held)  # 40 is the device's own
             self.assertEqual(merge({})[parts], supplied)
+            cut = {'/open-xy/state.json': held[:60]}
+            self.assertNotIn(parts, merge(cut))
+            self.assertEqual(merge({**cut, '/open-xy/state.previous.json': held})[parts], held)
+            settings, build = contract.merge_settings(None, ['mine']), contract.merge_settings(None, ['seed'])
+            merged = transfer.merge_contract(FakeDevice({'/open-xy/settings.json': settings[:40],
+                                                         '/open-xy/settings.previous.json': settings}),
+                                             {(contract.FOLDER, contract.SETTINGS): build})
+        self.assertEqual(set(json.loads(merged[contract.FOLDER, contract.SETTINGS])['modules']), {'mine', 'seed'})
 
     def test_source_must_be_laid_out_like_the_device(self):
         candidate(self.source, {'manifest.json': b'{}'})
