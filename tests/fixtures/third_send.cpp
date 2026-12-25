@@ -18,7 +18,7 @@ void require(bool ok, const char* message) {
 // The project's stored words on the GUI side, and the audio side's copy.
 u32 host_words[64], host_audio[64];
 u32 host_edits, host_edit_index, host_edit_event;
-unsigned char host_selected = 12, host_flag = 1;
+unsigned char host_selected = 12, host_flag = 1, host_reset = 0;
 u32 host_tab;
 i32 host_buffer[128];
 u32 host_scratch = 0x84a00000, host_scratch_in_init;
@@ -157,6 +157,7 @@ u32 host_input_value, host_input_a, host_input_b;
 u32 host_input(u32 a, u32 b) { host_input_a = a; host_input_b = b; return host_input_value; }
 
 Address opxy::platform::host_stock_address(Address address) {
+    if (address == 0x8d000001) return reinterpret_cast<Address>(&host_reset);
     if (address == 0x8d4ff264) return reinterpret_cast<Address>(&host_input);
     if (address == 0x840a0534) return reinterpret_cast<Address>(&host_selected);
     if (address == 0x0801eae4) return reinterpret_cast<Address>(&host_tab);
@@ -609,6 +610,31 @@ int main() {
     fill_bus(1 << 20);
     block();
     require(processed == gated + 1, "Signal didn't restart the effect");
+
+    // Engine reset (Stop x2): the active block finishes (so 8d50f23c fades it to zero),
+    // then the next block rebuilds and re-initializes the effect.
+    host_audio[0] = kSend; host_audio[7] = full(20);
+    fill_bus(1 << 20);
+    block();
+    const u32 before_reset = built_count[20], ran_before_reset = processed;
+    host_reset = 1;
+    block();
+    require(processed == ran_before_reset + 1 && built_count[20] == before_reset,
+            "Engine reset didn't let the active block finish");
+    host_reset = 0;
+    fill_bus(0);
+    block();
+    require(built_count[20] == before_reset + 1 && host_init_slot == 12 &&
+            host_scratch_in_init == 0x84a00000 + 524288 && host_scratch == 0x84a00000,
+            "Engine reset didn't rebuild and re-initialize the effect on the next block");
+    // Reset while bypassed clears the built effect so un-bypassing starts fresh.
+    host_audio[7] = full(20) | 0x100;
+    host_reset = 1;
+    block();
+    host_reset = 0;
+    host_audio[7] = full(20);
+    block();
+    require(built_count[20] == before_reset + 2, "Engine reset while bypassed didn't clear the effect");
 
     // Leaving send restores encoder 1's flag as it was before.
     host_audio[0] = kMain;
