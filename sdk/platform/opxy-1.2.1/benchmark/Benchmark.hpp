@@ -7,6 +7,13 @@
 /// @brief Sample the processor clock around the measured workload.
 /// @return Wrapping core cycle count.
 extern "C" opxy::u32 sdk_benchmark_cycles() __asm__("sdk_benchmark_cycles");
+/// @brief A loaded synth's slot for the benchmark (Benchmark.cpp).
+///
+/// The runtime sets it in a build with --loadable-preload (LoadEntries.hpp benchmarkSlot), else it is null. It
+/// answers 0 past the last slot, 1 when the slot's machine can be measured now (its ID, engine number and factory
+/// written) and 2 when it can't.
+extern "C" int (*volatile sdk_benchmark_loaded)(opxy::u32 slot, const char** id, opxy::u32* engine,
+                                                void* (**factory)(opxy::u32)) __asm__("sdk_benchmark_loaded");
 
 namespace opxy { namespace benchmark {
 /// Cumulative diagnostic observations. Read deltas between runs.

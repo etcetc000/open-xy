@@ -1,0 +1,37 @@
+# Loadable
+
+Loads machine files at startup and registers them alongside built-in machines.
+
+- `LoadContract.hpp` plans a start, assigns numbers and exchanges processor results.
+- `LoadContent.hpp` reads embedded files from memory or storage.
+- `LoadedVoices.hpp` connects the shared synth voice pool to engine callbacks.
+
+`loadable.cpp.in` is the loader itself, one compile unit. It has a build's values and includes the rest, in this order:
+
+- `LoadValues.hpp` has example values, for checking one of these files alone.
+- `LoadStock.hpp` declares what the loader calls, and the entry points it gives stock.
+- `LoadBytes.hpp` has the CRC-32, copying, and comparing names.
+- `LoadSlots.hpp` has the limits and the slots, a row for each mod.
+- `LoadLog.hpp` keeps the log and a load's times.
+- `LoadHeap.hpp`: the slots' memory from stock's application heap, given back with all that points into it.
+- `LoadCrash.hpp` records a crash and skips the mod it blames.
+- `LoadPlan.hpp` reads the contract's files into a start's plan.
+- `LoadPart.hpp` has the package format's constants and places one part.
+- `LoadOnChip.hpp` prepares a slot's blob for on-chip memory.
+- `LoadDescriptor.hpp` reads a file's descriptor.
+- `LoadFile.hpp`: a package file read, checked and placed, within the processor's budget.
+- `LoadRows.hpp` adds machines to stock's and the SDK's tables.
+- `LoadActivate.hpp` takes a slot from its file to a running machine.
+- `LoadMessages.hpp`: the messages between the two processors: the start's results, compared before a machine runs.
+- `LoadPages.hpp` draws the generic page and a file's own.
+- `LoadStatus.hpp`: the status file each processor writes.
+- `LoadPackage.hpp` reads a manifest's content list and a page's artwork.
+- `LoadCatalog.hpp` adds loaded machines to the engine chooser's list.
+- `LoadOverlay.hpp` gives stock the presets and samples only a package has.
+- `LoadFollow.hpp`: what the GUI processor does with the audio processor's answers.
+- `LoadEntries.hpp` has the other entry points: startup, projects, presets, the frame, the board and the tick.
+
+The SDK platform maintainers own this internal OP-XY 1.2.1 code.
+Machine authors use the public headers in `sdk/include/opxy`.
+See the [guide](../../../../docs/loadable.md) and the
+[file standard](../../../../docs/loadable-standard.md).

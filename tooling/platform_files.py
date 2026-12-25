@@ -39,6 +39,13 @@ DOMAINS = {
         'MasterFilterStock.cpp', 'MasterProcessor.hpp', 'MasterProcessorPanel.hpp',
         'SampleStudioAudio.cpp', 'sample_studio_hooks.s', 'SampleStudioHost.cpp', 'UsbHost.cpp',
     ),
+    'loadable': (
+        'loadable.cpp.in', 'loaded_voice.cpp.in', 'LoadActivate.hpp', 'LoadBytes.hpp', 'LoadCatalog.hpp',
+        'LoadContent.hpp', 'LoadContract.hpp', 'LoadCrash.hpp', 'LoadDescriptor.hpp', 'LoadedVoices.hpp',
+        'LoadEntries.hpp', 'LoadFile.hpp', 'LoadFollow.hpp', 'LoadHeap.hpp', 'LoadLog.hpp', 'LoadMessages.hpp',
+        'LoadOnChip.hpp', 'LoadOverlay.hpp', 'LoadPackage.hpp', 'LoadPages.hpp', 'LoadPart.hpp', 'LoadPlan.hpp',
+        'LoadRows.hpp', 'LoadSlots.hpp', 'LoadStatus.hpp', 'LoadStock.hpp', 'LoadValues.hpp',
+    ),
     'player/lifecycle': (
         'PlayerLifecycle.cpp', 'player_lifecycle_hooks.s', 'PlayerLoops.cpp', 'PlayerProject.cpp',
         'PlayerGlobal.cpp',
@@ -61,8 +68,8 @@ DOMAINS = {
         'L2Data.hpp', 'L2Loader.cpp', 'L2Loader.hpp', 'l2_loader_hooks.s', 'LateBlocks.cpp',
         'LateBlocks.hpp', 'MachineRecord.hpp', 'MachineTables.cpp', 'OutputSlack.cpp', 'OutputSlack.hpp',
         'output_slack_hooks.s', 'profiling.s', 'Registration.cpp', 'Registration.hpp',
-        'registration_stock.cpp.in', 'SharedPool.cpp', 'shared_pool_hooks.s', 'startup.cpp.in', 'startup_exit.s',
-        'startup_label.s.in', 'Stock.hpp', 'StockSymbol.hpp',
+        'registration_stock.cpp.in', 'SharedPool.cpp', 'SharedPool.hpp', 'shared_pool_hooks.s', 'startup.cpp.in',
+        'startup_exit.s', 'startup_label.s.in', 'Stock.hpp', 'StockSymbol.hpp',
     ),
     'sample': (
         'SampleCache.cpp', 'SampleCache.hpp', 'sample_cache_hooks.s', 'SampleCacheStock.cpp',

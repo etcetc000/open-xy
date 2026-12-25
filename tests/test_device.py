@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from tooling import device as transfer
+from tooling import contract, device as transfer
 from tooling.wpd import Entry
 
 
@@ -333,9 +333,40 @@ class DeviceTransferTests(unittest.TestCase):
             transfer.push(device, self.files(), self.temp / 'record')
         self.assertEqual(device.get('/os.ldr'), b'old os')
 
+    def test_push_takes_machine_files_and_leaves_an_unchanged_os(self):
+        # A loadable synth rebuilt: only its machine file changed, so only it is written.
+        candidate(self.source, {'open-xy/modules/mine.xymod': b'new part',
+                                'open-xy/settings.json': contract.merge_settings(None, ['mine'])})
+        settings = b'{"schema":"open-xy.settings","schema_version":1,"modules":{"mine":{"enabled":true}}}'
+        device = FakeDevice({'/os.ldr': b'new os', '/content/op1_factory.json': b'{}',
+                             '/content/display/mine.svg': b'<svg/>', '/open-xy/modules/mine.xymod': b'old part',
+                             '/open-xy/settings.json': settings})
+        with contextlib.redirect_stdout(io.StringIO()):
+            transfer.main(['push', str(self.source), '--record', str(self.temp / 'record')], connect=lambda: device)
+        self.assertTrue(self.record()['complete'])
+        self.assertEqual(device.get('/open-xy/modules/mine.xymod'), b'new part')
+        self.assertEqual(device.get('/open-xy/settings.json'), settings)
+        self.assertEqual([w for w in device.writes], ['mine.xymod'])
+
+    def test_push_enables_its_modules_and_preserves_device_numbers_and_options(self):
+        candidate(self.source, {'open-xy/modules/mine.xymod': b'new part',
+                                'open-xy/settings.json': contract.merge_settings(None, ['mine']),
+                                'open-xy/state.json': contract.write_state({'mine': (95, 95), 'seed': (94, 94)}, {})})
+        original_settings = (b'{"schema":"open-xy.settings","schema_version":1,"modules":'
+                             b'{"old":{"enabled":false},"mine":{"enabled":false,"key":7}},"options":{"keep":1}}')
+        original_state = contract.write_state({'mine': (93, 93), 'old': (95, 95)}, {'old': (1, 'crashed')})
+        device = FakeDevice({'/open-xy/settings.json': original_settings, '/open-xy/state.json': original_state})
+        with contextlib.redirect_stdout(io.StringIO()):
+            transfer.main(['push', str(self.source), '--record', str(self.temp / 'record')], connect=lambda: device)
+        installed = json.loads(device.get('/open-xy/settings.json'))
+        self.assertEqual(installed['modules'], {'old': {'enabled': False}, 'mine': {'enabled': True, 'key': 7}})
+        self.assertEqual(installed['options'], {'keep': 1})
+        self.assertEqual(contract.state(device.get('/open-xy/state.json')),
+                         ({'mine': (93, 93), 'old': (95, 95), 'seed': (94, 94)}, {'old': (1, 'crashed')}, contract.OK))
+
     def test_source_must_be_laid_out_like_the_device(self):
         candidate(self.source, {'manifest.json': b'{}'})
-        with self.assertRaisesRegex(ValueError, 'only os.ldr and content/ at the top\\): manifest.json'):
+        with self.assertRaisesRegex(ValueError, 'only os.ldr, content/ and open-xy/ at the top\\): manifest.json'):
             transfer.source_files(self.source)
 
     def test_only_symlinks_and_junctions_count_as_links(self):

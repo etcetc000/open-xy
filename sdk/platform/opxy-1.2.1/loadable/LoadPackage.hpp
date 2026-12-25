@@ -1,0 +1,213 @@
+/// @file
+/// @brief What stock gets from a package without unpacking it: what its manifest says of the
+/// content, and its page's artwork.
+#pragma once
+
+#include "LoadBytes.hpp"
+#include "LoadContent.hpp"
+#include "LoadContract.hpp"
+#include "LoadFile.hpp"
+#include "LoadHeap.hpp"
+#include "LoadLog.hpp"
+#include "LoadPart.hpp"
+#include "LoadPlan.hpp"
+#include "LoadRows.hpp"
+#include "LoadSlots.hpp"
+#include "LoadStock.hpp"
+
+namespace {
+// ---- Content served from the .xymod (docs/loadable.md "Content") ----
+// A mod's artwork, presets, aux presets and engine chooser entry stay in its package's CONT: the
+// hooks here, in LoadCatalog.hpp and in LoadOverlay.hpp give stock each file when it asks for it,
+// so nothing is unpacked into content/ and the loader keeps no content bytes. Stock's own files
+// win: a real file at the same path is read.
+/// Read the start's plan, unless that is done, as stock may ask for content before the loader
+/// starts.
+/// @return Whether there is any slot.
+bool contentSlots()
+{
+    if (!contract_read) {
+        startLog();
+        readContract();
+    }
+    return slot_count != 0;
+}
+/// The slot of a mod id (`n` characters of `id`), or slot_count.
+/// @param id The ID, which needs no NUL.
+/// @param n Its length.
+/// @return The slot.
+u32 slotOf(const char* id, u32 n)
+{
+    for (u32 k = 0; k < slot_count; ++k) {
+        u32 i = 0;
+        while (i < n && i < 16 && slots[k].id[i] == id[i]) {
+            ++i;
+        }
+        if (i == n && (n == 16 || !slots[k].id[n])) {
+            return k;
+        }
+    }
+    return slot_count;
+}
+/// Open a slot's package to read.
+/// @param k The slot.
+/// @return The file, or null.
+File* moduleOpen(u32 k)
+{
+    Path path;
+    modulePath(slots[k].id, path);
+    return fileOpen(path, "rb");
+}
+// "presets/<id>/" into `out` (32 bytes).
+/// Write the folder of a mod's own presets, presets/ and its ID with a slash after each.
+/// @param k The slot.
+/// @param out Set to it (32 bytes).
+void presetsPrefix(u32 k, char* out)
+{
+    u32 n = 0;
+    for (const char* c = "presets/"; *c;) {
+        out[n++] = *c++;
+    }
+    for (u32 i = 0; i < 16 && slots[k].id[i]; ++i) {
+        out[n++] = slots[k].id[i];
+    }
+    out[n++] = '/';
+    out[n] = 0;
+}
+// A slot's content, read once (any role, at its first need): which presets/<id>/ files and aux
+// presets its CONT holds, and from presets/<id>/default.json its name ("type", the manifest's name:
+// tooling/loadable/ verify) and its catalog entry's default parameters ("engine" "params"). A mod
+// turned off has none.
+/// The most bytes a default preset may have to be read.
+const u32 kPresetLimit = 4096;
+/// Reads a slot's content once: its presets, and its default parameters where it lists them.
+/// @param k The slot.
+void contentScan(u32 k)
+{
+    Slot& s = slots[k];
+    if (s.scanned) {
+        return;
+    }
+    s.scanned = 1;
+    for (u32 i = 0; i < 8; ++i) {
+        s.params[i] = 16384;
+    }
+    if (s.off) {
+        return;
+    }
+    File* const file = moduleOpen(k);
+    if (!file) {
+        return;
+    }
+    char prefix[32];
+    presetsPrefix(k, prefix);
+    u32 at = 0;
+    u32 bytes = 0;
+    cont::Walk w{};
+    if (cont::start(w, file, &fileReadAt)) {
+        while (cont::next(w)) {
+            if (const char* rest = after(w.name, prefix)) {
+                ++s.presets;
+                if (sameText(rest, "default.json")) {
+                    at = w.data, bytes = w.size;
+                }
+            } else if (after(w.name, "aux_presets/")) {
+                s.aux = 1;
+            }
+        }
+    }
+    unsigned char* const text =
+        bytes && bytes <= kPresetLimit
+            ? static_cast<unsigned char*>(
+                  heapTake(alignUp(bytes, 4) + contract::kTokens * sizeof(contract::Token)))
+            : nullptr;
+    contract::Json j{};
+    if (text && fileReadAt(file, at, text, bytes) &&
+        contract::parse(j, text, bytes,
+                        reinterpret_cast<contract::Token*>(text + alignUp(bytes, 4))) &&
+        j.tokens[0].type == contract::TokenObject) {
+        const u32 t = contract::member(j, 0, "type");
+        const contract::Token& name = j.tokens[t];
+        bool plain = t && name.type == contract::TokenString && name.end > name.start &&
+                     name.end - name.start < 16;
+        for (u32 i = name.start; plain && i < name.end; ++i) {
+            plain = text[i] >= ' ' && text[i] < 127 && text[i] != '"' && text[i] != '\\';
+        }
+        if (plain) {
+            for (u32 i = 0; i < 16; ++i) {
+                s.name[i] = i < name.end - name.start ? static_cast<char>(text[name.start + i]) : 0;
+            }
+            s.listed = 1;
+            const u32 engine = contract::member(j, 0, "engine");
+            const u32 params = engine ? contract::member(j, engine, "params") : 0;
+            u32 v[8];
+            u32 n = 0;
+            if (params && j.tokens[params].type == contract::TokenArray) {
+                for (u32 e = params + 1; e < j.tokens[params].next && n < 9;
+                     e = j.tokens[e].next, ++n) {
+                    if (n == 8 || !contract::integer(j, e, v[n]) || v[n] > 32767) {
+                        n = 9;
+                    }
+                }
+            }
+            if (n == 8) {
+                for (u32 i = 0; i < 8; ++i) {
+                    s.params[i] = v[i];
+                }
+            }
+        }
+    }
+    if (text) {
+        heapGive(text);
+    }
+    fileClose(file);
+    emit(put(put(put(put(put(put(0, "content slot ", k), " "), s.id), " presets=", s.presets),
+                 " aux=", s.aux),
+             s.listed ? " listed" : " unlisted"));
+}
+
+// The artwork: stock's SVG reader (8d5f2400, which aborts on a missing file) for every page but
+// the loader's. The generic page's artwork is the base's own copy (xymod.svg); a part page's
+// (showPart sets art_slot) is display/<asset> from its .xymod, checked against the CRC taken when
+// it was placed (a file replaced since shows the generic artwork). Stock parses the text and keeps
+// only the document (8d5f2160, which writes into the text: a temporary copy).
+/// The generic page's artwork, an SVG without a NUL.
+const unsigned char kGenericPage[] = {OPXY_LOAD_GENERIC_PAGE};
+/// Parse a page's artwork with stock's parser, on the GUI processor.
+/// @param k The slot whose artwork it is, or any number past the last for the generic page's.
+/// @return Stock's document, or null when the heap has no room for the text.
+const void* parseSvg(u32 k)
+{
+    unsigned char* text = nullptr;
+    u32 n = 0;
+    if (k < slot_count && slots[k].artBytes) {
+        const Slot& s = slots[k];
+        text = static_cast<unsigned char*>(heapTake(s.artBytes + 1));
+        File* const file = text ? moduleOpen(k) : nullptr;
+        const bool read = file && fileReadAt(file, s.artAt, text, s.artBytes);
+        if (file) {
+            fileClose(file);
+        }
+        const bool good = read && crc32(0, text, s.artBytes) == s.artCrc;
+        emit(put(put(put(put(put(0, "artwork slot ", k), " "), s.id), " bytes=", s.artBytes),
+                 good ? " crc=ok" : " unreadable: generic"));
+        if (good) {
+            n = s.artBytes;
+        } else if (text) {
+            heapGive(text), text = nullptr;
+        }
+    }
+    if (!n) {
+        n = sizeof kGenericPage;
+        text = static_cast<unsigned char*>(heapTake(n + 1));
+        if (!text) {
+            return nullptr;
+        }
+        copy(text, kGenericPage, n);
+    }
+    text[n] = 0;
+    const void* const document = stock<const void*(unsigned char*)>(OPXY_STOCK(8d5f2160))(text);
+    heapGive(text);
+    return document;
+}
+} // namespace

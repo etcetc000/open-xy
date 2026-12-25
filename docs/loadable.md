@@ -1,0 +1,497 @@
+# Machine files (xymod, experimental)
+
+`sdk.py build --loadable <id>` (repeatable) links a synth into a format-4 package
+`<id>.xymod` and writes the [runtime contract](loadable-standard.md) files. A synth with hidden pages, a track stage, its own audio on screen, the device
+identity or a device seed, the boot ROM's floating point or voices in the stock heap is refused (`tooling/loadable/eligible.py` `disqualified`), and can only be built into
+a base; shared state is a request block. Track control and a Shift row
+need their base service: the manifest names it in `needs` (`service.<name>`), and a base that
+does not link it refuses the file (21, `needs=`). SDK 1.x and 2.x synths, and SDK 2.x controllers,
+load alike: the callbacks' C signatures are the same, so one base plays both. The loader draws affine
+pages with closed, counted or quadratic paths, including full-canvas pages.
+The build refuses unsupported authored drawing options. Every enabled file loads into stock's heap at start and
+stays ([loading](#loading-at-start)); with the `l2_loader` capability its hot code is copied
+to L2 as a built-in synth's is ([L2](#l2)).
+
+```sh
+python sdk.py build --machine <fm2op> --machine <sift> --machine <karplus> --loadable sift --loadable karplus \
+  --loadable-root /yaffs2 --stock-os <stock-1.2.1>/os.ldr --out <builds>/loader
+```
+
+The package's `candidate/` holds `open-xy/modules/<id>.xymod`,
+`open-xy/settings.json` and `open-xy/state.json`, beside `os.ldr` and `content/`.
+The module carries its display artwork, presets and aux presets in `CONT`; the base
+serves them directly from the package ([Content](#content)), so nothing of a loaded
+synth is written below `content/`. The default device root is `/yaffs2`.
+
+A base with the loader has [full memory](abi-1.2.1.md#full-memory) unless `--memory standard` is given (in the
+builder, unless **Use full memory** is turned off). `--memory expanded` is refused: it makes stock's heaps smaller, and
+loaded synths live there. One `<id>.xymod` serves both layouts: a part reaches stock only through the base's export
+table, so it holds no stock address, and packaging refuses one that does (`part_link.check_imports`). Changing a base from
+one layout to the other keeps the packages, `settings.json` and `state.json`, so every synth keeps its engine and page
+numbers and projects find it; only how many synths fit differs ([heap budgets](#heap-budgets)).
+
+### Standalone catalog packages
+
+`sdk.py catalog package --out <folder>` builds a format-4 `<id>.xymod` (interface 0.3,
+with its display artwork and presets in `CONT`) for every published catalog synth without
+`--stock-os` or a base firmware link. Each synth links against
+a deterministic table covering every symbol in `sdk/abi/exports.json`, is checked with
+`reference_loader.checked`, `reference_loader.place` and `reference_loader.place_gui`, and is recorded in
+`<folder>/index.json` (`open-xy.catalog-packages`, schema version 1) with its catalog
+source pin, format, interface version, file size, SHA-256, CRC-32, `needs` and memory
+figures. `python -m tooling.loadable verify <folder>` re-checks every package in a folder
+against its `index.json`.
+
+```sh
+python sdk.py catalog package --cache local/catalog --out <folder>
+python -m tooling.loadable verify <folder>
+```
+
+### Changing a loaded synth
+
+The base holds nothing of a loaded synth, so rebuilding after a change to its source
+changes only its `<id>.xymod` if its packaged content is unchanged. `os.ldr` and the JSON records come out the same
+(with the same machine list and `--layout`). Install the first build as any other
+([build](build.md#5-install), writing `os.ldr` to the boot partition), then for each change:
+
+```sh
+python sdk.py build --machine <fm2op> --machine <sift> --loadable sift \
+  --layout <builds>/loader/layout.json --stock-os <stock-1.2.1>/os.ldr --out <builds>/loader --overwrite
+python sdk.py device push <builds>/loader/candidate
+```
+
+`device push` merges the build's enabled modules and seeded numbers into the existing
+records. When the records already agree, it transfers the changed package. Exit file
+transfer and restart to load the new part.
+
+## What the base holds
+
+**Nothing per machine, on either role.** The base links no unit, row, string or symbol
+of a machine built with `--loadable`. Its assigned numbers come from `state.json`.
+The runtime (`loadable.cpp.in`) has the loader, the JSON reader, the export
+table, the generic page and an entry point of each kind per slot, for 144 slots (`xymod.SLOTS`:
+more than the 143 page numbers an empty base leaves free, so pages and engine numbers are what
+limit a start, not the slots). Everything else a slot holds is in one heap block of stock's, taken
+once the start plan has its count (`slots taken count= rows= bytes=` in the log), so the base does
+not grow with the slots. Among it are the tables the SDK searches per engine (synth controls, LFO
+destinations, project companions): startup builds them from the built-in machines' records
+(`MachineTables.cpp`); the runtime copies their rows into the block, with room for a row per
+slot, points the SDK's there and appends one row per slot as it registers.
+
+**Audio role**, at its synth initializer, after the built-in engines register: reads
+the contract files, then for each enabled ID in bytewise order reads `<id>.xymod`, checks it and
+places its audio part ([loading](#loading-at-start)), registers the engine with a record
+built from the manifest (name), `DESC` (record flag, parameter names) and the held numbers, whose
+factory is the slot's, and appends its LFO row (from `DESC`, so a loaded machine with five to
+eight parameters routes LFOs on the audio role as when built in) and its companion row. The
+slot's factory gives silent voices until both roles agree ([agreement](#agreement)). A
+refused file registers a silent record with its held numbers, named by its ID.
+
+**GUI role**, at its screen initializer (`sdk_startup_screen`, after the built-in
+screens and before aux startup, so built-in machines always keep their screen slots; the
+experiment's logs show `synth-init gui`, `screen-init`, then the first project load): reads the same contract files and each enabled module's whole file, as the
+audio role does (so both count the same [budgets](#loading-at-start) from it), makes the same
+checks, keeps `DESC` (0.2-1 KB), places the GUI part when it can draw it (below), and registers, in the
+slot: its page (the part page with the machine's own artwork, or the generic page with
+asset `xymod.svg`; a stock screen object with the runtime's method table), then the record (name from
+the manifest, parameter names from `DESC` through the slot's trampoline, and held numbers),
+then its synth control row (encoder cycles, enum steps, continuous and absent
+masks, paged flag and a value formatter that reads `DESC`'s [captions](#the-file)), LFO row and companion
+row. The catalog adapter and the owned-page check (`startup.cpp.in`) ask the runtime for
+its registered slots. The preset check answers from the start plan, reading the contract
+files when necessary. Stock's preset scan can
+run at boot before the screen initializer registers anything, so an answer that waited for
+registration would hide every loaded machine's factory presets, and with them its folder
+in the instrument browser (device test 8). The GUI log records when the scan first asks
+(`preset-check slots= registered=`), each slot's catalog decision with its parts
+(`catalog ... record= page= svg= admitted|refused`) and, at the first frame, which records
+are ours, pages ready and artwork loaded (`first frame record= page= svg=`, bit per slot). A failed file registers the same
+way with the ID as name and no parameters. Each `gui slot` line ends with the page the slot
+got: `display=part reason=ok at=<part> gui-bytes=<part, state, renderer, frame> part=<image
+and bss> imports=<n>`, or `display=generic reason=<why>` (`DISPLAY_REASONS`: `no-part` no
+readable `GUIP`, `no-display` no display record, `budget` beyond the SDK's limits,
+`no-state` no display-state request, `no-artwork` missing `display/<asset>` in `CONT`,
+`bad-part`, `bad-fixup`, `reach`, `needs-export` an
+export this runtime lacks, `no-room`, `failed` the machine did not load). A later screen initializer re-registers the slots
+without reading again.
+
+**The part page** (a file whose `GUIP` the GUI role placed): the machine's own page, as
+when built in. After the descriptor, the GUI role places the part (the same `placePart` as
+the audio role, its own fix-ups and imports), its display state (`REQS` GUI block, zeroed)
+and the run-time renderer: per node its leaf, per text slot its leaf and applied characters,
+per palette entry its IDs, per path its geometry and key, then the frame (`draw::Frame` of
+the record's budget). The page's asset is the record's artwork (`display/<name>.svg`,
+read directly from `CONT`); each frame it fills the display input as `ScreenDrawing.hpp` does for a
+synth, calls `display_render`, and when `display_valid` accepts the frame applies it to the
+artwork and the header values. Until the audio role's answer ([agreement](#agreement)) the
+slot shows the generic page; at the start of the frame after the answer, an active slot's
+page object is rebuilt in place as the part page, and every other slot gives back its blocks
+and shows the failure page (below).
+Cost on the GUI role (test 10's six): 4-12 KB per machine, part plus renderer.
+
+**The generic page** (no usable `GUIP`): stock's four-control header
+(titles and values, as on every synth page), then the machine's name, a status line, and
+one row per parameter, `<label> <value>` (the value as the machine's own page shows it), in
+two columns. Its artwork (`xymod.svg`) is embedded in the
+base and never installed below `content/`. Any artwork in `CONT` is not drawn.
+
+**A machine that did not load** keeps its numbers, its record (silent on the audio
+role) and its page, is admitted to the menu when the menu file names it, and its page's
+status line says `<id>: <message>`, from the GUI role's own reason or, when only the
+audio role failed, the reason in the audio role's answer: 1 `not installed`;
+2-4 and 12-16 `damaged file`; 5, 6 `for another Open-XY`; 7, 20, 21 `needs a newer
+Open-XY`; 8 `not for the OP-XY`; 9 `for another OS`; 10 `not a synth`; 11 `wrong file
+name`; 17 `does not fit in memory`; 18 `engine number taken`; 19 `too many machines`;
+22 `turned off`; 23 `processors disagree`; 28 `over the memory budget` (`tooling/loadable/xymod.py` `MESSAGES`).
+
+**A machine turned off** (an `off` line) is the same: it takes a slot, is registered silent
+with its line's numbers and its companion row, and its file is never read. So a project
+using it opens that track with the machine (its page says `<id>: turned off`), not with
+Prism, and saving keeps it. Its factory presets stay hidden.
+
+## Loading at start
+
+Each role loads enabled files in bytewise ID order at its initializer. Active parts
+stay until restart so stock can hold their voice objects as it does for built-in synths.
+
+- **Read.** The whole file into a temporary block of stock's application heap (the bounded
+  allocation sample analysis and heap voices use; lock `8c03e6f4`, allocate `8c048788`, free
+  `8d4d2910`), its whole CRC checked, then given back.
+- **Place.** What the role uses in heap blocks of the slot's own: the audio role the audio
+  part (image and bss, its request blocks) and its L2 record ([L2](#l2)); the GUI role the
+  descriptor, the GUI part and its renderer. A call out of a part that its `CALL` cannot reach
+  from where the heap put it (+-16 MiB) goes through a veneer the
+  loader writes after the part (`tooling/loadable/reference_loader.py` `place_part`, the reference, does the
+  same). Then the code's caches are synced and the branch predictor is cleared: it keeps branches by
+  address, and another part may have run there.
+- **Refuse.** A refused file, the heap refusing a block included (17, `does not fit in
+  memory`), gives back every block its slot took.
+
+### Heap budgets
+
+The heap is stock's, shared with sample analysis, heap voices and the machines stock creates
+(its aux machines and master FX among them), so the heap refusing a block is not the limit:
+stock fails later, when it allocates. Each role therefore counts every file it places against a
+**heap budget**, one for each processor:
+
+| Memory | Audio processor | GUI processor |
+| --- | --- | --- |
+| Standard | 5.5 MiB (`budgets.HEAP_BUDGET`) | 5.5 MiB (`budgets.GUI_BUDGET`) |
+| Full | 16 MiB (`budgets.FULL_BUDGET`) | 16 MiB |
+
+Development builds replace them all with `--loadable-heap-budget`. The audio processor's counts
+the audio memory its manifest declares (`memory.audio` code, data and working: the image, bss,
+the blocks its `REQS` name for the audio role and its voice pool; `budgets.counted_bytes`).
+The GUI processor's budget is less the estimated GUI heap of the base's own compiled-in machines' and extensions' display
+SVGs (`sdk_loader_built_in_gui_bytes`, computed with the same `budgets.artwork_bytes` formula so a base
+carrying built-in drums, effects, players, or sample engines keeps the same safety buffer), counted from
+the same file at the same time: it counts the page (`memory.gui` code, data, working and
+`page`; `budgets.counted_gui_bytes`), which is the descriptor, the GUI part's image, bss and blocks, the
+renderer, and what stock keeps of the page's artwork once it has parsed it. Stock parses every page's
+artwork at start and keeps the result, which is most of a synth's cost there, so it is estimated from the
+SVG's text (`budgets.artwork_bytes`: 4096 bytes, 256 an element, 16 an attribute, 32 a path command;
+9216 for the generic page). Measured for the catalog synths, the estimate is never under what stock
+kept (19 to 294 KB a synth) and ~18% over in total.
+Both roles count the same figures from the file, so they agree. Slots are placed in slot order;
+the first file that would cross either budget, and every one after it, is refused with 28 (`over
+the memory budget`, `heap-budget` in the status file, where `over` names the heap and each role's log line
+ends `heap=audio` or `heap=gui`), so which machines load depends only on the
+enabled list (`budgets.budget_plan`, which the builder shows: its meter draws the tighter heap and lists
+both). `status-audio.json` gives `heap_budget`, `budget_used`, `gui_budget`, `gui_used` and each module's
+`counted` and `counted_gui` bytes. A synth left off keeps its engine with the generic page, 9 KB
+that no budget counts. The runtime picks the
+budgets by where its module region starts (`heapBudget()`, `guiBudget()`: below `84000000` is full
+memory), and the builder's meter counts against the same ones (`fullMemoryKit`).
+
+**Standard memory.** The figures come from hardware measurements on OS 1.2.1. On the audio processor, stock holds about
+0.10–0.25 MB even under sample-heavy 8-track multisampler/drum projects, so `5.5 MiB` leaves >12 MB free
+(the 72 synths the catalog then held, plus 2 MiB extra heap, passed the stress routine; 6 MiB more hung the OS).
+On the GUI processor (18.0 MiB standard heap), stock holds ~6.7 MB at boot/empty project, and rises to **12.88 MB
+(`12.28 MiB`)** peak when all 8 tracks hold unique heavy sample presets (4 large Multisamplers + 4 24-sample
+Drum Kits), leaving **5.72 MiB** of actual heap for all Open-XY mods (built-in display SVGs plus loaded
+synths). Setting `GUI_BUDGET = 5.5 MiB` (minus built-in SVGs) keeps ~1 MiB of actual headroom even under
+that 8-track sample-heavy worst case. The published catalog's synths need more than
+that: enabled together, the first in ID order load and the rest stay off.
+
+**Full memory.** Samples, the OS and loaded synths share one heap on each processor. Samples already leave the OS its
+21 MiB there ([full memory](abi-1.2.1.md#full-memory)). What loaded synths hold is counted besides that
+(`sdk_pool_state.loadedUsed`: their blocks, and stock's copy of their artwork), so synths never use up the OS's part:
+samples get less room, and a sample that does not fit is refused as stock refuses one when its own sample pool is full.
+The 16 MiB is reasoned, not measured: the largest module a build accepts leaves a 128 MiB heap; less the OS's 21 MiB and
+the 63 MiB stock itself has for samples, 44 MiB remain. 16 MiB is well inside that and about twice what the whole catalog
+takes on the fuller processor, so its synths load together.
+
+`tools/loadable_stress.py` checks a budget on the device: with the OS running a start, it puts every loaded
+engine on a track, seven at a time on tracks 2-8, plays each alone as it arrives and then the seven at full
+polyphony, sets every master effect on FX I and II, visits each aux track, steps tracks through patterns
+and plays every engine again, recording the USB audio. Projects named with `--project` load first, one after
+another. It fails when the OS stops answering, a
+played step is silent (its loudest 0.1 s is under the floor; alone, that names the synth) or the recording does
+not cover a step; the start's `status-audio.json` and `crash.json`, read from the menu afterwards, say the rest.
+A build with `--loadable-heap-budget` past the default tests a larger budget.
+
+What a track plays there depends on the start's project too. A track left on a synth that is now off stays
+silent, as designed. And track 1 is left alone: stock's `SET_SYNTH_ENGINE` message changes the engine the GUI
+processor shows for it, but for track index 0 the audio processor's engine-change function is never called
+(seen on an unmodified stock OS as well: the track goes on playing its old engine), so nothing set there is
+what plays.
+
+`--loadable-preload` (a development build, for [profiling](profiling.md#loaded-machines))
+makes the GUI role, where stock's diagnostic runs, place every enabled file's audio part too,
+and hand the benchmark its slots in bytewise ID order (`sdk_benchmark_loaded`: a slot's ID,
+engine number and factory, only once it is active; it reads no file).
+
+## Agreement
+
+Each role prepares every enabled machine on its own (read, checked, placed, registered)
+without activating it: the audio role's factory stays the silent one, the GUI role's page the
+generic one. Then:
+
+1. The GUI role, at the end of its screen initializer, sends one board message (stock's sender
+   `11a00ec0` on the board link `841460b4`, type `0xe0`, which no stock handler takes) with each
+   slot's reason, engine, page and file CRC, in chunks within the link's 249-byte payload:
+   `[type, total, first row, rows]` and up to 32 rows of 7 bytes, the last chunk followed by the
+   crash record's tail (`contract::chunk`). The receiver keeps rows only in order and a message
+   only once its last chunk arrives (`contract::take`); a lost chunk leaves the message unheard.
+2. The audio role takes it in the board receiver's default case (`8d5b18c4`, `sdk_loader_board`;
+   every other type still reaches stock's handler). Its background tick (`sdk_loader_tick`, on
+   the shared audio tick site `8c0ba4f4`) posts a job to stock's `bg_worker` (`8d4dd728`), where
+   it decides: a slot both roles prepared with the same numbers and CRC is activated (its
+   factory becomes the part's); every other slot it prepared gives back its blocks and is
+   `processors disagree` (23). It answers with each slot's final reason, and again for any
+   later results message.
+3. The GUI role follows the answer at the start of its next frame: the part page for an active
+   slot, and its blocks given back for every other one. That slot's track control row is turned off
+   first: its callbacks are in those blocks, and a project save would call them.
+
+With no results 15 s after its own preparation, the audio role leaves every slot off; with no
+answer 20 s after its results, the GUI role does the same. The GUI waits longer, so the audio
+role has always decided first, and neither frees a machine the other runs.
+
+What the user sees then: the page of every synth that was loading says `<id>: processors disagree`, and a loaded
+controller no longer runs. With no results the synths are silent. When only the answer was lost, the audio role has
+activated them, so they keep sounding under that page. The next start tries again.
+
+`--loadable-disagree ID` (development) makes the GUI role report that machine's CRC wrong, to
+test this.
+
+## Content
+
+A loaded synth's artwork, presets, aux presets and engine-chooser entry stay inside its
+`.xymod` (`CONT`): managers install nothing below `content/` for loaded synths, and the
+loader keeps no content bytes resident in RAM. Packages carrying those entries declare
+`content.artwork`, `content.presets` and `content.catalog` in `needs`, which the base
+offers so an older base refuses them instead of missing their content.
+
+- **Artwork:** `sdk_loader_svg` (at `svg_loader`'s file read, `0x8d56d6b6`) parses the
+  embedded generic page for `xymod.svg` and reads `display/<asset>` from the slot's
+  `.xymod` (re-checking the CRC taken at placement) when `show_part` loads a part page.
+  `show_part` then sets each text's letter spacing with stock's own pass (`8d521028`), which
+  stock runs over every page at startup.
+  A missing `display/<asset>` falls back to the generic page (`display=generic reason=no-artwork`).
+- **Engine chooser:** `sdk_loader_factory_json` (at `0x8d4e06e4`) splices each listed
+  slot's `engine_types` entry into stock's `content/op1_factory.json` text while `db2`
+  reads it, taking the name and `default_params` from `presets/<id>/default.json` in `CONT`.
+- **Presets and aux presets:** `sdk_loader_dir_open`, `sdk_loader_dir_next` and
+  `sdk_loader_dir_close` overlay each enabled slot's `presets/<id>/` and `aux_presets/`
+  after any real folders on disk (real files win). `sdk_loader_preset_type` types a
+  `CONT` preset from its slot without reading it (enforced by `verify`), and
+  `FileManager::read_file`'s hooks (`sdk_loader_file_size_hook`, `sdk_loader_file_open`,
+  `sdk_loader_file_read`) and `sdk_loader_content_read` (for `AuxTracks.cpp`) read
+  selected presets directly from the `.xymod`.
+
+## L2
+
+A file may carry `L2PL` ([the file](#the-file)): its audio part's on-chip-loader blob, made by
+the packer from the part's own link with the same tooling as the module's blobs
+(`tooling/native/loaded.py` `l2_part`), every address in it relative to the part. In a build with the
+`l2_loader` capability, the audio role resolves it at the placed part's address into a heap
+block of the slot (`l2Prepare`: the record's own length and every part offset checked),
+numbered with the slot's engine, and adds it to the loader when the slot is activated
+(`sdk_l2_add`; the loader checks it again against fixed bounds). From then on the loader copies
+it to L2 when a track selects the machine, and evicts it, as for a built-in synth. Without
+`L2PL`, without the capability, or when the loader refuses the blob, the part runs from the heap.
+
+The base's voice pool around every loaded synth (`LoadedVoices.hpp`) is one blob of its own,
+planned at build time like a machine's (`tooling/l2_loader.py` `POOL`, class 2, number
+`sdk_loaded_engine_id`). Each slot's method table is a fixed row of `sdk_loaded_vtables`
+(`loadable.cpp.in`), so the build knows every row's render word: the one copy serves all slots.
+The loader loads it first, and keeps it, while a track selects a machine whose blob was added
+at run time; otherwise it is evicted like any blob, and the pool runs from DDR.
+
+The loader copies halfwords, so a table at an odd address or of an odd size stays in the heap
+(the record's `tables_kept` says why), for a built-in blob as for a loaded one. Veneers in
+`L2PL` that target a base export are encoded by export ordinal (`L2PL` 1.1) and patched to
+the running base's export table in `l2Prepare`, so a package keeps L2 acceleration across
+different bases on the same runtime interface.
+
+## The records
+
+See the [runtime contract](loadable-standard.md#device-files) for enablement, one-shot
+requests, held numbers and crash records. The loader places enabled IDs with held numbers
+first, followed by held but disabled IDs, up to 144 slots. Each group is sorted bytewise.
+
+## The file
+
+The [format-4 package](loadable-standard.md#package-format) uses magic `XYMD`, interface
+0.3, and a JSON manifest with the base service names. Its sections include `DESC` 1.5
+(below), `REQS` (GUI blocks for display and track control, at most 4 per role), `AUDP`
+(one `audio` entry, the callback table), optional `L2PL` 1.1, and optional `GUIP` 1.0
+(the display unit `display_binding.cpp` with entries
+`display_reset(state)`, `display_render(state, input, frame)`; with track control its `control_binding.cpp` and entries
+`control_reset(state)`, `control(state, input, overlay)`, then `control_save(state, data, most)`,
+`control_load(state, data, bytes)` when it keeps data with projects; header flag bit 0),
+and `CONT`. The GUI part also takes the machine's own objects its display or control draws on, until none is
+needed (`gui_objects`): weave's display runs its engine, butterfly's reads tables in its voice unit. The GUI role
+then has its own copy, as it has of a built-in machine.
+
+The interface (the export table, the callbacks' signatures and the layouts the runtime passes) is
+versioned, with no compatibility promise until it is declared 1.0, once every mod kind has used it.
+Any change to it bumps the 0.x number, and a runtime loads only a file of exactly its own version
+(reasons 6 and 7); a fix in the base that leaves the interface alone keeps the number, so loaded
+mods take it up with no rebuild. Version 0.1 moves the synth voice adapter into the base
+([voices](#voices)): the audio part holds the machine's engine and a table of five callbacks,
+nothing of the adapter. The drafts before it were numbered 1.0 and 1.1; 1.1 added three exports: `___muldi3`, which the runtime defines itself (`sdk_muldi3`; `defined_by` in
+`sdk/abi/exports.json`), since only the Windows compiler pin carries libgcc; `_sdk_control_display` (track
+control's words to the display); and `_opxy_synth_shift` (a Shift row's values to the display). An export whose
+service a base does not link (`services` in `exports.json`) is bound to `kit_absent` (0); a file using it needs
+the service, so that base refuses it before it runs.
+`packing.without_gui` writes the same file without `GUIP` (for a test, or what an older
+runtime sees). The part is linked twice, 0x12340 apart, keeping relocations (`ld -q`); every
+relocation in the image becomes a fix-up by base, and any other changed byte refuses the
+build; `place` (the reference loader) must reproduce the link at the area's start.
+
+### Voices
+
+A loaded synth's voices are the base's, the same pool every built-in synth's adapter inlines
+(`sdk/platform/opxy-1.2.1/audio/VoicePool.hpp`): the 256 handles stock calls, the method table, the
+pool (sweep, steal, the one-block fade of a taken note), voice zeroing, the Shift row's words
+(`SynthShift.hpp` `play`) and stock's pitch increments, around the file's engine
+(`LoadedVoices.hpp`). So a fix to that glue reaches every loaded synth with a new base, its
+file unchanged (`tests/test_loaded_voices.py` links one build of a synth's voice unit with two
+bases that differ in a stand-in, and builds its file against both, byte for byte the same).
+
+The audio part's one entry, `audio`, is a table of five callbacks with fixed C signatures
+(`loaded_voice.cpp.in`, generated per synth): `initialize`, `start`, `destroy` (each
+`(voice, shared, owner)`), `render(voice, shared, owner, output, controls, increments)` and
+`release` (null without `releaseCallback`). `controls` are the eight parameter words, then a
+Shift row's eight. The base reads the table at each call, so the on-chip loader re-points its
+render word at the copy in L2 as it did a method table's (`tooling/l2_hot.py` `LOADED_VTABLE`),
+and the slot's row's render word at the pool's copy (`POOL_VTABLES`).
+`DESC` 1.4's voice record says what the base holds: the voice's bytes, alignment and zeroed
+prefix (`zeroed_bytes`, [API](api.md)), the voice capacity, the shared state's bytes and
+alignment, and the output level (the packer reads the zeroed prefix and shared alignment from the
+compiled part, `packing.voice_record`). The audio role takes one heap block per synth for its pool, voices
+and shared state, all zeroed (`loaded::blockBytes`: about 3.5 KB plus the voices, at most 28,
+and the shared state); a record it cannot hold refuses the file (12).
+
+`L2PL` 1.1: the audio part's L2 blob (`tooling/loadable/container.py` `encode_l2pl`, `decode_l2pl`), six
+words (blob bytes, then the counts of segments, entries, patches, table addresses and part
+veneer halves) and rows of words: per segment its part offset, bytes and blob offset; per
+entry the part offsets of the vtable word and of the function it names, and its blob offset;
+per patch an offset and a value; per table address its blob offset, high or low half, and
+target blob offset; per part veneer half its blob offset, high or low half, and target part
+offset (a veneer into the part's code left in the heap); optionally followed by an export
+veneer half count and rows of (blob offset, high or low half, export ordinal) for veneers
+calling base exports, which `l2Prepare` resolves through `kExports[ordinal]`. Every offset
+is inside the part, the blob or the record, and every ordinal is within the export table; an
+invalid or unrecognized record falls back to RAM. The loader's limits apply (`L2PL_LIMITS`).
+
+`DESC` 1.1: a head of eight words (record flag, output peak, flags: 1 stereo, 2 release
+callback, 4 press, 8 paged; hidden pages; parameter count; head bytes; parameter record
+bytes; choice count), one 20-byte record per parameter (label, 16 bytes NUL-terminated;
+the slot its encoder press moves to; enum steps; LFO strip position; flags: 1
+continuous, 2 absent), then the choices the captions name, 16 bytes each. Both roles check it
+(`desc_valid`).
+
+`DESC` 1.2 adds two head words (head bytes 40): the display record's offset in `DESC` and its
+bytes (0, 0 without a GUI part). The display record (`DISPLAY`, 96 bytes): its bytes, `paths`,
+`points`, `nodes`, `texts`, `palette`, flags (1: pad sends as percent), the frame's bytes, the
+artwork ID stem and the artwork file, 32 bytes each, NUL-terminated. Only the GUI role reads
+it (`display_of`); a bad record means the generic page, never a refused file.
+
+`DESC` 1.3 adds four head words (head bytes 56): the track control record's offset and bytes,
+then the Shift row record's (0, 0: none). Track control (`CONTROL`, 52 bytes): saved bytes, the
+aux tracks it may take over (a bit per track index), flags (1 unique, 2 shared LFO, 4 input
+notes), the eight controls' defaults on an aux track, then (`DESC` 1.4) the control state's
+bytes and alignment. The GUI role adds the slot's row to the track control table from it and
+the part's control entries (`addControl`), as `adapters.track_control_row` writes a built-in
+one's; without the GUI part it does not control.
+Shift row (`SHIFT`, 148 bytes): count, each control's choices and default field, then eight
+16-byte titles; the GUI role points the slot's synth control row at it (`SynthShift`), and the
+audio role's voice pool plays it ([voices](#voices)).
+
+`DESC` 1.4 adds two more (head bytes 64): the voice record's offset and bytes (`VOICE`, 24
+bytes in 1.4: voice bytes, voice alignment, zeroed prefix, capacity, shared bytes, shared
+alignment). `DESC` 1.5 appends the output level (`resources.outputGainDb` as Q31, 0 for stock's
+own), which the voice pool answers stock's level method with. Both roles check the record
+(`LoadedVoices.hpp` `valid`, `descriptors.voice_valid`): every file has one.
+
+`DESC` 1.5 also adds the captions (head bytes 72): how each value reads. A 16-byte row per saved
+slot, the eight parameters and then the eight Shift entries (`CAPTION`: style, decimal places,
+flags with 1 for a sign on every value, a zero byte, count, first and an 8-byte suffix), then the
+32-bit values some rows use. The styles are stock's percentage, a choice, a musical division, a
+ratio, an amount, and SDK 2.x's numbers, values, and values with a unit. The runtime builds the
+parameter's own SDK descriptor from the row and formats it with the code a built-in synth links
+(`captionOf`, `opxy/parameters/Caption.hpp`), so a loaded synth reads as the same synth built in.
+Both roles check the rows (`captions_valid`).
+
+### Display and track control
+
+As for the voices, the GUI role's glue is the base's. A loaded synth's display unit holds only
+its `display_reset` and `display` behind the two entries; the base clears the frame's path keys
+on a reset and checks every frame before applying it (`LoadPages.hpp` `frame_valid`, the
+checks of `draw::valid` on the display record's frame). With track control, the base holds the
+control state, a copy per track (16, aux tracks included) or one for a unique machine, in the
+GUI request block of purpose 4 sized from the control record, and calls the part's callbacks
+on the copy it picks through per-slot functions with the track control table's signatures; it
+bounds what `control_save` may keep to the saved bytes.
+
+Interface 0.3 is `DESC` 1.5's captions and output level, and SDK 2.x's headers for the layouts the
+callbacks take. Interface 0.2 added display descriptor flags for affine nodes, counted paths,
+quadratic commands and full-canvas pages. For a quadratic path the descriptor's
+points word stores the command capacity. The base validates frame bounds and
+the artwork's preallocated command vector before updating it. Full-canvas
+pages read the same synth controls without writing stock header text.
+
+Loader reasons: 1 no file, 2 bad header, 3 bad length, 4 CRC mismatch, 5 standard
+version, 6 interface major differs, 7 interface minor differs, 8 other device, 9 other stock OS, 10 kind,
+11 ID mismatch, 12 bad sections, 13 bad part, 14 bad fix-up, 15 call out of range,
+16 bad import, 17 no room (the heap refused a block), 18 number refused (by the registrar), 19 no free slot,
+20 unknown required section, 21 missing capability, 22 turned off, 23 processors
+disagree, 24 skipped after a crash, 25 modules off this start, 26 no held number,
+27 missing import, and 28 over the heap budget.
+
+## Logs
+
+`open-xy/logs/audio.log` (audio role): the start plan, one line
+per slot (`slot <k> <id> engine= page= ready ms= name= heap=<its blocks' bytes> at=<part>
+file=<bytes> fixups= veneers= l2-bytes=<blob>|l2-none=<why>|l2=off bytes=<read> copy-at=<the
+temporary block> read-us= check-us= place-us= sync-us= registered=`, the cycle clock taken as
+400 MHz, or `... failed reason=<n> [needs=<capability>] registered=`), `gave back block at=
+bytes=` per block a refused slot gave back, and `heap prepared=<bytes>`. Then the agreement:
+`agree t= gui slots=<n>` (or `no gui results`), a line per slot (`slot <k> <id> active
+l2-added=<n>` or `off reason=<n>`, with what the GUI role reported), `heap used=`, and from then
+on a line whenever an active slot's code moves (`l2 t= slot <k> <id> runs=l2 | ram |
+ram-l2-full | ram-no-blob | ram-no-l2-loader`; checked about every 170 ms).
+
+`open-xy/logs/gui.log` (GUI): the start plan, one line per slot (`gui slot <k> <id> engine=
+page= ms= name= bytes= read-us= check-us= place-us= sync-us= parameters=`, then `display=part
+reason=ok at=<part> heap= part= imports= veneers=` or `display=generic reason=<why>`
+(`DISPLAY_REASONS`: `no-part` no readable `GUIP`, `no-display` no display record, `budget`
+beyond the SDK's limits, `no-state` no display-state request, `no-artwork` missing artwork in `CONT`,
+`bad-part`, `bad-fixup`, `reach`,
+`needs-export` an export this runtime lacks, `no-room`, `failed` the machine did not load), in a
+preloading build `audio-at= audio-bytes=` (the audio part's place, which the CPU comparison
+reads), then `screen= registered=`; or `... failed reason=<n> shows=<id>: <message>`), `gui heap
+prepared= ms=`, `results sent t= slots=`, and at the answer `answer t= slots=` (`none` at the
+timeout), a line per slot (`gui slot <k> <id> audio reason=<n> active display=part|generic` or
+`off shows=<id>: <message>`) and `gui heap used=`. Boot and project events (a project load:
+`project-load uses=<bit per slot> companion=<none | ignored | stale | other | applied>`, the
+slots its patterns name after its companion, and what the companion reader made of it: no
+companion, invalid or nothing for this firmware, the project saved since without it (by stock,
+which opens every engine above 32 as Prism and keeps that), a machines section for other
+firmware, or applied), the preset check (`preset-check slots= registered=`), the catalog's
+decisions and the first frame (above), and every few seconds a line per slot whose tracks
+changed (`s t= slot= <id> tracks=<bit per track> reason=`). Both logs are kept in RAM (at most
+16 KiB, then `full`) and rewritten whole.

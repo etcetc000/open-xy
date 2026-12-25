@@ -1,0 +1,54 @@
+/// @file
+/// @brief Example values for reading one of the loader's headers alone, as the style check does. A
+/// build defines its own first (loadable.cpp.in), so none of these are in a firmware.
+#pragma once
+
+#if !defined(OPXY_LOAD_SLOTS)
+/// How many slots there are: the most mods one start plans.
+#define OPXY_LOAD_SLOTS 2
+/// The folder of the contract's files.
+#define OPXY_LOAD_FOLDER "/loader"
+/// The stock OS version a file must be made for.
+#define OPXY_LOAD_OS "1.2.1"
+/// The name of the interface a file's parts import.
+#define OPXY_LOAD_IMPORT "import"
+/// The interface's major version.
+#define OPXY_LOAD_ABI_MAJOR 0
+/// The interface's minor version.
+#define OPXY_LOAD_ABI_MINOR 0
+/// How many routines the interface exports.
+#define OPXY_LOAD_EXPORT_COUNT 1
+/// The bytes of the base's Machine, which tooling/loadable/budgets.py counts with.
+#define OPXY_LOAD_MACHINE_BYTES sizeof(opxy::platform::loaded::Machine)
+/// The heap the loaded mods may take on the audio processor, in bytes.
+#define OPXY_LOAD_HEAP_BUDGET 0u
+/// The same on the GUI processor, without a page's artwork.
+#define OPXY_LOAD_GUI_BUDGET 0u
+/// The heap they may take on each processor with full memory, in bytes.
+#define OPXY_LOAD_FULL_BUDGET 0u
+/// The engine numbers a mod may get, separated by commas.
+#define OPXY_LOAD_ENGINE_POOL 1
+/// The page numbers a mod may get, separated by commas.
+#define OPXY_LOAD_PAGE_POOL 1
+/// The file name of the generic page's artwork.
+#define OPXY_LOAD_ASSET ""
+/// That artwork's bytes, separated by commas.
+#define OPXY_LOAD_GENERIC_PAGE 0
+/// What a page says for each reason a mod isn't running, 32 strings by reason.
+#define OPXY_LOAD_MESSAGES ""
+/// The status files' name for each of those reasons, 32 strings.
+#define OPXY_LOAD_WHY ""
+/// The status files' name for each reason a page is the generic one, 32 strings.
+#define OPXY_LOAD_DISPLAY_REASONS ""
+/// A method table for each slot (LoadFile.hpp); the build sets the real number.
+#define OPXY_LOAD_SLOT_ROWS OPXY_LOAD_ROW, OPXY_LOAD_ROW
+/// Development: whether the GUI processor places every enabled mod's audio part too.
+#define OPXY_LOAD_PRELOAD false
+/// Development: the ID of a machine the GUI processor reports with a wrong CRC, or empty.
+#define OPXY_LOAD_DISAGREE ""
+// NOLINTBEGIN(bugprone-macro-parentheses) f is the name of a template.
+/// A pointer to each slot's instance of a function template.
+/// @param f The template, whose argument is the slot.
+#define OPXY_LOAD_EACH(f) {&f<0>, &f<1>}
+// NOLINTEND(bugprone-macro-parentheses)
+#endif

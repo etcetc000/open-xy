@@ -8,15 +8,16 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from .. import startup_label
 from ..formats import require, sha
+from ..loadable import budgets, xymod
 from ..machines import layout_memory, read_collection, read_layout
-from ..memory import CHOICES as MEMORY_CHOICES, EXPANDED, FULL, STANDARD, summary as memory_label
+from ..memory import CHOICES as MEMORY_CHOICES, EXPANDED, FULL, build_memory, summary as memory_label
 from ..pipeline import (
     add_overwrite_argument, document, fresh_output, read, require_release_host, resolve_toolchain,
     tool_paths
 )
 from .compile import compiler_paths
 from .objects import memory_summary
-from .package import package_memory, verification
+from .package import package_loadable_base, package_memory, verification
 from .settings import STOCK_CONTENT
 
 
@@ -78,8 +79,27 @@ def main(argv=None, command=None):
                                  'builder offers, which shrinks the stock application heap and may be unstable under '
                                  'heavy use; or full, the experimental layout that moves the stock OS so the module '
                                  'and one heap share about 220 MiB per processor (default: what --layout records, '
-                                 'else standard)')
+                                 'else standard; full with --loader-base or --loadable, which take full or standard '
+                                 'alone)')
+        parser.add_argument('--loader-base', action='store_true',
+                            help='include the startup loader of synths kept in their own files, even with none named '
+                                 '(docs/loadable.md)')
     if command == 'build':
+        parser.add_argument('--loadable', action='append', default=[], metavar='ID',
+                            help='experimental: link this synth apart, loaded on the device at run time (docs/loadable.md)')
+        parser.add_argument('--loadable-root', default=xymod.DEFAULT_ROOT,
+                            help=f'the device folder holding open-xy/ (default {xymod.DEFAULT_ROOT})')
+        parser.add_argument('--loadable-preload', action='store_true',
+                            help='development: the GUI role, where the benchmark runs, places every enabled '
+                                 'machine\'s audio part too; a profiling build then measures loaded synths '
+                                 '(docs/profiling.md)')
+        parser.add_argument('--loadable-disagree', metavar='ID',
+                            help='development: the GUI role reports this loaded machine wrong, so the two '
+                                 'processors disagree and leave it off (docs/loadable.md)')
+        parser.add_argument('--loadable-heap-budget', type=int, default=None, metavar='BYTES',
+                            help='development: the heap the start\'s mods may take in all on each processor, '
+                                 f'instead of {budgets.FULL_BUDGET} (full memory), or {budgets.HEAP_BUDGET} audio and '
+                                 f'{budgets.GUI_BUDGET} GUI (standard) (a stress test past them: see docs/loadable.md)')
         parser.add_argument('--drum-probe', action='append', default=[], metavar='KIT:MODEL:LEVEL',
                             help='repeatable fixed full-polyphony test, with and without M3 (profiling only)')
     from .. import benchmark, local_platform
@@ -107,15 +127,18 @@ def main(argv=None, command=None):
         entries = package_collection(args.package) if command == 'verify' else selected_collection(args)
         stack.enter_context(local_platform.session(entries, args.allow_local_platform_extensions, args.stock_os))
         layout = read_layout(args.layout) if command != 'verify' and args.layout else None
-        # An explicit --memory wins; otherwise a layout's build keeps the memory it used.
+        # An explicit --memory wins; otherwise a layout's build keeps the memory it used, and one with the
+        # startup loader has full memory.
         memory = (package_memory(args.package) if command == 'verify' else
-                  args.memory or (layout_memory(args.layout) if args.layout else STANDARD))
+                  build_memory(args.memory, layout_memory(args.layout) if args.layout else None,
+                               args.loader_base or bool(getattr(args, 'loadable', ()))))
         # A hardware-profiling build counts late blocks while a project plays (LateBlocks.hpp); a package records it.
         # `compile` (the module alone, as the builder links it) never has it.
         late = (document(args.package / 'manifest.json').get('late_blocks', False) if command == 'verify' else
                 command == 'build' and (args.late or args.profiling) == 'on')
         require(command != 'build' or args.profiling == 'on' or not late, 'The late-block counter needs --profiling on')
-        profile, machines, definitions = configuration(entries, layout, memory, late)
+        loader_base = package_loadable_base(args.package) if command == 'verify' else args.loader_base
+        profile, machines, definitions = configuration(entries, layout, memory, late, loader_base=loader_base)
         if command == 'build':
             stack.enter_context(benchmark.drum_probes(args.drum_probe, machines, args.profiling == 'on'))
         elif command == 'verify':
@@ -149,7 +172,9 @@ def main(argv=None, command=None):
             print(json.dumps(verification(stock, catalog, args.package.resolve(), *tools), indent=2))
         else:
             output, result = build(args.out, *tools, args.stock_os, args.stock_content, entries, layout,
-                                   args.profiling == 'on', sweep, args.overwrite, memory, late, mix)
+                                   args.profiling == 'on', sweep, args.overwrite, memory, late, mix, args.loadable,
+                                   args.loadable_root, args.loadable_preload, args.loadable_disagree,
+                                   loader_base=loader_base, loadable_heap_budget=args.loadable_heap_budget)
             print(json.dumps(result, indent=2))
             print('Local experimental package: ' + str(output))
             candidate = output / 'candidate'

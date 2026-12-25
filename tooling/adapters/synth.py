@@ -117,6 +117,19 @@ def generate_voice(directory, m, sweep=False, idle=False, memory=STANDARD):
     return append_callback(path, m) if m.kind == 'drum' else path
 
 
+def generate_loaded_voice(directory, m):
+    """A loaded synth's audio part's entries (loaded_voice.cpp.in): its engine's callbacks behind the C signatures the
+    base's voice pool calls (LoadedVoices.hpp); the pool itself, and the output level, are the base's."""
+    from . import expand
+    release = m.definition['resources'].get('releaseCallback', 0)
+    values = dict(voice_values(m.definition), PREFIX=m.prefix,
+                  RELEASE_FUNCTION=render('loaded_release', NAMESPACE=m.definition['id']) + '\n' if release else '',
+                  RELEASE_ENTRY='reinterpret_cast<const void*>(&release)' if release else 'nullptr')
+    for key in ('PEAK', 'CHANNELS', 'RELEASE_CALLBACK'):
+        values.pop(key)
+    return expand('loaded_voice.cpp.in', values, Path(directory) / 'voice.cpp')
+
+
 # The idle cut's pieces of the synth voice adapter (voice.cpp.in), in builds with idle.
 VOICE_IDLE = {
     'IDLE_INCLUDE': '#include "IdleCut.hpp"\n#include "Settles.hpp"\n',

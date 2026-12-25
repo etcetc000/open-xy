@@ -379,20 +379,53 @@ bool open_chooser(u32 track) {
 // opens a folder (0 when it can't), 8c0be6a4(folder) gives the next entry (its
 // name inline at +0xb) or 0, 8c0be7b2(folder) closes it; newlib's fopen family
 // reads the files.
+// With the machine loader linked (LoadOverlay.hpp), its overlay adds the presets loaded machines carry in
+// their .xymod: the folders and files the same calls list, and the file's bytes (content_read). A build
+// without it resolves them to kit_absent (tooling/native/services.py service_fallbacks).
+extern "C" {
+/// @brief What a service absent from the build answers.
+/// @return 0.
+int kit_absent() __asm__("kit_absent");
+/// @brief stock's opendir, with the loaded machines' folders and files added.
+/// @return The open folder, or null.
+void* sdk_loader_dir_open(const char*) __asm__("sdk_loader_dir_open");
+/// @brief stock's readdir on a folder sdk_loader_dir_open opened.
+/// @return The next entry, or null past the last one.
+const char* sdk_loader_dir_next(void*) __asm__("sdk_loader_dir_next");
+/// @brief stock's closedir on a folder sdk_loader_dir_open opened.
+/// @return stock's result.
+int sdk_loader_dir_close(void*) __asm__("sdk_loader_dir_close");
+/// @brief Reads a file a loaded machine carries.
+/// @return The bytes copied, or ~0 when no loaded machine has the file.
+u32 sdk_loader_content_read(const char*, void*, u32) __asm__("sdk_loader_content_read");
+}
+/// @brief Whether this build has the machine loader.
+/// @return True when the overlay's calls are its own.
+bool loader() {
+    opxy::platform::Address open = reinterpret_cast<opxy::platform::Address>(&sdk_loader_dir_open);
+    opxy::platform::Address absent = reinterpret_cast<opxy::platform::Address>(&kit_absent);
+    __asm__("" : "+r"(open), "+r"(absent));  // two symbols the link may make one: compared, not assumed apart
+    return open != absent;
+}
 /// @brief Start a directory traversal through the stock file service.
 /// @param path Storage path valid for this operation.
 /// @return Pointer into the storage used for auxiliary track selection and retained assignments.
-void* folder_open(const char* path) { return stock<void*(const char*)>(OPXY_STOCK(8c0be54a))(path); }
+void* folder_open(const char* path) {
+    return loader() ? sdk_loader_dir_open(path) : stock<void*(const char*)>(OPXY_STOCK(8c0be54a))(path);
+}
 /// @brief Advance to the next entry while the directory remains open.
 /// @param folder Borrowed folder for this call.
 /// @return Borrowed pointer, null if no matching record is available.
 const char* folder_next(void* folder) {
-    const char* entry = stock<const char*(void*)>(OPXY_STOCK(8c0be6a4))(folder);
+    const char* entry = loader() ? sdk_loader_dir_next(folder) : stock<const char*(void*)>(OPXY_STOCK(8c0be6a4))(folder);
     return entry ? entry + 0xb : nullptr;
 }
 /// @brief Release directory traversal state after the last entry.
 /// @param folder Borrowed folder for this call.
-void folder_close(void* folder) { stock<void(void*)>(OPXY_STOCK(8c0be7b2))(folder); }
+void folder_close(void* folder) {
+    if (loader()) sdk_loader_dir_close(folder);
+    else stock<void(void*)>(OPXY_STOCK(8c0be7b2))(folder);
+}
 /// @brief Acquire a stock file handle on the storage path.
 /// @param path Storage path valid for this operation.
 /// @return Pointer into the storage used for auxiliary track selection and retained assignments.
@@ -502,10 +535,14 @@ bool field(u32 length, const char* key, u32& at) {
 /// @return False if `!file` or a subsequent check fails.
 bool read_preset(const char* path, u32 track, Preset& preset) {
     void* file = file_open(path);
-    if (!file) return false;
-    // One byte more than a preset may hold, to tell a longer file.
-    const u32 length = file_read(text, kPresetBytes, file);
-    file_close(file);
+    u32 length = 0;
+    if (file) {
+        // One byte more than a preset may hold, to tell a longer file.
+        length = file_read(text, kPresetBytes, file);
+        file_close(file);
+    } else if (!loader() || (length = sdk_loader_content_read(path, text, kPresetBytes)) == ~0u) {
+        return false;
+    }
     if (!length || length >= kPresetBytes) return false;
     u32 at, end;
     if (!field(length, "type", at) || text[at] != '"') return false;

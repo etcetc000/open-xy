@@ -1,0 +1,76 @@
+// The startup loader for format-4 machines (docs/loadable.md). Both processors make the same plan from the same files,
+// and each reads, checks and places its parts of every enabled package. A machine runs once both could load it. A slot
+// that isn't loaded, or can't be, keeps its numbers and project data.
+//
+// The loader is one compile unit: this file has what a build decides, and the files it includes at its end have the
+// code, a job each (README.md). They include one another as they need, all after the values below.
+#include <opxy/audio.hpp>
+#include <opxy/parameters/Caption.hpp>
+#include "Registration.hpp"
+#include "Screen.hpp"
+#include "Lfo.hpp"
+#include "SynthControls.hpp"
+#include "TrackControl.hpp"
+#include "MachineRecord.hpp"
+#include "ProjectCompanion.hpp"
+#include "Stock.hpp"
+#include "NoteActivity.hpp"
+#include "AmpEnvelope.hpp"
+#include "Barrier.hpp"
+#include "CodeCache.hpp"
+#include "Benchmark.hpp"
+#include "L2Loader.hpp"
+#include "LoadedVoices.hpp"
+#include "ExtendedRetained.hpp"
+#include "SharedPool.hpp"
+
+// This build's values (tooling/loadable/loader_source.py generate).
+#define OPXY_LOAD_SLOTS @SLOTS@
+#define OPXY_LOAD_FOLDER "@FOLDER@"
+#define OPXY_LOAD_OS "@OS@"
+#define OPXY_LOAD_IMPORT "@IMPORT@"
+#define OPXY_LOAD_ABI_MAJOR @ABI_MAJOR@
+#define OPXY_LOAD_ABI_MINOR @ABI_MINOR@
+#define OPXY_LOAD_EXPORT_COUNT @EXPORT_COUNT@
+#define OPXY_LOAD_MACHINE_BYTES @MACHINE_BYTES@
+#define OPXY_LOAD_HEAP_BUDGET @HEAP_BUDGET@
+#define OPXY_LOAD_GUI_BUDGET @GUI_BUDGET@
+#define OPXY_LOAD_FULL_BUDGET @FULL_BUDGET@
+#define OPXY_LOAD_ENGINE_POOL @ENGINE_POOL@
+#define OPXY_LOAD_PAGE_POOL @PAGE_POOL@
+#define OPXY_LOAD_ASSET "@ASSET@"
+#define OPXY_LOAD_GENERIC_PAGE @GENERIC_PAGE@
+#define OPXY_LOAD_MESSAGES @MESSAGES@
+#define OPXY_LOAD_WHY @WHY@
+#define OPXY_LOAD_DISPLAY_REASONS @DISPLAY_REASONS@
+#define OPXY_LOAD_SLOT_ROWS @SLOT_ROWS@
+// A development build's.
+#define OPXY_LOAD_PRELOAD @PRELOAD@
+#define OPXY_LOAD_DISAGREE "@DISAGREE@"
+// A table of entry points, one for each slot: f<0>, f<1> and on.
+#define OPXY_LOAD_EACH(f) {@SLOT_REFS@}
+
+#include "LoadStock.hpp"
+
+#include "LoadBytes.hpp"
+#include "LoadContract.hpp"
+#include "LoadContent.hpp"
+#include "LoadSlots.hpp"
+#include "LoadLog.hpp"
+#include "LoadHeap.hpp"
+#include "LoadCrash.hpp"
+#include "LoadPlan.hpp"
+#include "LoadPart.hpp"
+#include "LoadOnChip.hpp"
+#include "LoadDescriptor.hpp"
+#include "LoadFile.hpp"
+#include "LoadRows.hpp"
+#include "LoadActivate.hpp"
+#include "LoadMessages.hpp"
+#include "LoadPages.hpp"
+#include "LoadStatus.hpp"
+#include "LoadPackage.hpp"
+#include "LoadCatalog.hpp"
+#include "LoadOverlay.hpp"
+#include "LoadFollow.hpp"
+#include "LoadEntries.hpp"

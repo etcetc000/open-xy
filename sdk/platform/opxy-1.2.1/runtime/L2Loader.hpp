@@ -154,7 +154,7 @@ const u32 kNone = 0xffffffffu;
 ///     wants it, first, while a slot selects a machine whose blob was added at run time (add: State::added), so one
 ///     copy serves every loaded synth; otherwise it is a blob like any other, evicted when its space is needed.
 const u32 kShared = 2;
-/// The shared blob's number: loadable.cpp.in sdk_loaded_engine_id.
+/// The shared blob's number: LoadFile.hpp sdk_loaded_engine_id.
 const u32 kSharedNumber = 0xfffffffeu;
 /// Bytes in one cache line used for executable synchronization.
 const u32 kLine = 32;

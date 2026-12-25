@@ -13,12 +13,13 @@ from .. import (
 )
 from ..adapters import (
     check_track_controls, generate_control, generate_display, generate_fx_object,
-    generate_player_object, generate_registration, generate_sample_voice, generate_screen,
+    generate_loaded_voice, generate_player_object, generate_registration, generate_sample_voice, generate_screen,
     generate_voice
 )
 from ..contributors import validate_source_boundary
 from ..firmware import active_services
-from ..formats import require, sha
+from ..formats import elf32, require, sha
+from ..loadable import eligible, loader_source, xymod
 from ..machines import tree
 from .. import hook_points, local_platform
 from ..memory import EXPANDED, FULL, memory_of
@@ -29,8 +30,8 @@ from ..pipeline import (
 from .layout import PLACED_SCRIPT, place_audio_code
 from .settings import CXX_FLAGS, LINKER, MAX_COMPILER_FILE, TARGET, TEMPLATES, extensions_of
 from .units import (
-    build_sdk_unit, hot_code_offered, hot_code_on, own_unit_defines, plan, sdk_assembler_flags,
-    sdk_unit_defines, sdk_unit_source, shared_headers, unit_sources
+    base_plan, build_sdk_unit, built_in, has_loader, hot_code_offered, hot_code_on, is_loader_base,
+    own_unit_defines, plan, sdk_assembler_flags, sdk_unit_defines, sdk_unit_source, shared_headers, unit_sources
 )
 
 
@@ -311,9 +312,11 @@ def adapter_source(folder, m, step, sweep, services, memory=voice_heap.STANDARD)
 
     def display_unit():
         generate_display(folder, machine=m)
-        boundary.internal_includes(folder / 'display_binding.hpp', platform)
+        if not eligible.loaded(m):  # a loaded synth's binding is all in its source
+            boundary.internal_includes(folder / 'display_binding.hpp', platform)
         return folder / 'display_binding.cpp'
-    source = {'voice': lambda: generate_voice(folder, m, sweep, idle='idle' in services, memory=memory), 'display': display_unit,
+    source = {'voice': lambda: generate_loaded_voice(folder, m) if eligible.loaded(m) else
+              generate_voice(folder, m, sweep, idle='idle' in services, memory=memory), 'display': display_unit,
             'screen': lambda: generate_screen(folder, m),
             'fx_object': lambda: generate_fx_object(folder, m, benchmark=True, idle='idle' in services,
                                                     l2_data=l2_loader.DATA_SERVICE in services),
@@ -326,11 +329,16 @@ def adapter_source(folder, m, step, sweep, services, memory=voice_heap.STANDARD)
 
 
 def compile_collection(directory, toolchain, compiler, profile, machines, definitions, version, profiling=True,
-                       sweep=False, mix=False):
+                       sweep=False, mix=False, loadable_root=xymod.DEFAULT_ROOT, loadable_preload=False,
+                       loadable_disagree=None, loadable_heap_budget=None):
     """Compile every machine and link those that fit (linked_machines), labelled with the
     release version; return the module bytes, report and patched profile. With `mix` the
     diagnostic runner ends with the mixed workload (tooling/benchmark.py mix_unit); without
-    it the runner is compiled as before."""
+    it the runner is compiled as before. With `loadable_preload` the GUI role places the loaded synths' audio
+    parts too, and a profiling build measures them (docs/profiling.md). `loadable_disagree`: a loaded machine
+    the GUI role reports wrong, so the processors disagree about it (development). `loadable_heap_budget`: the
+    heap the start's mods may take on each processor (None: tooling/loadable/budgets.py's; another only for a stress test,
+    development)."""
     from . import (
         active_services, check_companion_room, check_l2_services, check_module, check_native_object,
         compile_machine_cxx, execute, in_parallel, l2_loader_step, l2_wide_on, linked_machines,
@@ -338,10 +346,20 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
         plain_extension_variants, runtime_objects, selected_members, selected_services, service_users,
         stack_usage, validate_panel, write_l2_records
     )
+    from .loaded import (  # which compiles with this module
+        benchmark_placement, compile_unit, link_loaded, synth_parts
+    )
     require(type(profiling) is bool and type(sweep) is bool and type(mix) is bool,
             'Profiling, sweep and mix must be booleans')
     require(profiling or not sweep, 'A control sweep needs a profiling build')
     require(profiling or not mix, 'The mixed workload needs a profiling build')
+    loaded = [m for m in machines if eligible.loaded(m)]
+    require(type(loadable_preload) is bool, 'Preload must be a boolean')
+    require(not loadable_preload or loaded, 'Preloading needs a loadable machine')
+    require(loadable_disagree is None or any(m.id == loadable_disagree for m in loaded),
+            'Only a loadable machine can be made to disagree')
+    require(not has_loader(machines) or memory_of(profile, config()) != EXPANDED,
+            'Loaded synths need full or standard memory, not expanded')
     directory = Path(directory)
     for m in machines:
         if m.display != 'stock':
@@ -427,7 +445,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     # unit compiles on its own, and each machine's units in order in one job (they share its generated-source
     # folder). The jobs run side by side (build_jobs); every object is the same as built one at a time.
     from .. import machine_modules
-    modules = machine_modules.selection(machines)
+    modules = machine_modules.selection(built_in(machines))
     units = plan(machines, profile)
     sdk_how = {}
     for name, m, step in units:
@@ -436,12 +454,22 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
             obj.parent.mkdir(parents=True, exist_ok=True)
             if name in modules:
                 continue
+            if step == 'loadable':
+                # The startup loader, with this build's development options (tooling/loadable/loader_source.py generate).
+                sdk_how[name] = ('cxx', str(loader_source.generate(obj.parent, (), loadable_root, loadable_preload,
+                                                                   loadable_disagree, heap_budget=loadable_heap_budget)),
+                                 includes(), defines)
+                continue
             sdk_how[name] = (sdk_unit if input_features else plain_sdk_unit)(obj.parent, step)
 
+    compiled = {m.id: {} for m in loaded}  # a loaded synth's units, which synth_parts finishes part by part
     inline_seen = {m.id: {} for m in machines}  # each machine runs serially in its own job
 
     def finished_unit(name, m, step):
         obj = directory / name
+        if m is not None and eligible.loaded(m):
+            compiled[m.id][name] = compile_unit(directory, gcc, tools, name, m, step)
+            return
         if name in modules:
             module, source, _users = modules[name]
             compile_cxx(gcc['cxx'], tools['as'], source, obj, ['sdk/include'], module.flags)
@@ -456,7 +484,14 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
 
     in_parallel([*([u for u in units if u[1] is m] for m in machines), *([u] for u in units if u[1] is None)],
                 lambda unit: finished_unit(*unit))
-    for m in machines:
+    parts, outside = {}, []
+    for m in loaded:
+        try:
+            parts[m.id] = synth_parts(directory, gcc, tools, units, m, compiled[m.id])
+        except ValueError as error:  # every loaded machine's, so one build names them all
+            outside.append(str(error))
+    require(not outside, '\n'.join(outside))
+    for m in built_in(machines):
         if offered and hot_functions(m) is not None:
             check_hot_functions(m, *hot_found.get(m.id, (set(), set())))
     # Browser kits can drop the overlay from a selection after compilation.
@@ -484,7 +519,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
                    {m.id: m.name for m in machines})
     stack_usage(directory)
     loader_on = l2_loader.SERVICE in data_services
-    runtime_members = runtime_objects(directory, gcc, tools, plan(machines, profile), definitions)
+    runtime_members = runtime_objects(directory, gcc, tools, base_plan(machines, profile), definitions)
     if loader_on:
         write_l2_records(directory, tools, [], l2_wide_on(profile, machines))   # the first link's empty table
     available_members = runtime_members
@@ -501,19 +536,41 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
                                                                    runtime_members)
     if benchmark.probe_manifest():
         require(all(m in linked for m in machines if benchmark.fixed_runs(m)), 'Fixed drum probe missing from link')
+    linked_services = active_services(profile, service_users(linked))
+    symbols, summaries, loading = elf32(read(directory / 'module.elf'))[1], {}, {}
+    if has_loader(linked):
+        exports = [symbols[name]['value'] for name in loader_source.export_symbols(linked_services)]
+        address, summaries = link_loaded(directory, tools, linked, parts, exports,
+                                         symbols['__extensions_module_end']['value'])
+        _engines, _pages, taken_engines, taken_pages = loader_source.base_numbers(linked, rules=profile['identities'])
+        loading = dict(folder=loader_source.folder_of(loadable_root),
+                       **({'base': True} if is_loader_base(linked) else {}),
+                       **({'link_address': address} if summaries else {}),
+                       **({'preload': True} if loadable_preload else {}),
+                       abi=[xymod.ABI_MAJOR, xymod.ABI_MINOR],
+                       l2=l2_loader.SERVICE in linked_services,
+                       capabilities=loader_source.offered_capabilities(linked_services),
+                       built_rows=loader_source.records_space_bytes(len(built_in(linked)))[0],
+                       taken_engines=loader_source.bitmask_words(taken_engines),
+                       taken_pages=loader_source.bitmask_words(taken_pages),
+                       exports=dict(zip(xymod.EXPORT_NAMES, exports)),
+                       order=list(summaries), machines=summaries)
     if stage := local_platform.ACTIVE.get():
         stage.verify()
     require(provenance(machines) == before, 'Sources changed during compilation')
     report = dict(schema=1, target=TARGET, **local_platform.evidence(), status='experimental-unqualified', sources=before,
                   host=host_platform(), tools=host_pins('tools')[0], compiler=host_pins('compiler')[0],
-                  cxx_flags=[*CXX_FLAGS, *defines], profiling=profiling, benchmark_cases=benchmark.cases(linked, sweep, mix, loader_on),
+                  cxx_flags=[*CXX_FLAGS, *defines], profiling=profiling,
+                  benchmark_cases=benchmark.cases(linked, sweep, mix, loader_on, loadable_preload),
                   **({'benchmark_sweep': True} if sweep else {}), **({'benchmark_mix': True} if mix else {}),
+                  **({'benchmark_placement': benchmark_placement(symbols, linked, summaries, loadable_preload)}
+                     if profiling and loading else {}),
                   sizes=sizes, memory=usage, module_bytes=module_bytes(profile), audio_stack_bytes=stack,
                   reserved_bytes=profile['reserved_bytes'],
                   module_sha256=sha(module), elf_sha256=sha(read(directory / 'module.elf')), hooks=hooks,
                   objects=object_owners(linked, profile, runtime_members), patches=patch_profile['patches'],
                   linked=[m.id for m in linked],
-                  services=sorted(active_services(profile, service_users(linked))), device_operations=False,
+                  services=sorted(linked_services), device_operations=False,
                   hardware_tested=False, cpu_timing_measured=False)
     from ..memory import library_bytes
     from .objects import object_memory
@@ -537,5 +594,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     heap = {m.id: voice_heap.arena_bytes(m) for m in machines if voice_heap.on_heap(m, memory)}
     if heap:
         report['heap_voices'] = heap
+    if loading:
+        report['loadable'] = loading
     save_json(directory / 'compile-report.json', report)
     return bytes(module), report, patch_profile

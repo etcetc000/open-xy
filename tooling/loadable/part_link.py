@@ -1,0 +1,243 @@
+"""Open-XY loadable / part_link: a part linked apart from any base, and its relocations as fix-ups."""
+from pathlib import Path
+import struct
+
+from ..formats import elf32, elf_sections, require
+from .xymod import (
+    BASE_IMPORT, BASE_PART, BASE_REQUEST, CALL, EXPORT_NAMES, EXPORT_SYMBOLS, HIGH, LINE, LOW, MAX_FIXUPS, SHARED,
+    VOICES, WORD
+)
+
+# Deterministic synthetic export addresses and link address for standalone `.xymod`
+# packaging without a base `module.elf`: every symbol in EXPORT_SYMBOLS gets a unique
+# address within CALL reach of SYNTHETIC_LINK_ADDRESS (and + DELTA).
+SYNTHETIC_EXPORT_BASE = 0x8d000100
+SYNTHETIC_EXPORT_STRIDE = 0x10
+SYNTHETIC_LINK_ADDRESS = 0x8d100000
+
+
+def synthetic_exports():
+    """Distinct, reachable synthetic addresses for every symbol in EXPORT_NAMES."""
+    return [SYNTHETIC_EXPORT_BASE + SYNTHETIC_EXPORT_STRIDE * k for k in range(len(EXPORT_NAMES))]
+
+
+def write_exports_object(directory, tools, execute, exports=None):
+    """Assemble a symbols-only object defining every EXPORT_SYMBOLS entry at distinct
+    addresses, for standalone part links without a base module.elf."""
+    directory = Path(directory)
+    exports = list(synthetic_exports() if exports is None else exports)
+    require(len(exports) == len(EXPORT_SYMBOLS) and len(set(exports)) == len(exports),
+            'Every export needs its own address')
+    source = directory / 'exports.s'
+    source.write_text(''.join(f'.globl {symbol}\n.set {symbol}, {addr:#x}\n'
+                              for symbol, addr in zip(EXPORT_SYMBOLS, exports)), encoding='utf-8', newline='\n')
+    obj = directory / 'exports.o'
+    execute([tools['as'], '-mcpu=bf707', '-o', obj, source])
+    return obj, exports
+
+
+REQUEST_SECTIONS = (('.oxl_voices', VOICES), ('.oxl_shared', SHARED))
+SLACK = 64  # per object: section alignment the link may add
+DELTA = 0x12340  # the second link's distance: changes both halves of every address
+R_LOW, R_HIGH, R_CALL, R_JUMP, R_WORD = 6, 7, 10, 13, 18
+
+
+def check_imports(m, bodies, part='audio'):
+    """A part may import only the export table's routines. It reaches stock through the base alone, so no file holds a
+    stock address, and one file serves every base of its interface version."""
+    from ..runtime import symbols
+    defined, wanted = set(), set()
+    for data in bodies:
+        own, imports = symbols(data)
+        defined |= own
+        wanted |= imports
+    outside = sorted(wanted - defined - set(EXPORT_NAMES))
+    require(not outside, f'{m.id}: its {part} part imports {", ".join(outside)}, outside the export table')
+
+
+def room(objects, object_memory):
+    """A part's room (bytes, whole cache lines): what its objects' bytes place in memory, request
+    blocks included, with slack for section alignment."""
+    size = sum(sum(object_memory(data)) + SLACK for data in objects)
+    return -(-size // LINE) * LINE
+
+
+SCRIPT = '''/* One loadable part, linked at {address:#x} (tooling/loadable/). */
+OUTPUT_ARCH(bfin)
+MEMORY {{ PLACE (rwx) : ORIGIN = {address:#x}, LENGTH = {room:#x} }}
+SECTIONS {{
+  .text : {{ *(.text .text.*) }} > PLACE
+  .rodata : ALIGN(4) {{ *(.rodata .rodata.* .data.rel.ro .data.rel.ro.*) }} > PLACE
+  .data : ALIGN(4) {{ *(.data .data.* .sdata .sdata.*) }} > PLACE
+  __loadable_image_end = .;
+  .bss (NOLOAD) : ALIGN(4) {{ *(.bss .bss.[!~]* .sbss .sbss.* COMMON) }} > PLACE
+  __loadable_end = .;
+  .oxl_voices (NOLOAD) : ALIGN(4) {{ *(.bss.~oxl_voices) }} > PLACE
+  .oxl_shared (NOLOAD) : ALIGN(4) {{ *(.bss.~oxl_shared) }} > PLACE
+  .init_array : {{ *(.init_array .init_array.* .ctors .ctors.*) }}
+  .fini_array : {{ *(.fini_array .fini_array.* .dtors .dtors.*) }}
+  /DISCARD/ : {{ *(.comment .note* .eh_frame .eh_frame_hdr .gcc_except_table) }}
+  ASSERT(SIZEOF(.init_array) == 0, "Static constructors are not run by the loader")
+  ASSERT(SIZEOF(.fini_array) == 0, "Static destructors are not supported")
+}}
+'''
+IMAGE_SECTIONS = ('.text', '.rodata', '.data')
+
+
+def link_at(directory, tools, execute, name, objects, symbols_elf, address, room, keep_relocations=False):
+    """Link the body objects at `address`; the ELF's path."""
+    directory = Path(directory)
+    stem = f'{name}.{address:x}'
+    script = directory / f'{stem}.ld'
+    script.write_text(SCRIPT.format(address=address, room=room), encoding='utf-8')
+    elf = directory / f'{stem}{".q" if keep_relocations else ""}.elf'
+    execute([tools['ld'], *(['-q'] if keep_relocations else []), '-T', script, f'-Map={elf}.map',
+             '--just-symbols', symbols_elf, '-o', elf,
+             # An export the runtime defines itself under another name (sdk/abi/exports.json defined_by).
+             *(f'--defsym={name}={symbol}' for name, symbol in zip(EXPORT_NAMES, EXPORT_SYMBOLS) if name != symbol),
+             *(Path(o) for o in objects)])
+    return elf
+
+
+def image_of(elf, address):
+    """(image bytes, bss bytes, alignment, symbols) of a body linked at `address`."""
+    data = Path(elf).read_bytes()
+    sections, symbols = elf32(data)
+    end, stop = symbols['__loadable_image_end']['value'], symbols['__loadable_end']['value']
+    require(address <= end <= stop, 'Loadable image bounds out of order')
+    image = bytearray(end - address)
+    for section in IMAGE_SECTIONS:
+        s = sections.get(section)
+        if s and s['size']:
+            require(address <= s['address'] and s['address'] + s['size'] <= end, 'Loadable section outside its image')
+            image[s['address'] - address:s['address'] - address + s['size']] = s['data']
+    align = max([h[8] for _at, h in elf_sections(data) if h[2] & 2 and h[5]] + [4])
+    return bytes(image), stop - end, align, symbols
+
+
+def relocations(elf):
+    """(address, kind, value) of each relocation `ld -q` kept against the image's sections."""
+    data = Path(elf).read_bytes()
+    headers = [h for _at, h in elf_sections(data)]
+    names = data[headers[struct.unpack_from('<H', data, 50)[0]][4]:]
+    result = []
+    for h in headers:
+        if h[1] != 4 or not h[5]:
+            continue
+        target = headers[h[7]]
+        name = names[target[0]:names.index(b'\0', target[0])].decode('ascii')
+        if name not in IMAGE_SECTIONS:
+            continue
+        symtab = headers[h[6]]
+        require(h[9] == 12 and h[5] % 12 == 0 and symtab[1] == 2, 'Invalid loadable relocation table')
+        for pos in range(h[4], h[4] + h[5], 12):
+            offset, info, addend = struct.unpack_from('<IIi', data, pos)
+            value, = struct.unpack_from('<I', data, symtab[4] + (info >> 8) * 16 + 4)
+            result.append((offset, info & 255, (value + addend) & 0xffffffff))
+    return result
+
+
+def call_target(image, offset, at):
+    """Where the 32-bit CALL or JUMP.L at image[offset] (placed at `at`) goes, or None."""
+    first, low = struct.unpack_from('<HH', image, offset)
+    if first & 0xff00 not in (0xe200, 0xe300):
+        return None
+    field = (first & 0xff) << 16 | low
+    field -= 1 << 24 if field & 1 << 23 else 0
+    return (at + offset + 2 * field) & 0xffffffff
+
+
+def encode_call(image, offset, at, target):
+    """Rewrite the CALL/JUMP.L at image[offset] (placed at `at`) for `target`; False when it
+    is not one or `target` is beyond its reach (signed 24-bit half-words: -16 MiB to
+    +16 MiB - 2)."""
+    first = struct.unpack_from('<H', image, offset)[0]
+    distance = (target - (at + offset)) & 0xffffffff
+    distance -= 1 << 32 if distance & 1 << 31 else 0
+    if first & 0xff00 not in (0xe200, 0xe300) or distance & 1 or not -(1 << 24) <= distance < 1 << 24:
+        return False
+    field = (distance >> 1) & 0xffffff
+    struct.pack_into('<HH', image, offset, first & 0xff00 | field >> 16, field & 0xffff)
+    return True
+
+
+def section_headers(elf):
+    """{name: section header tuple} of an ELF file."""
+    data = Path(elf).read_bytes()
+    headers = [h for _at, h in elf_sections(data)]
+    names = data[headers[struct.unpack_from('<H', data, 50)[0]][4]:]
+    return {names[h[0]:names.index(b'\0', h[0])].decode('ascii'): h for h in headers}
+
+
+def request_blocks(elf):
+    """[(purpose, start, bytes, alignment)] of the request sections a part links, in order."""
+    headers = section_headers(elf)
+    return [(purpose, headers[name][3], headers[name][5], max(4, headers[name][8]))
+            for name, purpose in REQUEST_SECTIONS if name in headers and headers[name][5]]
+
+
+def link_part(directory, tools, execute, name, objects, symbols_elf, address, room, exports, entries):
+    """The audio part: its image with every fix-up site cleared, its fix-ups (offset, kind,
+    base, index, addend), imports (ordinals), request blocks (purpose, bytes, alignment) and
+    entry offsets; with the image and blocks as linked at `address`. `exports`: the base's
+    address of each export, by ordinal."""
+    first = link_at(directory, tools, execute, name, objects, symbols_elf, address, room, keep_relocations=True)
+    linked_elf = link_at(directory, tools, execute, name, objects, symbols_elf, address, room)
+    moved_elf = link_at(directory, tools, execute, name, objects, symbols_elf, address + DELTA, room)
+    linked, bss, align, symbols = image_of(linked_elf, address)
+    moved, bss2, align2, _ = image_of(moved_elf, address + DELTA)
+    blocks, blocks2 = request_blocks(linked_elf), request_blocks(moved_elf)
+    require(len(moved) == len(linked) and bss2 == bss and align2 == align and
+            [(p, s + DELTA, n, a) for p, s, n, a in blocks] == blocks2, f'{name}: layout depends on the address')
+    by_address = {value: ordinal for ordinal, value in enumerate(exports)}
+    stop = address + len(linked) + bss
+    image, covered, fixups, imports = bytearray(linked), set(), [], []
+    for site, kind, value in relocations(first):
+        call = kind in (R_CALL, R_JUMP)
+        offset = site - address - (2 if call else 0)  # a call's relocation names its second half-word
+        width = 2 if kind in (R_LOW, R_HIGH) else 4
+        if not 0 <= offset <= len(image) - width:
+            continue
+        changed = linked[offset:offset + width] != moved[offset:offset + width]
+        if kind not in (R_WORD, R_LOW, R_HIGH, R_CALL, R_JUMP):
+            require(not changed, f'{name}: relocation kind {kind} at {offset:#x} depends on the address')
+            continue
+        if call and address <= value < address + len(linked):
+            continue  # a branch within the part
+        block = next((k for k, (_p, start, size, _a) in enumerate(blocks) if start <= value <= start + size), None)
+        if address <= value <= stop:
+            base, index, addend = BASE_PART, 0, value - address
+        elif block is not None:
+            base, index, addend = BASE_REQUEST, block, value - blocks[block][1]
+        elif value in by_address:
+            if by_address[value] not in imports:
+                imports.append(by_address[value])
+            base, index, addend = BASE_IMPORT, imports.index(by_address[value]), 0
+        else:
+            raise ValueError(f'{name}: the address {value:#x} at {offset:#x} is outside the part, its requests '
+                             'and the export table')
+        require(not covered & set(range(offset, offset + width)), f'{name}: overlapping fix-ups at {offset:#x}')
+        covered.update(range(offset, offset + width))
+        if kind == R_WORD:
+            require(struct.unpack_from('<I', linked, offset)[0] == value, f'{name}: unexpected address word at {offset:#x}')
+            struct.pack_into('<I', image, offset, 0)
+            fixups.append((offset, WORD, base, index, addend))
+        elif kind in (R_LOW, R_HIGH):
+            half = struct.unpack_from('<H', linked, offset)[0]
+            require(half == (value & 0xffff if kind == R_LOW else value >> 16) and offset % 2 == 0,
+                    f'{name}: unexpected address half at {offset:#x}')
+            struct.pack_into('<H', image, offset, 0)
+            fixups.append((offset, LOW if kind == R_LOW else HIGH, base, index, addend))
+        else:
+            require(call_target(linked, offset, address) == value and offset % 2 == 0, f'{name}: unexpected call at {offset:#x}')
+            struct.pack_into('<HH', image, offset, struct.unpack_from('<H', linked, offset)[0] & 0xff00, 0)
+            fixups.append((offset, CALL, base, index, addend))
+    stray = [i for i in range(len(image)) if linked[i] != moved[i] and i not in covered]
+    require(not stray, f'{name}: {len(stray)} bytes depend on the address without a fix-up (first {stray[:1]})')
+    require(len(fixups) <= MAX_FIXUPS, f'{name}: too many fix-ups')
+    offsets = [symbols[e]['value'] - address for e in entries]
+    require(all(0 <= o < len(linked) and o % 2 == 0 for o in offsets), f'{name}: an entry outside its image')
+    return dict(image=bytes(image), linked=linked, address=address, bss=bss, align=max(align, LINE), symbols=symbols,
+                fixups=fixups,
+                imports=imports, requests=[(p, n, a) for p, _s, n, a in blocks], block_starts=[s for _p, s, _n, _a in blocks],
+                entries=offsets)
