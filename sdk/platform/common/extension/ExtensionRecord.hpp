@@ -25,6 +25,8 @@ struct ExtensionRecord {
     u32 editClaims;                        ///< Claims that let it edit notes, 0 for any it holds.
     const extensions::Hooks* hooks;        ///< Event callbacks, never null.
     const extensions::MotionHooks* motion; ///< Motion subscription, or null.
+    u32 sites; ///< Groups of the base's changes to stock's code its file switches on
+               ///< (tooling/extensions.py SITES).
 };
 } // namespace platform
 } // namespace opxy

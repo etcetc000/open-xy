@@ -21,6 +21,8 @@ def needs(m, part):
     purposes = {p for p, _n, _a in part['requests']}
     memory = [name for name, purpose in (('memory.voices', VOICES), ('memory.shared', SHARED)) if purpose in purposes]
     services = active_services(config(), service_users(Collection([], [m]) if m.kind == 'extension' else [m]))
+    if m.kind == 'extension' and m.capabilities:  # switched on by the loader, not linked with the file
+        services = services - set(m.capabilities) | {'extensions', 'site_switch'}
     return memory + [SERVICE + s for s in sorted(services)]
 
 

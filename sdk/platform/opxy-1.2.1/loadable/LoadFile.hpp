@@ -276,8 +276,16 @@ u32 placeMachine(Slot& s, unsigned char* f, u32 size, const unsigned char* const
     }
     const u32 at = o.audio.entries[0];
     if (s.pool == contract::Extensions) {
-        return contract::holdExtension(s.number, s.id, at, o.audio.at, o.audio.at + o.audio.image,
-                                       s.extension, o.need);
+        const u32 reason = contract::holdExtension(s.number, s.id, at, o.audio.at,
+                                                   o.audio.at + o.audio.image, s.extension, o.need);
+        if (reason || !s.extension->sites) {
+            return reason;
+        }
+        if (!contract::sitesReady(sites, sizeof sites / sizeof *sites, s.extension->sites)) {
+            return contract::kSiteDiffers;
+        }
+        switchSites();
+        return 0;
     }
     if (at % 4 || o.audio.at + o.audio.image - at < sizeof(opxy::platform::MachineRecord)) {
         return 13;

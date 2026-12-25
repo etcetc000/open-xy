@@ -180,6 +180,11 @@ def switch_capabilities():
     return tuple(name for name, c in document(ROOT / PROFILE)['capabilities'].items() if c.get('switch'))
 
 
+# The capabilities an extension's file can turn on, in bit order (ExtensionRecord::sites): each only replaces whole
+# instructions of stock's code, which the startup loader does on the device (tooling/loadable/loader_source.py site_table).
+SITES = ('aux_brain', 'long_samples')
+
+
 def active_capabilities(extension):
     """The capabilities an extension turns on: every one it declares (a build capability has no setting)."""
     return tuple(extension.capabilities)
@@ -613,8 +618,10 @@ def generate_extension(folder, extension):
     build's accessor for it; an omitted browser object resolves that one to kit_absent."""
     target = folder / ('extension_' + extension.id + '.cpp')
     from .hook_points import bindings
-    source = (extension.prototype or extension.root / 'extension.cpp').as_posix()
+    source = (extension.prototype or extension.root / 'extension.cpp').as_posix() if extension.linked else 'opxy/extension.hpp'
     extra = bindings(extension.id, extension.hooks, extend=not extension.prototype) if extension.hooks else ''
+    if not extension.linked:  # a settings extension's file: no callbacks, only what its record asks for
+        extra = 'namespace { constexpr opxy::extensions::Hooks subscribed_hooks; }\n'
     table = 'subscribed_hooks' if extra else 'opxy::extensions::' + extension.id + '::hooks'
     namespace = 'opxy::extensions::' + extension.id
     motion = ''
@@ -624,7 +631,8 @@ def generate_extension(folder, extension):
     prefix = 'sdk_extension_' + extension.id
     record = 'extern "C" const opxy::platform::ExtensionRecord '
     fields = ', '.join(['opxy::platform::extension_kind', f'"{extension.id}"', *('0x%xu' % m for m in record_masks(extension)),
-                        '&' + table, f'&{namespace}::motion_hooks' if extension.motion else 'nullptr'])
+                        '&' + table, f'&{namespace}::motion_hooks' if extension.motion else 'nullptr',
+                        '0x%xu' % sum(1 << i for i, name in enumerate(SITES) if name in extension.capabilities)])
     target.write_text('#include "' + source + '"\n#include "' +
                       (ROOT / 'sdk/platform/common/extension/ExtensionRecord.hpp').as_posix() + '"\n' + extra + motion +
                       f'{record}{prefix}_record __asm__("{prefix}_record");\n'

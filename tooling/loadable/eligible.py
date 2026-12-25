@@ -80,9 +80,11 @@ EXTENSION_REFUSED = {
 
 def disqualified_extension(e):
     """Why an extension cannot be loadable, or None. Its events and note edits are the base's extension runtime's;
-    a firmware capability is part of the base itself."""
-    if e.capabilities:
-        return 'firmware capabilities (capabilities), which are part of the base'
+    a firmware capability is part of the base itself, but for those the loader can switch on (extensions.SITES)."""
+    from ..extensions import SITES
+    built_in = [c for c in e.capabilities if c not in SITES]
+    if built_in:
+        return f'the {built_in[0]} capability (capabilities), which is part of the base'
     refused = [f'{text} ({field})' for field, text in EXTENSION_REFUSED.items() if getattr(e, field)]
     refused += [f'{action} (actions)' for action in ('checkpoint', 'monitor_input') if action in e.actions]
     if refused:

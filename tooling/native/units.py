@@ -554,8 +554,9 @@ UNIT_SERVICES.update(dict.fromkeys(('dsp_block', 'dsp_block_hooks', 'output_slac
 # A hardware-profiling build's late-block counter (LateBlocks.hpp): never a machine's or an extension's choice, so
 # no other build (a kit, the builder, sdk.py build --profiling off) links it or changes a byte for it.
 UNIT_SERVICES[LATE_BLOCKS] = LATE_BLOCKS
-# The aux_brain capability (docs/extensions.md#aux-brain): stock's Brain on the MIDI and CV aux tracks' notes.
-UNIT_SERVICES.update(dict.fromkeys(('aux_brain', 'aux_brain_hooks'), 'aux_brain'))
+# The aux_brain capability (docs/extensions.md#aux-brain): stock's Brain on the MIDI and CV aux tracks' notes. Also
+# in every build with the startup loader, which points stock's code at it for an extension's file that asks.
+UNIT_SERVICES.update(dict.fromkeys(('aux_brain', 'aux_brain_hooks'), 'site_switch'))
 # The device identity (SDK 1.30, DeviceIdentity.cpp): the GUI's read and send, the audio
 # processor's receive, and opxy_device_identity, linked only with a machine declaring it.
 UNIT_SERVICES.update(dict.fromkeys(('device_identity', 'device_identity_hooks'), 'device_identity'))

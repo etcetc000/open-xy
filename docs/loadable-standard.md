@@ -104,7 +104,9 @@ and each module's `counted` and `counted_gui` bytes: the audio memory and the pa
 declares (`memory.audio`, `memory.gui`). Modules load in slot order until the next would cross either budget; it and
 every later module are refused with reason 28 (`heap-budget`), and `over` names the heap (`audio` or `gui`).
 An extension whose claim or exclusive action an earlier one has is refused with
-reason 29, and `why` is `conflict:<id>` with that one's ID.
+reason 29, and `why` is `conflict:<id>` with that one's ID. One whose capability
+would change stock code that is not what the base expects is refused with reason
+30 (`stock-code-differs`).
 A module can load in RAM when L2 placement is unavailable. See the
 [loader reasons](loadable.md#display-and-track-control).
 
