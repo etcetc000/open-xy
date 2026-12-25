@@ -66,6 +66,13 @@ class AudioStack(unittest.TestCase):
                                       [SimpleNamespace(id='e', kind='extension', prefix='sdk_extension_e')])
         self.assertEqual(file(BASE + 0x40, 'NOP;'), {'e': 0x28})
         self.assertEqual(file(0, 'NOP;'), {})
+        # Or its master processor, at the end of two pointers: the registration's second word.
+        module = bytearray(0x100)
+        for at, value in ((36, BASE + 0x40), (0x44, BASE + 0x60), (0x64, BASE + 0x100), (0x6c, BASE + 0x102)):
+            module[at:at + 4] = value.to_bytes(4, 'little')
+        text = disassembly([('reset', ['RTS;']), ('process', ['LINK 0x30;', 'UNLINK;', 'RTS;'])])
+        self.assertEqual(audio_stack_bounds(text, module, BASE, {'sdk_extension_e_record': dict(value=BASE, size=44)},
+                                            [SimpleNamespace(id='e', kind='extension', prefix='sdk_extension_e')]), {'e': 0x38})
         with self.assertRaisesRegex(ValueError, 'Recursive'):
             file(BASE + 0x40, f'CALL 0x{BASE + 0x102:x} <process>;')
 

@@ -76,6 +76,18 @@ u32 needed(const ExtensionRecord& record, u32 action, u32 any) {
     const u32 named = 1u << action == action_edit_notes ? record.editClaims : registry->action_claims[action];
     return named ? named : any;
 }
+/// @brief Check a master processor: all the host calls is there, and its name fits stock's list.
+/// @param master The processor.
+/// @return Whether it can be chosen.
+bool valid(const master_processor::Registration& master) {
+    const master::Processor* const p = master.processor;
+    if (!master.id || !*master.id || !p || !p->label || !*p->label || !p->reset || !p->prepare || !p->process ||
+        master.parameterCount > parameter_slots || (master.parameterCount && !master.parameters) ||
+        !master.display || !master.display->frame || !master.display->reset ||
+        !master.display->parameterReset) return false;
+    for (u32 i = 0; i < 16; ++i) if (!p->label[i]) return true;
+    return false;
+}
 /// @brief Check one record against the registry, whatever the build or the file's package checked: its claims
 ///     and actions are known, and each action has the claimed key or the event it needs.
 /// @param record The extension's record.
@@ -85,7 +97,8 @@ bool valid(const ExtensionRecord& record) {
         (record.claims & ~bits(registry->claim_count)) || (record.actions & ~bits(registry->action_count)) ||
         (record.editClaims & ~record.claims) || (record.claims && !record.hooks->queued_control) ||
         (record.live && (!record.live->reset || !record.live->process ||
-                         !record.live->controls != !record.live->prepare))) return false;
+                         !record.live->controls != !record.live->prepare)) ||
+        (record.master && (!valid(*record.master) || !record.artwork))) return false;
     for (u32 a = 0; a < registry->action_count; ++a) {
         if (!(record.actions & (1u << a))) continue;
 #ifndef OPXY_PLAIN_EXTENSIONS
@@ -99,8 +112,8 @@ bool valid(const ExtensionRecord& record) {
     }
     return true;
 }
-/// @brief Find the extension that already has something a new one can't share: an ID, a claim, or the one
-///     input monitor, live input processor or checkpoint.
+/// @brief Find the extension that already has something a new one can't share: an ID, a claim, a master processor's
+///     name in projects, an artwork file, or the one input monitor, live input processor or checkpoint.
 /// @param record The new extension's record.
 /// @return The other's record, or null.
 const ExtensionRecord* conflict(const ExtensionRecord& record) {
@@ -109,6 +122,8 @@ const ExtensionRecord* conflict(const ExtensionRecord& record) {
         if (other && ((other->claims & record.claims) ||
                       (other->actions & record.actions & (action_monitor_input | action_checkpoint)) ||
                       (other->live && record.live) ||
+                      (other->master && record.master && same_text(other->master->id, record.master->id)) ||
+                      same_text(other->artwork, record.artwork) ||
                       same_text(other->id, record.id))) return other;
     }
     return nullptr;
@@ -506,5 +521,8 @@ void sdkExtensionsActivate(u32 row) {
 }
 void sdkExtensionsRelease(u32 row) {
     if (!rows[row].active) rows[row].record = nullptr;
+}
+const master_processor::Registration* sdkExtensionsMaster(u32 row) {
+    return ready() && row < extension_rows && rows[row].active ? rows[row].record->master : nullptr;
 }
 const ExtensionRecord* sdkExtensionsRunning() { return running; }

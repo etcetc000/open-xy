@@ -361,7 +361,7 @@ extern constexpr MotionHooks motion_hooks = {motion, nullptr};
             self.assertEqual(packing.needs(longer, {'requests': []}), ['service.extensions', 'service.site_switch'])
             source = extensions.generate_extension(Path(temporary), longer).read_text(encoding='utf-8')
         self.assertNotIn('extension.cpp', source)
-        self.assertIn('0x0u, 0x0u, 0x0u, &subscribed_hooks, nullptr, 0x2u, nullptr};', source)
+        self.assertIn('0x0u, 0x0u, 0x0u, &subscribed_hooks, nullptr, 0x2u, nullptr, nullptr, nullptr};', source)
         base = native.active_services(native.config(), native.service_users(native.Collection([], (), {native.LOADABLE_BASE: True})))
         self.assertIn('site_switch', base)
         self.assertFalse(base & {'aux_brain', 'long_samples'})  # their sites keep stock's bytes

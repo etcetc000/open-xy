@@ -135,7 +135,7 @@ const extensions::Hooks hooks_reverse = extensions::Hooks().with_input_activity(
 u32 claim_keys[] = {0}, action_claims[] = {0};
 const __UINT64_TYPE__ claim_chords[] = {{}};
 const ExtensionRegistry tables = {claim_keys, 0, action_claims, 0, claim_chords};
-ExtensionRecord collection[] = {{extension_kind, "usbtest", 0, 0, 0, &hooks, nullptr, 0, nullptr}};
+ExtensionRecord collection[] = {{extension_kind, "usbtest", 0, 0, 0, &hooks, nullptr, 0, nullptr, nullptr, nullptr}};
 const ExtensionRecord* const listed[] = {&collection[0]};
 }
 

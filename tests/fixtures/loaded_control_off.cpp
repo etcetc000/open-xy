@@ -35,7 +35,7 @@ namespace contract { const u32 kConflict = 29; }
 const u32 kSlots = 2, kControlBytes = 52;
 #define OPXY_LOAD_EACH(f) {&f<0>, &f<1>}
 struct Extension { u32 sites; };
-struct Slot { u32 number, page, reason, l2; const char* id; void* machine; u32 taken, l2Entry; const opxy::platform::MachineRecord* made; void* own; const Extension* extension; const char* need; bool running; };
+struct Slot { u32 number, page, reason, l2; const char* id; void* machine; u32 taken, l2Entry; const opxy::platform::MachineRecord* made; void* own; const Extension* extension; const char* need; bool running; u32 counted, countedGui; };
 struct Gui { Address entries[8]; };
 struct Placed { u32 display; Gui gui; Address controlState; u32 controlBytes; };
 struct Display { const void* record; };
@@ -98,6 +98,8 @@ void sdkExtensionsActivate(u32) {}
 void sdkExtensionsRelease(u32) {}
 void noteExtensions() {}
 void sdk_input_monitor_startup() {}
+void sdk_master_loaded() {}
+void heapHold(u32) {}
 void switchSites() {}
 bool showMachine(u32) { return true; }
 u32 heapUsed() { return 0; }

@@ -405,7 +405,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'input_monitor_audio', 'input_monitor_hooks', 'input_monitor_ui', 'aux_menu', 'aux_menu_hooks',
              'track_control_hooks', 'track_control_project',
              'synth_pages', 'aux_tracks', 'aux_hooks', 'presets',
-             'master_filter_state', 'master_filter_collection', 'master_filter_stock', 'master_filter_hooks', 'master_filter_panel',
+             'master_filter_state', 'master_filter_stock', 'master_filter_hooks', 'master_filter_panel',
              'players', 'player_hooks', 'keyboard_octaves', 'sample_overview', 'sample_overview_stock',
              'drum_machines', 'drum_values_stock', 'drum_synthesis_stock', 'drum_trigger', 'drum_hooks',
              'mixer', 'mixer_hooks', 'drum_send', 'drum_send_hooks', 'track_call', 'track_stage', 'drum_locks',
@@ -630,8 +630,6 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
                 extra = stage.paths(next(item for item in stage.items if item.name == chosen))
             return ('cxx', str(extensions.generate_extension(folder, extension)), includes() + [str(extension.root), *extra],
                     () if input_features else ('-DOPXY_PLAIN_EXTENSIONS',))
-        if step == 'master_filter_collection':
-            return cxx(extensions.generate_master_collection(folder, extensions_of(machines)))
         if step == 'extension_runtime':
             return extension_cxx('sdk/platform/common/extension/ExtensionRuntime.cpp')
         if step == 'extension_stock':

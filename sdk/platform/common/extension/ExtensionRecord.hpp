@@ -7,6 +7,7 @@
 #pragma once
 #include <opxy/extension.hpp>
 #include <opxy/live_input.hpp>
+#include <opxy/master_processor.hpp>
 
 namespace opxy {
 namespace platform {
@@ -25,6 +26,32 @@ struct LiveInput {
     void (*process)(i32*);              ///< One block of interleaved stereo, in place.
 };
 
+namespace master_processor {
+/// Binding between a saved word and the encoder that edits it.
+struct Parameter {
+    const char* id;    ///< Stable identifier used to match saved settings.
+    const char* label; ///< Text shown on the active page.
+    i32 initial;       ///< Normalized value loaded before editing.
+    u32 position,      ///< Physical encoder position assigned to the parameter.
+        steps;         ///< Number of selectable positions, or 0 for a continuous one.
+};
+/// The processor's page, on the GUI.
+struct Display {
+    /// Paint one frame: the elapsed time, the values in slot order and the slot each knob shows.
+    void (*frame)(i32, const i32*, const u8*);
+    void (*reset)();             ///< Clear animation history on activation.
+    void (*parameterReset)(u32); ///< Indicate the slot returned to its default.
+};
+/// A master processor, chosen in place of stock's master EQ.
+struct Registration {
+    const char* id;                     ///< What projects save it under (state_id).
+    const master::Processor* processor; ///< Its audio.
+    const Parameter* parameters;        ///< In slot order.
+    u32 parameterCount;                 ///< At most parameter_slots.
+    const Display* display;             ///< Its page.
+};
+} // namespace master_processor
+
 /// One extension's subscriptions and permissions. Claims and actions are bits in
 /// profiles/extensions.json registry order; a null pointer is a part the extension lacks.
 struct ExtensionRecord {
@@ -38,6 +65,8 @@ struct ExtensionRecord {
     u32 sites;             ///< Groups of the base's changes to stock's code its file switches on
                            ///< (tooling/extensions.py SITES).
     const LiveInput* live; ///< Live input processor, or null.
+    const master_processor::Registration* master; ///< Master processor, or null.
+    const char* artwork; ///< File name of its page's artwork in content/display, or null.
 };
 } // namespace platform
 } // namespace opxy
@@ -62,6 +91,11 @@ void sdkExtensionsActivate(opxy::u32 row) __asm__("sdk_extensions_activate");
 /// @brief Give a held row back, with its claims.
 /// @param row The row.
 void sdkExtensionsRelease(opxy::u32 row) __asm__("sdk_extensions_release");
+/// @brief Find an active extension's master processor.
+/// @param row Its row, the same on both processors.
+/// @return The processor, or null for a row without one or not active.
+const opxy::platform::master_processor::Registration*
+sdkExtensionsMaster(opxy::u32 row) __asm__("sdk_extensions_master");
 /// @brief Name the extension whose callback runs, which a crash in stock's code is then put down
 /// to.
 /// @return Its record, or null between callbacks.

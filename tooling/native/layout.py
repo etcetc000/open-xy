@@ -234,7 +234,8 @@ def audio_slots(m):
 
 # An extension's callbacks that run on the audio processor, by where its record has them (ExtensionRecord.hpp): the
 # pointers to follow from the record, then the callbacks' offsets in what the last one points at.
-EXTENSION_AUDIO = (((32,), (4, 8, 12)),)  # live: LiveInput's reset, prepare and process
+EXTENSION_AUDIO = (((32,), (4, 8, 12)),  # live: LiveInput's reset, prepare and process
+                   ((36, 4), (4, 8, 12)))  # master: its Processor's reset, prepare and process
 
 
 def audio_entries(m, symbols, word):

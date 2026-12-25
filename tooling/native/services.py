@@ -93,7 +93,7 @@ def service_users(machines):
             ['deviceIdentity' for m in machines if declares_device_identity(m.definition) or
              m.definition['resources'].get('deviceSeed')] +
             [rom_float.KEY for m in rom_float.users(machines)] +
-            (['master_filter'] if any(e.master_processor is not None for e in extensions_of(machines)) else []) +
+            (['master_filter'] if any(e.master_processor is not None for e in inputs) else []) +
             (['drumline_page'] if any(e.drumline_page is not None for e in extensions_of(machines)) else []) +
             (['sampleStudio'] if studio else []) +
             [c for e in extensions_of(machines) for c in extensions.active_capabilities(e)] +
@@ -149,9 +149,9 @@ def stock_imports(name, step, symbols, extensions=()):
         platform = name.startswith('sdk/') and step in SDK_UNITS
         adapter = step in ('voice', 'display', 'screen', 'registration', 'control', 'fx_object',
                            'sample_voice', 'player_object')
-        # generate_processor_panel compiles the SDK display adapter into the extension's object.
-        panel = any(e.master_processor is not None and step == 'extension:' + e.id and
-                    name == f'sdk/extension_{e.id}.o' for e in extensions)
+        # generate_processor_panel compiles the SDK display adapter into the extension's object, a build's or a file's.
+        panel = any(e.master_processor is not None and (step, name) in (
+            ('extension:' + e.id, f'sdk/extension_{e.id}.o'), ('extension', f'{e.id}/extension.o')) for e in extensions)
         require(platform or adapter or panel, f'{name}: stock symbols are private to platform code and generated adapters')
         for symbol in sorted(imports):
             require(0x84000000 <= int(symbol[6:], 16) < 0x90000000, f'{name}: {symbol} outside stock SDRAM')
@@ -239,6 +239,8 @@ def service_fallbacks(services, shared=False):
         # Players.cpp's GUI frame calls the players' device-wide state (PlayerGlobal.cpp);
         # kit_absent, which does nothing, in a build without a player declaring globalState.
         fallbacks['player_global'] = {'sdk_player_global_frame': 'kit_absent'}
+    # Every build: project companions ask for the current master processor (MasterFilterState.cpp), an extension's.
+    fallbacks['extensions'] = {'sdk_extensions_master': 'kit_absent'}
     # Every build: startup.cpp calls them whether or not a machine declares projectState (startup.PLAYER_CALLS).
     fallbacks['player_project'] = dict(PLAYER_PROJECT_FALLBACKS)
     # Every build: the preset scan (Presets.cpp) and the aux track browser (AuxTracks.cpp) ask the machine loader for
@@ -281,7 +283,7 @@ def service_fallbacks(services, shared=False):
         # A build without the players' service has no player to register a page for or to activate.
         fallbacks['players'] = dict.fromkeys(LOADER_PLAYER_CALLS, 'kit_absent')
         fallbacks['player_lifecycle'] = dict.fromkeys(LOADER_LIFECYCLE_CALLS, 'kit_absent')
-        fallbacks['extensions'] = dict.fromkeys(LOADER_EXTENSION_CALLS, 'kit_absent')
+        fallbacks['extensions'].update(dict.fromkeys(LOADER_EXTENSION_CALLS, 'kit_absent'))
         fallbacks['full_memory'] = dict.fromkeys(('sdk_pool_state', 'sdk_pool_h_malloc'), 'kit_absent')
         fallbacks.setdefault('telemetry', {})['sdk_telemetry_audio_service'] = 'kit_absent'
         fallbacks.setdefault(l2_loader.SERVICE, {}).update(
@@ -307,10 +309,9 @@ MASTER_STUDIO_BUS = ('sdk_studio_master', 'sdk_studio_receive')
 
 
 def absent_extension_symbols(e):
-    """The accessors an unselected extension's object defines, each resolving to
-    kit_absent (null), as builder/core.mjs linkKit resolves them."""
-    suffixes = ('entry',) + (('processor', 'panel') if e.master_processor is not None else ())
-    return {f'sdk_extension_{e.id}_{suffix}': 'kit_absent' for suffix in suffixes}
+    """The accessor an unselected extension's object defines, which resolves to
+    kit_absent (null), as builder/core.mjs linkKit resolves it."""
+    return {f'sdk_extension_{e.id}_entry': 'kit_absent'}
 
 
 def absent_numbers(absent):

@@ -238,7 +238,7 @@ class MasterFilter(unittest.TestCase):
                 extensions.extension_at(folder.declare(master_filter={'artwork':'../panel.svg'}))
 
     @unittest.skipUnless(services.HOST_CXX, 'No working host C++ compiler')
-    def test_registered_processors_have_independent_bindings_and_can_be_omitted(self):
+    def test_registered_processors_have_independent_bindings_and_numbers_with_gaps(self):
         import json
         from tooling import extensions
         from test_extensions import Folder
@@ -279,26 +279,26 @@ class MasterFilter(unittest.TestCase):
                     '-I'+str(folder),'-I'+str(ROOT/'sdk/include'),*platform_files.FLAGS,'-I'+str(fixture.root),'-c',str(source),'-o',str(obj)],
                     capture_output=True,text=True,timeout=120)
                 self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-            registry=extensions.generate_master_collection(folder,extensions.check_collection(entries))
-            for omitted in (False,True):
-                main=folder/'main.cpp'
-                main.write_text('#include "MasterProcessor.hpp"\n#include <cstring>\nusing namespace opxy::platform::master_processor;\n'+
-                    ('extern "C" const opxy::master::Processor* first_processor() __asm__("sdk_extension_first_processor");\n'
-                     'extern "C" const Display* first_panel() __asm__("sdk_extension_first_panel");\n'
-                     'extern "C" const opxy::master::Processor* first_processor(){return nullptr;}\n'
-                     'extern "C" const Display* first_panel(){return nullptr;}\n' if omitted else '')+
-                    'int main(){if(processor_count()!='+('1' if omitted else '2')+')return 1;\n'
-                    'if(std::strcmp(registration(1).id,"'+('second' if omitted else 'first')+'"))return 2;\n'
-                    'if(!registration(1).display || registration(0).processor)return 3;\n'+
-                    ('' if omitted else 'if(registration(1).display==registration(2).display)return 4;\n')+'return 0;}\n')
-                binary=folder/('registry.exe' if os.name=='nt' else 'registry')
-                result=subprocess.run([services.HOST_CXX,PORTABLE_STD,'-O2','-Wall','-Werror',
-                    '-I'+str(ROOT/'sdk/include'),*platform_files.FLAGS,str(main),str(registry),
-                    str(PLATFORM/'extension/MasterFilterState.cpp'),*(str(o) for o in objects[int(omitted):]),'-o',str(binary)],
-                    capture_output=True,text=True,timeout=120)
-                self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-                result=subprocess.run([str(binary)],capture_output=True,text=True,timeout=30)
-                self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+            main=folder/'main.cpp'
+            main.write_text('#include "MasterProcessor.hpp"\n#include <cstring>\nusing namespace opxy::platform;\n'
+                'using namespace opxy::platform::master_processor;\n'
+                'extern "C" const ExtensionRecord* first() __asm__("sdk_extension_first_entry");\n'
+                'extern "C" const ExtensionRecord* second() __asm__("sdk_extension_second_entry");\n'
+                'const Registration* sdkExtensionsMaster(opxy::u32 row){return row==1 ? first()->master : row==4 ? second()->master : nullptr;}\n'
+                'int main(){const Registration* a=registration(2);const Registration* b=registration(5);\n'
+                'if(!a || !b || registration(0) || registration(1) || registration(3) || registration(17) || first_processor()!=2)return 1;\n'
+                'if(std::strcmp(a->id,"first") || std::strcmp(b->id,"second"))return 2;\n'
+                'if(std::strcmp(a->processor->label,"first") || a->display==b->display || !a->display->frame)return 3;\n'
+                'if(std::strcmp(first()->artwork,"first.svg") || std::strcmp(second()->artwork,"second.svg"))return 4;\n'
+                'return a->parameterCount!=1;}\n')
+            binary=folder/('registry.exe' if os.name=='nt' else 'registry')
+            result=subprocess.run([services.HOST_CXX,PORTABLE_STD,'-O2','-Wall','-Werror',
+                '-I'+str(ROOT/'sdk/include'),*platform_files.FLAGS,str(main),
+                str(PLATFORM/'extension/MasterFilterState.cpp'),*map(str,objects),'-o',str(binary)],
+                capture_output=True,text=True,timeout=120)
+            self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+            result=subprocess.run([str(binary)],capture_output=True,text=True,timeout=30)
+            self.assertEqual(result.returncode,0,result.stdout+result.stderr)
 
     def test_state_identity_survives_an_extension_rename(self):
         from tooling import extensions
@@ -307,9 +307,8 @@ class MasterFilter(unittest.TestCase):
             (folder.root/'panel.svg').write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 222"><path id="renamed_filter_node_0" d="M 0 0 L 1 1" fill="none" stroke="#000000" stroke-width="1"/><path id="renamed_filter_palette_0" d="M 0 0 L 1 0 L 1 1 Z" fill="#000000" stroke="#000000" stroke-width="1"/></svg>')
             e=extensions.extension_at(folder.declare(id='renamed_filter',
                 master_filter={'artwork':'panel.svg','state_id':'original_filter'}))
-            source=extensions.generate_master_collection(folder.root,[e]).read_text()
-            self.assertIn('sdk_extension_renamed_filter_processor',source)
-            self.assertIn('return {"original_filter",p,parameters,1,',source)
+            source=extensions.generate_processor_panel(folder.root/'panel',e).read_text()
+            self.assertIn('"original_filter", &opxy::extensions::renamed_filter::filter, master_parameters',source)
             for invalid in ('eq','bad-id','',True):
                 with self.subTest(state_id=invalid), self.assertRaises(ValueError):
                     extensions.extension_at(folder.declare(master_filter={'artwork':'panel.svg','state_id':invalid}))
