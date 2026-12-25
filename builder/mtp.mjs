@@ -220,6 +220,21 @@ export class Device {
     siblings.set(name, {handle: params[2], size: bytes.length, folder: false});
     return true;
   }
+  // Deletes one file. False when there is none.
+  async remove(path) {
+    const names = segments(path), name = names.pop();
+    let parent = ROOT;
+    for (const folder of names) {
+      const entry = (await this.#children(parent)).get(folder);
+      if (!entry?.folder) return false;
+      parent = entry.handle;
+    }
+    const siblings = await this.#children(parent), existing = siblings.get(name);
+    if (!existing || existing.folder) return false;
+    this.#expect(await this.#run(DELETE_OBJECT, [existing.handle, 0]), 'delete ' + path);
+    siblings.delete(name);
+    return true;
+  }
   // Safe to call at any time. A pending transfer is cancelled with the MTP class
   // Cancel Request so the device isn't left waiting for the rest of a file;
   // after any failure the session is abandoned rather than closed normally.

@@ -3975,41 +3975,53 @@ export async function transferBuild(device, {files, loadableIds = null, packaged
       onNote(`${replaced ? 'Replaced' : 'Added'} ${path} · ${bytes.length} bytes · verified`, 'done');
       return true;
     };
-    // MTP has no rename: a replacement deletes the file first. Its contents are kept beside it until the next one, so
-    // an unplugged cable loses nothing: a file missing here is read from its copy.
+    // MTP has no rename: a replacement deletes the file first. Its contents are kept beside it until the new file is
+    // verified, so a copy here is what an interrupted send left: the next send reads it for a file missing or cut short.
     const replace = async (path, before, after) => {
       if (before && !equal(before, await readContract(previousOf(path)) ?? new Uint8Array()) &&
         (!isCurrent() || !await put(previousOf(path), before))) return false;
       return isCurrent() && put(path, after);
     };
-    const current = async path => await readContract(path) ?? await readContract(previousOf(path));
+    // A file and what to go on from: itself, or its copy (`restored`) when it is missing or unreadable.
+    const usable = parsed => parsed.how === 'ok' || parsed.how === 'too-new';
+    const current = async (path, parse) => {
+      const stored = await readContract(path);
+      if (usable(parse(stored))) return {stored, before: stored, restored: false};
+      const copy = await readContract(previousOf(path));
+      return usable(parse(copy)) ? {stored, before: copy, restored: true} : {stored, before: stored, restored: false};
+    };
+    // The file is whole on the device: its copy goes. One that stays is only read if the file is lost again.
+    const settle = async path => { if (isCurrent() && typeof device.remove === 'function') await device.remove(previousOf(path)).catch(() => {}); };
     if (!isCurrent()) return null;
     const statePath = 'open-xy/state.json', seeds = packagedNumbers(numbers, loadableIds ?? [], numberRules);
-    if (Object.keys(seeds).length) {
-      const existing = await current(statePath);
-      // A damaged state set aside holds off new numbers until it is repaired (docs/loadable-standard.md).
-      const waiting = existing === null && await readContract('open-xy/state.damaged.json') !== null;
-      if (!isCurrent()) return null;
-      const seeded = waiting ? null : seedState(existing, seeds);
+    const state = await current(statePath, parseState);
+    // A damaged state set aside holds off new numbers, and its copy, until it is repaired (docs/loadable-standard.md).
+    const waiting = state.stored === null && await readContract('open-xy/state.damaged.json') !== null;
+    if (!isCurrent()) return null;
+    if (!waiting) {
+      const seeded = (Object.keys(seeds).length ? seedState(state.before, seeds) : null) ?? (state.restored ? state.before : null);
       if (seeded) {
-        if (!await replace(statePath, existing, seeded)) return null;
+        if (!await replace(statePath, state.before, seeded)) return null;
         written.push(statePath);
       }
+      if (seeded || usable(parseState(state.stored))) await settle(statePath);
     }
-    const settingsPath = 'open-xy/settings.json', stored = await readContract(settingsPath);
-    if (!isCurrent()) return null;
-    const existingSettings = stored ?? await readContract(previousOf(settingsPath));
+    const settingsPath = 'open-xy/settings.json', {stored, before: existingSettings, restored} = await current(settingsPath, parseSettings);
     if (!isCurrent()) return null;
     const merged = mergeSettings(existingSettings, loadableIds ?? [], {packaged: packagedIds});
     if (merged === null) {
+      if (restored && !await put(settingsPath, existingSettings)) return null;
+      await settle(settingsPath);
       settingsKept = 'too-new';
       onNote('Kept the device’s open-xy/settings.json: a newer Open-XY wrote it, so your synth choices were not saved.', 'error');
     } else if (stored && equal(merged, stored)) {
       settingsKept = 'unchanged';
+      await settle(settingsPath);
       unchanged.push(settingsPath);
       onNote('Unchanged open-xy/settings.json · verified', 'done');
     } else {
-      if (!await replace(settingsPath, parseSettings(stored).how === 'ok' ? stored : null, merged)) return null;
+      if (!await replace(settingsPath, usable(parseSettings(existingSettings)) ? existingSettings : null, merged)) return null;
+      await settle(settingsPath);
       settingsWritten = true;
       written.push(settingsPath);
     }

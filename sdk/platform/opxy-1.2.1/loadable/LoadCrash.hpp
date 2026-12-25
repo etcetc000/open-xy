@@ -254,6 +254,25 @@ void endCrashRow()
     }
     heapGive(text);
 }
+/// Read the saved numbers and skips: state.json, or, when it is missing with no damaged one set
+/// aside, the copy a manager keeps while it replaces the file (an interrupted copy, then a start).
+/// @param o Receives them.
+/// @param text Room for the file, contract::kJsonBytes.
+/// @param tokens Room for its tokens.
+/// @return True when they come from the copy, so state.json is still to be written.
+bool readSaved(contract::Start& o, unsigned char* text, contract::Token* tokens)
+{
+    contract::readState(o, text, readWhole(kState, text, contract::kJsonBytes), tokens);
+    if (o.state != contract::Missing || fileExists(kStateDamaged)) {
+        return false;
+    }
+    contract::readState(o, text, readWhole(kStatePrevious, text, contract::kJsonBytes), tokens);
+    if (o.state == contract::Ok) {
+        return true;
+    }
+    contract::readState(o, text, ~0u, tokens); // no usable copy: as without one
+    return false;
+}
 /// The audio role keeps a skip the GUI role reports (decide): state.json read again and rewritten.
 /// @param id The mod's ID.
 /// @param crc Its package's CRC-32.
@@ -267,8 +286,7 @@ void persistSkip(const char* id, u32 crc)
     }
     contract::Start& o = *reinterpret_cast<contract::Start*>(scratch);
     unsigned char* const text = scratch + sizeof(contract::Start);
-    contract::readState(o, text, readWhole(kState, text, contract::kJsonBytes),
-                        reinterpret_cast<contract::Token*>(text + room));
+    readSaved(o, text, reinterpret_cast<contract::Token*>(text + room));
     if (o.state == contract::Ok || (o.state == contract::Missing && !fileExists(kStateDamaged))) {
         addSkip(o, id, crc);
         const u32 bytes = contract::writeState(o, reinterpret_cast<char*>(text), room);
