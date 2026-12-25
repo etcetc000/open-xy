@@ -164,7 +164,7 @@ levels](display.md#output-levels) read entries 0..2 of stock's GUI level table
 (`080376e4`, read only: output left, output right, the selected input); its encoder
 activity reads stock's per-frame encoder flags (`8d51f1be`, read only), and the
 last control touched is recorded in the existing encoder press and turn hooks,
-compiled in only when a machine includes `opxy/ui/ControlInteraction.hpp`, reading
+compiled in only when a machine includes `opxy/ui/ControlInteraction.hpp` or the build is a loader base, reading
 the edited value through stock's displayed-value getter (`8d5ac9dc`).
 Everything else must reconstruct byte for byte. Protected ranges in
 [`pipeline.py`](../tooling/pipeline.py) admit only hooks into the module and
