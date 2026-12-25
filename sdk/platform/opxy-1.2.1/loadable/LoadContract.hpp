@@ -1063,6 +1063,9 @@ void assign(Start& o, const Pool* pools, const Kind* (*kindOf)(const char* id, v
             void* context)
 {
     o.given = o.moved = 0;
+    for (u32 k = 0; k < o.heldCount; ++k) { // also when none is renumbered: a slot's rows go by it
+        o.held[k].kind = kindOf(o.held[k].id, context);
+    }
     if (o.salvaged) { // a number the base has now is no mod's, and none is given
         u32 kept = 0;
         for (u32 k = 0; k < o.heldCount; ++k) {
@@ -1089,7 +1092,6 @@ void assign(Start& o, const Pool* pools, const Kind* (*kindOf)(const char* id, v
     for (u32 k = 0; k < o.heldCount; ++k) {
         Held& h = o.held[k];
         bool changed = false;
-        h.kind = kindOf(h.id, context);
         const u32 pool = h.kind ? h.kind->pool : h.pool;
         if (pool != h.pool || bit(pools[pool].taken, h.number)) {
             const u32 n = firstFree(h.id, pools, pool, o);

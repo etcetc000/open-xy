@@ -1124,7 +1124,7 @@ int main(int argc, char** argv) {
     const u32 count = plan(start, slots, 144, packageCrc, nullptr);
     for (u32 i = 0; i < count; ++i) {
         const Planned& slot = slots[i];
-        std::printf("slot %s %u %u %u\n", slot.id, slot.number, slot.page, slot.outcome);
+        std::printf("slot %s %u %u %u %s\n", slot.id, slot.number, slot.page, slot.outcome, slot.kind ? slot.kind->name : "none");
     }
     if (start.state == FileOk || (start.state == FileMissing && start.given)) {
         const u32 n = writeState(start, reinterpret_cast<char*>(text), sizeof text);
@@ -1248,7 +1248,8 @@ class RuntimeContractTests(unittest.TestCase):
                     lines = [f'{settings_how} {next_how} {int(no_mods)} {state_how}']
                     lines += [f'enabled {id}' for id in ids] + ['salvaged'] * damaged + [f'given {len(assigned)}']
                     lines += [f'moved {id}' for id in moved]
-                    lines += [f'slot {id} {number} {page} {outcomes[outcome]}' for id, number, page, outcome in slots]
+                    lines += [f'slot {id} {number} {page} {outcomes[outcome]} {id[:2] if id in kinds else "none"}'
+                              for id, number, page, outcome in slots]
                     expected = '\n'.join(lines) + '\n'
                     if state_how == C.OK or (state_how == C.MISSING and assigned):
                         expected += C.write_state(numbers, skipped).decode('utf-8')
