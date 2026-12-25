@@ -191,8 +191,8 @@ struct Slot {
     u32 artwork; // of countedGui, what stock keeps of its page's artwork
     // Its content, served from CONT (contentScan): scanned once; its presets/<id>/ files, whether
     // it has aux_presets/, its catalog entry's default parameters (listed:
-    // presets/<id>/default.json read); its page's artwork (placeFile): file offset, bytes and
-    // CRC-32.
+    // presets/<id>/default.json read, or for a kind without presets the manifest's default_params);
+    // its page's artwork (placeFile): file offset, bytes and CRC-32.
     /// @var Slot::scanned
     /// Its manifest has been read, or there was none to read.
     /// @var Slot::presets

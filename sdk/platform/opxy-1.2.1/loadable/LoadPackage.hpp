@@ -116,8 +116,14 @@ void contentScan(u32 k)
             }
         }
     }
+    // Only an engine has presets: any other kind's manifest gives its name and defaults.
+    const bool fromManifest = s.pool != contract::PoolEngines;
+    unsigned char head[kHead];
+    if (fromManifest && fileReadAt(file, 0, head, kHead)) {
+        at = get32(head + 20), bytes = get32(head + 24);
+    }
     unsigned char* const text =
-        bytes && bytes <= kPresetLimit
+        bytes && bytes <= (fromManifest ? kManifestLimit : kPresetLimit)
             ? static_cast<unsigned char*>(
                   heapTake(alignUp(bytes, 4) + contract::kTokens * sizeof(contract::Token)))
             : nullptr;
@@ -126,7 +132,7 @@ void contentScan(u32 k)
         contract::parse(j, text, bytes,
                         reinterpret_cast<contract::Token*>(text + alignUp(bytes, 4))) &&
         j.tokens[0].type == contract::TokenObject) {
-        const u32 t = contract::member(j, 0, "type");
+        const u32 t = contract::member(j, 0, fromManifest ? "name" : "type");
         const contract::Token& name = j.tokens[t];
         bool plain = t && name.type == contract::TokenString && name.end > name.start &&
                      name.end - name.start < 16;
@@ -138,8 +144,10 @@ void contentScan(u32 k)
                 s.name[i] = i < name.end - name.start ? static_cast<char>(text[name.start + i]) : 0;
             }
             s.listed = 1;
-            const u32 engine = contract::member(j, 0, "engine");
-            const u32 params = engine ? contract::member(j, engine, "params") : 0;
+            const u32 engine = fromManifest ? 0 : contract::member(j, 0, "engine");
+            const u32 params = fromManifest ? contract::member(j, 0, "default_params")
+                               : engine     ? contract::member(j, engine, "params")
+                                            : 0;
             u32 v[8];
             u32 n = 0;
             if (params && j.tokens[params].type == contract::TokenArray) {

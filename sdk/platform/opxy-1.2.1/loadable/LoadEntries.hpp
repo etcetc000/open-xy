@@ -9,7 +9,6 @@
 #include "../runtime/Barrier.hpp"
 #include "LoadActivate.hpp"
 #include "LoadBytes.hpp"
-#include "LoadCatalog.hpp"
 #include "LoadContract.hpp"
 #include "LoadFile.hpp"
 #include "LoadFollow.hpp"
@@ -203,62 +202,6 @@ const void* sdkLoaderSvg(const char* path)
     }
     const void* const document = parseSvg(art_slot);
     return document ? document : stock<const void*(const char*)>(OPXY_STOCK(8d5f2400))(path);
-}
-/// db2's read of content/op1_factory.json (8d4e06e4, read_json 8c042490): see catalogSplice.
-// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
-u32 sdkLoaderFactoryJson(const char* path, void* out)
-{
-    char* text = nullptr;
-    u32 n = 0;
-    u32 listed = 0;
-    if (contentSlots()) {
-        for (u32 k = 0; k < slot_count; ++k) {
-            contentScan(k), listed += slots[k].listed;
-        }
-        text = listed ? static_cast<char*>(heapTake(listed * 112)) : nullptr;
-    }
-    for (u32 k = 0; text && k < slot_count; ++k) {
-        const Slot& s = slots[k];
-        if (!s.listed) {
-            continue;
-        }
-        for (const char* c = ",{\"type\":\""; *c;) {
-            text[n++] = *c++;
-        }
-        for (u32 i = 0; i < 16 && s.name[i]; ++i) {
-            text[n++] = s.name[i];
-        }
-        for (const char* c = "\",\"default_params\":["; *c;) {
-            text[n++] = *c++;
-        }
-        for (u32 i = 0; i < 8; ++i) {
-            char digits[8];
-            u32 d = 0;
-            u32 v = s.params[i];
-            do {
-                digits[d++] = static_cast<char>('0' + v % 10), v /= 10;
-            } while (v);
-            while (d) {
-                text[n++] = digits[--d];
-            }
-            text[n++] = i < 7 ? ',' : ']';
-        }
-        text[n++] = '}';
-    }
-    catalog_text = text;
-    catalog_bytes = n;
-    catalog_file = nullptr;
-    catalog_spliced = false;
-    catalog_on = n != 0;
-    const u32 result = stock<u32(const char*, void*)>(OPXY_STOCK(8c042490))(path, out);
-    catalog_on = false;
-    if (text) {
-        heapGive(text);
-    }
-    emit(put(put(put(0, "catalog entries=", listed), " bytes=", n), catalog_spliced ? " spliced"
-                                                                    : n             ? " not spliced"
-                                                                                    : ""));
-    return result;
 }
 
 /// A project deserialized into the inactive buffer (GUI): which slots it uses, after its

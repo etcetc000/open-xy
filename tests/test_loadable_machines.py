@@ -1,4 +1,5 @@
-"""Packages of any kind but a synth (tooling/loadable/, loadable.cpp.in): the numbers the device gives a part."""
+"""Packages of any kind but a synth (tooling/loadable/, loadable.cpp.in): the numbers the device
+gives a part and the entries stock's lists get."""
 import struct
 import subprocess
 import tempfile
@@ -96,6 +97,19 @@ int main() {
 '''
 
 
+SPLICE_HARNESS = r'''#include <cstdio>
+#include <cstring>
+typedef unsigned int u32;
+#include "section.cpp"
+int main(int, char** argv) {
+    char to[256] = {};
+    std::strcpy(to, argv[1]);
+    const bool found = spliceList(to, static_cast<u32>(std::strlen(to)), argv[2], argv[3], static_cast<u32>(std::strlen(argv[3])));
+    std::printf("%d %s", found, to);
+}
+'''
+
+
 @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
 class RuntimeMachines(unittest.TestCase):
     """The device's own code, cut from its files (loadable_source.py) and run on the host."""
@@ -121,6 +135,14 @@ class RuntimeMachines(unittest.TestCase):
             value += 0x10002
             self.assertEqual((reason, int(got, 16)), ('0', {'1': value, '2': value & 0xffff, '3': value >> 16}[kind]))
 
+
+    def test_entries_join_the_list_they_belong_to(self):
+        run = self.program('catalog splice', SPLICE_HARNESS)
+        lists = '{"engine_types":[{"a":[1,2]}],"fx_types" : [{"n":"x]"}] ,"seq_types":[]}'
+        self.assertEqual(run(lists, '"fx_types"', ',{"n":"echo"}'),
+                         '1 ' + lists.replace('"x]"}]', '"x]"},{"n":"echo"}]'))
+        self.assertEqual(run(lists, '"engine_types"', ',{}'), '1 ' + lists.replace('[1,2]}]', '[1,2]},{}]'))
+        self.assertEqual(run(lists, '"none"', 'abc'), f'0 {lists}   ')
 
 
 if __name__ == '__main__':
