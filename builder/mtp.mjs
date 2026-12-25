@@ -141,13 +141,28 @@ export class Device {
     this.#listings.set(parent, files);
     return files;
   }
-  // Resolve an existing path without creating folders or changing device files.
-  async read(path, {maxBytes = 16 * 1024 ** 2, onProgress = () => {}} = {}) {
+  // Inspect an existing path without creating folders or changing device files.
+  // Returns {size, folder} or null when missing (or when a parent segment is not a folder).
+  async stat(path) {
     const names = segments(path);
-    let parent = ROOT, file;
+    let parent = ROOT, file = null;
     for (const [index, name] of names.entries()) {
-      file = (await this.#children(parent)).get(name);
-      if (!file) throw new Error(`Your OP–XY does not have ${path}. Copy the OS manually instead.`);
+      file = (await this.#children(parent)).get(name) ?? null;
+      if (!file) return null;
+      if (index < names.length - 1) {
+        if (!file.folder) return null;
+        parent = file.handle;
+      }
+    }
+    return file ? {size: file.size ?? 0, folder: file.folder} : null;
+  }
+  // Read an existing file, returning null when the path or a parent folder does not exist.
+  async readOptional(path, {maxBytes = 16 * 1024 ** 2, onProgress = () => {}} = {}) {
+    const names = segments(path);
+    let parent = ROOT, file = null;
+    for (const [index, name] of names.entries()) {
+      file = (await this.#children(parent)).get(name) ?? null;
+      if (!file) return null;
       if (file.folder !== (index < names.length - 1)) throw new Error(`Unexpected file or folder at ${path}.`);
       parent = file.handle;
     }
@@ -156,6 +171,12 @@ export class Device {
       {maxBytes, onProgress}), 'read ' + path);
     if (!payload || payload.length !== file.size) throw new Error('The OS file transfer was incomplete. Try again.');
     onProgress(1);
+    return payload;
+  }
+  // Resolve an existing path without creating folders or changing device files.
+  async read(path, options = {}) {
+    const payload = await this.readOptional(path, options);
+    if (payload === null) throw new Error(`Your OP–XY does not have ${path}. Copy the OS manually instead.`);
     return payload;
   }
   // The handle of a folder path, creating missing folders on the way.

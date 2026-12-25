@@ -24,7 +24,7 @@ serves them directly from the package ([Content](#content)), so nothing of a loa
 synth is written below `content/`. The default device root is `/yaffs2`.
 
 A base with the loader has [full memory](abi-1.2.1.md#full-memory) unless `--memory standard` is given (in the
-builder, unless **Use full memory** is turned off). `--memory expanded` is refused: it makes stock's heaps smaller, and
+builder, unless **Use shared RAM** is turned off). `--memory expanded` is refused: it makes stock's heaps smaller, and
 loaded synths live there. One `<id>.xymod` serves both layouts: a part reaches stock only through the base's export
 table, so it holds no stock address, and packaging refuses one that does (`part_link.check_imports`). Changing a base from
 one layout to the other keeps the packages, `settings.json` and `state.json`, so every synth keeps its engine and page
