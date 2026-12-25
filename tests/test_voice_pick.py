@@ -149,7 +149,7 @@ class VoicePick(unittest.TestCase):
         reference = (FIXTURES / 'voice_scan.cpp.in').read_text(encoding='utf-8')
         for line in ('    if (const u32 freeBits = ~ownedBits & (0xffffffffu >> (32 - count))) {\n',
                      '        } else if (const u32 quiet = ownedBits & ~renderedBits) {\n',
-                     '    if (__builtin_expect(!held(handle) && (handle->slot | handle->wants), 0)) {\n'):
+                     '    if (__builtin_expect(!slot && (handle->slot | handle->wants), 0)) {\n'):
             self.assertIn(line, text)
             self.assertNotIn(line, reference)
 

@@ -41,6 +41,7 @@ static void process(u32, i32* sum, const i32*, u32 count) {
 static const stage::Stage sdk_track_stages_rows[] = {{(const char*)40, ready, reset, process, 3}};
 const stage::Stage* sdk_track_stages = sdk_track_stages_rows;
 u32 sdk_track_stage_count = 1;
+u32 sdk_mixer_bypass __asm__("sdk_mixer_bypass") = 0;
 
 static const u32 ENGINES = 0x11b01d48, SUM = 0x11903600;
 static i32 direct[128];
@@ -73,9 +74,12 @@ extern "C" unsigned sim_probe(unsigned* out) {
         run_call(&a, 0);
         for (u32 i = 0; i < 128; ++i) direct[i] = ((i32*)SUM)[i];
         for (u32 i = 0; i < 128; ++i) ((i32*)SUM)[i] = 0;
+        // Exercise all combinations, including the direct jump when neither service has work.
+        sdk_mixer_bypass = (n / 8) & 1;
+        sdk_track_stage_count = (n / 16) & 1;
         const u32 before = begins;
         run_call(&b, 1);
-        bool ok = same_call(a, b) && begins == before + 1 && a.r0 == voices[track];
+        bool ok = same_call(a, b) && begins == before + (!sdk_mixer_bypass || sdk_track_stage_count) && a.r0 == voices[track];
         for (u32 i = 0; i < 128; ++i) ok = ok && ((i32*)SUM)[i] == direct[i];
         if (!ok) { ++bad; if (w < 32) out[w++] = 0xbad00000u | n; }
         direct_cycles += a.cycles; handler_cycles += b.cycles;
@@ -84,6 +88,7 @@ extern "C" unsigned sim_probe(unsigned* out) {
     out[w++] = resets; out[w++] = processes;
     // Engine 40 on track 3: reset once, the stage after the loop, the count kept; with no
     // voice and the stage's tail word, the count the engine gets is 1.
+    sdk_track_stage_count = 1;
     V(ENGINES + 12) = 40;
     u32 stage_bad = 0;
     for (u32 k = 0; k < 4; ++k) {

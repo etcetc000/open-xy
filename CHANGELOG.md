@@ -5,6 +5,9 @@
 - Fix a loud click, or noise for as long as it stayed selected, when stock's `lofi` was chosen on a send after some
   effects (`lint`, `lustre`): stock builds an effect over the old one's memory, and `lofi` played what was left there.
 
+- Skip unused mixer and snapshot work in loader builds, reduce startup stack use and
+  allow larger machine files to run from wide L2 when available.
+
 - Reduce startup loader code and per-machine memory. Include whole synths in
   [loaded synth benchmarks](docs/profiling.md#loaded-machines).
 

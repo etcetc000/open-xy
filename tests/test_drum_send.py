@@ -303,7 +303,19 @@ class DrumSend(unittest.TestCase):
         # (sdk_mixer_gain(track, gain, step)), and replays P2's load of the sum.
         body = stubs[stubs.index('sdk_drum_send_gain_hook:\n'):]
         self.assertIn('    HOOK_SAVE\n    R1 = R0;\n    P0 = [FP];\n    R0 = [P0 + 8];\n    CALL sdk_mixer_gain;\n'
-                      '    HOOK_RESTORE\n    P2.H = 0x1190; P2.L = 0x3600;\n    RTS;', body[:body.index('.size')])
+                      '    HOOK_RESTORE\n2:\n    P2.H = 0x1190; P2.L = 0x3600;\n    RTS;', body[:body.index('.size')])
+
+    def test_mixer_bypass_is_limited_to_the_replayed_register(self):
+        # A new mixer user also needs to participate in the loader's bypass decision.
+        self.assertEqual(set(PROFILE['services']['mixer']), {'sampleStudio', 'drumline_page', 'padMix'})
+        stubs = stubs_text()
+        guard = stubs.split('.macro MIXER_GUARD dest')[1].split('.endm')[0]
+        self.assertEqual(guard.count('[--SP] = ASTAT;'), 1)
+        self.assertEqual(guard.count('ASTAT = [SP++];'), 2)
+        for name, dest in (('voice_hook', 'P2'), ('gain_hook', 'P2'), ('own', 'P0')):
+            body = stubs.split(f'sdk_drum_send_{name}:')[1].split('.size')[0]
+            self.assertIn(f'MIXER_GUARD {dest}\n    HOOK_SAVE', body)
+            self.assertIn(f'HOOK_RESTORE\n2:\n    {dest}', body)
 
     def test_each_stub_replays_the_immediate_its_site_held(self):
         # An early hardware test replayed P1 = 0x11900000 where stock loads 0x11903600 (a decimal
@@ -338,7 +350,7 @@ class DrumSend(unittest.TestCase):
         self.assertEqual(source.count('kSendBuses[kDrumSends] = {stock_fx1_bus, stock_fx2_bus};'), 1)
         # The own-amount hook replays the load it replaces (8d511116: 30e5 1200).
         body = stubs[stubs.index('sdk_drum_send_own:\n'):]
-        self.assertIn('    HOOK_RESTORE\n    P0 = [SP + 0x48];\n    RTS;', body[:body.index('.size')])
+        self.assertIn('    HOOK_RESTORE\n2:\n    P0 = [SP + 0x48];\n    RTS;', body[:body.index('.size')])
         # The track hook replaces a relative CALL and must jump to its target.
         from tooling.firmware import decode_branch
         target, call = decode_branch(0x8d510bea, bytes.fromhex(SITES['0x8d510bea'][1]))

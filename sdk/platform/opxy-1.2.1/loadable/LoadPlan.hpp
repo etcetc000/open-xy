@@ -189,9 +189,8 @@ void recordAttempt(u32 prior, contract::Start& start, contract::Planned* planned
     }
     char json[96];
     contract::Out out{json, 0, sizeof json, true};
-    contract::putText(out, "{\"schema\":\"open-xy.starting\",\"schema_version\":1,\"attempts\":");
-    contract::putNumber(out, attempt);
-    contract::putText(out, "}\n");
+    out << "{\"schema\":\"open-xy.starting\",\"schema_version\":1,\"attempts\":" << attempt
+        << "}\n";
     if (out.ok && writeWhole(kStarting, json, out.used)) {
         startup_attempts = attempt;
         startup_state = StartupPending;
@@ -267,15 +266,15 @@ bool readContract()
     numbers_given = o.given;
     bool skipsChanged = crash_skip_added;
     if (audio_role) { // a skipped package that changed loads again: its skip goes
-        for (u32 k = 0; k < o.skippedCount;) {
+        u32 kept = 0;
+        for (u32 k = 0; k < o.skippedCount; ++k) {
             const u32 crc = packageCrc(o.skipped[k].id, nullptr);
             if (crc == ~0u || crc == o.skipped[k].crc) {
-                ++k;
-                continue;
+                o.skipped[kept++] = o.skipped[k];
             }
-            o.skipped[k] = o.skipped[--o.skippedCount];
-            skipsChanged = true;
         }
+        skipsChanged |= kept != o.skippedCount;
+        o.skippedCount = kept;
     }
     const u32 count = contract::plan(o, planned, kSlots, &packageCrc, nullptr);
     if (audio_role) {

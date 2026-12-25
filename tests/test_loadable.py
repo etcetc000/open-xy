@@ -584,7 +584,7 @@ class Glue(unittest.TestCase):
                                  ({'l2_loader', 'telemetry'}, 'sdk_l2_tick_hook'), ({'telemetry'}, 'sdk_telemetry_tick')):
             self.assertEqual(hook_symbol(tick, services), symbol)
         fallbacks = native.service_fallbacks({'loadable'})
-        self.assertEqual(fallbacks['telemetry']['sdk_telemetry_tick'], 'kit_absent')
+        self.assertEqual(fallbacks['telemetry']['sdk_telemetry_audio_service'], 'kit_absent')
         self.assertEqual(fallbacks['l2_loader']['sdk_l2_tick'], 'kit_absent')
         plain = [machine('fm2op', False), machine('sift', False)]
         loaded = [machine('fm2op', False), machine('sift')]
@@ -1126,6 +1126,11 @@ class RuntimeContractTests(unittest.TestCase):
         cases = {
             'missing': (None, None, None),
             'normal': (enabled, None, held),
+            'unsorted held and skipped with interleaved new IDs': (enabled, None, document(
+                'state', numbers={k: dict(engine=i, page=i) for i, k in enumerate(('zzz', 'off', 'crashy', 'bbb'), 101)},
+                skipped={k: dict(crc32='9f3a12bc', reason='crashed') for k in ('zzz', 'crashy', 'aaa')})),
+            'reverse order with more held than slots': (many, None, document(
+                'state', numbers={f'm{i:03d}': dict(engine=i, page=i) for i in range(150, 0, -1)})),
             'missing state assigns fresh numbers': (enabled, None, None),
             'damaged state holds no new numbers': (enabled, None, b'{not json'),
             'one-shot safe boot': (enabled, no_modules, held),

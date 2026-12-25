@@ -164,7 +164,7 @@ def pack_machine(m, part, gui=None, l2=None, voice=None, memory=None, metadata=N
 
 
 def pack_mach(m, part, l2=None, memory=None, metadata=None):
-    """The package of a whole machine from its linked part (link_machine) and, when
+    """The package of a whole machine from its linked part (link_body) and, when
     given, its on-chip-loader blob (CONT added by the package). A machine without an init preset states
     its catalog defaults in the manifest."""
     from ..adapters import catalog_defaults
@@ -184,17 +184,16 @@ def without_gui(data, id=None, name=None):
     return pack(sections=sections, **dict(fields, flags=fields['flags'] & ~HAS_GUI_PART))
 
 
-def link_body(directory, tools, execute, m, objects, address, room, exports, symbols_elf, gui_objects=(), gui_room=0,
-              l2=None, metadata=None):
-    """The machine's file, linked against `symbols_elf` (write_exports_object): its audio
-    part from `objects` and, from `gui_objects`, its GUI part (the display unit); a summary;
-    its audio image as linked at `address` (for the stack bound). Checks that the reference
-    loader placing each part at `address` reproduces its link there, blocks included. `l2`,
-    when given, makes the part's on-chip-loader blob from its link: l2(name of the part's
-    link, address) gives a blob record (tooling/l2_loader.py finalize) and its report."""
+def link_body(directory, tools, execute, m, objects, address, room, exports, symbols_elf, *,
+              gui_objects=(), gui_room=0, numbers=None, l2=None, metadata=None):
+    """Link, package and independently place a whole machine (number symbols supplied)
+    or a synth in parts. Return the file, the linked audio image and the compile summary."""
     directory = Path(directory)
+    whole = numbers is not None
+    entries = [f'{m.prefix}_record'] if whole else [f'{m.prefix}_{e}' for e in ENTRIES]
     part = link_part(directory, tools, execute, f'{m.id}.loadable', [directory / o for o in objects],
-                     symbols_elf, address, room, [f'{m.prefix}_{e}' for e in ENTRIES])
+                     symbols_elf, address, room, entries, numbers)
+    require(not whole or not (part['requests'] or gui_objects), f'{m.id}: whole machines have no separate blocks')
     gui = link_part(directory, tools, execute, f'{m.id}.gui', [directory / o for o in gui_objects],
                     symbols_elf, address, gui_room, gui_entries(m)) if gui_objects else None
     blob, l2_report = l2(f'{m.id}.loadable.{address:x}', address) if l2 else (None, None)
@@ -204,15 +203,25 @@ def link_body(directory, tools, execute, m, objects, address, room, exports, sym
             l2_bytes = encode_l2pl(blob, address, len(part['image']), exports=exports)
         except ValueError as error:
             l2_report = dict(reason=str(error))
-    data = pack_machine(m, part, gui, l2_bytes, metadata=metadata)
-    placed = place(data, address, address + room + len(data) + 2 * LINE, exports, m.id)
+    voice = None if whole else voice_record(m, part)
+
+    def package(memory=None):
+        if whole:
+            return pack_mach(m, part, l2_bytes, memory=memory, metadata=metadata)
+        return pack_machine(m, part, gui, l2_bytes, voice=voice, memory=memory, metadata=metadata)
+
+    data = package()
+    end = address + room + len(data) + 2 * LINE
+    placed = (place_machine(data, address, end, exports, m.id, SYNTHETIC_NUMBERS) if whole else
+              place(data, address, end, exports, m.id))
     require(placed['at'] == address and placed['image'] == part['linked'] and
             [b[0] for b in placed['blocks']] == part['block_starts'], f'{m.id}: placing the file does not reproduce the link')
     summary = dict(image_bytes=len(part['image']), bss_bytes=part['bss'], align=part['align'],
-                   requests=[dict(purpose=p, bytes=n, align=a) for p, n, a in part['requests']],
                    imports=[EXPORT_NAMES[i] for i in part['imports']], file_bytes=len(data),
-                   fixups=len(part['fixups']), used_bytes=placed['end'] - address,
-                   pool_bytes=pool_bytes(voice_record(m, part)))
+                   fixups=len(part['fixups']), used_bytes=placed['end'] - address)
+    if not whole:
+        summary.update(requests=[dict(purpose=p, bytes=n, align=a) for p, n, a in part['requests']],
+                       pool_bytes=pool_bytes(voice))
     if l2_report:
         summary['l2'] = l2_report
     if gui:
@@ -229,35 +238,7 @@ def link_body(directory, tools, execute, m, objects, address, room, exports, sym
                               state_bytes=gui_requests(m)[0][1], renderer_bytes=drawn['renderer'][1],
                               used_bytes=drawn['gui_bytes'], desc_bytes=len(f['desc']))
     # The manifest states the memory it takes on each processor (the file's own bytes as the load overhead).
-    data = pack_machine(m, part, gui, l2_bytes, memory=memory_of(summary), metadata=metadata)
+    data = package(memory_of(summary))
     summary['file_bytes'] = len(data)
-    (directory / f'{m.id}{EXTENSION}').write_bytes(data)
-    return data, part['linked'], summary
-
-
-def link_machine(directory, tools, execute, m, objects, address, room, exports, symbols_elf, numbers, l2=None, metadata=None):
-    """The file of a whole machine: its objects as a build links them in, as one part whose
-    entry is its MachineRecord. `numbers`: its number symbols (link_part). Returns as link_body."""
-    directory = Path(directory)
-    part = link_part(directory, tools, execute, f'{m.id}.loadable', [directory / o for o in objects], symbols_elf, address,
-                     room, [f'{m.prefix}_record'], numbers)
-    require(not part['requests'], f'{m.id}: only a synth in parts has request blocks')
-    blob, l2_report = l2(f'{m.id}.loadable.{address:x}', address) if l2 else (None, None)
-    l2_bytes = None
-    if blob is not None:
-        try:
-            l2_bytes = encode_l2pl(blob, address, len(part['image']), exports=exports)
-        except ValueError as error:
-            l2_report = dict(reason=str(error))
-    data = pack_mach(m, part, l2_bytes, metadata=metadata)
-    placed = place_machine(data, address, address + room + len(data) + 2 * LINE, exports, m.id, SYNTHETIC_NUMBERS)
-    require(placed['at'] == address and placed['image'] == part['linked'], f'{m.id}: placing the file does not reproduce the link')
-    # The same part on each processor.
-    memory = {role: dict(code=len(part['image']), data=part['bss'], working=0, load_overhead=len(data) + 16 * 2048)
-              for role in ('audio', 'gui')}
-    data = pack_mach(m, part, l2_bytes, memory=memory, metadata=metadata)
-    summary = dict(image_bytes=len(part['image']), bss_bytes=part['bss'], align=part['align'],
-                   imports=[EXPORT_NAMES[i] for i in part['imports']], file_bytes=len(data), fixups=len(part['fixups']),
-                   used_bytes=placed['end'] - address, **({'l2': l2_report} if l2_report else {}))
     (directory / f'{m.id}{EXTENSION}').write_bytes(data)
     return data, part['linked'], summary

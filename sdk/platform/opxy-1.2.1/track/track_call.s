@@ -21,9 +21,23 @@
 .extern sdk_mixer_begin
 .extern sdk_track_stage
 .extern sdk_track_stage_count
+.extern sdk_mixer_bypass
 .global sdk_track_call
 .type sdk_track_call, STT_FUNC
 sdk_track_call:
+    /* No mixer clients or stages: enter the original loop with all three arguments
+     * and its original return address. P0 and CC are caller scratch at this call. */
+    P0.H = sdk_mixer_bypass; P0.L = sdk_mixer_bypass;
+    P0 = [P0];
+    CC = P0 == 0;
+    IF CC JUMP .Lprocess;
+    P0.H = sdk_track_stage_count; P0.L = sdk_track_stage_count;
+    P0 = [P0];
+    CC = P0 == 0;
+    IF !CC JUMP .Lprocess;
+    P0.H = stock_8d51c708; P0.L = stock_8d51c708;
+    JUMP (P0);
+.Lprocess:
     LINK 0;
     [--SP] = (R7:5);
     SP += -12;

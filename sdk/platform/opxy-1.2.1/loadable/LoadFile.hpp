@@ -241,8 +241,8 @@ bool findArtwork(Slot& s, unsigned char* f, u32 size, const char* path)
 }
 // ---- A whole machine: any kind's, but a synth in parts ----
 // Its file holds the objects a build links in for it as one part (MACH), whose entry is its
-// MachineRecord (tooling/loadable/packing.py link_machine). Each processor places the whole part,
-// as each runs the whole module. Its registrars reach the loader's (sdkLoaderRegisterEngine), which
+// MachineRecord (tooling/loadable/packing.py link_body). Each processor places the whole part, as
+// each runs the whole module. Its registrars reach the loader's (sdkLoaderRegisterEngine), which
 // only take the stock record they are given: the slot registers a record of its own, with its own
 // factory and names, so stock never holds a pointer into the part's record and a refused part can
 // be freed.

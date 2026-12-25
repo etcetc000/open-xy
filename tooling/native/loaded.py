@@ -107,10 +107,9 @@ def machine_parts(directory, gcc, tools, units, m, compiled):
 
 
 def l2_part(directory, tools, m, objects):
-    """For a loaded machine (tooling/loadable/packing.py link_body, link_machine): its blob from its audio part's own link, as
-    l2_loader_plans and l2_loader_records make one from the module's (one table capacity: the first range's). The part
-    holds no number: the device gives the blob the slot's engine number. Returns l2(name, address) -> (blob or None,
-    the report: the blob's sizes, or why it has none)."""
+    """Plan the package's hot code once, independently of the base. Retain the small
+    table cap so existing blobs still fit the first arena. Larger code can use a
+    verified wide arena, otherwise the runtime keeps executing from the heap."""
     from . import execute
     directory = Path(directory)
 
@@ -132,10 +131,9 @@ def l2_part(directory, tools, m, objects):
         code = l2_escape.Code(execute([tools['objdump'], '-d', directory / f'{name}.elf']))
         l2_loader.dispatch(found[m.id], view, code)
         proven = l2_loader.verdicts(found[m.id], view, code)
-        blobs, left = l2_loader.finalize_all(found, left, proven, view, [m.id])
-        if not blobs:
-            return None, dict(reason=left[0]['reason'] if left else 'no blob')
-        b = blobs[0]
+        b, reason = l2_loader.finalize_package(found[m.id], proven, view)
+        if not b:
+            return None, dict(reason=reason)
         return b, dict(bytes=b['bytes'], code_bytes=b['code_bytes'], veneers=b['veneers'],
                        tables=len(b['tables']), tables_kept=len(b['tables_kept']))
     return l2
@@ -148,15 +146,13 @@ def link_file(directory, tools, m, parts, exports_elf, exports, metadata=None):
     from . import execute
     directory, address = Path(directory), part_link.SYNTHETIC_LINK_ADDRESS
     room = {part: part_link.room((read(directory / o) for o in objects), object_memory) for part, objects in parts.items()}
-    if eligible.in_parts(m):
-        data, image, summary = packing.link_body(directory, tools, execute, m, parts['audio'], address, room['audio'],
-                                                 exports, exports_elf, parts['GUI'], room['GUI'],
-                                                 l2_part(directory, tools, m, parts['audio']), metadata=metadata)
-    else:
-        data, image, summary = packing.link_machine(
-            directory, tools, execute, m, parts['machine'], address, room['machine'], exports, exports_elf,
-            eligible.machine_numbers(m, config()['identities']['effect_page']),
-            l2_part(directory, tools, m, parts['machine']), metadata=metadata)
+    whole = 'machine' in parts
+    key = 'machine' if whole else 'audio'
+    numbers = eligible.machine_numbers(m, config()['identities']['effect_page']) if whole else None
+    data, image, summary = packing.link_body(
+        directory, tools, execute, m, parts[key], address, room[key], exports, exports_elf,
+        gui_objects=parts.get('GUI', ()), gui_room=room.get('GUI', 0), numbers=numbers,
+        l2=l2_part(directory, tools, m, parts[key]), metadata=metadata)
     elf = directory / f'{m.id}.loadable.{address:x}.elf'
     symbols = elf32(read(elf))[1]
     summary['audio_stack_bytes'] = audio_stack_bounds(execute([tools['objdump'], '-h', '-dr', elf]), image, address,
