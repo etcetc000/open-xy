@@ -212,6 +212,8 @@ void settleStartup()
         endCrashRow();
     }
 }
+/// Whether this start has a marker that a finished start will clear.
+/// @return True until then.
 bool startupPending()
 {
     return startup_state == StartupPending;
