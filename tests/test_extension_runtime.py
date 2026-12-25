@@ -157,6 +157,14 @@ class Runtime(unittest.TestCase):
             generate_extension(folder, probe)
         self.run_fixture('extension_stock', prepare)
 
+    def test_panel_turns_require_the_current_companion_page(self):
+        def prepare(folder):
+            map_stock(folder)
+            from platform_fixture import host_source
+            panel = host_source('LivePanelStock.hpp').replace('../../common/extension/', '')
+            (folder / 'LivePanelStock.hpp').write_text(panel, encoding='utf-8')
+        self.run_fixture('live_panel', prepare)
+
     def test_live_input_shift_controls_publish_complete_choices_to_audio(self):
         def prepare(folder):
             map_stock(folder)

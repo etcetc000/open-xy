@@ -180,6 +180,15 @@ class Extensions(unittest.TestCase):
             self.assertIn('static_assert(opxy::live_input::valid_controls', adapter)
             table = extensions.generate_collection(output, [configured]).read_text()
             self.assertIn('sdk_live_input_gui_tick() { sdk_live_input_publish(); }', table)
+            for invalid in ({'panel': True}, {'controls': True, 'panel': 1}, {'controls': 1, 'panel': True}):
+                with self.assertRaisesRegex(ValueError, 'live_input must be true'):
+                    extensions.extension_at(folder.declare(live_input=invalid))
+            panel = extensions.extension_at(folder.declare(live_input={'controls': True, 'panel': True}, actions=[]))
+            self.assertIn('return &opxy::extensions::probe::input_panel', extensions.generate_extension(output, panel).read_text())
+            table = extensions.generate_collection(output, [panel]).read_text()
+            self.assertIn('live_panel::update(false); sdk_live_input_publish();', table)
+            table = extensions.generate_collection(output, [replace(panel, actions=('notify',))]).read_text()
+            self.assertIn('live_panel::update(true); sdk_live_input_publish();', table)
             with self.assertRaisesRegex(ValueError, 'Only one live input processor'):
                 extensions.check_collection([probe, replace(probe, id='other', claims=(), actions=())])
         ordinary = native.Collection([], [extensions.extension_at(PROBE)])
@@ -189,7 +198,9 @@ class Extensions(unittest.TestCase):
         plain = extensions.extension_at(PROBE)
         monitor = replace(plain, id='monitor', claims=(), actions=('monitor_input',), motion=True)
         observer = replace(plain, id='observer', claims=(), actions=(), motion=True)
-        collection = native.Collection([], [plain, monitor, observer])
+        panel = replace(plain, id='panel', claims=(), actions=(), live_input=True,
+                        live_input_controls=True, live_input_panel=True)
+        collection = native.Collection([], [plain, monitor, observer, panel])
         runtime = 'sdk/extension_runtime.o'
         plain_runtime = 'sdk/plain/extension_runtime.o'
         stock_monitor = 'sdk/input_monitor_stock.o'
@@ -197,6 +208,7 @@ class Extensions(unittest.TestCase):
         for selected, expected in (
             (plain, {plain_runtime}),
             (observer, {runtime, absent_monitor}),
+            (panel, {runtime, absent_monitor}),
             (monitor, {runtime, stock_monitor}),
         ):
             with self.subTest(extension=selected.id), tempfile.TemporaryDirectory() as directory:
@@ -204,6 +216,7 @@ class Extensions(unittest.TestCase):
                     native.link(directory, {'ld': 'ld'}, config(), {}, collection, [], chosen_extensions=(selected,))
                 command = link.call_args.args[0]
                 self.assertEqual(set(command) & {runtime, plain_runtime, stock_monitor, absent_monitor}, expected)
+                self.assertEqual('--defsym=sdk_live_panel=kit_absent' in command, selected is not panel)
 
     def test_extensions_reach_a_build_through_its_collection(self):
         with tempfile.TemporaryDirectory() as folder:

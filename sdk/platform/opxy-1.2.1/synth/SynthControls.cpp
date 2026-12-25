@@ -44,6 +44,8 @@ opxy::u32 (*sdk_aux_engine)(opxy::u32) = nullptr;
 bool (*sdk_aux_owns_page)(opxy::u32) = nullptr;
 /// Dispatch SDK control turn through the registration for the active synth control bank.
 bool (*sdk_control_turn)(opxy::u32, opxy::u32, const opxy::i32*) = nullptr;
+/// Optional live input companion panel on the GUI processor.
+bool (*sdk_panel_turn)(opxy::u32, opxy::u32, const opxy::i32*) = nullptr;
 /// Dispatch SDK player press through the registration for the active synth control bank.
 void (*sdk_player_press)(opxy::u32) = nullptr;
 /// Dispatch SDK control activity through the registration for the active synth control bank.
@@ -621,6 +623,8 @@ u32 sdk_synth_turn(u32 project, u32 track, u32 index, u32 event) {
 #endif
     if (fine_turn) index -= 4;
     const SynthControls* m = index < opxy::page_controls ? machine(track, t) : nullptr;
+    if (m && sdk_panel_turn && !fine_turn && event &&
+        sdk_panel_turn(track, index, reinterpret_cast<const opxy::i32*>(event))) return 1;
     // A synth with a Shift row: Shift turns the row, not fine steps.
     if (m && fine_turn)
         if (const SynthShift* s = shift_of(m, track)) return shift_turn(project, track, *s, *t, index, event);
