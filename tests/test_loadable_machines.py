@@ -15,7 +15,7 @@ import zlib
 from machine_fixtures import FOLDER, fixture
 from tooling import native, platform_files
 from tooling.language import PORTABLE_STD
-from tooling.loadable import budgets, container, eligible, reference_loader, verifier, xymod
+from tooling.loadable import budgets, container, eligible, part_link, reference_loader, verifier, xymod
 from tooling.pipeline import resolve_toolchain
 import loadable_source
 from test_divide import blackfin_compiler
@@ -190,6 +190,20 @@ class EnabledKinds(unittest.TestCase):
         self.assertLessEqual({'service.players', 'service.octaves', 'service.track_instrument'}, needs['probepads'])
         self.assertIn('service.telemetry', needs['probemeter'])
         self.assertLessEqual({'service.telemetry', 'service.track_stage'}, needs['probestagemeter'])
+        # Only a synth with a stage gets a second redirectable word. Check the
+        # DDR originals at two placements, including the telemetry stage.
+        exports = part_link.synthetic_exports()
+        for name, count in (('probescope', 1), ('probestagemeter', 2)):
+            data = files[name]
+            plan = container.section_bytes(data)[b'L2PL']
+            for base in (0x8c100000, 0x8c204000):
+                part = reference_loader.place_machine(data, base, base + 0x1000000, exports, name, xymod.SYNTHETIC_NUMBERS)
+                blob = container.decode_l2pl(plan, part['at'], exports)
+                self.assertEqual(len(blob['entries']), count)
+                for word, original, dest in blob['entries']:
+                    self.assertEqual(struct.unpack_from('<I', part['image'], word - part['at'])[0], original)
+                    self.assertTrue(any(a <= original < a + n and o + original - a == dest
+                                        for a, n, o in blob['segments']))
         # A file needs the service behind each export it uses, but for a kit's tone offsets: 0 without a player giving any.
         for id, part in parts.items():
             used = {xymod.EXPORTS['services'].get(name) for name in imports[id]} - {None}

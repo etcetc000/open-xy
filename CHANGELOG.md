@@ -2,6 +2,9 @@
 
 ## 2.0 beta
 
+- Include a loaded synth's track processor in its L2 copy when it fits
+  alongside the voice in the primary arena.
+
 - Fix a loud click, or noise for as long as it stayed selected, when stock's `lofi` was chosen on a send after some
   effects (`lint`, `lustre`): stock builds an effect over the old one's memory, and `lofi` played what was left there.
 
