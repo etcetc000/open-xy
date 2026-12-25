@@ -7,8 +7,9 @@
 // nothing else runs there: no note-off, synth change or file write. This measures what the audio
 // task leaves to the rest: the time it waits for the next block boundary. After kWindow blocks with
 // less than 1/32 of the time left over, it takes one voice off stock's budget every kStep blocks
-// until there is time again; with no voice left to take it lets a boundary pass every kStep blocks
-// instead, so the rest always gets a turn. Stock's limiter gives the budget back one voice at a
+// until there is time again. With no voice left to take and no time left at all, it lets a boundary
+// pass every kStep blocks instead, so the rest always gets a turn; blocks that are close to the
+// boundary but on time are never repeated. Stock's limiter gives the budget back one voice at a
 // time as the load falls.
 //
 // The decision is pure and runs in a host test (tests/test_voice_limiter.py).
@@ -24,6 +25,9 @@ const u32 kWindow = 64;
 const u32 kStep = 8;
 /// The rest is starved below 1/2^kShare of the time.
 const u32 kShare = 5;
+/// It has no time at all below 1/2^kNone (1,134 cycles a block at 400 MHz): blocks end after their
+/// boundary, and what is left is the cost of asking for the next.
+const u32 kNone = 9;
 /// The most cycles one block or wait counts for (3.6 periods at 400 MHz): a single long block, such
 /// as a synth being set up, is not an overload, and a stopped transmit DMA can't overflow the sums.
 const u32 kMost = 1u << 21;
@@ -38,6 +42,8 @@ struct State {
     u32 total;
     /// The rest was starved at the last decision.
     u32 starved;
+    /// It had no time at all, so a boundary may pass.
+    u32 none;
 };
 
 /// @brief Account for one block and its wait.
@@ -59,11 +65,12 @@ inline bool block(State& s, u32 busy, u32 idle)
         return false;
     }
     s.starved = s.idle < s.total >> kShare;
+    s.none = s.idle < s.total >> kNone;
     s.blocks = s.idle = s.total = 0;
     return s.starved != 0;
 }
 
-/// @brief Whether a step takes a voice; otherwise it lets a boundary pass.
+/// @brief Whether a step takes a voice; otherwise it lets a boundary pass when there is no time.
 /// @param budget Stock's budget.
 /// @param active Voices active.
 /// @return True while there are voices to spare and the budget can still fall.
@@ -90,6 +97,8 @@ struct Acts {
     u32 kills;
     /// Block boundaries let pass.
     u32 passed;
+    /// When the last wait for a boundary ended, in cycles.
+    u32 waited;
 };
 
 } // namespace opxy::platform::audio_relief

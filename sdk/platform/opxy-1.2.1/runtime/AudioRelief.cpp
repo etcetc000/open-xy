@@ -50,6 +50,7 @@ u32 sdkAudioWait(u32 semaphore, u32 timeout)
     const u32 asleep = sdkCycles();
     u32 result = stock<u32(u32, u32)>(kTake)(semaphore, timeout);
     const u32 now = sdkCycles();
+    sdk_audio_relief_acts.waited = now;
     if (!audio_relief::block(state, woke ? asleep - woke : 0, now - asleep)) {
         woke = now;
         return result;
@@ -62,8 +63,9 @@ u32 sdkAudioWait(u32 semaphore, u32 timeout)
         pool[kExtra] = 1; // as the limiter's own cut sets it (8d51e5a0)
         sdk_audio_relief_acts.kills += stock<u32(u32)>(kCut)(reinterpret_cast<Address>(pool));
         ++sdk_audio_relief_acts.cuts;
-    } else {
+    } else if (state.none) {
         result = stock<u32(u32, u32)>(kTake)(semaphore, timeout);
+        sdk_audio_relief_acts.waited = sdkCycles();
         ++sdk_audio_relief_acts.passed;
     }
     woke = sdkCycles(); // the relief itself counts for neither side

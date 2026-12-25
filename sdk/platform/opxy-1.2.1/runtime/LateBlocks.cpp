@@ -113,8 +113,10 @@ u32 sdk_late_wait(u32 semaphore, u32 timeout) {
     const u32 result = sdk_audio_wait(semaphore, timeout);
     k.relief_cuts += sdk_audio_relief_acts.cuts - before.cuts;
     k.relief_kills += sdk_audio_relief_acts.kills - before.kills;
-    k.relief_passed += sdk_audio_relief_acts.passed - before.passed;
-    lb::wake(s.clock, k, cycles(), waited, s.period);
+    const u32 passed = sdk_audio_relief_acts.passed - before.passed;
+    k.relief_passed += passed;
+    // When the wait ended, not when the relief was done; one that let a boundary pass waited for the next.
+    lb::wake(s.clock, k, sdk_audio_relief_acts.waited, waited || passed, s.period);
     return result;
 }
 

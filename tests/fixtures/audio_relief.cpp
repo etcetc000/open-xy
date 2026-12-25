@@ -31,7 +31,7 @@ Run play(u32 fixed, u32 voice, u32 blocks, u32 overload, bool relief = true) {
             r.budget = ar::lower(r.budget, r.active);
             if (r.active > r.budget + 1) r.active = r.budget + 1;
             ++r.cuts;
-        } else {
+        } else if (s.none) {
             ++r.given;
             behind = starved = 0;
         }
@@ -61,6 +61,21 @@ int main() {
     require(r.active == 1 && r.given > 400, "too much without voices: the rest gets boundaries", r);
     require(r.longest <= ar::kWindow + 13 * ar::kStep, "from the last cut on", r);
     require(r.budget || r.active == 1, "the budget is only spent on voices", r);
+
+    // Close to the boundary but on time, at the device's scale: voices may go, but no block is ever repeated.
+    for (u32 percent = 90; percent < 100; ++percent) {
+        const u32 device = 580498, cost = device / 100 * percent;
+        ar::State near = {};
+        for (u32 i = 0; i < 6890; ++i) {
+            const bool acts = ar::block(near, cost, device - cost);
+            if ((acts && percent < 97) || near.none) {
+                std::fprintf(stderr, "on time at %u %%: block %u\n", percent, i);
+                return 1;
+            }
+        }
+    }
+    r = play(985, 1, 4000, 4000);
+    require(!r.given, "a fixed load that is on time keeps every block", r);
     if (ar::lower(24, 15) != 14 || ar::lower(12, 13) != 11 || ar::lower(1, 9) != 0) return 1;
     if (ar::cuts(0, 9) || ar::cuts(24, 0) || ar::cuts(24, 1) || !ar::cuts(1, 2)) return 1;
 
