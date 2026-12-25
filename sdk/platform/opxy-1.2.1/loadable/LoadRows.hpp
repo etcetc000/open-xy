@@ -200,6 +200,11 @@ void addMachineRows(const opxy::platform::MachineRecord& m)
     if (!machine_tables) {
         return;
     }
+    // A removed row can leave a harmless candidate. Only the registered table gives a positive
+    // answer.
+    if (m.drum) {
+        sdk_drum_possible[m.drum->engine() & 255] = 1;
+    }
 #define OPXY_LOAD_APPEND(row, table, count) append(m.row, table, count);
     OPXY_LOAD_MACHINE_TABLES(OPXY_LOAD_APPEND)
 #undef OPXY_LOAD_APPEND

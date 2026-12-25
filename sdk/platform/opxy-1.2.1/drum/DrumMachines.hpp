@@ -161,6 +161,9 @@ extern "C" {
 extern const opxy::platform::DrumMachine* sdk_drum_machines __asm__("sdk_drum_machines");
 /// @return Linker-supplied address for per-hit drum synthesis.
 extern opxy::u32 sdk_drum_machine_count __asm__("sdk_drum_machine_count");
+/// A zero byte rules out a kit with this low engine byte. A hit still needs the full lookup.
+/// @return The table's address: a byte for each value of the low byte.
+extern opxy::u8 sdk_drum_possible[256] __asm__("sdk_drum_possible");
 const opxy::platform::DrumMachine* sdk_drum_machine(opxy::u32 engine) __asm__("sdk_drum_machine");
 opxy::u32 sdk_drum_alias(opxy::u32 engine) __asm__("sdk_drum_alias");
 // Project load's check of a pattern's track object: the alias, after a padMix
