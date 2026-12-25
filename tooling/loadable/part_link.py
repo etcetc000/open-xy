@@ -38,8 +38,12 @@ def write_exports_object(directory, tools, execute, exports=None):
 
 REQUEST_SECTIONS = (('.oxl_voices', VOICES), ('.oxl_shared', SHARED))
 SLACK = 64  # per object: section alignment the link may add
-DELTA = 0x12340  # the second link's distance: changes both halves of every address
+DELTA = 0x13000  # the second link's distance: changes both halves of every address, and keeps the most alignment
 R_LOW, R_HIGH, R_CALL, R_JUMP, R_WORD = 6, 7, 10, 13, 18
+
+
+class OutsideExports(ValueError):
+    """A machine that builds, but whose part needs a routine the export table doesn't have: it can't be a file yet."""
 
 
 def check_imports(m, bodies, part='audio', numbers=()):
@@ -52,13 +56,17 @@ def check_imports(m, bodies, part='audio', numbers=()):
         defined |= own
         wanted |= imports
     outside = sorted(wanted - defined - set(EXPORT_NAMES) - set(numbers))
-    require(not outside, f'{m.id}: its {part} part imports {", ".join(outside)}, outside the export table')
+    if outside:
+        raise OutsideExports(f'{m.id}: its {part} part imports {", ".join(outside)}, outside the export table')
 
 
 def room(objects, object_memory):
     """A part's room (bytes, whole cache lines): what its objects' bytes place in memory, request
-    blocks included, with slack for section alignment."""
-    size = sum(sum(object_memory(data)) + SLACK for data in objects)
+    blocks included, with slack for section alignment and, before a section aligned to more than a
+    cache line, a gap of up to its alignment."""
+    size = sum(sum(object_memory(data)) + SLACK + sum(
+        align for _at, (_name, _kind, flags, _address, _offset, _size, _link, _info, align, _entry) in elf_sections(data)
+        if flags & 2 and align > LINE) for data in objects)
     return -(-size // LINE) * LINE
 
 

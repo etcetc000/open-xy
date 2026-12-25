@@ -133,7 +133,7 @@ WHY = {1: 'not-installed', 2: 'damaged', 3: 'damaged', 4: 'damaged', 5: 'needs-n
 # What a machine's page says when it did not load (the standard's required behaviour):
 # "<id>: <message>", from the GUI role's own reason or the audio role's telemetry word.
 MESSAGES = {1: 'not installed', 2: 'damaged file', 3: 'damaged file', 4: 'damaged file', 5: 'for another Open-XY',
-            6: 'for another Open-XY', 7: 'needs a newer Open-XY', 8: 'not for the OP-XY', 9: 'for another OS',
+            6: 'for another Open-XY', 7: 'for another Open-XY', 8: 'not for the OP-XY', 9: 'for another OS',
             10: 'kind not supported', 11: 'wrong file name', 12: 'damaged file', 13: 'damaged file', 14: 'damaged file',
             15: 'damaged file', 16: 'damaged file', 17: 'does not fit in memory', 18: 'engine number taken',
             19: 'too many machines', 20: 'needs a newer Open-XY', 21: 'needs a newer Open-XY', 22: 'turned off',

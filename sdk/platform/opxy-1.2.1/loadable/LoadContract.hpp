@@ -154,6 +154,8 @@ struct Held {
     u32 number, page, pool;
     /// Its installed package's kind, or null when there is none; not in state.json (assign).
     const Kind* kind;
+    /// The base has the number it held, so this start gave it another; not in state.json.
+    bool moved;
 }; // kind: its installed package's, or null (assign)
 /// Whether two pools' numbers must differ: engines' and effects' must, players' are apart.
 /// @param a A Pools value.
@@ -179,7 +181,8 @@ struct Start {
     char enabled[kMaxIds][16];
     /// How many there are.
     u32 enabledCount;
-    /// The mods that hold numbers, enabled or not, in bytewise order.
+    /// The mods that hold numbers, enabled or not, in bytewise order: plan and writeState go by it,
+    /// so add one with insertRecord.
     Held held[kMaxHeld];
     /// How many there are.
     u32 heldCount;
@@ -199,6 +202,11 @@ struct Start {
     How settings, nextStart, state;
     /// How many entries this start added, changed or dropped; nonzero, state.json is to be written.
     u32 given; // numbers given this start (state.json to write)
+    /// How many of them were held numbers the base has taken.
+    u32 moved;
+    /// state.json is damaged, or a damaged one waits for repair: `held` is what could still be read
+    /// of it. Those mods keep their numbers and stay silent, and none gets a new one.
+    bool salvaged;
 };
 /// Insert one validated record in bytewise ID order. The caller has checked capacity.
 /// Keep this order through assignment so planning and serialization need no scratch arrays.
@@ -382,9 +390,91 @@ static bool reasonText(const Json& j, u32 t, char* reason)
     }
     return true;
 }
+/// Adds one entry of state.json's "numbers" to the held ones.
+/// @param o The start.
+/// @param j The parsed file, or as much as holds the entry.
+/// @param key The entry's ID token.
+/// @param numbers Its value: a number from one pool, and a page.
+/// @return False, with nothing added, for one out of shape or that shares an ID or a number.
+static bool addHeld(Start& o, const Json& j, u32 key, u32 numbers)
+{
+    Held h{};
+    u32 n = 0;
+    u32 named = 0;
+    for (u32 pool = Engines; pool < Pages; ++pool) {
+        if (const u32 at = member(j, numbers, kPoolNames[pool])) {
+            n = at, h.pool = pool, ++named;
+        }
+    }
+    const u32 p = member(j, numbers, kPoolNames[Pages]);
+    bool ok = o.heldCount < kMaxHeld && modId(j, key, h.id) && named == 1 && p &&
+              integer(j, n, h.number) && integer(j, p, h.page) && h.number >= 1 &&
+              h.number <= 255 && h.page >= 1 && h.page <= 255;
+    for (u32 k = 0; ok && k < o.heldCount; ++k) {
+        ok = compare(o.held[k].id, h.id) && o.held[k].page != h.page &&
+             (o.held[k].number != h.number || !sameSpace(o.held[k].pool, h.pool));
+    }
+    if (ok) {
+        insertRecord(o.held, o.heldCount, h);
+    }
+    return ok;
+}
+/// The numbers a damaged state.json still gives: every `"id": {"engine": n, "page": n}` in it, of
+/// any pool, in order, wherever the damage is. Of two that share an ID or a number the first
+/// counts.
+/// @param o Receives them as its held numbers, and `salvaged`.
+/// @param text The file's bytes.
+/// @param bytes How many; more than kJsonBytes, or ~0u, reads as none.
+/// @param tokens Room for kTokens tokens.
+static void salvageState(Start& o, const unsigned char* text, u32 bytes, Token* tokens)
+{
+    o.salvaged = true;
+    o.heldCount = o.skippedCount = 0;
+    if (bytes > kJsonBytes) {
+        return;
+    }
+    for (u32 at = 0; at < bytes && o.heldCount < kMaxHeld;) {
+        if (text[at] != '"') {
+            ++at;
+            continue;
+        }
+        Json j{};
+        j.text = text;
+        j.bytes = bytes;
+        j.tokens = tokens;
+        j.at = at++;
+        j.ok = true;
+        const u32 id = add(j, String, j.at + 1);
+        if (!string(j)) {
+            continue;
+        }
+        j.tokens[id].end = j.at - 1;
+        skipSpace(j);
+        if (j.at >= bytes || text[j.at] != ':') {
+            continue; // the next quote may open a string all the same: one may be missing
+        }
+        ++j.at;
+        skipSpace(j);
+        at = j.at;
+        // A hold's numbers are the innermost object: anything longer is not read twice.
+        u32 end = at;
+        while (end < bytes && text[end] != '}') {
+            ++end;
+        }
+        if (at >= bytes || text[at] != '{' || end == bytes) {
+            continue;
+        }
+        j.bytes = end + 1;
+        const u32 numbers = value(j, 0);
+        if (j.ok) {
+            addHeld(o, j, id, numbers);
+        }
+        at = j.ok ? j.at : at + 1;
+    }
+}
 /// Reads state.json. One bad entry, or two that share a number, makes the whole file Invalid.
-/// @param o Receives the held numbers, the skips and how the file was read; no entries when it is
-/// Invalid.
+/// @param o Receives the held numbers, the skips and how the file was read; when it is Invalid,
+/// only the numbers salvageState finds.
 /// @param text The file's bytes.
 /// @param bytes How many; ~0u when there is no file.
 /// @param tokens Room for kTokens tokens.
@@ -392,8 +482,12 @@ static void readState(Start& o, const unsigned char* text, u32 bytes, Token* tok
 {
     Json j{};
     o.heldCount = o.skippedCount = 0;
+    o.salvaged = false;
     o.state = open(j, text, bytes, tokens, "open-xy.state");
     if (o.state != Ok && o.state != TooNew) {
+        if (o.state == Invalid) {
+            salvageState(o, text, bytes, tokens);
+        }
         return;
     }
     const u32 numbers = member(j, 0, "numbers");
@@ -402,25 +496,7 @@ static void readState(Start& o, const unsigned char* text, u32 bytes, Token* tok
               (!skipped || j.tokens[skipped].type == Object);
     for (u32 t = numbers + 1; ok && numbers && t < j.tokens[numbers].next;
          t = j.tokens[t + 1].next) {
-        Held h{};
-        u32 n = 0;
-        u32 named = 0;
-        for (u32 pool = Engines; pool < Pages; ++pool) {
-            if (const u32 at = member(j, t + 1, kPoolNames[pool])) {
-                n = at, h.pool = pool, ++named;
-            }
-        }
-        const u32 p = member(j, t + 1, kPoolNames[Pages]);
-        ok = o.heldCount < kMaxHeld && modId(j, t, h.id) && named == 1 && p &&
-             integer(j, n, h.number) && integer(j, p, h.page) && h.number >= 1 && h.number <= 255 &&
-             h.page >= 1 && h.page <= 255;
-        for (u32 k = 0; ok && k < o.heldCount; ++k) {
-            ok = compare(o.held[k].id, h.id) && o.held[k].page != h.page &&
-                 (o.held[k].number != h.number || !sameSpace(o.held[k].pool, h.pool));
-        }
-        if (ok) {
-            insertRecord(o.held, o.heldCount, h);
-        }
+        ok = addHeld(o, j, t, t + 1);
     }
     for (u32 t = skipped + 1; ok && skipped && t < j.tokens[skipped].next;
          t = j.tokens[t + 1].next) {
@@ -438,8 +514,29 @@ static void readState(Start& o, const unsigned char* text, u32 bytes, Token* tok
     }
     if (!ok) {
         o.state = Invalid;
-        o.heldCount = o.skippedCount = 0;
+        salvageState(o, text, bytes, tokens);
     }
+}
+/// Sets crash.json's "unattributed_in_a_row" to 0 where it stands, its length kept with spaces.
+/// @param text The file's bytes, changed.
+/// @param bytes How many; ~0u when there is no file.
+/// @param tokens Room for kTokens tokens.
+/// @return False when there is nothing to change.
+static bool endRow(unsigned char* text, u32 bytes, Token* tokens)
+{
+    Json j{};
+    u32 count;
+    if (open(j, text, bytes, tokens, "open-xy.crash") != Ok) {
+        return false;
+    }
+    const u32 row = member(j, 0, "unattributed_in_a_row");
+    if (!row || !integer(j, row, count) || !count) {
+        return false;
+    }
+    for (u32 at = tokens[row].start; at < tokens[row].end; ++at) {
+        text[at] = at == tokens[row].start ? '0' : ' ';
+    }
+    return true;
 }
 /// Looks up the numbers a mod holds.
 /// @param o What the start read.
@@ -508,14 +605,27 @@ static u32 firstFree(const char* id, const Pool* pools, u32 which, const Start& 
 static void assign(Start& o, const Pool* pools,
                    const Kind* (*kindOf)(const char* id, void* context), void* context)
 {
-    o.given = 0;
+    o.given = o.moved = 0;
+    for (u32 k = 0; k < o.heldCount; ++k) { // also when none is renumbered: a slot's rows go by it
+        o.held[k].kind = kindOf(o.held[k].id, context);
+    }
+    if (o.salvaged) { // a number the base has now is no mod's, and none is given
+        u32 kept = 0;
+        for (u32 k = 0; k < o.heldCount; ++k) {
+            if (!bit(pools[o.held[k].pool].taken, o.held[k].number) &&
+                !bit(pools[Pages].taken, o.held[k].page)) {
+                o.held[kept++] = o.held[k];
+            }
+        }
+        o.heldCount = kept;
+        return;
+    }
     if (o.state != Ok && o.state != Missing) {
         return;
     }
     for (u32 k = 0; k < o.heldCount; ++k) {
         Held& h = o.held[k];
         bool changed = false;
-        h.kind = kindOf(h.id, context);
         const u32 pool = h.kind ? h.kind->pool : h.pool;
         if (pool != h.pool || bit(pools[pool].taken, h.number)) {
             const u32 n = firstFree(h.id, pools, pool, o);
@@ -533,7 +643,9 @@ static void assign(Start& o, const Pool* pools,
             }
         }
         if (changed) {
+            h.moved = true;
             ++o.given;
+            ++o.moved;
         }
     }
     for (u32 k = 0; k < o.enabledCount && o.heldCount < kMaxHeld; ++k) {
@@ -547,7 +659,7 @@ static void assign(Start& o, const Pool* pools,
         if (!n || !p) {
             continue;
         }
-        Held h{{}, n, p, pool, kind};
+        Held h{{}, n, p, pool, kind, false};
         copyId(h.id, o.enabled[k]);
         insertRecord(o.held, o.heldCount, h);
         ++o.given;
@@ -556,9 +668,9 @@ static void assign(Start& o, const Pool* pools,
 /// The start's slots (contract.plan): the enabled mods with numbers, then the held mods not
 /// enabled, each bytewise, at most `slots`. Outcome: 0 load, 22 off (not enabled), 24
 /// skipped (its package's CRC is the one state.json skips; crcOf gives an installed one's,
-/// ~0u none), 25 no modules this start.
+/// ~0u none), 25 no modules this start, 26 state.json is damaged and only its number could be read.
 struct Planned : Held {
-    /// 0 to load it, else the reason it stays off: 22, 24 or 25.
+    /// 0 to load it, else the reason it stays off: 22, 24, 25 or 26.
     u32 outcome;
 };
 /// Makes the start's slots from what it read, once numbers are assigned.
@@ -584,7 +696,7 @@ static u32 plan(const Start& o, Planned* out, u32 slots,
             if (enabled != (group == 0)) {
                 continue;
             }
-            u32 outcome = !enabled ? 22u : o.noModules ? 25u : 0u;
+            u32 outcome = !enabled ? 22u : o.noModules ? 25u : o.salvaged ? 26u : 0u;
             for (u32 i = 0; !outcome && i < o.skippedCount; ++i) {
                 const Skip& skip = o.skipped[i];
                 if (!compare(skip.id, h.id) && crcOf(h.id, context) == skip.crc) {

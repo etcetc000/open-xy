@@ -882,9 +882,12 @@ def main(argv=None):
                         print(f'SKIPPED: {name}: {reason}')
                 fetched = [m for m in fetched if reasons[m.id] is None]
             tools = resolve_toolchain(args.toolchain, args.compiler)
+            refused = None if args.id else {}
             index = native.package_machines(args.out, *tools, fetched,
                                             catalog_entries={e['id']: e for e in entries},
-                                            overwrite=args.overwrite)
+                                            overwrite=args.overwrite, refused=refused)
+            for name, reason in sorted((refused or {}).items()):
+                print(f'SKIPPED: {name}: {reason}')
             print(f"PASS: packaged {len(index['packages'])} machines "
                   f"(format {index['format']}, interface {index['interface']}): {args.out / 'index.json'}")
             return 0

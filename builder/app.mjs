@@ -421,7 +421,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       // to it, even when its machines cannot be rebuilt here. Stock OS, or an OS of
       // no known layout, keeps the current one. A change is said, never silent.
       const memoryChange = recovered.memory === 'expanded' && !expandedKit
-        ? 'it uses experimental expanded memory, which loader builds do not offer; ' +
+        ? 'it uses experimental expanded memory, which this site does not offer; ' +
           (fullMemory() ? 'shared RAM' : 'standard memory') + ' is used'
         : recovered.memory ? setMemoryMode(recovered.memory) : '';
       const memoryNote = memoryChange && ' · ' + memoryChange;
@@ -1611,7 +1611,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       const files = await core.buildAssets(memory, builtIn, catalog, result.numbers, settings, result.extensions, {loadablePackages: validated.xymods});
       for (const mod of validated.xymods) files[`open-xy/modules/${mod.id}.xymod`] = mod.data;
       files['os.ldr'] = await core.patchFirmware(memory, result, stock, {profiling: false});
-      if (memory.loader && loadable.length) files['open-xy/settings.json'] = core.mergeSettings(null, loadable);
+      // Copying the ZIP replaces the device's settings with these; sending over USB merges them (transferBuild).
+      if (memory.loader) files['open-xy/settings.json'] = core.mergeSettings(null, loadable);
       const hashes = {};
       for (const [name, bytes] of Object.entries(files)) hashes[name] = await core.sha256(bytes);
       const pool = mode === 'full' ? fullPoolFor(memory, result) : null;
@@ -1626,7 +1627,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       const zip = core.zipFiles(files);
       if (ticket !== revision) return false;
       layout = nextLayout; built = files;
-      builtMeta = {loadableIds: memory.loader ? loadable : null, hasLoader: Boolean(memory.loader)};
+      builtMeta = {loadableIds: memory.loader ? loadable : null, hasLoader: Boolean(memory.loader),
+        packagedIds: (memory.packages?.packages ?? []).map(p => p.id), numbers: result.numbers, numberRules: kit.profile.identities};
       rememberNumbers(result.numbers); downloadUrl = URL.createObjectURL(new Blob([zip], {type: 'application/zip'}));
       $('download').href = $('flow-download').href = downloadUrl;
       const modes = new Set(kit.machines.filter(machine => selection.includes(machine.id) && machine.artwork).map(machine => core.graphicsForMachine(machine, settings)));
