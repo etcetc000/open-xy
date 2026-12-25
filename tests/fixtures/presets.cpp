@@ -34,6 +34,9 @@ static const char* text(const StockString* s) {
     return storage;
 }
 
+extern "C" int sdk_loader_preset_type(StockString*, const StockString*) __asm__("sdk_loader_preset_type");
+int sdk_loader_preset_type(StockString*, const StockString*) { return 0; }
+
 extern "C" int sdk_engine_installed(const void* name) {
     ++asked;
     const char* type = text(static_cast<const StockString*>(name));

@@ -16,13 +16,13 @@ SITE = 0x8d506f54
 
 
 class EffectSlot(unittest.TestCase):
-    def test_linked_with_an_effect_and_only_then(self):
+    def test_linked_with_an_effect_or_the_loader_and_only_then(self):
         hook, = [p for p in config()['patches'] if p.get('symbol') == 'sdk_effect_slot']
         self.assertEqual((int(hook['address'], 16), hook['length'], hook['kind'], hook['call'], hook['service']),
                          (SITE, 4, 'hook', True, 'effect_slot'))
         self.assertIn('effect_slot', native.SDK_UNITS)
         self.assertEqual(native.UNIT_SERVICES['effect_slot'], 'effect_slot')
-        for users, linked in (((), False), (('synth', 'drum', 'player'), False), (('effect',), True)):
+        for users, linked in (((), False), (('synth', 'drum', 'player'), False), (('effect',), True), (('loadable',), True)):
             self.assertEqual('effect_slot' in active_services(config(), users), linked, users)
 
     def test_the_whole_slot_is_cleared_before_the_factory_runs(self):

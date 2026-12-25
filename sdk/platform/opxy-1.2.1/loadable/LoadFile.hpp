@@ -1,0 +1,499 @@
+/// @file
+/// @brief A package file read, checked and placed, within the processor's budget.
+#pragma once
+
+#include "../drum/DrumMachines.hpp"
+#include "../runtime/MachineRecord.hpp"
+#include "../runtime/Registration.hpp"
+#include "LoadBytes.hpp"
+#include "LoadContent.hpp"
+#include "LoadContract.hpp"
+#include "LoadDescriptor.hpp"
+#include "LoadHeap.hpp"
+#include "LoadLog.hpp"
+#include "LoadOnChip.hpp"
+#include "LoadPart.hpp"
+#include "LoadPlan.hpp"
+#include "LoadSlots.hpp"
+#include "LoadStock.hpp"
+#include "LoadedVoices.hpp"
+
+namespace {
+/// The largest file read (the standard's limit).
+/// 4 MiB.
+const u32 kFileLimit = 4u << 20;
+/// Check a whole file's sections and place what this processor runs of it.
+/// @param s The slot.
+/// @param f The file's copy, with room for kTokens tokens after it.
+/// @param size The file's bytes.
+/// @param o Set to what was placed.
+/// @return 0, or the reason it is refused.
+u32 placeFile(Slot& s, unsigned char* f, u32 size, Placed& o);
+
+// The slot's voice pool, its voices and shared state in one block of its own
+// (LoadedVoices.hpp), around the placed part's callback table (its entry 0); the Shift
+// row's choices and defaults from DESC's Shift record.
+static_assert(sizeof(loaded::Machine) == OPXY_LOAD_MACHINE_BYTES,
+              "tooling/loadable/budgets.py MACHINE_BYTES");
+/// Each slot's method table (LoadedVoices.hpp Methods), in one fixed array: every row names the
+/// same shared methods, so the on-chip loader serves them as one blob of their own, number
+/// sdk_loaded_engine_id, class shared (tooling/l2_hot.py POOL_VTABLES, L2Loader.hpp kShared),
+/// re-pointing each row's render word; placement writes only a row's machine-specific words.
+/// @param flags The row's index: which methods the synth has of its own.
+#define OPXY_LOAD_ROW OPXY_LOADED_ROW(opxy::platform::kVoiceDefaultMethod.pointer())
+/// The method tables stock calls loaded synths' voices through, one for each slot.
+/// @return The first slot's.
+extern "C" loaded::Methods sdk_loaded_vtables[kSlots] __asm__("sdk_loaded_vtables");
+// In a section of its own under .rodata, as every built-in vtable is, where the loader's plan reads
+// its words.
+/// Each slot's own method table.
+loaded::Methods sdk_loaded_vtables[kSlots]
+#if defined(__bfin__)
+    __attribute__((section(".rodata.sdk_loaded_vtables")))
+#endif
+    = {OPXY_LOAD_SLOT_ROWS};
+// The number of every loaded synth's shared blob in the on-chip loader (kSharedNumber).
+/// @cond
+__asm__(".global sdk_loaded_engine_id\n.set sdk_loaded_engine_id, 0xfffffffe");
+/// @endcond
+/// Build a placed synth's voices and shared state in a block of its own.
+/// @param s The slot, whose machine is set.
+/// @param d The file's descriptor (DESC).
+/// @param bytes Its size.
+/// @param audio The placed audio part, whose entry 0 is its callback table.
+/// @return 0, 12 when the descriptor's voices are not valid, or 17 when there is no room.
+u32 buildMachine(Slot& s, const unsigned char* d, u32 bytes, const Part& audio)
+{
+    loaded::Shape shape;
+    if (!voiceShape(d, bytes, shape)) {
+        return 12;
+    }
+    const u32 at = take(s, loaded::blockBytes(shape), loaded::blockAlign(shape));
+    if (!at) {
+        return 17;
+    }
+    const unsigned char* row = descRecord(d, bytes, 1, kShiftBytes);
+    s.machine =
+        loaded::build(atAddress(at), sdk_loaded_vtables[&s - slots], shape,
+                      reinterpret_cast<const loaded::Audio*>(atAddress(audio.entries[0])),
+                      (get32(d + 8) & 1) != 0, row ? row + 1 : nullptr, row ? row + 9 : nullptr,
+                      reinterpret_cast<const u32*>(opxy::platform::kPitchIncrements));
+    return 0;
+}
+// What stock keeps on the GUI processor's heap of a page's artwork once it has parsed it, from the
+// SVG's text (tooling/loadable/budgets.py artworkBytes): a fixed part, and so much an element (`<`
+// and a letter), an attribute (`="`) and a path command (a command letter in a `d` attribute).
+// Measured on the device for the 72 pages the catalog then held (20 to 294 KB each): this is at or
+// above every one of them, 18% above in all. A file without artwork shows the generic page, whose
+// artwork stock parses once a slot.
+/// @var kArtwork
+/// Bytes counted for any page.
+/// @var kArtworkElement
+/// Bytes for each element.
+/// @var kArtworkAttribute
+/// Bytes for each attribute.
+/// @var kArtworkCommand
+/// Bytes for each path command.
+/// @var kGenericArtwork
+/// What the generic page's artwork takes, in bytes.
+const u32 kArtwork = 4096, kArtworkElement = 256, kArtworkAttribute = 16, kArtworkCommand = 32,
+          kGenericArtwork = 9216;
+/// Estimate what stock keeps of a page's artwork, by the sizes above.
+/// @param t The SVG's text.
+/// @param n Its bytes.
+/// @return Bytes of the GUI processor's heap.
+u32 svgBytes(const unsigned char* t, u32 n)
+{
+    u32 elements = 0;
+    u32 attributes = 0;
+    u32 commands = 0;
+    bool path = false;
+    for (u32 i = 0; i < n; ++i) {
+        const u32 c = t[i];
+        const u32 next = i + 1 < n ? t[i + 1] : 0;
+        if (path) {
+            if (c == '"') {
+                path = false;
+            } else {
+                for (const char* m = "MmLlHhVvCcSsQqTtAaZz"; *m; ++m) {
+                    commands += c == static_cast<u32>(*m);
+                }
+            }
+        } else if (c == '<' && (next & 0xdf) - 'A' < 26u) {
+            ++elements;
+        } else if (c == '=' && next == '"') {
+            ++attributes;
+            path = i >= 2 && t[i - 1] == 'd' &&
+                   (t[i - 2] == ' ' || t[i - 2] == '\t' || t[i - 2] == '\r' || t[i - 2] == '\n');
+            ++i;
+        }
+    }
+    return kArtwork + kArtworkElement * elements + kArtworkAttribute * attributes +
+           kArtworkCommand * commands;
+}
+/// The file's artwork: CONT's first `display/` entry (tooling/loadable/container.py encode_cont).
+/// @param cont The file's CONT section, or null.
+/// @param bytes Its size.
+/// @return Bytes of the GUI processor's heap; kGenericArtwork for a file without artwork.
+u32 artworkBytes(const unsigned char* cont, u32 bytes)
+{
+    if (!cont || bytes < 4) {
+        return kGenericArtwork;
+    }
+    u32 at = 4;
+    for (u32 left = get32(cont); left && at + 2 <= bytes; --left) {
+        const u32 length = get16(cont + at);
+        const u32 name = at + 2;
+        const u32 sizeAt = (name + length + 3) & ~3u;
+        if (sizeAt + 4 > bytes) {
+            break;
+        }
+        const u32 size = get32(cont + sizeAt);
+        const u32 data = sizeAt + 4;
+        if (size > bytes - data) {
+            break;
+        }
+        const char* const folder = "display/";
+        u32 k = 0;
+        while (k < 8 && k < length && cont[name + k] == static_cast<unsigned char>(folder[k])) {
+            ++k;
+        }
+        if (k == 8) {
+            return svgBytes(cont + data, size);
+        }
+        at = (data + size + 3) & ~3u;
+    }
+    return kGenericArtwork;
+}
+/// The manifest's checks (contract::checkManifest) against this runtime.
+/// @param s The slot, whose ID the manifest must have.
+/// @param text The manifest.
+/// @param bytes Its size.
+/// @param tokens Scratch for its values: kTokens.
+/// @param o Its name and need are set.
+/// @return 0, or the reason it is refused.
+u32 checkManifest(const Slot& s, const unsigned char* text, u32 bytes, contract::Token* tokens,
+                  Placed& o)
+{
+    return contract::checkManifest(text, bytes, tokens, s.id, kOs, kImport, kAbiMajor, kAbiMinor,
+                                   sdk_loader_capabilities, sdk_loader_capability_count, o.name,
+                                   o.need, sizeof o.need);
+}
+/// One file: read whole into a temporary heap block (its load overhead, given back before the next
+/// file), its whole CRC checked, then placed from that copy (placeFile). A refused file gives back
+/// every block its slot took.
+/// @param s The slot.
+/// @param file The open package.
+/// @param o Set to what was placed.
+/// @return 0, or the reason it is refused.
+u32 place(Slot& s, File* file, Placed& o)
+{
+    unsigned char head[kHead];
+    if (fileRead(head, 1, kHead, file) != kHead) {
+        return 2;
+    }
+    const u32 size = get32(head + 8);
+    if (!same(head, "XYMD") || get16(head + 6) != kHead) {
+        return 2;
+    }
+    if (size < kHead || size % 4 || size > kFileLimit) {
+        return 3;
+    }
+    fileBytes = prefix_bytes = size;
+    // The file, then room for the manifest's values (contract::Token, word-aligned after the file).
+    unsigned char* const f =
+        static_cast<unsigned char*>(heapTake(size + contract::kTokens * sizeof(contract::Token)));
+    if (!f) {
+        return 17;
+    }
+    file_at = static_cast<u32>(reinterpret_cast<Address>(f));
+    copy(f, head, kHead);
+    unsigned char extra;
+    u32 reason = fileRead(f + kHead, 1, size - kHead, file) != size - kHead ||
+                         fileRead(&extra, 1, 1, file) != 0
+                     ? 3
+                     : 0;
+    stageEnd(StageRead);
+    if (!reason) {
+        reason = placeFile(s, f, size, o);
+    }
+    heapGive(f);
+    if (reason) {
+        giveBack(s);
+    }
+    return reason;
+}
+/// Whether [a, a + n) and [b, b + m) share a byte.
+/// @param a The first range's start.
+/// @param n Its size.
+/// @param b The second range's start.
+/// @param m Its size.
+/// @return False when either is empty.
+bool overlap(u32 a, u32 n, u32 b, u32 m)
+{
+    return n && m && a < b + m && b < a + n;
+}
+u32 placeFile(Slot& s, unsigned char* f, u32 size, Placed& o)
+{
+    const u32 crc = get32(f + 12);
+    put16(f + 12, 0);
+    put16(f + 14, 0);
+    if (crc32(0, f, size) != crc) {
+        return 4;
+    }
+    stageEnd(StageCheck);
+    s.crc = crc;
+    if (get16(f + 4) < kStandardMin || get16(f + 4) > kStandardMax) {
+        return 5;
+    }
+    const u32 count = get16(f + 16);
+    const u32 manifestAt = get32(f + 20);
+    const u32 manifestBytes = get32(f + 24);
+    const u32 tableEnd = kHead + 16 * count;
+    if (count > kMaxSections || tableEnd > size || manifestBytes > kManifestLimit ||
+        manifestAt % kAlign || manifestAt < tableEnd || manifestAt > size ||
+        manifestBytes > size - manifestAt) {
+        return 12;
+    }
+    if (const u32 reason = checkManifest(s, f + manifestAt, manifestBytes,
+                                         reinterpret_cast<contract::Token*>(f + size), o)) {
+        return reason;
+    }
+    const unsigned char* section[kTagCount] = {};
+    u32 bytes[kTagCount] = {};
+    for (u32 k = 0; k < count; ++k) {
+        const unsigned char* row = f + kHead + static_cast<Address>(16 * k);
+        const u32 offset = get32(row + 4);
+        const u32 length = get32(row + 8);
+        if (offset % kAlign || offset < tableEnd || offset > size || length > size - offset ||
+            overlap(offset, length, manifestAt, manifestBytes)) {
+            return 12;
+        }
+        for (u32 j = 0; j < k; ++j) {
+            const unsigned char* other = f + kHead + static_cast<Address>(16 * j);
+            if (same(other, reinterpret_cast<const char*>(row)) ||
+                overlap(offset, length, get32(other + 4), get32(other + 8))) {
+                return 12;
+            }
+        }
+        const u32 word = get32(row + 12);
+        u32 t = 0;
+        while (t < kTagCount && !same(row, kTags[t])) {
+            ++t;
+        }
+        if (t == kTagCount || (word >> 8 & 255) > kTagMajors[t]) {
+            if (word & kCritical) {
+                return 20;
+            }
+            continue; // skipped: not read here, or a newer major this runtime may ignore
+        }
+        section[t] = f + offset;
+        bytes[t] = length;
+    }
+    if (!section[kDesc] || !section[kReqs] || !section[kAudp]) {
+        return 12;
+    }
+    PartHead audioHead{};
+    if (partHead(section[kAudp], bytes[kAudp], 1, audioHead)) {
+        return 13;
+    }
+    // DESC: the record's flag, then (1.1) per parameter a record and the pool of choices,
+    // each label NUL-terminated (tooling/loadable/descriptors.py encode_desc); (1.2) the display
+    // record.
+    const unsigned char* d = section[kDesc];
+    if (bytes[kDesc] < 32 || get32(d) > 1) {
+        return 12;
+    }
+    o.flag = get32(d);
+    const u32 parameters = get32(d + 16);
+    const u32 first = get32(d + 20);
+    const u32 record = get32(d + 24);
+    const u32 choices = get32(d + 28);
+    if (parameters > 8 || first < 32 || first % 4 || first > 256 || record < 20 || record % 4 ||
+        record > 256 || choices > 4096 ||
+        first + record * parameters + 16 * choices > bytes[kDesc]) {
+        return 12;
+    }
+    for (u32 i = 0; i < parameters; ++i) {
+        const unsigned char* r = d + first + static_cast<Address>(record * i);
+        if (r[15] || r[16] > 7 || r[18] > 3) {
+            return 12;
+        }
+        o.lfo[i] = r[18];
+        for (u32 j = 0; j < 16; ++j) {
+            o.labels[i][j] = static_cast<char>(r[j]);
+        }
+    }
+    for (u32 c = 0; c < choices; ++c) {
+        if (d[first + record * parameters + 16 * c + 15]) {
+            return 12;
+        }
+    }
+    o.parameters = parameters;
+    // DESC 1.4's voice record (LoadedVoices.hpp Shape): what the base's voice pool holds.
+    if (!voiceShape(d, bytes[kDesc], o.shape)) {
+        return 12;
+    }
+    if (!captionsValid(d, bytes[kDesc])) {
+        return 12;
+    }
+    // REQS: each role's blocks, in order.
+    const unsigned char* reqs = section[kReqs];
+    // At most 4 a role: a GUI part that draws on its voice unit links its own voice array and
+    // shared state.
+    const u32 requests = bytes[kReqs] >= 8 ? get32(reqs) : 9;
+    const u32 stride = bytes[kReqs] >= 8 ? get32(reqs + 4) : 0;
+    if (requests > 8 || stride < 16 || stride % 4 || stride > 256 ||
+        requests * stride > bytes[kReqs] - 8) {
+        return 12;
+    }
+    u32 blockBytes[2][4];
+    u32 blockAlign[2][4];
+    u32 purposes[2][4];
+    u32 blocks[2] = {};
+    for (u32 k = 0; k < requests; ++k) {
+        const unsigned char* r = reqs + 8 + static_cast<Address>(stride * k);
+        const u32 role = r[0];
+        const u32 purpose = r[1];
+        const u32 n = get32(r + 4);
+        const u32 a = get32(r + 8);
+        if ((role != 1 && role != 2) || purpose < 1 || purpose > 4 || !powerOfTwo(a, 4, 4096) ||
+            n >= 1u << 28) {
+            return 12;
+        }
+        const u32 b = role - 1;
+        if (blocks[b] == 4) {
+            return 12;
+        }
+        blockBytes[b][blocks[b]] = n;
+        blockAlign[b][blocks[b]] = a;
+        purposes[b][blocks[b]++] = purpose;
+    }
+    // The budgets, on both roles alike: what the audio part takes on the audio role, and what the
+    // page takes on the GUI role: the descriptor, the GUI part and its blocks, its renderer and
+    // frame, and its artwork as stock keeps it.
+    u32 counted = audioHead.image + audioHead.bss + loaded::blockBytes(o.shape) +
+                  loaded::blockAlign(o.shape) - 1;
+    for (u32 k = 0; k < blocks[0]; ++k) {
+        counted += blockBytes[0][k];
+    }
+    const u32 artwork = artworkBytes(section[kCont], bytes[kCont]);
+    u32 countedGui = bytes[kDesc] + artwork;
+    if (bytes[kGuip] >= 8) {
+        countedGui += get32(section[kGuip]) + get32(section[kGuip] + 4);
+    }
+    for (u32 k = 0; k < blocks[1]; ++k) {
+        countedGui += blockBytes[1][k];
+    }
+    const DisplayRecord* shown;
+    if (!displayRecord(d, bytes[kDesc], shown)) {
+        countedGui += rendererBytes(*shown) + shown->frame;
+    }
+    if (!budget_over) {
+        budget_over = counted > heapBudget() - budget_used  ? kAudioHeap
+                      : countedGui > guiBudget() - gui_used ? kGuiHeap
+                                                            : 0;
+    }
+    if (budget_over) {
+        return kOverBudget;
+    }
+    budget_used += counted;
+    gui_used += countedGui;
+    s.counted = counted;
+    s.countedGui = countedGui;
+    s.artwork = artwork;
+    // AUDP: the audio part, placed now on the audio role (and, preloading, on the GUI role
+    // for the benchmark).
+    if (audio_role || kPreload) {
+        if (const u32 reason = placePart(section[kAudp], bytes[kAudp], s, blockBytes[0],
+                                         blockAlign[0], purposes[0], blocks[0], 1, o.audio)) {
+            return reason;
+        }
+        if (const u32 reason = buildMachine(s, d, bytes[kDesc], o.audio)) {
+            return reason;
+        }
+        o.imports = o.audio.imports;
+        o.fixups = o.audio.fixups;
+        s.l2Why = !l2Enabled()     ? 0
+                  : section[kL2pl] ? l2Prepare(section[kL2pl], bytes[kL2pl], s, o.audio)
+                                   : 2;
+    }
+    if (!audio_role) {
+        // The GUI role keeps the descriptor, then places the GUI part when it can draw it;
+        // any reason not to only means the generic page.
+        const u32 at = take(s, bytes[kDesc], 4);
+        if (!at) {
+            return 17;
+        }
+        copy(atAddress(at), d, bytes[kDesc]);
+        o.at = at;
+        o.end = at + bytes[kDesc];
+        o.display = displayRecord(atAddress(at), bytes[kDesc], o.record);
+        if (!section[kGuip]) {
+            o.display = 1;
+        }
+        // Its artwork, display/<asset> in CONT, read from the file when the page shows
+        // (sdkLoaderSvg); a page without it is the generic page (5).
+        if (!o.display) {
+            Memory m = {f, size};
+            cont::Walk w{};
+            char path[48] = "display/";
+            for (u32 i = 0; i < 32 && o.record->asset[i]; ++i) {
+                path[8 + i] = o.record->asset[i], path[9 + i] = 0;
+            }
+            s.artBytes = 0;
+            if (cont::start(w, &m, &memoryReadAt)) {
+                while (cont::next(w)) {
+                    if (sameText(w.name, path) && w.size) {
+                        s.artAt = w.data;
+                        s.artBytes = w.size;
+                        s.artCrc = crc32(0, f + w.data, w.size);
+                        break;
+                    }
+                }
+            }
+            if (!s.artBytes) {
+                o.display = 5;
+            }
+        }
+        u32 state = 0;
+        for (u32 k = 0; k < blocks[1]; ++k) {
+            state += purposes[1][k] == kDisplayState;
+        }
+        if (!o.display && !state) {
+            o.display = 4;
+        }
+        const u32 before = s.taken;
+        if (!o.display) {
+            o.display = placePart(section[kGuip], bytes[kGuip], s, blockBytes[1], blockAlign[1],
+                                  purposes[1], blocks[1], 2, o.gui);
+        }
+        if (!o.display) {
+            o.rendererBytes = rendererBytes(*o.record) + o.record->frame;
+            o.renderer = take(s, o.rendererBytes, 4);
+            if (!o.renderer) {
+                o.display = 17;
+            }
+        }
+        if (o.display) {
+            // The generic page: whatever the GUI part took goes back.
+            while (s.taken > before) {
+                giveLast(s);
+            }
+            return 0;
+        }
+        for (u32 k = 0; k < o.gui.blocks; ++k) {
+            if (o.gui.purposes[k] == kDisplayState && !o.state) {
+                o.state = o.gui.blockAt[k];
+            }
+            if (o.gui.purposes[k] == kControlState && !o.controlState) {
+                o.controlState = o.gui.blockAt[k];
+                o.controlBytes = blockBytes[1][k];
+            }
+        }
+        clear(o.renderer, o.renderer + o.rendererBytes);
+        return 0;
+    }
+    return 0;
+}
+} // namespace

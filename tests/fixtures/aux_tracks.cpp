@@ -48,6 +48,11 @@ u32 sdk_effect_turn(u32 project, u32 track, u32 index, u32 event) {
     ++host_turns; host_turn_track = track; host_turn_index = index; host_turn_event = event;
     return 1;
 }
+int kit_absent() { return 0; }
+void* sdk_loader_dir_open(const char*) { return nullptr; }
+const char* sdk_loader_dir_next(void*) { return nullptr; }
+int sdk_loader_dir_close(void*) { return 0; }
+u32 sdk_loader_content_read(const char*, void*, u32) { return ~0u; }
 }
 namespace opxy { namespace platform { namespace stock_browser { namespace detail {
 bool open(Session&, Row*, u32, const char*, const char* const*, u32, Callbacks, i32) { return false; }

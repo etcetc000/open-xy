@@ -4,9 +4,13 @@
     python sdk.py device list [content/display]
     python sdk.py device pull content/op1_factory.json --out <file>
 
-`push` mirrors a folder holding only os.ldr and content/ onto the device root:
+`push` mirrors a folder holding only os.ldr, content/ and open-xy/ onto the device root:
 <folder>/os.ldr goes to /os.ldr,
-<folder>/content/... to /content/..., creating missing folders. Before writing
+<folder>/content/... to /content/... and <folder>/open-xy/... (machine files,
+docs/loadable.md) to /open-xy/..., creating missing folders. open-xy/settings.json
+and open-xy/state.json are merged with the device's own first (tooling/contract.py:
+the device keeps every mod it enables and every number it holds; a device file newer
+than this contract is left as it is). Before writing
 it backs up every file it will replace, then writes only changed files, reads
 each one back byte for byte, and on any failure or interruption restores the
 backed-up files (folders it created stay, empty of new files). It never deletes
@@ -35,7 +39,7 @@ from .release import outside_checkouts
 # Explorer and Finder leave these beside copied files; they never belong on the device.
 JUNK = {'thumbs.db', 'desktop.ini', '.ds_store'}
 # What a build or kit installs; anything else at the top is the wrong folder.
-TOP = {'os.ldr', 'content'}
+TOP = {'os.ldr', 'content', 'open-xy'}
 IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003  # A directory junction; cloud and dedup reparse points are ordinary files.
 
 
@@ -64,7 +68,7 @@ def source_files(folder):
     require(folder.is_dir(), f'Not a folder: {folder}')
     require(not (folder / 'candidate').is_dir(), f'{folder} holds a build; push its candidate folder: {folder / "candidate"}')
     unexpected = sorted(x.name for x in folder.iterdir() if x.name.lower() not in TOP and not junk(x.name))
-    require(not unexpected, f'{folder} is not laid out like the device (only os.ldr and content/ at the top): '
+    require(not unexpected, f'{folder} is not laid out like the device (only os.ldr, content/ and open-xy/ at the top): '
             + ', '.join(unexpected))
     files, skipped = {}, []
     for directory, folders, names in os.walk(folder, onerror=unreadable):  # Never push part of a source.
@@ -340,6 +344,37 @@ def push_unchecked(device, files, record):
     return report
 
 
+def device_file(device, parts):
+    """The bytes of a device file, None when there is none."""
+    listings = Listings(device)
+    parent = listings.resolve(device.root(), parts[:-1])
+    entry = listings.child(parent, parts[-1]) if parent else None
+    return device.read(entry) if entry is not None and not entry.folder else None
+
+
+def merge_contract(device, files):
+    """`files` with the build's settings.json and state.json merged into the device's copies
+    (a manager enables what it installs and seeds the numbers it knows, never renumbering
+    the device's); a file whose merge changes nothing, or that the device has newer, is left out."""
+    from . import contract
+    out = dict(files)
+    for name, parse, merge in ((contract.SETTINGS, contract.settings, contract.merge_settings),
+                               (contract.STATE, contract.state, contract.seed)):
+        parts = (contract.FOLDER, name)
+        if parts not in files:
+            continue
+        supplied, _, how = parse(files[parts])
+        require(how == contract.OK, f'The source {"/".join(parts)} is not supported or well-formed')
+        theirs = device_file(device, parts)
+        merged = merge(theirs, supplied)
+        if merged is None or merged == theirs:
+            del out[parts]
+            print(f'kept the device\'s {"/".join(parts)}', flush=True)
+        else:
+            out[parts] = merged
+    return out
+
+
 def entry_at(device, path):
     # Git Bash rewrites a leading / into its install folder (C:/Program Files/Git/...).
     require(not (len(path) > 1 and path[1] == ':'), f'{path} is not a device path; write it without the leading /, '
@@ -386,6 +421,7 @@ def main(argv=None, connect=open_device):
             record = args.record or private_root() / 'transfers' / datetime.now().strftime('%Y%m%d-%H%M%S-%f')
             check_record(record)  # Before the device is opened.
             with connect() as device:
+                files = merge_contract(device, files)
                 try:
                     report = (push_unchecked if args.no_backup else push)(device, files, record)
                 finally:

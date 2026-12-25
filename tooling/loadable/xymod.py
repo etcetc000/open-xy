@@ -1,0 +1,123 @@
+"""Open-XY loadable / xymod: what the packer and the loader share: the format, the runtime interface, limits and reasons."""
+import json
+from pathlib import Path
+import re
+import struct
+
+ROOT = Path(__file__).resolve().parents[2]
+EXPORTS = json.loads((ROOT / 'sdk/abi/exports.json').read_text(encoding='utf-8'))
+ABI_MAJOR, ABI_MINOR = EXPORTS['abi']
+EXPORT_NAMES = tuple(EXPORTS['exports'])
+# The base symbol each export binds: its own name, or the runtime's definition of it.
+EXPORT_SYMBOLS = tuple(EXPORTS['defined_by'].get(name, name) for name in EXPORT_NAMES)
+MAGIC, STANDARD = b'XYMD', 4
+DEVICE, KIND = 'op-xy', 'synth'
+OS = '1.2.1'  # the one stock OS a file built here is for
+IMPORT = 'open-xy'  # the one service table a part imports: the runtime interface (exports.json), "major.minor"
+# The package's head (format 4), 32 bytes: magic, format version,
+# head bytes, file bytes, CRC-32 (the whole file, this field read as 0), section count, flags,
+# the manifest's offset and bytes, a reserved zero word. The first 16 bytes keep their meaning
+# in every format version.
+HEADER = struct.Struct('<4sHHIIHHIII')
+SECTION = struct.Struct('<4sIII')  # tag offset bytes version-and-flags
+# A section's version and flags word: bits 0-7 minor, 8-15 major, 16 required, 17 read by the
+# audio processor, 18 by the GUI processor. A reader refuses a required section it does not
+# know, or knows only at a lower major; it skips an optional one.
+CRITICAL = 1 << 16
+FOR_AUDIO, FOR_GUI = 1 << 17, 1 << 18
+# Each tag this format version defines: (major, minor, required, processors).
+# GUIP is optional: a runtime that does not read it shows the generic page instead. So is
+# L2PL: without it (or without the on-chip loader) the part runs from the heap.
+KNOWN = {b'DESC': (1, 5, True, FOR_AUDIO | FOR_GUI), b'REQS': (1, 0, True, FOR_AUDIO | FOR_GUI),
+         b'AUDP': (1, 0, True, FOR_AUDIO), b'GUIP': (1, 0, False, FOR_GUI), b'CONT': (1, 0, False, 0),
+         b'SRCD': (1, 0, False, 0), b'SUMS': (1, 0, False, FOR_GUI), b'L2PL': (1, 1, False, FOR_AUDIO)}
+STANDARDS = (4, 4)  # the format versions this runtime loads, oldest to newest
+FILE_LIMIT, MANIFEST_LIMIT, ALIGN = 4 << 20, 16384, 16
+MANIFEST_SCHEMA = 'open-xy.module'
+# Capabilities a file may list in manifest `needs`: what every runtime provides, and a base service a
+# machine's part needs, which a base offers when it links it (generate's `services`). The
+# reference loader (place, checked) stands for a base offering every one.
+# content.*: the base serves what the file's CONT carries (its page's artwork, its presets and aux presets, its
+# engine chooser entry from presets/<id>/default.json), so a manager installs nothing below content/; a file
+# carrying them needs them (with_content), and an older base refuses it instead of missing them.
+CAPABILITIES = ('memory.voices', 'memory.shared', 'content.artwork', 'content.presets', 'content.catalog')
+SERVICE = 'service.'  # then a base service's name (native.active_services), such as service.control
+
+
+def offered(need, services=None):
+    """Whether a base linking `services` (None: the reference loader, every one) offers a need."""
+    return need in CAPABILITIES or need.startswith(SERVICE) and (services is None or need[len(SERVICE):] in services)
+
+
+# Records carry their size (in the section or the part header) so later minors can append fields.
+PART = struct.Struct('<8I')  # image bss align entry-table(=header bytes) entry-count import-count fixup-count fixup-bytes
+FIXUP = struct.Struct('<IBBHI')  # offset kind base index addend
+REQUEST = struct.Struct('<BBHIII')  # role purpose 0 bytes alignment 0
+REQUIRED = (b'DESC', b'REQS', b'AUDP')
+MAX_SECTIONS, MAX_REQUESTS, ROLE_REQUESTS = 32, 8, 4  # requests in all, and a role's
+WORD, LOW, HIGH, CALL = 1, 2, 3, 4  # fix-up kinds
+BASE_PART, BASE_IMPORT, BASE_REQUEST = 0, 1, 2
+ROLE_AUDIO, ROLE_GUI = 1, 2
+VOICES, SHARED, DISPLAY_STATE, CONTROL_STATE = 1, 2, 3, 4  # request purposes
+HAS_GUI_PART = 1  # header flag
+# The audio part's entry table: its callback table (LoadedVoices.hpp Audio:
+# initialize, start, destroy, render, release); the base holds the voice pool, method table
+# and storage.
+ENTRIES = ('audio',)
+# The GUI part's display callbacks (adapters.generate_loaded_display): reset(state) and
+# render(state, input, frame). The base clears the frame's path keys on a reset and checks
+# each frame before applying it.
+GUI_ENTRIES = ('display_reset', 'display_render')
+# Then, for a synth with track control, its callbacks on the state the base passes
+# (adapters.generate_loaded_control): reset and control, and save and load when it keeps
+# data with projects.
+CONTROL_ENTRIES = ('control_reset', 'control', 'control_save', 'control_load')
+# Why the GUI role drew a loaded machine's generic page instead of its GUI part (the log's
+# `display=generic reason=`); 13-17 are the part's placement refusals (REASONS).
+DISPLAY_REASONS = {0: 'ok', 1: 'no-part', 2: 'no-display', 3: 'budget', 4: 'no-state', 5: 'no-artwork', 13: 'bad-part',
+                   14: 'bad-fixup', 15: 'reach', 16: 'needs-export', 17: 'no-room', 18: 'failed'}
+EXTENSION = '.xymod'
+# The most mods one start plans (LoadSlots.hpp kSlots): one entry point of each kind per
+# slot in the base, every slot's state on the heap. 144 is above the 143 page numbers an
+# empty base leaves free, so page and engine numbers, and the heap budget, are what limit a
+# start, never this.
+SLOTS = 144
+ID = re.compile(r'[a-z][a-z0-9_]{0,14}')
+LINE = 32  # cache line: every part starts on one
+MAX_FIXUPS = 16384
+MAX_ALIGN = 4096
+DEFAULT_ROOT = '/yaffs2'  # the contract's files go in <root>/open-xy (tooling/contract.py)
+# Why a file was refused (the device logs the number; docs/loadable.md).
+REASONS = {1: 'no file', 2: 'bad header', 3: 'bad length', 4: 'CRC mismatch', 5: 'standard version',
+           6: 'interface major differs', 7: 'interface minor differs', 8: 'other device', 9: 'other stock OS', 10: 'kind not supported',
+           11: 'ID mismatch', 12: 'bad sections', 13: 'bad part', 14: 'bad fix-up', 15: 'call out of range',
+           16: 'bad import', 17: 'no room', 18: 'number refused', 19: 'no free slot', 20: 'unknown critical section',
+           21: 'missing capability', 22: 'turned off', 23: 'processors disagree', 24: 'skipped after a crash',
+           25: 'no modules this start', 26: 'no number', 27: 'missing import', 28: 'heap budget'}
+# The status files' name for each reason (logs/status-*.json "why"; 21 and 27 add ":<name>").
+WHY = {1: 'not-installed', 2: 'damaged', 3: 'damaged', 4: 'damaged', 5: 'needs-newer-open-xy',
+       6: 'interface-major-differs', 7: 'interface-minor-differs', 8: 'other-device', 9: 'other-os',
+       10: 'not-a-synth', 11: 'wrong-file-name', 12: 'damaged', 13: 'damaged', 14: 'damaged', 15: 'damaged',
+       16: 'damaged', 17: 'no-room', 18: 'number-taken', 19: 'no-free-slot', 20: 'needs-newer-open-xy',
+       21: 'missing-capability', 22: 'not-enabled', 23: 'processors-disagree', 24: 'crashed', 25: 'no-modules',
+       26: 'no-number', 27: 'missing-import', 28: 'heap-budget'}
+
+# What a machine's page says when it did not load (the standard's required behaviour):
+# "<id>: <message>", from the GUI role's own reason or the audio role's telemetry word.
+MESSAGES = {1: 'not installed', 2: 'damaged file', 3: 'damaged file', 4: 'damaged file', 5: 'for another Open-XY',
+            6: 'for another Open-XY', 7: 'needs a newer Open-XY', 8: 'not for the OP-XY', 9: 'for another OS',
+            10: 'not a synth', 11: 'wrong file name', 12: 'damaged file', 13: 'damaged file', 14: 'damaged file',
+            15: 'damaged file', 16: 'damaged file', 17: 'does not fit in memory', 18: 'engine number taken',
+            19: 'too many machines', 20: 'needs a newer Open-XY', 21: 'needs a newer Open-XY', 22: 'turned off',
+            23: 'processors disagree', 24: 'skipped after a crash', 25: 'modules off this start',
+            26: 'has no number', 27: 'needs a newer Open-XY', 28: 'over the memory budget'}
+
+
+def failure_message(id, reason):
+    return f'{id}: {MESSAGES.get(reason, "did not load")}'
+
+
+class Refused(ValueError):
+    def __init__(self, reason):
+        super().__init__(f'{reason}: {REASONS[reason]}')
+        self.reason = reason

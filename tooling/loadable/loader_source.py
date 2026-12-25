@@ -1,0 +1,182 @@
+"""Open-XY loadable / loader_source: the loader's source with a build's values, and its records."""
+from pathlib import Path
+
+from ..adapters import expand
+from ..formats import require
+from .budgets import FULL_BUDGET, GUI_BUDGET, HEAP_BUDGET, MACHINE_BYTES, built_in_gui_bytes
+from .eligible import loaded
+from .xymod import (
+    ABI_MAJOR, ABI_MINOR, CAPABILITIES, DEFAULT_ROOT, DISPLAY_REASONS, EXPORTS, EXPORT_NAMES, EXPORT_SYMBOLS, ID,
+    IMPORT, MESSAGES, OS, SERVICE, SLOTS, WHY
+)
+
+TEMPLATE = 'loadable/loadable.cpp.in'
+
+
+def export_symbols(services):
+    """The base symbol each export binds in a build linking `services`: kit_absent (answers 0)
+    for one whose service the base does not link."""
+    return tuple('kit_absent' if EXPORTS['services'].get(name, '') not in ('', *services) else symbol
+                 for name, symbol in zip(EXPORT_NAMES, EXPORT_SYMBOLS))
+
+
+GENERIC_ASSET = 'xymod.svg'  # the generic page's artwork's name (generic_page), served from the base, never installed
+FOLDER = 'open-xy'
+
+# The generic page (xymod.svg, embedded in the base: LoadPackage.hpp kGenericPage), shared by every loaded machine without a
+# GUI part: the SDK's four-control header, then the machine's name, its status line (a
+# failure message, else empty) and one row per parameter, "<label> <value>", in two columns.
+PAGE_TEXTS = ('xymod_name', 'xymod_status', *(f'xymod_row_{i}' for i in range(8)))
+
+
+def page_layout():
+    """(id, x, y, size) per text of the generic page."""
+    rows = [(f'xymod_row_{i}', 10 + 240 * (i // 4), 120 + 26 * (i % 4), 16) for i in range(8)]
+    return [('xymod_name', 10, 58, 30), ('xymod_status', 10, 88, 18), *rows]
+
+
+def generic_page():
+    from ..screen import TEMPLATE as HEADER
+    body = ''.join(f'  <text id="{id}" transform="matrix(1 0 0 1 {x} {y})" fill="#CBCBCB" '
+                   f'font-family="UniversNextPro-Light" font-size="{size}px">-</text>\n' for id, x, y, size in page_layout())
+    text = HEADER.read_text(encoding='utf-8')
+    require(text.rstrip().endswith('</svg>'), 'Screen template')
+    return (text.rstrip()[:-len('</svg>')] + body + '</svg>\n').encode('utf-8')
+
+
+def folder_of(root):
+    require(root.startswith(('/yaffs2', '/fat32')) and '"' not in root and '\\' not in root and
+            not root.endswith('/') and len(root) <= 80, 'The loadable root must be an absolute /yaffs2 or /fat32 path '
+            'of at most 80 characters, without a trailing /')
+    return f'{root}/{FOLDER}'
+
+
+RECORDS_OBJECT = 'sdk/loadable_records.o'
+# Byte sizes of one searched-table row across all four tables on 32-bit Blackfin
+# (SynthControls 56 + LfoMachine 20 + ControlMachine 80 + CompanionMachine 16), plus the
+# trailing empty CompanionMachine row (LoadRows.hpp tablesStart static_assert).
+LOADER_ROW_BYTES = 172
+COMPANION_ROW_BYTES = 16
+
+
+def records_space_bytes(built):
+    """(rows, bytes) of the searched tables' rows `built` built-in machines hold, with the
+    trailing companion row: the runtime adds a row per slot in its slot block (slots_take)."""
+    rows = built + 1
+    return rows, rows * LOADER_ROW_BYTES + COMPANION_ROW_BYTES
+
+
+def offered_capabilities(services):
+    """Capability strings this base offers in manifest checks and status files."""
+    return [*CAPABILITIES, *(SERVICE + s for s in sorted(services))]
+
+
+def bitmask_words(numbers):
+    """Eight 32-bit little-endian words covering numbers 0..255."""
+    return [sum(1 << (n % 32) for n in numbers if n // 32 == w) for w in range(8)]
+
+
+def base_numbers(machines, *, rules=None, fixed=None, reserved=None):
+    """(engine pool, page pool, engines never given, pages never given) for a base: the
+    builder's pools (contract.pools), every number the base's built-in machines hold, the
+    fixed machines' and the site's reserved ones. The loader gives a new mod numbers from
+    these, as the builder would (contract.assign)."""
+    from .. import contract
+    from ..machines import FIXED_NUMBERS, occupied, site_reserved
+    from ..pipeline import config
+    rules = config()['identities'] if rules is None else rules
+    fixed = FIXED_NUMBERS if fixed is None else fixed
+    reserved = site_reserved() if reserved is None else reserved
+    engine_pool, page_pool, engines, pages = contract.pools(rules)
+    identities = [*fixed.values(), *(r['numbers'] for r in reserved),
+                  *(m.identity for m in machines if not loaded(m) and getattr(m, 'identity', None))]
+    for identity in identities:
+        for slot, n in occupied(rules, identity):
+            (pages if slot == 'page' else engines if slot == 'engine' else set()).add(n)
+    return engine_pool, page_pool, engines, pages
+
+
+def records_assembly(machines, *, services=(), l2=False, rules=None, fixed=None, reserved=None):
+    """loadable_records.s: the base-specific loader records (L2 flag, occupied engine/page
+    bitmasks, the built-in machines' searched-table rows and their bytes, built-in GUI SVG
+    heap bytes, export bindings, and offered capability strings). builder/core.mjs
+    loaderRecordsObject writes the exact same ELF32 object."""
+    require(type(l2) is bool, 'l2 must be a boolean')
+    built = sum(1 for m in machines if not loaded(m))
+    rows, space = records_space_bytes(built)
+    built_gui = built_in_gui_bytes(machines)
+    _ep, _pp, taken_engines, taken_pages = base_numbers(machines, rules=rules, fixed=fixed, reserved=reserved)
+    exports = export_symbols(services)
+    offers = offered_capabilities(services)
+    for cap in offers:
+        require(cap.isascii() and '"' not in cap and '\\' not in cap and '\n' not in cap,
+                f'Invalid capability name: {cap!r}')
+    lines = [
+        '/* Generated: base-specific loader records (tooling/loadable/loader_source.py records_assembly). */',
+        '.section .rodata',
+        '.p2align 2',
+        '.global sdk_loader_l2',
+        'sdk_loader_l2:',
+        f'    .long {1 if l2 else 0}',
+        '.global sdk_loader_taken_engines',
+        'sdk_loader_taken_engines:',
+        *(f'    .long {word:#010x}' for word in bitmask_words(taken_engines)),
+        '.global sdk_loader_taken_pages',
+        'sdk_loader_taken_pages:',
+        *(f'    .long {word:#010x}' for word in bitmask_words(taken_pages)),
+        '.global sdk_loader_table_rows',
+        'sdk_loader_table_rows:',
+        f'    .long {rows}',
+        '.global sdk_loader_table_space_bytes',
+        'sdk_loader_table_space_bytes:',
+        f'    .long {space}',
+        '.global sdk_loader_capability_count',
+        'sdk_loader_capability_count:',
+        f'    .long {len(offers)}',
+        '.global sdk_loader_built_in_gui_bytes',
+        'sdk_loader_built_in_gui_bytes:',
+        f'    .long {built_gui}',
+        '.global sdk_loader_exports',
+        'sdk_loader_exports:',
+        *(f'    .long {symbol}' for symbol in exports),
+        '.global sdk_loader_capabilities',
+        'sdk_loader_capabilities:',
+        *(f'    .long .Lcap_{i}' for i in range(len(offers))),
+    ]
+    for i, cap in enumerate(offers):
+        lines.append(f'.Lcap_{i}:')
+        lines.append(f'    .asciz "{cap}"')
+    lines.append('')
+    return '\n'.join(lines)
+
+
+def generate(directory, machines=(), root=DEFAULT_ROOT, preload=False, disagree=None, l2=False, services=(),
+             heap_budget=None):
+    """loadable.cpp: the shared startup loader runtime (index, slots, loader, generic page and
+    searched-table migration). Base-specific values (L2 flag, occupied engine/page bitmasks,
+    export bindings, offered capabilities, and searched-table row budget/space) are linked
+    separately via sdk/loadable_records.o (records_assembly), so this object is invariant across
+    built-in machine and extension selections. `preload` (--loadable-preload) has the GUI role
+    place every enabled machine's audio part as well, for the benchmark. `disagree`
+    (--loadable-disagree, development) is a machine ID the GUI role reports with a wrong CRC.
+    `heap_budget` (--loadable-heap-budget, development: a stress test past it) replaces HEAP_BUDGET,
+    GUI_BUDGET and FULL_BUDGET."""
+    require(type(preload) is bool and type(l2) is bool, 'Preload and l2 must be booleans')
+    require(heap_budget is None or type(heap_budget) is int and 0 <= heap_budget < 1 << 32,
+            'The heap budget must be a byte count')
+    audio, gui, full = (HEAP_BUDGET, GUI_BUDGET, FULL_BUDGET) if heap_budget is None else (heap_budget,) * 3
+    require(disagree is None or isinstance(disagree, str) and ID.fullmatch(disagree), 'Invalid machine ID to disagree on')
+    folder = folder_of(root)
+    engine_pool, page_pool, _taken_engines, _taken_pages = base_numbers(())
+    words = lambda numbers: ', '.join(str(n) for n in numbers)
+    values = dict(FOLDER=folder, ABI_MAJOR=ABI_MAJOR, ABI_MINOR=ABI_MINOR, EXPORT_COUNT=len(EXPORT_NAMES),
+                  MACHINE_BYTES=MACHINE_BYTES, ENGINE_POOL=words(engine_pool), PAGE_POOL=words(page_pool),
+                  OS=OS, IMPORT=IMPORT, SLOTS=SLOTS, HEAP_BUDGET=f'{audio}u',
+                  GUI_BUDGET=f'{gui}u', FULL_BUDGET=f'{full}u',
+                  SLOT_REFS=', '.join(f'&f<{k}>' for k in range(SLOTS)), SLOT_ROWS=', '.join(['OPXY_LOAD_ROW'] * SLOTS),
+                  PRELOAD='true' if preload else 'false', DISAGREE=disagree or '',
+                  ASSET=GENERIC_ASSET, GENERIC_PAGE=', '.join(map(str, generic_page())),
+                  MESSAGES=', '.join('"' + MESSAGES.get(r, 'did not load') + '"' for r in range(32)),
+                  WHY=', '.join('"' + WHY.get(r, 'refused') + '"' for r in range(32)),
+                  DISPLAY_REASONS=', '.join('"' + DISPLAY_REASONS.get(r, str(r)) + '"' for r in range(32)))
+    return expand(TEMPLATE, values, Path(directory) / 'loadable.cpp')

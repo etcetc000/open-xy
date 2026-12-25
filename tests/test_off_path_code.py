@@ -30,7 +30,7 @@ class WithoutCapabilities(unittest.TestCase):
             self.assertFalse(names & set(profile['services']))
             self.assertFalse([p for p in profile['patches'] if p.get('service') in names])
             self.assertFalse([p for p in profile['patches'] if names & set(p.get('symbols', {}))])
-            self.assertEqual(profile['services']['audio_tick'], ['audioTransport'])
+            self.assertEqual(profile['services']['audio_tick'], ['audioTransport', 'loadable'])
             self.assertEqual(len(profile['patches']),
                              len([p for p in document(ROOT / 'profiles/opxy-1.2.1.json')['patches']
                                   if p.get('service') not in names]))

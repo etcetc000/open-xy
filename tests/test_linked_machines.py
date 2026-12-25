@@ -11,7 +11,7 @@ from tooling import native
 from tooling.native.link import run_linker
 
 FM, MACRO, BIG, SMALL = (SimpleNamespace(id=i) for i in ('fm2op', 'macroosc', 'big', 'small'))
-PAGE, MASTER = (SimpleNamespace(id=i) for i in ('page', 'master'))
+PAGE, MASTER = (SimpleNamespace(id=i, sample_studio=False) for i in ('page', 'master'))
 
 
 class LinkerArguments(unittest.TestCase):
