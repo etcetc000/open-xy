@@ -45,6 +45,7 @@
 #define OPXY_LOAD_HEAP_BUDGET @HEAP_BUDGET@
 #define OPXY_LOAD_GUI_BUDGET @GUI_BUDGET@
 #define OPXY_LOAD_FULL_BUDGET @FULL_BUDGET@
+#define OPXY_LOAD_ARTWORK_ROOM @ARTWORK_ROOM@
 #define OPXY_LOAD_ENGINE_POOL @ENGINE_POOL@
 #define OPXY_LOAD_EFFECT_POOL @EFFECT_POOL@
 #define OPXY_LOAD_PLAYER_POOL @PLAYER_POOL@
@@ -80,6 +81,7 @@
 #include "LoadActivate.hpp"
 #include "LoadMessages.hpp"
 #include "LoadPages.hpp"
+#include "LoadGui.hpp"
 #include "LoadStatus.hpp"
 #include "LoadPackage.hpp"
 #include "LoadCatalog.hpp"

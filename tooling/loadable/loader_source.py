@@ -3,7 +3,7 @@ from pathlib import Path
 
 from ..adapters import expand
 from ..formats import require
-from .budgets import FULL_BUDGET, GUI_BUDGET, HEAP_BUDGET, MACHINE_BYTES, built_in_gui_bytes
+from .budgets import ARTWORK_ROOM, FULL_BUDGET, GUI_BUDGET, HEAP_BUDGET, MACHINE_BYTES, built_in_gui_bytes
 from .eligible import loaded
 from .xymod import (
     ABI_MAJOR, ABI_MINOR, CAPABILITIES, DEFAULT_ROOT, DISPLAY_REASONS, EXPORTS, EXPORT_NAMES, EXPORT_SYMBOLS, ID,
@@ -178,7 +178,7 @@ def generate(directory, machines=(), root=DEFAULT_ROOT, preload=False, disagree=
     values = dict(FOLDER=folder, PLAYER_CATALOG_OFFSET=PLAYER_CATALOG_OFFSET, ABI_MAJOR=ABI_MAJOR, ABI_MINOR=ABI_MINOR, EXPORT_COUNT=len(EXPORT_NAMES),
                   MACHINE_BYTES=MACHINE_BYTES, **{pool.upper() + '_POOL': words(pools[pool]) for pool in TAKEN_POOLS},
                   OS=OS, IMPORT=IMPORT, SLOTS=SLOTS, HEAP_BUDGET=f'{audio}u',
-                  GUI_BUDGET=f'{gui}u', FULL_BUDGET=f'{full}u',
+                  GUI_BUDGET=f'{gui}u', ARTWORK_ROOM=f'{ARTWORK_ROOM}u', FULL_BUDGET=f'{full}u',
                   KINDS=', '.join(f'{{{k.code}, "{name}", contract::Pool{k.pool.capitalize()}s}}' for name, k in KINDS.items()),
                   SLOT_REFS=', '.join(f'&f<{k}>' for k in range(SLOTS)), SLOT_ROWS=', '.join(['OPXY_LOAD_ROW'] * SLOTS),
                   PRELOAD='true' if preload else 'false', DISAGREE=disagree or '',

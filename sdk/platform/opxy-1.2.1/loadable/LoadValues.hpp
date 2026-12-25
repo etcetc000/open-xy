@@ -28,6 +28,8 @@
 #define OPXY_LOAD_GUI_BUDGET 0u
 /// The heap they may take on each processor with full memory, in bytes.
 #define OPXY_LOAD_FULL_BUDGET 0u
+/// The most bytes the shown page's artwork may take beside the GUI budget.
+#define OPXY_LOAD_ARTWORK_ROOM 0u
 /// The engine numbers a mod may get, separated by commas.
 #define OPXY_LOAD_ENGINE_POOL 1
 /// The effect numbers a mod may get, separated by commas.

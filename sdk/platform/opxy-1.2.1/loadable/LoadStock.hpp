@@ -82,6 +82,11 @@ void sdkLoaderTick() __asm__("sdk_loader_tick");
 /// @param path The file stock asks for.
 /// @return The parsed document, which the caller owns; null without memory for it.
 const void* sdkLoaderSvg(const char* path) __asm__("sdk_loader_svg");
+/// Stock's artwork read for one page at a start, left out for a slot's page (showPage).
+/// @param o The page's object.
+void sdkLoaderPage(opxy::screen::Base*) __asm__("sdk_loader_page");
+/// Called with each frame's page number before the page is painted; the loader sets it to showPage.
+extern void (*sdk_screen_show)(u32) __asm__("sdk_screen_show");
 /// Stock's read of the engine chooser's list, with the loaded machines' entries added.
 /// @param path The list's file.
 /// @param out Receives the parsed tree.
@@ -193,6 +198,13 @@ extern char stock_effect_records[] __asm__("__stock_effect_records");
 /// @return 1.
 int sdkLoaderRegisterEffect(const opxy::platform::Record* record) __asm__(
     "sdk_loader_register_effect");
+/// Whether a machine's own screen has its page. Its artwork is no part of it, as that comes later
+/// (showPage).
+/// @param record The machine's record.
+/// @param screen The screen.
+/// @return 1 when it has.
+int sdkLoaderScreenReady(const opxy::platform::Record* record,
+                         const opxy::platform::Screen* screen) __asm__("sdk_loader_screen_ready");
 /// Stands in for an export whose service this base does not have.
 /// @return 0.
 int kitAbsent() __asm__(

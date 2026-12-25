@@ -564,7 +564,7 @@ class Glue(unittest.TestCase):
             ('0x8d5b18c4', 'sdk_loader_board'),
             # The content a mod's .xymod carries (docs/loadable.md "Content"): artwork, the engine chooser's
             # entries, presets read through FileManager::read_file, the preset scan's folders.
-            ('0x8d56d6b6', 'sdk_loader_svg'), ('0x8d4e06e4', 'sdk_loader_factory_json'),
+            ('0x8d520d50', 'sdk_loader_page'), ('0x8d56d6b6', 'sdk_loader_svg'), ('0x8d4e06e4', 'sdk_loader_factory_json'),
             ('0x8c0414a0', 'sdk_loader_file_size_hook'), ('0x8c0414fc', 'sdk_loader_file_open'),
             ('0x8c041554', 'sdk_loader_file_read'), ('0x8d4eb948', 'sdk_loader_dir_open'),
             ('0x8d4eb97c', 'sdk_loader_dir_next'), ('0x8d4ebbf4', 'sdk_loader_dir_close')])
@@ -708,8 +708,12 @@ class Glue(unittest.TestCase):
         # Built with ID 0 (stock asserts on an occupied page slot), then given its page back.
         self.assertIn('base_construct(&o->base, 0, assetOf(k));', show)
         self.assertIn('o->base.page = slots[k].page;', show)
+        # Only the page that shows has its artwork: stock's pass leaves the slots' out, and showing another frees it.
+        self.assertIn('if (pageObject(k) == o) return;', body('void sdkLoaderPage(opxy::screen::Base* o) {'))
+        shown = body('void showPage(u32 page) {')
         # As stock starts a screen (8d520d34): artwork loaded, texts spaced by their size, then the page's init.
-        steps = [show.index(s) for s in ('(OPXY_STOCK(8d520ce0))(&o->base)', '(OPXY_STOCK(8d521028))(o->base.svg)', 'PartPage::init(o)')]
+        steps = [shown.index(s) for s in ('leavePage(art_slot);', '(OPXY_STOCK(8d520ce0))(o)', '(OPXY_STOCK(8d521028))(o->svg)',
+                                          '(o->vtable)[4])(o)')]
         self.assertEqual(steps, sorted(steps))
         frame = body('void sdkLoaderFrame() {')
         self.assertLess(frame.index('status();'), frame.index('followAudio();'))
@@ -1462,6 +1466,7 @@ class RuntimeMultiplyTests(unittest.TestCase):
         own = {name: symbol for name, symbol in zip(xymod.EXPORT_NAMES, xymod.EXPORT_SYMBOLS) if symbol != name}
         self.assertEqual(own, {'___muldi3': 'sdk_muldi3', 'sdk_register_engine': 'sdk_loader_register_engine',
                                'sdk_register_effect': 'sdk_loader_register_effect',
+                               'sdk_screen_ready': 'sdk_loader_screen_ready',
                                '__ZN4opxy8platform17descriptorCaptionERKNS_10parameters19ParameterDescriptorElPc':
                                    'sdk_loader_descriptor_caption'})
 
@@ -1641,7 +1646,6 @@ class StandalonePackaging(unittest.TestCase):
                          4 * budgets.ARTWORK_COMMAND)
         self.assertEqual(budgets.artwork_bytes(svg), 5328)
         self.assertEqual(budgets.artwork_bytes(b''), budgets.ARTWORK)
-        self.assertEqual(budgets.artwork_bytes(None), budgets.GENERIC_ARTWORK)  # no artwork: the generic page's
 
     def test_the_runtime_has_an_entry_point_of_each_kind_per_slot_and_the_budget(self):
         from tooling import l2_hot
@@ -1655,8 +1659,8 @@ class StandalonePackaging(unittest.TestCase):
         self.assertIn(f'kHeapBudget = {budgets.HEAP_BUDGET}u, kGuiBudget = {budgets.GUI_BUDGET}u, kFullBudget = {budgets.FULL_BUDGET}u', text)
         self.assertIn(f'kHeapBudget = {5 << 20}u, kGuiBudget = {5 << 20}u, kFullBudget = {5 << 20}u', tested)
         self.assertIn(f'kArtwork = {budgets.ARTWORK}, kArtworkElement = {budgets.ARTWORK_ELEMENT}, kArtworkAttribute = '
-                      f'{budgets.ARTWORK_ATTRIBUTE}, kArtworkCommand = {budgets.ARTWORK_COMMAND}, kGenericArtwork = {budgets.GENERIC_ARTWORK};',
-                      text)
+                      f'{budgets.ARTWORK_ATTRIBUTE}, kArtworkCommand = {budgets.ARTWORK_COMMAND};', text)
+        self.assertIn(f'kArtworkRoom = {budgets.ARTWORK_ROOM}u;', text)
         self.assertEqual(len(l2_hot.POOL_VTABLES[1]), xymod.SLOTS)  # every row's render word served from L2
         # Every slot's state is on the heap: no per-slot array in the base but the entry points' tables.
         self.assertNotIn('slots[kSlots]', text)
@@ -1824,13 +1828,13 @@ class StandalonePackaging(unittest.TestCase):
             audio = head['memory']['audio']
             self.assertEqual(budgets.counted_bytes((out1 / f'{m.id}.xymod').read_bytes()),
                              audio['code'] + audio['data'] + audio['working'])
-            # And against the GUI processor's: its page, artwork included.
+            # And against the GUI processor's: its page, without the artwork it has only while it shows.
             gui = head['memory']['gui']
             packed = container.unpack((out1 / f'{m.id}.xymod').read_bytes())
             art = container.decode_cont(dict((t, b) for t, b, _w in packed['sections'])[b'CONT'])[f'display/{m.native_name}.svg']
             self.assertEqual(budgets.counted_gui_bytes((out1 / f'{m.id}.xymod').read_bytes()),
                              gui['code'] + gui['data'] + gui['working'] + gui['page'])
-            self.assertGreater(gui['page'], budgets.artwork_bytes(art))
+            self.assertLess(gui['page'], budgets.artwork_bytes(art))
             self.assertEqual(verifier.main(['verify', str(out1)]), 0)
             # If the fixture produced L2PL, it must resolve cleanly against two distinct base export tables.
             sections = {tag: body for tag, body, _word in container.unpack((out1 / f'{m.id}.xymod').read_bytes())['sections']}
@@ -1909,6 +1913,57 @@ int main(int argc, char** argv) {
     return 0;
 }
 '''
+
+
+READY_HARNESS = r'''
+#include <cstdio>
+typedef unsigned u32;
+namespace opxy { namespace screen { struct Base { const void* svg; }; } namespace platform {
+struct Record { const char* page; }; struct Screen { char* state; };
+} }
+using opxy::platform::Record;
+u32 value(const char* symbol) { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(symbol)); }
+struct Slot { u32 page; int record; };
+opxy::screen::Base base = {nullptr}, other, *stock_screen_slots[3] = {nullptr, &base, nullptr};  // hidden: no artwork
+// A machine or player, one without its record, and one whose page is missing.
+Slot slots[3] = {{1, 1}, {1, 0}, {2, 1}};
+const u32 slot_count = 3;
+bool audio_role;
+int recordReady(const Slot& s, const opxy::platform::Screen*) { return s.record; }
+#include "ready.inc"
+int main() {
+    for (int role = 0; role < 2; ++role) {
+        audio_role = role;
+        for (u32 k = 0; k < 4; ++k) std::printf("%d", readyOf(k));
+        std::printf("\n");
+    }
+    // What a part's own page_ready asks: its page in its place, another there, and none.
+    const Record first = {reinterpret_cast<const char*>(1)}, second = {reinterpret_cast<const char*>(2)};
+    const opxy::platform::Screen own = {reinterpret_cast<char*>(&base)}, wrong = {reinterpret_cast<char*>(&other)};
+    std::printf("%d%d%d\n", sdkLoaderScreenReady(&first, &own), sdkLoaderScreenReady(&first, &wrong),
+                sdkLoaderScreenReady(&second, &own));
+}
+'''
+
+
+@unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+class RuntimeReadyTests(unittest.TestCase):
+    def test_a_machine_and_its_page_are_ready_while_the_artwork_is_away(self):
+        # The compositor asks a player's page and a sample engine's own whether they are ready before it names the
+        # page, and naming it is what loads the artwork.
+        text = loadable_source.unit().replace('; }\n', ';\n}\n')
+        parts = [head + text.split('\n' + head)[1].split('\n}\n')[0] + '\n}\n'
+                 for head in ('opxy::screen::Base* pageObject(u32 k) {', 'int readyOf(u32 k) {',
+                              'int sdkLoaderScreenReady(const Record* record, const opxy::platform::Screen* screen) {')]
+        with tempfile.TemporaryDirectory() as temp:
+            root, program = Path(temp), Path(temp) / ('ready.exe' if os.name == 'nt' else 'ready')
+            (root / 'ready.inc').write_text('\n'.join(parts), encoding='utf-8')
+            (root / 'ready.cpp').write_text(READY_HARNESS, encoding='utf-8')
+            subprocess.run([HOST_CXX, PORTABLE_STD, '-Wall', '-Werror', '-o', str(program), str(root / 'ready.cpp')],
+                           check=True, capture_output=True, text=True)
+            out = subprocess.run([str(program)], check=True, capture_output=True, text=True, timeout=10).stdout
+        # By role, GUI first: only a missing record or page counts.
+        self.assertEqual(out, '1000\n1010\n100\n')
 
 
 @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')

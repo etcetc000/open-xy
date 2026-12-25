@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 from ..formats import require, sha
-from .budgets import counted_bytes, counted_gui_bytes
+from .budgets import ARTWORK_ROOM, artwork_bytes, counted_bytes, counted_gui_bytes
 from .container import decode_cont, decode_l2pl, unpack
 from .descriptors import display_of
 from .part_link import SYNTHETIC_LINK_ADDRESS, synthetic_exports
@@ -42,6 +42,9 @@ def verify_package(data, line_id, *, exports=None, address=None):
         asset = f"display/{display['asset']}"
         require(asset in cont and len(cont[asset]) > 0,
                 f'{line_id}: CONT is missing DESC artwork asset {asset}')
+    for path, body in cont.items():
+        require(not path.startswith('display/') or artwork_bytes(body) <= ARTWORK_ROOM,
+                f'{line_id}: {path} would take more than the {ARTWORK_ROOM >> 10} KiB a page has on the device')
     if not synth:
         require(any(path.startswith('display/') for path in cont) == bool(unpacked['manifest'].get('own_page')),
                 f'{line_id}: a machine has artwork exactly when it has a page of its own')

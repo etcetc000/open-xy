@@ -436,7 +436,15 @@ int recordReady(const Slot& s, const opxy::platform::Screen* screen)
 {
     return kRegistrars[s.pool].ready ? kRegistrars[s.pool].ready(&s.record, screen) : 0;
 }
-/// Whether a slot's record and page are in place.
+/// The object stock's page table holds for a slot's page.
+/// @param k The slot.
+/// @return The object, or null.
+opxy::screen::Base* pageObject(u32 k)
+{
+    return stock_screen_slots[slots[k].page];
+}
+/// Whether a slot's record and page are in place. A page's artwork is there only while it shows
+/// (showPage), so it is no part of this.
 /// @param k The slot.
 /// @return 1 when they are, else 0. The audio processor has no pages, so there the record is
 /// enough.
@@ -445,8 +453,8 @@ int readyOf(u32 k)
     if (k >= slot_count) {
         return 0;
     }
-    return slots[k].running ? slots[k].made->ready()
-                            : recordReady(slots[k], audio_role ? nullptr : &screens[k]);
+    const Slot& s = slots[k];
+    return recordReady(s, nullptr) == 1 && (audio_role || pageObject(k));
 }
 /// Whether a slot's record is in place, whatever its page.
 /// @param k The slot.

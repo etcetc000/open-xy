@@ -85,8 +85,7 @@ u32 buildMachine(Slot& s, const unsigned char* d, u32 bytes, const Part& audio)
 // SVG's text (tooling/loadable/budgets.py artworkBytes): a fixed part, and so much an element (`<`
 // and a letter), an attribute (`="`) and a path command (a command letter in a `d` attribute).
 // Measured on the device for the 72 pages the catalog then held (20 to 294 KB each): this is at or
-// above every one of them, 18% above in all. A file without artwork shows the generic page, whose
-// artwork stock parses once a slot.
+// above every one of them, 18% above in all. `texts` counts its `<text` elements.
 /// @var kArtwork
 /// Bytes counted for any page.
 /// @var kArtworkElement
@@ -95,20 +94,19 @@ u32 buildMachine(Slot& s, const unsigned char* d, u32 bytes, const Part& audio)
 /// Bytes for each attribute.
 /// @var kArtworkCommand
 /// Bytes for each path command.
-/// @var kGenericArtwork
-/// What the generic page's artwork takes, in bytes.
-const u32 kArtwork = 4096, kArtworkElement = 256, kArtworkAttribute = 16, kArtworkCommand = 32,
-          kGenericArtwork = 9216;
+const u32 kArtwork = 4096, kArtworkElement = 256, kArtworkAttribute = 16, kArtworkCommand = 32;
 /// Estimate what stock keeps of a page's artwork, by the sizes above.
 /// @param t The SVG's text.
 /// @param n Its bytes.
+/// @param texts Set to the number of text elements.
 /// @return Bytes of the GUI processor's heap.
-u32 svgBytes(const unsigned char* t, u32 n)
+u32 svgBytes(const unsigned char* t, u32 n, u32& texts)
 {
     u32 elements = 0;
     u32 attributes = 0;
     u32 commands = 0;
     bool path = false;
+    texts = 0;
     for (u32 i = 0; i < n; ++i) {
         const u32 c = t[i];
         const u32 next = i + 1 < n ? t[i + 1] : 0;
@@ -122,6 +120,7 @@ u32 svgBytes(const unsigned char* t, u32 n)
             }
         } else if (c == '<' && (next & 0xdf) - 'A' < 26u) {
             ++elements;
+            texts += n - i > 5 && same(t + i + 1, "text");
         } else if (c == '=' && next == '"') {
             ++attributes;
             path = i >= 2 && t[i - 1] == 'd' &&
@@ -131,40 +130,6 @@ u32 svgBytes(const unsigned char* t, u32 n)
     }
     return kArtwork + kArtworkElement * elements + kArtworkAttribute * attributes +
            kArtworkCommand * commands;
-}
-/// The file's artwork: CONT's first `display/` entry (tooling/loadable/container.py encode_cont).
-/// @param cont The file's CONT section, or null.
-/// @param bytes Its size.
-/// @return Bytes of the GUI processor's heap; kGenericArtwork for a file without artwork.
-u32 artworkBytes(const unsigned char* cont, u32 bytes)
-{
-    if (!cont || bytes < 4) {
-        return kGenericArtwork;
-    }
-    u32 at = 4;
-    for (u32 left = get32(cont); left && at + 2 <= bytes; --left) {
-        const u32 length = get16(cont + at);
-        const u32 name = at + 2;
-        const u32 sizeAt = (name + length + 3) & ~3u;
-        if (sizeAt + 4 > bytes) {
-            break;
-        }
-        const u32 size = get32(cont + sizeAt);
-        const u32 data = sizeAt + 4;
-        if (size > bytes - data) {
-            break;
-        }
-        const char* const folder = "display/";
-        u32 k = 0;
-        while (k < 8 && k < length && cont[name + k] == static_cast<unsigned char>(folder[k])) {
-            ++k;
-        }
-        if (k == 8) {
-            return svgBytes(cont + data, size);
-        }
-        at = (data + size + 3) & ~3u;
-    }
-    return kGenericArtwork;
 }
 /// The manifest's checks (contract::checkManifest) against this runtime.
 /// @param s The slot, whose ID the manifest must have.
@@ -238,9 +203,8 @@ bool overlap(u32 a, u32 n, u32 b, u32 m)
 /// @param s The slot, which keeps what it counts.
 /// @param counted Its bytes of the audio processor's budget.
 /// @param countedGui Its bytes of the GUI processor's.
-/// @param artwork How much of those its page's artwork takes.
 /// @return Whether it fits.
-bool budgetTake(Slot& s, u32 counted, u32 countedGui, u32 artwork)
+bool budgetTake(Slot& s, u32 counted, u32 countedGui)
 {
     if (!budget_over) {
         budget_over = counted > heapBudget() - budget_used  ? kAudioHeap
@@ -254,7 +218,6 @@ bool budgetTake(Slot& s, u32 counted, u32 countedGui, u32 artwork)
     gui_used += countedGui;
     s.counted = counted;
     s.countedGui = countedGui;
-    s.artwork = artwork;
     return true;
 }
 /// Where the file's CONT holds the artwork at `path`, or (null) its first, for sdkLoaderSvg.
@@ -310,8 +273,7 @@ u32 placeMachine(Slot& s, unsigned char* f, u32 size, const unsigned char* const
         return 13;
     }
     const u32 counted = head.image + head.bss;
-    const u32 artwork = artworkBytes(section[kCont], bytes[kCont]);
-    if (!budgetTake(s, counted, counted + artwork, artwork)) {
+    if (!budgetTake(s, counted, counted)) {
         return kOverBudget;
     }
     if (const u32 reason =
@@ -506,8 +468,7 @@ u32 placeFile(Slot& s, unsigned char* f, u32 size, Placed& o)
     for (u32 k = 0; k < blocks[0]; ++k) {
         counted += blockBytes[0][k];
     }
-    const u32 artwork = artworkBytes(section[kCont], bytes[kCont]);
-    u32 countedGui = bytes[kDesc] + artwork;
+    u32 countedGui = bytes[kDesc];
     if (bytes[kGuip] >= 8) {
         countedGui += get32(section[kGuip]) + get32(section[kGuip] + 4);
     }
@@ -518,7 +479,7 @@ u32 placeFile(Slot& s, unsigned char* f, u32 size, Placed& o)
     if (!displayRecord(d, bytes[kDesc], shown)) {
         countedGui += rendererBytes(*shown) + shown->frame;
     }
-    if (!budgetTake(s, counted, countedGui, artwork)) {
+    if (!budgetTake(s, counted, countedGui)) {
         return kOverBudget;
     }
     // AUDP: the audio part, placed now on the audio role (and, preloading, on the GUI role
