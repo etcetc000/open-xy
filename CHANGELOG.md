@@ -6,6 +6,10 @@
   or a track names it: any number can be installed, and samples get the rest. A machine that finds no room says so and
   is tried again the next time it is asked for. A track keeps its old sound until the machine of a chosen preset is there.
 
+- Give the memory of a loaded synth, drum kit, sample engine, send effect or note player back a few seconds after no
+  pattern of the open project uses it and it is silent. Its tails end as they did. A player with the `lifecycle` option
+  stays until the project changes.
+
 - Keep the CV controls that a project saved beside a controller on track 12: opening the project could lose them.
 
 - Recover from a message lost between the processors at startup: a loaded file

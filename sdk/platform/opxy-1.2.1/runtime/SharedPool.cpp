@@ -89,7 +89,7 @@ inline void* volatile& convertSlot(u32 address)
     return *reinterpret_cast<void* volatile*>(address);
 }
 
-/// Development (OPXY_POOL_CHECK): a block off stock's boundary stops the OS where it is given out, not at a later disk read.
+/// Development (--loadable-leave): a block off stock's boundary stops the OS where it is given out, not at a later disk read.
 /// @param p Block pointer, or null.
 /// @return The same pointer.
 inline void* given(void* p)

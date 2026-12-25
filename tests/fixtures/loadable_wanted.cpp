@@ -42,6 +42,8 @@ struct Slot {
     const Extension* extension;
     bool active, running, placed;
     u32 refused;
+    bool wanted, quiet, hidden;
+    u32 quietAt;
 };
 Slot slots[kSlots];
 namespace loaded { int* bySlot[kSlots]; }
@@ -59,6 +61,14 @@ u32 addL2(Slot& s) { return ++blobs[&s - slots], s.l2Entry = 1; }
 template <class T> u32 put(u32 at, T) { return at; }
 template <class T, class V> u32 put(u32 at, T, V) { return at; }
 void emit(u32) { ++lines; }
+// None of these leaves memory (loadable_leaving.cpp has those that do).
+const u32 kRest = 0;
+u32 sdk_voice_ticks() { return 0; }
+u32 heapUsed() { return 0; }
+bool leaves(const Slot&) { return false; }
+bool inUse(const Slot&) { return true; }
+void hide(Slot&) {}
+bool leave(Slot&) { return true; }
 #include "work_slots.inc"
 }
 

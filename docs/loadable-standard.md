@@ -3,7 +3,7 @@
 A base with the startup loader reads machine packages from its device files. Open-XY
 owns the file formats. Managers write the installed packages and enabled settings
 while the OS is stopped. The loader prepares each enabled machine on both processors
-before activating it and keeps it in memory until restart. See the
+before activating it, and a machine that the open project no longer uses [leaves memory](loadable.md#leaving). See the
 [loader implementation](loadable.md) for startup, placement and what the processors tell each other.
 
 ## Device files

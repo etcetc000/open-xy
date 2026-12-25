@@ -124,11 +124,29 @@ u32 take(Slot& s, u32 bytes, u32 align)
     s.heap += bytes + align - 1;
     return alignUp(static_cast<u32>(reinterpret_cast<Address>(block)), align);
 }
+/// Development (--loadable-leave): what a slot gives back is filled with an instruction the
+/// processor doesn't have, so a late call into it stops the run.
+const bool kFill = OPXY_LOAD_FILL;
+/// Overwrite a block with that instruction, in memory and in the instruction cache.
+/// @param block The block.
+/// @param bytes Its size.
+void fill(void* block, u32 bytes)
+{
+    const u32 first = alignUp(static_cast<u32>(reinterpret_cast<Address>(block)), 4);
+    const u32 end = first + (bytes & ~3u) - 4;
+    for (u32 at = first; at < end; at += 4) {
+        *reinterpret_cast<volatile u32*>(static_cast<Address>(at)) = 0x00010001;
+    }
+    sdkLoaderSync(first, end);
+}
 /// Gives back slot s's newest block; every block it took (giveBack).
 /// @param s The slot, which has at least one.
 void giveLast(Slot& s)
 {
     --s.taken;
+    if (kFill) {
+        fill(s.blocks[s.taken], s.blockBytes[s.taken]);
+    }
     heapGiveKept(s.blocks[s.taken]);
     s.heap -= s.blockBytes[s.taken];
 }
@@ -171,7 +189,7 @@ void forgetPage(u32 k);
 /// @param s The slot, which can be loaded again.
 void giveBack(Slot& s)
 {
-    hideRows(s); // the machine was never activated, so its rows' places are free at once
+    hideRows(s); // nothing runs it (or ever did), so its rows' places are free at once
     freeRows(&s - slots);
     s.placed = false;
     if (!audio_role) {

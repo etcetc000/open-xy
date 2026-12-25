@@ -28,7 +28,7 @@ Loads machine files at startup and registers them alongside built-in machines.
 - `LoadFile.hpp` reads, checks and places a whole file.
 - `LoadRows.hpp` adds machines to stock's and the SDK's tables.
 - `LoadActivate.hpp` takes a slot from its file to a running machine.
-- `LoadLeaving.hpp`: the audio processor's slots: working towards the wanted set.
+- `LoadLeaving.hpp` works towards the wanted set and frees machines on the audio processor.
 - `LoadMessages.hpp` exchanges results, wanted sets and answers between the processors.
 - `LoadPages.hpp` draws the generic page and a file's own.
 - `LoadGui.hpp` registers, shows and stops slots on the GUI processor.
@@ -36,7 +36,7 @@ Loads machine files at startup and registers them alongside built-in machines.
 - `LoadPackage.hpp` reads a manifest's content list and a page's artwork.
 - `LoadCatalog.hpp` adds loaded machines to the engine chooser's list.
 - `LoadOverlay.hpp` gives stock the presets and samples only a package has.
-- `LoadFollow.hpp`: what the GUI processor loads: what the project, a pattern or a track names, and the audio processor's answers.
+- `LoadFollow.hpp` loads and lets go what projects and tracks name.
 - `LoadEntries.hpp` has the other entry points: startup, projects, presets, the frame, the board and the tick.
 
 The SDK platform maintainers own this internal OP-XY 1.2.1 code.

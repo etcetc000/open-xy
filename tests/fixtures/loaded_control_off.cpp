@@ -40,7 +40,7 @@ namespace contract { using namespace opxy::platform::contract; }
 const u32 kSlots = 2, kControlBytes = 52;
 #define OPXY_LOAD_EACH(f) {&f<0>, &f<1>}
 struct Extension { u32 sites; };
-struct Slot { u32 number, page, reason, l2; const char* id; void* machine; u32 taken, l2Entry; const opxy::platform::MachineRecord* made; void* own; const Extension* extension; const char* need; bool active, running, placed, leaving; u32 refused, counted, countedGui; };
+struct Slot { u32 number, page, reason, l2; const char* id; void* machine; u32 taken, l2Entry; const opxy::platform::MachineRecord* made; void* own; const Extension* extension; const char* need; bool active, running, placed, leaving, away, gone; u32 left, refused, counted, countedGui; };
 struct Gui { Address entries[8]; };
 struct Placed { u32 display; Gui gui; Address controlState; u32 controlBytes; };
 struct Display { const void* record; };
@@ -126,6 +126,11 @@ namespace loader {
 static void stopControl(u32);
 static void hideRows(Slot& s) { stopControl(static_cast<u32>(&s - slots)); }  // no other rows here
 static void freeRows(u32) {}
+static u32 frames;
+static void stopGui(u32 k) { slots[k].active = false, hideRows(slots[k]); }
+static bool held;  // by a track, as a player can be
+static bool letGo(Slot& s) { if (!held) s.running = s.active = false; return !held; }
+static void went(Slot& s) { s.left = frames; }
 #include "loaded_control.inc"
 
 template <u32 K> void add() {
@@ -197,6 +202,12 @@ int main(int argc, char** argv) {
         unsigned char m[contract::kBoardBytes];
         const unsigned char states[kSlots] = {17, contract::kActive};
         if (!newest.take(m, contract::numbered(m, 2, states, kSlots, wants.number))) return 9;
+        // A running one the audio role refuses goes on while a track has it.
+        slots[0].active = slots[0].away = held = true;
+        followAudio();
+        if (!slots[0].active || slots[0].away || slots[0].leaving || slots[0].refused) return 11;
+        slots[0].away = true, held = false;
+        if (!newest.take(m, contract::numbered(m, 3, states, kSlots, wants.number))) return 9;
     }
     const bool silent = !newest.heard;
     followAudio();

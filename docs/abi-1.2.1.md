@@ -1493,7 +1493,9 @@ plays for, `+0x65` and `+0x66`. Stock's choice (`8d51ca94`): at the note's track
 limit only its own voices; otherwise its own, any over its track's limit, and any
 auto track's (category 1 ones for a category 0 note only while category 1 is over
 its budget). It prefers voices whose gate is off, then the note's own track, then
-the lowest score, then the oldest. The score is `INT_MAX` under 8 blocks old; for
+the lowest score, then the oldest. A voice's engine number is `+0x114` and its object `+0x94`. A free voice keeps both,
+and until the next block builds the new note's object, a note's start and its note-off (`8d51e268`) call the old one: an
+object's memory may go only once no voice names it. The score is `INT_MAX` under 8 blocks old; for
 a drum voice (`+0x4e` set) 0 with its gate off, else `INT_MAX`; for any other voice
 `INT_MAX` at stage 1, else its level.
 
@@ -1658,7 +1660,8 @@ buses are in DDR on the device.
 ### Track stage
 
 The audio loop takes the eight instrument tracks in turn. It skips a track whose
-audio-side engine word (`0x11b01d48 + 4 × track`) is 29 altogether; for every
+audio-side engine word (`0x11b01d48 + 4 × track`) is 29 altogether (choosing a stock sampler or drum
+engine sends no message, so the word stays as it was until that engine's first note, for which `8d595a30` sends one); for every
 other, every block, sounding or silent, it clears the track buffer `11903600`
 (`8d510a72`) and calls the voice loop `8d51c708` from `8d510bea`, with R0 the
 voice manager, R1 the track and R2 the buffer. The loop adds each voice it
@@ -2955,7 +2958,10 @@ constructs only that object in the slot.
   object through `8d57ed9a` as well and builds the stored type through the
   factory without the flag; when they match but the track's pattern (`8d584238`,
   the scene's pattern byte) changed, it calls all-notes-off and reset only, and
-  the object, with `State`, stays. The service's build entry lets
+  the object, with `State`, stays. While playing, the sequencer updates every track so;
+  stopped, only the selected one. Each pass of its task (loop `8c0babcc`, priority 8, above the frame's
+  task at 3 and the worker at 1) ends by adding 1 to the word at `080352d4` (`8c0badf0`), stopped or
+  playing, about 226 times a second in the emulator. The service's build entry lets
   `sdk_player_build` build, sets the quiet and seen words to 0 for an owned
   type, and, with or without the flag, restores the copy reset or all-notes-off
   kept for that type on that track this boot (a bit per type in 16 words of the

@@ -695,8 +695,15 @@ class Glue(unittest.TestCase):
             text = loadable_source.unit(loader_source.generate(folder, [machine('sift')], '/yaffs2'))
             forced = loadable_source.unit(loader_source.generate(folder, [machine('sift')], '/yaffs2', disagree='sift'))
             lost = loadable_source.unit(loader_source.generate(folder, drop='answer'))
-            with self.assertRaises(ValueError):
-                loader_source.generate(folder, drop='other')
+            leaving = loadable_source.unit(loader_source.generate(folder, leave=50))
+            for wrong in (dict(drop='other'), dict(leave=0), dict(leave=True)):
+                with self.assertRaises(ValueError):
+                    loader_source.generate(folder, **wrong)
+        # Only a development build shortens the time a synth stays, and fills what it gives back.
+        self.assertIn('const u32 kRest = 9147;', text)
+        self.assertIn('const bool kFill = false;', text)
+        self.assertIn('const u32 kRest = 153;', leaving)
+        self.assertIn('const bool kFill = true;', leaving)
         self.assertIn('const u32 kDrop = 0;', text)
         types = dict(re.findall(r'(kResults|kAnswer|kWant) = (\d)', text))
         self.assertEqual({'results': types['kResults'], 'answer': types['kAnswer'], 'want': types['kWant']},
@@ -720,18 +727,18 @@ class Glue(unittest.TestCase):
         self.assertIn('giveBack(s);\n            s.reason = v;', compare)
         # The audio role works in bg_worker, never in the receiver or the audio task.
         tick = body('void sdkLoaderTick() {')
-        self.assertIn('if (results_heard && (!compared || newest.heard != handled)) job = &wantJob;', tick)
+        self.assertIn('if (results_heard && (!compared || newest.heard != handled || leave_due)) job = &wantJob;', tick)
         self.assertIn('(OPXY_STOCK(8d4dd728))(nullptr, 0, job, 0);', tick)
         receiver = body('u32 sdkLoaderBoard(void* board, const unsigned char* message) {')
         self.assertIn('stock<u32(void*, const unsigned char*)>(OPXY_STOCK(8d5aeb58))(board, message)', receiver)
         self.assertNotIn('give_back', receiver)
-        self.assertIn('if (kept[k]) showPart(k);', body('const char* activateGui(u32 k) {'))
+        self.assertIn('displays[k].record = kept[k];\n        rebuildPage(k);', body('const char* activateGui(u32 k) {'))
         # The frame never loads or frees: it asks, and the worker does both.
-        for head in ('void followAudio() {', 'void ask(u32 k) {', 'void followTracks() {', 'void sdkLoaderFrame() {'):
+        for head in ('void followAudio() {', 'void ask(u32 k) {', 'void followTracks() {', 'void followUse() {', 'void stopGui(u32 k) {', 'void sdkLoaderFrame() {'):
             for word in ('giveBack(', 'loadSlot(', 'workGui('):
                 self.assertNotIn(word, body(head))
         self.assertIn('(OPXY_STOCK(8d4dd728))(nullptr, 0, guiJob, 0);', body('void postGui() {'))
-        show = body('void showPart(u32 k) {')
+        show = body('void rebuildPage(u32 k) {')
         # Built with ID 0 (stock asserts on an occupied page slot), then given its page back.
         self.assertIn('base_construct(&o->base, 0, assetOf(k));', show)
         self.assertIn('o->base.page = slots[k].page;', show)

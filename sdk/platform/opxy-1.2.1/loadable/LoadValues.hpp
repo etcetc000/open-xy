@@ -52,12 +52,16 @@
 #define OPXY_LOAD_WHY ""
 /// The status files' name for each reason a page is the generic one, 32 strings.
 #define OPXY_LOAD_DISPLAY_REASONS ""
+/// How long nothing may use a machine before it leaves memory, in sdk_voice_ticks.
+#define OPXY_LOAD_REST 0
 /// Development: whether the GUI processor places every enabled mod's audio part too.
 #define OPXY_LOAD_PRELOAD false
 /// Development: the ID of a machine the GUI processor reports with a wrong CRC, or empty.
 #define OPXY_LOAD_DISAGREE ""
 /// Development: the type of the board message whose first one isn't sent, or 0.
 #define OPXY_LOAD_DROP 0
+/// Development: whether memory a slot gives back is filled with an illegal instruction.
+#define OPXY_LOAD_FILL false
 // NOLINTBEGIN(bugprone-macro-parentheses) f is the name of a template.
 /// A pointer to each slot's instance of a function template.
 /// @param f The template, whose argument is the slot.

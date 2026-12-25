@@ -51,8 +51,8 @@ u32 sdkLoaderPreset(u32* preset, u32 track, const void* json) __asm__("sdk_loade
 /// chosen again meanwhile.
 /// @param json The parsed file, which stock frees.
 void sdkLoaderPresetEnd(void* json) __asm__("sdk_loader_preset_end");
-/// Follows what the tracks use, takes the audio processor's answers and posts work. Called once a
-/// GUI frame.
+/// Follows what is used, takes the audio processor's answers and posts work. Called once a GUI
+/// frame.
 void sdkLoaderFrame() __asm__("sdk_loader_frame");
 /// Startup's calls to the loader. The synth-init event starts it on the audio processor, the
 /// screen-init event on the GUI processor.
@@ -168,6 +168,9 @@ u32 sdkLoaderContentRead(const char* path, unsigned char* to,
 // Optional services linked to kitAbsent in bases that omit them.
 /// Sends page telemetry snapshots that are due. Audio, from the background tick.
 void sdkTelemetryAudioService() __asm__("sdk_telemetry_audio_service");
+/// Drops any telemetry snapshot of a machine whose memory is about to go.
+/// @param engine The machine's number.
+void sdkTelemetryForget(u32 engine) __asm__("sdk_telemetry_forget");
 /// The on-chip loader's part of the audio processor's background tick.
 void sdkL2Tick() __asm__("sdk_l2_tick");
 // NOLINTNEXTLINE(readability-identifier-naming) Named as its symbol (SampleCache.cpp).
@@ -180,6 +183,11 @@ void sdk_sample_cache_again(); // SampleCache.cpp
 /// @return An ll::Added value, or 0.
 u32 sdkL2Add(const opxy::platform::l2_loader::Blob* blob, bool usesPool,
              u32* entry) __asm__("sdk_l2_add");
+/// Takes a machine's blob out of on-chip memory. Called again until it is gone.
+/// @param number The machine's number.
+/// @param cls The blob's class.
+/// @return ll::kGone once nothing refers to the blob, else another ll::Removed value.
+u32 sdkL2Remove(u32 number, u32 cls) __asm__("sdk_l2_remove");
 /// Where a machine's code runs now.
 /// @param entry What sdkL2Add gave.
 /// @param blob The machine's blob.
@@ -220,6 +228,9 @@ extern const void* const kExports[OPXY_LOAD_EXPORT_COUNT] __asm__("sdk_loader_ex
 /// Stock's engine records, 48 bytes each, by engine number.
 /// @return The first record.
 extern char stock_engine_records[] __asm__("__stock_engine_records");
+/// Stock's voices.
+/// @return 27 pointers, one a voice.
+extern const unsigned char stock_voice_wrappers[] __asm__("stock_voice_wrappers"); // 27 pointers
 /// Stock's page table: each page's screen object, by page number, or null.
 /// @return The table.
 extern opxy::screen::Base* stock_screen_slots[] __asm__("__stock_screen_slots");
