@@ -180,6 +180,7 @@ def generate(directory, machines=(), root=DEFAULT_ROOT, preload=False, disagree=
                   OS=OS, IMPORT=IMPORT, SLOTS=SLOTS, HEAP_BUDGET=f'{audio}u',
                   GUI_BUDGET=f'{gui}u', ARTWORK_ROOM=f'{ARTWORK_ROOM}u', FULL_BUDGET=f'{full}u',
                   KINDS=', '.join(f'{{{k.code}, "{name}", contract::Pool{k.pool.capitalize()}s}}' for name, k in KINDS.items()),
+                  PLAYER_COUNT=len(pools['player']), PLAYER_REFS=', '.join(f'{{&f<{k}>}}' for k in range(len(pools['player']))),
                   SLOT_REFS=', '.join(f'&f<{k}>' for k in range(SLOTS)), SLOT_ROWS=', '.join(['OPXY_LOAD_ROW'] * SLOTS),
                   PRELOAD='true' if preload else 'false', DISAGREE=disagree or '',
                   ASSET=GENERIC_ASSET, GENERIC_PAGE=', '.join(map(str, generic_page())),

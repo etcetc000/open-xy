@@ -165,7 +165,8 @@ int sdkLoaderScreenReady(const Record* record, const opxy::platform::Screen* scr
 int sdkLoaderOwned(u32 page)
 {
     for (u32 k = 0; k < slot_count; ++k) {
-        if (slots[k].page == page && static_cast<int>(slots[k].registered) >= 1) {
+        if (slots[k].page == page && slots[k].pool != contract::PoolPlayers &&
+            static_cast<int>(slots[k].registered) >= 1) {
             return readyOf(k) == 1 && (!slots[k].running || slots[k].made->page);
         }
     }

@@ -213,8 +213,11 @@ void recordAttempt(u32 prior, contract::Start& start, contract::Planned* planned
 /// @param count The slots.
 /// @param left Room for the enabled mods left out.
 /// @param machines The slots that aren't plain synths.
+/// @param players The slots with a player's number.
 /// @return False when the heap refuses it.
-bool slotsTake(u32 count, u32 left, u32 machines);
+bool slotsTake(u32 count, u32 left, u32 machines, u32 players);
+/// Give each player's slot its row in the player table (LoadRows.hpp).
+void addPlayers();
 /// Read the contract's files once, plan the start and fill in the slots. The audio role also writes
 /// state.json and the startup marker.
 /// @return False when there was no memory to read them.
@@ -282,11 +285,14 @@ bool readContract()
     noModules = o.noModules;
     // Every planned slot and every enabled mod left out, else none: each left out with why.
     u32 machines = 0;
+    u32 players = 0;
     for (u32 k = 0; k < count; ++k) {
-        machines += planned[k].kind && planned[k].kind->code != contract::kSynth;
+        const bool player = planned[k].pool == contract::PoolPlayers;
+        players += player;
+        machines += player || (planned[k].kind && planned[k].kind->code != contract::kSynth);
     }
-    const bool taken = slotsTake(count, o.enabledCount, machines);
-    if (!taken && !slotsTake(0, o.enabledCount, 0)) {
+    const bool taken = slotsTake(count, o.enabledCount, machines, players);
+    if (!taken && !slotsTake(0, o.enabledCount, 0, 0)) {
         emit(put(0, "slots no-room"));
     }
     slot_count = taken ? count : 0;
@@ -305,6 +311,7 @@ bool readContract()
             crash_blamed_slot = k;
         }
     }
+    addPlayers();
     left_count = 0;
     for (u32 e = 0; left_out && e < o.enabledCount; ++e) {
         u32 k = 0;

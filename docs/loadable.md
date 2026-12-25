@@ -437,6 +437,29 @@ An effect that shows its own audio (`audioTransport`) keeps its snapshot banks i
 In a build with the deprecated [`idle`](cpu-capabilities.md#idle) capability a loaded effect gets stock's 6 s hold, so a
 longer tail is cut off.
 
+### Note players
+
+A player registers nothing with stock: a row in the shared player table (`sdk_players`) and its page are all of it.
+Its slot has that row from the moment the start's plan is read, before stock reads a project, and whether or not its
+file is there: stock replaces a player type no row has with Arpeggio.
+
+- **Before it is activated**, and for good in a refused slot, the row gives a player of the base's own
+  (`waiting_players`): a stock Maestro that tells stock it takes no notes, so the track's instrument plays and
+  releases each as it does with no player. Its encoders turn nothing, so the project keeps the player's values, and its page is the
+  generic one. Nothing of it points into the part.
+- **Once it is activated**, the row gives the part's player. An object stock built before then becomes the player's at
+  its next call, on the sequencer's thread, set up as a new one is (`sdk_player_become`). Notes held on the track end
+  then, as when stock changes a track's player: their release would go to the player.
+- **What is in use after a move away.** The object on a track holds the part's method table until stock builds another
+  one there.
+- **What a project saved for it** (`projectState`). A project loaded before the player is activated, or without its
+  file, gives its bytes to the base's own player, which holds them in the object's `State` as they came and saves
+  them again as they are. Activation hands them to the player's `load` (`giveSavedStates`), for a track's player and
+  the copies a track keeps of others.
+- **Options.** A player that declares an option whose service no loader base links is refused when it is packaged
+  (`PLAYER_REFUSED`), and so is one that saves more than the default 1,024 bytes or has extra state: a build sizes the
+  service's memory for those.
+
 ### Voices
 
 A loaded synth's voices are the base's, the same pool every built-in synth's adapter inlines

@@ -220,6 +220,11 @@ int sdkLoaderRegisterEffect(const opxy::platform::Record* record) __asm__(
 /// @return 1 when it has.
 int sdkLoaderScreenReady(const opxy::platform::Record* record,
                          const opxy::platform::Screen* screen) __asm__("sdk_loader_screen_ready");
+/// Makes a stock Maestro object the player's, with a new State.
+/// @param object The object, a waiting player's.
+/// @param player The player.
+void sdkPlayerBecome(void* object, const opxy::platform::Player* player) __asm__(
+    "sdk_player_become"); // Players.cpp
 /// Stands in for an export whose service this base does not have.
 /// @return 0.
 int kitAbsent() __asm__(

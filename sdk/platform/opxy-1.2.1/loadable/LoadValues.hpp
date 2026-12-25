@@ -38,6 +38,8 @@
 #define OPXY_LOAD_PLAYER_POOL 1
 /// The page numbers a mod may get, separated by commas.
 #define OPXY_LOAD_PAGE_POOL 1
+/// How many player numbers there are.
+#define OPXY_LOAD_PLAYER_COUNT 1
 /// What is added to a player's number for its "id" in the engine chooser's list.
 #define OPXY_LOAD_PLAYER_CATALOG_OFFSET 0
 /// The file name of the generic page's artwork.
@@ -60,5 +62,13 @@
 /// A pointer to each slot's instance of a function template.
 /// @param f The template, whose argument is the slot.
 #define OPXY_LOAD_EACH(f) {&f<0>, &f<1>}
+/// A player table entry for each player number.
+/// @param f The template, whose argument is the entry's index.
+#define OPXY_LOAD_EACH_PLAYER(f)                                                                   \
+    {                                                                                              \
+        {                                                                                          \
+            &f<0>                                                                                  \
+        }                                                                                          \
+    }
 // NOLINTEND(bugprone-macro-parentheses)
 #endif
