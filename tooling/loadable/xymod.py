@@ -24,7 +24,7 @@ class Kind(NamedTuple):
 
 SYNTH = 0  # the one kind whose file has parts of its own (DESC, REQS, AUDP, GUIP); any other's has MACH
 KINDS = {'synth': Kind(SYNTH, 'engine'), 'drum': Kind(1, 'engine'),  # by the manifest's `kind`; any other package is
-         'effect': Kind(3, 'effect')}                                # refused (10)
+         'sample': Kind(2, 'engine'), 'effect': Kind(3, 'effect')}   # refused (10)
 OS = '1.2.1'  # the one stock OS a file built here is for
 IMPORT = 'open-xy'  # the one service table a part imports: the runtime interface (exports.json), "major.minor"
 # The package's head (format 4), 32 bytes: magic, format version,

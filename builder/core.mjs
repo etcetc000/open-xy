@@ -11,7 +11,7 @@ export const selectArtwork = Graphics.selectArtwork;
 // The init preset's authored settings, shared with tooling.adapters.default_preset
 // (write_builder inlines this same file's content for the offline export).
 import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };
-export const PROFILE_SHA256 = 'e7c045cfb20a573f734e550cc5c11c87f616a1d7fea5f8f45b7e89576eab6f55';
+export const PROFILE_SHA256 = '8113ae2e76a19e65c630a19f059c7c38d938d9dfb9334dae0940773ef2ba0807';
 export const FULL_MEMORY_MAP_SHA256 = 'b22be6b02a05ea1a94048205ea66ed44af05f503f9b22505628e83e89319ae44';
 export function requireThat(ok, message) { if (!ok) throw new Error(message); }
 const check = requireThat;
@@ -2348,7 +2348,7 @@ export function packageMachine(pkg) {
 }
 
 // The kinds of machine the loader loads (tooling/loadable/xymod.py KINDS).
-export const LOADABLE_KINDS = ['synth', 'drum', 'effect'];
+export const LOADABLE_KINDS = ['synth', 'drum', 'sample', 'effect'];
 // What every loader base links services for, whichever machines it names (tooling/native/units.py LOADER_BASE_USERS).
 export const LOADER_BASE_USERS = ['loadable', 'trackControl', 'auxTrack', 'controlNotes', 'synthShift',
   'audioTransport',

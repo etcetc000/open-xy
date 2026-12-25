@@ -305,9 +305,9 @@ class BrowserLoaderBaseParity(KitExport, unittest.TestCase):
         return ext
 
     def make_packages(self):
-        """Package a synth, and another with a drum kit, for invariance and validation checks."""
+        """Package a synth, and another with a drum kit and a sample engine, for invariance and validation checks."""
         from machine_fixtures import fixture
-        synth, *others = fixture('probesynth'), fixture('probesources'), fixture('probekit16')
+        synth, *others = fixture('probesynth'), *map(fixture, ('probesources', 'probekit16', 'probesample'))
         out = self.work() / 'packages'
         native.package_machines(out, toolchain() / 'bin', toolchain(), [synth, *others])
         return out, [synth.id], sorted(m.id for m in others)

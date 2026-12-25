@@ -8,6 +8,7 @@ from .. import benchmark, contract, l2_escape, l2_hot, l2_loader, machine_module
 from ..adapters import aux_preset_files, preset_files, track_control
 from ..formats import elf32, require
 from ..loadable import container, eligible, packing, part_link, verifier, xymod
+from ..machines import sample_path
 from ..pipeline import ROOT, config, fresh_output, read, save_json, tool_paths
 from .artwork import page_artwork, validate_panel
 from .compile import (
@@ -209,7 +210,7 @@ def benchmark_placement(symbols, linked, summaries, preload):
 
 
 def machine_content(m, profile=None):
-    """A machine's content files below content/ (composed display SVG and presets), without
+    """A machine's content files below content/ (composed display SVG, presets and samples), without
     reading any stock files, checked against stock_content."""
     outputs = {}
     if m.display != 'stock':
@@ -218,6 +219,8 @@ def machine_content(m, profile=None):
             kit=m.kind == 'drum')
     for path, preset in preset_files(m).items():
         outputs[path.removeprefix('content/')] = (json.dumps(preset, indent=2) + '\n').encode('utf-8')
+    for name, sample in (m.samples or {}).items():  # as they are (SDK 1.10)
+        outputs[sample_path(m.id, name).removeprefix('content/')] = sample.path.read_bytes()
     for path, data in aux_preset_files(m).items():
         outputs[path.removeprefix('content/')] = data
     for path in outputs:
