@@ -2,6 +2,9 @@
 
 ## 2.0 beta
 
+- Start faster with sound packs installed: the OS no longer lists every sample of
+  every pack to find [the packs and their presets](docs/abi-1.2.1.md#presets).
+
 - Send a 20-bit performance value from a [live input choice](docs/extensions.md#optional-live-input-performance-setting) to the audio callback.
 
 - Declare [Aux controller permissions](docs/machines/track-control.md) and
