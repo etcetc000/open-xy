@@ -3614,10 +3614,12 @@ export function seedState(existingBytesOrNull, numbers) {
   return result;
 }
 
-// The numbers this build's layout holds for the packages it installs: their projects open them by these.
-export const packagedNumbers = (numbers, ids) => Object.fromEntries(ids.flatMap(id => {
+// The numbers this build's layout holds for the packages it installs: their projects open them by these. One on a
+// stock page (`rules`: the profile's identities) has no page of its own there, so the device numbers it.
+export const packagedNumbers = (numbers, ids, rules = null) => Object.fromEntries(ids.flatMap(id => {
   const n = Object.hasOwn(numbers ?? {}, id) ? numbers[id] : null;
-  return heldNumbers(n) ? [[id, {[heldPool(n)]: n[heldPool(n)], page: n.page}]] : [];
+  const stockPage = rules !== null && !Object.hasOwn(n ?? {}, 'player') && (n?.page === rules.effect_page || rules.sample_pages.includes(n?.page));
+  return heldNumbers(n) && !stockPage ? [[id, {[heldPool(n)]: n[heldPool(n)], page: n.page}]] : [];
 }));
 
 // Merge selected synth IDs into open-xy/settings.json bytes (matching tooling/contract.py merge_settings).
@@ -3882,9 +3884,9 @@ const previousOf = path => path.replace(/\.json$/, '.previous.json');
 
 // Transfer a build onto an open MTP device with base-unchanged detection, per-file readback verification,
 // skip-unchanged optimization, and open-xy/settings.json merged and written strictly last. `packagedIds` are the
-// synths this site packages (mergeSettings) and `numbers` its layout's, seeded into open-xy/state.json.
+// machines this site packages (mergeSettings) and `numbers` its layout's (by `numberRules`), seeded into open-xy/state.json.
 // baseUnchanged says the device's os.ldr is this one, not that the OS it runs is: only the person knows that.
-export async function transferBuild(device, {files, loadableIds = null, packagedIds = [], numbers = {}, hasLoader = false}, {
+export async function transferBuild(device, {files, loadableIds = null, packagedIds = [], numbers = {}, numberRules = null, hasLoader = false}, {
   isCurrent = () => true, onNote = () => {}, onFileStart = () => {}, onProgress = () => {},
 } = {}) {
   const entries = Object.entries(files ?? {}).filter(([path]) => path !== 'open-xy/settings.json');
@@ -3994,7 +3996,7 @@ export async function transferBuild(device, {files, loadableIds = null, packaged
     };
     const current = async path => await readContract(path) ?? await readContract(previousOf(path));
     if (!isCurrent()) return null;
-    const statePath = 'open-xy/state.json', seeds = packagedNumbers(numbers, loadableIds ?? []);
+    const statePath = 'open-xy/state.json', seeds = packagedNumbers(numbers, loadableIds ?? [], numberRules);
     if (Object.keys(seeds).length) {
       const existing = await current(statePath);
       // A damaged state set aside holds off new numbers until it is repaired (docs/loadable-standard.md).
