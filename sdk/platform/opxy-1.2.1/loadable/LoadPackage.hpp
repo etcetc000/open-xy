@@ -89,6 +89,7 @@ void contentScan(u32 k)
     if (s.scanned) {
         return;
     }
+    const Timer timer{content_cycles};
     s.scanned = 1;
     for (u32 i = 0; i < 8; ++i) {
         s.params[i] = 16384;

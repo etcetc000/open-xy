@@ -302,6 +302,8 @@ enum Stage : u32 {
 /// @var stage_mark
 /// When the current stage began, by the cycle counter.
 u32 stage_cycles[StageCount], stage_mark;
+/// All loads' time in each stage since boot, in cycles.
+u32 stage_sums[StageCount]; // of all loads so far: a start's, when it logs them (putStart)
 /// Starts a load's times: all stages zero, the first beginning now.
 void stagesStart()
 {
@@ -316,10 +318,35 @@ void stageEnd(Stage stage)
 {
     const u32 now = sdkLoaderCycles();
     stage_cycles[stage] += now - stage_mark;
+    stage_sums[stage] += now - stage_mark;
     stage_mark = now;
 }
 /// Each stage's label in a log line.
 const char* const kStageNames[StageCount] = {" read-us=", " check-us=", " place-us=", " sync-us="};
+// What a start does beside its files' stages, in the same cycles: list the folders, read the plan,
+// and all it does for the slots, stages included. The scan of the files' content comes when stock
+// first asks (contentScan).
+/// Adds the cycles its scope took to a sum.
+struct Timer {
+    /// The sum it adds to.
+    u32& sum;
+    /// The cycle counter when the scope began.
+    const u32 from = sdkLoaderCycles();
+    /// Adds the cycles since `from` to the sum.
+    ~Timer()
+    {
+        sum += sdkLoaderCycles() - from;
+    }
+};
+/// @var list_cycles
+/// Cycles to list the folders and delete leftover parts.
+/// @var plan_cycles
+/// Cycles to read the plan (readContract).
+/// @var slot_cycles
+/// Cycles the start took for all slots.
+/// @var content_cycles
+/// The core cycles this start spent on reading the slots' content (contentScan).
+u32 list_cycles, plan_cycles, slot_cycles, content_cycles;
 /// The address of the temporary copy the last file was read into.
 u32 file_at; // where the last file's temporary copy was
 /// Adds a load's file size, where its copy was, and its stage times in microseconds.
@@ -331,6 +358,19 @@ u32 putStages(u32 at, u32 bytes)
     at = hex(put(at, " bytes=", bytes), " copy-at=", file_at);
     for (u32 i = 0; i < StageCount; ++i) {
         at = put(at, kStageNames[i], stage_cycles[i] / 400);
+    }
+    return at;
+}
+/// Adds the time now, a start's times in milliseconds and all loads' stage times in microseconds.
+/// @param at Where in the line to go on.
+/// @return Where the line ends now.
+u32 putStart(u32 at)
+{
+    at = put(put(put(at, " t=", sdk_voice_ticks()), " list-ms=", list_cycles / 400000),
+             " plan-ms=", plan_cycles / 400000);
+    at = put(put(at, " content-ms=", content_cycles / 400000), " slots-ms=", slot_cycles / 400000);
+    for (u32 i = 0; i < StageCount; ++i) {
+        at = put(at, kStageNames[i], stage_sums[i] / 400);
     }
     return at;
 }

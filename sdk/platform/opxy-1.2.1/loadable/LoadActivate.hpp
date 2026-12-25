@@ -282,14 +282,20 @@ void loadAll()
     logRoom();
     startLog();
     makeFolder(kLogs);
-    tidy(kFolder, false);
-    tidy(kModules, true);
+    {
+        const Timer timer{list_cycles};
+        tidy(kFolder, false);
+        tidy(kModules, true);
+    }
     crashRegister();
     if (readContract()) {
-        for (u32 k = 0; k < slot_count; ++k) {
-            registerSlot(k);
+        {
+            const Timer timer{slot_cycles};
+            for (u32 k = 0; k < slot_count; ++k) {
+                registerSlot(k);
+            }
         }
-        emit(put(0, "heap prepared=", heapUsed()));
+        emit(putStart(put(0, "heap prepared=", heapUsed())));
     }
     opxy::platform::barrier();
     prepared = true;

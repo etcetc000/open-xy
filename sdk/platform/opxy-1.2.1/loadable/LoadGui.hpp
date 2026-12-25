@@ -126,11 +126,6 @@ void keepPage(u32 k, const Placed& o)
     kept[k] = o.record;
 }
 
-// One slot on the GUI role: read and check its file, keep its descriptor, place its GUI
-// part when it can be drawn, register its page and then its record (as a built-in synth's
-// screen comes first), then its rows.
-/// What preparing the slots took on the GUI role, in voice ticks, for the log.
-u32 gui_ticks;
 /// One slot on the GUI role: read and check its file, keep its descriptor, place its GUI
 /// part when it can be drawn, register its page and then its record (as a built-in synth's
 /// screen comes first), then its rows.
@@ -141,7 +136,6 @@ void guiSlot(u32 k)
     Placed o = {};
     u32 ticks;
     const u32 preparedReason = prepareSlot(k, o, ticks);
-    gui_ticks += ticks;
     if (!preparedReason) {
         keepPage(k, o);
     }
@@ -224,16 +218,19 @@ void guiLoadAll()
     makeFolder(kLogs);
     crashRegister();
     if (readContract()) {
-        for (u32 k = 0; k < slot_count; ++k) {
-            if (slots[k].pool == contract::Extensions) {
-                registerSlot(k);
-            } else {
-                guiSlot(k);
+        {
+            const Timer timer{slot_cycles};
+            for (u32 k = 0; k < slot_count; ++k) {
+                if (slots[k].pool == contract::Extensions) {
+                    registerSlot(k);
+                } else {
+                    guiSlot(k);
+                }
             }
         }
         heapHold(kArtworkRoom);
         sdk_screen_show = showPage;
-        emit(put(put(put(0, "gui heap prepared=", heapUsed()), " ms="), gui_ticks * 328 / 1000));
+        emit(putStart(put(0, "gui heap prepared=", heapUsed())));
     }
     sendResults(); // with no plan too: then the audio role keeps nothing
 }
