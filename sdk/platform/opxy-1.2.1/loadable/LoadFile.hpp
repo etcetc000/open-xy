@@ -1,5 +1,6 @@
 /// @file
-/// @brief A package file read, checked and placed, within the processor's budget.
+/// @brief A package file read, checked and placed: a synth in parts or a whole machine, within the
+/// processor's budget.
 #pragma once
 
 #include "../drum/DrumMachines.hpp"
@@ -89,8 +90,7 @@ u32 buildMachine(Slot& s, const unsigned char* d, u32 bytes, const Part& audio)
 // SVG's text (tooling/loadable/budgets.py artworkBytes): a fixed part, and so much an element (`<`
 // and a letter), an attribute (`="`) and a path command (a command letter in a `d` attribute).
 // Measured on the device for the 72 pages the catalog then held (20 to 294 KB each): this is at or
-// above every one of them, 18% above in all. A file without artwork shows the generic page, whose
-// artwork stock parses once a slot.
+// above every one of them, 18% above in all. `texts` counts its `<text` elements.
 /// @var kArtwork
 /// Bytes counted for any page.
 /// @var kArtworkElement
@@ -99,20 +99,19 @@ u32 buildMachine(Slot& s, const unsigned char* d, u32 bytes, const Part& audio)
 /// Bytes for each attribute.
 /// @var kArtworkCommand
 /// Bytes for each path command.
-/// @var kGenericArtwork
-/// What the generic page's artwork takes, in bytes.
-const u32 kArtwork = 4096, kArtworkElement = 256, kArtworkAttribute = 16, kArtworkCommand = 32,
-          kGenericArtwork = 9216;
+const u32 kArtwork = 4096, kArtworkElement = 256, kArtworkAttribute = 16, kArtworkCommand = 32;
 /// Estimate what stock keeps of a page's artwork, by the sizes above.
 /// @param t The SVG's text.
 /// @param n Its bytes.
+/// @param texts Set to the number of text elements.
 /// @return Bytes of the GUI processor's heap.
-u32 svgBytes(const unsigned char* t, u32 n)
+u32 svgBytes(const unsigned char* t, u32 n, u32& texts)
 {
     u32 elements = 0;
     u32 attributes = 0;
     u32 commands = 0;
     bool path = false;
+    texts = 0;
     for (u32 i = 0; i < n; ++i) {
         const u32 c = t[i];
         const u32 next = i + 1 < n ? t[i + 1] : 0;
@@ -126,6 +125,7 @@ u32 svgBytes(const unsigned char* t, u32 n)
             }
         } else if (c == '<' && (next & 0xdf) - 'A' < 26u) {
             ++elements;
+            texts += n - i > 5 && same(t + i + 1, "text");
         } else if (c == '=' && next == '"') {
             ++attributes;
             path = i >= 2 && t[i - 1] == 'd' &&
@@ -135,40 +135,6 @@ u32 svgBytes(const unsigned char* t, u32 n)
     }
     return kArtwork + kArtworkElement * elements + kArtworkAttribute * attributes +
            kArtworkCommand * commands;
-}
-/// The file's artwork: CONT's first `display/` entry (tooling/loadable/container.py encode_cont).
-/// @param cont The file's CONT section, or null.
-/// @param bytes Its size.
-/// @return Bytes of the GUI processor's heap; kGenericArtwork for a file without artwork.
-u32 artworkBytes(const unsigned char* cont, u32 bytes)
-{
-    if (!cont || bytes < 4) {
-        return kGenericArtwork;
-    }
-    u32 at = 4;
-    for (u32 left = get32(cont); left && at + 2 <= bytes; --left) {
-        const u32 length = get16(cont + at);
-        const u32 name = at + 2;
-        const u32 sizeAt = (name + length + 3) & ~3u;
-        if (sizeAt + 4 > bytes) {
-            break;
-        }
-        const u32 size = get32(cont + sizeAt);
-        const u32 data = sizeAt + 4;
-        if (size > bytes - data) {
-            break;
-        }
-        const char* const folder = "display/";
-        u32 k = 0;
-        while (k < 8 && k < length && cont[name + k] == static_cast<unsigned char>(folder[k])) {
-            ++k;
-        }
-        if (k == 8) {
-            return svgBytes(cont + data, size);
-        }
-        at = (data + size + 3) & ~3u;
-    }
-    return kGenericArtwork;
 }
 /// The manifest's checks (contract::checkManifest) against this runtime.
 /// @param s The slot, whose ID the manifest must have.
@@ -180,9 +146,9 @@ u32 artworkBytes(const unsigned char* cont, u32 bytes)
 u32 checkManifest(const Slot& s, const unsigned char* text, u32 bytes, contract::Token* tokens,
                   Placed& o)
 {
-    return contract::checkManifest(text, bytes, tokens, s.id, kOs, kImport, kAbiMajor, kAbiMinor,
-                                   sdk_loader_capabilities, sdk_loader_capability_count, o.name,
-                                   o.need, sizeof o.need);
+    return contract::checkManifest(text, bytes, tokens, s.id, s.kind, kOs, kImport, kAbiMajor,
+                                   kAbiMinor, sdk_loader_capabilities, sdk_loader_capability_count,
+                                   o.name, o.need, sizeof o.need);
 }
 /// One file: read whole into a temporary heap block (its load overhead, given back before the next
 /// file), its whole CRC checked, then placed from that copy (placeFile). A refused file gives back
@@ -238,6 +204,127 @@ bool overlap(u32 a, u32 n, u32 b, u32 m)
 {
     return n && m && a < b + m && b < a + n;
 }
+/// Counts one mod against both budgets; false once either has been passed.
+/// @param s The slot, which keeps what it counts.
+/// @param counted Its bytes of the audio processor's budget.
+/// @param countedGui Its bytes of the GUI processor's.
+/// @return Whether it fits.
+bool budgetTake(Slot& s, u32 counted, u32 countedGui)
+{
+    if (!budget_over) {
+        budget_over = counted > heapBudget() - budget_used  ? kAudioHeap
+                      : countedGui > guiBudget() - gui_used ? kGuiHeap
+                                                            : 0;
+    }
+    if (budget_over) {
+        return false;
+    }
+    budget_used += counted;
+    gui_used += countedGui;
+    s.counted = counted;
+    s.countedGui = countedGui;
+    return true;
+}
+/// Where the file's CONT holds the artwork at `path`, or (null) its first, for sdkLoaderSvg.
+/// @param s The slot, given the artwork's offset, size and CRC-32.
+/// @param f The file's copy.
+/// @param size Its bytes.
+/// @param path The artwork's path in the package, or null.
+/// @return Whether there is one.
+bool findArtwork(Slot& s, unsigned char* f, u32 size, const char* path)
+{
+    Memory m = {f, size};
+    cont::Walk w{};
+    s.artBytes = 0;
+    if (cont::start(w, &m, &memoryReadAt)) {
+        while (cont::next(w)) {
+            if (!w.size ||
+                !(path ? sameText(w.name, path) : after(w.name, "display/") != nullptr)) {
+                continue;
+            }
+            s.artAt = w.data;
+            s.artBytes = w.size;
+            s.artCrc = crc32(0, f + w.data, w.size);
+            return true;
+        }
+    }
+    return false;
+}
+// ---- A machine of any kind but a synth ----
+// Its file holds the objects a build links in for it as one part (MACH), whose entry is its
+// MachineRecord (tooling/loadable/packing.py link_machine). Each processor places the whole part,
+// as each runs the whole module. Its registrars reach the loader's (sdkLoaderRegisterEngine), which
+// only take the stock record they are given: the slot registers a record of its own, with its own
+// factory and names, so stock never holds a pointer into the part's record and a refused part can
+// be freed.
+/// The stock record the part being placed has just registered (sdkLoaderRegisterEngine).
+Record* offered_record;
+/// Place a whole machine's part and take its record from it.
+/// @param s The slot.
+/// @param f The file's copy.
+/// @param size Its bytes.
+/// @param section Each known section's start in the copy, or null.
+/// @param bytes Each one's size.
+/// @param o Set to what was placed.
+/// @return 0, or the reason it is refused.
+u32 placeMachine(Slot& s, unsigned char* f, u32 size, const unsigned char* const* section,
+                 const u32* bytes, Placed& o)
+{
+    PartHead head{};
+    if (!section[kMach]) {
+        return 12;
+    }
+    if (partHead(section[kMach], bytes[kMach], 1, head)) {
+        return 13;
+    }
+    const u32 counted = head.image + head.bss;
+    if (!budgetTake(s, counted, counted)) {
+        return kOverBudget;
+    }
+    if (const u32 reason =
+            placePart(section[kMach], bytes[kMach], s, nullptr, nullptr, nullptr, 0, 1, o.audio)) {
+        return reason;
+    }
+    o.imports = o.audio.imports;
+    o.fixups = o.audio.fixups;
+    const u32 at = o.audio.entries[0];
+    if (at % 4 || o.audio.at + o.audio.image - at < sizeof(opxy::platform::MachineRecord)) {
+        return 13;
+    }
+    const opxy::platform::MachineRecord* const made =
+        reinterpret_cast<const opxy::platform::MachineRecord*>(atAddress(at));
+    if (made->kind != s.kind->code || !made->register_machine) {
+        return 13;
+    }
+    offered_record = nullptr;
+    made->register_machine();
+    Record* const own = offered_record;
+    if (!own) {
+        return 13;
+    }
+    s.made = made;
+    s.own = own;
+    s.ownFactory = function<Factory>(own->factory);
+    s.ownPage = own->page;
+    o.flag = own->flag;
+    for (u32 i = 0; i < 8; ++i) {
+        const char* const label = function<ParameterName>(own->parameter_name)(i);
+        for (u32 j = 0; j < 15 && label && label[j]; ++j) {
+            o.labels[i][j] = label[j];
+        }
+        if (o.labels[i][0]) {
+            o.parameters = i + 1;
+        }
+    }
+    if (audio_role) {
+        s.l2Why = !l2Enabled()     ? 0
+                  : section[kL2pl] ? l2Prepare(section[kL2pl], bytes[kL2pl], s, o.audio)
+                                   : 2;
+    } else if (made->register_screen) {
+        findArtwork(s, f, size, nullptr);
+    }
+    return 0;
+}
 u32 placeFile(Slot& s, unsigned char* f, u32 size, Placed& o)
 {
     const u32 crc = get32(f + 12);
@@ -251,6 +338,7 @@ u32 placeFile(Slot& s, unsigned char* f, u32 size, Placed& o)
     if (get16(f + 4) < kStandardMin || get16(f + 4) > kStandardMax) {
         return 5;
     }
+    s.kind = kindOf(f);
     const u32 count = get16(f + 16);
     const u32 manifestAt = get32(f + 20);
     const u32 manifestBytes = get32(f + 24);
@@ -294,6 +382,9 @@ u32 placeFile(Slot& s, unsigned char* f, u32 size, Placed& o)
         }
         section[t] = f + offset;
         bytes[t] = length;
+    }
+    if (s.kind->code != contract::kSynth) {
+        return placeMachine(s, f, size, section, bytes, o);
     }
     if (!section[kDesc] || !section[kReqs] || !section[kAudp]) {
         return 12;
@@ -382,8 +473,7 @@ u32 placeFile(Slot& s, unsigned char* f, u32 size, Placed& o)
     for (u32 k = 0; k < blocks[0]; ++k) {
         counted += blockBytes[0][k];
     }
-    const u32 artwork = artworkBytes(section[kCont], bytes[kCont]);
-    u32 countedGui = bytes[kDesc] + artwork;
+    u32 countedGui = bytes[kDesc];
     // The GUI part's sizes only when its head is good: others could wrap the sum, and the generic
     // page is shown.
     PartHead guiHead{};
@@ -397,19 +487,9 @@ u32 placeFile(Slot& s, unsigned char* f, u32 size, Placed& o)
     if (!displayRecord(d, bytes[kDesc], shown)) {
         countedGui += rendererBytes(*shown) + shown->frame;
     }
-    if (!budget_over) {
-        budget_over = counted > heapBudget() - budget_used  ? kAudioHeap
-                      : countedGui > guiBudget() - gui_used ? kGuiHeap
-                                                            : 0;
-    }
-    if (budget_over) {
+    if (!budgetTake(s, counted, countedGui)) {
         return kOverBudget;
     }
-    budget_used += counted;
-    gui_used += countedGui;
-    s.counted = counted;
-    s.countedGui = countedGui;
-    s.artwork = artwork;
     // AUDP: the audio part, placed now on the audio role (and, preloading, on the GUI role
     // for the benchmark).
     if (audio_role || kPreload) {
@@ -443,24 +523,11 @@ u32 placeFile(Slot& s, unsigned char* f, u32 size, Placed& o)
         // Its artwork, display/<asset> in CONT, read from the file when the page shows
         // (sdkLoaderSvg); a page without it is the generic page (5).
         if (!o.display) {
-            Memory m = {f, size};
-            cont::Walk w{};
             char path[48] = "display/";
             for (u32 i = 0; i < 32 && o.record->asset[i]; ++i) {
                 path[8 + i] = o.record->asset[i], path[9 + i] = 0;
             }
-            s.artBytes = 0;
-            if (cont::start(w, &m, &memoryReadAt)) {
-                while (cont::next(w)) {
-                    if (sameText(w.name, path) && w.size) {
-                        s.artAt = w.data;
-                        s.artBytes = w.size;
-                        s.artCrc = crc32(0, f + w.data, w.size);
-                        break;
-                    }
-                }
-            }
-            if (!s.artBytes) {
+            if (!findArtwork(s, f, size, path)) {
                 o.display = 5;
             }
         }

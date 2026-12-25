@@ -6,8 +6,8 @@ import zlib
 from .. import l2_loader
 from ..formats import require
 from .xymod import (
-    ABI_MAJOR, ABI_MINOR, ALIGN, DEVICE, FIXUP, HEADER, IMPORT, KIND, KNOWN, MAGIC, MANIFEST_LIMIT, MANIFEST_SCHEMA, OS,
-    PART, REQUEST, ROLE_AUDIO, ROLE_GUI, SECTION, STANDARD
+    ABI_MAJOR, ABI_MINOR, ALIGN, DEVICE, FIXUP, HEADER, IMPORT, KINDS, KNOWN, MAGIC, MANIFEST_LIMIT, MANIFEST_SCHEMA,
+    OS, PART, REQUEST, ROLE_AUDIO, ROLE_GUI, SECTION, STANDARD
 )
 
 
@@ -48,11 +48,11 @@ def decode_cont(data):
     return files
 
 
-def manifest(id, name, version='0.0.0', sdk='', needs=(), own_page=True, memory=None, content=(), source='',
+def manifest(id, name, kind='synth', version='0.0.0', sdk='', needs=(), own_page=True, memory=None, content=(), source='',
              licence='', description='', **more):
     """A package's manifest (format 4): what a manager shows and the
     loader checks (id, kind, imports, device, os, needs; name for the record)."""
-    value = dict(schema=MANIFEST_SCHEMA, schema_version=1, id=id, name=name, version=version, kind=KIND, sdk=sdk,
+    value = dict(schema=MANIFEST_SCHEMA, schema_version=1, id=id, name=name, version=version, kind=kind, sdk=sdk,
                  imports={IMPORT: f'{ABI_MAJOR}.{ABI_MINOR}'}, device=DEVICE, os=[OS], needs=list(needs),
                  own_page=own_page, memory=memory or {}, content=list(content), source=source, licence=licence,
                  description=description)
@@ -76,7 +76,8 @@ def pack(manifest, sections, flags=0, standard=STANDARD):
         major, minor, critical, roles = KNOWN.get(tag, (1, 0, False, 0))
         rows += SECTION.pack(tag, at + len(body), len(data), word[0] if word else major << 8 | minor | critical << 16 | roles)
         body += data + bytes(-len(data) % ALIGN)
-    head = HEADER.pack(MAGIC, standard, HEADER.size, 0, 0, len(sections), flags, manifest_at, len(text), 0)
+    head = HEADER.pack(MAGIC, standard, HEADER.size, 0, 0, len(sections), flags, manifest_at, len(text),
+                       KINDS[manifest['kind']].code if manifest['kind'] in KINDS else 0)
     data = bytearray(head + rows + bytes(manifest_at - HEADER.size - len(rows)) + text +
                      bytes(at - manifest_at - len(text)) + body)
     struct.pack_into('<I', data, 8, len(data))
@@ -92,7 +93,7 @@ def encode_sums(sections):
 def unpack(data):
     """A well-formed package's manifest, flags and sections [(tag, bytes, word)] (SUMS,
     which pack derives, left out)."""
-    _magic, standard, _head, _size, _crc, count, flags, manifest_at, manifest_bytes, _zero = HEADER.unpack_from(data)
+    _magic, standard, _head, _size, _crc, count, flags, manifest_at, manifest_bytes, _kind = HEADER.unpack_from(data)
     sections = []
     for k in range(count):
         tag, offset, length, word = SECTION.unpack_from(data, HEADER.size + k * SECTION.size)
@@ -100,6 +101,13 @@ def unpack(data):
             sections.append((tag, data[offset:offset + length], word))
     return dict(manifest=json.loads(data[manifest_at:manifest_at + manifest_bytes]), flags=flags, standard=standard,
                 sections=sections)
+
+
+def section_bytes(data):
+    """{tag: bytes} of a package's sections."""
+    count = HEADER.unpack_from(data)[5]
+    rows = [SECTION.unpack_from(data, HEADER.size + k * SECTION.size) for k in range(count)]
+    return {tag: data[offset:offset + length] for tag, offset, length, _word in rows}
 
 
 # L2PL 1.1 (the audio part's on-chip-loader blob): blob bytes, then the counts of segments,

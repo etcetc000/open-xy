@@ -4,13 +4,13 @@ import struct
 
 from ..formats import elf32, elf_sections, require
 from .xymod import (
-    BASE_IMPORT, BASE_PART, BASE_REQUEST, CALL, EXPORT_NAMES, EXPORT_SYMBOLS, HIGH, LINE, LOW, MAX_FIXUPS, SHARED,
-    VOICES, WORD
+    BASE_IMPORT, BASE_NUMBER, BASE_PART, BASE_REQUEST, CALL, EXPORT_NAMES, EXPORT_SYMBOLS, HIGH, LINE, LOW, MAX_FIXUPS,
+    MAX_IMPORTS, SHARED, SYNTHETIC_NUMBERS, VOICES, WORD
 )
 
-# Deterministic synthetic export addresses and link address for standalone `.xymod`
-# packaging without a base `module.elf`: every symbol in EXPORT_SYMBOLS gets a unique
-# address within CALL reach of SYNTHETIC_LINK_ADDRESS (and + DELTA).
+# A part is linked against no base: every symbol in EXPORT_SYMBOLS gets a unique address
+# within CALL reach of SYNTHETIC_LINK_ADDRESS (and + DELTA), so a file's bytes are the same
+# whichever base it was built beside.
 SYNTHETIC_EXPORT_BASE = 0x8d000100
 SYNTHETIC_EXPORT_STRIDE = 0x10
 SYNTHETIC_LINK_ADDRESS = 0x8d100000
@@ -23,7 +23,7 @@ def synthetic_exports():
 
 def write_exports_object(directory, tools, execute, exports=None):
     """Assemble a symbols-only object defining every EXPORT_SYMBOLS entry at distinct
-    addresses, for standalone part links without a base module.elf."""
+    addresses, which every part links against."""
     directory = Path(directory)
     exports = list(synthetic_exports() if exports is None else exports)
     require(len(exports) == len(EXPORT_SYMBOLS) and len(set(exports)) == len(exports),
@@ -46,8 +46,8 @@ class OutsideExports(ValueError):
     """A machine that builds, but whose part needs a routine the export table doesn't have: it can't be a file yet."""
 
 
-def check_imports(m, bodies, part='audio'):
-    """A part may import only the export table's routines. It reaches stock through the base alone, so no file holds a
+def check_imports(m, bodies, part='audio', numbers=()):
+    """A part may import only the export table's routines, and its own `numbers`. It reaches stock through the base alone, so no file holds a
     stock address, and one file serves every base of its interface version."""
     from ..runtime import symbols
     defined, wanted = set(), set()
@@ -55,7 +55,7 @@ def check_imports(m, bodies, part='audio'):
         own, imports = symbols(data)
         defined |= own
         wanted |= imports
-    outside = sorted(wanted - defined - set(EXPORT_NAMES))
+    outside = sorted(wanted - defined - set(EXPORT_NAMES) - set(numbers))
     if outside:
         raise OutsideExports(f'{m.id}: its {part} part imports {", ".join(outside)}, outside the export table')
 
@@ -92,8 +92,8 @@ SECTIONS {{
 IMAGE_SECTIONS = ('.text', '.rodata', '.data')
 
 
-def link_at(directory, tools, execute, name, objects, symbols_elf, address, room, keep_relocations=False):
-    """Link the body objects at `address`; the ELF's path."""
+def link_at(directory, tools, execute, name, objects, symbols_elf, address, room, keep_relocations=False, defines=None):
+    """Link the body objects at `address`, with the absolute symbols of `defines`; the ELF's path."""
     directory = Path(directory)
     stem = f'{name}.{address:x}'
     script = directory / f'{stem}.ld'
@@ -103,6 +103,7 @@ def link_at(directory, tools, execute, name, objects, symbols_elf, address, room
              '--just-symbols', symbols_elf, '-o', elf,
              # An export the runtime defines itself under another name (sdk/abi/exports.json defined_by).
              *(f'--defsym={name}={symbol}' for name, symbol in zip(EXPORT_NAMES, EXPORT_SYMBOLS) if name != symbol),
+             *(f'--defsym={symbol}={value:#x}' for symbol, value in (defines or {}).items()),
              *(Path(o) for o in objects)])
     return elf
 
@@ -124,24 +125,25 @@ def image_of(elf, address):
 
 
 def relocations(elf):
-    """(address, kind, value) of each relocation `ld -q` kept against the image's sections."""
+    """(address, kind, value, symbol, addend) of each relocation `ld -q` kept against the image's sections."""
     data = Path(elf).read_bytes()
     headers = [h for _at, h in elf_sections(data)]
     names = data[headers[struct.unpack_from('<H', data, 50)[0]][4]:]
+    text = lambda table, at: table[at:table.index(b'\0', at)].decode('ascii')
     result = []
     for h in headers:
         if h[1] != 4 or not h[5]:
             continue
         target = headers[h[7]]
-        name = names[target[0]:names.index(b'\0', target[0])].decode('ascii')
-        if name not in IMAGE_SECTIONS:
+        if text(names, target[0]) not in IMAGE_SECTIONS:
             continue
         symtab = headers[h[6]]
+        strings = data[headers[symtab[6]][4]:]
         require(h[9] == 12 and h[5] % 12 == 0 and symtab[1] == 2, 'Invalid loadable relocation table')
         for pos in range(h[4], h[4] + h[5], 12):
             offset, info, addend = struct.unpack_from('<IIi', data, pos)
-            value, = struct.unpack_from('<I', data, symtab[4] + (info >> 8) * 16 + 4)
-            result.append((offset, info & 255, (value + addend) & 0xffffffff))
+            name, value = struct.unpack_from('<2I', data, symtab[4] + (info >> 8) * 16)
+            result.append((offset, info & 255, (value + addend) & 0xffffffff, text(strings, name), addend & 0xffffffff))
     return result
 
 
@@ -184,23 +186,28 @@ def request_blocks(elf):
             for name, purpose in REQUEST_SECTIONS if name in headers and headers[name][5]]
 
 
-def link_part(directory, tools, execute, name, objects, symbols_elf, address, room, exports, entries):
+def link_part(directory, tools, execute, name, objects, symbols_elf, address, room, entries, numbers=None):
     """The audio part: its image with every fix-up site cleared, its fix-ups (offset, kind,
     base, index, addend), imports (ordinals), request blocks (purpose, bytes, alignment) and
-    entry offsets; with the image and blocks as linked at `address`. `exports`: the base's
-    address of each export, by ordinal."""
-    first = link_at(directory, tools, execute, name, objects, symbols_elf, address, room, keep_relocations=True)
-    linked_elf = link_at(directory, tools, execute, name, objects, symbols_elf, address, room)
-    moved_elf = link_at(directory, tools, execute, name, objects, symbols_elf, address + DELTA, room)
+    entry offsets; with the image and blocks as linked at `address`. An import is known by its
+    symbol, so a part may reach past one (stock's data) into its neighbour's addresses. `numbers`:
+    the machine's number symbols, each GIVEN_NUMBER or GIVEN_PAGE where the device gives it, or a constant (a stock page) as
+    a tuple of one."""
+    given = {symbol: which for symbol, which in (numbers or {}).items() if type(which) is int}
+    constant = set(numbers or {}) - set(given)
+    defines = {symbol: SYNTHETIC_NUMBERS[which] if type(which) is int else which[0] for symbol, which in (numbers or {}).items()}
+    first = link_at(directory, tools, execute, name, objects, symbols_elf, address, room, keep_relocations=True, defines=defines)
+    linked_elf = link_at(directory, tools, execute, name, objects, symbols_elf, address, room, defines=defines)
+    moved_elf = link_at(directory, tools, execute, name, objects, symbols_elf, address + DELTA, room, defines=defines)
     linked, bss, align, symbols = image_of(linked_elf, address)
     moved, bss2, align2, _ = image_of(moved_elf, address + DELTA)
     blocks, blocks2 = request_blocks(linked_elf), request_blocks(moved_elf)
     require(len(moved) == len(linked) and bss2 == bss and align2 == align and
             [(p, s + DELTA, n, a) for p, s, n, a in blocks] == blocks2, f'{name}: layout depends on the address')
-    by_address = {value: ordinal for ordinal, value in enumerate(exports)}
+    ordinals = {symbol: ordinal for ordinal, symbol in enumerate(EXPORT_NAMES)}
     stop = address + len(linked) + bss
     image, covered, fixups, imports = bytearray(linked), set(), [], []
-    for site, kind, value in relocations(first):
+    for site, kind, value, symbol, past in relocations(first):
         call = kind in (R_CALL, R_JUMP)
         offset = site - address - (2 if call else 0)  # a call's relocation names its second half-word
         width = 2 if kind in (R_LOW, R_HIGH) else 4
@@ -208,19 +215,24 @@ def link_part(directory, tools, execute, name, objects, symbols_elf, address, ro
             continue
         changed = linked[offset:offset + width] != moved[offset:offset + width]
         if kind not in (R_WORD, R_LOW, R_HIGH, R_CALL, R_JUMP):
-            require(not changed, f'{name}: relocation kind {kind} at {offset:#x} depends on the address')
+            require(not changed and symbol not in ordinals and symbol not in given,
+                    f'{name}: relocation kind {kind} at {offset:#x} depends on the address')
             continue
         if call and address <= value < address + len(linked):
             continue  # a branch within the part
+        if symbol in constant:
+            continue
         block = next((k for k, (_p, start, size, _a) in enumerate(blocks) if start <= value <= start + size), None)
-        if address <= value <= stop:
+        if symbol in ordinals:
+            if ordinals[symbol] not in imports:
+                imports.append(ordinals[symbol])
+            base, index, addend = BASE_IMPORT, imports.index(ordinals[symbol]), past
+        elif symbol in given:
+            base, index, addend = BASE_NUMBER, given[symbol], past
+        elif address <= value <= stop:
             base, index, addend = BASE_PART, 0, value - address
         elif block is not None:
             base, index, addend = BASE_REQUEST, block, value - blocks[block][1]
-        elif value in by_address:
-            if by_address[value] not in imports:
-                imports.append(by_address[value])
-            base, index, addend = BASE_IMPORT, imports.index(by_address[value]), 0
         else:
             raise ValueError(f'{name}: the address {value:#x} at {offset:#x} is outside the part, its requests '
                              'and the export table')
@@ -243,6 +255,7 @@ def link_part(directory, tools, execute, name, objects, symbols_elf, address, ro
     stray = [i for i in range(len(image)) if linked[i] != moved[i] and i not in covered]
     require(not stray, f'{name}: {len(stray)} bytes depend on the address without a fix-up (first {stray[:1]})')
     require(len(fixups) <= MAX_FIXUPS, f'{name}: too many fix-ups')
+    require(len(imports) <= MAX_IMPORTS, f'{name}: too many imports')
     offsets = [symbols[e]['value'] - address for e in entries]
     require(all(0 <= o < len(linked) and o % 2 == 0 for o in offsets), f'{name}: an entry outside its image')
     return dict(image=bytes(image), linked=linked, address=address, bss=bss, align=max(align, LINE), symbols=symbols,

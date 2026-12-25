@@ -1,8 +1,8 @@
 # Open-XY runtime contract
 
-A base with the startup loader reads synth packages from its device files. Open-XY
+A base with the startup loader reads machine packages from its device files. Open-XY
 owns the file formats. Managers write the installed packages and enabled settings
-while the OS is stopped. The loader prepares each enabled synth on both processors
+while the OS is stopped. The loader prepares each enabled machine on both processors
 before activating it and keeps it in memory until restart. See the
 [loader implementation](loadable.md) for startup, placement and agreement.
 
@@ -13,7 +13,7 @@ before activating it and keeps it in memory until restart. See the
 | `modules/<id>.xymod` | A manager or the user installs a package. |
 | `settings.json` | A manager or the user selects modules and stores options. |
 | `next-start.json` | A manager or the user requests one start with modules off. The loader consumes it after agreement. |
-| `state.json` | The audio processor holds engine and page numbers and crash skips. A manager can seed numbers while the OS is stopped. |
+| `state.json` | The audio processor holds each mod's number and page and crash skips. A manager can seed numbers while the OS is stopped. |
 | `state.damaged.json` | The loader keeps a damaged state file here when it can move it aside. |
 | `crash.json` | The loader records a retained crash on its next start. |
 | `logs/status-audio.json`, `logs/status-gui.json` | Each processor reports its result. The audio processor also lists installed packages. |
@@ -64,8 +64,14 @@ version requests a start with modules off and stays on disk.
 }
 ```
 
-Held numbers remain held when a module is turned off or removed. The loader
-assigns enabled IDs in bytewise order from the base's engine and page pools.
+A number is named after the pool it comes from, which the package's kind
+decides: `engine`, `effect` or `player`. An engine and an effect never share a
+number, because the OS reads a send track's effect number as its engine;
+players are numbered apart. Every mod holds a page.
+
+Held numbers remain held when a module is turned off or removed. A mod whose
+installed package takes its number from another pool gets a new one. The loader
+assigns enabled IDs in bytewise order from the base's pools.
 For each pool it starts at the ID's FNV-1a hash modulo pool size and walks to
 the next free number, skipping reservations, built-in IDs' numbers and held
 numbers. A manager can seed unused numbers from its build layout and preserves
@@ -132,14 +138,15 @@ package and carry the checksum at the same offset across format versions.
 | 18 | `u16` | Flags (`1` indicates a GUI part) |
 | 20 | `u32` | Manifest offset |
 | 24 | `u32` | Manifest size |
-| 28 | `u32` | Reserved, written as zero |
+| 28 | `u32` | Kind, as the manifest names it: `0` synth, `3` effect |
 
 The header is followed by a 16-byte row per section. Each row gives the
 four-character tag, offset, size and a version-and-flags word. Bits 0–7 give
 the minor version and bits 8–15 the major. Bit 16 marks a required section,
 bit 17 an audio section and bit 18 a GUI section. A reader refuses an unknown
 required tag or required major version and skips unknown optional sections.
-`DESC`, `REQS` and `AUDP` are mandatory. `GUIP`, `L2PL`, `SUMS`, `CONT` and
+A synth's mandatory sections are `DESC`, `REQS` and `AUDP`; any other kind's is
+`MACH` ([a machine's part](loadable.md#a-machines-part)). `GUIP`, `L2PL`, `SUMS`, `CONT` and
 `SRCD` are optional. `L2PL` 1.1 encodes veneers targeting base exports by export
 ordinal so the runtime patches them to the running base's export table (falling
 back to RAM if an ordinal is out of range or the record is malformed). The GUI
@@ -165,7 +172,7 @@ whether a module fits at startup.
 
 The format version describes how to parse the file. The `sdk` field records
 source tooling information. `imports` describes the binary interface the file
-calls. The base exports `{"open-xy":"0.3"}` and accepts an exact match. A package of
+calls. The base exports `{"open-xy":"0.4"}` and accepts an exact match. A package of
 another version is refused as `for another Open-XY`; build
 it again for this one. A
 change to an export, a callback signature or a passed layout bumps `0.x`.

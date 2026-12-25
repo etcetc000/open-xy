@@ -180,10 +180,14 @@ console.log(JSON.stringify(out));
         from tooling import contract
         held = contract.write_state({'gem': (70, 71), 'mine': (41, 72)}, {'mine': (0x123abcd, 'crashed')})
         full = contract.write_state({f'm{i}': (i + 1, i + 1) for i in range(200)}, {})
-        numbers = {'gem': (40, 90), 'additive': (42, 91), 'clash': (41, 95), 'twin': (42, 96)}
+        numbers = {'gem': (40, 90), 'additive': (42, 91), 'clash': (41, 95), 'twin': (42, 96), 'fx': (8, 97, 'effect'),
+                   'np': (41, 98, 'player'), 'np2': (41, 99, 'player'), 'shared': (42, 100, 'effect')}
+        numbers = {id: contract.Numbers(*n) for id, n in numbers.items()}
+        pools = contract.write_state({'fx': contract.Numbers(8, 97, 'effect'), 'np': contract.Numbers(8, 98, 'player')}, {})
         cases = [None, held, full, b'broken', held.replace(b'"schema_version": 1', b'"schema_version": 2'),
                  held.replace(b'"mine"', b'"gem"', 1), held.replace(b'41', b'70'), held.replace(b'0123abcd', b'0123ABCD'),
-                 contract.seed(held, numbers)]
+                 contract.seed(held, numbers), pools, pools.replace(b'"player"', b'"engine"'),
+                 pools.replace(b'"player": 8', b'"player": 8, "engine": 9')]
         script = '''
 import {seedState, parseState} from './builder/core.mjs';
 const {cases, numbers} = JSON.parse(process.argv[1]);
@@ -191,13 +195,19 @@ const enc = s => s === null ? null : Uint8Array.from(s, c => c.charCodeAt(0));
 console.log(JSON.stringify(cases.map(c => [parseState(enc(c)).how, (b => b && Buffer.from(b).toString('latin1'))(seedState(enc(c), numbers))])));
 '''
         payload = dict(cases=[c if c is None else c.decode('latin1') for c in cases],
-                       numbers={k: dict(engine=e, page=p) for k, (e, p) in numbers.items()})
+                       numbers={k: {n.pool: n.number, 'page': n.page} for k, n in numbers.items()})
         result = subprocess.run(['node', '--input-type=module', '-e', script, json.dumps(payload)],
                                 cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         for case, (how, seeded) in zip(cases, json.loads(result.stdout)):
             expected = contract.seed(case, numbers)
             self.assertEqual((how, seeded), (contract.state(case)[2], expected and expected.decode('latin1')), case)
+
+    def test_the_builder_knows_each_kinds_head_code(self):
+        text = (ROOT / 'builder/core.mjs').read_text(encoding='utf-8')
+        codes = text.split('const XYMD_KIND_CODES = {')[1].split('}')[0]
+        self.assertEqual({k.strip(): int(v) for k, v in (c.split(':') for c in codes.split(','))},
+                         {name: kind.code for name, kind in xymod.KINDS.items()})
 
     @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
     def test_browser_loader_records_match_assembler_byte_for_byte(self):
@@ -333,7 +343,7 @@ class BrowserLoaderBaseParity(KitExport, unittest.TestCase):
         from machine_fixtures import fixture
         synth_a, synth_b = fixture('probesynth'), fixture('probesources')
         out = self.work() / 'packages'
-        native.package_synths(out, toolchain() / 'bin', toolchain(), [synth_a, synth_b])
+        native.package_machines(out, toolchain() / 'bin', toolchain(), [synth_a, synth_b])
         return out, [synth_a.id], [synth_b.id]
 
     def test_empty_and_mixed_loader_bases_match_native_byte_for_byte_and_stay_synth_invariant(self):
@@ -346,8 +356,7 @@ class BrowserLoaderBaseParity(KitExport, unittest.TestCase):
         self.assertEqual(ldr_empty, (native_empty / 'candidate/os.ldr').read_bytes())
         self.assertFalse(info_empty['has_xymod_svg'])
         empty_report = json.loads((native_empty / 'analysis/compile-report.json').read_text(encoding='utf-8'))['loadable']
-        self.assertEqual(info_empty['loader']['takenEngines'], empty_report['taken_engines'])
-        self.assertEqual(info_empty['loader']['takenPages'], empty_report['taken_pages'])
+        self.assertEqual(info_empty['loader']['taken'], empty_report['taken'])
         self.assertEqual(info_empty['exports'], empty_report['exports'])
         self.assertFalse(info_empty['loader']['l2'])
         # With full memory, a loader base's default, the same kit gives the native module and OS too.
@@ -358,10 +367,14 @@ class BrowserLoaderBaseParity(KitExport, unittest.TestCase):
         self.assertEqual(mod_full, (native_full / 'analysis/module.bin').read_bytes())
         self.assertEqual(ldr_full, (native_full / 'candidate/os.ldr').read_bytes())
         self.assertEqual((info_empty['recovered_memory'], info_full['recovered_memory']), ('standard', 'full'))
-        # Loader base automatically offers every service a loadable catalog synth can need.
+        # Loader base automatically offers every service a loadable machine of any kind can need.
         for cap in ('service.loadable', 'service.audio_tick', 'service.control', 'service.aux', 'service.aux_menu',
                     'service.extensions', 'service.control_keys',
-                    'service.drums', 'service.drum_locks', 'service.step_pass', 'service.synth_shift'):
+                    'service.drums', 'service.drum_locks', 'service.step_pass', 'service.synth_shift',
+                    'service.telemetry', 'service.samples', 'service.octaves', 'service.drum_sends', 'service.mixer',
+                    'service.track_call', 'service.played_pad', 'service.kit_controls', 'service.amp_envelope',
+                    'service.track_envelope', 'service.kit_tone', 'service.players', 'service.track_instrument',
+                    'service.player_lifecycle', 'service.player_project'):
             self.assertIn(cap, info_empty['loader']['capabilities'])
         # Single-file kit without packages keeps connect-src 'none'.
         self.assertIn("connect-src 'none'", (kit_empty / 'opxy-builder.html').read_text(encoding='utf-8'))
@@ -409,8 +422,7 @@ class BrowserLoaderBaseParity(KitExport, unittest.TestCase):
                 self.assertEqual(info_a['op1_factory_sha256'], info0['op1_factory_sha256'])
                 self.assertEqual(info_b['op1_factory_sha256'], info0['op1_factory_sha256'])
                 self.assertEqual(info0['loader']['l2'], with_l2)
-                self.assertEqual(info0['loader']['takenEngines'], report['taken_engines'])
-                self.assertEqual(info0['loader']['takenPages'], report['taken_pages'])
+                self.assertEqual(info0['loader']['taken'], report['taken'])
                 self.assertEqual(info0['loader']['capabilities'], report['capabilities'])
                 self.assertEqual(info0['exports'], report['exports'])
                 self.assertFalse(info0['has_xymod_svg'])
@@ -420,15 +432,13 @@ class BrowserLoaderBaseParity(KitExport, unittest.TestCase):
                 from tooling.formats import elf32
                 _sections, symbols = elf32((built / 'analysis/module.elf').read_bytes())
                 base_addr = memory_profile(config(), memory)['module_base']
-                for sym_name, expected_words in (('sdk_loader_taken_engines', report['taken_engines']),
-                                                 ('sdk_loader_taken_pages', report['taken_pages'])):
-                    offset = symbols[sym_name]['value'] - base_addr
-                    actual_words = [int.from_bytes(mod0[offset + 4 * i:offset + 4 * (i + 1)], 'little') for i in range(8)]
-                    self.assertEqual(actual_words, expected_words, sym_name)
-                engine_pool, page_pool, _e, _p = contract.pools(config()['identities'])
-                taken_e = {w * 32 + b for w, word in enumerate(report['taken_engines']) for b in range(32) if word & (1 << b)}
-                taken_p = {w * 32 + b for w, word in enumerate(report['taken_pages']) for b in range(32) if word & (1 << b)}
-                assigned = contract.assign(['additive', 'gem'], {}, engine_pool, page_pool, taken_e, taken_p)
+                offset = symbols['sdk_loader_taken']['value'] - base_addr
+                actual_words = [int.from_bytes(mod0[offset + 4 * i:offset + 4 * (i + 1)], 'little') for i in range(32)]
+                self.assertEqual(actual_words, [w for words in report['taken'].values() for w in words])
+                pools, _taken = contract.pools(config()['identities'])
+                taken = {pool: {w * 32 + b for w, word in enumerate(words) for b in range(32) if word & (1 << b)}
+                         for pool, words in report['taken'].items()}
+                assigned = contract.assign(['additive', 'gem'], {}, pools, taken)
                 self.assertEqual(set(assigned), {'additive', 'gem'})
                 if not with_l2:
                     self.assertEqual(set(info0['rejected']),

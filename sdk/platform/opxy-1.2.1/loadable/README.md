@@ -12,6 +12,7 @@ Loads machine files at startup and registers them alongside built-in machines.
 - `LoadStock.hpp` declares what the loader calls, and the entry points it gives stock.
 - `LoadBytes.hpp` has the CRC-32, copying, and comparing names.
 - `LoadSlots.hpp` has the limits and the slots, a row for each mod.
+- `LoadStandIns.hpp`: what stock holds for a slot that isn't running: silent voices, and an effect that passes the send on.
 - `LoadLog.hpp` keeps the log and a load's times.
 - `LoadHeap.hpp`: the slots' memory from stock's application heap, given back with all that points into it.
 - `LoadCrash.hpp` records a crash and skips the mod it blames.
@@ -19,11 +20,12 @@ Loads machine files at startup and registers them alongside built-in machines.
 - `LoadPart.hpp` has the package format's constants and places one part.
 - `LoadOnChip.hpp` prepares a slot's blob for on-chip memory.
 - `LoadDescriptor.hpp` reads a file's descriptor.
-- `LoadFile.hpp`: a package file read, checked and placed, within the processor's budget.
+- `LoadFile.hpp` reads, checks and places a whole file.
 - `LoadRows.hpp` adds machines to stock's and the SDK's tables.
 - `LoadActivate.hpp` takes a slot from its file to a running machine.
 - `LoadMessages.hpp`: the messages between the two processors: the start's results, compared before a machine runs.
 - `LoadPages.hpp` draws the generic page and a file's own.
+- `LoadGui.hpp` registers, shows and stops slots on the GUI processor.
 - `LoadStatus.hpp`: the status file each processor writes.
 - `LoadPackage.hpp` reads a manifest's content list and a page's artwork.
 - `LoadCatalog.hpp` adds loaded machines to the engine chooser's list.

@@ -1,4 +1,4 @@
-"""Open-XY native / loaded: a synth kept in its own file (docs/loadable.md), compiled and linked apart from the base."""
+"""Open-XY native / loaded: a machine kept in its own file (docs/loadable.md), compiled and linked apart from the base."""
 import dataclasses
 import json
 import tempfile
@@ -18,8 +18,9 @@ from .objects import (
     audio_stack_bounds, check_native_object, native_entries, no_truncated_relocations, normalize_object, object_memory,
     runtime_objects
 )
-from .settings import Collection, collection_inputs, extensions_of
-from .units import plan
+from .services import stock_imports
+from .settings import KERNEL_ASM, Collection, collection_inputs, extensions_of
+from .units import UNIT_HEADERS, build_sdk_unit, includes_header, plan
 
 
 def with_loadable(machines, ids):
@@ -36,8 +37,8 @@ def with_loadable(machines, ids):
 
 
 def compile_unit(directory, gcc, tools, name, m, step):
-    """Compile one unit (plan) of the loaded synth `m` into `directory`: the same bytes in every build, since
-    nothing of a base's selection reaches it. Returns the object as compiled; synth_parts finishes it."""
+    """Compile one unit (plan) of the loaded machine `m` into `directory`: the same bytes in every build, since
+    nothing of a base's selection reaches it. Returns the object as compiled; machine_parts finishes it."""
     from . import execute
     obj = Path(directory) / name
     obj.parent.mkdir(parents=True, exist_ok=True)
@@ -57,35 +58,46 @@ def compile_unit(directory, gcc, tools, name, m, step):
     return read(obj)
 
 
-def synth_parts(directory, gcc, tools, units, m, compiled):
-    """The loaded synth `m`'s two parts, {'audio' or 'GUI': [object names]}, written into `directory` ready to link.
+def machine_parts(directory, gcc, tools, units, m, compiled):
+    """The loaded machine `m`'s parts, {name: [object names]}, written into `directory` ready to link: a synth's
+    'audio' and 'GUI', any other kind's one 'machine' with every object a build links in for it.
     `compiled`: compile_unit's object of each of its units, by name. The parts are linked apart, so each folds its own
     inline definitions (a unit both parts hold, such as the engine a display draws with, is written once for each) and
-    carries its own copy of the SDK tables and arithmetic routines it uses beyond the export table."""
+    carries its own copy of what it uses beyond the export table: the SDK tables, arithmetic routines and the sample
+    kernel, which a base links only for a built-in machine that includes its header (UNIT_HEADERS)."""
     directory = Path(directory).resolve()
     steps = {name: step for name, owner, step in units if owner is m}
-    chosen = {'audio': [name for name, step in steps.items() if eligible.is_body(m, step)],
-              'GUI': eligible.gui_objects(compiled, units, m)}
+    chosen = ({'audio': [name for name, step in steps.items() if eligible.is_body(m, step)],
+               'GUI': eligible.gui_objects(compiled, units, m)} if eligible.in_parts(m) else {'machine': list(steps)})
+    numbers = () if eligible.in_parts(m) else eligible.machine_numbers(m, config()['identities']['effect_page'])
     parts, outside = {}, []
     for part, names in chosen.items():
         folder = f'{m.id}/{part.lower()}'
         seen, objects = {}, []
         for name in names:
-            # The audio part's objects stay beside their assembly, which the on-chip loader's plan reads (l2_part).
-            to = name if part == 'audio' else f'{folder}/{name.removeprefix(m.id + "/").replace("/", "_")}'
+            # The objects with audio code stay beside their assembly, which the on-chip loader's plan reads (l2_part).
+            to = name if part != 'GUI' else f'{folder}/{name.removeprefix(m.id + "/").replace("/", "_")}'
             obj = directory / to
             obj.parent.mkdir(parents=True, exist_ok=True)
+            stock_imports(name, steps[name], runtime.symbols(compiled[name])[1])
             module = steps[name].startswith('module:')
             obj.write_bytes(normalize_object(compiled[name]) if module else
                             finish_machine_object(compiled[name], m, steps[name], seen))
             no_truncated_relocations(tools, obj, to)
             objects.append(to)
         (directory / folder / 'sdk').mkdir(parents=True, exist_ok=True)
+        imports = set().union(*(runtime.symbols(read(directory / o))[1] for o in objects))
+        for unit, header in UNIT_HEADERS.items():
+            to = f'{folder}/sdk/{unit}.o'
+            if includes_header([m], header):
+                build_sdk_unit(gcc, tools, ('as', KERNEL_ASM), directory / to)
+                if runtime.symbols(read(directory / to))[0] & imports:
+                    objects.append(to)
         members = runtime_objects(directory / folder, gcc, tools, [(directory / o, m, None) for o in objects],
-                                  xymod.EXPORT_NAMES)
+                                  {*xymod.EXPORT_NAMES, *numbers})
         objects += [f'{folder}/{runtime.object_name(member)}' for member in members]
         try:
-            part_link.check_imports(m, [read(directory / o) for o in objects], part)
+            part_link.check_imports(m, [read(directory / o) for o in objects], part, numbers)
         except part_link.OutsideExports as error:
             outside.append(str(error))
         parts[part] = objects
@@ -95,7 +107,7 @@ def synth_parts(directory, gcc, tools, units, m, compiled):
 
 
 def l2_part(directory, tools, m, objects):
-    """For a loaded machine (tooling/loadable/packing.py link_body): its blob from its audio part's own link, as
+    """For a loaded machine (tooling/loadable/packing.py link_body, link_machine): its blob from its audio part's own link, as
     l2_loader_plans and l2_loader_records make one from the module's (one table capacity: the first range's). The part
     holds no number: the device gives the blob the slot's engine number. Returns l2(name, address) -> (blob or None,
     the report: the blob's sizes, or why it has none)."""
@@ -129,16 +141,22 @@ def l2_part(directory, tools, m, objects):
     return l2
 
 
-def link_synth(directory, tools, m, parts, address, exports, **given):
-    """The loaded synth's file from its parts (synth_parts), linked at `address` against the base's `exports`
-    (packing.link_body, which `given` reaches): its bytes and summary, its audio entry's stack bound included (calls
-    into the base's routines are leaves)."""
+def link_file(directory, tools, m, parts, exports_elf, exports, metadata=None):
+    """The loaded machine's file from its parts (machine_parts), linked against part_link.write_exports_object's `exports`,
+    so it holds nothing of a base: its bytes and summary, its audio entry's stack bound included (calls into the
+    base's routines are leaves)."""
     from . import execute
-    directory = Path(directory)
+    directory, address = Path(directory), part_link.SYNTHETIC_LINK_ADDRESS
     room = {part: part_link.room((read(directory / o) for o in objects), object_memory) for part, objects in parts.items()}
-    data, image, summary = packing.link_body(directory, tools, execute, m, parts['audio'], address, room['audio'], exports,
-                                             parts['GUI'], room['GUI'], l2_part(directory, tools, m, parts['audio']),
-                                             **given)
+    if eligible.in_parts(m):
+        data, image, summary = packing.link_body(directory, tools, execute, m, parts['audio'], address, room['audio'],
+                                                 exports, exports_elf, parts['GUI'], room['GUI'],
+                                                 l2_part(directory, tools, m, parts['audio']), metadata=metadata)
+    else:
+        data, image, summary = packing.link_machine(
+            directory, tools, execute, m, parts['machine'], address, room['machine'], exports, exports_elf,
+            eligible.machine_numbers(m, config()['identities']['effect_page']),
+            l2_part(directory, tools, m, parts['machine']), metadata=metadata)
     elf = directory / f'{m.id}.loadable.{address:x}.elf'
     symbols = elf32(read(elf))[1]
     summary['audio_stack_bytes'] = audio_stack_bounds(execute([tools['objdump'], '-h', '-dr', elf]), image, address,
@@ -146,24 +164,28 @@ def link_synth(directory, tools, m, parts, address, exports, **given):
     return data, summary
 
 
-def link_loaded(directory, tools, machines, parts, exports, module_end):
-    """Every loaded synth of a build, in slot order: {its ID: its summary}, its file and the contract's two files
-    written into `directory`. Each part is linked at the module's end (and DELTA above it, for its fix-ups): any
-    address would do, since the device places each in its own heap block."""
+def link_loaded(directory, tools, machines, parts):
+    """Every loaded machine of a build, in slot order: {its ID: its summary}, its file and the contract's two files
+    written into `directory`."""
+    from . import execute
     directory = Path(directory)
-    address = -(-module_end // xymod.MAX_ALIGN) * xymod.MAX_ALIGN  # as aligned as any part asks
     summaries, numbers = {}, {}
+    if any(eligible.loaded(m) for m in machines):
+        exports_elf, exports = part_link.write_exports_object(directory, tools, execute)
     for m in sorted((m for m in machines if eligible.loaded(m)), key=eligible.loaded):
-        _data, summary = link_synth(directory, tools, m, parts[m.id], address, exports)
+        _data, summary = link_file(directory, tools, m, parts[m.id], exports_elf, exports)
         # state.json holds the layout's numbers for it (seeded, never renumbered: tooling/contract.py).
-        summary.update(engine=m.identity['engine'], page=m.identity['page'])
-        numbers[m.id] = summary['engine'], summary['page']
+        # One on a stock page has none of its own there, so the device numbers it.
+        pool = xymod.KINDS[m.kind].pool
+        summary.update({pool: m.identity[pool]}, page=m.identity['page'])
+        if m.kind in ('synth', 'drum', 'player') or m.display != 'stock':
+            numbers[m.id] = contract.Numbers(summary[pool], summary['page'], pool)
         summaries[m.id] = summary
     if summaries:
         # The contract's files a build ships (sdk.py device push merges them with the device's).
-        (directory / contract.SETTINGS).write_bytes(contract.merge_settings(None, numbers))
+        (directory / contract.SETTINGS).write_bytes(contract.merge_settings(None, summaries))
         (directory / contract.STATE).write_bytes(contract.seed(None, numbers))
-    return address, summaries
+    return summaries
 
 
 def benchmark_placement(symbols, linked, summaries, preload):
@@ -187,13 +209,14 @@ def benchmark_placement(symbols, linked, summaries, preload):
     return placement
 
 
-def synth_content(m, profile=None):
-    """A synth's content files below content/ (composed display SVG and presets), without
+def machine_content(m, profile=None):
+    """A machine's content files below content/ (composed display SVG and presets), without
     reading any stock files, checked against stock_content."""
     outputs = {}
     if m.display != 'stock':
         outputs[f'display/{m.native_name}.svg'] = screen.compose(
-            page_artwork(m), full_canvas=bool(m.definition['resources'].get('display', {}).get('fullCanvas')))
+            page_artwork(m), full_canvas=bool(m.definition['resources'].get('display', {}).get('fullCanvas')),
+            kit=m.kind == 'drum')
     for path, preset in preset_files(m).items():
         outputs[path.removeprefix('content/')] = (json.dumps(preset, indent=2) + '\n').encode('utf-8')
     for path, data in aux_preset_files(m).items():
@@ -204,7 +227,7 @@ def synth_content(m, profile=None):
 
 
 def loadable_files(directory, machines, report, profile=None):
-    """Each loadable machine's package (its content, synth_content, carried in CONT) at
+    """Each loadable machine's package (its content, machine_content, carried in CONT) at
     modules/<id>.xymod, and the build's settings.json and state.json, at their device paths
     below the device root, as sdk.py device push writes them (merging the two JSON files with
     the device's: tooling/device.py)."""
@@ -212,7 +235,7 @@ def loadable_files(directory, machines, report, profile=None):
     files = {}
     for m in machines:
         if m.id in chosen.get('machines', {}):
-            data = packing.with_content(read(Path(directory) / f'{m.id}{xymod.EXTENSION}'), synth_content(m, profile))
+            data = packing.with_content(read(Path(directory) / f'{m.id}{xymod.EXTENSION}'), machine_content(m, profile))
             files[f"{chosen['folder']}/{contract.MODULES}/{m.id}{xymod.EXTENSION}".split('/', 2)[2]] = data
     if files:
         for name in (contract.SETTINGS, contract.STATE):
@@ -221,7 +244,7 @@ def loadable_files(directory, machines, report, profile=None):
 
 
 def package_record(m, data, verified, entry):
-    """The package index's row for one packaged synth (`entry`: its catalog entry, or None)."""
+    """The package index's row for one packaged machine (`entry`: its catalog entry, or None)."""
     head = container.unpack(data)['manifest']
     record = dict(id=m.id, name=head['name'], kind=head['kind'], file=m.id + xymod.EXTENSION,
                   **{key: verified[key] for key in ('bytes', 'sha256', 'crc32', 'format', 'interface')},
@@ -235,27 +258,26 @@ def package_record(m, data, verified, entry):
 
 
 def package_refusal(m):
-    """Why a synth cannot be a `.xymod` file, from what it declares, or None. Anything else that stops
-    package_synths is a failure."""
+    """Why a machine cannot be a `.xymod` file, from what it declares, or None. Anything else that stops
+    package_machines is a failure."""
     m = dataclasses.replace(m, loadable=1)
     reason = eligible.refusal(m)
-    if reason is None and track_control(m) and not eligible.draws_part(m):
+    if reason is None and eligible.in_parts(m) and track_control(m) and not eligible.draws_part(m):
         reason = 'a loadable machine with track control needs a display the runtime draws'
     return reason
 
 
-def package_synths(out, toolchain, compiler, machines, *, catalog_entries=None, overwrite=False, profile=None,
-                   refused=None):
-    """Build standalone format-4 `.xymod` packages for `machines` (any number of synths,
+def package_machines(out, toolchain, compiler, machines, *, catalog_entries=None, overwrite=False, profile=None,
+                     refused=None):
+    """Build standalone format-4 `.xymod` packages for `machines` (any number,
     without `--stock-os`, a base `module.elf`, or the loader's slot limit) into `out`, verify
     each on the current runtime interface, and write `out/index.json`. One whose parts need a routine the export
     table doesn't have stops it, or, with `refused` (a dict), is left out and its reason noted there by ID."""
     from . import execute
     machines = [dataclasses.replace(m, loadable=1) for m in machines]
-    require(machines, 'At least one synth is required to package')
+    require(machines, 'At least one machine is required to package')
     require(len({m.id for m in machines}) == len(machines), 'Duplicate machine ID in package list')
     for m in machines:
-        require(m.kind == 'synth', f'{m.id}: only synths can be packaged as .xymod')
         reason = package_refusal(m)
         require(reason is None, f'{m.id}: {reason}')
         if m.display != 'stock':
@@ -273,7 +295,6 @@ def package_synths(out, toolchain, compiler, machines, *, catalog_entries=None, 
     with tempfile.TemporaryDirectory(prefix='opxy-xymod-') as temporary:
         scratch = Path(temporary).resolve()
         exports_elf, exports = part_link.write_exports_object(scratch, tools, execute)
-        address = part_link.SYNTHETIC_LINK_ADDRESS
 
         def build_one(m):
             work = scratch / m.id
@@ -288,24 +309,23 @@ def package_synths(out, toolchain, compiler, machines, *, catalog_entries=None, 
                 description=m.description,
             )
             try:
-                parts = synth_parts(work, gcc, tools, units, m, compiled)
+                parts = machine_parts(work, gcc, tools, units, m, compiled)
             except part_link.OutsideExports as error:
                 if refused is None:
                     raise
                 with lock:
                     refused[m.id] = str(error).replace(f'{m.id}: ', '')
                 return
-            data, _summary = link_synth(work, tools, m, parts, address, exports,
-                                        symbols_elf=exports_elf, metadata=metadata)
-            data = packing.with_content(data, synth_content(m, profile))
-            verified = verifier.verify_package(data, m.id, exports=exports, address=address)
+            data, _summary = link_file(work, tools, m, parts, exports_elf, exports, metadata=metadata)
+            data = packing.with_content(data, machine_content(m, profile))
+            verified = verifier.verify_package(data, m.id, exports=exports, address=part_link.SYNTHETIC_LINK_ADDRESS)
             (output / (m.id + xymod.EXTENSION)).write_bytes(data)
             with lock:
                 results[m.id] = package_record(m, data, verified, entry)
 
         in_parallel([[m] for m in machines], build_one)
 
-    require(results, 'No synth here can be a file: ' + '; '.join(f'{k}: {v}' for k, v in sorted((refused or {}).items())))
+    require(results, 'No machine here can be a file: ' + '; '.join(f'{k}: {v}' for k, v in sorted((refused or {}).items())))
     index = dict(
         schema=verifier.INDEX_SCHEMA,
         schema_version=1,
@@ -317,5 +337,5 @@ def package_synths(out, toolchain, compiler, machines, *, catalog_entries=None, 
         packages=[results[pid] for pid in sorted(results, key=lambda name: name.encode('ascii'))],
     )
     save_json(output / 'index.json', index)
-    verifier.verify_package_index(output, exports=exports, address=address)
+    verifier.verify_package_index(output, exports=exports, address=part_link.SYNTHETIC_LINK_ADDRESS)
     return index

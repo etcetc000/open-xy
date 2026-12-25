@@ -9,17 +9,17 @@
 #include "../runtime/Barrier.hpp"
 #include "LoadActivate.hpp"
 #include "LoadBytes.hpp"
-#include "LoadCatalog.hpp"
 #include "LoadContract.hpp"
 #include "LoadFile.hpp"
 #include "LoadFollow.hpp"
+#include "LoadGui.hpp"
 #include "LoadLog.hpp"
 #include "LoadMessages.hpp"
 #include "LoadOnChip.hpp"
-#include "LoadPackage.hpp"
 #include "LoadPlan.hpp"
 #include "LoadRows.hpp"
 #include "LoadSlots.hpp"
+#include "LoadStandIns.hpp"
 #include "LoadStatus.hpp"
 #include "LoadStock.hpp"
 
@@ -37,14 +37,12 @@ void noteFirstFrame()
     frame_noted = true;
     u32 record[kMaskWords] = {};
     u32 page[kMaskWords] = {};
-    u32 svg[kMaskWords] = {};
     for (u32 k = 0; k < slot_count; ++k) {
         record[k / 32] |= static_cast<u32>(recordReadyOf(k) == 1) << k % 32;
         page[k / 32] |= static_cast<u32>(readyOf(k) == 1) << k % 32;
-        svg[k / 32] |= static_cast<u32>(pages[k].base.svg != nullptr) << k % 32;
     }
-    const u32 at = masks(put(0, "first frame t=", sdk_voice_ticks()), " record=", record);
-    emit(masks(masks(at, " page=", page), " svg=", svg));
+    emit(masks(masks(put(0, "first frame t=", sdk_voice_ticks()), " record=", record),
+               " page=", page));
 }
 /// Logs the catalog's answer for a slot when it changes.
 /// @param k The slot.
@@ -54,15 +52,14 @@ void noteCatalog(u32 k, u32 id, bool admitted)
 {
     const u32 record = recordReadyOf(k) == 1;
     const u32 page = readyOf(k) == 1;
-    const u32 svg = pages[k].base.svg != nullptr;
-    const u32 code = 1 + admitted + 2 * record + 4 * page + 8 * svg + 16 * (id == slots[k].engine);
+    const u32 code = 1 + admitted + 2 * record + 4 * page + 8 * (id == slots[k].number);
     if (catalog_seen[k] == code) {
         return;
     }
     catalog_seen[k] = code;
     u32 at = put(put(put(put(0, "catalog t=", sdk_voice_ticks()), " slot=", k), " "), slots[k].id);
     at = put(put(put(at, " id=", id), " record=", record), " page=", page);
-    emit(put(put(at, " svg=", svg), admitted ? " admitted" : " refused"));
+    emit(put(at, admitted ? " admitted" : " refused"));
 }
 /// Stock's preset scan has asked for a name (sdkLoaderInstalled): it is logged once.
 bool presets_noted;
@@ -89,10 +86,11 @@ int benchmarkSlot(u32 k, const char** id, u32* engine, void* (**factory)(u32))
         *id = s.id;
     }
     if (engine) {
-        *engine = s.engine;
+        *engine = s.number;
     }
     if (factory) {
-        *factory = kFactories[k];
+        *factory =
+            reinterpret_cast<void* (*)(u32)>(kFactories[k]); // a synth's takes the index alone
     }
     return 1;
 }
@@ -132,14 +130,36 @@ void sdkLoaderEvent(u32 kind)
 int sdkLoaderCatalog(const void* name, u32 id)
 {
     for (u32 k = 0; k < slot_count; ++k) {
-        if (static_cast<int>(slots[k].registered) >= 1 &&
+        if (slots[k].pool == contract::PoolEngines && static_cast<int>(slots[k].registered) >= 1 &&
             sdk_name_matches(&slots[k].record, name)) {
-            const bool admitted = id == slots[k].engine && readyOf(k) == 1;
+            const bool admitted = id == slots[k].number && readyOf(k) == 1;
             noteCatalog(k, id, admitted);
             return admitted ? 1 : -1;
         }
     }
     return 0;
+}
+/// Take the stock record a placed machine registers. placeMachine reads it from offered_record, and
+/// registers the slot's own record instead.
+// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
+int sdkLoaderRegisterEngine(const Record* record)
+{
+    offered_record = const_cast<Record*>(record);
+    return 1;
+}
+/// The same for an effect's record.
+// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
+int sdkLoaderRegisterEffect(const Record* record)
+{
+    return sdkLoaderRegisterEngine(record);
+}
+/// A part's own page is ready once it has its place. The compositor asks before it names the
+/// frame's page, which is what loads the artwork (showPage), so a page that waited for that would
+/// never show.
+// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
+int sdkLoaderScreenReady(const Record* record, const opxy::platform::Screen* screen)
+{
+    return reinterpret_cast<const char*>(stock_screen_slots[value(record->page)]) == screen->state;
 }
 /// Whether a page is a loaded machine's own. A machine that isn't running shows the generic page,
 /// which counts too.
@@ -148,7 +168,20 @@ int sdkLoaderOwned(u32 page)
 {
     for (u32 k = 0; k < slot_count; ++k) {
         if (slots[k].page == page && static_cast<int>(slots[k].registered) >= 1) {
-            return readyOf(k) == 1;
+            return readyOf(k) == 1 && (!slots[k].running || slots[k].made->page);
+        }
+    }
+    return 0;
+}
+/// 1 when a slot has this engine number and no machine active there: not agreed yet, missing, off
+/// or refused. What a project keeps for it is still its machine's (startup.cpp.in
+/// sdk_engine_waiting).
+// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
+int sdkLoaderWaiting(u32 engine)
+{
+    for (u32 k = 0; k < slot_count; ++k) {
+        if (slots[k].pool == contract::PoolEngines && slots[k].number == engine) {
+            return slots[k].reason || !(audio_role ? decided : answered);
         }
     }
     return 0;
@@ -174,7 +207,7 @@ int sdkLoaderInstalled(const void* name)
         record(EventPresets, slot_count | registered << 16);
     }
     for (u32 k = 0; k < slot_count; ++k) {
-        if (slots[k].off) {
+        if (slots[k].off || slots[k].pool != contract::PoolEngines) {
             continue; // a machine turned off hides its presets
         }
         Record r = {};
@@ -190,79 +223,6 @@ int sdkLoaderInstalled(const void* name)
     return 0;
 }
 
-/// The SVG reader's call in svg_loader (8d56d6b6): see parseSvg.
-// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
-const void* sdkLoaderSvg(const char* path)
-{
-    const char* name = path;
-    for (const char* c = path; *c; ++c) {
-        if (*c == '/') {
-            name = c + 1;
-        }
-    }
-    if (art_slot >= slot_count && !sameText(name, kAsset)) {
-        return stock<const void*(const char*)>(OPXY_STOCK(8d5f2400))(path);
-    }
-    const void* const document = parseSvg(art_slot);
-    return document ? document : stock<const void*(const char*)>(OPXY_STOCK(8d5f2400))(path);
-}
-/// db2's read of content/op1_factory.json (8d4e06e4, read_json 8c042490): see catalogSplice.
-// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
-u32 sdkLoaderFactoryJson(const char* path, void* out)
-{
-    char* text = nullptr;
-    u32 n = 0;
-    u32 listed = 0;
-    if (contentSlots()) {
-        for (u32 k = 0; k < slot_count; ++k) {
-            contentScan(k), listed += slots[k].listed;
-        }
-        text = listed ? static_cast<char*>(heapTake(listed * 112)) : nullptr;
-    }
-    for (u32 k = 0; text && k < slot_count; ++k) {
-        const Slot& s = slots[k];
-        if (!s.listed) {
-            continue;
-        }
-        for (const char* c = ",{\"type\":\""; *c;) {
-            text[n++] = *c++;
-        }
-        for (u32 i = 0; i < 16 && s.name[i]; ++i) {
-            text[n++] = s.name[i];
-        }
-        for (const char* c = "\",\"default_params\":["; *c;) {
-            text[n++] = *c++;
-        }
-        for (u32 i = 0; i < 8; ++i) {
-            char digits[8];
-            u32 d = 0;
-            u32 v = s.params[i];
-            do {
-                digits[d++] = static_cast<char>('0' + v % 10), v /= 10;
-            } while (v);
-            while (d) {
-                text[n++] = digits[--d];
-            }
-            text[n++] = i < 7 ? ',' : ']';
-        }
-        text[n++] = '}';
-    }
-    catalog_text = text;
-    catalog_bytes = n;
-    catalog_file = nullptr;
-    catalog_spliced = false;
-    catalog_on = n != 0;
-    const u32 result = stock<u32(const char*, void*)>(OPXY_STOCK(8c042490))(path, out);
-    catalog_on = false;
-    if (text) {
-        heapGive(text);
-    }
-    emit(put(put(put(0, "catalog entries=", listed), " bytes=", n), catalog_spliced ? " spliced"
-                                                                    : n             ? " not spliced"
-                                                                                    : ""));
-    return result;
-}
-
 /// A project deserialized into the inactive buffer (GUI): which slots it uses, after its
 /// companion, and what the companion reader made of it (a project saved since by stock keeps
 /// stock's numbers: Prism for every engine above 32).
@@ -275,7 +235,8 @@ void sdkLoaderProject(void* project)
         project_uses[w] = 0;
     }
     for (u32 k = 0; k < slot_count; ++k) {
-        if (uses(static_cast<const unsigned char*>(project), slots[k].engine)) {
+        if (slots[k].pool == contract::PoolEngines &&
+            uses(static_cast<const unsigned char*>(project), slots[k].number)) {
             project_uses[k / 32] |= 1u << k % 32, ++count;
         }
     }
@@ -367,10 +328,10 @@ static bool l2Watch()
     bool changed = false;
     for (u32 k = 0; k < slot_count; ++k) {
         const Slot& s = slots[k];
-        if (!s.active || s.l2Added != ll::kAdded) {
+        if (!(s.active || s.running) || s.l2Added != ll::kAdded) {
             continue;
         }
-        const u32 where = sdkL2Where(s.engine, 0) + 1; // 0: not checked yet
+        const u32 where = sdkL2Where(s.number, s.effect ? 1 : 0) + 1; // 0: not checked yet
         changed = changed || (where == l2_seen[k] && where != l2_logged[k]);
         l2_seen[k] = where;
     }

@@ -10,7 +10,7 @@ export function cardDescription(text) {
   return (space > DESCRIPTION_LIMIT / 2 ? cut.slice(0, space) : cut).trimEnd() + '…';
 }
 
-// A collection's loadable synths are listed beside its built-in machines, with the screens their packages carry (packageScreens).
+// A collection's loadable machines are listed beside its built-in machines, with the screens their packages carry (packageScreens).
 const showcaseMachines = (collection, screens) => allMachines(collection).map(machine =>
   machine.loadable && screens[machine.id] ? {...machine, artwork:screens[machine.id]} : machine);
 
@@ -30,13 +30,13 @@ export function showcaseFromCollection(collection, screens = {}) {
 // A machine the browser can play: a synth or drum with a preview module.
 export const isPlayable = machine => Boolean(machine.preview && ['synth','drum'].includes(browseKind(machine)));
 
-// The screen each loadable synth's package holds, by ID, from the published package files. A package has no
-// browser preview module, so its synth shows this screen alone.
+// The screen each loadable machine's package holds, by ID, from the published package files. A package has no
+// browser preview module, so its machine shows this screen alone.
 export async function packageScreens(files) {
   const screens = {};
   for (const {fileName, source} of files.filter(file => file.fileName.endsWith('.xymod'))) {
-    const {id, display, content} = await readXymod(new Uint8Array(source), {expectedId:fileName.slice('packages/'.length, -'.xymod'.length)});
-    const screen = display && content['display/' + display.asset];
+    const {id, content} = await readXymod(new Uint8Array(source), {expectedId:fileName.slice('packages/'.length, -'.xymod'.length)});
+    const screen = Object.entries(content).find(([path]) => path.startsWith('display/'))?.[1];  // the machine's own
     if (screen) screens[id] = new TextDecoder().decode(screen);
   }
   return screens;

@@ -12,6 +12,14 @@
 #include "SynthControls.hpp"
 #include "TrackControl.hpp"
 #include "MachineRecord.hpp"
+#include "SampleMachines.hpp"
+#include "Players.hpp"
+#include "DrumMachines.hpp"
+#include "DrumModelEdit.hpp"
+#include "DrumKitControls.hpp"
+#include "DrumSend.hpp"
+#include "TrackStage.hpp"
+#include "AudioOwner.hpp"
 #include "ProjectCompanion.hpp"
 #include "Stock.hpp"
 #include "NoteActivity.hpp"
@@ -33,11 +41,16 @@
 #define OPXY_LOAD_ABI_MINOR @ABI_MINOR@
 #define OPXY_LOAD_EXPORT_COUNT @EXPORT_COUNT@
 #define OPXY_LOAD_MACHINE_BYTES @MACHINE_BYTES@
+#define OPXY_LOAD_KINDS @KINDS@
 #define OPXY_LOAD_HEAP_BUDGET @HEAP_BUDGET@
 #define OPXY_LOAD_GUI_BUDGET @GUI_BUDGET@
 #define OPXY_LOAD_FULL_BUDGET @FULL_BUDGET@
+#define OPXY_LOAD_ARTWORK_ROOM @ARTWORK_ROOM@
 #define OPXY_LOAD_ENGINE_POOL @ENGINE_POOL@
+#define OPXY_LOAD_EFFECT_POOL @EFFECT_POOL@
+#define OPXY_LOAD_PLAYER_POOL @PLAYER_POOL@
 #define OPXY_LOAD_PAGE_POOL @PAGE_POOL@
+#define OPXY_LOAD_PLAYER_CATALOG_OFFSET @PLAYER_CATALOG_OFFSET@
 #define OPXY_LOAD_ASSET "@ASSET@"
 #define OPXY_LOAD_GENERIC_PAGE @GENERIC_PAGE@
 #define OPXY_LOAD_MESSAGES @MESSAGES@
@@ -56,6 +69,7 @@
 #include "LoadContract.hpp"
 #include "LoadContent.hpp"
 #include "LoadSlots.hpp"
+#include "LoadStandIns.hpp"
 #include "LoadLog.hpp"
 #include "LoadHeap.hpp"
 #include "LoadCrash.hpp"
@@ -68,6 +82,7 @@
 #include "LoadActivate.hpp"
 #include "LoadMessages.hpp"
 #include "LoadPages.hpp"
+#include "LoadGui.hpp"
 #include "LoadStatus.hpp"
 #include "LoadPackage.hpp"
 #include "LoadCatalog.hpp"

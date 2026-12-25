@@ -20,16 +20,26 @@
 #define OPXY_LOAD_EXPORT_COUNT 1
 /// The bytes of the base's Machine, which tooling/loadable/budgets.py counts with.
 #define OPXY_LOAD_MACHINE_BYTES sizeof(opxy::platform::loaded::Machine)
+/// The kinds of mod to load, a contract::Kind initializer each.
+#define OPXY_LOAD_KINDS {0, "synth", contract::PoolEngines}
 /// The heap the loaded mods may take on the audio processor, in bytes.
 #define OPXY_LOAD_HEAP_BUDGET 0u
 /// The same on the GUI processor, without a page's artwork.
 #define OPXY_LOAD_GUI_BUDGET 0u
 /// The heap they may take on each processor with full memory, in bytes.
 #define OPXY_LOAD_FULL_BUDGET 0u
+/// The most bytes the shown page's artwork may take beside the GUI budget.
+#define OPXY_LOAD_ARTWORK_ROOM 0u
 /// The engine numbers a mod may get, separated by commas.
 #define OPXY_LOAD_ENGINE_POOL 1
+/// The effect numbers a mod may get, separated by commas.
+#define OPXY_LOAD_EFFECT_POOL 1
+/// The player numbers a mod may get, separated by commas.
+#define OPXY_LOAD_PLAYER_POOL 1
 /// The page numbers a mod may get, separated by commas.
 #define OPXY_LOAD_PAGE_POOL 1
+/// What is added to a player's number for its "id" in the engine chooser's list.
+#define OPXY_LOAD_PLAYER_CATALOG_OFFSET 0
 /// The file name of the generic page's artwork.
 #define OPXY_LOAD_ASSET ""
 /// That artwork's bytes, separated by commas.

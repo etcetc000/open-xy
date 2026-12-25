@@ -20,6 +20,27 @@ RECORDS = {
     'time/Transport.hpp': ('Transport',),
     'synth/Synth.hpp': ('ShiftRow',),
 }
+# What a machine's part holds beside a synth's (LoadFile.hpp placeMachine): its MachineRecord, the records it
+# registers with and the rows it names.
+MACHINE_RECORDS = {
+    'runtime/MachineRecord.hpp': ('MachineRecord',),
+    'runtime/Registration.hpp': ('Record', 'Screen'),
+    'display/Screen.hpp': ('Base',),
+    'synth/SynthControls.hpp': ('SynthControls', 'SynthShift', 'LegacyCaption'),
+    'synth/Lfo.hpp': ('LfoMachine',),
+    'synth/TrackStage.hpp': ('Stage',),
+    'track/TrackControl.hpp': ('ControlMachine',),
+    'project/ProjectCompanion.hpp': ('CompanionMachine',),
+    'sample/SampleMachines.hpp': ('SampleMachine',),
+    'player/Players.hpp': ('PlayerEntry',),
+    'drum/DrumMachines.hpp': ('DrumMachine',),
+    'drum/DrumModelEdit.hpp': ('DrumModelEdit',),
+    'drum/DrumKitControls.hpp': ('DrumKit',),
+    'drum/DrumSend.hpp': ('DrumSendKit',),
+    'audio/AudioOwner.hpp': ('Owner',),
+    'telemetry/Protocol.hpp': ('Bank',),
+    'telemetry/AudioTransportNative.hpp': ('Snapshot',),
+}
 
 
 def source(path):
@@ -90,6 +111,8 @@ def snapshot():
         'drawing': [max(drawing), drawing[max(drawing)]],
         'records': {file: {name: tokens(record(code(PUBLIC + file), name)) for name in names}
                     for file, names in RECORDS.items()},
+        'machineRecords': {file: {name: tokens(record(code(PLATFORM + file), name)) for name in names}
+                           for file, names in MACHINE_RECORDS.items()},
         'types': declarations(types, r'^(using .+?;|const unsigned (?:page_controls|parameter_slots) = .+?;)'),
         'drawConstants': declarations(draw, r'^(const u32 text_capacity .+?;|enum Paint\s*:\s*u32\s*\{[^}]+\};)'),
         'trackConstants': declarations(control, r'^(const u32 \w+_capacity = .+?;|const u32 (?:all_tracks|track_parameters|display_words) = .+?;)'),

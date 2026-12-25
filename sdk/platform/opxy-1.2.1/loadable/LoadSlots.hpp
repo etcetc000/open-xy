@@ -4,6 +4,7 @@
 #pragma once
 
 #include "../runtime/MachineRecord.hpp"
+#include "LoadContract.hpp"
 #include "LoadStock.hpp"
 
 namespace {
@@ -23,12 +24,15 @@ const u32 kExportCount = sizeof kExports / sizeof kExports[0];
 /// Bytes in a cache line, the least alignment of a part.
 /// @var kMaxFixups
 /// The most fix-ups one part may have.
-const u32 kSlots = OPXY_LOAD_SLOTS, kLine = 32, kMaxFixups = 16384;
+/// @var kMaxImports
+/// The most imports one part may have.
+const u32 kSlots = OPXY_LOAD_SLOTS, kLine = 32, kMaxFixups = 16384, kMaxImports = 128;
 // The heap the start's mods may take in all, on each processor (tooling/loadable/budgets.py
 // HEAP_BUDGET, GUI_BUDGET). Each mod counts, in slot order, its audio part's code, data and working
 // memory against the audio processor's (its manifest's memory.audio) and its page against the GUI
-// processor's (memory.gui: the descriptor, the GUI part, its renderer and what stock keeps of
-// its artwork); from the first one past either budget on, every mod stays off (28). With full
+// processor's (memory.gui: the descriptor, the GUI part and its renderer); from the first one
+// past either budget on, every mod stays off (28). A page's artwork is there only while the page
+// shows (showPage), so one has kArtworkRoom beside the budget. With full
 // memory each processor's budget is FULL_BUDGET. Which layout a base has shows in where its
 // module region starts: full memory puts it in SDRAM's first 64 MiB, below all of standard
 // memory's stock.
@@ -43,6 +47,8 @@ const u32 kSlots = OPXY_LOAD_SLOTS, kLine = 32, kMaxFixups = 16384;
 /// The reason a mod is refused that would pass a budget.
 const u32 kHeapBudget = OPXY_LOAD_HEAP_BUDGET, kGuiBudget = OPXY_LOAD_GUI_BUDGET,
           kFullBudget = OPXY_LOAD_FULL_BUDGET, kOverBudget = 28;
+/// The most heap the showing page's artwork may take, in bytes, beside the budget (parseSvg).
+const u32 kArtworkRoom = OPXY_LOAD_ARTWORK_ROOM;
 /// How a module region address, divided by 64 MiB, reads with full memory.
 const u32 kFirstSdram = 32; // the first 64 MiB of SDRAM, as an address over 64 MiB
 /// @var budget_used
@@ -80,6 +86,13 @@ u32 guiBudget()
     const u32 total = fullMemory() ? kFullBudget : kGuiBudget;
     return sdk_loader_built_in_gui_bytes < total ? total - sdk_loader_built_in_gui_bytes : 0;
 }
+
+namespace contract {
+/// A kind of mod this runtime loads (tooling/loadable/xymod.py KINDS): its code in a package's
+/// head, its name in the manifest and the pool its number is from. A synth's file has parts of its
+/// own around the base's voices and page.
+struct Kind;
+} // namespace contract
 
 /// A placed part: where it is, its entries (addresses), its blocks' addresses and purposes.
 struct Part {
@@ -120,8 +133,8 @@ struct Slot {
     /// @var Slot::name
     /// Its display name; the start of its ID until the file has been read.
     char id[16], name[16];
-    /// @var engine
-    /// Its engine number.
+    /// @var Slot::number
+    /// Its engine, effect or player number.
     /// @var Slot::page
     /// Its screen page number.
     /// @var reason
@@ -135,7 +148,12 @@ struct Slot {
     /// How many fix-ups its parts had.
     /// @var bytes
     /// The size of its file.
-    u32 engine, page, reason, registered, imports, fixups, bytes; // bytes: the file's
+    u32 number, page, reason, registered, imports, fixups, bytes; // bytes: the file's
+    /// The contract::Pools value its number is from.
+    u32 pool; // what its number is (contract::Pools)
+    /// The kind its installed package's head names; null when the package is missing or its kind
+    /// unknown.
+    const contract::Kind* kind; // its package's, or null
     /// The plan's outcome for it: nonzero, its file is never read.
     u32 off; // why the start does not load it (22 not enabled, 24 skipped, 25 no modules), else 0
     /// The capability or import a refused file lacks.
@@ -147,8 +165,24 @@ struct Slot {
         machine; // its voice pool and storage (LoadedVoices.hpp), once its audio part is placed
     /// In use on this processor: its factory gives its own objects, and its page shows it.
     loaded::Machine* active; // the machine once activated, else null (silent)
+    /// Any other kind (placeMachine): its MachineRecord and its stock record, both in its part, the
+    /// factory and page that record came with, and whether it is activated.
+    const opxy::platform::MachineRecord* made;
+    /// The stock record inside its part, given the slot's numbers, name and factory when its rows
+    /// appear (showRows).
+    Record* own;
+    /// The factory its own record came with, which the slot's factory calls while it is active.
+    Factory ownFactory;
+    /// The page its own record came with: one of stock's for a machine without a screen of its own.
+    const char* ownPage;
+    /// A whole machine's rows are in the shared tables; set by showRows, cleared by hideRows.
+    bool rows; // its rows are in the shared tables (showRows)
+    /// A whole machine is activated, so its own code may be called.
+    bool running;
+    /// Its number is from the effects' pool.
+    bool effect; // its number is an effect's: stock calls its factory with a send's storage
     /// Its audio part: where it is and what was found while placing it.
-    Part audio; // the audio part as placed (audio role; GUI role preloading)
+    Part audio; // the audio part as placed (audio role; GUI role preloading), or the machine's
     /// @var Slot::taken
     /// How many of the blocks it holds.
     /// @var Slot::heap
@@ -172,12 +206,10 @@ struct Slot {
     /// Bytes it counts against the GUI processor's budget.
     u32 counted,
         countedGui; // the heap it counts against each processor's budget (placeFile), once checked
-    /// Its page's part of that, in bytes.
-    u32 artwork; // of countedGui, what stock keeps of its page's artwork
     // Its content, served from CONT (contentScan): scanned once; its presets/<id>/ files, whether
     // it has aux_presets/, its catalog entry's default parameters (listed:
-    // presets/<id>/default.json read); its page's artwork (placeFile): file offset, bytes and
-    // CRC-32.
+    // presets/<id>/default.json read, or for a kind without presets the manifest's default_params);
+    // its page's artwork (placeFile): file offset, bytes and CRC-32.
     /// @var Slot::scanned
     /// Its manifest has been read, or there was none to read.
     /// @var Slot::presets
@@ -206,7 +238,8 @@ struct Slot {
 Slot* slots;
 /// How many slots there are, at most kSlots; 0 until the plan is read.
 u32 slot_count;
-/// A slot's parameter names on the audio role, from its descriptor at boot.
+/// A slot's parameter names on the audio role, from its descriptor at boot (a machine's of any
+/// other kind on both roles, from its part).
 char (*labels)[8][16];
 // Per slot, diagnostics: the L2 watch's last seen and logged answers (l2Watch), the catalog's last
 // decision (noteCatalog).
@@ -245,71 +278,6 @@ template <class F> F function(const void* entry)
 {
     return reinterpret_cast<F>(const_cast<void*>(entry));
 }
-
-/// A slot's factory (audio role). An activated slot gives the part's own voice objects, as a
-/// built-in synth's factory does: nothing is ever released, so stock never holds an object
-/// whose memory goes away. A slot that is not active (refused, turned off, or not agreed yet)
-/// gives the silent object for the voice index: render writes zeros, every other method does
-/// nothing. Stock keeps one object per voice index (0-255) and asks the factory again before
-/// each note there (abi-1.2.1.md, synth voices), so one silent object per index, of the
-/// silent object's size (stock may own its other words).
-struct Silent {
-    /// silent_vtable.
-    const void* const* vtable;
-    /// Not used by the loader; stock may write these words.
-    u32 unused[2];
-};
-/// One silent object for each of stock's voice indexes, 0-255.
-Silent silent[256];
-/// Every method but the render: does nothing.
-/// @return 0.
-int silentMethod(void*, u32, u32)
-{
-    return 0;
-}
-/// The render: a block of silence.
-/// @param output Receives block_frames zeros.
-/// @return 0.
-int silentRender(void*, opxy::i32* output, const opxy::i32*)
-{
-    for (u32 n = 0; n < opxy::block_frames; ++n) {
-        output[n] = 0;
-    }
-    return 0;
-}
-/// A silent voice's methods: method 2 renders.
-const void* const silent_vtable[11] = {
-    reinterpret_cast<const void*>(&silentMethod), reinterpret_cast<const void*>(&silentMethod),
-    reinterpret_cast<const void*>(&silentRender), reinterpret_cast<const void*>(&silentMethod),
-    reinterpret_cast<const void*>(&silentMethod), reinterpret_cast<const void*>(&silentMethod),
-    reinterpret_cast<const void*>(&silentMethod), reinterpret_cast<const void*>(&silentMethod),
-    reinterpret_cast<const void*>(&silentMethod), reinterpret_cast<const void*>(&silentMethod),
-    opxy::platform::kVoiceDefaultMethod.pointer()};
-/// What a slot's factory gives stock: the machine's voice, or a silent one while it isn't
-/// active.
-/// @param k The slot.
-/// @param index The voice stock asks for.
-/// @return The voice.
-void* factoryOf(u32 k, u32 index)
-{
-    if (loaded::Machine* const m = k < slot_count ? slots[k].active : nullptr) {
-        return loaded::factory(*m, index);
-    }
-    Silent& o = silent[index & 255];
-    o.vtable = silent_vtable;
-    return &o;
-}
-/// A slot's own factory, which its stock record points to.
-/// @tparam K The slot.
-/// @param index The voice stock asks for.
-/// @return The voice.
-template <u32 K> void* slotFactory(u32 index)
-{
-    return factoryOf(K, index);
-}
-/// Each slot's factory, for its engine record.
-const Factory kFactories[] = OPXY_LOAD_EACH(slotFactory);
-static_assert(sizeof kFactories / sizeof kFactories[0] == kSlots, "One factory per slot");
 
 /// @var prepared
 /// Audio: the start has read and registered every slot (loadAll).

@@ -1357,6 +1357,17 @@
     },
     {
       "kind": "hook",
+      "name": "Machine loader: the start's pass over every page's artwork, which leaves a loaded machine's until it shows",
+      "address": "0x8d520d50",
+      "file_offset": "0x157fac",
+      "length": 4,
+      "before": "ffe3c8ff",
+      "symbol": "sdk_loader_page",
+      "service": "loadable",
+      "call": true
+    },
+    {
+      "kind": "hook",
       "name": "Machine loader: svg_loader's read of a page's SVG file, the generic page's and a loaded synth's artwork from the base and its .xymod",
       "address": "0x8d56d6b6",
       "file_offset": "0x1a4912",

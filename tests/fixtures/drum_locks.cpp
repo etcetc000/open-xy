@@ -22,6 +22,10 @@ const void* sdk_drumline_get() { return nullptr; }
 bool sdk_synth_shift_engine(opxy::u32) { return false; }
 bool sdk_synth_shift_present() { return false; }
 void sdk_synth_shift_play(opxy::u32, opxy::u32, opxy::u32, const opxy::i32*) {}
+// The generated startup's answer for the loader's slots: the one engine whose machine is not active.
+static opxy::u32 waiting = 0;
+extern "C" int sdk_engine_waiting(opxy::u32) __asm__("sdk_engine_waiting");
+int sdk_engine_waiting(opxy::u32 engine) { return engine == waiting; }
 
 extern "C" {
 opxy::u32 sdk_drum_lock_note(opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u32)
@@ -159,6 +163,11 @@ Address opxy::platform::host_stock_address(Address address) {
 }
 
 int main() {
+    // A pattern's locks are kept for a padMix kit, and for a loadable machine that is not active.
+    CHECK(step_locks::pattern_client(41) && !step_locks::pattern_client(77));
+    waiting = 77;
+    CHECK(step_locks::pattern_client(77) && !step_locks::pattern_client(78));
+    waiting = 0;
     pool.clear();
     // Key 53: set up (type 7, choke group mute1, the set-up value in its pad
     // word's low half), pan 70, level -6 dB, FILTER -3, SRR 9, FX I code 5, FX II 6.

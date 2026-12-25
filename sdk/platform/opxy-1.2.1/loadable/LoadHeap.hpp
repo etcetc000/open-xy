@@ -135,13 +135,19 @@ void giveLast(Slot& s)
                  " at=", static_cast<u32>(reinterpret_cast<Address>(s.blocks[s.taken]))),
              " bytes=", s.blockBytes[s.taken]));
 }
-/// Give back everything a slot took: its machine and every heap block. Nothing may run its part any
+/// Take a slot's rows out of the shared tables (LoadRows.hpp).
+/// @param s The slot.
+void hideRows(Slot& s);
+/// Give back everything a slot took: its rows and every heap block. Nothing may run its part any
 /// more.
 /// @param s The slot.
 void giveBack(Slot& s)
 {
+    hideRows(s);
     s.active = nullptr;
     s.machine = nullptr;
+    s.made = nullptr;
+    s.own = nullptr;
     s.l2 = 0;
     while (s.taken) {
         giveLast(s);

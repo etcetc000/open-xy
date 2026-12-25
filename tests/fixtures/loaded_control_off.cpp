@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <MachineRecord.hpp>
 #include <TrackControlProject.cpp>
 
 typedef opxy::u32 u32;
@@ -32,7 +33,7 @@ opxy::platform::Address opxy::platform::host_stock_address(Address address) {
 namespace loader {
 const u32 kSlots = 2, kControlBytes = 52;
 #define OPXY_LOAD_EACH(f) {&f<0>, &f<1>}
-struct Slot { u32 engine, page, reason, l2; const char* id; void* machine; void* active; u32 taken, artwork; };
+struct Slot { u32 number, page, reason, l2; const char* id; void* machine; void* active; u32 taken; const opxy::platform::MachineRecord* made; void* own; };
 struct Gui { Address entries[8]; };
 struct Placed { u32 display; Gui gui; Address controlState; u32 controlBytes; };
 struct Display { const void* record; };
@@ -83,14 +84,16 @@ struct { u32 got; } assembly;
 unsigned char received[kSlots];
 u32 heard, sent_at, now;
 bool sent, answered, settled;
-const u32 kGenericArtwork = 9216;
-void heapHold(u32) {}
+
+
 u32 sdk_voice_ticks() { return now; }
 u32 sdkL2Add(const ll::Blob*) { return 0; }
 template <class T> u32 put(u32 at, T) { return at; }
 template <class T, class V> u32 put(u32 at, T, V) { return at; }
 void emit(u32) {}
 void showPart(u32) {}
+void activateMachine(Slot&) {}  // for the other kinds
+bool showMachine(u32) { return true; }
 u32 heapUsed() { return 0; }
 void writeStatus() {}
 void save(bool) {}
@@ -103,6 +106,7 @@ const opxy::platform::CompanionMachine* sdk_companion_machines = no_companions;
 u32 sdk_companion_reserved = 0;
 }
 namespace loader {
+static void hideRows(Slot&) {}  // no machine's rows here
 #include "loaded_control.inc"
 
 template <u32 K> void add() {

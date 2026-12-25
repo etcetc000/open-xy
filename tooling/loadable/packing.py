@@ -7,10 +7,10 @@ from .budgets import counted_gui_bytes, memory_of, pool_bytes
 from .container import encode_cont, encode_l2pl, encode_part, encode_reqs, manifest, pack, unpack
 from .descriptors import artwork, encode_desc
 from .part_link import link_part
-from .reference_loader import checked, place, place_gui, place_part
+from .reference_loader import checked, place, place_gui, place_machine, place_part
 from .xymod import (
     CONTROL_ENTRIES, CONTROL_STATE, DISPLAY_REASONS, DISPLAY_STATE, ENTRIES, EXPORT_NAMES, EXTENSION, GUI_ENTRIES,
-    HAS_GUI_PART, LINE, ROLE_GUI, ROOT, SERVICE, SHARED, VOICES
+    HAS_GUI_PART, LINE, ROLE_GUI, ROOT, SERVICE, SHARED, SYNTHETIC_NUMBERS, VOICES
 )
 
 
@@ -44,7 +44,7 @@ def with_content(data, files):
     needs += [need for need, used in (('content.artwork', any(p.startswith('display/') for p in files)),
                                       ('content.presets', any(p.startswith(('presets/', 'aux_presets/')) for p in files)),
                                       ('content.catalog', any(p.startswith('presets/') and p.endswith('/default.json')
-                                                              for p in files))) if used]
+                                                              for p in files) or 'default_params' in fields['manifest'])) if used]
     fields['manifest'] = dict(fields['manifest'], needs=needs,
                               content=[{'path': p, 'bytes': len(d)} for p, d in sorted(files.items())])
     data = pack(sections=sections, **fields)
@@ -52,7 +52,7 @@ def with_content(data, files):
     for _ in range(3):
         memory = {role: dict(m, load_overhead=len(data) + 16 * 2048)
                   for role, m in fields['manifest'].get('memory', {}).items()}
-        # The rest of what its page counts on the GUI processor: the descriptor, further blocks and the artwork.
+        # The rest of what its page counts on the GUI processor: the descriptor and further blocks.
         if memory:
             gui = dict(memory.get('gui', dict(code=0, data=0, working=0, load_overhead=len(data) + 16 * 2048)), page=0)
             memory['gui'] = dict(gui, page=counted_gui_bytes(data) - gui['code'] - gui['data'] - gui['working'])
@@ -135,6 +135,18 @@ def machine_licence(m):
         cur = cur.parent
 
 
+def package_metadata(m, metadata=None):
+    """The manifest's fields for people, from the machine unless `metadata` (its catalog entry's) says."""
+    meta = metadata or {}
+    sdk = getattr(m, 'sdk', None)
+    description = meta['description'] if 'description' in meta and meta['description'] is not None else (getattr(m, 'description', '') or '')
+    return dict(version=str(meta.get('version') or getattr(m, 'version', '') or '0.0.0'),
+                sdk='.'.join(map(str, sdk)) if isinstance(sdk, tuple) else str(sdk or ''),
+                source=str(meta.get('source') or ''),
+                licence=str(meta.get('licence') if 'licence' in meta and meta['licence'] is not None else machine_licence(m)),
+                description=str(description))
+
+
 def pack_machine(m, part, gui=None, l2=None, voice=None, memory=None, metadata=None):
     """A machine's package from its linked audio part and, when given, its GUI part and its
     on-chip-loader blob (L2PL, encode_l2pl) (CONT added by the package). `voice`: the voice
@@ -146,17 +158,20 @@ def pack_machine(m, part, gui=None, l2=None, voice=None, memory=None, metadata=N
                 (b'REQS', encode_reqs(part['requests'], gui=[*gui['requests'], *gui_requests(m)] if gui else ())),
                 *([(b'GUIP', encode_part(gui))] if gui else []),
                 (b'AUDP', encode_part(part)), *([(b'L2PL', l2)] if l2 else [])]
-    meta = metadata or {}
-    sdk = getattr(m, 'sdk', None)
-    description = meta['description'] if 'description' in meta and meta['description'] is not None else (getattr(m, 'description', '') or '')
-    head = manifest(m.id, m.native_name,
-                    version=str(meta.get('version') or getattr(m, 'version', '') or '0.0.0'),
-                    sdk='.'.join(map(str, sdk)) if isinstance(sdk, tuple) else str(sdk or ''),
-                    needs=needs(m, part), own_page=bool(gui), memory=memory,
-                    source=str(meta.get('source') or ''),
-                    licence=str(meta.get('licence') if 'licence' in meta and meta['licence'] is not None else machine_licence(m)),
-                    description=str(description))
+    head = manifest(m.id, m.native_name, needs=needs(m, part), own_page=bool(gui), memory=memory,
+                    **package_metadata(m, metadata))
     return pack(head, sections, flags=HAS_GUI_PART if gui else 0)
+
+
+def pack_mach(m, part, l2=None, memory=None, metadata=None):
+    """The package of a machine of any kind but a synth from its linked part (link_machine) and, when
+    given, its on-chip-loader blob (CONT added by the package). A machine without an init preset states
+    its catalog defaults in the manifest."""
+    from ..adapters import catalog_defaults
+    from ..roles import preset_kind
+    head = manifest(m.id, m.native_name, m.kind, needs=needs(m, part), own_page=m.display != 'stock', memory=memory,
+                    **package_metadata(m, metadata), **({} if preset_kind(m) else {'default_params': catalog_defaults(m.definition)}))
+    return pack(head, [(b'MACH', encode_part(part)), *([(b'L2PL', l2)] if l2 else [])])
 
 
 def without_gui(data, id=None, name=None):
@@ -169,21 +184,19 @@ def without_gui(data, id=None, name=None):
     return pack(sections=sections, **dict(fields, flags=fields['flags'] & ~HAS_GUI_PART))
 
 
-def link_body(directory, tools, execute, m, objects, address, room, exports, gui_objects=(), gui_room=0, l2=None,
-              symbols_elf=None, metadata=None):
-    """The machine's file, linked against `symbols_elf` (module.elf by default): its audio
+def link_body(directory, tools, execute, m, objects, address, room, exports, symbols_elf, gui_objects=(), gui_room=0,
+              l2=None, metadata=None):
+    """The machine's file, linked against `symbols_elf` (write_exports_object): its audio
     part from `objects` and, from `gui_objects`, its GUI part (the display unit); a summary;
     its audio image as linked at `address` (for the stack bound). Checks that the reference
     loader placing each part at `address` reproduces its link there, blocks included. `l2`,
     when given, makes the part's on-chip-loader blob from its link: l2(name of the part's
     link, address) gives a blob record (tooling/l2_loader.py finalize) and its report."""
     directory = Path(directory)
-    symbols_path = Path(symbols_elf) if symbols_elf is not None else directory / 'module.elf'
     part = link_part(directory, tools, execute, f'{m.id}.loadable', [directory / o for o in objects],
-                     symbols_path, address, room, exports, [f'{m.prefix}_{e}' for e in ENTRIES])
+                     symbols_elf, address, room, [f'{m.prefix}_{e}' for e in ENTRIES])
     gui = link_part(directory, tools, execute, f'{m.id}.gui', [directory / o for o in gui_objects],
-                    symbols_path, address, gui_room, exports,
-                    gui_entries(m)) if gui_objects else None
+                    symbols_elf, address, gui_room, gui_entries(m)) if gui_objects else None
     blob, l2_report = l2(f'{m.id}.loadable.{address:x}', address) if l2 else (None, None)
     l2_bytes = None
     if blob is not None:
@@ -218,5 +231,33 @@ def link_body(directory, tools, execute, m, objects, address, room, exports, gui
     # The manifest states the memory it takes on each processor (the file's own bytes as the load overhead).
     data = pack_machine(m, part, gui, l2_bytes, memory=memory_of(summary), metadata=metadata)
     summary['file_bytes'] = len(data)
+    (directory / f'{m.id}{EXTENSION}').write_bytes(data)
+    return data, part['linked'], summary
+
+
+def link_machine(directory, tools, execute, m, objects, address, room, exports, symbols_elf, numbers, l2=None, metadata=None):
+    """The file of a machine of any kind but a synth: its objects as a build links them in, as one part whose
+    entry is its MachineRecord. `numbers`: its number symbols (link_part). Returns as link_body."""
+    directory = Path(directory)
+    part = link_part(directory, tools, execute, f'{m.id}.loadable', [directory / o for o in objects], symbols_elf, address,
+                     room, [f'{m.prefix}_record'], numbers)
+    require(not part['requests'], f'{m.id}: only a synth has request blocks')
+    blob, l2_report = l2(f'{m.id}.loadable.{address:x}', address) if l2 else (None, None)
+    l2_bytes = None
+    if blob is not None:
+        try:
+            l2_bytes = encode_l2pl(blob, address, len(part['image']), exports=exports)
+        except ValueError as error:
+            l2_report = dict(reason=str(error))
+    data = pack_mach(m, part, l2_bytes, metadata=metadata)
+    placed = place_machine(data, address, address + room + len(data) + 2 * LINE, exports, m.id, SYNTHETIC_NUMBERS)
+    require(placed['at'] == address and placed['image'] == part['linked'], f'{m.id}: placing the file does not reproduce the link')
+    # The same part on each processor.
+    memory = {role: dict(code=len(part['image']), data=part['bss'], working=0, load_overhead=len(data) + 16 * 2048)
+              for role in ('audio', 'gui')}
+    data = pack_mach(m, part, l2_bytes, memory=memory, metadata=metadata)
+    summary = dict(image_bytes=len(part['image']), bss_bytes=part['bss'], align=part['align'],
+                   imports=[EXPORT_NAMES[i] for i in part['imports']], file_bytes=len(data), fixups=len(part['fixups']),
+                   used_bytes=placed['end'] - address, **({'l2': l2_report} if l2_report else {}))
     (directory / f'{m.id}{EXTENSION}').write_bytes(data)
     return data, part['linked'], summary

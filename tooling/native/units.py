@@ -187,9 +187,13 @@ LATE_BLOCKS = 'late_blocks'
 LATE_BLOCKS_USER = 'lateBlocks'
 LATE_BLOCKS_DEFINE = '-DOPXY_LATE_BLOCKS=1'
 # A loader base (--loader-base): the startup loader (loadable/loadable.cpp.in), its records and every base
-# service a loaded synth can need (LOADER_BASE_USERS), whichever machines the build names.
+# service a machine of any kind can need from its file (LOADER_BASE_USERS), whichever machines the build names.
 LOADABLE_BASE = 'loadable_base'
-LOADER_BASE_USERS = ('loadable', 'trackControl', 'auxTrack', 'controlNotes', 'synthShift')
+LOADER_BASE_USERS = ('loadable', 'trackControl', 'auxTrack', 'controlNotes', 'synthShift',
+                     'audioTransport',
+                     'drum', 'padMix', 'playedPad', 'kitControls', 'ampEnvelope', 'trackEnvelope', 'kitTonePitch',
+                     'sample',
+                     'player', 'trackInstrument', 'lifecycle', 'projectState')
 
 
 def is_loader_base(machines):
@@ -296,8 +300,9 @@ def own_unit_defines(m):
 
 def sdk_defines(machines):
     """The SDK 1.25 define a build's machines ask for, or its site declares (site_features): none for a build
-    without a modelEdit kit."""
-    return (MODEL_EDIT_DEFINE,) if any(model_edit(m) for m in built_in(machines)) or 'model_edit' in site_features() else ()
+    without a modelEdit kit, but a loader base, which may load one."""
+    return ((MODEL_EDIT_DEFINE,) if is_loader_base(machines) or any(model_edit(m) for m in built_in(machines)) or
+            'model_edit' in site_features() else ())
 
 
 def shared_headers(machines):
@@ -340,7 +345,7 @@ def plan(machines, profile=None):
     units = []
     from ..machine_modules import selection
     for m in machines:
-        if eligible.loaded(m):  # its audio part, then its GUI part (display); the base holds nothing of it
+        if eligible.in_parts(m):  # its audio part, then its GUI part (display); the base holds nothing of it
             require(eligible.draws_part(m) or not track_control(m),
                     f'{m.id}: a loadable machine with track control needs a display the runtime draws')
             steps = ('voice', *('source:' + s for s in m.sources), *(('display',) if eligible.draws_part(m) else ()),
@@ -354,7 +359,7 @@ def plan(machines, profile=None):
             steps = ('registration', 'fx_object', *(('display', 'screen') if m.display != 'stock' else ()))
         else:
             steps = ('registration', 'sample_voice', *(('display', 'screen') if m.display != 'stock' else ()))
-        if not eligible.loaded(m):  # the runtime registers a loadable machine from its file
+        if not eligible.in_parts(m):  # the runtime registers a loadable synth from its file
             steps += ('record',)
         units += [(f'{m.id}/{Path(step.removeprefix("source:")).stem}.o', m, step) for step in steps]
         # A machine's own routines (native/<name>.s), assembled into it alone.

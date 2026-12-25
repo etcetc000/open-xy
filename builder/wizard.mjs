@@ -159,7 +159,7 @@ export function createWizard({getKit, getSelected, hasDownload, getFiles, getBui
         'Keep your OP–XY in file transfer mode. This reads and verifies the original OS, then loads it into the patcher.',
         [action(busy ? 'Reading…' : log.length ? 'Try again' : 'Read original OS', null, 'mtp-read'),
           ...(busy ? [] : [action('Copy it myself instead', null, 'mtp-manual')])]] : install && sendsDirectly() ? ['Send the files to your OP–XY.',
-        delivered && baseUnchanged ? 'This os.ldr was already on your OP–XY, so only synth packages, content and settings were updated. Write the OS next, unless you have already written this one.' + settingsWarning()
+        delivered && baseUnchanged ? 'This os.ldr was already on your OP–XY, so only machine packages, content and settings were updated. Write the OS next, unless you have already written this one.' + settingsWarning()
           : delivered && settingsKept === 'too-new' ? settingsWarning().trim()
           : resumed ? stillInTransfer : 'Quit OpenMTP or Android File Transfer if either is open. Your device’s other content stays in place.',
         delivered ? [action('Files sent · Continue', 'restart-com'), ...(baseUnchanged ? [action('I’ve already written this OS · Skip', 'exit-transfer', 'skip-write')] : [])]
@@ -408,7 +408,7 @@ export function createWizard({getKit, getSelected, hasDownload, getFiles, getBui
         files: builtFiles,
         loadableIds: meta.loadableIds ?? null,
         packagedIds: meta.packagedIds ?? [],
-        numbers: meta.numbers ?? {},
+        numbers: meta.numbers ?? {}, numberRules: meta.numberRules ?? null,
         hasLoader: Boolean(meta.hasLoader),
       }, {
         isCurrent: () => ticket === revision,

@@ -362,7 +362,8 @@ class DeviceTransferTests(unittest.TestCase):
         self.assertEqual(installed['modules'], {'old': {'enabled': False}, 'mine': {'enabled': True, 'key': 7}})
         self.assertEqual(installed['options'], {'keep': 1})
         self.assertEqual(contract.state(device.get('/open-xy/state.json')),
-                         ({'mine': (93, 93), 'old': (95, 95), 'seed': (94, 94)}, {'old': (1, 'crashed')}, contract.OK))
+                         ({id: contract.Numbers(n, n) for id, n in (('mine', 93), ('old', 95), ('seed', 94))},
+                          {'old': (1, 'crashed')}, contract.OK))
 
     def test_source_must_be_laid_out_like_the_device(self):
         candidate(self.source, {'manifest.json': b'{}'})

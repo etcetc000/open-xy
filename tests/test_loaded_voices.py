@@ -231,7 +231,7 @@ int main() {
                          '-S', stub, '-o', assembly])
                 execute([tools['as'], '-mcpu=bf707', '-o', obj, assembly])
                 part = part_link.link_part(folder, tools, execute, f'probe{k}', [obj], folder / 'exports.o', 0x8d110000, 0x10000,
-                                           exports, [f'{m.prefix}_{e}' for e in xymod.ENTRIES])
+                                           [f'{m.prefix}_{e}' for e in xymod.ENTRIES])
                 voice = packing.voice_record(m, part)
                 self.assertEqual(voice, (12, 4, 12, 2, 0, 1, 0))
                 files.append(container.pack(container.manifest('probe', 'Probe', own_page=False),

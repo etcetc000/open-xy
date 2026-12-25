@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import re
 import struct
+from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[2]
 EXPORTS = json.loads((ROOT / 'sdk/abi/exports.json').read_text(encoding='utf-8'))
@@ -11,12 +12,23 @@ EXPORT_NAMES = tuple(EXPORTS['exports'])
 # The base symbol each export binds: its own name, or the runtime's definition of it.
 EXPORT_SYMBOLS = tuple(EXPORTS['defined_by'].get(name, name) for name in EXPORT_NAMES)
 MAGIC, STANDARD = b'XYMD', 4
-DEVICE, KIND = 'op-xy', 'synth'
+DEVICE = 'op-xy'
+
+
+class Kind(NamedTuple):
+    """A kind of mod the runtime loads: its code in the package's head (the last word; the machine
+    kinds' are MachineRecord.hpp's) and the pool its number is from (tooling/contract.py)."""
+    code: int
+    pool: str
+
+
+SYNTH = 0  # the one kind whose file has parts of its own (DESC, REQS, AUDP, GUIP); any other's has MACH
+KINDS = {'synth': Kind(SYNTH, 'engine'), 'effect': Kind(3, 'effect')}  # by the manifest's `kind`; any other package is refused (10)
 OS = '1.2.1'  # the one stock OS a file built here is for
 IMPORT = 'open-xy'  # the one service table a part imports: the runtime interface (exports.json), "major.minor"
 # The package's head (format 4), 32 bytes: magic, format version,
 # head bytes, file bytes, CRC-32 (the whole file, this field read as 0), section count, flags,
-# the manifest's offset and bytes, a reserved zero word. The first 16 bytes keep their meaning
+# the manifest's offset and bytes, its kind's code (KINDS). The first 16 bytes keep their meaning
 # in every format version.
 HEADER = struct.Struct('<4sHHIIHHIII')
 SECTION = struct.Struct('<4sIII')  # tag offset bytes version-and-flags
@@ -30,7 +42,8 @@ FOR_AUDIO, FOR_GUI = 1 << 17, 1 << 18
 # L2PL: without it (or without the on-chip loader) the part runs from the heap.
 KNOWN = {b'DESC': (1, 5, True, FOR_AUDIO | FOR_GUI), b'REQS': (1, 0, True, FOR_AUDIO | FOR_GUI),
          b'AUDP': (1, 0, True, FOR_AUDIO), b'GUIP': (1, 0, False, FOR_GUI), b'CONT': (1, 0, False, 0),
-         b'SRCD': (1, 0, False, 0), b'SUMS': (1, 0, False, FOR_GUI), b'L2PL': (1, 1, False, FOR_AUDIO)}
+         b'SRCD': (1, 0, False, 0), b'SUMS': (1, 0, False, FOR_GUI), b'L2PL': (1, 1, False, FOR_AUDIO),
+         b'MACH': (1, 0, True, FOR_AUDIO | FOR_GUI)}
 STANDARDS = (4, 4)  # the format versions this runtime loads, oldest to newest
 FILE_LIMIT, MANIFEST_LIMIT, ALIGN = 4 << 20, 16384, 16
 MANIFEST_SCHEMA = 'open-xy.module'
@@ -53,10 +66,14 @@ def offered(need, services=None):
 PART = struct.Struct('<8I')  # image bss align entry-table(=header bytes) entry-count import-count fixup-count fixup-bytes
 FIXUP = struct.Struct('<IBBHI')  # offset kind base index addend
 REQUEST = struct.Struct('<BBHIII')  # role purpose 0 bytes alignment 0
-REQUIRED = (b'DESC', b'REQS', b'AUDP')
+REQUIRED = (b'DESC', b'REQS', b'AUDP')  # a synth's; any other kind's is MACH alone
 MAX_SECTIONS, MAX_REQUESTS, ROLE_REQUESTS = 32, 8, 4  # requests in all, and a role's
 WORD, LOW, HIGH, CALL = 1, 2, 3, 4  # fix-up kinds
-BASE_PART, BASE_IMPORT, BASE_REQUEST = 0, 1, 2
+BASE_PART, BASE_IMPORT, BASE_REQUEST, BASE_NUMBER = 0, 1, 2, 3
+# What a BASE_NUMBER fix-up's index names: the number the device gave the mod, or its page. The value is an
+# absolute symbol's (<prefix>_fx_id), which every part is linked with at one of these stand-in addresses.
+GIVEN_NUMBER, GIVEN_PAGE = 0, 1
+SYNTHETIC_NUMBERS = (0x8d0f0010, 0x8d0f0020)
 ROLE_AUDIO, ROLE_GUI = 1, 2
 VOICES, SHARED, DISPLAY_STATE, CONTROL_STATE = 1, 2, 3, 4  # request purposes
 HAS_GUI_PART = 1  # header flag
@@ -84,7 +101,7 @@ EXTENSION = '.xymod'
 SLOTS = 144
 ID = re.compile(r'[a-z][a-z0-9_]{0,14}')
 LINE = 32  # cache line: every part starts on one
-MAX_FIXUPS = 16384
+MAX_FIXUPS, MAX_IMPORTS = 16384, 128  # a part's (LoadSlots.hpp kMaxFixups, kMaxImports)
 MAX_ALIGN = 4096
 DEFAULT_ROOT = '/yaffs2'  # the contract's files go in <root>/open-xy (tooling/contract.py)
 # Why a file was refused (the device logs the number; docs/loadable.md).
@@ -97,7 +114,7 @@ REASONS = {1: 'no file', 2: 'bad header', 3: 'bad length', 4: 'CRC mismatch', 5:
 # The status files' name for each reason (logs/status-*.json "why"; 21 and 27 add ":<name>").
 WHY = {1: 'not-installed', 2: 'damaged', 3: 'damaged', 4: 'damaged', 5: 'needs-newer-open-xy',
        6: 'interface-major-differs', 7: 'interface-minor-differs', 8: 'other-device', 9: 'other-os',
-       10: 'not-a-synth', 11: 'wrong-file-name', 12: 'damaged', 13: 'damaged', 14: 'damaged', 15: 'damaged',
+       10: 'kind-not-supported', 11: 'wrong-file-name', 12: 'damaged', 13: 'damaged', 14: 'damaged', 15: 'damaged',
        16: 'damaged', 17: 'no-room', 18: 'number-taken', 19: 'no-free-slot', 20: 'needs-newer-open-xy',
        21: 'missing-capability', 22: 'not-enabled', 23: 'processors-disagree', 24: 'crashed', 25: 'no-modules',
        26: 'no-number', 27: 'missing-import', 28: 'heap-budget'}
@@ -106,7 +123,7 @@ WHY = {1: 'not-installed', 2: 'damaged', 3: 'damaged', 4: 'damaged', 5: 'needs-n
 # "<id>: <message>", from the GUI role's own reason or the audio role's telemetry word.
 MESSAGES = {1: 'not installed', 2: 'damaged file', 3: 'damaged file', 4: 'damaged file', 5: 'for another Open-XY',
             6: 'for another Open-XY', 7: 'for another Open-XY', 8: 'not for the OP-XY', 9: 'for another OS',
-            10: 'not a synth', 11: 'wrong file name', 12: 'damaged file', 13: 'damaged file', 14: 'damaged file',
+            10: 'kind not supported', 11: 'wrong file name', 12: 'damaged file', 13: 'damaged file', 14: 'damaged file',
             15: 'damaged file', 16: 'damaged file', 17: 'does not fit in memory', 18: 'engine number taken',
             19: 'too many machines', 20: 'needs a newer Open-XY', 21: 'needs a newer Open-XY', 22: 'turned off',
             23: 'processors disagree', 24: 'skipped after a crash', 25: 'modules off this start',

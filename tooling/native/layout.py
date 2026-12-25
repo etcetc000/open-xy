@@ -223,7 +223,7 @@ PLACED_SCRIPT = 'module-placed.ld'
 def audio_slots(m):
     """Machine `m`'s method table symbol and the offsets of its audio slots: the functions stock calls for it
     every block (render, an effect's process, a player's audio calls)."""
-    if eligible.loaded(m):
+    if eligible.in_parts(m):
         # A loaded synth's part has no method table: the base's voice pool calls its callback table's render word.
         return f'{m.prefix}_audio', l2_hot.LOADED_VTABLE[1]
     table, slot = {'effect': (f'_{m.prefix}_fx_vtable', 0x10),

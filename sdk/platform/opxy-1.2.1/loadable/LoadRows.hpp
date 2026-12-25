@@ -19,6 +19,7 @@
 #include "../synth/TrackStage.hpp"
 #include "../track/TrackControl.hpp"
 #include "LoadBytes.hpp"
+#include "LoadContract.hpp"
 #include "LoadDescriptor.hpp"
 #include "LoadFile.hpp"
 #include "LoadLog.hpp"
@@ -26,6 +27,7 @@
 #include "LoadPart.hpp"
 #include "LoadPlan.hpp"
 #include "LoadSlots.hpp"
+#include "LoadStandIns.hpp"
 #include "LoadStock.hpp"
 
 namespace {
@@ -61,6 +63,161 @@ u32 companion_count;
 /// Bytes one place takes in the four tables every loaded synth may need.
 const u32 kRowBytes =
     sizeof(SynthControls) + sizeof(LfoMachine) + sizeof(ControlMachine) + sizeof(CompanionMachine);
+
+// BEGIN machine rows
+/// The other shared tables, which only a machine's MachineRecord adds to: copied with a row to
+/// spare for each such slot, and left as startup built them in a start with none.
+/// @tparam T The table's row.
+/// @param at Where the copy goes; moved past it.
+/// @param table The SDK's pointer to the table, pointed at the copy.
+/// @param count Its rows.
+/// @param more The rows to spare.
+template <class T> void extend(u8*& at, const T*& table, const u32& count, u32 more)
+{
+    T* const rows = reinterpret_cast<T*>(at);
+    for (u32 i = 0; i < count; ++i) {
+        rows[i] = table[i];
+    }
+    opxy::platform::barrier();
+    table = rows;
+    opxy::platform::barrier();
+    at += (count + more) * sizeof(T);
+}
+/// @def OPXY_LOAD_MACHINE_TABLES(use)
+/// Every shared table only a machine's MachineRecord adds to.
+/// @param use A macro called for each with the MachineRecord member, the table and its count.
+/// @def OPXY_LOAD_APPEND(row, table, count)
+/// Adds the machine's row to one table.
+/// @param row The MachineRecord member that points to the row.
+/// @param table The SDK's pointer to the table.
+/// @param count The SDK's count of its rows.
+/// @def OPXY_LOAD_REMOVE(row, table, count)
+/// Takes the machine's row out of one table.
+/// @param row The MachineRecord member that points to the row.
+/// @param table The SDK's pointer to the table.
+/// @param count The SDK's count of its rows.
+/// @def OPXY_LOAD_BYTES(row, table, count)
+/// Adds the bytes of one table, with `more` rows to spare, to `bytes`.
+/// @param row The MachineRecord member that points to the row.
+/// @param table The SDK's pointer to the table.
+/// @param count The SDK's count of its rows.
+/// @def OPXY_LOAD_EXTEND(row, table, count)
+/// Moves one table to `at`, with `more` rows to spare.
+/// @param row The MachineRecord member that points to the row.
+/// @param table The SDK's pointer to the table.
+/// @param count The SDK's count of its rows.
+#define OPXY_LOAD_MACHINE_TABLES(use)                                                              \
+    use(sample, sdk_sample_machines, sdk_sample_machine_count)                                     \
+        use(player, sdk_players, sdk_player_count)                                                 \
+            use(drum, sdk_drum_machines, sdk_drum_machine_count)                                   \
+                use(model_edit, sdk_drum_model_edits, sdk_drum_model_edit_count)                   \
+                    use(kit, sdk_drum_kits, sdk_drum_kit_count)                                    \
+                        use(send, sdk_drum_send_kits, sdk_drum_send_kit_count)                     \
+                            use(stage, sdk_track_stages, sdk_track_stage_count)                    \
+                                use(audio, sdk_audio_owners, sdk_audio_owner_count)
+/// Whether the tables above are copies with room for the slots' rows.
+bool machine_tables; // they have the room
+/// What the tables only whole machines need take in the slot block.
+/// @param more How many whole machines the plan has.
+/// @return Bytes; 0 when it has none.
+u32 machineTableBytes(u32 more)
+{
+    if (!more) {
+        return 0;
+    }
+    u32 bytes = 0;
+#define OPXY_LOAD_BYTES(row, table, count) bytes += ((count) + more) * sizeof *(table);
+    OPXY_LOAD_MACHINE_TABLES(OPXY_LOAD_BYTES)
+#undef OPXY_LOAD_BYTES
+    return bytes;
+}
+/// Moves the whole machines' tables to the slot block, once a start.
+/// @param at The machineTableBytes for the same `more`.
+/// @param more How many whole machines the plan has; with none the tables stay.
+void machineTablesStart(u8* at, u32 more)
+{
+    if (!more) {
+        return;
+    }
+#define OPXY_LOAD_EXTEND(row, table, count) extend(at, table, count, more);
+    OPXY_LOAD_MACHINE_TABLES(OPXY_LOAD_EXTEND)
+#undef OPXY_LOAD_EXTEND
+    machine_tables = true;
+}
+/// One row, in place before the count that shows it.
+/// @tparam T The table's row.
+/// @param row The row, or null for none.
+/// @param table The table, which has room for it.
+/// @param count Its rows, one more afterwards.
+template <class T> void append(const T* row, const T* table, u32& count)
+{
+    if (!row) {
+        return;
+    }
+    const_cast<T*>(table)[count] = *row;
+    opxy::platform::barrier();
+    ++count;
+}
+/// Takes a row's copy out again: the last one takes its place, then the count hides that one.
+/// @tparam T The table's row.
+/// @param row The row as it was added, or null for none.
+/// @param table The table.
+/// @param count Its rows, one fewer when the row was there.
+template <class T> void remove(const T* row, const T* table, u32& count)
+{
+    if (!row) {
+        return;
+    }
+    const u8* const want = reinterpret_cast<const u8*>(row);
+    for (u32 i = count; i--;) {
+        const u8* const have = reinterpret_cast<const u8*>(&table[i]);
+        u32 n = 0;
+        while (n < sizeof(T) && have[n] == want[n]) {
+            ++n;
+        }
+        if (n < sizeof(T)) {
+            continue;
+        }
+        const_cast<T*>(table)[i] = table[count - 1];
+        opxy::platform::barrier();
+        --count;
+        return;
+    }
+}
+/// A machine's rows (showRows). They point into its part, so they go before it does (hideRows).
+/// @param m The machine's record.
+void addMachineRows(const opxy::platform::MachineRecord& m)
+{
+    if (runtime_rows) {
+        append(m.controls, sdk_synth_controls, sdk_synth_control_count);
+        append(m.lfo, sdk_lfo_machines, sdk_lfo_machine_count);
+        append(m.control, sdk_control_machines, sdk_control_machine_count);
+    }
+    if (!machine_tables) {
+        return;
+    }
+#define OPXY_LOAD_APPEND(row, table, count) append(m.row, table, count);
+    OPXY_LOAD_MACHINE_TABLES(OPXY_LOAD_APPEND)
+#undef OPXY_LOAD_APPEND
+}
+/// Takes a machine's rows out again, before its part goes.
+/// @param m Its record.
+void removeMachineRows(const opxy::platform::MachineRecord& m)
+{
+    if (runtime_rows) {
+        remove(m.controls, sdk_synth_controls, sdk_synth_control_count);
+        remove(m.lfo, sdk_lfo_machines, sdk_lfo_machine_count);
+        remove(m.control, sdk_control_machines, sdk_control_machine_count);
+    }
+    if (!machine_tables) {
+        return;
+    }
+#define OPXY_LOAD_REMOVE(row, table, count) remove(m.row, table, count);
+    OPXY_LOAD_MACHINE_TABLES(OPXY_LOAD_REMOVE)
+#undef OPXY_LOAD_REMOVE
+}
+
+// END machine rows
 // The tables' rows for `slots` slots: the built-in machines' (sdk_loader_table_rows) and one a
 // slot.
 /// How many places the tables every synth may need get.
@@ -244,21 +401,68 @@ const unsigned char* parameter(u32 k, u32 i)
     return d && i < get32(d + 16) ? d + get32(d + 20) + static_cast<Address>(get32(d + 24) * i)
                                   : nullptr;
 }
-/// Whether a slot's record and page are in place.
+/// Whether a slot is a synth's, by its package's kind or, with none, its number's pool.
+/// @param s The slot.
+/// @return Whether it is.
+bool isSynth(const Slot& s)
+{
+    return s.kind ? s.kind->code == contract::kSynth : s.pool == contract::PoolEngines;
+}
+/// Stock's registry of each pool's numbers: the SDK's checked registration and check, and stock's
+/// records.
+struct Registrar {
+    /// Registers a record: 1 added, 2 already there, less than 1 refused.
+    int (*add)(const Record*);
+    /// Whether the record, and its page when a screen is given, are in place: 1 when they are.
+    int (*ready)(const Record*, const opxy::platform::Screen*);
+    /// Stock's records, 48 bytes each, by number; null for players, which have none.
+    char* records;
+};
+/// Each pool's Registrar, by contract::Pools; pages have none.
+const Registrar kRegistrars[contract::PoolCount] = {
+    {&sdk_register_engine, &sdk_engine_ready, stock_engine_records},
+    {&sdk_register_effect, &sdk_effect_ready, stock_effect_records}};
+/// Registers a slot's record with stock.
+/// @param s The slot.
+/// @return What Registrar::add gives; 0 for a pool without one.
+int registerRecord(const Slot& s)
+{
+    return kRegistrars[s.pool].add ? kRegistrars[s.pool].add(&s.record) : 0;
+}
+/// Asks whether a slot's record is in place.
+/// @param s The slot.
+/// @param screen Its screen, to ask about its page too, or null.
+/// @return What Registrar::ready gives; 0 for a pool without one.
+int recordReady(const Slot& s, const opxy::platform::Screen* screen)
+{
+    return kRegistrars[s.pool].ready ? kRegistrars[s.pool].ready(&s.record, screen) : 0;
+}
+/// The object stock's page table holds for a slot's page.
+/// @param k The slot.
+/// @return The object, or null.
+opxy::screen::Base* pageObject(u32 k)
+{
+    return stock_screen_slots[slots[k].page];
+}
+/// Whether a slot's record and page are in place. A page's artwork is there only while it shows
+/// (showPage), so it is no part of this.
 /// @param k The slot.
 /// @return 1 when they are, else 0. The audio processor has no pages, so there the record is
 /// enough.
 int readyOf(u32 k)
 {
-    return k < slot_count ? sdk_engine_ready(&slots[k].record, audio_role ? nullptr : &screens[k])
-                          : 0;
+    if (k >= slot_count) {
+        return 0;
+    }
+    const Slot& s = slots[k];
+    return recordReady(s, nullptr) == 1 && (audio_role || pageObject(k));
 }
 /// Whether a slot's record is in place, whatever its page.
 /// @param k The slot.
 /// @return 1 when it is.
 int recordReadyOf(u32 k)
 {
-    return k < slot_count ? sdk_engine_ready(&slots[k].record, nullptr) : 0;
+    return k < slot_count ? recordReady(slots[k], nullptr) : 0;
 }
 /// The name of a slot's parameter.
 /// @param k The slot.
@@ -266,7 +470,7 @@ int recordReadyOf(u32 k)
 /// @return Its name, empty past the last.
 const char* nameOf(u32 k, u32 i)
 {
-    if (audio_role) {
+    if (audio_role || (k < slot_count && !isSynth(slots[k]))) {
         return k < slot_count && i < 8 ? labels[k][i] : "";
     }
     const unsigned char* r = parameter(k, i);
@@ -378,7 +582,7 @@ void addControl(u32 k, const Placed& o)
     c.saved = saved;
     ControlMachine& m = runtime_control[sdk_control_machine_count];
     m = ControlMachine();
-    m.id = reinterpret_cast<const char*>(static_cast<Address>(s.engine));
+    m.id = reinterpret_cast<const char*>(static_cast<Address>(s.number));
     m.ready = kReady[k];
     m.reset = kControlResets[k];
     m.control = kControls[k];
@@ -430,17 +634,20 @@ void addRows(u32 k, const Placed& o, bool registered)
         return;
     }
     const Slot& s = slots[k];
-    if (!audio_role) {
+    if (!audio_role && isSynth(s)) {
         addControl(k, o);
     }
-    const char* engine = reinterpret_cast<const char*>(static_cast<Address>(s.engine));
+    const char* engine = reinterpret_cast<const char*>(static_cast<Address>(s.number));
     if (companion_count < runtime_rows) {
         CompanionMachine& m = runtime_companions[companion_count++];
         m.number = engine;
         m.page = reinterpret_cast<const char*>(static_cast<Address>(s.page));
-        m.effect = false;
+        m.effect = s.pool == contract::PoolEffects;
         opxy::platform::barrier();
         m.id = s.id;
+    }
+    if (!isSynth(s)) {
+        return; // a machine's come with its record (activateMachine)
     }
     if (o.parameters && sdk_lfo_machine_count < runtime_rows) {
         LfoMachine& l = runtime_lfo[sdk_lfo_machine_count];
@@ -497,6 +704,50 @@ void addRows(u32 k, const Placed& o, bool registered)
     ++sdk_synth_control_count;
 }
 
+/// A machine's own record takes the slot's numbers, name and factory (so its checks find what stock
+/// holds) and its rows appear. On the GUI role that is at registration, as a synth's rows do: stock
+/// loads the project before the audio role answers, and a kit must be known as one there, or its
+/// pads' step locks are dropped. On the audio role it is at activation. A refused machine's rows go
+/// again.
+/// @param s The machine's slot.
+void showRows(Slot& s)
+{
+    *s.own = s.record;
+    if (!s.rows) {
+        addMachineRows(*s.made);
+    }
+    s.rows = true;
+}
+/// Any slot's rows, before its part goes.
+/// @param s The slot.
+void hideRows(Slot& s)
+{
+    if (s.rows) {
+        removeMachineRows(*s.made);
+    }
+    s.rows = false;
+    opxy::platform::barrier();
+}
+/// Both roles: a machine takes its slot's place: its record and rows, and the slot's factory gives
+/// its objects. A machine on one of stock's pages shows that one from here on.
+/// @param s The slot, whose part is placed.
+void activateMachine(Slot& s)
+{
+    if (s.ownPage != s.record.page) {
+        s.record.page = s.ownPage;
+        reinterpret_cast<u32*>(kRegistrars[s.pool].records +
+                               static_cast<Address>(48 * s.number))[3] = value(s.ownPage);
+        for (u32 i = 0; i < companion_count; ++i) {
+            if (runtime_companions[i].id == s.id) {
+                runtime_companions[i].page = s.ownPage;
+            }
+        }
+    }
+    showRows(s);
+    opxy::platform::barrier();
+    s.running = true;
+}
+
 // Registers one slot from its file's prefix (or the silent record); one log line. Nothing
 // is activated yet (activate).
 /// At a start: prepare and register one slot, log it, and free the part of one that is refused.
@@ -522,7 +773,7 @@ void registerSlot(u32 k)
     s.record.factory = reinterpret_cast<const char*>(kFactories[k]);
     s.record.parameter_name = reinterpret_cast<const char*>(kNames[k]);
     s.record.name = s.name;
-    s.record.id = reinterpret_cast<const char*>(static_cast<Address>(s.engine));
+    s.record.id = reinterpret_cast<const char*>(static_cast<Address>(s.number));
     s.record.page = reinterpret_cast<const char*>(static_cast<Address>(s.page));
     s.record.flag = 0;
     if (!reason) {
@@ -540,7 +791,7 @@ void registerSlot(u32 k)
         s.bytes = fileBytes;
         s.audio = o.audio;
     }
-    const int result = sdk_register_engine(&s.record);
+    const int result = registerRecord(s);
     s.registered = static_cast<u32>(result);
     if (!reason && result < 1) {
         reason = 18; // the registrar refused the numbers or the name
@@ -553,7 +804,9 @@ void registerSlot(u32 k)
         giveBack(s); // a prepared slot waits for the GUI role's results (decide)
     }
     addRows(k, o, result >= 1);
-    u32 at = put(put(put(put(0, "slot ", k), " "), s.id), " engine=", s.engine);
+    u32 at =
+        put(put(put(put(put(put(0, "slot ", k), " "), s.id), " "), contract::kPoolNames[s.pool]),
+            "=", s.number);
     at = put(at, " page=", s.page);
     if (!reason) {
         at = put(put(put(put(at, " ready ms=", ticks * 328 / 1000), " name="), s.name),

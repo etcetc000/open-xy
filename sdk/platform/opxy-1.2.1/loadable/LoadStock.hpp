@@ -49,7 +49,7 @@ void sdkLoaderEvent(u32 kind) __asm__("sdk_loader_event");
 /// @param id The number it has there.
 /// @return 1 to admit it, -1 to refuse it, 0 when no slot has that name.
 int sdkLoaderCatalog(const void* name, u32 id) __asm__("sdk_loader_catalog");
-/// Whether a page belongs to a slot and may show.
+/// Whether a page belongs to a slot, a player's excepted, and may show.
 /// @param page The page number.
 /// @return 1 when it does, else 0.
 int sdkLoaderOwned(u32 page) __asm__("sdk_loader_owned");
@@ -57,6 +57,10 @@ int sdkLoaderOwned(u32 page) __asm__("sdk_loader_owned");
 /// @param name The type, a stock string.
 /// @return 1 for an enabled engine of this start's plan, loaded or not, else 0.
 int sdkLoaderInstalled(const void* name) __asm__("sdk_loader_installed");
+/// Whether an engine number is that of a slot that isn't active.
+/// @param engine The engine number.
+/// @return 1 when a slot has this number and its machine isn't active, else 0.
+int sdkLoaderWaiting(u32 engine) __asm__("sdk_loader_waiting");
 /// The clock all of the loader's times use: 2^17 cycles a tick, about 0.328 ms.
 /// @return Ticks since boot; it wraps.
 u32 sdk_voice_ticks() __asm__("sdk_voice_ticks");
@@ -78,6 +82,11 @@ void sdkLoaderTick() __asm__("sdk_loader_tick");
 /// @param path The file stock asks for.
 /// @return The parsed document, which the caller owns; null without memory for it.
 const void* sdkLoaderSvg(const char* path) __asm__("sdk_loader_svg");
+/// Stock's artwork read for one page at a start, left out for a slot's page (showPage).
+/// @param o The page's object.
+void sdkLoaderPage(opxy::screen::Base*) __asm__("sdk_loader_page");
+/// Called with each frame's page number before the page is painted; the loader sets it to showPage.
+extern void (*sdk_screen_show)(u32) __asm__("sdk_screen_show");
 /// Stock's read of the engine chooser's list, with the loaded machines' entries added.
 /// @param path The list's file.
 /// @param out Receives the parsed tree.
@@ -143,18 +152,15 @@ u32 sdkL2Where(u32 number, u32 cls) __asm__("sdk_l2_where");
 /// @return The blob, or null: no blob's, or a build without the on-chip loader.
 const opxy::platform::l2_loader::Blob* sdkL2Owner(u32 pc) __asm__("sdk_l2_owner");
 // Link-supplied loader records (sdk/loadable_records.o: tooling/loadable/loader_source.py
-// records_assembly, builder/core.mjs loaderRecordsObject): the build's L2 flag, occupied
-// engine/page bitmasks, searched-table rows the built-in machines hold (with the trailing companion
+// records_assembly, builder/core.mjs loaderRecordsObject): the build's L2 flag, each pool's
+// occupied numbers, searched-table rows the built-in machines hold (with the trailing companion
 // row) and their bytes, export bindings, and offered capability strings.
 /// Whether the build has the on-chip loader.
 /// @return 1 when it does, else 0.
 extern const opxy::u32 sdk_loader_l2 __asm__("sdk_loader_l2");
-/// The engine numbers of the base's own machines, a bit each, set by the build.
-/// @return The table's address.
-extern const opxy::u32 kTakenEngines[8] __asm__("sdk_loader_taken_engines");
-/// The page numbers of the base's own screens, a bit each, set by the build.
-/// @return The table's address.
-extern const opxy::u32 kTakenPages[8] __asm__("sdk_loader_taken_pages");
+/// The numbers the base itself uses.
+/// @return Eight words a pool, a bit a number.
+extern const opxy::u32 kTakenNumbers[4][8] __asm__("sdk_loader_taken"); // by contract::Pools
 /// The rows the built-in machines have in the searched tables.
 /// @return Rows in each table.
 extern const opxy::u32 sdk_loader_table_rows __asm__("sdk_loader_table_rows");
@@ -176,6 +182,33 @@ extern const char extensions_reserved_start[] __asm__("__extensions_reserved_sta
 /// The routines a part may call.
 /// @return Their addresses, by a file's import ordinals.
 extern const void* const kExports[OPXY_LOAD_EXPORT_COUNT] __asm__("sdk_loader_exports");
+/// Stock's engine records, 48 bytes each, by engine number.
+/// @return The first record.
+extern char stock_engine_records[] __asm__("__stock_engine_records");
+/// Stock's page table: each page's screen object, by page number, or null.
+/// @return The table.
+extern opxy::screen::Base* stock_screen_slots[] __asm__("__stock_screen_slots");
+/// What a machine in a part calls to register its engine: the loader keeps the record for its slot
+/// instead.
+/// @param record The machine's record.
+/// @return 1.
+int sdkLoaderRegisterEngine(const opxy::platform::Record* record) __asm__(
+    "sdk_loader_register_engine");
+/// Stock's effect records, 48 bytes each, by effect number.
+/// @return The first record.
+extern char stock_effect_records[] __asm__("__stock_effect_records");
+/// The same for an effect.
+/// @param record The effect's record.
+/// @return 1.
+int sdkLoaderRegisterEffect(const opxy::platform::Record* record) __asm__(
+    "sdk_loader_register_effect");
+/// Whether a machine's own screen has its page. Its artwork is no part of it, as that comes later
+/// (showPage).
+/// @param record The machine's record.
+/// @param screen The screen.
+/// @return 1 when it has.
+int sdkLoaderScreenReady(const opxy::platform::Record* record,
+                         const opxy::platform::Screen* screen) __asm__("sdk_loader_screen_ready");
 /// Stands in for an export whose service this base does not have.
 /// @return 0.
 int kitAbsent() __asm__(
@@ -185,6 +218,13 @@ int kitAbsent() __asm__(
 /// @param b The other.
 /// @return The product.
 unsigned long long sdkMuldi3(unsigned long long a, unsigned long long b) __asm__("sdk_muldi3");
+/// A parameter's value as its descriptor has it shown, for a part that asks.
+/// @param item The parameter's descriptor.
+/// @param value The value.
+/// @param text Receives the caption, 16 bytes with its NUL.
+/// @return False when the descriptor has no caption for it.
+bool sdkLoaderDescriptorCaption(const opxy::parameters::ParameterDescriptor& item, opxy::i32 value,
+                                char* text) __asm__("sdk_loader_descriptor_caption");
 }
 
 // The export ___muldi3 (a 64-bit product's low 64 bits, the compiler's call for a long long
@@ -210,6 +250,14 @@ unsigned long long sdkMuldi3(unsigned long long a, unsigned long long b)
 }
 
 // END sdk_muldi3
+// The export descriptorCaption: SynthControls.cpp's is compiled only for a built-in machine with
+// such captions.
+// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
+bool sdkLoaderDescriptorCaption(const opxy::parameters::ParameterDescriptor& item, opxy::i32 value,
+                                char* text)
+{
+    return opxy::parameters::caption(item, value, text, 16);
+}
 
 /// R0 = first byte, R1 = end: write back every data cache line of the range, then
 /// invalidate its instruction cache lines (32-byte lines), so fetches see the copy.
@@ -314,8 +362,10 @@ sdk_loader_file_size_hook:
 
 namespace {
 namespace loaded = opxy::platform::loaded;
-/// Makes an engine's voice, given its index.
-using Factory = void* (*)(u32);
+/// Makes an engine's or an effect's object. The words are the voice index and the note's track, or
+/// for an effect its storage first.
+using Factory = void* (*)(u32, u32); // the voice index and the note's track, which kits and sample
+                                     // engines keep; an effect's storage
 /// A machine's routine that names its parameters, by index.
 using ParameterName = char* (*)(u32);
 /// What the C library's routines take; only pointers to it are used.

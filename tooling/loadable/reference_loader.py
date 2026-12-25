@@ -7,17 +7,16 @@ import zlib
 from .descriptors import DESC_HEAD, desc_valid, display_of, power_of_two, renderer_bytes
 from .part_link import encode_call
 from .xymod import (
-    ABI_MAJOR, ABI_MINOR, ALIGN, BASE_IMPORT, BASE_PART, BASE_REQUEST, CALL, CRITICAL, DEVICE, DISPLAY_STATE, ENTRIES,
-    FILE_LIMIT, FIXUP, GUI_ENTRIES, HEADER, HIGH, IMPORT, KIND, LINE, LOW, MAGIC, MANIFEST_LIMIT, MANIFEST_SCHEMA,
-    MAX_ALIGN, MAX_FIXUPS, MAX_REQUESTS, MAX_SECTIONS, OS, PART, REQUEST, REQUIRED, ROLE_AUDIO, ROLE_GUI, ROLE_REQUESTS,
-    Refused, SECTION, STANDARDS, WORD, offered
+    ABI_MAJOR, ABI_MINOR, ALIGN, BASE_IMPORT, BASE_NUMBER, BASE_PART, BASE_REQUEST, CALL, CRITICAL, DEVICE,
+    DISPLAY_STATE, ENTRIES, FILE_LIMIT, FIXUP, GUI_ENTRIES, HEADER, HIGH, IMPORT, KINDS, LINE, LOW, MAGIC,
+    MANIFEST_LIMIT, MANIFEST_SCHEMA, MAX_ALIGN, MAX_FIXUPS, MAX_IMPORTS, MAX_REQUESTS, MAX_SECTIONS, OS, PART, REQUEST,
+    REQUIRED, ROLE_AUDIO, ROLE_GUI, ROLE_REQUESTS, Refused, SECTION, STANDARDS, SYNTH, WORD, offered
 )
 
 # The runtime's side: the tags it reads and the majors it knows. It checks the whole file's CRC, so not SUMS.
-READS = {b'DESC': 1, b'REQS': 1, b'AUDP': 1, b'GUIP': 1, b'L2PL': 1, b'CONT': 1}
+READS = {b'DESC': 1, b'REQS': 1, b'AUDP': 1, b'GUIP': 1, b'L2PL': 1, b'CONT': 1, b'MACH': 1}
+MACHINE_RECORD_BYTES = 104  # sizeof MachineRecord (MachineRecord.hpp): a machine's part's entry
 VENEER_BYTES = 10  # P2.H = target; P2.L = target; JUMP (P2): a call out of a part's reach (LoadPart.hpp fix)
-
-
 AUDIO_TABLE_BYTES = 20  # LoadedVoices.hpp Audio: five entry points
 MAX_NEEDS = 32  # as LoadContract.hpp kMaxNeeds
 JSON_VALUES, JSON_DEPTH = 2048, 16  # the runtime's parser: values in a file, keys included, and levels below the first
@@ -36,11 +35,11 @@ def json_fits(value, depth=0):
     return count if count <= JSON_VALUES else None
 
 
-def manifest_reason(text, line_id, services=None):
+def manifest_reason(text, line_id, services=None, code=0):
     """0, or why the loader refuses a package's manifest (LoadFile.hpp checkManifest):
     5 not a module manifest of a version it reads, 6/7 the interface's major/minor differs, 8
-    another device, 9 not for this OS, 10 not a synth, 11 another id, 12 a field out of
-    shape, 21 a need this base does not offer, 27 an import it does not offer (each with its name)."""
+    another device, 9 not for this OS, 10 a kind it does not load or not the head's (`code`), 11
+    another id, 12 a field out of shape, 21 a need this base does not offer, 27 an import it does not offer (each with its name)."""
     try:
         from ..contract import distinct, refuse
         m = json.loads(text.decode('utf-8'), object_pairs_hook=distinct, parse_constant=refuse)
@@ -52,7 +51,7 @@ def manifest_reason(text, line_id, services=None):
         return 5, ''
     if m.get('id') != line_id:
         return 11, ''
-    if m.get('kind') != KIND:
+    if not isinstance(m.get('kind'), str) or m['kind'] not in KINDS or KINDS[m['kind']].code != code:
         return 10, ''
     if m.get('device') != DEVICE:
         return 8, ''
@@ -93,7 +92,7 @@ def checked(data, at, end, line_id, copy_room=True):
     if len(data) < HEADER.size:
         raise Refused(2)
     (magic, standard, head_bytes, size, crc, count, _flags, manifest_at, manifest_bytes,
-     _zero) = HEADER.unpack_from(data)
+     kind) = HEADER.unpack_from(data)
     if magic != MAGIC or head_bytes != HEADER.size:
         raise Refused(2)
     if size != len(data) or size % 4 or size > FILE_LIMIT:
@@ -109,7 +108,7 @@ def checked(data, at, end, line_id, copy_room=True):
     if count > MAX_SECTIONS or table_end > size or manifest_bytes > MANIFEST_LIMIT or manifest_at % ALIGN or \
             manifest_at < table_end or manifest_at + manifest_bytes > size:
         raise Refused(12)
-    reason, need = manifest_reason(data[manifest_at:manifest_at + manifest_bytes], line_id)
+    reason, need = manifest_reason(data[manifest_at:manifest_at + manifest_bytes], line_id, code=kind)
     if reason:
         raise Refused(reason)
     found, spans = {}, [(manifest_at, manifest_at + manifest_bytes)]
@@ -125,10 +124,12 @@ def checked(data, at, end, line_id, copy_room=True):
                 raise Refused(20)
             continue  # skipped: not this runtime's, or a newer major it may ignore
         found[tag] = data[offset:offset + length]
-    if any(found.get(tag) is None for tag in REQUIRED):
+    if any(found.get(tag) is None for tag in (REQUIRED if kind == SYNTH else (b'MACH',))):
         raise Refused(12)
-    part_head(found[b'AUDP'], 1)
+    part_head(found[b'AUDP' if kind == SYNTH else b'MACH'], 1)
     name = json.loads(data[manifest_at:manifest_at + manifest_bytes])['name']
+    if kind != SYNTH:
+        return dict(sections=found, limit=limit, name=name, desc=b'', requests=[])
     desc, reqs, _audp = (found[tag] for tag in REQUIRED)
     if len(desc) < DESC_HEAD.size or DESC_HEAD.unpack_from(desc)[0] > 1 or not desc_valid(desc):
         raise Refused(12)
@@ -159,6 +160,17 @@ def place(data, at, end, exports, line_id):
     if table % 4 or table + AUDIO_TABLE_BYTES > len(placed['image']):
         raise Refused(13)
     return dict(placed, name=f['name'], record_flag=DESC_HEAD.unpack_from(f['desc'])[0])
+
+
+def place_machine(data, at, end, exports, line_id, numbers):
+    """The reference loader for any kind but a synth, on either role: the machine's part (MACH)
+    placed at the first address from `at`, with the `numbers` the device gave it (its number,
+    its page); its entry is its MachineRecord. As place, without blocks."""
+    f = checked(data, at, end, line_id, copy_room=False)
+    placed = place_part(f['sections'][b'MACH'], at, end, exports, [], 1, numbers)
+    if placed['entries'][0] + MACHINE_RECORD_BYTES > placed['at'] + len(placed['image']):
+        raise Refused(13)
+    return dict(placed, name=f['name'])
 
 
 def place_gui(data, at, end, exports, line_id):
@@ -209,7 +221,7 @@ def part_head(part, entries_needed):
     fixups_at = imports_at + 4 * import_count
     if not power_of_two(align, LINE, MAX_ALIGN) or entry_table < PART.size or entry_table % 4 or entry_table > 256 or \
             not entries_needed <= entry_count <= 8 or not image_bytes or image_bytes >= 1 << 24 or bss >= 1 << 28 or \
-            fixup_count > MAX_FIXUPS or import_count > 64 or fixup_bytes < FIXUP.size or fixup_bytes % 4 or \
+            fixup_count > MAX_FIXUPS or import_count > MAX_IMPORTS or fixup_bytes < FIXUP.size or fixup_bytes % 4 or \
             fixup_bytes > 64 or fixups_at + fixup_bytes * fixup_count != len(part):
         raise Refused(13)
     entries = struct.unpack_from(f'<{entry_count}I', part, entry_table)
@@ -218,7 +230,7 @@ def part_head(part, entries_needed):
     return head, entries, images_at, imports_at, fixups_at
 
 
-def place_part(part, at, limit, exports, blocks, entries_needed):
+def place_part(part, at, limit, exports, blocks, entries_needed, numbers=()):
     """A part (AUDP or GUIP) at the first address from `at` aligned as it asks, its request
     blocks [(purpose, bytes, alignment)] after it, all below `limit`; fix-ups applied.
     Returns at, image, bss, blocks [(address, bytes, purpose)], entries (addresses), end.
@@ -255,6 +267,8 @@ def place_part(part, at, limit, exports, blocks, entries_needed):
             value = exports[imports[index]] + addend
         elif base == BASE_REQUEST and index < len(placed) and addend <= placed[index][1]:
             value = placed[index][0] + addend
+        elif base == BASE_NUMBER and index < len(numbers):
+            value = numbers[index] + addend
         else:
             raise Refused(14)
         value &= 0xffffffff

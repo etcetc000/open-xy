@@ -10,7 +10,6 @@
 #include "../synth/SynthControls.hpp"
 #include "LoadBytes.hpp"
 #include "LoadDescriptor.hpp"
-#include "LoadFile.hpp"
 #include "LoadHeap.hpp"
 #include "LoadLog.hpp"
 #include "LoadMessages.hpp"
@@ -18,6 +17,7 @@
 #include "LoadPlan.hpp"
 #include "LoadRows.hpp"
 #include "LoadSlots.hpp"
+#include "LoadStandIns.hpp"
 #include "LoadStock.hpp"
 
 namespace {
@@ -199,10 +199,12 @@ u32 slot_block_bytes;
 /// Take the slot block and point every table into it.
 /// @param count The slots.
 /// @param left Room for the enabled mods left out.
+/// @param machines The slots that aren't plain synths.
 /// @return False when the heap refuses it.
-bool slotsTake(u32 count, u32 left)
+bool slotsTake(u32 count, u32 left, u32 machines)
 {
     const u32 rows = count ? tableRows(count) : 0;
+    sdk_machine_tables(); // startup's, whose rows are counted here
     u32 at = 0;
     for (u32 pass = 0; pass < 2; ++pass) {
         if (pass) {
@@ -227,6 +229,7 @@ bool slotsTake(u32 count, u32 left)
         loaded_controls = carve<LoadedControl>(at, count);
         u8* const tables =
             carve<u8>(at, static_cast<Address>(rows) * kRowBytes + sizeof(CompanionMachine));
+        u8* const moreTables = carve<u8>(at, machineTableBytes(machines));
         if (!audio_role) {
             shift_rows = carve<SynthShift>(at, count);
             shift_titles = carve<char[8][16]>(at, count);
@@ -240,8 +243,11 @@ bool slotsTake(u32 count, u32 left)
         }
         if (!pass) {
             at -= first;
-        } else if (rows) {
-            tablesStart(tables, rows);
+        } else {
+            if (rows) {
+                tablesStart(tables, rows);
+            }
+            machineTablesStart(moreTables, machines);
         }
     }
     emit(
@@ -722,179 +728,5 @@ char* constructPage(char* state, u32 page)
     Page* o = reinterpret_cast<Page*>(state);
     const u32 k = static_cast<u32>(o - pages);
     return reinterpret_cast<char*>(opxy::screen::construct(o, page, 256, assetOf(k), vtableOf(k)));
-}
-
-// One slot on the GUI role: read and check its file, keep its descriptor, place its GUI
-// part when it can be drawn, register its page and then its record (as a built-in synth's
-// screen comes first), then its rows.
-/// What preparing the slots took on the GUI role, in voice ticks, for the log.
-u32 gui_ticks;
-/// One slot on the GUI role: read and check its file, keep its descriptor, place its GUI
-/// part when it can be drawn, register its page and then its record (as a built-in synth's
-/// screen comes first), then its rows.
-/// @param k The slot.
-void guiSlot(u32 k)
-{
-    Slot& s = slots[k];
-    Path path;
-    modulePath(s.id, path);
-    const u32 started = sdk_voice_ticks();
-    Placed o = {};
-    u32 reason = s.off; // not enabled, skipped or no modules: never read
-    stagesStart();
-    prefix_bytes = 0;
-    if (s.off) {
-    } else if (File* file = fileOpen(path, "rb")) {
-        reason = place(s, file, o);
-        fileClose(file);
-    } else {
-        reason = 1; // no file
-    }
-    const u32 ticks = sdk_voice_ticks() - started;
-    gui_ticks += ticks;
-    if (!reason) {
-        for (u32 i = 0; i < 16; ++i) {
-            s.name[i] = o.name[i];
-        }
-        descs[k] = atAddress(o.at);
-        desc_bytes[k] = o.end - o.at;
-        s.audio = o.audio; // placed only preloading, for the benchmark
-        if (!o.display) {  // the part page once both roles agree (followAudio); the generic page
-                           // until then
-            Display& v = displays[k];
-            kept[k] = o.record;
-            v.record = nullptr;
-            v.reset = reinterpret_cast<DisplayReset>(static_cast<Address>(o.gui.entries[0]));
-            v.render = reinterpret_cast<DisplayRender>(static_cast<Address>(o.gui.entries[1]));
-            v.state = atAddress(o.state);
-            displayLayout(v, *o.record, o.renderer);
-        }
-    }
-    s.record.factory = reinterpret_cast<const char*>(
-        kFactories[k]); // called here only by the benchmark (preloading)
-    s.record.parameter_name = reinterpret_cast<const char*>(kNames[k]);
-    s.record.name = s.name;
-    s.record.id = reinterpret_cast<const char*>(static_cast<Address>(s.engine));
-    s.record.page = reinterpret_cast<const char*>(static_cast<Address>(s.page));
-    s.record.flag = reason ? 0 : o.flag;
-    screens[k] = {reinterpret_cast<char*>(&pages[k]), sizeof(Page),
-                  static_cast<const char*>(vtableOf(k)), assetOf(k), &constructPage};
-    const int page = sdk_register_screen(&s.record, &screens[k]);
-    const int result = page == 1 ? sdk_register_engine(&s.record) : -6;
-    s.registered = static_cast<u32>(result);
-    if (!reason && result < 1) {
-        reason = 18;
-    }
-    s.reason = reason;
-    for (u32 i = 0; i < sizeof s.need; ++i) {
-        s.need[i] = o.need[i];
-    }
-    addRows(k, o, result >= 1);
-    u32 at = put(put(put(put(0, "gui slot ", k), " "), s.id), " engine=", s.engine);
-    at = put(put(at, " page=", s.page), " ms=", ticks * 328 / 1000);
-    at = reason ? put(put(at, " failed reason=", reason), " shows=")
-                : put(put(at, " name="), s.name);
-    if (reason) {
-        at = put(put(put(at, s.id), ": "), kMessages[reason & 31]);
-    }
-    if (reason == kOverBudget) {
-        at = put(put(at, " heap="), kHeapNames[budget_over]);
-    } else {
-        at = put(putStages(at, prefix_bytes), " parameters=", o.parameters);
-    }
-    if (kept[k]) {
-        at = put(hex(put(at, " display=part reason=ok"), " at=", o.gui.at), " heap=", s.heap);
-        at = put(put(put(at, " part=", o.gui.end - o.gui.at), " imports=", o.gui.imports),
-                 " veneers=", o.gui.veneers);
-    } else {
-        at = put(put(at, " display=generic reason="),
-                 kDisplayReasons[(reason ? 18 : o.display) & 31]);
-    }
-    if (kPreload && !reason) {
-        at = put(hex(at, " audio-at=", o.audio.at), " audio-bytes=", o.audio.end - o.audio.at);
-    }
-    emit(put(put(at, " screen=", static_cast<u32>(page)),
-             result < 0 ? " registered=-" : " registered=",
-             result < 0 ? static_cast<u32>(-result) : result));
-}
-/// Again at a later screen initializer (stock clears and refills its records): the same
-/// page and record, from what the first one read.
-/// @param k The slot.
-void guiReregister(u32 k)
-{
-    Slot& s = slots[k];
-    if (sdk_register_screen(&s.record, &screens[k]) == 1) {
-        sdk_register_engine(&s.record);
-    }
-}
-/// The first screen initializer has run, so a later one only registers again.
-bool gui_loaded;
-/// The GUI processor's start: reads the plan, registers every slot and sends the results to the
-/// audio processor. Called by each screen initializer.
-void guiLoadAll()
-{
-    if (gui_loaded) {
-        for (u32 k = 0; k < slot_count; ++k) {
-            guiReregister(k);
-        }
-        return;
-    }
-    gui_loaded = true;
-    logRoom();
-    startLog();
-    makeFolder(kLogs);
-    crashRegister();
-    if (readContract()) {
-        u32 artwork = 0;
-        for (u32 k = 0; k < slot_count; ++k) {
-            guiSlot(k);
-            artwork += slots[k].reason ? kGenericArtwork : slots[k].artwork;
-        }
-        heapHold(artwork); // what stock keeps of every slot's page once parsed, in this heap
-        emit(put(put(put(0, "gui heap prepared=", heapUsed()), " ms="), gui_ticks * 328 / 1000));
-    }
-    sendResults(); // with no plan too: then the audio role keeps nothing
-}
-
-// The audio role's answer (or, without one, kGuiWait after the results), at the start of a
-// GUI frame, before any page draws: each slot it says is active is activated here: its part
-// page, if it has one, replaces the generic page; every other slot gives back its blocks
-// (nothing calls its part, and its descriptor is no longer read) and its page says why. A
-// page already built is rebuilt where it is, so stock's page slot keeps pointing at it:
-// destroyed (stock frees its artwork), constructed with ID 0 (with an ID, stock's
-// constructor asserts on the occupied slot) and given its page back, its identity
-// (screens[k]) following; then its artwork loaded and bound as a standalone panel's is
-// (MasterProcessorPanel.hpp).
-/// The slot whose page's artwork is being loaded, or ~0u.
-u32 art_slot = ~0u; // the slot whose part page's artwork stock is loading (sdkLoaderSvg)
-/// Builds a slot's page object anew where it is, with its part's page or the generic one.
-/// @param k The slot.
-void showPart(u32 k)
-{
-    displays[k].record = kept[k];
-    screens[k].vtable = static_cast<const char*>(vtableOf(k));
-    screens[k].asset = assetOf(k);
-    Page* o = &pages[k];
-    if (!o->base.vtable) {
-        return;
-    }
-    opxy::screen::base_destroy(&o->base);
-    u32* words = reinterpret_cast<u32*>(o);
-    for (u32 i = 0; i < sizeof(Page) / 4; ++i) {
-        words[i] = 0;
-    }
-    opxy::screen::base_construct(&o->base, 0, assetOf(k));
-    o->base.vtable = vtableOf(k);
-    o->base.page = slots[k].page;
-    art_slot = k; // its artwork from its .xymod (sdkLoaderSvg)
-    stock<void(opxy::screen::Base*)>(OPXY_STOCK(8d520ce0))(&o->base); // load the artwork
-    art_slot = ~0u;
-    if (!o->base.svg) {
-        return;
-    }
-    // Each text's letter spacing by its size, which stock sets (8d520d34) after loading a screen's
-    // artwork.
-    stock<void(const void*)>(OPXY_STOCK(8d521028))(o->base.svg);
-    PartPage::init(o);
 }
 } // namespace

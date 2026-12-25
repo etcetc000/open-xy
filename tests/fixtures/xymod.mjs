@@ -86,10 +86,10 @@ function encodeDesc({display = null, control = null} = {}) {
 
 // Build a synthetic format-4 .xymod matching tooling/loadable/container.py:pack for host/JS tests.
 export async function makeXymod({
-  id, name = id, iface = '0.3', format = 4, needs = ['service.audio_tick', 'service.loadable'],
+  id, name = id, iface = '0.4', format = 4, needs = ['service.audio_tick', 'service.loadable'],
   display = {stem: id, asset: `${id}.svg`}, control = null, content = null,
   manifestOverrides = {}, defaultParams = [1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000],
-  corruptSums = false,
+  corruptSums = false, kindCode = 0,
 } = {}) {
   const contMap = content ?? (control?.auxMask ? {
     [`display/${display.asset}`]: utf8.encode(`<svg id="${id}"/>\n`),
@@ -150,6 +150,7 @@ export async function makeXymod({
   v.setUint16(18, 0, true);
   v.setUint32(20, manifestAt, true);
   v.setUint32(24, manifestBytes.length, true);
+  v.setUint32(28, kindCode, true);
   placed.forEach((s, i) => {
     const row = headerSize + i * 16;
     for (let j = 0; j < 4; j++) out[row + j] = s.tag.charCodeAt(j);

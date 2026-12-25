@@ -11,7 +11,7 @@ export const selectArtwork = Graphics.selectArtwork;
 // The init preset's authored settings, shared with tooling.adapters.default_preset
 // (write_builder inlines this same file's content for the offline export).
 import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };
-export const PROFILE_SHA256 = 'e68da1719737ba745ad6683925f210fedd37161b47a36c7cf3c6a5cc7c9c4e75';
+export const PROFILE_SHA256 = 'ff71e581c1bc035b5efaf8a871ac232a44d39f9d05cb4857db7fa9de08f7921a';
 export const FULL_MEMORY_MAP_SHA256 = 'b22be6b02a05ea1a94048205ea66ed44af05f503f9b22505628e83e89319ae44';
 export function requireThat(ok, message) { if (!ok) throw new Error(message); }
 const check = requireThat;
@@ -1125,7 +1125,7 @@ export const fullMemoryKit = kit => {
   const place = fullMemoryPlace(profile);
   const definitions = Object.fromEntries(Object.entries(kit.definitions ?? {}).map(([k, v]) => [k, place(v)]));
   const moved = new Map((kit.layoutObjects?.expanded ?? []).map(o => [o.name, o]));
-  // The loaded synths' budget on each processor is this layout's (LoadSlots.hpp heapBudget, guiBudget).
+  // The loaded machines' budget on each processor is this layout's (LoadSlots.hpp heapBudget, guiBudget).
   const loader = kit.loader && {...kit.loader, heapBudget: kit.loader.fullBudget, guiBudget: kit.loader.fullBudget};
   return {...kit, profile, definitions, experimental: true, fullMemoryMode: true, ...(loader ? {loader} : {}),
     objects: kit.objects.map(o => moved.get(o.name) ?? o), moduleVoices: new Set([...moved.values()].map(o => o.owner))};
@@ -1454,7 +1454,7 @@ export async function openKit(kit) {
     for (const pkg of index.packages) {
       check(pkg && typeof pkg === 'object' && typeof pkg.id === 'string' && /^[a-z][a-z0-9_]{0,14}$/.test(pkg.id) &&
         !packageIds.has(pkg.id) && !ids.has(pkg.id) &&
-        pkg.kind === 'synth' && pkg.file === pkg.id + '.xymod' &&
+        LOADABLE_KINDS.includes(pkg.kind) && pkg.file === pkg.id + '.xymod' &&
         Number.isInteger(pkg.bytes) && pkg.bytes > 0 &&
         typeof pkg.sha256 === 'string' && /^[0-9a-f]{64}$/.test(pkg.sha256) &&
         typeof pkg.crc32 === 'string' && /^[0-9a-f]{8}$/.test(pkg.crc32) &&
@@ -1660,11 +1660,12 @@ export function recordsObject(machines, {allowEmpty = false} = {}) {
   return bytes;
 }
 
-// Occupied engine/page bitmasks (8 u32 words each) for the startup loader: contract pools' reserved
+// Each pool's occupied numbers as bitmasks (8 u32 words each) for the startup loader: contract pools' reserved
 // numbers, fixed reservations, site reservations, and linked built-in machines (tooling/loadable/loader_source.py base_numbers).
+const LOADER_POOLS = ['engine', 'effect', 'player', 'page'];
 function loaderTakenBitmasks(kit, builtInMachines, numbers) {
   const rules = kit.profile.identities;
-  const engines = new Set(rules.effects), pages = new Set([rules.pages - 1]);
+  const taken = {engine: new Set(rules.effects), effect: new Set(), player: new Set(), page: new Set([rules.pages - 1])};
   const identities = [
     ...Object.values(kit.fixed ?? {}),
     ...(kit.reserved ?? []).map(r => r.numbers),
@@ -1673,8 +1674,8 @@ function loaderTakenBitmasks(kit, builtInMachines, numbers) {
   for (const identity of identities) {
     for (const entry of occupied(rules, identity)) {
       const [slot, n] = entry.split(' ');
-      if (slot === 'engine') engines.add(Number(n));
-      else if (slot === 'page') pages.add(Number(n));
+      taken[slot].add(Number(n));
+      if (slot === 'engine') taken.effect.add(Number(n));  // stock reads an effect's number as its engine
     }
   }
   const bits = set => Array.from({length: 8}, (_, w) => {
@@ -1682,17 +1683,17 @@ function loaderTakenBitmasks(kit, builtInMachines, numbers) {
     for (const n of set) if (Math.floor(n / 32) === w) word = (word | (1 << (n % 32))) >>> 0;
     return word;
   });
-  return {takenEngines: bits(engines), takenPages: bits(pages)};
+  return Object.fromEntries(LOADER_POOLS.map(pool => [pool, bits(taken[pool])]));
 }
 
 // Base-specific startup loader records object, byte for byte as the pinned assembler writes
-// tooling/loadable/loader_source.py records_assembly (L2 flag, occupied engine/page bitmasks, the built-in machines'
+// tooling/loadable/loader_source.py records_assembly (L2 flag, each pool's occupied numbers, the built-in machines'
 // searched-table rows and their bytes, export bindings, and offered capability strings).
 export function loaderRecordsObject(kit, builtInMachines, numbers, services, selectedExtensions = []) {
   const loader = kit.loader;
   check(loader && typeof loader === 'object', 'Missing startup loader metadata');
   const l2 = services.has('l2_loader') ? 1 : 0;
-  const {takenEngines, takenPages} = loaderTakenBitmasks(kit, builtInMachines, numbers);
+  const taken = loaderTakenBitmasks(kit, builtInMachines, numbers);
   const rows = builtInMachines.length + 1;  // the runtime adds a row per slot on its heap
   const space = rows * loader.rowBytes + loader.companionBytes;
   const builtInGuiBytes = builtInMachines.reduce((n, m) => n + (m.guiPageBytes ?? 0), 0) +
@@ -1702,14 +1703,14 @@ export function loaderRecordsObject(kit, builtInMachines, numbers, services, sel
   for (const sym of exportSymbols) if (!uniqueExports.includes(sym)) uniqueExports.push(sym);
   const capabilities = [...loader.capabilities, ...[...services].sort().map(s => 'service.' + s)];
   const encodedCaps = capabilities.map(c => utf8.encode(c + '\0'));
-  const exportsAt = 0x54, capsAt = exportsAt + 4 * exportSymbols.length;
+  const exportsAt = 0x94, capsAt = exportsAt + 4 * exportSymbols.length;
   const capStringsAt = capsAt + 4 * capabilities.length;
   const capOffsets = [];
   let cursor = capStringsAt;
   for (const buf of encodedCaps) { capOffsets.push(cursor); cursor += buf.length; }
   const rodata = align(cursor, 4);
   const names = [
-    'sdk_loader_l2', 'sdk_loader_taken_engines', 'sdk_loader_taken_pages',
+    'sdk_loader_l2', 'sdk_loader_taken',
     'sdk_loader_table_rows', 'sdk_loader_table_space_bytes', 'sdk_loader_capability_count',
     'sdk_loader_built_in_gui_bytes',
     'sdk_loader_exports', ...uniqueExports, 'sdk_loader_capabilities',
@@ -1726,12 +1727,11 @@ export function loaderRecordsObject(kit, builtInMachines, numbers, services, sel
   w16(16, 1); w16(18, 106); w32(20, 1); w32(32, headers); w16(40, 52); w16(46, 40); w16(48, 9); w16(50, 8);
   // .rodata payload
   w32(52 + 0x00, l2);
-  takenEngines.forEach((word, i) => w32(52 + 0x04 + 4 * i, word));
-  takenPages.forEach((word, i) => w32(52 + 0x24 + 4 * i, word));
-  w32(52 + 0x44, rows);
-  w32(52 + 0x48, space);
-  w32(52 + 0x4c, capabilities.length);
-  w32(52 + 0x50, builtInGuiBytes);
+  LOADER_POOLS.flatMap(pool => taken[pool]).forEach((word, i) => w32(52 + 0x04 + 4 * i, word));
+  w32(52 + 0x84, rows);
+  w32(52 + 0x88, space);
+  w32(52 + 0x8c, capabilities.length);
+  w32(52 + 0x90, builtInGuiBytes);
   capOffsets.forEach((off, i) => w32(52 + capsAt + 4 * i, off));
   encodedCaps.forEach((buf, i) => bytes.set(buf, 52 + capOffsets[i]));
   // .symtab
@@ -1739,7 +1739,7 @@ export function loaderRecordsObject(kit, builtInMachines, numbers, services, sel
     w32(symtab + 16 * i, name); w32(symtab + 16 * i + 4, value); bytes[symtab + 16 * i + 12] = info; w16(symtab + 16 * i + 14, section);
   };
   for (let s = 1; s <= 4; s++) symbol(s, 0, 0, 3, s);
-  const fixedOffsets = [0x00, 0x04, 0x24, 0x44, 0x48, 0x4c, 0x50, exportsAt];
+  const fixedOffsets = [0x00, 0x04, 0x84, 0x88, 0x8c, 0x90, exportsAt];
   fixedOffsets.forEach((off, i) => symbol(5 + i, at[i], off, 0x10, 4));
   const exportSymBase = 5 + fixedOffsets.length;
   uniqueExports.forEach((_sym, i) => symbol(exportSymBase + i, at[fixedOffsets.length + i], 0, 0x10, 0));
@@ -1768,7 +1768,7 @@ export function loaderRecordsObject(kit, builtInMachines, numbers, services, sel
   section(6, [0x01, 2, 0, 0, symtab, 16 * symbols, 7, 5, 4, 16]);
   section(7, [0x09, 3, 0, 0, strtab, strings.length, 0, 0, 1, 0]);
   section(8, [0x11, 3, 0, 0, shstrtab, sectionNames.length, 0, 0, 1, 0]);
-  return {elf: bytes, meta: {l2: Boolean(l2), takenEngines, takenPages, rows, space, builtInGuiBytes, capabilities, exports: exportSymbols}};
+  return {elf: bytes, meta: {l2: Boolean(l2), taken, rows, space, builtInGuiBytes, capabilities, exports: exportSymbols}};
 }
 
 // The data symbols SDK code names stock data through (tooling/native.py data_symbols): every link
@@ -2206,7 +2206,7 @@ export function linkModule(kit, selection, layout = null, extensionIds = [], set
   const control = hasLoader || kit.machines.some(m => selected.has(m.id) &&
     (m.features ?? []).some(f => f === 'trackControl' || f === 'hidePages'));
   const services = activeServices(kit.profile, [...kit.machines.filter(m => selected.has(m.id)),
-    ...(hasLoader ? [{kind: 'loadable'}, {kind: 'trackControl'}, {kind: 'auxTrack'}, {kind: 'controlNotes'}, {kind: 'synthShift'}] : []),
+    ...(hasLoader ? LOADER_BASE_USERS.map(kind => ({kind})) : []),
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.linked !== false) ? [{kind: 'extension'}] : []),
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.motion) ? [{kind: 'motion'}] : []),
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.actions.includes('monitor_input')) ? [{kind: 'inputMonitor'}] : []),
@@ -2347,13 +2347,22 @@ export function packageMachine(pkg) {
   };
 }
 
-// Every selectable machine in a kit: compiled-in machines followed by loadable synth packages.
+// The kinds of machine the loader loads (tooling/loadable/xymod.py KINDS).
+export const LOADABLE_KINDS = ['synth', 'effect'];
+// What every loader base links services for, whichever machines it names (tooling/native/units.py LOADER_BASE_USERS).
+export const LOADER_BASE_USERS = ['loadable', 'trackControl', 'auxTrack', 'controlNotes', 'synthShift',
+  'audioTransport',
+  'drum', 'padMix', 'playedPad', 'kitControls', 'ampEnvelope', 'trackEnvelope', 'kitTonePitch',
+  'sample',
+  'player', 'trackInstrument', 'lifecycle', 'projectState'];
+
+// Every selectable machine in a kit: compiled-in machines followed by loadable packages.
 export function allMachines(kit) {
   if (!kit) return [];
   return [...(kit.machines ?? []), ...(kit.packages?.packages ?? []).map(packageMachine)];
 }
 
-// Split a combined UI selection into compiled-in machine IDs and loadable synth package IDs.
+// Split a combined UI selection into compiled-in machine IDs and loadable package IDs.
 export function partitionSelection(kit, ids = []) {
   const builtInSet = new Set((kit?.machines ?? []).map(m => m.id));
   const loadableSet = new Set((kit?.packages?.packages ?? []).map(p => p.id));
@@ -2379,22 +2388,22 @@ export function unmetLoadableNeeds(kit, linked, pkg) {
   return needs.filter(need => !offered.has(need));
 }
 
-// Synchronous validation of loadable synth catalog metadata, interface version, and base capabilities.
+// Synchronous validation of loadable package catalog metadata, interface version, and base capabilities.
 export function checkLoadableSelection(kit, linked, synthIds = []) {
-  check(Array.isArray(synthIds) && new Set(synthIds).size === synthIds.length, 'Choose each loadable synth once.');
+  check(Array.isArray(synthIds) && new Set(synthIds).size === synthIds.length, 'Choose each loadable machine once.');
   if (!synthIds.length) {
     return {interface: kit.loader?.interface ?? null, format: kit.loader?.format ?? null, packages: []};
   }
   check(kit.loader && linked.services?.has('loadable'), 'This firmware base does not include the startup loader.');
-  check(kit.packages && Array.isArray(kit.packages.packages), 'This kit has no loadable synth package catalog.');
+  check(kit.packages && Array.isArray(kit.packages.packages), 'This kit has no loadable package catalog.');
   const byId = new Map(kit.packages.packages.map(p => [p.id, p]));
   const offered = offeredLoadableCapabilities(kit, linked);
   const ordered = [...synthIds].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   const resolved = [];
   for (const id of ordered) {
     const pkg = byId.get(id);
-    check(pkg !== undefined, `${id}: loadable synth package is missing from this kit.`);
-    check(pkg.kind === 'synth', `${id}: only synth packages are loadable.`);
+    check(pkg !== undefined, `${id}: loadable package is missing from this kit.`);
+    check(LOADABLE_KINDS.includes(pkg.kind), `${id}: the loader does not load ${pkg.kind} machines yet.`);
     check(pkg.format === kit.loader.format, `${id}: package format ${pkg.format} is not supported (expected ${kit.loader.format}).`);
     check(pkg.interface === kit.loader.interface && (!pkg.imports || pkg.imports['open-xy'] === kit.loader.interface),
       `${id}: package interface ${pkg.interface} does not match base interface ${kit.loader.interface}.`);
@@ -2418,7 +2427,7 @@ export const packageGuiBytes = pkg => {
   return (g.code ?? 0) + (g.data ?? 0) + (g.working ?? 0) + (g.page ?? 0);
 };
 
-// Which selected loadable synths the device will load under its heap budgets, as both roles decide at start
+// Which selected loadable machines the device will load under its heap budgets, as both roles decide at start
 // (tooling/loadable/budgets.py budget_plan): in slot order (bytewise ID), until the next would cross the audio or the
 // GUI budget; it and every later one stay off ('heap budget'; `over` names the heap the first one crossed).
 // Beyond the base's slots, the rest stay off too ('no free slot').
@@ -2440,10 +2449,10 @@ export function loadableBudget(kit, packages = [], builtInGui = 0) {
   return {budget, used, guiBudget, gui, over, loaded, off};
 }
 
-// Validate a selection of loadable synth packages against a linked loader base (and optional
+// Validate a selection of loadable packages against a linked loader base (and optional
 // artifact bytes keyed by filename). Rejects missing packages/artifacts, mismatched interface
 // versions (!= kit.loader.interface), wrong format, digest/size/CRC mismatches, corrupt headers
-// or CONT sections, or unmet base service needs before installation. Selected loadable synths
+// or CONT sections, or unmet base service needs before installation. Selected loadable machines
 // never enter linkKit.
 export async function validateLoadableSelection(kit, linked, synthIds = [], artifacts = null) {
   const checked = checkLoadableSelection(kit, linked, synthIds);
@@ -2469,7 +2478,7 @@ export async function validateLoadableSelection(kit, linked, synthIds = [], arti
 }
 
 // Link the base (built-in non-synth machines, optional compiled-in local synths, extensions, and
-// startup loader) and validate the selected loadable synth packages separately so loadable synths
+// startup loader) and validate the selected loadable packages separately so loadable machines
 // contribute zero objects to os.ldr.
 export async function planLoadableBuild(kit, {selection = [], loadable = [], layout = null, extensions = [],
   settings = {}, artifacts = null} = {}) {
@@ -3555,6 +3564,12 @@ export function parseSettings(bytes) {
   return {enabled, options, value, how: 'ok'};
 }
 
+// A mod's numbers in state.json: one from its kind's pool, and a page (tooling/contract.py Numbers). Engines and
+// effects are one space, as stock's are; players' numbers and pages are each their own.
+const heldPool = n => ['engine', 'effect', 'player'].filter(p => Object.hasOwn(n, p)).join();
+const heldNumbers = n => isPlainObject(n) && [n[heldPool(n)], n.page].every(k => Number.isInteger(k) && k >= 1 && k <= 255);
+const heldSlots = n => [`${heldPool(n) === 'player' ? 'player' : 'engine'} ${n[heldPool(n)]}`, `page ${n.page}`];
+
 // open-xy/state.json bytes: the numbers held and packages skipped, as tooling/contract.py state reads them.
 export function parseState(bytes) {
   const no = how => ({numbers: {}, skipped: {}, how});
@@ -3569,41 +3584,42 @@ export function parseState(bytes) {
   if (!isPlainObject(numbers) || !isPlainObject(skipped)) return no('invalid');
   const held = Object.entries(numbers), skips = Object.entries(skipped);
   const valid = held.length <= CONTRACT_MAX_HELD && skips.length <= CONTRACT_MAX_SKIPPED &&
-    held.every(([id, n]) => CONTRACT_ID.test(id) && isPlainObject(n) &&
-      [n.engine, n.page].every(k => Number.isInteger(k) && k >= 1 && k <= 255)) &&
-    ['engine', 'page'].every(slot => new Set(held.map(([, n]) => n[slot])).size === held.length) &&
+    held.every(([id, n]) => CONTRACT_ID.test(id) && heldNumbers(n)) &&
+    new Set(held.flatMap(([, n]) => heldSlots(n))).size === 2 * held.length &&
     skips.every(([id, s]) => CONTRACT_ID.test(id) && isPlainObject(s) && typeof s.crc32 === 'string' &&
       /^[0-9a-f]{8}$/.test(s.crc32) && typeof s.reason === 'string' && /^[a-z0-9-]{1,23}$/.test(s.reason));
   if (!valid) return no('invalid');
   return {numbers, skipped, how: value.schema_version > CONTRACT_VERSION ? 'too-new' : 'ok'};
 }
 
-// state.json bytes with `numbers` {id: {engine, page}} held as well (tooling/contract.py seed), or null when the
+// state.json bytes with `numbers` {id: {engine, page}} (or effect, or player) held as well (tooling/contract.py seed), or null when the
 // device's file stays as it is: unreadable, too new, or with nothing to add. An ID the device holds keeps its
 // numbers, and a number it holds for another ID isn't given.
 export function seedState(existingBytesOrNull, numbers) {
   const {numbers: held, skipped, how} = parseState(existingBytesOrNull);
   if (how === 'invalid' || how === 'too-new') return null;
-  const engines = new Set(Object.values(held).map(n => n.engine)), pages = new Set(Object.values(held).map(n => n.page));
-  const all = {...held};
+  const taken = new Set(Object.values(held).flatMap(heldSlots)), all = {...held};
   let added = 0;
-  for (const [id, {engine, page}] of Object.entries(numbers).sort(([a], [b]) => byAscii(a, b))) {
-    if (Object.hasOwn(held, id) || engines.has(engine) || pages.has(page) || Object.keys(all).length >= CONTRACT_MAX_HELD) continue;
-    all[id] = {engine, page}; engines.add(engine); pages.add(page); added++;
+  for (const [id, given] of Object.entries(numbers).sort(([a], [b]) => byAscii(a, b))) {
+    const slots = heldSlots(given);
+    if (Object.hasOwn(held, id) || slots.some(s => taken.has(s)) || Object.keys(all).length >= CONTRACT_MAX_HELD) continue;
+    all[id] = given; slots.forEach(s => taken.add(s)); added++;
   }
   if (!added) return null;
   const rows = items => items.sort(([a], [b]) => byAscii(a, b)).map(([, text]) => text).join(',\n') + (items.length ? '\n' : '');
   const result = utf8.encode('{"schema": "open-xy.state", "schema_version": 1,\n"numbers": {\n' +
-    rows(Object.entries(all).map(([id, n]) => [id, `  "${id}": {"engine": ${n.engine}, "page": ${n.page}}`])) + '},\n"skipped": {\n' +
+    rows(Object.entries(all).map(([id, n]) => [id, `  "${id}": {"${heldPool(n)}": ${n[heldPool(n)]}, "page": ${n.page}}`])) + '},\n"skipped": {\n' +
     rows(Object.entries(skipped).map(([id, x]) => [id, `  "${id}": {"crc32": "${x.crc32}", "reason": "${x.reason}"}`])) + '}}\n');
   check(parseState(result).how === 'ok', 'The seeded numbers exceed the contract limits');
   return result;
 }
 
-// The numbers this build's layout holds for the packages it installs: their projects open them by these.
-export const packagedNumbers = (numbers, ids) => Object.fromEntries(ids.flatMap(id => {
+// The numbers this build's layout holds for the packages it installs: their projects open them by these. One on a
+// stock page (`rules`: the profile's identities) has no page of its own there, so the device numbers it.
+export const packagedNumbers = (numbers, ids, rules = null) => Object.fromEntries(ids.flatMap(id => {
   const n = Object.hasOwn(numbers ?? {}, id) ? numbers[id] : null;
-  return [n?.engine, n?.page].every(k => Number.isInteger(k) && k >= 1 && k <= 255) ? [[id, {engine: n.engine, page: n.page}]] : [];
+  const stockPage = rules !== null && !Object.hasOwn(n ?? {}, 'player') && (n?.page === rules.effect_page || rules.sample_pages.includes(n?.page));
+  return heldNumbers(n) && !stockPage ? [[id, {[heldPool(n)]: n[heldPool(n)], page: n.page}]] : [];
 }));
 
 // Merge selected synth IDs into open-xy/settings.json bytes (matching tooling/contract.py merge_settings).
@@ -3640,8 +3656,10 @@ const XYMD_MANIFEST_LIMIT = 16384;
 const XYMD_ALIGN = 16;
 const XYMD_MAX_SECTIONS = 32;
 const XYMD_CRITICAL = 1 << 16;
-const XYMD_REQUIRED = ['DESC', 'REQS', 'AUDP'];
-const XYMD_KNOWN_MAJORS = {DESC: 1, REQS: 1, AUDP: 1, GUIP: 1, SUMS: 1, L2PL: 1, CONT: 1, SRCD: 1};
+// Each manifest `kind`'s code in the head's last word (tooling/loadable/xymod.py KINDS).
+const XYMD_KIND_CODES = {synth: 0, effect: 3};
+const xymdRequired = kind => kind === 'synth' ? ['DESC', 'REQS', 'AUDP'] : ['MACH'];
+const XYMD_KNOWN_MAJORS = {DESC: 1, REQS: 1, AUDP: 1, GUIP: 1, MACH: 1, SUMS: 1, L2PL: 1, CONT: 1, SRCD: 1};
 
 function crc32WithZeroWord(bytes, zeroAt) {
   let c = 0xffffffff;
@@ -3704,8 +3722,42 @@ function validContPathFor(id, path, displayAsset) {
   return false;
 }
 
-// Parse and verify a format-4 .xymod package, extracting its manifest, DESC metadata, CONT files,
-// and stock op1_factory.json catalog entry (empty string for aux-track synths).
+// A synth's display artwork names and its track control record, from its DESC section.
+function describedSynth(id, desc) {
+  const dv = view(desc);
+  check(desc.length >= 32, `${id}: truncated DESC section`);
+  const recordFlag = dv.getUint32(0, true), paramCount = dv.getUint32(16, true);
+  const descHead = dv.getUint32(20, true), paramStride = dv.getUint32(24, true), choices = dv.getUint32(28, true);
+  check(recordFlag <= 1 && paramCount <= 8 && descHead >= 32 && descHead % 4 === 0 && descHead <= 256 &&
+    paramStride >= 20 && paramStride % 4 === 0 && paramStride <= 256 && choices <= 4096 &&
+    descHead + paramStride * paramCount + 16 * choices <= desc.length, `${id}: invalid DESC section`);
+  let display = null, control = null;
+  if (descHead >= 40) {
+    const dispAt = dv.getUint32(32, true), dispSize = dv.getUint32(36, true);
+    if (dispSize > 0) {
+      check(dispAt % 4 === 0 && dispAt >= descHead && dispSize >= 96 && dispAt + dispSize <= desc.length,
+        `${id}: invalid DESC display record`);
+      const stem = readCString(desc, dispAt + 32, 32), asset = readCString(desc, dispAt + 64, 32);
+      check(/^[a-z][a-z0-9_]{0,30}$/.test(stem) && asset.length > 0 && asset.length <= 31,
+        `${id}: invalid DESC display names`);
+      display = {stem, asset};
+    }
+  }
+  if (descHead >= 48) {
+    const ctrlAt = dv.getUint32(40, true), ctrlSize = dv.getUint32(44, true);
+    if (ctrlAt > 0 && ctrlSize > 0) {
+      check(ctrlAt % 4 === 0 && ctrlAt >= descHead && ctrlSize >= 52 && ctrlAt + ctrlSize <= desc.length,
+        `${id}: invalid DESC control record`);
+      const defaults = Array.from({length: 8}, (_, i) => dv.getInt32(ctrlAt + 12 + 4 * i, true) >> 16);
+      control = {savedBytes: dv.getUint32(ctrlAt, true), auxMask: dv.getUint32(ctrlAt + 4, true),
+        flags: dv.getUint32(ctrlAt + 8, true), defaults};
+    }
+  }
+  return {display, control};
+}
+
+// Parse and verify a format-4 .xymod package, extracting its manifest, a synth's DESC metadata, CONT files,
+// and a synth's stock op1_factory.json catalog entry (empty string for the others and aux-track synths).
 export async function readXymod(bytes, {expectedId = null, expectedBytes = null, expectedSha256 = null,
   expectedCrc32 = null, expectedInterface = null, offeredCapabilities = null} = {}) {
   check(bytes instanceof Uint8Array && bytes.length >= XYMD_HEADER_BYTES, 'Corrupt .xymod package: truncated header');
@@ -3718,7 +3770,7 @@ export async function readXymod(bytes, {expectedId = null, expectedBytes = null,
   const standard = d.getUint16(4, true), headBytes = d.getUint16(6, true);
   const fileSize = d.getUint32(8, true), crc = d.getUint32(12, true);
   const sectionCount = d.getUint16(16, true), flags = d.getUint16(18, true);
-  const manifestAt = d.getUint32(20, true), manifestBytes = d.getUint32(24, true);
+  const manifestAt = d.getUint32(20, true), manifestBytes = d.getUint32(24, true), kindCode = d.getUint32(28, true);
   check(headBytes === XYMD_HEADER_BYTES, 'Corrupt .xymod package: unexpected header size');
   check(standard === XYMD_STANDARD, `Unsupported .xymod format ${standard} (expected ${XYMD_STANDARD})`);
   check(fileSize === bytes.length, `Corrupt .xymod package: header length mismatch (${fileSize} != ${bytes.length})`);
@@ -3735,7 +3787,8 @@ export async function readXymod(bytes, {expectedId = null, expectedBytes = null,
     'Unsupported .xymod manifest schema or version');
   check(typeof manifest.id === 'string' && CONTRACT_ID.test(manifest.id), 'Invalid .xymod module ID');
   if (expectedId !== null) check(manifest.id === expectedId, `Module ID mismatch (${manifest.id} != ${expectedId})`);
-  check(manifest.kind === 'synth', `${manifest.id}: unsupported module kind ${manifest.kind}`);
+  check(LOADABLE_KINDS.includes(manifest.kind), `${manifest.id}: unsupported module kind ${manifest.kind}`);
+  check(XYMD_KIND_CODES[manifest.kind] === kindCode, `${manifest.id}: the package's head names another kind`);
   check(manifest.device === 'op-xy', `${manifest.id}: module is not for op-xy`);
   check(Array.isArray(manifest.os) && manifest.os.includes('1.2.1'), `${manifest.id}: module is not for OS 1.2.1`);
   check(isPlainObject(manifest.imports) && Object.keys(manifest.imports).length === 1 &&
@@ -3772,7 +3825,7 @@ export async function readXymod(bytes, {expectedId = null, expectedBytes = null,
     }
     sections[tag] = bytes.subarray(offset, offset + length);
   }
-  for (const tag of XYMD_REQUIRED) check(sections[tag] !== undefined, `${manifest.id}: missing required section ${tag}`);
+  for (const tag of xymdRequired(manifest.kind)) check(sections[tag] !== undefined, `${manifest.id}: missing required section ${tag}`);
   if (sections.SUMS !== undefined) {
     const sums = sections.SUMS, sv = view(sums);
     check(sums.length >= 4, `${manifest.id}: truncated SUMS section`);
@@ -3785,36 +3838,8 @@ export async function readXymod(bytes, {expectedId = null, expectedBytes = null,
       if (sections[tag] !== undefined) check(crc32(sections[tag]) === expected, `${manifest.id}: section ${tag} CRC mismatch`);
     }
   }
-  // Inspect DESC for display artwork name and track-control aux flag.
-  const desc = sections.DESC, dv = view(desc);
-  check(desc.length >= 32, `${manifest.id}: truncated DESC section`);
-  const recordFlag = dv.getUint32(0, true), paramCount = dv.getUint32(16, true);
-  const descHead = dv.getUint32(20, true), paramStride = dv.getUint32(24, true), choices = dv.getUint32(28, true);
-  check(recordFlag <= 1 && paramCount <= 8 && descHead >= 32 && descHead % 4 === 0 && descHead <= 256 &&
-    paramStride >= 20 && paramStride % 4 === 0 && paramStride <= 256 && choices <= 4096 &&
-    descHead + paramStride * paramCount + 16 * choices <= desc.length, `${manifest.id}: invalid DESC section`);
-  let display = null, control = null;
-  if (descHead >= 40) {
-    const dispAt = dv.getUint32(32, true), dispSize = dv.getUint32(36, true);
-    if (dispSize > 0) {
-      check(dispAt % 4 === 0 && dispAt >= descHead && dispSize >= 96 && dispAt + dispSize <= desc.length,
-        `${manifest.id}: invalid DESC display record`);
-      const stem = readCString(desc, dispAt + 32, 32), asset = readCString(desc, dispAt + 64, 32);
-      check(/^[a-z][a-z0-9_]{0,30}$/.test(stem) && asset.length > 0 && asset.length <= 31,
-        `${manifest.id}: invalid DESC display names`);
-      display = {stem, asset};
-    }
-  }
-  if (descHead >= 48) {
-    const ctrlAt = dv.getUint32(40, true), ctrlSize = dv.getUint32(44, true);
-    if (ctrlAt > 0 && ctrlSize > 0) {
-      check(ctrlAt % 4 === 0 && ctrlAt >= descHead && ctrlSize >= 52 && ctrlAt + ctrlSize <= desc.length,
-        `${manifest.id}: invalid DESC control record`);
-      const defaults = Array.from({length: 8}, (_, i) => dv.getInt32(ctrlAt + 12 + 4 * i, true) >> 16);
-      control = {savedBytes: dv.getUint32(ctrlAt, true), auxMask: dv.getUint32(ctrlAt + 4, true),
-        flags: dv.getUint32(ctrlAt + 8, true), defaults};
-    }
-  }
+  const {display, control} = manifest.kind === 'synth' ? describedSynth(manifest.id, sections.DESC) :
+    {display: null, control: null};
   const content = sections.CONT ? decodeCont(sections.CONT) : {};
   for (const path of Object.keys(content)) {
     check(validContPathFor(manifest.id, path, display?.asset ?? null), `${manifest.id}: unexpected CONT path ${path}`);
@@ -3832,7 +3857,7 @@ export async function readXymod(bytes, {expectedId = null, expectedBytes = null,
   const isAux = Boolean(control?.auxMask) || (Object.keys(content).some(p => p.startsWith('aux_presets/')) &&
     !content[`presets/${manifest.id}/default.json`]);
   let catalogEntryText = '';
-  if (!isAux) {
+  if (manifest.kind === 'synth' && !isAux) {
     let defaultParams = control?.defaults ?? [16384, 16384, 16384, 16384, 16384, 16384, 16384, 16384];
     const defaultPresetBytes = content[`presets/${manifest.id}/default.json`];
     if (defaultPresetBytes) {
@@ -3859,9 +3884,9 @@ const previousOf = path => path.replace(/\.json$/, '.previous.json');
 
 // Transfer a build onto an open MTP device with base-unchanged detection, per-file readback verification,
 // skip-unchanged optimization, and open-xy/settings.json merged and written strictly last. `packagedIds` are the
-// synths this site packages (mergeSettings) and `numbers` its layout's, seeded into open-xy/state.json.
+// machines this site packages (mergeSettings) and `numbers` its layout's (by `numberRules`), seeded into open-xy/state.json.
 // baseUnchanged says the device's os.ldr is this one, not that the OS it runs is: only the person knows that.
-export async function transferBuild(device, {files, loadableIds = null, packagedIds = [], numbers = {}, hasLoader = false}, {
+export async function transferBuild(device, {files, loadableIds = null, packagedIds = [], numbers = {}, numberRules = null, hasLoader = false}, {
   isCurrent = () => true, onNote = () => {}, onFileStart = () => {}, onProgress = () => {},
 } = {}) {
   const entries = Object.entries(files ?? {}).filter(([path]) => path !== 'open-xy/settings.json');
@@ -3980,7 +4005,7 @@ export async function transferBuild(device, {files, loadableIds = null, packaged
     // The file is whole on the device: its copy goes. One that stays is only read if the file is lost again.
     const settle = async path => { if (isCurrent() && typeof device.remove === 'function') await device.remove(previousOf(path)).catch(() => {}); };
     if (!isCurrent()) return null;
-    const statePath = 'open-xy/state.json', seeds = packagedNumbers(numbers, loadableIds ?? []);
+    const statePath = 'open-xy/state.json', seeds = packagedNumbers(numbers, loadableIds ?? [], numberRules);
     const state = await current(statePath, parseState);
     // A damaged state set aside holds off new numbers, and its copy, until it is repaired (docs/loadable-standard.md).
     const waiting = state.stored === null && await readContract('open-xy/state.damaged.json') !== null;

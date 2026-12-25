@@ -30,6 +30,7 @@ u32 sdk_project_locks_held_set(u32, u32, u32, u32, i32) __asm__("sdk_project_loc
 void sdk_project_locks_frame() __asm__("sdk_project_locks_frame");
 u32 sdk_sample_screen(u32) __asm__("sdk_sample_screen");
 int sdk_engine_installed(const void*) __asm__("sdk_engine_installed");
+int sdk_engine_waiting(u32) __asm__("sdk_engine_waiting");
 int sdk_stock_engine_known(const void*) __asm__("sdk_stock_engine_known");
 @DECLARATIONS@
 }
@@ -134,4 +135,11 @@ int sdk_engine_installed(const void* name) {
     for (u32 i = 0; i < sdk_machine_record_count; ++i)
         if (is_engine(record(i)) && record(i).name_matches(name)) return 1;
 @LOADER_INSTALLED@    return 0;
+}
+
+// 1 when engine is a loadable machine's that is not active: missing, off, refused or not
+// loaded yet. The project keeps its steps' locks (DrumLocks.cpp pattern_client).
+int sdk_engine_waiting(u32 engine) {
+    static_cast<void>(engine);
+@LOADER_WAITING@    return 0;
 }

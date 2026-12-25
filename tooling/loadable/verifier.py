@@ -3,12 +3,14 @@ import json
 from pathlib import Path
 
 from ..formats import require, sha
-from .budgets import counted_bytes, counted_gui_bytes
+from .budgets import ARTWORK_ROOM, artwork_bytes, counted_bytes, counted_gui_bytes
 from .container import decode_cont, decode_l2pl, unpack
 from .descriptors import display_of
 from .part_link import SYNTHETIC_LINK_ADDRESS, synthetic_exports
-from .reference_loader import checked, place, place_gui
-from .xymod import ABI_MAJOR, ABI_MINOR, DEVICE, DISPLAY_REASONS, HAS_GUI_PART, HEADER, IMPORT, OS, STANDARD
+from .reference_loader import checked, place, place_gui, place_machine
+from .xymod import (
+    ABI_MAJOR, ABI_MINOR, DEVICE, DISPLAY_REASONS, HAS_GUI_PART, HEADER, IMPORT, OS, STANDARD, SYNTHETIC_NUMBERS
+)
 
 INDEX_SCHEMA = 'open-xy.catalog-packages'
 
@@ -26,18 +28,29 @@ def verify_package(data, line_id, *, exports=None, address=None):
     interface = f'{ABI_MAJOR}.{ABI_MINOR}'
     require(unpacked['manifest'].get('imports') == {IMPORT: interface},
             f'{line_id}: expected interface {interface}')
-    placed = place(data, address, end, exports, line_id)
-    drawn = place_gui(data, address, end, exports, line_id)
+    synth = unpacked['manifest']['kind'] == 'synth'
+    placed = place(data, address, end, exports, line_id) if synth else \
+        place_machine(data, address, end, exports, line_id, SYNTHETIC_NUMBERS)
+    drawn = place_gui(data, address, end, exports, line_id) if synth else None
     sections = {tag: body for tag, body, _word in unpacked['sections']}
     if flags & HAS_GUI_PART or b'GUIP' in sections:
         require(drawn['display'] == 'part' and drawn['why'] == 0,
                 f'{line_id}: GUI part did not place ({DISPLAY_REASONS.get(drawn["why"], drawn["why"])})')
-    display, _why = display_of(checked_info['desc'])
+    display, _why = display_of(checked_info['desc']) if synth else (None, None)
     cont = decode_cont(sections[b'CONT']) if b'CONT' in sections else {}
     if display is not None:
         asset = f"display/{display['asset']}"
         require(asset in cont and len(cont[asset]) > 0,
                 f'{line_id}: CONT is missing DESC artwork asset {asset}')
+    for path, body in cont.items():
+        require(not path.startswith('display/') or artwork_bytes(body) <= ARTWORK_ROOM,
+                f'{line_id}: {path} would take more than the {ARTWORK_ROOM >> 10} KiB a page has on the device')
+    if not synth:
+        require(any(path.startswith('display/') for path in cont) == bool(unpacked['manifest'].get('own_page')),
+                f'{line_id}: a machine has artwork exactly when it has a page of its own')
+        defaults = unpacked['manifest'].get('default_params')
+        require(defaults is None or isinstance(defaults, list) and len(defaults) == 8 and
+                all(type(v) is int and 0 <= v <= 32767 for v in defaults), f'{line_id}: invalid default_params')
     # The runtime lists a preset in presets/<id>/ as the mod's without reading it (LoadOverlay.hpp
     # sdk_loader_preset_type), and names its engine entry from default.json: each is a JSON object whose
     # "type" is the manifest's name. Only presets/<id>/ and aux_presets/ hold presets.

@@ -17,9 +17,9 @@ namespace {
 // required: one this runtime does not read, or knows only at a lower major, refuses the file; any
 // other is skipped. The package formats it loads: kStandardMin..kStandardMax.
 /// The section tags this runtime reads, in the order of the kDesc.. indexes below.
-const char* const kTags[] = {"DESC", "REQS", "AUDP", "GUIP", "L2PL", "CONT"};
+const char* const kTags[] = {"DESC", "REQS", "AUDP", "GUIP", "L2PL", "CONT", "MACH"};
 /// For each tag, the highest major version this runtime knows (bits 8-15 of a section's word).
-const u32 kTagMajors[] = {1, 1, 1, 1, 1, 1};
+const u32 kTagMajors[] = {1, 1, 1, 1, 1, 1, 1};
 /// @var kTagCount
 /// How many tags there are.
 /// @var kDesc
@@ -34,7 +34,10 @@ const u32 kTagMajors[] = {1, 1, 1, 1, 1, 1};
 /// The index of the on-chip loader's blob.
 /// @var kCont
 /// The index of the packaged content.
-const u32 kTagCount = 6, kDesc = 0, kReqs = 1, kAudp = 2, kGuip = 3, kL2pl = 4, kCont = 5;
+/// @var kMach
+/// The index of a whole machine.
+const u32 kTagCount = 7, kDesc = 0, kReqs = 1, kAudp = 2, kGuip = 3, kL2pl = 4, kCont = 5,
+          kMach = 6;
 /// @var kStandardMin
 /// The oldest package format this runtime loads.
 /// @var kStandardMax
@@ -42,15 +45,13 @@ const u32 kTagCount = 6, kDesc = 0, kReqs = 1, kAudp = 2, kGuip = 3, kL2pl = 4, 
 /// @var kCritical
 /// The bit of a section's word that marks the section required.
 const u32 kStandardMin = 4, kStandardMax = 4, kCritical = 1u << 16;
-/// @var kHead
-/// Bytes of a package's head.
 /// @var kManifestLimit
 /// The manifest's most bytes.
 /// @var kMaxSections
 /// The most sections in a file.
 /// @var kAlign
 /// The alignment of the manifest and of each section in the file, in bytes.
-const u32 kHead = 32, kManifestLimit = 16384, kMaxSections = 32, kAlign = 16;
+const u32 kManifestLimit = 16384, kMaxSections = 32, kAlign = 16;
 /// @var kOs
 /// The stock OS version a file must be made for.
 /// @var kImport
@@ -199,8 +200,8 @@ u32 partHead(const unsigned char* part, u32 partBytes, u32 entriesNeeded, PartHe
                  0};
     if (!powerOfTwo(h.align, kLine, 4096) || h.entryTable < 32 || h.entryTable % 4 ||
         h.entryTable > 256 || h.entries < entriesNeeded || h.entries > 8 || !h.image ||
-        h.image >= 1u << 24 || h.bss >= 1u << 28 || h.fixups > kMaxFixups || h.imports > 64 ||
-        h.fixupBytes < 12 || h.fixupBytes % 4 || h.fixupBytes > 64) {
+        h.image >= 1u << 24 || h.bss >= 1u << 28 || h.fixups > kMaxFixups ||
+        h.imports > kMaxImports || h.fixupBytes < 12 || h.fixupBytes % 4 || h.fixupBytes > 64) {
         return 13;
     }
     h.imagesAt = h.entryTable + 4 * h.entries;
@@ -231,9 +232,17 @@ bool needsVeneer(const unsigned char* x)
 {
     return x[4] == 4 && x[5] == 1;
 }
-/// One fix-up record applied to a part placed at `start` (its image at `place`, `image`
-/// bytes, then `bss`), with its import table (ordinals, 4 bytes each, already checked) and
-/// its blocks; `veneer`: where the next veneer goes. 0, or the reason (14, 15).
+// One fix-up record applied to a part placed at `start` (its image at `place`, `image`
+// bytes, then `bss`), with its import table (ordinals, 4 bytes each, already checked) and
+// its blocks; `given`: the slot's number and page, which a machine's part is linked without;
+// `veneer`: where the next veneer goes. 0, or the reason (14, 15).
+
+// BEGIN fix
+/// How many values the loader gives a part: the slot's number and its page.
+const u32 kGiven = 2;
+/// Apply one fix-up record to a placed part. Its value is an address in the part, an import, a
+/// block or a given value, plus an addend. It goes in as a 32-bit word, a low half, a high half or
+/// a call's distance.
 /// @param x The fix-up record, at least 12 bytes.
 /// @param place The part's image in memory.
 /// @param start The image's address.
@@ -244,11 +253,12 @@ bool needsVeneer(const unsigned char* x)
 /// @param blockAt The blocks' addresses.
 /// @param blockBytes The blocks' bytes.
 /// @param blocks How many blocks there are.
+/// @param given The slot's number and page.
 /// @param veneer The address for the next veneer, moved on when one is written.
 /// @return 0, 14 for a malformed record, or 15 for a call out of reach.
 u32 fix(const unsigned char* x, unsigned char* place, u32 start, u32 image, u32 bss,
         const unsigned char* importTable, u32 imports, const u32* blockAt, const u32* blockBytes,
-        u32 blocks, u32& veneer)
+        u32 blocks, const u32* given, u32& veneer)
 {
     const u32 offset = get32(x);
     const u32 kind = x[4];
@@ -269,6 +279,8 @@ u32 fix(const unsigned char* x, unsigned char* place, u32 start, u32 image, u32 
             addend;
     } else if (base == 2 && index < blocks && addend <= blockBytes[index]) {
         v = blockAt[index] + addend;
+    } else if (base == 3 && index < kGiven) {
+        v = given[index] + addend;
     } else {
         return 14;
     }
@@ -305,6 +317,8 @@ u32 fix(const unsigned char* x, unsigned char* place, u32 start, u32 image, u32 
     }
     return 0;
 }
+
+// END fix
 
 // One part (AUDP or GUIP) from the file's copy into a heap block of slot s, aligned as it
 // and its blocks ask, its blocks after it; fix-ups applied, caches synced. 0, or the reason
@@ -363,11 +377,12 @@ u32 placePart(const unsigned char* part, u32 partBytes, Slot& s, const u32* bloc
     unsigned char* place = atAddress(start);
     copy(place, part + h.imagesAt, h.image);
     clear(start + h.image, start + next); // bss and blocks start zeroed
+    const u32 given[kGiven] = {s.number, s.page};
     u32 veneer = start + veneers;
     for (u32 k = 0; k < h.fixups; ++k) {
         if (const u32 reason = fix(part + h.fixupsAt + static_cast<Address>(h.fixupBytes * k),
                                    place, start, h.image, h.bss, part + h.importsAt, h.imports,
-                                   o.blockAt, blockBytes, blocks, veneer)) {
+                                   o.blockAt, blockBytes, blocks, given, veneer)) {
             return reason;
         }
     }

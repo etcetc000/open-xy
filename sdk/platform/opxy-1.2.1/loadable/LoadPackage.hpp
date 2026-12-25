@@ -7,6 +7,7 @@
 #include "LoadContent.hpp"
 #include "LoadContract.hpp"
 #include "LoadFile.hpp"
+#include "LoadGui.hpp"
 #include "LoadHeap.hpp"
 #include "LoadLog.hpp"
 #include "LoadPart.hpp"
@@ -116,8 +117,14 @@ void contentScan(u32 k)
             }
         }
     }
+    // Only an engine has presets: any other kind's manifest gives its name and defaults.
+    const bool fromManifest = s.pool != contract::PoolEngines;
+    unsigned char head[kHead];
+    if (fromManifest && fileReadAt(file, 0, head, kHead)) {
+        at = get32(head + 20), bytes = get32(head + 24);
+    }
     unsigned char* const text =
-        bytes && bytes <= kPresetLimit
+        bytes && bytes <= (fromManifest ? kManifestLimit : kPresetLimit)
             ? static_cast<unsigned char*>(
                   heapTake(alignUp(bytes, 4) + contract::kTokens * sizeof(contract::Token)))
             : nullptr;
@@ -126,7 +133,7 @@ void contentScan(u32 k)
         contract::parse(j, text, bytes,
                         reinterpret_cast<contract::Token*>(text + alignUp(bytes, 4))) &&
         j.tokens[0].type == contract::TokenObject) {
-        const u32 t = contract::member(j, 0, "type");
+        const u32 t = contract::member(j, 0, fromManifest ? "name" : "type");
         const contract::Token& name = j.tokens[t];
         bool plain = t && name.type == contract::TokenString && name.end > name.start &&
                      name.end - name.start < 16;
@@ -138,8 +145,10 @@ void contentScan(u32 k)
                 s.name[i] = i < name.end - name.start ? static_cast<char>(text[name.start + i]) : 0;
             }
             s.listed = 1;
-            const u32 engine = contract::member(j, 0, "engine");
-            const u32 params = engine ? contract::member(j, engine, "params") : 0;
+            const u32 engine = fromManifest ? 0 : contract::member(j, 0, "engine");
+            const u32 params = fromManifest ? contract::member(j, 0, "default_params")
+                               : engine     ? contract::member(j, engine, "params")
+                                            : 0;
             u32 v[8];
             u32 n = 0;
             if (params && j.tokens[params].type == contract::TokenArray) {
@@ -167,10 +176,21 @@ void contentScan(u32 k)
 }
 
 // The artwork: stock's SVG reader (8d5f2400, which aborts on a missing file) for every page but
-// the loader's. The generic page's artwork is the base's own copy (xymod.svg); a part page's
-// (showPart sets art_slot) is display/<asset> from its .xymod, checked against the CRC taken when
-// it was placed (a file replaced since shows the generic artwork). Stock parses the text and keeps
-// only the document (8d5f2160, which writes into the text: a temporary copy).
+// the loader's. The generic page's artwork is the base's own copy (xymod.svg); a mod's own page's
+// is display/<asset> from its .xymod, checked against the CRC taken when it was placed. The generic
+// one shows instead when the file was replaced since, or when the page would take more than
+// kArtworkRoom or leave stock's kernel heap less than kKernelReserve. Stock parses the text and
+// keeps only the document (8d5f2160, which writes into the text: a temporary copy).
+/// Stock's word with the bytes left in its kernel heap.
+const u32 kKernelFree = 0x11800044; // stock's kernel heap: the bytes left (8c03d600 takes from it)
+// What a page's texts always leave of it for the OS. Of the 200 KB free after a start, the most a
+// session was seen to use is 1.1 KB (docs/loadable.md), and the most texts a published page has
+// take 6.2 KB.
+/// @var kTextMutex
+/// Bytes of the kernel heap each text of a page takes.
+/// @var kKernelReserve
+/// Bytes a page's texts must leave there: 64 KiB.
+const u32 kTextMutex = 96, kKernelReserve = 64 << 10;
 /// The generic page's artwork, an SVG without a NUL.
 const unsigned char kGenericPage[] = {OPXY_LOAD_GENERIC_PAGE};
 /// Parse a page's artwork with stock's parser, on the GUI processor.
@@ -189,12 +209,17 @@ const void* parseSvg(u32 k)
             fileClose(file);
         }
         const bool good = read && crc32(0, text, s.artBytes) == s.artCrc;
-        emit(put(put(put(put(put(0, "artwork slot ", k), " "), s.id), " bytes=", s.artBytes),
-                 good ? " crc=ok" : " unreadable: generic"));
-        if (good) {
+        u32 texts = 0;
+        const bool fits = good && svgBytes(text, s.artBytes, texts) <= kArtworkRoom &&
+                          texts * kTextMutex + kKernelReserve <= get32(atAddress(kKernelFree));
+        if (fits) {
             n = s.artBytes;
         } else if (text) {
             heapGive(text), text = nullptr;
+        }
+        if (!fits) {
+            emit(put(put(put(put(0, "artwork slot ", k), " "), s.id),
+                     good ? " too large: generic" : " unreadable: generic"));
         }
     }
     if (!n) {
@@ -211,3 +236,33 @@ const void* parseSvg(u32 k)
     return document;
 }
 } // namespace
+
+/// Stock's pass over every page's artwork at a start (8d520d34, its call at 8d520d50): see
+/// showPage.
+// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
+void sdkLoaderPage(opxy::screen::Base* o)
+{
+    for (u32 k = 0; k < slot_count; ++k) {
+        if (pageObject(k) == o) {
+            return;
+        }
+    }
+    stock<void(opxy::screen::Base*)>(OPXY_STOCK(8d520ce0))(o);
+}
+/// The SVG reader's call in svg_loader (8d56d6b6): see parseSvg.
+// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
+const void* sdkLoaderSvg(const char* path)
+{
+    const char* name = path;
+    for (const char* c = path; *c; ++c) {
+        if (*c == '/') {
+            name = c + 1;
+        }
+    }
+    const bool generic = sameText(name, kAsset);
+    if (!loading_page && !generic) {
+        return stock<const void*(const char*)>(OPXY_STOCK(8d5f2400))(path);
+    }
+    const void* const document = parseSvg(generic ? ~0u : art_slot);
+    return document ? document : stock<const void*(const char*)>(OPXY_STOCK(8d5f2400))(path);
+}

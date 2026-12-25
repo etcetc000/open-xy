@@ -1,9 +1,11 @@
 # Machine files (xymod, experimental)
 
-`sdk.py build --loadable <id>` (repeatable) links a synth into a format-4 package
-`<id>.xymod` and writes the [runtime contract](loadable-standard.md) files. A synth with hidden pages, a track stage, its own audio on screen, the device
-identity or a device seed, the boot ROM's floating point or voices in the stock heap is refused (`tooling/loadable/eligible.py` `disqualified`), and can only be built into
-a base; shared state is a request block. Track control and a Shift row
+`sdk.py build --loadable <id>` (repeatable) links a machine into a format-4 package
+`<id>.xymod` and writes the [runtime contract](loadable-standard.md) files. The loader loads the kinds the
+[package header](loadable-standard.md#package-format) names. What follows says synth where every kind does the same;
+[a machine's part](#a-machines-part) and the sections after it say what differs. A synth with hidden pages, a track stage, its own audio on screen, the device
+identity or a device seed, the boot ROM's floating point or voices in the stock heap is refused (`tooling/loadable/eligible.py` `disqualified`), and can only be built
+into a base; shared state is a request block. Track control and a Shift row
 need their base service: the manifest names it in `needs` (`service.<name>`), and a base that
 does not link it refuses the file (21, `needs=`). SDK 1.x and 2.x synths, and SDK 2.x controllers,
 load alike: the callbacks' C signatures are the same, so one base plays both. The loader draws affine
@@ -32,11 +34,11 @@ numbers and projects find it; only how many synths fit differs ([heap budgets](#
 
 ### Standalone catalog packages
 
-`sdk.py catalog package --out <folder>` builds a format-4 `<id>.xymod` (interface 0.3,
-with its display artwork and presets in `CONT`) for every published catalog synth that can be a file, without
-`--stock-os` or a base firmware link. It names each one it skips, with the reason; naming such a synth with `--id`
-is an error, as is any other failure. A kit builds a skipped synth into its base when the synth is in the kit's
-collection. Each synth links against
+`sdk.py catalog package --out <folder>` builds a format-4 `<id>.xymod` (interface 0.4,
+with its display artwork and presets in `CONT`) for every published machine of a kind the loader loads that can be a file,
+without `--stock-os` or a base firmware link. It names each one it skips, with the reason; naming such a machine with
+`--id` is an error, as is any other failure. A kit builds a skipped machine into its base when the machine is in the
+kit's collection. Each links against
 a deterministic table covering every symbol in `sdk/abi/exports.json`, is checked with
 `reference_loader.checked`, `reference_loader.place` and `reference_loader.place_gui`, and is recorded in
 `<folder>/index.json` (`open-xy.catalog-packages`, schema version 1) with its catalog
@@ -106,8 +108,8 @@ run at boot before the screen initializer registers anything, so an answer that 
 registration would hide every loaded machine's factory presets, and with them its folder
 in the instrument browser (device test 8). The GUI log records when the scan first asks
 (`preset-check slots= registered=`), each slot's catalog decision with its parts
-(`catalog ... record= page= svg= admitted|refused`) and, at the first frame, which records
-are ours, pages ready and artwork loaded (`first frame record= page= svg=`, bit per slot). A failed file registers the same
+(`catalog ... record= page= admitted|refused`) and, at the first frame, which records
+are ours and pages ready (`first frame record= page=`, bit per slot). A failed file registers the same
 way with the ID as name and no parameters. Each `gui slot` line ends with the page the slot
 got: `display=part reason=ok at=<part> gui-bytes=<part, state, renderer, frame> part=<image
 and bss> imports=<n>`, or `display=generic reason=<why>` (`DISPLAY_REASONS`: `no-part` no
@@ -142,7 +144,7 @@ role) and its page, is admitted to the menu when the menu file names it, and its
 status line says `<id>: <message>`, from the GUI role's own reason or, when only the
 audio role failed, the reason in the audio role's answer: 1 `not installed`;
 2-4 and 12-16 `damaged file`; 5, 6 `for another Open-XY`; 7, 20, 21 `needs a newer
-Open-XY`; 8 `not for the OP-XY`; 9 `for another OS`; 10 `not a synth`; 11 `wrong file
+Open-XY`; 8 `not for the OP-XY`; 9 `for another OS`; 10 `kind not supported`; 11 `wrong file
 name`; 17 `does not fit in memory`; 18 `engine number taken`; 19 `too many machines`;
 22 `turned off`; 23 `processors disagree`; 28 `over the memory budget` (`tooling/loadable/xymod.py` `MESSAGES`).
 
@@ -178,7 +180,7 @@ stock fails later, when it allocates. Each role therefore counts every file it p
 
 | Memory | Audio processor | GUI processor |
 | --- | --- | --- |
-| Standard | 5.5 MiB (`budgets.HEAP_BUDGET`) | 5.5 MiB (`budgets.GUI_BUDGET`) |
+| Standard | 5.5 MiB (`budgets.HEAP_BUDGET`) | 5.125 MiB (`budgets.GUI_BUDGET`) |
 | Full | 16 MiB (`budgets.FULL_BUDGET`) | 16 MiB |
 
 Development builds replace them all with `--loadable-heap-budget`. The audio processor's counts
@@ -188,20 +190,15 @@ The GUI processor's budget is less the estimated GUI heap of the base's own comp
 SVGs (`sdk_loader_built_in_gui_bytes`, computed with the same `budgets.artwork_bytes` formula so a base
 carrying built-in drums, effects, players, or sample engines keeps the same safety buffer), counted from
 the same file at the same time: it counts the page (`memory.gui` code, data, working and
-`page`; `budgets.counted_gui_bytes`), which is the descriptor, the GUI part's image, bss and blocks, the
-renderer, and what stock keeps of the page's artwork once it has parsed it. Stock parses every page's
-artwork at start and keeps the result, which is most of a synth's cost there, so it is estimated from the
-SVG's text (`budgets.artwork_bytes`: 4096 bytes, 256 an element, 16 an attribute, 32 a path command;
-9216 for the generic page). Measured for the catalog synths, the estimate is never under what stock
-kept (19 to 294 KB a synth) and ~18% over in total.
+`page`; `budgets.counted_gui_bytes`), which is the descriptor, the GUI part's image, bss and blocks and the
+renderer. Its [artwork](#a-pages-artwork) isn't counted.
 Both roles count the same figures from the file, so they agree. Slots are placed in slot order;
 the first file that would cross either budget, and every one after it, is refused with 28 (`over
 the memory budget`, `heap-budget` in the status file, where `over` names the heap and each role's log line
 ends `heap=audio` or `heap=gui`), so which machines load depends only on the
 enabled list (`budgets.budget_plan`, which the builder shows: its meter draws the tighter heap and lists
 both). `status-audio.json` gives `heap_budget`, `budget_used`, `gui_budget`, `gui_used` and each module's
-`counted` and `counted_gui` bytes. A synth left off keeps its engine with the generic page, 9 KB
-that no budget counts. The runtime picks the
+`counted` and `counted_gui` bytes. A synth left off keeps its engine with the generic page. The runtime picks the
 budgets by where its module region starts (`heapBudget()`, `guiBudget()`: below `84000000` is full
 memory), and the builder's meter counts against the same ones (`fullMemoryKit`).
 
@@ -211,13 +208,13 @@ memory), and the builder's meter counts against the same ones (`fullMemoryKit`).
 On the GUI processor (18.0 MiB standard heap), stock holds ~6.7 MB at boot/empty project, and rises to **12.88 MB
 (`12.28 MiB`)** peak when all 8 tracks hold unique heavy sample presets (4 large Multisamplers + 4 24-sample
 Drum Kits), leaving **5.72 MiB** of actual heap for all Open-XY mods (built-in display SVGs plus loaded
-synths). Setting `GUI_BUDGET = 5.5 MiB` (minus built-in SVGs) keeps ~1 MiB of actual headroom even under
+synths). `GUI_BUDGET` and the room for one page's artwork are 5.5 MiB together (minus built-in SVGs), which keeps ~1 MiB of actual headroom even under
 that 8-track sample-heavy worst case. The published catalog's synths need more than
 that: enabled together, the first in ID order load and the rest stay off.
 
 **Full memory.** Samples, the OS and loaded synths share one heap on each processor. Samples already leave the OS its
 21 MiB there ([full memory](abi-1.2.1.md#full-memory)). What loaded synths hold is counted besides that
-(`sdk_pool_state.loadedUsed`: their blocks, and stock's copy of their artwork), so synths never use up the OS's part:
+(`sdk_pool_state.loadedUsed`: their blocks, and the room for a page's artwork), so synths never use up the OS's part:
 samples get less room, and a sample that does not fit is refused as stock refuses one when its own sample pool is full.
 The 16 MiB is reasoned, not measured: the largest module a build accepts leaves a 128 MiB heap; less the OS's 21 MiB and
 the 63 MiB stock itself has for samples, 44 MiB remain. 16 MiB is well inside that and about twice what the whole catalog
@@ -242,6 +239,32 @@ what plays.
 makes the GUI role, where stock's diagnostic runs, place every enabled file's audio part too,
 and hand the benchmark its slots in bytewise ID order (`sdk_benchmark_loaded`: a slot's ID,
 engine number and factory, only once it is active; it reads no file).
+
+### A page's artwork
+
+Stock parses the artwork of all pages when it starts and keeps the result for good. For a mod's page that took 19 to
+356 KB of the GUI processor's heap, and 96 bytes of a smaller one for each `<text>` in it (a mutex, from the 512 KiB
+heap of stock's kernel). An empty base leaves about 200 KB of the kernel's, so some 100 mods, off or refused ones
+included, used it up and the start halted, with either memory layout.
+
+So a slot's page has its artwork only while it shows, and a start spends none of the kernel's heap on a mod:
+
+- `sdk_loader_page` (at `0x8d520d50`) leaves the slots' pages out of stock's pass.
+- A page counts as ready without its artwork, a player's and a sample engine's own too: `sdk_screen_ready` is bound to
+  the loader's `sdk_loader_screen_ready` for a part, as the compositor asks it before it names the page.
+- The screen order names the page of each frame before the page draws (`sdk_screen_show`, [`screen_order.cpp.in`](../sdk/platform/opxy-1.2.1/display/screen_order.cpp.in)).
+  When that is another slot's, `showPage` frees the artwork of the last one, then has stock load this one's, set its
+  letter spacing and set up the page, as at a start. The log names each (`page slot= us=`).
+- A page whose artwork wouldn't fit shows the generic page: over `budgets.ARTWORK_ROOM` (384 KiB, more than any
+  published mod's), or leaving the kernel's heap less than 64 KiB
+  (`kKernelReserve`). Stock keeps the lowest its kernel's heap has been (`0x11800048`): with all 111 published mods
+  enabled, it stayed at 198,320 bytes or more on both layouts while every synth, kit and sample engine showed its page
+  (in an emulator), against 201,392 in a session on an empty base. So the reserve is far more than a session takes.
+
+
+What stock keeps is estimated from the SVG's text (`budgets.artwork_bytes`: 4096 bytes, 256 an element, 16 an
+attribute, 32 a path command). Measured for the catalog synths, the estimate is never under what stock
+kept and ~18% over in total.
 
 ## Agreement
 
@@ -287,9 +310,7 @@ offers so an older base refuses them instead of missing their content.
 
 - **Artwork:** `sdk_loader_svg` (at `svg_loader`'s file read, `0x8d56d6b6`) parses the
   embedded generic page for `xymod.svg` and reads `display/<asset>` from the slot's
-  `.xymod` (re-checking the CRC taken at placement) when `show_part` loads a part page.
-  `show_part` then sets each text's letter spacing with stock's own pass (`8d521028`), which
-  stock runs over every page at startup.
+  `.xymod` (re-checking the CRC taken at placement) when the page shows ([a page's artwork](#a-pages-artwork)).
   A missing `display/<asset>` falls back to the generic page (`display=generic reason=no-artwork`).
 - **Engine chooser:** `sdk_loader_factory_json` (at `0x8d4e06e4`) splices each listed
   slot's `engine_types` entry into stock's `content/op1_factory.json` text while `db2`
@@ -336,7 +357,7 @@ first, followed by held but disabled IDs, up to 144 slots. Each group is sorted 
 ## The file
 
 The [format-4 package](loadable-standard.md#package-format) uses magic `XYMD`, interface
-0.3, and a JSON manifest with the base service names. Its sections include `DESC` 1.5
+0.4, and a JSON manifest with the base service names. Its sections include `DESC` 1.5
 (below), `REQS` (GUI blocks for display and track control, at most 4 per role), `AUDP`
 (one `audio` entry, the callback table), optional `L2PL` 1.1, and optional `GUIP` 1.0
 (the display unit `display_binding.cpp` with entries
@@ -362,6 +383,50 @@ the service, so that base refuses it before it runs.
 runtime sees). The part is linked twice, 0x12340 apart, keeping relocations (`ld -q`); every
 relocation in the image becomes a fix-up by base, and any other changed byte refuses the
 build; `place` (the reference loader) must reproduce the link at the area's start.
+
+### A machine's part
+
+A synth's file holds what the base's own adapter calls. Every other kind's (those the loader
+loads are in `tooling/loadable/xymod.py` `KINDS`) holds the machine as a build links it in: its adapter, sources, page and
+`record.cpp`, in one part, `MACH` 1.0, whose one entry is its `MachineRecord`. Both processors place the whole part.
+
+- **Imports.** The interface exports what the adapters of every kind of published machine import, enabled or not, so
+  enabling a kind leaves its version alone. A part with the sample kernel (`opxy/sampling/Kernel.hpp`) carries its own copy.
+- **Numbers.** The part is linked without the number and the page its slot gets (`machine_numbers`): each use of one is a
+  fix-up of base 3 (index 0 the number, 1 the page). A stock page's number is a constant.
+- **Registering.** The slot registers with stock under its own number, name, page and factory, as a synth's does. The
+  part's registrar is bound to the loader's (`defined_by` in `sdk/abi/exports.json`), which only hands the `Record` it is
+  given to the slot, so stock holds nothing of the part before the processors [agree](#agreement).
+- **Activating.** The slot's factory answers with the part's (the voice index and the note's track, which kits and
+  sample engines keep) and the GUI role registers its own page over the slot's. Until then, and in a refused slot, it
+  shows the generic page and its voices are silent. A machine on a stock page moves its slot there now.
+- **Rows.** Its rows join the shared tables (`showRows`) at activation on the audio role, and at registration on the GUI
+  role, as a synth's do: stock loads the project before the audio role answers, and must know a kit as one by then. A
+  machine refused after that has its rows taken out before its part is freed (`hideRows`).
+- **Not active.** The step locks a project holds for a machine that is missing, off or refused stay in it
+  (`sdk_engine_waiting`, [open-xy.locks](projects.md#open-xylocks)).
+- **Services.** Every loader base links the services a published machine of any kind can need, whichever machines it
+  names and whether or not the kind is enabled (`LOADER_BASE_USERS`; the builder has the same list). Those of kits,
+  sample engines, players and audio on screen take 48,428 bytes of code and data and 153,976 of zeroed memory on
+  each processor, with either memory layout. A package names the ones it uses in `needs`, as a synth's does.
+- **What stays in the part.** The shared tables' rows, the page's object and vtable, and an effect's or voice's own vtable
+  point into it, so it stays placed until restart. A record's diagnostic runs are not read.
+
+`place_machine` is the reference loader's.
+
+### Send effects
+
+Stock builds an effect in a send's own 480 bytes when a project or the FX list picks it, which can be before the
+processors [agree](#agreement). Until they do, and in a refused slot, the slot's factory builds an object that leaves the
+send's sound alone and its dry level full (`waiting effect` in `LoadStandIns.hpp`); once the effect is active, that
+object's next block builds the real one in its place. A project that uses an effect that is off, missing or refused keeps
+its number and its settings, and plays it again when the file is back.
+
+An effect that shows its own audio (`audioTransport`) keeps its snapshot banks in its part, and its row joins
+`sdk_audio_owners` with its other rows. A synth with its own audio on screen is refused.
+
+In a build with the deprecated [`idle`](cpu-capabilities.md#idle) capability a loaded effect gets stock's 6 s hold, so a
+longer tail is cut off.
 
 ### Voices
 
@@ -449,7 +514,8 @@ GUI request block of purpose 4 sized from the control record, and calls the part
 on the copy it picks through per-slot functions with the track control table's signatures; it
 bounds what `control_save` may keep to the saved bytes.
 
-Interface 0.3 is `DESC` 1.5's captions and output level, and SDK 2.x's headers for the layouts the
+Interface 0.4 exports the OS's own routines and data as `stock_<address>`, and the base routines
+every kind of machine's adapter calls. Interface 0.3 is `DESC` 1.5's captions and output level, and SDK 2.x's headers for the layouts the
 callbacks take. Interface 0.2 added display descriptor flags for affine nodes, counted paths,
 quadratic commands and full-canvas pages. For a quadratic path the descriptor's
 points word stores the command capacity. The base validates frame bounds and

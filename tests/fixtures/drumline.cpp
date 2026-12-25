@@ -22,6 +22,8 @@
 #include "LockHandles.hpp"
 #include "SynthControls.hpp"
 
+extern "C" int sdk_engine_waiting(opxy::u32) __asm__("sdk_engine_waiting");
+int sdk_engine_waiting(opxy::u32) { return 0; }
 extern "C" {
 opxy::u32 sdk_drum_lock_note(opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u32)
     __asm__("sdk_drum_lock_note");

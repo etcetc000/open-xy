@@ -36,7 +36,7 @@ DEFAULT_LEVEL = 'opxy::platform::kVoiceDefaultMethod.pointer()'
 
 def loaded(m):
     """Whether a synth is linked apart and loaded from its own file (tooling/loadable/)."""
-    return bool(getattr(m, 'loadable', False))
+    return bool(getattr(m, 'loadable', False)) and m.kind == 'synth'
 
 
 def level_values(m):

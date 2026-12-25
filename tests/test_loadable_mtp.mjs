@@ -16,7 +16,7 @@ test('readXymod parses format-4 packages, extracts CONT, derives catalog entry, 
   const {bytes, pkg} = await makeXymod({id: 'additive', name: 'Additive', defaultParams: [1, 2, 3, 4, 5, 6, 7, 8]});
   const parsed = await Core.readXymod(bytes, {
     expectedId: 'additive', expectedBytes: pkg.bytes, expectedSha256: pkg.sha256,
-    expectedCrc32: pkg.crc32, expectedInterface: '0.3',
+    expectedCrc32: pkg.crc32, expectedInterface: '0.4',
     offeredCapabilities: new Set(['service.audio_tick', 'service.loadable']),
   });
   assert.equal(parsed.id, 'additive');
@@ -56,13 +56,17 @@ test('readXymod parses format-4 packages, extracts CONT, derives catalog entry, 
   const badFmt = await makeXymod({id: 'additive', format: 3});
   await assert.rejects(Core.readXymod(badFmt.bytes), /Unsupported \.xymod format 3/);
 
-  // Wrong interface != 0.3 -> rejected.
+  // Wrong interface != 0.4 -> rejected.
   const badIface = await makeXymod({id: 'additive', iface: '0.2'});
-  await assert.rejects(Core.readXymod(badIface.bytes, {expectedInterface: '0.3'}), /does not match 0\.3/);
+  await assert.rejects(Core.readXymod(badIface.bytes, {expectedInterface: '0.4'}), /does not match 0\.4/);
 
   // Corrupt section SUMS -> rejected.
   const badSums = await makeXymod({id: 'additive', corruptSums: true});
   await assert.rejects(Core.readXymod(badSums.bytes), /section AUDP CRC mismatch/);
+
+  // A head naming another kind than the manifest -> rejected, as the loader does.
+  const badKind = await makeXymod({id: 'additive', kindCode: 3});
+  await assert.rejects(Core.readXymod(badKind.bytes), /head names another kind/);
 
   // Unmet base capability -> rejected.
   const needsShift = await makeXymod({id: 'nexus', needs: ['service.synth_shift', 'service.loadable']});
@@ -378,21 +382,24 @@ test('wizard shows the write-os steps, with a skip, when the drive already holds
 
 test('transferBuild seeds state.json with the layout\'s numbers and keeps what the device holds', async () => {
   const gem = await makeXymod({id: 'gem', name: 'Gem'}), os = Uint8Array.from({length: 64}, (_, i) => i);
-  const send = async (files, numbers, loadableIds = ['gem', 'additive']) => {
+  const send = async (files, numbers, loadableIds = ['gem', 'additive', 'fx']) => {
     const fake = fakeDevice({files}), device = new Device(fake.device);
     await device.open();
     const res = await Core.transferBuild(device, {files: {'os.ldr': os, 'open-xy/modules/gem.xymod': gem.bytes},
-      loadableIds, packagedIds: ['gem', 'additive'], numbers, hasLoader: true});
+      loadableIds, packagedIds: ['gem', 'additive'], numbers, numberRules: {effect_page: 21, sample_pages: [3, 4]}, hasLoader: true});
     await device.close();
     return {res, read: fake.state.read};
   };
   const numbers = {gem: {engine: 40, page: 90}, additive: {engine: 41, page: 91}, fx: {effect: 25, page: 92}, sift: {engine: 50, page: 99}};
   const fresh = await send({}, numbers);
-  assert.deepEqual(Core.parseState(fresh.read('open-xy/state.json')).numbers, {gem: {engine: 40, page: 90}, additive: {engine: 41, page: 91}});
+  assert.deepEqual(Core.parseState(fresh.read('open-xy/state.json')).numbers,
+    {gem: {engine: 40, page: 90}, additive: {engine: 41, page: 91}, fx: {effect: 25, page: 92}});  // not sift: not installed
   assert.deepEqual(fresh.res.written.slice(-2), ['open-xy/state.json', 'open-xy/settings.json']);
+  // On stock's FX page: that page isn't its own, so the device numbers it.
+  assert.equal((await send({}, {fx: {effect: 25, page: 21}})).read('open-xy/state.json'), undefined);
   const held = utf8.encode('{"schema":"open-xy.state","schema_version":1,"numbers":{"gem":{"engine":70,"page":71},"mine":{"engine":41,"page":72}},' +
     '"skipped":{"mine":{"crc32":"0123abcd","reason":"crashed"}}}');
-  const kept = await send({'open-xy/state.json': held}, numbers);  // gem has its own; additive's number is taken
+  const kept = await send({'open-xy/state.json': held}, {gem: numbers.gem, additive: numbers.additive});  // gem has its own; additive's number is taken
   assert.deepEqual(kept.read('open-xy/state.json'), held);
   const added = await send({'open-xy/state.json': held}, {additive: {engine: 42, page: 91}});
   const state = Core.parseState(added.read('open-xy/state.json'));
@@ -540,14 +547,14 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
     objects: [],
     extensions: [],
     loader: {
-      interface: '0.3', abi: [0, 3], format: 4, device: 'op-xy', os: '1.2.1',
+      interface: '0.4', abi: [0, 4], format: 4, device: 'op-xy', os: '1.2.1',
       slots: 144, heapBudget: 3984588, guiBudget: 3984588, fullBudget: 16777216, heapBudgetReason: 28, rowBytes: 172, companionBytes: 16, asset: 'xymod.svg',
       genericPage: genericSvg, genericPageSha256: await Core.sha256(utf8.encode(genericSvg)),
       capabilities: ['memory.voices'], exports: [],
     },
     packages: {
-      schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', os: '1.2.1', format: 4, interface: '0.3',
-      imports: {'open-xy': '0.3'},
+      schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', os: '1.2.1', format: 4, interface: '0.4',
+      imports: {'open-xy': '0.4'},
       packages: [additive.pkg, nexus.pkg],
     },
   };
@@ -658,7 +665,7 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   assert.ok(lastWizardFiles['os.ldr']);
   assert.deepEqual(Object.keys(lastWizardFiles).filter(path => path.startsWith('content/')), ['content/op1_factory.json']);
   assert.deepEqual(lastWizardFiles['open-xy/modules/additive.xymod'], additive.bytes);
-  assert.deepEqual(lastWizardMeta, {loadableIds: ['additive'], hasLoader: true, packagedIds: ['additive', 'nexus'],
+  assert.deepEqual(lastWizardMeta, {loadableIds: ['additive'], hasLoader: true, numberRules: kitData.profile.identities, packagedIds: ['additive', 'nexus'],
     numbers: {probefx: {effect: 25, page: 120}}});
   const factory = JSON.parse(dec.decode(lastWizardFiles['content/op1_factory.json']));
   assert.deepEqual(factory.engine_types, [{type: 'prism'}]);
@@ -689,15 +696,15 @@ test('loader bases hide experimental expanded memory and fall back to standard o
   const loaderKit = {
     ...baseKit,
     loader: {
-      interface: '0.3', abi: [0, 3], format: 4, device: 'op-xy', os: '1.2.1',
+      interface: '0.4', abi: [0, 4], format: 4, device: 'op-xy', os: '1.2.1',
       slots: 144, heapBudget: 5767168, guiBudget: 5767168, fullBudget: 16777216,
       heapBudgetReason: 28, rowBytes: 172, companionBytes: 16, asset: 'xymod.svg',
       genericPage: '<svg/>', genericPageSha256: await Core.sha256(utf8.encode('<svg/>')),
       capabilities: ['memory.voices'], exports: [],
     },
     packages: {
-      schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', os: '1.2.1', format: 4, interface: '0.3',
-      imports: {'open-xy': '0.3'}, packages: [],
+      schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', os: '1.2.1', format: 4, interface: '0.4',
+      imports: {'open-xy': '0.4'}, packages: [],
     },
   };
 
@@ -853,7 +860,7 @@ test('loader bases hide experimental expanded memory and fall back to standard o
       {...saved, selected, memoryMode: 'full'});
     const note = $('full-memory-note').textContent;
     notes.push([Number(/share up to ([\d.]+) MiB/.exec(note)[1]), Number(/^([\d.]+) MiB/.exec($('capacity-foot').textContent)[1])]);
-    assert.equal(/OS reserve and the 3 MiB the loaded synths use\./.test(note), selected.includes('gem'));
+    assert.equal(/OS reserve and the 3 MiB the loaded machines use\./.test(note), selected.includes('gem'));
     restoreGlobals();
   }
   assert.deepEqual(notes[1].map((n, i) => Math.round((notes[0][i] - n) * 100) / 100), [3, 3]);

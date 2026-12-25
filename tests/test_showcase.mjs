@@ -54,6 +54,9 @@ test('loadable synths are listed beside the built-in machines, with the screen f
   assert.equal(machines[2].artwork, false);
   const {artwork, sha256, file} = JSON.parse(files.get('showcase/gem.json'));
   assert.deepEqual([artwork, sha256, file], [screens.gem, undefined, undefined]);
+  // Any other kind's package has no display record, only its screen.
+  const kit = await makeXymod({id:'kit', display:null, content:{'display/kit.svg':new TextEncoder().encode('<svg/>')}});
+  assert.deepEqual(await packageScreens([{fileName:'packages/kit.xymod', source:kit.bytes}]), {kit:'<svg/>'});
   await assert.rejects(packageScreens([{fileName:'packages/other.xymod', source:gem.bytes}]), /mismatch/);
 });
 
