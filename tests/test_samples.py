@@ -17,7 +17,7 @@ from machine_fixtures import FOLDER, fixture
 class Generation(unittest.TestCase):
     def test_optional_services_are_explicit_integer_flags(self):
         definition = copy.deepcopy(fixture('probesample').definition)
-        for key in ('sampleAnalysis', 'chokeSameKey', 'padSettings', 'drumControls', 'stereoOutput', 'sliceTiming'):
+        for key in ('sampleAnalysis', 'chokeSameKey', 'padSettings', 'drumControls', 'stereoOutput', 'sliceTiming', 'sampleRefresh'):
             for value in (True, -1, 2, '1', None):
                 invalid = copy.deepcopy(definition)
                 invalid['resources'][key] = value
@@ -32,6 +32,14 @@ class Generation(unittest.TestCase):
         del drum_only['resources']['padSettings']
         with self.assertRaisesRegex(ValueError, 'padSettings'):
             validate_definition(drum_only, 'sample')
+        updated = copy.deepcopy(definition)
+        updated['resources']['sampleRefresh'] = 1
+        validate_definition(updated, 'sample')
+        for field in ('drumControls', 'sampleAnalysis'):
+            missing = copy.deepcopy(updated)
+            del missing['resources'][field]
+            with self.assertRaisesRegex(ValueError, 'sampleRefresh needs'):
+                validate_definition(missing, 'sample')
         timed = copy.deepcopy(definition)
         timed['resources']['sliceTiming'] = 1
         validate_definition(timed, 'sample')

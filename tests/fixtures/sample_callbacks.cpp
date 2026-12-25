@@ -14,6 +14,8 @@ static const unsigned kProbe = static_cast<unsigned>(reinterpret_cast<opxy::plat
 extern "C" { const char sampler_engine_id[1] __asm__("sampler_engine_id") = {}; }
 static const unsigned kSampler = static_cast<unsigned>(reinterpret_cast<opxy::platform::Address>(sampler_engine_id));
 extern "C" unsigned sdk_sample_alias(unsigned) __asm__("sdk_sample_alias");
+unsigned sdk_refresh_read(const void*, unsigned, opxy::DrumPanel*) { std::abort(); }
+void sdk_refresh_submit(unsigned, unsigned, const opxy::SampleRefresh*) { std::abort(); }
 static unsigned selected = kProbe, edits;
 extern "C" unsigned sdk_sample_note_route(unsigned) __asm__("sdk_sample_note_route");
 static bool owned = true;
