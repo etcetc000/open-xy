@@ -18,6 +18,7 @@ RECORDS = {
     'ui/ScreenInput.hpp': ('Envelope', 'Input'),
     'track_control/TrackControl.hpp': ('InputNote', 'Entry', 'Note', 'Turn', 'Input', 'Overlay'),
     'time/Transport.hpp': ('Transport',),
+    'synth/Synth.hpp': ('ShiftRow',),
 }
 # What a machine's part holds beside a synth's (LoadFile.hpp placeMachine): its MachineRecord, the records it
 # registers with and the rows it names.
@@ -87,6 +88,27 @@ def declarations(text, pattern):
     return [tokens(declaration) for declaration in found]
 
 
+def export_calls(names):
+    """How the SDK's headers declare each export with a C name: its result and arguments. A C++ name carries its
+    arguments, and a stock_ name is an address."""
+    names = [n.removeprefix('_') if n.startswith(('_sdk_', '_opxy_')) else n for n in names]
+    names = [n for n in names if n.startswith(('sdk_', 'opxy_'))]
+    found = {name: set() for name in names}
+    for path in sorted((xymod.ROOT / 'sdk').rglob('*.hpp')):
+        text = path.read_text(encoding='utf-8')
+        here = [name for name in names if name in text]
+        if not here:
+            continue
+        text = re.sub(r'//[^\n]*|/\*.*?\*/|^\s*#[^\n]*', '', text, flags=re.S | re.M)
+        for statement in re.split(r'[;{}]', text):
+            for name in here:
+                # A declaration: a type, then the name, or another name bound to it.
+                named = re.match(rf'\s*(?!return\b|else\b)(?:extern\s*"C"\s*)?[\w:]+(?:\s+[\w:]+)*[\s*&]+{name}\s*\([^()]*\)', statement)
+                if named or re.search(rf'__asm__\("_?{name}"\)', statement):
+                    found[name].add(' '.join(tokens(statement)))
+    return {name: sorted(declared) for name, declared in found.items()}
+
+
 def snapshot():
     drawing_js = code('sdk/browser/display.mjs')
     drawing_table = re.search(r'\bconst INPUT_BYTES = \{([^}]+)\}', drawing_js)
@@ -110,6 +132,8 @@ def snapshot():
         'types': declarations(types, r'^(using .+?;|const unsigned (?:page_controls|parameter_slots) = .+?;)'),
         'drawConstants': declarations(draw, r'^(const u32 text_capacity .+?;|enum Paint\s*:\s*u32\s*\{[^}]+\};)'),
         'trackConstants': declarations(control, r'^(const u32 \w+_capacity = .+?;|const u32 (?:all_tracks|track_parameters|display_words) = .+?;)'),
+        'shiftEntries': declarations(code(PUBLIC + 'synth/Synth.hpp'), r'^(const u32 shift_entries = .+?;)'),
+        'exportCalls': export_calls(xymod.EXPORT_NAMES),
         'voiceAudio': tokens(record(voices, 'Audio')),
         'voiceShape': tokens(record(voices, 'Shape')),
         'voiceCallbacks': declarations(voices, r'^(using (?:Note|Render) = .+?;)'),

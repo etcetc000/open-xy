@@ -1047,6 +1047,14 @@ int main() {
         s.pending = 0; job();
         require(s.at[15] && !s.leaving[15] && s.at[16], "the pool or the loaded machine was not loaded");
         require(word(ents[15][0].word) == s.at[15] + ents[15][0].offset, "the pool's word does not name its copy");
+        // Whose copy an address is in (the crash handler's question).
+        for (u32 i = 15; i < 17; ++i) {
+            const ll::Blob* const b = table->blob[i];
+            require(ll::owner(s, *table, s.at[i]) == b && ll::owner(s, *table, s.at[i] + b->bytes - 2) == b &&
+                    ll::owner(s, *table, s.at[i] + b->bytes) != b && ll::owner(s, *table, s.at[i] - 2) != b,
+                    "an address in a copy is not its blob's");
+        }
+        require(!ll::owner(s, *table, 0) && !ll::owner(s, *table, 0x8d200000), "an address in no copy has a blob");
         // Pressure from the other slots: the pool stays while the loaded machine is selected.
         for (u32 k = 1; k < 60; ++k) {
             ll::request(s, *table, k % 7, blobs[k % 12].number);

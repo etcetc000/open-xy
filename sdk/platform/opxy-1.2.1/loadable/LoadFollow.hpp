@@ -291,11 +291,15 @@ void workGui(u32 k)
 volatile bool gui_posted;
 /// When its status file was last written, in voice ticks.
 u32 gui_written;
-/// The GUI processor's worker job: workGui for every slot.
+/// The GUI processor's worker job: workGui for every slot, and this start's marker once it is good.
 void guiJob(void*)
 {
     for (u32 k = 0; k < slot_count; ++k) {
         workGui(k);
+    }
+    if (answered && startupSettles()) {
+        settleStartup();
+        status_due = true;
     }
     if (status_due && sdk_voice_ticks() - gui_written >= kSaveTicks) {
         gui_written = sdk_voice_ticks();
@@ -308,7 +312,8 @@ void guiJob(void*)
 /// Once a frame: post one worker job when there is something to load or free, or else to write.
 void postGui()
 {
-    bool due = status_due && answered && sdk_voice_ticks() - gui_written >= kSaveTicks;
+    bool due = answered &&
+               ((status_due && sdk_voice_ticks() - gui_written >= kSaveTicks) || startupSettles());
     for (u32 k = 0; k < slot_count; ++k) {
         due = due || (slots[k].leaving ? mayGo(slots[k]) : slots[k].asked);
     }

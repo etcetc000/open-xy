@@ -112,7 +112,8 @@ bool sdkExtensionsHold(opxy::u32 row, const opxy::platform::ExtensionRecord* rec
 void sdkExtensionsActivate(opxy::u32 row) __asm__("sdk_extensions_activate");
 /// @brief Give a held row back, with its claims.
 /// @param row The row.
-void sdkExtensionsRelease(opxy::u32 row) __asm__("sdk_extensions_release");
+/// @return False, with nothing changed, for a row whose callbacks run.
+bool sdkExtensionsRelease(opxy::u32 row) __asm__("sdk_extensions_release");
 /// @brief Find an active extension's master processor.
 /// @param row Its row, the same on both processors.
 /// @return The processor, or null for a row without one or not active.

@@ -1,14 +1,17 @@
 """Loadable synths, package format 4 (tooling/loadable/, tooling/contract.py): package, reference loader,
 the contract's files, glue."""
+import dataclasses
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import struct
 import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 import zlib
 
 from tooling import platform_files, startup
@@ -179,6 +182,21 @@ class File(unittest.TestCase):
         self.assertEqual(refused(synthetic_file(drop=(b'AUDP',), extra=[(b'AUDP', grown)])), 0)
         reqs = struct.pack('<2I', 2, 20) + xymod.REQUEST.pack(1, 1, 0, 40, 8, 0) + bytes(4) + xymod.REQUEST.pack(1, 2, 0, 64, 4, 0) + bytes(4)
         self.assertEqual(refused(synthetic_file(drop=(b'REQS',), extra=[(b'REQS', reqs)])), 0)
+
+    def test_the_reference_loader_refuses_in_the_runtimes_order(self):
+        part = container.encode_part(synthetic_part())
+        requests = container.encode_reqs([(xymod.VOICES, (1 << 28) - 4, 4)] * 4)
+        self.assertEqual(refused(synthetic_file(drop=(b'REQS',), extra=[(b'REQS', requests)]), end=1 << 32), 13)  # 1 GiB and more
+        both = dict(drop=(b'DESC', b'AUDP'), extra=[(b'DESC', bytes(8)), (b'AUDP', part[:-4])])
+        self.assertEqual(refused(synthetic_file(**both)), 13)  # the audio part's head before the descriptor
+        # An empty section shares no byte with another.
+        self.assertEqual(refused(synthetic_file(extra=[(b'NONE', b'')])), 0)
+
+    def test_the_audio_parts_first_entry_is_a_whole_aligned_table(self):
+        self.assertEqual(refused(synthetic_file()), 0)
+        for entry in (2, 8, 22):  # not on a word, past the image with its five words, both
+            with self.subTest(entry=entry):
+                self.assertEqual(refused(synthetic_file(dict(synthetic_part(), entries=[entry, 16]))), 13)
 
     def test_call_reach(self):
         image = bytearray(struct.pack('<HH', 0xe200, 0))
@@ -431,6 +449,9 @@ class Contract(unittest.TestCase):
         self.assertEqual(C.state(state), ({'karplus': C.Numbers(191, 251)}, {'weave': (0x9f3a12bc, 'crashed')}, C.OK))
         clash = C.write_state({'a': (100, 100), 'b': (100, 101)}, {})
         self.assertEqual(C.state(clash), ({}, {}, C.INVALID))  # a number held twice is damage, never resolved here
+        self.assertEqual(C.salvage(clash), {'a': C.Numbers(100, 100)})  # what can be read stays registered, silent
+        self.assertEqual(C.salvage(state[:-9]), {'karplus': C.Numbers(191, 251)})
+        self.assertEqual(C.salvage(b'nonsense'), {})
 
     def test_numbers_are_held_for_good(self):
         from tooling import contract as C
@@ -505,6 +526,24 @@ class RuntimeLayoutVersion(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'already has a recorded layout'):
             loadable_abi.verify({'abi': [0, 1], 'layouts': {'0.1': new}}, new, previous)
         loadable_abi.verify({'abi': [0, 2], 'layouts': {'0.1': old, '0.2': new}}, new, previous)
+
+    def test_the_shift_row_and_an_exports_arguments_are_part_of_the_layout(self):
+        from tooling import loadable_abi
+        now, code = loadable_abi.snapshot(), loadable_abi.code
+        for old, new in (('u32 held;', 'u32 held; u32 more;'), ('shift_entries = 8;', 'shift_entries = 12;')):
+            self.assertIn(old, code('sdk/include/opxy/synth/Synth.hpp'))
+            with self.subTest(change=new), mock.patch.object(loadable_abi, 'code', lambda path: code(path).replace(old, new)):
+                self.assertNotEqual(loadable_abi.snapshot(), now)
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(xymod, 'ROOT', Path(folder)):
+            header = Path(folder) / 'sdk/a.hpp'
+            header.parent.mkdir()
+            seen = []
+            for text in ('extern "C" i32 sdk_control_display(u32 index);  // one', 'extern "C" i32 sdk_control_display(u32 index, u32 more);',
+                         'i32 f() { return sdk_control_display(1); }'):
+                header.write_text(text, encoding='utf-8')
+                seen.append(loadable_abi.export_calls(['_sdk_control_display'])['sdk_control_display'])
+        self.assertEqual([len(x) for x in seen], [1, 1, 0])
+        self.assertNotEqual(seen[0], seen[1])
 
 
 class Glue(unittest.TestCase):
@@ -682,6 +721,7 @@ class Glue(unittest.TestCase):
         self.assertIn('r.name = slots[k].id;', body)
         self.assertIn('bool readContract() {\n    if (contract_read) return contract_ok;', text)  # once per role
         self.assertIn('const bool damagedWaiting = o.state == contract::Missing && fileExists(kStateDamaged);', text)
+        self.assertIn('if (damagedWaiting) contract::salvageState(o, text, readWhole(kStateDamaged, text, contract::kJsonBytes), tokens);', text)
         self.assertIn('if (audio_role && (o.state == contract::Ok || (o.state == contract::Missing && !damagedWaiting)) &&',
                       text)
         self.assertIn('noteCatalog(k, id, admitted);', text)
@@ -796,6 +836,13 @@ class Glue(unittest.TestCase):
         with mock.patch('tooling.runtime.symbols', return_value=(set(), {xymod.EXPORT_NAMES[0], 'stock_8c048788'})):
             with self.assertRaisesRegex(ValueError, 'gem: its audio part imports stock_8c048788, outside the export table'):
                 part_link.check_imports(SimpleNamespace(id='gem'), [b''])
+
+    def test_a_gui_parts_sizes_count_only_once_its_head_is_checked(self):
+        # Unchecked sizes could wrap the sum, so a file would fit any budget.
+        text = loadable_source.unit()
+        self.assertIn('if (section[kGuip] && !partHead(section[kGuip], bytes[kGuip], 1, guiHead)) countedGui += guiHead.image + guiHead.bss;',
+                      text)
+        self.assertNotIn('get32(section[kGuip])', text)
 
     def test_failure_messages(self):
         self.assertEqual(set(xymod.MESSAGES), set(xymod.REASONS))
@@ -962,6 +1009,12 @@ _memset:
 """
 
 
+def toolchain():
+    """The pinned tools' folder and the compiler's, as package_machines takes them, or None."""
+    home = Path(os.environ.get('OPXY_TEST_COMPILER') or Path(__file__).parents[1] / 'local/toolchain')
+    return (home / 'bin', home) if list((home / 'bin').glob('bfin-elf-g++*')) else None
+
+
 def blackfin_tools():
     home = Path(os.environ.get('OPXY_TEST_COMPILER') or Path(__file__).parents[1] / 'local/toolchain') / 'bin'
     tools = {name: home / f'bfin-elf-{name}' for name in ('as', 'ld')}
@@ -1082,6 +1135,7 @@ int main(int argc, char** argv) {
 
     u32 engines[193], pages[173], taken[4][8] = {};
     const u32 effects[] = {1, 8, 34, 35}, players[] = {6, 7, 8};
+    if (start.salvaged) std::printf("salvaged\n");
     for (u32 i = 0; i < 193; ++i) engines[i] = 63 + i;
     for (u32 i = 0; i < 173; ++i) pages[i] = 82 + i;
     taken[Engines][1] = 1u << 31;
@@ -1093,12 +1147,14 @@ int main(int argc, char** argv) {
                           {pages, 173, taken[Pages]}};
     assign(start, pools, packageKind, nullptr);
     std::printf("given %u\n", start.given);
+    for (u32 i = 0; i < start.heldCount; ++i)
+        if (start.held[i].moved) std::printf("moved %s\n", start.held[i].id);
 
     static Planned slots[144];
     const u32 count = plan(start, slots, 144, packageCrc, packageKind, nullptr);
     for (u32 i = 0; i < count; ++i) {
         const Planned& slot = slots[i];
-        std::printf("slot %s %u %u %u\n", slot.id, slot.number, slot.page, slot.outcome);
+        std::printf("slot %s %u %u %u %s\n", slot.id, slot.number, slot.page, slot.outcome, slot.kind ? slot.kind->name : "none");
     }
     if (start.state == Ok || (start.state == Missing && start.given)) {
         const u32 n = writeState(start, reinterpret_cast<char*>(text), sizeof text);
@@ -1133,6 +1189,8 @@ class RuntimeContractTests(unittest.TestCase):
         enabled = document('settings', modules={'zeta': {'enabled': True}, 'a': {'enabled': True},
                                                'crashy': {'enabled': True}, 'off': {'enabled': False}})
         held = C.write_state({'crashy': (200, 220), 'off': (95, 96)}, {'crashy': (0x9F3A12BC, 'crashed')})
+        several = C.write_state({'a': (90, 91), 'crashy': (200, 220), 'off': (95, 96), 'zeta': (97, 98)},
+                                {'crashy': (0x9F3A12BC, 'crashed')})
         no_modules = document('next-start', no_modules=True)
         newer = held.replace(b'"schema_version": 1', b'"schema_version": 2')
         duplicate = enabled.replace(b'"zeta":', b'"a":')
@@ -1173,6 +1231,14 @@ class RuntimeContractTests(unittest.TestCase):
             'equivalent duplicate keys': (escaped_duplicate, None, held),
             'wrong types': (bad_types, document('next-start', no_modules='yes'), held),
             'colliding held engine IDs': (enabled, None, clash),
+            'damage among the pools': (enabled, None, several.replace(b'"engine": 90', b'"effect": 97').replace(
+                b'"engine": 95', b'"player": 97') + b'}'),
+            'one bad entry': (enabled, None, held.replace(b'"engine": 95', b'"engine": 999')),
+            'state cut off': (enabled, None, several[:several.index(b'"zeta"') + 9]),
+            'a quote lost in state': (enabled, None, several.replace(b'"a":', b'a":')),
+            'a skip that is damaged': (enabled, None, several.replace(b'9f3a12bc', b'9f3a12b')),
+            'a damaged state holds a number the base has': (enabled, None, several.replace(b'"engine": 90', b'"engine": 64') + b'}'),
+            'held numbers the base has now': (enabled, None, C.write_state({'a': (64, 100), 'zeta': (101, 82), 'off': (102, 103)}, {})),
             'oversized settings': (overflow, None, held),
             'more than 64 slots': (many, None, None),
             'more than the slots': (too_many, None, None),
@@ -1209,15 +1275,23 @@ class RuntimeContractTests(unittest.TestCase):
                     numbers, skipped, state_how = C.state(state)
                     kinds = {'fx': 'effect', 'np': 'player', 'en': 'engine', 'xt': 'extension'}
                     kinds = {id: kinds[id[:2]] for id in {*ids, *numbers} if id[:2] in kinds}
+                    damaged = state_how == C.INVALID
+                    if damaged:
+                        taken = Contract.POOLS[1]
+                        numbers = {id: n for id, n in C.salvage(state).items()
+                                   if n.number not in taken[n.pool] and n.page not in taken[C.PAGE] and kinds.get(id) != 'extension'}
                     assigned = C.assign(ids, numbers, *Contract.POOLS, kinds) if C.can_assign(state_how) else {}
+                    moved = [id for id in assigned if id in numbers and assigned[id] is not None]
                     numbers.update(assigned)
                     numbers = {id: held for id, held in numbers.items() if held is not None}
                     slots, _ = C.plan(ids, numbers, skipped, state_how, {'crashy': 0x9F3A12BC}, no_mods,
                                       extensions=[id for id, kind in kinds.items() if kind == 'extension'])
-                    outcomes = {'load': 0, 'off': 22, 'skipped': 24, 'no-modules': 25}
+                    outcomes = {'load': 0, 'off': 22, 'skipped': 24, 'no-modules': 25, 'damaged': 26}
                     lines = [f'{settings_how} {next_how} {int(no_mods)} {state_how}']
-                    lines += [f'enabled {id}' for id in ids] + [f'given {len(assigned)}']
-                    lines += [f'slot {id} {number} {page} {outcomes[outcome]}' for id, number, page, outcome in slots]
+                    lines += [f'enabled {id}' for id in ids] + ['salvaged'] * damaged + [f'given {len(assigned)}']
+                    lines += [f'moved {id}' for id in moved]
+                    lines += [f'slot {id} {number} {page} {outcomes[outcome]} {id[:2] if id in kinds else "none"}'
+                              for id, number, page, outcome in slots]
                     expected = '\n'.join(lines) + '\n'
                     if state_how == C.OK or (state_how == C.MISSING and assigned):
                         expected += C.write_state(numbers, skipped).decode('utf-8')
@@ -1788,6 +1862,70 @@ class StandalonePackaging(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'index metadata does not match'):
                 verifier.verify_package_index(folder, exports=EXPORTS, address=0x8d110000)
 
+    def test_the_reference_loader_has_the_runtime_parsers_limits(self):
+        from tooling.loadable import reference_loader as R
+        contract = ''.join((loadable_source.FOLDER / name).read_text(encoding='utf-8') for name in ('LoadJson.hpp', 'LoadManifest.hpp'))
+        limits = {name: int(re.search(rf'\b{name} = (\d+)', contract)[1]) for name in ('kTokens', 'kDepth', 'kMaxNeeds')}
+        self.assertEqual((R.JSON_VALUES, R.JSON_DEPTH, R.MAX_NEEDS), (limits['kTokens'], limits['kDepth'], limits['kMaxNeeds']))
+        # A synth with track control and a Shift row needs 16 services and more.
+        needs = [f'service.s{k}' for k in range(R.MAX_NEEDS)]
+        for count, reason in ((R.MAX_NEEDS, 0), (R.MAX_NEEDS + 1, 12)):
+            data = json.dumps(container.manifest('a', 'A', needs=(needs + ['service.more'])[:count], licence='MIT')).encode()
+            self.assertEqual(R.manifest_reason(data, 'a')[0], reason)
+        self.assertEqual(R.json_fits({'a': [1, 2]}), 5)  # as the parser counts: the object, its key, the list, two numbers
+        self.assertEqual(R.json_fits([0] * 2047), 2048)
+        self.assertIsNone(R.json_fits([0] * 2048))
+        deep = 0
+        for _ in range(16):
+            deep = [deep]
+        self.assertIsNotNone(R.json_fits(deep))
+        self.assertIsNone(R.json_fits([deep]))
+        manifest = {'schema': xymod.MANIFEST_SCHEMA, 'schema_version': 1, 'extra': [0] * 2048}
+        self.assertEqual(R.manifest_reason(json.dumps(manifest).encode(), 'a')[0], 12)
+        self.assertNotIn(b'SUMS', R.READS)
+
+    @unittest.skipUnless(toolchain(), 'No Blackfin toolchain in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_a_synth_that_needs_more_than_the_export_table_is_left_out_of_a_catalog_run(self):
+        from tooling import native
+        from tooling.native import loaded
+        from machine_fixtures import fixture
+        good, parts, compile_unit = fixture('probesynth'), loaded.machine_parts, loaded.compile_unit
+        bad = dataclasses.replace(good, id='probeother')
+
+        def outside(directory, gcc, tools, units, m, compiled):
+            if m.id == bad.id:
+                raise part_link.OutsideExports('probeother: its GUI part imports native_latest, outside the export table')
+            return parts(directory, gcc, tools, units, m, compiled)
+
+        with tempfile.TemporaryDirectory() as temp, mock.patch.object(loaded, 'machine_parts', outside), \
+                mock.patch.object(loaded, 'validate_panel'), \
+                mock.patch.object(loaded, 'compile_unit', lambda work, gcc, tools, name, m, step:
+                                  b'' if m.id == bad.id else compile_unit(work, gcc, tools, name, m, step)):
+            refused = {}
+            index = native.package_machines(Path(temp) / 'out', *toolchain(), [good, bad], refused=refused)
+            self.assertEqual([p['id'] for p in index['packages']], ['probesynth'])
+            self.assertEqual(refused, {'probeother': 'its GUI part imports native_latest, outside the export table'})
+            with self.assertRaisesRegex(ValueError, 'native_latest, outside the export table'):
+                native.package_machines(Path(temp) / 'again', *toolchain(), [good, bad])
+
+    @unittest.skipUnless(toolchain(), 'No Blackfin toolchain in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_a_synth_with_a_table_aligned_to_2_kib_has_room_for_the_gap_before_it(self):
+        from tooling import native
+        from tooling.machines import machine_at
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            shutil.copytree(xymod.ROOT / 'tests/fixtures/machines/probesynth', root / 'probesynth')
+            engine = root / 'probesynth/engine.cpp'
+            text = engine.read_text(encoding='utf-8')
+            words = ', '.join(str(k * k) for k in range(512))
+            text = text.replace('namespace probesynth {\n', 'namespace probesynth {\nalignas(2048) const opxy::i32 squares[512] = {'
+                                f'{words}}};\n', 1).replace('voice.phase += pitch[i];', 'voice.phase += pitch[i] + squares[i & 511];')
+            engine.write_text(text, encoding='utf-8')
+            index = native.package_machines(root / 'out', *toolchain(), [machine_at(root / 'probesynth')])
+            self.assertEqual([p['id'] for p in index['packages']], ['probesynth'])
+            sections = {t: b for t, b, _w in container.unpack((root / 'out/probesynth.xymod').read_bytes())['sections']}
+            self.assertEqual(xymod.PART.unpack_from(sections[b'AUDP'])[2], 2048)
+
     def test_services_a_base_does_not_offer_are_refused_by_name(self):
         for resource, named in (('deviceIdentity', 'device identity'), ('deviceSeed', 'device seed'), ('romFloat', 'romFloat')):
             with self.subTest(resource=resource), self.assertRaisesRegex(ValueError, f'cannot be loadable: .*{named}'):
@@ -2007,6 +2145,59 @@ class RuntimeReadyTests(unittest.TestCase):
 
 
 @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+class RuntimeStartTests(unittest.TestCase):
+    """The loader's own marker and crash functions over files in memory (fixtures/loadable_start.cpp)."""
+
+    def test_the_gui_processors_marker_is_settled_on_its_worker(self):
+        text = loadable_source.unit()
+        body = lambda head: text.split('\n' + head)[1].split('\n}\n')[0]
+        self.assertIn('startupSettles()', body('void postGui() {'))
+        self.assertIn('if (answered && startupSettles()) {\n        settleStartup();', body('void guiJob(void*) {'))
+        self.assertNotIn('settleStartup', body('void sdkLoaderFrame() {'))
+        self.assertIn('startup_agreed = true;', body('void sdkLoaderFrame() {'))
+
+    def test_markers_and_crash_rows_from_one_start_to_the_next(self):
+        text = loadable_source.unit()
+        def function(head):
+            return head + text.split('\n' + head)[1].split('\n}\n')[0] + '\n}\n'
+        states = text[text.index('enum StartupState {'):text.index('bool startup_agreed;')] + 'bool startup_agreed;\n'
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            heads = ('u32 crashCheck(const CrashRecord& r) {', 'void crashHandler(u32 exception, u32 arg) {',
+                     'void addSkip(contract::Start& o, const char* id, u32 crc) {',
+                     'void crashPolicy(contract::Start& o, unsigned char* text, contract::Token* tokens) {',
+                     'void endCrashRow() {', 'bool writeAttempts(u32 attempts) {', 'void settleStartup() {',
+                     'bool startupSettles() {',
+                     'void recordAttempt(u32 prior, contract::Start& start, contract::Planned* planned, u32 count) {')
+            (root / 'loadable_start.inc').write_text(states + '\n'.join(map(function, heads)), encoding='utf-8')
+            program = root / ('start.exe' if os.name == 'nt' else 'start')
+            built = subprocess.run([HOST_CXX, PORTABLE_STD, '-O1', '-Wno-int-to-pointer-cast', '-I', str(root), '-I', str(xymod.ROOT / 'sdk/include'),
+                                    '-I', str(loadable_source.FOLDER), '-o', str(program),
+                                    str(xymod.ROOT / 'tests/fixtures/loadable_start.cpp')], capture_output=True, text=True)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            run = subprocess.run([str(program)], capture_output=True, text=True, timeout=10)
+        self.assertEqual(run.returncode, 0, run.stdout)
+        self.assertEqual(run.stdout.splitlines(), [
+            # Two unfinished starts hold the third without mods, and a held start that isn't finished holds on. One that
+            # finishes lets the next try again, once: unfinished, it is held again, and that start clears the way too.
+            'audio: 11 held=00 retry=1 after=0 next=1 marker=0 other=0',
+            'gui: 11 held=00 retry=1 after=0 next=1 marker=0 other=0',
+            'damaged marker: 0 then 1',
+            'marker not written: 0',
+            'crash mod=b crc=101 mods=2',
+            'crash mod=b crc=101 mods=2',  # its copy in on-chip memory
+            'crash mod= crc=0 mods=2',  # another machine's copy there
+            'crash mod= crc=0 mods=2',
+            'extension running: mod=b',
+            'extension running: mod=a',
+            'one off: mods=1',
+            'none active: mods=0',
+            'row: 0 row=1 1 row=0 0 row=1 11',
+            'row: 0 row=1 1 row=1 0 row=2 00',
+        ])
+
+
+@unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
 class RuntimeControlOffTests(unittest.TestCase):
     """The loader's track control rows under the real project writer (fixtures/loaded_control_off.cpp)."""
 
@@ -2020,8 +2211,8 @@ class RuntimeControlOffTests(unittest.TestCase):
             root = Path(temp)
             (root / 'loaded_control.inc').write_text('\n'.join(parts), encoding='utf-8')
             program = host_writer(root, 'loaded_control_off.cpp')
-            refused, silent, again = (subprocess.run([str(program), case], capture_output=True, text=True, timeout=10)
-                                      for case in ('refused', 'silent', 'again'))
+            refused, silent, again, extension, saving = (subprocess.run([str(program), case], capture_output=True, text=True, timeout=10)
+                                                 for case in ('refused', 'silent', 'again', 'extension', 'saving'))
         # The audio processor refused the first synth, or never answered and both are off: the
         # project has what each kept until then ('a', 'b').
         for case in (refused, silent):
@@ -2029,6 +2220,10 @@ class RuntimeControlOffTests(unittest.TestCase):
             self.assertIn('"first": "YQ==",\n        "second": "Yg=="', case.stdout)
         # One that goes and comes back has its row where it was.
         self.assertEqual((again.returncode, again.stdout), (0, ''))
+        # An extension whose callbacks run keeps its row and memory; one only held gives both back.
+        self.assertEqual((extension.returncode, extension.stdout), (0, '01 10 '))
+        # One the main task stops while the worker saves it: that save is whole, the next has nothing.
+        self.assertEqual((saving.returncode, saving.stdout), (0, '1a0'))
 
 
 class RuntimeL2PrepareTests(unittest.TestCase):

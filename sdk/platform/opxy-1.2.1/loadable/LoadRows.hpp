@@ -11,6 +11,7 @@
 #include "../player/Players.hpp"
 #include "../project/ProjectCompanion.hpp"
 #include "../runtime/Barrier.hpp"
+#include "../runtime/CodeCache.hpp"
 #include "../runtime/MachineRecord.hpp"
 #include "../runtime/Registration.hpp"
 #include "../sample/SampleMachines.hpp"
@@ -357,6 +358,15 @@ struct LoadedControl {
 };
 /// Each slot's track control. GUI only; written by addControl and cleared by stopControl.
 LoadedControl* loaded_controls;
+/// A slot's track control as it is now, for the worker: the main task may stop it meanwhile
+/// (followAudio), and only the worker frees its part, so a copy stays good for the whole call.
+/// @param k The slot.
+/// @return The copy.
+LoadedControl loadedControl(u32 k)
+{
+    const opxy::platform::InterruptsMasked masked;
+    return loaded_controls[k];
+}
 /// A whole machine's own row, in its part. A slot that holds neither has callbacks that do nothing.
 /// @param k The slot.
 /// @return The row, or null for any other slot.
@@ -419,7 +429,7 @@ u32 controlSaveFor(u32 k, unsigned char* data)
     if (const ControlMachine* const m = wholeControl(k)) {
         return m->save(data);
     }
-    const LoadedControl& c = loaded_controls[k];
+    const LoadedControl c = loadedControl(k);
     if (!c.save) {
         return 0;
     }
@@ -443,7 +453,7 @@ void controlLoadFor(u32 k, const unsigned char* data, u32 bytes)
     if (const ControlMachine* const m = wholeControl(k)) {
         return m->load(data, bytes);
     }
-    const LoadedControl& c = loaded_controls[k];
+    const LoadedControl c = loadedControl(k);
     if (c.load) {
         c.load(c.states, data, bytes);
     }
@@ -777,7 +787,10 @@ void stopControl(u32 k)
         sdk_control_stopping(*row);
     }
     row->ready = &controlOff;
-    loaded_controls[k] = LoadedControl();
+    { // a save on the worker copies it (loadedControl)
+        const opxy::platform::InterruptsMasked masked;
+        loaded_controls[k] = LoadedControl();
+    }
     opxy::platform::barrier();
 }
 

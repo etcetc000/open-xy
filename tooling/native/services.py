@@ -279,8 +279,8 @@ def service_fallbacks(services, shared=False):
         # player gives offsets), otherwise, so a kit alone links none of its hooks or memory.
         fallbacks['tone_voices'] = {'sdk_tone_voice_offset': 'kit_absent'}
     if 'loadable' in services:
-        # The loader dispatches telemetry and L2 in one saved register frame after stock's tick.
-        # With full memory it counts its blocks in the shared pool (SharedPool.hpp).
+        # The loader dispatches telemetry and L2 in one saved register frame after stock's tick, and asks L2 whose
+        # code crashed there. With full memory it counts its blocks in the shared pool (SharedPool.hpp).
         # A build without the players' service has no player to register a page for or to activate.
         fallbacks['players'] = dict.fromkeys(LOADER_PLAYER_CALLS, 'kit_absent')
         fallbacks['player_lifecycle'] = dict.fromkeys(LOADER_LIFECYCLE_CALLS, 'kit_absent')
@@ -290,7 +290,7 @@ def service_fallbacks(services, shared=False):
         fallbacks.setdefault('telemetry', {}).update(
             dict.fromkeys(('sdk_telemetry_audio_service', 'sdk_telemetry_forget'), 'kit_absent'))
         fallbacks.setdefault(l2_loader.SERVICE, {}).update(
-            dict.fromkeys(('sdk_l2_tick', 'sdk_l2_add', 'sdk_l2_remove', 'sdk_l2_where'), 'kit_absent'))
+            dict.fromkeys(('sdk_l2_tick', 'sdk_l2_add', 'sdk_l2_remove', 'sdk_l2_where', 'sdk_l2_owner'), 'kit_absent'))
     if 'l2_loader' in services:
         # The on-chip loader's tick runs stock's background service through the audio transport's handler when
         # the build links it; kit_absent tells it to call stock's own routine (l2_loader_hooks.s).

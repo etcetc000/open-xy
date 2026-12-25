@@ -6,7 +6,8 @@ Review the [linkage rules](toolchain.md) before exporting a kit.
 The public [C++ reference](https://open-xy.com/docs/api/) ships with the site.
 
 Open-XY builds OP-XY firmware in the browser. It runs as a website or from a
-single `opxy-builder.html` file, including offline from `file://`. Firmware never
+single `opxy-builder.html` file, including offline from `file://`. A site with
+[loadable synths](#loadable-synths) needs HTTP: it downloads their packages. Firmware never
 leaves the browser.
 
 ## Just browsing
@@ -205,6 +206,7 @@ The ZIP contains:
 | `content/op1_factory.json` | Replaces the menu file |
 | `content/display/*.svg` | New screens for the selected machines; keep the stock files. Never replace a stock screen: stock halts at boot when one lacks an element it looks up, so the builder refuses a machine named after stock content ([Registration boundary](rules.md#registration-boundary)) |
 | `content/presets/<machine>/*.json` | Each selected instrument's init preset, `default.json`, and its own [presets](rules.md#presets), in the instrument's folder |
+| `open-xy/` | On a site with [loadable synths](#loadable-synths): their packages and which are on |
 | `layout.json`, hashes | Keep `layout.json`: it holds your machines' numbers, and loading it into the builder next time keeps them for your projects |
 
 The ZIP and direct transfer use the same prepared files. `build.json` records
@@ -226,6 +228,30 @@ choices are kept (the layout still keeps machine numbers). Saved selection files
 without that field select none.
 Encrypted `.tfw`, unknown patches and damaged files are rejected. Projects,
 presets and samples on the device are not touched.
+
+### Loadable synths
+
+`sdk.py kit --loader-base --packages <folder>` exports a kit whose OS loads synths from the drive
+([loadable synths](loadable.md)). The kit's `packages/` folder is served beside the page, over HTTP or
+HTTPS: a browser refuses to read it from `file://`. The builder downloads the selected synths' packages when it
+builds, checks each against the kit's index and puts it at `open-xy/modules/<id>.xymod`. The base doesn't
+change with the synths chosen.
+
+Sending over USB writes, in this order:
+
+- The content and packages, each skipped when the device already has the same file.
+- `os.ldr`, also skipped when the same. The file on the drive doesn't say which OS the device runs, so the guide
+  still shows the steps that write it, and you can skip them if you have written that file before.
+- `open-xy/state.json`, when your layout holds numbers for a selected synth that the device has none for. Numbers the
+  device holds are kept.
+- `open-xy/settings.json` last. The selected synths are turned on and this site's others off. Options and synths that
+  came from anywhere else keep their settings. A file a newer Open-XY wrote is left alone, and the guide says so.
+
+The device can't replace a file in one step, so `open-xy/settings.previous.json` and `open-xy/state.previous.json` keep
+what a file held before its last change. The next send reads one if its file is missing.
+
+A ZIP can't read the device. Its `open-xy/settings.json` replaces the device's, which turns off synths from
+anywhere else, and it has no `state.json`: the device numbers a synth it holds no numbers for.
 
 ### Dev menu
 

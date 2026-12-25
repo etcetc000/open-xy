@@ -5,6 +5,8 @@
 #include "LoadContract.hpp"
 
 namespace opxy::platform::contract {
+/// The most capabilities a manifest may need.
+inline constexpr u32 kMaxNeeds = 32;
 // A package's manifest (tooling/loadable/reference_loader.py manifest_reason): 0, or why it is
 // refused (5, 6, 7, 8, 9, 10, 11, 12, 21 a need not offered, 27 an import not offered); its display
 // name into name (16 bytes), the need or import refused into need (`room` bytes, NUL-terminated).
@@ -151,7 +153,7 @@ static u32 checkManifest(const unsigned char* text, u32 bytes, Token* tokens, co
         }
         u32 count = 0;
         for (u32 t = needs + 1; t < j.tokens[needs].next; t = j.tokens[t].next) {
-            if (j.tokens[t].type != String || ++count > 16) {
+            if (j.tokens[t].type != String || ++count > kMaxNeeds) {
                 return 12;
             }
         }
