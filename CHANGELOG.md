@@ -2,6 +2,9 @@
 
 ## 2.0 beta
 
+- Count only real glitches in `sdk.py profile late`. At a high load the counter also reported a repeated and a dropped
+  block when the audio task woke a few hundredths of a block late.
+
 - Send a 20-bit performance value from a [live input choice](docs/extensions.md#optional-live-input-performance-setting) to the audio callback.
 
 - Declare [Aux controller permissions](docs/machines/track-control.md) and

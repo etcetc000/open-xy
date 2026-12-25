@@ -378,7 +378,10 @@ no counts, and the command says so.
 The glitch count compares when each block reached the output with the block
 boundaries, which the counter learns from the audio task's wake-ups; a block
 handed over within the interrupt latency after a boundary (a few
-microseconds) counts as in time. These are counts from the device's own
+microseconds) counts as in time. The earliest wake-ups set the boundaries: one
+held up while something had interrupts masked does not move them. (Before, it
+did, and the counter showed a repeated and a dropped block that never
+happened, mostly at a high load.) These are counts from the device's own
 signals, not a recording of the audio. The counter adds a few dozen
 instructions per block to the audio task, outside every machine's timing;
 `--profiling off` builds do not contain it.
