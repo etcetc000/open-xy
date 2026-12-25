@@ -213,7 +213,8 @@ A sample engine forking the sampler (`"base": "sampler"`) can ship
 samples of its own, so its init preset and its other presets open with a sound
 loaded instead of an empty track. `machine.json` `samples` names a folder of
 `<name>.wav` files, and `sdk.py build` installs each as
-`content/samples/<id>/<name>.wav`. They live in the OP-XY's content storage, not
+`content/samples/<id>/<name>.wav` (an engine loaded from a
+[`.xymod` file](loadable.md#sample-engines) keeps them in that file). They live in the OP-XY's storage, not
 in the module memory: stock loads one into its sample memory when a preset
 pointing at it is loaded, as it loads any other sample, and the player can still
 load another sample over it.
@@ -249,7 +250,7 @@ ships. Catalog review checks it.
   [Registration boundary](#registration-boundary)), but the SDK can't know
   folders you added to the device yourself: check the device's
   `/content/samples/` before choosing a sample engine's ID.
-- The browser builder doesn't install samples yet. Its kit still offers the
+- The browser builder doesn't install a built-in engine's samples yet. Its kit still offers the
   machine and its presets, but not the samples: there each preset opens with no
   sample loaded, as a sample engine's presets did before. `sdk.py build`
   installs the samples and the presets as they are.

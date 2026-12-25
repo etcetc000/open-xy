@@ -414,6 +414,15 @@ loads are in `tooling/loadable/xymod.py` `KINDS`) holds the machine as a build l
 
 `place_machine` is the reference loader's.
 
+### Sample engines
+
+An engine with a screen of its own shows it once it is active, by its number (`sdk_loader_sample_screen`).
+
+[Samples an engine ships](rules.md#own-samples) are in its file too, in `CONT` as `samples/<id>/<name>.wav`. Stock
+keeps a sample's file open and reads from it as it goes, so its WAV reader's open and seek (`sdk_loader_wav_open`,
+`sdk_loader_wav_seek`) give it the `.xymod`, opened where the sample starts. A file at the same path in `content/` wins,
+and a mod that is off still gives its samples, as a project may use one in another engine.
+
 ### Send effects
 
 Stock builds an effect in a send's own 480 bytes when a project or the FX list picks it, which can be before the

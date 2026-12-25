@@ -393,6 +393,70 @@ int main() {
 }
 '''
 
+SAMPLE_SCREEN_HARNESS = r'''#include <cstdio>
+#include "MachineRecord.hpp"
+typedef opxy::u32 u32;
+namespace contract { const u32 PoolEngines = 0, PoolEffects = 1; }
+struct Slot { bool running; u32 pool, number; const opxy::platform::MachineRecord* made; };
+Slot slots[4];
+const u32 slot_count = 4;
+u32 value(const void* p) { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(p)); }
+#include "section.cpp"
+int is_ready = 1;
+int ready() { return 1; }
+int screen_ready() { return is_ready; }
+int main() {
+    opxy::platform::MachineRecord own = {}, stock_page = {};
+    own.ready = stock_page.ready = &ready;
+    own.screen_ready = &screen_ready;
+    own.screen_page = reinterpret_cast<decltype(own.screen_page)>(180);
+    slots[0] = {true, contract::PoolEffects, 60, &own};  // another pool's number
+    slots[1] = {true, contract::PoolEngines, 60, &own};
+    slots[2] = {true, contract::PoolEngines, 61, &stock_page};
+    slots[3] = {false, contract::PoolEngines, 62, nullptr};  // refused, or not agreed yet
+    for (u32 engine = 60; engine < 64; ++engine) std::printf("%u ", sdkLoaderSampleScreen(engine));
+    is_ready = 0;
+    std::printf("%u", sdkLoaderSampleScreen(60));
+}
+'''
+
+WAV_HARNESS = r'''#include <cstdio>
+#include <cstring>
+typedef unsigned u32;
+namespace opxy { typedef int i32; namespace platform { struct InterruptsMasked { InterruptsMasked() {} }; } }
+struct File { long at; };
+File files[20];
+u32 opened;
+// "real" is a file of its own; "k:at" is in the .xymod of slot k.
+File* fileOpen(const char* path, const char*) { return std::strcmp(path, "real") ? nullptr : &files[opened++]; }
+void fileClose(File*) { --opened; }
+bool contentFile(const char* path, u32& k, u32& at, u32& bytes) { return std::sscanf(path, "%u:%u", &k, &at) == 2 && (bytes = 100); }
+int seek(void* file, opxy::i32 offset, u32 from) { long& at = static_cast<File*>(file)->at; at = from ? at + offset : offset; return 0; }
+File* openAt(u32, u32 at) { File* const f = &files[opened++]; f->at = at; return f; }
+template <class F> F* stock(int) { return &seek; }
+#define OPXY_STOCK(name) 0
+#include "section.cpp"
+int main() {
+    void* const real = sdkLoaderWavOpen("real", "rb");
+    void* const a = sdkLoaderWavOpen("0:1000", "rb");
+    void* const b = sdkLoaderWavOpen("1:2000", "rb");
+    void* const all[] = {real, a, b};
+    for (void* f : all) {
+        sdkLoaderWavSeek(f, 44, 0);
+        std::printf("%ld ", static_cast<File*>(f)->at);
+        sdkLoaderWavSeek(f, 6, 1);
+        std::printf("%ld ", static_cast<File*>(f)->at);
+    }
+    opened = 1;  // a's file, used again for a file of its own
+    void* const again = sdkLoaderWavOpen("real", "rb");
+    sdkLoaderWavSeek(again, 44, 0);
+    std::printf("%d %ld %d ", again == a, static_cast<File*>(again)->at, sdkLoaderWavOpen("none", "rb") == nullptr);
+    u32 n = 0;
+    for (opened = 3; opened < 20 && sdkLoaderWavOpen("0:8", "rb"); ) ++n;
+    std::printf("%u %u", n, opened);
+}
+'''
+
 
 WAITING_HARNESS = r'''#include <cstdio>
 #include <opxy/types.hpp>
@@ -491,6 +555,13 @@ class RuntimeMachines(unittest.TestCase):
     def test_an_effect_takes_its_send_over_once_activated(self):
         # Until then the send's sound and dry level are left alone; the effect is told its send.
         self.assertEqual(self.program('waiting effect', WAITING_HARNESS)().splitlines(), ['1', '7 8 0', '115 8 1', '115 8 1'])
+
+    def test_a_loaded_sample_engines_own_screen_is_known_by_its_number(self):
+        self.assertEqual(self.program('sample screen', SAMPLE_SCREEN_HARNESS)(), '180 0 0 0 0')
+
+    def test_a_sample_in_a_package_is_read_from_where_it_starts(self):
+        # A seek from the start counts from there, one from the current place doesn't; past 16 open at once, none opens.
+        self.assertEqual(self.program('wav reader', WAV_HARNESS)(), '44 50 1044 1050 2044 2050 1 44 1 14 17')
 
 
 if __name__ == '__main__':

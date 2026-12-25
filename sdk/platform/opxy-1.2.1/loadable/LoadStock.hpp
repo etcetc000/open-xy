@@ -53,6 +53,10 @@ int sdkLoaderCatalog(const void* name, u32 id) __asm__("sdk_loader_catalog");
 /// @param page The page number.
 /// @return 1 when it does, else 0.
 int sdkLoaderOwned(u32 page) __asm__("sdk_loader_owned");
+/// A loaded sample engine's own screen.
+/// @param engine The engine number.
+/// @return Its page number when it is ready, else 0.
+u32 sdkLoaderSampleScreen(u32 engine) __asm__("sdk_loader_sample_screen");
 /// Whether stock's preset scan keeps presets of this type.
 /// @param name The type, a stock string.
 /// @return 1 for an enabled engine of this start's plan, loaded or not, else 0.
@@ -102,6 +106,17 @@ int sdkLoaderFileSize(const char* path) __asm__("sdk_loader_file_size");
 /// @param mode The C library's mode.
 /// @return The file, or null.
 void* sdkLoaderFileOpen(const char* path, const char* mode) __asm__("sdk_loader_file_open");
+/// Opens a sample for stock's WAV reader, also one only a package has.
+/// @param path The sample.
+/// @param mode The C library's mode.
+/// @return The file, or null.
+void* sdkLoaderWavOpen(const char* path, const char* mode) __asm__("sdk_loader_wav_open");
+/// Seeks in a sample. In a package, a seek from the start counts from where the sample starts.
+/// @param file What sdkLoaderWavOpen gave.
+/// @param offset Bytes.
+/// @param from The C library's origin; 0 is the start.
+/// @return What the C library's seek gives.
+int sdkLoaderWavSeek(void* file, opxy::i32 offset, opxy::u32 from) __asm__("sdk_loader_wav_seek");
 /// Reads for stock's whole-file read, and adds the machines' entries to the chooser's list.
 /// @param to Receives the bytes.
 /// @param size Bytes in an item.

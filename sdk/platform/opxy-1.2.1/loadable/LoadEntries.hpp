@@ -184,11 +184,32 @@ int sdkLoaderWaiting(u32 engine)
     }
     return 0;
 }
-/// The preset check (startup.cpp.in sdk_engine_installed): 1 for the name of every enabled
-/// mod the start plans to load, loaded or not. Stock's preset scan runs at boot before the GUI
-/// role's screen initializer registers anything, so the answer comes from the plan alone (read here
-/// if the scan comes first), never from registration; otherwise every loaded machine's factory
-/// presets would be hidden, and with them its folder in the instrument browser.
+// The own screen page of the loaded sample engine with this number when that screen is ready, else
+// 0 (startup.cpp.in sdk_sample_screen). Its slot's page is that screen's; its record's is the
+// sampler's.
+
+// BEGIN sample screen
+/// The page of a running sample engine's own screen, once that screen is ready.
+// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
+u32 sdkLoaderSampleScreen(u32 engine)
+{
+    for (u32 k = 0; k < slot_count; ++k) {
+        const Slot& s = slots[k];
+        if (!s.running || s.pool != contract::PoolEngines || s.number != engine) {
+            continue;
+        }
+        const opxy::platform::MachineRecord& m = *s.made;
+        return m.screen_ready && m.ready() == 1 && m.screen_ready() == 1 ? value(m.screen_page) : 0;
+    }
+    return 0;
+}
+
+// END sample screen
+/// The preset check (startup.cpp.in sdk_engine_installed): 1 for the name of every enabled mod the
+/// start plans to load, loaded or not. Stock's preset scan runs at boot before the GUI role's
+/// screen initializer registers anything, so the answer comes from the plan alone (read here if the
+/// scan comes first), never from registration; otherwise every loaded machine's factory presets
+/// would be hidden, and with them its folder in the instrument browser.
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 int sdkLoaderInstalled(const void* name)
 {
