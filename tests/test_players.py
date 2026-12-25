@@ -2632,10 +2632,13 @@ class StockPlayer(unittest.TestCase):
         self.assertEqual(sha(data), config()['stock_sha256'])
         at = mapped_offset(ldr(data), 0x8409f6d0, 64)
         words = struct.unpack('<16I', data[at:at+64])
+        # The addresses behind the names the player table and Players.hpp use.
+        named = {name: int(address, 16) for file in ('player/Players.hpp', 'player/player_object.cpp.in')
+                 for name, address in re.findall(r'^OPXY_STOCK_AT\((\w+), ([0-9a-f]{8})\);',
+                                                 (PLATFORM / file).read_text(encoding='utf-8'), re.M)}
         for i, entry in enumerate(vtable()):
             if i not in {2, 3, 5, 6, 7, 10, 13}:
-                self.assertEqual(int(entry.split('(')[1].rstrip(')'), 16), words[i])
-        header = (PLATFORM / 'player/Players.hpp').read_text(encoding='utf-8')
+                name = re.fullmatch(r'(?:opxy::platform::)?(\w+)\.pointer\(\)', entry)[1]
+                self.assertEqual(named[name], words[i])
         for index, name in ((6, 'Release'), (7, 'Reset'), (10, 'AllOff'), (11, 'Active'), (13, 'Step')):
-            address = int(re.search(r'kMaestro'+name+r' = (0x[0-9a-f]+)', header)[1], 16)
-            self.assertEqual(address, words[index])
+            self.assertEqual(named['kMaestro' + name], words[index])
