@@ -365,6 +365,16 @@ class DeviceTransferTests(unittest.TestCase):
                          ({id: contract.Numbers(n, n) for id, n in (('mine', 93), ('old', 95), ('seed', 94))},
                           {'old': (1, 'crashed')}, contract.OK))
 
+    def test_a_state_set_aside_as_damaged_holds_off_numbers_and_an_interrupted_sends_copy_is_restored(self):
+        self.assertEqual(contract.STATE, 'state.json')
+        held = contract.write_state({'mine': (40, 72)}, {})
+        parts, supplied = (contract.FOLDER, contract.STATE), contract.write_state({'seed': (40, 90)}, {})
+        merge = lambda files: transfer.merge_contract(FakeDevice(files), {parts: supplied})
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertNotIn(parts, merge({'/open-xy/state.damaged.json': b'torn', '/open-xy/state.previous.json': held}))
+            self.assertEqual(merge({'/open-xy/state.previous.json': held})[parts], held)  # 40 is the device's own
+            self.assertEqual(merge({})[parts], supplied)
+
     def test_source_must_be_laid_out_like_the_device(self):
         candidate(self.source, {'manifest.json': b'{}'})
         with self.assertRaisesRegex(ValueError, 'only os.ldr, content/ and open-xy/ at the top\\): manifest.json'):
