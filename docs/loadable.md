@@ -127,9 +127,11 @@ per palette entry its IDs, per path its geometry and key, then the frame (`draw:
 the record's budget). The page's asset is the record's artwork (`display/<name>.svg`,
 read directly from `CONT`); each frame it fills the display input as `ScreenDrawing.hpp` does for a
 synth, calls `display_render`, and when `display_valid` accepts the frame applies it to the
-artwork and the header values. Until both roles have loaded it ([wanted set](#wanted-set)) the
-slot shows the generic page with `<id>: loading`; at the start of the frame after the answer, its
-page object is rebuilt in place as the part page, or it shows the failure page (below).
+artwork and the header values. The page object is rebuilt in place as the part page at the start of the first
+frame after the GUI role has placed it, without waiting for the audio role ([wanted set](#wanted-set)). So the
+project a start opens shows its machine's own page from its first frame. A slot whose part isn't there yet shows
+an empty page for a third of a second (`kPatience`), then the generic page with `<id>: loading`; one that can't run
+shows the failure page (below) at once.
 Cost on the GUI role (test 10's six): 4-12 KB per machine, part plus renderer.
 
 **The generic page** (no usable `GUIP`): stock's four-control header
@@ -167,13 +169,15 @@ A machine's part is loaded when something names it, and the rest of its file is 
 - **A project** (`sdk_loader_project`, in stock's load job): the engines and players of every pattern of all 16 tracks.
   The GUI role loads its side in the call, asks the audio role for the same, and waits for it, `kLoadWait` (5 s) at
   most: then it opens with the rest silent and `loading`. No playing is interrupted: stock stops the old project first. The project a start opens
-  can't wait, as no frame runs yet that could ask: its audio side follows within the first frames.
+  can't wait, as no frame runs yet that could ask: its audio side follows within the first half second or so, silent until
+  then under the machines' own pages.
 - **A preset**, chosen, auditioned or the default one of a chosen engine (`sdk_loader_preset`, in stock's three
   [preset jobs](abi-1.2.1.md#preset-jobs)): the track plays its old sound until both roles have the machine, `kLoadWait` at
   most. A newer choice for the track ends the wait, and the old one is dropped. A preset whose machine is loaded, off or
   refused, or stock's own, waits for nothing.
 - **A track** (`followTracks`, each frame): whatever else puts an engine, effect, controller or player there, such as a
-  chooser for an effect or player, or a pattern change. The track is silent and its page says `<id>: loading` until both roles have it.
+  chooser for an effect or player, or a pattern change. The track is silent until both roles have it. Its page is the machine's own
+  once the GUI role has it, a player's once both do.
 
 The frame only asks. Reading, placing and giving back happen in stock's `bg_worker` on both roles. A loaded synth
 [leaves](#leaving) once nothing uses it; other machines stay until the restart.
@@ -362,8 +366,11 @@ after the last chunk (`contract::chunk`).
    becomes the part's. One that isn't rests: a new note is silent and a new send is empty, while what already sounds
    ends as it would. A machine [leaves](#leaving) instead: it answers leaving (33), still running until it is silent, then resting. It looks for a newer set after every slot and starts again with that one, so a slot only an older
    set wanted doesn't start. An extension stays active once it is.
-4. The GUI role follows an answer to its newest set at the start of its next frame: the part page for a slot that
-   became active, and for a refused one the worker gives the blocks back. That slot's track control row is turned off
+4. The GUI role doesn't wait for the answer to show a machine: at the start of the frame after its part is placed, the
+   machine starts there, with its own page (`startPlaced`). Nothing on a page needs the audio role: the values are the
+   project's, and meters and notes stay still until it plays. Extensions, which change stock's code, and players, which a track
+   that has begun to use one keeps, start with the answer. The GUI role follows an answer to its newest set at the start of its
+   next frame. A slot refused there shows the failure page, and the worker gives the blocks back. That slot's track control row is turned off
    first: its callbacks are in those blocks, and a project save would call them. What it kept
    until then is held for the project's saves (docs/projects.md, `open-xy.control`).
 
@@ -371,7 +378,7 @@ A set always names every slot, so the newest alone says what to do, and repeatin
 sends it again each second until it has the answer to it, and the results with it until the first answer. An
 older set or answer that arrives late is ignored by its number.
 
-There is no time limit: until its set is answered, a machine is silent and its page says `<id>: loading`.
+There is no time limit: until its set is answered, a machine is silent.
 
 For development, `--loadable-disagree ID` makes the GUI role report that machine's CRC wrong, and
 `--loadable-drop results|want|answer` leaves out the first message of that kind.
@@ -780,8 +787,8 @@ beyond the SDK's limits, `no-state` no display-state request, `no-artwork` missi
 preloading build `audio-at= audio-bytes=` (the audio part's place, which the CPU comparison
 reads), `head` for one read no further than its manifest, then `screen= registered=`; or `... failed reason=<n> shows=<id>:
 <message>`), `gui heap prepared=` with the same times as the audio role's, `manifests-ms=` for reading the heads and
-manifests and `folders-ms=` for listing the presets to stock among them, `results sent t= slots=`, and at the first answer `answer t= slots=`, a line per slot as it changes (`gui slot <k> <id> audio reason=<n> active display=part|generic` or
-`off shows=<id>: <message>`) and `gui heap used=`. Boot and project events (a project load:
+manifests and `folders-ms=` for listing the presets to stock among them, `results sent t= slots=`, and at the first answer `answer t= slots=`, a line per slot as it changes (`gui t= slot <k> <id> active display=part|generic` when it starts here, `audio reason=<n>`
+with the answer, for an extension or a player with `active` too, or with `off shows=<id>: <message>`) and `gui heap used=`. Boot and project events (a project load:
 `project-load uses=<bit per slot> companion=<none | ignored | stale | other | applied>`, the
 slots its patterns name after its companion, and what the companion reader made of it: no
 companion, invalid or nothing for this firmware, the project saved since without it (by stock,

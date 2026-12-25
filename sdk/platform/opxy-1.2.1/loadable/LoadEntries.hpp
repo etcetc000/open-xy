@@ -374,6 +374,7 @@ void sdkLoaderFrame()
     frame_noted = true;
     followTracks();
     followUse();
+    startPlaced();
     followAudio();
     // From the second frame, as the first has been drawn, artwork and all, and from the audio
     // role's first answer: the project's machines are in use on both.
