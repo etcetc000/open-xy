@@ -5,6 +5,9 @@
 - Fix a loud click, or noise for as long as it stayed selected, when stock's `lofi` was chosen on a send after some
   effects (`lint`, `lustre`): stock builds an effect over the old one's memory, and `lofi` played what was left there.
 
+- Keep the shared voice render loop and eligible calls between packaged audio
+  routines in [on-chip memory](docs/loadable.md#l2) during playback.
+
 - Skip unused mixer and snapshot work in loader builds, reduce startup stack use and
   allow larger machine files to run from wide L2 when available.
 

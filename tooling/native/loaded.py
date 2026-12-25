@@ -129,9 +129,8 @@ def l2_part(directory, tools, m, objects):
                        l2_loader.input_sections((directory / f'{name}.elf.map').read_text(encoding='utf-8')).items()}
         view = l2_loader.Link(program.objects, sections_at, l2_loader.Image(sections), symbols)
         code = l2_escape.Code(execute([tools['objdump'], '-d', directory / f'{name}.elf']))
-        l2_loader.dispatch(found[m.id], view, code)
         proven = l2_loader.verdicts(found[m.id], view, code)
-        b, reason = l2_loader.finalize_package(found[m.id], proven, view)
+        b, reason = l2_loader.finalize_package(found[m.id], proven, view, code, program.units)
         if not b:
             return None, dict(reason=reason)
         return b, dict(bytes=b['bytes'], code_bytes=b['code_bytes'], veneers=b['veneers'],
