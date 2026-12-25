@@ -329,14 +329,14 @@ static void l2Job(void*)
     job_posted = false;
 }
 /// Notes where each active slot's code runs, for the log.
+/// @param now The time, in voice ticks.
 /// @return Whether one moved and stayed there for two looks, so that l2Job has something to
 /// log.
-static bool l2Watch()
+static bool l2Watch(u32 now)
 {
     if (full || log_off) {
         return false; // no more residency changes can be written
     }
-    const u32 now = sdk_voice_ticks();
     if (now - l2Checked < kWatchTicks) {
         return false;
     }
@@ -377,16 +377,24 @@ static void startupCompleteJob(void*)
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 void sdkLoaderTick()
 {
+    // Only a registered owner can accept a snapshot request. Rows appear at activation.
+    if (sdk_audio_owner_count) {
+        sdkTelemetryAudioService();
+    }
+    if (l2Enabled()) {
+        sdkL2Tick();
+    }
     if (!prepared || job_posted) {
         return;
     }
     void (*job)(void*) = &agreeJob;
     if (decided && heard == handled) {
+        const u32 now = sdk_voice_ticks();
         if (startup_state == StartupPending &&
-            contract::startupComplete(startup_agreed, startup_agreed_at, sdk_voice_ticks())) {
+            contract::startupComplete(startup_agreed, startup_agreed_at, now)) {
             job = &startupCompleteJob;
         } else {
-            if (!l2Enabled() || !l2Watch()) {
+            if (!l2Enabled() || !l2Watch(now)) {
                 return;
             }
             job = &l2Job;

@@ -165,13 +165,9 @@ void addSkip(contract::Start& o, const char* id, u32 crc)
     if (o.skippedCount == contract::kMaxSkipped) {
         return;
     }
-    contract::Skip& s = o.skipped[o.skippedCount++];
-    contract::copyId(s.id, id);
-    s.crc = crc;
-    const char reason[] = "crashed";
-    for (u32 i = 0; i < 24; ++i) {
-        s.reason[i] = i < sizeof reason ? reason[i] : 0;
-    }
+    contract::Skip skip{{}, crc, "crashed"};
+    contract::copyId(skip.id, id);
+    contract::insertRecord(o.skipped, o.skippedCount, skip);
 }
 /// Read the last crash's record at a start, write crash.json from it, clear it, and apply the
 /// policy above to the start.
@@ -202,29 +198,17 @@ void crashPolicy(contract::Start& o, unsigned char* text, contract::Token* token
         }
         char json[512];
         contract::Out w{json, 0, sizeof json, true};
-        contract::putText(
-            w, "{\"schema\": \"open-xy.crash\", \"schema_version\": 1, \"processor\": \"");
-        contract::putText(w, audio_role ? "audio" : "gui");
-        contract::putText(w, "\", \"exception\": ");
-        contract::putNumber(w, r.exception);
-        contract::putText(w, ", \"cause\": ");
-        contract::putNumber(w, r.cause);
-        contract::putText(w, ", \"pc\": \"");
-        contract::putCrc(w, r.pc);
-        contract::putText(w, "\", \"mods_loaded\": ");
-        contract::putNumber(w, r.mods);
+        w << "{\"schema\": \"open-xy.crash\", \"schema_version\": 1, \"processor\": \""
+          << (audio_role ? "audio" : "gui") << "\", \"exception\": " << r.exception
+          << ", \"cause\": " << r.cause << ", \"pc\": \"";
+        w.hex(r.pc) << "\", \"mods_loaded\": " << r.mods;
         if (blamed) {
-            contract::putText(w, ", \"mod\": \"");
-            contract::putId(w, r.id);
-            contract::putText(w, "\", \"crc32\": \"");
-            contract::putCrc(w, r.crc);
-            contract::putText(w, "\"");
+            w << ", \"mod\": \"" << r.id << "\", \"crc32\": \"";
+            w.hex(r.crc) << "\"";
         } else {
-            contract::putText(w, ", \"mod\": null");
+            w << ", \"mod\": null";
         }
-        contract::putText(w, ", \"unattributed_in_a_row\": ");
-        contract::putNumber(w, inARow);
-        contract::putText(w, "}\n");
+        w << ", \"unattributed_in_a_row\": " << inARow << "}\n";
         const bool written = w.ok && writeWhole(kCrash, json, w.used);
         u32 at = hex(hex(put(0, "crash found exception=", r.exception), " pc=", r.pc),
                      " cause=", r.cause);

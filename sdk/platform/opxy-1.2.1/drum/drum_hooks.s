@@ -33,7 +33,15 @@
 .global extensions_drum_classify
 .type extensions_drum_classify, STT_FUNC
 extensions_drum_classify:
+    /* No registered kit can need an alias. The next stock instruction replaces CC. */
+    [--SP] = P0;
+    P0.H = sdk_drum_machine_count; P0.L = sdk_drum_machine_count;
+    P0 = [P0];
+    CC = P0 == 0;
+    P0 = [SP++];
+    IF CC JUMP .Lclassify;
     DRUM_ALIAS_R0
+.Lclassify:
     CC = R0 < 3 (IU);
     LINK 0;
     JUMP.L stock_drum_classify_tail;

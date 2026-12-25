@@ -200,6 +200,21 @@ struct Start {
     /// How many entries this start added, changed or dropped; nonzero, state.json is to be written.
     u32 given; // numbers given this start (state.json to write)
 };
+/// Insert one validated record in bytewise ID order. The caller has checked capacity.
+/// Keep this order through assignment so planning and serialization need no scratch arrays.
+/// @tparam T A record with an `id`.
+/// @param rows The records, in order, with room for one more.
+/// @param count How many; one more afterwards.
+/// @param row The record to insert.
+template <class T> static void insertRecord(T* rows, u32& count, const T& row)
+{
+    u32 i = count++;
+    while (i && compare(rows[i - 1].id, row.id) > 0) {
+        rows[i] = rows[i - 1];
+        --i;
+    }
+    rows[i] = row;
+}
 /// Inserts an ID into a list in bytewise order. The caller has checked that there is room.
 /// @param ids The IDs, in order, with room for one more.
 /// @param count How many; one more afterwards.
@@ -404,7 +419,7 @@ static void readState(Start& o, const unsigned char* text, u32 bytes, Token* tok
                  (o.held[k].number != h.number || !sameSpace(o.held[k].pool, h.pool));
         }
         if (ok) {
-            o.held[o.heldCount++] = h;
+            insertRecord(o.held, o.heldCount, h);
         }
     }
     for (u32 t = skipped + 1; ok && skipped && t < j.tokens[skipped].next;
@@ -418,7 +433,7 @@ static void readState(Start& o, const unsigned char* text, u32 bytes, Token* tok
             ok = compare(o.skipped[k].id, s.id) != 0;
         }
         if (ok) {
-            o.skipped[o.skippedCount++] = s;
+            insertRecord(o.skipped, o.skippedCount, s);
         }
     }
     if (!ok) {
@@ -497,15 +512,6 @@ static void assign(Start& o, const Pool* pools,
     if (o.state != Ok && o.state != Missing) {
         return;
     }
-    for (u32 i = 1; i < o.heldCount; ++i) {
-        const Held key = o.held[i];
-        u32 j = i;
-        while (j && compare(key.id, o.held[j - 1].id) < 0) {
-            o.held[j] = o.held[j - 1];
-            --j;
-        }
-        o.held[j] = key;
-    }
     for (u32 k = 0; k < o.heldCount; ++k) {
         Held& h = o.held[k];
         bool changed = false;
@@ -541,12 +547,9 @@ static void assign(Start& o, const Pool* pools,
         if (!n || !p) {
             continue;
         }
-        Held& h = o.held[o.heldCount++];
+        Held h{{}, n, p, pool, kind};
         copyId(h.id, o.enabled[k]);
-        h.number = n;
-        h.page = p;
-        h.pool = pool;
-        h.kind = kind;
+        insertRecord(o.held, o.heldCount, h);
         ++o.given;
     }
 }
@@ -554,20 +557,9 @@ static void assign(Start& o, const Pool* pools,
 /// enabled, each bytewise, at most `slots`. Outcome: 0 load, 22 off (not enabled), 24
 /// skipped (its package's CRC is the one state.json skips; crcOf gives an installed one's,
 /// ~0u none), 25 no modules this start.
-struct Planned {
-    /// Its ID, padded with NULs.
-    char id[16];
-    /// @var number
-    /// Its engine, effect or player number.
-    /// @var page
-    /// Its page number.
-    /// @var pool
-    /// The Pools value the number is from.
-    /// @var outcome
+struct Planned : Held {
     /// 0 to load it, else the reason it stays off: 22, 24 or 25.
-    u32 number, page, pool, outcome;
-    /// Its installed package's kind, or null.
-    const Kind* kind;
+    u32 outcome;
 };
 /// Makes the start's slots from what it read, once numbers are assigned.
 /// @param o The start.
@@ -580,50 +572,32 @@ static u32 plan(const Start& o, Planned* out, u32 slots,
                 u32 (*crcOf)(const char* id, void* context), void* context)
 {
     u32 n = 0;
-    for (u32 k = 0; k < o.enabledCount && n < slots; ++k) {
-        const Held* h = heldOf(o, o.enabled[k]);
-        if (!h) {
-            continue;
-        }
-        Planned& p = out[n++];
-        copyId(p.id, h->id);
-        p.number = h->number;
-        p.page = h->page;
-        p.pool = h->pool;
-        p.kind = h->kind;
-        p.outcome = o.noModules ? 25 : 0;
-        for (u32 s = 0; !p.outcome && s < o.skippedCount; ++s) {
-            if (!compare(o.skipped[s].id, h->id) && crcOf(h->id, context) == o.skipped[s].crc) {
-                p.outcome = 24;
+    // Merge the two ordered lists twice. Enabled machines have first claim on slots.
+    for (u32 group = 0; group < 2 && n < slots; ++group) {
+        u32 e = 0;
+        for (u32 k = 0; k < o.heldCount && n < slots; ++k) {
+            const Held& h = o.held[k];
+            while (e < o.enabledCount && compare(o.enabled[e], h.id) < 0) {
+                ++e;
             }
+            const bool enabled = e < o.enabledCount && !compare(o.enabled[e], h.id);
+            if (enabled != (group == 0)) {
+                continue;
+            }
+            u32 outcome = !enabled ? 22u : o.noModules ? 25u : 0u;
+            for (u32 i = 0; !outcome && i < o.skippedCount; ++i) {
+                const Skip& skip = o.skipped[i];
+                if (!compare(skip.id, h.id) && crcOf(h.id, context) == skip.crc) {
+                    outcome = 24;
+                }
+            }
+            out[n++] = {h, outcome};
         }
-    }
-    char rest[kMaxHeld][16];
-    u32 count = 0;
-    for (u32 k = 0; k < o.heldCount; ++k) {
-        bool on = false;
-        for (u32 e = 0; e < o.enabledCount && !on; ++e) {
-            on = !compare(o.enabled[e], o.held[k].id);
-        }
-        if (!on) {
-            insertSorted(rest, count, o.held[k].id);
-        }
-    }
-    for (u32 k = 0; k < count && n < slots; ++k) {
-        const Held* h = heldOf(o, rest[k]);
-        Planned& p = out[n++];
-        copyId(p.id, h->id);
-        p.number = h->number;
-        p.page = h->page;
-        p.pool = h->pool;
-        p.kind = h->kind;
-        p.outcome = 22;
     }
     return n;
 }
-// Text into a buffer of `room` bytes; false once it would overflow.
-/// Where a JSON file is built, in a block its writer takes and frees. Once `ok` is false
-/// the text is cut short, and the file isn't written.
+/// Bounded, allocation-free text sink. A truncated document is never published.
+/// IDs and reason strings have already passed the contract's ASCII checks.
 struct Out {
     /// The buffer. No NUL is written at its end.
     char* text;
@@ -634,62 +608,48 @@ struct Out {
     u32 used, room;
     /// False once something didn't fit.
     bool ok;
-};
-/// Writes text as it is; the caller escapes what JSON needs escaped.
-/// @param w The output.
-/// @param s The text, NUL-ended.
-static void putText(Out& w, const char* s)
-{
-    for (; *s; ++s) {
-        if (w.used == w.room) {
-            w.ok = false;
-            return;
+    // These three writers serve every field in the status and state files. Keep a single
+    // copy of each loop in the base, even when the caller supplies a short literal.
+    /// Appends text.
+    /// @param value The text, NUL-ended.
+    /// @return This sink.
+    [[gnu::noinline]] Out& operator<<(const char* value)
+    {
+        while (*value) {
+            if (used == room) {
+                ok = false;
+                break;
+            }
+            text[used++] = *value++;
         }
-        w.text[w.used++] = *s;
+        return *this;
     }
-}
-/// Writes a number in decimal.
-/// @param w The output.
-/// @param v The number.
-static void putNumber(Out& w, u32 v)
-{
-    char digits[12];
-    u32 n = 0;
-    do {
-        digits[n++] = static_cast<char>('0' + v % 10);
-    } while ((v /= 10) && n < 10);
-    char s[12];
-    for (u32 i = 0; i < n; ++i) {
-        s[i] = digits[n - 1 - i];
+    /// Appends a number in decimal.
+    /// @param value The number.
+    /// @return This sink.
+    [[gnu::noinline]] Out& operator<<(u32 value)
+    {
+        char digits[11];
+        char* at = digits + 10;
+        *at = 0;
+        do {
+            *--at = static_cast<char>('0' + value % 10);
+        } while ((value /= 10));
+        return *this << at;
     }
-    s[n] = 0;
-    putText(w, s);
-}
-/// Writes a mod's ID.
-/// @param w The output.
-/// @param id The ID, 16 bytes padded with NULs.
-static void putId(Out& w, const char* id)
-{
-    char s[17];
-    for (u32 i = 0; i < 16; ++i) {
-        s[i] = id[i];
+    /// Append exactly eight lowercase hexadecimal digits.
+    /// @param value The number.
+    /// @return This sink.
+    [[gnu::noinline]] Out& hex(u32 value)
+    {
+        char digits[9]{};
+        for (u32 i = 0; i < 8; ++i) {
+            digits[i] = "0123456789abcdef"[value >> (28 - 4 * i) & 15];
+        }
+        return *this << digits;
     }
-    s[16] = 0;
-    putText(w, s);
-}
-/// Writes a CRC-32 as 8 lowercase hex digits.
-/// @param w The output.
-/// @param crc The CRC-32.
-static void putCrc(Out& w, u32 crc)
-{
-    char s[9];
-    for (u32 i = 0; i < 8; ++i) {
-        s[i] = "0123456789abcdef"[crc >> (28 - 4 * i) & 15];
-    }
-    s[8] = 0;
-    putText(w, s);
-}
-// state.json as contract.writeState writes it.
+};
+/// Serialize the same canonical ordering and spacing as tooling/contract.py. Zero on overflow.
 /// @param o The start whose held numbers and skips are written.
 /// @param text The buffer.
 /// @param room Its size in bytes.
@@ -697,43 +657,20 @@ static void putCrc(Out& w, u32 crc)
 static u32 writeState(const Start& o, char* text, u32 room)
 {
     Out w{text, 0, room, true};
-    putText(w, "{\"schema\": \"open-xy.state\", \"schema_version\": 1,\n\"numbers\": {\n");
-    char ids[kMaxHeld][16];
-    u32 count = 0;
+    w << "{\"schema\": \"open-xy.state\", \"schema_version\": 1,\n\"numbers\": {\n";
     for (u32 k = 0; k < o.heldCount; ++k) {
-        insertSorted(ids, count, o.held[k].id);
+        const Held& h = o.held[k];
+        w << "  \"" << h.id << "\": {\"" << kPoolNames[h.pool] << "\": " << h.number
+          << ", \"page\": " << h.page << (k + 1 < o.heldCount ? "},\n" : "}\n");
     }
-    for (u32 k = 0; k < count; ++k) {
-        const Held* h = heldOf(o, ids[k]);
-        putText(w, "  \"");
-        putId(w, h->id);
-        putText(w, "\": {\"");
-        putText(w, kPoolNames[h->pool]);
-        putText(w, "\": ");
-        putNumber(w, h->number);
-        putText(w, ", \"page\": ");
-        putNumber(w, h->page);
-        putText(w, k + 1 < count ? "},\n" : "}\n");
-    }
-    putText(w, "},\n\"skipped\": {\n");
-    count = 0;
+    w << "},\n\"skipped\": {\n";
     for (u32 k = 0; k < o.skippedCount; ++k) {
-        insertSorted(ids, count, o.skipped[k].id);
+        const Skip& skip = o.skipped[k];
+        w << "  \"" << skip.id << "\": {\"crc32\": \"";
+        w.hex(skip.crc) << "\", \"reason\": \"" << skip.reason
+                        << (k + 1 < o.skippedCount ? "\"},\n" : "\"}\n");
     }
-    for (u32 k = 0; k < count; ++k) {
-        u32 s = 0;
-        while (compare(o.skipped[s].id, ids[k])) {
-            ++s;
-        }
-        putText(w, "  \"");
-        putId(w, ids[k]);
-        putText(w, "\": {\"crc32\": \"");
-        putCrc(w, o.skipped[s].crc);
-        putText(w, "\", \"reason\": \"");
-        putText(w, o.skipped[s].reason);
-        putText(w, k + 1 < count ? "\"},\n" : "\"}\n");
-    }
-    putText(w, "}}\n");
+    w << "}}\n";
     return w.ok ? w.used : 0;
 }
 // Board messages between the roles (agreement, below): a message of `total` rows of `per`

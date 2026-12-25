@@ -325,6 +325,16 @@ offers so an older base refuses them instead of missing their content.
   `sdk_loader_file_read`) and `sdk_loader_content_read` (for `AuxTracks.cpp`) read
   selected presets directly from the `.xymod`.
 
+## Playback
+
+After agreement, the audio role bypasses mixer callbacks when no kit has per-key sends
+and neither Drumline nor Sample Studio is linked. The track stage still runs if the
+stage table has entries. An empty drum table leaves engine classification to stock.
+
+The background tick runs the stock service once, then shares a register save across
+snapshot delivery, L2 maintenance and loader jobs. The snapshot service starts when
+the first audio owner registers. Loading files and writing logs stay off the audio task.
+
 ## L2
 
 A file may carry `L2PL` ([the file](#the-file)): its audio part's on-chip-loader blob, made by
@@ -336,6 +346,12 @@ numbered with the slot's engine, and adds it to the loader when the slot is acti
 (`sdk_l2_add`; the loader checks it again against fixed bounds). From then on the loader copies
 it to L2 when a track selects the machine, and evicts it, as for a built-in synth. Without
 `L2PL`, without the capability, or when the loader refuses the blob, the part runs from the heap.
+
+The packager tries the 63 KiB arena first. A part too large for that arena can
+still carry an L2 plan for a base with [wide L2](cpu-capabilities.md#l2_wide).
+The runtime checks the available ranges on the processor. If the plan cannot fit,
+the machine stays in the heap. An `accelerated` status means the runtime accepted
+the plan. The `runs=` lines in the audio log show where the code actually ran.
 
 Synths with separate audio and GUI parts share one voice adapter in L2
 (`tooling/l2_loader.py` `POOL`, class 2, number `sdk_loaded_engine_id`). The loader brings it
@@ -360,6 +376,8 @@ different bases on the same runtime interface.
 See the [runtime contract](loadable-standard.md#device-files) for enablement, one-shot
 requests, held numbers and crash records. The loader places enabled IDs with held numbers
 first, followed by held but disabled IDs, up to 144 slots. Each group is sorted bytewise.
+`LoadContract.hpp` keeps the held and skipped records in this order as it reads them
+and assigns new IDs. Planning and writing the state reuse those records directly.
 
 ## The file
 

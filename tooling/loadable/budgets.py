@@ -159,8 +159,10 @@ def budget_plan(packages, budget=HEAP_BUDGET, gui_budget=None):
 def memory_of(summary):
     """The manifest's memory (the most the mod uses on each processor; a manager shows it,
     the loader allocates exactly what the parts ask): from link_body's summary."""
-    audio = dict(code=summary['image_bytes'], data=summary['bss_bytes'] + sum(r['bytes'] for r in summary['requests']),
-                 working=summary['pool_bytes'], load_overhead=summary['file_bytes'] + 16 * 2048)
+    audio = dict(code=summary['image_bytes'], data=summary['bss_bytes'] + sum(r['bytes'] for r in summary.get('requests', ())),
+                 working=summary.get('pool_bytes', 0), load_overhead=summary['file_bytes'] + 16 * 2048)
+    if 'requests' not in summary:  # Both processors place the same whole machine.
+        return dict(audio=audio, gui=audio)
     out = dict(audio=audio)
     if 'gui' in summary:
         g = summary['gui']

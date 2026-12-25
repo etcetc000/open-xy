@@ -148,4 +148,13 @@ u32 addL2(Slot& s)
 {
     return sdkL2Add(blobOf(s), s.machine != nullptr, &s.l2Entry);
 }
+/// Whether this build offers a service.
+/// @tparam N The size of the name with its NUL.
+/// @param name The service, as a manifest names it.
+/// @return Whether it does.
+template <u32 N> bool hasService(const char (&name)[N])
+{
+    return contract::offers(sdk_loader_capabilities, sdk_loader_capability_count,
+                            reinterpret_cast<const unsigned char*>(name), N - 1);
+}
 } // namespace

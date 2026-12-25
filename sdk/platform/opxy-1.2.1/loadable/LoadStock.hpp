@@ -153,6 +153,11 @@ int sdkLoaderPresetType(
 /// @return The bytes, or ~0u when no package has it.
 u32 sdkLoaderContentRead(const char* path, unsigned char* to,
                          u32 room) __asm__("sdk_loader_content_read");
+// Optional services linked to kitAbsent in bases that omit them.
+/// Sends page telemetry snapshots that are due. Audio, from the background tick.
+void sdkTelemetryAudioService() __asm__("sdk_telemetry_audio_service");
+/// The on-chip loader's part of the audio processor's background tick.
+void sdkL2Tick() __asm__("sdk_l2_tick");
 /// The on-chip loader's run-time blobs (L2Loader.cpp): ll::kAdded, else why not; 0 in a build
 /// without it.
 /// @param blob The machine's blob, valid until it is removed.
@@ -280,16 +285,12 @@ bool sdkLoaderDescriptorCaption(const opxy::parameters::ParameterDescriptor& ite
     return opxy::parameters::caption(item, value, text, 16);
 }
 
-/// R0 = first byte, R1 = end: write back every data cache line of the range, then
-/// invalidate its instruction cache lines (32-byte lines), so fetches see the copy.
-/// sdkLoaderCycles: the core's cycle counter, for the load's stage times.
-/// sdk_loader_file_size_hook: FileManager::read_file's size call (8c0414a0, `CALL 8c0409d4; R5 =
-/// R0; CC = R5 <= 0`): sdkLoaderFileSize, then the two instructions it replaces.
-/// sdk_loader_tick_hook: the audio role's background service tick (stock's call at 8c0ba4f4,
-/// the audio_tick site the audio transport and the L2 loader share): stock's service, through
-/// the audio transport's handler when the build links it, then the L2 loader's tick when the
-/// build links it, then the loader's, with every caller-scratch register preserved
-/// (hook.inc's HOOK_SAVE and HOOK_RESTORE, written out), as l2_loader_hooks.s does.
+/// R0 = first byte, R1 = end: write back every data cache line of the range, then invalidate its
+/// instruction cache lines (32-byte lines), so fetches see the copy. sdkLoaderCycles: the core's
+/// cycle counter, for the load's stage times. sdk_loader_file_size_hook: FileManager::read_file's
+/// size call (8c0414a0, `CALL 8c0409d4; R5 = R0; CC = R5 <= 0`): sdkLoaderFileSize, then the two
+/// instructions it replaces. sdk_loader_tick_hook replaces the audio background call at 8c0ba4f4.
+/// Run stock once, then share one saved register frame across the three services in sdkLoaderTick.
 asm(R"(
     .pushsection .text
     .align 2
@@ -330,9 +331,6 @@ sdk_loader_seqstat:
     R0 = SEQSTAT;
     RTS;
     .size sdk_loader_seqstat, .-sdk_loader_seqstat
-    .extern sdk_telemetry_tick
-    .extern sdk_l2_tick
-    .extern kit_absent
     .extern sdk_hook_save
     .extern sdk_hook_restore
     .global sdk_loader_tick_hook
@@ -340,26 +338,13 @@ sdk_loader_seqstat:
 sdk_loader_tick_hook:
     LINK 0;
     SP += -12;
-    P1.L = sdk_telemetry_tick;
-    P1.H = sdk_telemetry_tick;
-    P2.L = kit_absent;
-    P2.H = kit_absent;
-    CC = P1 == P2;
-    IF !CC JUMP 1f;
     P1.L = stock_8d4d6a10;
     P1.H = stock_8d4d6a10;
-1:  CALL (P1);
+    CALL (P1);
     SP += 12;
     LINK 0;
     CALL sdk_hook_save;
-    P1.L = sdk_l2_tick;
-    P1.H = sdk_l2_tick;
-    P2.L = kit_absent;
-    P2.H = kit_absent;
-    CC = P1 == P2;
-    IF CC JUMP 2f;
-    CALL (P1);
-2:  CALL sdk_loader_tick;
+    CALL sdk_loader_tick;
     CALL sdk_hook_restore;
     UNLINK;
     UNLINK;

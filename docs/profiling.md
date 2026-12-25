@@ -328,6 +328,10 @@ refuses the capture. The mixed workload ([synths together](#synths-together))
 plays the loaded synths after the built-in ones, in bytewise ID order, through
 their slots' factories, and marks them `loaded`.
 
+For scripted comparisons, select each loaded machine by the engine number in the current
+start's `open-xy/logs/status-audio.json`. A base can reassign a number from `layout.json`
+when it is reserved or occupied. Check that the slot is active before measuring.
+
 The compile report's `benchmark_placement` says how each measured machine is
 placed: built in, with its factory's and render's addresses in the module, or
 loaded, with its planned slot and the bytes its part takes. The heap

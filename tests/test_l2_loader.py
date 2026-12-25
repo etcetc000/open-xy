@@ -149,6 +149,23 @@ class Records(unittest.TestCase):
                 self.assertEqual([t['name'] for t in blob['tables']], ['tab'] if copied else [])
                 self.assertEqual(len(blob['addresses']), 2 if copied else 0)
 
+    def test_package_uses_extra_capacity_only_if_the_normal_plan_cannot_fit(self):
+        def package(link):
+            return l2_loader.finalize_package(link['plan'], link['verdicts'], FakeLink(link))
+
+        narrow = l2_loader.blob_limit(False)
+        self.assertEqual(package(FAKE), l2_loader.finalize(FAKE['plan'], FAKE['verdicts'], FakeLink(FAKE), narrow))
+        large = copy.deepcopy(FAKE)
+        large['plan']['code'].append(['m.o', '.text.extra'])
+        large['sections'].append(['m.o', '.text.extra', 0x8d010000, narrow])
+        blob, reason = package(large)
+        self.assertIsNone(reason)
+        self.assertGreater(blob['bytes'], narrow)
+        large['sections'][-1][-1] = l2_loader.BLOB_LIMIT
+        blob, reason = package(large)
+        self.assertIsNone(blob)
+        self.assertIn('larger than the arena', reason)
+
     def test_an_objects_identity_is_its_name_and_content_hash(self):
         # Link.identity, what a verdict key names: two builds of one object name are two identities (the builder's
         # l2Link.identity names the kit object's sha256 the same way).

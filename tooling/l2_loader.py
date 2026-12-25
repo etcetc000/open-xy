@@ -785,6 +785,13 @@ def loop_calls(program, machines):
     return out
 
 
+def finalize_package(plan, proven, link):
+    """Prefer a portable blob, including the narrow arena's limit on copied tables.
+    Only retry with extra capacity when nothing fits. The base checks its own ranges."""
+    blob, reason = finalize(plan, proven, link, blob_limit(False))
+    return (blob, reason) if blob else finalize(plan, proven, link, BLOB_LIMIT)
+
+
 def finalize_all(found, left, proven, link, order, wide=False):
     """The records for the machines `order` names, in that order: (blobs, left). The loader serves the selected
     machines in slot order (L2Loader.hpp)."""
