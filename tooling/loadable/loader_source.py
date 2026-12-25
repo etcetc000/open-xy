@@ -174,7 +174,8 @@ def generate(directory, machines=(), root=DEFAULT_ROOT, preload=False, disagree=
     folder = folder_of(root)
     pools, _taken = base_numbers(())
     words = lambda numbers: ', '.join(str(n) for n in numbers)
-    values = dict(FOLDER=folder, ABI_MAJOR=ABI_MAJOR, ABI_MINOR=ABI_MINOR, EXPORT_COUNT=len(EXPORT_NAMES),
+    from ..adapters import PLAYER_CATALOG_OFFSET
+    values = dict(FOLDER=folder, PLAYER_CATALOG_OFFSET=PLAYER_CATALOG_OFFSET, ABI_MAJOR=ABI_MAJOR, ABI_MINOR=ABI_MINOR, EXPORT_COUNT=len(EXPORT_NAMES),
                   MACHINE_BYTES=MACHINE_BYTES, **{pool.upper() + '_POOL': words(pools[pool]) for pool in TAKEN_POOLS},
                   OS=OS, IMPORT=IMPORT, SLOTS=SLOTS, HEAP_BUDGET=f'{audio}u',
                   GUI_BUDGET=f'{gui}u', FULL_BUDGET=f'{full}u',

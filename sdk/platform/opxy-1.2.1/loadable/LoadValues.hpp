@@ -36,6 +36,8 @@
 #define OPXY_LOAD_PLAYER_POOL 1
 /// The page numbers a mod may get, separated by commas.
 #define OPXY_LOAD_PAGE_POOL 1
+/// What is added to a player's number for its "id" in the engine chooser's list.
+#define OPXY_LOAD_PLAYER_CATALOG_OFFSET 0
 /// The file name of the generic page's artwork.
 #define OPXY_LOAD_ASSET ""
 /// That artwork's bytes, separated by commas.
