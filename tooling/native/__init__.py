@@ -111,7 +111,7 @@ from .artwork import (
     panel_root, player_header_ids, player_page_ids, prepare_assets, validate_panel
 )
 from .loaded import (
-    benchmark_placement, l2_part, link_loaded, link_synth, loadable_files, package_synths, synth_content, synth_parts,
+    benchmark_placement, l2_part, link_loaded, link_synth, loadable_files, package_refusal, package_synths, synth_content, synth_parts,
     with_loadable
 )
 from .package import (
