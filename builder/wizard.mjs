@@ -1,13 +1,13 @@
 import * as Ferret from './ferret.mjs';
 import * as Mtp from './mtp.mjs';
 import * as Visuals from './visuals.mjs';
-import {presetFiles, sha256} from './core.mjs';
+import {presetFiles, sha256, transferBuild} from './core.mjs';
 
 // Screen state is supplied by the user at the relevant step. Only the explicit
 // Enable / Disable actions access MIDI. On a Mac with WebUSB, explicit
 // read/send actions copy files over USB and release the device afterwards.
 // Otherwise copying is manual. Flashing remains manual.
-export function createWizard({getKit, getSelected, hasDownload, getFiles, onFirmware = async () => false, onPreviewExit = () => {}, onQuickExit = () => {}}) {
+export function createWizard({getKit, getSelected, hasDownload, getFiles, getBuildMeta = () => ({loadableIds: null, hasLoader: false}), onFirmware = async () => false, onPreviewExit = () => {}, onQuickExit = () => {}}) {
   const $ = id => document.getElementById(id);
   let purpose = null, stage = null, history = [], revision = 0;
   // Set when the OS-copy guide ends in file transfer mode, so the install guide
@@ -22,7 +22,8 @@ export function createWizard({getKit, getSelected, hasDownload, getFiles, onFirm
   const sourcePreviewStages = new Set(['boot', 'menu', 'open-dev-menu', 'start-transfer', 'close-field-kit', 'transfer', 'missing-os', 'mtp-help']);
   // Installing from this page: the chosen device, progress through the build,
   // a log of what happened, and whether every file arrived. `manual` means the user chose to copy.
-  let mtp = null, sending = null, log = [], delivered = false, manual = false, downloaded = false;
+  let mtp = null, sending = null, log = [], delivered = false, baseUnchanged = false, manual = false, downloaded = false;
+  let settingsKept = null;
   // Finish opening or closing a USB interface before another attempt can use it.
   let opening = null, closing = Promise.resolve();
   let sourceBackupUrl = null;
@@ -50,7 +51,9 @@ export function createWizard({getKit, getSelected, hasDownload, getFiles, onFirm
     return closing;
   }
   const stopSending = () => { sending = null; closeTransfer(mtp); };
-  const release = () => { stopSending(); mtp = null; log = []; delivered = false; };
+  const release = () => { stopSending(); mtp = null; log = []; delivered = false; settingsKept = null; };
+  const settingsWarning = () => settingsKept === 'too-new'
+    ? ' Your synth choices were not saved: a newer Open-XY wrote this device’s open-xy/settings.json.' : '';
   const sendsDirectly = () => computer === 'mac' && (previewMode || Mtp.supported()) && !manual;
   const isDisabling = () => ['disable', 'recover'].includes(purpose);
   const direct = () => stage === 'transfer' && ['source', 'install'].includes(purpose) && sendsDirectly();
@@ -74,7 +77,8 @@ export function createWizard({getKit, getSelected, hasDownload, getFiles, onFirm
   function content() {
     if (quickMode && stage === 'transfer') return [
       delivered ? 'Files verified on your OP–XY.' : busy ? 'Building and copying…' : 'Build and copy',
-      delivered ? 'Switch off, hold COM while switching on, open the dev menu (track 3), write OS (track 5), wait for “firmware written ok!”, then power-cycle.'
+      delivered ? 'Switch off, hold COM while switching on, open the dev menu (track 3), write OS (track 5), wait for “firmware written ok!”, then power-cycle.' +
+        (baseUnchanged ? ' This os.ldr was already on your OP–XY: if you have written it since, just exit MTP (track 2) and power-cycle.' : '') + settingsWarning()
         : 'Keep the XY in dev-menu MTP mode. Do not flash until every file is verified.',
       busy || delivered ? [] : [action('Try copy again', null, 'mtp-send')],
     ];
@@ -88,6 +92,7 @@ export function createWizard({getKit, getSelected, hasDownload, getFiles, onFirm
       transferSteps.push(downloaded ? 'Extract the ZIP you just downloaded.' : 'Select Download ZIP below, then extract the ZIP.',
         'Drag everything from the extracted ZIP to your OP–XY’s root folder.',
         'Confirm when asked to replace files.');
+      if (kit?.loader) transferSteps.push('The ZIP’s open-xy/settings.json replaces your device’s: loadable synths from anywhere else are turned off. Keep a copy if you use any.');
       transferSteps.push('Wait until every file has finished copying.');
     } else {
       transferSteps.push('Copy OPXY/upgrade/firmware/blackfin/bin/os.ldr to this computer.',
@@ -154,11 +159,14 @@ export function createWizard({getKit, getSelected, hasDownload, getFiles, onFirm
         'Keep your OP–XY in file transfer mode. This reads and verifies the original OS, then loads it into the patcher.',
         [action(busy ? 'Reading…' : log.length ? 'Try again' : 'Read original OS', null, 'mtp-read'),
           ...(busy ? [] : [action('Copy it myself instead', null, 'mtp-manual')])]] : install && sendsDirectly() ? ['Send the files to your OP–XY.',
-        resumed ? stillInTransfer : 'Quit OpenMTP or Android File Transfer if either is open. Your device’s other content stays in place.',
-        delivered ? [action('Files sent · Continue', 'restart-com')]
+        delivered && baseUnchanged ? 'This os.ldr was already on your OP–XY, so only synth packages, content and settings were updated. Write the OS next, unless you have already written this one.' + settingsWarning()
+          : delivered && settingsKept === 'too-new' ? settingsWarning().trim()
+          : resumed ? stillInTransfer : 'Quit OpenMTP or Android File Transfer if either is open. Your device’s other content stays in place.',
+        delivered ? [action('Files sent · Continue', 'restart-com'), ...(baseUnchanged ? [action('I’ve already written this OS · Skip', 'exit-transfer', 'skip-write')] : [])]
           : [action(busy ? 'Sending…' : log.length ? 'Try again' : 'Send to OP–XY', null, 'mtp-send'),
             ...(busy ? [] : [action('Copy them myself instead', null, 'mtp-manual')]), ...(resumed ? [action('Start from the beginning', 'boot', 'flow-restart')] : [])]] :
       [install ? 'Copy the ZIP’s files.' : 'Copy the OS file.', resumed ? stillInTransfer : 'Keep your device’s other content in place.', [action(install ? 'All files copied · Continue' : 'Files copied · Choose files', install ? 'restart-com' : 'files'), ...(resumed ? [action('Start from the beginning', 'boot', 'flow-restart')] : [])], transferSteps],
+      'exit-transfer': ['Exit file transfer.', 'You’ve already written this OS, so you don’t need to write it again. Press track 2 for "2. exit" to leave file transfer mode, then restart.', [action('I’m back at the dev menu · Restart', 'restart')]],
       'restart-com': ['Restart into the dev menu.', 'Writing the OS straight after file transfer can fail, especially if you have installed soundpacks. Restarting first avoids that.', [action('I’m in the dev menu', 'write-os')], [
         'Once every file has finished copying, switch your OP–XY off.',
         'Hold COM while switching it on.',
@@ -186,10 +194,21 @@ export function createWizard({getKit, getSelected, hasDownload, getFiles, onFirm
     $('flow-title').textContent = title;
     const install = purpose === 'install';
     const kit = getKit();
-    const files = [install ? 'os.ldr' : 'upgrade/firmware/blackfin/bin/os.ldr'];
-    if (install) files.push('content/op1_factory.json');
-    if (install) kit?.machines.filter(m => getSelected().includes(m.id) && m.artwork).forEach(m => files.push('content/display/' + m.asset));
-    if (install) kit?.machines.filter(m => getSelected().includes(m.id)).forEach(m => files.push(...Object.keys(presetFiles(m))));
+    const builtFiles = install ? getFiles() : null;
+    let files;
+    if (install && builtFiles && Object.keys(builtFiles).length) {
+      files = Object.keys(builtFiles).filter(path => !(baseUnchanged && path === 'os.ldr')).sort();
+    } else {
+      files = [install ? 'os.ldr' : 'upgrade/firmware/blackfin/bin/os.ldr'];
+      if (install) files.push('content/op1_factory.json');
+      if (install) kit?.machines.filter(m => getSelected().includes(m.id) && m.artwork).forEach(m => files.push('content/display/' + m.asset));
+      if (install) kit?.machines.filter(m => getSelected().includes(m.id)).forEach(m => files.push(...Object.keys(presetFiles(m))));
+      if (install && kit?.loader) {
+        const sel = new Set(getSelected());
+        for (const pkg of (kit.packages?.packages ?? []).filter(p => sel.has(p.id))) files.push('open-xy/modules/' + pkg.file);
+        files.push('open-xy/settings.json');
+      }
+    }
     const visual = Visuals.guide(stage, {install, computer, files, disabling: isDisabling(), recovering: purpose === 'recover'});
     $('flow-visual').replaceChildren(visual);
     $('flow-file-details').hidden = stage !== 'transfer';
@@ -228,7 +247,7 @@ export function createWizard({getKit, getSelected, hasDownload, getFiles, onFirm
         if (a.id === 'format-start') { formatting = true; recoveryReturn = purpose; inTransfer = resumed = sourceReadDirectly = false; history = []; stage = null; }
         if (a.id === 'mtp-send') return sendBuild();
         if (a.id === 'mtp-read') return readOriginal();
-        if (a.id === 'mtp-manual') { manual = true; sourceReadDirectly = false; release(); status(); return render(true); }
+        if (a.id === 'mtp-manual') { manual = true; baseUnchanged = false; sourceReadDirectly = false; release(); status(); return render(true); }
         if (a.id === 'flow-restart') { inTransfer = resumed = sourceReadDirectly = false; history = []; stage = null; }
         if (a.id?.startsWith('computer-')) computer = a.id.slice(9);
         advance(a.next);
@@ -258,7 +277,7 @@ export function createWizard({getKit, getSelected, hasDownload, getFiles, onFirm
     stage = next; status(); render(true);
   }
   function begin(nextPurpose, page = nextPurpose === 'install' ? 4 : 1, preview = null) {
-    exit(false); quickMode = false; purpose = nextPurpose; hostPage = page; manual = false; formatting = false; recoveryReturn = 'source';
+    exit(false); quickMode = false; purpose = nextPurpose; hostPage = page; manual = false; baseUnchanged = false; formatting = false; recoveryReturn = 'source';
     previousComputer = computer;
     previewMode = !!preview;
     if (preview) { computer = preview.computer; manual = downloaded = false; }
@@ -276,7 +295,7 @@ export function createWizard({getKit, getSelected, hasDownload, getFiles, onFirm
     quickMode = false;
     previewMode = false;
     if (wasPreview) computer = previousComputer;
-    revision++; stage = purpose = null; history = [];
+    revision++; stage = purpose = null; history = []; baseUnchanged = false;
     busy = false; session.close(); release(); status();
     $('device-flow').hidden = true;
     $('download-overview').hidden = $('download-actions').hidden = false;
@@ -346,8 +365,9 @@ export function createWizard({getKit, getSelected, hasDownload, getFiles, onFirm
     if (!sending) return;
     const {path, index, count, done, total, fileDone, fileSize, started} = sending;
     const seconds = (performance.now() - started) / 1000;
-    $('mtp-bar').style.width = done / total * 100 + '%';
-    $('mtp-progress').textContent = `${index + 1} of ${count} files · ${size(done)} of ${size(total)} · ${Math.floor(done / total * 100)}%` +
+    const ratio = total > 0 ? done / total : 1;
+    $('mtp-bar').style.width = ratio * 100 + '%';
+    $('mtp-progress').textContent = `${index + 1} of ${count} files · ${size(done)} of ${size(total)} · ${Math.floor(ratio * 100)}%` +
       (seconds > 0.5 ? ` · ${size(Math.round(done / seconds))}/s` : '');
     $('mtp-current').textContent = `${purpose === 'source' ? 'Reading' : 'Sending'} ${path} · ${size(fileDone)} of ${size(fileSize)}`;
   }
@@ -363,14 +383,12 @@ export function createWizard({getKit, getSelected, hasDownload, getFiles, onFirm
     showProgress();
   }
   const note = (text, kind = 'info') => { log.push({text, kind}); renderDirect(); };
-  // Content first and the OS last, so os.ldr on the device means the copy finished.
-  const order = path => path === 'os.ldr' ? 2 : path.startsWith('content/') ? 0 : 1;
   // The chooser needs the click's user activation, so request before any await.
   // The device is open only while sending, so other apps can use it in between.
   async function sendBuild(prepare) {
     if (previewMode || busy || !direct()) return;
     const ticket = revision, request = mtp ? Promise.resolve(mtp) : Mtp.Device.request();
-    busy = true; log = []; render(); status(mtp ? '' : 'Choose your OP–XY when your browser asks…');
+    busy = true; log = []; baseUnchanged = false; render(); status(mtp ? '' : 'Choose your OP–XY when your browser asks…');
     let device;
     try {
       device = await request;
@@ -378,36 +396,42 @@ export function createWizard({getKit, getSelected, hasDownload, getFiles, onFirm
       mtp = device;
       if (prepare && !await prepare()) throw new Error('Build failed. Return to expert mode and check your configuration.');
       if (ticket !== revision) return;
-      const files = Object.entries(getFiles() ?? {}).sort(([a], [b]) => order(a) - order(b) || a.localeCompare(b));
-      const total = files.reduce((n, [, bytes]) => n + bytes.length, 0);
-      if (!files.length) throw new Error('This build is no longer available. Build it again, then send it.');
+      const builtFiles = getFiles() ?? {};
+      const meta = getBuildMeta() ?? {};
+      const hasFiles = Object.keys(builtFiles).some(path => path !== 'open-xy/settings.json');
+      if (!hasFiles) throw new Error('This build is no longer available. Build it again, then send it.');
       status(); note('Connecting to your OP–XY…');
       if (!await openTransfer(device, ticket)) return;
-      note('Connected. Sending ' + files.length + ' files, ' + size(total) + '.');
+      note('Connected. Preparing transfer…');
       const started = performance.now();
-      let before = 0;
-      for (const [index, [path, bytes]] of files.entries()) {
-        let replaced = false;
-        sending = {path, index, count: files.length, done: before, total, fileDone: 0, fileSize: bytes.length, started}; renderDirect();
-        await device.send(path, bytes, {
-          replace: async () => true,
-          onStep: (kind, at) => { if (ticket !== revision) return; if (kind === 'folder') note('Created ' + at + '/'); else replaced = true; },
-          onProgress: part => {
-            if (ticket !== revision || !sending) return;
-            sending.fileDone = Math.round(part * bytes.length); sending.done = before + sending.fileDone; showProgress();
-          },
-        });
-        if (ticket !== revision) return;
-        note('Verifying ' + path + '…');
-        const readback = await device.read(path, {maxBytes: Math.max(1, bytes.length)});
-        if (ticket !== revision) return;
-        if (await sha256(readback) !== await sha256(bytes)) throw new Error('Readback mismatch: ' + path + '. Do not flash this copy.');
-        if (ticket !== revision) return;
-        before += bytes.length;
-        note(`${replaced ? 'Replaced' : 'Added'} ${path} · ${size(bytes.length)} · verified`, 'done');
-      }
+      const result = await transferBuild(device, {
+        files: builtFiles,
+        loadableIds: meta.loadableIds ?? null,
+        packagedIds: meta.packagedIds ?? [],
+        numbers: meta.numbers ?? {},
+        hasLoader: Boolean(meta.hasLoader),
+      }, {
+        isCurrent: () => ticket === revision,
+        onNote: (text, kind) => note(text, kind),
+        onFileStart: ({path, index, count, doneBefore, totalBytes, fileSize}) => {
+          sending = {path, index, count, done: doneBefore, total: totalBytes, fileDone: 0, fileSize, started};
+          renderDirect();
+        },
+        onProgress: (_path, fileDone, done, total) => {
+          if (ticket !== revision || !sending) return;
+          sending.fileDone = fileDone; sending.done = done; sending.total = total;
+          showProgress();
+        },
+      });
+      if (!result || ticket !== revision) return;
       delivered = true;
-      note(`Done · ${files.length} files, ${size(total)} in ${((performance.now() - started) / 1000).toFixed(1)} s`, 'done');
+      baseUnchanged = result.baseUnchanged;
+      settingsKept = result.settingsKept;
+      const elapsed = ((performance.now() - started) / 1000).toFixed(1);
+      const count = result.written.length + result.unchanged.length;
+      note(result.baseUnchanged
+        ? `Done · os.ldr already there · ${result.written.length} updated, ${result.unchanged.length} unchanged in ${elapsed} s`
+        : `Done · ${count} files, ${size(result.totalBytes)} in ${elapsed} s`, 'done');
     } catch (error) {
       if (ticket !== revision) return;
       // The chooser rejects with NotFoundError when it's dismissed.

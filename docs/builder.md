@@ -6,7 +6,8 @@ Review the [linkage rules](toolchain.md) before exporting a kit.
 The public [C++ reference](https://open-xy.com/docs/api/) ships with the site.
 
 Open-XY builds OP-XY firmware in the browser. It runs as a website or from a
-single `opxy-builder.html` file, including offline from `file://`. Firmware never
+single `opxy-builder.html` file, including offline from `file://`. A site with
+[loadable synths](#loadable-synths) needs HTTP: it downloads their packages. Firmware never
 leaves the browser.
 
 ## Just browsing
@@ -205,6 +206,7 @@ The ZIP contains:
 | `content/op1_factory.json` | Replaces the menu file |
 | `content/display/*.svg` | New screens for the selected machines; keep the stock files. Never replace a stock screen: stock halts at boot when one lacks an element it looks up, so the builder refuses a machine named after stock content ([Registration boundary](rules.md#registration-boundary)) |
 | `content/presets/<machine>/*.json` | Each selected instrument's init preset, `default.json`, and its own [presets](rules.md#presets), in the instrument's folder |
+| `open-xy/` | On a site with [loadable synths](#loadable-synths): their packages and which are on |
 | `layout.json`, hashes | Keep `layout.json`: it holds your machines' numbers, and loading it into the builder next time keeps them for your projects |
 
 The ZIP and direct transfer use the same prepared files. `build.json` records
@@ -226,6 +228,32 @@ choices are kept (the layout still keeps machine numbers). Saved selection files
 without that field select none.
 Encrypted `.tfw`, unknown patches and damaged files are rejected. Projects,
 presets and samples on the device are not touched.
+
+### Loadable synths
+
+`sdk.py kit --loader-base --packages <folder>` exports a kit whose OS loads synths from the drive
+([loadable synths](loadable.md)). The kit's `packages/` folder is served beside the page, over HTTP or
+HTTPS: a browser refuses to read it from `file://`. The builder downloads the selected synths' packages when it
+builds, checks each against the kit's index and puts it at `open-xy/modules/<id>.xymod`. The base doesn't
+change with the synths chosen.
+
+Sending over USB writes, in this order:
+
+- The content and packages, each skipped when the device already has the same file.
+- `os.ldr`, also skipped when the same. The file on the drive doesn't say which OS the device runs, so the guide
+  still shows the steps that write it, and you can skip them if you have written that file before.
+- `open-xy/state.json`, when your layout holds numbers for a selected synth that the device has none for. Numbers the
+  device holds are kept.
+- `open-xy/settings.json` last. The selected synths are turned on and this site's others off. Options and synths that
+  came from anywhere else keep their settings. A file a newer Open-XY wrote is left alone, and the guide says so.
+
+The device can't replace a file in one step, so `open-xy/settings.previous.json` and `open-xy/state.previous.json` keep
+what a file held until its replacement is verified, and are then deleted. After an interrupted send, the next send
+restores a missing or cut-off file from its copy. While `open-xy/state.damaged.json` waits for repair, the state's copy is
+not used.
+
+A ZIP can't read the device. Its `open-xy/settings.json` replaces the device's, which turns off synths from
+anywhere else, and it has no `state.json`: the device numbers a synth it holds no numbers for.
 
 ### Dev menu
 
@@ -276,7 +304,10 @@ the stock heap with standard memory keeps it in module memory with this
 option, where the meter counts it ([memory and limits](rules.md#memory-and-limits)).
 The selection summary shows the choice,
 `build.json` and `layout.json` record it (`reserved_bytes`, and
-`"memory": "expanded"` in the layout). Loading an open-xy OS sets the option to what that OS
+`"memory": "expanded"` in the layout). Loader-base sites do not offer this
+option because expanding module memory shrinks the working heap that loaded
+synths share with stock; loading an expanded-memory OS there keeps the current
+choice. Loading an open-xy OS sets the option to what that OS
 used (a stock OS keeps the current choice), and so does restoring a `layout.json`
 that lists machines. An OS built at the earlier 4 MiB is recovered as stock OS
 1.2.1 with its machines to choose again, keeping the current choice. A layout
@@ -303,7 +334,9 @@ allows up to 192 MiB for samples. The boot partition and transfer tool can have
 lower file size limits. The choice is saved with the selection, `layout.json` records it as
 `"memory": "full"`, and `build.json` adds the heap's address and size (`pool_base`,
 `pool_bytes`). Loading an open-xy OS or a `layout.json` that used it turns it on, and recovering
-such an OS gives back stock OS 1.2.1. `sdk.py build --memory full` builds the same module and OS.
+such an OS gives back stock OS 1.2.1. A loader-base site starts with this option on, and with it off
+uses standard memory; the runtime memory meter follows ([budgets](loadable.md#heap-budgets)).
+`sdk.py build --memory full` builds the same module and OS.
 
 Projects save each track's machine by number, so a machine keeps its numbers
 in your firmware for good ([layouts](rules.md#identity)). The builder remembers
@@ -399,7 +432,8 @@ the SDK preview gate, without device envelopes or effects, and require no
 device access.
 
 Both pages read the public `showcase.json`, which lists every machine's name,
-kind, author and description. Artwork and browser modules load from
+kind, author and description, the loadable synths of a loader-base kit included. Those show the screen
+from their package and can't be played in the browser. Artwork and browser modules load from
 `showcase/<id>.json`, only for the machines a page shows. These files exclude
 firmware objects and stock content. Release builds derive them from the
 installer's verified kit.

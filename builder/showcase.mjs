@@ -1,4 +1,4 @@
-import {browseKind} from './core.mjs';
+import {allMachines, browseKind, readXymod} from './core.mjs';
 
 // A card's description, at most this many characters. The installer keeps the
 // full text; the cap keeps every showcase file within the host's asset limit.
@@ -10,11 +10,15 @@ export function cardDescription(text) {
   return (space > DESCRIPTION_LIMIT / 2 ? cut.slice(0, space) : cut).trimEnd() + '…';
 }
 
+// A collection's loadable synths are listed beside its built-in machines, with the screens their packages carry (packageScreens).
+const showcaseMachines = (collection, screens) => allMachines(collection).map(machine =>
+  machine.loadable && screens[machine.id] ? {...machine, artwork:screens[machine.id]} : machine);
+
 // Only browser preview fields reach the landing page, never firmware objects,
 // stock content, or machine installation data from the collection.
-export function showcaseFromCollection(collection) {
+export function showcaseFromCollection(collection, screens = {}) {
   return {
-    machines:(collection.machines ?? []).filter(machine => machine.artwork).map(machine => ({
+    machines:showcaseMachines(collection, screens).filter(machine => machine.artwork).map(machine => ({
       id:machine.id, name:machine.name, description:cardDescription(machine.description), kind:browseKind(machine),
       ...(machine.fullCanvas === 1 ? {fullCanvas:1} : {}),
       artwork:machine.artwork, controls:machine.controls, positions:machine.positions, pages:machine.pages, preview:machine.preview,
@@ -26,14 +30,26 @@ export function showcaseFromCollection(collection) {
 // A machine the browser can play: a synth or drum with a preview module.
 export const isPlayable = machine => Boolean(machine.preview && ['synth','drum'].includes(browseKind(machine)));
 
-export function showcaseFiles(collection) {
-  const {machines} = showcaseFromCollection(collection);
+// The screen each loadable synth's package holds, by ID, from the published package files. A package has no
+// browser preview module, so its synth shows this screen alone.
+export async function packageScreens(files) {
+  const screens = {};
+  for (const {fileName, source} of files.filter(file => file.fileName.endsWith('.xymod'))) {
+    const {id, display, content} = await readXymod(new Uint8Array(source), {expectedId:fileName.slice('packages/'.length, -'.xymod'.length)});
+    const screen = display && content['display/' + display.asset];
+    if (screen) screens[id] = new TextDecoder().decode(screen);
+  }
+  return screens;
+}
+
+export function showcaseFiles(collection, screens = {}) {
+  const {machines} = showcaseFromCollection(collection, screens);
   // showcase.json lists every machine without its heavy browser module; a page
   // fetches showcase/<id>.json only for the machines it shows. Every allowed
   // URL is derived from a valid machine ID.
   const valid = machine => /^[a-z][a-z0-9_]{0,31}$/.test(machine.id);
   const eligible = machines.filter(valid);
-  const stock = (collection.machines ?? []).filter(m => !m.artwork && valid(m)).map(m => ({
+  const stock = showcaseMachines(collection, screens).filter(m => !m.artwork && valid(m)).map(m => ({
     id:m.id, name:m.name, kind:browseKind(m), description:cardDescription(m.description),
     source:m.source, artwork:false, playable:false,
   }));

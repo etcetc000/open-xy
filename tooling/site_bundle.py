@@ -506,6 +506,9 @@ def unmet(kit, requires):
             return machine
     # What the splice refuses to find (splice): the bundle's machines, objects, units and what turns them on.
     absent = requires['absent']
+    for p in (kit.get('packages') or {}).get('packages', []):
+        if p['id'] in absent['ids']:
+            return p['id']
     for m in kit['machines']:
         if m['id'] in absent['ids'] or m.get('prefix') in absent['prefixes']:
             return m['id']
@@ -577,6 +580,10 @@ def splice(site, payload):
     ids = {m['id'] for m in machines}
     require(all(x['id'] != m['id'] and x.get('prefix') != m.get('prefix') for m in machines for x in kit['machines']),
             "A bundle machine is already one of this site's machines.")
+    require(not ids & {p['id'] for p in (kit.get('packages') or {}).get('packages', [])},
+            "A bundle machine is already one of this site's loadable synths.")
+    require(all(type(m.get('guiPageBytes', 0)) is int and 0 <= m.get('guiPageBytes', 0) < 1 << 53 for m in machines),
+            'Unsupported site bundle machines')
     names = {o['name'] for o in kit['objects']}
 
     def owned(o):
