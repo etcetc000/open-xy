@@ -947,7 +947,8 @@ test('the SDK\'s machine tables link the selection\'s records, by kind then ID',
 });
 test('SDK objects of a profile service link only when a selected machine uses it', () => {
   const k=fixture();
-  assert.deepEqual([...activeServices(k.profile,[{kind:'synth'},{kind:'effect'}])],[]);
+  assert.deepEqual([...activeServices(k.profile,[{kind:'synth'}])],[]);
+  assert.deepEqual([...activeServices(k.profile,[{kind:'synth'},{kind:'effect'}])],['effect_slot']);
   assert.deepEqual([...activeServices(k.profile,[{kind:'synth'},{kind:'sample'}])],['samples', 'octaves']);
   // The service object redefines `entry`, so linking it would be a duplicate global.
   k.objects.push({...k.objects[0],name:'service.o',owner:null,service:'samples'});

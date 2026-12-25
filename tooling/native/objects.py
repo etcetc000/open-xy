@@ -355,6 +355,7 @@ def stack_usage(directory):
 
 _FUNCTION = re.compile(r'^([0-9a-f]{8}) <([^>]+)>:$')
 _INSTRUCTION = re.compile(r'^\s*([0-9a-f]+):\s+(?:[0-9a-f]{2} )+\s*(.*)$')
+_HIGH_HALF = re.compile(r'([RP]\d)\.H = 0x')
 _DIRECT = re.compile(r'(?:CALL|JUMP)(?:\.[LSXA])?\s+0x([0-9a-f]+)')
 
 
@@ -396,20 +397,26 @@ def audio_stack_bounds(disassembly, module, base, symbols, machines, native=None
     routine's measured stack (the profile's boot_rom record) and reaches nothing in the module.
     """
     native, rom = native or {}, rom or {}
-    starts, body, current = [], {}, None
+    starts, body, current, highs = [], {}, None, {}
     for line in disassembly.splitlines():
         if m := _FUNCTION.match(line):
             current = int(m.group(1), 16)
             starts.append(current)
             body[current] = []
         elif current is not None and (m := _INSTRUCTION.match(line)):
-            body[current].append(m.group(2).split('/*')[0].strip())
+            text = m.group(2).split('/*')[0].strip()
+            body[current].append(text)
+            if high := _HIGH_HALF.match(text):
+                highs[int(m.group(1), 16)] = current, high.group(1)
     starts.sort()
+    # `R0.H = 0x8243;` has the bytes of the address 8243e140: with its low half loaded too it is code, not a pointer.
+    code = {at for at, (function, register) in highs.items()
+            if any(text.startswith(register + '.L = ') for text in body[function])}
     owner = lambda address: max((s for s in starts if s <= address), default=None)
     tables = [(v['value'], v['value'] + v['size']) for name, v in symbols.items() if name.endswith('vtable')]
     word = lambda at: int.from_bytes(module[at - base:at - base + 4], 'little')
     taken = {w for at in range(base, base + len(module) - 3, 4)
-             if not any(lo <= at < hi for lo, hi in tables) and (w := word(at)) in body}
+             if at not in code and not any(lo <= at < hi for lo, hi in tables) and (w := word(at)) in body}
     memo, active = {}, set()
 
     def depth(function, indirect=True):

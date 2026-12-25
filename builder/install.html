@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#111111">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' data: 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>open-xy · OS builder</title>
+<!-- icon -->
+<!-- styles -->
+<body>
+<main>
+  <aside class="sidebar">
+  <header class="masthead"><div class="brand">open-xy <span>OS builder</span><span id="builder-version" class="brand-version"></span></div></header>
+  <nav class="steps" id="phase-nav" hidden aria-label="Build progress">
+    <button data-step="1" aria-current="step"><span class="nav-icon" data-icon="firmware"></span><span><b>01</b>OS</span></button>
+    <button data-step="2" disabled><span class="nav-icon" data-icon="machines"></span><span><b>02</b>Machines</span></button>
+    <button data-step="3" disabled><span class="nav-icon" data-icon="controls"></span><span><b>03</b>Extensions</span></button>
+    <button data-step="4" disabled><span class="nav-icon" data-icon="install"></span><span><b>04</b>Install</span></button>
+  </nav>
+  <a class="source-link" href="https://github.com/etcetc000/open-xy" target="_blank" rel="noopener noreferrer">Source</a>
+  </aside>
+  <div class="main-stage">
+  <section id="browser-gate" class="panel browser-notice" aria-labelledby="browser-notice-title">
+    <span class="eyebrow">Before you start</span>
+    <h1 id="browser-notice-title" tabindex="-1">Use a compatible desktop browser.</h1>
+    <p>This guide needs Web MIDI for device setup and WebUSB for file transfers on Mac. Desktop Chrome, Edge and Opera support both.</p>
+    <p id="browser-blocked" role="alert" hidden>This browser doesn’t expose both required features, or you’re using a mobile device. Open this page in a compatible browser on your computer. <a href="https://www.google.com/chrome/" target="_blank" rel="noopener noreferrer">Get Chrome</a></p>
+    <noscript><p>JavaScript is required to check your browser and use the builder.</p></noscript>
+  </section>
+  <section id="risk-gate" class="panel risk-notice" aria-labelledby="risk-title" hidden>
+    <span class="eyebrow">Before you start</span>
+    <h1 id="risk-title" tabindex="-1">Before you modify your OP–XY</h1>
+    <p>This is experimental, unofficial software for modifying your device's firmware.</p>
+    <p>Modified firmware can cause data loss, permanent hardware damage, or make your device unusable ("bricking"). Recovery is not guaranteed.</p>
+    <p>This site and its software are independent of teenage engineering and are not affiliated with, endorsed, sponsored, or supported by teenage engineering.</p>
+    <p>The software is provided as is, without warranty. Proceed only if you understand and accept these risks. Back up any device content you want to keep before installing modified firmware.</p>
+    <form id="risk-form">
+      <label class="risk-accept"><input id="risk-acknowledgement" type="checkbox" required disabled><span>I have read this notice, understand the risks, and accept responsibility for proceeding and for any resulting damage or data loss.</span></label>
+      <button id="risk-continue" class="primary" type="submit" disabled>Continue to builder</button>
+    </form>
+    <p class="risk-browse"><a href="#preview/machines">Just browsing? See the machines</a> without an OS file or installing anything.</p>
+    <noscript><p>JavaScript is required to acknowledge this notice and use the builder.</p></noscript>
+  </section>
+  <div id="builder-workspace" hidden inert>
+  <div class="mode-bar"><button id="just-browsing" class="secondary">Just browsing</button><button id="expert-mode" class="secondary" disabled>Expert mode</button></div>
+  <p id="status" role="status" aria-live="polite">Loading machines…</p>
+  <section data-page="5" hidden aria-labelledby="expert-title">
+    <div class="page-header"><span class="eyebrow">Expert mode</span><h1 id="expert-title" tabindex="-1">Build &amp; copy</h1><p>Use your saved selection or load a config. Choose your OS, then build and copy in one action.</p></div>
+    <dl id="expert-summary" class="machine-facts"></dl>
+    <div class="expert-inputs">
+      <label>OS file<input id="expert-firmware" type="file" accept=".ldr"></label>
+      <label>Config / layout.json<input id="expert-config" type="file" accept=".json"></label>
+    </div>
+    <p id="expert-reason" class="caption" role="status"></p>
+    <p class="caption">XY in dev-menu MTP mode. Quit OpenMTP and Field Kit. Files are read back and verified; writing the boot partition and rebooting remain device actions.</p>
+    <div class="actions"><button id="expert-edit" class="secondary">Edit machines</button><button id="expert-extensions" class="secondary">Edit extensions</button><button id="expert-save" class="secondary">Save config</button></div>
+    <div class="actions"><button id="expert-guided" class="secondary">Guided mode</button><button id="expert-build" class="secondary" disabled>Build ZIP</button><button id="expert-run" class="primary" disabled>Build &amp; copy to XY</button></div>
+  </section>
+  <section data-page="1" class="input-page" aria-labelledby="input-title">
+    <div class="page-header"><div><span class="eyebrow">Step 1 of 4 · OS</span><h1 id="input-title" class="sr-only" tabindex="-1">Choose OS</h1></div></div>
+    <!-- Step 1 screens share the guide's layout: the OP–XY on the left, the step on the right. -->
+    <!-- The OS version comes first: an open-xy OS made from an older OS is not 1.2.1. -->
+    <section id="os-version" class="panel flow-shell step-screen" aria-labelledby="os-version-title">
+      <div class="flow-body"><div class="flow-visual" data-device-art></div><div class="flow-copy">
+        <h2 id="os-version-title" tabindex="-1">Is your OP–XY on OS 1.2.1?</h2>
+        <p>open-xy builds only from teenage engineering’s OS 1.2.1. An open-xy OS made from an older OS does not count: if your OP–XY shows OPEN at startup, it must end in 1.2.1.</p>
+        <div class="flow-actions"><button id="os-version-yes" class="primary">Yes, it’s on 1.2.1</button><button id="os-version-no" class="secondary">No, or I’m not sure</button></div>
+      </div></div>
+    </section>
+    <section id="os-update" class="panel flow-shell step-screen" aria-labelledby="os-update-title" hidden>
+      <div class="flow-body"><div class="flow-visual" data-device-art></div><div class="flow-copy">
+        <h2 id="os-update-title" tabindex="-1">Install OS 1.2.1 first.</h2>
+        <p>Install it with teenage engineering’s updater, as for any OS update. It keeps your projects and replaces an open-xy OS.</p>
+        <p><a href="https://teenage.engineering/_software/op-xy/opxy_firmware_1_2_1.tfw" target="_blank" rel="noopener noreferrer">Download official OS 1.2.1 (.tfw)</a> · <a href="https://teenage.engineering/guides/op-xy/te-boot" target="_blank" rel="noopener noreferrer">Official installation guide</a></p>
+        <div class="flow-actions"><button id="os-update-done" class="primary">It’s on 1.2.1 now</button></div>
+        <div class="flow-navigation"><button id="os-update-back" class="text-button">← Back</button></div>
+      </div></div>
+    </section>
+    <section id="computer-choice" class="panel flow-shell step-screen" aria-labelledby="computer-title" hidden>
+      <div class="flow-body"><div class="flow-visual" data-device-art></div><div class="flow-copy">
+        <h2 id="computer-title" tabindex="-1">Which computer are you using?</h2>
+        <p>Choose your computer so we can show the right file transfer steps.</p>
+        <div class="flow-actions"><button id="source-mac" class="primary">Mac</button><button id="source-windows" class="secondary">Windows</button></div>
+      </div></div>
+    </section>
+    <section id="source-start" class="panel flow-shell step-screen" aria-labelledby="source-title" hidden>
+      <div class="flow-body"><div id="source-device-art" class="flow-visual" data-device-art></div><div class="flow-copy">
+        <h2 id="source-title" tabindex="-1">Start with your OP–XY’s OS file.</h2>
+        <p class="os-note"><strong>This is not the .tfw update file teenage engineering hosts on its site.</strong> It is the OS file, os.ldr, that your OP–XY keeps on itself. Copy it from your device.</p>
+        <div class="flow-actions"><button id="source-device" class="primary">Help me get the OS file</button><button id="source-local" class="secondary">I already have the OS file</button></div>
+        <div class="flow-navigation"><button id="source-computer-change" class="text-button">Change computer</button></div>
+      </div></div>
+    </section>
+    <div id="source-flow-host" class="flow-shell"></div>
+    <section id="file-panel" class="panel flow-shell step-screen" aria-labelledby="files-title" hidden>
+    <div class="flow-body"><div class="flow-visual" data-device-art></div><div class="flow-copy file-panel">
+    <h2 id="files-title" tabindex="-1">Choose your OS file.</h2>
+    <label class="drop" id="firmware-drop"><span class="file-icon" data-icon="firmware" aria-hidden="true"></span><strong>Choose OS</strong><span>or drop os.ldr here</span><input id="firmware" type="file" accept=".ldr" aria-label="Choose OS"></label>
+    <p id="firmware-result" class="file-result" role="status" aria-live="polite">OP–XY OS 1.2.1 · original or open-xy</p>
+    <button id="firmware-replace" class="file-button" hidden>Choose a different OS file</button>
+    <a id="source-backup" class="file-button" download="os.ldr" hidden>Save a backup of the original OS</a>
+    <p id="files-note" class="os-note"><strong>This is not the .tfw update file teenage engineering hosts on its site.</strong> It is the OS file, os.ldr, that your OP–XY keeps on itself. Copy it from your device.</p>
+    <details><summary>Load your layout.json</summary><input id="restore" type="file" accept=".json" aria-label="Load your layout.json: your machines keep their numbers"></details>
+    </div></div>
+    </section>
+    <div id="file-actions" class="actions flow-shell" hidden><button id="files-back" class="secondary">← Back</button><button id="choose" class="primary" disabled>Choose machines <span aria-hidden="true">→</span></button></div>
+  </section>
+  <section data-page="2" class="machines-page" hidden aria-labelledby="machines-title">
+    <div class="page-header"><div><span class="eyebrow">Step 2 of 4 · Choose machines</span><h1 id="machines-title" tabindex="-1">Choose machines</h1><p>Select the instruments and effects to install.</p></div><div class="selection-tools">
+      <details id="machine-presets" class="presets"><summary>Presets</summary>
+        <div class="presets-panel">
+          <p id="presets-empty" class="presets-note">Save the machines you’ve selected to choose them again in one step.</p>
+          <ul id="presets-list" class="presets-list" aria-label="Saved presets"></ul>
+          <form id="preset-form" class="preset-form"><input id="preset-name" type="text" maxlength="40" placeholder="Preset name" aria-label="Preset name" autocomplete="off" spellcheck="false"><button type="submit" class="secondary">Save selection</button></form>
+          <p id="preset-message" class="presets-note" role="status" aria-live="polite"></p>
+          <p class="presets-note">Kept in this browser only.</p>
+        </div>
+      </details></div></div>
+    <p id="selection-memory" class="caption" role="status"></p>
+    <div class="browse" role="search" aria-label="Find machines">
+      <div class="browse-row"><input id="machine-search" type="search" placeholder="Search by name, author or keyword" aria-label="Search machines" autocomplete="off" spellcheck="false">
+        <label class="browse-sort"><span>Sort</span><select id="machine-sort" aria-label="Sort machines"><option value="featured">Open-XY first</option><option value="name">Name</option><option value="author">Author</option><option value="kind">Kind</option><option value="updated">Recently updated</option></select></label></div>
+      <div class="filters" role="group" aria-label="Filter machines by kind"><button data-filter="all" aria-pressed="true">All</button><button data-filter="synth" aria-pressed="false">Synths</button><button data-filter="drum" aria-pressed="false">Drums</button><button data-filter="sample" aria-pressed="false">Samplers</button><button data-filter="effect" aria-pressed="false">Effects</button><button data-filter="player" aria-pressed="false">Players</button><button data-filter="controller" aria-pressed="false">Controllers</button><button id="favorites-filter" class="favorites-filter" aria-pressed="false"><span aria-hidden="true">★</span> Favorites</button></div>
+      <div id="source-filters" class="keyword-filters source-filters" role="group" aria-label="Filter machines by source"></div>
+      <div id="keyword-filters" class="keyword-filters" role="group" aria-label="Filter machines by keyword" hidden></div>
+      <p id="browse-result" class="browse-result" role="status" aria-live="polite"></p>
+    </div>
+    <p id="bundle-result" class="bundle-result" role="status" aria-live="polite"></p>
+    <div id="site-bundles" class="site-bundles" hidden></div>
+    <div class="gallery">
+      <div id="machines" class="machine-gallery" aria-label="Machines"></div>
+      <aside id="machine-inspector" class="inspector gallery-inspector" aria-label="Machine details"><button id="inspector-close" type="button" class="secondary inspector-close">Close <span aria-hidden="true">✕</span></button><div class="summary-space"><div id="machine-summary"><div class="inspector-top"><span id="detail-kind" class="eyebrow detail-kind">Synth</span><span class="inspector-tags"><span class="tag detail-bundle" hidden></span><span class="tag detail-locked" hidden>Locked</span><span class="tag detail-cpu-high" hidden>CPU-high</span><span class="tag">Experimental</span></span></div><h2 id="detail-name" class="detail-name"></h2><p id="detail-description" class="detail-description"></p><p id="detail-keywords" class="detail-keywords"></p><p id="detail-source" class="detail-source"></p><p id="community-notice" class="community-notice" hidden>Community machines aren’t officially supported by the Open-XY SDK. Use at your own risk; instability or unexpected audio may occur.</p></div></div><div class="preview-space"><div id="art-preview" class="art-preview"></div></div><p id="art-caption" class="caption"></p>
+        <button id="inspect-select" type="button" class="primary inspect-select">Add to selection</button>
+        <div id="inspector-unlock" class="inspector-unlock" aria-label="Unlock locked machines" hidden></div>
+        <details id="preview-controls-panel" class="preview-options">
+          <summary>Preview controls</summary>
+          <div class="preview-options-body"><div id="controls" class="controls"></div><div id="audition-controls" class="audition-controls" aria-label="Sound preview"></div></div>
+        </details>
+        <details id="machine-details"><summary>Machine details</summary><dl class="machine-facts" id="machine-facts"></dl></details>
+      </aside>
+    </div>
+    <div class="machine-tray">
+      <span id="selection-count" class="tray-count">0 selected</span>
+      <div class="tray-memory"><div id="machine-capacity-host"><section id="selection-capacity" class="capacity" aria-label="Memory"><div class="capacity-heading"><h2>Memory usage</h2><strong id="room-value">Choose a machine</strong></div><div class="memory-bar" tabindex="0" aria-describedby="memory-breakdown"><div id="memory-map" class="memory-map" role="img" aria-label="Memory used by each machine"></div><div id="memory-breakdown" class="memory-breakdown" role="tooltip"><div id="memory-legend" class="memory-legend"></div><dl id="capacity-details" class="machine-facts"></dl><p id="capacity-foot" class="capacity-foot">CPU load is not measured</p></div></div><div class="memory-options"><div id="expanded-memory-option" class="memory-expand" hidden><input id="expanded-memory" type="checkbox" aria-describedby="memory-warning"><label for="expanded-memory" class="memory-expand-name"><span>Use <span id="expanded-memory-size">3.84 MiB</span> for machines</span> <span class="tag">Experimental</span></label></div><div id="full-memory-option" class="memory-expand" hidden><input id="full-memory" type="checkbox" aria-describedby="full-memory-note memory-warning"><label for="full-memory" class="memory-expand-name"><span>Use shared RAM (<span id="full-memory-size">220 MiB</span>)</span> <span class="tag">Experimental</span></label></div></div><p id="full-memory-note" class="memory-expand-note" hidden>Machines, samples and the OS share RAM. The boot file limit is 8 MiB. The stock OS leaves about 5.7 MiB for code and data.</p><p id="memory-warning" class="memory-expand-note" hidden>Experimental options may be unstable: the OS can freeze or restart if it runs out of memory.</p></section></div><p id="selection-warning" class="selection-warning"></p><p id="selection-announcement" class="sr-only" role="status" aria-live="polite"></p></div>
+      <div class="tray-actions"><button data-step="1" class="secondary">← OS</button><button id="choose-extensions" class="primary" disabled>Choose extensions <span aria-hidden="true">→</span></button></div>
+    </div>
+  </section>
+  <section data-page="3" hidden aria-labelledby="extensions-title">
+    <div class="page-header"><div><span class="eyebrow">Step 3 of 4 · Extensions</span><h1 id="extensions-title" tabindex="-1">Choose extensions</h1><p>Choose optional changes to your OP–XY’s look and workflow.</p></div><span id="extension-count" class="counter">None selected</span></div>
+    <div class="workspace extension-workspace">
+      <div class="extension-list-column"><div id="graphics-extension" class="machine graphics-extension">
+        <label class="graphics-extension-check"><input id="grayscale-graphics" type="checkbox" aria-label="Grayscale machine graphics" aria-describedby="graphics-note"></label>
+        <span class="machine-icon" data-icon="settings"></span>
+        <div class="graphics-extension-copy"><label for="grayscale-graphics" class="graphics-extension-name">Grayscale machine graphics</label>
+          <p id="graphics-note">Changes all selected custom machine screens to grayscale. Stock screens and grayscale designs stay unchanged.</p>
+          <div class="graphics-extension-actions"><button id="preview-selected" type="button" class="secondary preview-selected" aria-haspopup="dialog" disabled>Configure</button><span id="graphics-overrides-count" aria-live="polite">All machines use the default.</span></div>
+        </div>
+      </div><div id="extensions" class="machine-list"></div><p id="extensions-empty" hidden>No other extensions are available in this collection.</p><div id="extension-capacity-host"></div></div>
+      <aside class="inspector extension-inspector" aria-label="Extension details">
+        <div id="extension-details"><div class="inspector-top"><span class="eyebrow">Extension</span><span class="tag">Experimental</span></div><h2 id="extension-name"></h2><p id="extension-description" class="detail-description"></p><p id="extension-note" class="extension-note"></p></div>
+        <section class="selection-summary" aria-label="Your firmware"><h3>Your firmware</h3><dl id="build-selection" class="machine-facts"></dl><p id="extension-memory" class="caption" role="status"></p></section>
+      </aside>
+    </div>
+    <div class="actions"><button data-step="2" class="secondary">← Machines</button><button id="build" class="primary" aria-describedby="build-reason" disabled>Build firmware <span aria-hidden="true">→</span></button></div><p id="build-reason" class="caption" role="status"></p><button id="build-setup" class="secondary" hidden>Go to OS setup</button>
+  </section>
+  <dialog id="selected-previews" aria-labelledby="selected-previews-title" aria-describedby="selected-previews-note">
+    <div class="selected-previews-heading"><div class="selected-previews-title-group"><h2 id="selected-previews-title">Machine graphics</h2><span id="selected-previews-count"></span></div><button id="close-selected-previews" type="button" class="secondary" autofocus>Done</button></div>
+    <div class="graphics-bulk-actions" role="group" aria-label="Apply graphics to all selected machines">
+      <button id="graphics-all-grayscale" type="button" class="secondary">Make all grayscale</button>
+      <button id="graphics-all-original" type="button" class="secondary">Restore all originals</button>
+    </div>
+    <p id="selected-previews-note">Change all machines together, or customize each below.</p>
+    <div id="selected-previews-list" class="selected-previews-list"></div>
+    <p class="selected-previews-footnote">Your choices apply to the build. Previews are static and silent.</p>
+    <details class="graphics-example-disclosure"><summary>Comparison examples</summary>
+    <section class="graphics-examples" aria-labelledby="graphics-examples-title">
+      <h2 id="graphics-examples-title">Compare the look</h2>
+      <div id="graphics-examples"></div>
+      <p class="examples-note">Illustrative screens. Your machines may provide their own grayscale designs.</p>
+    </section>
+    </details>
+  </dialog>
+  <section data-page="4" class="download-page" hidden aria-labelledby="download-title">
+    <div class="page-header"><div><span class="eyebrow">Step 4 of 4 · Install</span><h1 id="download-title" tabindex="-1">Install</h1><p id="download-summary"></p><p id="download-graphics"></p></div></div>
+    <div id="download-overview" class="download-overview flow-shell">
+    <div class="download-card"><div id="bundle-art" tabindex="0" role="region" aria-label="Build ZIP contents"></div><h2>Ready to install</h2>
+      <div id="route-choice" class="route-choice"><p id="route-title">Which computer will you install from?</p><div class="route-options">
+        <button type="button" id="route-mac" class="route-option"><strong>Mac <span aria-hidden="true">→</span></strong><span id="route-mac-note"></span></button>
+        <a id="download" class="route-option" download="open-xy.zip"><strong>Windows <span aria-hidden="true">↓</span></strong><span>Downloads the ZIP. Copy it with File Explorer.</span></a>
+      </div><button id="route-change" class="text-button" hidden>Change computer</button></div></div>
+    <p class="qualification">Checks passed. This combination hasn’t been tested on a device, so CPU load and recovery aren’t guaranteed.</p>
+    <details><summary>What was checked</summary><ul><li>Your OS file matched OP–XY OS 1.2.1 exactly</li><li>Only the reviewed changes were made, and the machines fit their memory</li><li>The original OS can be rebuilt from the new one</li></ul><p id="output-hash" class="hash"></p></details>
+    </div>
+    <div id="install-flow-host" class="flow-shell"></div>
+    <div id="download-actions" class="actions flow-shell"><button data-step="3" class="secondary">← Extensions</button><button id="save-layout" class="secondary">Save layout</button></div>
+  </section>
+  </div>
+  <footer>
+      <div class="footer-copy">
+        <p>This is an independent community project. It is not affiliated with, endorsed, sponsored, or supported by teenage engineering. Product and company names are used solely to identify the hardware this project works with.</p>
+        <p>Provided as is, without warranty. Modified firmware can cause data loss, permanent damage, or an unusable device. Hardware testing and automated checks do not guarantee safe operation or recovery.</p>
+      </div>
+    <button type="button" id="show-notices" class="text-button notices-button" aria-haspopup="dialog" hidden>Software notices</button>
+  </footer>
+  <dialog id="notices-dialog" class="notices-dialog" aria-labelledby="notices-title">
+    <div class="notices-heading"><h2 id="notices-title">Software notices</h2><button id="close-notices" type="button" class="secondary" autofocus>Done</button></div>
+    <pre id="notices"></pre>
+  </dialog>
+  </div>
+</main>
+<section id="device-flow" class="panel" aria-labelledby="flow-title" hidden>
+  <span id="flow-progress" class="eyebrow"></span>
+  <div class="flow-body">
+  <div id="flow-visual" class="flow-visual"></div>
+  <div class="flow-copy">
+  <h2 id="flow-title" tabindex="-1"></h2>
+  <p id="flow-preview-note" hidden>Preview only. Build firmware in the builder to send files to your OP–XY.</p>
+  <p id="flow-detail"></p>
+  <ol id="flow-instructions" class="instruction-list" hidden></ol>
+  <div id="recovery-downloads" hidden>
+    <p><a href="https://teenage.engineering/_software/op-xy/opxy_firmware_1_2_1.tfw" target="_blank" rel="noopener noreferrer">Download official OS 1.2.1 (.tfw)</a> · <a href="https://teenage.engineering/guides/op-xy/te-boot" target="_blank" rel="noopener noreferrer">Official installation guide</a></p>
+    <button id="recovery-disable-again" class="secondary">Dev menu still visible · Disable again</button>
+  </div>
+  <aside id="flow-missing-os" class="install-reminder" aria-labelledby="missing-os-title" hidden>
+    <h3 id="missing-os-title">Connected, but can’t find os.ldr?</h3>
+    <p>On rare occasions, a factory reset or initialization can leave your OP–XY without the original os.ldr file. Disable the dev menu, reinstall OS 1.2.1 with the dev menu disabled, then try again.</p>
+    <button id="missing-os-help" class="primary">The OS file is missing · Help me recover it</button>
+  </aside>
+  <aside id="flow-copy-reminder" class="install-reminder" aria-labelledby="copy-reminder-title" hidden>
+    <h3 id="copy-reminder-title">Yes, copy to the ROOT folder.</h3>
+    <p>Copy the extracted ZIP’s contents to the top level of your OP–XY. Do not put these files back in <code>upgrade/firmware/blackfin/bin</code>.</p>
+    <p><strong>Replace existing files if prompted.</strong></p>
+  </aside>
+  <aside id="flow-install-reminder" class="install-reminder" aria-labelledby="install-reminder-title" hidden>
+    <h3 id="install-reminder-title">You are not done yet!</h3>
+    <p>Copying the files does not finish installation. Continue through the next steps: the OS is installed only once you write it from the dev menu.</p>
+  </aside>
+  <details id="flow-file-details" hidden><summary>File locations</summary><div id="flow-files"></div></details>
+  <section id="mtp-panel" class="direct-copy" aria-labelledby="mtp-title" hidden>
+    <h3 id="mtp-title" class="sr-only">Sending to your OP–XY</h3>
+    <div id="mtp-sending" hidden><div class="transfer-bar"><span id="mtp-bar"></span></div><p id="mtp-progress" class="file-result"></p><p id="mtp-current" class="transfer-current"></p></div>
+    <ol id="mtp-log" class="transfer-log" aria-label="Transfer log" aria-live="polite" hidden></ol>
+  </section>
+  <details id="mtp-faq" hidden><summary>MTP troubleshooting FAQ</summary>
+    <h3>Did installing soundpacks cause this?</h3>
+    <p>We don’t know. Persistent failures were reported with soundpacks installed, but that does not establish a cause. Removing soundpacks has not been verified as a fix.</p>
+    <h3>Field Kit and OpenMTP both fail. What next?</h3>
+    <p>The fresh-install guide walks you through formatting the drive and reinstalling official OS 1.2.1 before installing Open-XY. Back up your files first: formatting erases the drive. This resolved a reported MTP problem, but is not a guaranteed fix.</p>
+    <h3>MTP works, but the original OS file is missing.</h3>
+    <p>This is a separate problem. Return to the OS-copy step and select “The OS file is missing · Help me recover it”. That guide reinstalls the official OS without directing you to format the drive.</p>
+    <h3>Where do the new build files go?</h3>
+    <p>Copy <code>os.ldr</code> to the root and merge <code>content/</code> into the root’s content folder. After copying, follow the write-OS steps; copying alone does not install firmware.</p>
+  </details>
+  <div id="flow-actions" class="flow-actions"></div>
+  <button type="button" id="mtp-help-button" class="secondary mtp-help-button" hidden>I’m having trouble connecting to MTP</button>
+  <p id="dev-status" role="status" aria-live="polite"></p>
+  <button type="button" id="dev-cancel" hidden>Cancel connection</button>
+  <details id="connection-help" hidden><summary>Connection help</summary><p>Use a compatible desktop browser, such as Chrome or Edge. Close other MIDI apps. If this page cannot get MIDI permission, use the <a href="https://bagofwaffles.github.io/ferret/op-xy/" target="_blank" rel="noopener noreferrer">hosted Ferret tool</a>, then check the menu here again.</p><div id="midi-diagnostics" hidden><p>MIDI ports reported by this browser at the last connection attempt:</p><pre id="midi-ports"></pre></div><p class="attribution"><a href="https://github.com/bagofwaffles/ferret" target="_blank" rel="noopener noreferrer">Ferret by Bag of Waffles</a> · MIT license</p></details>
+  <div class="flow-navigation"><button id="flow-back" class="secondary">← Back</button><button id="flow-exit" class="text-button">Back to file choice</button><a id="flow-download" class="file-button" download="open-xy.zip" hidden>Download ZIP</a></div>
+  </div>
+  </div>
+</section>
+<!-- kit -->
+<!-- app -->
+</body></html>
