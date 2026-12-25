@@ -13,6 +13,7 @@ extensions::Context current;
 struct Row {
     const ExtensionRecord* record; /**< Its record, or null. */
     bool active; /**< Its callbacks run. */
+    const master_processor::Registration* master; /**< Its master processor, or null: none, or none that can run. */
 };
 /// The extension table (ExtensionRecord.hpp).
 Row rows[extension_rows];
@@ -98,8 +99,7 @@ bool valid(const ExtensionRecord& record) {
         (record.claims & ~bits(registry->claim_count)) || (record.actions & ~bits(registry->action_count)) ||
         (record.editClaims & ~record.claims) || (record.claims && !record.hooks->queued_control) ||
         (record.live && (!record.live->reset || !record.live->process ||
-                         !record.live->controls != !record.live->prepare)) ||
-        (record.master && (!valid(*record.master) || !record.artwork))) return false;
+                         !record.live->controls != !record.live->prepare))) return false;
     for (u32 a = 0; a < registry->action_count; ++a) {
         if (!(record.actions & (1u << a))) continue;
 #ifndef OPXY_PLAIN_EXTENSIONS
@@ -113,6 +113,13 @@ bool valid(const ExtensionRecord& record) {
     }
     return true;
 }
+/// @brief Check an extension's master processor apart from the rest: one of the build's own that can't run is left out
+///     alone, so the extension and every other go on.
+/// @param record The extension's record.
+/// @return It, or null when it has none, or none that can run.
+const master_processor::Registration* usable_master(const ExtensionRecord& record) {
+    return record.master && record.artwork && valid(*record.master) ? record.master : nullptr;
+}
 /// @brief Find the extension that already has something a new one can't share: an ID, a claim, a master processor's
 ///     name in projects, an artwork file, or the one input monitor, live input processor, Drumline page,
 ///     Sample Studio or checkpoint.
@@ -125,7 +132,7 @@ const ExtensionRecord* conflict(const ExtensionRecord& record) {
                       (other->actions & record.actions & (action_monitor_input | action_checkpoint)) ||
                       (other->live && record.live) || (other->page && record.page) ||
                       (other->editor && record.editor) ||
-                      (other->master && record.master && same_text(other->master->id, record.master->id)) ||
+                      (rows[i].master && record.master && same_text(rows[i].master->id, record.master->id)) ||
                       same_text(other->artwork, record.artwork) ||
                       same_text(other->id, record.id))) return other;
     }
@@ -165,7 +172,7 @@ bool ready() {
             sdk_extension_parts = {};
             return false;
         }
-        rows[row_count] = {record, true};
+        rows[row_count] = {record, true, usable_master(*record)};
         supply(*record);
     }
     active_count = built_in = count;
@@ -514,12 +521,14 @@ using namespace opxy::platform;
 u32 sdkExtensionsBuiltIn() { return ready() ? built_in : 0; }
 bool sdkExtensionsHold(u32 row, const ExtensionRecord* record, const char** other) {
     *other = nullptr;
-    if (!ready() || row >= extension_rows || rows[row].record || !valid(*record)) return false;
+    if (!ready() || row >= extension_rows || rows[row].record || !valid(*record) ||
+        !usable_master(*record) != !record->master) return false;
     if (const ExtensionRecord* const has = conflict(*record)) {
         *other = has->id;
         return false;
     }
     rows[row].record = record;
+    rows[row].master = record->master;
     if (row_count <= row) row_count = row + 1;
     return true;
 }
@@ -532,9 +541,10 @@ void sdkExtensionsActivate(u32 row) {
 bool sdkExtensionsRelease(u32 row) {
     if (rows[row].active) return false;
     rows[row].record = nullptr;
+    rows[row].master = nullptr;
     return true;
 }
 const master_processor::Registration* sdkExtensionsMaster(u32 row) {
-    return ready() && row < extension_rows && rows[row].active ? rows[row].record->master : nullptr;
+    return ready() && row < extension_rows && rows[row].active ? rows[row].master : nullptr;
 }
 const ExtensionRecord* sdkExtensionsRunning() { return running; }

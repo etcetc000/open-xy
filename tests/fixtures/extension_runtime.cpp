@@ -141,6 +141,13 @@ int loaded_master() {
     sdkExtensionsActivate(5);
     CHECK(!sdkExtensionsMaster(0) && !sdkExtensionsMaster(4) && sdkExtensionsMaster(5) == &two && !sdkExtensionsMaster(extension_rows));
     sdkExtensionsActivate(4); CHECK(sdkExtensionsMaster(4) == &one);
+    // One of the build's own that can't run is left out alone: its extension and the others go on.
+    static Registration broken = {"one", nullptr, nullptr, 0, nullptr};
+    collection[1].master = &broken; collection[1].artwork = "broken.svg"; initialized = false;
+    for (Row& row : rows) row = {};
+    CHECK(sdkExtensionsBuiltIn() == 3 && active_count == 3 && !sdkExtensionsMaster(1));
+    CHECK(sdkExtensionsHold(4, &first, &other));  // nor does it hold the name
+    collection[1].master = nullptr; collection[1].artwork = nullptr; initialized = false;
     return 0;
 }
 // Drumline's second page: the hooks see the active extension's, built in or from a file, and there is one.
