@@ -145,8 +145,8 @@ int main() {
     require(host_engine(11) == 40 && host_base(11, 0) == 77 && host_live[11][57] == kAuxMark && aux_kept(11, 0),
             "A waiting machine's pattern was given back");
     event = 8;
-    require(sdk_aux_page() == -1 && sdk_aux_machine_turn(0, 0, 123) && sdk_aux_key(kAuxController, &event) == 1,
-            "CV edited a waiting machine's values");
+    require(sdk_aux_page() == 120 && sdk_aux_machine_turn(0, 0, 123) && sdk_aux_key(kAuxController, &event) == 1,
+            "CV edited a waiting machine's values, or its page does not show");
     take(11, 0);
     require(host_engine(11) == 18 && host_base(11, 0) == 100 && !aux_kept(11, 0), "CV did not get its controls back");
     host_off = false;

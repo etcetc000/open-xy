@@ -64,6 +64,7 @@ const ControlMachine* sdk_control_machines = nullptr;
 u32 sdk_control_machine_count = 0;
 /// Holds a stopping machine's data for the project (TrackControlProject.cpp).
 void (*sdk_control_stopping)(const ControlMachine&) = nullptr;
+void (*sdk_control_starting)(const ControlMachine&) = nullptr;
 /// Reference to SDK players used by binding machine IDs to firmware layout slots.
 const PlayerEntry* sdk_players = nullptr;
 /// Valid SDK player entries in the adjacent storage.

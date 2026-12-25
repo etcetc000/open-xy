@@ -7,6 +7,7 @@
 using namespace opxy;
 using namespace opxy::platform;
 // SampleMachines.cpp routes owned drum kits; this fixture has none.
+u8 sdk_drum_possible[256];
 const DrumMachine* sdk_drum_machine(u32) { return nullptr; }
 bool sdk_drum_kit_engine(u32) { return false; }
 static void check(bool value) { if (!value) std::abort(); }

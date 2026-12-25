@@ -81,6 +81,7 @@ static const opxy::platform::ControlMachine sdk_control_machines_rows[] = {
 const opxy::platform::ControlMachine* sdk_control_machines = sdk_control_machines_rows;
 opxy::u32 sdk_control_machine_count = 2;
 void (*sdk_control_stopping)(const opxy::platform::ControlMachine&) = nullptr;
+void (*sdk_control_starting)(const opxy::platform::ControlMachine&) = nullptr;
 }
 
 // Aux tracks (AuxTracks.cpp): a machine may hold patterns of track 11, with

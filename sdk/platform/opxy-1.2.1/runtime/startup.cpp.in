@@ -137,8 +137,8 @@ int sdk_engine_installed(const void* name) {
 @LOADER_INSTALLED@    return 0;
 }
 
-// 1 when engine is a loadable machine's that is not active: missing, off, refused or not
-// loaded yet. The project keeps its steps' locks (DrumLocks.cpp pattern_client).
+// When engine is a loadable machine's that is not active: 1 for one missing, off or refused, 2 for one that is
+// only not loaded. The project keeps its steps' locks (DrumLocks.cpp pattern_client).
 int sdk_engine_waiting(u32 engine) {
     static_cast<void>(engine);
 @LOADER_WAITING@    return 0;

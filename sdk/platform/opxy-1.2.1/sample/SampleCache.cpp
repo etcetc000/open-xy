@@ -384,6 +384,13 @@ extern "C" void sdk_sample_cache_reset_keys() {
     keys_dirty = true;
 }
 
+/// @brief A sample machine was loaded: the next worker pass looks for what it is to analyze.
+extern "C" void sdk_sample_cache_again() {
+    sdk_sample_cache_keys_lock();
+    keys_dirty = true;
+    sdk_sample_cache_keys_unlock();
+}
+
 /// @brief Consume the request to resend the assignment snapshot.
 /// @return Value of `result` on completion.
 extern "C" u32 sdk_sample_cache_take_force_send() {

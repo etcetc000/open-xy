@@ -156,10 +156,13 @@ struct DrumMachine {
 }}
 
 namespace opxy { namespace platform {
-/// A kit's mark in sdk_drum_possible.
+/// A machine's mark in sdk_drum_possible.
 enum DrumMark : u8 { kDrumRow = 1, /**< Its row may be in the table: only sdk_drum_machine can tell. */
     kDrumKnown = 2, /**< It is this kit's number for good, whether or not the kit is loaded (the loader's). */
-    kDrumPadMix = 4 /**< With kDrumKnown: a padMix kit's. */ };
+    kDrumPadMix = 4, /**< With kDrumKnown: a padMix kit's. */
+    kSampleKeys = 8, /**< A loadable sample engine's number for good: one sample across the keys (sample_page 2), */
+    kSampleOwn = 16, /**< the same with its own controls, */
+    kSamplePads = 32 /**< or a sample a pad (7). */ };
 }}
 
 extern "C" {

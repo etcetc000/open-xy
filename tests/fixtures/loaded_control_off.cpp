@@ -19,6 +19,7 @@ using opxy::platform::ControlMachine;
 
 extern "C" void sdk_control_forget() {}
 void opxy::platform::control_loaded(const ControlMachine&) {}
+void (*sdk_control_starting)(const ControlMachine&) = nullptr;
 opxy::platform::AuxService sdk_aux;
 namespace opxy { namespace platform { void barrier() {} } }
 

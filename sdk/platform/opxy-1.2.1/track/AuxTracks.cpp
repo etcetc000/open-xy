@@ -222,6 +222,21 @@ const ControlMachine* machine_for(u32 track, u32 engine) {
     }
     return nullptr;
 }
+/// @brief Whether a machine can be chosen: one that runs, or a loadable one that is only not loaded.
+/// @param m Its row.
+/// @return False for one that is off or refused.
+bool offered(const ControlMachine& m) { return m.ready() == 1 || sdk_engine_waiting(m.engine()) == 2; }
+/// @brief The machine the current pattern of track names, whether or not it runs, or null.
+/// @param track Zero-based stock track index.
+/// @return Borrowed pointer, null if no matching record is available.
+const ControlMachine* named(u32 track) {
+    const u32 engine = takeable(track) ? word(current_block(track) + 0x18) : 0;
+    for (u32 i = 0; engine && i < sdk_control_machine_count; ++i) {
+        const ControlMachine& m = sdk_control_machines[i];
+        if (m.engine() == engine && (m.aux >> track & 1) && m.page) return &m;
+    }
+    return nullptr;
+}
 /// @brief The machine the current pattern of track holds, or null for the stock role.
 /// @param track Zero-based stock track index.
 /// @return Borrowed pointer, null if no matching record is available.
@@ -324,6 +339,7 @@ void take(u32 track, u32 choice) {
     const ControlMachine* m = choice ? &sdk_control_machines[choice - 1] : nullptr;
     if (!kept) return;
     const bool idle = waiting(track);
+    if (m && m == named(track)) return;  // it is loading
     if (m == before && !idle) {
         // A machine number this build can't run gives way to the role, keeping the controls.
         if (!m && word(current_block(track) + 0x18) != kRoleEngine)
@@ -378,8 +394,8 @@ bool open_chooser(u32 track) {
     chooser_machines[0] = 0;
     for (u32 i = 0; i < sdk_control_machine_count && count < kChoices; ++i) {
         const ControlMachine& m = sdk_control_machines[i];
-        if (!(m.aux >> track & 1) || !m.page || m.ready() != 1) continue;
-        if (holder(track) == &m) initial = count;
+        if (!(m.aux >> track & 1) || !m.page || !offered(m)) continue;
+        if (named(track) == &m) initial = count;
         chooser_machines[count] = i + 1;
         labels[count++] = m.name;
     }
@@ -527,7 +543,7 @@ i32 choice_for(const char* type, u32 length, u32 track) {
     if (role_name(track) && same(type, role_name(track), length)) return 0;
     for (u32 i = 0; i < sdk_control_machine_count; ++i) {
         const ControlMachine& m = sdk_control_machines[i];
-        if ((m.aux >> track & 1) && m.page && m.ready() == 1 && same(type, m.name, length))
+        if ((m.aux >> track & 1) && m.page && offered(m) && same(type, m.name, length))
             return static_cast<i32>(i + 1);
     }
     return -1;
@@ -806,7 +822,8 @@ bool owns_page(u32 track) {
 /// @brief 8c08f540: there is no implicit stock page fallback for a held track.
 /// @return Page assigned to this auxiliary machine, subject to shared LFO handling.
 i32 sdk_aux_page() {
-    const ControlMachine* m = holder(byte(kSelectedTrack));
+    const u32 track = byte(kSelectedTrack);
+    const ControlMachine* m = waiting(track) ? named(track) : holder(track);  // a waiting one's page says why
     return m && !(m->shared_lfo && word(kAuxTab) == 3) ? static_cast<i32>(m->page_id()) : -1;
 }
 

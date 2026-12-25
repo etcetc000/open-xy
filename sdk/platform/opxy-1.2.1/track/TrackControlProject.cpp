@@ -50,6 +50,13 @@ char project_text[kReadBytes + 1];
 unsigned char kept[opxy::control::saved_capacity];
 /// Encoding alphabet for companion payloads.
 const char kBase64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+/// @brief Whether two IDs are the same.
+/// @param a,b Character range supplied by the caller.
+/// @return Whether every character is.
+bool same(const char* a, const char* b) {
+    while (*a && *a == *b) ++a, ++b;
+    return *a == *b;
+}
 /// @brief One to three bytes as base64.
 /// @param data Storage valid for the current call.
 /// @param n Bytes left, at least one.
@@ -436,12 +443,35 @@ void hold_running(const opxy::platform::ControlMachine& m) {
     hold(h);
 }
 
+/// @brief A machine is there again: it gets what the project held for it, or nothing. On the worker, as loads and saves.
+/// @param m Its row, not ready yet, whose reset and load work.
+void give_held(const opxy::platform::ControlMachine& m) {
+    if (!m.load) return;
+    Held* h;
+    {
+        const opxy::platform::InterruptsMasked masked;  // the GUI's main task may put another in front
+        Held** at = &held_values;
+        while (*at && !same((*at)->id, m.name)) at = &(*at)->next;
+        h = *at;
+        if (h) *at = h->next;
+    }
+    u32 count = 0;
+    if (h) {
+        for (u32 i = 0; i < h->length && i < kReadBytes; ++i) project_text[i] = h->text()[i];
+        count = Reader{h->length < kReadBytes ? h->length : 0}.base64(0, h->length, m.saved_bytes);
+        stock<void(void*)>(OPXY_STOCK(8d4d2910))(h);
+    }
+    opxy::platform::control_loaded(m);
+    m.load(kept, count);
+}
+
 /// @brief Load kept during saved controller words in the companion.
 /// @param path Storage path valid for this operation.
 void load_kept(const char* path) {
     sdk_control_forget();
     forget_held();
     sdk_control_stopping = hold_running;
+    sdk_control_starting = give_held;
     u32 length = 0, at = 0, to = 0;
     bool found = false;
     if (kept_files::companion_path(path)) {
@@ -492,6 +522,7 @@ void forget_kept() {
     sdk_control_forget();
     forget_held();
     sdk_control_stopping = hold_running;
+    sdk_control_starting = give_held;
     for (u32 i = 0; i < sdk_control_machine_count; ++i) {
         const opxy::platform::ControlMachine& m = sdk_control_machines[i];
         if (!m.load || m.ready() != 1) continue;
