@@ -409,6 +409,9 @@
     "rom_float": [
       "romFloat"
     ],
+    "control_interaction": [
+      "controlInteraction"
+    ],
     "hot_code": [
       "hot_code"
     ],

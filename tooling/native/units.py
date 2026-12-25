@@ -195,7 +195,7 @@ LOADER_BASE_USERS = ('loadable', 'trackControl', 'auxTrack', 'controlNotes', 'sy
                      'sample',
                      'player', 'trackInstrument', 'lifecycle', 'projectState',
                      'motion', 'inputMonitor', 'live_input', 'master_filter', 'drumline_page',
-                     'sampleStudio', 'romFloat')
+                     'sampleStudio', 'romFloat', 'controlInteraction')
 
 
 def is_loader_base(machines):
@@ -309,9 +309,11 @@ def sdk_defines(machines):
 
 def shared_headers(machines):
     """The header-tied units and shared-unit forms a build's machines include (SHARED_HEADERS), and the last control
-    touched where its site declares it (site_features): synth_controls is then always built with it captured."""
+    touched where its site declares it (site_features), in a loader base and for a machine loaded from its file, which
+    reads it from the base: synth_controls is then always built with it captured."""
     return [h for h in SHARED_HEADERS if includes_header(built_in(machines), h) or
-            h == 'control_interaction' and 'control_interaction' in site_features()]
+            h == 'control_interaction' and (is_loader_base(machines) or includes_header(machines, h) or
+                                            'control_interaction' in site_features())]
 
 
 def includes_header(machines, header):

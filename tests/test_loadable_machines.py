@@ -303,6 +303,62 @@ class RomFloat(unittest.TestCase):
             self.assertLessEqual({exports[entry] >> 16, exports[entry] & 0xffff}, halves)
 
 
+class LastControl(unittest.TestCase):
+    """Synths whose screen reads the last control touched (opxy/ui/ControlInteraction.hpp) from the base."""
+    LATEST = '__ZN4opxy19control_interaction6detail13native_latestEm'
+
+    def test_a_base_that_can_load_one_captures_it_and_no_other_build_does(self):
+        reader, plain = fixture('probecanvas'), fixture('probesynth')
+        captured = lambda machines: 'control_interaction' in native.shared_headers(machines)
+        services = lambda machines: native.active_services(native.config(), native.service_users(machines))
+        with mock.patch.object(native.units, 'site_features', return_value=()):
+            self.assertTrue(captured(native.Collection(inputs={native.LOADABLE_BASE: True})))
+            self.assertTrue(captured([dataclasses.replace(reader, loadable=1)]))
+            self.assertTrue(captured([reader]))
+            self.assertFalse(captured([plain]))
+            self.assertFalse(captured([dataclasses.replace(plain, loadable=1)]))
+        self.assertIn('control_interaction', services([reader]))
+        self.assertNotIn('control_interaction', services([plain]))
+
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_a_file_reads_it_from_the_base(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            # One whole file (its own page renderer), and one whose screen is a GUI part.
+            shutil.copytree(FOLDER / 'probefloat', root / 'probefloat')
+            display = root / 'probefloat/display.cpp'
+            text = display.read_text(encoding='utf-8')
+            display.write_text('#include <opxy/control_interaction.hpp>\n' + text.replace(
+                '++state.frames;', 'state.frames += opxy::control_interaction::latest(input.track).serial;', 1), encoding='utf-8')
+            machines = [fixture('probecanvas'), machine_at(root / 'probefloat')]
+            native.package_machines(root / 'out', *resolve_toolchain(compiler=blackfin_compiler().parents[1]), machines)
+            files = {m.id: (root / f'out/{m.id}.xymod').read_bytes() for m in machines}
+        for id, tag in (('probecanvas', b'MACH'), ('probefloat', b'GUIP')):
+            with self.subTest(id=id):
+                part = container.section_bytes(files[id])[tag]
+                self.assertIn(self.LATEST, EnabledKinds.imports(part))
+                head = container.unpack(files[id])['manifest']
+                self.assertIn('service.control_interaction', head['needs'])
+                services = native.active_services(native.config(), native.LOADER_BASE_USERS)
+                code, manifest = xymod.HEADER.unpack_from(files[id])[-1], json.dumps(head).encode()
+                self.assertEqual(reference_loader.manifest_reason(manifest, id, services, code)[0], 0)
+                self.assertEqual(reference_loader.manifest_reason(manifest, id, services - {'control_interaction'}, code),
+                                 (21, 'service.control_interaction'))
+
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_a_synths_file_carries_its_own_sample_kernel(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            shutil.copytree(FOLDER / 'probefloat', root / 'probefloat')
+            engine = root / 'probefloat/engine.cpp'
+            engine.write_text('#include <opxy/sample_kernel.hpp>\n' + engine.read_text(encoding='utf-8') + KERNEL_USER,
+                              encoding='utf-8')
+            machine = machine_at(root / 'probefloat')
+            index = native.package_machines(root / 'out', *resolve_toolchain(compiler=blackfin_compiler().parents[1]), [machine])
+        self.assertEqual([p['id'] for p in index['packages']], ['probefloat'])
+        self.assertFalse([name for name in xymod.EXPORT_NAMES if 'sample_interpolate' in name])
+
+
 class StartMarks(unittest.TestCase):
     """What a manifest states for the start is what the loader finds in the machine's part (LoadActivate.hpp marksOf)."""
     def test_each_kind_states_its_marks(self):

@@ -396,7 +396,7 @@ A synth's screen (not an effect's, a kit's or a player's) can include
 [`opxy/ui/ControlInteraction.hpp`](../sdk/include/opxy/ui/ControlInteraction.hpp)
 and call `control_interaction::latest(track)` for the last control pressed or
 turned on that track: its physical encoder, parameter and value. Only a build
-whose machines include the header captures it. Encoder activity says which
+whose machines include the header, or that loads machines from files, captures it. Encoder activity says which
 encoders moved this frame, for motion; this says which parameter was last
 edited and its value, and stays until the next edit.
 

@@ -509,6 +509,9 @@ as every other kind is (those the loader loads are in `KINDS`), and its kind cod
 - **Boot ROM float.** Every loader base links the entries to the chip's [boot ROM routines](api.md#rom-float)
   (`rom_float`), which a synth's parts and any other file import by name if the machine declares `romFloat`. Its on-chip
   copy reaches them through veneers, and its audio stack bound counts the routines' stack.
+- **Last control touched.** Every loader base captures it and exports its reader (`control_interaction`), so a synth's
+  screen in a file can use [`opxy/ui/ControlInteraction.hpp`](display.md#the-last-control-touched). Presses and turns are
+  recorded under the number the device gave the synth.
 - **Numbers.** The part is linked without the number and the page its slot gets (`machine_numbers`): each use of one is a
   fix-up of base 3 (index 0 the number, 1 the page). A stock page's number is a constant.
 - **Registering.** The slot registers with stock under its own number, name, page and factory, as a synth's does. The
@@ -731,7 +734,7 @@ GUI request block of purpose 4 sized from the control record, and calls the part
 on the copy it picks through per-slot functions with the track control table's signatures; it
 bounds what `control_save` may keep to the saved bytes.
 
-Interface 0.7 adds the [boot ROM's float routines](#a-machines-part). Interface 0.6 adds what a live input or master processor, a Drumline page and Sample Studio need to that record
+Interface 0.7 adds the [boot ROM's float routines and the last control touched](#a-machines-part). Interface 0.6 adds what a live input or master processor, a Drumline page and Sample Studio need to that record
 and the exports. Interface 0.5 adds the record an extension's part holds.
 Interface 0.4 exports the OS's own routines and data as `stock_<address>`, and the base routines
 every kind of machine's adapter calls. Interface 0.3 is `DESC` 1.5's captions and output level, and SDK 2.x's headers for the layouts the

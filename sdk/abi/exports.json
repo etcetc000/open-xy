@@ -31,7 +31,7 @@
     },
     "0.7": {
       "drawing_abi": 7,
-      "sha256": "ed5060a0f66734bd4d8e6919353164962e29b156fa8d91d4a7887ec0a81dab5e"
+      "sha256": "c04dedd41c46b03f3ceb70c137fc32a1d8433a9fd9246e87ecec80343f0fdc7e"
     }
   },
   "defined_by": {
@@ -255,7 +255,8 @@
     "opxy_rom_sqrtf",
     "opxy_rom_sinf",
     "opxy_rom_logf",
-    "opxy_rom_log10f"
+    "opxy_rom_log10f",
+    "__ZN4opxy19control_interaction6detail13native_latestEm"
   ],
   "services": {
     "comment": "The base service that defines an export; a base without it binds kit_absent there, and a file using the service needs it (NEED service.<name>), so the runtime refuses it first.",
@@ -372,6 +373,7 @@
     "opxy_rom_sqrtf": "rom_float",
     "opxy_rom_sinf": "rom_float",
     "opxy_rom_logf": "rom_float",
-    "opxy_rom_log10f": "rom_float"
+    "opxy_rom_log10f": "rom_float",
+    "__ZN4opxy19control_interaction6detail13native_latestEm": "control_interaction"
   }
 }
