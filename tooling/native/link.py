@@ -25,7 +25,8 @@ def records_object(directory, tools, machines):
     directory = Path(directory)
     source = (directory / records.OBJECT).with_suffix('.s')
     source.parent.mkdir(exist_ok=True)
-    source.write_text(records.assembly(built_in(machines), has_loader(machines)), encoding='utf-8', newline='\n')
+    others = has_loader(machines) or bool(extensions_of(machines))  # an extension needs no machine beside it
+    source.write_text(records.assembly(built_in(machines), others), encoding='utf-8', newline='\n')
     execute([tools['as'], '-mcpu=bf707', '-o', directory / records.OBJECT, source])
     obj = directory / records.OBJECT
     obj.write_bytes(normalize_object(read(obj)))

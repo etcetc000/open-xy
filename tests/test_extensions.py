@@ -50,6 +50,13 @@ class Extensions(unittest.TestCase):
         _, machines, _ = native.configuration(read_collection(None, (), [PROBE]))
         selected = native.subset(machines, [])
         assembly = records.assembly(selected)
+        # A build's own object, with its assembler left out.
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(native, 'execute', side_effect=InterruptedError), \
+                self.assertRaises(InterruptedError):
+            try:
+                native.records_object(folder, {'as': 'as'}, selected)
+            finally:
+                self.assertEqual((Path(folder) / records.OBJECT).with_suffix('.s').read_text(encoding='utf-8'), assembly)
         self.assertIn('sdk_machine_record_count:\n    .long 0\n', assembly)
         self.assertIn('sdk_machine_records:\n.section .bss', assembly)
         self.assertIn(f'sdk_machine_record_space_bytes:\n    .long {records.RECORD_TABLE_BYTES}\n', assembly)
