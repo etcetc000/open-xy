@@ -1,13 +1,16 @@
 """Loadable synths, package format 4 (tooling/loadable/, tooling/contract.py): package, reference loader,
 the contract's files, glue."""
+import dataclasses
 import json
 import os
 from pathlib import Path
+import re
 import struct
 import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 import zlib
 
 from tooling import platform_files, startup
@@ -418,6 +421,24 @@ class RuntimeLayoutVersion(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'already has a recorded layout'):
             loadable_abi.verify({'abi': [0, 1], 'layouts': {'0.1': new}}, new, previous)
         loadable_abi.verify({'abi': [0, 2], 'layouts': {'0.1': old, '0.2': new}}, new, previous)
+
+    def test_the_shift_row_and_an_exports_arguments_are_part_of_the_layout(self):
+        from tooling import loadable_abi
+        now, code = loadable_abi.snapshot(), loadable_abi.code
+        for old, new in (('u32 held;', 'u32 held; u32 more;'), ('shift_entries = 8;', 'shift_entries = 12;')):
+            self.assertIn(old, code('sdk/include/opxy/synth/Synth.hpp'))
+            with self.subTest(change=new), mock.patch.object(loadable_abi, 'code', lambda path: code(path).replace(old, new)):
+                self.assertNotEqual(loadable_abi.snapshot(), now)
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(xymod, 'ROOT', Path(folder)):
+            header = Path(folder) / 'sdk/a.hpp'
+            header.parent.mkdir()
+            seen = []
+            for text in ('extern "C" i32 sdk_control_display(u32 index);  // one', 'extern "C" i32 sdk_control_display(u32 index, u32 more);',
+                         'i32 f() { return sdk_control_display(1); }'):
+                header.write_text(text, encoding='utf-8')
+                seen.append(loadable_abi.export_calls(['_sdk_control_display'])['sdk_control_display'])
+        self.assertEqual([len(x) for x in seen], [1, 1, 0])
+        self.assertNotEqual(seen[0], seen[1])
 
 
 class Glue(unittest.TestCase):
@@ -840,6 +861,12 @@ ___udivsi3:
 _memset:
     RTS;
 """
+
+
+def toolchain():
+    """The pinned tools' folder and the compiler's, as package_synths takes them, or None."""
+    home = Path(os.environ.get('OPXY_TEST_COMPILER') or Path(__file__).parents[1] / 'local/toolchain')
+    return (home / 'bin', home) if list((home / 'bin').glob('bfin-elf-g++*')) else None
 
 
 def blackfin_tools():
@@ -1629,6 +1656,47 @@ class StandalonePackaging(unittest.TestCase):
             (folder / 'index.json').write_text(json.dumps(index), encoding='utf-8')
             with self.assertRaisesRegex(ValueError, 'index metadata does not match'):
                 verifier.verify_package_index(folder, exports=EXPORTS, address=0x8d110000)
+
+    def test_the_reference_loader_has_the_runtime_parsers_limits(self):
+        from tooling.loadable import reference_loader as R
+        contract = (xymod.ROOT / 'sdk/platform/opxy-1.2.1/loadable/LoadContract.hpp').read_text(encoding='utf-8')
+        limits = {name: int(re.search(rf'\b{name} = (\d+)', contract)[1]) for name in ('kTokens', 'kDepth')}
+        self.assertEqual((R.JSON_VALUES, R.JSON_DEPTH), (limits['kTokens'], limits['kDepth']))
+        self.assertEqual(R.json_fits({'a': [1, 2]}), 5)  # as the parser counts: the object, its key, the list, two numbers
+        self.assertEqual(R.json_fits([0] * 2047), 2048)
+        self.assertIsNone(R.json_fits([0] * 2048))
+        deep = 0
+        for _ in range(16):
+            deep = [deep]
+        self.assertIsNotNone(R.json_fits(deep))
+        self.assertIsNone(R.json_fits([deep]))
+        manifest = {'schema': xymod.MANIFEST_SCHEMA, 'schema_version': 1, 'extra': [0] * 2048}
+        self.assertEqual(R.manifest_reason(json.dumps(manifest).encode(), 'a')[0], 12)
+        self.assertNotIn(b'SUMS', R.READS)
+
+    @unittest.skipUnless(toolchain(), 'No Blackfin toolchain in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_a_synth_that_needs_more_than_the_export_table_is_left_out_of_a_catalog_run(self):
+        from tooling import native
+        from tooling.native import loaded
+        from machine_fixtures import fixture
+        good, parts, compile_unit = fixture('probesynth'), loaded.synth_parts, loaded.compile_unit
+        bad = dataclasses.replace(good, id='probeother')
+
+        def outside(directory, gcc, tools, units, m, compiled):
+            if m.id == bad.id:
+                raise part_link.OutsideExports('probeother: its GUI part imports native_latest, outside the export table')
+            return parts(directory, gcc, tools, units, m, compiled)
+
+        with tempfile.TemporaryDirectory() as temp, mock.patch.object(loaded, 'synth_parts', outside), \
+                mock.patch.object(loaded, 'validate_panel'), \
+                mock.patch.object(loaded, 'compile_unit', lambda work, gcc, tools, name, m, step:
+                                  b'' if m.id == bad.id else compile_unit(work, gcc, tools, name, m, step)):
+            refused = {}
+            index = native.package_synths(Path(temp) / 'out', *toolchain(), [good, bad], refused=refused)
+            self.assertEqual([p['id'] for p in index['packages']], ['probesynth'])
+            self.assertEqual(refused, {'probeother': 'its GUI part imports native_latest, outside the export table'})
+            with self.assertRaisesRegex(ValueError, 'native_latest, outside the export table'):
+                native.package_synths(Path(temp) / 'again', *toolchain(), [good, bad])
 
     def test_services_a_base_does_not_offer_are_refused_by_name(self):
         for resource, named in (('deviceIdentity', 'device identity'), ('deviceSeed', 'device seed'), ('romFloat', 'romFloat')):

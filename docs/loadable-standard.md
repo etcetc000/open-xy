@@ -161,7 +161,7 @@ whether a module fits at startup.
 The format version describes how to parse the file. The `sdk` field records
 source tooling information. `imports` describes the binary interface the file
 calls. The base exports `{"open-xy":"0.3"}` and accepts an exact match. A package of
-another version is refused as `needs a newer Open-XY` or `for another Open-XY`; build
+another version is refused as `for another Open-XY`; build
 it again for this one. A
 change to an export, a callback signature or a passed layout bumps `0.x`.
 The source check compares those declarations and the browser drawing ABI with
