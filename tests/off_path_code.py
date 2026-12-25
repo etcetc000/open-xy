@@ -3,7 +3,7 @@ with the CPU capabilities taken out of it.
 
 `without_capabilities` copies this checkout and removes from the copy everything the CPU capabilities
 (CPU_CAPABILITIES: the ones extensions/cpu names and the deprecated idle), and the other build capabilities
-(OTHER_CAPABILITIES: aux_brain), add: their registry entries (profiles/extensions.json), their firmware profile services and
+(OTHER_CAPABILITIES: aux_brain, dev_tools), add: their registry entries (profiles/extensions.json), their firmware profile services and
 edits (profiles/opxy-1.2.1.json; for fast_memory also its data_moves, but not the data symbols every build
 defines), the SDK units of their services and the sources a unit capability chooses, the
 template placeholders their code generation fills (@IDLE_*@), the places tooling/native.py names them
@@ -60,7 +60,7 @@ CPU_CAPABILITIES = ('idle', 'block_trims', 'output_slack', 'load_governor', 'pit
 OUTSIDE_CPU_EXTENSION = ('idle',)
 # Build capabilities that are not CPU capabilities but whose code is the SDK's all the same: the copy takes them
 # out too, so a build that does not select one is checked against the checkout without it.
-OTHER_CAPABILITIES = ('aux_brain',)
+OTHER_CAPABILITIES = ('aux_brain', 'dev_tools')
 
 
 def cpu_capabilities(root):
