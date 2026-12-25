@@ -1831,7 +1831,7 @@ class StandalonePackaging(unittest.TestCase):
 
     def test_the_reference_loader_has_the_runtime_parsers_limits(self):
         from tooling.loadable import reference_loader as R
-        contract = (xymod.ROOT / 'sdk/platform/opxy-1.2.1/loadable/LoadContract.hpp').read_text(encoding='utf-8')
+        contract = ''.join((loadable_source.FOLDER / name).read_text(encoding='utf-8') for name in ('LoadJson.hpp', 'LoadManifest.hpp'))
         limits = {name: int(re.search(rf'\b{name} = (\d+)', contract)[1]) for name in ('kTokens', 'kDepth', 'kMaxNeeds')}
         self.assertEqual((R.JSON_VALUES, R.JSON_DEPTH, R.MAX_NEEDS), (limits['kTokens'], limits['kDepth'], limits['kMaxNeeds']))
         # A synth with track control and a Shift row needs 16 services and more.
