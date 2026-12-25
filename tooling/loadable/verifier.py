@@ -6,6 +6,7 @@ from ..formats import require, sha
 from .budgets import ARTWORK_ROOM, artwork_bytes, counted_bytes, counted_gui_bytes
 from .container import decode_cont, decode_l2pl, unpack
 from .descriptors import display_of
+from .packing import preset_params
 from .part_link import SYNTHETIC_LINK_ADDRESS, synthetic_exports
 from .reference_loader import checked, place, place_gui, place_machine
 from .xymod import (
@@ -48,14 +49,18 @@ def verify_package(data, line_id, *, exports=None, address=None):
     if not synth:
         require(any(path.startswith('display/') for path in cont) == bool(unpacked['manifest'].get('own_page')),
                 f'{line_id}: a machine has artwork exactly when it has a page of its own')
-        defaults = unpacked['manifest'].get('default_params')
-        require(defaults is None or isinstance(defaults, list) and len(defaults) == 8 and
-                all(type(v) is int and 0 <= v <= 32767 for v in defaults), f'{line_id}: invalid default_params')
+    defaults = unpacked['manifest'].get('default_params')
+    require(defaults is None or isinstance(defaults, list) and len(defaults) == 8 and
+            all(type(v) is int and 0 <= v <= 32767 for v in defaults), f'{line_id}: invalid default_params')
     # The runtime lists a preset in presets/<id>/ as the mod's without reading it (LoadOverlay.hpp
-    # sdk_loader_preset_type), and names its engine entry from default.json: each is a JSON object whose
-    # "type" is the manifest's name. Only presets/<id>/ and aux_presets/ hold presets.
+    # sdk_loader_preset_type), and takes its engine entry from the manifest (read_manifest): each is a JSON object
+    # whose "type" is the manifest's name. Only presets/<id>/ and aux_presets/ hold presets.
     name, id = unpacked['manifest'].get('name'), unpacked['manifest'].get('id')
+    require(f'presets/{id}/default.json' not in cont or defaults == preset_params(cont, id),
+            f'{line_id}: default_params are not those of its default preset')
     for path, body in cont.items():
+        require(not path.startswith(('presets/', 'aux_presets/')) or json.dumps(path) == f'"{path}"',
+                f'{line_id}: a preset path the manifest cannot give as it is: {path}')  # the runtime lists it from there
         if path.startswith('presets/'):
             require(path.startswith(f'presets/{id}/') and path.count('/') == 2 and path.endswith('.json'),
                     f'{line_id}: a preset outside presets/{id}/: {path}')

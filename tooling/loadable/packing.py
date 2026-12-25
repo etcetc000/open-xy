@@ -1,4 +1,5 @@
 """Open-XY loadable / packing: a machine's or extension's file from its linked parts."""
+import json
 from pathlib import Path
 import struct
 
@@ -10,7 +11,7 @@ from .part_link import link_part
 from .reference_loader import checked, place, place_gui, place_machine, place_part
 from .xymod import (
     CONTROL_ENTRIES, CONTROL_STATE, DISPLAY_REASONS, DISPLAY_STATE, ENTRIES, EXPORT_NAMES, EXTENSION, GUI_ENTRIES,
-    HAS_GUI_PART, LINE, ROLE_GUI, ROOT, SERVICE, SHARED, SYNTHETIC_NUMBERS, VOICES
+    HAS_GUI_PART, KINDS, LINE, ROLE_GUI, ROOT, SERVICE, SHARED, SYNTHETIC_NUMBERS, VOICES
 )
 
 
@@ -39,14 +40,41 @@ def gui_entries(m):
         [f'{m.prefix}_{e}' for e in CONTROL_ENTRIES[:(4 if control.get('savedBytes') else 2) if control else 0]]
 
 
+def start_marks(m):
+    """What a start marks a machine's number as (DrumMachines.hpp DrumMark), which its manifest states so that the start
+    reads no more of its file: a kit (2, with padMix 6), a sample engine on the sampler's page (8, with controls of its
+    own 16) or on the drum page (32), else 0. None for a machine whose file each start reads whole: a controller, whose
+    row in the track control table comes from its part."""
+    from ..adapters import pad_mix, synth_control_row, track_control_row
+    if track_control_row(m) is not None:
+        return None
+    if m.kind == 'drum':
+        return 6 if pad_mix(m) else 2
+    if m.kind == 'sample':
+        return {7: 32, 2: 8 if synth_control_row(m) is None else 16}.get(m.sample_page)
+    return 0
+
+
 def track_control_of(m):
     return m.definition['resources'].get('trackControl') or {}
 
 
+def preset_params(files, id):
+    """The parameters of a package's default preset, which its engine-list entry has too, or None without one."""
+    try:
+        return json.loads(files[f'presets/{id}/default.json'])['engine']['params']
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 def with_content(data, files):
     """The package with its CONT section replaced by `files` (paths below content/), listed
-    in the manifest's `content`."""
+    in the manifest's `content`, and an engine's `default_params` from its default preset: a start reads no CONT."""
     fields = unpack(data)
+    if KINDS[fields['manifest']['kind']].pool == 'engine':
+        params = preset_params(files, fields['manifest']['id'])
+        fields['manifest'] = {**{k: v for k, v in fields['manifest'].items() if k != 'default_params'},
+                              **({} if params is None else {'default_params': params})}
     sections = [s for s in fields.pop('sections') if s[0] != b'CONT'] + ([(b'CONT', encode_cont(files))] if files else [])
     needs = [n for n in fields['manifest'].get('needs', []) if not n.startswith('content.')]
     needs += [need for need, used in (('content.artwork', any(p.startswith('display/') for p in files)),
@@ -155,6 +183,12 @@ def package_metadata(m, metadata=None):
                 description=str(description))
 
 
+def start_facts(m):
+    """The manifest's field for the start (start_marks), or none."""
+    marks = start_marks(m)
+    return {} if marks is None else {'start_marks': marks}
+
+
 def pack_machine(m, part, gui=None, l2=None, voice=None, memory=None, metadata=None):
     """A machine's package from its linked audio part and, when given, its GUI part and its
     on-chip-loader blob (L2PL, encode_l2pl) (CONT added by the package). `voice`: the voice
@@ -167,7 +201,7 @@ def pack_machine(m, part, gui=None, l2=None, voice=None, memory=None, metadata=N
                 *([(b'GUIP', encode_part(gui))] if gui else []),
                 (b'AUDP', encode_part(part)), *([(b'L2PL', l2)] if l2 else [])]
     head = manifest(m.id, m.native_name, needs=needs(m, part), own_page=bool(gui), memory=memory,
-                    **package_metadata(m, metadata))
+                    **package_metadata(m, metadata), **start_facts(m))
     return pack(head, sections, flags=HAS_GUI_PART if gui else 0)
 
 
@@ -182,7 +216,7 @@ def pack_mach(m, part, l2=None, memory=None, metadata=None):
         more = {} if m.title == m.native_name else {'title': m.title}
     else:
         own_page = m.display != 'stock'
-        more = {} if preset_kind(m) else {'default_params': catalog_defaults(m.definition)}
+        more = {**start_facts(m), **({} if preset_kind(m) else {'default_params': catalog_defaults(m.definition)})}
     head = manifest(m.id, m.native_name, m.kind, needs=needs(m, part), own_page=own_page, memory=memory,
                     **package_metadata(m, metadata), **more)
     return pack(head, [(b'MACH', encode_part(part)), *([(b'L2PL', l2)] if l2 else [])])

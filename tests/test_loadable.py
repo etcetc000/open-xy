@@ -1648,6 +1648,33 @@ class RuntimeContTests(unittest.TestCase):
             self.assertEqual(walk(packing.with_content(synthetic_file(), {})), {})
 
 
+class StartContentTests(unittest.TestCase):
+    """What a start takes from the manifest instead of CONT is what CONT has."""
+    @staticmethod
+    def preset(params):
+        return json.dumps({'type': 'Sift', 'engine': {'params': params}}).encode()
+
+    def test_an_engine_states_its_default_presets_parameters(self):
+        fields = lambda files, data=None: container.unpack(packing.with_content(data or synthetic_file(), files))['manifest']
+        data = packing.with_content(synthetic_file(), {'presets/sift/default.json': self.preset(list(range(8)))})
+        self.assertEqual(container.unpack(data)['manifest']['default_params'], list(range(8)))
+        self.assertEqual(fields({'presets/sift/default.json': self.preset([7] * 8)}, data)['default_params'], [7] * 8)
+        for files in ({}, {'presets/sift/a.json': self.preset([7] * 8)}, {'presets/sift/default.json': b'[]'}):
+            self.assertNotIn('default_params', fields(files, data))
+
+    def test_verify_compares_them(self):
+        files = {'presets/sift/default.json': self.preset(list(range(8)))}
+        data = packing.with_content(synthetic_file(), files)
+        verifier.verify_package(data, 'sift')
+        fields = container.unpack(data)
+        for wrong in ({}, {'default_params': [0] * 8}):
+            manifest = {**{k: v for k, v in fields['manifest'].items() if k != 'default_params'}, **wrong}
+            with self.assertRaisesRegex(ValueError, 'default_params are not those'):
+                verifier.verify_package(container.pack(manifest, fields['sections'], fields['flags']), 'sift')
+        with self.assertRaisesRegex(ValueError, 'the manifest cannot give as it is'):
+            verifier.verify_package(packing.with_content(synthetic_file(), {**files, 'presets/sift/\u00e9.json': files['presets/sift/default.json']}), 'sift')
+
+
 CONTROLLER = '''#include <opxy/track_control/TrackControl.hpp>
 namespace auxtwo {
 struct ControlState { opxy::u32 ticks; };
@@ -2014,17 +2041,18 @@ class RuntimeControlOffTests(unittest.TestCase):
         from test_projects import host_writer
         text = loadable_source.unit()
         parts = [loadable_source.piece(name) for name in ('control entries', 'control rows')]
+        parts += [text[text.index('bool forNow('):].split('\n')[0] + '\n']
         parts += [head + text.split('\n' + head)[1].split('\n}\n')[0] + '\n}\n'
                   for head in ('void giveBack(Slot& s) {', 'void followAudio() {')]
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             (root / 'loaded_control.inc').write_text('\n'.join(parts), encoding='utf-8')
             program = host_writer(root, 'loaded_control_off.cpp')
-            refused, silent, again = (subprocess.run([str(program), case], capture_output=True, text=True, timeout=10)
-                                      for case in ('refused', 'silent', 'again'))
+            refused, damaged, silent, again = (subprocess.run([str(program), case], capture_output=True, text=True, timeout=10)
+                                      for case in ('refused', 'damaged', 'silent', 'again'))
         # The audio processor refused the first synth, or never answered and both are off: the
         # project has what each kept until then ('a', 'b').
-        for case in (refused, silent):
+        for case in (refused, damaged, silent):
             self.assertEqual(case.returncode, 0, case.stdout)
             self.assertIn('"first": "YQ==",\n        "second": "Yg=="', case.stdout)
         # One that goes and comes back has its row where it was.

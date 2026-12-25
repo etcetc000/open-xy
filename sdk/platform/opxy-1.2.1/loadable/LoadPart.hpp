@@ -92,17 +92,22 @@ static_assert(sizeof(DisplayRecord) == 96, "DESC display record");
 /// What a slot's file gave: filled in as the file is read and placed, used to register the slot,
 /// then dropped.
 struct Placed {
+    /// True when the slot is registered from the file's head and manifest alone, with nothing
+    /// placed (readManifest).
+    bool head{}; // registered from the file's head and manifest: nothing is placed (readManifest)
     /// @var at
     /// The address of the descriptor's copy (GUI role), or 0.
     /// @var end
     /// The address after the descriptor's copy.
     /// @var flag
     /// The engine record's flag: 1 for an engine that receives samples, else 0.
+    /// @var marks
+    /// The manifest's start marks: what stock and the SDK ask of a kit or a sample engine.
     /// @var parameters
     /// How many parameters it names, 0-8.
     /// @var fileBytes
     /// The file's bytes.
-    u32 at{}, end{}, flag{}, parameters{}, fileBytes{};
+    u32 at{}, end{}, flag{}, marks{}, parameters{}, fileBytes{};
     /// DESC's voice record: what the base's voice pool holds for a synth.
     loaded::Shape shape; // DESC's voice record
     /// For each parameter, its position in the LFO's strip of targets (0-3), from the descriptor.

@@ -136,7 +136,7 @@ void guiSlot(u32 k)
     Placed o = {};
     u32 ticks;
     const u32 preparedReason = prepareSlot(k, o, ticks);
-    if (!preparedReason) {
+    if (!preparedReason && !o.head) {
         keepPage(k, o);
     }
     screens[k] = {reinterpret_cast<char*>(&pages[k]), sizeof(Page),
@@ -164,6 +164,8 @@ void guiSlot(u32 k)
                  " heap=", s.heap);
         at = put(put(put(at, " part=", o.audio.end - o.audio.at), " imports=", o.audio.imports),
                  " veneers=", o.audio.veneers);
+    } else if (o.head) {
+        at = put(at, " head");
     } else {
         at = put(put(at, " display=generic reason="),
                  kDisplayReasons[(reason ? 18 : o.display) & 31]);

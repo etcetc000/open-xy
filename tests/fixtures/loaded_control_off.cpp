@@ -186,7 +186,7 @@ static int again() {
     return 0;
 }
 
-// loaded_control_off refused|silent|again: prints what the project keeps.
+// loaded_control_off refused|damaged|silent|again: prints what the project keeps.
 int main(int argc, char** argv) {
     using namespace loader;
     if (argc != 2) return 2;
@@ -198,9 +198,10 @@ int main(int argc, char** argv) {
     if (!std::strcmp(argv[1], "again")) return again();
     for (u32 k = 0; k < kSlots; ++k) wants.want(k, true);
     wants.due(0);
-    if (!std::strcmp(argv[1], "refused")) {
+    const bool damaged = !std::strcmp(argv[1], "damaged");  // which stands until the restart, where no room doesn't
+    if (damaged || !std::strcmp(argv[1], "refused")) {
         unsigned char m[contract::kBoardBytes];
-        const unsigned char states[kSlots] = {17, contract::kActive};
+        const unsigned char states[kSlots] = {static_cast<unsigned char>(damaged ? 4 : 17), contract::kActive};
         if (!newest.take(m, contract::numbered(m, 2, states, kSlots, wants.number))) return 9;
         // A running one the audio role refuses goes on while a track has it.
         slots[0].active = slots[0].away = held = true;
@@ -213,7 +214,7 @@ int main(int argc, char** argv) {
     followAudio();
     if (answered == silent || slots[1].active == silent || slots[0].active || !wants.wanted[0]) return 3;
     if (!silent) {
-        if (slots[0].refused != 17 || slots[0].reason || !slots[0].leaving) return 10;
+        if (slots[0].refused != (damaged ? 0 : 17) || slots[0].reason != (damaged ? 4 : 0) || !slots[0].leaving) return 10;
         giveBack(slots[0]);  // as the worker does
     }
     sdk_control_kept_write(stdout);

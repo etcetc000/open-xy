@@ -324,8 +324,9 @@ void stageEnd(Stage stage)
 /// Each stage's label in a log line.
 const char* const kStageNames[StageCount] = {" read-us=", " check-us=", " place-us=", " sync-us="};
 // What a start does beside its files' stages, in the same cycles: list the folders, read the plan,
-// and all it does for the slots, stages included. The scan of the files' content comes when stock
-// first asks (contentScan).
+// and all it does for the slots, stages included. Reading the manifests (readManifest) is part of
+// the slots' time on the audio role; the GUI role has read them before, when stock first asks for
+// content.
 /// Adds the cycles its scope took to a sum.
 struct Timer {
     /// The sum it adds to.
@@ -344,9 +345,11 @@ struct Timer {
 /// Cycles to read the plan (readContract).
 /// @var slot_cycles
 /// Cycles the start took for all slots.
-/// @var content_cycles
-/// The core cycles this start spent on reading the slots' content (contentScan).
-u32 list_cycles, plan_cycles, slot_cycles, content_cycles;
+/// @var manifest_cycles
+/// Cycles to read the manifests (readManifest).
+/// @var folder_cycles
+/// Cycles in the folder calls that give stock a package's presets.
+u32 list_cycles, plan_cycles, slot_cycles, manifest_cycles, folder_cycles;
 /// The address of the temporary copy the last file was read into.
 u32 file_at; // where the last file's temporary copy was
 /// Adds a load's file size, where its copy was, and its stage times in microseconds.
@@ -368,7 +371,9 @@ u32 putStart(u32 at)
 {
     at = put(put(put(at, " t=", sdk_voice_ticks()), " list-ms=", list_cycles / 400000),
              " plan-ms=", plan_cycles / 400000);
-    at = put(put(at, " content-ms=", content_cycles / 400000), " slots-ms=", slot_cycles / 400000);
+    at = put(put(put(at, " manifests-ms=", manifest_cycles / 400000),
+                 " folders-ms=", folder_cycles / 400000),
+             " slots-ms=", slot_cycles / 400000);
     for (u32 i = 0; i < StageCount; ++i) {
         at = put(at, kStageNames[i], stage_sums[i] / 400);
     }

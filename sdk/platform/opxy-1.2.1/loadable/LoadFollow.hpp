@@ -358,7 +358,7 @@ void followAudio()
             if (starts) {
                 shown = activateGui(k);
             } else {
-                (wants.sent[k] && audio != kDisagree ? s.refused : s.reason) = audio;
+                (wants.sent[k] && forNow(audio) ? s.refused : s.reason) = audio;
                 if (stops) {
                     stopGui(k);
                 } else {

@@ -181,7 +181,7 @@ u32 sdkLoaderFactoryJson(const char* path, void* out)
     u32 listed = 0;
     if (contentSlots()) {
         for (u32 k = 0; k < slot_count; ++k) {
-            contentScan(k), listed += slots[k].listed;
+            readManifest(k), listed += slots[k].listed;
         }
         text = listed ? static_cast<char*>(heapTake(listed * 128)) : nullptr;
     }
