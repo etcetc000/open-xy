@@ -24,7 +24,8 @@
 #include "LoadWanted.hpp"
 
 namespace {
-/// The GUI processor has drawn its first frame, which is logged once (noteFirstFrame).
+/// The GUI processor has drawn a frame (sdkLoaderFrame), so what is wanted is sent and waitLoaded
+/// can wait for it.
 bool frame_noted;
 /// Logs once, at the first GUI frame, which slots have their record, page and artwork by then.
 void noteFirstFrame()
@@ -247,14 +248,37 @@ int sdkLoaderInstalled(const void* name)
     return 0;
 }
 
-// A project deserialized into the inactive buffer (GUI), on the worker, after its companion gave it
-// this firmware's numbers (a project saved since by stock keeps stock's: Prism for every engine
-// above 32): each mod a pattern names is loaded here, the first patterns' first. Stock goes on with
-// the project, and stops the old one, once this returns, so it waits until the audio role has them
-// too, for kOpenWait at most. The project a start opens comes before the first frame, which sends
-// what is wanted: nothing to wait for yet.
+// BEGIN load wait
+/// On the worker: waits while `waits` says so, for a machine that both roles are to have before
+/// stock goes on. The one limit for all of them. Before the first frame, which sends what is
+/// wanted, there is nothing to wait for yet.
 /// In voice ticks: 5 seconds.
-const u32 kOpenWait = 5 * kTicksPerSecond;
+const u32 kLoadWait = 5 * kTicksPerSecond;
+/// Sleep for one tick of the OS.
+static void oneTick()
+{
+    stock<void(u32)>(OPXY_STOCK(8c040188))(1);
+} // vTaskDelay
+/// Sleep on the worker until `waits` is false, for kLoadWait at most. Returns at once before the
+/// first frame.
+/// @param waits Called before each tick: whether something is still to load.
+template <class Waits> void waitLoaded(const Waits& waits)
+{
+    for (const u32 started = sdk_voice_ticks();
+         frame_noted && sdk_voice_ticks() - started < kLoadWait && waits();) {
+        oneTick();
+    }
+}
+/// Asked for, and still on its way to one of the roles.
+/// @param k The slot.
+/// @return False once both processors have it, or it was refused.
+static bool loading(u32 k)
+{
+    return !slots[k].active && !why(slots[k]);
+}
+
+// END load wait
+
 /// A project deserialized into the inactive buffer (GUI), on the worker, after its companion gave
 /// it this firmware's numbers (a project saved since by stock keeps stock's: Prism for every engine
 /// above 32): each mod a pattern names is loaded here, the first patterns' first. Stock goes on
@@ -288,19 +312,101 @@ void sdkLoaderProject(void* project)
                   });
     }
     record(EventProject, count, sdk_companion_outcome);
-    for (const u32 started = sdk_voice_ticks();
-         frame_noted && sdk_voice_ticks() - started < kOpenWait;) {
-        bool waits = false;
+    waitLoaded([] {
         for (u32 k = 0; k < slot_count; ++k) {
-            waits = waits ||
-                    ((project_uses[k / 32] >> k % 32 & 1) && !slots[k].active && !why(slots[k]));
+            if ((project_uses[k / 32] >> k % 32 & 1) && loading(k)) {
+                return true;
+            }
         }
-        if (!waits) {
-            return;
+        return false;
+    });
+}
+
+// A chosen or auditioned preset, which stock's worker parses in a job of one of three types and
+// applies on another task once the job has run: until then the track plays its old sound (abi:
+// preset jobs).
+
+// BEGIN preset hold
+/// The first words of a job that reads a preset, in stock's worker queue.
+struct PresetJob {
+    /// @var type
+    /// Its vtable's address, which tells the three types apart.
+    /// @var key
+    /// Its second word, which nothing here reads.
+    /// @var track
+    /// The track the preset is for.
+    u32 type, key, track;
+};
+/// Stock's worker: the job that runs, or 0.
+OPXY_STOCK_AT(kWorkerJob, 8403984c); // the job that runs
+/// The type of the job for a preset in a USB MIDI message.
+OPXY_STOCK_AT(kMessageJob, 84039c68); // the type (vtable) for a preset in a USB MIDI message
+/// Stock's worker queue on the GUI processor: 128 job addresses, then two indices.
+const u32 kWorkerQueue =
+    0x08037d78; // 128 jobs, then the index of the next one and that of the first free place
+/// A byte in the job for an engine and its default preset: while it is set, the job's completion
+/// applies the preset.
+const u32 kEngineJobRead =
+    0xdcc; // in the job for an engine and its default preset, a byte: its completion applies it
+/// The job stock's worker is running.
+/// @return Its address, null between jobs.
+static unsigned char* runningJob()
+{
+    return atAddress(
+        *reinterpret_cast<const volatile u32*>(atAddress(static_cast<Address>(kWorkerJob))));
+}
+/// A newer choice of the same kind for its track waits, and this one won't be applied. Stock always
+/// applies a message's.
+/// @param job The job that runs.
+/// @return Whether the queue holds a newer one of its type for its track.
+static bool chosenAgain(const PresetJob& job)
+{
+    const volatile u32* const queue =
+        reinterpret_cast<const volatile u32*>(atAddress(kWorkerQueue));
+    if (job.type == static_cast<u32>(static_cast<Address>(kMessageJob))) {
+        return false;
+    }
+    for (u32 i = queue[128]; i != queue[129]; i = (i + 1) % 128) {
+        const PresetJob& other = *reinterpret_cast<const PresetJob*>(atAddress(queue[i]));
+        if (other.type == job.type && other.track == job.track) {
+            return true;
         }
-        stock<void(u32)>(OPXY_STOCK(8c040188))(1); // vTaskDelay
+    }
+    return false;
+}
+/// 8d4e56e4, where stock has read any preset's engine (+0x128): a machine that isn't loaded is,
+/// before the job ends.
+// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
+u32 sdkLoaderPreset(u32* preset, u32 track, const void* json)
+{
+    const u32 read = stock<u32(u32*, u32, const void*)>(OPXY_STOCK(8d4e4074))(preset, track, json);
+    const PresetJob& job = *reinterpret_cast<const PresetJob*>(runningJob());
+    for (u32 k = 0; read && k < slot_count; ++k) {
+        if (slots[k].pool != contract::Engines || slots[k].number != preset[74] ||
+            slots[k].active || chosenAgain(job)) {
+            continue;
+        }
+        ask(k);
+        workGui(k);
+        waitLoaded([&] {
+            return loading(k) && !chosenAgain(job);
+        });
+    }
+    return read;
+}
+/// 8d4df15c, the last call of an engine's job: one chosen again meanwhile is dropped. Stock drops a
+/// preset file's itself.
+// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
+void sdkLoaderPresetEnd(void* json)
+{
+    stock<void(void*)>(OPXY_STOCK(8c053fc0))(json);
+    unsigned char* const job = runningJob();
+    if (chosenAgain(*reinterpret_cast<const PresetJob*>(job))) {
+        job[kEngineJobRead] = 0;
     }
 }
+
+// END preset hold
 
 /// Once a GUI frame: events, status lines, and the log written every few seconds.
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.

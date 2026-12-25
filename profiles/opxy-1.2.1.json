@@ -1479,6 +1479,28 @@
     },
     {
       "kind": "hook",
+      "name": "Machine loader: a preset read by any of stock's three preset jobs, whose machine is loaded before the job ends",
+      "address": "0x8d4e56e4",
+      "file_offset": "0x11c940",
+      "length": 4,
+      "before": "ffe3c8f4",
+      "symbol": "sdk_loader_preset",
+      "service": "loadable",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: the end of the job that gives a track an engine and its default preset, dropped when another was chosen meanwhile",
+      "address": "0x8d4df15c",
+      "file_offset": "0x1163b8",
+      "length": 8,
+      "before": "00de058cc03f0000",
+      "symbol": "sdk_loader_preset_end",
+      "service": "loadable",
+      "call": true
+    },
+    {
+      "kind": "hook",
       "address": "0x8c08fade",
       "file_offset": "0xc6d1a",
       "length": 8,

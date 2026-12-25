@@ -1458,6 +1458,24 @@ on the device. Until stock's engine name map exists, every name counts as
 installed. User presets stay listed: stock deletes a user folder that lists no
 presets, so hiding them could delete them.
 
+### Preset jobs
+
+Stock reads a preset on `bg_worker` and applies it (`8d4e35a8`) in the job's completion, on the events task. A job has
+its type (a vtable) at `+0`, a key at `+4` and its track at `+8`. Vtable entries: run at `+8`, cancel at `+0xc`,
+whether it has a completion at `+0x14`, completion at `+0x18`.
+
+| Type | Posted by | Run | The parsed preset | Applied when |
+|---|---|---|---|---|
+| `84039c44` | `8d4df688`: a track's engine is chosen, with that engine's default preset | `8d4dec40` | `+0x10` | its byte `+0xdcc` is set |
+| `84039c68` | `8d4df400`: a preset in a USB MIDI message | `8d4de7bc` | `+0x28` | always |
+| `84039c8c` | `8d4df490`: a preset file is chosen or auditioned | `8d4ddcec` | `+0x30` | its ticket `+0xc` is the track's newest (`84039bd8 + 4 track`) |
+
+All three read the preset with `8d4e556c(preset, track, json)`, which stores its engine's number at `+0x128`, then the rest
+with `8d4e4074` (called at `8d4e56e4`). The queue is at `08037d78`: 128 jobs, the index of the next one, that of the first
+free place. The running job is at `8403984c`. The worker skips a job when the next in the queue has the same key: `0` for the
+first two types, `-1` (never the same) for a file's. So only a file's jobs can queue up, and those with an old ticket return at once.
+Confirmed by disassembly.
+
 ## Stock voice allocation
 
 Stock's note-on (`8d51ddc4`, the DSP board) refreshes the pool (`8d51cc4a`), tries

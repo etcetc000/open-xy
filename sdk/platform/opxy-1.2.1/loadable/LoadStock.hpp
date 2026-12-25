@@ -40,6 +40,17 @@ u32 sdkLoaderSeqstat() __asm__("sdk_loader_seqstat"); // and its cause (bits 0-5
 /// Loads what a project names before stock goes on with it. GUI, on stock's worker.
 /// @param project The project, read into the inactive buffer.
 void sdkLoaderProject(void* project) __asm__("sdk_loader_project");
+/// Stock's read of a preset, and then the load of the engine it names if that isn't here. GUI, on
+/// stock's worker.
+/// @param preset Receives the preset; its engine number is word 74.
+/// @param track The track it is for.
+/// @param json The parsed file.
+/// @return What stock's read gives, 0 when it fails.
+u32 sdkLoaderPreset(u32* preset, u32 track, const void* json) __asm__("sdk_loader_preset");
+/// Stock's last call in an engine's job. It also drops the preset when the track's engine was
+/// chosen again meanwhile.
+/// @param json The parsed file, which stock frees.
+void sdkLoaderPresetEnd(void* json) __asm__("sdk_loader_preset_end");
 /// Follows what the tracks use, takes the audio processor's answers and posts work. Called once a
 /// GUI frame.
 void sdkLoaderFrame() __asm__("sdk_loader_frame");

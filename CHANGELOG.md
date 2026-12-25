@@ -4,7 +4,7 @@
 
 - Load only the machines that a project uses. Each `.xymod` is registered at start and takes its memory when a project
   or a track names it: any number can be installed, and samples get the rest. A machine that finds no room says so and
-  is tried again the next time it is asked for.
+  is tried again the next time it is asked for. A track keeps its old sound until the machine of a chosen preset is there.
 
 - Keep the CV controls that a project saved beside a controller on track 12: opening the project could lose them.
 

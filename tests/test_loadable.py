@@ -582,7 +582,9 @@ class Glue(unittest.TestCase):
             ('0x8c0414a0', 'sdk_loader_file_size_hook'), ('0x8c0414fc', 'sdk_loader_file_open'),
             ('0x8c041554', 'sdk_loader_file_read'), ('0x8d4fda5c', 'sdk_loader_wav_open'),
             ('0x8d4fd85a', 'sdk_loader_wav_seek'), ('0x8d4eb948', 'sdk_loader_dir_open'),
-            ('0x8d4eb97c', 'sdk_loader_dir_next'), ('0x8d4ebbf4', 'sdk_loader_dir_close')])
+            ('0x8d4eb97c', 'sdk_loader_dir_next'), ('0x8d4ebbf4', 'sdk_loader_dir_close'),
+            # Stock's preset jobs: the preset's machine is loaded before the job ends.
+            ('0x8d4e56e4', 'sdk_loader_preset'), ('0x8d4df15c', 'sdk_loader_preset_end')])
         self.assertTrue(all(p['call'] for p in own))
         tick = next(p for p in profile['patches'] if p['address'] == '0x8c0ba4f4')
         self.assertIn('loadable', profile['services']['audio_tick'])

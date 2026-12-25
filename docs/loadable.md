@@ -166,11 +166,15 @@ doesn't run: its numbers, name, rows, marks and the CRC of its file (about 2 KB 
 part is loaded again when something names it:
 
 - **A project** (`sdk_loader_project`, in stock's load job): the engines and players of every pattern of all 16 tracks.
-  The GUI role loads its side in the call, asks the audio role for the same, and waits for it, `kOpenWait` (5 s) at
+  The GUI role loads its side in the call, asks the audio role for the same, and waits for it, `kLoadWait` (5 s) at
   most: then it opens with the rest silent and `loading`. No playing is interrupted: stock stops the old project first. The project a start opens
   can't wait, as no frame runs yet that could ask: its audio side follows within the first frames.
-- **A track** (`followTracks`, each frame): whatever puts an engine, effect, controller or player there, a chooser, a
-  preset or a pattern change. The track is silent and its page says `<id>: loading` until both roles have it.
+- **A preset**, chosen, auditioned or the default one of a chosen engine (`sdk_loader_preset`, in stock's three
+  [preset jobs](abi-1.2.1.md#preset-jobs)): the track plays its old sound until both roles have the machine, `kLoadWait` at
+  most. A newer choice for the track ends the wait, and the old one is dropped. A preset whose machine is loaded, off or
+  refused, or stock's own, waits for nothing.
+- **A track** (`followTracks`, each frame): whatever else puts an engine, effect, controller or player there, such as a
+  chooser for an effect or player, or a pattern change. The track is silent and its page says `<id>: loading` until both roles have it.
 
 The frame only asks. Reading, placing and giving back happen in stock's `bg_worker` on both roles. Once loaded, a
 machine stays until the restart, so stock can hold its voice objects as it does a built-in synth's.
