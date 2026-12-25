@@ -2001,13 +2001,15 @@ class RuntimeControlOffTests(unittest.TestCase):
             root = Path(temp)
             (root / 'loaded_control.inc').write_text('\n'.join(parts), encoding='utf-8')
             program = host_writer(root, 'loaded_control_off.cpp')
-            refused, silent = (subprocess.run([str(program), case], capture_output=True, text=True, timeout=10)
-                               for case in ('refused', 'silent'))
+            refused, silent, again = (subprocess.run([str(program), case], capture_output=True, text=True, timeout=10)
+                                      for case in ('refused', 'silent', 'again'))
         # The audio processor refused the first synth, or never answered and both are off: the
         # project has what each kept until then ('a', 'b').
         for case in (refused, silent):
             self.assertEqual(case.returncode, 0, case.stdout)
             self.assertIn('"first": "YQ==",\n        "second": "Yg=="', case.stdout)
+        # One that goes and comes back has its row where it was.
+        self.assertEqual((again.returncode, again.stdout), (0, ''))
 
 
 class RuntimeL2PrepareTests(unittest.TestCase):

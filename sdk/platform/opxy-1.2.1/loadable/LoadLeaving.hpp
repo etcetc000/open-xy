@@ -18,9 +18,13 @@
 #include "LoadStock.hpp"
 
 namespace {
-/// What the track call and stock's mixer skip (track_call.s, mixer_hooks.s): 0 nothing, as a kit
-/// with sends, a Drumline page or Sample Studio is active, 1 the mixer's callbacks, 2 the track
-/// stages too, as there are none. Call it after a change to any of them (audio role).
+// What the track call and stock's mixer skip (track_call.s, mixer_hooks.s): 0 nothing, as a kit
+// with sends, a Drumline page or Sample Studio is active, 1 the mixer's callbacks, 2 the track
+// stages too, as there are none. Call it after a change to any of them (audio role).
+
+// BEGIN mixer bypass
+/// Tell the track call and stock's mixer what they may skip (sdk_mixer_bypass), after a kit, page,
+/// Sample Studio or track stage came or went (audio role).
 void setMixerBypass()
 {
     opxy::platform::barrier();
@@ -28,4 +32,6 @@ void setMixerBypass()
         sdk_drum_send_kit_count || sdk_extension_parts.page || sdk_extension_parts.player;
     sdk_mixer_bypass = mixes ? 0 : sdk_track_stage_count ? 1 : 2;
 }
+
+// END mixer bypass
 } // namespace

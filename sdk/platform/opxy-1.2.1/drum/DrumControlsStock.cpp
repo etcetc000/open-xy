@@ -537,7 +537,7 @@ u32 sdk_sample_key(u32 track, u32 key) {
     if (track >= kTracks) return kNotOwned;
     const u32 engine = track_engine(track);
     if (sample_page(engine) == 2) return 0;
-    if (sample_page(engine) != 7 && !sdk_drum_machine(engine)) return kNotOwned;
+    if (sample_page(engine) != 7 && !sdk_drum_kit_engine(engine)) return kNotOwned;
     const i32 octave = stock<i32(u32)>(OPXY_STOCK(8d58f65c))(track);
     sdk_publish_octave(track, octave);
     return stock<u32(u32, i32)>(OPXY_STOCK(8d5b8688))(key, octave) + 53;
@@ -551,7 +551,7 @@ u32 sdk_sample_key(u32 track, u32 key) {
 /// @param id Identifier used to resolve the registered entry.
 /// @return Stock pitch handling mode for the selected sample engine.
 u32 sdk_sample_live_pitch_kind(u32 id) {
-    if (sdk_drum_machine(id)) return 0;
+    if (sdk_drum_kit_engine(id)) return 0;
     if (drum_controls(id)) return 1;
     return stock<u32(u32)>(OPXY_STOCK(8d5b79f0))(id);
 }

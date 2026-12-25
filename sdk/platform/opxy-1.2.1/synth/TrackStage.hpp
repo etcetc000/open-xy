@@ -63,8 +63,6 @@ struct Track {
     u32 quiet;
     /// Stage is the stage of engine.
     bool known;
-    /// The stages the table held at its last look: a loaded synth's comes later (LoadRows.hpp showRows).
-    u32 seen;
 };
 
 // The stage a track holding `engine` runs, or null. `settled` is false while the
@@ -104,11 +102,22 @@ inline i32 peak(const i32* sum) {
 // One block of `track`, which holds `engine`, after stock's voice loop rendered
 // `voices` voices into `sum`; `words` are the track's words (words(track) on the
 // device). Returns the voice count stock's silence check gets.
-// A change of engine resets the stage of the new one before it processes. A track
-// without a stage looks again when the table has another. With
+// A change of engine resets the stage of the new one before it processes, and so
+// does the first block after the table changed for the track's engine (look_again). With
 // no voice, stock's loop added nothing, so the sum is the zeros stock cleared it
 // to: a stage that has been quiet for its hold sleeps then, touching nothing,
 // until a block with a voice wakes it on its state as it was.
+/// @brief The table has another stage, or lost one: a track without a stage looks again at its next block, and so
+///     does one whose stage's row is now empty or another's. The others keep their stage and its state. A track the
+///     mixer passes over meanwhile (sdk_mixer_bypass 2) looks once it is called again.
+/// @param tracks Every instrument track's view.
+/// @param count Their number.
+inline void look_again(Track* tracks, u32 count) {
+    for (u32 i = 0; i < count; ++i)
+        if (!tracks[i].stage || static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(tracks[i].stage->engine)) != tracks[i].engine)
+            tracks[i].known = false;
+}
+
 /// @brief One block of track, which holds engine, after stock's voice loop rendered voices voices into sum;
 ///     words are the track's words (words(track) on the device).
 /// @param t Live track used by post-voice track processing.
@@ -122,9 +131,8 @@ inline i32 peak(const i32* sum) {
 /// @return Block with an explicit zero fallback.
 inline u32 block(Track& t, const Stage* stages, u32 count, u32 track, u32 engine, i32* sum, const i32* words,
                  u32 voices) {
-    if (!t.known || engine != t.engine || (!t.stage && count != t.seen)) {
+    if (!t.known || engine != t.engine) {
         t.engine = engine;
-        t.seen = count;
         t.stage = find(stages, count, engine, t.known);
         t.quiet = 0;
         if (t.stage) t.stage->reset(track);
@@ -150,4 +158,6 @@ extern "C" {
 extern const opxy::platform::track_stage::Stage* sdk_track_stages __asm__("sdk_track_stages");
 /// @return Linker-supplied address for post-voice track processing.
 extern opxy::u32 sdk_track_stage_count __asm__("sdk_track_stage_count");
+/// @brief After a change of the table, on the audio role (track_stage::look_again).
+void sdk_track_stages_changed() __asm__("sdk_track_stages_changed");
 }

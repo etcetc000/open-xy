@@ -777,7 +777,7 @@ class PlayerInstrument(unittest.TestCase):
         # The alias, whole: a drum-table machine is 4, any other engine itself.
         alias = (PLATFORM / 'drum/DrumMachines.cpp').read_text(encoding='utf-8')
         self.assertEqual(re.findall(r'\nopxy::u32 sdk_drum_alias\(opxy::u32 engine\) \{([^\n]*)\}', alias),
-                         [' return sdk_drum_machine(engine) ? 4 : engine; '])
+                         [' return sdk_drum_kit_engine(engine) ? 4 : engine; '])
         lookup = alias[alias.index('sdk_drum_machine(opxy::u32 engine) {'):]
         lookup = lookup[:lookup.index('\n}\n')]
         self.assertEqual(re.findall(r'sdk_\w+_machines\b', lookup), ['sdk_drum_machines'])  # the drum table only

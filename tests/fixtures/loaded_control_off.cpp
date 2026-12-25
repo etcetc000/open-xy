@@ -117,7 +117,9 @@ const opxy::platform::CompanionMachine* sdk_companion_machines = no_companions;
 u32 sdk_companion_reserved = 0;
 }
 namespace loader {
-static void hideRows(Slot&) {}  // no machine's rows here
+static void stopControl(u32);
+static void hideRows(Slot& s) { stopControl(static_cast<u32>(&s - slots)); }  // no other rows here
+static void freeRows(u32) {}
 #include "loaded_control.inc"
 
 template <u32 K> void add() {
@@ -136,7 +138,44 @@ template <u32 K> void add() {
 }
 }
 
-// loaded_control_off refused|silent: prints what the project keeps.
+// A slot that rests and is loaded again, as itself or as a whole machine: one row, in its place, that others may
+// keep a pointer to. While it rests it is not ready, and its callbacks reach nothing.
+static int again() {
+    using namespace loader;
+    const ControlMachine* const row = &sdk_control_machines[0];
+    static ControlMachine own = {};
+    own.id = row->id;
+    own.name = "part's";
+    own.saved_bytes = 1;
+    own.reset = [](u32) { called(0); };
+    own.control = [](u32, const opxy::control::Input*, opxy::control::Overlay*) { called(0); };
+    own.save = [](u8* data) -> u32 { called(0); data[0] = 'w'; return 1; };
+    own.load = [](const u8*, u32) { called(0); };
+    opxy::platform::MachineRecord record = {};
+    record.control = &own;
+    u8 data[2] = {};
+    for (u32 turn = 0; turn < 3; ++turn) {
+        hideRows(slots[0]);
+        slots[0].made = nullptr;
+        given_back[0] = true;
+        if (row->ready() == 1 || sdk_control_machine_count != kSlots) return 5;
+        row->reset(0);
+        row->control(0, nullptr, nullptr);
+        row->load(data, 1);
+        if (row->save(data)) return 6;
+        given_back[0] = false;
+        if (turn == 1) slots[0].made = &record, putControl(0, own);
+        else add<0>();
+        if (row->ready() != 1 || sdk_control_machine_count != kSlots || std::strcmp(row->name, "first")) return 7;
+        row->reset(0);
+        row->control(0, nullptr, nullptr);
+        row->load(data, 1);
+        if (row->save(data) != 1 || data[0] != (turn == 1 ? 'w' : 'a')) return 8;
+    }
+    return 0;
+}
+
+// loaded_control_off refused|silent|again: prints what the project keeps.
 int main(int argc, char** argv) {
     using namespace loader;
     if (argc != 2) return 2;
@@ -145,6 +184,7 @@ int main(int argc, char** argv) {
     add<0>();
     add<1>();
     forget_kept();  // the project open meanwhile
+    if (!std::strcmp(argv[1], "again")) return again();
     sent = true;
     if (!std::strcmp(argv[1], "refused")) {
         received[0] = 17;

@@ -166,12 +166,16 @@ void switchSites()
 /// Take a slot's rows out of the shared tables (LoadRows.hpp).
 /// @param s The slot.
 void hideRows(Slot& s);
+/// Free the places of a slot's hidden rows for another's (LoadRows.hpp).
+/// @param k The slot.
+void freeRows(u32 k);
 /// Give back everything a slot took: its rows, its extension's row and changed sites, and every
 /// heap block. Nothing may run its part any more.
 /// @param s The slot.
 void giveBack(Slot& s)
 {
-    hideRows(s);
+    hideRows(s); // the machine was never activated, so its rows' places are free at once
+    freeRows(&s - slots);
     const bool switched = s.extension && s.extension->sites;
     if (s.extension) {
         sdkExtensionsRelease(s.number);

@@ -2,6 +2,7 @@
 
 #include "SampleCache.hpp"
 #include "SampleMachines.hpp"
+#include "MachineRecord.hpp"
 #include "Barrier.hpp"
 #include "StockSample.hpp"
 #if OPXY_KIT_CONTROLS
@@ -428,7 +429,7 @@ extern "C" void sdk_sample_cache_prepare(const void* object) {
     const u32 before = refusals;
     for (u32 i = 0; i < sdk_sample_machine_count; ++i) {
         const SampleMachine& m = sdk_sample_machines[i];
-        if (m.analysis_budget && m.ready() == 1) prepare_for(object, m);
+        if (m.engine() != opxy::platform::kEmptyRow && m.analysis_budget && m.ready() == 1) prepare_for(object, m);
     }
     keep_refusal(before);
 }

@@ -228,6 +228,8 @@ static const DrumMachine sdk_drum_machines_rows[] = {
 };
 const DrumMachine* sdk_drum_machines = sdk_drum_machines_rows;
 u32 sdk_drum_machine_count = 1;
+u8 sdk_drum_possible[256] = {};
+u32 sdk_drum_mark_count = 0;
 static const SynthControls sdk_synth_controls_rows[] = {
     {reinterpret_cast<const char*>(41), ready, {4,5,6,7,0,1,2,3}, 0, {}, format, false, true}
 };

@@ -41,7 +41,7 @@ enum NoteRoute : u32 { kStockRoute = 0, /**< Select stock route for sample voice
 /// @param engine Firmware engine assigned by this layout.
 /// @return Value of `kOwnedSynthesis` on completion.
 u32 sdk_sample_note_route(u32 engine) {
-    if (sdk_drum_machine(engine)) return kOwnedSynthesis;
+    if (sdk_drum_kit_engine(engine)) return kOwnedSynthesis;
     const u32 page = opxy::platform::sample_page(engine);
     return !page ? kStockRoute : page == 7 ? kOwnedDrumPads : kOwnedSampler;
 }

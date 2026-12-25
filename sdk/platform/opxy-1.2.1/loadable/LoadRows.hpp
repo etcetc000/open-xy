@@ -36,8 +36,15 @@ namespace {
 // their rows into its own tables in the slot block, which have room for one more row per
 // slot, and points the SDK's there; a slot then adds its rows as it registers: synth
 // controls (GUI), LFO destinations (both roles: the audio role routes by them), project
-// companions (both). A row is in place before the count (or, for a companion, its ID) that
-// shows it. A start with no slots keeps startup's tables.
+// companions (both). A start with no slots keeps startup's tables.
+//
+// Readers on other tasks and in the audio interrupt take no lock, so a row never moves. A new one
+// takes the first free place, or one at the end, and is in place before its first word (its number
+// or method table) shows it. One that goes has that word made kEmptyRow, which matches nothing
+// (hideRows). Its other words stay, for a reader that had found it, until no reader can be at it:
+// only then is its place free (freeRows), and the count goes down past the free places at the end,
+// so a search is as long as what is loaded. The rows for players, controllers and companions are
+// for good: others keep pointers to them or their places.
 using opxy::platform::CompanionMachine;
 using opxy::platform::ControlMachine;
 using opxy::platform::LfoMachine;
@@ -49,10 +56,6 @@ static_assert(sizeof(void*) != 4 ||
               "tooling/loadable/loader_source.py LOADER_ROW_BYTES");
 /// The places in each table the runtime sized for this start; 0 while startup's tables stay.
 u32 runtime_rows;
-/// The slots' copy of the SDK's synth control table, in the slot block.
-SynthControls* runtime_controls;
-/// The slots' copy of the SDK's LFO machine table, in the slot block.
-LfoMachine* runtime_lfo;
 /// The track control table, once this start has its own. GUI only.
 ControlMachine* runtime_control; // GUI only: the track control table (TrackControl.hpp)
 /// The companions' table, once this start has its own; an empty row ends it.
@@ -86,40 +89,90 @@ template <class T> T* extend(u8*& at, const T*& table, u32& count, u32 capacity)
     at += capacity * sizeof(T);
     return rows;
 }
-/// @def OPXY_LOAD_MACHINE_TABLES(use)
-/// Every shared table only a machine's MachineRecord adds to.
-/// @param use A macro called for each with the MachineRecord member, the table and its count.
-/// @def OPXY_LOAD_APPEND(row, table, count)
-/// Adds the machine's row to one table.
-/// @param row The MachineRecord member that points to the row.
+/// A table whose rows come and go. After its rows, a byte for each place: 1 + the slot whose row it
+/// holds, or 0.
+struct RowTable {
+    /// The SDK's pointer to the table.
+    const void** rows;
+    /// The SDK's count of its rows, hidden and free places included.
+    u32* count;
+    /// @var RowTable::bytes
+    /// The bytes in one row.
+    /// @var RowTable::member
+    /// The offset in a MachineRecord of the pointer to the machine's row for this table.
+    u32 bytes, member; // a row's; where a MachineRecord points to its machine's
+    /// The places it has in the slot block; 0 while it is startup's own, which no row is added to.
+    u32 room; // the places it has here; 0 while it is startup's
+};
+/// One RowTable, from the names of the MachineRecord member, the SDK's table and its count.
+/// @param row The MachineRecord member that points to a machine's row.
 /// @param table The SDK's pointer to the table.
 /// @param count The SDK's count of its rows.
-/// @def OPXY_LOAD_REMOVE(row, table, count)
-/// Takes the machine's row out of one table.
-/// @param row The MachineRecord member that points to the row.
-/// @param table The SDK's pointer to the table.
-/// @param count The SDK's count of its rows.
-/// @def OPXY_LOAD_BYTES(row, table, count)
-/// Adds the bytes of one table, with `more` rows to spare, to `bytes`.
-/// @param row The MachineRecord member that points to the row.
-/// @param table The SDK's pointer to the table.
-/// @param count The SDK's count of its rows.
-/// @def OPXY_LOAD_EXTEND(row, table, count)
-/// Moves one table to `at`, with `more` rows to spare.
-/// @param row The MachineRecord member that points to the row.
-/// @param table The SDK's pointer to the table.
-/// @param count The SDK's count of its rows.
-#define OPXY_LOAD_MACHINE_TABLES(use)                                                              \
-    use(sample, sdk_sample_machines, sdk_sample_machine_count)                                     \
-        use(player, sdk_players, sdk_player_count)                                                 \
-            use(drum, sdk_drum_machines, sdk_drum_machine_count)                                   \
-                use(model_edit, sdk_drum_model_edits, sdk_drum_model_edit_count)                   \
-                    use(kit, sdk_drum_kits, sdk_drum_kit_count)                                    \
-                        use(send, sdk_drum_send_kits, sdk_drum_send_kit_count)                     \
-                            use(stage, sdk_track_stages, sdk_track_stage_count)                    \
-                                use(audio, sdk_audio_owners, sdk_audio_owner_count)
-/// Whether the tables above are copies with room for the slots' rows.
-bool machine_tables; // they have the room
+#define OPXY_LOAD_TABLE(row, table, count)                                                         \
+    {reinterpret_cast<const void**>(&(table)), &(count), sizeof *(table),                          \
+     __builtin_offsetof(opxy::platform::MachineRecord, row), 0}
+/// Every table whose rows come and go. The two any synth has come first.
+RowTable row_tables[] = {
+    OPXY_LOAD_TABLE(controls, sdk_synth_controls, sdk_synth_control_count),
+    OPXY_LOAD_TABLE(lfo, sdk_lfo_machines, sdk_lfo_machine_count),
+    OPXY_LOAD_TABLE(sample, sdk_sample_machines, sdk_sample_machine_count),
+    OPXY_LOAD_TABLE(drum, sdk_drum_machines, sdk_drum_machine_count),
+    OPXY_LOAD_TABLE(model_edit, sdk_drum_model_edits, sdk_drum_model_edit_count),
+    OPXY_LOAD_TABLE(kit, sdk_drum_kits, sdk_drum_kit_count),
+    OPXY_LOAD_TABLE(send, sdk_drum_send_kits, sdk_drum_send_kit_count),
+    OPXY_LOAD_TABLE(stage, sdk_track_stages, sdk_track_stage_count),
+    OPXY_LOAD_TABLE(audio, sdk_audio_owners, sdk_audio_owner_count)};
+#undef OPXY_LOAD_TABLE
+// A row's key is its first word.
+static_assert(!(__builtin_offsetof(SynthControls, id) | __builtin_offsetof(LfoMachine, id) |
+                __builtin_offsetof(opxy::platform::SampleMachine, engine_id) |
+                __builtin_offsetof(opxy::platform::DrumMachine, id) |
+                __builtin_offsetof(opxy::platform::DrumModelEdit, id) |
+                __builtin_offsetof(opxy::platform::DrumKit, id) |
+                __builtin_offsetof(opxy::platform::DrumSendKit, vtable) |
+                __builtin_offsetof(opxy::platform::track_stage::Stage, engine) |
+                __builtin_offsetof(opxy::platform::telemetry::Owner, number)),
+              "row_key");
+/// @var kControlsTable
+/// The synth controls' place in row_tables.
+/// @var kLfoTable
+/// The LFO destinations' place in it.
+/// @var kSynthTables
+/// How many tables any synth has rows in.
+const u32 kControlsTable = 0, kLfoTable = 1,
+          kSynthTables = 2; // any synth's; the others are for whole machines
+/// A row's address.
+/// @param t The table.
+/// @param i Its place; one past the last gives the table's end.
+/// @return Where it is.
+u8* rowAt(const RowTable& t, u32 i)
+{
+    return static_cast<u8*>(const_cast<void*>(*t.rows)) + static_cast<Address>(t.bytes * i);
+}
+/// The owner bytes after a table's rows, one a place.
+/// @param t A table in the slot block.
+/// @return The first of them.
+u8* rowOwners(const RowTable& t)
+{
+    return rowAt(t, t.room);
+}
+/// A row's first word, by which a search finds it.
+/// @param t The table.
+/// @param i The row's place.
+/// @return The word, to read or write.
+Address& rowKey(const RowTable& t, u32 i)
+{
+    return *reinterpret_cast<Address*>(rowAt(t, i));
+}
+/// What a table takes in the slot block: rows, owner bytes and what aligns the end.
+/// @param t The table.
+/// @param room How many places it is to have.
+/// @return Bytes, a multiple of 8.
+u32 tableBytes(const RowTable& t, u32 room)
+{
+    return alignUp((t.bytes + 1) * room, 8);
+}
+// The room for `more` whole machines' rows, players' included; the tables, moved there.
 /// What the tables only whole machines and players need take in the slot block, the players'
 /// included.
 /// @param more How many whole machines and players the plan has.
@@ -129,11 +182,24 @@ u32 machineTableBytes(u32 more)
     if (!more) {
         return 0;
     }
-    u32 bytes = 0;
-#define OPXY_LOAD_BYTES(row, table, count) bytes += ((count) + more) * sizeof *(table);
-    OPXY_LOAD_MACHINE_TABLES(OPXY_LOAD_BYTES)
-#undef OPXY_LOAD_BYTES
+    u32 bytes = (sdk_player_count + more) * sizeof *sdk_players;
+    for (u32 i = kSynthTables; i < sizeof row_tables / sizeof *row_tables; ++i) {
+        bytes += tableBytes(row_tables[i], *row_tables[i].count + more);
+    }
     return bytes;
+}
+/// Moves a table that takes owner bytes into zeroed slot storage and publishes it there.
+/// @param at Where it goes; moved past it.
+/// @param t The table.
+/// @param room How many places it is to have; at least its rows.
+void extend(u8*& at, RowTable& t, u32 room)
+{
+    __builtin_memcpy(at, *t.rows, static_cast<Address>(t.bytes) * *t.count);
+    opxy::platform::barrier();
+    *t.rows = at;
+    t.room = room;
+    opxy::platform::barrier();
+    at += tableBytes(t, room);
 }
 /// Moves the whole machines' tables and the players' to the slot block, once a start.
 /// @param at The machineTableBytes for the same `more`.
@@ -143,87 +209,80 @@ void machineTablesStart(u8* at, u32 more)
     if (!more) {
         return;
     }
-#define OPXY_LOAD_EXTEND(row, table, count) extend(at, (table), (count), (count) + more);
-    OPXY_LOAD_MACHINE_TABLES(OPXY_LOAD_EXTEND)
-#undef OPXY_LOAD_EXTEND
-    machine_tables = true;
+    for (u32 i = kSynthTables; i < sizeof row_tables / sizeof *row_tables; ++i) {
+        extend(at, row_tables[i], *row_tables[i].count + more);
+    }
+    extend(at, sdk_players, sdk_player_count, sdk_player_count + more);
 }
-/// One row, in place before the count that shows it.
-/// @tparam T The table's row.
-/// @param row The row, or null for none.
-/// @param table The table, which has room for it.
-/// @param count Its rows, one more afterwards.
-template <class T> void append(const T* row, const T* table, u32& count)
+/// Puts a row in a table's first free place, its first word last, so a search finds it whole.
+/// Without a free place it is left out.
+/// @param t The table.
+/// @param k The slot whose row it is.
+/// @param row The row, copied; null for none.
+void addRow(const RowTable& t, u32 k, const void* row)
 {
-    if (!row) {
+    if (!row || !t.room) {
         return;
     }
-    const_cast<T*>(table)[count] = *row;
+    u32 i = 0;
+    while (i < *t.count && (rowOwners(t)[i] || rowKey(t, i) != opxy::platform::kEmptyRow)) {
+        ++i;
+    }
+    if (i >= t.room) {
+        return;
+    }
+    __builtin_memcpy(rowAt(t, i) + sizeof(Address), static_cast<const u8*>(row) + sizeof(Address),
+                     t.bytes - sizeof(Address));
+    rowOwners(t)[i] = static_cast<u8>(k + 1);
     opxy::platform::barrier();
-    ++count;
-}
-/// Takes a row's copy out again: the last one takes its place, then the count hides that one.
-/// @tparam T The table's row.
-/// @param row The row as it was added, or null for none.
-/// @param table The table.
-/// @param count Its rows, one fewer when the row was there.
-template <class T> void remove(const T* row, const T* table, u32& count)
-{
-    if (!row) {
-        return;
+    rowKey(t, i) = *static_cast<const Address*>(row);
+    opxy::platform::barrier();
+    if (i == *t.count) {
+        ++*t.count;
     }
-    const u8* const want = reinterpret_cast<const u8*>(row);
-    for (u32 i = count; i--;) {
-        const u8* const have = reinterpret_cast<const u8*>(&table[i]);
-        u32 n = 0;
-        while (n < sizeof(T) && have[n] == want[n]) {
-            ++n;
+}
+/// Makes a slot's rows match nothing. Their places stay taken, for a reader that had found one.
+/// @param k The slot.
+void hideRows(u32 k)
+{
+    for (const RowTable& t : row_tables) {
+        for (u32 i = 0; t.room && i < *t.count; ++i) {
+            if (rowOwners(t)[i] == k + 1) {
+                rowKey(t, i) = opxy::platform::kEmptyRow;
+            }
         }
-        if (n < sizeof(T)) {
+    }
+    opxy::platform::barrier();
+}
+/// Frees the places of a slot's hidden rows, once no reader can be at them, and shortens each
+/// table.
+/// @param k The slot.
+void freeRows(u32 k)
+{
+    for (const RowTable& t : row_tables) {
+        if (!t.room) {
             continue;
         }
-        const_cast<T*>(table)[i] = table[count - 1];
-        opxy::platform::barrier();
-        --count;
-        return;
+        for (u32 i = 0; i < *t.count; ++i) {
+            if (rowOwners(t)[i] == k + 1) {
+                rowOwners(t)[i] = 0;
+            }
+        }
+        while (*t.count && !rowOwners(t)[*t.count - 1] &&
+               rowKey(t, *t.count - 1) == opxy::platform::kEmptyRow) {
+            --*t.count;
+        }
     }
 }
-/// A machine's rows (showRows). They point into its part, so they go before it does (hideRows).
-/// @param m The machine's record.
-void addMachineRows(const opxy::platform::MachineRecord& m)
-{
-    if (runtime_rows) {
-        append(m.controls, sdk_synth_controls, sdk_synth_control_count);
-        append(m.lfo, sdk_lfo_machines, sdk_lfo_machine_count);
-        append(m.control, sdk_control_machines, sdk_control_machine_count);
-    }
-    if (!machine_tables) {
-        return;
-    }
-    // A removed row can leave a harmless candidate. Only the registered table gives a positive
-    // answer.
-    if (m.drum) {
-        sdk_drum_possible[m.drum->engine() & 255] = 1;
-    }
-#define OPXY_LOAD_APPEND(row, table, count) append(m.row, table, count);
-    OPXY_LOAD_MACHINE_TABLES(OPXY_LOAD_APPEND)
-#undef OPXY_LOAD_APPEND
-}
-/// Takes a machine's rows out again, before its part goes.
+/// A whole machine's rows, from its record. They point into its part.
+/// @param k The machine's slot.
 /// @param m Its record.
-void removeMachineRows(const opxy::platform::MachineRecord& m)
+void addMachineRows(u32 k, const opxy::platform::MachineRecord& m)
 {
-    if (runtime_rows) {
-        remove(m.controls, sdk_synth_controls, sdk_synth_control_count);
-        remove(m.lfo, sdk_lfo_machines, sdk_lfo_machine_count);
-        remove(m.control, sdk_control_machines, sdk_control_machine_count);
+    for (const RowTable& t : row_tables) {
+        addRow(t, k,
+               *reinterpret_cast<const void* const*>(reinterpret_cast<const u8*>(&m) + t.member));
     }
-    if (!machine_tables) {
-        return;
-    }
-#define OPXY_LOAD_REMOVE(row, table, count) remove(m.row, table, count);
-    OPXY_LOAD_MACHINE_TABLES(OPXY_LOAD_REMOVE)
-#undef OPXY_LOAD_REMOVE
 }
 
 // END machine rows
@@ -242,16 +301,15 @@ u32 tableRows(u32 count)
             : 0;
     return built ? built + count : 0;
 }
-// Split synths can publish individual rows. Whole machines append their records to these same
-// tables.
 /// Moves the tables every synth may need to the slot block.
 /// @param at Where they go: zeroed, with room for `rows` places in each.
 /// @param rows What tableRows gave.
 void tablesStart(u8* at, u32 rows)
 {
     runtime_rows = rows;
-    runtime_controls = extend(at, sdk_synth_controls, sdk_synth_control_count, rows);
-    runtime_lfo = extend(at, sdk_lfo_machines, sdk_lfo_machine_count, rows);
+    for (u32 i = 0; i < kSynthTables; ++i) {
+        extend(at, row_tables[i], rows);
+    }
     runtime_control = extend(at, sdk_control_machines, sdk_control_machine_count, rows);
     while (companion_count < rows && sdk_companion_machines[companion_count].id) {
         ++companion_count;
@@ -303,14 +361,26 @@ struct LoadedControl {
 };
 /// Each slot's track control. GUI only; written by addControl and cleared by stopControl.
 LoadedControl* loaded_controls;
+/// A whole machine's own row, in its part. A slot that holds neither has callbacks that do nothing.
+/// @param k The slot.
+/// @return The row, or null for any other slot.
+const ControlMachine* wholeControl(u32 k)
+{
+    return slots[k].made ? slots[k].made->control : nullptr;
+}
 // Only the slot index varies. Keep the state lookup and callback call out of the 144 thunks.
 /// Resets one copy of a slot's controller.
 /// @param k The slot.
 /// @param copy The copy: the track, or 0 for a unique machine.
 void controlResetFor(u32 k, u32 copy)
 {
+    if (const ControlMachine* const m = wholeControl(k)) {
+        return m->reset(copy);
+    }
     const LoadedControl& c = loaded_controls[k];
-    c.reset(c.states + static_cast<Address>(c.stride * copy));
+    if (c.control) {
+        c.reset(c.states + static_cast<Address>(c.stride * copy));
+    }
 }
 /// The reset callback in slot K's row.
 /// @tparam K The slot.
@@ -326,8 +396,13 @@ template <u32 K> void controlResetAt(u32 copy)
 /// @param overlay What it writes.
 void controlFor(u32 k, u32 copy, const opxy::control::Input* input, opxy::control::Overlay* overlay)
 {
+    if (const ControlMachine* const m = wholeControl(k)) {
+        return m->control(copy, input, overlay);
+    }
     const LoadedControl& c = loaded_controls[k];
-    c.control(c.states + static_cast<Address>(c.stride * copy), input, overlay);
+    if (c.control) {
+        c.control(c.states + static_cast<Address>(c.stride * copy), input, overlay);
+    }
 }
 /// The control callback in slot K's row.
 /// @tparam K The slot.
@@ -345,7 +420,13 @@ void controlAt(u32 copy, const opxy::control::Input* input, opxy::control::Overl
 /// @return The bytes; 0 for nothing, and when a part says it wrote more than it may.
 u32 controlSaveFor(u32 k, unsigned char* data)
 {
+    if (const ControlMachine* const m = wholeControl(k)) {
+        return m->save(data);
+    }
     const LoadedControl& c = loaded_controls[k];
+    if (!c.save) {
+        return 0;
+    }
     const u32 bytes = c.save(c.states, data, c.saved);
     return bytes <= c.saved ? bytes : 0;
 }
@@ -363,8 +444,13 @@ template <u32 K> u32 controlSaveAt(unsigned char* data)
 /// @param bytes How much.
 void controlLoadFor(u32 k, const unsigned char* data, u32 bytes)
 {
+    if (const ControlMachine* const m = wholeControl(k)) {
+        return m->load(data, bytes);
+    }
     const LoadedControl& c = loaded_controls[k];
-    c.load(c.states, data, bytes);
+    if (c.load) {
+        c.load(c.states, data, bytes);
+    }
 }
 /// The load callback in slot K's row.
 /// @tparam K The slot.
@@ -579,6 +665,54 @@ const ControlRun kControls[kSlots] = OPXY_LOAD_EACH(controlAt);
 const ControlSave kControlSaves[kSlots] = OPXY_LOAD_EACH(controlSaveAt);
 /// Each slot's controlLoadAt.
 const ControlLoad kControlLoads[kSlots] = OPXY_LOAD_EACH(controlLoadAt);
+// A slot's row in the track control table, for good: TrackControl.cpp keeps pointers to rows, and
+// the chooser and checkpoints their places. Its callbacks are the slot's (control entries), so it
+// holds nothing of the part's, and it is ready only while the part is there.
+/// The ready callback of a row whose controller isn't in memory.
+/// @return 0.
+int controlOff()
+{
+    return 0;
+}
+/// Finds a slot's row in the track control table.
+/// @param k The slot.
+/// @return The row, or null when it never had one.
+ControlMachine* controlRow(u32 k)
+{
+    for (u32 i = 0; runtime_rows && i < sdk_control_machine_count; ++i) {
+        if (runtime_control[i].name == slots[k].id) {
+            return &runtime_control[i];
+        }
+    }
+    return nullptr;
+}
+/// Writes a slot's row in the track control table, in the place it had, else at the end. Its ready
+/// callback is set last.
+/// @param k The slot.
+/// @param row The row; its name and callbacks are filled in here.
+void putControl(u32 k, ControlMachine row)
+{
+    ControlMachine* to = controlRow(k);
+    const bool added = !to;
+    if (added && sdk_control_machine_count >= runtime_rows) {
+        return;
+    }
+    if (added) {
+        to = &runtime_control[sdk_control_machine_count];
+    }
+    row.name = slots[k].id;
+    row.ready = &controlOff;
+    row.reset = kControlResets[k];
+    row.control = kControls[k];
+    row.save = row.saved_bytes ? kControlSaves[k] : nullptr;
+    row.load = row.saved_bytes ? kControlLoads[k] : nullptr;
+    *to = row;
+    opxy::platform::barrier();
+    if (added) {
+        ++sdk_control_machine_count;
+    }
+    to->ready = kReady[k];
+}
 /// A slot with track control, on the GUI role, once its GUI part is placed: its row in the track
 /// control table, as adapters.track_control_row writes a built-in one's. Without its part it
 /// does not control (its page says why).
@@ -588,7 +722,7 @@ void addControl(u32 k, const Placed& o)
 {
     const unsigned char* d = descs[k];
     const unsigned char* r = d ? descRecord(d, desc_bytes[k], 0, kControlBytes) : nullptr;
-    if (!r || o.display || !o.gui.entries[3] || sdk_control_machine_count >= runtime_rows) {
+    if (!r || o.display || !o.gui.entries[3]) {
         return;
     }
     const Slot& s = slots[k];
@@ -622,16 +756,9 @@ void addControl(u32 k, const Placed& o)
     c.states = atAddress(o.controlState);
     c.stride = stride;
     c.saved = saved;
-    ControlMachine& m = runtime_control[sdk_control_machine_count];
-    m = ControlMachine();
+    ControlMachine m = ControlMachine();
     m.id = reinterpret_cast<const char*>(static_cast<Address>(s.number));
-    m.ready = kReady[k];
-    m.reset = kControlResets[k];
-    m.control = kControls[k];
-    m.name = s.id;
     m.saved_bytes = saved;
-    m.save = saved ? kControlSaves[k] : nullptr;
-    m.load = saved ? kControlLoads[k] : nullptr;
     m.unique = (flags & 1) != 0;
     m.aux = get32(r + 4);
     m.page = reinterpret_cast<const char*>(static_cast<Address>(s.page));
@@ -640,30 +767,21 @@ void addControl(u32 k, const Placed& o)
     }
     m.shared_lfo = (flags & 2) != 0;
     m.input_notes = (flags & 4) != 0;
-    opxy::platform::barrier();
-    ++sdk_control_machine_count;
-}
-// A slot turned off after its row was added (followAudio): its callbacks are the GUI part's code,
-// about to be given back, so the project holds what it kept and its row is never ready again. Its
-// page stays ready, to say why.
-/// The ready callback of a row whose controller isn't in memory.
-/// @return 0.
-int controlOff()
-{
-    return 0;
+    putControl(k, m);
 }
 /// Turns off a slot's control row, whose callbacks are in the part about to go.
 /// @param k The slot.
 void stopControl(u32 k)
 {
-    for (u32 i = 0; i < sdk_control_machine_count; ++i) {
-        if (runtime_control[i].name == slots[k].id) {
-            if (sdk_control_stopping) {
-                sdk_control_stopping(runtime_control[i]);
-            }
-            runtime_control[i].ready = &controlOff;
-        }
+    ControlMachine* const row = controlRow(k);
+    if (!row || row->ready == &controlOff) {
+        return;
     }
+    if (sdk_control_stopping) {
+        sdk_control_stopping(*row);
+    }
+    row->ready = &controlOff;
+    loaded_controls[k] = LoadedControl();
     opxy::platform::barrier();
 }
 
@@ -679,12 +797,14 @@ void addPlayers()
         }
         waitForPlayer(waiting_players[waiting_count], k, kReady[k]);
         opxy::platform::barrier();
-        append(&kPlayerRows[waiting_count++], sdk_players, sdk_player_count);
+        const_cast<opxy::platform::PlayerEntry*>(sdk_players)[sdk_player_count] =
+            kPlayerRows[waiting_count++];
+        opxy::platform::barrier();
+        ++sdk_player_count;
     }
 }
 
-/// A registered slot's rows. A slot that did not load keeps its companion row (its numbers)
-/// and, on the GUI, its control row (its page explains why).
+/// A registered slot's rows. One that did not load has its companion row alone (its numbers).
 /// @param k The slot.
 /// @param o Its placed file.
 /// @param registered Whether its record is registered; nothing is added otherwise.
@@ -706,25 +826,23 @@ void addRows(u32 k, const Placed& o, bool registered)
         opxy::platform::barrier();
         m.id = s.id;
     }
-    if (!inParts(s)) {
-        return; // a machine's come with its record (activateMachine)
+    if (!inParts(s) || s.reason) {
+        return; // a machine's come with its record (showRows)
     }
-    if (o.parameters > opxy::page_controls && sdk_lfo_machine_count < runtime_rows) {
-        LfoMachine& l = runtime_lfo[sdk_lfo_machine_count];
+    if (o.parameters > opxy::page_controls) {
+        LfoMachine l;
         l.id = engine;
         l.ready = kRecordReady[k];
         l.parameters = o.parameters;
         for (u32 i = 0; i < opxy::parameter_slots; ++i) {
             l.controls[i] = i < o.parameters ? o.lfo[i] : 0;
         }
-        opxy::platform::barrier();
-        ++sdk_lfo_machine_count;
+        addRow(row_tables[kLfoTable], k, &l);
     }
-    if (audio_role || sdk_synth_control_count >= runtime_rows) {
+    if (audio_role) {
         return;
     }
-    SynthControls& c = runtime_controls[sdk_synth_control_count];
-    c = SynthControls();
+    SynthControls c = SynthControls();
     c.id = engine;
     c.ready = kReady[k];
     c.format = kFormats[k];
@@ -760,8 +878,7 @@ void addRows(u32 k, const Placed& o, bool registered)
             c.absent = static_cast<u8>(c.absent | 1u << i);
         }
     }
-    opxy::platform::barrier();
-    ++sdk_synth_control_count;
+    addRow(row_tables[kControlsTable], k, &c);
 }
 
 /// A machine's own record takes the slot's numbers, name and factory (so its checks find what stock
@@ -772,21 +889,32 @@ void addRows(u32 k, const Placed& o, bool registered)
 /// @param s The machine's slot.
 void showRows(Slot& s)
 {
+    const u32 k = &s - slots;
     *s.own = s.record;
     if (!s.rows) {
-        addMachineRows(*s.made);
+        addMachineRows(k, *s.made);
+    }
+    if (!s.rows && !audio_role && s.made->control) {
+        putControl(k, *s.made->control);
     }
     s.rows = true;
+    if (audio_role) {
+        sdk_track_stages_changed();
+    }
 }
 /// Any slot's rows, before its part goes.
 /// @param s The slot.
 void hideRows(Slot& s)
 {
-    if (s.rows) {
-        removeMachineRows(*s.made);
+    const u32 k = &s - slots;
+    if (!audio_role) {
+        stopControl(k);
+    }
+    hideRows(k);
+    if (audio_role) {
+        sdk_track_stages_changed();
     }
     s.rows = false;
-    opxy::platform::barrier();
 }
 /// Both roles: a machine takes its slot's place: its record and rows, and the slot's factory gives
 /// its objects. A machine on one of stock's pages shows that one from here on.
@@ -867,6 +995,11 @@ int publishSlot(u32 k, const Placed& o, u32 reason, int page = 1)
     const int result = page == 1 ? registerRecord(s) : -6;
     s.registered = result >= 1;
     s.reason = !reason && !s.registered ? 18 : reason;
+    if (s.registered && isKit(s)) { // from here on, whatever becomes of its part
+        opxy::platform::drum_mark_engine(
+            s.number, opxy::platform::kDrumKnown |
+                          (s.made && s.made->drum->pad_mix ? opxy::platform::kDrumPadMix : 0));
+    }
     if (audio_role && s.reason && s.taken) {
         giveBack(s);
     }

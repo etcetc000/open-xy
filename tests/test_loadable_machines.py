@@ -553,12 +553,19 @@ ROWS_HARNESS = r'''#include <cstdio>
 #include "TrackStage.hpp"
 typedef opxy::u32 u32; typedef opxy::u8 u8;
 using namespace opxy::platform;
-namespace opxy { namespace platform { void barrier() {} } }
-#define TABLE(T, name, count) static T built_##name[2]; const T* name = built_##name; u32 count = 1;
+typedef __UINTPTR_TYPE__ Address;
+u32 alignUp(u32 v, u32 a) { return (v + a - 1) & ~(a - 1); }
+void observe();
+namespace opxy { namespace platform { void barrier() { observe(); } } }
+// Copies a word at a time, with the readers at every step.
+void stepped_copy(void* to, const void* from, u32 bytes) {
+    for (u32 i = 0; i < bytes; i += 4) std::memcpy(static_cast<u8*>(to) + i, static_cast<const u8*>(from) + i, 4), observe();
+}
+#define __builtin_memcpy stepped_copy
+#define TABLE(T, name, count) static T built_##name[1]; const T* name = built_##name; u32 count = 1;
 TABLE(SampleMachine, sdk_sample_machines, sdk_sample_machine_count)
 TABLE(PlayerEntry, sdk_players, sdk_player_count)
 TABLE(DrumMachine, sdk_drum_machines, sdk_drum_machine_count)
-u8 sdk_drum_possible[256]{};
 TABLE(DrumModelEdit, sdk_drum_model_edits, sdk_drum_model_edit_count)
 TABLE(DrumKit, sdk_drum_kits, sdk_drum_kit_count)
 TABLE(DrumSendKit, sdk_drum_send_kits, sdk_drum_send_kit_count)
@@ -566,46 +573,86 @@ TABLE(opxy::platform::track_stage::Stage, sdk_track_stages, sdk_track_stage_coun
 TABLE(opxy::platform::telemetry::Owner, sdk_audio_owners, sdk_audio_owner_count)
 TABLE(SynthControls, sdk_synth_controls, sdk_synth_control_count)
 TABLE(LfoMachine, sdk_lfo_machines, sdk_lfo_machine_count)
-TABLE(ControlMachine, sdk_control_machines, sdk_control_machine_count)
-u32 runtime_rows = 2;
 #include "section.cpp"
-alignas(16) u8 room[65536];
-template <class T> const T* row(int byte) {
-    static T made;
-    std::memset(static_cast<void*>(&made), byte, sizeof made);
-    return &made;
+const u32 kTables = sizeof row_tables / sizeof *row_tables, kMachines = 5;
+// Table t's row of machine k (0: the built-in one): every byte its own, so half of one row in another's place shows.
+alignas(8) u8 made[kTables][kMachines][256];
+bool started, shown[kMachines];
+int place[kTables][kMachines], broken;
+// What any reader may meet, at any moment: a row is empty or whole, and each shown one is where it always was.
+void observe() {
+    if (!started) return;
+    for (u32 t = 0; t < kTables; ++t) {
+        const RowTable& table = row_tables[t];
+        for (u32 i = 0; i < *table.count; ++i) {
+            bool whole = rowKey(table, i) == kEmptyRow;
+            for (u32 k = 0; k < kMachines; ++k) whole |= !std::memcmp(rowAt(table, i), made[t][k], table.bytes);
+            broken += !whole;
+        }
+        for (u32 k = 0; k < kMachines; ++k)
+            if (shown[k])
+                broken += static_cast<u32>(place[t][k]) >= *table.count ||
+                          std::memcmp(rowAt(table, place[t][k]), made[t][k], table.bytes) != 0;
+    }
 }
-template <class T> void show(const char* name, const T* table, const T* built, u32 count) {
-    std::printf("%s %u %d %d\n", name, count, table == built, count > 1 ? *reinterpret_cast<const u8*>(table + 1) : 0);
-}
-int main(int argc, char**) {
-    const u32 more = argc > 1 ? 1 : 0;
-    machineTablesStart(room, more);
+void add(u32 k) {
     MachineRecord m = {};
-    m.controls = row<SynthControls>(1);
-    m.kit = row<DrumKit>(2);
-    m.drum = row<DrumMachine>(7);
-    m.stage = row<opxy::platform::track_stage::Stage>(3);
-    addMachineRows(m);
-    for (u32 i = 0; i < 256; ++i) if (sdk_drum_possible[i] != (more && i == 7)) return 1;
-    std::printf("%d %d\n", machineTableBytes(more) <= sizeof room, machineTableBytes(0) == 0);
-#define SHOW(name, count) show(#name, name, built_##name, count);
-    SHOW(sdk_synth_controls, sdk_synth_control_count)
-    SHOW(sdk_lfo_machines, sdk_lfo_machine_count)
-    SHOW(sdk_drum_kits, sdk_drum_kit_count)
-    SHOW(sdk_track_stages, sdk_track_stage_count)
-    SHOW(sdk_players, sdk_player_count)
-    if (!more) return 0;
-    // A second machine's kit row, then the first machine's rows taken out again.
-    MachineRecord other = {};
-    static DrumKit kit;
-    std::memset(static_cast<void*>(&kit), 4, sizeof kit);
-    other.kit = &kit;
-    addMachineRows(other);
-    removeMachineRows(m);
-    SHOW(sdk_synth_controls, sdk_synth_control_count)
-    SHOW(sdk_drum_kits, sdk_drum_kit_count)
-    SHOW(sdk_track_stages, sdk_track_stage_count)
+    for (u32 t = 0; t < kTables; ++t)
+        *reinterpret_cast<const void**>(reinterpret_cast<u8*>(&m) + row_tables[t].member) = made[t][k];
+    addMachineRows(k, m);
+    for (u32 t = 0; t < kTables; ++t) {
+        place[t][k] = -1;
+        for (u32 i = 0; i < *row_tables[t].count; ++i)
+            if (rowKey(row_tables[t], i) == *reinterpret_cast<const Address*>(made[t][k])) place[t][k] = static_cast<int>(i);
+    }
+    shown[k] = true;
+    observe();
+}
+void hide(u32 k) {
+    shown[k] = false;
+    hideRows(k);
+    observe();
+    for (u32 t = 0; t < kTables; ++t)  // still whole behind its first word, for a reader that had found it
+        broken += std::memcmp(rowAt(row_tables[t], place[t][k]) + sizeof(Address), made[t][k] + sizeof(Address),
+                              row_tables[t].bytes - sizeof(Address)) != 0;
+}
+void print(const char* what) {
+    // Every table alike: its count, and the machines' places.
+    for (u32 t = 1; t < kTables; ++t) broken += *row_tables[t].count != *row_tables[0].count;
+    std::printf("%s %u:", what, *row_tables[0].count);
+    for (u32 k = 1; k < kMachines; ++k) {
+        for (u32 t = 1; t < kTables; ++t) broken += shown[k] && place[t][k] != place[0][k];
+        std::printf(" %d", shown[k] ? place[0][k] : -1);
+    }
+    std::printf(" %d\n", broken);
+}
+alignas(16) u8 room[65536];
+int main(int argc, char**) {
+    const u32 more = argc > 1 ? kMachines - 1 : 0;
+    for (u32 t = 0; t < kTables; ++t)
+        for (u32 k = 0; k < kMachines; ++k)
+            for (u32 i = 0; i < row_tables[t].bytes; ++i) made[t][k][i] = static_cast<u8>(1 + k * 40 + (i + t) % 40);
+    for (u32 t = 0; t < kTables; ++t) std::memcpy(const_cast<void*>(*row_tables[t].rows), made[t][0], row_tables[t].bytes);
+    u8* at = room + machineTableBytes(more);
+    machineTablesStart(room, more);
+    if (!more) {  // a start with synths alone leaves the tables only machines add to as startup built them
+        std::printf("%d %d %d\n", machineTableBytes(0) == 0, sdk_drum_kits == built_sdk_drum_kits, sdk_players == built_sdk_players);
+        return 0;
+    }
+    for (u32 i = 0; i < kSynthTables; ++i) extend(at, row_tables[i], *row_tables[i].count + more);
+    std::printf("%d %d\n", at <= room + sizeof room, sdk_player_count);
+    started = shown[0] = true;
+    add(1); add(2); add(3); print("three join");
+    hide(2); print("the second hides");
+    add(4); print("its place is not taken yet");
+    freeRows(2); print("free");
+    add(2); print("back in it");
+    hide(4); freeRows(4); print("the last one leaves");
+    hide(1); freeRows(1); print("the first leaves");
+    add(4); print("another takes its place");
+    hide(3); hide(2); freeRows(2); print("a hidden one last");
+    freeRows(3); print("then free");
+    hide(4); freeRows(4); print("none");
 }
 '''
 
@@ -743,6 +790,25 @@ int main() {
 }
 '''
 
+
+BYPASS_HARNESS = r'''#include <cstdio>
+#include <opxy/types.hpp>
+namespace opxy { namespace platform { void barrier() {} } }
+opxy::u32 sdk_drum_send_kit_count, sdk_track_stage_count, sdk_mixer_bypass;
+struct { const void *page, *player; } sdk_extension_parts;
+#include "section.cpp"
+void show() { setMixerBypass(); std::printf("%u ", sdk_mixer_bypass); }
+int main() {
+    show();
+    sdk_track_stage_count = 1; show();
+    sdk_drum_send_kit_count = 1; show();
+    sdk_track_stage_count = 0; show();
+    sdk_drum_send_kit_count = 0; show();
+    sdk_extension_parts.page = "page"; show();
+    sdk_extension_parts.page = nullptr; sdk_extension_parts.player = "player"; show();
+    sdk_extension_parts.player = nullptr; show();
+}
+'''
 
 WAITING_HARNESS = r'''#include <cstdio>
 #include <opxy/types.hpp>
@@ -928,14 +994,16 @@ class RuntimeMachines(unittest.TestCase):
             value += 0x10002
             self.assertEqual((reason, int(got, 16)), ('0', {'1': value, '2': value & 0xffff, '3': value >> 16}[kind]))
 
-    def test_a_machines_rows_join_the_shared_tables(self):
+    def test_a_machines_rows_come_and_go_under_every_reader(self):
+        # The readers run at each word written: a row is whole or empty, no other row moves, a place is taken again
+        # only once it is free, and the count is as low as the last row allows. The last number counts faults.
         run = self.program('machine rows', ROWS_HARNESS)
         self.assertEqual(run('machine').splitlines(), [
-            '1 1', 'sdk_synth_controls 2 1 1', 'sdk_lfo_machines 1 1 0', 'sdk_drum_kits 2 0 2', 'sdk_track_stages 2 0 3',
-            'sdk_players 1 0 0',
-            'sdk_synth_controls 1 1 0', 'sdk_drum_kits 2 0 4', 'sdk_track_stages 1 0 0'])
-        # A start with synths alone leaves the tables only machines add to as startup built them.
-        self.assertEqual(run().splitlines()[3:], ['sdk_drum_kits 1 1 0', 'sdk_track_stages 1 1 0', 'sdk_players 1 1 0'])
+            '1 1', 'three join 4: 1 2 3 -1 0', 'the second hides 4: 1 -1 3 -1 0', 'its place is not taken yet 5: 1 -1 3 4 0',
+            'free 5: 1 -1 3 4 0', 'back in it 5: 1 2 3 4 0', 'the last one leaves 4: 1 2 3 -1 0',
+            'the first leaves 4: -1 2 3 -1 0', 'another takes its place 4: -1 2 3 1 0', 'a hidden one last 4: -1 -1 -1 1 0',
+            'then free 2: -1 -1 -1 1 0', 'none 1: -1 -1 -1 -1 0'])
+        self.assertEqual(run(), '1 1 1\n')
 
     def test_a_kit_slot_is_silent_to_both_renderers_then_gives_the_parts_voices(self):
         # The part's factory gets the note's track too: kits and sample engines keep it.
@@ -954,6 +1022,10 @@ class RuntimeMachines(unittest.TestCase):
         # Its own page, a stock page (which stock would refuse), a slot not running, and an extension.
         self.assertEqual(self.program('register again', REGISTER_AGAIN_HARNESS)().splitlines(),
                          ['own record', 'record', 'page record', ''])
+
+    def test_the_mixer_bypass_follows_what_comes_and_goes(self):
+        # Nothing, a track stage, a kit with sends too, the kit alone, nothing, a Drumline page, Sample Studio, nothing.
+        self.assertEqual(self.program('mixer bypass', BYPASS_HARNESS)().split(), list('21002002'))
 
     def test_an_effect_takes_its_send_over_once_activated(self):
         # Until then the send's sound and dry level are left alone; the effect is told its send.

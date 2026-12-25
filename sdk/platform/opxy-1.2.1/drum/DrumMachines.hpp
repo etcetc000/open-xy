@@ -155,16 +155,31 @@ struct DrumMachine {
 };
 }}
 
+namespace opxy { namespace platform {
+/// A kit's mark in sdk_drum_possible.
+enum DrumMark : u8 { kDrumRow = 1, /**< Its row may be in the table: only sdk_drum_machine can tell. */
+    kDrumKnown = 2, /**< It is this kit's number for good, whether or not the kit is loaded (the loader's). */
+    kDrumPadMix = 4 /**< With kDrumKnown: a padMix kit's. */ };
+}}
+
 extern "C" {
 // The table startup builds from the selected machines' records (MachineTables.cpp).
 /// @return Linker-supplied address for per-hit drum synthesis.
 extern const opxy::platform::DrumMachine* sdk_drum_machines __asm__("sdk_drum_machines");
 /// @return Linker-supplied address for per-hit drum synthesis.
 extern opxy::u32 sdk_drum_machine_count __asm__("sdk_drum_machine_count");
-/// A zero byte rules out a kit with this low engine byte. A hit still needs the full lookup.
-/// @return The table's address: a byte for each value of the low byte.
+/// By an engine's low byte, what kits may have it (DrumMark): zero rules one out.
+/// @return The table's address: a byte of DrumMark bits for each value of the low byte.
 extern opxy::u8 sdk_drum_possible[256] __asm__("sdk_drum_possible");
+/// How many marks were made; none is ever taken back.
+/// @return The count's address, on this processor.
+extern opxy::u32 sdk_drum_mark_count __asm__("sdk_drum_mark_count");
 const opxy::platform::DrumMachine* sdk_drum_machine(opxy::u32 engine) __asm__("sdk_drum_machine");
+/// @brief Whether an engine is a kit's: one that plays, or a loadable one that is out of memory or refused, whose
+///     pads stock must go on reading as Drumline's in projects and presets. Only sdk_drum_machine gives its callbacks.
+/// @param engine Firmware engine assigned by this layout.
+/// @return False for stock's own drum engines.
+bool sdk_drum_kit_engine(opxy::u32 engine) __asm__("sdk_drum_kit_engine");
 opxy::u32 sdk_drum_alias(opxy::u32 engine) __asm__("sdk_drum_alias");
 // Project load's check of a pattern's track object: the alias, after a padMix
 // kit's per-hit lock words get their base with no lock there.
@@ -226,3 +241,20 @@ opxy::u32 sdk_drum_pad_reset(opxy::u32 track, opxy::u32 key) __asm__("sdk_drum_p
 // pad hold the pad for per-key editing, as on Drumline.
 opxy::u32 sdk_drum_shift_pad(opxy::u32 code) __asm__("sdk_drum_shift_pad");
 }
+
+namespace opxy { namespace platform {
+/// @brief Mark a kit's engine, before its row or its number is used.
+/// @param engine Its number, below 256.
+/// @param marks DrumMark bits, added to those it has.
+inline void drum_mark_engine(u32 engine, u32 marks) {
+    sdk_drum_possible[engine & 255] = static_cast<u8>(sdk_drum_possible[engine & 255] | marks);
+    ++sdk_drum_mark_count;
+}
+/// @brief The marks of a loadable kit's own number.
+/// @param engine Firmware engine assigned by this layout.
+/// @return 0 for an engine that is no loadable kit's.
+inline u32 drum_known(u32 engine) {
+    const u32 marks = engine < 256 ? sdk_drum_possible[engine] : 0;
+    return marks & kDrumKnown ? marks : 0;
+}
+}}

@@ -2839,9 +2839,14 @@ object), which the drum services already call, and stock's drum predicate
 `8d5b79f0` on that engine (1 for engine 3 or 4, else 0). The drums service
 hooks the predicate's entry (`extensions_drum_classify`) to alias an SDK kit
 to 4 first. Both built-in and loaded kits mark their engine's low byte in
-`sdk_drum_possible` before publishing their rows. A zero byte skips the registry
-scan. A marked byte still requires an exact engine match and a ready kit, so a
-collision or removed row cannot turn another engine into a kit. `8d587708` indexes the project at `[0x840a0524]` by track
+`sdk_drum_possible` before publishing their rows (`DrumMark`, `DrumMachines.hpp`).
+A zero byte skips the registry scan. A built-in kit's mark still requires an exact
+engine match and a ready kit. A loadable kit's number is marked as a kit's for good
+when its slot registers, and answers 4 without a scan while the kit is off, refused
+or not loaded: stock asks this inside project load, and otherwise drops the pads'
+step locks. Its callbacks come only from its row, and the hooks of stock's pad
+editor `8d4d5f60` and track scramble `8d4d622c` leave the pads of a kit without one
+as they are. `8d587708` indexes the project at `[0x840a0524]` by track
 (stride `0x53f44`) and checks its indices only with stock's assert
 `8c042f2c`: the publication calls it for tracks 0..7 only, on the GUI, where
 stock calls it too; note callbacks read only the published byte, and any other

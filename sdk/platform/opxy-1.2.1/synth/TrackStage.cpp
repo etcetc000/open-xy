@@ -34,3 +34,5 @@ u32 sdk_track_stage(u32 track, i32* sum, u32 voices) {
     return stage::block(tracks[track], sdk_track_stages, sdk_track_stage_count, track,
                         opxy::platform::word(kAudioEngines + track * 4), sum, stage::words(track), voices);
 }
+
+void sdk_track_stages_changed() { stage::look_again(tracks, stage::kTracks); }

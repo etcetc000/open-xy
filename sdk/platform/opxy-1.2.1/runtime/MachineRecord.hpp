@@ -108,6 +108,10 @@ struct MachineRecord {
 /// The bytes of table rows the shared tables may copy for one record, at most: a synth's or a kit's
 ///     (MachineTables.cpp checks it).
 const u32 kRecordTableBytes = 52 * sizeof(void*);
+/// The first word of a table row no machine has now, where a machine's row has its number or method table:
+///     no engine or effect has this number, and no table this address. The loader hides a row with this one
+///     write and never moves one, as readers on other tasks and in the audio interrupt keep no lock.
+const __UINTPTR_TYPE__ kEmptyRow = 0x80000001u;
 }}
 
 extern "C" {

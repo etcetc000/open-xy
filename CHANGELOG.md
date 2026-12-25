@@ -2,6 +2,9 @@
 
 ## 2.0 beta
 
+- Leave the pads of a kit that is off or refused as they are when its knobs are turned, and read them as a kit's
+  while a project opens, so their step locks stay.
+
 - Keep what a track control machine saved with a [project](docs/projects.md#open-xycontrol) while its file is off,
   refused or missing, and its track 12 patterns while it is off or refused.
 

@@ -7,6 +7,7 @@
 // site. Device-only: the host test fixture supplies its own doubles.
 #include "SampleCache.hpp"
 #include "SampleMachines.hpp"
+#include "MachineRecord.hpp"
 #include "SampleOverview.hpp"
 #include "Stock.hpp"
 
@@ -66,8 +67,14 @@ OPXY_STOCK_AT(kPendingTracks, 8429d1ac);
 /// Stock address for pending count in this firmware profile.
 OPXY_STOCK_AT(kPendingCount, 8429d5ac);
 /// @brief Check the analysis ready condition for sample assignment and analysis.
-/// @return True when `opxy::platform::any_sample_analysis()`.
-bool analysis_ready() { return opxy::platform::any_sample_analysis(); }
+/// @return True when a ready machine prepares samples.
+bool analysis_ready() {
+    for (opxy::u32 i = 0; i < sdk_sample_machine_count; ++i) {
+        const opxy::platform::SampleMachine& m = sdk_sample_machines[i];
+        if (m.engine() != opxy::platform::kEmptyRow && m.analysis_budget && m.ready() == 1) return true;
+    }
+    return false;
+}
 }
 
 // Gather completion (8d4daf7e): the stock track array is stable while its busy

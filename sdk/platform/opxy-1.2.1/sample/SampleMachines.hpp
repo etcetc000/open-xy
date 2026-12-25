@@ -91,11 +91,4 @@ inline bool sample_analysis(u32 engine) {
     const SampleMachine* m = sdk_sample_machine(engine);
     return m && m->analysis_budget;
 }
-/// @brief Whether any registered machine of the collection analyzes samples.
-/// @return Whether the any sample analysis check succeeded.
-inline bool any_sample_analysis() {
-    for (u32 i = 0; i < sdk_sample_machine_count; ++i)
-        if (sdk_sample_machines[i].analysis_budget && sdk_sample_machines[i].ready() == 1) return true;
-    return false;
-}
 }}

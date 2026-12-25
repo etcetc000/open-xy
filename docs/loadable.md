@@ -77,7 +77,11 @@ The base provides stock callbacks and a voice pool pointer for each of 144 slots
 (`xymod.SLOTS`). An empty base has 143 available page numbers. The startup plan determines
 how many slots need storage. Each processor allocates one block for its slot data and SDK
 tables, reported as `slots taken count= rows= bytes=` in its log. The loader extends the tables
-that `MachineTables.cpp` built at startup and appends the rows each machine needs.
+that `MachineTables.cpp` built at startup and adds the rows each machine needs. Tasks and the audio
+interrupt search these tables without a lock, so a row never moves: one that goes has its number
+replaced by `kEmptyRow`, which matches nothing, and its place is taken again only once nothing can
+still be reading it (`hideRows`, `freeRows`). A slot's rows for a player, for track control and for
+project companions stay for good, as others keep pointers to them.
 
 Both processors use `prepareSlot` to read and validate a file and `publishSlot` to register
 the result. The placement records used for relocation and diagnostics last only for that
@@ -440,7 +444,9 @@ as every other kind is (those the loader loads are in `KINDS`), and its kind cod
   shows the generic page and its voices are silent. A machine on a stock page moves its slot there now.
 - **Rows.** Its rows join the shared tables (`showRows`) at activation on the audio role, and at registration on the GUI
   role, as a synth's do: stock loads the project before the audio role answers, and must know a kit as one by then. A
-  machine refused after that has its rows taken out before its part is freed (`hideRows`).
+  machine refused after that has its rows taken out before its part is freed (`hideRows`), but for its track control
+  row, which says it isn't ready and whose callbacks then do nothing. A kit's number is known as a kit's from
+  registration on, whatever becomes of its part.
 - **Not active.** The step locks a project holds for a machine that is missing, off or refused stay in it
   (`sdk_engine_waiting`, [open-xy.locks](projects.md#open-xylocks)).
 - **Services.** Every loader base links the services a published machine of any kind can need, whichever machines it

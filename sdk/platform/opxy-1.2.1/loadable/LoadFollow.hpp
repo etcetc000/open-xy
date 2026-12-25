@@ -71,7 +71,6 @@ void followAudio()
                 shown = " active";
             }
         } else {
-            stopControl(k);
             descs[k] = nullptr;
             kept[k] = nullptr;
             giveBack(s); // logs each block (emit): before this slot's line
