@@ -361,6 +361,9 @@
     "synth_shift": [
       "synthShift"
     ],
+    "effect_slot": [
+      "effect"
+    ],
     "idle": [
       "idle"
     ],
@@ -766,6 +769,17 @@
       "length": 8,
       "before": "08da03086c910000",
       "after": "08da4c8d80c30000"
+    },
+    {
+      "kind": "hook",
+      "name": "Clear a send's slot before an effect is built there",
+      "service": "effect_slot",
+      "address": "0x8d506f54",
+      "file_offset": "0x13e1b0",
+      "length": 4,
+      "before": "01506100",
+      "symbol": "sdk_effect_slot",
+      "call": true
     },
     {
       "kind": "table",

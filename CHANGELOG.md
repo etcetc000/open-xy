@@ -5,6 +5,9 @@
 - Count only real glitches in `sdk.py profile late`. At a high load the counter also reported a repeated and a dropped
   block when the audio task woke a few hundredths of a block late.
 
+- Fix a loud click, or noise for as long as it stayed selected, when stock's `lofi` was chosen on a send after some
+  effects (`lint`, `lustre`): stock builds an effect over the old one's memory, and `lofi` played what was left there.
+
 - Send a 20-bit performance value from a [live input choice](docs/extensions.md#optional-live-input-performance-setting) to the audio callback.
 
 - Declare [Aux controller permissions](docs/machines/track-control.md) and
