@@ -7,11 +7,9 @@
 #include "../runtime/Stock.hpp"
 #include "LoadActivate.hpp"
 #include "LoadBytes.hpp"
-#include "LoadContract.hpp"
 #include "LoadCrash.hpp"
 #include "LoadHeap.hpp"
 #include "LoadLog.hpp"
-#include "LoadOnChip.hpp"
 #include "LoadPlan.hpp"
 #include "LoadSlots.hpp"
 #include "LoadStock.hpp"
@@ -124,16 +122,15 @@ void decide(bool timedOut)
         const u32 v = verdict(k, count);
         u32 added = 0;
         if (!v) {
-            s.active = s.machine;
+            loaded::bySlot[k] = s.machine;
             if (s.made) {
                 activateMachine(s);
             }
             // Its blob after its factory: the loader copies it once a track selects the machine
             // (L2Loader.cpp).
             if (s.l2) {
-                added = sdkL2Add(reinterpret_cast<const ll::Blob*>(atAddress(s.l2)));
+                added = addL2(s);
             }
-            s.l2Added = added;
         } else if (!s.reason) {
             giveBack(s); // logs each block (emit): before this slot's line
             s.reason = v;
@@ -163,7 +160,7 @@ void decide(bool timedOut)
         persistSkip(slots[c[1]].id, get32(c + 2));
     }
     // The GUI role read the files before it sent its results: a one-shot request is consumed.
-    if (next_start_how == contract::FileOk || next_start_how == contract::FileInvalid) {
+    if (next_start_how == contract::Ok || next_start_how == contract::Invalid) {
         emit(put(0, fileUnlink(kNextStart) ? "next-start.json consumed"
                                            : "next-start.json not deleted"));
     }
@@ -278,7 +275,7 @@ void status()
     }
     last_status = t;
     for (u32 k = 0; k < slot_count; ++k) {
-        if (slots[k].pool != contract::PoolEngines) {
+        if (slots[k].pool != contract::Engines) {
             continue;
         }
         u32 tracks = 0;

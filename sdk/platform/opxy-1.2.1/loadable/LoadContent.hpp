@@ -1,19 +1,15 @@
 /// @file
-/// @brief A package's content entries, read in place from the file or from a copy in memory.
+/// @brief Read package content through a bounded random-access reader.
 #pragma once
 
-#include "LoadBytes.hpp"
-#include "LoadStock.hpp"
+#include <opxy/core/Types.hpp>
 
-namespace {
-
-// BEGIN cont
+namespace opxy::platform::cont {
 // A package's CONT entries (tooling/loadable/container.py encode_cont), read in place: through
 // `read` at file offsets, from the file over stock stdio or from a copy in memory. Every field is
 // bounds-checked (the catalog and preset hooks run before the file's CRC is checked): a
 // malformed head, table or entry ends the walk, so a bad file reads as "no content".
 // No stock call, no allocation (tests/test_loadable.py runs it on the host).
-namespace cont {
 /// Read `n` bytes at offset `at` of `file` into `to`; false when they are not all there.
 using ReadAt = bool (*)(void* file, u32 at, unsigned char* to, u32 n);
 /// @var kName
@@ -22,7 +18,7 @@ using ReadAt = bool (*)(void* file, u32 at, unsigned char* to, u32 n);
 /// The most entries read in a package.
 /// @var kMaxSections
 /// The most sections a package may have.
-const u32 kName = 96, kMaxFiles = 256, kMaxSections = 32;
+inline constexpr u32 kName = 96, kMaxFiles = 256, kMaxSections = 32;
 /// A walk through a package's content: start, then next until it is false.
 struct Walk {
     /// What `read` reads from.
@@ -44,19 +40,19 @@ struct Walk {
     /// That entry's path below content/.
     char name[kName]; // and its path (below content/)
 };
-/// Read a little-endian 16-bit number.
-/// @param p Its first byte, at any address.
-/// @return The number.
-inline u32 le16(const unsigned char* p)
+/// Read 16 bits, low byte first, at any alignment.
+/// @param p The bytes.
+/// @return The value.
+static u32 get16(const unsigned char* p)
 {
     return p[0] | static_cast<u32>(p[1]) << 8;
 }
-/// Read a little-endian 32-bit number.
-/// @param p Its first byte, at any address.
-/// @return The number.
-inline u32 le32(const unsigned char* p)
+/// Read 32 bits, low byte first, at any alignment.
+/// @param p The bytes.
+/// @return The value.
+static u32 get32(const unsigned char* p)
 {
-    return le16(p) | le16(p + 2) << 16;
+    return get16(p) | get16(p + 2) << 16;
 }
 /// The file's CONT: false when it has none, or its head or table is malformed.
 /// @param w The walk to begin.
@@ -71,11 +67,11 @@ inline bool start(Walk& w, void* file, ReadAt read)
     w.read = read;
     w.left = 0;
     if (!read(file, 0, head, 32) || head[0] != 'X' || head[1] != 'Y' || head[2] != 'M' ||
-        head[3] != 'D' || le16(head + 6) != 32) {
+        head[3] != 'D' || get16(head + 6) != 32) {
         return false;
     }
-    const u32 size = le32(head + 8);
-    const u32 count = le16(head + 16);
+    const u32 size = get32(head + 8);
+    const u32 count = get16(head + 16);
     if (count > kMaxSections) {
         return false;
     }
@@ -86,13 +82,13 @@ inline bool start(Walk& w, void* file, ReadAt read)
         if (row[0] != 'C' || row[1] != 'O' || row[2] != 'N' || row[3] != 'T') {
             continue;
         }
-        const u32 offset = le32(row + 4);
-        const u32 length = le32(row + 8);
+        const u32 offset = get32(row + 4);
+        const u32 length = get32(row + 8);
         if (offset % 16 || offset > size || length > size - offset || length < 4 ||
             !read(file, offset, head, 4)) {
             return false;
         }
-        w.left = le32(head);
+        w.left = get32(head);
         w.at = offset + 4;
         w.end = offset + length;
         if (w.left > kMaxFiles) {
@@ -117,7 +113,7 @@ inline bool next(Walk& w)
     if (n < 8 || !w.read(w.file, w.at, h, n)) {
         return false;
     }
-    const u32 length = le16(h);
+    const u32 length = get16(h);
     const u32 sizeAt = (2 + length + 3) & ~3u; // the section and so `at` are word-aligned
     if (!length || length >= kName || sizeAt + 4 > n) {
         return false;
@@ -129,7 +125,7 @@ inline bool next(Walk& w)
         w.name[i] = static_cast<char>(h[2 + i]);
     }
     w.name[length] = 0;
-    w.size = le32(h + sizeAt);
+    w.size = get32(h + sizeAt);
     w.data = w.at + sizeAt + 4;
     if (w.data > w.end || w.size > w.end - w.data) {
         return false;
@@ -138,41 +134,4 @@ inline bool next(Walk& w)
     w.left = left;
     return true;
 }
-} // namespace cont
-
-// END cont
-/// cont::ReadAt over a file (newlib's fseek, 0x8fed06cc, as stock's FileManager seeks) and over a
-/// copy in memory.
-/// @param file The open file.
-/// @param at The offset from its start.
-/// @param to Where the bytes go.
-/// @param n How many.
-/// @return Whether all of them were read.
-bool fileReadAt(void* file, u32 at, unsigned char* to, u32 n)
-{
-    return !stock<int(File*, u32, u32)>(OPXY_STOCK(8fed06cc))(file, at, 0) &&
-           fileRead(to, 1, n, file) == n;
-}
-/// A file's copy in memory, for memoryReadAt.
-struct Memory {
-    /// Its first byte.
-    const unsigned char* data;
-    /// Its size.
-    u32 bytes;
-};
-/// The cont::ReadAt over a Memory.
-/// @param memory The Memory.
-/// @param at The offset from its start.
-/// @param to Where the bytes go.
-/// @param n How many.
-/// @return False when they are not all inside it.
-bool memoryReadAt(void* memory, u32 at, unsigned char* to, u32 n)
-{
-    const Memory& m = *static_cast<const Memory*>(memory);
-    if (at > m.bytes || n > m.bytes - at) {
-        return false;
-    }
-    copy(to, m.data + at, n);
-    return true;
-}
-} // namespace
+} // namespace opxy::platform::cont

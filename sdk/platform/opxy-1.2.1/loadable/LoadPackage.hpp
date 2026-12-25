@@ -5,11 +5,11 @@
 
 #include "LoadBytes.hpp"
 #include "LoadContent.hpp"
-#include "LoadContract.hpp"
 #include "LoadFile.hpp"
 #include "LoadGui.hpp"
 #include "LoadHeap.hpp"
 #include "LoadLog.hpp"
+#include "LoadManifest.hpp"
 #include "LoadPart.hpp"
 #include "LoadPlan.hpp"
 #include "LoadRows.hpp"
@@ -118,7 +118,7 @@ void contentScan(u32 k)
         }
     }
     // Only an engine has presets: any other kind's manifest gives its name and defaults.
-    const bool fromManifest = s.pool != contract::PoolEngines;
+    const bool fromManifest = s.pool != contract::Engines;
     unsigned char head[kHead];
     if (fromManifest && fileReadAt(file, 0, head, kHead)) {
         at = get32(head + 20), bytes = get32(head + 24);
@@ -132,10 +132,10 @@ void contentScan(u32 k)
     if (text && fileReadAt(file, at, text, bytes) &&
         contract::parse(j, text, bytes,
                         reinterpret_cast<contract::Token*>(text + alignUp(bytes, 4))) &&
-        j.tokens[0].type == contract::TokenObject) {
+        j.tokens[0].type == contract::Object) {
         const u32 t = contract::member(j, 0, fromManifest ? "name" : "type");
         const contract::Token& name = j.tokens[t];
-        bool plain = t && name.type == contract::TokenString && name.end > name.start &&
+        bool plain = t && name.type == contract::String && name.end > name.start &&
                      name.end - name.start < 16;
         for (u32 i = name.start; plain && i < name.end; ++i) {
             plain = text[i] >= ' ' && text[i] < 127 && text[i] != '"' && text[i] != '\\';
@@ -151,7 +151,7 @@ void contentScan(u32 k)
                                             : 0;
             u32 v[8];
             u32 n = 0;
-            if (params && j.tokens[params].type == contract::TokenArray) {
+            if (params && j.tokens[params].type == contract::Array) {
                 for (u32 e = params + 1; e < j.tokens[params].next && n < 9;
                      e = j.tokens[e].next, ++n) {
                     if (n == 8 || !contract::integer(j, e, v[n]) || v[n] > 32767) {

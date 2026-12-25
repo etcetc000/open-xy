@@ -73,15 +73,15 @@ transfer and restart to load the new part.
 
 **Nothing per machine, on either role.** The base links no unit, row, string or symbol
 of a machine built with `--loadable`. Its assigned numbers come from `state.json`.
-The runtime (`loadable.cpp.in`) has the loader, the JSON reader, the export
-table, the generic page and an entry point of each kind per slot, for 144 slots (`xymod.SLOTS`:
-more than the 143 page numbers an empty base leaves free, so pages and engine numbers are what
-limit a start, not the slots). Everything else a slot holds is in one heap block of stock's, taken
-once the start plan has its count (`slots taken count= rows= bytes=` in the log), so the base does
-not grow with the slots. Among it are the tables the SDK searches per engine (synth controls, LFO
-destinations, project companions): startup builds them from the built-in machines' records
-(`MachineTables.cpp`); the runtime copies their rows into the block, with room for a row per
-slot, points the SDK's there and appends one row per slot as it registers.
+The base provides stock callbacks and a voice pool pointer for each of 144 slots
+(`xymod.SLOTS`). An empty base has 143 available page numbers. The startup plan determines
+how many slots need storage. Each processor allocates one block for its slot data and SDK
+tables, reported as `slots taken count= rows= bytes=` in its log. The loader extends the tables
+that `MachineTables.cpp` built at startup and appends the rows each machine needs.
+
+Both processors use `prepareSlot` to read and validate a file and `publishSlot` to register
+the result. The placement records used for relocation and diagnostics last only for that
+registration. The slot retains the blocks containing live code and data.
 
 **Audio role**, at its synth initializer, after the built-in engines register: reads
 the contract files, then for each enabled ID in bytewise order reads `<id>.xymod`, checks it and
@@ -254,6 +254,7 @@ So a slot's page has its artwork only while it shows, and a start spends none of
 - A page counts as ready without its artwork, a player's and a sample engine's own too: `sdk_screen_ready` is bound to
   the loader's `sdk_loader_screen_ready` for a part, as the compositor asks it before it names the page.
 - The screen order names the page of each frame before the page draws (`sdk_screen_show`, [`screen_order.cpp.in`](../sdk/platform/opxy-1.2.1/display/screen_order.cpp.in)).
+  Generic pages share one text cache, rebound on every artwork load.
   When that is another slot's, `showPage` frees the artwork of the last one, then has stock load this one's, set its
   letter spacing and set up the page, as at a start. The log names each (`page slot= us=`).
 - A page whose artwork wouldn't fit shows the generic page: over `budgets.ARTWORK_ROOM` (384 KiB, more than any
@@ -336,12 +337,17 @@ numbered with the slot's engine, and adds it to the loader when the slot is acti
 it to L2 when a track selects the machine, and evicts it, as for a built-in synth. Without
 `L2PL`, without the capability, or when the loader refuses the blob, the part runs from the heap.
 
-The base's voice pool around every loaded synth (`LoadedVoices.hpp`) is one blob of its own,
-planned at build time like a machine's (`tooling/l2_loader.py` `POOL`, class 2, number
-`sdk_loaded_engine_id`). Each slot's method table is a fixed row of `sdk_loaded_vtables`
-(`loadable.cpp.in`), so the build knows every row's render word: the one copy serves all slots.
-The loader loads it first, and keeps it, while a track selects a machine whose blob was added
-at run time; otherwise it is evicted like any blob, and the pool runs from DDR.
+Synths with separate audio and GUI parts share one voice adapter in L2
+(`tooling/l2_loader.py` `POOL`, class 2, number `sdk_loaded_engine_id`). The loader brings it
+in first when a selected synth has a registered L2 blob that needs it. Whole machines
+use their own adapters. When no selected synth needs the shared adapter, its space can
+be reclaimed. The background monitor uses the index returned at registration and checks
+that the same blob still occupies that entry.
+
+The eight method tables in `sdk_loaded_vtables` cover every combination of release callback,
+stereo output and output gain. Each voice handle uses its last byte for the slot index.
+The factory and the shared methods use `loaded::bySlot` to find the pool published after
+agreement. Moving the adapter to L2 redirects eight render words regardless of slot count.
 
 The loader copies halfwords, so a table at an odd address or of an odd size stays in the heap
 (the record's `tables_kept` says why), for a built-in blob as for a loaded one. Veneers in
@@ -486,7 +492,7 @@ The audio part's one entry, `audio`, is a table of five callbacks with fixed C s
 `release` (null without `releaseCallback`). `controls` are the eight parameter words, then a
 Shift row's eight. The base reads the table at each call, so the on-chip loader re-points its
 render word at the copy in L2 as it did a method table's (`tooling/l2_hot.py` `LOADED_VTABLE`),
-and the slot's row's render word at the pool's copy (`POOL_VTABLES`).
+and the eight shared render words at the pool's copy (`POOL_VTABLES`).
 `DESC` 1.4's voice record says what the base holds: the voice's bytes, alignment and zeroed
 prefix (`zeroed_bytes`, [API](api.md)), the voice capacity, the shared state's bytes and
 alignment, and the output level (the packer reads the zeroed prefix and shared alignment from the

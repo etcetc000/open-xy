@@ -11,6 +11,8 @@
 #include "../runtime/L2Loader.hpp"
 #include "../runtime/Registration.hpp"
 #include "../runtime/Stock.hpp"
+#include "LoadContent.hpp"
+#include "LoadManifest.hpp"
 #include "LoadValues.hpp"
 #include "LoadedVoices.hpp"
 
@@ -153,15 +155,18 @@ u32 sdkLoaderContentRead(const char* path, unsigned char* to,
                          u32 room) __asm__("sdk_loader_content_read");
 /// The on-chip loader's run-time blobs (L2Loader.cpp): ll::kAdded, else why not; 0 in a build
 /// without it.
-/// @param blob The machine's blob, valid for the whole session.
+/// @param blob The machine's blob, valid until it is removed.
+/// @param usesPool Whether it is a synth with a shared voice pool.
+/// @param entry Receives its place in the live table, counted from 1, or 0.
 /// @return An ll::Added value, or 0.
-u32 sdkL2Add(const opxy::platform::l2_loader::Blob* blob) __asm__("sdk_l2_add");
+u32 sdkL2Add(const opxy::platform::l2_loader::Blob* blob, bool usesPool,
+             u32* entry) __asm__("sdk_l2_add");
 /// Where a machine's code runs now.
-/// @param number The machine's engine number.
-/// @param cls The class of code, 0 for an engine.
-/// @return 0 no on-chip loader, 1 no blob, 2 on-chip memory, 3 RAM, 4 RAM as on-chip memory
-/// is full.
-u32 sdkL2Where(u32 number, u32 cls) __asm__("sdk_l2_where");
+/// @param entry What sdkL2Add gave.
+/// @param blob The machine's blob.
+/// @return 0 no on-chip loader, 1 no blob, 2 on-chip memory, 3 RAM, 4 RAM as on-chip memory is
+/// full.
+u32 sdkL2Where(u32 entry, const opxy::platform::l2_loader::Blob* blob) __asm__("sdk_l2_where");
 // Link-supplied loader records (sdk/loadable_records.o: tooling/loadable/loader_source.py
 // records_assembly, builder/core.mjs loaderRecordsObject): the build's L2 flag, each pool's
 // occupied numbers, searched-table rows the built-in machines hold (with the trailing companion
@@ -524,4 +529,7 @@ bool fileExists(const char* path)
     fileClose(file);
     return true;
 }
+
+namespace contract = opxy::platform::contract;
+namespace cont = opxy::platform::cont;
 } // namespace

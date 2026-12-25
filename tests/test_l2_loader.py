@@ -938,7 +938,7 @@ class KitOrder(unittest.TestCase):
     def test_a_loaded_record_is_checked_with_interrupts_on(self):
         # Thousands of patches take tens of microseconds, in which the audio task could not wake.
         loader = (PLATFORM / 'runtime/L2Loader.cpp').read_text(encoding='utf-8')
-        body = loader[loader.index('u32 sdk_l2_add(const ll::Blob* blob) {'):]
+        body = loader[loader.index('u32 sdk_l2_add(const ll::Blob* blob, bool uses_pool, u32* entry) {'):]
         body = body[:body.index('\n}\n')]
         self.assertLess(body.index('ll::check('), body.index('Masked m;'))
         self.assertNotIn('ll::add(', body)

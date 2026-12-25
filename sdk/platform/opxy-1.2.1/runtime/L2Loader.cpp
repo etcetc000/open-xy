@@ -57,18 +57,20 @@ void sdk_l2_note() __asm__("sdk_l2_note");
 void sdk_l2_tick() __asm__("sdk_l2_tick");
 /// @brief Registers a loaded machine's blob (L2Loader.hpp add).
 /// @param blob Its record, valid until it is removed.
+/// @param uses_pool Whether the machine needs the shared voice adapter.
+/// @param entry Receives its one-based table index, or zero on failure.
 /// @return An ll::Added.
-u32 sdk_l2_add(const ll::Blob* blob) __asm__("sdk_l2_add");
+u32 sdk_l2_add(const ll::Blob* blob, bool uses_pool, u32* entry) __asm__("sdk_l2_add");
 /// @brief Removes a loaded machine's blob, called until it returns ll::kGone (L2Loader.hpp remove).
 /// @param number Its machine number.
 /// @param cls Its class.
 /// @return An ll::Removed.
 u32 sdk_l2_remove(u32 number, u32 cls) __asm__("sdk_l2_remove");
 /// @brief Where a blob runs from now.
-/// @param number Its machine number.
-/// @param cls Its class.
+/// @param entry Index from sdk_l2_add.
+/// @param blob Record held by the calling slot.
 /// @return 1 it has no blob, 2 on-chip memory, 3 RAM, 4 RAM because on-chip memory had no room for it.
-u32 sdk_l2_where(u32 number, u32 cls) __asm__("sdk_l2_where");
+u32 sdk_l2_where(u32 entry, const ll::Blob* blob) __asm__("sdk_l2_where");
 /// @return Linker-supplied address for residency of relocated machine code in L2.
 extern const ll::Table sdk_l2_table __asm__("sdk_l2_table");   // the generated records
 #ifdef OPXY_L2_DATA
@@ -350,8 +352,8 @@ void case_status(u32 slot, u32 number, bool skipped) {
     if (slot == ll::kNone) return;
     const ll::State& s = sdk_l2_state;
     const u32 i = ll::find(table(), number, ll::class_of(slot));
-    // A loaded machine runs from L2 only with the shared pool there too (L2Loader.hpp kShared).
-    const u32 pool = i != ll::kNone && s.added[i] ? ll::find(table(), ll::kSharedNumber, ll::kShared) : ll::kNone;
+    // A split synth runs from L2 only with the shared pool there too (L2Loader.hpp kShared).
+    const u32 pool = i != ll::kNone && s.uses_pool[i] ? ll::find(table(), ll::kSharedNumber, ll::kShared) : ll::kNone;
     const bool with_pool = pool == ll::kNone || (s.at[pool] && !s.leaving[pool]);
     kept.state = i == ll::kNone ? 2 : s.at[i] && !s.leaving[i] && with_pool ? 1 : skipped ? 4 : s.missed[i] ? 3 : 5;
     kept.set = 1;
@@ -552,15 +554,16 @@ void sdk_l2_tick() {
 // add: ll::kAdded, else why not). On the board that plays, in bg_worker as the job runs, with a job posted when a slot
 // selects it already; on the GUI board (a preloading build, for the benchmark's synchronous loads) never a job, as
 // sdk_l2_request. In a build without the capability the module loader's call answers 0 (kit_absent).
-u32 sdk_l2_add(const ll::Blob* blob) {
+u32 sdk_l2_add(const ll::Blob* blob, bool uses_pool, u32* entry) {
     const bool gui = opxy::platform::byte(kRole) != 0;
     bool post = false;
+    if (entry) *entry = 0;
     // Outside the mask: a record of thousands of patches would hold the audio task's wake up.
     u32 result = ll::check(blob, table());
     if (result) return result;
     {
         Masked m;
-        result = ll::enter(sdk_l2_state, live_of(), blob, &post);
+        result = ll::enter(sdk_l2_state, live_of(), blob, &post, uses_pool, entry);
         if (gui) post = false;
         if (post && !sdk_l2_state.pending) {
             sdk_l2_state.pending = 1;
@@ -594,10 +597,6 @@ u32 sdk_l2_remove(u32 number, u32 cls) {
 // Where a machine's code runs, for the module loader's status (LoadEntries.hpp l2Watch; 0, kit_absent's, is a build
 // without the on-chip loader): 1 it has no blob, 2 from L2, 3 from RAM (no track selects it, or its load has not run
 // yet), 4 from RAM because L2 had no room for it (its last miss, or held: what was in its way plays).
-u32 sdk_l2_where(u32 number, u32 cls) {
-    const ll::State& s = sdk_l2_state;
-    const u32 i = ll::find(table(), number, cls);
-    if (i == ll::kNone) return 1;
-    if (s.at[i] && !s.leaving[i]) return 2;
-    return s.missed[i] == s.generation + 1 ? 4 : 3;
+u32 sdk_l2_where(u32 entry, const ll::Blob* blob) {
+    return ll::where(sdk_l2_state, table(), entry, blob);
 }

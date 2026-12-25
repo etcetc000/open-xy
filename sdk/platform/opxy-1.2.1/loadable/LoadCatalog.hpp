@@ -3,7 +3,6 @@
 /// while stock reads it.
 #pragma once
 
-#include "LoadContract.hpp"
 #include "LoadHeap.hpp"
 #include "LoadLog.hpp"
 #include "LoadPackage.hpp"
@@ -155,12 +154,12 @@ static u32 putEntries(char* text, u32 n, u32 pool)
             text[n++] = s.name[i];
         }
         text[n++] = '"';
-        if (pool != contract::PoolEngines) {
+        if (pool != contract::Engines) {
             for (const char* c = ",\"id\":"; *c;) {
                 text[n++] = *c++;
             }
             n = putNumber(text, n,
-                          s.number + (pool == contract::PoolPlayers ? kPlayerCatalogOffset : 0));
+                          s.number + (pool == contract::Players ? kPlayerCatalogOffset : 0));
         }
         for (const char* c = ",\"default_params\":["; *c;) {
             text[n++] = *c++;

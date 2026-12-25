@@ -21,7 +21,7 @@
 /// The bytes of the base's Machine, which tooling/loadable/budgets.py counts with.
 #define OPXY_LOAD_MACHINE_BYTES sizeof(opxy::platform::loaded::Machine)
 /// The kinds of mod to load, a contract::Kind initializer each.
-#define OPXY_LOAD_KINDS {0, "synth", contract::PoolEngines}
+#define OPXY_LOAD_KINDS {0, "synth", contract::Engines}
 /// The heap the loaded mods may take on the audio processor, in bytes.
 #define OPXY_LOAD_HEAP_BUDGET 0u
 /// The same on the GUI processor, without a page's artwork.
@@ -52,8 +52,6 @@
 #define OPXY_LOAD_WHY ""
 /// The status files' name for each reason a page is the generic one, 32 strings.
 #define OPXY_LOAD_DISPLAY_REASONS ""
-/// A method table for each slot (LoadFile.hpp); the build sets the real number.
-#define OPXY_LOAD_SLOT_ROWS OPXY_LOAD_ROW, OPXY_LOAD_ROW
 /// Development: whether the GUI processor places every enabled mod's audio part too.
 #define OPXY_LOAD_PRELOAD false
 /// Development: the ID of a machine the GUI processor reports with a wrong CRC, or empty.

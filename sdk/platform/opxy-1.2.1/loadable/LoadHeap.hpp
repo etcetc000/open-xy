@@ -144,13 +144,48 @@ void hideRows(Slot& s);
 void giveBack(Slot& s)
 {
     hideRows(s);
-    s.active = nullptr;
+    loaded::bySlot[&s - slots] = nullptr;
     s.machine = nullptr;
     s.made = nullptr;
     s.own = nullptr;
-    s.l2 = 0;
+    s.l2 = s.l2Entry = 0;
     while (s.taken) {
         giveLast(s);
     }
+}
+
+/// cont::ReadAt over a file (newlib's fseek, 0x8fed06cc, as stock's FileManager seeks) and over a
+/// copy in memory.
+/// @param file The open file.
+/// @param at The offset from its start.
+/// @param to Where the bytes go.
+/// @param n How many.
+/// @return Whether all of them were read.
+bool fileReadAt(void* file, u32 at, unsigned char* to, u32 n)
+{
+    return !stock<int(File*, u32, u32)>(OPXY_STOCK(8fed06cc))(file, at, 0) &&
+           fileRead(to, 1, n, file) == n;
+}
+/// A file's copy in memory, for memoryReadAt.
+struct Memory {
+    /// Its first byte.
+    const unsigned char* data;
+    /// Its size.
+    u32 bytes;
+};
+/// The cont::ReadAt over a Memory.
+/// @param memory The Memory.
+/// @param at The offset from its start.
+/// @param to Where the bytes go.
+/// @param n How many.
+/// @return False when they are not all inside it.
+bool memoryReadAt(void* memory, u32 at, unsigned char* to, u32 n)
+{
+    const Memory& m = *static_cast<const Memory*>(memory);
+    if (at > m.bytes || n > m.bytes - at) {
+        return false;
+    }
+    copy(to, m.data + at, n);
+    return true;
 }
 } // namespace

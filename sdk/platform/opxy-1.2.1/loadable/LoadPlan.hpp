@@ -4,7 +4,6 @@
 #pragma once
 
 #include "LoadBytes.hpp"
-#include "LoadContract.hpp"
 #include "LoadCrash.hpp"
 #include "LoadHeap.hpp"
 #include "LoadLog.hpp"
@@ -97,11 +96,11 @@ const u32 kPlayerPool[] = {OPXY_LOAD_PLAYER_POOL};
 /// The page numbers a base may give a mod.
 const u32 kPagePool[] = {OPXY_LOAD_PAGE_POOL};
 /// Each pool with the numbers this base's own machines hold, by contract::Pools.
-const contract::Pool kNumberPools[contract::PoolCount] = {
-    {kEnginePool, sizeof kEnginePool / 4, kTakenNumbers[contract::PoolEngines]},
-    {kEffectPool, sizeof kEffectPool / 4, kTakenNumbers[contract::PoolEffects]},
-    {kPlayerPool, sizeof kPlayerPool / 4, kTakenNumbers[contract::PoolPlayers]},
-    {kPagePool, sizeof kPagePool / 4, kTakenNumbers[contract::PoolPages]}};
+const contract::Pool kNumberPools[contract::Pools] = {
+    {kEnginePool, sizeof kEnginePool / 4, kTakenNumbers[contract::Engines]},
+    {kEffectPool, sizeof kEffectPool / 4, kTakenNumbers[contract::Effects]},
+    {kPlayerPool, sizeof kPlayerPool / 4, kTakenNumbers[contract::Players]},
+    {kPagePool, sizeof kPagePool / 4, kTakenNumbers[contract::Pages]}};
 // What the start read, for the status files; enabled mods left out (no number, or past the
 // last slot: `left_reason`).
 /// @var settings_how
@@ -111,8 +110,8 @@ const contract::Pool kNumberPools[contract::PoolCount] = {
 /// (compare).
 /// @var state_how
 /// How state.json read at this start, for the status file.
-contract::How settings_how = contract::FileMissing, next_start_how = contract::FileMissing,
-              state_how = contract::FileMissing;
+contract::How settings_how = contract::Missing, next_start_how = contract::Missing,
+              state_how = contract::Missing;
 /// Whether this start loads no mods: asked for, after a crash, or after two unfinished starts.
 bool noModules;
 /// How many mods got a new number at this start.
@@ -243,7 +242,7 @@ bool readContract()
     contract::readSettings(o, text, readWhole(kSettings, text, contract::kJsonBytes), tokens);
     contract::readNextStart(o, text, readWhole(kNextStart, text, contract::kJsonBytes), tokens);
     contract::readState(o, text, readWhole(kState, text, contract::kJsonBytes), tokens);
-    const bool damagedWaiting = o.state == contract::FileMissing && fileExists(kStateDamaged);
+    const bool damagedWaiting = o.state == contract::Missing && fileExists(kStateDamaged);
     crashPolicy(o, text,
                 tokens); // a crash recorded at the last start: a mod skipped, or no modules
     const u32 prior = audio_role
@@ -287,7 +286,7 @@ bool readContract()
     u32 machines = 0;
     u32 players = 0;
     for (u32 k = 0; k < count; ++k) {
-        const bool player = planned[k].pool == contract::PoolPlayers;
+        const bool player = planned[k].pool == contract::Players;
         players += player;
         machines += player || (planned[k].kind && planned[k].kind->code != contract::kSynth);
     }
@@ -303,7 +302,7 @@ bool readContract()
         }
         s.number = planned[k].number;
         s.pool = planned[k].pool;
-        s.effect = s.pool == contract::PoolEffects;
+        s.effect = s.pool == contract::Effects;
         s.kind = planned[k].kind;
         s.page = planned[k].page;
         s.off = planned[k].outcome;
@@ -339,13 +338,13 @@ bool readContract()
     emit(put(put(put(at, noModules ? " no-modules" : ""), " slots=", slot_count),
              " left-out=", left_count));
     if (audio_role &&
-        (o.state == contract::FileOk || (o.state == contract::FileMissing && !damagedWaiting)) &&
+        (o.state == contract::Ok || (o.state == contract::Missing && !damagedWaiting)) &&
         (o.given || skipsChanged)) {
         const u32 bytes = contract::writeState(o, reinterpret_cast<char*>(text), room);
         emit(put(put(0, "state.json written bytes=", bytes),
                  bytes && writeWhole(kState, text, bytes) ? " ok" : " failed"));
     } else if (audio_role &&
-               o.state == contract::FileInvalid) { // kept for a manager to repair; no new numbers
+               o.state == contract::Invalid) { // kept for a manager to repair; no new numbers
         fileUnlink(kStateDamaged);
         emit(put(0, fileRename(kState, kStateDamaged)
                         ? "state.json damaged: kept as state.damaged.json"
