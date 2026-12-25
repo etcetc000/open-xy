@@ -542,9 +542,13 @@ int main() {
         check(sdk_sample_create_voice(35, output, 23, 0) == 1 && !preview_seen);
         ready = true;
     }
-    // Where stock sets a sampler's eight words to neutral: stock samplers and engines
-    // on a stock page still say yes, an engine with its own screen no, a synth no.
-    check(sdk_sample_neutral_engine(2) == 1 && sdk_sample_neutral_engine(35) == 1 && sdk_sample_neutral_engine(36) == 1);
+    // Keep live control words for custom drum controls and custom sampler screens.
+    // Plain sample pages and an unregistered engine still follow stock.
+    check(sdk_sample_neutral_engine(2) == 1 && sdk_sample_neutral_engine(37) == 1 && sdk_sample_neutral_engine(36) == 1);
+    check(sdk_sample_neutral_engine(35) == 0);
+    ready = false;
+    check(sdk_sample_neutral_engine(35) == 0);
+    ready = true;
     check(sdk_sample_neutral_engine(38) == 0 && sdk_sample_neutral_engine(50) == 0);
     check(plain_packets > 0 && extended_packets > 0);
 

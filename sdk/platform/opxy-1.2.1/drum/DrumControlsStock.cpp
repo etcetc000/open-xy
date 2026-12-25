@@ -770,12 +770,14 @@ u32 sdk_screen_visible(u32 page) {
 // back through the writer. Both ask the sample predicate, through its alias for a
 // sample engine, and on a yes set the track's eight words to neutral (0x40000000),
 // which a stock sampler's page doesn't use. An owned page-2 engine drawing its own
-// screen holds its controls in them, so it answers no, as a synth does.
+// screen and a custom drum page both use these words for live controls.
+// Preserve them on recall and track paste, as for a synth.
 /// @brief Resolve the underlying engine without machine-specific offsets.
 /// @param id Identifier used to resolve the registered entry.
-/// @return The encoded result `own_controls(id) ? 0 : stock<u32(u32)>(0x8d5b79c0)(id)`.
+/// @return Zero for custom controls, otherwise the stock sample predicate.
 u32 sdk_sample_neutral_engine(u32 id) {
-    return own_controls(id) ? 0 : stock<u32(u32)>(OPXY_STOCK(8d5b79c0))(id);
+    if (own_controls(id) || drum_controls(id)) return 0;
+    return stock<u32(u32)>(OPXY_STOCK(8d5b79c0))(id);
 }
 
 // 8c094710: stock's edit-multiple controller already iterates its selection

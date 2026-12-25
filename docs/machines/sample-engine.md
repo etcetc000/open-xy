@@ -180,6 +180,10 @@ void drum_panel(opxy::PadSettings, const opxy::SampleRegion& saved, opxy::Parame
 encoder, with `shifted` set on the Shift row, and edits the settings. `held`
 marks a turn while the encoder is held down; turning suppresses the click on
 release. Machines decide how that gesture changes their stepping.
+For a registered sample machine with `drumControls`, project load and track
+paste preserve the eight live parameters. Stock samplers and sample machines
+without custom controls keep their usual reset behavior.
+
 `drum_panel` receives the settings, the pad's saved region and the eight live
 parameters audio uses, and reports the pad as the machine plays it: the live
 pitch offset in cents (the page adds the pad's saved pitch), loop or play once,
