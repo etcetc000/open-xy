@@ -426,7 +426,7 @@ class Extensions(unittest.TestCase):
         # One CPU extension, labelled experimental, always; it carries the
         # load governor (a switch: named, it is on), the fast helpers, hot code and the on-chip loader: no settings,
         # every capability it names is on.
-        self.assertEqual(sorted(p.name for p in (ROOT / 'extensions').iterdir() if p.is_dir()), ['cpu'])
+        self.assertEqual(sorted(p.name for p in (ROOT / 'extensions').iterdir() if p.is_dir()), ['cpu', 'dev'])
         cpu = extension_at(ROOT / 'extensions' / 'cpu')
         # idle is deprecated: not shipped in cpu (docs/cpu-capabilities.md#idle), still in the registry.
         self.assertEqual((cpu.id, cpu.text['name'], cpu.capabilities, cpu.linked, cpu.settings),

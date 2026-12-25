@@ -6,6 +6,7 @@
 // board's through the GUI board's router (frame route 0x25, replies 0x52; tooling/late_blocks.py), and only the
 // DSP board appends the counts, so a report from the GUI board, which plays nothing, carries none.
 #include "Stock.hpp"
+#include "AudioRelief.hpp"
 #include "LateBlocks.hpp"
 
 using namespace opxy;
@@ -16,7 +17,14 @@ extern "C" {
 /// @brief Sample the processor clock around the measured workload.
 /// @return Wrapping core cycle count.
 u32 sdk_benchmark_cycles() __asm__("sdk_benchmark_cycles");
-// 8d4d247e: the audio task's wait for the next block boundary (8c03e6f4, the semaphore take).
+/// @brief 8d4d247e: the audio task's wait for the next block boundary (AudioRelief.cpp).
+/// @param semaphore Stock's block semaphore.
+/// @param timeout Stock's timeout.
+/// @return Stock's result.
+u32 sdk_audio_wait(u32 semaphore, u32 timeout) __asm__("sdk_audio_wait");
+/// @return What the relief did since boot (AudioRelief.cpp).
+extern audio_relief::Acts sdk_audio_relief_acts __asm__("sdk_audio_relief_acts");
+// The same wait, with the counter around it.
 u32 sdk_late_wait(u32 semaphore, u32 timeout) __asm__("sdk_late_wait");
 // OutputSlack.cpp, right after it points the DMA at the block it delivered.
 void sdk_late_delivered() __asm__("sdk_late_delivered");
@@ -30,8 +38,6 @@ void sdk_late_subscribe(u32 enable, u32 page, u32 route, u32 link) __asm__("sdk_
 }
 
 namespace {
-/// Stock address for take in this firmware profile.
-OPXY_STOCK_AT(kTake, 8c03e6f4);
 /// Stock address for cut kill in this firmware profile.
 OPXY_STOCK_AT(kCutKill, 8d51cf3c);
 /// Stock address for tail kill in this firmware profile.
@@ -103,8 +109,15 @@ u32 sdk_late_wait(u32 semaphore, u32 timeout) {
         k.flags &= ~2u;
     }
     const bool waited = word(semaphore + lb::kWaiting) == 0;
-    const u32 result = stock<u32(u32, u32)>(kTake)(semaphore, timeout);
-    lb::wake(s.clock, k, cycles(), waited, s.period);
+    const audio_relief::Acts before = sdk_audio_relief_acts;
+    const u32 result = sdk_audio_wait(semaphore, timeout);
+    k.relief_cuts += sdk_audio_relief_acts.cuts - before.cuts;
+    k.relief_kills += sdk_audio_relief_acts.kills - before.kills;
+    const u32 passed = sdk_audio_relief_acts.passed - before.passed;
+    k.relief_passed += passed;
+    if (passed && !waited) ++k.behind;
+    // When the wait ended, not when the relief was done; one that let a boundary pass waited for the next.
+    lb::wake(s.clock, k, sdk_audio_relief_acts.waited, waited || passed, s.period);
     return result;
 }
 

@@ -92,7 +92,8 @@ def capabilities():
     UNIT_SOURCES); no stock byte depends on it. A hook build capability whose service also changes
     the code generated for every machine (idle: the voice and effect adapters) says so with
     `"adapters": true`: a browser kit, whose objects serve every selection, refuses it
-    (adapter_capabilities). A step capability (`"step": true`, hot_code) has no edit either: on, it
+    (adapter_capabilities). One for developers alone (`"development": true`, dev_tools) is in no published
+    kit (development_capabilities). A step capability (`"step": true`, hot_code) has no edit either: on, it
     runs a step of the SDK's own on the built image (step_capabilities). A switch (`"switch": true`,
     l2_loader) is a hook build capability whose edits and units a browser kit carries beside the build
     without it (switch_capabilities)."""
@@ -123,7 +124,7 @@ def capabilities():
         if capability.get('build') is not None:
             # Hooks, data moves, and fixed bytes each marked as the build's (the profile's own record
             # that the edit is a build capability's); no setting.
-            require(capability in ({'build': True}, {'build': True, 'adapters': True})
+            require(capability in ({'build': True}, {'build': True, 'adapters': True}, {'build': True, 'development': True})
                     and edits and
                     all((p['kind'] in ('hook', 'move') or p['kind'] == 'limit' and p.get('build') is True) and
                         'choices' not in p and 'setting' not in p for p in edits),
@@ -166,6 +167,13 @@ def adapter_capabilities():
     """The registry's build capabilities that change the code generated for every machine
     (`"adapters": true`, idle): a browser kit cannot carry them (tooling/browser_kit.py)."""
     return tuple(name for name, c in document(ROOT / PROFILE)['capabilities'].items() if c.get('adapters'))
+
+
+def development_capabilities():
+    """The registry's build capabilities for developers alone (`"development": true`, dev_tools): a release
+    leaves out the SDK's extension that names one (tooling/release.py) and a published kit refuses any
+    (tooling/browser_kit.py extension_origins)."""
+    return tuple(name for name, c in document(ROOT / PROFILE)['capabilities'].items() if c.get('development'))
 
 
 def step_capabilities():

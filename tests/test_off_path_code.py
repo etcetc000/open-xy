@@ -15,7 +15,7 @@ from tooling.pipeline import ROOT, document
 class WithoutCapabilities(unittest.TestCase):
     def test_the_copy_has_none_of_them_and_the_rest_unchanged(self):
         names = set(removed_capabilities(ROOT))
-        self.assertTrue(set(cpu_capabilities(ROOT)) | {'aux_brain'} <= names)
+        self.assertTrue(set(cpu_capabilities(ROOT)) | {'aux_brain', 'dev_tools'} <= names)
         extension = ROOT / 'extensions/cpu/extension.json'
         if extension.is_file():
             # idle is deprecated and out of cpu: its code is still the SDK's, so the copy removes it too.

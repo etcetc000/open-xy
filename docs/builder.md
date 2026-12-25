@@ -624,7 +624,8 @@ by what each needs. The builder shows no setting for any of them: a selected
 extension turns on every build capability it declares, and a capability with a
 setting (`release_floor`) takes the extension's own value. An OS file it loads
 restores its selection only; values an earlier builder wrote (such as `cpu`'s
-fast helpers at 0) are not carried, so the next build has everything on.
+fast helpers at 0) are not carried, so the next build has everything on. A published kit
+holds no extension for developers alone ([`dev_tools`](dev-tools.md)).
 
 - **image edits**: fixed bytes at stock sites (`long_samples`, `release_floor`,
   and the build capabilities `load_governor` and
