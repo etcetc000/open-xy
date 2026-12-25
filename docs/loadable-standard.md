@@ -14,6 +14,7 @@ before activating it and keeps it in memory until restart. See the
 | `settings.json` | A manager or the user selects modules and stores options. |
 | `next-start.json` | A manager or the user requests one start with modules off. The loader consumes it after agreement. |
 | `state.json` | The audio processor holds each mod's number and page and crash skips. A manager can seed numbers while the OS is stopped. |
+| `state.previous.json`, `settings.previous.json` | A manager that can't replace a file in one step keeps the old one here until the new one is verified, then deletes it. |
 | `state.damaged.json` | The loader keeps a damaged state file here when it can move it aside. |
 | `crash.json` | The loader records a retained crash on its next start. |
 | `logs/status-audio.json`, `logs/status-gui.json` | Each processor reports its result. The audio processor also lists installed packages. |
@@ -77,7 +78,7 @@ the next free number, skipping reservations, built-in IDs' numbers and held
 numbers. A manager can seed unused numbers from its build layout and preserves
 numbers the device already holds. When `state.json` is missing on a fresh
 device, the loader assigns numbers from the pools and writes the initial
-`state.json`. A held number that a new base takes for itself moves to a free one: the
+`state.json`. With a `state.previous.json` there, from an interrupted replacement, it restores that instead. A held number that a new base takes for itself moves to a free one: the
 log names the module and the status counts it (`numbers_moved`), as projects that name the
 old number no longer find it. A damaged state file hands out no numbers and is moved aside as
 `state.damaged.json`, which continues to hold off new number assignment until a

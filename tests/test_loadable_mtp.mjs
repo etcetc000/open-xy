@@ -418,7 +418,7 @@ test('transferBuild seeds state.json with the layout\'s numbers and keeps what t
   const state = Core.parseState(added.read('open-xy/state.json'));
   assert.deepEqual(state.numbers, {additive: {engine: 42, page: 91}, gem: {engine: 70, page: 71}, mine: {engine: 41, page: 72}});
   assert.deepEqual(state.skipped, {mine: {crc32: '0123abcd', reason: 'crashed'}});
-  assert.deepEqual(added.read('open-xy/state.previous.json'), held);
+  assert.equal(added.read('open-xy/state.previous.json'), undefined);  // the new file is verified: its copy is gone
   for (const files of [{'open-xy/state.json': utf8.encode('broken')}, {'open-xy/state.damaged.json': utf8.encode('broken')}])
     assert.deepEqual((await send(files, numbers)).read('open-xy/state.json'), files['open-xy/state.json']);
 });
@@ -442,6 +442,33 @@ test('a settings.json lost while being replaced is read back from its copy', asy
   await second.close();
   const now = Core.parseSettings(fake.state.read('open-xy/settings.json'));
   assert.deepEqual([now.enabled, now.options], [['gem', 'mine'], {keep: 1}]);
+});
+
+test('a copy left by an interrupted send restores a missing or cut-off file, never over a damaged state set aside', async () => {
+  const files = {'os.ldr': Uint8Array.from({length: 64}, (_, i) => i)};
+  const send = async (device, numbers = {gem: {engine: 40, page: 90}}) => {
+    const fake = fakeDevice({files: {...files, ...device}}), open = new Device(fake.device);
+    await open.open();
+    await Core.transferBuild(open, {files, loadableIds: ['gem'], packagedIds: ['gem'], hasLoader: true, numbers});
+    await open.close();
+    return path => fake.state.read(path);
+  };
+  const settings = utf8.encode('{"schema":"open-xy.settings","schema_version":1,"modules":{"mine":{"enabled":true}},"options":{"keep":1}}');
+  const state = utf8.encode('{"schema":"open-xy.state","schema_version":1,"numbers":{"mine":{"engine":40,"page":72}},"skipped":{}}');
+  for (const cut of [{}, {'open-xy/settings.json': settings.slice(0, 40), 'open-xy/state.json': state.slice(0, 40)}]) {
+    for (const numbers of [{gem: {engine: 40, page: 90}}, {}]) {  // with and without a number to add
+      const read = await send({...cut, 'open-xy/settings.previous.json': settings, 'open-xy/state.previous.json': state}, numbers);
+      const now = Core.parseSettings(read('open-xy/settings.json'));
+      assert.deepEqual([now.enabled, now.options], [['gem', 'mine'], {keep: 1}]);
+      assert.deepEqual(Core.parseState(read('open-xy/state.json')).numbers, {mine: {engine: 40, page: 72}});
+      assert.equal(read('open-xy/settings.previous.json'), undefined);
+      assert.equal(read('open-xy/state.previous.json'), undefined);
+    }
+  }
+  const damaged = utf8.encode('{"numbers":{"other":{"engine":40,');
+  const read = await send({'open-xy/state.damaged.json': damaged, 'open-xy/state.previous.json': state});
+  assert.equal(read('open-xy/state.json'), undefined);
+  assert.deepEqual(read('open-xy/state.damaged.json'), damaged);
 });
 
 test('loadableBudget loads synths A to Z until the next would cross either heap budget, as the device does', () => {

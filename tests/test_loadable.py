@@ -2140,6 +2140,7 @@ class RuntimeStartTests(unittest.TestCase):
             heads = ('u32 crashCheck(const CrashRecord& r) {', 'void crashHandler(u32 exception, u32 arg) {',
                      'void addSkip(contract::Start& o, const char* id, u32 crc) {',
                      'void crashPolicy(contract::Start& o, unsigned char* text, contract::Token* tokens) {',
+                     'bool readSaved(contract::Start& o, unsigned char* text, contract::Token* tokens) {',
                      'void endCrashRow() {', 'bool writeAttempts(u32 attempts) {', 'void settleStartup() {',
                      'bool startupSettles() {',
                      'void recordAttempt(u32 prior, contract::Start& start, contract::Planned* planned, u32 count) {')
@@ -2166,6 +2167,11 @@ class RuntimeStartTests(unittest.TestCase):
             'extension running: mod=a',
             'one off: mods=1',
             'not agreed yet: mods=0',
+            'saved 0: restored=0 held=0 missing=0',
+            'saved 1: restored=1 held=1 missing=0',
+            'saved 2: restored=0 held=0 missing=1',  # held off until a manager repairs it
+            'saved 3: restored=0 held=0 missing=1',  # the copy itself cut short
+            'saved 4: restored=0 held=0 missing=1',
             'row: 0 row=1 1 row=0 0 row=1 11',
             'row: 0 row=1 1 row=1 0 row=2 00',
         ])

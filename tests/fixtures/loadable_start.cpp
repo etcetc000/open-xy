@@ -17,7 +17,8 @@ std::map<std::string, std::string> files;
 std::string made;
 bool disk_full;
 const char kLogs[] = "logs", kStarting[] = "logs/starting.json", kStartingGui[] = "logs/starting-gui.json",
-           kCrash[] = "crash.json";
+           kCrash[] = "crash.json", kState[] = "state.json", kStatePrevious[] = "state.previous.json",
+           kStateDamaged[] = "state.damaged.json";
 u32 readWhole(const char* path, unsigned char* to, u32 room) {
     if (!files.count(path)) return ~0u;
     const std::string& f = files[path];
@@ -30,6 +31,7 @@ bool writeWhole(const char* path, const void* from, u32 bytes) {
     return true;
 }
 bool fileUnlink(const char* path) { return files.erase(path) == 1; }
+bool fileExists(const char* path) { return files.count(path) == 1; }
 bool makeFolder(const char* path) { made = path; return true; }
 void* heapTake(u32 bytes) { return std::calloc(1, bytes); }
 void heapGive(void* p) { std::free(p); }
@@ -162,6 +164,21 @@ int main() {
     settled = false;
     crash(0x8c000000);
     std::printf("not agreed yet: mods=%u\n", crash_slot.mods);
+
+    // The saved numbers: the file, else the copy an interrupted replacement left, unless a damaged file is set aside.
+    const std::string saved = "{\"schema\":\"open-xy.state\",\"schema_version\":1,\"numbers\":{\"mine\":{\"engine\":40,\"page\":72}}}";
+    for (const int c : {0, 1, 2, 3, 4}) {
+        files.clear();
+        if (c == 0) files[kState] = "{\"schema\":\"open-xy.state\",\"schema_version\":1,\"numbers\":{}}";
+        if (c == 2) files[kStateDamaged] = "torn";
+        if (c != 4) files[kStatePrevious] = c == 3 ? saved.substr(0, 60) : saved;
+        static contract::Start o;
+        static unsigned char text[contract::kJsonBytes + 4];
+        static contract::Token tokens[contract::kTokens];
+        std::memset(&o, 0, sizeof o);
+        const bool restored = readSaved(o, text, tokens);
+        std::printf("saved %d: restored=%d held=%u missing=%d\n", c, restored, o.heldCount, o.state == contract::Missing);
+    }
 
     // Two crashes no mod is blamed for, with a finished start between them and without.
     for (const bool between : {true, false}) {
