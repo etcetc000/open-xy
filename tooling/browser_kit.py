@@ -72,8 +72,11 @@ def sdk_extension(e):
 def extension_origins(extensions_, personal):
     """Each extension's origin, as for machines: official (Open-XY's own, catalog.
     OFFICIAL_EXTENSIONS, or the SDK's own), catalog (a community release) or personal (any
-    other folder)."""
+    other folder). A published kit holds none for developers alone (extensions.development_capabilities)."""
     from .catalog import load_extensions
+    development = sorted({c for e in extensions_ for c in e.capabilities} & set(extensions.development_capabilities()))
+    require(personal or not development, 'A published kit holds no developer capability; build with sdk.py build: ' +
+            ', '.join(development))
     own = {e.id for e in extensions_ if sdk_extension(e)}
     sources = catalog_sources([e for e in extensions_ if e.id not in own], personal, load_extensions())
     return {e.id: 'official' if e.id in own else 'personal' if e.id not in sources

@@ -1,0 +1,11 @@
+{
+  "id": "dev",
+  "name": "Developer tools",
+  "description": "For developers: a computer reads the screen and the OS's state, presses keys and selects patterns over USB MIDI",
+  "note": "Not in published kits: build it with sdk.py build.",
+  "claims": [],
+  "actions": [],
+  "capabilities": [
+    "dev_tools"
+  ]
+}

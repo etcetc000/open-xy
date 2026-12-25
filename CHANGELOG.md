@@ -2,6 +2,15 @@
 
 ## 2.0 beta
 
+- Fix heavy chords that could leave the audio processor stuck with notes held, in stock too, by finishing what
+  stock's [voice limiter](docs/abi-1.2.1.md#voice-limiter) starts and always giving the rest of the processor a turn.
+
+- Start faster with sound packs installed: the OS no longer lists every sample of
+  every pack to find [the packs and their presets](docs/abi-1.2.1.md#presets).
+
+- Count only real glitches in `sdk.py profile late`. At a high load the counter also reported a repeated and a dropped
+  block when the audio task woke a few hundredths of a block late.
+
 - Fix a loud click, or noise for as long as it stayed selected, when stock's `lofi` was chosen on a send after some
   effects (`lint`, `lustre`): stock builds an effect over the old one's memory, and `lofi` played what was left there.
 
@@ -11,6 +20,8 @@
   kit pitch access per machine. Use glyphs on kit and player screens.
 - Request a [device seed](docs/api.md#device-seed) for local variation.
   Extensions can select an owned claim for note edits.
+- Build with [`extensions/dev`](docs/dev-tools.md) to read the screen and state, press keys and
+  select patterns from a computer.
 - Build OS 1.2.1 with opt-in [full memory](docs/abi-1.2.1.md#full-memory): the module and one
   heap share about 220 MiB per processor.
 - Load synths from [`.xymod` files](docs/loadable.md)

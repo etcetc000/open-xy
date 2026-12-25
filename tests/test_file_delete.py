@@ -25,7 +25,12 @@ class CardDelete(unittest.TestCase):
         for path in (ROOT / 'sdk').rglob('*'):
             if path.suffix in ('.cpp', '.hpp', '.s', '.in', '.inc') and path.name != 'FileDelete.hpp':
                 with self.subTest(path=path.name):
-                    self.assertNotIn('8c040c24', path.read_text(encoding='utf-8', errors='replace'))
+                    text = path.read_text(encoding='utf-8', errors='replace')
+                    if path.name == 'Presets.cpp':  # asks whether a preset folder has its patch.json, and only that
+                        use = 'const bool found = stock<u32(const char*)>(OPXY_STOCK(8c040c24))(text) != 0;'
+                        self.assertEqual(text.count(use), 1)
+                        text = text.replace(use, '')
+                    self.assertNotIn('8c040c24', text)
 
     def test_the_delete_calls_unlink_and_reports_a_failure(self):
         from test_sample_services import HOST_CXX
