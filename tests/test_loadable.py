@@ -2175,11 +2175,14 @@ class RuntimeStartTests(unittest.TestCase):
             'extension running: mod=a',
             'one off: mods=1',
             'not agreed yet: mods=0',
-            'saved 0: restored=0 held=0 missing=0',
-            'saved 1: restored=1 held=1 missing=0',
-            'saved 2: restored=0 held=0 missing=1',  # held off until a manager repairs it
-            'saved 3: restored=0 held=0 missing=1',  # the copy itself cut short
-            'saved 4: restored=0 held=0 missing=1',
+            'saved 0: restored=0 held=0 missing=0 invalid=0',
+            'saved 1: restored=1 held=1 missing=0 invalid=0',
+            'saved 2: restored=0 held=0 missing=1 invalid=0',  # held off until a manager repairs it
+            'saved 3: restored=0 held=0 missing=1 invalid=0',  # the copy itself cut short
+            'saved 4: restored=0 held=0 missing=1 invalid=0',
+            'saved 5: restored=1 held=1 missing=0 invalid=0',  # state.json cut short
+            'saved 6: restored=0 held=0 missing=0 invalid=1',
+            'saved 7: restored=0 held=1 missing=0 invalid=0',  # a newer Open-XY's copy is read, not written
             'row: 0 row=1 1 row=0 0 row=1 11',
             'row: 0 row=1 1 row=1 0 row=2 00',
         ])

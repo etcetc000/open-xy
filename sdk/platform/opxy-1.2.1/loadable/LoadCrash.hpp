@@ -254,8 +254,9 @@ void endCrashRow()
     }
     heapGive(text);
 }
-/// Read the saved numbers and skips: state.json, or, when it is missing with no damaged one set
-/// aside, the copy a manager keeps while it replaces the file (an interrupted copy, then a start).
+/// Read the saved numbers and skips: state.json, or, when it is missing or cut short with no
+/// damaged one set aside, the copy a manager keeps while it replaces the file (an interrupted copy,
+/// then a start).
 /// @param o Receives them.
 /// @param text Room for the file, contract::kJsonBytes.
 /// @param tokens Room for its tokens.
@@ -263,14 +264,16 @@ void endCrashRow()
 bool readSaved(contract::Start& o, unsigned char* text, contract::Token* tokens)
 {
     contract::readState(o, text, readWhole(kState, text, contract::kJsonBytes), tokens);
-    if (o.state != contract::Missing || fileExists(kStateDamaged)) {
+    if ((o.state != contract::Missing && o.state != contract::Invalid) ||
+        fileExists(kStateDamaged)) {
         return false;
     }
     contract::readState(o, text, readWhole(kStatePrevious, text, contract::kJsonBytes), tokens);
-    if (o.state == contract::Ok) {
-        return true;
+    if (o.state == contract::Ok || o.state == contract::TooNew) {
+        return o.state == contract::Ok; // a newer Open-XY's is only read, as its state.json is
     }
-    contract::readState(o, text, ~0u, tokens); // no usable copy: as without one
+    // No usable copy: as without one.
+    contract::readState(o, text, readWhole(kState, text, contract::kJsonBytes), tokens);
     return false;
 }
 /// The audio role keeps a skip the GUI role reports (decide): state.json read again and rewritten.
