@@ -829,7 +829,9 @@ class OutsideMachines(unittest.TestCase):
                          ['content/samples/probesample/loop-2.wav', 'content/samples/probesample/pad.wav'])
         self.assertEqual(json.loads(outputs['content/presets/probesample/default.json'])['regions'], [self.region()])
         # Loaded from its file, which carries its presets and samples, it installs nothing.
-        self.assertEqual(native.prepare_assets(catalog, config(), [replace(m, loadable=1)]), {'content/op1_factory.json': catalog})
+        self.assertEqual(native.prepare_assets(catalog, config(), [replace(m, loadable=1)]),
+                         {'content/op1_factory.json': catalog,
+                          'content/display/openxy_overlay.svg': (machines.ROOT / native.OVERLAY_ARTWORK).read_bytes()})
         content = native.machine_content(m)
         self.assertEqual({p: body for p, body in content.items() if p.startswith('samples/')},
                          {'samples/probesample/loop-2.wav': self.wav(50, 2), 'samples/probesample/pad.wav': self.wav()})

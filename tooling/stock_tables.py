@@ -65,6 +65,9 @@ ENGINE_RECORDS, ENGINE_COUNT = ENGINES.address, ENGINES.count
 SCREEN_SLOTS, SCREEN_COUNT = SCREENS.address, SCREENS.count
 EFFECT_RECORDS, EFFECT_COUNT = EFFECTS.address, EFFECTS.count
 TABLES_START = min(t.address for t in TABLES)
+# The third send's list holds stock's send effects and the collection's, at most this many
+# (third_send.hpp kThirdSendLimit).
+THIRD_SEND_LIMIT = 32
 RESERVATION_END = 0x8d4d0380
 # Stock "none" values: the resolver/preset/GUI sentinels and the dispatcher's
 # no-screen value. Their record and slot are never registered.

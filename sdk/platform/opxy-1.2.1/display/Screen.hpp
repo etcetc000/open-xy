@@ -534,7 +534,7 @@ template <class Object> void destroy(Object* o) {
     clear(o);
 }
 
-/// Stock method table: destructors, a stock entry, frame, init, a stock entry.
+/// Stock screen vtable layout for a custom `Renderer`.
 template <class Renderer> struct VTable {
     /// Stock object prefix used by the adapter. Field order is part of the ABI.
     typedef typename Renderer::Object Object;

@@ -16,7 +16,8 @@ DOMAINS = {
         'benchmark_effect.cpp.in', 'BenchmarkMix.hpp', 'benchmark_sample.cpp.in',
     ),
     'display': (
-        'ExtendedDrawing.hpp', 'ExtendedRetained.hpp', 'GlyphAtlas.hpp', 'PathGeometry.hpp',
+        'ExtendedDrawing.hpp', 'ExtendedRetained.hpp', 'GlyphAtlas.hpp', 'Overlay.cpp', 'Overlay.hpp',
+        'overlay.svg', 'PathGeometry.hpp',
         'RetainedDrawing.hpp', 'RgbaPalette.hpp', 'Screen.hpp', 'screen.svg', 'ScreenDrawing.hpp',
         'ScreenHeader.hpp', 'screen_hooks.s', 'screen_order.cpp.in', 'ScreenOrder.hpp', 'ScreenPlayer.hpp',
         'ScreenPlayerDrawing.hpp',
@@ -37,7 +38,8 @@ DOMAINS = {
         'live_input_hooks.s', 'LiveInputMenu.cpp', 'LiveInputStock.cpp', 'LiveInputTransport.hpp',
         'MasterFilter.hpp', 'master_filter_hooks.s', 'MasterFilterPanel.cpp', 'MasterFilterState.cpp',
         'MasterFilterStock.cpp', 'MasterProcessor.hpp', 'MasterProcessorPanel.hpp',
-        'SampleStudioAudio.cpp', 'sample_studio_hooks.s', 'SampleStudioHost.cpp', 'UsbHost.cpp',
+        'SampleStudioAudio.cpp', 'sample_studio_hooks.s', 'SampleStudioHost.cpp',
+        'ThirdSend.cpp', 'ThirdSend.hpp', 'ThirdSendMarks.cpp', 'third_send_hooks.s', 'third_send_table.cpp.in', 'UsbHost.cpp',
     ),
     'loadable': (
         'loadable.cpp.in', 'loaded_voice.cpp.in', 'LoadActivate.hpp', 'LoadBytes.hpp', 'LoadCatalog.hpp',

@@ -1,6 +1,8 @@
 #include <LiveInputMenu.cpp>
 #include <LiveInputStock.cpp>
 #include <AuxMenu.cpp>
+// The third send (ThirdSend.hpp): absent here, as in a build without it.
+const opxy::platform::ThirdSendHooks* sdk_third_send = nullptr;
 #include <cstring>
 
 #define CHECK(value) do { if (!(value)) return __LINE__; } while (false)

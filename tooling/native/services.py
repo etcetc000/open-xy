@@ -80,6 +80,7 @@ def service_users(machines):
             (['motion'] if any(e.motion for e in inputs) else []) +
             (['inputMonitor'] if any('monitor_input' in e.actions for e in inputs) else []) +
             (['live_input'] if any(e.live_input for e in inputs) else []) +
+            (['thirdSend'] if any(e.third_send for e in inputs) else []) +
             ['synthShift' for m in machines if m.kind == 'synth' and synth_shift(m.definition)] +
             ['playedPad' for m in machines if m.kind == 'drum' and played_pad(m)] +
             ['trackStage' for m in machines if track_stage.track_stage(m) is not None] +
@@ -272,6 +273,9 @@ def service_fallbacks(services, shared=False):
         fallbacks.setdefault('samples', {})['sdk_sample_machine'] = 'kit_absent'
     if 'drumline' in services:
         fallbacks['drumline'] = {'sdk_drumline_service': 'kit_absent'}
+    if 'third_send' in services:
+        # startup.cpp starts the third send; without it sdk_third_send stays null.
+        fallbacks['third_send'] = {'sdk_third_send_startup': 'kit_absent'}
     if 'mixer' in services:
         fallbacks['drum_sends'] = dict.fromkeys(MIXER_SENDS, 'kit_absent')
         fallbacks['sample_studio'] = dict.fromkeys(MIXER_STUDIO, 'kit_absent')

@@ -410,7 +410,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'input_monitor_stock', 'input_monitor_absent', 'live_input_stock', 'live_input_menu', 'live_input_hooks',
              'input_monitor_audio', 'input_monitor_hooks', 'input_monitor_ui', 'aux_menu', 'aux_menu_hooks',
              'track_control_hooks', 'track_control_project',
-             'synth_pages', 'aux_tracks', 'aux_hooks', 'presets', 'folder_hooks',
+             'synth_pages', 'aux_tracks', 'aux_hooks', 'presets', 'folder_hooks', 'overlay', 'overlay_clients',
              'master_filter_state', 'master_filter_stock', 'master_filter_hooks', 'master_filter_panel',
              'players', 'player_hooks', 'player_machines', 'keyboard_octaves', 'sample_overview', 'sample_overview_stock',
              'drum_machines', 'drum_values_stock', 'drum_synthesis_stock', 'drum_trigger', 'drum_hooks',
@@ -420,7 +420,8 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'device_identity_hooks', 'sample_studio_host', 'sample_studio_hooks', 'sample_studio_audio', 'master_bus',
              'track_instrument', 'track_instrument_hooks', 'player_lifecycle', 'player_lifecycle_hooks', 'player_buttons', 'player_project', 'player_loops', 'player_global',
              'player_source_hooks', 'tone_pitch', 'tone_pitch_hooks', 'tone_voices', 'tone_voices_hooks',
-             rom_float.UNIT, 'loadable', 'l2_loader', 'l2_loader_hooks', *full_memory.UNITS)
+             rom_float.UNIT, 'loadable', 'l2_loader', 'l2_loader_hooks', *full_memory.UNITS,
+             'third_send', 'third_send_marks', 'third_send_hooks', 'third_send_table')
 # SDK units that exist only for a profile service, linked when a machine needs it.
 UNIT_SERVICES = dict.fromkeys(('sample_machines', 'sample_hooks', 'sample_callbacks', 'sample_cache',
                                'sample_cache_stock', 'sample_cache_hooks', 'sample_progress',
@@ -571,6 +572,10 @@ UNIT_SERVICES[LATE_BLOCKS] = LATE_BLOCKS
 UNIT_SERVICES.update(dict.fromkeys(('aux_brain', 'aux_brain_hooks'), 'site_switch'))
 # The dev_tools capability (docs/dev-tools.md): a developer's requests over USB MIDI. No other build links it.
 UNIT_SERVICES['dev_tools'] = 'dev_tools'
+# The third send (docs/extensions.md#third-send): Aux 5's send, its effect host and pages, linked only
+# with an extension declaring third_send. Its startup fills in sdk_third_send, through which the aux
+# controller's shared handlers (AuxTracks.cpp, AuxMenu.cpp) and the send pages reach it.
+UNIT_SERVICES.update(dict.fromkeys(('third_send', 'third_send_marks', 'third_send_hooks', 'third_send_table'), 'third_send'))
 # The device identity (SDK 1.30, DeviceIdentity.cpp): the GUI's read and send, the audio
 # processor's receive, and opxy_device_identity, linked only with a machine declaring it or in a loader base, for the
 # machines loaded from files.
@@ -645,6 +650,14 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
                 extra = stage.paths(next(item for item in stage.items if item.name == chosen))
             return ('cxx', str(extensions.generate_extension(folder, extension)), includes() + [str(extension.root), *extra],
                     () if input_features else ('-DOPXY_PLAIN_EXTENSIONS',))
+        if step == 'overlay_clients':
+            from .. import overlay_clients
+            linked = sdk_plan(services, [h for h in UNIT_HEADERS.values() if includes_header(machines, h)],
+                              linked_extensions(machines), master_shared(machines))
+            return cxx(overlay_clients.generate(folder, {unit for _n, _m, unit in linked}))
+        if step == 'third_send_table':
+            from ..adapters import generate_third_send_table
+            return cxx(generate_third_send_table(folder, [m for m in machines if m.kind == 'effect']))
         if step == 'extension_runtime':
             return extension_cxx('sdk/platform/common/extension/ExtensionRuntime.cpp')
         if step == 'extension_stock':
@@ -673,7 +686,8 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
                                         locks='drum_locks' in services, drumline='drumline' in services,
                                         extensions='extensions' in services,
                                         monitor=input_features and 'input_monitor' in services, aux_menu=overlay,
-                                        checkpoint='checkpoint' in services, loadable='loadable' in services))
+                                        checkpoint='checkpoint' in services, loadable='loadable' in services,
+                                        third_send='third_send' in services))
         if step == 'loadable':
             return cxx(loader_source.generate(folder))
         if step == 'output_slack' and LATE_BLOCKS in services:

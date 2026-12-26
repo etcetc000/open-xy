@@ -241,4 +241,14 @@ inline void set_text(void* node, const char* text) { stock<void(void*, const cha
 /// @param id Identifier used to resolve the registered entry.
 /// @return Pointer into the storage used for stock.
 inline void* find_node(void* page, const char* id) { return stock<void*(void*, const char*, u32)>(OPXY_STOCK(8d520308))(page, id, 1); }
+/// @brief Set a display node's Q10 affine matrix.
+/// @param node Target display node pointer.
+/// @param matrix Six-word Q10 matrix `(a, b, c, d, tx, ty)`.
+inline void set_matrix(void* node, const i32* matrix) { stock<void(void*, const i32*)>(OPXY_STOCK(8d5f06a6))(node, matrix); }
+/// @brief Show or hide a display node and its children (`+0x5c` visibility byte).
+/// @param node Target display node pointer.
+/// @param shown True to show, false to hide.
+inline void set_shown(void* node, bool shown) {
+    if (node) static_cast<volatile unsigned char*>(node)[0x5c] = shown;
+}
 }}

@@ -123,6 +123,9 @@ int sdk_register_screen(const opxy::platform::Record*, const opxy::platform::Scr
 /// @brief Check that artwork and page bindings are installed.
 /// @return Whether the selected entry can be dispatched.
 int sdk_screen_ready(const opxy::platform::Record*, const opxy::platform::Screen*) __asm__("sdk_screen_ready");
+/// @brief Return the reserved last page slot for the SDK overlay.
+/// @return Page index reserved for the SDK overlay.
+opxy::u32 sdk_overlay_page() __asm__("sdk_overlay_page");
 /// @brief Check that registration completed before dispatching a voice.
 /// @return Whether the selected entry can be dispatched.
 int sdk_engine_ready(const opxy::platform::Record*, const opxy::platform::Screen*) __asm__("sdk_engine_ready");
