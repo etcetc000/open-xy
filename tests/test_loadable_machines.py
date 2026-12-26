@@ -493,7 +493,11 @@ inline bool load(State& s, const opxy::u8* in, opxy::u32 size) {
         self.assertNotIn('sdk_player_state_track', files['probesmall'][2])
         self.assertEqual(eligible.room_block_bytes(1024), 0)
         self.assertEqual(eligible.room_block_bytes(3000), 10 * 3000 + 8 * (44 + 3000) + 3000 + 9 * 956)
-        self.assertGreaterEqual(files['probebig'][0]['memory']['gui']['working'], eligible.room_block_bytes(3000))
+        from tooling.loadable.budgets import counted_bytes, counted_gui_bytes
+        gui = files['probebig'][0]['memory']['gui']
+        self.assertEqual((gui['working'], gui['page']), (eligible.room_block_bytes(3000), 0))
+        self.assertEqual(counted_gui_bytes(files['probebig'][1]) - counted_bytes(files['probebig'][1]),
+                         eligible.room_block_bytes(3000))
         # A base serves the most of each a player may declare; past them a loader refuses the manifest by the field, as
         # the browser builder does.
         from tooling import definitions
