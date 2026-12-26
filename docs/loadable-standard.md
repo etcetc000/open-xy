@@ -76,7 +76,9 @@ assigns enabled IDs in bytewise order from the base's pools.
 For each pool it starts at the ID's FNV-1a hash modulo pool size and walks to
 the next free number, skipping reservations, built-in IDs' numbers and held
 numbers. The machines with [fixed numbers](rules.md#identity) get those, whatever
-the file says, and no other mod does, whether or not they are installed. A number
+the file says, and no other mod does, whether or not they are installed, except
+when its pool has no free number left: then a mod keeps the one it holds, and the
+machine whose number it is gets a free one. A number
 the site [reserves](catalog.md#reserved-machine-numbers) is never given, but a mod
 that holds one keeps it. A manager can seed unused numbers from its build layout and preserves
 numbers the device already holds. It seeds a machine on a stock page, which has no

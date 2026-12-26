@@ -15,8 +15,9 @@ const spotlightScreens = createScreens({snapshots, fetchPreview});
 const screens = createScreens({snapshots, fetchPreview});
 // The spotlight's and the cards' screens open that machine's player, in a dialog.
 const preview = createPreviewDialog({snapshots, fetchPreview});
-// Keep existing shared preview links working after the installer moves.
-if (location.hash.startsWith('#preview/')) location.replace('./install.html' + location.search + location.hash);
+// Keep existing shared preview links working after the installer moves, and lead XY Forever's way back (its
+// app/from.ts sends open-xy.com/#connect) to Connect.
+if (location.hash.startsWith('#preview/') || location.hash === '#connect') location.replace('./install.html' + location.search + location.hash);
 try {
   const machines = (await loadShowcase(import.meta.env.BASE_URL)).filter(m => m.artwork);
   if (!machines.length) throw new Error('No machine screens');

@@ -1397,8 +1397,8 @@ test('machine presets save, replace, delete and choose named selections by ID', 
   assert.equal(readPresets(Array.from({length:60}, (_, i) => ({name:'p' + i, machines:['moth']}))).length, 50);
   // Choosing one selects the machines this kit has, in collection order, and names the rest.
   const kit = {machines:[{id:'fm2op'}, {id:'karplus'}, {id:'moth'}]};
-  assert.deepEqual(applyPreset(kit, {name:'n', machines:['moth', 'gone', 'fm2op']}), {selected:['fm2op', 'moth'], missing:['gone']});
-  assert.deepEqual(applyPreset(kit, {name:'n', machines:['gone']}), {selected:[], missing:['gone']});
+  assert.deepEqual(applyPreset(kit, {name:'n', machines:['moth', 'gone', 'fm2op']}), {selected:['fm2op', 'moth'], extensions:[], missing:['gone']});
+  assert.deepEqual(applyPreset(kit, {name:'n', machines:['gone']}), {selected:[], extensions:[], missing:['gone']});
 });
 test('malformed loader records and unsafe ZIP paths are rejected', () => {
   for(const bytes of [new Uint8Array(),new Uint8Array(16),elf()]) assert.throws(()=>readLdr(bytes));
@@ -1470,8 +1470,11 @@ test('packaged extensions are listed apart from the machines and chosen with the
   assert.deepEqual(loadableExtensions(kit).map(e => [e.id, e.name]), [['tune', 'Auto Tune'], ['capture', 'Retrospective capture']]);
   assert.deepEqual([loadableExtensions(null), loadableExtensions({machines:[]})], [[], []]);
   assert.deepEqual(partitionSelection(kit, ['fx', 'capture', 'gem']), {builtIn:['fx'], loadable:['capture', 'gem']});
-  // A preset holds machines: an extension in one saved earlier is neither chosen nor missed.
-  assert.deepEqual(applyPreset(kit, {name:'n', machines:['gem', 'capture', 'gone']}), {selected:['gem'], missing:['gone']});
+  // A preset saved while an extension was a machine chooses its file, and matches the selection with it chosen.
+  assert.deepEqual(applyPreset(kit, {name:'n', machines:['gem', 'capture', 'gone']}), {selected:['gem'], extensions:['capture'], missing:['gone']});
+  const old = {name:'n', machines:['gem', 'capture']};
+  assert.ok(presetMatches(old, ['gem'], ['capture']) && presetMatches({name:'m', machines:['gem']}, ['gem'], ['capture']));
+  assert.ok(!presetMatches(old, ['gem']) && !presetMatches(old, ['gem'], ['tune']));
   // Saved while capture was linked into the OS, a selection and a layout choose its file.
   const saved = {format:'opxy-selection/1', profile:'test', selected:['fx', 'tune'], extensions:['cpu', 'capture']};
   assert.deepEqual(readSelection(kit, saved), {selected:['fx', 'capture', 'tune'], extensions:['cpu']});

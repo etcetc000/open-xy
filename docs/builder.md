@@ -164,7 +164,8 @@ directing you to format.
    the selection: the count under the filters says how many selected machines
    it hides. **Presets**, beside the selection count, saves the selected
    machines under a name and chooses them again in one step, replacing the
-   selected machines and leaving the extensions. **Update** on a preset replaces its machines with the current
+   selected machines and leaving the extensions; one saved while an extension was a machine chooses that
+   extension's file too. **Update** on a preset replaces its machines with the current
    selection, as saving its name again does. Presets are kept in this browser
    only and name machines by ID: a machine the collection no longer offers is
    left out and named.

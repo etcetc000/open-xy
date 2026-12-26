@@ -118,7 +118,7 @@ export function deviceChoices(kit, {openXy, mods, problems, numbers}) {
   return {
     on: state !== 'ok' || !mods.files.length && !on.size ? null : [...packages.keys()].filter(id => on.has(id)),
     found: [...(openXy || counts ? [[openXy && 'Open-XY', counts].filter(Boolean).join(' · ')] : []),
-      ...(added.length ? ['Added by you: ' + added.join(', ')] : [])],
+      ...(added.length ? ['Not offered here: ' + added.join(', ')] : [])],
     notes: [
       ...(state === 'damaged' ? ['Its settings are damaged, so none of its machines are on. Choose them again.'] : []),
       ...(state === 'newer' ? ['Its settings are from a newer Open-XY. Reload this page.'] : []),

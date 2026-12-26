@@ -201,7 +201,7 @@ test('mods this site doesn’t have are named, not chosen', () => {
   const mods = {files: [mod('karplus'), mod('mine', {name: 'My synth'}), mod('cape', {kind: 'extension'})], settings: settings('ok', 'karplus', 'mine', 'cape')};
   const {on, found, notes} = deviceChoices(KIT, {openXy: {}, mods, problems: new Map(), numbers: {numbers: {}, how: 'read'}});
   assert.deepEqual(on, ['karplus', 'cape']); assert.deepEqual(notes, []);
-  assert.deepEqual(found, ['Open-XY · 2 machines, 1 extension', 'Added by you: My synth']);
+  assert.deepEqual(found, ['Open-XY · 2 machines, 1 extension', 'Not offered here: My synth']);
   const newer = {files: [mod('karplus')], settings: settings('newer')};
   assert.equal(deviceChoices(KIT, {openXy: null, mods: newer, problems: new Map(), numbers: {numbers: {}, how: 'missing'}}).on, null);
 });
@@ -284,4 +284,13 @@ test('OS 1.2.1 from its .tfw: unpacked on the way to a start, then the page goes
   f.os = new Uint8Array(100);
   f.serial.dispatchEvent(new Event('connect')); await f.later();
   assert.equal(f.state(), 'connected');
+});
+
+test('XY Forever’s way back to open-xy.com/#connect opens Connect in the installer', () => {
+  const line = readFileSync(new URL('../builder/landing.mjs', import.meta.url), 'utf8').split('\n').find(text => text.includes('location.replace('));
+  for (const [hash, to] of [['#connect', './install.html#connect'], ['#preview/moth', './install.html#preview/moth'], ['', null], ['#connected', null]]) {
+    let went = null;
+    new Function('location', line)({hash, search: '', replace: url => { went = url; }});
+    assert.equal(went, to, hash);
+  }
 });
