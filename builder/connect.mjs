@@ -599,15 +599,15 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
   const words = error => sentence(client.isXyfError(error) ? client.fileReason(error) : error.message || String(error));
 
   // From a click the browser's list opens when no OP–XY that this site was allowed before answers.
-  function connect(clicked) {
+  async function connect(clicked) {
+    // A click takes over from a look that is still under way.
+    // After Disconnect only a click connects (parked): no port event, poll or step does.
+    if (busy && !clicked || !builder.kit() || parked && !clicked) return;
     const run = connecting(clicked);
     inflight = run;
     return run;
   }
   async function connecting(clicked) {
-    // A click takes over from a look that is still under way.
-    // After Disconnect only a click connects (parked): no port event, poll or step does.
-    if (busy && !clicked || !builder.kit() || parked && !clicked) return;
     parked = false;
     busy = true;
     const mine = ++ticket;
