@@ -7,8 +7,11 @@
 namespace opxy::platform::contract {
 /// The most capabilities a manifest may need.
 inline constexpr u32 kMaxNeeds = 32;
-/// The most a loaded player's save may write, and its extra state (definitions.py PROJECT_STATE_MOST,
-/// STATE_EXTRA_MOST): what a base serves (LoadRooms.hpp). A manifest's `player` past them is refused (21).
+/// @var kPlayerRoomMost
+/// The most a loaded player's save may write (definitions.py PROJECT_STATE_MOST): what a base serves
+/// (LoadRooms.hpp). A manifest's `player` past it is refused (21).
+/// @var kPlayerExtraMost
+/// The most extra state a loaded player may keep (STATE_EXTRA_MOST), likewise.
 inline constexpr u32 kPlayerRoomMost = 4096, kPlayerExtraMost = 4096;
 /// A player's room without the field (opxy::player::project_state_bytes).
 inline constexpr u32 kPlayerRoomDefault = 1024;

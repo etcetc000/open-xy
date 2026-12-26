@@ -145,11 +145,7 @@ void freeRoom(u32 k)
 // END player rooms
 } // namespace
 
-/// The project service's question (Players.hpp): a loaded player's room.
-/// @param id The machine ID.
-/// @param length Its characters.
-/// @param make Whether to take a big room's buffers now.
-/// @return The room, or null.
+// The project service's question: a loaded player's room (documented in Players.hpp).
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 const opxy::platform::PlayerRoom* sdk_loader_player_room(const char* id, opxy::u32 length, opxy::u32 make)
 {
@@ -172,12 +168,7 @@ const opxy::platform::PlayerRoom* sdk_loader_player_room(const char* id, opxy::u
     return &w->room;
 }
 
-/// The project service's question (Players.hpp): the bytes copied beside a copy of a player's State.
-/// @param p The player.
-/// @param track The track.
-/// @param from Set to the track's bytes.
-/// @param to Set to the copy's.
-/// @return Their count, 0 for none.
+// The project service's question: the bytes copied beside a copy of a player's State (documented in Players.hpp).
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 opxy::u32 sdk_loader_player_extra(const opxy::platform::Player* p, opxy::u32 track, const opxy::u8** from,
                                   opxy::u8** to)
