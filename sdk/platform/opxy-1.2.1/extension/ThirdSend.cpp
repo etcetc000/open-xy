@@ -38,23 +38,73 @@
 #include "../synth/ShiftRow.hpp"
 
 extern "C" {
+/// @brief Audio stage for Aux 5 before stock's processor (`8d51234e`).
+/// @param a Stock audio engine pointer.
+/// @param b Track/slot argument passed to stock's processor.
+/// @param aux Interleaved stereo aux bus (64 frames).
 void sdkThirdSendStage(opxy::u32 a, opxy::u32 b,
                        const opxy::i32* aux) __asm__("sdk_third_send_stage");
+/// @brief Aux page for M1 while on send (`8c08f540`), or -1 for stock.
+/// @return Page index or -1.
 opxy::i32 sdkThirdSendPage() __asm__("sdk_third_send_page");
-opxy::u32 sdkThirdSendKey(opxy::u32, const opxy::u32*) __asm__("sdk_third_send_key");
-opxy::u32 sdkThirdSendShiftTrack(opxy::u32, opxy::u32) __asm__("sdk_third_send_shift_track");
+/// @brief Aux key dispatch before stock (`8c08fd30`).
+/// @param controller Aux controller pointer.
+/// @param event Key event array.
+/// @return Always 0 so stock continues.
+opxy::u32 sdkThirdSendKey(opxy::u32 controller,
+                          const opxy::u32* event) __asm__("sdk_third_send_key");
+/// @brief Shift + aux track key handler (`8c08f610`).
+/// @param controller Aux controller pointer.
+/// @param track Track index.
+/// @return 1 if handled, 0 otherwise.
+opxy::u32 sdkThirdSendShiftTrack(opxy::u32 controller,
+                                 opxy::u32 track) __asm__("sdk_third_send_shift_track");
+/// @brief Shift + M1 handler on aux tracks (`8c08f6ec`).
 void sdkThirdSendShiftM1() __asm__("sdk_third_send_shift_m1");
-opxy::u32 sdkThirdSendTurn(opxy::u32, opxy::u32, opxy::u32) __asm__("sdk_third_send_turn");
+/// @brief Aux encoder turn handler (`8c08fa14`).
+/// @param controller Aux controller pointer.
+/// @param encoder Encoder index.
+/// @param event Raw encoder turn event.
+/// @return 1 if handled, 0 otherwise.
+opxy::u32 sdkThirdSendTurn(opxy::u32 controller, opxy::u32 encoder,
+                           opxy::u32 event) __asm__("sdk_third_send_turn");
+/// @brief Parameter vector for the stock FX page on Aux 5 (`8d53b5ac`).
+/// @param track Zero-based track index.
+/// @return Address of the parameter vector.
 opxy::u32 sdkThirdSendVector(opxy::u32 track) __asm__("sdk_third_send_vector");
+/// @brief Chosen effect number for the stock FX page on Aux 5 (`8d53b5c0`).
+/// @param track Zero-based track index.
+/// @return Effect number.
 opxy::i32 sdkThirdSendEffect(opxy::u32 track) __asm__("sdk_third_send_effect");
+/// @brief Effect name and badge update for the stock FX page (`8d53b83e`).
+/// @param track Zero-based track index.
+/// @param page Page object address.
+/// @return Effect label string.
 const char* sdkThirdSendName(opxy::u32 track, opxy::u32 page) __asm__("sdk_third_send_name");
+/// @brief Encoder 1 press input-flag check on Aux 5 (`8c08f7d2`).
+/// @return Input flag value (inverted on send).
 opxy::u32 sdkThirdSendEnabled() __asm__("sdk_third_send_enabled");
+/// @brief Input page enabled state on Aux 5 (`8d5299a0`).
+/// @return Nonzero when enabled.
 opxy::u32 sdkThirdSendShown() __asm__("sdk_third_send_shown");
+/// @brief Whether a track plays through to the last instrument track (`8d595280`, etc.).
+/// @param track Zero-based track index.
+/// @return Nonzero for FX I, FX II, or Aux 5 on send.
 opxy::u32 sdkThirdSendPlaysThrough(opxy::u32 track) __asm__("sdk_third_send_plays_through");
+/// @brief Track key press notification (`8c091fc8`).
+/// @param track Zero-based track index.
+/// @param again Nonzero when pressing the already-selected track key.
 void sdkThirdSendTrackKey(opxy::u32 track, opxy::u32 again) __asm__("sdk_third_send_track_key");
-// The send page's turn (SynthControls.cpp), which the effect's own page shares.
-opxy::u32 sdkEffectTurn(opxy::u32, opxy::u32, opxy::u32, opxy::u32) __asm__("sdk_effect_turn");
-// The extension's controls (tooling/extensions.py writes it with the extension).
+/// @brief Send page encoder turn shared with an effect's own page (`SynthControls.cpp`).
+/// @param project Stock project pointer.
+/// @param track Zero-based track index.
+/// @param position Encoder position (0..3).
+/// @param event Raw encoder turn event.
+/// @return 1 when handled.
+opxy::u32 sdkEffectTurn(opxy::u32 project, opxy::u32 track, opxy::u32 position,
+                        opxy::u32 event) __asm__("sdk_effect_turn");
+/// @brief Linked extension's third-send controls (`tooling/extensions.py`).
+/// @return Pointer to the extension's `Controls` struct, or null.
 const opxy::third_send::Controls* sdkThirdSendControls() __asm__("sdk_third_send_controls");
 }
 
@@ -69,66 +119,60 @@ using opxy::platform::ThirdSendEffect;
 using opxy::platform::word;
 namespace browser = opxy::platform::stock_browser;
 namespace api = opxy::third_send;
+/// Effect DSP process entry point (`vtable[0x10 / 4]`).
 using Process = void (*)(void*, i32*, i32*, const i32*);
+/// Effect DSP init entry point (`vtable[0x14 / 4]`).
 using Init = void (*)(void*, u32);
+/// Effect object factory function stored in each relocated record.
 using Factory = void* (*)(void*);
-const u32 kFrames = opxy::hardware::kBlockFrames;
-const u32 kAudioTrack = opxy::platform::kThirdSendTrack;
-const u32 kChoiceWord = 7;
-const u32 kShiftWord = 36;
-const u32 kMainOut = 4;
-const u32 kSendFrom = 1932735283; // 0.9, Q31
-const u32 kProject = 0x86bd027c;  // the GUI's project
-const u32 kTag = 0x53000000;
-const u32 kTagMask = 0xffffff00;
-const u32 kNumberMask = 0xff;
-const u32 kBypass = 0x100; // in the choice word: the send is off
-const u32 kFull = 0x200;   // and every control word and the shift row are stored
-const u32 kControls = 3;
-const u32 kLevelWord = 41;
-const u32 kAuxPage = 0x0801eae4; // 0 on M1
-const u32 kKeyM1 = static_cast<u32>(opxy::hardware::Key::M1);
-const u32 kFxPage = 21;
-const u32 kBadge = 0x40;
-const u32 kVisible = 0x5c;                    // the page's badge group; a node's shown byte
-using opxy::platform::shift_row::kAudioWords; // the audio side's track parameter words
-const u32 kInput = 0x11b00d48;                // Aux 5's input buffer: 64 interleaved stereo frames
-const u32 kInputFlag = 0x84039579;            // encoder 1's input on/off, global RAM
-// Stock's scratch for the sends' effects (0x8d50e048) returns a fixed address per send, the
-// start of its 1 MiB region: slot 15's is here, slot 14's in the next word.
+const u32 kFrames = opxy::hardware::kBlockFrames;        ///< Frames per audio block.
+const u32 kAudioTrack = opxy::platform::kThirdSendTrack; ///< Aux 5 track index (12).
+const u32 kChoiceWord = 7;        ///< Track word storing the tagged effect choice.
+const u32 kShiftWord = 36;        ///< Track word storing the packed shift-row enums.
+const u32 kMainOut = 4;           ///< Stock Input bucket index for main out / send.
+const u32 kSendFrom = 1932735283; ///< 0.9 in Q31: threshold above which main out becomes send.
+const u32 kProject = 0x86bd027c;  ///< GUI project address.
+const u32 kTag = 0x53000000;      ///< Tag prefix identifying a third-send choice word.
+const u32 kTagMask = 0xffffff00;  ///< Mask for the choice word tag.
+const u32 kNumberMask = 0xff;     ///< Mask for the effect number in the choice word.
+const u32 kBypass = 0x100;        ///< Choice-word bit: third send is bypassed.
+const u32 kFull = 0x200;          ///< Choice-word bit: control words and shift row are populated.
+const u32 kControls = 3;          ///< Number of effect controls on the stock FX page.
+const u32 kLevelWord = 41;        ///< Track word for Aux 5's Level (4th knob on stock FX page).
+const u32 kAuxPage = 0x0801eae4;  ///< Stock aux page word (0 on M1).
+const u32 kKeyM1 = static_cast<u32>(opxy::hardware::Key::M1); ///< Physical key code for M1.
+const u32 kFxPage = 21;                                       ///< Stock FX page slot ID.
+const u32 kBadge = 0x40;                      ///< Offset of the fx2 badge group on the FX page.
+const u32 kVisible = 0x5c;                    ///< Offset of a display node's shown byte.
+using opxy::platform::shift_row::kAudioWords; ///< Audio-side track parameter words.
+const u32 kInput = 0x11b00d48;     ///< Aux 5's input buffer: 64 interleaved stereo frames.
+const u32 kInputFlag = 0x84039579; ///< Encoder 1's input on/off flag in global RAM.
+/// Stock scratch table for send effects (`0x8d50e048`); slot 15 is first.
 const u32 kScratch = 0x84a50b90;
+/// Borrowed stock send slot (FX II) for scratch allocation.
 const u32 kBorrowedSlot = static_cast<u32>(opxy::hardware::AuxId::FxII);
-// The list's title and the FX page's badge, as FX II's read "fx II" and "II".
-const char* const kListTitle = "fx III";
-const char* const kBadgeText = "III";
-// generic_fx2.svg's x for fx2's "II" and "FX", and the shift that keeps the three-character
-// badge centred where FX II's two sit, Q10.
-const i32 kStockLabelX = 221952;
-const i32 kStockFxX = 192973;
-const i32 kCentre = 3686;
-bool labelled;
-u32 object[120]; // 480 bytes, the stock FX slot's size
-i32 left[kFrames];
-i32 right[kFrames];
-bool inputView; // GUI: on send, M1 shows the Input page
-u32 built;      // the effect number the object holds, plus one; 0 none
-bool sending;
-unsigned char restore;
-unsigned char written; // the input flag to restore on leaving send, and the stage's last
-// Silence gate: once the bus and the effect's return have both stayed below kQuiet
-// (about -114 dBFS) for kTail blocks, the effect stops running until the bus carries
-// signal again. kTail, about 6 s, outlasts the longest echo gap: a delay holds at
-// most one second per side (stock's and Ping Pong's), and a reverb's tail shows in
-// its return, which keeps the count at zero.
-const i32 kQuiet = static_cast<i32>(1u << 12u);
-const u32 kTail = 4096;
-u32 quiet;
+const char* const kListTitle = "fx III"; ///< Title shown on the effect selector list.
+const char* const kBadgeText = "III";    ///< Badge text shown on the stock FX page.
+const i32 kStockLabelX = 221952;         ///< Stock X coordinate (Q10) for the "II" badge text.
+const i32 kStockFxX = 192973;            ///< Stock X coordinate (Q10) for the "FX" badge text.
+const i32 kCentre = 3686;                ///< Q10 X offset to keep "III" centred in the badge box.
+bool labelled;                           ///< Whether the stock FX page badge currently shows "III".
+u32 object[120];                         ///< 480-byte FX object storage matching a stock FX slot.
+i32 left[kFrames];                       ///< Left-channel scratch buffer for effect processing.
+i32 right[kFrames];                      ///< Right-channel scratch buffer for effect processing.
+bool inputView;        ///< GUI state: true when M1 shows the Input page while on send.
+u32 built;             ///< Effect number currently constructed in `object`, plus one (0 = none).
+bool sending;          ///< Audio-side flag tracking whether Aux 5 is currently on send.
+unsigned char restore; ///< Saved input flag to restore when leaving send.
+unsigned char written; ///< Last input flag value written by the audio stage.
+const i32 kQuiet = static_cast<i32>(1u << 12u); ///< Silence-gate threshold (~-114 dBFS).
+const u32 kTail = 4096; ///< Blocks below `kQuiet` before the silence gate suspends processing.
+u32 quiet;              ///< Consecutive quiet blocks observed.
 
-// The aux bus runs 2^11 above the FX buses stock's effects are written for (measured
-// on the device: 2^10.7..2^11.2 with equal sends). Linear effects don't mind, but
-// level-dependent ones (dist, lofi) saturate, so every effect gets the FX buses'
-// level and its return goes back up, saturating.
-const u32 kBusShift = 11;
+const u32 kBusShift = 11; ///< Bit shift between the aux bus and stock FX bus scale.
+/// @brief Scale an effect output sample back to the aux bus with saturation.
+/// @param sample Processed sample at FX bus scale.
+/// @return Saturated sample at aux bus scale.
 i32 toAux(i32 sample)
 {
     const i32 limit = static_cast<i32>(0x7fffffffu >> kBusShift);
@@ -141,6 +185,10 @@ i32 toAux(i32 sample)
     return static_cast<i32>(static_cast<u32>(sample) << kBusShift);
 }
 
+/// @brief Whether every sample in `samples` is within the silence-gate threshold `kQuiet`.
+/// @param samples Interleaved stereo samples.
+/// @param count Number of samples to inspect.
+/// @return True when all samples are below `kQuiet`.
 bool silent(const i32* samples, u32 count)
 {
     for (u32 i = 0; i < count; ++i) {
@@ -151,11 +199,10 @@ bool silent(const i32* samples, u32 count)
     return true;
 }
 
-// The table index of the effect a choice word names, or -1: an untagged word, an
-// ID out of the records' range, or one the table lacks. The GUI also asks whether
-// this build has the effect (ready); the audio side can't, since an effect with its
-// own display is ready only once the GUI's pages are, so it checks the effect's
-// record for a factory before running it instead.
+/// @brief Table index of the effect named by a choice word, or -1 if invalid/unavailable.
+/// @param choice Tagged choice word.
+/// @param gui When true, require the effect to report `available()`.
+/// @return Index into `sdk_third_send_effects`, or -1.
 i32 find(u32 choice, bool gui = true)
 {
     const u32 value = choice & ~(kBypass | kFull);
@@ -171,42 +218,63 @@ i32 find(u32 choice, bool gui = true)
     }
     return -1;
 }
+/// @brief Whether `choice` selects a known effect.
+/// @param choice Tagged choice word.
+/// @param gui When true, require the effect to report `available()`.
+/// @return True when `find(choice, gui) >= 0`.
 bool chosen(u32 choice, bool gui = true)
 {
     return find(choice, gui) >= 0;
 }
-// A choice the SDK stored: its effect may still be missing from this build, which keeps it.
+/// @brief Whether `choice` carries the third-send tag.
+/// @param choice Track choice word.
+/// @return True when tagged.
 bool tagged(u32 choice)
 {
     return (choice & kTagMask & ~(kBypass | kFull)) == kTag;
 }
+/// @brief Whether `choice` is tagged for an effect missing from this build.
+/// @param choice Track choice word.
+/// @return True when tagged and unavailable.
 bool missing(u32 choice)
 {
     return tagged(choice) && !chosen(choice);
 }
+/// @brief Whether `choice` is tagged and bypassed.
+/// @param choice Track choice word.
+/// @return True when bypassed.
 bool bypassed(u32 choice)
 {
     return tagged(choice) && (choice & kBypass);
 }
-// What runs: the chosen effect, or the first (stock delay, always present).
+/// @brief Effect entry for `choice`, falling back to the first effect (stock delay).
+/// @param choice Track choice word.
+/// @param gui When true, require the effect to report `available()`.
+/// @return Reference to the selected `ThirdSendEffect`.
 const ThirdSendEffect& effectOf(u32 choice, bool gui = true)
 {
     const i32 index = find(choice, gui);
     return sdk_third_send_effects[index < 0 ? 0 : index];
 }
 
+/// @brief Read a stored parameter word for Aux 5 from the GUI project.
+/// @param index Parameter word index.
+/// @return Stored 32-bit parameter word.
 u32 stored(u32 index)
 {
     return stock<u32(u32, u32, u32)>(0x8d5ac910)(kProject, kAudioTrack, index);
 }
+/// @brief Store a parameter word for Aux 5 in the GUI project.
+/// @param index Parameter word index.
+/// @param value 32-bit value to store.
 void store(u32 index, u32 value)
 {
     opxy::platform::set_parameter(kProject, kAudioTrack, index, static_cast<i32>(value));
 }
 
-// Chooses the effect a choice word names. The word goes first without kFull, so the audio
-// side plays the effect on its defaults while its controls and shift row are stored, never
-// the controls of the effect before; then kFull.
+/// @brief Populate the choice word, default controls, and shift row for `effect`.
+/// @param effect Target effect entry.
+/// @param choice Tagged choice word without `kFull`.
 void fill(const ThirdSendEffect& effect, u32 choice)
 {
     store(kChoiceWord, choice & ~kFull);
@@ -216,15 +284,15 @@ void fill(const ThirdSendEffect& effect, u32 choice)
     store(kShiftWord, 0);
     store(kChoiceWord, choice | kFull);
 }
+/// @brief Select an effect by table index, preserving the bypass bit if already tagged.
+/// @param index Index into `sdk_third_send_effects`.
 void apply(u32 index)
 {
     const u32 choice = stored(kChoiceWord);
     const ThirdSendEffect& effect = sdk_third_send_effects[index];
     fill(effect, (kTag | effect.number()) | (choice & kBypass & (tagged(choice) ? ~0u : 0u)));
 }
-// The first time the effect's page shows: a word that isn't a choice yet gets the first
-// effect, and a choice without kFull its controls. A choice whose effect this build lacks is
-// never overwritten: a build that has it plays it again.
+/// @brief Ensure Aux 5's choice word and default controls are initialized when its page opens.
 void complete()
 {
     const u32 choice = stored(kChoiceWord);
@@ -235,10 +303,14 @@ void complete()
     }
 }
 
-// The list: the available effects; rows[] maps its rows to the table.
+/// Stock selector dialog instance for the FX III effect list.
 browser::StockSelector<opxy::platform::kThirdSendLimit> selector = {};
+/// List labels populated by `listed()`.
 const char* labels[opxy::platform::kThirdSendLimit];
+/// Mapping from selector row index to `sdk_third_send_effects` index.
 u32 rows[opxy::platform::kThirdSendLimit];
+/// @brief Populate `labels` and `rows` with available effects.
+/// @return Number of available effects.
 u32 listed()
 {
     u32 count = 0;
@@ -252,30 +324,40 @@ u32 listed()
     }
     return count;
 }
+/// @brief Selector callback when an effect row is picked.
+/// @param row Selected row index.
 void picked(void*, u32 row)
 {
     apply(rows[row]);
     inputView = false;
 }
 
+/// @brief Whether Aux 5 is the currently selected track.
+/// @return True when Aux 5 is selected.
 bool onTrack()
 {
     return byte(opxy::platform::kSelectedTrack) == kAudioTrack;
 }
+/// @brief Whether Aux 5's Input parameter is in the send detent.
+/// @return True when on send.
 bool onSend()
 {
     return stored(0) >= kSendFrom;
 }
+/// @brief Whether Aux 5 is selected and on M1.
+/// @return True when on Aux 5's M1 tab.
 bool onM1()
 {
     return onTrack() && word(kAuxPage) == 0;
 }
-// GUI: track 5's M1 shows the effect's page, its own or the stock FX page.
+/// @brief Whether the GUI should currently display the third-send effect page.
+/// @return True when on Aux 5's M1 send page with an available effect.
 bool showingFx()
 {
     return onM1() && onSend() && !inputView && !missing(stored(kChoiceWord));
 }
-// The chosen effect's own page: its record's page (word 3), or 0 on the stock FX page.
+/// @brief Chosen effect's own page slot, or 0 for the stock FX page.
+/// @return Page slot index, or 0.
 u32 ownPage()
 {
     const ThirdSendEffect& effect = effectOf(stored(kChoiceWord));
@@ -287,7 +369,9 @@ u32 ownPage()
     return page == kFxPage ? 0 : page;
 }
 
-// The extension's answer to a gesture on send.
+/// @brief Forward a third-send gesture to the linked extension.
+/// @param which Gesture identifier (`opxy::third_send::kShiftM1`..`kTrackKeyAgain`).
+/// @return True when the extension handled the gesture.
 bool gesture(u32 which)
 {
     const api::Controls* controls = sdkThirdSendControls();
@@ -361,8 +445,8 @@ void show(u32 which)
 // Reached through the shared handlers (AuxTracks.cpp, AuxMenu.cpp) by sdk_third_send, or,
 // in a build with no other user of the sites, straight from third_send_hooks.s.
 
-// 8c08f540: the aux page. -1 leaves it to stock: also when the chosen effect isn't in this
-// build, whose Input page then shows, and Shift + M1 can choose another.
+/// @brief 8c08f540: Aux M1 page hook; returns -1 to leave the page to stock.
+/// @return Page index, or -1 for stock.
 i32 sdkThirdSendPage()
 {
     if (!showingFx()) {
@@ -376,8 +460,10 @@ i32 sdkThirdSendPage()
     return static_cast<i32>(page ? page : kFxPage);
 }
 
-// 8c08fa14: an encoder turn. 1 when it was this page's. Turning Input keeps the Input
-// page up, so arriving on send doesn't take it away mid-turn.
+/// @brief 8c08fa14: Aux encoder turn hook; returns 1 when handled.
+/// @param encoder Encoder index.
+/// @param event Raw encoder turn event.
+/// @return 1 if handled, 0 otherwise.
 u32 sdkThirdSendTurn(u32, u32 encoder, u32 event)
 {
     const u32 position = encoder & 3u;
@@ -397,8 +483,9 @@ u32 sdkThirdSendTurn(u32, u32 encoder, u32 event)
     return 1;
 }
 
-// 8c08fd30: a key on the aux controller, before stock's dispatch, which it always goes on
-// to. M1 arriving on send shows the effect; M1 while its page is up is the extension's.
+/// @brief 8c08fd30: Aux key hook before stock dispatch.
+/// @param event Key event array.
+/// @return Always 0 so stock continues.
 u32 sdkThirdSendKey(u32, const u32* event)
 {
     if (*event != kKeyM1 || !onTrack()) {
@@ -412,7 +499,7 @@ u32 sdkThirdSendKey(u32, const u32* event)
     return 0;
 }
 
-// 8c08f6ec: Shift + M1, which stock swallows on aux tracks.
+/// @brief 8c08f6ec: Shift + M1 handler on aux tracks.
 void sdkThirdSendShiftM1()
 {
     if (onTrack() && onSend()) {
@@ -420,21 +507,25 @@ void sdkThirdSendShiftM1()
     }
 }
 namespace {
+/// @brief Shared hook adapter for Shift + M1.
+/// @return True when handled by the extension.
 bool shiftM1Taken()
 {
     return onTrack() && onSend() && gesture(api::kShiftM1);
 }
 } // namespace
 
-// 8c08f610: Shift + an aux track's key, whose stock list acts only on the two sends.
+/// @brief 8c08f610: Shift + an aux track's key.
+/// @param track Target aux track index.
+/// @return 1 if handled, 0 otherwise.
 u32 sdkThirdSendShiftTrack(u32, u32 track)
 {
     return track == kAudioTrack && onSend() && gesture(api::kShiftTrackKey) ? 1 : 0;
 }
 
-// 8c091fc8: a track key's press, which stock marks as a press of the selected track's key
-// before it selects the track (a no-op for the same track). Arriving on Aux 5 shows the
-// effect; pressing Aux 5's key again on M1 on send is the extension's.
+/// @brief 8c091fc8: Track key press notification.
+/// @param track Target track index.
+/// @param again Nonzero when pressing the already-selected track key.
 void sdkThirdSendTrackKey(u32 track, u32 again)
 {
     if (track != kAudioTrack) {
@@ -447,10 +538,10 @@ void sdkThirdSendTrackKey(u32 track, u32 again)
     }
 }
 
-// Stock's four tests of a track for FX I and II, under which the keyboard, its notes'
-// recording and the octave keys act on the last instrument track (8d5844bc) instead:
-// the live notes' forwarding (8d595280), recording's start (8d596ed2) and minus and plus
-// (8c091a02, 8c091c32). Aux 5 on send passes the test too, so it plays through as they do.
+/// @brief Whether `track` plays through to the last instrument track (FX I, FX II, or Aux 5 on
+/// send).
+/// @param track Zero-based stock track index.
+/// @return Nonzero when `track` plays through.
 u32 sdkThirdSendPlaysThrough(u32 track)
 {
     return track == static_cast<u32>(opxy::hardware::AuxId::FxI) ||
@@ -460,15 +551,20 @@ u32 sdkThirdSendPlaysThrough(u32 track)
 
 // ---------------------------------------------------------------- the send pages
 namespace {
+/// @brief Chosen effect number if its own page is currently shown, or 0.
+/// @return Effect number, or 0.
 u32 own()
 {
     return showingFx() && ownPage() ? effectOf(stored(kChoiceWord)).number() : 0;
 }
-// The stock FX page's fourth position is the send's Level.
+/// @brief Stock FX page caption at `index` (fourth position is "Level").
+/// @param index Control position (0..3).
+/// @return Caption string, or null for stock's default.
 const char* title(u32 index)
 {
     return showingFx() && !ownPage() && index == kControls ? "Level" : nullptr;
 }
+/// Hook table registered at startup for shared aux/send-page handlers.
 const opxy::platform::ThirdSendHooks hooks = {sdkThirdSendPage,
                                               sdkThirdSendKey,
                                               sdkThirdSendShiftTrack,
@@ -478,14 +574,14 @@ const opxy::platform::ThirdSendHooks hooks = {sdkThirdSendPage,
                                               title};
 } // namespace
 
+/// @brief Register the third-send hook table at startup.
 void sdkThirdSendStartup()
 {
     sdk_third_send = &hooks;
 }
 
-// 8c08f7d2: encoder 1's press, reading the input flag it is about to invert. On send the
-// press on the Input page is the extension's, and the flag stays as it is: the inverse
-// here, since stock inverts it.
+/// @brief 8c08f7d2: Encoder 1's press input-flag check; inverted on send so stock keeps the flag.
+/// @return Input flag value.
 u32 sdkThirdSendEnabled()
 {
     const u32 flag = byte(kInputFlag);
@@ -498,8 +594,8 @@ u32 sdkThirdSendEnabled()
     return !flag;
 }
 
-// 8d5299a0: the Input page reading that flag to draw its state. On send the saved bypass
-// decides.
+/// @brief 8d5299a0: Input page enabled state; on send, follows the saved bypass.
+/// @return Nonzero when enabled.
 u32 sdkThirdSendShown()
 {
     if (!onSend()) {
@@ -512,13 +608,18 @@ u32 sdkThirdSendShown()
 // parameter vector, the effect number, whose -1 here would end its draw, and the name.
 // Off the third send's page each passes to stock.
 namespace {
+/// @brief Whether `track` is Aux 5 currently showing its third-send stock FX page.
+/// @param track Zero-based stock track index.
+/// @return True when on Aux 5's send page.
 bool onPage(u32 track)
 {
     return track == kAudioTrack && showingFx();
 }
 } // namespace
 
-// 8d53b5ac
+/// @brief 8d53b5ac: Parameter vector for the stock FX page on Aux 5.
+/// @param track Zero-based stock track index.
+/// @return Address of the parameter vector.
 u32 sdkThirdSendVector(u32 track)
 {
     if (!onPage(track)) {
@@ -542,7 +643,9 @@ u32 sdkThirdSendVector(u32 track)
     return static_cast<u32>(reinterpret_cast<Address>(&vector));
 }
 
-// 8d53b5c0
+/// @brief 8d53b5c0: Chosen effect number for the stock FX page on Aux 5.
+/// @param track Zero-based stock track index.
+/// @return Effect number.
 i32 sdkThirdSendEffect(u32 track)
 {
     if (!onPage(track)) {
@@ -557,6 +660,11 @@ i32 sdkThirdSendEffect(u32 track)
 // "FX" is the third child; both texts move to keep the wider label centred in the
 // box. A leaf's Q10 matrix is a b . c d . tx ty ., after its method table.
 namespace {
+/// @brief Update a text node's string and X coordinate on the stock FX page.
+/// @param page Page object address.
+/// @param nodeIndex Node index on the page.
+/// @param text New text, or null to keep existing text.
+/// @param x Q10 X position.
 void placeText(u32 page, u32 nodeIndex, const char* text, i32 x)
 {
     const u32 node = stock<u32(u32, u32, u32)>(0x8d520228)(page, nodeIndex, 0);
@@ -569,6 +677,11 @@ void placeText(u32 page, u32 nodeIndex, const char* text, i32 x)
     *at<volatile i32>(node + 4 + 6 * 4) = x;
 }
 
+/// @brief Update the FX page badge label and X positions.
+/// @param page Page object address.
+/// @param text Badge label ("II" or "III").
+/// @param textX Q10 X coordinate for the badge label.
+/// @param fxX Q10 X coordinate for the "FX" label.
 void badge(u32 page, const char* text, i32 textX, i32 fxX)
 {
     const u32 group = word(page + kBadge);
@@ -586,7 +699,10 @@ void badge(u32 page, const char* text, i32 textX, i32 fxX)
 
 } // namespace
 
-// 8d53b83e (third_send_hooks.s passes the page)
+/// @brief 8d53b83e: FX page name and badge update for Aux 5.
+/// @param track Zero-based stock track index.
+/// @param page Page object address.
+/// @return Effect label string.
 const char* sdkThirdSendName(u32 track, u32 page)
 {
     if (!onPage(track)) {
@@ -610,6 +726,10 @@ const char* sdkThirdSendName(u32 track, u32 page)
 // gives the track's Input. While it reads index 4 (main out), whose input case leaves
 // silence in 11b00d48, on send this runs the bus through the effect into that buffer.
 // Both hold 64 interleaved stereo frames.
+/// @brief Aux 5 audio stage (`8d51234e`), running the chosen send effect before `8d50fdc0`.
+/// @param a Stock audio engine pointer.
+/// @param b Track/slot argument passed to stock's processor.
+/// @param aux Interleaved stereo aux bus (64 frames).
 void sdkThirdSendStage(u32 a, u32 b, const i32* aux)
 {
     // Stock's engine reset (8d50f23c, at the end of this block) re-inits the FX slots in
