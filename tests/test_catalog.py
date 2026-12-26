@@ -754,7 +754,9 @@ class CatalogPackaging(unittest.TestCase):
                   dict(PUBLISHED, id='ext_old', kind='extension', status='retired')]
         captured, refusals, unlinkable = {}, {}, {}
 
-        def fake_package_machines(out, toolchain, compiler, machines, *, catalog_entries=None, overwrite=False, refused=None):
+        def fake_package_machines(out, toolchain, compiler, machines, *, catalog_entries=None, overwrite=False, refused=None,
+                                  preview_cxx=None, no_preview=None):
+            captured['preview_cxx'] = preview_cxx
             for id in unlinkable:
                 machines = [m for m in machines if m.id != id]
                 refused[id] = unlinkable[id]
@@ -783,6 +785,7 @@ class CatalogPackaging(unittest.TestCase):
                 self.assertEqual(set(captured['entries']), set(captured['ids']))
                 self.assertEqual({e['updated'] for e in captured['entries'].values()}, {'2026-03-04'})
                 self.assertTrue(captured['overwrite'])
+                self.assertEqual(captured['preview_cxx'], 'clang++')  # each package with its browser preview file
                 self.assertIn('PASS: packaged 41 modules (format 4, interface 1.2)', out.getvalue())
 
                 # Filtering with --id selects only the named published machines; any other name fails.

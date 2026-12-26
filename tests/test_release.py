@@ -37,7 +37,7 @@ class Release(unittest.TestCase):
                     commands = [[str(part) for part in call.args[0]] for call in run.call_args_list]
                     self.assertEqual(commands[0][1:], ['sdk.py', 'catalog', 'fetch', '--tags'])
                     packages = str(out / 'packages')
-                    self.assertEqual(commands[1][1:], ['sdk.py', 'catalog', 'package', '--out', packages])
+                    self.assertEqual(commands[1][1:], ['sdk.py', 'catalog', 'package', '--out', packages, '--cxx', 'clang++'])
                     kit = commands[2]
                     self.assertEqual(kit[1:4], ['sdk.py', 'kit', '--collection'])
                     self.assertTrue(kit[4].endswith('collection.json'))

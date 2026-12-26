@@ -86,6 +86,29 @@ def verify_package(data, line_id, *, exports=None, address=None):
                 has_l2=b'L2PL' in sections, audio=placed, gui=drawn, content=sorted(cont))
 
 
+def verify_preview(directory, entry):
+    """A package row's browser preview file (tooling/package_preview.py), where it lists one, against its listing; the
+    controls and icon it lists for the builder's lists."""
+    pid = entry['id']
+    controls = entry.get('controls', [])
+    require(isinstance(controls, list) and all(isinstance(c, str) for c in controls) and
+            isinstance(entry.get('icon', ''), str), f'{pid}: invalid controls or icon in the index')
+    preview = entry.get('preview')
+    if preview is None:
+        return
+    require(isinstance(preview, dict) and set(preview) == {'file', 'bytes', 'sha256'} and
+            preview['file'] == pid + '.preview.json', f'{pid}: invalid preview listing')
+    path = Path(directory) / preview['file']
+    require(path.is_file(), f'Missing preview file: {path}')
+    data = path.read_bytes()
+    require(len(data) == preview['bytes'] and sha(data) == preview['sha256'],
+            f'{pid}: index metadata does not match {preview["file"]}')
+    record = json.loads(data)
+    require(isinstance(record, dict) and record.get('schema') == 'open-xy.package-preview' and
+            record.get('schema_version') == 1 and record.get('id') == pid and isinstance(record.get('artwork'), str),
+            f'{pid}: {preview["file"]} is not its preview')
+
+
 def verify_package_index(directory, *, exports=None, address=None):
     """Verify `<directory>/index.json` and every `.xymod` file it lists."""
     directory = Path(directory)
@@ -112,6 +135,7 @@ def verify_package_index(directory, *, exports=None, address=None):
                 entry['crc32'] == info['crc32'] and entry['format'] == STANDARD and
                 entry['interface'] == info['interface'] and entry['imports'] == {IMPORT: info['interface']},
                 f'{pid}: index metadata does not match {entry["file"]}')
+        verify_preview(directory, entry)
         results.append(info)
     return index, results
 
