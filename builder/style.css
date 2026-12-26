@@ -239,6 +239,8 @@ details input { max-width:100%; }
 .machine-meta span+span { display:none; }
 .machine-meta .machine-memory { display:inline; margin-left:10px; font-variant-numeric:tabular-nums; white-space:nowrap; }
 .machine-meta .machine-origin { display:inline; margin-left:10px; font-size:10px; border:1px solid var(--line); padding:1px 6px; border-radius:4px; }
+.machine-meta .machine-state { display:inline-block; margin-left:0; }
+.machine-meta .machine-origin:has(+.machine-state) { margin-right:10px; }
 .inspector-tags { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:4px; }
 .tag.detail-cpu-high { color:#ffd45c; border:1px solid #ffd45c; }
 .tag.detail-cpu-high[hidden] { display:none; }
@@ -580,6 +582,10 @@ footer .notices-button { min-height:0; padding:4px 0; font-size:inherit; text-de
 .extension-inspector .machine-facts { grid-template-columns:1fr; }
 .extension-inspector .machine-facts dd { text-align:left; margin-bottom:8px; }
 @media(max-width:800px) { #extensions { height:auto; max-height:none; } }
+/* An extension's checkbox takes clicks on the whole left of its row, its icon included, not the small box alone. */
+:is(#extensions .machine,.graphics-extension) { position:relative; }
+:is(#extensions .machine>label,.graphics-extension-check) { cursor:pointer; }
+:is(#extensions .machine>label,.graphics-extension-check)::before { content:''; position:absolute; inset:0 auto 0 0; width:62px; }
 @media(max-width:560px) {
   .steps { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .extension-inspector .selection-summary { border-top:1px solid var(--line); }
@@ -669,6 +675,7 @@ main:has([data-page="2"]:not([hidden])) .main-stage { min-height:calc(100dvh - 3
 .section-count { font-size:12px; color:var(--muted); margin-right:auto; }
 .section-head button { min-height:32px; padding:4px 12px; font-size:12px; }
 .section-head .section-select { color:var(--ink); border-color:var(--line); }
+.section-head .section-select[aria-disabled=true] { opacity:.4; cursor:default; }
 /* A section's heading folds it. */
 .section-heading { margin:0; }
 .section-head .section-fold { display:inline-flex; align-items:center; gap:8px; min-height:32px; padding:2px 4px 2px 0; font:inherit; font-size:17px; color:var(--ink); background:none; border:0; }
@@ -757,6 +764,7 @@ main:has([data-page="2"]:not([hidden])) .main-stage { min-height:calc(100dvh - 3
 .gallery-inspector .inspector-close { display:none; }
 .gallery-inspector .inspect-select { width:100%; margin:4px 0 8px; }
 .gallery-inspector .inspect-select.secondary { min-height:46px; color:var(--ink); border-color:var(--line); }
+.remove-installed { min-height:32px; padding:4px 0; text-decoration:underline; text-underline-offset:3px; }
 .gallery-inspector .detail-bundle { color:var(--ink); }
 /* The gallery's panel is compact: it fits each machine's summary rather than the tallest one, without gaps. */
 .gallery-inspector .summary-sizing { display:none; }
@@ -802,3 +810,42 @@ main:has([data-page="2"]:not([hidden])) .main-stage { min-height:calc(100dvh - 3
 .machine-card .card-open { grid-template-columns:minmax(0,1fr); }
 /* A long list of what does not fit stays two lines in the tray; the whole message is its title. */
 .selection-warning { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; overflow:hidden; }
+/* The Connect screen (connect.mjs). */
+.connect-state { align-self:flex-start; margin:0 0 12px; font-size:13px; }
+.connect-state::before { content:''; display:inline-block; width:8px; height:8px; margin-right:9px; border-radius:50%; background:var(--shared); }
+.connect-state[data-connected=true]::before { background:#73f59b; }
+#builder-workspace:has([data-page="6"]:not([hidden])) .connect-state { display:none; }
+/* With an OP–XY connected there is nothing to browse without one. */
+.mode-bar:has(+ .connect-state[data-connected=true]:not([hidden])) #just-browsing { display:none; }
+.connect-found,.connect-notes { list-style:none; margin:18px 0 0; padding:0; display:grid; gap:8px; font-size:14px; overflow-wrap:anywhere; }
+.connect-found li { position:relative; padding-left:26px; }
+.connect-found li::before { content:'✓'; position:absolute; left:0; color:#73f59b; }
+.connect-found li.unticked::before { content:none; }
+.connect-notes li { padding:12px 14px; border:1px solid var(--line); border-radius:7px; }
+.connect-keep { margin:14px 0 0; display:grid; gap:10px; font-size:14px; }
+.connect-keep[hidden] { display:none; }
+.connect-keep label { display:flex; align-items:center; gap:10px; cursor:pointer; }
+.connect-keep input { flex:none; width:18px; height:18px; margin:0; accent-color:#73f59b; }
+#connect-actions a { flex:1 1 160px; text-align:center; text-decoration:none; }
+#connect-progress { margin-top:20px; }
+#connect-progress .file-result { margin:10px 0 0; }
+.transfer-bar[data-moving=true] span { width:30%!important; }
+@media(prefers-reduced-motion:no-preference) { .transfer-bar[data-moving=true] span { animation:connect-moving 1.4s ease-in-out infinite alternate; } }
+@keyframes connect-moving { to { transform:translateX(233%); } }
+.connect-tfw { display:grid; gap:14px; margin:18px 0 0; padding-left:20px; font-size:14px; }
+.connect-tfw[hidden] { display:none; }
+.connect-tfw .drop { min-height:120px; margin-top:10px; }
+#connect-other,.ways>.text-button { padding:0; text-decoration:underline; text-underline-offset:3px; }
+#connect-other { margin-top:24px; }
+/* The first screen: one way in, the others small below it. */
+.ways { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:24px 0; text-align:center; }
+.ways p { margin:0; font-size:18px; line-height:24px; text-wrap:balance; }
+.ways .name { white-space:nowrap; }
+.ways h1 { margin:0 0 16px; font-size:clamp(34px,4.6vw,56px); line-height:1; text-wrap:balance; }
+.ways .primary { min-width:240px; min-height:56px; margin:40px 0; font-size:17px; }
+.ways>.text-button { min-height:0; font-size:14px; line-height:20px; }
+.ways #ways-connect { color:var(--ink); }
+.ways #ways-without { margin-top:16px; }
+/* Taller than a short window, it scrolls. */
+main:has([data-page="7"]:not([hidden])) { height:auto; }
+@media(max-width:560px) { .ways .primary { width:100%; } }

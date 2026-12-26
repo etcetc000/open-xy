@@ -1484,6 +1484,19 @@ test('packaged extensions are listed apart from the machines and chosen with the
   assert.equal(readLayout(kit, {...layout, selected:undefined}).selected, null);
 });
 
+test('a packaged machine keeps what the catalog says of it: Core or community, tags, CPU and date', () => {
+  const source = {repository:'https://github.com/a/b', tag:'v1', commit:'a'.repeat(40), maintainer:'a'};
+  const facts = {updated:'2026-03-04', cpu:{peak_percent:9.5}, keywords:['bass']};
+  const pkg = (id, more) => ({id, kind:'synth', name:id, ...more});
+  const kit = {machines:[], packages:{packages:[pkg('own', {source, origin:'official', ...facts}), pkg('theirs', {source, origin:'catalog'}),
+    pkg('older', {source}), pkg('mine', {})]}};
+  const [own, ...rest] = allMachines(kit);
+  assert.deepEqual([own.origin, ...rest.map(m => m.origin)], ['official', 'catalog', 'catalog', 'personal']);
+  assert.deepEqual({updated:own.updated, cpu:own.cpu, keywords:own.keywords}, facts);
+  // A first visit has the site's own machines selected, as when they were linked in.
+  assert.deepEqual(allMachines(kit).filter(chosenByDefault).map(m => m.id), ['own', 'mine']);
+});
+
 test('an opened bundle takes the machines a saved selection holds and those it adds since', () => {
   // A bundle whose release adds 'added' to the three a browser saved its selection with.
   const bundle = ['added', 'first', 'second', 'third'], other = ['elsewhere'];
