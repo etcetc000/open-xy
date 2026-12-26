@@ -323,7 +323,7 @@ identity unknown, as on the device just after boot; on the device that call
 does nothing and returns false.
 
 A machine that includes the header must declare `"deviceIdentity": 1`. Only a
-firmware with such a machine links the service that reads, sends and receives
+firmware with such a machine, or one that loads machines from files, links the service that reads, sends and receives
 the identity; others are unchanged. The service adds a check to each pass of
 stock's main loop (on the audio processor it returns at once) and to each of
 stock's global parameter messages the audio processor receives, and sends the

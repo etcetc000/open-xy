@@ -2,7 +2,7 @@
   "comment": "The runtime's export table (docs/loadable-standard.md, section 3): a part imports these by ordinal (the list index). A stock_<address> is the OS's own routine or data at that address of the standard memory layout, which each base binds for its own layout. The interface is versioned with no compatibility promise until 1.0: any change to an export, a callback signature or a layout the runtime passes bumps the 0.x number, and a runtime loads only a file of exactly its version.",
   "abi": [
     0,
-    7
+    8
   ],
   "layouts": {
     "0.1": {
@@ -32,6 +32,10 @@
     "0.7": {
       "drawing_abi": 7,
       "sha256": "c04dedd41c46b03f3ceb70c137fc32a1d8433a9fd9246e87ecec80343f0fdc7e"
+    },
+    "0.8": {
+      "drawing_abi": 7,
+      "sha256": "28ec65a0598f988e52fcbc70fc94c9f21cc603f5e756b1ea5ebc8c92ff76ade6"
     }
   },
   "defined_by": {
@@ -256,7 +260,8 @@
     "opxy_rom_sinf",
     "opxy_rom_logf",
     "opxy_rom_log10f",
-    "__ZN4opxy19control_interaction6detail13native_latestEm"
+    "__ZN4opxy19control_interaction6detail13native_latestEm",
+    "_opxy_device_identity"
   ],
   "services": {
     "comment": "The base service that defines an export; a base without it binds kit_absent there, and a file using the service needs it (NEED service.<name>), so the runtime refuses it first.",
@@ -374,6 +379,7 @@
     "opxy_rom_sinf": "rom_float",
     "opxy_rom_logf": "rom_float",
     "opxy_rom_log10f": "rom_float",
-    "__ZN4opxy19control_interaction6detail13native_latestEm": "control_interaction"
+    "__ZN4opxy19control_interaction6detail13native_latestEm": "control_interaction",
+    "_opxy_device_identity": "device_identity"
   }
 }

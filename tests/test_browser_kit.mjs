@@ -1898,7 +1898,7 @@ test('loader base links empty and built-in selections, installs nothing below co
       name:'sdk/loadable.o', owner:null, service:'loadable'},
   ];
   kit.loader = {
-    interface: '0.7', abi: [0, 7], format: 4, device: 'op-xy', os: '1.2.1',
+    interface: '0.8', abi: [0, 8], format: 4, device: 'op-xy', os: '1.2.1',
     slots: 144, heapBudget: 3984588, guiBudget: 3984588, fullBudget: 16777216, heapBudgetReason: 28, rowBytes: 172, companionBytes: 16, asset: 'xymod.svg',
     genericPage: genericSvg, genericPageSha256: genericHash,
     capabilities: ['memory.voices', 'memory.shared'],
@@ -1915,8 +1915,8 @@ test('loader base links empty and built-in selections, installs nothing below co
   const pkgNexus = await makeXymod({id:'nexus', name:'Nexus', needs:['service.drum_locks', 'service.drums', 'service.step_pass', 'service.synth_shift']});
   const pkgGlobal = await makeXymod({id:'needsglobal', name:'NeedsGlobal', needs:['service.player_global']});
   kit.packages = {
-    schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', os: '1.2.1', format: 4, interface: '0.7',
-    imports: {'open-xy': '0.7'},
+    schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', os: '1.2.1', format: 4, interface: '0.8',
+    imports: {'open-xy': '0.8'},
     packages: [pkgA.pkg, pkgB.pkg, pkgOld.pkg, pkgConductor.pkg, pkgNexus.pkg, pkgGlobal.pkg],
   };
   // Empty loader base (0 built-ins) links loadable + catalog synth services, installs only stock's catalog below
@@ -1954,6 +1954,6 @@ test('loader base links empty and built-in selections, installs nothing below co
   await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['additive'], {}), /missing package artifact additive\.xymod/);
   await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['additive'], {'additive.xymod': new Uint8Array(pkgA.bytes.length)}),
     /SHA-256 mismatch/);
-  await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['oldabi']), /does not match base interface 0\.7/);
+  await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['oldabi']), /does not match base interface 0\.8/);
   await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['needsglobal']), /requires service\.player_global/);
 });

@@ -195,7 +195,7 @@ LOADER_BASE_USERS = ('loadable', 'trackControl', 'auxTrack', 'controlNotes', 'sy
                      'sample',
                      'player', 'trackInstrument', 'lifecycle', 'projectState',
                      'motion', 'inputMonitor', 'live_input', 'master_filter', 'drumline_page',
-                     'sampleStudio', 'romFloat', 'controlInteraction')
+                     'sampleStudio', 'romFloat', 'controlInteraction', 'deviceIdentity')
 
 
 def is_loader_base(machines):
@@ -564,7 +564,8 @@ UNIT_SERVICES.update(dict.fromkeys(('aux_brain', 'aux_brain_hooks'), 'site_switc
 # The dev_tools capability (docs/dev-tools.md): a developer's requests over USB MIDI. No other build links it.
 UNIT_SERVICES['dev_tools'] = 'dev_tools'
 # The device identity (SDK 1.30, DeviceIdentity.cpp): the GUI's read and send, the audio
-# processor's receive, and opxy_device_identity, linked only with a machine declaring it.
+# processor's receive, and opxy_device_identity, linked only with a machine declaring it or in a loader base, for the
+# machines loaded from files.
 UNIT_SERVICES.update(dict.fromkeys(('device_identity', 'device_identity_hooks'), 'device_identity'))
 # ROM float (SDK 1.34, rom_float.s): the entries into the boot ROM's float routines, linked only
 # with a machine declaring romFloat, whose own references the build renames to them, or in a loader base, for the

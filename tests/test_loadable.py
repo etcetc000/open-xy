@@ -945,9 +945,10 @@ class Glue(unittest.TestCase):
     def test_qualification(self):
         self.assertIsNone(eligible.disqualified(machine(resources={'sharedBytes': 131332})))
         self.assertIsNone(eligible.disqualified(machine(resources={'trackControl': True})))  # the GUI part runs it
+        # Hidden pages are the control service's, which every loader base links; the mask is in DESC.
         hidden = machine()
-        hidden.definition['hidePages'] = [1]
-        self.assertIn('hidden pages', eligible.disqualified(hidden))
+        hidden.definition['hidePages'] = ['envelope']
+        self.assertIsNone(eligible.disqualified(hidden))
 
 
 BODY = r"""
@@ -1962,10 +1963,17 @@ class StandalonePackaging(unittest.TestCase):
             sections = {t: b for t, b, _w in container.unpack((root / 'out/probesynth.xymod').read_bytes())['sections']}
             self.assertEqual(xymod.PART.unpack_from(sections[b'AUDP'])[2], 2048)
 
-    def test_services_a_base_does_not_offer_are_refused_by_name(self):
-        for resource, named in (('deviceIdentity', 'device identity'), ('deviceSeed', 'device seed')):
-            with self.subTest(resource=resource), self.assertRaisesRegex(ValueError, f'cannot be loadable: .*{named}'):
-                eligible.check_machine(machine(resources={'outputPeakQ31': 1, 'voiceBytes': 4, resource: 1}))
+    def test_the_device_identity_is_a_service_every_base_offers(self):
+        from tooling import native
+        offered = native.active_services(native.config(), native.LOADER_BASE_USERS)
+        for resource in ('deviceIdentity', 'deviceSeed'):
+            with self.subTest(resource=resource):
+                m = machine(resources={'outputPeakQ31': 1, 'voiceBytes': 4, resource: 1})
+                eligible.check_machine(m)
+                needs = packing.needs(m, dict(requests=[]))
+                self.assertIn('service.device_identity', needs)
+                self.assertLessEqual({n[len(xymod.SERVICE):] for n in needs if n.startswith(xymod.SERVICE)}, offered)
+        self.assertEqual(xymod.EXPORTS['services']['_opxy_device_identity'], 'device_identity')
 
     @unittest.skipUnless(blackfin_tools(), 'No Blackfin toolchain in local/toolchain (set OPXY_TEST_COMPILER)')
     def test_sdk_2_synths_and_controllers_package(self):
