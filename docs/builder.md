@@ -325,7 +325,10 @@ an explicit click and USB permission, and releases the connection afterwards.
 talks to an OP–XY in XY Forever's menu through it, over Web Serial, which `Permissions-Policy` allows for the site
 itself only. The single-file builder leaves it out.
 
-To update it, take the file from an exact version, then put its version and SHA-256 in `tests/test_xy_forever.mjs`:
+The client has its own version (npm `xy-forever` 0.4.0), apart from XY Forever's on the OP–XY (0.7.1 when this was
+written). It works with an OP–XY whose XY Forever speaks protocol 1.48 or later; an older one is told to update XY
+Forever. To update the client, take the file from an exact npm version, then put that version and the file's SHA-256 in
+`tests/test_xy_forever.mjs`:
 
 ```sh
 npm pack xy-forever@X.Y.Z && tar xzf xy-forever-X.Y.Z.tgz
