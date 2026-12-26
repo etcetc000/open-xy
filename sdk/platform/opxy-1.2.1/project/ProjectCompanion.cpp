@@ -1404,9 +1404,11 @@ struct ListedPlayer {
 ListedPlayer listed_players[kMostPlayers];
 /// How many.
 u32 listed_player_count;
-/// Whether the last sections object holds open-xy.player-types, and whether it is version 1 for this firmware's
-///     profile with every entry valid, the list then holding its numbers.
-bool types_listed, types_apply;
+/// Whether the last sections object holds open-xy.player-types.
+bool types_listed;
+/// Whether that section is version 1 for this firmware's profile with every entry valid, the list then holding
+/// its numbers.
+bool types_apply;
 
 /// @brief Record a player of open-xy.player-types, replacing an earlier entry of its ID.
 /// @param id The machine ID, valid.

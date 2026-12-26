@@ -43,6 +43,10 @@ const char* machine_id(u32 type) {
 }
 }
 
+/// @brief The machine ID of this build's index-th player that has one, and its type, or null past the last.
+/// @param index Zero-based position among the players with a machine ID, in the player table's order.
+/// @param type Set to the player's type.
+/// @return The machine ID, or null.
 const char* sdk_player_machine(u32 index, u32* type) {
     sdk_machine_tables();
     for (u32 i = 0, n = 0; i < sdk_player_count; ++i) {
