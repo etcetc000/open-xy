@@ -160,7 +160,7 @@ export async function readOlder(client, connection, kit, entries, maybe = []) {
 }
 
 // XY Forever deletes a firmware's workspace, the project open in it, with the firmware. Unless nothing would be lost, that
-// project is first saved among the others; its name, or null.
+// project is first saved among the others, and so is the one parked in its workspace; their names.
 async function saveOpenProject(client, connection, {id, label}) {
   const record = await readJson(client, connection, '/yaffs2/xy-forever/workspace-state.json') ?? {};
   const open = {active: record.entry, parking: record.from, restoring: record.to}[record.state] === id;
@@ -168,24 +168,30 @@ async function saveOpenProject(client, connection, {id, label}) {
     try { return await connection.listDir(folder); }
     catch (error) { if (client.isXyfError(error, 'not_found')) return null; throw error; }
   };
-  let saved = null;
+  const saved = [];
   for (const folder of [...(open ? ['/fat32/projects'] : []), '/fat32/xy-forever/workspaces/' + id]) {
     const files = await list(folder) ?? [], project = files.find(file => file.name === 'workspace.xy');
     if (!project) continue;
     const user = await list(PROJECTS), there = user ?? [], hash = async (path, size) => client.hex(await connection.fileSha256(path, size));
-    const own = await hash(folder + '/workspace.xy', project.size);
+    // The same as the file here of that name, by size and SHA-256.
+    const same = async (file, name) => {
+      const held = there.find(other => other.name === name);
+      return held?.size === file.size && await hash(`${PROJECTS}/${name}`, held.size) === await hash(`${folder}/${file.name}`, file.size);
+    };
+    const parts = ['.oxy', '@players.oxy', '.xy'].map(end => [end, files.find(file => file.name === 'workspace' + end)]).filter(([, file]) => file);
     for (let n = 1;; n++) {
       const name = `From ${label.replace(/[^\w .-]/g, '')}${n === 1 ? '' : ' ' + n}`;
-      const same = there.find(file => file.name === name + '.xy');
-      if (same?.size === project.size && await hash(`${PROJECTS}/${name}.xy`, same.size) === own) { saved = name; break; }
-      if (there.some(file => file.name.startsWith(name + '.') || file.name.startsWith(name + '@'))) continue;
+      if (await same(project, name + '.xy')) { saved.push(name); break; }
+      // Taken, unless by the parts of this project that a cut copy left (all but the project, which goes last).
+      const taken = there.filter(file => file.name.startsWith(name + '.') || file.name.startsWith(name + '@'));
+      let ours = !taken.some(file => file.name === name + '.xy');
+      for (const file of taken) ours &&= await (async () => { const part = parts.find(([end]) => name + end === file.name); return Boolean(part) && same(part[1], file.name); })();
+      if (taken.length && !ours) continue;
       if (!user) await connection.makeDir(PROJECTS);
       // The project last: with it, all of it is there.
-      for (const end of ['.oxy', '@players.oxy', '.xy']) {
-        const file = files.find(file => file.name === 'workspace' + end);
-        if (file) await connection.copyFile(`${folder}/${file.name}`, `${PROJECTS}/${name}${end}`, {size: file.size});
-      }
-      saved = name; break;
+      for (const [end, file] of parts)
+        if (!taken.some(held => held.name === name + end)) await connection.copyFile(`${folder}/${file.name}`, `${PROJECTS}/${name}${end}`, {size: file.size});
+      saved.push(name); break;
     }
   }
   return saved;
@@ -200,12 +206,12 @@ async function readState(client, connection) {
 // place of theirs, then deletes them, and goes on after a power cut. Resolves with the names of the projects saved.
 async function removeOlder(client, connection, entries) {
   const projects = [];
-  for (const entry of entries) projects.push(await saveOpenProject(client, connection, entry));
+  for (const entry of entries) projects.push(...await saveOpenProject(client, connection, entry));
   await client.savePackChanges(connection, entries.map(entry => ({pack: {id: entry.id}, change: 'delete'})), []);
   const {base, write, packs} = await client.configGet(connection);
   if (write !== 'saved' || entries.some(entry => entry.id === base || !packs.deleted.includes(entry.id)))
     throw new Error('The OP–XY didn’t save it.');
-  return projects.filter(Boolean);
+  return projects;
 }
 
 // Deletes layout.json and build.json once they are of no use: of no firmware that stays (`images`: those' SHA-256), and

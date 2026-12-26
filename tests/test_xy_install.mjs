@@ -234,6 +234,20 @@ test('its workspace is saved only when it would be lost, beside a project of tha
   ]) assert.deepEqual((await withOlder(options).install()).projects, projects);
 });
 
+test('a copy cut short is finished under its own name, and both the open and the parked project are named', async () => {
+  const f = withOlder({more: {'/fat32/xy-forever/workspaces/previous/workspace.xy': utf8('parked')}});
+  const {copyFile} = f.connection;
+  let once = true;
+  f.connection.copyFile = async (from, to, options) => {
+    if (once && to.endsWith('.xy')) { once = false; throw new Client.XyfError('disconnected', 'gone'); }
+    return copyFile(from, to, options);
+  };
+  await assert.rejects(f.install(), {code: 'disconnected'});
+  assert.deepEqual(f.saved(), [SAVED + '.oxy']);
+  assert.deepEqual((await f.install()).projects, [SAVED, SAVED + ' 2']);
+  assert.deepEqual(f.saved().sort(), [SAVED + ' 2.xy', SAVED + '.oxy', SAVED + '.xy']);
+});
+
 test('layout.json and build.json stay while they belong to one that stays, or hold a number that isn’t kept', async () => {
   const kept = withOlder({remove: []}); await kept.install();
   assert.ok(kept.files['/yaffs2/build.json'] && kept.files['/yaffs2/layout.json']); assert.deepEqual(kept.deleted, []);
