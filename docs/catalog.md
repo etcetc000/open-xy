@@ -322,7 +322,7 @@ presets' names), which `seal` reads from the folder. `seal` refuses a data
 rule that matches no symbol in the record (a table in code or on-chip memory,
 or one without a size, is not in it), a record whose presets are not those in
 the file, a machine with aux presets, a field with nothing in the file, and
-any symbol or field of fewer than 16 bytes, which its SHA-256 would give
+a file that leaves out fewer than 16 bytes in all, which its SHA-256 would give
 away. The record names
 content, so it stays with you; the files are the same with or without it. What
 `seal` leaves out of a file, as zeros:

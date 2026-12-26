@@ -366,9 +366,9 @@ class Confidentiality(unittest.TestCase):
         self.assertNotIn('source', payload['packages'][0]['entry'])
         self.assertNotIn(b'example.com', site_bundle.canonical(payload))
 
-    def test_a_part_of_fewer_than_16_bytes_is_refused(self):
+    def test_leaving_out_fewer_than_16_bytes_in_all_is_refused(self):
         small = dict(MACH=[['wisp_small', RECORD, 4], ['wisp_secret', RECORD, len(SECRET)]])
-        with self.assertRaisesRegex(ValueError, 'wisp_small would leave out fewer than 16 bytes'):
+        with self.assertRaisesRegex(ValueError, 'wisp would leave out only 4 bytes'):
             self.sealed(record=dict(symbols=small), spec=dict(SPEC, data=dict(wisp=['wisp_small']), fields={}))
 
     def test_leftovers_finds_generated_content_in_other_forms(self):

@@ -1185,7 +1185,7 @@ PACKAGE_REQUIRED = ('device', 'format', 'ids', 'interface', 'needs', 'reserved')
 PACKAGE_FIELDS = ('artwork', 'presets')
 # Index entry fields a payload leaves out: those its file gives once whole (content, crc32), and where it came from.
 FILE_FIELDS = ('content', 'crc32', 'source')
-# The fewest bytes one generated symbol or field may leave out of a file (package_holes).
+# The fewest bytes a file may leave out in all (package_holes).
 SMALLEST_SOURCE = 16
 
 
@@ -1369,14 +1369,10 @@ def package_holes(entry, data, data_rules, fields, places):
     for field in fields:
         require(any(h[2].get('field') == field for h in holes), f'{machine}: nothing of its {field} is in its file')
     holes = [(at, size, source, data[at:at + size]) for at, size, source in holes]
-    # Fewer bytes than this, and the file's SHA-256 (or what else is known of them) gives them away.
-    totals = {}
-    for at, size, source, part in {json.dumps(h[2], sort_keys=True): h for h in holes}.values():
-        group = source.get('symbol') or source['field']
-        totals[group] = totals.get(group, 0) + size
-    small = sorted(g for g, n in totals.items() if n < SMALLEST_SOURCE)
-    require(not small, f'{machine}: {", ".join(small)} would leave out fewer than {SMALLEST_SOURCE} bytes, which can be '
-                       'guessed; generate a larger part')
+    # The file's SHA-256 is all there is to check a guess against, and only of every part at once: it gives a few bytes away.
+    total = sum(len(part) for part in {part for _, _, _, part in holes})
+    require(not holes or total >= SMALLEST_SOURCE, f'{machine} would leave out only {total} bytes, which can be guessed; '
+                                                   f'leave out at least {SMALLEST_SOURCE}')
     return holes
 
 
