@@ -635,6 +635,8 @@ file is there: stock replaces a player type no row has with Arpeggio.
   reads where its note came from as it does built in.
 - **Pattern loops** (`patternLoop`). Every loader base links the `player_loops` service, which tells the track's player
   of each new pass through its pattern and each transport start, whichever player it is.
+- **Shift buttons** (`shiftButtons`). Every loader base links the `player_buttons` service, which counts the presses of
+  the buttons the selected track's player claims in its record. A waiting player claims none, so stock has them.
 - **Options.** A player that declares an option whose service no loader base links is refused when it is packaged
   (`PLAYER_REFUSED`), and so is one that saves more than the default 1,024 bytes or has extra state: a build sizes the
   service's memory for those.

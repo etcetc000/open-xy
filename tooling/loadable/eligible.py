@@ -61,7 +61,6 @@ def in_file(m, step):
 PLAYER_REFUSED = {
     'globalState': 'state kept for the whole device',
     'stateExtraBytes': 'more state than a player has',
-    'shiftButtons': 'Shift with a button',
     'tonePitch': 'tones moved in pitch',
 }
 

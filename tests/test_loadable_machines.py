@@ -441,6 +441,14 @@ class PlayerOptions(unittest.TestCase):
             manifest, data, _imports = self.packaged(root, [m])['probeloops']
         self.needs_service('probeloops', manifest, data, 'player_loops')
 
+    def test_a_player_counts_the_buttons_it_takes_with_shift(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            m = self.player(root, 'probebuttons', dict(shiftButtons=['minus', 'plus']), press='s.loops = c.shift_presses[1];')
+            manifest, data, imports = self.packaged(root, [m])['probebuttons']
+        self.assertIn('__ZN4opxy8platform12player_inputEPv', imports)
+        self.needs_service('probebuttons', manifest, data, 'player_buttons')
+
 
 class StartMarks(unittest.TestCase):
     """What a manifest states for the start is what the loader finds in the machine's part (LoadActivate.hpp marksOf)."""
