@@ -2341,7 +2341,7 @@ export const LOADER_BASE_USERS = ['loadable', 'trackControl', 'auxTrack', 'contr
   'audioTransport', 'trackStage',
   'drum', 'padMix', 'playedPad', 'kitControls', 'ampEnvelope', 'trackEnvelope', 'kitTonePitch',
   'sample',
-  'player', 'trackInstrument', 'lifecycle', 'projectState',
+  'player', 'trackInstrument', 'lifecycle', 'projectState', 'noteSource', 'patternLoop', 'shiftButtons', 'tonePitch',
   'motion', 'inputMonitor', 'live_input', 'master_filter', 'drumline_page', 'sampleStudio', 'romFloat', 'controlInteraction',
   'deviceIdentity'];
 
@@ -2377,6 +2377,20 @@ export function unmetLoadableNeeds(kit, linked, pkg) {
   return needs.filter(need => !offered.has(need));
 }
 
+// The most a loaded player's save may write, and its extra state: what every loader base serves (tooling/loadable/eligible.py
+// PLAYER_ROOM_MOST, LoadManifest.hpp kPlayerRoomMost). A package's `player` past them is refused, as the device refuses it.
+export const PLAYER_ROOM_MOST = 4096, PLAYER_EXTRA_MOST = 4096;
+// The field of a package's `player` past what a base serves, or null (tooling/loadable/reference_loader.py player_room_refused).
+export function playerRoomRefused(pkg) {
+  if (!pkg || !Object.hasOwn(pkg, 'player')) return null;
+  const player = pkg.player !== null && typeof pkg.player === 'object' && !Array.isArray(pkg.player) ? pkg.player : {};
+  // As the device reads them, plain digits: -0 is refused (a written 1e3 reads as 1000 here and cannot be told apart).
+  const within = (n, low, high) => Number.isInteger(n) && !Object.is(n, -0) && n >= low && n <= high;
+  if (!within(player.project_bytes, 1, PLAYER_ROOM_MOST)) return 'player.project_bytes';
+  if (!within(player.extra_bytes, 0, PLAYER_EXTRA_MOST)) return 'player.extra_bytes';
+  return null;
+}
+
 // Why a base of interface `base` can't load a package built for interface `stated`, or null when it can (LoadManifest.hpp
 // checkManifest): the major version must be the same and the minor not above the base's.
 export function interfaceRefusal(base, stated) {
@@ -2408,6 +2422,8 @@ export function checkLoadableSelection(kit, linked, synthIds = []) {
     for (const need of pkg.needs ?? []) {
       check(offered.has(need), `${id}: requires ${need}, which this base does not offer.`);
     }
+    const room = playerRoomRefused(pkg);
+    check(room === null, `${id}: requires ${room}, which this base does not offer.`);
     resolved.push(pkg);
   }
   return {interface: kit.loader.interface, format: kit.loader.format, packages: resolved};

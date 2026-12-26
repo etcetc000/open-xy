@@ -245,6 +245,13 @@ struct Slot {
     /// @var Slot::params
     /// Its default parameters in that list, 0-32767; 16384 each when the manifest gives none.
     u32 scanned, marks, presets, aux, listed, params[8];
+    /// @var Slot::playerRoom
+    /// A player's: the most its save may write (`player` in its manifest, else the default).
+    /// @var Slot::playerExtra
+    /// Its extra state's bytes, 0 for none.
+    u32 playerRoom, playerExtra;
+    /// Its manifest was read and good, so those are what its file states (LoadRooms.hpp).
+    bool playerKnown;
     /// GUI: its preset and aux preset paths, each ended by a NUL and the list by an empty one; null
     /// when none.
     char* paths;
@@ -283,12 +290,16 @@ bool forNow(u32 reason)
 {
     return reason == 15 || reason == 17 || reason == 28;
 }
-/// What the slots loaded here count against a processor's budget.
+/// What players' rooms and spilled entries hold on the GUI processor beside what placed slots count
+/// (LoadRooms.hpp): counted against its budget as theirs are.
+u32 player_rooms_apart;
+/// What the slots loaded here count against a processor's budget, and on the GUI processor the players' rooms and
+/// spilled entries apart from them.
 /// @param gui The GUI processor's budget, else the audio processor's.
 /// @return Bytes.
 u32 countedNow(bool gui)
 {
-    u32 n = 0;
+    u32 n = gui ? player_rooms_apart : 0;
     for (u32 k = 0; k < slot_count; ++k) {
         if (slots[k].placed) {
             n += gui ? slots[k].countedGui : slots[k].counted;

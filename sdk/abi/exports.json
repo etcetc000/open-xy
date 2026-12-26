@@ -2,7 +2,7 @@
   "comment": "The runtime's export table (docs/loadable-standard.md, section 3): a part imports these by ordinal (the list index). A stock_<address> is the OS's own routine or data at that address of the standard memory layout, which each base binds for its own layout. A runtime loads a file with its own major version and its minor or an older one: a minor version only adds, at the end of this list and of the structures the standard names; any other change to an export, a callback signature or a layout raises the major.",
   "abi": [
     1,
-    1
+    2
   ],
   "defined_by": {
     "comment": "The base symbol behind an export the runtime defines itself (loadable.cpp.in), so the base needs no compiler runtime archive, which only some hosts' pinned compilers carry, a machine's registrar gives its record to the loader instead of to stock, and a machine and its page are ready without the artwork the page has only while it shows.",
@@ -236,7 +236,8 @@
     "stock_11b01d88",
     "stock_11b01dc8",
     "stock_080376e4",
-    "_opxy_device_identity"
+    "_opxy_device_identity",
+    "sdk_player_state_track"
   ],
   "services": {
     "comment": "The base service that defines an export; a build without it binds kit_missing there, and the loader refuses a file that imports it, or kit_absent, which answers 0, for an export whose 0 means none (tooling/loadable/loader_source.py answers_none). Every loader base links the services a packaged machine can use.",
@@ -355,6 +356,7 @@
     "opxy_rom_logf": "rom_float",
     "opxy_rom_log10f": "rom_float",
     "__ZN4opxy19control_interaction6detail13native_latestEm": "control_interaction",
-    "_opxy_device_identity": "device_identity"
+    "_opxy_device_identity": "device_identity",
+    "sdk_player_state_track": "player_project"
   }
 }

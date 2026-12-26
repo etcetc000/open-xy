@@ -2,6 +2,33 @@
 
 ## 2.0 beta
 
+- Keep each pattern's note player when a project opens in a build that numbers players differently (another
+  layout, or loaded players numbered by the device): every save records the types by machine ID in the companion
+  ([`open-xy.player-types`](docs/projects.md#open-xyplayer-types)), and opening translates them. They all came back
+  as Arpeggio, or as another player, and the next save kept that. A player the build lacks becomes Arpeggio. A
+  project saved before this keeps the players its `open-xy.players` section names. Older firmware reads such a
+  companion as before.
+
+- Keep a note player's saved state when a project is saved before the track's player is built again after opening:
+  the save wrote that track's player empty, or left it out, and the project reopened with the player at its
+  defaults (its type and eight words kept).
+
+- Loaded note players' saved state: a pattern change to another player no longer gives memory back on the
+  sequencer's task, nor lets a save in progress read past a dropped entry; the last project's spilled kept copies go
+  at every project change instead of staying held, and can no longer be saved into the next project; and state
+  waiting for its track's build survives the player's file leaving memory.
+
+- Load note players that read [where a note came from](docs/machines/player.md#a-players-note-source) (`noteSource`)
+  or are told of each [pass through their pattern](docs/machines/player.md#a-players-pattern-loop) (`patternLoop`),
+  and players that take [buttons pressed with Shift](docs/machines/player.md#a-players-shift-buttons) (`shiftButtons`)
+  or [move tones in pitch](docs/machines/player.md#a-players-tone-pitch) (`tonePitch`), from `.xymod` files.
+  Players that save more than 1,024 bytes with the project (`projectStateBytes`) or keep
+  [extra state](docs/machines/player.md#extra-state) (`stateExtraBytes`) load too: the loader keeps a room
+  for them. A project opened without the player, or without memory for its room, keeps each track's bytes for it and
+  each kept copy of it when saved again; the screen says `players not kept` when there was no memory even for that.
+  The loader's interface is now 1.2, which adds the call that says which track's slot a player's `State` is in and
+  the layout of a player's larger saved record (`PlayerSavedMore`); files packed for 1.0 and 1.1 keep loading.
+
 - Load machines that run their float maths in the chip's [boot ROM](docs/api.md#rom-float) (`romFloat`) from
   [`.xymod` files](docs/loadable.md). Synths whose screen reads the
   [last control touched](docs/display.md#the-last-control-touched) load too, as do machines of any kind that read the
