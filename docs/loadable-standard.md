@@ -196,14 +196,20 @@ version is the same and whose minor version is not above its own. One that asks 
 
 A minor version only adds, so what was built for an older one keeps working:
 
-- a routine at the end of the export list, a new optional section, a new kind, an entry at the end of a part's entries
-  (a synth's new callback is one), or an enumerator at the end of an enumeration: a mod ignores a value it does not know;
+- a routine at the end of the export list, a new optional section, a new kind, or an entry at the end of a part's entries
+  (a synth's new callback is one);
+- an enumerator at the end of an enumeration a mod writes and the base reads (`Caption`, `Mapping`, `Paint`, `PathVerb`,
+  `UpdateMode`, `CheckpointCommand`, a page's `LegacyStyle` and the telemetry `Mode`), or of one the base hands to a mod
+  (`NoteSource`, `InstrumentKind`, `CheckpointResult`). A mod must read a value of those it doesn't know as the default
+  that the enumeration's comment names (`OtherNote`, `OtherInstrument`, `unavailable`), and the check lets one grow
+  only while that comment is there (`tooling/loadable_abi.py` `WRITTEN_ENUMS`, `HANDED_ENUMS`);
 - a field at the end of a mod's record (`MachineRecord`, `ExtensionRecord`) or of a table the record points to that the
   base reads (a machine's rows, its `ControlMachine`, a player's `Player`, `PlayerShift` and `PlayerGlobal`, an
   extension's `Hooks`, `MotionHooks`, `LiveInput`, master processor `Registration`, `DrumlinePage` and Sample Studio
   tables). The base reads a copy of each as long as its own, the fields the package's minor version did not have yet zero,
   so a new field's zero must mean what a package without it did (`LoadFile.hpp` `placedTable` and its lists of sizes,
-  `tooling/loadable_abi.py` `SIZES`);
+  `tooling/loadable_abi.py` `SIZES`). A longer one keeps its old size in its list as a number, `{<first minor>,
+  <bytes>}`, and adds `{<new minor>, sizeof(...)}` after it;
 - a field at the end of what the base fills and hands to a mod: a page's `Input`, track control's `Input` and `Overlay`
   (whose outputs the base clears before each call), an extension's `Context` (`BASE_FILLED`). A package may hold an
   older, shorter one itself and pass it to the base: a routine that was there before the new field neither reads nor

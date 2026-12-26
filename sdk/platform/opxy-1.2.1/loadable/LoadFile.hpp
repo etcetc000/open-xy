@@ -352,6 +352,44 @@ constexpr RecordSize kDrumlinePageSizes[] = {{0, sizeof(op::DrumlinePage)}};
 constexpr RecordSize kEditorSizes[] = {{0, sizeof(opxy::studio::Editor)}};
 /// The sizes this table an ExtensionRecord points to has had.
 constexpr RecordSize kStudioPlayerSizes[] = {{0, sizeof(opxy::studio::Player)}};
+/// Whether a list of sizes is one the procedure above keeps: minor versions and sizes rising, each size
+/// a whole number of words, the last this base's.
+/// @tparam T The record or table.
+/// @tparam N How many sizes it has had.
+/// @param sizes Those sizes, oldest first.
+/// @return True when it is.
+template <class T, u32 N> constexpr bool sizesKept(const RecordSize (&sizes)[N])
+{
+    for (u32 i = 0; i < N; ++i) {
+        if (sizes[i].bytes % 4 || (i && (sizes[i].minor <= sizes[i - 1].minor ||
+                                         sizes[i].bytes <= sizes[i - 1].bytes))) {
+            return false;
+        }
+    }
+    return sizes[N - 1].bytes == sizeof(T);
+}
+static_assert(sizesKept<op::MachineRecord>(kMachineSizes), "kMachineSizes: rising, in words, ending at this base's size");
+static_assert(sizesKept<op::ExtensionRecord>(kExtensionSizes), "kExtensionSizes: rising, in words, ending at this base's size");
+static_assert(sizesKept<op::SynthControls>(kSynthControlsSizes), "kSynthControlsSizes: rising, in words, ending at this base's size");
+static_assert(sizesKept<op::LfoMachine>(kLfoMachineSizes), "kLfoMachineSizes: rising, in words, ending at this base's size");
+static_assert(sizesKept<op::SampleMachine>(kSampleMachineSizes), "kSampleMachineSizes: rising, in words, ending at this base's size");
+static_assert(sizesKept<op::DrumMachine>(kDrumMachineSizes), "kDrumMachineSizes: rising, in words, ending at this base's size");
+static_assert(sizesKept<op::DrumModelEdit>(kDrumModelEditSizes), "kDrumModelEditSizes: rising, in words, ending at this base's size");
+static_assert(sizesKept<op::DrumKit>(kDrumKitSizes), "kDrumKitSizes: rising, in words, ending at this base's size");
+static_assert(sizesKept<op::DrumSendKit>(kDrumSendKitSizes), "kDrumSendKitSizes: rising, in words, ending at this base's size");
+static_assert(sizesKept<op::track_stage::Stage>(kStageSizes), "kStageSizes: rising, in words, ending at this base's size");
+static_assert(sizesKept<op::telemetry::Owner>(kOwnerSizes), "kOwnerSizes: rising, in words, ending at this base's size");
+static_assert(sizesKept<op::ControlMachine>(kControlMachineSizes), "kControlMachineSizes: rising, in words, ending at this base's size");
+static_assert(sizesKept<op::Player>(kPlayerSizes), "kPlayerSizes: rising, in words, ending at this base's size");
+static_assert(sizesKept<op::PlayerShift>(kPlayerShiftSizes), "kPlayerShiftSizes: rising, in words, ending at this base's size");
+static_assert(sizesKept<op::PlayerGlobal>(kPlayerGlobalSizes), "kPlayerGlobalSizes: rising, in words, ending at this base's size");
+static_assert(sizesKept<opxy::extensions::Hooks>(kHooksSizes), "kHooksSizes: rising, in words, ending at this base's size");
+static_assert(sizesKept<opxy::extensions::MotionHooks>(kMotionHooksSizes), "kMotionHooksSizes: rising, in words, ending at this base's size");
+static_assert(sizesKept<op::LiveInput>(kLiveInputSizes), "kLiveInputSizes: rising, in words, ending at this base's size");
+static_assert(sizesKept<op::master_processor::Registration>(kRegistrationSizes), "kRegistrationSizes: rising, in words, ending at this base's size");
+static_assert(sizesKept<op::DrumlinePage>(kDrumlinePageSizes), "kDrumlinePageSizes: rising, in words, ending at this base's size");
+static_assert(sizesKept<opxy::studio::Editor>(kEditorSizes), "kEditorSizes: rising, in words, ending at this base's size");
+static_assert(sizesKept<opxy::studio::Player>(kStudioPlayerSizes), "kStudioPlayerSizes: rising, in words, ending at this base's size");
 /// The room the copies of a whole machine's or player's record and tables take, at most.
 constexpr u32 kMachineRoom =
     sizeof(op::MachineRecord) + sizeof(op::SynthControls) + sizeof(op::LfoMachine) + sizeof(op::SampleMachine) +
@@ -518,7 +556,8 @@ u32 placeMachine(Slot& s, unsigned char* f, u32 size, const unsigned char* const
     if (!counts(s, counted, counted + artwork)) {
         return kOverBudget;
     }
-    // One block after the part, for the copies of its record and tables (placedTable).
+    // One block after the part, for the copies of its record and tables (placedTable). The heap budget
+    // doesn't count it: 598 bytes for a machine, 212 for an extension, in this base.
     const u32 room = s.pool == contract::Extensions ? kExtensionRoom : kMachineRoom;
     const u32 roomAlign = 4;
     const u32 purpose = 0;

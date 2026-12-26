@@ -537,7 +537,7 @@ tables it points to, as long as this base's, with the fields zero that the file'
   registration on, whatever becomes of its part.
 - **Not active.** The step locks a project holds for a machine that is missing, off or refused stay in it
   (`sdk_engine_waiting`, [open-xy.locks](projects.md#open-xylocks)).
-- **Services.** Every loader base links the services a published machine of any kind can need, whichever machines it
+- **Services.** Every loader base (`sdk.py build --loader-base`, and every builder build with a machine from a file) links the services a published machine of any kind can need, whichever machines it
   names and whether or not the kind is enabled (`LOADER_BASE_USERS`; the builder has the same list). Those of kits,
   sample engines, players, audio on screen and track stages take 48,980 bytes of code and data and 154,136 of zeroed
   memory on each processor, with either memory layout. A package names the ones it uses in `needs`, as a synth's does.
