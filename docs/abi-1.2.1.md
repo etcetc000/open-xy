@@ -80,7 +80,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Automatic input envelope | 1 optional | Fades only live-input scratch before dry/FX additions, preserving manual monitoring and stock protection |
 | Preset scan | 2 | Hides factory presets whose engine the build does not install; finds packs and their presets without listing every sample ([presets](#presets)) |
 | Startup label | 1 | Shows `OPEN <version>-1.2.1` at boot, `<version>` from [`VERSION`](../VERSION), through the stock startup text renderer |
-| Device identity | 1, and the global parameter receiver call | Reads the [device identity](api.md#device-identity) on the GUI processor and sends it to the audio processor ([device identity](#device-identity)); linked only with a machine declaring `"deviceIdentity": 1` |
+| Device identity | 1, and the global parameter receiver call | Reads the [device identity](api.md#device-identity) on the GUI processor and sends it to the audio processor ([device identity](#device-identity)); linked only with a machine declaring `"deviceIdentity": 1` or `"deviceSeed": 1`, and in every [loader base](loadable.md#a-machines-part) |
 | Extension events | 8 | Observes live input, stock transport and queued controls for extensions, lets a Record double-tap owner edit notes through stock editing and undo, and lets an extension add [USB host drivers](#usb-host-drivers) while the host stack starts; linked when an extension is selected or a track-control machine subscribes to input notes |
 | Audio transport | 2 | Runs the SDK's snapshot service after stock's background service on the audio processor (`8c0ba4f4`, stock `8d4d6a10` first) and takes SDK packets before stock's receive between the processors (`8d5b1af4`): only a packet starting with the SDK header (4, then `OXAD`) is taken, every other packet, empty ones included, goes to stock `8d4d669e` with its registers; a taken packet returns 0, which the caller does not read (it reloads R0 at `8d5b17a8`); linked only with a synth or effect declaring [`audioTransport`](display.md#audio-snapshots) |
 | Live input | 2 | Transforms the monitored Aux 5 analog input scratch and tracks interruptions |
@@ -1457,6 +1457,29 @@ firmware's layout gave the old number. A number two listed machines claim is
 treated the same way, and a machine listed twice counts once, by its last
 entry, as in `tooling/projects.py`. The firmware shows no notice for a missing
 machine yet.
+
+Each pattern's note player type is the word at pattern `+ 0x34`. Stock reads it
+only after deserialize: `load_project` calls its validation (`0x8d589024`, at
+`0x8d589184`), which calls `0x8d588f2e` for each of the 16 tracks and that
+`0x8d588d80` for each pattern, where the players hook (`0x8d588d94`) keeps a type
+a player of the build has and stock turns 1 and every other type from 5 into
+Arpeggio (2). So the same hook, after the machines, maps every pattern's type on
+all 16 tracks through the companion's `open-xy.player-types`, all at once, when
+the companion's machines apply ([format](projects.md#open-xyplayer-types)).
+Its machine IDs are matched against `sdk_player_machine`
+([`PlayerMachines.cpp`](../sdk/platform/opxy-1.2.1/player/PlayerMachines.cpp),
+the players service; `kit_absent` without it): each row of the player table with
+its type, the ID from a built-in player's record (its companion row, which the
+machine tables keep out of `sdk_companion_machines`) or from the loader's slot
+(`sdk_loader_player_id`, for a file that is off, refused or missing too). A listed
+player this firmware lacks, and a type two listed players claim, become Arpeggio.
+A companion without the section takes the types its `open-xy.players` names
+(read from the players' part first, when it has one): the current scene is the
+byte at project `+ 6` and track `t`'s current pattern its record's byte
+`+ 0x98 + scene * 33 + t`. The writer lists the same players, sorted by ID,
+between `open-xy.parts` and `open-xy.players`, and the locks' budget leaves 128
+bytes for the section and 32 for each player. The loader then loads the slots
+the translated types name, and publication finds them.
 
 After those numbers, the same hook gives track control machines what they kept:
 in builds with the control service (through `startup.cpp`), it decodes each
@@ -2901,7 +2924,9 @@ press switches nothing, the turn hook edits parameters 0..3 and encoder 4's
 click continues to the stock query.
 
 Player types use the profile's unused 6..31 range and `seq_types` catalog IDs
-are type + 4. The UI selects Maestro's controller for owned types, keeping
+are type + 4. A project stores each pattern's type; its companion records them
+by machine ID and the reader translates them before stock's check
+([project companions](#project-companions)). The UI selects Maestro's controller for owned types, keeping
 its five-entry controller table in bounds. The compositor substitutes an
 owned, ready player page for Maestro's page at its original layer, skips
 the replacement's later slot, and retains stock overlays. Page construction
@@ -3138,8 +3163,8 @@ call at `8d5939aa` with the step-lock handles: the profile's `step_pass` service
 whose users are both's, enters `LockHandles.cpp` `sdk_lock_step` in a build with
 the handles, else `PlayerLoops.cpp` `sdk_loop_step`. Either calls the stock pass
 (`8d5936c0(project, track, position)`), then `sdk_player_loop_note(track,
-position)`, which a build without a declaring player resolves to `kit_absent`.
-Step notes reach note start (`8d595738`) only through `8d593980`, which makes this
+position)`, which a build without a declaring player or a loader base resolves to
+`kit_absent`. Step notes reach note start (`8d595738`) only through `8d593980`, which makes this
 call first, with the note's place in the track's current pattern (480 a step);
 every note start whose flags carry bit 1 (the track's player takes notes:
 `8d57f29c`, for keys at `8d594326` and for step notes at `8d5abcc8`) reaches the
@@ -3204,7 +3229,9 @@ its machine ID and its adapter's calls of its own `save` and `load` on a
   when there are none.
 - **Load.** The reader (inside stock's deserialize `8d599b10`) hands each
   entry of a version 1 section to the service, which stages it whole (track,
-  ID, bytes) or not at all. Only when the companion's binding matches the
+  ID, bytes) or not at all, with this build's type for the ID; the patterns'
+  types are translated to this build's before the project is published
+  ([project companions](#project-companions)), so builds find the entries. Only when the companion's binding matches the
   project does the service note the project buffer they were loaded for, with a
   hash of its instrument tracks' pattern counts and machine numbers as loaded.
 - **Publication.** `sdk_life_project` (the lifecycle service's entry at
@@ -3350,8 +3377,9 @@ player's own unit without the declaration compiles to the same object as before.
 ### Players: note source
 
 The note source (SDK 1.46, `noteSource`) is the `player_source` service
-(`player_source_hooks.s`), linked only with a declaring player; its one hook,
-and so the call it replaces, is stock in any other build.
+(`player_source_hooks.s`), linked only with a declaring player or in a
+[loader base](loadable.md#note-players); its one hook, and so the call it
+replaces, is stock in any other build.
 
 Stock hands a track's player a note in one place: note start (`8d595738`,
 `LINK 0x4c`; arguments controller, track, note, `a3`, `a4`, velocity, `a6`,
@@ -3386,11 +3414,12 @@ engine-specific code, so it is the same on every track's instrument.
 The tone pitch (SDK 1.46, `tonePitch`) is two services, with decisions in
 `TonePitch.hpp`. The GUI side, `tone_pitch` (`TonePitch.cpp`,
 `tone_pitch_hooks.s`, the hook at `8d57d6c8`), links only with a declaring
-player. The audio side, `tone_voices` (`ToneVoices.cpp`, `tone_voices_hooks.s`,
-the other seven hooks), links only with a declaring player too. All eight hooks
-are stock in any other build. A drum kit declaring `tonePitch` uses the `kit_tone`
-service, which links nothing: its `sdk_tone_voice_offset` resolves to
-`ToneVoices.cpp`'s with a declaring player in the selection, and to `kit_absent`
+player or in a [loader base](loadable.md#note-players). The audio side,
+`tone_voices` (`ToneVoices.cpp`, `tone_voices_hooks.s`, the other seven hooks),
+links with them. All eight hooks are stock in any other build. A drum kit
+declaring `tonePitch` uses the `kit_tone` service, which links nothing: its
+`sdk_tone_voice_offset` resolves to `ToneVoices.cpp`'s with a declaring player in
+the selection or in a loader base, and to `kit_absent`
 (answers 0) otherwise (`native.service_fallbacks`).
 
 GUI. A declaring player's plans are stored as every player's (`Players.cpp`), then
@@ -3694,7 +3723,8 @@ positive-scale hide transform for degenerate geometry. All this runs on the GUI 
 
 ## Device identity
 
-The `device_identity` service gives machines declaring `"deviceIdentity": 1` the
+The `device_identity` service gives machines declaring `"deviceIdentity": 1` (or a
+device seed), and every machine a [loader base](loadable.md#a-machines-part) loads from its file, the
 [device identity](api.md#device-identity) (`DeviceIdentity.cpp`,
 `device_identity_hooks.s`). Each processor keeps its own copy, which never
 changes once marked known; `opxy_device_identity` copies it out.
