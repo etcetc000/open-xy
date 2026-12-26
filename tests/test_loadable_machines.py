@@ -461,6 +461,27 @@ class SynthServices(unittest.TestCase):
         self.assertEqual(struct.unpack_from('<I', sections[b'DESC'], 12)[0], 2)
         self.assert_needs(files['probesynth'], 'probesynth', 'control')
 
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_a_kit_file_hides_its_pages_as_built_in(self):
+        # A kit is one part: its record's controls row, which the loader copies into the shared table (LoadRows.hpp
+        # addMachineRows), carries the mask the control service's page check reads (SynthPages.cpp).
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            shutil.copytree(FOLDER / 'probekit25', root / 'probekit25')
+            path = root / 'probekit25/definition.json'
+            path.write_text(json.dumps(dict(json.loads(path.read_text(encoding='utf-8')), hidePages=['envelope', 'filter'])),
+                            encoding='utf-8')
+            kit = machine_at(root / 'probekit25')
+            self.assertIsNone(native.package_refusal(kit))
+            native.package_machines(root / 'out', *resolve_toolchain(compiler=blackfin_compiler().parents[1]), [kit])
+            data = (root / 'out/probekit25.xymod').read_bytes()
+        self.assert_needs(data, 'probekit25', 'control')
+        placed = reference_loader.place_machine(data, AT, END, EXPORTS, 'probekit25', xymod.SYNTHETIC_NUMBERS)
+        word = lambda address: struct.unpack_from('<I', placed['image'], address - placed['at'])[0]
+        controls = word(placed['entries'][0] + 40)  # MachineRecord::controls
+        self.assertEqual(word(controls), xymod.SYNTHETIC_NUMBERS[0])  # SynthControls::id: the number it is given
+        self.assertEqual(placed['image'][controls - placed['at'] + 34], 6)  # SynthControls::hidden_pages
+
 
 class StartMarks(unittest.TestCase):
     """What a manifest states for the start is what the loader finds in the machine's part (LoadActivate.hpp marksOf)."""

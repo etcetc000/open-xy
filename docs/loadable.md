@@ -4,9 +4,11 @@
 `<id>.xymod` and writes the [runtime contract](loadable-standard.md) files. The loader loads the kinds the
 [package header](loadable-standard.md#package-format) names. What follows says synth where every kind does the same;
 [a machine's part](#a-machines-part) and the sections after it say what differs. Shared state is a request block, and
-the loader holds a synth's [voices](#voices), however large its pool. Track control, hidden pages, a Shift row and the
+the loader holds a synth's [voices](#voices), a pool larger than module memory keeps included (up to 1 MiB a voice,
+within the [heap budgets](#heap-budgets)). Track control, hidden pages, a Shift row and the
 device identity need their base service: the manifest names it in `needs` (`service.<name>`), and a base that
-does not link it refuses the file (21, `needs=`). SDK 1.x and 2.x synths, and SDK 2.x controllers,
+does not link it refuses the file (21, `needs=`). `needs` is a compatibility list, not a permission: a file is native
+code, and nothing stops it calling what it does not list. SDK 1.x and 2.x synths, and SDK 2.x controllers,
 load alike: the callbacks' C signatures are the same, so one base plays both. The loader draws affine
 pages with closed, counted or quadratic paths, including full-canvas pages.
 A synth whose page uses another drawing option, or that has a track stage or its own audio on screen, is
@@ -506,13 +508,14 @@ as every other kind is (those the loader loads are in `KINDS`), and its kind cod
 - **Imports.** The interface exports what the adapters of every kind of published machine import, enabled or not, so
   enabling a kind leaves its version alone. A part with the sample kernel (`opxy/sampling/Kernel.hpp`) carries its own copy.
 - **Boot ROM float.** Every loader base links the entries to the chip's [boot ROM routines](api.md#rom-float)
-  (`rom_float`), which a synth's parts and any other file import by name if the machine declares `romFloat`. Its on-chip
+  (`rom_float`), which a synth's parts and any other file import through the export table if the machine declares `romFloat`. Its on-chip
   copy reaches them through veneers, and its audio stack bound counts the routines' stack.
 - **Last control touched.** Every loader base captures it and exports its reader (`control_interaction`), so a synth's
   screen in a file can use [`opxy/ui/ControlInteraction.hpp`](display.md#the-last-control-touched). Presses and turns are
   recorded under the number the device gave the synth.
 - **Device identity.** Every loader base links the [device identity](api.md#device-identity) service (`device_identity`)
-  and exports its reader, which a file imports by name if the machine declares `deviceIdentity` or `deviceSeed`. A file
+  and exports its reader, which a file of any kind imports by its export ordinal if the machine declares
+  `deviceIdentity` or `deviceSeed`. A file
   reads the base's copy on each processor, so it gets the same bytes at the same time as a built-in machine.
 - **Numbers.** The part is linked without the number and the page its slot gets (`machine_numbers`): each use of one is a
   fix-up of base 3 (index 0 the number, 1 the page). A stock page's number is a constant.

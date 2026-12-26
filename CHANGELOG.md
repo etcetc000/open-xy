@@ -4,9 +4,9 @@
 
 - Load machines that run their float maths in the chip's [boot ROM](docs/api.md#rom-float) (`romFloat`) from
   [`.xymod` files](docs/loadable.md). Synths whose screen reads the
-  [last control touched](docs/display.md#the-last-control-touched) load too, as do machines that read the
-  [device identity](docs/api.md#device-identity) or a device seed, synths that hide pages and synths whose voice pool is
-  too large for module memory: the loader holds those voices and gives them back when the synth leaves. The runtime
+  [last control touched](docs/display.md#the-last-control-touched) load too, as do machines of any kind that read the
+  [device identity](docs/api.md#device-identity) or a device seed, synths and drum kits that hide pages, and synths whose
+  voice pool is too large for module memory: the loader holds those voices and gives them back when the synth leaves. The runtime
   interface is now 0.8, so files packaged for 0.7 need packaging again.
 
 - Load only the machines that a project uses. Each `.xymod` is registered at start and takes its memory when a project
