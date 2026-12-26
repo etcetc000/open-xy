@@ -364,6 +364,14 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     if (!$('preview-controls-panel').open) stopAudio();
   };
   const catalogMachines = () => core.allMachines(kit);
+  // A machine in its own file: its preview file beside its package, fetched when its screen shows or it is inspected
+  // (core.loadPackagePreview). Without it, its card keeps its icon.
+  const fetchBytes = async url => {
+    const response = await fetchPackage(url);
+    core.requireThat(response && response.ok, `missing ${url} (HTTP ${response?.status ?? 'error'})`);
+    return new Uint8Array(await response.arrayBuffer());
+  };
+  const loadPreview = m => core.loadPackagePreview(m, fetchBytes);
   const selectedBuiltIns = () => kit?.machines.filter(machine => selected.includes(machine.id)) ?? [];
   const selectedMachines = () => catalogMachines().filter(machine => selected.includes(machine.id));
   // The Extensions page's: those linked into the OS, whose choice is selectedExtensions, then those the loader loads
@@ -405,7 +413,12 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     configuration:graphicsConfiguration, snapshots, onChange:graphicsChanged, beforeOpen:() => stopAudio(),
   });
   window.addEventListener('pagehide', graphicsDialog.clear);
-  $('preview-selected').onclick = () => graphicsDialog.open({machines:selectedMachines(), screenTemplate:kit?.screenTemplate});
+  $('preview-selected').onclick = async () => {
+    const machines = selectedMachines();
+    // The screens of machines in their own files, fetched first; one that fails shows as it would without.
+    await Promise.all(machines.filter(core.pendingPreview).map(loadPreview));
+    graphicsDialog.open({machines, screenTemplate:kit?.screenTemplate});
+  };
   // osApplied counts OS loads that set the memory and selection (layout restores wait for them).
   let ticket = 0, checkingOs = false, osApplied = 0;
   // An OS check is over (or abandoned): the option and layouts can change memory again.
@@ -568,6 +581,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         : m.preview.player ? 'Play keys to see the player’s page. The preview plays no sound.'
         : 'Audition the sound and screen. The OP–XY’s own envelopes and effects aren’t included.';
       $('art-caption').textContent += ' Your computer keyboard plays too: A to ’, with Z and X for octaves.';
+    } else if (core.pendingPreview(m)) {
+      // Its preview file, then the panel again: with its preview, or saying it has none.
+      $('art-preview').append(node('span', 'Loading the preview…', 'art-placeholder'));
+      $('art-caption').textContent = '';
+      loadPreview(m).then(() => { if (ticket === previewRevision && inspected === id) inspect(id); });
     } else {
       $('art-preview').append(node('span', 'No browser preview for this machine yet.', 'art-placeholder'));
       $('art-caption').textContent = '';
@@ -956,9 +974,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   }
   function lazyScreen(element, m) {
     element.append(visuals.icon(core.browseKind(m), m.icon));
-    if (!m.preview) return;
-    const artwork = core.selectArtwork(m, graphicsConfiguration.modeFor(m)), kept = screens.get(m);
-    if (kept?.artwork === artwork) return showScreen(element, m, kept.url);
+    if (!m.preview && !core.pendingPreview(m)) return;
+    if (m.preview) {
+      const artwork = core.selectArtwork(m, graphicsConfiguration.modeFor(m)), kept = screens.get(m);
+      if (kept?.artwork === artwork) return showScreen(element, m, kept.url);
+    }
     waiting.set(element, m);
     screenObserver?.observe(element);
   }
@@ -966,8 +986,10 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const m = waiting.get(element);
     if (!m) return;
     waiting.delete(element);
+    // A machine in its own file fetches its preview first, beside the screens being drawn.
+    const ready = core.pendingPreview(m) ? loadPreview(m) : Promise.resolve(true);
     screenQueue = screenQueue.then(async () => {
-      if (!element.isConnected || !kit.machines.includes(m)) return;
+      if (!await ready || !m.preview || !element.isConnected || !catalogMachines().includes(m)) return;
       const artwork = core.selectArtwork(m, graphicsConfiguration.modeFor(m));
       const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(await snapshots.render(m, artwork));
       screens.set(m, {artwork, url});

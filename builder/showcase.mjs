@@ -1,4 +1,4 @@
-import {allMachines, browseKind, readXymod} from './core.mjs';
+import {allMachines, browseKind, readPackagePreview, readXymod} from './core.mjs';
 
 // A card's description, at most this many characters. The installer keeps the
 // full text; the cap keeps every showcase file within the host's asset limit.
@@ -10,15 +10,17 @@ export function cardDescription(text) {
   return (space > DESCRIPTION_LIMIT / 2 ? cut.slice(0, space) : cut).trimEnd() + '…';
 }
 
-// A collection's loadable machines are listed beside its built-in machines, with the screens their packages carry (packageScreens).
-const showcaseMachines = (collection, screens) => allMachines(collection).map(machine =>
-  machine.loadable && screens[machine.id] ? {...machine, artwork:screens[machine.id]} : machine);
+// A collection's loadable machines are listed beside its built-in machines, with their preview files (packagePreviews),
+// or else the screens their packages carry (packageScreens).
+const showcaseMachines = (collection, screens, previews = {}) => allMachines(collection).map(machine =>
+  !machine.loadable ? machine : previews[machine.id] ? {...machine, ...previews[machine.id]}
+    : screens[machine.id] ? {...machine, artwork:screens[machine.id]} : machine);
 
 // Only browser preview fields reach the landing page, never firmware objects,
 // stock content, or machine installation data from the collection.
-export function showcaseFromCollection(collection, screens = {}) {
+export function showcaseFromCollection(collection, screens = {}, previews = {}) {
   return {
-    machines:showcaseMachines(collection, screens).filter(machine => machine.artwork).map(machine => ({
+    machines:showcaseMachines(collection, screens, previews).filter(machine => machine.artwork).map(machine => ({
       id:machine.id, name:machine.name, description:cardDescription(machine.description), kind:browseKind(machine),
       ...(machine.fullCanvas === 1 ? {fullCanvas:1} : {}),
       artwork:machine.artwork, controls:machine.controls, positions:machine.positions, pages:machine.pages, preview:machine.preview,
@@ -42,14 +44,28 @@ export async function packageScreens(files) {
   return screens;
 }
 
-export function showcaseFiles(collection, screens = {}) {
-  const {machines} = showcaseFromCollection(collection, screens);
+// What each loadable machine's preview file gives it, by ID, from the published files (vite.config.mjs listedPackages):
+// its artwork and browser preview, so the landing page plays it as a machine linked into the kit. One whose file is
+// missing or fails its checks has none.
+export async function packagePreviews(collection, files) {
+  const sources = new Map(files.map(file => [file.fileName, file.source]));
+  const previews = {};
+  for (const machine of allMachines(collection).filter(m => m.loadable && m.previewFile)) {
+    const source = sources.get('packages/' + machine.previewFile.file);
+    if (!source) continue;
+    try { previews[machine.id] = await readPackagePreview(machine, new Uint8Array(source)); } catch { /* its screen alone */ }
+  }
+  return previews;
+}
+
+export function showcaseFiles(collection, screens = {}, previews = {}) {
+  const {machines} = showcaseFromCollection(collection, screens, previews);
   // showcase.json lists every machine without its heavy browser module; a page
   // fetches showcase/<id>.json only for the machines it shows. Every allowed
   // URL is derived from a valid machine ID.
   const valid = machine => /^[a-z][a-z0-9_]{0,31}$/.test(machine.id);
   const eligible = machines.filter(valid);
-  const stock = showcaseMachines(collection, screens).filter(m => !m.artwork && valid(m)).map(m => ({
+  const stock = showcaseMachines(collection, screens, previews).filter(m => !m.artwork && valid(m)).map(m => ({
     id:m.id, name:m.name, kind:browseKind(m), description:cardDescription(m.description),
     source:m.source, artwork:false, playable:false,
   }));

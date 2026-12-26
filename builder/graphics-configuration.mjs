@@ -1,6 +1,9 @@
-import {graphicsForMachine} from './core.mjs';
+import {graphicsForMachine, hasScreen} from './core.mjs';
 
 const valid = mode => mode === 'grayscale' || mode === 'colorful';
+// A machine whose own look the builder sets: its own screen, linked into the OS. One in its own file
+// (core.hasScreen) takes the look chosen for all, in its preview alone: its file installs its own screen.
+const custom = machine => Boolean(machine.artwork) && !machine.loadable;
 
 // Appearance choices outlive the current selection; only selected custom screens
 // contribute to the checkbox, summary and packaged overrides.
@@ -11,22 +14,22 @@ export function createGraphicsConfiguration() {
   return {
     modeFor,
     summary(machines) {
-      const custom = machines.filter(machine => machine.artwork);
-      return {enabled:custom.some(machine => modeFor(machine) === 'grayscale'),
-        customized:custom.filter(machine => Object.hasOwn(graphicsOverrides, machine.id)).length};
+      const own = machines.filter(hasScreen);
+      return {enabled:own.some(machine => modeFor(machine) === 'grayscale'),
+        customized:own.filter(custom).filter(machine => Object.hasOwn(graphicsOverrides, machine.id)).length};
     },
     setMachine(machine, mode) {
-      if (!machine.artwork || !valid(mode)) return false;
+      if (!custom(machine) || !valid(mode)) return false;
       const before = graphicsOverrides[machine.id];
       if (mode === graphics) delete graphicsOverrides[machine.id]; else graphicsOverrides[machine.id] = mode;
       return before !== graphicsOverrides[machine.id];
     },
     setAll(machines, mode) {
-      const custom = machines.filter(machine => machine.artwork);
-      if (!valid(mode) || !custom.length) return false;
+      const own = machines.filter(hasScreen);
+      if (!valid(mode) || !own.length) return false;
       let changed = graphics !== mode;
       graphics = mode;
-      for (const machine of custom) {
+      for (const machine of own) {
         if (Object.hasOwn(graphicsOverrides, machine.id)) { delete graphicsOverrides[machine.id]; changed = true; }
       }
       return changed;
@@ -42,7 +45,7 @@ export function createGraphicsConfiguration() {
       return changed;
     },
     settings(machines) {
-      const overrides = Object.fromEntries(machines.filter(machine => machine.artwork && Object.hasOwn(graphicsOverrides, machine.id))
+      const overrides = Object.fromEntries(machines.filter(machine => custom(machine) && Object.hasOwn(graphicsOverrides, machine.id))
         .map(machine => [machine.id, graphicsOverrides[machine.id]]));
       return {graphics, ...(Object.keys(overrides).length ? {graphicsOverrides:overrides} : {})};
     },

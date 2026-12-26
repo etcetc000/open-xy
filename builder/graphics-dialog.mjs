@@ -70,8 +70,11 @@ export function createGraphicsDialog({elements, configuration, snapshots, onChan
         screen.append(node('p', 'This machine uses a stock screen. A browser preview is not available.'));
         continue;
       }
-      const control = createGraphicsOverride(m, updatePreviews);
-      figure.append(control); controls.push({machine:m, select:control.children[1]});
+      // A machine in its own file shows the screen its file carries: nothing to choose.
+      if (!m.loadable) {
+        const control = createGraphicsOverride(m, updatePreviews);
+        figure.append(control); controls.push({machine:m, select:control.children[1]});
+      }
       let staticUrl, currentSvg, request = 0;
       const update = () => {
         const current = ++request;
@@ -92,7 +95,8 @@ export function createGraphicsDialog({elements, configuration, snapshots, onChan
         try {
           const effective = configuration.modeFor(m);
           const artwork = selectArtwork(m, effective);
-          caption.textContent = effective === 'colorful' ? 'Original design' : artwork === m.artwork
+          caption.textContent = m.loadable && effective === 'grayscale' ? 'Grayscale in the preview · the file installs its own screen'
+            : effective === 'colorful' ? 'Original design' : artwork === m.artwork
             ? 'Grayscale by design · kept intact' : m.grayscaleArtwork !== undefined
               ? 'Grayscale design provided by the developer.' : 'Automatic grayscale conversion';
           if (m.preview) {

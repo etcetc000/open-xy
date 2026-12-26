@@ -322,11 +322,14 @@ def package_refusal(m):
 
 
 def package_machines(out, toolchain, compiler, machines, *, catalog_entries=None, overwrite=False, profile=None,
-                     refused=None):
+                     refused=None, preview_cxx=None, no_preview=None):
     """Build standalone format-4 `.xymod` packages for `machines` (any number,
     without `--stock-os`, a base `module.elf`, or the loader's slot limit) into `out`, verify
     each on the current runtime interface, and write `out/index.json`. One whose parts need a routine the export
-    table doesn't have stops it, or, with `refused` (a dict), is left out and its reason noted there by ID."""
+    table doesn't have stops it, or, with `refused` (a dict), is left out and its reason noted there by ID.
+    With `preview_cxx` (Clang++ with wasm32), each machine's browser preview file is written beside its package and
+    listed in its row (tooling/package_preview.py); one without is listed without, and why noted in `no_preview` (a
+    dict) by ID."""
     from . import execute
     machines = [dataclasses.replace(m, loadable=1) for m in machines]
     require(machines, 'At least one machine is required to package')
@@ -377,8 +380,20 @@ def package_machines(out, toolchain, compiler, machines, *, catalog_entries=None
             data = packing.with_content(data, machine_content(m, profile))
             verified = verifier.verify_package(data, m.id, exports=exports, address=part_link.SYNTHETIC_LINK_ADDRESS)
             (output / (m.id + xymod.EXTENSION)).write_bytes(data)
+            record = package_record(m, data, verified, entry)
+            if preview_cxx is not None:
+                from .. import package_preview
+                try:
+                    record.update(package_preview.write(output, m, preview_cxx))
+                    reason = None if 'preview' in record else package_preview.why_none(m)
+                except (ValueError, OSError) as error:  # a package is never refused for want of a preview
+                    record.update(package_preview.list_fields(m))
+                    reason = str(error)
+                if reason is not None and no_preview is not None:
+                    with lock:
+                        no_preview[m.id] = reason
             with lock:
-                results[m.id] = package_record(m, data, verified, entry)
+                results[m.id] = record
 
         in_parallel([[m] for m in machines], build_one)
 

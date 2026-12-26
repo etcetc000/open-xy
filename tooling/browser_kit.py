@@ -113,14 +113,56 @@ def kit_preview(definition, sdk=(1, 0)):
     return kit
 
 
+def machine_controls(m):
+    """The labels of a machine's controls, the page position each is on and whether a press pages: what the builder
+    lists and lays out, for a machine in a kit (machine_entry) or in its own file (tooling/package_preview.py)."""
+    return dict(controls=[p['label'] for p in m.definition['parameters']],
+                positions=control_positions(m.definition), pages=paged(m.definition))
+
+
+def machine_preview(m, output, preview_cxx, *, grayscale=True):
+    """The builder's browser preview of a machine (the kit's `preview`), its module built in output/preview-<id>; None
+    for one without (preview.previewed). Without `grayscale`, a grayscale design's own module is left out: a machine
+    in its own file shows the one screen its file carries (tooling/package_preview.py)."""
+    if not preview.previewed(m):
+        return None
+    preview_dir = output / ('preview-' + m.id)
+    preview.build(preview_cxx, m, preview_dir)
+    preview.preview_bundle(preview_dir, require_reference=True)
+    wasm = read(preview_dir / 'engine.wasm')
+    built = dict(wasm=base64.b64encode(wasm).decode('ascii'), sha256=sha(wasm),
+                 graphics=preview.graphics_metadata(m),
+                 defaults=[round(p['default'] * 0x7fffffff) for p in m.definition['parameters']])
+    # A grayscale design with its own display headers (SDK 1.45): its preview runs its own display code, which the
+    # builder shows under the design's artwork (core.previewModule).
+    if grayscale and m.grayscale_include:
+        with tempfile.TemporaryDirectory(prefix='opxy-grayscale-preview-') as work:
+            grey = native.machine_copy(m, Path(work) / 'machine' / m.id, True)
+            grey_dir = output / ('preview-' + m.id + '-grayscale')
+            preview.build(preview_cxx, grey, grey_dir)
+            preview.preview_bundle(grey_dir, require_reference=True)
+            data = read(grey_dir / 'engine.wasm')
+        built['grayscale'] = dict(wasm=base64.b64encode(data).decode('ascii'), sha256=sha(data))
+    # A synth's Shift row (SDK 1.13): the eight words its preview renders after the controls.
+    if synth_shift(m.definition):
+        built['shift'] = shift_words(m.definition)
+    # A drum kit: what its keys choose from, for the builder's audition and default frame
+    # (builder/core.mjs kitKey). Each key's model and controls come from the module.
+    if m.kind == 'drum':
+        built['kit'] = kit_preview(m.definition, m.sdk)
+    # A note player's page (SDK 1.26): silent, its keys run the player (builder/app.mjs).
+    if m.kind == 'player':
+        built['player'] = True
+    return built
+
+
 def machine_entry(m, profile, sources, output, preview_cxx):
     """A machine as the kit lists it for the builder."""
     # The numbers it asks for, null where it leaves them to the layout; the builder
     # numbers each selection (core.mjs assignNumbers).
     requested = check_request(profile['identities'], m.kind, m.requested or m.identity)
     entry = dict(id=m.id, name=m.name, kind=m.kind, prefix=m.prefix, description=m.description,
-                 identity=requested, controls=[p['label'] for p in m.definition['parameters']],
-                 positions=control_positions(m.definition), pages=paged(m.definition))
+                 identity=requested, **machine_controls(m))
     # The builder's name for it where machine.json gives one (SDK 1.32); `name` is the OP-XY's.
     if m.title and m.title != m.name:
         entry['title'] = m.title
@@ -167,34 +209,9 @@ def machine_entry(m, profile, sources, output, preview_cxx):
         # A whole-screen canvas: its display file has no stock header (core.mjs buildAssets).
         if m.definition['resources'].get('display', {}).get('fullCanvas'):
             entry['fullCanvas'] = 1
-    if preview.previewed(m):
-        preview_dir = output / ('preview-' + m.id)
-        preview.build(preview_cxx, m, preview_dir)
-        preview.preview_bundle(preview_dir, require_reference=True)
-        wasm = read(preview_dir / 'engine.wasm')
-        entry['preview'] = dict(wasm=base64.b64encode(wasm).decode('ascii'), sha256=sha(wasm),
-                                graphics=preview.graphics_metadata(m),
-                                defaults=[round(p['default'] * 0x7fffffff) for p in m.definition['parameters']])
-        # A grayscale design with its own display headers (SDK 1.45): its preview runs its own display code, which the
-        # builder shows under the design's artwork (core.previewModule).
-        if m.grayscale_include:
-            with tempfile.TemporaryDirectory(prefix='opxy-grayscale-preview-') as work:
-                grey = native.machine_copy(m, Path(work) / 'machine' / m.id, True)
-                grey_dir = output / ('preview-' + m.id + '-grayscale')
-                preview.build(preview_cxx, grey, grey_dir)
-                preview.preview_bundle(grey_dir, require_reference=True)
-                data = read(grey_dir / 'engine.wasm')
-            entry['preview']['grayscale'] = dict(wasm=base64.b64encode(data).decode('ascii'), sha256=sha(data))
-        # A synth's Shift row (SDK 1.13): the eight words its preview renders after the controls.
-        if synth_shift(m.definition):
-            entry['preview']['shift'] = shift_words(m.definition)
-        # A drum kit: what its keys choose from, for the builder's audition and default frame
-        # (builder/core.mjs kitKey). Each key's model and controls come from the module.
-        if m.kind == 'drum':
-            entry['preview']['kit'] = kit_preview(m.definition, m.sdk)
-        # A note player's page (SDK 1.26): silent, its keys run the player (builder/app.mjs).
-        if m.kind == 'player':
-            entry['preview']['player'] = True
+    built = machine_preview(m, output, preview_cxx)
+    if built is not None:
+        entry['preview'] = built
     # A synth with a Shift row: its own presets keep the row in sample-less regions
     # (builder/core.mjs presetFiles).
     if m.kind == 'synth' and synth_shift(m.definition):
@@ -546,7 +563,9 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
         dest_packages.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(packages_path / 'index.json', dest_packages / 'index.json')
         for pkg in package_index['packages']:
-            shutil.copyfile(packages_path / pkg['file'], dest_packages / pkg['file'])
+            # Each package, and its browser preview file where it lists one (tooling/package_preview.py).
+            for name in (pkg['file'], *([pkg['preview']['file']] if 'preview' in pkg else [])):
+                shutil.copyfile(packages_path / name, dest_packages / name)
         kit['packages'] = package_index
     list_bundles(kit, personal)
     kit_path = output / 'kit.json'
@@ -594,10 +613,10 @@ def write_builder(kit, output):
     require(app.startswith(imports), 'Unexpected browser imports')
     # Keep the public source as ES modules; inline a closed namespace for file://.
     exports = ('requireThat decode64 sha256 equal readObject readLayout readSelection bundleSelection offeredMachines assignNumbers chosenByDefault heapBytes offersExpandedMemory memoryKit offersFullMemory fullMemoryKit fullPoolLayout hotHomeBytes graphicsKit previewModule openKit linkKit readLdr '
-               'LOADER_RECORDS_OBJECT loaderRecordsObject packageMachine allMachines loadableExtensions partitionSelection offeredLoadableCapabilities unmetLoadableNeeds checkLoadableSelection validateLoadableSelection planLoadableBuild '
+               'LOADER_RECORDS_OBJECT loaderRecordsObject packageMachine loadPackagePreview pendingPreview allMachines loadableExtensions partitionSelection offeredLoadableCapabilities unmetLoadableNeeds checkLoadableSelection validateLoadableSelection planLoadableBuild '
                'packageAudioBytes packageGuiBytes '
                'parseSettings mergeSettings decodeCont readXymod transferBuild '
-               'patchFirmware recoverFirmware stepSettings ownPages extensionSelection sharedClaim claimLabel presetFiles artworkForGraphics selectArtwork graphicsForMachine buildAssets zipFiles sourceUrl sourceName '
+               'patchFirmware recoverFirmware stepSettings ownPages extensionSelection sharedClaim claimLabel presetFiles artworkForGraphics selectArtwork graphicsForMachine hasScreen buildAssets zipFiles sourceUrl sourceName '
                'KIT_KEYS kitWord kitKey kitModel kitGroup kitChoices kitSelectedKey kitMix kitHeader '
                'MACHINE_KEYWORDS keywordsByUse browseKind browseMachines machineNews machineAuthor machineTitle machineLabel CPU_HIGH_PERCENT cpuWorstCase cpuHigh PRESET_NAME_LIMIT readPresets savePreset deletePreset presetMatches applyPreset RECOVERABLE_LOOK_OWNERS').split()
     # The page's Core is this closed list: a name app.mjs uses outside it would fail only in the delivered page.
@@ -648,8 +667,8 @@ def write_builder(kit, output):
     bundled += ('const Bundles = (() => {\nconst {decode64, readObject, requireThat, sha256} = Core;\n' +
                 bundle_source[len(bundle_import):].replace('export ', '') + '\nreturn {' + ','.join(bundle_exports) + '};\n})();\n')
     modules = [
-        ('graphics-configuration.mjs', "import {graphicsForMachine} from './core.mjs';\n",
-         'const {graphicsForMachine} = Core;', 'createGraphicsConfiguration'),
+        ('graphics-configuration.mjs', "import {graphicsForMachine, hasScreen} from './core.mjs';\n",
+         'const {graphicsForMachine, hasScreen} = Core;', 'createGraphicsConfiguration'),
         ('machine-snapshots.mjs', "import {browseKind, decode64, kitChoices, kitHeader, kitKey, kitMix, kitModel, kitWord, previewModule, requireThat, sha256} "
          "from './core.mjs';\n"
          "import * as Retained from '../sdk/browser/display.mjs';\n"

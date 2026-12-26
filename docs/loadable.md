@@ -51,6 +51,23 @@ python sdk.py catalog package --cache local/catalog --out <folder>
 python -m tooling.loadable verify <folder>
 ```
 
+### Browser previews
+
+Beside each machine's package, `catalog package` writes `<id>.preview.json`
+(`open-xy.package-preview`, schema version 1): the machine's artwork, its controls' positions, whether a press
+pages, and the browser preview a kit gives a machine it links in, built with `--cxx` (Clang++ with wasm32; default
+`clang++`). Its index row lists the file as `preview` (`file`, `bytes`, `sha256`) with the labels of the machine's
+`controls` and its `icon`, which the builder's lists show without the file. The builder fetches the file only when
+the machine's card scrolls into view or the machine is inspected, checks its size and hash, and otherwise shows the
+machine's icon. The site's landing page plays the machine from it. A machine on a stock page and an extension have no
+file; one whose preview fails to build is listed without, and named (`NO PREVIEW`). The file shows the one screen the
+package carries: the look chosen for all machines (grayscale or not) shows in its preview alone, with a developer's
+grayscale design where it has one without its own display code, and the builder offers no look of its own for it.
+`--no-previews` writes none. An index without previews opens as before.
+
+`sdk.py catalog previews --packages <folder> --out <new folder>` copies a packages folder with the preview files
+added, each built from the catalog release its package was packaged from (a package from another release gets none).
+
 ### Changing a loaded synth
 
 The base holds nothing of a loaded synth, so rebuilding after a change to its source
