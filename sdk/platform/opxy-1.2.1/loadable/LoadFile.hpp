@@ -553,7 +553,9 @@ u32 placeMachine(Slot& s, unsigned char* f, u32 size, const unsigned char* const
     if (s.pool == contract::Extensions && findArtwork(s, f, size, nullptr)) {
         artwork = svgBytes(f + s.artAt, s.artBytes, texts);
     }
-    if (!counts(s, counted, counted + artwork)) {
+    // A player's big room (LoadRooms.hpp), on the GUI processor, which runs it.
+    const u32 bigRoom = s.pool == contract::Players && !audio_role ? roomCounted(s) : 0;
+    if (!counts(s, counted, counted + artwork + bigRoom)) {
         return kOverBudget;
     }
     // One block after the part, for the copies of its record and tables (placedTable). The heap budget
@@ -593,6 +595,9 @@ u32 placeMachine(Slot& s, unsigned char* f, u32 size, const unsigned char* const
             made->player ? placedPlayer(tables, made->player->player()) : nullptr;
         if (!p || p->type() != s.number || !p->vtable || !p->page_ready || !made->register_screen) {
             return 13;
+        }
+        if (!audio_role && !placeRoom(static_cast<u32>(&s - slots))) {
+            return 17;
         }
         s.made = made;
         s.player = p;

@@ -229,54 +229,92 @@ def can_assign(how):
     return how in (OK, MISSING)
 
 
-def assign(ids, held, pools, taken, kinds=None):
-    """New or repaired numbers {id: Numbers} in bytewise id order: first any held entry whose
-    number or page collides with taken (e.g. a built-in machine added to a new base), or whose
-    number is from another pool than its installed package's kind takes, moves to the first free
-    number in that pool; then each id in `ids` holding none gets its first free number and page
-    from FNV-1a(id) modulo the pool's size, upward and wrapping (machines.preferred). Taken and
-    held numbers are never given; an id for which a pool has no free number keeps its old number
-    (or gets none). `pools`, `taken`: as contract.pools gives them. `kinds`: {id: the pool its
-    installed package's number is from}; an id not in it keeps its pool, and a new one takes an
-    engine number. An extension takes none, and gives back what its id holds: None in the result."""
-    kinds = kinds or {}
-    dropped = {id: None for id in held if kinds.get(id) == EXTENSION}
-    held = {id: n for id, n in held.items() if id not in dropped}
-    ids = [id for id in ids if kinds.get(id) != EXTENSION]
-    used = set().union(*(Numbers(*n).slots() for n in held.values()))
+def state_numbers(identity, rules):
+    """The Numbers state.json holds for a machine with these layout numbers ({pool: number, 'page': page}). One on a
+    stock page (a sampler's or the effects', by number: what builder/core.mjs packagedNumbers and XY Forever go by) has
+    none of its own there: its page is None, and as a loaded mod it gets one like any other. A player is never on one."""
+    pool = next(pool for pool in NUMBER_POOLS if pool in identity)
+    stock = pool != PLAYER and identity['page'] in {*rules['sample_pages'], rules['effect_page']}
+    return Numbers(identity[pool], None if stock else identity['page'], pool)
 
-    def free(id, pool):
+
+def fixed_numbers(rules):
+    """{id: Numbers} of the machines whose numbers are the same in every firmware (machines.FIXED_NUMBERS)."""
+    from .machines import FIXED_NUMBERS
+    return {id: state_numbers(n, rules) for id, n in FIXED_NUMBERS.items()}
+
+
+def assign(ids, held, pools, taken, kinds=None, fixed=None, reserved=None):
+    """New or repaired numbers {id: Numbers} in bytewise id order: first any held entry whose
+    number or page collides with taken (e.g. a built-in machine added to a new base) or with another
+    machine's `fixed` numbers, or whose number is from another pool than its installed package's kind
+    takes, moves to the first free number in that pool; then each fixed machine that holds others gets
+    its own; then each id in `ids` holding none gets its fixed numbers, or its first free number and page
+    from FNV-1a(id) modulo the pool's size, upward and wrapping (machines.preferred). Taken, fixed,
+    `reserved` and held numbers are never given, but one of `reserved` that is held stays; an id for which
+    a pool has no free number keeps its old number (or gets none). `pools`, `taken`: as contract.pools gives
+    them. `kinds`: {id: the pool its installed package's number is from}; an id not in it keeps its pool, and
+    a new one takes an engine number. An extension takes none, and gives back what its id holds: None in the
+    result. `fixed`: {id: Numbers} (fixed_numbers); `reserved`: numbers by pool."""
+    kinds, fixed, reserved = kinds or {}, fixed or {}, reserved or {}
+    dropped = {id: None for id in held if kinds.get(id) == EXTENSION}
+    now = {id: Numbers(*n) for id, n in held.items() if id not in dropped}
+    # The base has its own machine of that ID when its number is taken. (Engines: no engine is given an effect
+    # number, but the effects' taken ones are the base's machines' alone.)
+    fixed = {id: n for id, n in fixed.items() if n.number not in taken[EFFECT if n.pool == ENGINE else n.pool]}
+    owned = {slot for n in fixed.values() for slot in n.slots()}
+    space = lambda pool: ENGINE if pool == EFFECT else pool
+    order = lambda ids: sorted(ids, key=lambda i: i.encode('ascii'))
+
+    def own(id, pool):
+        return fixed[id] if id in fixed and fixed[id].pool == pool else None
+
+    def number(id, pool, mine, old):
+        """Its fixed number, else the one it has where that may stay, else the first free one, or None."""
+        used = {slot for other, n in now.items() if other != id for slot in n.slots()}
+        if mine is not None and (space(pool), mine) not in used:
+            return mine
+        if old is not None and (old == mine or old not in taken[pool] and (space(pool), old) not in owned):
+            return old
+        if id in now:
+            used |= now[id].slots()
         start = fnv1a(id) % len(pools[pool])
-        space = ENGINE if pool == EFFECT else pool
         return next((n for n in pools[pool][start:] + pools[pool][:start]
-                     if n not in taken[pool] and (space, n) not in used), None)
+                     if n not in taken[pool] and n not in reserved.get(pool, ()) and (space(pool), n) not in owned | used), None)
 
     given = dict(dropped)
-    for id in sorted(held, key=lambda i: i.encode('ascii')):
-        old = now = Numbers(*held[id])
-        pool = kinds.get(id, old.pool)
-        if pool != old.pool or old.number in taken[old.pool]:
-            number = free(id, pool)
-            now = now if number is None else now._replace(number=number, pool=pool)
-            used = used - old.slots() | now.slots()
-        if old.page in taken[PAGE]:
-            page = free(id, PAGE)
-            now = now if page is None else now._replace(page=page)
-            used = used - old.slots() | now.slots()
-        if now != old:
-            given[id] = now
-    new_count = 0
-    for id in sorted((i for i in ids if i not in held), key=lambda i: i.encode('ascii')):
-        if len(held) + new_count == MAX_HELD:
+    pool_of = lambda id: kinds.get(id, now[id].pool if id in now else ENGINE)
+    for id in sorted(order(now), key=lambda i: own(i, pool_of(i)) is not None):
+        old, pool = now[id], pool_of(id)
+        mine = own(id, pool)
+        n = number(id, pool, mine and mine.number, old.number if old.pool == pool else None)
+        if n is not None:
+            now[id] = now[id]._replace(number=n, pool=pool)
+        page = number(id, PAGE, mine and mine.page, old.page)
+        if page is not None:
+            now[id] = now[id]._replace(page=page)
+        if now[id] != old:
+            given[id] = now[id]
+    for id in order(i for i in ids if i not in now and kinds.get(i) != EXTENSION):
+        if len(now) == MAX_HELD:
             break
-        pool = kinds.get(id, ENGINE)
-        number, page = free(id, pool), free(id, PAGE)
-        if number is None or page is None:
+        pool = pool_of(id)
+        mine = own(id, pool)
+        n, page = number(id, pool, mine and mine.number, None), number(id, PAGE, mine and mine.page, None)
+        if n is None or page is None:
             continue
-        given[id] = Numbers(number, page, pool)
-        used |= given[id].slots()
-        new_count += 1
+        now[id] = given[id] = Numbers(n, page, pool)
     return given
+
+
+def own_pages():
+    """The pages a seed may give: none a fixed machine's, the site's or the reserved last one."""
+    from .loadable.loader_source import reserved_numbers
+    from .pipeline import config
+    rules = config()['identities']
+    every, taken = pools(rules)
+    kept = taken[PAGE] | reserved_numbers(rules=rules)[PAGE] | {n.page for n in fixed_numbers(rules).values()}
+    return [p for p in every[PAGE] if p not in kept]
 
 
 def seed(state_data, numbers):
@@ -284,15 +322,24 @@ def seed(state_data, numbers):
     such as sdk.py build's from its layout), or None when the device's state should not be
     touched: unreadable, too new, or already holding every given id. An id the device already
     holds keeps its numbers, and a given number the device holds for another id is not seeded
-    (the loader numbers that mod itself)."""
+    (the loader numbers that mod itself). A page of None (machines on a stock page have none of their
+    own in a layout), or one the device holds for another id, becomes a free one: projects find a
+    machine by its number."""
     held, skipped, how = state(state_data)
     if how in (INVALID, TOO_NEW):
         return None
+    pages = own_pages()
     used = set().union(*(n.slots() for n in held.values()))
     added = dict(held)
-    for id, given in sorted(numbers.items()):
+    for id, given in sorted(numbers.items(), key=lambda item: (item[1][1] is None, item[0])):
         given = Numbers(*given)
-        if id in held or used & given.slots() or len(added) >= MAX_HELD:
+        if id in held or len(added) >= MAX_HELD:
+            continue
+        if given.page is None or (PAGE, given.page) in used:
+            start = fnv1a(id) % len(pages)
+            given = given._replace(page=next((p for p in pages[start:] + pages[:start]
+                                              if (PAGE, p) not in used), given.page))
+        if given.page is None or used & given.slots():
             continue
         added[id] = given
         used |= given.slots()
@@ -328,11 +375,11 @@ def merge_settings(settings_data, enable):
 def plan(enabled, held, skipped, how, crcs, no_modules, slots=144, extensions=()):
     """The start the loader makes, as [(id, number, page, outcome)] in slot order: the
     enabled mods (bytewise; of these, the `extensions` hold no number and have 0 for each), then the held mods that
-    are not enabled. Outcome: 'load', 'off' (not enabled: registered silent with its numbers), 'skipped' (state.json
+    are not enabled. Outcome: 'load', 'off' (not enabled: registered silent with its numbers), 'not-installed' (that,
+    with no file), 'skipped' (state.json
     skips this package: crcs[id] is the CRC it was skipped at), 'no-modules', 'damaged' (state.json is, and `held`
     what salvage read of it: registered silent with its numbers), or 'no-number'
-    (state damaged, too-new or full). `crcs`: each installed package's CRC, None when none
-    is installed. New numbers come from assign (state OK or MISSING). `slots`: the most a
+    (state damaged, too-new or full). `crcs`: each installed package's CRC. New numbers come from assign (state OK or MISSING). `slots`: the most a
     start plans (loadable.SLOTS)."""
     out = []
     for id in enabled:
@@ -353,6 +400,6 @@ def plan(enabled, held, skipped, how, crcs, no_modules, slots=144, extensions=()
             outcome = 'load'
         out.append((id, number, page, outcome))
     for id in sorted((i for i in held if i not in enabled), key=lambda i: i.encode('ascii')):
-        out.append((id, *held[id][:2], 'off'))
+        out.append((id, *held[id][:2], 'off' if id in crcs else 'not-installed'))
     numbered = [x for x in out if x[3] != 'no-number']
     return numbered[:slots], [x for x in out if x[3] == 'no-number'] + numbered[slots:]

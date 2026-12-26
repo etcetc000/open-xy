@@ -23,6 +23,12 @@
 // Then track control machines get back what they kept, through startup.cpp, which
 // does nothing in a build without the control service.
 //
+// Note players: every save lists each player's type by machine ID (open-xy.player-types,
+// from sdk_player_machine, nothing without players), and a load whose machines apply maps
+// every pattern's player type (+0x34) that section lists, all at once, before stock's check
+// turns types no player has into Arpeggio; a player this firmware lacks becomes Arpeggio.
+// Without the section, the types the players' state (open-xy.players) names, where certain.
+//
 // SDK step locks (LockHandles.cpp, linked with a padMix kit, a Shift-row synth or a
 // drumline_page extension) keep their values in
 // open-xy.locks, through startup.cpp too: a save collects their garbage and sizes the
@@ -116,6 +122,12 @@ extern "C" void sdk_project_players_part(u32 part) __asm__("sdk_project_players_
 extern "C" void sdk_project_players_kept(u32 track, const char* id, u32 length) __asm__("sdk_project_players_kept");
 /// @brief Identify the saved control words associated with the current pattern (player state).
 extern "C" void sdk_project_players_words() __asm__("sdk_project_players_words");
+/// @brief The machine ID of this build's index-th player that has one, and its type (PlayerMachines.cpp), or null
+///     past the last: kit_absent, which answers null, in a build without players.
+/// @param index Zero-based position among the players with a machine ID.
+/// @param type Set to the player's type.
+/// @return The machine ID, or null.
+extern "C" const char* sdk_player_machine(u32 index, u32* type) __asm__("sdk_player_machine");
 /// What open-xy.locks takes in the companion being written (ProjectCompanion.hpp).
 u32 sdk_companion_reserved;
 /// What the last project load made of its companion (ProjectCompanion.hpp).
@@ -370,16 +382,95 @@ private:
     u32 total_ = 0;
 };
 
+/// Player types a project holds: stock's 0..4 and a build's own 6..31 (docs/abi-1.2.1.md, players).
+const u32 kPlayerTypes = 32;
+/// The first type a build gives a player of its own.
+const u32 kFirstPlayerType = 6;
+/// What stock's project check (8d588d94) makes of a player type no player has: Arpeggio. A player this build
+///     lacks gets it written into every pattern itself, as a machine it lacks gets Prism.
+const u32 kArpeggio = 2;
+/// Players this build may list in open-xy.player-types, at most: one a type.
+const u32 kMostPlayers = kPlayerTypes;
+/// Every player this build holds by machine ID, with its type (open-xy.player-types).
+struct PlayerType {
+    /// The machine ID.
+    const char* id;
+    /// Its type here.
+    u32 type;
+};
+/// @brief Whether ID a sorts after ID b, bytewise (canonical form sorts keys so).
+/// @param a,b The IDs.
+/// @return True when a sorts after b.
+bool sorts_after(const char* a, const char* b) {
+    while (*a && *a == *b) ++a, ++b;
+    return static_cast<unsigned char>(*a) > static_cast<unsigned char>(*b);
+}
+/// @brief Whether a NUL-ended ID is a machine ID (tooling/projects.py MACHINE_ID), which a reader takes.
+/// @param id The ID.
+/// @return True for a lowercase letter, then at most 14 lowercase letters, digits or _.
+bool machine_id(const char* id) {
+    if (!(id[0] >= 'a' && id[0] <= 'z')) return false;
+    u32 n = 1;
+    for (; id[n] && n <= 15; ++n)
+        if (!((id[n] >= 'a' && id[n] <= 'z') || (id[n] >= '0' && id[n] <= '9') || id[n] == '_')) return false;
+    return n <= 15;
+}
+/// @brief Every player this build holds that has a machine ID, sorted by it, each ID once.
+/// @param players Filled with them.
+/// @return How many.
+u32 player_types(PlayerType (&players)[kMostPlayers]) {
+    u32 count = 0;
+    for (u32 i = 0; i < 2 * kMostPlayers && count < kMostPlayers; ++i) {
+        u32 type = 0;
+        const char* id = sdk_player_machine(i, &type);
+        if (!id) break;
+        if (!machine_id(id)) continue;  // never one a reader refuses, which would void the section
+        bool again = false;
+        for (u32 k = 0; k < count && !again; ++k) again = !sorts_after(players[k].id, id) && !sorts_after(id, players[k].id);
+        if (again) continue;
+        u32 at = count++;
+        while (at && sorts_after(players[at - 1].id, id)) {
+            players[at] = players[at - 1];
+            --at;
+        }
+        players[at] = {id, type};
+    }
+    return count;
+}
+
 /// @brief What the companion's sections besides open-xy.control and open-xy.locks may take: its envelope,
-///     open-xy.master-filter and each machine open-xy.machines lists.
+///     open-xy.master-filter, each machine open-xy.machines lists and each player open-xy.player-types lists.
 /// @return Bytes remaining for locks after reserving the other sections.
 u32 locks_budget() {
     // A save may come before startup has built the machine tables; this builds them first.
     sdk_machine_tables();
     const u32 kFixedBytes = 2048, kEntryBytes = 128, kLimit = 64 * 1024;
+    // open-xy.player-types: its frame once, and each player's ID and type (tooling/native/services.py counts
+    // every machine, players too, at kEntryBytes).
+    const u32 kPlayerFrameBytes = 128, kPlayerEntryBytes = 32;
     u32 rest = kFixedBytes;
     for (const CompanionMachine* m = sdk_companion_machines; m->id; ++m) rest += kEntryBytes;
+    PlayerType players[kMostPlayers];
+    const u32 listed = player_types(players);
+    if (listed) rest += kPlayerFrameBytes + listed * kPlayerEntryBytes;
     return rest < kLimit ? kLimit - rest : 0;
+}
+
+/// @brief Write open-xy.player-types: what each player type number of this build means, by machine ID; nothing in a
+///     build without players.
+/// @param w Live writer used by project companion serialization.
+void write_player_types(Writer& w) {
+    PlayerType players[kMostPlayers];
+    const u32 listed = player_types(players);
+    if (!listed) return;
+    w.put(",\n    \"open-xy.player-types\": {\n      \"players\": {");
+    for (u32 i = 0; i < listed; ++i) {
+        w.put(i ? ",\n        \"" : "\n        \"");
+        w.put(players[i].id);
+        w.put("\": ");
+        w.number(players[i].type);
+    }
+    w.put("\n      },\n      \"profile\": \"opxy-1.2.1\",\n      \"version\": 1\n    }");
 }
 
 // The envelope's opening, through "sections": {, with the project's binding.
@@ -587,6 +678,8 @@ u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
     } else if (unwritten) {
         w.put(kPartsUnwritten);
     }
+    // What each player type number means here; it sorts between open-xy.parts and open-xy.players.
+    write_player_types(w);
     // open-xy.players sorts last: written to the file directly.
     w.flush();
     const u32 written = inline_players ? sdk_project_players_write(file) : 0;
@@ -1296,6 +1389,108 @@ bool parts_section(Parser& p, bool& ok, u32& bytes, u32& crc, bool& named) {
     return read;
 }
 
+/// Each player open-xy.player-types lists, by ID, as its last entry gives it.
+struct ListedPlayer {
+    /// The machine ID.
+    char id[kMachineBytes];
+    /// Its length.
+    unsigned char length;
+    /// The saving firmware's type for it, or kPlayerTypes for a number no pattern holds as an owned type.
+    unsigned char old;
+    /// Whether the entry is a valid ID with a non-negative integer.
+    bool valid;
+};
+/// The listed players (docs/projects.md reader limits: kMostPlayers distinct IDs).
+ListedPlayer listed_players[kMostPlayers];
+/// How many.
+u32 listed_player_count;
+/// Whether the last sections object holds open-xy.player-types.
+bool types_listed;
+/// Whether that section is version 1 for this firmware's profile with every entry valid, the list then holding
+/// its numbers.
+bool types_apply;
+
+/// @brief Record a player of open-xy.player-types, replacing an earlier entry of its ID.
+/// @param id The machine ID, valid.
+/// @param valid Whether its number is a non-negative integer.
+/// @param old That number.
+/// @return False when the section lists more distinct players than it may.
+bool record_player(const Text& id, bool valid, u32 old) {
+    u32 i = 0;
+    while (i < listed_player_count &&
+           !(listed_players[i].length == id.length && equal(listed_players[i].id, id.bytes, id.length)))
+        ++i;
+    if (i == listed_player_count) {
+        if (listed_player_count == kMostPlayers) return false;
+        ++listed_player_count;
+        for (u32 k = 0; k < id.length; ++k) listed_players[i].id[k] = id.bytes[k];
+        listed_players[i].length = static_cast<unsigned char>(id.length);
+    }
+    listed_players[i].valid = valid;
+    listed_players[i].old = static_cast<unsigned char>(old < kPlayerTypes ? old : kPlayerTypes);
+    return true;
+}
+
+/// @brief Open-xy.player-types (docs/projects.md): false only for malformed JSON; ok says it is an object with a
+///     positive integer version, as any section. It applies (types_apply) only as version 1 for this profile whose
+///     players are each a valid ID with a non-negative integer, at most kMostPlayers of them; otherwise no number
+///     is translated by it, and the rest of the companion still applies.
+/// @param p Live parser used by project companion serialization.
+/// @param ok Success indicator propagated to the caller.
+/// @return Whether the section was parsed or safely skipped.
+bool player_types_section(Parser& p, bool& ok) {
+    ok = types_apply = false;
+    listed_player_count = 0;
+    if (p.peek() != '{') return p.skip();
+    bool version_ok = false, profile_ok = false, listed_ok = false, valid = true;
+    u32 version = 0;
+    const bool read = p.object([&](const Text& key) {
+        if (key.is("version")) return p.natural(version, version_ok);
+        if (key.is("profile")) {
+            profile_ok = false;
+            if (p.peek() != '"') return p.skip();
+            Text profile;
+            if (!p.string(profile)) return false;
+            profile_ok = profile.is("opxy-1.2.1");
+            return true;
+        }
+        if (!key.is("players")) return p.skip();
+        listed_player_count = 0;
+        valid = true;
+        listed_ok = p.peek() == '{';
+        if (!listed_ok) return p.skip();
+        return p.object([&](const Text& id) {
+            if (!machine_name(id)) {
+                valid = false;
+                return p.skip();
+            }
+            u32 number = 0;
+            bool integer = false;
+            if (!p.natural(number, integer)) return false;
+            if (!record_player(id, integer, number)) valid = false;
+            return true;
+        });
+    });
+    ok = version_ok && version >= 1;
+    for (u32 i = 0; valid && i < listed_player_count; ++i) valid = listed_players[i].valid;
+    types_apply = ok && version == 1 && profile_ok && listed_ok && valid;
+    return read;
+}
+
+/// Instrument tracks, whose players open-xy.players names.
+const u32 kPlayerTracks = 8;
+/// The player ID open-xy.players gives each instrument track's entry that the reader takes whole (a valid ID and
+///     at least one byte of valid base64), or none (length 0): what a project saved before open-xy.player-types
+///     says of the type the track's current pattern holds.
+struct NamedPlayer {
+    /// The machine ID.
+    char id[kMachineBytes];
+    /// Its length, 0 for none.
+    unsigned char length;
+};
+/// By track.
+NamedPlayer named_players[kPlayerTracks];
+
 /// The master processor's choice in the companion file, and whether it has a valid one.
 master_processor::Saved master_saved;
 /// Whether master_saved holds a complete, valid choice from the project being read, to give the
@@ -1444,6 +1639,7 @@ bool kept_object(Parser& p) {
 bool players_section(Parser& p, bool& ok) {
     ok = players_ok = false;
     sdk_project_players_begin();
+    for (NamedPlayer& named : named_players) named.length = 0;
     if (p.peek() != '{') return p.skip();
     bool version_ok = false, tracks_ok = false;
     u32 version = 0;
@@ -1458,26 +1654,41 @@ bool players_section(Parser& p, bool& ok) {
             // "0".."7": an instrument track.
             const bool known = track.length == 1 && track.bytes[0] >= '0' && track.bytes[0] <= '7';
             if (!known || p.peek() != '{') return p.skip();
-            sdk_project_players_entry(static_cast<u32>(track.bytes[0] - '0'));
+            const u32 index = static_cast<u32>(track.bytes[0] - '0');
+            sdk_project_players_entry(index);
             bool state_ok = false;
+            u32 state_bytes = 0;
+            NamedPlayer& named = named_players[index];
+            NamedPlayer found = {{}, 0};
             const bool entry = p.object([&](const Text& field) {
                 if (field.is("player")) {
+                    found.length = 0;
                     if (p.peek() != '"') {
                         sdk_project_players_id("", 0);
                         return p.skip();
                     }
                     Text id;
                     if (!p.string(id)) return false;
-                    sdk_project_players_id(id.bytes, machine_name(id) ? id.length : 0);
+                    const bool valid = machine_name(id);
+                    sdk_project_players_id(id.bytes, valid ? id.length : 0);
+                    if (valid) {
+                        for (u32 i = 0; i < id.length; ++i) found.id[i] = id.bytes[i];
+                        found.length = static_cast<unsigned char>(id.length);
+                    }
                     return true;
                 }
                 if (!field.is("state")) return p.skip();
                 sdk_project_players_state();
                 state_ok = false;
+                state_bytes = 0;
                 if (p.peek() != '"') return p.skip();
-                return p.base64([](u32 byte) { sdk_project_players_byte(byte); }, state_ok);
+                return p.base64([&state_bytes](u32 byte) {
+                    ++state_bytes;
+                    sdk_project_players_byte(byte);
+                }, state_ok);
             });
             sdk_project_players_end(entry && state_ok);
+            named = entry && state_ok && state_bytes ? found : NamedPlayer{{}, 0};
             return entry;
         });
     });
@@ -1531,6 +1742,8 @@ bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
     applies=false;master_applies=false;
     locks_ok = false;
     players_ok = false;
+    types_listed = types_apply = false;
+    listed_player_count = 0;
     clear_maps();
     const bool read = p.object([&](const Text& key) {
         if (key.is("format")) {
@@ -1555,7 +1768,10 @@ bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
         locks_ok = false;
         players_ok = false;
         players_listed = players_parted = false;
+        types_listed = types_apply = false;
+        listed_player_count = 0;
         sdk_project_players_begin();
+        for (NamedPlayer& named : named_players) named.length = 0;
         valid = true;
         invalid_count = 0;
         clear_maps();
@@ -1572,6 +1788,12 @@ bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
             if (name.is("open-xy.players")) {
                 players_listed = true;
                 if (!players_section(p, ok)) return false;
+                if (!note_section(name, ok)) valid = false;
+                return true;
+            }
+            if (name.is("open-xy.player-types")) {
+                types_listed = true;
+                if (!player_types_section(p, ok)) return false;
                 if (!note_section(name, ok)) valid = false;
                 return true;
             }
@@ -1669,6 +1891,103 @@ void remap(unsigned char* project) {
     }
 }
 
+/// Old player type -> this firmware's type, or kUnlisted (docs/abi-1.2.1.md, project companions).
+u32 player_map[kPlayerTypes];
+/// Scenes a project holds: their records fill 0x98 to the first track's block at 0xd7c, 33 bytes each.
+const u32 kScenes = (0xd7c - 0x98) / 33;
+
+/// @brief This firmware's type for the player with the machine ID, or Arpeggio when it holds none (a player whose
+///     file is off, refused or missing still holds its type, and is found).
+/// @param id The machine ID, not necessarily ended by a NUL.
+/// @param length Its characters.
+/// @return The type.
+u32 type_here(const char* id, u32 length) {
+    for (u32 i = 0; i < 2 * kMostPlayers; ++i) {
+        u32 type = 0;
+        const char* here = sdk_player_machine(i, &type);
+        if (!here) break;
+        if (equal(here, id, length) && !here[length]) return type;
+    }
+    return kArpeggio;
+}
+
+/// @brief A saved type and what it is here; one claimed twice is trusted for neither and becomes Arpeggio.
+/// @param old The saved type: only a build's own (6..31) is ever translated.
+/// @param here This firmware's type for its player.
+void claim_player(u32 old, u32 here) {
+    if (old < kFirstPlayerType || old >= kPlayerTypes) return;
+    u32& slot = player_map[old];
+    slot = slot == kUnlisted ? here : kArpeggio;
+}
+
+/// @brief Whether two named players are the same ID.
+/// @param a,b The players.
+/// @return True when both name the same ID.
+bool same_player(const NamedPlayer& a, const NamedPlayer& b) {
+    return a.length == b.length && equal(a.id, b.id, a.length);
+}
+
+/// @brief A word of the project buffer.
+/// @param at Its address.
+/// @return The word.
+u32 project_word(const unsigned char* at) { return *reinterpret_cast<const u32*>(at); }
+
+/// @brief The player map, for a companion whose machines apply: from open-xy.player-types; or, without that section
+///     (a project saved before it), from what open-xy.players names: the type each named track's current pattern holds
+///     (the current scene's pattern byte) meant that player, where no other track's entry gives the type another ID
+///     and the ID no other type. Every other type is read as saved.
+/// @param project Current project binding, invalidated on project change.
+/// @param machines_apply Whether open-xy.machines applied.
+void fill_player_map(const unsigned char* project, bool machines_apply) {
+    for (u32& type : player_map) type = kUnlisted;
+    if (!machines_apply) return;  // a companion for other firmware: its types are as saved
+    if (types_listed) {
+        for (u32 i = 0; types_apply && i < listed_player_count; ++i)
+            claim_player(listed_players[i].old, type_here(listed_players[i].id, listed_players[i].length));
+        return;
+    }
+    if (!players_ok) return;
+    const u32 scene = project[6];
+    if (scene >= kScenes) return;
+    const unsigned char* selected = project + 0x98 + scene * 33;
+    u32 claimed[kPlayerTracks];  // the type each named track's current pattern holds, or 0
+    for (u32 track = 0; track < kPlayerTracks; ++track) {
+        claimed[track] = 0;
+        if (!named_players[track].length) continue;
+        const unsigned char* base = project + 0xd7c + track * 0x53f44;
+        const u32 pattern = selected[track];
+        if (pattern >= 16 || pattern >= project_word(base + 0x53f40)) continue;
+        const u32 type = project_word(base + pattern * 0x53f4 + 0x34);
+        if (type >= kFirstPlayerType && type < kPlayerTypes) claimed[track] = type;
+    }
+    // A type two tracks give two IDs, or an ID two tracks give two types: neither is certain.
+    bool doubt[kPlayerTypes] = {};
+    for (u32 a = 0; a < kPlayerTracks; ++a)
+        for (u32 b = a + 1; b < kPlayerTracks; ++b) {
+            if (!claimed[a] || !claimed[b]) continue;
+            const bool same = same_player(named_players[a], named_players[b]);
+            if (same != (claimed[a] == claimed[b])) doubt[claimed[a]] = doubt[claimed[b]] = true;
+        }
+    for (u32 track = 0; track < kPlayerTracks; ++track)
+        if (claimed[track] && !doubt[claimed[track]])
+            player_map[claimed[track]] = type_here(named_players[track].id, named_players[track].length);
+}
+
+/// @brief Rewrites every pattern's player type (pattern + 0x34, which stock's project check 8d588d94 reads after
+///     this) through the player map, all at once, so two players can trade numbers.
+/// @param project Current project binding, invalidated on project change.
+void remap_players(unsigned char* project) {
+    for (u32 track = 0; track < 16; ++track) {
+        unsigned char* base = project + 0xd7c + track * 0x53f44;
+        u32 patterns = project_word(base + 0x53f40);
+        if (patterns > 16) patterns = 16;
+        for (u32 k = 0; k < patterns; ++k) {
+            u32& type = *reinterpret_cast<u32*>(base + k * 0x53f4 + 0x34);
+            if (type < kPlayerTypes && player_map[type] != kUnlisted) type = player_map[type];
+        }
+    }
+}
+
 // Applies the companion; true when its open-xy.locks section is valid and it matches.
 /// @brief Apply validated mappings and saved sections to the active project.
 /// @param project Current project binding, invalidated on project change.
@@ -1705,6 +2024,10 @@ bool apply_companion(void* project, const char* path) {
         if (part_file) file_close(part_file);
         if (!players_ok) sdk_project_players_begin();
     }
+    // The players' numbers, from open-xy.player-types or, before it, open-xy.players: before stock's project
+    // check, which turns a type no player has into Arpeggio, and before the project is published.
+    fill_player_map(static_cast<const unsigned char*>(project), machines_apply);
+    remap_players(static_cast<unsigned char*>(project));
     sdk_project_players_loaded(project, players_ok);
     return locks_ok;
 }

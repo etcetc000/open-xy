@@ -160,7 +160,8 @@ the selection and use **Build & copy to XY** in the [builder](builder.md#expert-
 **A machine turned off** (an `off` line) is the same: it takes a slot, is registered silent
 with its line's numbers and its companion row, and its file is never read. So a project
 using it opens that track with the machine (its page says `<id>: turned off`), not with
-Prism, and saving keeps it. Its factory presets stay hidden.
+Prism, and saving keeps it. Its factory presets stay hidden. One whose file was removed too keeps its numbers in
+`state.json` and is treated alike, but its page says `<id>: not installed`; the status files give both as `off`, reason 22.
 
 ## Loading
 
@@ -654,7 +655,9 @@ A file can't have other capabilities or the `checkpoint` action yet: these are p
 
 A player registers nothing with stock: a row in the shared player table (`sdk_players`) and its page are all of it.
 Its slot has that row from the moment the start's plan is read, before stock reads a project, and whether or not its
-file is there: stock replaces a player type no row has with Arpeggio.
+file is there: stock replaces a player type no row has with Arpeggio. A project's companion records each type by the
+slot's ID ([`open-xy.player-types`](projects.md#open-xyplayer-types)), so a project saved where the player had another
+number opens with it.
 
 - **While it is not active**, and for good in a refused slot, the row gives a player of the base's own
   (`waiting_players`): a stock Maestro that tells stock it takes no notes, so the track's instrument plays and
@@ -669,9 +672,36 @@ file is there: stock replaces a player type no row has with Arpeggio.
   file, gives its bytes to the base's own player, which holds them in the object's `State` as they came and saves
   them again as they are. Activation hands them to the player's `load` (`giveSavedStates`), for a track's player and
   the copies a track keeps of others.
+- **Where a note came from** (`noteSource`). Every loader base links the `player_source` service, so a player's press
+  reads where its note came from as it does built in.
+- **Pattern loops** (`patternLoop`). Every loader base links the `player_loops` service, which tells the track's player
+  of each new pass through its pattern and each transport start, whichever player it is.
+- **Shift buttons** (`shiftButtons`). Every loader base links the `player_buttons` service, which counts the presses of
+  the buttons the selected track's player claims in its record. A waiting player claims none, so stock has them.
+- **Tones moved in pitch** (`tonePitch`). Every loader base links the `tone_pitch` and `tone_voices` services. The
+  audio side's hooks run for every voice whether or not a player gives offsets, and a loaded kit declaring `tonePitch`
+  reads the offsets a player gives, as it does beside a built-in one.
+- **More saved with the project, and extra state** (`projectStateBytes`, `stateExtraBytes`). The manifest states the
+  player's room and extra state (`"player": {"project_bytes": n, "extra_bytes": e}`), up to the 4,096 bytes of each a
+  player may declare; a loader refuses a manifest past that by the field (reason 21). The file holds its extra state's
+  banks, and asks the base which track's slot a `State` is in (`sdk_player_state_track`). A room above 1,024 bytes
+  takes the project service's buffers from the loader's heap for the slot (`LoadRooms.hpp`), which the manifest counts
+  in its GUI memory: when the file is placed (refused, 17, without the room), or when a project gives the slot more
+  bytes than 1,024 before then. The waiting player keeps what its `State` cannot hold in those buffers, a bank for
+  each track. They go back with the part, once no track holds the waiting player or a copy of a `State`; an entry
+  still waiting there for its track's build moves to a spilled block first (below). A slot whose part was never placed
+  keeps them until the restart.
+- **Saved bytes without a room.** A slot whose file stated nothing (missing, off, or refused before its manifest was
+  read) takes no room: its player cannot run. Nor does one whose room the heap or the GUI budget refuses. A track's
+  entry for such a player is spilled instead, a heap block of the entry's own size in steps of 1,024 bytes, and so is
+  each kept copy of it (a track's copy of a player it switched away from), which installs with its words. The next
+  save writes them again as they came, and the player's own load gets them when its slot is activated. A project
+  change gives them back, and so does a save once the player has its room. A block a player's build lets go (another
+  player on the track) goes back at the next save or load, on the worker, never on the sequencer's task. Rooms held apart from a placed slot and
+  spilled blocks count against the GUI budget. Only when there is no memory for a block are its bytes lost at the
+  next save, and stock's popup says `players not kept`.
 - **Options.** A player that declares an option whose service no loader base links is refused when it is packaged
-  (`PLAYER_REFUSED`), and so is one that saves more than the default 1,024 bytes or has extra state: a build sizes the
-  service's memory for those.
+  (`PLAYER_REFUSED`): `globalState`.
 
 ### Whole synths
 

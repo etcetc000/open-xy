@@ -557,6 +557,8 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
                        capabilities=list(xymod.CAPABILITIES),
                        built_rows=loader_source.records_space_bytes(len(built_in(linked)))[0],
                        taken=dict(zip(loader_source.TAKEN_POOLS, loader_source.taken_words(taken))),
+                       reserved=dict(zip(loader_source.TAKEN_POOLS, loader_source.taken_words(
+                           loader_source.reserved_numbers(rules=profile['identities'])))),
                        exports=dict(zip(xymod.EXPORT_NAMES, exports)),
                        order=list(summaries), machines=summaries)
     if stage := local_platform.ACTIVE.get():
