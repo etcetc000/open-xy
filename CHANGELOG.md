@@ -8,9 +8,8 @@
   or [move tones in pitch](docs/machines/player.md#a-players-tone-pitch) (`tonePitch`), from `.xymod` files.
   Players that save more than 1,024 bytes with the project (`projectStateBytes`) or keep
   [extra state](docs/machines/player.md#extra-state) (`stateExtraBytes`) load too: the loader keeps a room
-  for them. A project opened without the player, or without memory for its room, keeps each track's own bytes for it
-  when saved again; a kept copy of it above 1,024 bytes needs the room, and the screen says `players not kept` when
-  bytes could not be kept. The runtime interface is now 0.9, so files packaged for 0.7 need packaging again.
+  for them. A project opened without the player, or without memory for its room, keeps each track's bytes for it and
+  each kept copy of it when saved again; the screen says `players not kept` when there was no memory even for that. The runtime interface is now 0.9, so files packaged for 0.7 need packaging again.
 
 - Load machines that run their float maths in the chip's [boot ROM](docs/api.md#rom-float) (`romFloat`) from
   [`.xymod` files](docs/loadable.md). Synths whose screen reads the

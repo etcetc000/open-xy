@@ -431,11 +431,10 @@ opxy::u32 sdk_life_routing(void* object) __asm__("sdk_life_routing");
 ///     player's. `make` (never the sequencer or an audio callback) takes a big room's buffers now, from the loader's
 ///     heap and counted in its budget, if it has none: only for a slot whose file stated a big room. A slot whose
 ///     file stated nothing (it is missing, off, or was refused before its manifest was read) never takes one: its
-///     player cannot run, and the bytes a project gives it are spilled (sdk_loader_player_spill). `make` 2 asks for a
-///     kept copy, which is left out without the room, and the screen then says so.
+///     player cannot run, and the bytes a project gives it are spilled (sdk_loader_player_spill).
 /// @param id The machine ID, not necessarily ended by a NUL.
 /// @param length Its characters.
-/// @param make Whether to take the buffers now: 1 for a track's entry, 2 for a kept copy.
+/// @param make Whether to take the buffers now.
 /// @return The room, or null.
 const opxy::platform::PlayerRoom* sdk_loader_player_room(const char* id, opxy::u32 length, opxy::u32 make)
     __asm__("sdk_loader_player_room");
@@ -471,12 +470,14 @@ opxy::u32 sdk_player_state_track(const void* state) __asm__("sdk_player_state_tr
 /// @return The block, or null.
 opxy::u8* sdk_loader_player_spill(const char* id, opxy::u32 length, opxy::u8* old, opxy::u32 bytes)
     __asm__("sdk_loader_player_spill");
-/// @brief The bytes a project gave track's player of `type` that went to a spilled entry and not to its State (the
-///     slot had no room then), for the player's own load when its slot is activated; null for none.
+/// @brief The bytes a project gave track's player of `type`, or (`kept`) the track's kept copy of it, that went to a
+///     spilled block and not to a State (the slot had no room then), for the player's own load when its slot is
+///     activated; null for none.
 /// @param track The track.
 /// @param type The player's type.
+/// @param kept The kept copy's, else the track's own player's.
 /// @param count Set to their count.
 /// @return The bytes, or null.
-const opxy::u8* sdk_player_project_spilled(opxy::u32 track, opxy::u32 type, opxy::u32* count)
+const opxy::u8* sdk_player_project_spilled(opxy::u32 track, opxy::u32 type, opxy::u32 kept, opxy::u32* count)
     __asm__("sdk_player_project_spilled");
 }

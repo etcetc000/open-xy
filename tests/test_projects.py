@@ -468,8 +468,8 @@ class PlayerProjectRoom(unittest.TestCase):
 
 class PlayerProjectLoadedRoom(unittest.TestCase):
     """A player loaded from its file (OPXY_PLAYER_PROJECT_LOADED, loadable/LoadRooms.hpp): its room is the loader's,
-    or, when the loader has none for it, its track's entry is spilled and written again as it came
-    (tests/fixtures/player_project.cpp `big`). A project a build with the player built in saved reads the same."""
+    or, when the loader has none for it, its track's entry and its kept copies are spilled and written again as they
+    came (tests/fixtures/player_project.cpp `big`). A project a build with the player built in saved reads the same."""
 
     BUILT_IN = ('-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_BIG(alpha,3000)', '-DFIXTURE_ALPHA_ROOM=3000')
     LOADED = ('-DOPXY_PLAYER_PROJECT_LOADED=1',)
@@ -493,9 +493,11 @@ class PlayerProjectLoadedRoom(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='players-loaded-song-')
         self.addCleanup(self.temp.cleanup)
-        self.song = Path(self.temp.name) / 'song.xy'
-        self.again = Path(self.temp.name) / 'again.xy'
+        self.song = self.path('song.xy')
         self.run_fixture(self.built, 'big', 'save', str(self.song))
+
+    def path(self, name):
+        return Path(self.temp.name) / name
 
     def run_fixture(self, binary, *args):
         result = subprocess.run([str(binary), *args], capture_output=True, text=True, timeout=30, cwd=self.temp.name)
@@ -503,46 +505,61 @@ class PlayerProjectLoadedRoom(unittest.TestCase):
         return result.stdout.splitlines()
 
     def players(self, song):
-        """Track 0's entry and track 4's kept alpha, as saved (base64), None for none."""
+        """Track 0's entry and the kept alpha copies on tracks 4 and 5 (state and words), as saved (base64)."""
         document = projects.parse(song.with_suffix('.oxy').read_bytes())
         section = document['sections'].get(projects.PLAYERS)
         if section is None and projects.part_status(document, song) == 'ok':
             section = json.loads(projects.part_path(song).read_bytes())['sections'][projects.PLAYERS]
         section = section or {}
         entry = section.get('tracks', {}).get('0', {})
-        kept = section.get('kept', {}).get('4', {}).get('alpha', {})
-        return (entry.get('player'), entry.get('state')), kept.get('state')
+        kept = {track: section.get('kept', {}).get(track, {}).get('alpha') for track in ('4', '5')}
+        return (entry.get('player'), entry.get('state')), kept
 
     def test_a_loaded_player_reads_what_a_built_in_one_does(self):
         built = self.run_fixture(self.built, 'big', 'load', str(self.song))
         self.assertEqual(built[0].split(':')[:3], ['0', 'alpha', '3000'])
-        self.assertEqual(built[1].split(':')[:2], ['kept', '2500'])
-        # Its room grows from the service's buffers as the entry and the kept copy pass 1024 bytes, and the staged copy
-        # is installed from the room.
-        loaded = self.run_fixture(self.loaded, 'big', 'load', str(self.song), 'room', str(self.again))
-        self.assertEqual(loaded[:2], built)
-        self.assertEqual(loaded[2], 'refused:0 spills:0')
-        self.assertEqual(self.players(self.again), self.players(self.song))
+        self.assertEqual([line.split(':')[:2] for line in built[1:]], [['kept4', '2500'], ['kept5', '3000']])
+        # Its room grows from the service's buffers as the entry and the kept copies pass 1024 bytes, and the staged
+        # copies are installed from the room.
+        loaded = self.run_fixture(self.loaded, 'big', 'load', str(self.song), 'room', str(self.path('again.xy')))
+        self.assertEqual(loaded[:3], built)
+        self.assertEqual(loaded[3], 'refused:0 spills:0 blocks:0')
+        self.assertEqual(self.players(self.path('again.xy')), self.players(self.song))
 
-    def test_without_a_room_the_entry_is_kept_as_it_came(self):
-        # No room for it (the heap refused it, or its file is missing): the entry is spilled, given to no load (the
-        # stand-in cannot hold it) and saved again whole. Only the kept copy needs the room: it is left out whole.
-        for case, refused in (('nomem', 2), ('unknown', 0)):  # the room asked for once by the entry and the copy
+    def test_without_a_room_the_bytes_are_kept_as_they_came(self):
+        # No room for it (the heap refused it, or its file is missing): the entry and each kept copy are spilled, given
+        # to no load (the stand-in cannot hold them; a kept copy keeps its words) and saved again whole, twice over.
+        for case, refused in (('nomem', 3), ('unknown', 0)):  # the room asked for once by the entry and each copy
             with self.subTest(case):
-                lines = self.run_fixture(self.loaded, 'big', 'load', str(self.song), case, str(self.again))
-                self.assertEqual(lines[:2], ['0:none', 'kept:none'])
-                self.assertEqual(lines[2], f'refused:{refused} spills:2')  # 2048 bytes, then 3072
-                (entry, _kept) = self.players(self.again)
-                self.assertEqual(entry, self.players(self.song)[0])
+                first, second = self.path(case + '1.xy'), self.path(case + '2.xy')
+                lines = self.run_fixture(self.loaded, 'big', 'load', str(self.song), case, str(first))
+                self.assertEqual(lines[:3], ['0:none', 'kept4:0:0:-1', 'kept5:0:0:524288'])
+                self.assertEqual(lines[3], f'refused:{refused} spills:6 blocks:3')  # 2048 bytes then 3072, each
+                self.run_fixture(self.loaded, 'big', 'load', str(first), case, str(second))
+                self.assertEqual(self.players(first), self.players(self.song))
+                self.assertEqual(self.players(second), self.players(self.song))
+                # Back where the player has its room, each copy loads on its own track.
+                built = self.run_fixture(self.built, 'big', 'load', str(self.song))
+                self.assertEqual(self.run_fixture(self.built, 'big', 'load', str(second)), built)
 
-    def test_with_no_memory_at_all_the_entry_is_lost_and_counted(self):
-        lines = self.run_fixture(self.loaded, 'big', 'load', str(self.song), 'nospill', str(self.again))
-        self.assertEqual(lines, ['0:none', 'kept:none', 'refused:3 spills:0'])
-        self.assertEqual(self.players(self.again), ((None, None), None))
+    def test_a_project_switch_gives_the_blocks_back(self):
+        # Spilled for a project stock then refused, they are given back at its publication; installed for the open
+        # project, they go with it when another opens, which saves none of them.
+        other = self.path('other.xy')
+        self.run_fixture(self.loaded, 'save', str(other))  # nothing of alpha's above 1024 bytes
+        lines = self.run_fixture(self.loaded, 'big', 'switch', str(self.song), str(other), str(self.path('again.xy')))
+        self.assertEqual(lines, ['blocks:0', 'blocks:3', 'blocks:0'])
+        # (The fixture forgets no old kept copy at a publication, as the device does: their words stay, never the bytes.)
+        self.assertFalse([copy for copy in self.players(self.path('again.xy'))[1].values() if copy and 'state' in copy])
+
+    def test_with_no_memory_at_all_the_bytes_are_lost_and_counted(self):
+        lines = self.run_fixture(self.loaded, 'big', 'load', str(self.song), 'nospill', str(self.path('again.xy')))
+        self.assertEqual(lines, ['0:none', 'kept4:none', 'kept5:none', 'refused:6 spills:0 blocks:0'])
+        self.assertEqual(self.players(self.path('again.xy')), ((None, None), {'4': None, '5': None}))
 
     def test_a_room_given_back_while_it_is_read_drops_what_was_in_it(self):
         lines = self.run_fixture(self.loaded, 'big', 'forget', str(self.song), 'room')
-        self.assertEqual(lines[:2], ['0:none', 'kept:none'])
+        self.assertEqual(lines[:3], ['0:none', 'kept4:none', 'kept5:none'])
 
 
 class PlayerProjectSmallRoom(unittest.TestCase):

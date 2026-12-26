@@ -651,12 +651,12 @@ file is there: stock replaces a player type no row has with Arpeggio.
   part was never placed keeps them until the restart.
 - **Saved bytes without a room.** A slot whose file stated nothing (missing, off, or refused before its manifest was
   read) takes no room: its player cannot run. Nor does one whose room the heap or the GUI budget refuses. A track's
-  entry for such a player is spilled instead, a heap block of the entry's own size in steps of 1,024 bytes; the next
-  save writes it again as it came, and the player's own load gets it when its slot is activated. Rooms held apart
-  from a placed slot and spilled entries count against the GUI budget. A kept copy (a track's copy of a player it
-  switched away from) above 1,024 bytes needs the room: without it the copy is left out whole. When a kept copy is
-  left out, or there is no memory even for a spilled entry, those bytes are lost at the next save and stock's popup
-  says `players not kept`.
+  entry for such a player is spilled instead, a heap block of the entry's own size in steps of 1,024 bytes, and so is
+  each kept copy of it (a track's copy of a player it switched away from), which installs with its words. The next
+  save writes them again as they came, and the player's own load gets them when its slot is activated. A project
+  change gives them back, and so does a save once the player has its room. Rooms held apart from a placed slot and
+  spilled blocks count against the GUI budget. Only when there is no memory for a block are its bytes lost at the
+  next save, and stock's popup says `players not kept`.
 - **Options.** A player that declares an option whose service no loader base links is refused when it is packaged
   (`PLAYER_REFUSED`): `globalState`.
 

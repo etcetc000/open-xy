@@ -359,9 +359,10 @@ void giveSavedStates(u32 k)
             }
             u32 count = state ? static_cast<const SavedBytes*>(state)->count : 0;
             u8* bytes = count <= sizeof saved ? saved : waiting_players[i].give;
-            // The track's own bytes the project service spilled (no room then): not in the State, for its load too.
+            // The bytes the project service spilled (no room then), the track's own or its kept copy's: not in the
+            // State, for its load too.
             u32 spilled = 0;
-            const u8* const spill = object && !count ? sdk_player_project_spilled(track, type, &spilled) : nullptr;
+            const u8* const spill = !count ? sdk_player_project_spilled(track, type, !object, &spilled) : nullptr;
             if (spill) {
                 count = spilled;
                 bytes = const_cast<u8*>(spill);

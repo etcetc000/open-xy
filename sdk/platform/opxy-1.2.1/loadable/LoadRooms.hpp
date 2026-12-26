@@ -181,10 +181,10 @@ const opxy::platform::PlayerRoom* sdk_loader_player_room(const char* id, opxy::u
         return nullptr;
     }
     const Slot& s = slots[w->k];
-    // Only a slot whose file stated a big room takes one for a project: any other's player cannot run.
-    if (!w->block && make && !(s.playerKnown && s.playerRoom > opxy::player::project_state_bytes &&
-                                makeRoom(*w, s.playerRoom))) {
-        rooms_lost = rooms_lost || make == 2; // a kept copy is left out; an entry is spilled, which says if it fails
+    // Only a slot whose file stated a big room takes one for a project: any other's player cannot run. Without it the
+    // project service spills the bytes, and the spill says when that fails.
+    if (!w->block && make && s.playerKnown && s.playerRoom > opxy::player::project_state_bytes) {
+        makeRoom(*w, s.playerRoom);
     }
     if (w->block) {
         return &w->room;

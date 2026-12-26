@@ -1248,7 +1248,7 @@ void* player_kept_install(u32 track, u32 type) {
 }}
 // The project service's answers: these States are in no track's slot, and it spilled nothing.
 u32 sdk_player_state_track(const void*) { return 2; }
-const opxy::u8* sdk_player_project_spilled(u32, u32, u32*) { return nullptr; }
+const opxy::u8* sdk_player_project_spilled(u32, u32, u32, u32*) { return nullptr; }
 #include "section.cpp"
 u32 own_save(const void* state, opxy::u8* out, u32) { *out = *static_cast<const opxy::u8*>(state); return 1; }
 bool own_load(void* state, const opxy::u8* in, u32 size) { *static_cast<opxy::u8*>(state) = in[0]; return size == 3; }
