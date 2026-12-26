@@ -46,16 +46,6 @@ const crcOf = data => new DataView(data.buffer, data.byteOffset).getUint32(12, t
 // A refusal, with nothing written: the screen connect.mjs shows for it, and that screen's line where it has none.
 export const refusal = (state, detail) => Object.assign(new Error(detail ?? state), {state, detail});
 
-// The name of a first Open-XY in the library: XY Forever's own for it, with a number where that is taken too.
-export function openXyName(client, library, build) {
-  const names = library.map(entry => entry.name), taken = new Set(names.map(name => name.toLowerCase()));
-  const name = client.defaultOpenXyName(build, names);
-  for (let n = 1;; n++) {
-    const free = n === 1 ? name : `${name} ${n}`;
-    if (!taken.has(free.toLowerCase())) return free;
-  }
-}
-
 // The firmware that is to start afterwards; null: Open-XY, as after a first install.
 export function startupAfter({library, startup, openXy}, kept) {
   if (kept) return library.some(entry => entry.id === kept.startup) && kept.startup !== openXy?.id ? kept.startup : null;
@@ -139,7 +129,7 @@ async function untilStored(client, connection) {
 // options and the numbers stay. onProgress(share): 0 to 1 of the whole.
 export async function writeBuild(client, connection, device, bundle, {packaged, storage, onProgress = () => {}}) {
   refuse(client, device);
-  const {openXy, library} = device, turnOn = [...bundle.mods.keys()], name = openXy ? null : openXyName(client, library, bundle);
+  const {openXy, library} = device, turnOn = [...bundle.mods.keys()], name = openXy ? null : client.defaultOpenXyName(bundle, library.map(entry => entry.name));
   const startup = startupAfter(device, unfinished(storage, device));
   const firmware = !settled(device, bundle) || !await sameFirmware(client, connection, openXy.id, bundle);
   // Every refusal before the first write: what XY Forever's own add would refuse too.

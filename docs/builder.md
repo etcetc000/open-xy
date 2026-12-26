@@ -46,7 +46,7 @@ differs.
   stable to beta and back), takes its place, and what starts stays as it was. XY Forever's client has the rules: which
   entry it is, its name, the numbers in `state.json`, and what a crash or a cut install left.
 - Only an Open-XY that loads machines from files is replaced. An older one stays in the library, and the new one is added
-  beside it ("Open-XY 0.0.9" when the name is taken).
+  beside it ("Open-XY 2" when the name is taken).
 - One that this site didn't install from this browser (the beta site counts as another), and that holds other files
   than the build, may be someone's own: Install asks before writing over it (**Replace it**). The plan names each
   machine whose file on the OP–XY is neither this site's nor one this browser sent, which Install writes over.
@@ -329,7 +329,7 @@ an explicit click and USB permission, and releases the connection afterwards.
 
 `builder/xy-forever.mjs` (MIT, `builder/xy-forever.LICENSE`) is the client of
 [XY Forever](https://github.com/trappar/xy-forever), unchanged: `dist/xy-forever.mjs` of its npm package. For now it is
-built from commit `e547b179`, which is not on npm yet, and its first line says so. [Connect](#with-xy-forever)
+built from commit `65ba5a9a`, which is not on npm yet, and its first line says so. [Connect](#with-xy-forever)
 talks to an OP–XY in XY Forever's menu through it, over Web Serial, which `Permissions-Policy` allows for the site
 itself only. The single-file builder leaves it out.
 

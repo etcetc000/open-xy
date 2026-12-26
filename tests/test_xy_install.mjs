@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as Client from '../builder/xy-forever.mjs';
 import {readDevice} from '../builder/connect.mjs';
-import {addOs, openXyName, refuse, startOpenXy, startupAfter, unfinished, writeBuild} from '../builder/xy-install.mjs';
+import {addOs, refuse, startOpenXy, startupAfter, unfinished, writeBuild} from '../builder/xy-install.mjs';
 import {Opxy, buildZip, xymod} from './fixtures/fake_opxy.mjs';
 
 const OPEN_XY = {id: 'user-open-xy', name: 'Open-XY', kind: 'open-xy', loader: 'yes'};
@@ -88,9 +88,15 @@ test('beside an older Open-XY the new one is added, under a free name, and start
   for (const older of [true, false]) {
     const opxy = new Opxy(); opxy.firmware('user-old', {name: 'open-xy', kind: 'open-xy', loader: 'no'}); if (older) opxy.startup = 'user-old';
     await install(opxy);
-    assert.deepEqual([opxy.library.length, opxy.record(opxy.startup).name], [3, 'Open-XY 0.0.8']);
+    assert.deepEqual([opxy.library.length, opxy.record(opxy.startup).name], [3, 'Open-XY 2']);
   }
-  assert.equal(openXyName(Client, [{name: 'Open-XY'}, {name: 'Open-XY 1.0'}], {version: '1.0', loader: true}), 'Open-XY 1.0 2');
+});
+
+test('a version in the name goes with the next update; a name of one’s own stays', async () => {
+  for (const [name, then] of [['Open-XY 0.0.7', 'Open-XY'], ['Open-XY 0.0.9 beta', 'Open-XY'], ['Mine', 'Mine']]) {
+    const opxy = new Opxy(); await install(opxy); opxy.firmware('user-open-xy', {name, version: '0.0.7', kind: 'open-xy', loader: 'yes'});
+    await install(opxy); assert.deepEqual([opxy.library.length, opxy.record('user-open-xy').name], [2, then]);
+  }
 });
 
 test('a cable pulled at any write: the next install ends as one that was never cut', async () => {

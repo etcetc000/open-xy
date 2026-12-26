@@ -282,7 +282,7 @@ test('only an Open-XY that loads mods from files is replaced; any other stays in
   for (const [library, startup, replaced, line, detail = replaced ? /^This updates/ : /^The new Open-XY starts/] of [
     [[older], 'a', null, 'Your older Open-XY (A) stays in the menu.'],
     [[older], Client.STOCK_ID, null, 'Your older Open-XY (A) stays in the menu.'],
-    [[[...older, 'Open-XY']], 'a', null, 'Your older Open-XY stays in the menu.', /^The new Open-XY 1\.0 starts/],
+    [[[...older, 'Open-XY']], 'a', null, 'Your older Open-XY stays in the menu.', /^The new Open-XY 2 starts/],
     [[unknown, ['dev', 'yes', 'DEV', 'dev']], 'b', null, 'Your other Open-XY (B) stays in the menu.'],
     [[older, first], 'a', 'c', 'Your older Open-XY (A) stays in the menu.'],
     [[older, unknown, first, second], 'd', 'd', 'Your other Open-XY (A, B) stays in the menu.'],
