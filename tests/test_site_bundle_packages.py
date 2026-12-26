@@ -467,6 +467,11 @@ class Previews(unittest.TestCase):
         filled = site_bundle.fill_packages(payload, made())
         self.assertEqual(base64.b64decode(filled['packages'][0]['preview']), text)
         self.assertEqual(self.browser(bundle)['previews'], dict(wisp=hashlib.sha256(text).hexdigest()))
+        # A design with its own display code is only a SHA-256 in the preview, which nothing in the folder makes.
+        document = json.loads(text)
+        del document['grayscaleArtwork']
+        with self.assertRaisesRegex(ValueError, "SHA-256 of a grayscale design it doesn't hold"):
+            self.sealed(json.dumps(document, separators=(',', ':')).encode('ascii'))
         # Asked for, a preview must have one; and a preview's own holes are not too few to guess.
         with self.assertRaisesRegex(ValueError, 'no grayscale design in its preview'):
             self.sealed(spec=spec)

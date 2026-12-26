@@ -1547,6 +1547,11 @@ def preview_holes(machine, text, holes, fields, record, notes):
     if design is not None and 'artwork' in fields:
         require('grayscaleArtwork' in fields, f'{machine}: its preview holds a grayscale design of its artwork, which the '
                                               'unlock folder must make too (fields grayscaleArtwork)')
+    # A design with its own display code isn't in the preview, only its SHA-256, which would confirm a guess at it.
+    require('artwork' not in fields or design is not None or
+            'grayscale_sha256' not in document.get('preview', {}).get('graphics', {}),
+            f"{machine}: its preview states the SHA-256 of a grayscale design it doesn't hold, which the unlock folder "
+            'cannot make')
     if 'grayscaleArtwork' in fields:
         require(isinstance(design, str) and design, f'{machine} has no grayscale design in its preview to generate')
         parts.append((dict(field='grayscaleArtwork'), design.encode('utf-8')))
