@@ -502,6 +502,19 @@ runtime sees). The part is linked twice, 0x12340 apart, keeping relocations (`ld
 relocation in the image becomes a fix-up by base, and any other changed byte refuses the
 build; `place` (the reference loader) must reproduce the link at the area's start.
 
+**Stock's memory.** A part reaches stock only through the exports `stock_<address>`, in SDRAM and in the chip's L1 and L2
+memory alike, and each base binds them to where its own stock OS has that routine or data. A number inside a file would be
+wrong for good wherever the OS has moved, so the packer refuses one (`part_link.check_addresses`): it reads the linked
+code, takes every constant that a register is loaded with, and names the function and the value when that is an address in
+the chip's memory (`ON_CHIP` in [`l1_decode.py`](../tooling/l1_decode.py)). It can't tell a sound's number from an address:
+one that happens to fall there is refused too, and the message says to add 0x10000 to it, 0.003% of full scale. Not read are
+data, which holds tables of any numbers, and constants in stock's SDRAM, where many of a sound's numbers fall: a machine's
+sources can't name a stock symbol, and SDK source has no such number (`tests/test_stock_symbols.py`).
+
+The [boot ROM's float routines](api.md#rom-float) belong to the chip and not to an OS, but a file reaches them through the
+base's exports `opxy_rom_<name>` too, so the base alone knows where they are. The packer refuses a number in the part of the
+ROM that holds them in the same way (`ROM_ROUTINES` in [`rom_float.py`](../tooling/rom_float.py)).
+
 ### A machine's part
 
 A synth's file holds what the base's own adapter calls, so the base's fixes to voices and pages reach it. Two

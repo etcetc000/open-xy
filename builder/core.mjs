@@ -1765,6 +1765,9 @@ export function dataSymbols(profile, services) {
 const stockAdapters = new Set(['voice.o', 'display.o', 'screen.o', 'registration.o', 'control.o',
   'fx_object.o', 'sample_voice.o', 'player_object.o']);
 const stockSymbol = /^stock_[0-9a-f]{8}$/;
+// tooling/l1_decode.py SDRAM and ON_CHIP.
+const stockMemory = [[0x84000000, 0x90000000], [0x08010000, 0x08040000], [0x11800000, 0x11808000],
+  [0x11900000, 0x11908000], [0x11a00000, 0x11a10000], [0x11b00000, 0x11b02000]];
 export function stockImports(object, extensions = []) {
   const imports = [];
   for (const symbol of object.symbols) {
@@ -1779,7 +1782,8 @@ export function stockImports(object, extensions = []) {
       extensions.some(e => e.id === object.extension && processorOf(e));
     check(platform || adapter || panel, object.name + ': stock symbols are private to platform code and generated adapters');
     const address = parseInt(symbol.name.slice(6), 16);
-    check(address >= 0x84000000 && address < 0x90000000, object.name + ': ' + symbol.name + ' outside stock SDRAM');
+    check(stockMemory.some(([low, high]) => address >= low && address < high),
+      object.name + ': ' + symbol.name + " outside stock's memory");
     imports.push(symbol.name);
   }
   return imports;

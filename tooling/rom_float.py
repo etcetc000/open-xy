@@ -27,6 +27,8 @@ ROUTINES = OPERATIONS + FUNCTIONS
 # The routines lie in the boot ROM's first 256 KiB page, [0x04000000, 0x04040000), of the
 # two read-only 256 KiB pages stock maps there.
 ROM_PAGE_START, ROM_PAGE_END = 0x04000000, 0x04040000
+# The part of it that holds them. A sound's numbers are common near the page's start (2^26), not here.
+ROM_ROUTINES = (0x0401a000, 0x04022000)
 
 
 def stem(name):

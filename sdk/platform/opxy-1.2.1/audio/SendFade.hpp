@@ -34,7 +34,7 @@
 namespace opxy { namespace platform { namespace send_fade {
 // None of these is in a block the fast_memory capability moves (tests/test_send_fade.py).
 /// The effect object per track.
-const u32 kObjects = 0x11b01d88;
+OPXY_STOCK_AT(kObjects, 11b01d88);
 /// The requested effect per track.
 OPXY_STOCK_AT(kRequested, 84042700);
 /// The current effect per track.

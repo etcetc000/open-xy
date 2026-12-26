@@ -14,7 +14,7 @@ import unittest
 from unittest import mock
 import zlib
 
-from tooling import loadable_abi, native, platform_files, startup
+from tooling import loadable_abi, native, platform_files, rom_float, startup
 from tooling.language import PORTABLE_STD
 from tooling.loadable import (
     budgets, container, descriptors, eligible, loader_source, packing, part_link, reference_loader, verifier, xymod
@@ -223,6 +223,22 @@ class LinkedPart(unittest.TestCase):
             symbols, _exports = part_link.write_exports_object(folder, tools, execute)
             return part_link.link_part(folder, tools, execute, 'part', [folder / 'part.o'], symbols, address, 0x10000, ['_entry'],
                                        **given)
+
+    def test_code_that_holds_an_address_in_the_chips_memory_is_refused(self):
+        def body(code):
+            return f'.text\n.global _entry\n.type _entry, STT_FUNC\n_entry:\n    R0 = 0;\n    {code}\n    RTS;\n'
+        for code, at, value in (('P2.H = 0x0803; P2.L = 0xb9c4;', 6, '0x0803b9c4'), ('R0.L = 0x2c00; R1 = R0; R0.H = 0x1190;', 8, '0x11902c00'),
+                                ('P1 = 0x11b01dc0;', 2, '0x11b01dc0'), ('.hword 0xd800, 0x1190, 0x3400, 0; /* R0 = [0x11903400] */', 2, '0x11903400'),
+                                ('R3.H = 0x1190; R3.L = 0x3400; R4 = R3; R3.L = 0x3500;', 6, '0x11903400'),
+                                ('P1 = 0x04021ac0;', 2, '0x04021ac0, an address in the chip.s boot ROM')):
+            with self.subTest(code=code), self.assertRaisesRegex(ValueError, f'part: _entry\\+{at:#x} holds the number {value}'):
+                self.link(body(code))
+        for routine in native.config()['boot_rom']['routines'].values():
+            self.assertTrue(rom_float.ROM_ROUTINES[0] <= int(routine['address'], 16) < rom_float.ROM_ROUTINES[1], routine)
+        # An import, numbers of a sound (2^26, 2^27, and a Q31 one just past the chip's code memory) and any number in data.
+        part = self.link(body('P2.H = stock_0803b9c4; P2.L = stock_0803b9c4; R1.H = 0x0800; R1.L = 0xffff; R2.H = 0x11a7; R2.L = 0xb960; R3.H = 0x0400; R3.L = 0;') +
+                         '.data\n    .long 0x11902c00\n')
+        self.assertEqual([xymod.EXPORT_NAMES[i] for i in part['imports']], ['stock_0803b9c4'])
 
     def test_an_address_past_an_import_stays_that_import(self):
         # Stock data 8 bytes apart: one's third word is not the other.

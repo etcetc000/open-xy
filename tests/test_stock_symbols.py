@@ -41,6 +41,10 @@ class StockSymbols(unittest.TestCase):
             ('sdk/modules/foo.o', 'module:foo', None, {'moduleUsers': ['m']}, symbol, False),
             ('sdk/startup.o', 'startup', None, {}, 'stock_83ffffff', False),
             ('sdk/startup.o', 'startup', None, {}, 'stock_90000000', False),
+            ('m/sample_voice.o', 'sample_voice', 'm', {}, 'stock_0803b9c4', True),
+            ('m/voice.o', 'voice', 'm', {}, 'stock_11902c00', True),
+            ('m/voice.o', 'voice', 'm', {}, 'stock_08040000', False),
+            ('m/voice.o', 'voice', 'm', {}, 'stock_11b02000', False),
         ]
         extensions = [SimpleNamespace(id='panel', master_processor={}), SimpleNamespace(id='probe', master_processor=None)]
         for name, step, _, _, imported, allowed in cases:
@@ -48,7 +52,7 @@ class StockSymbols(unittest.TestCase):
                 if allowed:
                     self.assertEqual(stock_imports(name, step, [imported, 'other'], extensions), {imported})
                 else:
-                    with self.assertRaisesRegex(ValueError, 'private|outside stock SDRAM'):
+                    with self.assertRaisesRegex(ValueError, "private|outside stock's memory"):
                         stock_imports(name, step, [imported], extensions)
         script = """
 import assert from 'node:assert/strict';
@@ -59,7 +63,7 @@ for (const [name, step, owner, tags, symbol, allowed] of CASES) {
   for (const key of ['master_filter', 'master_processor']) {
     const read = () => stockImports(object, [{id: 'panel', [key]: {}}, {id: 'probe'}]);
     if (allowed) assert.deepEqual(read(), [symbol]);
-    else assert.throws(read, /private|outside stock SDRAM/);
+    else assert.throws(read, /private|outside stock's memory/);
   }
 }
 """.replace('CASES', json.dumps(cases))

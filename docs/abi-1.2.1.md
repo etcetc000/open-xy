@@ -25,7 +25,9 @@ Compiled code names a stock address in SDRAM (`84000000` and up) by the link-tim
 (`tests/test_stock_symbols.py`). Both linkers define each symbol a link imports at its
 address (`tooling/native/services.py` `stock_symbols`, `builder/core.mjs` `stockSymbols`);
 either takes a function that places an address elsewhere. Code calls a stock function through
-a register, as before. L1 and L2 addresses, the boot ROM and registers stay numbers.
+a register, as before. A `.xymod` file names an address in the chip's L1 and L2 memory the same way, and reaches the boot
+ROM's float routines through the base's exports; the packer refuses one that holds either address as a number
+([imports](loadable.md#the-file)). Elsewhere L1 and L2 addresses, the boot ROM and registers stay numbers.
 
 ## What a build changes
 

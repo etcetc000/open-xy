@@ -72,6 +72,14 @@ class View:
         return out
 
 
+# ---------------------------------------------------------------- stock's memory
+# Where stock OS 1.2.1 has its own code and data: SDRAM, and the chip's L2 and L1 memory. L2 below 08010000 has only a
+# little code, which nothing outside stock names, and numbers just above 2^27 are common in sound code.
+SDRAM = (0x84000000, 0x90000000)
+ON_CHIP = ((0x08010000, 0x08040000), (0x11800000, 0x11808000), (0x11900000, 0x11908000), (0x11a00000, 0x11a10000),
+           (0x11b00000, 0x11b02000))
+
+
 # ---------------------------------------------------------------- decoder
 def sext(v, bits):
     v &= (1 << bits) - 1
@@ -141,6 +149,39 @@ def kind(pc, hws):
     if h0 == 0xde00 and hws[3] == 0: return ('calla', (hws[1] << 16) | hws[2], None)
     if h0 >> 8 in (0xd8, 0xda): return ('imm64', (hws[1] << 16) | hws[2], None)
     return ('unknown64', None, None)
+
+
+def loaded_constants(code, base, starts, linked=()):
+    """(address of the instruction, value) of each 32-bit constant that `code`, placed at `base`, loads into a register
+    (`R0 = 0x...;`, or its two halves in either order) or reads or calls at (`[0x...]`). `starts`: where its functions
+    begin. An instruction with an address of `linked` in it holds what the linker put there, and isn't one."""
+    starts, found = sorted({s for s in starts if base <= s < base + len(code)} | {base}), []
+    for start, end in zip(starts, [*starts[1:], base + len(code)]):
+        halves, waiting, at = {}, {}, start  # by register: its last two halves, and those of a value not whole yet
+        while at + 2 <= end:
+            h0, = struct.unpack_from('<H', code, at - base)
+            n = length(h0)
+            if at + n > end:
+                break
+            words = struct.unpack_from(f'<{n // 2}H', code, at - base)
+            given = any(a in linked for a in range(at, at + n))
+            if h0 & 0xff00 == 0xe100:
+                register, high = h0 & 0x1f, bool(h0 & 0x40)
+                if given or h0 & 0xa0:  # the linker's, or a small number that fills the register
+                    halves.pop(register, None)
+                    waiting.pop(register, None)
+                else:
+                    known, new = halves.setdefault(register, {}), waiting.setdefault(register, {})
+                    known[high] = new[high] = words[1]
+                    # A low half alone may change the value that was there; a high half waits for its low one.
+                    if len(new) == 2 or not high and True in known:
+                        found.append((at, known[True] << 16 | known[False]))
+                    if len(new) == 2:
+                        waiting.pop(register)
+            elif n == 8 and not given and (h0 >> 8 in (0xd8, 0xda) or h0 in (0xdc00, 0xde00)):
+                found.append((at, words[1] << 16 | words[2]))
+            at += n
+    return found
 
 
 def decode(read, pc):

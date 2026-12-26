@@ -78,7 +78,7 @@ u32 buildMachine(Slot& s, const unsigned char* d, u32 bytes, const Part& audio,
         loaded::build(atAddress(at), sdk_loaded_vtables, static_cast<u8>(&s - slots), shape,
                       reinterpret_cast<const loaded::Audio*>(atAddress(audio.entries[0])),
                       (get32(d + 8) & 1) != 0, row ? row + 1 : nullptr, row ? row + 9 : nullptr,
-                      reinterpret_cast<const u32*>(opxy::platform::kPitchIncrements));
+                      reinterpret_cast<const u32*>(opxy::platform::kPitchIncrements.pointer()));
     return 0;
 }
 // What stock keeps on the GUI processor's heap of a page's artwork once it has parsed it, from the

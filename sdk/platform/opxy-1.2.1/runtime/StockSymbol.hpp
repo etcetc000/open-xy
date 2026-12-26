@@ -1,5 +1,5 @@
 /// @file
-/// @brief Stock OS SDRAM addresses as link-time symbols (`stock_<hex>`).
+/// @brief Stock OS addresses as link-time symbols (`stock_<hex>`).
 ///
 /// Included by `runtime/Stock.hpp`; headers that need only stock symbols may include this directly.
 #pragma once
@@ -13,7 +13,9 @@ using Address = __UINTPTR_TYPE__;
 // A stock address in SDRAM, apart from the data symbols (Stock.hpp), is named by the link-time
 // symbol stock_<its eight hex digits>, which each link defines at that address
 // (tooling/native/services.py stock_symbols, builder/core.mjs stockSymbols), never by a number
-// (tests/test_stock_symbols.py). OPXY_STOCK(8d4d2910) is one in an expression in a function;
+// (tests/test_stock_symbols.py). So is one in the chip's own memory (0803b9c4, 11902c00) in code that goes into a
+// .xymod file: a number there would be wrong for good on another OS (tooling/loadable/part_link.py check_addresses).
+// OPXY_STOCK(8d4d2910) is one in an expression in a function;
 // OPXY_STOCK_AT(kName, 8d4d2910) names one in any scope. Either converts to its Address, and
 // kName.pointer() is a constant for a static initializer. The compiler takes each symbol for a
 // separate object, but two can name overlapping stock memory (an object and one of its fields), so
