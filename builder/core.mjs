@@ -2383,7 +2383,8 @@ export const PLAYER_ROOM_MOST = 4096, PLAYER_EXTRA_MOST = 4096;
 export function playerRoomRefused(pkg) {
   if (!pkg || !Object.hasOwn(pkg, 'player')) return null;
   const player = pkg.player !== null && typeof pkg.player === 'object' && !Array.isArray(pkg.player) ? pkg.player : {};
-  const within = (n, low, high) => Number.isInteger(n) && n >= low && n <= high;
+  // As the device reads them, plain digits: -0 is refused (a written 1e3 reads as 1000 here and cannot be told apart).
+  const within = (n, low, high) => Number.isInteger(n) && !Object.is(n, -0) && n >= low && n <= high;
   if (!within(player.project_bytes, 1, PLAYER_ROOM_MOST)) return 'player.project_bytes';
   if (!within(player.extra_bytes, 0, PLAYER_EXTRA_MOST)) return 'player.extra_bytes';
   return null;

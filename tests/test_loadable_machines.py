@@ -123,9 +123,9 @@ class LoaderBaseServices(unittest.TestCase):
         loader = ''.join((xymod.ROOT / 'sdk/platform/opxy-1.2.1/loadable' / name).read_text(encoding='utf-8')
                          for name in ('LoadStandIns.hpp', 'LoadRooms.hpp'))
         project = (xymod.ROOT / 'sdk/platform/opxy-1.2.1/player/lifecycle/PlayerProject.cpp').read_text(encoding='utf-8')
-        defined = set(re.findall(r'^(?:void|u32|opxy::u32) (sdk_player_\w+)\(', project, re.M))
+        defined = set(re.findall(r'^(?:void|u32|opxy::u32|const opxy::u8\*) (sdk_player_\w+)\(', project, re.M))
         called = {name for name in defined if re.search(r'\b%s\(' % name, loader)}
-        self.assertEqual(called, {'sdk_player_project_forget', 'sdk_player_state_track'})
+        self.assertEqual(called, {'sdk_player_project_forget', 'sdk_player_state_track', 'sdk_player_project_spilled'})
         services = set(native.active_services(native.config(), ['synth', 'loadable']))
         self.assertNotIn('player_project', services)
         fallbacks = native.service_fallbacks(services)
@@ -530,8 +530,15 @@ inline bool load(State& s, const opxy::u8* in, opxy::u32 size) {
         for player, field in (({'project_bytes': 4097, 'extra_bytes': 0}, 'player.project_bytes'),
                               ({'project_bytes': 0, 'extra_bytes': 0}, 'player.project_bytes'),
                               ({'project_bytes': 64, 'extra_bytes': 4097}, 'player.extra_bytes'),
-                              ({'project_bytes': 64}, 'player.extra_bytes'), (7, 'player.project_bytes')):
+                              ({'project_bytes': 64}, 'player.extra_bytes'), (7, 'player.project_bytes'),
+                              ({'project_bytes': 1e3, 'extra_bytes': 0}, 'player.project_bytes')):
             text = json.dumps(dict(manifest, player=player)).encode()
+            self.assertEqual(reference_loader.manifest_reason(text, 'probebig', services, code), (21, field))
+        # Written as the device reads them: plain digits only.
+        for written, field in ((b'"extra_bytes": -0', 'player.extra_bytes'), (b'"project_bytes": 1e3', 'player.project_bytes')):
+            name = field.split('.')[1].encode()
+            text = re.sub(rb'"%s": [0-9]+' % name, written, json.dumps(dict(manifest, player={'project_bytes': 3000, 'extra_bytes': 0})).encode())
+            self.assertIn(written, text)
             self.assertEqual(reference_loader.manifest_reason(text, 'probebig', services, code), (21, field))
 
 
@@ -1239,8 +1246,9 @@ void* player_kept_install(u32 track, u32 type) {
     return std::memset(kept[track], 0, sizeof kept[track]);
 }
 }}
-// The project service's answer: these States are in no track's slot.
+// The project service's answers: these States are in no track's slot, and it spilled nothing.
 u32 sdk_player_state_track(const void*) { return 2; }
+const opxy::u8* sdk_player_project_spilled(u32, u32, u32*) { return nullptr; }
 #include "section.cpp"
 u32 own_save(const void* state, opxy::u8* out, u32) { *out = *static_cast<const opxy::u8*>(state); return 1; }
 bool own_load(void* state, const opxy::u8* in, u32 size) { *static_cast<opxy::u8*>(state) = in[0]; return size == 3; }

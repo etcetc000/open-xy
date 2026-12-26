@@ -1966,7 +1966,8 @@ test('a note player room past what a loader base serves is refused by its field,
                                  [{project_bytes: 0, extra_bytes: 0}, 'player.project_bytes'],
                                  [{project_bytes: 64, extra_bytes: 4097}, 'player.extra_bytes'],
                                  [{project_bytes: 64}, 'player.extra_bytes'], [7, 'player.project_bytes'],
-                                 [{project_bytes: 64.5, extra_bytes: 0}, 'player.project_bytes']]) {
+                                 [{project_bytes: 64.5, extra_bytes: 0}, 'player.project_bytes'],
+                                 [{project_bytes: 64, extra_bytes: -0}, 'player.extra_bytes']]) {
     assert.equal(playerRoomRefused({player}), field);
   }
 });
