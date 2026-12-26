@@ -458,7 +458,7 @@ async function openPackages(bundle, payload) {
     (payload.generated === undefined || bundle.listing.unlock.folder !== undefined), 'Unsupported site bundle');
   const packages = payload.packages.map((p, i) => {
     const e = p?.entry, listed = machines[i];
-    check(keysAre(p, 'bytes,entry') && plainObject(e) && ['content', 'crc32', 'source'].every(k => !own(e, k)) &&
+    check(keysAre(p, 'bytes,entry') && plainObject(e) && ['content', 'crc32', 'source', 'origin'].every(k => !own(e, k)) &&
       typeof p.bytes === 'string' &&
       ['id', 'name', 'kind', 'description', 'title'].every(k => e[k] === listed[k]) && e.file === e.id + '.xymod' &&
       Number.isSafeInteger(e.bytes) && digest(e.sha256), 'Unsupported site bundle');
