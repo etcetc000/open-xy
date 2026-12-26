@@ -296,7 +296,7 @@ python -m tooling.site_bundle seal --site <site>/kit.json --packages <folder> --
 ```
 
 The payload holds each machine's package index entry, without its `content`
-list (that is its file's manifest's), and its file. Once unlocked, the files
+list and `crc32` (the file gives them) or `source`, and its file. Once unlocked, the files
 are the site's own packages: the builder lists them, selects, sizes and
 numbers them, writes them into the ZIP and sends them over USB as it does the
 files the site publishes, taking their bytes from the unlocked bundle instead
@@ -318,7 +318,12 @@ same spec, `--generated` and `--folder`, but `data` and `fields` only, and
 `fields` of `artwork` and `presets`. Give `package_machines` `places=True`: it
 then writes each machine's `<id>.places.json` beside its file (its parts' data
 symbols, where its artwork's fragment sits in its display file and its own
-presets' names), which `seal` reads from the folder. The record names
+presets' names), which `seal` reads from the folder. `seal` refuses a data
+rule that matches no symbol in the record (a table in code or on-chip memory,
+or one without a size, is not in it), a record whose presets are not those in
+the file, a machine with aux presets, a field with nothing in the file, and
+any symbol or field of fewer than 16 bytes, which its SHA-256 would give
+away. The record names
 content, so it stays with you; the files are the same with or without it. What
 `seal` leaves out of a file, as zeros:
 
@@ -332,15 +337,23 @@ content, so it stays with you; the files are the same with or without it. What
   `json.dumps(preset, indent=2)` and a newline, so `seal` refuses a preset
   holding a fraction or an integer key, which a browser writes otherwise;
 - the same bytes anywhere else in the file (parts of at least 8 bytes, not all
-  zeros).
+  zeros);
+- the CRC-32 in `SUMS` of each section holding any of these, and the head's.
 
 The payload records each place (machine, file offset and size, and what the
 generator makes there) and no digest of a part: at unlock the builder runs the
-generator, puts every place back (each must still hold zeros), and then
-requires the whole file's SHA-256 to be its index entry's; one wrong file
-unlocks nothing. The made files, not the folder's, are kept in this browser's
-IndexedDB by that SHA-256, as made parts are below. The file's CRC-32s and
-sizes stay as they are.
+generator, puts every place back (each must still hold zeros), computes the
+CRC-32s, and then requires the whole file's SHA-256 to be its index entry's;
+one wrong file unlocks nothing. The made files, not the folder's, are kept in
+this browser's IndexedDB by that SHA-256, as made parts are below. Sizes stay
+as they are: each place's size is in the record anyway.
+
+To see what of the generated content a sealed bundle still holds, run
+`python -m tooling.site_bundle leftovers --bundle <bundle> --unlock <unlock-file> --packages <folder>`
+where you sealed it. It lists every run of 8 or more bytes of each left-out
+part found in the sealed files or the rest of the payload, also as the
+presets' integers in int16, int32 and float32, longest first. Short runs of
+JSON keys and SVG attribute names are expected.
 
 ### Generated content
 

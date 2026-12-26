@@ -46,6 +46,7 @@ from pathlib import Path
 import re
 import struct
 import sys
+import zlib
 
 from . import startup_label
 from .formats import require
@@ -877,7 +878,7 @@ def leave_out(payload, spec, files):
     data_rules, grey_rules, field_rules, generated = pinned(spec, [m['id'] for m in payload['machines']], files)
     payload = copy.deepcopy(payload)
     generated.update(data=[], previews=[], fields=[])
-    found = {}
+    found, matched = {}, set()
     for part in ('objects', 'layoutObjects', 'graphicsObjects'):
         # A grayscale design's own units (SDK 1.45) may hold other bytes under a symbol's name: the generator makes
         # them as that look's (builder/site-bundle.mjs makeGenerated).
@@ -894,6 +895,7 @@ def leave_out(payload, spec, files):
             for name, offset, size, moved in data_symbols(original):
                 if not any(r.fullmatch(name) for r in rules):
                     continue
+                matched.update((look, o['owner'], r.pattern) for r in rules if r.fullmatch(name))
                 require(not moved, f'{o["name"]}: a relocation writes into {name}, so it cannot be generated')
                 clash = next((n for n, a, b in taken if a < offset + size and offset < b), None)
                 require(clash is None, f'{o["name"]}: {name} overlaps {clash}; generate one of them only')
@@ -908,9 +910,14 @@ def leave_out(payload, spec, files):
             o['bytes'] = base64.b64encode(bytes(data)).decode('ascii')
     for machine, patterns in data_rules.items():
         require(any(m == machine for look, m, _ in found if not look), f'No data symbol of {machine} matches {patterns}')
+        for pattern in patterns:
+            require(('', machine, pattern) in matched, f'No data symbol of {machine} matches {pattern!r}')
     for machine, patterns in grey_rules.items():
         require(any(m == machine for look, m, _ in found if look),
                 f'No data symbol of {machine}\'s grayscale design units matches {patterns}')
+        for pattern in patterns:
+            require(('grayscale', machine, pattern) in matched,
+                    f'No data symbol of {machine}\'s grayscale design units matches {pattern!r}')
     # A part cut from a machine's own units must not ship in its grayscale design's units, sealed as they are: a design
     # unit holding the same bytes (its headers recompiled that data) names the symbol in grayscaleData, so it is cut
     # there too. Parts shorter than a preview's search, or all zeros, say nothing.
@@ -1176,6 +1183,10 @@ def reservations(site_machines, bundle_machines, reserved=None):
 PACKAGE_REQUIRED = ('device', 'format', 'ids', 'interface', 'needs', 'reserved')
 # The fields generated content may make for a package, and the parts of its file each puts back.
 PACKAGE_FIELDS = ('artwork', 'presets')
+# Index entry fields a payload leaves out: those its file gives once whole (content, crc32), and where it came from.
+FILE_FIELDS = ('content', 'crc32', 'source')
+# The fewest bytes one generated symbol or field may leave out of a file (package_holes).
+SMALLEST_SOURCE = 16
 
 
 def interface_refused(base, stated):
@@ -1222,7 +1233,7 @@ def unmet_packages(kit, requires):
     for key in ('device', 'format'):
         if loader.get(key) != requires[key]:
             return key
-    if interface_refused(loader['interface'], requires['interface']):
+    if not isinstance(loader.get('interface'), str) or interface_refused(loader['interface'], requires['interface']):
         return 'interface'
     for need in requires['needs']:
         if need not in loader.get('capabilities', []):
@@ -1307,17 +1318,20 @@ def package_holes(entry, data, data_rules, fields, places):
             f'{machine}: no places record of this file (package it with places, tooling/native/loaded.py seal_places)')
     sections = package_sections(data)
     holes = []
-    if data_rules:
-        for tag, symbols in places['symbols'].items():
-            image_at, image, written = part_image(data, sections[tag.encode()][0])
-            for name, offset, size in symbols:
-                if not any(r.fullmatch(name) for r in data_rules):
-                    continue
-                require(offset + size <= image, f'{machine}: {name} is outside its part')
-                require(not any(a < offset + size and offset < b for a, b in written),
-                        f'{machine}: a fix-up writes into {name}, so it cannot be generated')
-                holes.append((image_at + offset, size, dict(symbol=name)))
-        require(holes, f'No data symbol of {machine} matches {[r.pattern for r in data_rules]}')
+    for tag, symbols in places['symbols'].items() if data_rules else ():
+        image_at, image, written = part_image(data, sections[tag.encode()][0])
+        for name, offset, size in symbols:
+            if not any(r.fullmatch(name) for r in data_rules):
+                continue
+            require(offset + size <= image, f'{machine}: {name} is outside its part')
+            require(not any(a < offset + size and offset < b for a, b in written),
+                    f'{machine}: a fix-up writes into {name}, so it cannot be generated')
+            holes.append((image_at + offset, size, dict(symbol=name)))
+    # A table in code or on-chip memory, or one without a size, is not in the record: its rule must not seal it in the clear.
+    for rule in data_rules:
+        require(any(rule.fullmatch(h[2]['symbol']) for h in holes),
+                f'{machine}: no data symbol in its places record matches {rule.pattern!r} (a table in code or on-chip '
+                'memory, or one without a size, cannot be generated)')
     manifest_at, manifest_bytes = struct.unpack_from('<2I', data, 20)  # the head's manifest offset and bytes
     text = data[manifest_at:manifest_at + manifest_bytes]
     cont = cont_places(data, sections[b'CONT'][0]) if b'CONT' in sections else {}
@@ -1328,7 +1342,12 @@ def package_holes(entry, data, data_rules, fields, places):
         holes.append((cont[art['path']][2] + art['offset'], art['size'], dict(field='artwork')))
     if 'presets' in fields:
         names = places.get('presets') or []
-        require(names, f'{machine} has no presets to generate')
+        # The record's own presets are the file's, but for a default the packer made that the machine does not own.
+        found = sorted(path[len(f'presets/{machine}/'):-len('.json')] for path in cont if path.startswith(f'presets/{machine}/'))
+        require(names and sorted(names) in (found, [n for n in found if n != 'default']),
+                f'{machine}: its places record does not list the presets its file holds ({", ".join(found) or "none"})')
+        require(not any(path.startswith('aux_presets/') for path in cont),
+                f'{machine} has aux presets, which generated presets do not cover')
         stem = len(f'presets/{machine}/')
         for k, name in enumerate(preset_order(machine, names)):
             path = f'presets/{machine}/{name}.json'
@@ -1347,7 +1366,43 @@ def package_holes(entry, data, data_rules, fields, places):
             require(text.count(key) == 1, f'{machine}: its manifest repeats default_params')
             start = text.index(key) + len(key)
             holes.append((manifest_at + start, text.index(b']', start) + 1 - start, dict(field='presets', part='params')))
-    return [(at, size, source, data[at:at + size]) for at, size, source in holes]
+    for field in fields:
+        require(any(h[2].get('field') == field for h in holes), f'{machine}: nothing of its {field} is in its file')
+    holes = [(at, size, source, data[at:at + size]) for at, size, source in holes]
+    # Fewer bytes than this, and the file's SHA-256 (or what else is known of them) gives them away.
+    totals = {}
+    for at, size, source, part in {json.dumps(h[2], sort_keys=True): h for h in holes}.values():
+        group = source.get('symbol') or source['field']
+        totals[group] = totals.get(group, 0) + size
+    small = sorted(g for g, n in totals.items() if n < SMALLEST_SOURCE)
+    require(not small, f'{machine}: {", ".join(small)} would leave out fewer than {SMALLEST_SOURCE} bytes, which can be '
+                       'guessed; generate a larger part')
+    return holes
+
+
+def checksum_places(data, holes):
+    """The CRC-32s of a package's file that its holes change, as places the builder computes once the holes are filled:
+    the SUMS word of each section holding a hole, then the head's (container.pack)."""
+    sections = package_sections(data)
+    sums = sections[b'SUMS'][0]
+    out = []
+    for k in range(struct.unpack_from('<I', data, sums)[0]):
+        tag = data[sums + 4 + 8 * k:sums + 8 + 8 * k]
+        at, length = sections[tag]
+        if any(a < at + length and at < b for a, b in holes):
+            out.append((sums + 8 + 8 * k, dict(checksum=tag.decode('ascii'))))
+    return out + [(12, dict(checksum='file'))]
+
+
+def fill_checksums(data, places):
+    """Compute a filled file's checksum places (checksum_places), in their order, into `data` (a bytearray)."""
+    sections = package_sections(data)
+    for place in sorted(places, key=lambda e: e['checksum'] == 'file'):  # the head's last: it covers the others
+        if place['checksum'] == 'file':
+            struct.pack_into('<I', data, 12, zlib.crc32(data))  # the field itself still zeros
+        else:
+            at, length = sections[place['checksum'].encode('ascii')]
+            struct.pack_into('<I', data, place['offset'], zlib.crc32(data[at:at + length]))
 
 
 def leave_out_packages(payload, spec, files, places):
@@ -1384,6 +1439,7 @@ def leave_out_packages(payload, spec, files, places):
                 require(clash is None, f'{machine}: the bytes of {source} overlap those of {clash}; generate one of them only')
                 taken.append((pos, end, source))
         data = bytearray(original)
+        taken += [(pos, pos + 4, source) for pos, source in checksum_places(original, [(a, b) for a, b, _s in taken])]
         for pos, end, source in sorted(taken, key=lambda t: t[0]):
             data[pos:end] = bytes(end - pos)
             generated['places'].append(dict(machine=machine, offset=pos, size=end - pos, **source))
@@ -1407,7 +1463,7 @@ def carve_packages(directory):
         data = (directory / e['file']).read_bytes()
         require(e.get('content') == container.unpack(data)['manifest']['content'],
                 f"{e['id']}: its index entry's content is not its file's")
-        packages.append(dict(entry={k: v for k, v in e.items() if k != 'content'}, bytes=base64.b64encode(data).decode('ascii')))
+        packages.append(dict(entry={k: v for k, v in e.items() if k not in FILE_FIELDS}, bytes=base64.b64encode(data).decode('ascii')))
     return dict(packages=packages), index
 
 
@@ -1428,6 +1484,12 @@ def seal_packages(site, directory, unlock, label, places=None, **options):
                   folder=folder, format=PACKAGES_FORMAT, **options)
 
 
+def file_fields(data):
+    """The index entry fields a whole file gives (FILE_FIELDS but source): its content list and its CRC-32."""
+    from .loadable import container
+    return dict(content=container.unpack(data)['manifest']['content'], crc32=f"{struct.unpack_from('<I', data, 12)[0]:08x}")
+
+
 def splice_packages(site, payload):
     """The site kit with a filled format-4 payload's packages added to its own (builder/site-bundle.mjs
     splicePackages): each entry with its file's manifest's `content`."""
@@ -1442,8 +1504,7 @@ def splice_packages(site, payload):
                                           format=loader['format'], interface=loader['interface'],
                                           imports={'open-xy': loader['interface']}, packages=[])
     require(not ids & {p['id'] for p in index['packages']}, "A bundle machine is already one of this site's loadable synths.")
-    entries = [dict(p['entry'], content=container.unpack(base64.b64decode(p['bytes']))['manifest']['content'])
-               for p in payload['packages']]
+    entries = [dict(p['entry'], **file_fields(base64.b64decode(p['bytes']))) for p in payload['packages']]
     return dict(site, packages=dict(index, packages=[*index['packages'], *entries]))
 
 
@@ -1456,16 +1517,74 @@ def fill_packages(payload, made):
     for p in payload['packages']:
         machine = p['entry']['id']
         data = bytearray(base64.b64decode(p['bytes']))
-        for place in (e for e in places if e['machine'] == machine):
+        mine = [e for e in places if e['machine'] == machine]
+        for place in (e for e in mine if 'checksum' not in e):
             part = (made['data'][machine][place['symbol']] if 'symbol' in place else
                     field_bytes(machine, made['fields'][machine][place['field']], place))
             at, size = place['offset'], place['size']
             require(len(part) == size and not any(data[at:at + size]), 'Unsupported site bundle')
             data[at:at + size] = part
+        fill_checksums(data, [e for e in mine if 'checksum' in e])
         require(hashlib.sha256(data).hexdigest() == p['entry']['sha256'],
                 f'This folder’s files did not make what these machines were sealed with ({machine}). Nothing was unlocked.')
         p['bytes'] = base64.b64encode(bytes(data)).decode('ascii')
     return payload
+
+
+def generated_forms(payload, originals):
+    """What a format-4 payload's generated content is, from the original files (ID -> bytes): (label, bytes) of each
+    left-out part as it was, and of each generated preset's integers in document order as int16 (where they fit),
+    int32 and float32, little-endian."""
+    def integers(value):
+        if type(value) is int:
+            yield value
+        for inner in value.values() if isinstance(value, dict) else value if isinstance(value, list) else ():
+            yield from integers(inner)
+    out = []
+    for place in payload['generated']['places']:
+        if 'checksum' in place:
+            continue
+        part = originals[place['machine']][place['offset']:place['offset'] + place['size']]
+        label = f"{place['machine']} {place.get('symbol') or place['field']} at {place['offset']}"
+        out.append((label, part))
+        if place.get('part') == 'file':
+            values = list(integers(json.loads(part)))
+            if all(-2 ** 15 <= v < 2 ** 15 for v in values):
+                out.append((label + ' int16', struct.pack(f'<{len(values)}h', *values)))
+            if all(-2 ** 31 <= v < 2 ** 31 for v in values):
+                out.append((label + ' int32', struct.pack(f'<{len(values)}i', *values)))
+            out.append((label + ' float32', struct.pack(f'<{len(values)}f', *values)))
+    return out
+
+
+def leftovers(payload, originals, run=8):
+    """Every run of `run` or more bytes of a format-4 payload's generated content (generated_forms) still in it: in
+    each sealed file and in the rest of the payload's JSON. [(what, offset in it, bytes, where, offset there)]. Runs of
+    one repeated byte value say nothing and are not reported; the longest come first. A good seal still shows short runs
+    of what every preset and page has (keys, quotes, attribute names)."""
+    rest = copy.deepcopy(payload)
+    for p in rest['packages']:
+        p.pop('bytes')
+    hay = [(f"{p['entry']['id']}.xymod as sealed", base64.b64decode(p['bytes'])) for p in payload['packages']]
+    hay.append(('payload JSON', canonical(rest)))
+    found = []
+    for where, haystack in hay:
+        windows = {}
+        for at in range(len(haystack) - run + 1):
+            windows.setdefault(haystack[at:at + run], at)
+        for what, blob in generated_forms(payload, originals):
+            at = 0
+            while at <= len(blob) - run:
+                window = blob[at:at + run]
+                if window not in windows or len(set(window)) == 1:
+                    at += 1
+                    continue
+                there, end = windows[window], at + run
+                while end < len(blob) and there + end - at < len(haystack) and haystack[there + end - at] == blob[end]:
+                    end += 1
+                found.append((what, at, end - at, where, there))
+                at = end
+    return sorted(found, key=lambda f: -f[2])
 
 
 def load(path):
@@ -1509,6 +1628,11 @@ def main(argv=None):
     checking = commands.add_parser('check', help='whether a site kit still holds what a bundle requires')
     checking.add_argument('--site', required=True, type=Path, help="the site's kit.json")
     checking.add_argument('--bundle', required=True, type=Path, help='the bundle file')
+    looking = commands.add_parser('leftovers', help="where a sealed bundle of machine files still holds its generated "
+                                                    "content (run privately: it reads the original files)")
+    looking.add_argument('--bundle', required=True, type=Path, help='the bundle file')
+    looking.add_argument('--unlock', required=True, type=Path, help='a file that unlocks it')
+    looking.add_argument('--packages', required=True, type=Path, help='the folder of the original files it was sealed from')
     reserving = commands.add_parser('reserve', help="numbers to reserve for a bundle's machines")
     reserving.add_argument('--collection', required=True, type=Path, help="the site's collection file")
     reserving.add_argument('--machine', action='append', required=True, type=Path, help="a bundle machine's folder")
@@ -1529,6 +1653,19 @@ def main(argv=None):
                            f'({missing}): seal it again.\n')
         print('This site kit holds everything the bundle relies on: list it for this release too.')
         return
+    if args.command == 'leftovers':
+        try:
+            _public, payload = unseal(args.bundle.read_bytes(), read_unlock(args.unlock))
+            require('generated' in payload and 'packages' in payload, 'Not a bundle of machine files with generated content')
+            originals = {p['entry']['id']: (args.packages / p['entry']['file']).read_bytes() for p in payload['packages']}
+            found = leftovers(payload, originals)
+        except (ValueError, OSError) as error:
+            parser.exit(1, 'ERROR: ' + str(error) + '\n')
+        for what, at, length, where, there in found:
+            print(f'{what} (+{at}): {length} bytes in {where} at {there}')
+        print(f'{len(found)} runs of 8 or more bytes of generated content found' if found else
+              'No run of 8 or more bytes of generated content is left in the bundle.')
+        parser.exit(1 if found else 0)
     if args.command == 'reserve':
         from .machines import collection, machine_at, read_collection
         try:

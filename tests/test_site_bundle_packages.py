@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
+import zlib
 
 from tooling import screen, site_bundle
 from tooling.loadable import container, packing, reference_loader, verifier, xymod
@@ -65,28 +66,31 @@ def made(secret=SECRET, artwork=ARTWORK, presets=PRESETS):
     return dict(data=dict(wisp=dict(wisp_secret=secret)), fields=dict(wisp=dict(artwork=artwork, presets=presets)))
 
 
-def package(id='wisp', name='Wisp', secret=SECRET, fixups=(), presets=PRESETS, interface=None, tail=b''):
-    """A whole synth's file: its record, then the secret table, the kept one and `tail`; its artwork and presets in
-    CONT."""
+INTERFACE = f'{xymod.ABI_MAJOR}.{xymod.ABI_MINOR}'
+
+
+def package(id='wisp', name='Wisp', secret=SECRET, fixups=(), presets=PRESETS, tail=b'', more=None, artwork=True):
+    """A whole synth's file: its record, then the secret table, the kept one and `tail`; its artwork, presets and `more`
+    in CONT. It states this runtime's interface, as a file using its newest exports does."""
     image = bytes(RECORD) + secret + KEPT + tail
     part = dict(image=image, bss=0, align=32, entries=[0], imports=[], fixups=list(fixups))
-    head = container.manifest(id, name, 'synth', licence='MIT', own_page=True, description=f'A {name.lower()}.')
-    if interface:
-        head['imports'] = {xymod.IMPORT: interface}
+    head = container.manifest(id, name, 'synth', licence='MIT', own_page=artwork, description=f'A {name.lower()}.')
     data = container.pack(head, [(b'MACH', container.encode_part(part))])
-    files = {f'display/{name}.svg': screen.compose(ARTWORK.encode())}
+    files = {f'display/{name}.svg': screen.compose(ARTWORK.encode())} if artwork else {}
     files.update({f'presets/{id}/{n}.json': (json.dumps(p, indent=2) + '\n').encode() for n, p in presets.items()})
-    return packing.with_content(data, files)
+    fields = container.unpack(packing.with_content(data, {**files, **(more or {})}))
+    fields['manifest']['imports'] = {xymod.IMPORT: INTERFACE}
+    return container.pack(sections=fields.pop('sections'), **fields)
 
 
-def folder(packages, places=True):
+def folder(packages, places=True, source=None):
     """A packages folder as tooling/native/loaded.py package_machines writes it, with its places records."""
     out = scratch('opxy-bundle-packages-')
     records = []
     for id, data in packages.items():
         (out / f'{id}.xymod').write_bytes(data)
         verified = verifier.verify_package(data, id)
-        records.append(package_record(SimpleNamespace(id=id), data, verified, None))
+        records.append(package_record(SimpleNamespace(id=id), data, verified, source))
         if places:
             record = dict(id=id, sha256=verified['sha256'],
                           symbols=dict(MACH=[['wisp_secret', RECORD, len(SECRET)], ['wisp_kept', RECORD + len(SECRET), 8]]),
@@ -188,13 +192,14 @@ class Sealing(unittest.TestCase):
             self.assertNotIn(part, holed)
         self.assertIn(KEPT, holed)
         places = payload['generated']['places']
-        self.assertEqual(sorted({(p.get('symbol') or p['field'], p.get('part')) for p in places}),
-                         [('artwork', None), ('presets', 'file'), ('presets', 'name'), ('presets', 'params'), ('wisp_secret', None)])
+        self.assertEqual(sorted({(p.get('symbol') or p.get('field') or 'crc ' + p['checksum'], p.get('part')) for p in places}),
+                         [('artwork', None), ('crc CONT', None), ('crc MACH', None), ('crc file', None), ('presets', 'file'),
+                          ('presets', 'name'), ('presets', 'params'), ('wisp_secret', None)])
         # Each name sits in CONT and in the manifest's content list; every place is zeros.
         self.assertEqual(sum(p.get('part') == 'name' for p in places), 4)
         self.assertTrue(all(not any(holed[p['offset']:p['offset'] + p['size']]) for p in places))
         # Only places: no part's digest, and the file's own digest is the entry's.
-        self.assertTrue(all(set(p) <= {'machine', 'offset', 'size', 'symbol', 'field', 'part', 'preset'} for p in places))
+        self.assertTrue(all(set(p) <= {'machine', 'offset', 'size', 'symbol', 'field', 'part', 'preset', 'checksum'} for p in places))
         self.assertEqual(sorted(payload['generated']), ['files', 'generator', 'places'])
         # What the generator makes puts the file back byte for byte.
         filled = site_bundle.fill_packages(payload, made())
@@ -295,10 +300,92 @@ class Sealing(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()) as said:
             site_bundle.main(['check', '--site', str(site), '--bundle', str(out / 'bundles/files.json')])
         self.assertIn('holds everything the bundle relies on', said.getvalue())
+        # Privately, against the original files: what of the generated content is still in it.
+        with contextlib.redirect_stdout(io.StringIO()) as said, self.assertRaises(SystemExit) as exited:
+            site_bundle.main(['leftovers', '--bundle', str(out / 'bundles/files.json'), '--unlock', str(unlock_folder / KEY),
+                              '--packages', str(self.directory)])
+        self.assertEqual(exited.exception.code, 1)  # the short runs of JSON keys every preset has
+        self.assertRegex(said.getvalue(), r'wisp presets at \d+ \(\+\d+\): \d+ bytes in wisp\.xymod as sealed at \d+')
         with self.assertRaises(SystemExit):
             with contextlib.redirect_stderr(io.StringIO()):
                 site_bundle.main(['seal', '--site', str(site), '--combined', str(site), '--packages', str(self.directory),
                                   '--unlock', str(unlock_folder / KEY), '--label', 'x', '--name', 'y', '--out', str(out)])
+
+
+class Confidentiality(unittest.TestCase):
+    """What could give a left-out part away: checksums over it, rules that match nothing, a stale record, small parts."""
+
+    def setUp(self):
+        self.data = package()
+
+    def sealed(self, data=None, spec=SPEC, record=None, **folder_options):
+        directory = folder(dict(wisp=data or self.data), **folder_options)
+        places = places_of(directory)
+        if record:
+            places['wisp'].update(record)
+        bundle = site_bundle.seal_packages(site_kit(), directory, UNLOCK, 'l', places, salt=SALT, iv=IV,
+                                           generated=(spec, KEY, dict(FOLDER)))
+        return site_bundle.unseal(bundle, UNLOCK)[1]
+
+    def test_the_checksums_over_a_hole_are_holes_too_and_come_back_computed(self):
+        payload = self.sealed()
+        holed = base64.b64decode(payload['packages'][0]['bytes'])
+        sections = site_bundle.package_sections(holed)
+        sums = sections[b'SUMS'][0]
+        words = {holed[sums + 4 + 8 * k:sums + 8 + 8 * k].decode(): struct.unpack_from('<I', holed, sums + 8 + 8 * k)[0]
+                 for k in range(struct.unpack_from('<I', holed, sums)[0])}
+        original = {tag: zlib.crc32(body) for tag, body in container.section_bytes(self.data).items()}
+        # Each section holding a hole has no CRC left; the rest keep theirs. The head's is gone; so is the entry's.
+        self.assertEqual({t: w for t, w in words.items() if w != original[t.encode()]}, {'MACH': 0, 'CONT': 0})
+        self.assertEqual(holed[12:16], bytes(4))
+        self.assertNotIn('crc32', payload['packages'][0]['entry'])
+        filled = site_bundle.fill_packages(payload, made())
+        self.assertEqual(base64.b64decode(filled['packages'][0]['bytes']), self.data)
+        entry = site_bundle.splice(site_kit(), filled)['packages']['packages'][-1]
+        self.assertEqual(entry['crc32'], f"{struct.unpack_from('<I', self.data, 12)[0]:08x}")
+
+    def test_a_rule_that_matches_no_symbol_is_refused_and_named(self):
+        # wisp_table is not in the record: a table in code, or without a size.
+        with self.assertRaisesRegex(ValueError, "matches 'wisp_table'"):
+            self.sealed(spec=dict(SPEC, data=dict(wisp=['wisp_secret', 'wisp_table'])))
+
+    def test_the_presets_are_the_files_own_and_every_asked_field_has_a_hole(self):
+        with self.assertRaisesRegex(ValueError, 'does not list the presets its file holds'):
+            self.sealed(record=dict(presets=['default']))
+        # A default the packer made, which the machine does not own, may be missing from the record.
+        self.sealed(record=dict(presets=['bright-air']), spec=dict(SPEC, fields=dict(wisp=['presets'])))
+        aux = package(more={'aux_presets/wisp/one.json': b'{"platform": "OP-XY", "type": "wisp", "version": 1}\n'})
+        with self.assertRaisesRegex(ValueError, 'aux presets'):
+            self.sealed(aux)
+        with self.assertRaisesRegex(ValueError, 'no artwork to generate'):
+            self.sealed(package(artwork=False))
+
+    def test_where_the_file_came_from_stays_out_of_the_payload(self):
+        source = dict(repository='https://example.com/r', tag='v1', commit='a' * 40, path='m', maintainer='someone')
+        payload = self.sealed(source=source)
+        self.assertNotIn('source', payload['packages'][0]['entry'])
+        self.assertNotIn(b'example.com', site_bundle.canonical(payload))
+
+    def test_a_part_of_fewer_than_16_bytes_is_refused(self):
+        small = dict(MACH=[['wisp_small', RECORD, 4], ['wisp_secret', RECORD, len(SECRET)]])
+        with self.assertRaisesRegex(ValueError, 'wisp_small would leave out fewer than 16 bytes'):
+            self.sealed(record=dict(symbols=small), spec=dict(SPEC, data=dict(wisp=['wisp_small']), fields={}))
+
+    def test_leftovers_finds_generated_content_in_other_forms(self):
+        # A good seal leaves only short runs of what every preset and page has: keys, quotes, attribute names.
+        found = site_bundle.leftovers(self.sealed(), dict(wisp=self.data))
+        self.assertTrue(found and max(length for _w, _a, length, _h, _t in found) < 16)
+        # The default preset's integers as int16 words, kept in the part's data, are found in that form.
+        words = struct.pack('<9h', 4, *PRESETS['default']['engine']['params'])
+        planted = package(tail=words)
+        found = site_bundle.leftovers(self.sealed(planted), dict(wisp=planted))
+        self.assertEqual(found[0][2:4], (len(words), 'wisp.xymod as sealed'))
+        self.assertTrue(found[0][0].endswith('int16'))
+
+    def test_a_loader_without_an_interface_takes_nothing(self):
+        kit = site_kit()
+        del kit['loader']['interface']
+        self.assertEqual(site_bundle.unmet_packages(kit, json.loads(seal(folder(dict(wisp=self.data))))['requires']), 'interface')
 
 
 class Browser(unittest.TestCase):
@@ -378,35 +465,40 @@ class Packer(unittest.TestCase):
         from tooling import native
         from tooling.native.artwork import page_artwork
         from tooling.pipeline import resolve_toolchain
-        synth = fixture('probesynth')
+        synth, kit = fixture('probesynth'), fixture('probekit16')
         out = scratch('opxy-places-') / 'packages'
-        index = native.package_machines(out, *resolve_toolchain(compiler.parent, compiler.parents[1]), [synth], places=True)
-        data = (out / 'probesynth.xymod').read_bytes()
-        record = json.loads((out / 'probesynth.places.json').read_text(encoding='utf-8'))
-        self.assertEqual(record['sha256'], index['packages'][0]['sha256'])
-        self.assertEqual(record['sha256'], hashlib.sha256(data).hexdigest())
-        sections = site_bundle.package_sections(data)
-        self.assertLessEqual(set(record['symbols']), {'AUDP', 'GUIP'})
-        self.assertTrue(record['symbols']['AUDP'])
-        for tag, symbols in record['symbols'].items():
-            _at, image, _written = site_bundle.part_image(data, sections[tag.encode()][0])
-            self.assertTrue(all(0 <= offset and offset + size <= image for _name, offset, size in symbols))
-        cont = site_bundle.cont_places(data, sections[b'CONT'][0])
+        index = native.package_machines(out, *resolve_toolchain(compiler.parent, compiler.parents[1]), [synth, kit], places=True)
+        files = {m.id: (out / f'{m.id}.xymod').read_bytes() for m in (synth, kit)}
+        records = places_of(out)
+        self.assertEqual({id: r['sha256'] for id, r in records.items()}, {p['id']: p['sha256'] for p in index['packages']})
+        self.assertEqual({id: r['sha256'] for id, r in records.items()}, {id: hashlib.sha256(d).hexdigest() for id, d in files.items()})
+        # A synth in parts names its audio part's symbols; a whole machine its part's.
+        self.assertTrue(records['probesynth']['symbols']['AUDP'])
+        self.assertEqual(set(records['probekit16']['symbols']), {'MACH'})
+        for id, record in records.items():
+            sections = site_bundle.package_sections(files[id])
+            for tag, symbols in record['symbols'].items():
+                _at, image, _written = site_bundle.part_image(files[id], sections[tag.encode()][0])
+                self.assertTrue(all(0 <= offset and offset + size <= image for _name, offset, size in symbols))
+        data, record = files['probesynth'], records['probesynth']
+        cont = site_bundle.cont_places(data, site_bundle.package_sections(data)[b'CONT'][0])
         art = record['artwork']
         at = cont[art['path']][2] + art['offset']
         self.assertEqual(data[at:at + art['size']], page_artwork(synth))
-        # A symbol no fix-up writes into and whose bytes say something seals and comes back byte for byte.
-        _at, _image, written = site_bundle.part_image(data, sections[b'AUDP'][0])
-        image_at = _at
-        name, offset, size = next((n, o, s) for n, o, s in record['symbols']['AUDP'] if s >= 8 and
-                                  any(data[image_at + o:image_at + o + s]) and not any(a < o + s and o < b for a, b in written))
+        # A table no fix-up writes into seals and comes back byte for byte.
+        data = files['probekit16']
+        image_at, _image, written = site_bundle.part_image(data, site_bundle.package_sections(data)[b'MACH'][0])
+        name, offset, size = next((n, o, s) for n, o, s in records['probekit16']['symbols']['MACH']
+                                  if s >= site_bundle.SMALLEST_SOURCE and any(data[image_at + o:image_at + o + s]) and
+                                  not any(a < o + s and o < b for a, b in written))
         part = data[image_at + offset:image_at + offset + size]
-        spec = dict(generator='export default () => ({})', key=KEY, files=['t.bin'], data={'probesynth': [name]})
+        spec = dict(generator='export default () => ({})', key=KEY, files=['t.bin'], data={'probekit16': [name]})
         bundle = site_bundle.seal_packages(site_kit(), out, UNLOCK, 'label', places_of(out), generated=(spec, KEY, {'t.bin': b't'}))
         _public, payload = site_bundle.unseal(bundle, UNLOCK)
-        self.assertNotIn(part, base64.b64decode(payload['packages'][0]['bytes']))
-        filled = site_bundle.fill_packages(payload, dict(data={'probesynth': {name: part}}, fields={}))
-        self.assertEqual(base64.b64decode(filled['packages'][0]['bytes']), data)
+        kit_file = next(p for p in payload['packages'] if p['entry']['id'] == 'probekit16')
+        self.assertNotIn(part, base64.b64decode(kit_file['bytes']))
+        filled = site_bundle.fill_packages(payload, dict(data={'probekit16': {name: part}}, fields={}))
+        self.assertEqual({p['entry']['id']: base64.b64decode(p['bytes']) for p in filled['packages']}, files)
 
 
 if __name__ == '__main__':

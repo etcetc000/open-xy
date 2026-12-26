@@ -16,20 +16,45 @@ import {makeXymod} from './fixtures/xymod.mjs';
 const utf8 = new TextEncoder();
 const b64 = bytes => Buffer.from(bytes).toString('base64');
 const FILE = utf8.encode('the file that unlocks it');
+const indexOf = (bytes, part) => Buffer.from(bytes).indexOf(Buffer.from(part));
 const html = readFileSync(new URL('../builder/install.html', import.meta.url), 'utf8');
 
 // The bundle: its listing (what the site kit must offer: a loader of interface 1.0 taking its files) and its payload,
-// each package's index entry without its content list, and its bytes.
-async function seal(packages) {
+// each package's index entry without what its file gives once whole (content list, CRC-32), and its bytes. With
+// `generated`, the first file's `table` (bytes the generator makes from content/table.bin) is left out as
+// tooling.site_bundle.leave_out_packages leaves a data symbol out: zeros, with the CRC-32s over it.
+const GENERATOR = `export default async ({files, wanted}) => ({fields: {}, data: Object.fromEntries(wanted.data.map(
+  ({machine, symbol}) => [machine, {[symbol]: files.get('content/table.bin')}]))});`;
+async function seal(packages, {generated = null} = {}) {
   const salt = new Uint8Array(32).fill(7), contentKey = new Uint8Array(32).fill(5), iv = new Uint8Array(12).fill(11);
   const fileKey = await crypto.subtle.importKey('raw', await Bundles.bundleKey({salt}, FILE), 'AES-GCM', false, ['encrypt']);
   const wrap = b64(new Uint8Array([...iv, ...new Uint8Array(await crypto.subtle.encrypt({name: 'AES-GCM', iv}, fileKey, contentKey))]));
-  const entries = packages.map(({pkg}) => Object.fromEntries(Object.entries(pkg).filter(([k]) => k !== 'content')));
+  const entries = packages.map(({pkg}) => Object.fromEntries(Object.entries(pkg).filter(([k]) => !['content', 'crc32'].includes(k))));
   const listing = {format: Bundles.PACKAGES_FORMAT, title: 'Files', cipher: 'AES-256-GCM',
     requires: {device: 'op-xy', format: 4, ids: entries.map(e => e.id).sort(), interface: '1.0', needs: ['memory.voices'], reserved: {}},
     machines: entries.map(e => ({id: e.id, name: e.name, kind: e.kind, description: e.description})),
-    unlock: {kind: 'file-sha256', label: 'your file', salt: b64(salt), wraps: [wrap]}};
-  const payload = {packages: packages.map(({bytes}, i) => ({entry: entries[i], bytes: b64(bytes)}))};
+    unlock: {kind: 'file-sha256', label: 'your file', salt: b64(salt), wraps: [wrap], ...(generated ? {folder: 'upgrade/key.bin'} : {})}};
+  const files = packages.map(({bytes}) => bytes.slice());
+  const payload = {packages: files.map((bytes, i) => ({entry: entries[i], bytes: b64(bytes)}))};
+  if (generated) {
+    const bytes = files[0], view = new DataView(bytes.buffer), at = indexOf(bytes, generated), places = [];
+    places.push({machine: entries[0].id, offset: at, size: generated.length, symbol: 'table'});
+    for (let k = 0; k < view.getUint16(16, true); k++) {
+      const row = 32 + 16 * k, start = view.getUint32(row + 4, true);
+      if (String.fromCharCode(...bytes.subarray(row, row + 4)) !== 'SUMS') continue;
+      for (let i = 0; i < view.getUint32(start, true); i++) {
+        const tag = String.fromCharCode(...bytes.subarray(start + 4 + 8 * i, start + 8 + 8 * i));
+        const [, from, size] = [...Array(view.getUint16(16, true)).keys()].map(j => [String.fromCharCode(...bytes.subarray(32 + 16 * j, 36 + 16 * j)),
+          view.getUint32(36 + 16 * j, true), view.getUint32(40 + 16 * j, true)]).find(([t]) => t === tag);
+        if (from <= at && at < from + size) places.push({machine: entries[0].id, offset: start + 8 + 8 * i, size: 4, checksum: tag});
+      }
+    }
+    places.push({machine: entries[0].id, offset: 12, size: 4, checksum: 'file'});
+    for (const e of places) bytes.fill(0, e.offset, e.offset + e.size);
+    payload.packages[0].bytes = b64(bytes);
+    payload.generated = {generator: GENERATOR, files: {'content/table.bin': await Core.sha256(generated)},
+      places: places.sort((a, b) => a.offset - b.offset)};
+  }
   const key = await crypto.subtle.importKey('raw', contentKey, 'AES-GCM', false, ['encrypt']);
   const sealed = new Uint8Array(await crypto.subtle.encrypt({name: 'AES-GCM', iv: new Uint8Array(12).fill(3),
     additionalData: utf8.encode(Bundles.canonicalJson(listing))}, key, utf8.encode(JSON.stringify(payload))));
@@ -57,7 +82,7 @@ class Element {
   reportValidity() { return true; }
 }
 
-async function page(t, {storage = new Map(), siteFiles, bundle}) {
+async function page(t, {storage = new Map(), siteFiles, bundle, store = null}) {
   const elements = new Map([...html.matchAll(/\bid="([^"]+)"[^>]*>/g)].map(([, id]) => [id, new Element()]));
   elements.set('kit-data', new Element());
   const $ = id => { assert.ok(elements.has(id), id); return elements.get(id); };
@@ -114,7 +139,7 @@ async function page(t, {storage = new Map(), siteFiles, bundle}) {
     capture() { files = opts.getFiles(); meta = opts.getBuildMeta(); }})};
   let wizard;
   const started = createBuilder({core, wizardApi: {createWizard: opts => (wizard = wizardApi.createWizard(opts))}, visuals: Visuals,
-    supportsBrowser: () => true, fetchPackage: async url => {
+    supportsBrowser: () => true, generatedStore: store, fetchPackage: async url => {
       fetched.push(url);
       const f = siteFiles[url];
       return f ? {ok: true, status: 200, arrayBuffer: async () => f.bytes.slice().buffer} : {ok: false, status: 404};
@@ -134,6 +159,11 @@ async function page(t, {storage = new Map(), siteFiles, bundle}) {
     async unlock(bytes) {
       await ofClass(section('Files'), 'unlock-file')[0].onchange({target: {files: [{name: 'file', size: bytes.length,
         arrayBuffer: async () => bytes.slice().buffer}], value: ''}});
+    },
+    // A folder, as an <input webkitdirectory> gives it: path -> bytes.
+    async unlockFolder(entries) {
+      await ofClass(section('Files'), 'unlock-file')[0].onchange({target: {value: '', files: Object.entries(entries).map(([path, bytes]) =>
+        ({name: path.split('/').at(-1), webkitRelativePath: path, size: bytes.length, arrayBuffer: async () => bytes.slice().buffer}))}});
     },
     forget: () => ofClass(section('Files'), 'section-forget')[0].onclick(),
     async build() { await $('build').onclick(); wizard.capture(); return {files, meta}; },
@@ -199,4 +229,41 @@ test('an unlocked bundle of files builds and sends its machines from memory, and
   const after = await again.build();
   assert.deepEqual(Object.keys(after.files).filter(path => path.startsWith('open-xy/modules/')), ['open-xy/modules/additive.xymod']);
   assert.deepEqual(after.meta.packagedIds, ['additive']);
+});
+
+// This browser's generated-content store, in memory (Bundles.generatedStore's interface).
+const memoryStore = (map = new Map()) => ({map, get: async digests => new Map(digests.filter(d => map.has(d)).map(d => [d, map.get(d)])),
+  put: async content => { for (const [d, v] of content) map.set(d, v); return true; }, remove: async digests => { for (const d of digests) map.delete(d); },
+  retain: async keep => { const keeping = keep(); for (const d of [...map.keys()]) if (!keeping.has(d)) map.delete(d); }});
+
+test('a bundle of files with generated content is made from a folder, built without a fetch, kept, and forgotten', async t => {
+  const site = await makeXymod({id: 'additive', name: 'Additive'}), wisp = await makeXymod({id: 'wisp', name: 'Wisp'});
+  // The left-out part: its warm preset's file, as the generator makes it from the folder.
+  const warm = (([at, end]) => wisp.bytes.slice(at, end))((() => {
+    const text = Buffer.from(wisp.bytes).toString('latin1'), at = text.indexOf('{', text.indexOf('presets/wisp/warm.json'));
+    return [at, text.indexOf('}\n', at) + 2];
+  })());
+  assert.ok(warm.length >= 16);
+  const bundle = await seal([wisp], {generated: warm}), store = memoryStore(), storage = new Map();
+  const p = await page(t, {storage, siteFiles: {'packages/additive.xymod': site}, bundle, store});
+  await p.tick(() => p.locked().length === 1);
+  await p.unlockFolder({'Copy/upgrade/key.bin': FILE, 'Copy/content/table.bin': warm});
+  await p.tick(() => p.check('Wisp'));
+  // Made and put back byte for byte, CRC-32s recomputed: the file is the one the site would publish.
+  assert.deepEqual(p.opened.at(-1).packages.packages.at(-1), wisp.pkg);
+  assert.equal(store.map.size, 1);
+  assert.deepEqual([...store.map.values()][0], wisp.bytes);
+  p.check('Wisp').checked = true; p.check('Wisp').onchange();
+  const {files} = await p.build();
+  assert.deepEqual(files['open-xy/modules/wisp.xymod'], wisp.bytes);
+  assert.ok(!p.fetched.some(url => url.includes('wisp')));
+  // Reloaded, the kept key and the kept file open it without the folder.
+  const again = await page(t, {storage, siteFiles: {'packages/additive.xymod': site}, bundle, store});
+  await again.tick(() => again.check('Wisp'));
+  assert.ok(again.check('Wisp'));
+  // Forget unlock removes the kept file too.
+  await again.forget();
+  await again.tick(() => !store.map.size);
+  assert.equal(store.map.size, 0);
+  assert.deepEqual(again.locked(), ['wisp']);
 });

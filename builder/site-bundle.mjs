@@ -418,11 +418,35 @@ function manifestOf(data) {
   throw new Error('Unsupported site bundle');
 }
 
-// A package whose file is whole: checked against its entry's SHA-256, its entry given the file's content list (the
-// sealed entry leaves it out, as it names left-out content).
+// A package whose file is whole: checked against its entry's SHA-256, its entry given the file's content list and
+// CRC-32 (the sealed entry leaves them out, as they tell of left-out content; tooling.site_bundle.file_fields).
 async function finishedPackage(entry, data) {
   check(data.length === entry.bytes && await sha256(data) === entry.sha256, 'Unsupported site bundle');
-  return {entry: {...entry, content: manifestOf(data).content}, data};
+  const crc = new DataView(data.buffer, data.byteOffset, data.byteLength).getUint32(12, true);
+  return {entry: {...entry, content: manifestOf(data).content, crc32: crc.toString(16).padStart(8, '0')}, data};
+}
+
+// CRC-32 (zlib's), for the file's checksums a bundle leaves out with its holes.
+const CRC_TABLE = Uint32Array.from({length: 256}, (_, n) => {
+  for (let i = 0; i < 8; i++) n = n >>> 1 ^ (n & 1 ? 0xedb88320 : 0);
+  return n;
+});
+const crc32 = bytes => { let c = 0xffffffff; for (const b of bytes) c = CRC_TABLE[(c ^ b) & 0xff] ^ c >>> 8; return (c ^ 0xffffffff) >>> 0; };
+
+// A filled file's checksum places, computed (tooling.site_bundle.fill_checksums): each section's SUMS word over its
+// bytes, then the head's over the whole file, its own field still zeros.
+function fillChecksums(bytes, places) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), sections = new Map();
+  for (let k = 0; k < view.getUint16(16, true); k++) {
+    const row = 32 + 16 * k;
+    sections.set(String.fromCharCode(...bytes.subarray(row, row + 4)), [view.getUint32(row + 4, true), view.getUint32(row + 8, true)]);
+  }
+  for (const e of [...places].sort((a, b) => (a.checksum === 'file') - (b.checksum === 'file'))) {
+    if (e.checksum === 'file') { view.setUint32(12, crc32(bytes), true); continue; }
+    const [at, length] = sections.get(e.checksum) ?? [];
+    check(at !== undefined && at + length <= bytes.length, 'Unsupported site bundle');
+    view.setUint32(e.offset, crc32(bytes.subarray(at, at + length)), true);
+  }
 }
 
 // A format-4 payload as sealed: each package's index entry, as its listing names it, and its file's bytes; and, with
@@ -434,7 +458,8 @@ async function openPackages(bundle, payload) {
     (payload.generated === undefined || bundle.listing.unlock.folder !== undefined), 'Unsupported site bundle');
   const packages = payload.packages.map((p, i) => {
     const e = p?.entry, listed = machines[i];
-    check(keysAre(p, 'bytes,entry') && plainObject(e) && !own(e, 'content') && typeof p.bytes === 'string' &&
+    check(keysAre(p, 'bytes,entry') && plainObject(e) && ['content', 'crc32', 'source'].every(k => !own(e, k)) &&
+      typeof p.bytes === 'string' &&
       ['id', 'name', 'kind', 'description', 'title'].every(k => e[k] === listed[k]) && e.file === e.id + '.xymod' &&
       Number.isSafeInteger(e.bytes) && digest(e.sha256), 'Unsupported site bundle');
     let data;
@@ -617,7 +642,8 @@ function validPlaces(g, packages) {
       keysAre(e, 'machine,offset,size,symbol') && typeof e.symbol === 'string' ||
       keysAre(e, 'field,machine,offset,size') && e.field === 'artwork' ||
       keysAre(e, 'field,machine,offset,part,preset,size') && e.field === 'presets' && ['file', 'name'].includes(e.part) && count(e.preset) ||
-      keysAre(e, 'field,machine,offset,part,size') && e.field === 'presets' && e.part === 'params');
+      keysAre(e, 'field,machine,offset,part,size') && e.field === 'presets' && e.part === 'params' ||
+      keysAre(e, 'checksum,machine,offset,size') && e.size === 4 && (e.checksum === 'file' ? e.offset === 12 : /^[A-Z0-9]{4}$/.test(e.checksum)));
     if (ok) end.set(e.machine, e.offset + e.size);
     return ok;
   });
@@ -879,7 +905,7 @@ export async function makeGenerated(payload, files, options = {}) {
     if (!mine.length) continue;
     const bytes = p.data.slice();
     let ok = true;
-    for (const e of mine) {
+    for (const e of mine.filter(e => e.checksum === undefined)) {
       let part = null;
       try { part = e.symbol !== undefined ? made?.data?.[e.machine]?.[e.symbol] : fieldBytes(e.machine, made?.fields?.[e.machine]?.[e.field], e); }
       catch {}
@@ -887,6 +913,7 @@ export async function makeGenerated(payload, files, options = {}) {
       check(bytes.subarray(e.offset, e.offset + e.size).every(b => b === 0), 'Unsupported site bundle');
       bytes.set(part, e.offset);
     }
+    if (ok) fillChecksums(bytes, mine.filter(e => e.checksum !== undefined));
     if (ok && await sha256(bytes) === p.entry.sha256) content.set(p.entry.sha256, bytes); else wrong.push(p.entry.id);
   }
   if (payload.packages) {
