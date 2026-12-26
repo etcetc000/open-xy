@@ -375,7 +375,6 @@ def package_machines(out, toolchain, compiler, machines, *, catalog_entries=None
         schema=verifier.INDEX_SCHEMA,
         schema_version=1,
         device=xymod.DEVICE,
-        os=xymod.OS,
         format=xymod.STANDARD,
         interface=interface,
         imports={xymod.IMPORT: interface},

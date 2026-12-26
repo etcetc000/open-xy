@@ -1429,7 +1429,7 @@ export async function openKit(kit) {
     const index = kit.packages;
     check(index && typeof index === 'object' && !Array.isArray(index) &&
       index.schema === 'open-xy.catalog-packages' && index.schema_version === 1 &&
-      index.device === kit.loader.device && index.os === kit.loader.os &&
+      index.device === kit.loader.device &&
       Array.isArray(index.packages), 'Invalid loadable package index');
     const packageIds = new Set();
     for (const pkg of index.packages) {
@@ -1679,10 +1679,12 @@ export function loaderRecordsObject(kit, builtInMachines, numbers, services, sel
   const space = rows * loader.rowBytes + loader.companionBytes;
   const builtInGuiBytes = builtInMachines.reduce((n, m) => n + (m.guiPageBytes ?? 0), 0) +
     selectedExtensions.reduce((n, e) => n + (e.guiPageBytes ?? 0), 0);
-  const exportSymbols = loader.exports.map(e => e.service && !services.has(e.service) ? 'kit_absent' : e.symbol);
+  // An export whose service the base leaves out: kit_absent when its 0 means none, else kit_missing, which the loader
+  // refuses a file for importing (tooling/loadable/loader_source.py absent_symbol).
+  const exportSymbols = loader.exports.map(e => e.service && !services.has(e.service) ? (e.absent ?? 'kit_absent') : e.symbol);
   const uniqueExports = [];
   for (const sym of exportSymbols) if (!uniqueExports.includes(sym)) uniqueExports.push(sym);
-  const capabilities = [...loader.capabilities, ...[...services].sort().map(s => 'service.' + s)];
+  const {capabilities} = loader;
   const encodedCaps = capabilities.map(c => utf8.encode(c + '\0'));
   const exportsAt = 0x94, capsAt = exportsAt + 4 * exportSymbols.length;
   const capStringsAt = capsAt + 4 * capabilities.length;
@@ -1765,6 +1767,9 @@ export function dataSymbols(profile, services) {
 const stockAdapters = new Set(['voice.o', 'display.o', 'screen.o', 'registration.o', 'control.o',
   'fx_object.o', 'sample_voice.o', 'player_object.o']);
 const stockSymbol = /^stock_[0-9a-f]{8}$/;
+// tooling/l1_decode.py SDRAM and ON_CHIP.
+const stockMemory = [[0x84000000, 0x90000000], [0x08010000, 0x08040000], [0x11800000, 0x11808000],
+  [0x11900000, 0x11908000], [0x11a00000, 0x11a10000], [0x11b00000, 0x11b02000]];
 export function stockImports(object, extensions = []) {
   const imports = [];
   for (const symbol of object.symbols) {
@@ -1779,7 +1784,8 @@ export function stockImports(object, extensions = []) {
       extensions.some(e => e.id === object.extension && processorOf(e));
     check(platform || adapter || panel, object.name + ': stock symbols are private to platform code and generated adapters');
     const address = parseInt(symbol.name.slice(6), 16);
-    check(address >= 0x84000000 && address < 0x90000000, object.name + ': ' + symbol.name + ' outside stock SDRAM');
+    check(stockMemory.some(([low, high]) => address >= low && address < high),
+      object.name + ': ' + symbol.name + " outside stock's memory");
     imports.push(symbol.name);
   }
   return imports;
@@ -2356,10 +2362,10 @@ export function partitionSelection(kit, ids = []) {
   return {builtIn, loadable};
 }
 
-// Capabilities offered by a linked loader base (built-in capabilities + service.<name> for each linked service).
+// Capabilities offered by a linked loader base (the manifest's `needs` name them).
 export function offeredLoadableCapabilities(kit, linked) {
   if (!kit?.loader || !linked?.services?.has('loadable')) return new Set();
-  return new Set([...kit.loader.capabilities, ...[...linked.services].map(s => 'service.' + s)]);
+  return new Set(kit.loader.capabilities);
 }
 
 // Unmet capability needs of a loadable package against a linked loader base.
@@ -2421,7 +2427,7 @@ export const packageGuiBytes = pkg => {
 // Validate a selection of loadable packages against a linked loader base (and optional
 // artifact bytes keyed by filename). Rejects missing packages/artifacts, interface versions the
 // base can't load (interfaceRefusal), wrong format, digest/size/CRC mismatches, corrupt headers
-// or CONT sections, or unmet base service needs before installation. Selected loadable machines
+// or CONT sections, or unmet base needs before installation. Selected loadable machines
 // never enter linkKit.
 export async function validateLoadableSelection(kit, linked, synthIds = [], artifacts = null) {
   const checked = checkLoadableSelection(kit, linked, synthIds);
@@ -3754,14 +3760,18 @@ export async function readXymod(bytes, {expectedId = null, expectedBytes = null,
   if (expectedId !== null) check(manifest.id === expectedId, `Module ID mismatch (${manifest.id} != ${expectedId})`);
   check(LOADABLE_KINDS.includes(manifest.kind), `${manifest.id}: unsupported module kind ${manifest.kind}`);
   check(manifest.device === 'op-xy', `${manifest.id}: module is not for op-xy`);
-  check(Array.isArray(manifest.os) && manifest.os.includes('1.2.1'), `${manifest.id}: module is not for OS 1.2.1`);
+  // The version as its text has it, as the device reads it (LoadManifest.hpp): an escaped digit is no version there.
+  const manifestText = new TextDecoder().decode(bytes.subarray(manifestAt, manifestAt + manifestBytes));
   check(isPlainObject(manifest.imports) && Object.keys(manifest.imports).length === 1 &&
-    typeof manifest.imports['open-xy'] === 'string' && /^\d{1,3}\.\d{1,3}$/.test(manifest.imports['open-xy']),
+    typeof manifest.imports['open-xy'] === 'string' && /^\d{1,3}\.\d{1,3}$/.test(manifest.imports['open-xy']) &&
+    /"open-xy"\s*:\s*"\d{1,3}\.\d{1,3}"/.test(manifestText),
     `${manifest.id}: invalid module imports`);
   if (baseInterface !== null) {
     const refusal = interfaceRefusal(baseInterface, manifest.imports['open-xy']);
     check(!refusal, `${manifest.id}: ${refusal}`);
   }
+  // Only a file that depends on one OS states `os`; read after the interface, as the device does.
+  check(manifest.os === undefined || (Array.isArray(manifest.os) && manifest.os.includes('1.2.1')), `${manifest.id}: module is not for OS 1.2.1`);
   const needs = manifest.needs === undefined ? [] : manifest.needs;
   check(Array.isArray(needs) && needs.length <= 32 && needs.every(n => typeof n === 'string' && n.length > 0),
     `${manifest.id}: invalid module needs`);

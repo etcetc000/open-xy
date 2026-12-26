@@ -79,7 +79,7 @@ static bool displayName(const Json& j, char* nameOut)
 /// @param tokens Scratch for its values: kTokens.
 /// @param lineId The ID it must have, its file's name.
 /// @param headKind The kind the file's head names, or null for one this base doesn't load.
-/// @param osName The OS version it must list.
+/// @param osName This base's OS version, which `os` must list in a file that has one.
 /// @param importName The one interface a file may import.
 /// @param abiMajor The interface's major version here, which the file's must equal.
 /// @param abiMinor Its minor version here, the highest the file may ask for.
@@ -121,14 +121,6 @@ static u32 checkManifest(const unsigned char* text, u32 bytes, Token* tokens, co
     }
     if (!device || !equals(j, device, "op-xy")) {
         return 8;
-    }
-    bool forOs = false;
-    for (u32 t = os + 1; os && j.tokens[os].type == Array && t < j.tokens[os].next;
-         t = j.tokens[t].next) {
-        forOs = forOs || equals(j, t, osName);
-    }
-    if (!forOs) {
-        return 9;
     }
     const u32 imports = member(j, 0, "imports");
     if (!imports || j.tokens[imports].type != Object) {
@@ -173,6 +165,16 @@ static u32 checkManifest(const unsigned char* text, u32 bytes, Token* tokens, co
     }
     if (minor > abiMinor) {
         return 7;
+    }
+    // Only a file that depends on one OS states `os`: the interface's version decides for every
+    // other, and is read first, so that a file for another interface says so whatever it states.
+    bool forOs = !os;
+    for (u32 t = os + 1; os && j.tokens[os].type == Array && t < j.tokens[os].next;
+         t = j.tokens[t].next) {
+        forOs = forOs || equals(j, t, osName);
+    }
+    if (!forOs) {
+        return 9;
     }
     const u32 needs = member(j, 0, "needs");
     if (needs) {

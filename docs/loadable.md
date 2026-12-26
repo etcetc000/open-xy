@@ -5,9 +5,7 @@
 [package header](loadable-standard.md#package-format) names. What follows says synth where every kind does the same;
 [a machine's part](#a-machines-part) and the sections after it say what differs. A synth with hidden pages, the device
 identity, a device seed or voices in the stock heap is refused (`tooling/loadable/eligible.py` `disqualified`), and can only be built
-into a base; shared state is a request block. Track control and a Shift row
-need their base service: the manifest names it in `needs` (`service.<name>`), and a base that
-does not link it refuses the file (21, `needs=`). SDK 1.x and 2.x synths, and SDK 2.x controllers,
+into a base; shared state is a request block. SDK 1.x and 2.x synths, and SDK 2.x controllers,
 load alike: the callbacks' C signatures are the same, so one base plays both. The loader draws affine
 pages with closed, counted or quadratic paths, including full-canvas pages.
 A synth whose page uses another drawing option, or that has a track stage or its own audio on screen, is
@@ -29,13 +27,13 @@ synth is written below `content/`. The default device root is `/yaffs2`.
 A base with the loader has [full memory](abi-1.2.1.md#full-memory) unless `--memory standard` is given (in the
 builder, unless **Use shared RAM** is turned off). `--memory expanded` is refused: it makes stock's heaps smaller, and
 loaded synths live there. One `<id>.xymod` serves both layouts: a part reaches stock only through the base's export
-table, so it holds no stock address, and packaging refuses one that does (`part_link.check_imports`). Changing a base from
+table, so it holds no stock address, and packaging refuses one that does (`part_link.check_addresses`). Changing a base from
 one layout to the other keeps the packages, `settings.json` and `state.json`, so every synth keeps its engine and page
 numbers and projects find it; only how many synths fit differs ([heap budgets](#heap-budgets)).
 
 ### Standalone catalog packages
 
-`sdk.py catalog package --out <folder>` builds a format-4 `<id>.xymod` (interface 0.7,
+`sdk.py catalog package --out <folder>` builds a format-4 `<id>.xymod` (interface 1.0,
 with its display artwork and presets in `CONT`) for every published extension and machine of a kind the loader loads that can be a file,
 without `--stock-os` or a base firmware link. It names each one it skips, with the reason; naming such a machine with
 `--id` is an error, as is any other failure. A kit builds a skipped machine into its base when the machine is in the
@@ -148,7 +146,15 @@ audio role failed, the reason in the audio role's answer: 1 `not installed`;
 Open-XY`; 8 `not for the OP-XY`; 9 `for another OS`; 10 `kind not supported`; 11 `wrong file
 name`; 17 `does not fit in memory`; 18 `engine number taken`; 19 `too many machines`;
 22 `turned off`; 23 `processors disagree`; 28 `over the memory budget`; 29 `blocked by <id>` and 30 `OS code differs`
-(extensions only); 31 `restart to use it`, for a file replaced since the start (`tooling/loadable/xymod.py` `MESSAGES`).
+(extensions only); 31 `restart to use it`, for a file replaced since the start; 32 `not in this Open-XY`, for a file that
+imports a service this base doesn't link, named in the logs and the status file (`tooling/loadable/xymod.py` `MESSAGES`).
+
+**A machine that hangs** before its start has counted as finished, 3 seconds after its machines are in use on each
+processor, counts against it: after two such starts in a row the next start loads no machines (25). One that hangs
+only later, when a track plays it, isn't held back at the next start. To start without it, turn it off: leave it out of
+the selection and use **Build & copy to XY** in the [builder](builder.md#expert-mode), or set its `enabled` to `false` in
+`open-xy/settings.json`. To start once with every machine off, copy
+[`next-start.json`](loadable-standard.md#device-files) to `open-xy/`.
 
 **A machine turned off** (an `off` line) is the same: it takes a slot, is registered silent
 with its line's numbers and its companion row, and its file is never read. So a project
@@ -357,7 +363,7 @@ after the last chunk (`contract::chunk`).
 |---|---|---|
 | results (1), GUI to audio | reason, number, page and file CRC, 7 bytes a slot, up to 34 slots a chunk; the crash record as the tail | once a start |
 | set (3), GUI to audio | 1 for a slot that is wanted, else 0; the set's number as the tail | whenever it changes |
-| answer (2), audio to GUI | 0 active, 1-31 the refusal's reason, 32 resting, 33 leaving; the number of the set it is for | after working on a set |
+| answer (2), audio to GUI | 0 active, 1-63 the refusal's reason, 64 resting, 65 leaving; the number of the set it is for | after working on a set |
 
 1. The audio role takes messages in the board receiver's default case (`8d5b18c4`, `sdk_loader_board`;
    every other type still reaches stock's handler). Its background tick (`sdk_loader_tick`, on the shared audio
@@ -478,7 +484,7 @@ and assigns new IDs. Planning and writing the state reuse those records directly
 ## The file
 
 The [format-4 package](loadable-standard.md#package-format) uses magic `XYMD`, interface
-0.7, and a JSON manifest with the base service names. Its sections include `DESC` 1.5
+1.0, and a JSON manifest. Its sections include `DESC` 1.5
 (below), `REQS` (GUI blocks for display and track control, at most 4 per role), `AUDP`
 (one `audio` entry, the callback table), optional `L2PL` 1.1, and optional `GUIP` 1.0
 (the display unit `display_binding.cpp` with entries
@@ -492,17 +498,32 @@ then has its own copy, as it has of a built-in machine.
 The interface (the export table, the callbacks' signatures and the layouts the runtime passes) is
 versioned: a runtime loads a file built for its own major version and for its minor or an older one (reasons 6 and 7;
 [what each may change](loadable-standard.md#package-manifest-and-interface)). A fix in the base that leaves the
-interface alone keeps the number, so loaded mods take it up with no rebuild. Version 0.1 moves the synth voice adapter into the base
-([voices](#voices)): the audio part holds the machine's engine and a table of five callbacks,
-nothing of the adapter. The drafts before it were numbered 1.0 and 1.1; 1.1 added three exports: `___muldi3`, which the runtime defines itself (`sdk_muldi3`; `defined_by` in
-`sdk/abi/exports.json`), since only the Windows compiler pin carries libgcc; `_sdk_control_display` (track
-control's words to the display); and `_opxy_synth_shift` (a Shift row's values to the display). An export whose
-service a base does not link (`services` in `exports.json`) is bound to `kit_absent` (0); a file using it needs
-the service, so that base refuses it before it runs.
+interface alone keeps the number, so loaded mods take it up with no rebuild. Version 1.0 is the first that later ones keep to; files of
+the 0.x versions before it are built again. The runtime defines `___muldi3` itself (`sdk_muldi3`; `defined_by` in
+`sdk/abi/exports.json`), since only the Windows compiler pin carries libgcc.
+
+Every loader base (`sdk.py build --loader-base`, and every builder build with a machine from a file) links the services
+behind the exports that a packaged machine can use, so a file does not name them in `needs`. In a build made with
+`--loadable <id>` and without `--loader-base`, only the services that the named machines use are linked; an export of any
+other (`services` in `exports.json`) is bound to `kit_missing`, and a file that imports it is refused (32), but for one
+whose 0 means none, bound to `kit_absent`, which answers 0. Other files belong on a loader base.
 `packing.without_gui` writes the same file without `GUIP` (for a test, or what an older
 runtime sees). The part is linked twice, 0x12340 apart, keeping relocations (`ld -q`); every
 relocation in the image becomes a fix-up by base, and any other changed byte refuses the
 build; `place` (the reference loader) must reproduce the link at the area's start.
+
+**Stock's memory.** A part reaches stock only through the exports `stock_<address>`, in SDRAM and in the chip's L1 and L2
+memory alike, and each base binds them to where its own stock OS has that routine or data. A number inside a file would be
+wrong for good wherever the OS has moved, so the packer refuses one (`part_link.check_addresses`): it reads the linked
+code, takes every constant that a register is loaded with, and names the function and the value when that is an address in
+the chip's memory (`ON_CHIP` in [`l1_decode.py`](../tooling/l1_decode.py)). It can't tell a sound's number from an address:
+one that happens to fall there is refused too, and the message says to add 0x10000 to it, 0.003% of full scale. Not read are
+data, which holds tables of any numbers, and constants in stock's SDRAM, where many of a sound's numbers fall: a machine's
+sources can't name a stock symbol, and SDK source has no such number (`tests/test_stock_symbols.py`).
+
+The [boot ROM's float routines](api.md#rom-float) belong to the chip and not to an OS, but a file reaches them through the
+base's exports `opxy_rom_<name>` too, so the base alone knows where they are. The packer refuses a number in the part of the
+ROM that holds them in the same way (`ROM_ROUTINES` in [`rom_float.py`](../tooling/rom_float.py)).
 
 ### A machine's part
 
@@ -540,7 +561,9 @@ tables it points to, as long as this base's, with the fields zero that the file'
 - **Services.** Every loader base (`sdk.py build --loader-base`, and every builder build with a machine from a file) links the services a published machine of any kind can need, whichever machines it
   names and whether or not the kind is enabled (`LOADER_BASE_USERS`; the builder has the same list). Those of kits,
   sample engines, players, audio on screen and track stages take 48,980 bytes of code and data and 154,136 of zeroed
-  memory on each processor, with either memory layout. A package names the ones it uses in `needs`, as a synth's does.
+  memory on each processor, with either memory layout. An export whose service a base leaves out (a `--loadable` build
+  links only its machines' services) is bound to `kit_missing`, and a file that imports it is refused (32), but for one
+  whose 0 means none to a mod, which a link binds to `kit_absent` (`loader_source.answers_none`).
 - **What stays in the part.** The shared tables' rows, the page's object and vtable, and an effect's or voice's own vtable
   point into it, so it stays placed while anything can reach them ([leaving](#leaving)). A record's diagnostic runs are not read.
 
@@ -744,12 +767,7 @@ GUI request block of purpose 4 sized from the control record, and calls the part
 on the copy it picks through per-slot functions with the track control table's signatures; it
 bounds what `control_save` may keep to the saved bytes.
 
-Interface 0.7 adds the [boot ROM's float routines and the last control touched](#a-machines-part). Interface 0.6 adds what a live input or master processor, a Drumline page and Sample Studio need to that record
-and the exports. Interface 0.5 adds the record an extension's part holds.
-Interface 0.4 exports the OS's own routines and data as `stock_<address>`, and the base routines
-every kind of machine's adapter calls. Interface 0.3 is `DESC` 1.5's captions and output level, and SDK 2.x's headers for the layouts the
-callbacks take. Interface 0.2 added display descriptor flags for affine nodes, counted paths,
-quadratic commands and full-canvas pages. For a quadratic path the descriptor's
+The display descriptor's flags say that a page has affine nodes, counted paths, quadratic commands or the full canvas. For a quadratic path the descriptor's
 points word stores the command capacity. The base validates frame bounds and
 the artwork's preallocated command vector before updating it. Full-canvas
 pages read the same synth controls without writing stock header text.
@@ -760,7 +778,9 @@ version, 6 interface major differs, 7 interface minor above this base's, 8 other
 16 bad import, 17 no room (the heap refused a block), 18 number refused (by the registrar), 19 no free slot,
 20 unknown required section, 21 missing capability, 22 turned off, 23 processors
 disagree, 24 skipped after a crash, 25 modules off this start, 26 no held number,
-27 missing import, and 28 over the heap budget.
+27 missing import, 28 over the heap budget, 29 conflict, 30 stock code differs, 31 file changed, and 32 an import
+whose service this base doesn't link (`placePart`: the export is bound to `kit_missing`; the log's `needs=` and the
+status file's `missing-export:<name>` name it).
 
 ## Logs
 

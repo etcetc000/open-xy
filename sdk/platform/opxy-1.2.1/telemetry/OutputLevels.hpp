@@ -13,7 +13,7 @@ namespace opxy { namespace platform {
 inline draw::OutputLevels output_levels() {
     draw::OutputLevels result = {};
     if (!gui_role()) return result;
-    const volatile i32* table = at<const volatile i32>(0x080376e4u);
+    const volatile i32* table = at<const volatile i32>(OPXY_STOCK(080376e4));
     result.available = 1;
     result.output_left = table[0];
     result.output_right = table[1];

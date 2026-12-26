@@ -78,7 +78,7 @@ u32 buildMachine(Slot& s, const unsigned char* d, u32 bytes, const Part& audio,
         loaded::build(atAddress(at), sdk_loaded_vtables, static_cast<u8>(&s - slots), shape,
                       reinterpret_cast<const loaded::Audio*>(atAddress(audio.entries[0])),
                       (get32(d + 8) & 1) != 0, row ? row + 1 : nullptr, row ? row + 9 : nullptr,
-                      reinterpret_cast<const u32*>(opxy::platform::kPitchIncrements));
+                      reinterpret_cast<const u32*>(opxy::platform::kPitchIncrements.pointer()));
     return 0;
 }
 // What stock keeps on the GUI processor's heap of a page's artwork once it has parsed it, from the
@@ -562,7 +562,7 @@ u32 placeMachine(Slot& s, unsigned char* f, u32 size, const unsigned char* const
     const u32 roomAlign = 4;
     const u32 purpose = 0;
     if (const u32 reason = placePart(section[kMach], bytes[kMach], s, &room, &roomAlign, &purpose,
-                                     1, 1, o.audio)) {
+                                     1, 1, o.audio, o.need)) {
         return reason;
     }
     TableRoom tables = roomAfter(o.audio, room, o.minor);
@@ -801,7 +801,7 @@ u32 placeFile(Slot& s, unsigned char* f, u32 size, Placed& o)
     // for the benchmark).
     if (audio_role || kPreload) {
         if (const u32 reason = placePart(section[kAudp], bytes[kAudp], s, blockBytes[0],
-                                         blockAlign[0], purposes[0], blocks[0], 1, o.audio)) {
+                                         blockAlign[0], purposes[0], blocks[0], 1, o.audio, o.need)) {
             return reason;
         }
         if (const u32 reason = buildMachine(s, d, bytes[kDesc], o.audio, o.shape)) {
@@ -844,7 +844,7 @@ u32 placeFile(Slot& s, unsigned char* f, u32 size, Placed& o)
         const u32 before = s.taken;
         if (!o.display) {
             o.display = placePart(section[kGuip], bytes[kGuip], s, blockBytes[1], blockAlign[1],
-                                  purposes[1], blocks[1], 2, o.gui);
+                                  purposes[1], blocks[1], 2, o.gui, o.need);
         }
         if (!o.display) {
             o.rendererBytes = rendererBytes(*o.record) + o.record->frame;

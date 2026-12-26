@@ -151,7 +151,7 @@ void guiSlot(u32 k)
     at = reason ? put(put(at, " failed reason=", reason), " shows=")
                 : put(put(at, " name="), s.name);
     if (reason) {
-        at = put(put(put(at, s.id), ": "), kMessages[reason & 31]);
+        at = put(put(put(at, s.id), ": "), kMessages[reason & 63]);
     }
     at = put(putStages(at, o.fileBytes), " parameters=", o.parameters);
     if (kept[k]) {
@@ -168,7 +168,7 @@ void guiSlot(u32 k)
         at = put(at, " head");
     } else {
         at = put(put(at, " display=generic reason="),
-                 kDisplayReasons[(reason ? 18 : o.display) & 31]);
+                 kDisplayReasons[(reason ? 18 : o.display) & 63]);
     }
     if (kPreload && !reason) {
         at = put(hex(at, " audio-at=", o.audio.at), " audio-bytes=", o.audio.end - o.audio.at);
@@ -288,7 +288,7 @@ __attribute__((noinline)) void noteExtensions()
     for (u32 k = 0; k < slot_count; ++k) {
         const Slot& s = slots[k];
         if (const u32 reason = s.pool == contract::Extensions && why(s) != 25 ? why(s) : 0) {
-            note.add(s.id, kMessages[reason & 31], reason == contract::kConflict ? s.need : "");
+            note.add(s.id, kMessages[reason & 63], reason == contract::kConflict ? s.need : "");
         }
     }
     // For two seconds, as ProjectCompanion.cpp's notice.

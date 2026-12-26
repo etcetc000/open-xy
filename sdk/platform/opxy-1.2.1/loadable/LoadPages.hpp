@@ -142,7 +142,7 @@ struct GenericPage {
                 }
                 line[n++] = ':';
                 line[n++] = ' ';
-                for (const char* c = reason ? kMessages[reason & 31] : "loading"; *c && n < 39;
+                for (const char* c = reason ? kMessages[reason & 63] : "loading"; *c && n < 39;
                      ++c) {
                     line[n++] = *c;
                 }

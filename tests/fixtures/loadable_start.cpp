@@ -100,7 +100,7 @@ const contract::Kind* kindOf(const unsigned char* head)
         if (kind.code == get32(head + 28)) return &kind;
     return nullptr;
 }
-const char* const offered[] = {"service.loadable"};
+const char* const offered[] = {"content.presets"};
 u32 checkManifest(const Slot& s, const contract::Kind* kind, const unsigned char* text, u32 bytes, contract::Token* tokens,
                    char* name, u32& minor, char (&need)[32])
 {

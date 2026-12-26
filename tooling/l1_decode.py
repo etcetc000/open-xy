@@ -72,6 +72,14 @@ class View:
         return out
 
 
+# ---------------------------------------------------------------- stock's memory
+# Where stock OS 1.2.1 has its own code and data: SDRAM, and the chip's L2 and L1 memory. L2 below 08010000 has only a
+# little code, which nothing outside stock names, and numbers just above 2^27 are common in sound code.
+SDRAM = (0x84000000, 0x90000000)
+ON_CHIP = ((0x08010000, 0x08040000), (0x11800000, 0x11808000), (0x11900000, 0x11908000), (0x11a00000, 0x11a10000),
+           (0x11b00000, 0x11b02000))
+
+
 # ---------------------------------------------------------------- decoder
 def sext(v, bits):
     v &= (1 << bits) - 1
@@ -141,6 +149,69 @@ def kind(pc, hws):
     if h0 == 0xde00 and hws[3] == 0: return ('calla', (hws[1] << 16) | hws[2], None)
     if h0 >> 8 in (0xd8, 0xda): return ('imm64', (hws[1] << 16) | hws[2], None)
     return ('unknown64', None, None)
+
+
+# How many instructions after a register's whole value a shift of it still counts as one of that value's (loaded_constants).
+NEAR = 8
+
+
+def loaded_constants(code, base, starts, linked=()):
+    """(address of the instruction, value) of each 32-bit constant that `code`, placed at `base`, loads into a register
+    (`R0 = 0x...;`, or its two halves in either order, the low one also as a number that fills it, `R0 = n (X);`) or reads or calls at
+    (`[0x...]`); and a value shifted from one loaded within NEAR instructions: `R0 = n (X); R0 <<= k;`, and the indexed
+    forms `P2 = (P2 + P1) << k;` and `P0 = P2 + (P1 << k);` (the shifted register's value << k, at index 0). `starts`:
+    where its functions begin. An instruction with an address of `linked` in it holds what the linker put there, and
+    isn't one. A heuristic for code a compiler makes: a value made another way (a multiply, a loop) isn't found."""
+    starts, found = sorted({s for s in starts if base <= s < base + len(code)} | {base}), []
+    for start, end in zip(starts, [*starts[1:], base + len(code)]):
+        # By register: its last two halves, those of a value not whole yet, and its last whole value with when it came.
+        halves, waiting, whole, at, count = {}, {}, {}, start, 0
+        near = lambda register: whole[register][0] if register in whole and count - whole[register][1] <= NEAR else None
+
+        def filled(register, low, high):  # a number that fills the register: its high half may follow
+            halves[register], waiting[register] = {False: low, True: high}, {False: low}
+            whole[register] = (high << 16 | low, count)
+        while at + 2 <= end:
+            h0, = struct.unpack_from('<H', code, at - base)
+            n = length(h0)
+            if at + n > end:
+                break
+            count += 1
+            words = struct.unpack_from(f'<{n // 2}H', code, at - base)
+            given = any(a in linked for a in range(at, at + n))
+            if h0 & 0xff00 == 0xe100:
+                register, high = h0 & 0x1f, bool(h0 & 0x40)
+                if given:  # the linker's
+                    halves.pop(register, None)
+                    waiting.pop(register, None)
+                    whole.pop(register, None)
+                elif h0 & 0xa0:  # (X) or (Z): a low half that fills the register, whose high half may follow
+                    filled(register, words[1], 0xffff if h0 & 0x20 and words[1] & 0x8000 else 0)
+                else:
+                    known, new = halves.setdefault(register, {}), waiting.setdefault(register, {})
+                    known[high] = new[high] = words[1]
+                    # A low half alone may change the value that was there; a high half waits for its low one.
+                    if len(new) == 2 or not high and True in known:
+                        found.append((at, known[True] << 16 | known[False]))
+                        whole[register] = (known[True] << 16 | known[False], count)
+                    if len(new) == 2:
+                        waiting.pop(register)
+            elif h0 & 0xf400 == 0x6000:  # Rd = n (X) or Pd = n, a 7-bit number
+                filled((h0 >> 8 & 8) | (h0 & 7), (h0 >> 3 & 0x7f) | (0xff80 if h0 & 0x200 else 0), 0xffff if h0 & 0x200 else 0)
+            elif n == 8 and not given and (h0 >> 8 in (0xd8, 0xda) or h0 in (0xdc00, 0xde00)):
+                found.append((at, words[1] << 16 | words[2]))
+            elif h0 & 0xff00 == 0x4f00 and near(h0 & 7) is not None:  # Rd <<= k
+                value = near(h0 & 7) << (h0 >> 3 & 31) & 0xffffffff
+                found.append((at, value))
+                whole[h0 & 7] = (value, count)
+            elif h0 & 0xff80 == 0x4580:  # Pd = (Pd + Ps) << 1 or 2: either may be the base
+                for register in {8 + (h0 >> 3 & 7), 8 + (h0 & 7)}:
+                    if near(register) is not None:
+                        found.append((at, near(register) << (2 if h0 & 0x40 else 1) & 0xffffffff))
+            elif h0 & 0xfc00 == 0x5c00 and near(8 + (h0 >> 3 & 7)) is not None:  # Pd = Ps0 + (Ps1 << 1 or 2)
+                found.append((at, near(8 + (h0 >> 3 & 7)) << (2 if h0 & 0x200 else 1) & 0xffffffff))
+            at += n
+    return found
 
 
 def decode(read, pc):

@@ -14,7 +14,7 @@ import unittest
 from unittest import mock
 import zlib
 
-from tooling import loadable_abi, native, platform_files, startup
+from tooling import loadable_abi, native, platform_files, rom_float, startup
 from tooling.language import PORTABLE_STD
 from tooling.loadable import (
     budgets, container, descriptors, eligible, loader_source, packing, part_link, reference_loader, verifier, xymod
@@ -100,8 +100,8 @@ class File(unittest.TestCase):
         data = packing.with_content(synthetic_file(), content)
         fields = container.unpack(data)
         m = fields['manifest']
-        self.assertEqual((m['id'], m['name'], m['kind'], m['device'], m['os'], m['imports'], fields['standard']),
-                         ('sift', 'Sift', 'synth', 'op-xy', ['1.2.1'], {'open-xy': f'{xymod.ABI_MAJOR}.{xymod.ABI_MINOR}'}, 4))
+        self.assertEqual((m['id'], m['name'], m['kind'], m['device'], 'os' in m, m['imports'], fields['standard']),
+                         ('sift', 'Sift', 'synth', 'op-xy', False, {'open-xy': f'{xymod.ABI_MAJOR}.{xymod.ABI_MINOR}'}, 4))
         self.assertEqual(m['content'], [{'path': 'display/sift.svg', 'bytes': 6}, {'path': 'presets/sift/a.json', 'bytes': 3}])
         self.assertEqual([t for t, *_ in fields['sections']], [b'DESC', b'REQS', b'AUDP', b'CONT'])
         sections = {t: (d, w) for t, d, w in fields['sections']}
@@ -117,6 +117,37 @@ class File(unittest.TestCase):
         self.assertEqual(at % 16, 0)
         for _tag, offset, _length, _word in (xymod.SECTION.unpack_from(data, 32 + 16 * k) for k in range(count)):
             self.assertEqual(offset % 16, 0)
+
+    def test_a_base_without_an_export_refuses_the_file_that_imports_it(self):
+        # A build without an export's service binds it to kit_missing (None here): the file that imports it is refused
+        # before anything of it runs (32), and one that doesn't loads.
+        for name, refused in (('_memset', True), ('sdk_track_octaves', False)):
+            exports = list(EXPORTS)
+            exports[xymod.EXPORT_NAMES.index(name)] = None
+            with self.subTest(name):
+                if refused:
+                    with self.assertRaises(xymod.Refused) as caught:
+                        reference_loader.place(synthetic_file(), 0x8d110000, 0x8d200000, exports, 'sift')
+                    self.assertEqual(caught.exception.reason, 32)
+                else:
+                    reference_loader.place(synthetic_file(), 0x8d110000, 0x8d200000, exports, 'sift')
+        # Each import in order, as the device checks them: the first one wrong decides.
+        exports, memset = list(EXPORTS), xymod.EXPORT_NAMES.index('_memset')
+        exports[memset] = None
+        for imports, reason in (((memset, len(exports)), 32), ((len(exports), memset), 16)):
+            part = synthetic_part(imports=imports, fixups=[])
+            with self.subTest(imports=imports), self.assertRaises(xymod.Refused) as caught:
+                reference_loader.place(synthetic_file(part), 0x8d110000, 0x8d200000, exports, 'sift')
+            self.assertEqual(caught.exception.reason, reason)
+        self.assertEqual((xymod.REASONS[32], xymod.WHY[32], xymod.MESSAGES[32]),
+                         ('export not in this base', 'missing-export', 'not in this Open-XY'))
+        # The device names a missing service export in its refusal, in its 31 characters.
+        names = [loader_source.short_export(n) for n in xymod.EXPORT_NAMES if n in xymod.EXPORTS['services']]
+        self.assertTrue(all(0 < len(n) <= 31 for n in names))
+        self.assertIn('platform::player_state', names)
+        text = loadable_source.unit()
+        self.assertIn('if (kExports[ordinal] == reinterpret_cast<const void*>(&kitMissing)) {', text)
+        self.assertIn('kResting = 64, kLeaving = 65;', (loadable_source.FOLDER / 'LoadWanted.hpp').read_text(encoding='utf-8'))
 
     def test_reference_loader_binds_each_base(self):
         placed = reference_loader.place(synthetic_file(), 0x8d10fff1, 0x8d200000, EXPORTS, 'sift')
@@ -136,6 +167,8 @@ class File(unittest.TestCase):
     def test_refusals(self):
         good = synthetic_file()
         self.assertEqual(refused(good), 0)
+        for os, reason in ((['1.2.1'], 0), (['1.2.6', '1.2.1'], 0), (['1.2.6'], 9), ([], 9), ('1.2.1', 9), (None, 9)):
+            self.assertEqual(refused(synthetic_file(os=os)), reason, os)
         bad_crc = bytearray(good)
         bad_crc[-1] ^= 1
         version = lambda major, minor: {'imports': {'open-xy': f'{major}.{minor}'}}
@@ -223,6 +256,26 @@ class LinkedPart(unittest.TestCase):
             symbols, _exports = part_link.write_exports_object(folder, tools, execute)
             return part_link.link_part(folder, tools, execute, 'part', [folder / 'part.o'], symbols, address, 0x10000, ['_entry'],
                                        **given)
+
+    def test_code_that_holds_an_address_in_the_chips_memory_is_refused(self):
+        def body(code):
+            return f'.text\n.global _entry\n.type _entry, STT_FUNC\n_entry:\n    R0 = 0;\n    {code}\n    RTS;\n'
+        for code, at, value in (('P2.H = 0x0803; P2.L = 0xb9c4;', 6, '0x0803b9c4'), ('R0.L = 0x2c00; R1 = R0; R0.H = 0x1190;', 8, '0x11902c00'),
+                                ('P1 = 0x11b01dc0;', 2, '0x11b01dc0'), ('.hword 0xd800, 0x1190, 0x3400, 0; /* R0 = [0x11903400] */', 2, '0x11903400'),
+                                ('R3.H = 0x1190; R3.L = 0x3400; R4 = R3; R3.L = 0x3500;', 6, '0x11903400'),
+                                ('P1 = 0x04021ac0;', 2, '0x04021ac0, an address in the chip.s boot ROM'),
+                                # As a compiler makes them: a filling low half, a shifted number, and indexed addresses.
+                                ('R0 = 16 (X); R0.H = 0x11b0;', 4, '0x11b00010'), ('R0 = 281 (X); R0 <<= 20;', 6, '0x11900000'),
+                                ('P1.H = 0x046c; P1.L = 0x0752; P2 = R0; P2 = (P2 + P1) << 2;', 12, '0x11b01d48'),
+                                ('P1.H = 0x0464; P1.L = 0; P0 = P2 + (P1 << 2);', 10, '0x11900000')):
+            with self.subTest(code=code), self.assertRaisesRegex(ValueError, f'part: _entry\\+{at:#x} holds the number {value}'):
+                self.link(body(code))
+        for routine in native.config()['boot_rom']['routines'].values():
+            self.assertTrue(rom_float.ROM_ROUTINES[0] <= int(routine['address'], 16) < rom_float.ROM_ROUTINES[1], routine)
+        # An import, numbers of a sound (2^26, 2^27, and a Q31 one just past the chip's code memory) and any number in data.
+        part = self.link(body('P2.H = stock_0803b9c4; P2.L = stock_0803b9c4; R1.H = 0x0800; R1.L = 0xffff; R2.H = 0x11a7; R2.L = 0xb960; R3.H = 0x0400; R3.L = 0;') +
+                         '.data\n    .long 0x11902c00\n')
+        self.assertEqual([xymod.EXPORT_NAMES[i] for i in part['imports']], ['stock_0803b9c4'])
 
     def test_an_address_past_an_import_stays_that_import(self):
         # Stock data 8 bytes apart: one's third word is not the other.
@@ -780,17 +833,17 @@ class Glue(unittest.TestCase):
         # Base-specific records live in sdk/loadable_records.o (records_assembly).
         asm = loader_source.records_assembly(machines, services={'audio_tick', 'loadable'}, l2=False)
         self.assertIn('.long _memset', asm)
-        self.assertIn('.long kit_absent', asm)  # _sdk_control_display without control service
+        self.assertIn('.long kit_missing', asm)  # _sdk_control_display without control service
         self.assertIn('sdk_loader_table_rows:\n    .long 2', asm)  # the built-in rows: slots' rows are on the heap
         self.assertIn('sdk_loader_l2:\n    .long 0', asm)
         asm_l2_ctrl = loader_source.records_assembly(machines, services={'audio_tick', 'control', 'l2_loader', 'loadable'}, l2=True)
         self.assertIn('.long _sdk_control_display', asm_l2_ctrl)
         self.assertIn('sdk_loader_l2:\n    .long 1', asm_l2_ctrl)
-        self.assertIn('.asciz "service.control"', asm_l2_ctrl)
+        self.assertNotIn('service.', asm_l2_ctrl)
         # The GUI role reads GUIP (all majors 1) and logs why a slot got the generic page.
         self.assertIn('const char* const kTags[] = {"DESC", "REQS", "AUDP", "GUIP", "L2PL", "CONT", "MACH"};', text)
         self.assertIn('const u32 kStandardMin = 4, kStandardMax = 4', text)
-        self.assertIn('const char* const kDisplayReasons[32] = {"ok", "no-part", "no-display", "budget", "no-state", ', text)
+        self.assertIn('const char* const kDisplayReasons[64] = {"ok", "no-part", "no-display", "budget", "no-state", ', text)
         self.assertEqual({t: v for t, v in reference_loader.READS.items()}, dict.fromkeys(reference_loader.READS, 1))
         for name in ('qqbuilt', 'qqsift', 'qqother'):  # nothing per machine, on either role
             self.assertNotIn(name, text)
@@ -959,9 +1012,9 @@ class Glue(unittest.TestCase):
         self.assertTrue(all(len(f'{"x" * 15}: {m}') <= 39 for m in xymod.MESSAGES.values()))  # the page's line
         with tempfile.TemporaryDirectory() as folder:
             text = loadable_source.unit(loader_source.generate(folder, [machine('sift')], '/yaffs2'))
-        table = text[text.index('kMessages[32] = {') + 17:].split('};')[0]
+        table = text[text.index('kMessages[64] = {') + 17:].split('};')[0]
         self.assertEqual([t.strip().strip('"') for t in table.split(',')],
-                         [xymod.MESSAGES.get(r, 'did not load') for r in range(32)])
+                         [xymod.MESSAGES.get(r, 'did not load') for r in range(64)])
 
     def test_generic_page_layout(self):
         import re
@@ -1020,11 +1073,10 @@ class Glue(unittest.TestCase):
         plain = descriptors.decode_desc(descriptors.encode_desc(machine().definition))
         self.assertEqual((plain['control'], plain['shift']), (None, None))
 
-    def test_service_needs_and_exports(self):
+    def test_control_requests_and_service_exports(self):
         from tooling.pipeline import config
         conductor = machine(resources={'outputPeakQ31': 5, 'voiceBytes': 4,
                                        'trackControl': {'stateBytes': 4, 'stateAlignment': 4, 'unique': True, 'aux': [12]}})
-        self.assertIn('service.control', packing.needs(conductor, dict(requests=[])))
         self.assertEqual(packing.gui_entries(conductor)[2:], ['sift_control_reset', 'sift_control'])
         # The base holds the control states: one for a unique machine, else one per track, each rounded to its alignment.
         conductor.definition['resources']['display'] = DISPLAY
@@ -1033,10 +1085,15 @@ class Glue(unittest.TestCase):
                                     'trackControl': {'stateBytes': 6, 'stateAlignment': 4, 'aux': [12]}})
         self.assertEqual(packing.gui_requests(shared)[1:], [(xymod.CONTROL_STATE, 16 * 8, 4)])
         bare = loader_source.export_symbols(())
-        self.assertEqual(bare[xymod.EXPORT_NAMES.index('_sdk_control_display')], 'kit_absent')
+        self.assertEqual(bare[xymod.EXPORT_NAMES.index('_sdk_control_display')], 'kit_missing')
         self.assertEqual(loader_source.export_symbols({'control'})[xymod.EXPORT_NAMES.index('_sdk_control_display')], '_sdk_control_display')
         services = {name: service for name, service in xymod.EXPORTS['services'].items() if name != 'comment'}
-        self.assertEqual({name for name, symbol in zip(xymod.EXPORT_NAMES, bare) if symbol == 'kit_absent'}, set(services))
+        # Left out: kit_absent for an export whose 0 means none (a kit's tone offset without a player giving one), else
+        # kit_missing, which the loader refuses a file for importing.
+        none = loader_source.answers_none()
+        self.assertIn('sdk_tone_voice_offset', none)
+        self.assertEqual({name for name, symbol in zip(xymod.EXPORT_NAMES, bare) if symbol == 'kit_absent'}, set(none))
+        self.assertEqual({name for name, symbol in zip(xymod.EXPORT_NAMES, bare) if symbol == 'kit_missing'}, set(services) - none)
         self.assertEqual(loader_source.export_symbols(set(services.values())), xymod.EXPORT_SYMBOLS)
         self.assertLessEqual(set(services.values()), set(config()['services']))
 
@@ -1984,7 +2041,7 @@ class StandalonePackaging(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
             (folder / 'sift.xymod').write_bytes(with_art)
-            index = dict(schema=verifier.INDEX_SCHEMA, schema_version=1, device=xymod.DEVICE, os=xymod.OS, format=xymod.STANDARD,
+            index = dict(schema=verifier.INDEX_SCHEMA, schema_version=1, device=xymod.DEVICE, format=xymod.STANDARD,
                          interface=info['interface'], imports={xymod.IMPORT: info['interface']},
                          packages=[dict(id='sift', file='sift.xymod', bytes=info['bytes'], sha256=info['sha256'],
                                         crc32=info['crc32'], format=xymod.STANDARD, interface=info['interface'],
@@ -2003,10 +2060,8 @@ class StandalonePackaging(unittest.TestCase):
         contract = ''.join((loadable_source.FOLDER / name).read_text(encoding='utf-8') for name in ('LoadJson.hpp', 'LoadManifest.hpp'))
         limits = {name: int(re.search(rf'\b{name} = (\d+)', contract)[1]) for name in ('kTokens', 'kDepth', 'kMaxNeeds')}
         self.assertEqual((R.JSON_VALUES, R.JSON_DEPTH, R.MAX_NEEDS), (limits['kTokens'], limits['kDepth'], limits['kMaxNeeds']))
-        # A synth with track control and a Shift row needs 16 services and more.
-        needs = [f'service.s{k}' for k in range(R.MAX_NEEDS)]
         for count, reason in ((R.MAX_NEEDS, 0), (R.MAX_NEEDS + 1, 12)):
-            data = json.dumps(container.manifest('a', 'A', needs=(needs + ['service.more'])[:count], licence='MIT')).encode()
+            data = json.dumps(container.manifest('a', 'A', needs=['memory.voices'] * count, licence='MIT')).encode()
             self.assertEqual(R.manifest_reason(data, 'a')[0], reason)
         self.assertEqual(R.json_fits({'a': [1, 2]}), 5)  # as the parser counts: the object, its key, the list, two numbers
         self.assertEqual(R.json_fits([0] * 2047), 2048)
@@ -2091,8 +2146,6 @@ class StandalonePackaging(unittest.TestCase):
             self.assertEqual([m.sdk[0] for m in (synth, controller)], [2, 2])
             index = native.package_machines(root / 'out', *resolve_toolchain(), [synth, controller])
             self.assertEqual(sorted(p['id'] for p in index['packages'] if p['has_gui_part']), ['auxtwo', 'sdktwo'])
-            needs = {p['id']: 'service.control' in p['needs'] for p in index['packages']}
-            self.assertEqual(needs, dict(auxtwo=True, sdktwo=False))
             for m in (synth, controller):
                 data = (root / f'out/{m.id}.xymod').read_bytes()
                 self.assertEqual(verifier.verify_package(data, m.id)['interface'], f'{xymod.ABI_MAJOR}.{xymod.ABI_MINOR}')

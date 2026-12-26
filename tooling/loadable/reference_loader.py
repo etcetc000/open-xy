@@ -7,11 +7,10 @@ import zlib
 from .descriptors import DESC_HEAD, desc_valid, display_of, power_of_two, renderer_bytes
 from .part_link import encode_call
 from .xymod import (
-    ALIGN, BASE_IMPORT, BASE_NUMBER, BASE_PART, BASE_REQUEST, CALL, CRITICAL, DEVICE,
-    DISPLAY_STATE, ENTRIES, FILE_LIMIT, FIXUP, GUI_ENTRIES, HEADER, HIGH, IMPORT, KINDS, LINE, LOW, MAGIC,
-    MANIFEST_LIMIT, MANIFEST_SCHEMA, MAX_ALIGN, MAX_FIXUPS, MAX_IMPORTS, MAX_REQUESTS, MAX_SECTIONS, OS, PART, REQUEST,
-    REQUIRED, ROLE_AUDIO, ROLE_GUI, ROLE_REQUESTS, Refused, SECTION, STANDARDS, SYNTH, WORD, head_kinds, interface_reason,
-    offered
+    ALIGN, BASE_IMPORT, BASE_NUMBER, BASE_PART, BASE_REQUEST, CALL, CAPABILITIES, CRITICAL, DEVICE, DISPLAY_STATE,
+    ENTRIES, FILE_LIMIT, FIXUP, GUI_ENTRIES, HEADER, HIGH, IMPORT, KINDS, LINE, LOW, MAGIC, MANIFEST_LIMIT,
+    MANIFEST_SCHEMA, MAX_ALIGN, MAX_FIXUPS, MAX_IMPORTS, MAX_REQUESTS, MAX_SECTIONS, OS, PART, REQUEST, REQUIRED,
+    ROLE_AUDIO, ROLE_GUI, ROLE_REQUESTS, SECTION, STANDARDS, SYNTH, WORD, Refused, head_kinds, interface_reason
 )
 
 # The runtime's side: the tags it reads and the majors it knows. It checks the whole file's CRC, so not SUMS.
@@ -38,11 +37,11 @@ def json_fits(value, depth=0):
     return count if count <= JSON_VALUES else None
 
 
-def manifest_reason(text, line_id, services=None, code=0):
+def manifest_reason(text, line_id, code=0):
     """0, or why the loader refuses a package's manifest (LoadFile.hpp checkManifest):
     5 not a module manifest of a version it reads, 6 another major version of the interface, 7 a minor above this one's, 8
     another device, 9 not for this OS, 10 a kind it does not load or not the head's (`code`), 11
-    another id, 12 a field out of shape, 21 a need this base does not offer, 27 an import it does not offer (each with its name)."""
+    another id, 12 a field out of shape, 21 a need no base offers, 27 an import it does not offer (each with its name)."""
     try:
         from ..contract import distinct, refuse
         m = json.loads(text.decode('utf-8'), object_pairs_hook=distinct, parse_constant=refuse)
@@ -58,23 +57,25 @@ def manifest_reason(text, line_id, services=None, code=0):
         return 10, ''
     if m.get('device') != DEVICE:
         return 8, ''
-    if not isinstance(m.get('os'), list) or OS not in m['os']:
-        return 9, ''
     imports = m.get('imports')
     if not isinstance(imports, dict) or not all(isinstance(v, str) for v in imports.values()):
         return 12, ''
     for name in imports:
         if name != IMPORT:
             return 27, name
-    if not re.fullmatch(r'[0-9]{1,3}\.[0-9]{1,3}', imports.get(IMPORT, '')):
+    # The version as the text has it, as the device reads it: an escaped digit is no version there.
+    if not re.fullmatch(r'[0-9]{1,3}\.[0-9]{1,3}', imports.get(IMPORT, '')) or \
+            not re.search(rf'"{IMPORT}"\s*:\s*"[0-9]{{1,3}}\.[0-9]{{1,3}}"', text.decode('utf-8', 'replace')):
         return 27, IMPORT
     if reason := interface_reason(imports[IMPORT]):
         return reason, ''
+    if 'os' in m and (not isinstance(m['os'], list) or OS not in m['os']):
+        return 9, ''
     needs = m.get('needs', [])
     if not isinstance(needs, list) or len(needs) > MAX_NEEDS or not all(isinstance(n, str) for n in needs):
         return 12, ''
     for n in needs:
-        if not offered(n, services):
+        if n not in CAPABILITIES:
             return 21, n
     name = m.get('name')
     if not isinstance(name, str) or not 1 <= len(name) <= 15 or \
@@ -87,7 +88,7 @@ def checked(data, at, end, line_id, copy_room=True):
     """The checks both roles make on a file before placing anything (LoadFile.hpp
     place): the sections this runtime reads, by tag, the top of the room below the file's
     scratch copy at the area's top (`end`; with copy_room=False, as the audio role streams
-    the file, `end` itself), the stock-OS field, the name and the requests
+    the file, `end` itself), the name and the requests
     [(role, purpose, bytes, alignment)]. Raises Refused."""
     if len(data) < HEADER.size:
         raise Refused(2)
@@ -252,13 +253,17 @@ def part_head(part, entries_needed):
 def place_part(part, at, limit, exports, blocks, entries_needed, numbers=()):
     """A part (AUDP or GUIP) at the first address from `at` aligned as it asks, its request
     blocks [(purpose, bytes, alignment)] after it, all below `limit`; fix-ups applied.
-    Returns at, image, bss, blocks [(address, bytes, purpose)], entries (addresses), end.
-    Raises Refused (13-17)."""
+    Returns at, image, bss, blocks [(address, bytes, purpose)], entries (addresses), end. An export that is None is one
+    the base leaves out (bound to kit_missing). Raises Refused (13-17, or 32 for an import of such an export), at the
+    first import that is out of the table or left out, as the device checks them in order."""
     ((image_bytes, bss, align, _table, _count, import_count, fixup_count, fixup_bytes), entries, images_at, imports_at,
      fixups_at) = part_head(part, entries_needed)
     imports = struct.unpack_from(f'<{import_count}I', part, imports_at)
-    if any(i >= len(exports) for i in imports):
-        raise Refused(16)
+    for i in imports:
+        if i >= len(exports):
+            raise Refused(16)
+        if exports[i] is None:
+            raise Refused(32)
     align = max([align] + [a for _p, _n, a in blocks])
     start = -(-at // align) * align
     cursor, placed = start + image_bytes + bss, []

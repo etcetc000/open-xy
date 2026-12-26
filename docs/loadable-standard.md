@@ -171,14 +171,14 @@ carries at most 16,384 fix-ups, with every target bounded by its section.
 ## Package manifest and interface
 
 The manifest is UTF-8 JSON of schema `open-xy.module`, version `1`. It includes
-`id`, `name`, `kind`, `version`, `sdk`, `device`, `os` and `imports`, plus
-`needs`, `memory`, `content` and authoring metadata. The runtime reads synth
-packages targeting `op-xy` and stock `1.2.1`. `id` is a lowercase letter, then letters,
+`id`, `name`, `kind`, `version`, `sdk`, `device` and `imports`, plus
+`needs`, `memory`, `content` and authoring metadata. The runtime reads packages
+whose `device` is `op-xy`. `id` is a lowercase letter, then letters,
 digits or `_`: at most 15 characters for a machine and 19 for an extension. `name` is 1–15 printable ASCII
 characters without quotes or backslashes. A mod whose own name is longer, as an
 extension's may be, has its ID there, cut to 15 characters, and that name in `title`, which the builder
-shows and the runtime does not read. `needs` lists up to 32 capabilities,
-such as `service.control`, `memory.shared`, or `content.artwork`, `content.presets` and
+shows and the runtime does not read. `needs` lists up to 32 capabilities a
+base may lack: `memory.voices` and `memory.shared`, and `content.artwork`, `content.presets` and
 `content.catalog` when the base serves `CONT` directly from the package. The memory record describes
 per-processor costs including temporary space. Heap allocation determines
 whether a module fits when it is loaded. `start_marks` lets a start register a machine from the head and manifest
@@ -190,9 +190,14 @@ file without a value that fits its kind is read whole at each start. `content` l
 
 The format version describes how to parse the file. The `sdk` field records
 source tooling information. `imports` describes the binary interface the file
-calls: the version its build was made with. The base exports `{"open-xy":"0.7"}` and loads a package whose major
+calls: the version its build was made with. The base exports `{"open-xy":"1.0"}` and loads a package whose major
 version is the same and whose minor version is not above its own. One that asks for a higher minor is refused as
 `needs a newer Open-XY`, and one with another major as `for another Open-XY`.
+
+The interface's version decides, not the stock OS: a package names no OS, and one file is meant for every base with its
+interface, whichever OS that base is built on ([what it may rely on](#what-a-package-may-rely-on)). Only a package that
+truly depends on one OS states `os`, a list of versions (`["1.2.1"]`): a base on another refuses it as `for another OS`.
+The packer writes none.
 
 A minor version only adds, so what was built for an older one keeps working:
 
@@ -234,3 +239,40 @@ writes a new field of a shorter `Context` or `Input`, is for the reviewer. It al
 A base fix that preserves the interface reaches installed packages at the next
 start. The base supplies the voice pool, display renderer, and track-control
 handling around the machine's callbacks.
+
+### What a package may rely on
+
+This is what lets a base on a later OS load a file built today, without looking into it. Within one major version:
+
+**A package may use** its own memory, what the base passes to its callbacks, and the exports. Each `stock_<address>` is one
+too: the address is only its name, that of OS 1.2.1, and the base binds it to where its own OS has the same thing. With the
+export goes the layout of what it leads to, as the SDK's headers read it:
+
+- a stock routine's arguments, result and effect;
+- the GUI's objects: a page's base with its controls, path and text leaves, the drawn document, the hold strip
+  ([`Screen.hpp`](../sdk/platform/opxy-1.2.1/display/Screen.hpp),
+  [`DrumHoldStrip.hpp`](../sdk/platform/opxy-1.2.1/drum/DrumHoldStrip.hpp)), the envelope words
+  ([`AmpEnvelope.hpp`](../sdk/platform/opxy-1.2.1/audio/AmpEnvelope.hpp)) and the level table
+  ([`OutputLevels.hpp`](../sdk/platform/opxy-1.2.1/telemetry/OutputLevels.hpp));
+- the audio side's data: a voice's fields and method table, a track's 58 words, the sample object and the region being
+  played ([`StockSample.hpp`](../sdk/platform/opxy-1.2.1/sample/StockSample.hpp)), the pitch, amplitude and filter-envelope
+  blocks, the filter object ([`DrumFilter.hpp`](../sdk/platform/opxy-1.2.1/drum/DrumFilter.hpp)), and an effect's object and
+  method table with the send's requested, current and gain words
+  ([`SendFade.hpp`](../sdk/platform/opxy-1.2.1/audio/SendFade.hpp));
+- a player's object and method table ([`Players.hpp`](../sdk/platform/opxy-1.2.1/player/Players.hpp));
+- stock's numbers in those: engines, effects, filter types and pages.
+
+The boot ROM's float routines (`opxy_rom_<name>`) are the chip's, not the OS's. They are exports like the others: a base
+answers for what they compute, not for where they are.
+
+**A package may not** hold an address of stock's or of the boot ROM as a number, change stock's code, call or read anything of
+stock's that is not an export, or tell OS versions apart. The packer refuses a number that is an address in the chip's memory
+or of those ROM routines
+([stock's memory](loadable.md#the-file)). For the rest it relies on the SDK: a machine's own source has no access to
+stock, and the SDK's adapters keep to this.
+
+**A base promises**, for the major version it states, that every export and every layout above is there with the same
+meaning. If its OS has moved something, it binds the new address. If a layout or a routine there differs, it puts a routine
+or a copy with the old form behind the export. If it can do neither for an export, it leaves that one unbound and refuses
+only the files that import it (reason 32, `missing-export:<name>` in the status file), or it states another major version.
+A base without a service's code, a build for named machines only, binds that service's exports the same way.

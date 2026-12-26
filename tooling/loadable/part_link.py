@@ -3,6 +3,8 @@ from pathlib import Path
 import struct
 
 from ..formats import elf32, elf_sections, require
+from ..l1_decode import ON_CHIP, loaded_constants
+from ..rom_float import ROM_ROUTINES
 from .xymod import (
     BASE_IMPORT, BASE_NUMBER, BASE_PART, BASE_REQUEST, CALL, EXPORT_NAMES, EXPORT_SYMBOLS, HIGH, LINE, LOW, MAX_FIXUPS,
     MAX_IMPORTS, SHARED, SYNTHETIC_NUMBERS, VOICES, WORD
@@ -75,6 +77,7 @@ OUTPUT_ARCH(bfin)
 MEMORY {{ PLACE (rwx) : ORIGIN = {address:#x}, LENGTH = {room:#x} }}
 SECTIONS {{
   .text : {{ *(.text .text.*) }} > PLACE
+  __loadable_code_end = .;
   .rodata : ALIGN(4) {{ *(.rodata .rodata.* .data.rel.ro .data.rel.ro.*) }} > PLACE
   .data : ALIGN(4) {{ *(.data .data.* .sdata .sdata.*) }} > PLACE
   __loadable_image_end = .;
@@ -147,6 +150,25 @@ def relocations(elf):
     return result
 
 
+def check_addresses(name, linked, address, symbols, relocated):
+    """Refuse a part whose code holds an address in the chip's memory or of its boot ROM's routines as a number. Another OS has other things there, and no
+    base can correct a number inside a file: an import (sdk/abi/exports.json) is the base's to bind. `relocated`: where
+    the linker put an address. Data is not read: a table of a sound holds any number."""
+    functions = {s['value']: n for n, s in sorted(symbols.items(), reverse=True) if s.get('type') == 2}
+    code = linked[:max(0, symbols['__loadable_code_end']['value'] - address)]
+    for at, value in loaded_constants(code, address, functions, relocated):
+        if any(low <= value < high for low, high in (*ON_CHIP, ROM_ROUTINES)):
+            start = max((f for f in functions if f <= at), default=None)
+            place = f'{functions[start]}+{at - start:#x}' if start is not None else f'{at - address:#x}'
+            memory, instead = (
+                ('boot ROM', 'a machine reaches the ROM\'s float routines with romFloat (docs/api.md)')
+                if ROM_ROUTINES[0] <= value < ROM_ROUTINES[1] else
+                ('memory', f'SDK code names stock\'s memory by its symbol (OPXY_STOCK({value:08x}), listed in sdk/abi/exports.json)'))
+            raise ValueError(
+                f'{name}: {place} holds the number {value:#010x}, an address in the chip\'s {memory}. A file must work on every '
+                f'base of its interface: {instead}. If it is a number of the sound, add 0x10000 to it')
+
+
 def call_target(image, offset, at):
     """Where the 32-bit CALL or JUMP.L at image[offset] (placed at `at`) goes, or None."""
     first, low = struct.unpack_from('<HH', image, offset)
@@ -207,7 +229,9 @@ def link_part(directory, tools, execute, name, objects, symbols_elf, address, ro
     ordinals = {symbol: ordinal for ordinal, symbol in enumerate(EXPORT_NAMES)}
     stop = address + len(linked) + bss
     image, covered, fixups, imports = bytearray(linked), set(), [], []
-    for site, kind, value, symbol, past in relocations(first):
+    placed = relocations(first)
+    check_addresses(name, linked, address, symbols, {site for site, *_ in placed})
+    for site, kind, value, symbol, past in placed:
         call = kind in (R_CALL, R_JUMP)
         offset = site - address - (2 if call else 0)  # a call's relocation names its second half-word
         width = 2 if kind in (R_LOW, R_HIGH) else 4
