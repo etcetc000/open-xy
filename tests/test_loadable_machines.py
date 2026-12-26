@@ -547,6 +547,11 @@ inline bool load(State& s, const opxy::u8* in, opxy::u32 size) {
             text = re.sub(rb'"%s": [0-9]+' % name, written, json.dumps(dict(manifest, player={'project_bytes': 3000, 'extra_bytes': 0})).encode())
             self.assertIn(written, text)
             self.assertEqual(reference_loader.manifest_reason(text, 'probebig', code), (21, field))
+        # Only the player object's own: the same key signed elsewhere in the manifest is not its.
+        elsewhere = {'player': {'project_bytes': 3000, 'extra_bytes': 0}, 'notes': {'extra_bytes': -1, 'project_bytes': -0}}
+        self.assertIsNone(reference_loader.player_room_refused(elsewhere, json.dumps(elsewhere).encode()))
+        signed = b'{"notes": {"extra_bytes": 1}, "player": {"project_bytes": 3000, "extra_bytes": -0}}'
+        self.assertEqual(reference_loader.player_room_refused(json.loads(signed), signed), 'player.extra_bytes')
 
 
 class SynthServices(unittest.TestCase):

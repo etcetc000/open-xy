@@ -95,7 +95,14 @@ def player_room_refused(m, text=b''):
         return None
     player = m['player'] if isinstance(m['player'], dict) else {}
     room, extra = player.get('project_bytes'), player.get('extra_bytes')
-    signed = lambda name: re.search(rb'"%s"\s*:\s*-' % name.encode(), text) is not None
+    # The literal of each number as written, so `-0` is told from `0`: the player object's own, not a key of the same
+    # name elsewhere in the manifest.
+    try:
+        literal = json.loads(text, parse_int=str, parse_float=str) if text else {}
+    except ValueError:
+        literal = {}
+    written = literal.get('player') if isinstance(literal, dict) and isinstance(literal.get('player'), dict) else {}
+    signed = lambda name: isinstance(written.get(name), str) and written[name].startswith('-')
     if type(room) is not int or not 1 <= room <= PLAYER_ROOM_MOST or signed('project_bytes'):
         return 'player.project_bytes'
     if type(extra) is not int or not 0 <= extra <= PLAYER_EXTRA_MOST or signed('extra_bytes'):
