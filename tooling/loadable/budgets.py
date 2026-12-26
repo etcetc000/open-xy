@@ -123,12 +123,19 @@ def artwork_bytes(svg):
 def counted_gui_bytes(data):
     """The GUI heap a package counts against the start's GUI budget (LoadFile.hpp placeFile, on both
     roles): its descriptor, its GUI part's image, bss and requests, its renderer and frame; the
-    manifest's memory.gui code + data + working + page. An extension's artwork counts too: stock keeps it."""
+    manifest's memory.gui code + data + working + page. An extension's artwork counts too: stock keeps it, and a
+    player's big room (LoadRooms.hpp): the loader takes it for the slot."""
     sections = section_bytes(data)
     if b'MACH' in sections:
         kept = [body for path, body in sorted(decode_cont(sections[b'CONT']).items()) if path.startswith('display/')] \
             if b'CONT' in sections and HEADER.unpack_from(data)[-1] == KINDS['extension'].code else []
-        return sum(PART.unpack_from(sections[b'MACH'])[:2]) + sum(map(artwork_bytes, kept[:1]))
+        room = 0
+        if HEADER.unpack_from(data)[-1] == KINDS['player'].code:
+            from .container import unpack
+            from .eligible import room_block_bytes
+            player = unpack(data)['manifest'].get('player')
+            room = room_block_bytes(player['project_bytes']) if isinstance(player, dict) else 0
+        return sum(PART.unpack_from(sections[b'MACH'])[:2]) + sum(map(artwork_bytes, kept[:1])) + room
     counted = len(sections[b'DESC'])
     if len(sections.get(b'GUIP', b'')) >= 8:
         counted += sum(PART.unpack_from(sections[b'GUIP'])[:2])

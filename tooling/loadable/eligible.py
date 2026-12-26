@@ -59,12 +59,7 @@ def in_file(m, step):
 
 # What a note player may declare that needs a service no loader base links (tooling/native/services.py).
 PLAYER_REFUSED = {
-    'patternLoop': 'loops kept with the pattern',
     'globalState': 'state kept for the whole device',
-    'stateExtraBytes': 'more state than a player has',
-    'shiftButtons': 'Shift with a button',
-    'noteSource': 'where a note came from',
-    'tonePitch': 'tones moved in pitch',
 }
 
 # What an extension may declare that the loader does not serve yet.
@@ -88,28 +83,47 @@ def disqualified_extension(e):
     return None if ID.fullmatch(e.id) else 'an ID over 19 characters'
 
 
+# The most a loaded player's save may write, and its extra state: what every loader base serves, the most a player
+# may declare (definitions.PROJECT_STATE_MOST, STATE_EXTRA_MOST; LoadManifest.hpp kPlayerRoomMost, kPlayerExtraMost;
+# builder/core.mjs PLAYER_ROOM_MOST, PLAYER_EXTRA_MOST).
+PLAYER_ROOM_MOST = 4096
+PLAYER_EXTRA_MOST = 4096
+
+
+def player_room(m):
+    """What a loaded player's manifest states of its room with the project service (LoadRooms.hpp): the most its save
+    may write and its extra state, or None for a player with the default room and none, and every other kind."""
+    from ..adapters import player_project_bytes, player_state_extra
+    from ..definitions import PROJECT_STATE_DEFAULT
+    room, extra = player_project_bytes(m), player_state_extra(m)
+    if m.kind != 'player' or not room or (room == PROJECT_STATE_DEFAULT and not extra):
+        return None
+    return {'project_bytes': room, 'extra_bytes': extra}
+
+
+def room_block_bytes(room):
+    """The heap block a loaded player's slot takes for a room of `room` bytes on the GUI processor (LoadRooms.hpp
+    roomBlock): for a big room, the project service's buffers (opxy::player::project_room_bytes), one more the size of
+    the room, and nine banks of what a waiting player's State cannot hold of the saved bytes; 0 for another room."""
+    from ..definitions import KEPT_RECORD_BYTES, PROJECT_STATE_DEFAULT
+    from ..hardware import PLAYER_STATE_BYTES
+    align = lambda n: (n + 3) & ~3
+    held = PLAYER_STATE_BYTES - 4  # what a waiting player's State holds, beside its count
+    tail = room - held if room > held else 0
+    if room <= PROJECT_STATE_DEFAULT:
+        return 0
+    return (8 + 2) * align(room) + 8 * (KEPT_RECORD_BYTES + align(room)) + align(room) + 9 * align(tail)
+
+
 def disqualified(m):
-    """Why a machine cannot be loadable, or None. Shared state is a request block; a
-    service no loader base links (hidden pages, the device identity) is not yet, nor are voices
-    in the stock heap (tooling/voice_heap.py), which a load could not give back. Nor is a player that needs a service no base links (PLAYER_REFUSED)."""
-    from .. import voice_heap
-    from ..adapters import player_project_bytes
-    from ..definitions import PROJECT_STATE_DEFAULT, device_identity
+    """Why a machine cannot be loadable, or None. Shared state is a request block, and a large voice pool is the
+    loader's (voice_heap.on_heap). Nor is a player that needs a service no base links (PLAYER_REFUSED); every base
+    serves the most room and extra state a player may declare."""
     if m.kind == 'extension':
         return disqualified_extension(m)
     if m.kind not in KINDS:
         return f'the loader does not load {m.kind} machines yet'
     definition = m.definition
-    if definition.get('hidePages'):
-        return 'hidden pages (a page service)'
-    if device_identity(definition):
-        return 'the device identity (deviceIdentity)'
-    if definition['resources'].get('deviceSeed'):
-        return 'a device seed (deviceSeed, read from the device identity)'
-    if 'voiceBytes' in definition['resources'] and voice_heap.on_heap(m):
-        return 'voices in the stock heap (a pool above the static limit)'
-    if m.kind == 'player' and player_project_bytes(m) > PROJECT_STATE_DEFAULT:
-        return f'more than {PROJECT_STATE_DEFAULT} bytes saved with the project (resources.projectStateBytes)'
     refused = [f'{PLAYER_REFUSED[k]} (resources.{k})' for k in PLAYER_REFUSED if definition['resources'].get(k)]
     if m.kind == 'player' and refused:
         return refused[0]
