@@ -10,6 +10,7 @@ The file holds the machine's artwork and the browser preview a kit gives a machi
 none, as in a kit, nor has an extension.
 """
 from concurrent.futures import ThreadPoolExecutor
+import dataclasses
 import json
 import shutil
 import subprocess
@@ -36,6 +37,9 @@ def document(m, work, preview_cxx):
     from .browser_kit import machine_controls, machine_preview
     if m.kind == 'extension' or m.display == 'stock':
         return None
+    # Packaging marks a machine as kept in its own file, whose display code is the loader's: a browser module needs
+    # the display code a build links in.
+    m = dataclasses.replace(m, loadable=False)
     controls = machine_controls(m)
     record = dict(schema=SCHEMA, schema_version=1, id=m.id, artwork=native.page_artwork(m).decode('utf-8'),
                   positions=controls['positions'], pages=controls['pages'])
@@ -52,6 +56,8 @@ def document(m, work, preview_cxx):
     # The device draws the screen the file carries: a grayscale design's own module is left out.
     built = machine_preview(m, Path(work), preview_cxx, grayscale=False)
     if built is not None:
+        if 'grayscaleArtwork' not in record:  # nor is it named by its SHA-256 where the file doesn't hold it
+            built = dict(built, graphics={k: v for k, v in built['graphics'].items() if k != 'grayscale_sha256'})
         record['preview'] = built
     data = json.dumps(record, separators=(',', ':')).encode('utf-8')
     require(len(data) <= MOST_BYTES, f'{m.id}: its preview file is larger than {MOST_BYTES} bytes')

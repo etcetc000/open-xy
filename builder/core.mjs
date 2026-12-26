@@ -2333,12 +2333,13 @@ export function linkModule(kit, selection, layout = null, extensionIds = [], set
 // The most a package's preview file may hold (tooling/package_preview.py MOST_BYTES).
 export const PACKAGE_PREVIEW_MOST = 4 * 1024 * 1024;
 // A package row's preview file listing (tooling/package_preview.py row_fields), or null for none or one not well formed:
-// a machine without a preview shows its icon, whatever its row says.
+// a machine without a preview shows its icon, whatever its row says. `bundled`: an unlocked bundle holds the file
+// (builder/site-bundle.mjs splicePackages), which the site does not serve.
 function previewListing(pkg) {
   const p = pkg.preview;
   return p && typeof p === 'object' && p.file === pkg.id + '.preview.json' && Number.isInteger(p.bytes) && p.bytes > 0 &&
     p.bytes <= PACKAGE_PREVIEW_MOST && typeof p.sha256 === 'string' && /^[0-9a-f]{64}$/.test(p.sha256)
-    ? {file: p.file, bytes: p.bytes, sha256: p.sha256} : null;
+    ? {file: p.file, bytes: p.bytes, sha256: p.sha256, ...(p.bundled === true ? {bundled: true} : {})} : null;
 }
 
 // The fields a package's preview file (`bytes`) gives its machine (packageMachine): its artwork, controls' layout and

@@ -529,8 +529,15 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     if (!response?.ok) throw Object.assign(new Error(`missing ${url} (HTTP ${response?.status ?? 'error'})`), {status: response?.status});
     return new Uint8Array(await response.arrayBuffer());
   };
+  // A bundle machine's comes from the unlocked bundle (Bundles.bundledPreview), never from the site, even once forgotten.
+  const previewBytes = m => async url => {
+    if (!m.previewFile?.bundled) return fetchBytes(url);
+    const bundled = Bundles.bundledPreview(unlockedBundles, m);
+    core.requireThat(bundled instanceof Uint8Array, `${m.id}: no unlocked bundle holds its preview`);
+    return bundled;
+  };
   // A preview found missing for good (a card or the side panel may find it first) changes what the note says.
-  const loadPreview = m => core.loadPackagePreview(m, fetchBytes).then(found => {
+  const loadPreview = m => core.loadPackagePreview(m, previewBytes(m)).then(found => {
     if (!found && core.previewMissing(m) && selected.includes(m.id)) updateOverrideCount();
     return found;
   });
