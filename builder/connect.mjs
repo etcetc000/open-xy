@@ -95,12 +95,10 @@ const counted = (n, one, many) => n ? [n + ' ' + (n === 1 ? one : many)] : [];
 export async function readDevice(client, connection) {
   const library = await client.libraryBases(connection), startup = (await client.configGet(connection)).base;
   const mods = await client.installedMods(connection);
-  // Install replaces `openXy`: only a build that loads mods from files, the one that starts first. `others` are left
-  // alone: an older build may be someone's own, and its machine numbers can't be read back. A developer's test slots
-  // have a source.
-  const found = library.filter(entry => entry.kind === 'open-xy' && !entry.source);
-  const loaders = found.filter(entry => entry.loader === 'yes'), others = found.filter(entry => entry.loader !== 'yes');
-  const openXy = loaders.find(entry => entry.id === startup) ?? loaders[0] ?? null;
+  // Install replaces `openXy`, by XY Forever's own rule for which one that is. `others` are left alone: an older build may
+  // be someone's own, and its machine numbers can't be read back. A developer's test slots have a source.
+  const openXy = await client.findOpenXy(connection) ?? null;
+  const others = library.filter(entry => entry.kind === 'open-xy' && !entry.source && entry.loader !== 'yes' && entry.id !== openXy?.id);
   let state = null;
   try { state = await connection.readFile('/yaffs2/open-xy/state.json'); }
   catch (error) { if (!client.isXyfError(error, 'not_found')) throw error; }
@@ -130,12 +128,11 @@ export function deviceChoices(kit, {openXy, mods, problems, numbers}) {
   const added = present.filter(file => !packages.has(file.id)).map(file => file.name);
   const nameOf = file => packages.has(file.id) ? machineTitle(packageMachine(packages.get(file.id))) : file.name;
   return {
-    on: state !== 'ok' || !mods.files.length && !on.size ? null : [...packages.keys()].filter(id => on.has(id)),
+    on: state === 'damaged' || !mods.files.length && !on.size ? null : [...packages.keys()].filter(id => on.has(id)),
     found: [...(openXy || counts ? [[openXy && 'Open-XY', counts].filter(Boolean).join(' · ')] : []),
       ...(added.length ? ['Not offered here: ' + added.join(', ')] : [])],
     notes: [
       ...(state === 'damaged' ? ['Its settings are damaged, so none of its machines are on. Choose them again.'] : []),
-      ...(state === 'newer' ? ['Its settings are from a newer Open-XY. Reload this page.'] : []),
       ...(numbers.how === 'invalid' ? ['Its machine numbers are damaged. Projects may open other machines.'] : []),
       ...mods.files.filter(file => problems.has(file.id)).map(file => nameOf(file) + ': ' + problems.get(file.id)),
     ],

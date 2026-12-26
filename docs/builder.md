@@ -32,7 +32,7 @@ reads OS 1.2.1, the installed Open-XY, its machines and extensions with their se
 writes nothing to the OP–XY, and the OS is never kept in the browser.
 
 - What the OP–XY has on replaces this browser's choice of loadable machines; compiled-in ones stay. With nothing there,
-  or settings that are damaged or newer than the page, this browser's choice stays.
+  or damaged settings, this browser's choice stays.
 - Its machine numbers win over this browser's. One that no build here could keep is left out and
   that machine is numbered anew; the machines with fixed numbers have those whatever the OP–XY says.
 - After a pulled cable it connects again by itself and keeps what was changed on the page meanwhile.
@@ -323,7 +323,8 @@ an explicit click and USB permission, and releases the connection afterwards.
 ### XY Forever client
 
 `builder/xy-forever.mjs` (MIT, `builder/xy-forever.LICENSE`) is the client of
-[XY Forever](https://github.com/trappar/xy-forever), unchanged: `dist/xy-forever.mjs` of its npm package. [Connect](#with-xy-forever)
+[XY Forever](https://github.com/trappar/xy-forever), unchanged: `dist/xy-forever.mjs` of its npm package. For now it is
+built from commit `e547b179`, which is not on npm yet, and its first line says so. [Connect](#with-xy-forever)
 talks to an OP–XY in XY Forever's menu through it, over Web Serial, which `Permissions-Policy` allows for the site
 itself only. The single-file builder leaves it out.
 
@@ -336,6 +337,9 @@ Forever. To update the client, take the file from an exact npm version, then put
 npm pack xy-forever@X.Y.Z && tar xzf xy-forever-X.Y.Z.tgz
 cp package/dist/xy-forever.mjs builder/xy-forever.mjs
 ```
+
+From a commit, `pnpm install && pnpm --filter xy-forever run build` in its repository writes the same file to
+`clients/ts/dist`; add a first line that names the commit.
 
 ## Capacity and machine numbers
 
