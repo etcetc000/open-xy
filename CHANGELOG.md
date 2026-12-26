@@ -5,6 +5,10 @@
 - Connect has **Disconnect**: the page lets go of the OP–XY so other apps and tabs can use it, and doesn't take it again
   until **Connect** is clicked. Before, it held the port, and took it back by itself, until the tab was closed.
 
+- Fix a freeze at start, before the first screen, in some builds that load machines from files. Clearing the branch
+  predictor after code was written stopped the processor when the build happened to place that code badly.
+  It now has one fixed place in its cache lines, for the fast-memory loader too.
+
 - Show the screens and playable previews of machines installed from files again. `sdk.py catalog package` writes each
   one's preview beside its package, and the builder fetches it when its card is seen or the machine is opened. The
   grayscale switch now applies to installed machine files too: in grayscale the builder rewrites a file's artwork before
