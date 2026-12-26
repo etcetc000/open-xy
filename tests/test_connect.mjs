@@ -595,6 +595,9 @@ test('an older one’s number is lost only to another machine that has it; one w
   const {numbers, notes, device} = await upgraded({state: {theirs: {engine: 50, page: 90}, others: {engine: 91, page: 71}}});
   assert.deepEqual(Object.keys(numbers).sort(), ['moth', 'others', 'theirs']); assert.equal(numbers.moth.engine, 51); assert.notEqual(numbers.moth.page, 71);
   assert.deepEqual(notes, ['In projects made with your old Open-XY, karplus may open as another machine.']);
+  // A later version's entry may hold it too.
+  const later = await upgraded({state: {dust: {kit: 51}}});
+  assert.deepEqual([later.numbers, later.notes], [{karplus: {engine: 50, page: 70}}, ['In projects made with your old Open-XY, moth may open as another machine.']]);
   // Kept on request, with every number held that can be: it has been said.
   assert.deepEqual(deviceChoices(KIT, {...device, kept: true, numbers: {numbers}}).notes, []);
 });
