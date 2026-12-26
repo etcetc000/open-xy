@@ -739,7 +739,7 @@ class Glue(unittest.TestCase):
     def test_activated_only_when_wanted_and_the_same_on_both(self):
         # Each role prepares and the GUI role sends its results and what it wants. The audio role frees
         # what the two prepared differently, activates what is wanted and answers, and the GUI role follows
-        # the answer. Until then a slot's factory is the silent one and its page generic.
+        # the answer. Until then a slot's factory is the silent one; its page is its own as soon as the GUI role has its part.
         with tempfile.TemporaryDirectory() as folder:
             text = loadable_source.unit(loader_source.generate(folder, [machine('sift')], '/yaffs2'))
             forced = loadable_source.unit(loader_source.generate(folder, [machine('sift')], '/yaffs2', disagree='sift'))

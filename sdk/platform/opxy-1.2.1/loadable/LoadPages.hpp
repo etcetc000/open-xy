@@ -12,6 +12,7 @@
 #include "LoadDescriptor.hpp"
 #include "LoadHeap.hpp"
 #include "LoadLog.hpp"
+#include "LoadMessages.hpp"
 #include "LoadPart.hpp"
 #include "LoadPlan.hpp"
 #include "LoadRows.hpp"
@@ -53,6 +54,37 @@ void show(u32 i, const char* text)
 const char* const kTexts[10] = {"xymod_name",  "xymod_status", "xymod_row_0", "xymod_row_1",
                                 "xymod_row_2", "xymod_row_3",  "xymod_row_4", "xymod_row_5",
                                 "xymod_row_6", "xymod_row_7"};
+// BEGIN page wait
+/// How long a page stays empty while its machine loads, before it says so: a third of a second.
+/// Most loads take less, and their first picture is then the machine's own page.
+const u32 kPatience = kTicksPerSecond / 3;
+/// The wait a generic page is showing.
+struct Waiting {
+    /// @var Waiting::k
+    /// The slot whose page it is.
+    /// @var Waiting::since
+    /// When that page was first drawn, in voice ticks.
+    /// @var Waiting::seen
+    /// When it was last drawn; a gap starts a new wait.
+    u32 k, since, seen;
+    /// A page is about to be drawn for a machine that is loading.
+    /// @param slot The slot.
+    /// @param now The time, in voice ticks.
+    /// @return Whether it stays empty for now.
+    bool quiet(u32 slot, u32 now)
+    {
+        if (slot != k || now - seen >= kPatience) {
+            k = slot;
+            since = now;
+        }
+        seen = now;
+        return now - since < kPatience;
+    }
+};
+/// The page that waits, or waited last. One shows at a time.
+Waiting page_wait;
+// END page wait
+
 /// The page of a slot without a GUI part on screen: its name, its state and its parameters as text.
 struct GenericPage {
     /// The page's object, for opxy::screen::VTable.
@@ -79,8 +111,12 @@ struct GenericPage {
         if (!o->base.svg) {
             return;
         }
-        opxy::screen::Controls controls = {};
         const u32 k = static_cast<u32>(o - pages);
+        if (k < slot_count && !slots[k].active && !why(slots[k]) &&
+            page_wait.quiet(k, sdk_voice_ticks())) {
+            return;
+        }
+        opxy::screen::Controls controls = {};
         if (k < slot_count &&
             slots[k].pool == contract::Players) { // its controls, not the instrument's: none here
             for (u32 i = 0; o->base.svg && i < opxy::page_controls; ++i) {
