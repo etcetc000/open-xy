@@ -548,12 +548,61 @@ class RuntimeLayoutVersion(unittest.TestCase):
                 ('export 0, sdk_a, moved or went: .*add new ones at the end', {'exports': ('sdk_b', 'sdk_a')}),
                 ('export 1, sdk_b, moved or went', {'exports': ('sdk_a',)}),
                 ('Point changed: keep it, and put new data behind a new pointer', {'point': 'i32 x , y , z ;'}),
-                ('Input changed: only add fields at its end', {'input': 'u32 more ; u32 track ;'}),
+                ('Input changed: only add at its end', {'input': 'u32 more ; u32 track ;'}),
                 ('sdk_a changed', {'sdk_a': 'u32 sdk_a ( i32 )'}), ('Point went: keep it', {'point': ''})):
             with self.subTest(message):
                 with self.assertRaisesRegex(ValueError, rf'(?s)interface 1\.3 would break:.*{message}.*to 2\.0'):
                     self.verify([1, 4], **change)
                 self.verify([2, 0], **change)
+
+    def test_what_may_grow_at_its_end(self):
+        paint, stage = 'sdk/include/opxy/ui/Frame.hpp enum Paint', 'synth/TrackStage.hpp Stage'
+        self.OLD = {**self.OLD, paint: ': u32 { keep = 0 , stroke = 1 , }', stage: 'u32 hold ;', 'GUI_ENTRIES': 'display_reset display_render',
+                    'track_control/TrackControl.hpp Overlay': 'u32 count ;', 'LoadedVoices.hpp Audio': 'Note initialize ;'}
+        stage_sizes = 'constexpr RecordSize kStageSizes[] = {{0, 4}, {4, sizeof(op::track_stage::Stage)}};'
+        # An enumerator at the end, a field at the end of what the base fills, a table with its sizes, another entry.
+        self.verify([1, 4], **{paint: ': u32 { keep = 0 , stroke = 1 , fill = 2 , }'})
+        self.verify([1, 4], **{'track_control/TrackControl.hpp Overlay': 'u32 count ; u32 sources ;'})
+        self.verify([1, 4], sizes=stage_sizes, **{stage: 'u32 hold ; u32 more ;'})
+        self.verify([1, 4], GUI_ENTRIES='display_reset display_render display_more')
+        for message, change in (
+                ('Paint changed: only add at its end', {paint: ': u32 { keep = 0 , fill = 2 , stroke = 1 , }'}),
+                ('GUI_ENTRIES changed: only add at its end', {'GUI_ENTRIES': 'display_reset display_render_v2'}),
+                ('Stage changed: x holds it whole, so it can\'t grow', {stage: 'u32 hold ; u32 more ;', 'x': 'Stage stage ; u32 after ;'}),
+                ('Audio changed: keep it, .* a synth\'s new callback is a new entry at the end of ENTRIES',
+                 {'LoadedVoices.hpp Audio': 'Note initialize ; Note more ;'})):
+            with self.subTest(message), self.assertRaisesRegex(ValueError, rf'(?s)would break:.*{message}'):
+                self.verify([1, 4], sizes=stage_sizes, **change)
+        with self.assertRaisesRegex(ValueError, r'Stage grew: add \{4, its new size\} to kStageSizes'):
+            self.verify([1, 4], **{stage: 'u32 hold ; u32 more ;'})
+
+    def test_every_list_of_sizes_is_the_loaders(self):
+        loader = loadable_abi.code(loadable_abi.PLATFORM + 'loadable/LoadFile.hpp')
+        observed = loadable_abi.snapshot()
+        for name, sizes in loadable_abi.SIZES.items():
+            with self.subTest(name):
+                self.assertIn(name, observed)
+                self.assertRegex(loader, rf'\bconstexpr RecordSize {sizes}\[\] = \{{\{{0, sizeof\(')
+                self.assertRegex(loader, rf'placedTable\(r, {sizes},')
+
+    def test_what_the_shared_structures_reach_is_recorded(self):
+        # A type an export gives or a record points to, a callback's type and a constant an array is sized by.
+        now, source = loadable_abi.snapshot(), loadable_abi.source
+        for path, old, new in (
+                ('sdk/platform/opxy-1.2.1/player/Players.hpp', '    /// 1 while that page is in its slot.\n', '    u32 inserted;\n'),
+                ('sdk/platform/opxy-1.2.1/synth/SynthControls.hpp', 'struct SendView {', 'struct SendView { u32 inserted;'),
+                ('sdk/include/opxy/extension/Extension.hpp', 'using OnContext = void (*)(const Context&);',
+                 'using OnContext = void (*)(const Context&, u32);'),
+                ('sdk/platform/opxy-1.2.1/player/Players.hpp', 'struct PlayerInput {', 'struct PlayerInput { u32 inserted;'),
+                ('sdk/include/opxy/hardware/Facts.hpp', 'kTrackWords = 58', 'kTrackWords = 60')):
+            self.assertIn(old, source(path))
+            patched = lambda name, path=path, old=old, new=new: source(name).replace(old, new) if Path(name).as_posix() == path else source(name)
+            with self.subTest(path=path, change=new), mock.patch.object(loadable_abi, 'source', patched):
+                self.assertNotEqual(loadable_abi.snapshot(), now)
+        undefined = lambda name: source(name).replace('struct SendView {', 'struct SendView { Missing* m;') \
+            if Path(name).name == 'SynthControls.hpp' else source(name)
+        with mock.patch.object(loadable_abi, 'source', undefined), self.assertRaisesRegex(ValueError, r'no SDK header defines: Missing'):
+            loadable_abi.snapshot()
 
     def test_a_c_routines_arguments_are_recorded_without_their_names(self):
         sign = lambda text: loadable_abi.signature('sdk_x', text + ' __asm__("sdk_x");')

@@ -4,7 +4,7 @@ import json
 import re
 import subprocess
 
-from . import rom_float
+from . import abi_types, rom_float
 from .formats import require
 from .loadable import descriptors, xymod
 
@@ -56,14 +56,44 @@ EXTENSION_RECORDS = {
                                          'InputActivity', 'Hooks', 'Motion', 'InputMonitor', 'MotionActions', 'InputMonitorText',
                                          'MotionHooks'),
 }
-# These may get fields at their end in a new minor version. The loader reads a mod's own record as far as the mod's
-# minor version goes (SIZES: its list of sizes, LoadFile.hpp placedRecord). It hands the others to a mod, which looks at
-# the fields it knows. A mod can hold one of those itself and pass it to an export, which must then leave the fields added
-# after the export alone.
-SIZES = {'runtime/MachineRecord.hpp MachineRecord': 'kMachineSizes',
-         'sdk/platform/common/extension/ExtensionRecord.hpp ExtensionRecord': 'kExtensionSizes'}
+# What may get fields at its end in a new minor version: a structure, an enumeration (enumerators) or an entry list.
+# A mod's own record, and each table the base reads that the record points to, the base copies as far as the mod's minor
+# version goes, the rest zero (LoadFile.hpp placedTable): SIZES names the list of sizes of each.
+SIZES = {
+    'runtime/MachineRecord.hpp MachineRecord': 'kMachineSizes',
+    'sdk/platform/common/extension/ExtensionRecord.hpp ExtensionRecord': 'kExtensionSizes',
+    'synth/SynthControls.hpp SynthControls': 'kSynthControlsSizes',
+    'synth/Lfo.hpp LfoMachine': 'kLfoMachineSizes',
+    'sample/SampleMachines.hpp SampleMachine': 'kSampleMachineSizes',
+    'drum/DrumMachines.hpp DrumMachine': 'kDrumMachineSizes',
+    'drum/DrumModelEdit.hpp DrumModelEdit': 'kDrumModelEditSizes',
+    'drum/DrumKitControls.hpp DrumKit': 'kDrumKitSizes',
+    'drum/DrumSend.hpp DrumSendKit': 'kDrumSendKitSizes',
+    'synth/TrackStage.hpp Stage': 'kStageSizes',
+    'audio/AudioOwner.hpp Owner': 'kOwnerSizes',
+    'track/TrackControl.hpp ControlMachine': 'kControlMachineSizes',
+    PLATFORM + 'player/Players.hpp Player': 'kPlayerSizes',
+    PLATFORM + 'player/Players.hpp PlayerShift': 'kPlayerShiftSizes',
+    PLATFORM + 'player/Players.hpp PlayerGlobal': 'kPlayerGlobalSizes',
+    PUBLIC + 'extension/Extension.hpp Hooks': 'kHooksSizes',
+    PUBLIC + 'extension/Extension.hpp MotionHooks': 'kMotionHooksSizes',
+    'sdk/platform/common/extension/ExtensionRecord.hpp LiveInput': 'kLiveInputSizes',
+    'sdk/platform/common/extension/ExtensionRecord.hpp Registration': 'kRegistrationSizes',
+    PLATFORM + 'drum/DrumlinePage.hpp DrumlinePage': 'kDrumlinePageSizes',
+    PUBLIC + 'extension/SampleStudio.hpp Editor': 'kEditorSizes',
+    PUBLIC + 'extension/SampleStudio.hpp Player': 'kStudioPlayerSizes',
+}
+# The structures the base allocates and fills itself before it hands them to a mod, which reads the fields it knows:
+# {name: where the base keeps it}. A mod that holds an older, shorter one and passes it to an export is safe only while
+# the export leaves the fields added after it alone (for the reviewer).
+BASE_FILLED = {
+    'ui/ScreenInput.hpp Input': 'loadable/LoadPages.hpp display_input, display/ScreenDrawing.hpp display_input',
+    'track_control/TrackControl.hpp Input': 'track/TrackControl.cpp input, filled before each call',
+    'track_control/TrackControl.hpp Overlay': 'track/TrackControl.cpp overlay, whose outputs it clears before each call',
+    PUBLIC + 'extension/Extension.hpp Context': 'common/extension/ExtensionRuntime.cpp current',
+}
 ENTRY_TABLES = ('ENTRIES', 'GUI_ENTRIES', 'CONTROL_ENTRIES')
-GROWS = {*SIZES, 'ui/ScreenInput.hpp Input', PUBLIC + 'extension/Extension.hpp Context', *ENTRY_TABLES}
+GROWS = {*SIZES, *BASE_FILLED, *ENTRY_TABLES}
 # The compiler's own routines and C's, whose arguments are fixed, and the boot ROM's versions of such (romFloat).
 COMPILER = ('___udivsi3', '___umodsi3', '___divsi3', '___modsi3', '___muldi3', '_memset', '_memcpy',
             *map(rom_float.entry, rom_float.ROUTINES))
@@ -121,9 +151,122 @@ def signature(name, headers):
     return ' '.join(tokens(re.sub(r'(?<=[\w*& ])([ *&])\s*\w+\s*(?=[,)])', r'\1', text)))
 
 
+# Where the headers are whose definitions a mod can reach.
+HEADERS = ('sdk/include/opxy', 'sdk/platform/opxy-1.2.1', 'sdk/platform/common')
+
+
+def first_branches(path):
+    """A file's code without comments and preprocessor lines, of each #if only its first branch: what the headers define
+    for the same name in another branch is another build's."""
+    text = re.sub(r'//[^\n]*|/\*.*?\*/', '', source(path), flags=re.S)
+    text = re.sub(r'\\\n', ' ', text)
+    lines, dropping = [], []
+    for line in text.split('\n'):
+        directive = re.match(r'\s*#\s*(\w+)', line)
+        word = directive[1] if directive else ''
+        if word in ('if', 'ifdef', 'ifndef'):
+            dropping.append(False)
+        elif word in ('elif', 'else') and dropping:
+            dropping[-1] = True
+        elif word == 'endif' and dropping:
+            dropping.pop()
+        elif not directive and not any(dropping):
+            lines.append(line)
+    return '\n'.join(lines)
+
+
+def header_files():
+    """{path: its code} of every SDK header."""
+    return {path.relative_to(xymod.ROOT).as_posix(): first_branches(path.relative_to(xymod.ROOT).as_posix())
+            for folder in HEADERS for path in sorted((xymod.ROOT / folder).rglob('*.hpp'))}
+
+
+def entry(d):
+    """The name a reached definition is recorded under."""
+    label = {'aggregate': '', 'enum': 'enum ', 'alias': 'using ', 'constant': 'const ', 'enumerator': 'enumerator '}[d.kind]
+    inner = [s[1:] for s in d.scope if s.startswith('+')]
+    return f'{d.path} {label}{"::".join((*inner, d.name))}'
+
+
+def mangled_name(symbol):
+    """The scope and name of a C++ symbol's function (Itanium ABI), e.g. ('opxy', 'platform'), 'player_row'."""
+    text = symbol[3:] if symbol.startswith('__Z') else symbol[2:]
+    nested = text.startswith('N')
+    text = text[1:].lstrip('KV') if nested else text
+    parts = []
+    while text and text[0].isdigit():
+        size = int(re.match(r'\d+', text)[0])
+        digits = len(str(size))
+        parts.append(text[digits:digits + size])
+        text = text[digits + size:]
+        if not nested:
+            break
+    return tuple(parts[:-1]), parts[-1]
+
+
+def export_declaration(name, files):
+    """(path, scope, text) of an export's declaration in the headers."""
+    if name.startswith('__Z'):
+        scope, function = mangled_name(name)
+        for path, text in files.items():
+            for at in re.finditer(rf'\b{function}\s*\(', text):
+                start = max(text.rfind(mark, 0, at.start()) for mark in ';{}') + 1
+                head = text[start:at.start()]
+                if not re.fullmatch(r'\s*(?:(?:extern|inline|static|virtual|const|volatile|unsigned|struct)\s+)*[\w:<>]+(?:\s+[\w:<>]+)*[\s*&]+',
+                                    head) or re.search(r'\b(?:return|else|if|while)\b|=', head):
+                    continue
+                here = abi_types.bare(abi_types.scope_at(text, at.start()))
+                if here[-len(scope):] != scope and here != scope:
+                    continue
+                close = abi_types.matching(abi_types.tokens(text[at.end() - 1:]), 0, '(', ')')
+                parameters = abi_types.tokens(text[at.end() - 1:])[1:close]
+                return path, abi_types.scope_at(text, at.start()), abi_types.tokens(head), parameters
+        raise ValueError(f'{name}: declare this export in an SDK header, so that what it gives can be recorded')
+    for path, text in files.items():
+        found = next(declared(name, text), None)
+        if found is not None:
+            at = text.find(found.strip()[:40]) if found.strip() else 0
+            toks = abi_types.tokens(found)
+            if '(' in toks:
+                open_ = toks.index('(')
+                close = abi_types.matching(toks, open_, '(', ')')
+                return path, abi_types.scope_at(text, max(at, 0)), toks[:open_ - 1], toks[open_ + 1:close]
+            return path, abi_types.scope_at(text, max(at, 0)), toks, None
+    raise ValueError(f'{name}: declare this export in an SDK header, so that its arguments can be recorded')
+
+
+def reached(files, roots, exports):
+    """{entry: text} of every definition that the roots (path, name) and the exports reach, but the roots."""
+    headers = abi_types.Headers(files)
+    queue, own = [], set()
+    for path, name in roots:
+        found = [d for d in headers.by_name.get(name, ()) if d.path == path]
+        require(found, f'Missing loadable ABI record {name} in {path}')
+        for d in found:
+            own.add(entry(d))
+            queue.append((d, *abi_types.uses(d)))
+    for name in exports:
+        path, scope, result, parameters = export_declaration(name, files)
+        d = abi_types.Definition('export', name, path, scope, [])
+        types, values = abi_types.declarator_types(result if parameters is None else [*result, '_'], True)
+        more_types, more_values = abi_types.parameter_types(parameters or [])
+        types, values = types + more_types, values + more_values
+        queue.append((d, types, values, set()))
+    found, unresolved = abi_types.walk(headers, queue)
+    require(not unresolved, 'What mods and the loader share uses names that no SDK header defines: ' +
+            ', '.join(f'{name} (in {where})' for name, where in unresolved) +
+            '. Define them in a header, or name a type only ever passed by pointer in tooling/abi_types.py OPAQUE')
+    layout = {}
+    for d in found.values():
+        key = entry(d)
+        if key not in own:
+            layout[key] = f'{layout[key]} | {d.text}' if key in layout else d.text
+    return dict(sorted(layout.items()))
+
+
 def snapshot():
-    """{name: its declaration}, for all that a mod and the loader must agree on but the list of exports."""
-    draw = code(PUBLIC + 'ui/Frame.hpp')
+    """{name: its declaration}, for all that a mod and the loader must agree on but the list of exports: the structures,
+    callbacks and exports, and every definition they reach."""
     types = code(PUBLIC + 'core/Types.hpp') + code(PUBLIC + 'hardware/Limits.hpp')
     control = code(PUBLIC + 'track_control/TrackControl.hpp')
     voices = code(PLATFORM + 'loadable/LoadedVoices.hpp')
@@ -133,7 +276,6 @@ def snapshot():
               for file, names in group.items() for name in names}
     layout.update({f'LoadedVoices.hpp {name}': ' '.join(tokens(record(voices, name))) for name in ('Audio', 'Shape')})
     for found in (declarations(types, r'^(using .+?;|const unsigned (?:page_controls|parameter_slots) = .+?;)'),
-                  declarations(draw, r'^(const u32 text_capacity .+?;|enum Paint\s*:\s*u32\s*\{[^}]+\};)'),
                   declarations(control, r'^(const u32 \w+_capacity = .+?;|const u32 (?:all_tracks|track_parameters|display_words) = .+?;)'),
                   declarations(code(PUBLIC + 'synth/Synth.hpp'), r'^(const u32 shift_entries = .+?;)'),
                   declarations(voices, r'^(using (?:Note|Render) = .+?;)'),
@@ -148,9 +290,36 @@ def snapshot():
     layout.update({name: ' '.join(getattr(xymod, name)) for name in ENTRY_TABLES})
     headers = ''.join(code(path.relative_to(xymod.ROOT)) for folder in (PUBLIC, PLATFORM)
                       for path in sorted((xymod.ROOT / folder).rglob('*.hpp')))
-    layout.update({name: signature(name, headers) for name in xymod.EXPORT_NAMES
-                   if not name.startswith(('stock_', '__Z')) and name not in COMPILER})
+    plain = [name for name in xymod.EXPORT_NAMES if not name.startswith(('stock_', '__Z')) and name not in COMPILER]
+    layout.update({name: signature(name, headers) for name in plain})
+    files = header_files()
+    roots = [(folder + file, name) for folder, group in ((PUBLIC, RECORDS), (PLATFORM, MACHINE_RECORDS), ('', EXTENSION_RECORDS))
+             for file, names in group.items() for name in names]
+    roots += [(PLATFORM + 'loadable/LoadedVoices.hpp', name) for name in ('Audio', 'Shape', 'Note', 'Render')]
+    roots += [(PLATFORM + 'loadable/LoadPages.hpp', name) for name in ('DisplayReset', 'DisplayRender')]
+    # A C++ export's symbol says its arguments' types by name but not what it gives: record its declaration too.
+    cxx = [name for name in xymod.EXPORT_NAMES if name.startswith('__Z')]
+    for name in cxx:
+        path, scope, result, parameters = export_declaration(name, files)
+        result = [r for r in result if r not in ('static', 'inline', 'extern')]
+        layout[name] = f"{' '.join(result)} ( {abi_types.unnamed(parameters)} )"
+    layout.update(reached(files, roots, [*plain, *cxx]))
     return layout
+
+
+def longer(old, new):
+    """Whether `new` is `old` with more at its end, word by word: for an enumeration, more enumerators before its end."""
+    if old.endswith('}') and new.endswith('}'):  # an enumeration's body
+        old, new = old[:-1].rstrip().rstrip(','), new[:-1].rstrip().rstrip(',')
+        return new != old and new.split()[:len(old.split())] == old.split() and new.split()[len(old.split())] == ','
+    return new != old and new.split()[:len(old.split())] == old.split()
+
+
+def held_whole(name, layout):
+    """The recorded structures that hold the structure `name` (an entry's name) whole, not behind a pointer."""
+    struct = name.rpartition(' ')[2].rpartition('::')[2]
+    pattern = re.compile(rf'(?<![\w:]){re.escape(struct)} (?:const )?[A-Za-z_]\w* (?:;|\[|,)')
+    return sorted(other for other, text in layout.items() if other != name and pattern.search(text))
 
 
 def compare(old_exports, exports, old, new):
@@ -160,15 +329,23 @@ def compare(old_exports, exports, old, new):
               for i, name in enumerate(old_exports) if exports[i:i + 1] != [name]][:1]
     grew = []
     for name, text in new.items():
+        enumeration = ' enum ' in name
         if name not in old:
             added.append(name)
-        elif text != old[name] and name in GROWS and text.startswith(old[name]):
+        elif (name in GROWS or enumeration) and longer(old[name], text) and not (held := held_whole(name, new)):
             added.append(f'{name}, longer')
             grew.append(name)
         elif text != old[name]:
-            broken.append(f'{name} changed' + (': only add fields at its end' if name in GROWS else
-                                               ': keep it, and put new data behind a new pointer at the end of the main record'
-                                               if name.partition(' ')[0].endswith('.hpp') else ''))
+            if (name in GROWS or enumeration) and longer(old[name], text):
+                advice = f': {", ".join(held)} holds it whole, so it can\'t grow'
+            elif name in GROWS or enumeration:
+                advice = ': only add at its end'
+            elif name.partition(' ')[0].endswith('.hpp') or name.startswith('sdk/'):
+                advice = (': keep it, and put new data behind a new pointer at the end of a record or table that may grow '
+                          '(tooling/loadable_abi.py SIZES); a synth\'s new callback is a new entry at the end of ENTRIES')
+            else:
+                advice = ''
+            broken.append(f'{name} changed{advice}')
     return added, broken + [f'{name} went: keep it' for name in old if name not in new], grew
 
 

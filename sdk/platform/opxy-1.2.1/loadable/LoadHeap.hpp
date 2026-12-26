@@ -210,6 +210,7 @@ void giveBack(Slot& s)
     loaded::bySlot[&s - slots] = nullptr;
     s.machine = nullptr;
     s.made = nullptr;
+    s.player = nullptr;
     s.own = nullptr;
     s.l2 = s.l2Entry = 0;
     while (s.taken) {
