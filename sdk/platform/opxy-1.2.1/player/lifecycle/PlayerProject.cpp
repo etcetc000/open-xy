@@ -1450,6 +1450,18 @@ void sdk_player_project_forget(const opxy::platform::PlayerRoom* room) {
         pp::Entry& e = pp::entries[track];
         if (e.big != room) continue;
         e.big = nullptr;
+        // An entry the project still needs (waiting for its track's build, or last saved there): its bytes in a
+        // spilled block, as when its player has no room, which saves write as they came. Without one, lost (the
+        // screen says so).
+        const bool needed = pp::reading != track && e.count &&
+                            (e.stage == pp::kPending || e.stage == pp::kSaved || e.stage == pp::kStaged);
+        opxy::u8* block = needed ? sdk_loader_player_spill(e.id, e.id_length, nullptr, e.count) : nullptr;
+        if (block) {
+            __builtin_memcpy(block, pp::big_entry(room, track), e.count);
+            e.spill = block;
+            e.spill_bytes = e.count;
+            continue;
+        }
         e.stage = pp::kEmpty;
         if (pp::reading == track) e.overflow = 1;
     }
