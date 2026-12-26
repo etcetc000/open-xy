@@ -335,9 +335,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     },
     // The mod files on the OP–XY (IDs), after each read of it.
     present(ids) {
+      // The same files as before: the lists stay, so a read never takes a row from under a click.
+      const same = installed.size === new Set(ids).size && ids.every(id => installed.has(id));
       installed = new Set(ids);
       for (const id of [...removing.keys()]) if (!installed.has(id)) removing.delete(id);
-      if (kit) { showInspected(); renderExtensions(); recalculate(); }
+      if (kit && !same) { showInspected(); renderExtensions(); recalculate(); }
     },
     removing: () => [...removing.keys()],
     next() { navigate(2); recalculate(); },
