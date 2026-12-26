@@ -1,11 +1,27 @@
-// The site's Connect screen, at #connect in place of step 1: finds an OP–XY in XY Forever's menu, reads OS 1.2.1, its
-// mods, their settings and the machine numbers, and fills the builder with them. It writes nothing to the OP–XY. The
-// client (xy-forever.mjs, docs/builder.md) is loaded when this screen first opens; the single-file builder has neither.
-import {machineTitle, packageMachine, parseState, readContractJson, usableNumbers} from './core.mjs';
+// The site's Connect mode, at #connect. In place of step 1 it finds an OP–XY in XY Forever's menu, reads OS 1.2.1, its
+// mods, their settings and the machine numbers, and fills the builder with them, writing nothing unless asked (OS 1.2.1
+// from a .tfw). In place of step 4 it
+// builds, installs (xy-install.mjs) and starts Open-XY. Both steps are one screen. The client (xy-forever.mjs,
+// docs/builder.md) is loaded when it first opens; the single-file builder has neither.
+import {interfaceRefusal, machineTitle, packageMachine, parseState, readContractJson, usableNumbers} from './core.mjs';
+import {siteChannel} from './browser.mjs';
 import * as Visuals from './visuals.mjs';
+import {addOs, deviceKey, installedFiles, refuse, startOpenXy, unfinished, unknownOpenXy, writeBuild} from './xy-install.mjs';
 
 const XY_FOREVER = 'https://xy-forever.trappar.com';
+// XY Forever's Install page, which leads back here (its app/from.ts knows both sites).
+export const getXyForever = hostname => `${XY_FOREVER}/install/?from=${siteChannel(hostname) === 'beta' ? 'open-xy-beta' : 'open-xy'}`;
+// Set once this browser has read an OP–XY: the page then opens at Connect.
+const CONNECTED_KEY = 'open-xy-connected';
+export function hasConnected() { try { return localStorage.getItem(CONNECTED_KEY) === 'true'; } catch { return false; } }
 const MENU = 'Hold ▶ while switching it on to open the XY Forever menu. Then connect it by USB.';
+const AGAIN = 'To change it later, switch on while holding ▶ and open this page.';
+// XY Forever's menu (its docs/guide/menu.md): knob 2 on Home's firmware row picks the startup firmware, m4 boots it.
+const BACK = 'To go back to the official OS, switch on while holding ▶, turn knob 2 on the firmware row to OP-XY 1.2.1 and press m4.';
+// What to do from here on: nothing goes back to the official OS where that starts already.
+const after = ({startup}) => startup === 'opxy-121' ? AGAIN : AGAIN + ' ' + BACK;
+// An install cut by a pulled cable goes on by itself when the same OP–XY is back within this time; later it asks.
+const RESUME_MS = 120_000;
 // The menu answers shortly after its port appears, and later still after a slow start.
 const AFTER_PORT_MS = [0, 500, 2000, 5000];
 // Another tab closing the port is no event.
@@ -15,6 +31,8 @@ const IN_USE_MS = 2000;
 const STATES = {
   unsupported: {title: 'Use Chrome, Edge or Opera on a computer.', detail: 'This browser can’t connect to your OP–XY.'},
   idle: {title: 'Connect your OP–XY.', detail: MENU, action: 'Connect', art: {play: true}},
+  // Straight from XY Forever's site: the OP–XY is on, in its menu and connected.
+  back: {title: 'Now connect this page.', detail: 'XY Forever is ready. Keep your OP–XY on and connected, and choose it in your browser’s list.', action: 'Connect', art: {cable: true}},
   choosing: {title: 'Choose your OP–XY in the list.', detail: 'It may be called OP-XY Boot.', art: {cable: true}},
   connecting: {title: 'Connecting…', art: {cable: true}},
   asking: {title: 'Press m4 on your OP–XY.', detail: 'It asks you to allow this computer.', art: {module: 4}},
@@ -27,11 +45,35 @@ const STATES = {
   declined: {title: 'You chose not to allow this computer.', detail: 'Unplug the cable and connect it again to be asked again.', action: 'Try again', art: {cable: true}},
   serialOff: {title: 'Turn on serial on your OP–XY.', detail: 'In the XY Forever menu: Settings → USB → USB mode → MTP + serial.', action: 'Try again'},
   outdated: {title: 'Update XY Forever first.', detail: 'Its menu on your OP–XY is too old for this page.',
-    link: ['Update XY Forever', '/install/'], action: 'Try again'},
-  noOs: {title: 'Your OP–XY has no copy of OS 1.2.1.', detail: 'Open-XY is made from it. Add the official 1.2.1 .tfw in XY Forever, then come back.',
-    link: ['Open XY Forever', '/manage/firmware'], action: 'Try again'},
+    link: ['Update XY Forever', getXyForever], action: 'Try again'},
+  noOs: {title: 'Get OS 1.2.1.', detail: 'Open-XY is made from your own copy.'},
+  // OS 1.2.1's .tfw waits in XY Forever's inbox: only a start unpacks it.
+  pending: {title: 'Unpack OS 1.2.1.', detail: 'It waits in XY Forever’s inbox. Your OP–XY unpacks it by starting it once; then come back to the menu.', art: {cable: true}},
+  adding: {title: 'Adding OS 1.2.1…', detail: 'Keep the cable connected.', art: {cable: true}},
+  restart: {title: 'Restart your OP–XY.', detail: 'OS 1.2.1 is on it now. Switch it off, then hold ▶ while switching it on. This page goes on by itself.', art: {play: true}},
   failed: {title: 'Your OP–XY couldn’t be read.', action: 'Try again', art: {cable: true}},
+  unfinished: {title: 'The last install didn’t finish.', art: {cable: true}},
+  ready: {title: 'Ready to install.', art: {cable: true}},
+  installing: {title: 'Installing Open-XY…', detail: 'Keep the cable connected.', art: {cable: true}},
+  installed: {title: 'Installed.', detail: after, art: {cable: true}},
+  starting: {title: 'Starting Open-XY…', art: {cable: true}},
+  started: {title: 'Open-XY is starting.', detail: after},
+  replace: {title: 'Replace this Open-XY?', art: {cable: true}},
+  // What XY Forever's own add would refuse, said before anything is written.
+  repair: {title: 'Let XY Forever finish a firmware switch first.', detail: 'It was cut short. Press m4 in the XY Forever menu: your OP–XY finishes it and starts. Then switch it off, hold ▶ while switching it on, and install again.',
+    action: 'Try again', art: {module: 4}},
+  official: {title: 'Add OS 1.2.1 to XY Forever’s library first.', detail: 'Replacing your Open-XY needs OP-XY 1.2.1 there to switch to meanwhile. Add it on XY Forever’s Firmware page, then install again.',
+    link: ['Open XY Forever', () => XY_FOREVER + '/manage/firmware'], action: 'Try again'},
+  full: {title: 'XY Forever’s library is full.', detail: 'Delete a firmware there.', link: ['Open XY Forever', () => XY_FOREVER + '/manage/firmware'], action: 'Try again'},
+  space: {title: 'Not enough space.', action: 'Try again'},
+  notInstalled: {title: 'Open-XY couldn’t be installed.', action: 'Try again', art: {cable: true}},
+  notStarted: {title: 'Open-XY couldn’t be started.', art: {cable: true}},
 };
+// These show the progress bar; nothing else can be done meanwhile.
+const WORKING = new Set(['reading', 'adding', 'installing', 'starting']);
+const WAITING = new Set(['choosing', 'connecting', 'asking', ...WORKING]);
+// Step 4's own states: left with it, and shown again only by what leads to them.
+const INSTALL = new Set(['ready', 'installed', 'started', 'replace', 'repair', 'official', 'full', 'space', 'notInstalled', 'notStarted']);
 
 const sentence = text => text[0].toUpperCase() + text.slice(1);
 
@@ -86,13 +128,17 @@ export function readNumbers(bytes) {
 
 // What is on the OP–XY, without the OS.
 export async function readDevice(client, connection) {
-  const library = await client.libraryBases(connection), startup = (await client.configGet(connection)).base;
+  const library = await client.libraryBases(connection), {base: startup, packs} = await client.configGet(connection);
   const mods = await client.installedMods(connection);
+  // Install writes over `openXy`, the one that loads mods from files. `others` are left alone: an older build may be
+  // someone's own, and its machine numbers can't be read back. `marked` are deleted at the next start. A developer's test
+  // slots have a source.
   const openXy = await client.findOpenXy(connection) ?? null;
+  const others = library.filter(entry => entry.kind === 'open-xy' && !entry.source && entry.id !== openXy?.id && entry.loader !== 'yes');
   let state = null;
   try { state = await connection.readFile('/yaffs2/open-xy/state.json'); }
   catch (error) { if (!client.isXyfError(error, 'not_found')) throw error; }
-  return {library, startup, openXy, mods, problems: client.modProblems(mods), numbers: readNumbers(state)};
+  return {library, startup, openXy, others, marked: packs?.deleted ?? [], mods, problems: client.modProblems(mods), state, numbers: readNumbers(state)};
 }
 
 // OS 1.2.1 as `load` accepts it: the OP–XY's own copy, or the one inside an Open-XY of its library.
@@ -134,33 +180,92 @@ export function deviceChoices(kit, {openXy, mods, problems, numbers}) {
   };
 }
 
+// What an install undoes that the person or the OP–XY chose, as XY Forever's add does with the firmware: the Open-XY it
+// takes to update may be its `previous` entry (the OS from before it) or one without the loader that Open-XY has run from,
+// a delete mark on that one goes, and so does what keeps mods off after crashes. `chosen`: as installPlan's.
+function undoes(client, kit, {openXy, marked = [], mods, state}, chosen) {
+  const packages = new Map((kit.packages?.packages ?? []).map(pkg => [pkg.id, pkg]));
+  const title = id => packages.has(id) ? machineTitle(packageMachine(packages.get(id))) : mods.files.find(file => file.id === id)?.name ?? id;
+  const name = () => `“${client.firmwareName(openXy)}”`;
+  // A crashed mod that is on afterwards: one chosen here, or one from elsewhere that is on.
+  let skipped = {};
+  try { skipped = JSON.parse(new TextDecoder().decode(state)).skipped ?? {}; } catch {}
+  const crashed = Object.entries(isObject(skipped) ? skipped : {}).filter(([, skip]) => skip?.crc32 && skip.reason).map(([id]) => id)
+    .filter(id => chosen.includes(id) || !packages.has(id) && mods.settings.on.has(id));
+  return [
+    ...(openXy?.loader === '' ? [`Updates ${name()}${openXy.id === 'previous' ? ', the OS XY Forever kept from before it,' : ''} in place: Open-XY has run from it.`] : []),
+    ...(openXy && marked.includes(openXy.id) ? [`${name()} is marked for deletion: this keeps it.`] : []),
+    ...(mods.held ? ['Your OP–XY turned every mod off after crashes: they load again.'] : []),
+    ...(crashed.length ? [`Load again, though they crashed your OP–XY: ${crashed.map(title).join(', ')}`] : []),
+  ];
+}
+
+// What Install will do, in names: `chosen` are the loadable IDs selected on the page, `version` the one it installs.
+export function installPlan(client, kit, {library, openXy, others, marked, mods, state, known = []}, chosen, version) {
+  const packages = new Map((kit.packages?.packages ?? []).map(pkg => [pkg.id, pkg]));
+  const {on} = mods.settings, nameOf = id => machineTitle(packageMachine(packages.get(id)));
+  const names = ids => ids.length > 6 ? ids.slice(0, 5).map(nameOf).join(', ') + ` and ${ids.length - 5} more` : ids.map(nameOf).join(', ');
+  const held = new Map(mods.files.map(file => [file.id, file.crc32]));
+  const updated = chosen.filter(id => on.has(id) && held.has(id) && held.get(id) !== packages.get(id).crc32);
+  // Mods from elsewhere stay on, but one made for a newer version, or for another major one, won't load.
+  const refused = mods.files.filter(file => on.has(file.id) && !packages.has(file.id) && file.needs && kit.loader && interfaceRefusal(kit.loader.interface, file.needs));
+  const added = chosen.filter(id => !on.has(id)), off = [...packages.keys()].filter(id => on.has(id) && !chosen.includes(id));
+  const age = others.every(entry => entry.loader === 'no') ? 'older' : 'other';
+  const named = others.map(entry => entry.name).join(', '), called = named === 'Open-XY' ? '' : ` (${named})`;
+  const stays = others.length ? [`Your ${age} Open-XY${called} stays in the menu.`] : [];
+  const replaces = openXy?.version && openXy.version !== version ? `Open-XY ${version} replaces Open-XY ${openXy.version}.` : 'This updates the Open-XY on your OP–XY.';
+  const kept = mods.settings.state === 'newer' ? 'Your projects and what’s on stay. Other mod settings start over.' : 'Your projects and settings stay.';
+  // A file of the same ID that is neither this site's nor one this browser sent (`known`: their CRC-32s) is written over: it
+  // may be someone's own build. The site's earlier releases aren't listed anywhere the page can read.
+  const over = chosen.filter(id => held.has(id) && held.get(id) !== packages.get(id).crc32 && !known.includes(held.get(id)));
+  return {
+    detail: openXy ? `${replaces} ${kept}`
+      : `${others.length ? 'The new ' : ''}${client.defaultOpenXyName({version}, library.map(entry => entry.name))} starts when you switch your OP–XY on. Hold ▶ to open the XY Forever menu instead.`,
+    notes: [
+      ...(refused.length ? [`Won’t load on Open-XY ${version}: ${refused.map(file => file.name).join(', ')}`] : []),
+      ...(openXy ? [['Updates', updated.filter(id => !over.includes(id))], ['Adds', added], ['Turns off', off]] : []).filter(([, ids]) => ids.length).map(([does, ids]) => `${does} ${names(ids)}`),
+      ...(over.length ? [`Replaces files already on your OP–XY: ${names(over)}`] : []), ...stays,
+      ...undoes(client, kit, {openXy, marked, mods, state}, chosen),
+    ],
+  };
+}
+
 // `builder` is what the page's builder offers this screen (app.mjs).
 export function createConnect(builder, {load = () => import('./xy-forever.mjs'), serial = globalThis.navigator?.serial,
-  visuals = Visuals, later = (run, ms) => setTimeout(run, ms)} = {}) {
+  visuals = Visuals, later = (run, ms) => setTimeout(run, ms), storage = globalThis.localStorage, clock = () => Date.now()} = {}) {
   const $ = id => document.getElementById(id);
   const node = (tag, text, className) => Object.assign(document.createElement(tag), {textContent: text, className});
   let client = null, connection = null, device = null, state = 'idle', active = false, busy = false, ticket = 0;
   let filled = null;  // the choice this screen last put in the builder
+  let choices = null, step = 1;
+  let wanted = false;  // Install was clicked and hasn't finished: it goes on once the OP–XY is back
+  let cut = null;  // when the cable was pulled during an install, and from which OP–XY (deviceKey)
+  let replacing = null;  // the Open-XY the person said Install may write over, though this browser didn't install it
 
-  function show(next, {detail, found = [], others = [], notes = [], onward = false} = {}) {
+  function show(next, {detail, found = [], others = [], notes = [], buttons = []} = {}) {
     state = next;
-    const view = STATES[next], had = $('connect-actions').contains(document.activeElement);
+    const view = STATES[next], had = $('connect-actions').contains(document.activeElement) || document.activeElement === $('connect-tfw-file');
     $('connect-screen').dataset.state = next;
-    $('connect-screen').setAttribute('aria-busy', String(['choosing', 'connecting', 'asking', 'reading'].includes(next)));
+    $('connect-screen').setAttribute('aria-busy', String(WAITING.has(next)));
     $('connect-art').replaceChildren(visuals.device(view.art ?? {}));
     $('connect-title').textContent = view.title;
-    const line = detail ?? view.detail ?? '';
+    const line = detail ?? (typeof view.detail === 'function' ? view.detail(device) : view.detail) ?? '';
     $('connect-detail').textContent = line; $('connect-detail').hidden = !line;
-    $('connect-progress').hidden = next !== 'reading';
+    $('connect-progress').hidden = !WORKING.has(next);
+    $('connect-tfw').hidden = next !== 'noOs';
+    $('connect-other').hidden = step !== 1 || !['unsupported', 'idle', 'notChosen', 'noAnswer'].includes(next);
     for (const [id, lines] of [['connect-found', [...found.map(text => [text, '']), ...others.map(text => [text, 'unticked'])]], ['connect-notes', notes.map(text => [text, ''])]]) {
       $(id).replaceChildren(...lines.map(([text, name]) => node('li', text, name)));
       $(id).hidden = !lines.length;
     }
     const actions = [];
-    if (onward) actions.push(Object.assign(node('button', 'Choose machines →', 'primary'), {type: 'button', onclick: builder.next}));
-    if (view.link) actions.push(Object.assign(node('a', view.link[0], 'primary'), {href: XY_FOREVER + view.link[1]}));
-    if (view.action) actions.push(Object.assign(node('button', view.action, actions.length ? 'secondary' : 'primary'),
-      {type: 'button', onclick: () => connect(true)}));
+    const button = (label, onclick) => Object.assign(node('button', label, actions.length ? 'secondary' : 'primary'), {type: 'button', onclick});
+    for (const [label, run] of buttons) actions.push(button(label, run));
+    if (view.link) actions.push(Object.assign(node('a', view.link[0], 'primary'), {href: view.link[1]()}));
+    if (view.action) actions.push(button(view.action, () => {
+      if (INSTALL.has(next)) wanted = true;
+      return connect(true);
+    }));
     $('connect-actions').replaceChildren(...actions);
     $('connect-actions').hidden = !actions.length;
     if (had) $('connect-title').focus();
@@ -178,6 +283,21 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     track.setAttribute('aria-valuetext', text);
   }
   const drop = () => { const old = connection; connection = null; old?.close().catch(() => {}); };
+  // Text set just before the page works without a pause is drawn first.
+  const drawn = () => new Promise(resolve => setTimeout(resolve, 20));
+
+  const showConnected = () => show('connected', {...choices, found: [...choices.found, 'OS 1.2.1'], buttons: [['Choose machines →', builder.next]]});
+  const contents = ({version, machines, extensions}) => [`Open-XY ${version}`,
+    [...counted(machines, 'machine', 'machines'), ...counted(extensions, 'extension', 'extensions')].join(', ')].filter(Boolean);
+  function showReady() {
+    show('ready', {...installPlan(client, builder.kit(), {...device, known: installedFiles(storage)}, builder.loadable(), builder.summary().version), found: [contents(builder.summary()).join(' · ')],
+      buttons: [['Install', () => { wanted = true; return connect(true); }], ['← Extensions', builder.extensions]]});
+  }
+  function showInstalled() {
+    const starts = device.library.find(entry => entry.id === device.startup), when = 'when you switch your OP–XY on';
+    show('installed', {found: [...contents(builder.summary()), ...(!starts ? [] : [starts.id === device.openXy.id ? `Starts ${when}` : `${client.firmwareName(starts)} starts ${when}`])],
+      buttons: [['Start Open-XY', startIt], ['Change something else', builder.next]]});
+  }
 
   async function read(mine) {
     show('reading'); progress('Machines and settings');
@@ -190,16 +310,125 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     const hasOs = builder.hasOs() || await readOs(client, connection, found, loadOs, done =>
       mine === ticket && progress(`OS 1.2.1 · ${mb(Math.min(done, total))} of ${mb(total)} MB`, Math.min(1, done / total)));
     if (mine !== ticket) return;
-    const choices = deviceChoices(builder.kit(), found), first = device === null;
-    device = found;
-    // Coming back after a pulled cable keeps what was changed here meanwhile.
-    const chosen = () => [...builder.selection()].sort().join(), untouched = filled === null || filled === chosen();
+    try { storage.setItem(CONNECTED_KEY, 'true'); } catch {}
+    const first = device === null, halfway = unfinished(storage, found, clock()) !== null;
+    choices = deviceChoices(builder.kit(), found); device = found;
+    // Coming back after a pulled cable keeps what was changed here meanwhile, and what an unfinished install was for.
+    const chosen = () => [...builder.selection()].sort().join(), untouched = !halfway && !wanted && (filled === null || filled === chosen());
     builder.use({on: untouched ? choices.on : null, numbers: buildNumbers(builder.kit(), found, builder.numbers())});
     if (untouched) filled = chosen();
-    // XY Forever's site needs the port to add it.
-    if (!hasOs) { drop(); return show('noOs'); }
-    show('connected', {...choices, found: [...choices.found, 'OS 1.2.1'], onward: true});
+    if (!hasOs) return found.library.some(entry => entry.pending && entry.id === client.STOCK_ID) ? show('pending', {buttons: [['Unpack OS 1.2.1', unpackIt]]}) : show('noOs');
+    if (wanted) return install(mine);
+    if (step === 4) return showReady();
+    if (halfway) return show('unfinished', {buttons: [['Finish installing', builder.install], ['Choose machines', builder.next]]});
+    showConnected();
     if (first && !choices.notes.length && active) builder.next();
+  }
+
+  // OS 1.2.1's own .tfw is only unpacked on the way to a start, never while the menu stays open: the OP–XY leaves it.
+  async function unpackIt() {
+    if (busy || !connection) return;
+    busy = true;
+    const mine = ++ticket;
+    try { await unpack(mine); }
+    catch (error) {
+      if (mine !== ticket) return;
+      if (errorState(client, error, true) === 'lost') { drop(); return show('lost'); }
+      show('pending', {detail: words(error), buttons: [['Try again', unpackIt]]});
+    } finally { if (mine === ticket) busy = false; }
+  }
+  async function unpack(mine) {
+    show('adding');
+    const say = share => mine === ticket && progress('Unpacking OS 1.2.1', share);
+    say(null);
+    await client.startFirmware(connection, {onProgress: say});
+    if (mine !== ticket) return;
+    connection = null; show('restart');
+  }
+
+  // Everything is read again just before it is written. `resumed`: after a pulled cable, without a click; only the same
+  // OP–XY goes on.
+  async function install(mine, resumed = false) {
+    show('installing'); progress('Reading your OP–XY', 0);
+    builder.installing(true);
+    try {
+      const found = await readDevice(client, connection);
+      if (mine !== ticket) return;
+      const before = cut;
+      cut = null;
+      if (resumed && deviceKey(found) !== before.from) {
+        wanted = false; device = found; choices = deviceChoices(builder.kit(), found);
+        return show('unfinished', {detail: 'This may be another OP–XY than the one being installed.',
+          buttons: [['Install on this one', builder.install], ['Choose machines', builder.next]]});
+      }
+      device = found; refuse(client, device);
+      builder.use({on: null, numbers: buildNumbers(builder.kit(), device, builder.numbers())});
+      progress('Building', .02); await drawn();
+      const bundle = await client.parseOpenXyZip(await builder.build());
+      if (mine !== ticket) return;
+      // An Open-XY this browser didn't install may be someone's own build: Install writes over it only when told to.
+      if (replacing !== device.openXy?.id && await unknownOpenXy(client, connection, device, bundle, storage)) {
+        if (mine !== ticket) return;
+        wanted = false;
+        const {id, name} = device.openXy;
+        return show('replace', {detail: `Install writes over “${name}”, which this site didn’t install from this browser. If it’s a build of your own, keep a copy first.`,
+          buttons: [['Replace it', () => { replacing = id; wanted = true; return connect(true); }], ['← Extensions', builder.extensions]]});
+      }
+      progress('Sending', .1);
+      await writeBuild(client, connection, device, bundle, {
+        packaged: (builder.kit().packages?.packages ?? []).map(pkg => pkg.id), storage,
+        onProgress: share => mine === ticket && progress('Sending', .1 + share * .85)});
+      if (mine !== ticket) return;
+      progress('Checking', .95);
+      device = await readDevice(client, connection);
+      if (mine !== ticket) return;
+      if (!device.openXy || [...bundle.mods.keys()].some(id => !device.mods.settings.on.has(id))) throw new Error('What is on your OP–XY isn’t what was sent.');
+      wanted = false; replacing = null; filled = [...builder.selection()].sort().join();
+      choices = deviceChoices(builder.kit(), device);
+      showInstalled();
+    } catch (error) {
+      if (mine !== ticket) return;
+      const next = error.state ?? errorState(client, error, true);
+      if (next === 'lost' || next === 'inUse') { cut = {at: clock(), from: deviceKey(device)}; throw error; }  // it goes on once the OP–XY is back
+      wanted = false;
+      show(next === 'failed' ? 'notInstalled' : next, {detail: next === 'failed' ? words(error) : error.detail});
+    } finally { builder.installing(false); }
+  }
+
+  async function startIt() {
+    if (busy || !connection) return;
+    busy = true;
+    const mine = ++ticket;
+    show('starting'); progress('Getting it ready');
+    try {
+      await startOpenXy(client, connection, device, share => mine === ticket && progress('Getting it ready', share));
+      if (mine !== ticket) return;
+      connection = null; show('started');
+    } catch (error) {
+      if (mine !== ticket) return;
+      if (errorState(client, error, true) === 'lost') { drop(); return show('lost'); }
+      show('notStarted', {detail: words(error), buttons: [['Try again', startIt]]});
+    } finally { if (mine === ticket) busy = false; }
+  }
+
+  async function addTfw(file) {
+    if (!file || busy || state !== 'noOs') return;
+    if (!connection) return connect(true);
+    busy = true;
+    const mine = ++ticket;
+    show('adding'); progress('Reading the file');
+    builder.installing(true);  // the address stays while it is sent
+    try {
+      const data = new Uint8Array(await file.arrayBuffer());
+      const added = await addOs(client, connection, data, share => mine === ticket &&
+        progress(share < .5 ? 'Sending OS 1.2.1' : 'Unpacking OS 1.2.1', share));
+      if (mine !== ticket) return;
+      await (added ? read(mine) : unpack(mine));
+    } catch (error) {
+      if (mine !== ticket) return;
+      if (errorState(client, error, true) === 'lost') { drop(); return show('lost'); }
+      show('noOs', {detail: words(error)});
+    } finally { builder.installing(false); if (mine === ticket) busy = false; }
   }
 
   const words = error => sentence(client.isXyfError(error) ? client.fileReason(error) : error.message || String(error));
@@ -221,7 +450,7 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
       }
       if (connection && !connection.connected) drop();
       if (!connection) {
-        if (state !== 'inUse' || clicked) show('connecting');
+        if (!['inUse', 'started', 'restart'].includes(state) || clicked) show('connecting');
         const opened = await client.connectWebSerial({choose: clicked, timeoutMs: 5000, serial: {
           getPorts: () => serial.getPorts(),
           requestPort: async options => {
@@ -237,15 +466,20 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
       }
       reading = true;
       if (connection.info.outdated) { drop(); return show('outdated'); }
-      await read(mine);
+      // Install, with the OP–XY still connected: it reads what it needs itself. Without a click, only shortly after the cable
+      // was pulled; later it asks.
+      const resumed = !clicked && cut !== null && clock() - cut.at < RESUME_MS;
+      if (wanted && !clicked && !resumed) { wanted = false; cut = null; }
+      if (wanted && device && builder.hasOs()) await install(mine, resumed);
+      else await read(mine);
     } catch (error) {
       if (mine !== ticket) return;
       drop();
       // Looking without a click found nothing: the screen stays as it was.
       if (!clicked && !reading && client?.isXyfError(error, 'disconnected')) return show(state === 'connecting' ? 'idle' : state);
-      if (!client) return show('failed', {detail: 'Reload the page to try again.'});
+      if (!client) return show('failed', {detail: 'Reload the page to try again.', buttons: [['Reload', () => location.reload()]]});
       const next = errorState(client, error, reading);
-      show(next, next === 'failed' ? {detail: words(error)} : {});
+      show(next, next === 'failed' ? {detail: words(error)} : next === 'lost' && wanted ? {detail: STATES.lost.detail + ' The install then goes on by itself.'} : {});
     } finally { if (mine === ticket) busy = false; }
   }
 
@@ -263,22 +497,39 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     polling = true;
     later(() => { polling = false; if (state === 'inUse' && waiting()) connect(false); if (active) whileInUse(); }, IN_USE_MS);
   }
+  const dropArea = $('connect-tfw-drop'), file = $('connect-tfw-file');
+  file.onchange = () => { const [chosen] = file.files; file.value = ''; return addTfw(chosen); };
+  for (const type of ['dragover', 'dragleave', 'drop']) dropArea.addEventListener(type, event => {
+    event.preventDefault(); dropArea.dataset.drag = String(type === 'dragover');
+    if (type === 'drop') addTfw(event.dataTransfer.files[0]);
+  });
+  $('connect-other').onclick = () => builder.other();
 
   return {
-    supported: Boolean(serial),
-    // The screen's step is open to use; again whenever the builder shows it.
-    start() {
+    supported: Boolean(serial), before: hasConnected(), getXyForever: getXyForever(),
+    // Step 1 or 4 is shown; again whenever the builder shows it.
+    start(shown = 1, back = false) {
+      if (shown === 1) wanted = false;
       if (!active) {
-        active = true;
-        show(serial ? 'idle' : 'unsupported');
+        active = true; step = shown;
+        show(!serial ? 'unsupported' : back ? 'back' : 'idle');
         if (serial) whileInUse();
       }
-      if (state === 'idle') connect(false);
+      step = shown;
+      if (busy) return;
+      if (connection && device && builder.hasOs()) {
+        if (step === 4) showReady();
+        else if (INSTALL.has(state)) showConnected();
+      } else if (INSTALL.has(state)) show('idle');
+      if (['idle', 'back'].includes(state)) connect(false);
     },
+    // Another step is shown: an install waiting for the cable is no longer wanted.
+    leave() { if (!busy) wanted = false; },
+    install() { wanted = true; return connect(true); },
     // The address left #connect: the port is free for others again.
     stop() {
       if (!active) return;
-      active = busy = false; ticket++; device = null; filled = null;
+      active = busy = wanted = false; ticket++; device = null; filled = null;
       drop(); show('idle');
     },
   };

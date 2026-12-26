@@ -13,3 +13,6 @@ function onDesktop(browser) {
   return !(hints?.mobile || hints?.platform === 'Android' || /Android|Mobile|iPhone|iPad|iPod|CriOS/i.test(ua) ||
       (browser.platform === 'MacIntel' && browser.maxTouchPoints > 1));
 }
+// Which Open-XY this page builds: staging's site is beta.open-xy.com, main's is open-xy.com. Anywhere else, the
+// single-file builder included, it is taken for stable.
+export const siteChannel = (hostname = globalThis.location?.hostname ?? '') => hostname.startsWith('beta.') ? 'beta' : 'stable';
