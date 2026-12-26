@@ -28,15 +28,16 @@ that has connected before opens there directly. The single-file builder only has
 
 **Connect** (`builder/connect.mjs`) takes the place of step 1. It finds an OP–XY in XY Forever's menu over Web Serial,
 reads OS 1.2.1, the installed Open-XY, its machines and extensions with their settings, and the
-[machine numbers](#capacity-and-machine-numbers), then fills the builder with them and goes on to **Machines**. It
-writes nothing to the OP–XY and never keeps the OS in the browser.
+[machine numbers](#capacity-and-machine-numbers), then fills the builder with them and goes on to **Machines**. Reading
+writes nothing to the OP–XY, and the OS is never kept in the browser.
 
 - What the OP–XY has on replaces this browser's choice of loadable machines; compiled-in ones stay. With nothing there,
   or settings that are damaged or newer than the page, this browser's choice stays.
 - Its machine numbers win over this browser's. One that no build here could keep is left out and
   that machine is numbered anew; the machines with fixed numbers have those whatever the OP–XY says.
 - After a pulled cable it connects again by itself and keeps what was changed on the page meanwhile.
-- An OP–XY without its copy of OS 1.2.1 can be given one: drop the official `.tfw`.
+- An OP–XY without its copy of OS 1.2.1 can be given one: drop the official `.tfw`. One waiting in XY Forever's inbox is
+  unpacked by starting it once, so the page asks first (**Unpack OS 1.2.1**); the OP–XY leaves the menu.
 
 On **Machines** and **Extensions**, those with a file on the OP–XY are tagged **Installed** or **Installed, off**, as they
 are after the next **Install**. Their details have **Remove**, which only marks them (**Will be removed**); **Don’t
@@ -52,14 +53,23 @@ differs.
   the new one is on the OP–XY and set to start; then it is [removed](#an-older-open-xy). Until then it is
   called "Old Open-XY", because XY Forever wants each name once. Beside one that is kept the new one is called "Open-XY"
   and its version, or "Open-XY 2" when that is taken too.
+- One that this browser didn't install, and that holds other files than the build, may be someone's own: Install asks
+  before writing over it (**Replace it**). The plan names each machine whose file on the OP–XY differs from this site's,
+  which Install writes over.
 - Machines and extensions of this site that are no longer ticked are turned off; their files stay. One whose file is
   there already is turned on without sending it again. Other mods, options and numbers aren't touched.
 - One marked with **Remove** is turned off and its file deleted, before anything is sent. Its numbers stay in
   `state.json`, so projects find it again when it comes back.
 - With the same OS file on the OP–XY already, only machines are sent.
-- After a pulled cable it goes on once the OP–XY is back; after a reload the page offers **Finish installing**. Until then
-  this browser remembers which firmware is to start.
-- Nothing is written when there is no room, the library is full, or the settings are from a newer Open-XY.
+- After a pulled cable it goes on by itself when the same OP–XY is back within two minutes; later, or with what looks
+  like another OP–XY, the page asks. After a reload it offers **Finish installing**. Until then this browser remembers
+  which firmware is to start, for that OP–XY and Open-XY and for a day at most. Web Serial shows no serial number, so the
+  page tells OP–XYs apart only by the other firmwares in their libraries.
+- While it writes, the page stays at `#connect`: Back is undone, since leaving would close the port.
+- Nothing is written when there is no room, the library is full, the build is one XY Forever would refuse, or the settings
+  are from a newer Open-XY.
+- The end says how to go back to the official OS: switch on while holding ▶, turn knob 2 on the firmware row to
+  OP-XY 1.2.1 and press m4 (XY Forever's menu).
 
 ### An older Open-XY
 
@@ -71,9 +81,15 @@ is ticked to begin with when the older one may be someone's own build:
   every machine and extension named there, the build is replaced. A build with changed code under the same IDs can't be
   told apart.
 - Without them, or with a machine this site doesn't have, it stays unless the box is unticked.
+- An Open-XY installed by its own guide before XY Forever is entry "Open-XY 0.0.8" in XY Forever's library, or
+  "Previous OS" when XY Forever couldn't read its version; that one counts too when `build.json` names its image. One
+  added through XY Forever's Firmware page has neither file: its numbers are only in the firmware, and the page says
+  so.
 
-Its numbers are used after those in `state.json` and before this browser's. Its machines and extensions are chosen when
-the OP–XY has none on and nothing was chosen in this browser.
+Its numbers are used after those in `state.json` and before this browser's, machine by machine: one that no build here
+could keep is left out and named. Where `state.json` holds another number for one of its machines, that one wins and the
+page says so. A `layout.json` that belongs to no firmware there is used last, after this browser's, and said. Its
+machines and extensions are chosen when the OP–XY has none on and nothing was chosen in this browser.
 
 Install marks it for deletion, as XY Forever's Firmware page does. The next start takes its files out of `content/`, then
 deletes it, and goes on after a power cut. Before that, Install writes all its numbers to `state.json`, saves the project
@@ -192,7 +208,8 @@ directing you to format.
    the selection: the count under the filters says how many selected machines
    it hides. **Presets**, beside the selection count, saves the selected
    machines under a name and chooses them again in one step, replacing the
-   selected machines and leaving the extensions. **Update** on a preset replaces its machines with the current
+   selected machines and leaving the extensions; one saved while an extension was a machine chooses that
+   extension's file too. **Update** on a preset replaces its machines with the current
    selection, as saving its name again does. Presets are kept in this browser
    only and name machines by ID: a machine the collection no longer offers is
    left out and named.
@@ -342,7 +359,10 @@ an explicit click and USB permission, and releases the connection afterwards.
 talks to an OP–XY in XY Forever's menu through it, over Web Serial, which `Permissions-Policy` allows for the site
 itself only. The single-file builder leaves it out.
 
-To update it, take the file from an exact version, then put its version and SHA-256 in `tests/test_xy_forever.mjs`:
+The client has its own version (npm `xy-forever` 0.4.0), apart from XY Forever's on the OP–XY (0.7.1 when this was
+written). It works with an OP–XY whose XY Forever speaks protocol 1.48 or later; an older one is told to update XY
+Forever. To update the client, take the file from an exact npm version, then put that version and the file's SHA-256 in
+`tests/test_xy_forever.mjs`:
 
 ```sh
 npm pack xy-forever@X.Y.Z && tar xzf xy-forever-X.Y.Z.tgz

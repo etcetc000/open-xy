@@ -573,6 +573,9 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
       },
     },
     window: {addEventListener() {}},
+    // A preset saved while capture was a machine.
+    localStorage: {getItem: key => key === 'open-xy-machine-presets' ? JSON.stringify([{name: 'Old', machines: ['probefx', 'additive', 'capture']}]) : null,
+      setItem() {}, removeItem() {}},
     location: {pathname: '/', search: '', hash: ''},
     history: {replaceState() {}},
     matchMedia: () => ({matches: true}),
@@ -735,6 +738,22 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   assert.deepEqual([tags(), page.removing(), $('extension-remove').hidden], [[['Installed'], []], [], true]);
   page.present([]);
   assert.deepEqual([tags(), buttons()], [[[], []], ['Remove from selection', null]]);
+
+  // A preset saved while capture was a machine chooses its file again, says so, and then matches the selection.
+  const old = () => $('presets-list').children.find(item => item.children[0].children[0].textContent === 'Old');
+  old().children[0].onclick();
+  assert.equal(extension().checked, true);
+  assert.match($('status').textContent, /“Old”: 2 machines selected, with Retrospective capture\./);
+  $('preset-name').value = 'Again'; $('preset-form').onsubmit({preventDefault() {}});
+  assert.deepEqual([old().children[0].children[1].textContent, old().children[1].disabled], ['2 machines · 1 extension', true]);
+
+  // So does a layout without machines that names it among its extensions.
+  extension().checked = false; extension().onchange();
+  const numbersOnly = utf8.encode(JSON.stringify({format: 'opxy-layout/1', profile: kitData.profile.id, extensions: ['capture'], machines: {}}));
+  await $('restore').onchange({target: {value: 'layout.json', files: [{name: 'layout.json', size: numbersOnly.length,
+    arrayBuffer: async () => numbersOnly.buffer.slice(numbersOnly.byteOffset, numbersOnly.byteOffset + numbersOnly.byteLength)}]}});
+  assert.match($('status').textContent, /^Layout loaded/);
+  assert.equal(extension().checked, true);
 });
 
 test('loader bases hide experimental expanded memory and fall back to standard on saved layouts or OS; compiled-in bases keep it', async t => {

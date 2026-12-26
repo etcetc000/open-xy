@@ -355,14 +355,16 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       if (await build(false, {say() {}, failed(error) { why = error; }})) return builtZip;
       throw why ?? new Error(selectionError || 'The build was stopped.');
     },
-    // While it builds and writes, nothing else on the page can be used.
+    // While it builds and writes, nothing else on the page can be used, and the address stays (openPreviewLink).
     installing(on) {
+      writing = on;
       if (on) rememberSelection();
       for (const id of ['phase-nav', 'just-browsing']) $(id).inert = on;
       window[on ? 'addEventListener' : 'removeEventListener']('beforeunload', stayOpen);
     },
   });
   const stayOpen = event => event.preventDefault();
+  let writing = false;
   // Step 4 of Connect mode, already under way.
   function install() { navigate(4); connection.install(); }
   // Whether the address asks for the Connect screen; a preview opened from it leads back to it.
@@ -394,6 +396,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('builder-workspace').inert = true;
   }
   function openPreviewLink() {
+    // Leaving #connect closes the port: while Open-XY is written, Back or another address is undone.
+    if (writing && location.hash !== '#connect') {
+      history.pushState(null, '', location.pathname + location.search + '#connect');
+      return status('Wait until Open-XY is installed: leaving now would cut it short.');
+    }
     if (/^#preview\/expert\b/.test(location.hash) && !expertOffered()) history.replaceState(null, '', homeUrl());
     const match = /^#preview\/(machines|extensions|settings|expert)(?:\/([a-z0-9_-]+))?$/.exec(location.hash);
     const leavingMachines = builderPreview && !match;
@@ -1746,23 +1753,24 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   // this collection lacks is counted apart, since choosing the preset cannot select it here.
   // Rendered again whenever the menu opens, so Update reflects the selection made since.
   function renderPresets() {
-    const machines = selectedMachines().map(m => m.id);
+    const machines = selectedMachines().map(m => m.id), files = core.loadableExtensions(kit).map(e => e.id).filter(id => selected.includes(id));
     $('presets-empty').hidden = presets.length > 0;
     $('presets-list').hidden = !presets.length;
     $('presets-list').replaceChildren(...presets.map(preset => {
-      const {selected: offered, missing} = kit ? core.applyPreset(kit, preset) : {selected: preset.machines, missing: []};
+      const {selected: offered, extensions = [], missing} = kit ? core.applyPreset(kit, preset) : {selected: preset.machines, missing: []};
       const item = node('li', undefined, 'preset');
       const choose = node('button', undefined, 'preset-apply'); choose.type = 'button';
       choose.append(node('span', preset.name, 'preset-name'),
         node('span', offered.length + (offered.length === 1 ? ' machine' : ' machines') +
+          (extensions.length ? ' · ' + plural(extensions.length, 'extension') : '') +
           (missing.length ? ' · ' + missing.length + ' not here' : ''), 'preset-count'));
       choose.title = [...offered.map(id => (m => m ? core.machineTitle(m) : id)(catalogMachines().find(m => m.id === id))),
-        ...missing].join(', ');
+        ...extensions.map(id => core.loadableExtensions(kit).find(e => e.id === id).name), ...missing].join(', ');
       choose.onclick = () => choosePreset(preset);
       // Saves the current selection into this preset; nothing to do when it already matches.
       const update = node('button', 'Update', 'preset-update'); update.type = 'button';
       update.setAttribute('aria-label', 'Update preset ' + preset.name + ' to the selected machines');
-      update.disabled = !machines.length || core.presetMatches(preset, machines);
+      update.disabled = !machines.length || core.presetMatches(preset, machines, files);
       update.title = !machines.length ? 'Select machines to update this preset'
         : update.disabled ? 'Already the selected machines'
         : machines.length === 1 ? 'Replace with the selected machine' : 'Replace with the ' + machines.length + ' selected machines';
@@ -1786,14 +1794,17 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   $('machine-presets').addEventListener('toggle', () => {
     if ($('machine-presets').open) { $('preset-message').textContent = ''; renderPresets(); }
   });
-  // Choosing a preset replaces the machines, as ticking them would, and keeps the extensions.
+  // Choosing a preset replaces the machines, as ticking them would, and keeps the extensions. One saved while an
+  // extension was a machine chooses that extension's file too.
   function choosePreset(preset) {
-    const {selected: chosen, missing} = core.applyPreset(kit, preset);
-    selected = [...chosen, ...core.loadableExtensions(kit).map(e => e.id).filter(id => selected.includes(id))];
+    const {selected: chosen, extensions, missing} = core.applyPreset(kit, preset);
+    selected = [...chosen, ...core.loadableExtensions(kit).map(e => e.id).filter(id => selected.includes(id) || extensions.includes(id))];
     rememberSelection();
-    invalidate(); renderMachines(); recalculate();
+    invalidate(); renderMachines(); renderExtensions(); recalculate();
     $('machine-presets').open = false;
-    status('Preset “' + preset.name + '”: ' + chosen.length + (chosen.length === 1 ? ' machine' : ' machines') + ' selected.' +
+    const names = extensions.map(id => core.loadableExtensions(kit).find(e => e.id === id).name);
+    status('Preset “' + preset.name + '”: ' + chosen.length + (chosen.length === 1 ? ' machine' : ' machines') + ' selected' +
+      (names.length ? ', with ' + names.join(', ') : '') + '.' +
       (missing.length ? ' Not in this collection: ' + missing.join(', ') + '.' : ''));
   }
   // The menu closes as menus do: Escape returns to its button, and a click elsewhere leaves it.
@@ -1833,6 +1844,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       const linkedIn = new Set((kit.extensions ?? []).map(e => e.id));
       const extensions = core.extensionSelection(kit, requested.filter(id => linkedIn.has(id)));
       const missing = requested.filter(id => !offeredExtensions().some(e => e.id === id));
+      const filed = core.loadableExtensions(kit).map(e => e.id).filter(id => requested.includes(id));
       // Nothing is applied unless the selection links. A numbers-only layout leaves the
       // current memory choice alone. A layout with a selection restores with the memory
       // it records, or, for an experimental size this site lacks, the current choice. A
@@ -1874,6 +1886,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       selectedExtensions = extensions;
       rememberNumbers(loaded.machines);
       if (loaded.selected) { selected = [...loaded.selected]; rememberSelection(); }
+      // A layout without machines still chooses the extensions it names that load from files now.
+      else if (filed.some(id => !selected.includes(id))) { selected = [...selected, ...filed.filter(id => !selected.includes(id))]; rememberSelection(); }
       invalidate(); renderMachines(); renderExtensions(); recalculate();
       // A selection that cannot be built (a numbers-only layout is not linked first) says
       // why after the layout's own message.

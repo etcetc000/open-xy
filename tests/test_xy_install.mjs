@@ -27,7 +27,7 @@ function opxy({library = [STOCK], startup = 'opxy-121', on = [], state = 'ok', f
     if (path.endsWith('manifest.json')) return write('rename', path.split('/').at(-2), JSON.parse(new TextDecoder().decode(data)).name);
     write('file', path);
   }, async deleteFile(path) { write('delete', path); }};
-  f.client = {...Client, freeSpace: async () => free, checkMods: async () => {}, configGet: async () => ({base: f.startup}),
+  f.client = {...Client, firmwareRefusal: () => null, freeSpace: async () => free, checkMods: async () => {}, configGet: async () => ({base: f.startup}),
     async sendMods(c, mods) { write('mods', ...mods.keys()); },
     async setMods(c, changes) { write('set', ...[...changes].map(([id, value]) => id + '=' + value)); return true; },
     async setStartup(c, id) { write('startup', id); f.startup = id; },
@@ -51,7 +51,7 @@ test('a first install is added as Open-XY and starts from then on', async () => 
   const f = opxy();
   await f.write(bundle({moth: 1}));
   assert.deepEqual(f.calls, ['firmware Open-XY', 'startup user-open-xy']);
-  assert.equal(unfinished(f.storage), null);
+  assert.equal(unfinished(f.storage, f.device), null);
   assert.ok(f.shares.every((share, i) => share <= 1 && share >= (f.shares[i - 1] ?? 0)));
 });
 
@@ -84,9 +84,9 @@ test('a mod that is removed is turned off, then its file goes, before anything i
   // A cable pulled before the file is gone leaves it off, and the next Install finishes. One that is gone is no error.
   const cut = opxy({...options, cut: 'delete'});
   await assert.rejects(cut.write(build, undefined, ['karplus']), {code: 'disconnected'});
-  assert.deepEqual(cut.calls, ['set karplus=false']); assert.ok(unfinished(cut.storage));
+  assert.deepEqual(cut.calls, ['set karplus=false']); assert.ok(unfinished(cut.storage, cut.device));
   const gone = opxy(options); gone.connection.deleteFile = async () => { throw new Client.XyfError('not_found', 'gone'); };
-  await gone.write(build, undefined, ['karplus']); assert.equal(unfinished(gone.storage), null);
+  await gone.write(build, undefined, ['karplus']); assert.equal(unfinished(gone.storage, gone.device), null);
   // Its room counts.
   const small = opxy({...options, free: 10}); small.device.mods.files = [{id: 'karplus', size: 100}];
   await small.write(build, undefined, ['karplus']); await assert.rejects(small.write(build), {state: 'space'});
@@ -115,21 +115,21 @@ test('beside an older Open-XY the new one is added, under a free name, and start
 test('after a cable pulled partway the next install puts the startup firmware right', async () => {
   const f = opxy({library: [STOCK, OPEN_XY], startup: 'user-open-xy', cut: 'firmware'});
   await assert.rejects(f.write(bundle({moth: 1})), {code: 'disconnected'});
-  assert.deepEqual(unfinished(f.storage), {startup: null}); assert.equal(f.startup, 'opxy-121');
+  assert.deepEqual(unfinished(f.storage, f.device), {startup: null}); assert.equal(f.startup, 'opxy-121');
   const again = opxy({library: [STOCK, OPEN_XY], startup: 'opxy-121'});
   again.storage = f.storage;
   await again.write(bundle({moth: 1}));
-  assert.equal(again.startup, 'user-open-xy'); assert.equal(unfinished(f.storage), null);
+  assert.equal(again.startup, 'user-open-xy'); assert.equal(unfinished(f.storage, f.device), null);
   assert.equal(startupAfter({library: [STOCK], startup: 'opxy-121', openXy: OPEN_XY}, {startup: 'deleted since'}), null);
 });
 
 test('it is done once the OP–XY has stored what starts', async () => {
   const f = opxy(), writes = ['saved', 'writing', 'writing', 'saved'];  // the first: before the change
   f.client.configGet = async () => ({base: f.startup, write: writes.shift()});
-  let pauses = 0; f.connection.pause = async () => { pauses++; assert.ok(unfinished(f.storage)); };
-  await f.write(bundle({moth: 1})); assert.deepEqual([pauses, unfinished(f.storage)], [2, null]);
+  let pauses = 0; f.connection.pause = async () => { pauses++; assert.ok(unfinished(f.storage, f.device)); };
+  await f.write(bundle({moth: 1})); assert.deepEqual([pauses, unfinished(f.storage, f.device)], [2, null]);
   f.client.configGet = async () => ({base: f.startup, write: 'failed'});
-  await assert.rejects(f.write(bundle({moth: 1})), /didn’t save/); assert.ok(unfinished(f.storage));
+  await assert.rejects(f.write(bundle({moth: 1})), /didn’t save/); assert.ok(unfinished(f.storage, f.device));
 });
 
 test('nothing is written without room, over newer settings or into a full library', async () => {
@@ -140,7 +140,7 @@ test('nothing is written without room, over newer settings or into a full librar
   const full = {library: Array(16).fill(STOCK), mods: {settings: {state: 'ok'}}};
   assert.throws(() => refuse(Client, {...full, openXy: null}), {state: 'full'});
   refuse(Client, {...full, openXy: OPEN_XY});  // it is replaced in place
-  assert.deepEqual([small.calls, newer.calls, unfinished(small.storage)], [[], [], null]);
+  assert.deepEqual([small.calls, newer.calls, unfinished(small.storage, small.device)], [[], [], null]);
 });
 
 test('Start boots Open-XY once when another firmware is set to start', async () => {
@@ -252,6 +252,20 @@ test('its workspace is saved only when it would be lost, beside a project of tha
   ]) assert.deepEqual((await withOlder(options).install()).projects, projects);
 });
 
+test('a copy cut short is finished under its own name, and both the open and the parked project are named', async () => {
+  const f = withOlder({more: {'/fat32/xy-forever/workspaces/previous/workspace.xy': utf8('parked')}});
+  const {copyFile} = f.connection;
+  let once = true;
+  f.connection.copyFile = async (from, to, options) => {
+    if (once && to.endsWith('.xy')) { once = false; throw new Client.XyfError('disconnected', 'gone'); }
+    return copyFile(from, to, options);
+  };
+  await assert.rejects(f.install(), {code: 'disconnected'});
+  assert.deepEqual(f.saved(), [SAVED + '.oxy']);
+  assert.deepEqual((await f.install()).projects, [SAVED, SAVED + ' 2']);
+  assert.deepEqual(f.saved().sort(), [SAVED + ' 2.xy', SAVED + '.oxy', SAVED + '.xy']);
+});
+
 test('layout.json and build.json stay while they belong to one that stays, or hold a number that isn’t kept', async () => {
   const kept = withOlder({remove: []}); await kept.install();
   assert.ok(kept.files['/yaffs2/build.json'] && kept.files['/yaffs2/layout.json']); assert.deepEqual(kept.deleted, []);
@@ -260,4 +274,33 @@ test('layout.json and build.json stay while they belong to one that stays, or ho
   assert.ok(f.files['/yaffs2/build.json'] && f.files['/yaffs2/layout.json']); assert.deepEqual(f.deleted, ['previous']);
   const foreign = withOlder({more: {'/yaffs2/build.json': utf8('{"format":"mine"}')}}); await foreign.install();
   assert.ok(foreign.files['/yaffs2/build.json'] && foreign.files['/yaffs2/layout.json']);
+});
+
+test('an unfinished install’s choice holds for the OP–XY and Open-XY it was for, for a day', async () => {
+  const f = opxy({library: [STOCK, OPEN_XY], startup: 'user-open-xy', cut: 'firmware'});
+  await assert.rejects(f.write(bundle({moth: 1})), {code: 'disconnected'});
+  const kept = f.storage.getItem('open-xy-unfinished-install'), now = Date.now();
+  assert.deepEqual(unfinished(f.storage, f.device, now), {startup: null});
+  for (const other of [{...f.device, library: [STOCK, OPEN_XY, {id: 'mine', name: 'Mine', kind: 'custom'}]},
+    {...f.device, openXy: {...OPEN_XY, id: 'user-open-xy-2'}}, f.device]) {
+    f.storage.setItem('open-xy-unfinished-install', kept);
+    assert.equal(unfinished(f.storage, other, other === f.device ? now + 25 * 3600_000 : now), null);
+    assert.equal(f.storage.getItem('open-xy-unfinished-install'), null);  // dropped
+  }
+});
+
+test('a build XY Forever would refuse is refused before anything is written', async () => {
+  const f = opxy();
+  f.client.firmwareRefusal = () => 'its first block is damaged.';
+  await assert.rejects(f.write(bundle({moth: 1})), /isn’t an OP–XY firmware/);
+  assert.deepEqual([f.calls, unfinished(f.storage, f.device)], [[], null]);
+});
+
+test('Start gives up when the OP–XY neither boots nor works on it', async () => {
+  for (const report of [async () => ({state: 'running'}), async () => { throw new Client.XyfError('busy', 'busy'); }]) {
+    let pauses = 0;
+    const connection = {connected: true, link: {waitClosed: async () => true}, async call() {}, async pause() { pauses++; }};
+    await assert.rejects(startOpenXy({...Client, sequenceReport: report}, connection, {openXy: OPEN_XY, startup: 'opxy-121'}), /didn’t start in time/);
+    assert.ok(pauses > 10 && pauses <= 2401, String(pauses));
+  }
 });
