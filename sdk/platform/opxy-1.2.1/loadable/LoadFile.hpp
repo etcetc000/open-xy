@@ -516,8 +516,8 @@ u32 placeMachine(Slot& s, unsigned char* f, u32 size, const unsigned char* const
         artwork = svgBytes(f + s.artAt, s.artBytes, texts);
     }
     // A player's big room (LoadRooms.hpp), on the GUI processor, which runs it.
-    const u32 room = s.pool == contract::Players && !audio_role ? roomCounted(s) : 0;
-    if (!counts(s, counted, counted + artwork + room)) {
+    const u32 bigRoom = s.pool == contract::Players && !audio_role ? roomCounted(s) : 0;
+    if (!counts(s, counted, counted + artwork + bigRoom)) {
         return kOverBudget;
     }
     // One block after the part, for the copies of its record and tables (placedTable).
