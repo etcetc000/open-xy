@@ -4,8 +4,8 @@
   "maintainer": "lowlevelgamedev",
   "status": "published",
   "repository": "https://github.com/meemknight/vibe",
-  "tag": "v1.1.0",
-  "commit": "cd71f86a09bbe3546950618ea67d35c070f4fc66",
+  "tag": "v1.2.0",
+  "commit": "ed060925fb83335418df55a6885f473b15d9ab6c",
   "path": ".",
   "keywords": [
     "ambient",
@@ -16,10 +16,10 @@
   ],
   "cpu": {
     "benchmark": "opxy-effect-callback-v2",
-    "commit": "cd71f86a09bbe3546950618ea67d35c070f4fc66",
-    "firmware_sha256": "2f23401639de0f5dbe30362fb2a0dceb74839f72d146106fd450698f04e8cf81",
-    "runs": 1,
-    "block_percent": 4.797436,
-    "peak_percent": 5.82742
+    "commit": "ed060925fb83335418df55a6885f473b15d9ab6c",
+    "firmware_sha256": "a1a1b1efdb6fd939e29f4e2f0baa350ae036b75cba28f3c8fd82ecbc9075f83f",
+    "runs": 3,
+    "block_percent": 4.882887,
+    "peak_percent": 6.814679
   }
 }
