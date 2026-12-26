@@ -1,4 +1,5 @@
 """Browser preview files beside loadable packages (tooling/package_preview.py)."""
+import dataclasses
 import json
 import os
 import shutil
@@ -28,6 +29,9 @@ class PackagePreviewFile(unittest.TestCase):
                 m = machine_at(FIXTURES / name)
                 entry = browser_kit.machine_entry(m, config(), {}, Path(folder) / 'kit', 'clang++')
                 data = package_preview.document(m, Path(folder) / 'file', 'clang++')
+                # Packaging marks its machines as kept in files (native.package_machines): the same preview.
+                filed = dataclasses.replace(m, loadable=1)
+                self.assertEqual(package_preview.document(filed, Path(folder) / 'loaded', 'clang++'), data)
                 record = json.loads(data)
                 self.assertEqual((record['schema'], record['schema_version'], record['id']),
                                  (package_preview.SCHEMA, 1, m.id))
