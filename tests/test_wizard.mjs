@@ -22,7 +22,7 @@ class Element {
 }
 
 function sourceFlow(t, {fake, bytes, hash, usb = true, files = {}}) {
-  const html = readFileSync(new URL('../builder/index.html', import.meta.url), 'utf8');
+  const html = readFileSync(new URL('../builder/install.html', import.meta.url), 'utf8');
   const elements = new Map([...html.matchAll(/<[^>]*\bid="([^"]+)"[^>]*>/g)].map(([tag, id]) =>
     [id, Object.assign(new Element(), {hidden: /\bhidden\b/.test(tag)})]));
   const $ = id => { assert.ok(elements.has(id), id); return elements.get(id); };
@@ -337,7 +337,7 @@ test('stopping a Mac read discards it and releases USB before a retry', async t 
 });
 
 test('installation links preview the edited steps without a build or device access', async t => {
-  const html = readFileSync(new URL('../builder/index.html', import.meta.url), 'utf8');
+  const html = readFileSync(new URL('../builder/install.html', import.meta.url), 'utf8');
   const elements = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [id, new Element()]));
   const $ = id => { assert.ok(elements.has(id), `Missing authored element: ${id}`); return elements.get(id); };
   let deviceRequests = 0, exits = 0;

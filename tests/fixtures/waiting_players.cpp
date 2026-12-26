@@ -1,0 +1,628 @@
+// Host boundary double for players' project bytes across builds that run them or not: the real companion
+// writer and reader (ProjectCompanion.cpp), the real player_project service (PlayerProject.cpp), the real
+// lifecycle (PlayerLifecycle.cpp), the real ID lookup (PlayerMachines.cpp) and, in a loader base
+// (FIXTURE_LOADER), the loader's own stand-ins and rooms (LoadStandIns.hpp "waiting player", LoadRooms.hpp
+// "player rooms" and "player room answers", cut out by tests/test_projects.py). Stock's save, deserialize,
+// check, publication, removal, track update and factory are doubles that keep each pattern's player type in
+// the .xy as stock does.
+//
+// Players: FIXTURE_PLAYERS="<id>:<type>:<room>,...", each declaring projectState with that room. A player's
+// State holds its byte count and its first bytes; past what State holds its save makes byte i as
+// state[4] + 7i, as the built-in fixture's (player_project.cpp).
+//
+// waiting_players <build> <steps...>, run in one session (one boot):
+//   build: `builtin` (every player linked in), or, compiled with FIXTURE_LOADER, `loader:<reason>:<first slot>`,
+//   each player a slot of a loader base from <first slot> on (the slots before it held, of no player):
+//   running (its file loaded and running), nomodules (25, the start loads no mods), off (22, off in settings),
+//   missing (its file is not there), refused (refused after its manifest stated its room), crash (24, skipped
+//   after a crash), nomemory (its file states its room and the heap gives no block that large).
+//   steps: `edit` puts each player on its track 3.. with bytes of its room (seed = track) and makes track 0 keep
+//   a copy of every player and track 3 one of the last player (seed 100 + i); `open <song>` loads the project
+//   as stock does (deserialize, check, publication); `open-lazy <song>` the same with no player built before the
+//   publication, and `update` builds each track's player then; `pick <track> <i>` chooses player i on the track
+//   in the player menu; `change <track> <seed>` edits the track's player (its bytes made anew); `save <song>` (with
+//   FIXTURE_BETWEEN=update or pick:<track>:<i>, that happens once between the save's size() and write()); `print` prints "<track>:<id>:<count>:<sum>" for each track's player's
+//   bytes and "kept<track>:<id>:<count>:<sum>" for each kept copy, as its own save would give them (a
+//   stand-in's: what it holds); `edit-all` as `edit`, every track 1..7 also keeping a copy of every player not its
+//   own (more than the companion holds: the players' part); `edit-tracks` as `edit` with no copy kept;
+//   `seqpick <track> <i>` (or FIXTURE_BETWEEN=seqpick:<track>:<i>) is the sequencer's pattern change to player i,
+//   during which the loader's heap double ends the run (exit 3) if a block is taken or given; `heap` prints
+//   "heap:<n>", the loader's blocks held; `leave <i>` (a loader base) gives player i's room back as the worker does
+//   once its file has left (freeRoom), `place <i>` takes it again (placeRoom); `arm` lets FIXTURE_TAKING or
+//   FIXTURE_GIVING preempt the worker from there on (during).
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <set>
+#include <ProjectCompanion.cpp>
+#include "project_master.hpp"
+#include <PlayerProject.cpp>
+#include <PlayerMachines.cpp>
+#include <PlayerLifecycle.cpp>
+
+using opxy::platform::Address;
+using opxy::platform::Player;
+using opxy::platform::PlayerEntry;
+using opxy::u32;
+using opxy::u8;
+
+extern "C" opxy::u32 sdk_project_kept(void*) { return 0; }
+extern "C" void sdk_project_loaded(const char*) {}
+extern "C" opxy::u32 sdk_project_locks_size(void*, opxy::u32) { return 0; }
+extern "C" void sdk_project_locks_write(void*) {}
+extern "C" void sdk_project_locks_begin() {}
+extern "C" void sdk_project_locks_byte(opxy::u32) {}
+extern "C" void sdk_project_locks_loaded(void*, opxy::u32) {}
+// What startup.cpp gives a build with players' project state.
+extern "C" opxy::u32 sdk_project_players_size() { return sdk_player_project_size(); }
+void between();  // FIXTURE_BETWEEN: what the track update does between the save's size() and write()
+extern "C" opxy::u32 sdk_project_players_write(void* f) {
+    between();
+    return sdk_player_project_write(f);
+}
+extern "C" void sdk_project_players_begin() { sdk_player_project_begin(); }
+extern "C" void sdk_project_players_entry(opxy::u32 t) { sdk_player_project_entry(t); }
+extern "C" void sdk_project_players_id(const char* i, opxy::u32 n) { sdk_player_project_id(i, n); }
+extern "C" void sdk_project_players_state() { sdk_player_project_state(); }
+extern "C" void sdk_project_players_byte(opxy::u32 b) { sdk_player_project_byte(b); }
+extern "C" void sdk_project_players_end(opxy::u32 ok) { sdk_player_project_end(ok); }
+extern "C" void sdk_project_players_loaded(void* p, opxy::u32 v) { sdk_player_project_loaded(p, v); }
+extern "C" opxy::u32 sdk_project_players_room(opxy::u32 r) { return sdk_player_project_room(r); }
+extern "C" void sdk_project_players_part(opxy::u32 n) { sdk_player_project_part(n); }
+extern "C" void sdk_project_players_kept(opxy::u32 t, const char* i, opxy::u32 n) { sdk_player_project_kept(t, i, n); }
+extern "C" void sdk_project_players_words() { sdk_player_project_words(); }
+extern "C" void sdk_project_players_publish(opxy::u32 p) { sdk_player_project_publish(p); }
+extern "C" void sdk_project_players_restore(opxy::u32 t, opxy::u32 type, void* o) { sdk_player_project_restore(t, type, o); }
+extern "C" void sdk_project_players_install() { sdk_player_project_install(); }
+extern "C" opxy::u32 sdk_player_turn(opxy::u32, const opxy::i32*) { return 0; }
+
+namespace {
+// While stock's sequencer task runs (its track update on a pattern change), and the loader's heap blocks held.
+bool on_sequencer;
+int heap_blocks;
+// Each track's 64 KiB slot, as stock's factory builds every player of the track there, and each track's object.
+alignas(16) u8 track_slots[16][0x10000];
+void* track_object[16];
+// The project buffer (stock's size) and the active project's address.
+u8* project = nullptr;
+// What a pattern of track t holds (stock's layout): its count at +0x53f40, each pattern's type at +0x34.
+u32& pattern_count(u32 t) { return *reinterpret_cast<u32*>(project + 0xd7c + t * 0x53f44 + 0x53f40); }
+u32& pattern_type(u32 t, u32 k) { return *reinterpret_cast<u32*>(project + 0xd7c + t * 0x53f44 + k * 0x53f4 + 0x34); }
+
+void* open_file(const char* path, const char* mode) { return std::fopen(path, mode); }
+u32 read_file(void* data, u32 size, u32 count, void* file) {
+    return static_cast<u32>(std::fread(data, size, count, static_cast<std::FILE*>(file)));
+}
+u32 write_file(const void* data, u32 size, u32 count, void* file) {
+    return static_cast<u32>(std::fwrite(data, size, count, static_cast<std::FILE*>(file)));
+}
+int close_file(void* file) { return std::fclose(static_cast<std::FILE*>(file)); }
+int popup_active() { return 0; }
+void popup(const char* text, u32, u32, u32) { std::printf("popup:%s\n", text); }
+// Stock keeps each pattern's player type in the .xy: the instrument tracks' counts and types, then filler.
+u32 stock_save(void*, const char* path) {
+    std::FILE* file = std::fopen(path, "wb");
+    if (!file) return 0;
+    for (u32 t = 0; t < 8; ++t) {
+        std::fwrite(&pattern_count(t), 4, 1, file);
+        for (u32 k = 0; k < 4; ++k) std::fwrite(&pattern_type(t, k), 4, 1, file);
+    }
+    for (unsigned i = 0; i < 1000; ++i) std::fputc(static_cast<int>(i * 13 % 251), file);
+    std::fclose(file);
+    return 1;
+}
+u32 stock_deserialize(void*, const char* path) {
+    std::FILE* file = std::fopen(path, "rb");
+    if (!file) return 0;
+    for (u32 t = 0; t < 8; ++t) {
+        if (std::fread(&pattern_count(t), 4, 1, file) != 1) break;
+        for (u32 k = 0; k < 4; ++k)
+            if (std::fread(&pattern_type(t, k), 4, 1, file) != 1) break;
+    }
+    std::fclose(file);
+    return 1;
+}
+void nothing(void*) {}
+// A method of the object's table: a stand-in's stock Maestro ones are stock addresses (StockSymbol.hpp pointer).
+void call(void* object, u32 method) {
+    Address f = reinterpret_cast<Address>((*static_cast<const void* const* const*>(object))[method]);
+    if (f >= 0x8c000000u && f < 0x90000000u) f = opxy::platform::host_stock_address(f);
+    if (f) reinterpret_cast<void (*)(void*)>(f)(object);
+}
+// Stock's removal of a track's player: all-notes-off and reset, then none.
+void stock_remove(u32 track) {
+    void* object = track_object[track];
+    if (!object) return;
+    call(object, 10);
+    call(object, 7);
+    track_object[track] = nullptr;
+}
+// Stock's track update: the current pattern's player built when the track has none (the factory hook enters
+// PlayerLifecycle.cpp).
+void stock_update(u32 track) {
+    if (track_object[track] || track >= 8 || !pattern_count(track)) return;
+    const u32 type = pattern_type(track, 0);
+    if (type >= 5 || type == 1) sdk_life_build(track, type, 0);
+}
+u32 active_project() { return static_cast<u32>(reinterpret_cast<Address>(project)); }
+void maestro_reset(void*) {}
+void maestro_all_off(void*) {}
+}
+
+Address opxy::platform::host_stock_address(Address address) {
+    switch (address) {
+    case 0x8fed0348: return reinterpret_cast<Address>(&open_file);
+    case 0x8fed05bc: return reinterpret_cast<Address>(&read_file);
+    case 0x8fed0780: return reinterpret_cast<Address>(&write_file);
+    case 0x8fed00ae: return reinterpret_cast<Address>(&close_file);
+    case 0x8d599074: return reinterpret_cast<Address>(&stock_save);
+    case 0x8d599b10: return reinterpret_cast<Address>(&stock_deserialize);
+    case 0x8d5492b0: return reinterpret_cast<Address>(&popup_active);
+    case 0x8d549168: return reinterpret_cast<Address>(&popup);
+    case 0x8d57ed9a: return reinterpret_cast<Address>(&stock_remove);
+    case 0x8d57f004: return reinterpret_cast<Address>(&stock_update);
+    case 0x8d584210: return reinterpret_cast<Address>(&active_project);
+    case 0x8d57d9a2: return reinterpret_cast<Address>(&maestro_reset);
+    case 0x8d57d414: return reinterpret_cast<Address>(&maestro_all_off);
+    }
+    if (address >= 0x84efc7a8 && address < 0x84efc7a8 + 16 * 0x10000)  // each track's slot
+        return reinterpret_cast<Address>(track_slots[0] + (address - 0x84efc7a8));
+    // Stock Maestro's other methods: in a stand-in's table, never called here.
+    return reinterpret_cast<Address>(&nothing);
+}
+
+// ---- The players ----
+namespace {
+struct Spec {
+    char id[16];
+    u32 type, room;
+};
+Spec specs[8];
+u32 spec_count;
+void read_specs() {
+    const char* at = std::getenv("FIXTURE_PLAYERS");
+    while (at && *at && spec_count < 8) {
+        Spec& s = specs[spec_count++];
+        u32 n = 0;
+        while (*at && *at != ':' && n < 15) s.id[n++] = *at++;
+        s.id[n] = 0;
+        char* end = nullptr;
+        s.type = static_cast<u32>(std::strtoul(at + 1, &end, 10));
+        s.room = static_cast<u32>(std::strtoul(end + 1, &end, 10));
+        at = *end == ',' ? end + 1 : end;
+    }
+}
+const u32 kOwnHeld = opxy::player::state_bytes - 4;
+// A player's own save and load (as the built-in fixture's): its State's count and bytes, the rest made.
+u32 own_save(const void* state, u8* out, u32 capacity) {
+    const u8* s = static_cast<const u8*>(state);
+    u32 want;
+    std::memcpy(&want, s, 4);
+    if (want > capacity) return want;
+    std::memcpy(out, s + 4, want < kOwnHeld ? want : kOwnHeld);
+    for (u32 i = kOwnHeld; i < want; ++i) out[i] = static_cast<u8>(s[4] + i * 7);
+    return want;
+}
+bool own_load(void* state, const u8* in, u32 size) {
+    for (u32 i = kOwnHeld; i < size; ++i)
+        if (in[i] != static_cast<u8>(in[0] + i * 7)) return false;  // not what its save makes: refused
+    std::memcpy(static_cast<u8*>(state) + 4, in, size < kOwnHeld ? size : kOwnHeld);
+    std::memcpy(state, &size, 4);
+    return true;
+}
+// A State holding `count` bytes of seed `seed`.
+void fill(void* state, u32 count, u8 seed) {
+    u8* s = static_cast<u8*>(state);
+    std::memcpy(s, &count, 4);
+    for (u32 i = 0; i < kOwnHeld; ++i) s[4 + i] = static_cast<u8>(seed + i * 7);
+}
+// Each player's records: its methods (stock Maestro's, which nothing here runs, past its type), its calls and,
+// for a big room built in, its buffers.
+const void* own_tables[8][16];
+Player own_players[8];
+opxy::platform::PlayerSavedMore own_saved[8];
+u8* own_rooms[8];
+template <u32 I> u32 own_type(void*) { return specs[I].type; }
+template <u32 I> const Player* own_row() { return &own_players[I]; }
+const PlayerEntry kOwnRows[8] = {{own_row<0>}, {own_row<1>}, {own_row<2>}, {own_row<3>},
+                                 {own_row<4>}, {own_row<5>}, {own_row<6>}, {own_row<7>}};
+u32 (*const kOwnTypes[8])(void*) = {own_type<0>, own_type<1>, own_type<2>, own_type<3>,
+                                     own_type<4>, own_type<5>, own_type<6>, own_type<7>};
+void make_players() {
+    for (u32 i = 0; i < spec_count; ++i) {
+        own_tables[i][2] = reinterpret_cast<const void*>(kOwnTypes[i]);
+        own_tables[i][7] = reinterpret_cast<const void*>(&maestro_reset);
+        own_tables[i][10] = reinterpret_cast<const void*>(&maestro_all_off);
+        // A big room built in brings its buffers (player_object.cpp.in); the build lists it (OPXY_PLAYER_PROJECT_SIZES).
+        own_rooms[i] = specs[i].room > opxy::player::project_state_bytes
+                           ? static_cast<u8*>(std::calloc(opxy::player::project_room_bytes(specs[i].room), 1)) : nullptr;
+        own_saved[i] = {{specs[i].id, own_save, own_load}, own_rooms[i], nullptr};
+        own_players[i] = {};
+        own_players[i].type_id = reinterpret_cast<const char*>(static_cast<Address>(specs[i].type));
+        own_players[i].name = specs[i].id;
+        own_players[i].vtable = own_tables[i];
+        own_players[i].saved = &own_saved[i].saved;
+    }
+}
+PlayerEntry player_rows[64];
+}  // namespace
+const PlayerEntry* sdk_players = player_rows;
+u32 sdk_player_count = 0;
+extern "C" void sdk_machine_tables() __asm__("sdk_machine_tables");
+void sdk_machine_tables() {}
+static const opxy::platform::CompanionMachine companion_rows[] = {{nullptr, nullptr, nullptr, false}};
+const opxy::platform::CompanionMachine* sdk_companion_machines = companion_rows;
+// Built-in players' records: kind and companion row (their ID and type), as startup's.
+opxy::platform::CompanionMachine record_rows[8];
+opxy::platform::MachineRecord records[8];
+const opxy::platform::MachineRecord* const sdk_machine_records[8] = {&records[0], &records[1], &records[2], &records[3],
+                                                                    &records[4], &records[5], &records[6], &records[7]};
+const u32 sdk_machine_record_count = 8;  // a loader base's: none a player's (kind 0)
+
+namespace opxy { namespace platform {
+void* player_state(void* object) { return static_cast<u8*>(object) + 0x800; }
+volatile PlayerInput* player_input(void* object) {
+    return reinterpret_cast<volatile PlayerInput*>(static_cast<u8*>(object) + 0x800 + opxy::player::state_bytes);
+}
+void* player_object(u32 track, const void* const* vtable) {
+    void* object = track < 16 ? track_object[track] : nullptr;
+    return object && *static_cast<const void* const* const*>(object) == vtable ? object : nullptr;
+}
+const Player* player_owned(u32 type) {
+    for (u32 i = 0; i < sdk_player_count; ++i)
+        if (sdk_players[i].player() && sdk_players[i].player()->type() == type) return sdk_players[i].player();
+    return nullptr;
+}
+}}
+// Players.cpp's build of an owned type: a stock Maestro in the track's slot that takes the player's methods.
+extern "C" void* sdk_player_build(u32 track, u32 type, u32) {
+    const Player* p = opxy::platform::player_owned(type);
+    if (!p || track >= 16) return reinterpret_cast<void*>(0xffffffffu);
+    u8* object = track_slots[track];
+    std::memset(object, 0, 0x480);
+    std::memcpy(object + 4, &track, 4);
+    std::memset(opxy::platform::player_state(object), 0, opxy::player::state_bytes);
+    *reinterpret_cast<const void* const**>(object) = p->vtable;
+    track_object[track] = object;
+    return object;
+}
+void sdkPlayerBecome(void* object, const Player* player) {
+    *static_cast<const void* const**>(object) = player->vtable;
+}
+
+#ifdef FIXTURE_LOADER
+// ---- The loader's slots, cut from its files ----
+namespace contract {
+const u32 kPlayerRoomMost = 4096, kPlayerRoomDefault = 1024;
+}
+namespace {
+using opxy::platform::MachineRecord;
+struct Slot {
+    char id[16], name[16];
+    u32 number, page, playerRoom, playerExtra;
+    bool running, placed, playerKnown;
+    const MachineRecord* made;
+    const opxy::platform::Player* player;  // the placed file's own
+};
+Slot slots[48];
+u32 slot_count;
+u32 alignUp(u32 n, u32 a) { return (n + a - 1) & ~(a - 1); }
+u32 heap_most = 0xffffffffu;  // nomemory: no block above a spilled entry's
+u32 player_rooms_apart;
+// The GUI budget: each placed slot's room and the blocks apart; FIXTURE_TIGHT leaves no room past what a start counts.
+u32 roomCounted(const Slot& s);
+u32 budget = 1u << 24;
+u32 countedNow(bool) {
+    u32 total = player_rooms_apart;
+    for (u32 k = 0; k < slot_count; ++k) total += slots[k].placed ? roomCounted(slots[k]) : 0;
+    return total;
+}
+u32 guiBudget() { return budget; }
+void during(const char* name);  // FIXTURE_TAKING, FIXTURE_GIVING: the sequencer runs while the worker is in the heap
+bool armed;                     // from the `arm` step on
+std::set<void*> held;
+// The loader's heap: its blocks counted; the sequencer's task takes and gives none (Players.hpp), so either there
+// ends the run.
+void* heapKeep(u32 bytes) {
+    if (on_sequencer) {
+        std::printf("heap taken on the sequencer\n");
+        std::exit(3);
+    }
+    void* block = bytes > heap_most ? nullptr : std::malloc(bytes);
+    heap_blocks += block != nullptr;
+    if (block) held.insert(block);
+    during("FIXTURE_TAKING");
+    return block;
+}
+void heapGiveKept(void* block) {
+    if (on_sequencer) {
+        std::printf("heap given on the sequencer\n");
+        std::exit(3);
+    }
+    if (block && !held.erase(block)) {
+        std::printf("block given back twice\n");
+        std::exit(3);
+    }
+    heap_blocks -= block != nullptr;
+    during("FIXTURE_GIVING");
+    std::free(block);
+}
+}
+template <class F> F function(const void* p) { return reinterpret_cast<F>(const_cast<void*>(p)); }
+#define OPXY_LOAD_PLAYER_COUNT 8
+#define OPXY_LOAD_EACH_PLAYER(f) {{&f<0>}, {&f<1>}, {&f<2>}, {&f<3>}, {&f<4>}, {&f<5>}, {&f<6>}, {&f<7>}}
+namespace opxy { namespace platform { inline void barrier() {} }}
+#pragma GCC diagnostic ignored "-Wunused-function"
+namespace {
+#include "loader_players.inc"
+}
+#include "loader_answers.inc"
+namespace {
+WaitingPlayer waiting_rows[8];
+MachineRecord made[8];
+u32 loader_first;
+int ready() { return 1; }
+// The slots of a loader base: <first> held ones of no player, then one per player, off for `reason`.
+void start_loader(const char* reason, u32 first) {
+    const bool runs = !std::strcmp(reason, "running");
+    const bool known = runs || !std::strcmp(reason, "refused") || !std::strcmp(reason, "nomemory");
+    if (!std::strcmp(reason, "nomemory")) heap_most = 8192;
+    for (u32 k = 0; k < first; ++k) {
+        std::snprintf(slots[k].id, sizeof slots[k].id, "held%02u", k);
+        slots[k].number = 100 + k;
+    }
+    waiting_players = waiting_rows;
+    for (u32 i = 0; i < spec_count; ++i) {
+        Slot& s = slots[first + i];
+        std::memcpy(s.id, specs[i].id, sizeof s.id);
+        std::memcpy(s.name, specs[i].id, sizeof s.name);
+        s.number = specs[i].type;
+        s.page = 200 + i;
+        s.playerKnown = known;
+        s.playerRoom = specs[i].room;
+        made[i] = {};
+        made[i].kind = opxy::platform::machine_kind::kPlayer;
+        made[i].player = &kOwnRows[i];
+    }
+    slot_count = first + spec_count;
+    loader_first = first;
+    for (u32 i = 0; i < spec_count; ++i) {
+        waitForPlayer(waiting_rows[i], first + i, &ready);
+        player_rows[sdk_player_count++] = kPlayerRows[waiting_count++];
+    }
+    for (u32 i = 0; runs && i < spec_count; ++i) {  // placed and running: its room's buffers, as placeSlot takes them
+        Slot& s = slots[first + i];
+        s.placed = true;
+        s.made = &made[i];
+        s.player = kOwnRows[i].player();
+        placeRoom(first + i);
+        s.running = true;
+    }
+    if (std::getenv("FIXTURE_TIGHT")) budget = countedNow(true);
+}
+}
+#else
+// A build without the loader (startup's fallbacks, kit_absent).
+const opxy::platform::PlayerRoom* sdk_loader_player_room(const char*, u32, u32) { return nullptr; }
+u32 sdk_loader_player_extra(const Player*, u32, const u8**, u8**) { return 0; }
+u8* sdk_loader_player_spill(const char*, u32, u8*, u32) { return nullptr; }
+const char* sdk_loader_player_id(u32) { return nullptr; }
+#endif
+
+namespace {
+void start_builtin() {
+    for (u32 i = 0; i < spec_count; ++i) {
+        player_rows[sdk_player_count++] = kOwnRows[i];
+        record_rows[i] = {specs[i].id, reinterpret_cast<const char*>(static_cast<Address>(specs[i].type)), nullptr, false};
+        records[i] = {};
+        records[i].kind = opxy::platform::machine_kind::kPlayer;
+        records[i].companion = &record_rows[i];
+        records[i].player = &kOwnRows[i];
+    }
+}
+
+// Stock opens a project: deserialize (with the companion), its check (a type no row has becomes Arpeggio),
+// then publication.
+// With `lazy`, stock builds no player before publishing (so the publication rebuilds none): each track's player is
+// built only at its next update (`update`), as when a save comes first.
+bool open(const char* path, bool lazy) {
+    if (!sdk_project_load(project, path)) return false;
+    for (u32 t = 0; t < 8; ++t)
+        for (u32 k = 0; k < pattern_count(t) && k < 4; ++k)
+            if ((pattern_type(t, k) >= 5 || pattern_type(t, k) == 1) && !opxy::platform::player_owned(pattern_type(t, k)))
+                pattern_type(t, k) = 2;
+    for (u32 t = 0; t < 8; ++t) {
+        if (lazy) stock_remove(t);  // the old project's players go; the new ones are not built yet
+        else stock_update(t);       // stock's own update, before it publishes
+    }
+    sdk_life_project();
+    return true;
+}
+
+// The player menu: player `i` chosen on `track` (stock removes the track's player, builds the new one).
+void pick(u32 track, u32 i) {
+    if (i >= spec_count) return;
+    pattern_type(track, 0) = specs[i].type;
+    stock_remove(track);
+    sdk_life_build(track, specs[i].type, 1);
+}
+// The sequencer's pattern change to player `i` on `track`: stock's track update there removes the track's player
+// and builds the pattern's (no menu flag).
+void sequencer_pick(u32 track, u32 i) {
+    if (i >= spec_count) return;
+    on_sequencer = true;
+    pattern_type(track, 0) = specs[i].type;
+    stock_remove(track);
+    stock_update(track);
+    on_sequencer = false;
+}
+// A player's edit: its State made anew, with bytes of its room and `seed`.
+void change(u32 track, u8 seed) {
+    for (u32 i = 0; i < spec_count; ++i)
+        if (void* object = opxy::platform::player_object(track, sdk_players[i].player()->vtable))
+            fill(opxy::platform::player_state(object), specs[i].room, seed);
+}
+
+// Each track's player and kept copies, as its own save gives them.
+u32 sum(const u8* bytes, u32 count) {
+    u32 total = 0;
+    for (u32 i = 0; i < count; ++i) total = total * 31 + bytes[i];
+    return total;
+}
+void print_one(const char* label, u32 track, const Player* p, const void* state) {
+    static u8 out[4096];
+    const u32 count = p->saved->save(state, out, sizeof out);
+    std::printf("%s%u:%s:%u:%u\n", label, track, p->saved->id, count, count <= sizeof out ? sum(out, count) : 0);
+}
+void print() {
+    for (u32 track = 0; track < 8; ++track) {
+        for (u32 i = 0; i < sdk_player_count; ++i) {
+            const Player* p = sdk_players[i].player();
+            if (void* object = opxy::platform::player_object(track, p->vtable)) print_one("", track, p, opxy::platform::player_state(object));
+        }
+        for (u32 i = 0; i < sdk_player_count; ++i) {
+            const Player* p = sdk_players[i].player();
+            const void* state;
+            const opxy::i32* words;
+            if (opxy::platform::player_object(track, p->vtable) || !opxy::platform::player_kept(track, p->type(), &state, &words)) continue;
+            if (state) print_one("kept", track, p, state);
+            if (words) std::printf("kept%u:%s:words:%d\n", track, p->saved->id, static_cast<int>(words[7]));
+        }
+    }
+}
+
+// The edits: each player on its own track from 3 on, track 0 keeping a copy of each and track 3 one of the last.
+void edit() {
+    for (u32 i = 0; i < spec_count; ++i) {
+        const u32 track = 3 + i;
+        pattern_count(track) = 2;
+        pattern_type(track, 0) = specs[i].type;
+        pattern_type(track, 1) = specs[i].type;
+        stock_remove(track);
+        void* object = sdk_life_build(track, specs[i].type, 1);
+        fill(opxy::platform::player_state(object), specs[i].room, static_cast<u8>(track));
+    }
+    for (u32 i = 0; i < spec_count; ++i) {
+        void* state = opxy::platform::player_kept_install(0, specs[i].type);
+        if (state) fill(state, specs[i].room, static_cast<u8>(100 + i));
+        opxy::i32 words[8] = {1, 2, 3, 4, 5, 6, 7, static_cast<opxy::i32>(40 + i)};
+        opxy::platform::player_kept_install_words(0, specs[i].type, words);
+    }
+    if (spec_count > 1) {
+        void* state = opxy::platform::player_kept_install(3, specs[spec_count - 1].type);
+        if (state) fill(state, specs[spec_count - 1].room, 77);
+    }
+}
+// Only the players on their tracks: no copy kept anywhere.
+void edit_tracks() {
+    for (u32 i = 0; i < spec_count; ++i) {
+        const u32 track = 3 + i;
+        pattern_count(track) = 2;
+        pattern_type(track, 0) = specs[i].type;
+        pattern_type(track, 1) = specs[i].type;
+        stock_remove(track);
+        void* object = sdk_life_build(track, specs[i].type, 1);
+        fill(opxy::platform::player_state(object), specs[i].room, static_cast<u8>(track));
+    }
+}
+// And every track keeping a copy of every other player: more than the companion holds, so the players' part.
+void edit_all() {
+    edit();
+    for (u32 track = 1; track < 8; ++track)
+        for (u32 i = 0; i < spec_count; ++i) {
+            if (track == 3 + i) continue;
+            if (void* state = opxy::platform::player_kept_install(track, specs[i].type))
+                fill(state, specs[i].room, static_cast<u8>(track * 16 + i));
+        }
+}
+}  // namespace
+
+// FIXTURE_BETWEEN=update (each track's player built) or pick:<track>:<i>, once.
+void between() {
+    static bool done;
+    const char* what = std::getenv("FIXTURE_BETWEEN");
+    if (done || !what) return;
+    done = true;
+    u32 track, i;
+    if (!std::strcmp(what, "update")) {
+        for (u32 t = 0; t < 8; ++t) stock_update(t);
+    } else if (std::sscanf(what, "pick:%u:%u", &track, &i) == 2) {
+        pick(track, i);
+    } else if (std::sscanf(what, "seqpick:%u:%u", &track, &i) == 2) {
+        sequencer_pick(track, i);
+    }
+}
+
+#ifdef FIXTURE_LOADER
+namespace {
+// FIXTURE_TAKING or FIXTURE_GIVING=<track>:<i>, or update: the sequencer's task preempts the worker once, inside the
+// loader's first heap call of that kind after the `arm` step, and changes the track's player, or builds each track's.
+void during(const char* name) {
+    static bool done;
+    const char* what = std::getenv(name);
+    if (done || !what || !armed) return;
+    done = true;
+    u32 track, i;
+    if (std::sscanf(what, "%u:%u", &track, &i) == 2) {
+        sequencer_pick(track, i);
+        return;
+    }
+    on_sequencer = true;
+    for (u32 t = 0; t < 8; ++t) stock_update(t);
+    on_sequencer = false;
+}
+}
+#endif
+
+int main(int argc, char** argv) {
+    if (argc < 2) return 2;
+    project = static_cast<u8*>(std::calloc(0x54076c, 1));
+    read_specs();
+    make_players();
+    if (!std::strcmp(argv[1], "builtin")) {
+        start_builtin();
+    } else {
+#ifdef FIXTURE_LOADER
+        char reason[16] = {};
+        u32 first = 0;
+        if (std::sscanf(argv[1], "loader:%15[a-z]:%u", reason, &first) != 2) return 2;
+        start_loader(reason, first);
+#else
+        return 2;
+#endif
+    }
+    for (int i = 2; i < argc; ++i) {
+        if (!std::strcmp(argv[i], "edit")) edit();
+        else if (!std::strcmp(argv[i], "edit-all")) edit_all();
+        else if (!std::strcmp(argv[i], "edit-tracks")) edit_tracks();
+        else if (!std::strcmp(argv[i], "heap")) std::printf("heap:%d\n", heap_blocks);
+#ifdef FIXTURE_LOADER
+        else if (!std::strcmp(argv[i], "leave") && i + 1 < argc)
+            freeRoom(loader_first + static_cast<u32>(std::strtoul(argv[++i], nullptr, 10)));
+        else if (!std::strcmp(argv[i], "arm")) armed = true;
+        else if (!std::strcmp(argv[i], "place") && i + 1 < argc)
+            placeRoom(loader_first + static_cast<u32>(std::strtoul(argv[++i], nullptr, 10)));
+#endif
+        else if (!std::strcmp(argv[i], "print")) print();
+        else if ((!std::strcmp(argv[i], "open") || !std::strcmp(argv[i], "open-lazy")) && i + 1 < argc) {
+            const bool lazy = !std::strcmp(argv[i], "open-lazy");
+            if (!open(argv[++i], lazy)) return 1;
+        } else if (!std::strcmp(argv[i], "update")) {
+            for (u32 t = 0; t < 8; ++t) stock_update(t);
+        } else if ((!std::strcmp(argv[i], "pick") || !std::strcmp(argv[i], "seqpick") || !std::strcmp(argv[i], "change")) &&
+                   i + 2 < argc) {
+            const u32 track = static_cast<u32>(std::strtoul(argv[i + 1], nullptr, 10));
+            const u32 n = static_cast<u32>(std::strtoul(argv[i + 2], nullptr, 10));
+            if (!std::strcmp(argv[i], "pick")) pick(track, n);
+            else if (!std::strcmp(argv[i], "seqpick")) sequencer_pick(track, n);
+            else change(track, static_cast<u8>(n));
+            i += 2;
+        } else if (!std::strcmp(argv[i], "save") && i + 1 < argc) {
+            if (!sdk_project_save(project, argv[++i])) return 1;
+        } else {
+            return 2;
+        }
+    }
+    sdk_project_notice_frame();
+    return 0;
+}

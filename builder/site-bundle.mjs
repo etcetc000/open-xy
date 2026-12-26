@@ -141,6 +141,7 @@ export async function unmet(kit, requires) {
     if (!plainObject(reserved.get(machine)) || !sameEntries(numbers, reserved.get(machine))) return machine;
   // What the splice refuses to find (spliceBundle): the bundle's machines, objects, units and what turns them on.
   const absent = requires.absent;
+  for (const p of kit.packages?.packages ?? []) if (absent.ids.includes(p.id)) return p.id;
   for (const m of kit.machines) if (absent.ids.includes(m.id) || absent.prefixes.includes(m.prefix)) return m.id;
   for (const name of absent.objects) if (objects.has(name)) return name;
   for (const o of kit.objects) if (absent.services.includes(o.service)) return o.name;
@@ -281,6 +282,9 @@ export function spliceBundle(kit, payload) {
   const ids = new Set(payload.machines.map(m => m.id));
   check(payload.machines.every(m => !kit.machines.some(x => x.id === m.id || x.prefix === m.prefix)),
     'A bundle machine is already one of this site\'s machines.');
+  check((kit.packages?.packages ?? []).every(p => !ids.has(p.id)), 'A bundle machine is already one of this site\'s loadable synths.');
+  check(payload.machines.every(m => m.guiPageBytes === undefined || Number.isSafeInteger(m.guiPageBytes) && m.guiPageBytes >= 0),
+    'Unsupported site bundle machines');
   const owned = o => plainObject(o) && ids.has(o.owner) && typeof o.name === 'string' && o.name.startsWith(o.owner + '/') &&
     o.service === undefined && o.extension === undefined && o.runtime === undefined;
   check(payload.objects.every(owned) && [...ids].every(id => payload.objects.some(o => o.owner === id)) &&

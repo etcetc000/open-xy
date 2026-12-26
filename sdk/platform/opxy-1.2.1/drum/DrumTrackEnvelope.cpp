@@ -24,5 +24,5 @@ opxy::u32 sdk_track_envelope_drum(opxy::u32 engine) {
     using namespace opxy::platform;
     const DrumKit* kit = sdk_drum_kit(engine);
     if (kit && (kit->controls & kKitTrack)) return 0;
-    return stock<opxy::u32(opxy::u32)>(0x8d5b79f0)(engine);
+    return stock<opxy::u32(opxy::u32)>(OPXY_STOCK(8d5b79f0))(engine);
 }

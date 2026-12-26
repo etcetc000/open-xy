@@ -102,7 +102,7 @@ struct Overlay {
 /// Stock screen vtable for the SDK overlay.
 const VTable<Overlay> kVTable = {
     &destroy<Object>, &destroy<Object>, reinterpret_cast<const void*>(&Overlay::paint),
-    &Overlay::frame,  &Overlay::init,   reinterpret_cast<const void*>(kStockEntry20),
+    &Overlay::frame,  &Overlay::init,   kStock20.pointer(),
 };
 
 /// @brief Construct the overlay screen object in stock's screen slot.

@@ -33,11 +33,11 @@ opxy::i32 sdk_tone_voice_offset(opxy::u32 owner) __asm__("sdk_tone_voice_offset"
 namespace opxy { namespace platform {
 namespace {
 /// (voices, track, key, packed, kind, manual, fifth, word): audio note-on.
-const u32 kVoiceNoteOn = 0x8d51ddc4;
+OPXY_STOCK_AT(kVoiceNoteOn, 8d51ddc4);
 /// (voice, key, flag): a voice's pitch for a key.
-const u32 kVoiceKeyPitch = 0x8d51aa70;
+OPXY_STOCK_AT(kVoiceKeyPitch, 8d51aa70);
 /// (voice + 0x74, track, flag, increment, glide, shape).
-const u32 kVoicePitch = 0x8d51a6d2;
+OPXY_STOCK_AT(kVoicePitch, 8d51a6d2);
 /// The voice's key byte (+0x50) from its pitch state (+0x74).
 const i32 kVoiceKeyFromPitch = 0x50 - 0x74;
 /// Binding used on the audio processor.

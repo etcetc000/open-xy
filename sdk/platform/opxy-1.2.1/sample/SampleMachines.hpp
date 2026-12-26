@@ -4,6 +4,7 @@
 // and the ownership lookup every sample hook uses.
 #pragma once
 #include <opxy/sample_engine.hpp>
+#include "../drum/DrumMachines.hpp"
 
 namespace opxy { namespace platform {
 // One sample machine: its identity, readiness check and declared callbacks.
@@ -63,12 +64,14 @@ extern volatile opxy::i32 sdk_track_octaves[8] __asm__("sdk_track_octaves");
 }
 
 namespace opxy { namespace platform {
-/// @brief Resolve sample page for sample voice playback.
+/// @brief Resolve sample page for sample voice playback. A loadable engine has its page on the GUI processor
+///     whether or not it is loaded, so stock treats its track and its samples the same.
 /// @param engine Firmware engine assigned by this layout.
 /// @return Sample page in the representation used by sample voice playback.
 inline u32 sample_page(u32 engine) {
     const SampleMachine* m = sdk_sample_machine(engine);
-    return m ? m->page : 0;
+    const u32 marks = !m && engine < 256 ? sdk_drum_possible[engine] : 0;
+    return m ? m->page : marks & (kSampleKeys | kSampleOwn) ? 2 : marks & kSamplePads ? 7 : 0;
 }
 /// @brief Check the pad settings condition for sample voice playback.
 /// @param engine Firmware engine assigned by this layout.
@@ -90,12 +93,5 @@ inline bool drum_controls(u32 engine) {
 inline bool sample_analysis(u32 engine) {
     const SampleMachine* m = sdk_sample_machine(engine);
     return m && m->analysis_budget;
-}
-/// @brief Whether any registered machine of the collection analyzes samples.
-/// @return Whether the any sample analysis check succeeded.
-inline bool any_sample_analysis() {
-    for (u32 i = 0; i < sdk_sample_machine_count; ++i)
-        if (sdk_sample_machines[i].analysis_budget && sdk_sample_machines[i].ready() == 1) return true;
-    return false;
 }
 }}

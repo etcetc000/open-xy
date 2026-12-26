@@ -26,5 +26,5 @@ void sdk_sample_overview_wake() {
     opxy::platform::barrier();
     // 8d4dd728 (context, 0, job, 0): how the sample manager submits to the same
     // queue at 8d509d38 and 8d50c3ec. Stock allocates the job. GUI only.
-    opxy::platform::stock<void(opxy::u32, opxy::u32, void (*)(opxy::u32), opxy::u32)>(0x8d4dd728)(0, 0, &prepare_job, 0);
+    opxy::platform::stock<void(opxy::u32, opxy::u32, void (*)(opxy::u32), opxy::u32)>(OPXY_STOCK(8d4dd728))(0, 0, &prepare_job, 0);
 }

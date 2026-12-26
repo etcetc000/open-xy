@@ -26,7 +26,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 
-from .. import audio_telemetry, benchmark, data_moves, extensions, hot_code, object_cache, l2_escape, l2_hot, l2_loader, load_governor, records, release_floor, rom_float, runtime, screen, startup_label, stock_content, stock_limits, stock_tables, track_stage, voice_heap
+from .. import audio_telemetry, benchmark, data_moves, extensions, full_memory, hot_code, object_cache, l2_escape, l2_hot, l2_loader, load_governor, records, release_floor, rom_float, runtime, screen, startup_label, stock_content, stock_limits, stock_tables, track_stage, voice_heap
 from ..adapters import (kit_controls, model_edit, pad_mix, player_buttons, player_instrument, player_note_source, player_tone_pitch, kit_tone_pitch, player_lifecycle, player_turns, player_global_state, player_pattern_loop, player_run_after_reset, player_project_state, player_project_bytes, player_state_extra, played_pad, aux_preset_files, catalog_entry,
                        check_aux_presets, check_track_controls, generate_control, generate_display, generate_fx_object,
                        generate_player_object, generate_registration, generate_registration_stock, generate_sample_voice,
@@ -38,7 +38,7 @@ from ..firmware import active_services, assemble, hook_instruction, hook_symbol,
 from ..formats import elf32, elf_sections, require, sha
 from ..machines import (COLLECTION_INPUTS, FIXED_NUMBERS, site_features, by_kind, collection, layout_document, layout_memory, read_collection, read_layout,
                        sample_path, tree)
-from ..memory import CHOICES as MEMORY_CHOICES, EXPANDED, EXPANDED_SCRIPT, STANDARD, linker_text, memory_of, memory_profile
+from ..memory import CHOICES as MEMORY_CHOICES, EXPANDED, EXPANDED_SCRIPT, FULL, FULL_SCRIPT, STANDARD, linker_text, memory_of, memory_profile
 from ..memory import mib_name as memory_label_size, summary as memory_label
 from ..pipeline import (NO_WINDOW, PROFILE, ROOT, add_overwrite_argument, check_patch_boundaries, child, config, document, execute,
                        fresh_output, host_pins, host_platform,
@@ -57,14 +57,14 @@ from .settings import (
 )
 from .units import (
     CPU_EXTENSION, HOT_CODE_ASM, HOT_CODE_DEFINE, KIT_CONTROLS_DEFINE, L2_DATA_DEFINE,
-    L2_PLACEMENT_DEFINE, L2_WIDE_DEFINE, LATE_BLOCKS, LATE_BLOCKS_DEFINE, LATE_BLOCKS_USER,
+    L2_PLACEMENT_DEFINE, L2_WIDE_DEFINE, LATE_BLOCKS, LATE_BLOCKS_DEFINE, LATE_BLOCKS_USER, LOADABLE_BASE, LOADER_BASE_USERS,
     MASTER_SHARED_DEFINE, MODEL_EDIT_DEFINE, PLAIN_SOURCES, PLAYER_BUTTONS_DEFINE,
     PLAYER_INSTRUMENT_DEFINE, PLAYER_LIFECYCLE_DEFINES, PLAYER_NOTE_SOURCE_DEFINE,
-    PLAYER_TONE_PITCH_DEFINE, PLAYER_TURNS_DEFINE, PROJECT_EXTRAS_DEFINE, PROJECT_ROOM_DEFINE,
+    PLAYER_TONE_PITCH_DEFINE, PLAYER_TURNS_DEFINE, PROJECT_EXTRAS_DEFINE, PROJECT_LOADED_DEFINE, PROJECT_ROOM_DEFINE,
     PROJECT_SIZES_DEFINE, SAMPLE_STUDIO_ASSET, SAMPLE_STUDIO_UNITS, SDK_UNITS, SHARED_HEADERS,
-    SPLIT_UNITS, UNIT_HEADERS, UNIT_HOST, UNIT_SERVICES, UNIT_SOURCES, build_sdk_unit,
-    check_unit_sources, compile_unit_source, control_interaction_unit, controls_defines, host_units,
-    hot_code_offered, hot_code_on, includes_header, l2_data_unit, master_shared, own_unit_defines,
+    SPLIT_UNITS, UNIT_HEADERS, UNIT_HOST, UNIT_SERVICES, UNIT_SOURCES, base_plan, build_sdk_unit, built_in,
+    check_unit_sources, compile_unit_source, control_interaction_unit, controls_defines, has_loader, host_units,
+    hot_code_offered, hot_code_on, includes_header, is_loader_base, l2_data_unit, master_shared, own_unit_defines,
     plan, sdk_assembler_flags, sdk_defines, sdk_plan, sdk_unit_defines, sdk_unit_source,
     shared_headers, shipped_hot_code_plan, unit_sources, unit_variants
 )
@@ -85,10 +85,10 @@ from .jobs import (
 )
 from .services import (
     COMPANION_FIXED_BYTES, COMPANION_MACHINE_BYTES, COMPANION_PARTS_BYTES, KIT_CONTROLS_CALLS,
-    LOCKS_SECTION_MOST, MASTER_PROCESSOR_BUS, MASTER_STUDIO_BUS, MIXER_SENDS, MIXER_STUDIO,
-    PLAYER_PROJECT_FALLBACKS, absent_extension_symbols, absent_numbers, check_companion_room,
+    LOADER_CONTENT_CALLS, LOADER_PLAYER_ID, LOCKS_SECTION_MOST, MASTER_PROCESSOR_BUS, MASTER_STUDIO_BUS, MIXER_SENDS, MIXER_STUDIO,
+    PLAYER_MACHINE, PLAYER_PROJECT_FALLBACKS, STOCK_SYMBOL, absent_extension_symbols, absent_numbers, check_companion_room,
     data_symbols, number_suffixes, object_services, plain_extension_variants, project_state_sizes,
-    selected_services, selection_variants, service_fallbacks, service_users,
+    selected_services, selection_variants, service_fallbacks, service_users, stock_symbols,
     supports_plain_extension
 )
 from .objects import (
@@ -99,7 +99,7 @@ from .objects import (
     no_truncated_relocations, normalize_object, object_memory, object_owners, one_definition,
     readable_symbol, runtime_objects, selected_members, stack_usage, variant_inline
 )
-from .link import FIT, link, linked_machines, linker_script, records_object
+from .link import FIT, link, linked_machines, linker_script, loadable_records_object, records_object
 from .loader import (
     check_l2_services, l2_loader_alone, l2_loader_graphics, l2_loader_group, l2_loader_kit,
     l2_loader_layout, l2_loader_plans, l2_loader_records, l2_loader_replaced, l2_loader_step,
@@ -110,8 +110,12 @@ from .artwork import (
     check_rgba, display_ids, extend_catalog, glyph_commands, glyph_ids, header_ids, page_artwork,
     panel_root, player_header_ids, player_page_ids, prepare_assets, validate_panel
 )
+from .loaded import (
+    benchmark_placement, l2_part, link_loaded, link_file, loadable_files, machine_content, machine_parts,
+    package_machines, package_refusal, with_loadable
+)
 from .package import (
     HOT_CODE_PLAN, TAIL_CLAIMS, build, hot_code_step, linked_in, numbers_after, package_collection,
-    package_layout, package_memory, package_version, tail_claims, verification
+    package_layout, package_loadable_base, package_memory, package_version, tail_claims, verification
 )
 from .cli import COMMANDS, add_collection_arguments, main, selected_collection

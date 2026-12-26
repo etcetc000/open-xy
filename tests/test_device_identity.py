@@ -139,7 +139,7 @@ class Profile(unittest.TestCase):
         self.assertEqual(int.from_bytes(before[2:4], 'little') << 16 | int.from_bytes(before[4:6], 'little'), 0x8d57c0f8)
         handler = (PLATFORM / 'runtime/device_identity_hooks.s').read_text(encoding='utf-8')
         body = handler[handler.index('sdk_identity_gui_tick:\n'):handler.index('.size sdk_identity_gui_tick')]
-        self.assertEqual(body, 'sdk_identity_gui_tick:\n    LINK 0;\n    SP += -12;\n    P0.H = 0x8d57; P0.L = 0xc0f8;\n'
+        self.assertEqual(body, 'sdk_identity_gui_tick:\n    LINK 0;\n    SP += -12;\n    P0.H = stock_8d57c0f8; P0.L = stock_8d57c0f8;\n'
                                '    CALL (P0);\n    SP += 12;\n    HOOK_SAVE\n    CALL sdk_identity_gui_service;\n'
                                '    HOOK_RESTORE\n    UNLINK;\n    RTS;\n')
 
@@ -154,7 +154,7 @@ class Profile(unittest.TestCase):
         # The call it replaces is stock's setter, which the receiver calls without the master processor.
         self.assertEqual(decode_branch(int(RECEIVE_SITE, 16), bytes.fromhex(patch['before'])), (0x8d50eb8c, True))
         unit = (PLATFORM / 'runtime/DeviceIdentity.cpp').read_text(encoding='utf-8')
-        self.assertIn('kStockSet = 0x8d50eb8c', unit)
+        self.assertIn('OPXY_STOCK_AT(kStockSet, 8d50eb8c)', unit)
         self.assertIn('stock<Receiver>(kStockSet)(base, id, value);', unit)
         services = profile['services']
         self.assertEqual(services['device_identity'], ['deviceIdentity'])
@@ -225,14 +225,19 @@ class Plan(unittest.TestCase):
         # machine links too), tells the receiver to call stock's setter.
         # The fallback belongs to the master bus, so a selection with Sample Studio's receiver (also
         # sdk_master_receive) keeps its own and doesn't alias it.
+        loader_fallbacks = dict.fromkeys((*native.LOADER_CONTENT_CALLS, native.LOADER_PLAYER_ID), 'kit_absent')
         self.assertEqual(native.service_fallbacks(active_services(profile, ['synth', 'deviceIdentity'])),
                          {'master_bus': {'sdk_master_receive': 'kit_absent'}, **site_kit_controls(),
-                          'player_project': native.PLAYER_PROJECT_FALLBACKS})
+                          'player_project': native.PLAYER_PROJECT_FALLBACKS, 'loadable': loader_fallbacks,
+                          'players': {native.PLAYER_MACHINE: 'kit_absent'},
+                          'extensions': {'sdk_extensions_master': 'kit_absent'}})
         self.assertNotIn('master_bus', native.service_fallbacks(active_services(profile, ['synth', 'master_filter'])))
         # With both, the fallback is declared for selections that leave the master processor out.
         self.assertEqual(native.service_fallbacks(active_services(profile, ['synth', 'deviceIdentity', 'master_filter'])),
                          {'master_bus': {'sdk_master_receive': 'kit_absent'}, **site_kit_controls(),
-                          'player_project': native.PLAYER_PROJECT_FALLBACKS})
+                          'player_project': native.PLAYER_PROJECT_FALLBACKS, 'loadable': loader_fallbacks,
+                          'players': {native.PLAYER_MACHINE: 'kit_absent'},
+                          'extensions': {'sdk_extensions_master': 'kit_absent'}})
         unit = (PLATFORM / 'runtime/DeviceIdentity.cpp').read_text(encoding='utf-8')
         self.assertIn('if (reinterpret_cast<Address>(master) == absent) stock<Receiver>(kStockSet)(base, id, value);', unit)
         self.assertIn('int kit_absent() __asm__("kit_absent");', (PLATFORM / 'runtime/startup.cpp.in').read_text(encoding='utf-8'))

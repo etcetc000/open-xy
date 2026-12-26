@@ -24,7 +24,7 @@ static const void* const refused_vtable[11] = {
     reinterpret_cast<const void*>(&refused_ignore), reinterpret_cast<const void*>(&refused_noop),
     reinterpret_cast<const void*>(&refused_ignore), reinterpret_cast<const void*>(&refused_noop),
     reinterpret_cast<const void*>(&refused_stereo), reinterpret_cast<const void*>(&refused_ignore),
-    reinterpret_cast<const void*>(opxy::platform::kVoiceDefaultMethod)
+    opxy::platform::kVoiceDefaultMethod.pointer()
 };
 static const void* const* refused_object = refused_vtable;
 static void* refused() {

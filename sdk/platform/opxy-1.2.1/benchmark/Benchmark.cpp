@@ -1,8 +1,9 @@
 /// @file
 
 // Explicit diagnostic command only; no callbacks added to the audio path. The runs
-// come from the selected machines' records (MachineRecord.hpp), in their order; a
-// profiling build's mixed workload (BenchmarkMix.hpp) comes last.
+// come from the selected machines' records (MachineRecord.hpp), in their order; in a
+// build with --loadable-preload, each loaded synth's standard run follows in bytewise ID
+// order. A profiling build's mixed workload (BenchmarkMix.hpp) comes last.
 #include "Stock.hpp"
 #include "Benchmark.hpp"
 #include "MachineRecord.hpp"
@@ -18,6 +19,8 @@ void sdk_benchmark_run() __asm__("sdk_benchmark_run");
 const i32* volatile sdk_benchmark_parameters __asm__("sdk_benchmark_parameters") = nullptr;
 /// @return Linker-supplied address for on-device block measurements.
 const char* volatile sdk_benchmark_engine __asm__("sdk_benchmark_engine") = nullptr;
+/// @return Where a loaded synth's benchmark slot is looked up, null without one.
+int (*volatile sdk_benchmark_loaded)(u32, const char**, u32*, void* (**)(u32)) = nullptr;
 }
 
 namespace {
@@ -65,7 +68,17 @@ u32 whole_voice_average() {
 /// @param index Zero-based position in the selected table.
 /// @param total Number of elements accounted for by this operation.
 void run(const Test* test, u32 index, u32 total) {
-    stock<void(void*, const Test*, u32, u32)>(0x8d57c848)(static_cast<void*>(stock_audio_engine), test, index, total);  // the engine: a data symbol (Stock.hpp)
+    stock<void(void*, const Test*, u32, u32)>(OPXY_STOCK(8d57c848))(static_cast<void*>(stock_audio_engine), test, index, total);  // the engine: a data symbol (Stock.hpp)
+}
+/// @brief A loaded synth's slot, from the runtime (Benchmark.hpp sdk_benchmark_loaded).
+/// @param slot The loaded synth's place, in bytewise ID order.
+/// @param id Receives its machine ID.
+/// @param engine Receives its engine number.
+/// @param factory Receives its voice factory.
+/// @return 0 past the last one, 1 when it can be measured now, 2 when it cannot, 3 when it is no synth.
+int loaded(u32 slot, const char** id, u32* engine, void* (**factory)(u32)) {
+    int (*const lookup)(u32, const char**, u32*, void* (**)(u32)) = sdk_benchmark_loaded;
+    return lookup ? lookup(slot, id, engine, factory) : 0;
 }
 }
 
@@ -96,9 +109,9 @@ void* allocate(u32 bytes) {
     }
 #endif
     const u32 heap = 0x08036aa4;
-    stock<void(u32, i32)>(0x8c03e6f4)(word(heap), -1);
-    void* block = stock<void*(u32, u32)>(0x8c048788)(word(heap + 4), bytes);
-    stock<void(u32, u32, u32, u32)>(0x8c03e9c8)(word(heap), 0, 0, 0);
+    stock<void(u32, i32)>(OPXY_STOCK(8c03e6f4))(word(heap), -1);
+    void* block = stock<void*(u32, u32)>(OPXY_STOCK(8c048788))(word(heap + 4), bytes);
+    stock<void(u32, u32, u32, u32)>(OPXY_STOCK(8c03e9c8))(word(heap), 0, 0, 0);
     return block;
 }
 /// @brief Release the current record for on-device block measurements.
@@ -109,7 +122,7 @@ void release(void* block) {
     const u32 at = static_cast<u32>(reinterpret_cast<Address>(block));
     if (at >= dd::kFloor && at < dd::kTop) { sdk_l2_data_return(at); return; }
 #endif
-    stock<void(void*)>(0x8d4d2910)(block);
+    stock<void(void*)>(OPXY_STOCK(8d4d2910))(block);
 }
 }}
 
@@ -148,7 +161,7 @@ static void callback_report(const Run& machine) {
 #ifdef OPXY_L2_DATA
     l2_armed = 0;
 #endif
-    stock<void()>(0x8c0c7908)();
+    stock<void()>(OPXY_STOCK(8c0c7908))();
     if (value.audible && value.count == opxy::benchmark::blocks) {
         volatile u32* record = timing_record(machine.metric);
         record[4] = value.maximum; record[5] = 0;
@@ -159,7 +172,7 @@ static void callback_report(const Run& machine) {
 #ifdef OPXY_L2_DATA
     data_status();
 #endif
-    stock<void(u32)>(0x8c0c796c)(opxy::benchmark::blocks);
+    stock<void(u32)>(OPXY_STOCK(8c0c796c))(opxy::benchmark::blocks);
 }
 #ifdef OPXY_BENCHMARK_MIX
 #include "BenchmarkMix.hpp"
@@ -176,10 +189,15 @@ void sdk_benchmark_run() {
             if (i == 0 && m.defaults) total += m.setting_count + 1;  // and the heaviest positions together
         }
     }
+    for (u32 slot = 0;; ++slot) {
+        const int found = loaded(slot, nullptr, nullptr, nullptr);
+        if (!found) break;
+        total += found == 1;
+    }
 #ifdef OPXY_BENCHMARK_MIX
     total += mix::report_count();  // the mixed workload's, after every machine's
 #endif
-    for (u32 i = 0; i < 9; ++i) run(at<const Test>(0x8409f3b4) + i, i, total);
+    for (u32 i = 0; i < 9; ++i) run(at<const Test>(OPXY_STOCK(8409f3b4)) + i, i, total);
     u32 index = 9;
     for (u32 r = 0; r < sdk_machine_record_count; ++r) {
         const MachineRecord& m = record(r);
@@ -221,6 +239,17 @@ void sdk_benchmark_run() {
             sdk_benchmark_parameters = nullptr;
             sdk_benchmark_engine = nullptr;
         }
+    }
+    // Each loaded synth's standard run: its file has no sweep. The runtime rechecks that
+    // its slot registered and its part is resident; never a foreign or failed one.
+    for (u32 slot = 0;; ++slot) {
+        const char* id = nullptr;
+        u32 engine = 0;
+        const int found = loaded(slot, &id, &engine, nullptr);
+        if (!found) break;
+        if (found != 1) continue;
+        const Test test = {engine, id, 19, 0x40000000};
+        run(&test, index++, total);
     }
 #ifdef OPXY_BENCHMARK_MIX
     mix::run_all();

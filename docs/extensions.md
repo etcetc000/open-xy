@@ -168,7 +168,8 @@ SDK's claims and actions. Each extension's `extension.json` lists those it uses.
 
 - **A claim** is an exclusive control on one key: a `label` the site shows and
   the `key` it governs. One owner per build; two extensions with the same claim
-  cannot be built together, and the site will not offer both. The owner
+  cannot be built together, and the site will not offer both. Of two loaded from
+  files, the first by ID loads and the other stays off. The owner
   recognizes its gesture itself; the shared
   [`DoubleTap`](../sdk/include/opxy/extension/DoubleTap.hpp) helper handles taps, holds,
   repeats and timeouts on any key without delaying stock controls.
@@ -309,8 +310,12 @@ show as Core, others as Community, and folders outside the catalog as Yours.
 The SDK's own extensions (`extensions/`, such as `cpu`, tracked and unchanged in
 the checkout) show as Core without a catalog entry ([builder](builder.md)).
 
+A build with the loader can also take an extension from a file at start
+([machine files](loadable.md#extensions)): `--loadable <id>` beside `--extension <folder>`, or a package of
+`sdk.py catalog package`. The same source serves both.
+
 A build's collection lists its extensions after its machines; that order is the
-callback order. Native builds include the whole collection. The site's Extensions step follows
+callback order, and those loaded from files come after it. Native builds include the whole collection. The site's Extensions step follows
 Machines, starts with none selected, saves choices with the layout and omits
 unselected extensions entirely. The SDK's extension hooks form the profile's
 `extensions` service: a build with no extension selected and no track-control
@@ -352,6 +357,7 @@ value (one without a value chooses the default); a capability without a setting,
 | `hot_code` | | Copies the stock code regions of the collection's plan into L1 code memory and links each machine's audio code first ([CPU capabilities](cpu-capabilities.md#hot_code)). Experimental, never measured on a device; a build capability: `sdk.py build` and the builder (with the SDK's shipped plan for `cpu`, otherwise the collection's plan or the shipped one; a build that cannot apply it stops), never `settings apply`. |
 | `fast_memory` | | Stock's mix buses and engine state in L1 data memory instead of cached DDR ([CPU capabilities](cpu-capabilities.md#fast_memory)). Experimental; a build capability: chosen by `sdk.py build` or the builder, never by `settings apply`. |
 | `aux_brain` | | The Brain also transposes and snaps the notes of the MIDI and CV aux tracks, as it does an instrument track's: sequenced steps, keys and MIDI in, at each note's start ([Aux Brain](#aux-brain)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
+| `dev_tools` | | A computer reads the screen and state, presses keys and selects patterns over USB MIDI ([developer tools](dev-tools.md)). A build capability for developers: `sdk.py build` or a personal kit, never a published one or `settings apply`. |
 | `fast_helpers` | | The faster fill, copy and divide routines every native machine calls ([CPU capabilities](cpu-capabilities.md#fast_helpers)): on, the build links hand-written versions in place of the plain ones. Experimental; a build capability with no image site: chosen by `sdk.py build` or the builder, never by `settings apply`, and `settings show` cannot read it. |
 
 `python sdk.py settings show --image os.ldr` lists the capabilities an OS image
@@ -410,8 +416,10 @@ A settings extension turns it on:
  "claims": [], "actions": [], "capabilities": ["aux_brain"]}
 ```
 
+It also loads [from a file](loadable.md#extensions), as `long_samples` does.
+
 Off, its three sites keep stock's bytes and its units (`aux_brain`, `aux_brain_hooks`)
-are not linked. The sites, and why each is where it is, are in
+are linked only in a build with the startup loader. The sites, and why each is where it is, are in
 [the firmware contract](abi-1.2.1.md#aux-brain). OS 1.2.1 only.
 
 ## Master processor
@@ -504,6 +512,20 @@ and on with encoder 1's press. On send, as on FX I and II, the keyboard and the 
 instrument track; that is the SDK's, not the extension's. The sites, and how the
 SDK shares Aux 5's controller with aux machines and live input, are in
 [the firmware contract](abi-1.2.1.md#third-send). OS 1.2.1 only.
+
+### Optional live input performance setting
+
+The last member of `live_input::Controls` can point to a
+`live_input::Performance` with a zero-based row, a choice index in that
+row and a bounded GUI callback. When selected, the callback receives all
+choice indices and the Brain code (0 unavailable, 1–12 major, 13–24 minor,
+starting at C). Use the existing input activity hook for live notes.
+
+Encode the complete audio state in the low 20 bits of the return value.
+On the audio side, `Parameters.performance` carries those bits and
+`choices[row]` identifies the selected choice. The remaining rows and
+`brain` are zero. Other choices use the ordinary encoding. Omit the
+pointer to retain the default behavior.
 
 ## Drumline page
 

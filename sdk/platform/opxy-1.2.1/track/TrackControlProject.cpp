@@ -14,9 +14,13 @@
 // from 8d572f70) or clears it at random (8d588988, from 8d572ff8). Both do nothing
 // while a project is loading (the word at 840a0528); otherwise machines then get
 // nothing back, as after loading a project without their data.
+//
+// What a project holds for a machine that can't take it (off, refused, or not in this
+// firmware) is held here as the companion has it, and every save of that project writes it.
 #include "ProjectFiles.hpp"
 #include "ProjectCompanion.hpp"
 #include "TrackControl.hpp"
+#include "../runtime/CodeCache.hpp"
 
 extern "C" opxy::u32 sdk_control_kept_write(void* file) __asm__("sdk_control_kept_write");
 extern "C" void sdk_control_kept_load(const char* path) __asm__("sdk_control_kept_load");
@@ -36,7 +40,7 @@ using opxy::u32;
 using opxy::platform::stock;
 
 /// Stock address for project loading in this firmware profile.
-const u32 kProjectLoading = 0x840a0528;
+OPXY_STOCK_AT(kProjectLoading, 840a0528);
 
 /// The whole companion, as large as the companion's own reader takes (kCompanionLimit).
 const u32 kReadBytes = 64 * 1024;
@@ -46,6 +50,83 @@ char project_text[kReadBytes + 1];
 unsigned char kept[opxy::control::saved_capacity];
 /// Encoding alphabet for companion payloads.
 const char kBase64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+/// @brief Whether two IDs are the same.
+/// @param a,b Character range supplied by the caller.
+/// @return Whether every character is.
+bool same(const char* a, const char* b) {
+    while (*a && *a == *b) ++a, ++b;
+    return *a == *b;
+}
+/// @brief One to three bytes as base64.
+/// @param data Storage valid for the current call.
+/// @param n Bytes left, at least one.
+/// @param to Its four characters; may start at data or before it.
+void encode(const unsigned char* data, u32 n, char* to) {
+    const u32 v = data[0] << 16 | (n > 1 ? data[1] << 8 : 0) | (n > 2 ? data[2] : 0);
+    to[0] = kBase64[v >> 18];
+    to[1] = kBase64[v >> 12 & 63];
+    to[2] = n > 1 ? kBase64[v >> 6 & 63] : '=';
+    to[3] = n > 2 ? kBase64[v & 63] : '=';
+}
+
+/// Characters of a machine ID, at most (docs/projects.md).
+const u32 kIdBytes = 15;
+/// What the project holds for one machine that isn't running: a heap block of its own, its text after it.
+struct Held {
+    /// The next one, or null.
+    Held* next;
+    /// The machine's ID.
+    char id[kIdBytes + 1];
+    /// Characters of its value in the companion, quotes included. They need not decode.
+    u32 length;
+    /// @brief The value.
+    /// @return Its first character.
+    char* text() { return reinterpret_cast<char*>(this + 1); }
+};
+// Loads and saves run on the worker, and only they free a block or walk the list. A machine
+// that stops does so on the GUI's main task, which only puts its block in front.
+/// The project's held values. Of two for one machine, the first counts.
+Held* held_values;
+/// Stock's application heap: its mutex, then its pool, taken from as SampleCacheStock.cpp does, so a full heap
+///     answers null instead of reaching stock's fatal error reporter.
+const u32 kHeap = 0x08036aa4;
+/// @brief A block for one machine's value, not in the list yet.
+/// @param id The machine's ID, at most kIdBytes characters.
+/// @param id_length Its length.
+/// @param length The value's characters.
+/// @return The block, or null when the heap has no room.
+Held* new_held(const char* id, u32 id_length, u32 length) {
+    if (!opxy::platform::word(kHeap)) return nullptr;
+    stock<void(u32, opxy::i32)>(OPXY_STOCK(8c03e6f4))(opxy::platform::word(kHeap), -1);
+    void* const block = stock<void*(u32, u32)>(OPXY_STOCK(8c048788))(opxy::platform::word(kHeap + 4), sizeof(Held) + length);
+    stock<void(u32, u32, u32, u32)>(OPXY_STOCK(8c03e9c8))(opxy::platform::word(kHeap), 0, 0, 0);
+    Held* const h = static_cast<Held*>(block);
+    if (!h) return nullptr;
+    for (u32 i = 0; i <= kIdBytes; ++i) h->id[i] = i < id_length ? id[i] : 0;
+    h->length = length;
+    return h;
+}
+/// @brief Put a finished block in the list.
+/// @param h The block.
+void hold(Held* h) {
+    const opxy::platform::InterruptsMasked masked;
+    h->next = held_values;
+    held_values = h;
+}
+/// @brief Another project follows: free what this one held.
+void forget_held() {
+    Held* h;
+    {
+        const opxy::platform::InterruptsMasked masked;
+        h = held_values;
+        held_values = nullptr;
+    }
+    while (h) {
+        Held* const next = h->next;
+        stock<void(void*)>(OPXY_STOCK(8d4d2910))(h);
+        h = next;
+    }
+}
 
 /// Writes through a small buffer straight to the open companion.
 class Stream {
@@ -73,11 +154,9 @@ public:
     /// @param bytes Extent in bytes.
     void base64(const unsigned char* data, u32 bytes) {
         for (u32 i = 0; i < bytes; i += 3) {
-            const u32 n = bytes - i, v = data[i] << 16 | (n > 1 ? data[i + 1] << 8 : 0) | (n > 2 ? data[i + 2] : 0);
-            byte(kBase64[v >> 18]);
-            byte(kBase64[v >> 12 & 63]);
-            byte(n > 1 ? kBase64[v >> 6 & 63] : '=');
-            byte(n > 2 ? kBase64[v & 63] : '=');
+            char four[4];
+            encode(data + i, bytes - i, four);
+            for (char c : four) byte(c);
         }
     }
 private:
@@ -172,30 +251,50 @@ struct Reader {
             if (project_text[i] != *key) return false;
         return !*key && i == to - 1;
     }
+    /// One member of an object: the spans of its key, quotes included, and of its value.
+    struct Member {
+        /// @var key
+        /// Where the key's opening quote is.
+        /// @var key_end
+        /// The position after its closing quote.
+        /// @var at
+        /// Where the value starts.
+        u32 key, key_end, at, to; /**< Positions in the text. */
+    };
+    /// @brief The member at i, which moves to the next one, or to object_end after the last.
+    /// @param i Position of a key.
+    /// @param object_end First byte beyond the object.
+    /// @param m The member's spans.
+    /// @return False when there is none, or it is malformed.
+    bool next(u32& i, u32 object_end, Member& m) const {
+        if (i >= object_end || project_text[i] != '"') return false;
+        m.key = i;
+        m.key_end = end(i);
+        const u32 colon = m.key_end ? space(m.key_end) : object_end;
+        if (colon >= object_end || project_text[colon] != ':') return false;
+        m.at = space(colon + 1);
+        m.to = end(m.at);
+        if (!m.to || m.to > object_end) return false;
+        const u32 comma = space(m.to);
+        i = comma < object_end && project_text[comma] == ',' ? space(comma + 1) : object_end;
+        return true;
+    }
     /// @brief The member key of the object [object, object_end): its value's span.
     /// @param object Borrowed object supplied by the current stock callback.
     /// @param object_end First byte beyond the supplied object.
     /// @param key Key associated with the event.
     /// @param at Current position within the bounded range.
     /// @param to Target position for the transfer.
-    /// @return False if `colon >= object_end || project_text[colon] != ':'` or a subsequent check fails.
+    /// @return False when the object has no such member before a malformed one.
     bool member(u32 object, u32 object_end, const char* key, u32& at, u32& to) const {
         if (object >= object_end || project_text[object] != '{') return false;
-        for (u32 i = space(object + 1); i < object_end && project_text[i] == '"';) {
-            const u32 key_end = end(i);
-            const u32 colon = key_end ? space(key_end) : object_end;
-            if (colon >= object_end || project_text[colon] != ':') return false;
-            const u32 value = space(colon + 1), value_end = end(value);
-            if (!value_end || value_end > object_end) return false;
-            if (is(i, key_end, key)) {
-                at = value;
-                to = value_end;
+        Member m;
+        for (u32 i = space(object + 1); next(i, object_end, m);)
+            if (is(m.key, m.key_end, key)) {
+                at = m.at;
+                to = m.to;
                 return true;
             }
-            const u32 next = space(value_end);
-            if (next >= object_end || project_text[next] != ',') return false;
-            i = space(next + 1);
-        }
         return false;
     }
     /// @brief Assignment in the current firmware layout.
@@ -258,24 +357,23 @@ struct Reader {
 
 /// @brief The companion's "open-xy.control" object, when the companion matches the project's bytes.
 /// @param r Read-only reader borrowed for this call.
-/// @param bytes Extent in bytes.
-/// @param crc Running checksum of the serialized payload.
+/// @param path The project, read only when its companion has the object.
 /// @param at Current position within the bounded range.
 /// @param to Target position for the transfer.
 /// @return Whether the kept section check succeeded.
-bool kept_section(const Reader& r, u32 bytes, u32 crc, u32& at, u32& to) {
+bool kept_section(const Reader& r, const char* path, u32& at, u32& to) {
     const u32 root = r.space(0), root_end = r.end(root);
-    u32 a, b, c, d, v;
+    u32 a, b, c, d, v, bytes, crc, found_bytes, found_crc;
     if (!root_end || !r.member(root, root_end, "format", a, b) || !r.is(a, b, "open-xy-project")) return false;
     if (!r.member(root, root_end, "version", a, b) || !r.number(a, b, v) || v != 1) return false;
     if (!r.member(root, root_end, "project", a, b)) return false;
-    if (!r.member(a, b, "bytes", c, d) || !r.number(c, d, v) || v != bytes) return false;
-    if (!r.member(a, b, "crc32", c, d) || !r.hex(c, d, v) || v != crc) return false;
+    if (!r.member(a, b, "bytes", c, d) || !r.number(c, d, bytes)) return false;
+    if (!r.member(a, b, "crc32", c, d) || !r.hex(c, d, crc)) return false;
     if (!r.member(root, root_end, "sections", a, b) || !r.member(a, b, "open-xy.control", c, d)) return false;
     if (!r.member(c, d, "version", a, b) || !r.number(a, b, v) || v != 1) return false;
     at = c;
     to = d;
-    return true;
+    return kept_files::measure(path, found_bytes, found_crc) && found_bytes == bytes && found_crc == crc;
 }
 
 /// Track and pattern indices in decimal: the keys of the "aux" object and of each track's object in it.
@@ -293,23 +391,98 @@ bool before(const char* a, const char* b) {
 /// Indices 0..15 as their keys sort, as strings.
 const u32 kKeyOrder[] = {0, 1, 10, 11, 12, 13, 14, 15, 2, 3, 4, 5, 6, 7, 8, 9};
 
+/// @brief Whether a machine keeps its own data now, so a save asks it.
+/// @param m Its row.
+/// @return False while it is off or refused, and for one that keeps nothing.
+bool keeps(const opxy::platform::ControlMachine& m) { return m.name && m.save && m.ready() == 1; }
+/// @brief Whether the machine with an ID keeps its own data now.
+/// @param id The ID's characters.
+/// @param length How many.
+/// @return False as well for one this firmware lacks.
+bool running(const char* id, u32 length) {
+    for (u32 i = 0; i < sdk_control_machine_count; ++i) {
+        const opxy::platform::ControlMachine& m = sdk_control_machines[i];
+        u32 n = 0;
+        while (m.name && n < length && m.name[n] == id[n]) ++n;
+        if (n == length && m.name && !m.name[n]) return keeps(m);
+    }
+    return false;
+}
+/// @brief Hold one of the companion's values as it is. Damaged base64 is held too, but nothing that could spoil the
+///     next companion: another ID, another type, or a string with an escape or a control character.
+/// @param m The value's member.
+void hold_value(const Reader::Member& m) {
+    const u32 id_length = m.key_end - m.key - 2, length = m.to - m.at;
+    if (!id_length || id_length > kIdBytes || project_text[m.at] != '"') return;
+    for (u32 i = m.key + 1; i < m.key_end - 1; ++i) {
+        const char c = project_text[i];
+        if (!((c >= 'a' && c <= 'z') || (i > m.key + 1 && ((c >= '0' && c <= '9') || c == '_')))) return;
+    }
+    for (u32 i = m.at; i < m.to; ++i)
+        if (project_text[i] < ' ' || project_text[i] > '~' || project_text[i] == '\\') return;
+    Held* const h = new_held(project_text + m.key + 1, id_length, length);
+    if (!h) return;
+    for (u32 i = 0; i < length; ++i) h->text()[i] = project_text[m.at + i];
+    hold(h);
+}
+/// @brief A running machine is about to stop: hold what it keeps now.
+/// @param m Its row, whose save still works.
+void hold_running(const opxy::platform::ControlMachine& m) {
+    if (!keeps(m)) return;
+    const u32 room = 4 * ((m.saved_bytes + 2) / 3) + 2 + 3;
+    Held* const h = new_held(m.name, length_of(m.name), room);
+    if (!h) return;
+    // Saved at the end of its text's room, on a word as a save may write words, then encoded from the front: the text
+    // never catches up with the bytes.
+    char* const text = h->text();
+    unsigned char* data = reinterpret_cast<unsigned char*>(text) + room - m.saved_bytes;
+    data -= reinterpret_cast<opxy::platform::Address>(data) & 3;
+    const u32 count = m.save(data);
+    text[0] = '"';
+    for (u32 i = 0; i < count && count <= m.saved_bytes; i += 3) encode(data + i, count - i, text + 1 + i / 3 * 4);
+    h->length = count <= m.saved_bytes ? 4 * ((count + 2) / 3) + 2 : 2;
+    text[h->length - 1] = '"';
+    hold(h);
+}
+
+/// @brief A machine is there again: it gets what the project held for it, or nothing. On the worker, as loads and saves.
+/// @param m Its row, not ready yet, whose reset and load work.
+void give_held(const opxy::platform::ControlMachine& m) {
+    if (!m.load) return;
+    Held* h;
+    {
+        const opxy::platform::InterruptsMasked masked;  // the GUI's main task may put another in front
+        Held** at = &held_values;
+        while (*at && !same((*at)->id, m.name)) at = &(*at)->next;
+        h = *at;
+        if (h) *at = h->next;
+    }
+    u32 count = 0;
+    if (h) {
+        for (u32 i = 0; i < h->length && i < kReadBytes; ++i) project_text[i] = h->text()[i];
+        count = Reader{h->length < kReadBytes ? h->length : 0}.base64(0, h->length, m.saved_bytes);
+        stock<void(void*)>(OPXY_STOCK(8d4d2910))(h);
+    }
+    opxy::platform::control_loaded(m);
+    m.load(kept, count);
+}
+
 /// @brief Load kept during saved controller words in the companion.
 /// @param path Storage path valid for this operation.
 void load_kept(const char* path) {
     sdk_control_forget();
-    bool keeping = false;
-    for (u32 i = 0; i < sdk_control_machine_count; ++i)
-        keeping = keeping || sdk_control_machines[i].load || sdk_control_machines[i].aux;
-    if (!keeping) return;  // nothing to give back: no project I/O
-    u32 bytes, crc, length = 0, at = 0, to = 0;
+    forget_held();
+    sdk_control_stopping = hold_running;
+    sdk_control_starting = give_held;
+    u32 length = 0, at = 0, to = 0;
     bool found = false;
-    if (kept_files::companion_path(path) && kept_files::measure(path, bytes, crc)) {
+    if (kept_files::companion_path(path)) {
         if (kept_files::File* file = kept_files::file_open(kept_files::companion, "rb")) {
             length = kept_files::file_read(project_text, 1, kReadBytes + 1, file);
             kept_files::file_close(file);
         }
         const Reader r = {length <= kReadBytes ? length : 0};
-        found = r.length && kept_section(r, bytes, crc, at, to);
+        found = r.length && kept_section(r, path, at, to);
     }
     const Reader r = {found ? length : 0};
     u32 machines_at, machines_to, aux_at, aux_to;
@@ -322,6 +495,10 @@ void load_kept(const char* path) {
         opxy::platform::control_loaded(m);
         m.load(kept, count);
     }
+    Reader::Member m;
+    if (machines && project_text[machines_at] == '{')
+        for (u32 i = r.space(machines_at + 1); r.next(i, machines_to, m);)
+            if (!running(project_text + m.key + 1, m.key_end - m.key - 2)) hold_value(m);
     // By aux track, each pattern a machine held: base64 of the role's eight
     // controls. Which machine holds a pattern is in the project itself.
     if (sdk_aux.forget) sdk_aux.forget();
@@ -345,6 +522,9 @@ void load_kept(const char* path) {
 ///     stock role.
 void forget_kept() {
     sdk_control_forget();
+    forget_held();
+    sdk_control_stopping = hold_running;
+    sdk_control_starting = give_held;
     for (u32 i = 0; i < sdk_control_machine_count; ++i) {
         const opxy::platform::ControlMachine& m = sdk_control_machines[i];
         if (!m.load || m.ready() != 1) continue;
@@ -387,29 +567,37 @@ extern "C" u32 sdk_control_kept_write(void* file) {
         }
     }
     if (held) out.put("\n        }\n      },\n");
-    // Machines by ID, as the canonical form sorts keys.
-    const char* last = nullptr;
-    for (u32 n = 0; n < sdk_control_machine_count; ++n) {
-        const opxy::platform::ControlMachine* next = nullptr;
+    // Machines by ID, as the canonical form sorts keys: what each running one keeps, and what
+    // the project holds for the others.
+    for (const char* last = nullptr;;) {
+        const char* id = nullptr;
+        const opxy::platform::ControlMachine* m = nullptr;
         for (u32 i = 0; i < sdk_control_machine_count; ++i) {
             const opxy::platform::ControlMachine& c = sdk_control_machines[i];
-            if (c.name && (!last || before(last, c.name)) && (!next || before(c.name, next->name))) next = &c;
+            if (keeps(c) && (!last || before(last, c.name)) && (!id || before(c.name, id))) m = &c, id = c.name;
         }
-        if (!next) break;
-        last = next->name;
-        const opxy::platform::ControlMachine& m = *next;
-        if (!m.save || m.ready() != 1) continue;
-        const u32 count = m.save(kept);
-        if (!count || count > m.saved_bytes) continue;
+        Held* h = nullptr;
+        for (Held* c = held_values; c; c = c->next)
+            if ((!last || before(last, c->id)) && (!id || before(c->id, id))) h = c, id = c->id;
+        if (!id) break;
+        last = id;
+        const u32 count = h ? 0 : m->save(kept);
+        if (!h && (!count || count > m->saved_bytes)) continue;
+        const u32 length = h ? h->length : 4 * ((count + 2) / 3) + 2;
         // One that would take the companion past what its readers take is not kept,
         // so the rest of the companion still loads.
-        if (out.written() + length_of(m.name) + 4 * ((count + 2) / 3) + 64 > section_budget()) continue;
+        if (out.written() + length_of(id) + length + 62 > section_budget()) continue;
         out.put(listed++ ? ",\n        \"" : held ? "      \"machines\": {\n        \""
                                                  : "    \"open-xy.control\": {\n      \"machines\": {\n        \"");
-        out.put(m.name);
-        out.put("\": \"");
-        out.base64(kept, count);
-        out.byte('"');
+        out.put(id);
+        out.put("\": ");
+        if (h) {
+            for (u32 i = 0; i < length; ++i) out.byte(h->text()[i]);
+        } else {
+            out.byte('"');
+            out.base64(kept, count);
+            out.byte('"');
+        }
     }
     if (listed) out.put("\n      },\n");
     if (held || listed) out.put("      \"version\": 1\n    },\n");
@@ -428,7 +616,7 @@ void sdk_control_kept_load(const char* path) { load_kept(path); }
 /// @return Stock clear result, preserved across extension cleanup.
 u32 sdk_project_clear(u32 a, u32 b, u32 c) {
     const bool cleared = !opxy::platform::word(kProjectLoading);
-    const u32 result = stock<u32(u32, u32, u32)>(0x8d588114)(a, b, c);
+    const u32 result = stock<u32(u32, u32, u32)>(OPXY_STOCK(8d588114))(a, b, c);
     if (cleared) forget_kept();
     return result;
 }
@@ -440,7 +628,7 @@ u32 sdk_project_clear(u32 a, u32 b, u32 c) {
 /// @return Stock clear result, preserved across extension cleanup.
 u32 sdk_project_clear_random(u32 a, u32 b, u32 c) {
     const bool cleared = !opxy::platform::word(kProjectLoading);
-    const u32 result = stock<u32(u32, u32, u32)>(0x8d588988)(a, b, c);
+    const u32 result = stock<u32(u32, u32, u32)>(OPXY_STOCK(8d588988))(a, b, c);
     if (cleared) forget_kept();
     return result;
 }

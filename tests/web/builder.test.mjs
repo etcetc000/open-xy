@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {createServer, build} from 'vite';
-import {mkdir, mkdtemp, readFile, rm, symlink, writeFile} from 'node:fs/promises';
+import {mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {outsideCheckout} from '../../vite.config.mjs';
@@ -11,6 +11,7 @@ import {outsideCheckout} from '../../vite.config.mjs';
 // CI never consumes a developer's local collection or private inputs.
 process.env.OPEN_XY_KIT = '';
 process.env.OPEN_XY_OUT_DIR = '';
+process.env.OPEN_XY_SHOWCASE = '';
 const configFile = fileURLToPath(new URL('../../vite.config.mjs', import.meta.url));
 async function builtCollection(directory) {
   const bytes = await readFile(join(directory,'kit.json.gz'));
@@ -26,8 +27,19 @@ test('dev server serves browser sources and rejects private paths and writes', a
     assert.equal(page.status,200);
     const html = await page.text();
     assert.match(html,/@vite\/client/);
-    assert.match(html,/src="\/entry.mjs"/);
-    for (const path of ['/entry.mjs','/style.css','/app.mjs','/graphics-configuration.mjs','/machine-snapshots.mjs','/graphics-dialog.mjs','/browser.mjs','/wizard.mjs','/ferret.mjs','/mtp.mjs','/visuals.mjs','/audition.mjs','/site-bundle.mjs','/hot_code.mjs']) {
+    assert.match(html,/src="\/landing.mjs"/);
+    // The landing remains styled if its preview module graph cannot load.
+    assert.match(html,/<link rel="stylesheet" href="\/landing.css">/);
+    assert.match(html,/href="\.\/install.html"/);
+    assert.match(html,/href="\.\/machines.html"/);
+    const catalog = await (await fetch(url+'/machines.html')).text();
+    assert.match(catalog,/src="\/machines.mjs"/);
+    assert.match(catalog,/all community machines/);
+    const installer = await (await fetch(url+'/install.html')).text();
+    assert.match(installer,/src="\/entry.mjs"/);
+    assert.match(installer,/id="risk-gate"/);
+    assert.deepEqual(await (await fetch(url+'/showcase.json')).json(),{machines:[]});
+    for (const path of ['/landing.mjs','/landing.css','/showcase.mjs','/machine-player.mjs','/device.mjs','/machines.mjs','/cards.mjs','/pagination.mjs','/preview-dialog.mjs','/entry.mjs','/style.css','/app.mjs','/graphics-configuration.mjs','/machine-snapshots.mjs','/graphics-dialog.mjs','/browser.mjs','/wizard.mjs','/ferret.mjs','/mtp.mjs','/visuals.mjs','/audition.mjs','/site-bundle.mjs','/hot_code.mjs']) {
       const response = await fetch(url+path); assert.equal(response.status,200,path);
     }
     // Vite's client and the shared renderers load through /@fs/ on every platform.
@@ -35,7 +47,9 @@ test('dev server serves browser sources and rejects private paths and writes', a
     const shared = [...['display.mjs','controls.mjs','graphics.mjs'].map(name =>
       fileURLToPath(new URL('../../sdk/browser/' + name, import.meta.url))),
       // core.mjs imports the init preset template it shares with the tooling.
-      fileURLToPath(new URL('../../tooling/default_preset.json', import.meta.url))];
+      fileURLToPath(new URL('../../tooling/default_preset.json', import.meta.url)),
+      // The machine player shares the workbench's knobs.
+      fileURLToPath(new URL('../../harness/knobs.mjs', import.meta.url))];
     const fsPath = file => '/@fs/' + file.replaceAll('\\', '/').replace(/^\//, '');
     for (const file of [clientEnv, ...shared]) {
       assert.equal((await fetch(url + fsPath(file))).status, 200, fsPath(file));
@@ -59,6 +73,11 @@ test('public UI build works without a collection; release build requires one', a
     const html = await readFile(join(directory,'index.html'),'utf8');
     assert.doesNotMatch(html,/@vite\/client|ws:\/\//);
     assert.match(html,/assets\//);
+    assert.match(html,/custom firmware/);
+    assert.match(await readFile(join(directory,'machines.html'),'utf8'),/all community machines/);
+    const installer = await readFile(join(directory,'install.html'),'utf8');
+    assert.match(installer,/id="risk-gate"/);
+    assert.deepEqual(JSON.parse(await readFile(join(directory,'showcase.json'),'utf8')),{machines:[]});
     const headers = await readFile(join(directory,'_headers'),'utf8');
     assert.match(headers,/Permissions-Policy: midi=\(self\), usb=\(self\)/);
     const allow = '  Access-Control-Allow-Origin: https://xy-forever.trappar.com';
@@ -78,7 +97,7 @@ test('collection builds require fresh external output, including config override
   const collection = {format:'opxy-browser-kit/1',version:'0.0.2',profile:JSON.parse(profileSource),
     profileSource:profileSource.toString('base64'),objects:[],stockCatalog:'',screenTemplate,
     fixed:{fixture:{engine:34,page:82}}, linked:['fixture'],
-    machines:[{id:'fixture',kind:'synth',identity:{engine:34,page:82},origin:'personal',
+    machines:[{id:'fixture',name:'Fixture',kind:'synth',artwork:'<g/>',identity:{engine:34,page:82},origin:'personal',
       description:'catalog text '.repeat(2300000)}]};
   assert.ok(JSON.stringify(collection).length > 25 * 1024 * 1024, 'exercise an oversized collection');
   const source = join(directory,'kit.json');
@@ -103,6 +122,12 @@ test('collection builds require fresh external output, including config override
       assert.deepEqual(await readFile(join(external,'sdk/0.0.2',file)),await readFile(new URL('../../' + file,import.meta.url)),file);
     }
     await assert.rejects(readFile(join(external,'kit.json')),/ENOENT/);
+    const showcase = JSON.parse(await readFile(join(external,'showcase.json'),'utf8'));
+    assert.equal(showcase.machines[0].id,'fixture');
+    assert.equal(showcase.machines[0].artwork,true);
+    const screen = JSON.parse(await readFile(join(external,'showcase/fixture.json'),'utf8'));
+    assert.equal(screen.artwork,'<g/>');
+    assert.equal(screen.identity,undefined);
     await assert.rejects(build({configFile,mode:'release',logLevel:'silent'}),/fresh, empty output/);
     assert.deepEqual(await builtCollection(external),collection);
     // Development remains possible without configuring a build destination.
@@ -112,6 +137,9 @@ test('collection builds require fresh external output, including config override
       await server.listen();
       const response = await fetch(`http://127.0.0.1:${server.httpServer.address().port}/kit.json`);
       assert.deepEqual(await response.json(),collection);
+      const base = `http://127.0.0.1:${server.httpServer.address().port}`;
+      assert.deepEqual(await (await fetch(base+'/showcase/fixture.json')).json(),screen);
+      assert.equal((await fetch(base+'/showcase/unknown.json')).status,404);
     } finally { await server.close(); }
     const deployOutput = join(directory,'deploy-site');
     const deploy = spawnSync(process.execPath,
@@ -132,7 +160,8 @@ test('collection builds require fresh external output, including config override
 });
 
 test('storage boundary recognizes other checkouts, worktrees and junctions', async () => {
-  const directory = await mkdtemp(join(tmpdir(),'open-xy-boundary-'));
+  // outsideCheckout returns physical paths, and macOS's temporary folder is behind a symlink.
+  const directory = await realpath(await mkdtemp(join(tmpdir(),'open-xy-boundary-')));
   try {
     for (const kind of ['checkout','worktree']) {
       const checkout = join(directory,kind);

@@ -89,4 +89,29 @@ inline i32 choice(u32 c, u32 bucket) { return static_cast<i32>(c * bucket + buck
 inline i32 q31(u32 f, u8 choices) {
     return choices >= 2 ? choice(bounded(f, choices), 0x7fffffffu / choices) : choices == kAbsent ? 0 : amount(bounded(f, choices));
 }
+// A word without the mark that isn't 0 is a step-lock handle stock's lock pass has just
+// written there, which the SDK replaces with the step's row before the note starts
+// (SynthControls.cpp sdk_synth_shift_play): the voice keeps playing the last row it read
+// (kept) until then. A built-in synth's adapter passes its constant tables (voice.cpp.in),
+// the startup loader its slot's, from the file's descriptor (LoadedVoices.hpp).
+/// @brief The row's eight words as render receives them, from the track record's words 36 and 37.
+/// @param record Track record stock renders the voice with.
+/// @param out Eight Q31 words, one per entry.
+/// @param kept The voice's two row words last played.
+/// @param defaults Each entry's default field.
+/// @param tops Each entry's highest field, 0 when absent.
+/// @param buckets Each choice's bucket (0x7fffffff / choices), 0 for an amount.
+inline void play(const i32* record, i32* out, i32* kept, const u8* defaults, const u8* tops, const u32* buckets) {
+    i32 words[2];
+    for (u32 w = 0; w < 2; ++w) {
+        words[w] = record[kFirstWord + w];
+        if (words[w] & kMark) kept[w] = words[w];
+        else if (words[w]) words[w] = kept[w];
+    }
+    for (u32 i = 0; i < kEntries; ++i) {
+        u32 f = field(words[i / kPerWord], i, defaults);
+        if (f > tops[i]) f = tops[i];
+        out[i] = buckets[i] ? choice(f, buckets[i]) : tops[i] ? amount(f) : 0;
+    }
+}
 }}}

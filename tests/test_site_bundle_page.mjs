@@ -78,10 +78,10 @@ const memoryStore = (map = new Map()) => ({map, get: async digests => new Map(di
   put: async content => { for (const [d, v] of content) map.set(d, v); return true; }, remove: async digests => { for (const d of digests) map.delete(d); },
   retain: async keep => { const keeping = keep(); for (const d of [...map.keys()]) if (!keeping.has(d)) map.delete(d); }});
 
-// `memory` stands in for the core's memory functions and link (the memory bar's tests): {profile, core}.
+// `memory` stands in for the core's memory functions and link (the memory limit's tests): {profile, core}.
 async function bundlePage(t, {bundles = [], stored = {}, session = {}, gates = {}, fits = () => true, probeTitle, others = [], store,
   memory} = {}) {
-  const html = readFileSync(new URL('../builder/index.html', import.meta.url), 'utf8');
+  const html = readFileSync(new URL('../builder/install.html', import.meta.url), 'utf8');
   const elements = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [id, new Element()]));
   const $ = id => { assert.ok(elements.has(id), id); return elements.get(id); };
   const steps = [1, 2, 3, 4].map(step => Object.assign(new Element(), {dataset: {step: String(step)}}));
@@ -243,7 +243,7 @@ test('locked cards show in the side panel but cannot be selected; Select all tak
   search('');
   assert.deepEqual(['wisp', 'glint'].map(id => page.ofClass(page.card(id), 'card-check')[0].checked), [true, true]);
   assert.equal(page.$('selection-count').textContent, '2 selected');
-  // Said beside the memory bar, not again at the top of the page; announced once, as the selection stops fitting.
+  // Said beside Choose extensions, not again at the top of the page; announced once, as the selection stops fitting.
   assert.match(page.$('selection-warning').textContent, /need more memory/);
   assert.equal(page.$('status').textContent, '');
   const announced = page.$('selection-announcement').textContent;
@@ -290,14 +290,9 @@ test('on a narrow screen a card opens the panel as a dialog, and closing it retu
   }
 });
 
-test('the page names a machine to people by its title: its Favorite button and the memory map', async t => {
+test('the page names a machine to people by its title: its Favorite button', async t => {
   const page = await bundlePage(t, {probeTitle: 'Probe Pad'});
   assert.equal(page.ofClass(page.card('probe'), 'card-favorite')[0]['aria-label'], 'Favorite Probe Pad');
-  page.steps[1].onclick();
-  const check = page.ofClass(page.card('probe'), 'card-check')[0];
-  check.checked = true; check.onchange();
-  assert.match(page.$('memory-map')['aria-label'], /^Probe Pad: /);
-  assert.ok(page.$('memory-legend').children.some(legend => legend.textContent.startsWith('Probe Pad ')));
 });
 
 test("a bundle's machines carry its tag: the site's for it, else its listing's, else its title", async t => {
@@ -870,8 +865,7 @@ test('parts another tab keeps while this visit is pruning stay: the lists are re
   assert.deepEqual([...store.map.keys()], ['b'.repeat(64)]);
 });
 
-// The memory bar's link, in KiB: each selected machine's own share, then shared code, against the profile's module
-// memory; a selection that does not fit fails with its sizes, as core.linkKit's capacity error carries them.
+// A link in KiB: each selected machine's own share, then shared code, against the profile's module memory; a selection that does not fit fails with its sizes, as core.linkKit's capacity error carries them.
 const KIB = 1024;
 function memoryLink(own, shared) {
   const profile = {reserved_bytes: 2112 * KIB, table_bytes: 64 * KIB, experimental_memory: {}};
@@ -880,9 +874,9 @@ function memoryLink(own, shared) {
     memoryKit: (kit, expanded) => expanded ? {...kit, profile: {...kit.profile, reserved_bytes: 4096 * KIB}} : kit,
     linkKit: (memory, selection) => {
       const segments = [...selection.map(id => ({owner: id, size: own[id] * KIB})), {owner: null, size: shared.kib * KIB}];
-      const allocated = segments.reduce((n, s) => n + s.size, 0), limit = memory.profile.reserved_bytes - memory.profile.table_bytes - (shared.reserved ?? 0) * KIB;
+      const allocated = segments.reduce((n, s) => n + s.size, 0), limit = memory.profile.reserved_bytes - memory.profile.table_bytes;
       if (allocated > limit) throw Object.assign(new Error(`These machines need more than the ${limit / KIB} KiB available`),
-        {capacity: true, segments, sizes: {allocated, limit, over: allocated - limit}});
+        {capacity: true, sizes: {allocated, limit, over: allocated - limit}});
       return {segments, numbers: {}, sizes: {allocated, limit, available: limit - allocated, initialized: allocated, bss: 0}};
     }}};
 }
@@ -897,65 +891,28 @@ async function memoryPage(t, own, shared) {
   // Standard memory, as a saved selection keeps it; the larger one is offered.
   page.$('expanded-memory').checked = false; page.$('expanded-memory').onchange();
   const choose = (id, on = true) => { const check = page.ofClass(page.card(id), 'card-check')[0]; check.checked = on; check.onchange(); };
-  const map = () => page.$('memory-map').children.map(c => [c.className, c.style.width, c.style.left ?? null, c.title]);
-  return {...page, choose, map};
+  return {...page, choose};
 }
 
-test('a selection that fits draws the memory bar as before: each machine, Shared, Available and System', async t => {
-  const page = await memoryPage(t, {probe: 900, alpha: 600}, {kib: 100});
-  page.choose('probe'); page.choose('alpha');
-  assert.equal(page.$('room-value').textContent, '1600.0 KiB of 2048.0 KiB used');
-  // Widths of the whole reserved memory, 2112 KiB, as before.
-  const width = kib => kib / 2112 * 100 + '%';
-  assert.deepEqual(page.map(), [['memory-segment', width(900), null, 'Probe: 900.0 KiB'], ['memory-segment', width(600), null, 'Alpha: 600.0 KiB'],
-    ['memory-segment', width(100), null, 'Shared: 100.0 KiB'], ['memory-segment', width(448), null, 'Available: 448.0 KiB'],
-    ['memory-segment', width(64), null, 'System: 64.0 KiB']]);
-  assert.equal(page.$('memory-map')['aria-label'],
-    'Probe: 900.0 KiB, Alpha: 600.0 KiB, Shared: 100.0 KiB, Available: 448.0 KiB, System: 64.0 KiB');
-  assert.equal(page.$('selection-capacity').dataset.over, 'false');
-  assert.equal(page.$('selection-warning').textContent, '');
-});
-
-test('the bar counts reserved extension space as System even when the module alone fits', async t => {
-  const page = await memoryPage(t, {probe: 1900, alpha: 74}, {kib: 0, reserved: 76});
-  page.choose('probe');
-  page.choose('alpha', false);
-  assert.equal(page.$('room-value').textContent, '1900.0 KiB of 1972.0 KiB used');
-  assert.equal(page.map().at(-1)[3], 'System: 140.0 KiB');
-  page.choose('alpha');
-  assert.match(page.$('room-value').textContent, /1974.0 KiB of 1972.0 KiB .*2.0 KiB over/);
-  assert.match(page.$('capacity-foot').textContent, /^1972.0 KiB for machines/);
-  assert.equal(page.$('selection-capacity').dataset.over, 'true');
-});
-
-test('a selection over the limit keeps the bar, scaled to its total, with the limit marked and the overflow hatched', async t => {
-  // 1000 + 600 + 300 + 20 + 160 shared = 2080 KiB, 32 KiB over 2048.
+test('a selection over the limit says how far over in one short line, announced once, and cannot be built', async t => {
+  // 1000 + 600 + 300 + 160 shared = 2060 KiB, 12 KiB over 2048; gamma's 20 KiB make it 32.
   const page = await memoryPage(t, {probe: 1000, alpha: 600, beta: 300, gamma: 20}, {kib: 160});
-  for (const id of ['probe', 'alpha', 'beta', 'gamma']) page.choose(id);
-  assert.equal(page.$('room-value').textContent, '2080.0 KiB of 2048.0 KiB · 32.0 KiB over (102%)');
-  assert.equal(page.$('selection-capacity').dataset.over, 'true');
-  // Scaled to what it needs plus System (2144 KiB): no Available; the limit at 2048 KiB, the 32 KiB past it hatched.
-  const width = kib => kib / 2144 * 100 + '%';
-  assert.deepEqual(page.map(), [['memory-segment', width(1000), null, 'Probe: 1000.0 KiB'],
-    ['memory-segment', width(600), null, 'Alpha: 600.0 KiB'], ['memory-segment', width(300), null, 'Beta: 300.0 KiB'],
-    ['memory-segment', width(20), null, 'Gamma: 20.0 KiB'], ['memory-segment', width(160), null, 'Shared: 160.0 KiB'],
-    ['memory-segment', width(64), null, 'System: 64.0 KiB'], ['memory-overflow', width(32), width(2048), 'Over by 32.0 KiB'],
-    ['memory-limit', undefined, width(2048), undefined]]);
-  assert.equal(page.$('memory-legend').children.at(-1).textContent, 'Over by 32.0 KiB');
-  assert.equal(page.$('memory-map')['aria-label'], 'Probe: 1000.0 KiB, Alpha: 600.0 KiB, Beta: 300.0 KiB, Gamma: 20.0 KiB, ' +
-    'Shared: 160.0 KiB, System: 64.0 KiB; over by 32.0 KiB past the 2048.0 KiB limit');
-  // Said beside the bar in one short line, not at the top, and announced once: how far over, and the larger memory
-  // when it would make room. No machine is listed with its size, and nothing is suggested for removal.
+  for (const id of ['probe', 'alpha']) page.choose(id);
+  assert.equal(page.$('selection-warning').textContent, '');
+  assert.equal(page.$('selection-announcement').textContent, '');
+  for (const id of ['beta', 'gamma']) page.choose(id);
+  // Said beside Choose extensions, not at the top: how far over, and the larger memory when it would make room. No
+  // machine is listed with its size, and nothing is suggested for removal.
   const short = 'Over the memory limit by 32.0 KiB. Turn on “Use 4 MiB for machines” (experimental) to make room.';
   assert.equal(page.$('selection-warning').textContent, short);
-  assert.equal(page.$('extension-memory').textContent, short);
   assert.equal(page.$('status').textContent, '');
-  assert.match(page.$('selection-announcement').textContent, /does not fit in memory; why is shown beside the memory bar\.$/);
+  assert.match(page.$('selection-announcement').textContent, /does not fit in memory; why is shown beside Choose extensions\.$/);
   // On the extensions page the top says the same short line.
   page.steps[2].onclick();
   await page.tick();
   page.choose('gamma', false); page.choose('gamma');
   assert.equal(page.$('status').textContent, short);
+  assert.equal(page.$('build').disabled, true);
 });
 
 test('a selection over the larger memory too says only how far over', async t => {
@@ -963,14 +920,12 @@ test('a selection over the larger memory too says only how far over', async t =>
   const page = await memoryPage(t, {probe: 100, beta: 150}, {kib: 3900});
   page.$('expanded-memory').checked = true; page.$('expanded-memory').onchange();
   for (const id of ['probe', 'beta']) page.choose(id);
-  assert.equal(page.$('room-value').textContent, '4150.0 KiB of 4032.0 KiB · 118.0 KiB over (103%)');
   assert.equal(page.$('selection-warning').textContent, 'Over the memory limit by 118.0 KiB.');
 });
 
-test('a selection only just over says so in bytes and never reads as 100%', async t => {
+test('a selection only just over says so in bytes', async t => {
   // 1000 + 1000 + 48 KiB and 100 bytes of shared code: 100 bytes over.
   const page = await memoryPage(t, {probe: 1000, alpha: 1000}, {kib: 48 + 100 / 1024});
   page.choose('probe'); page.choose('alpha');
-  assert.equal(page.$('room-value').textContent, '2048.1 KiB of 2048.0 KiB · 100 bytes over (101%)');
-  assert.match(page.$('memory-map')['aria-label'], /; over by 100 bytes past the 2048\.0 KiB limit$/);
+  assert.match(page.$('selection-warning').textContent, /^Over the memory limit by 100 bytes\./);
 });

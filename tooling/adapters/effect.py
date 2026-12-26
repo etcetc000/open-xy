@@ -74,7 +74,7 @@ FX_BUFFER_INIT = '''    // Stock's per-send scratch memory, which stock delay an
     // on Aux 5 (the third send), FX II's.
     const opxy::u32 send = slot == 12 ? 15u : slot;
     object->buffer = send == 14 || send == 15
-        ? opxy::platform::stock<opxy::i32*(opxy::u32, opxy::u32)>(0x8d50e048)(send, {bytes}u) : nullptr;'''
+        ? opxy::platform::stock<opxy::i32*(opxy::u32, opxy::u32)>(OPXY_STOCK(8d50e048))(send, {bytes}u) : nullptr;'''
 
 # With l2_data (L2Data.hpp): the region the on-chip loader offered this send for this effect, taken at init (a
 # lookup in the loader's state, nothing allocated, copied or zeroed on the audio task), else stock's scratch.

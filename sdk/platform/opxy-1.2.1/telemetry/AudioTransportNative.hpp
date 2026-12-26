@@ -10,7 +10,7 @@ namespace wire = opxy_transport::telemetry;
 /// @brief The engine on a track as the audio processor renders it.
 /// @param track Zero-based stock track index.
 /// @return The encoded result `word(0x11b01d48u + track * 4)`.
-inline u32 audio_track_engine(u32 track) { return word(0x11b01d48u + track * 4); }
+inline u32 audio_track_engine(u32 track) { return word(OPXY_STOCK(11b01d48) + track * 4); }
 u32 enter();
 void leave(u32 token);
 wire::Bank* construct_bank(void* storage, volatile u32* words, u32 count, u32 mode, bool reset, u32 prefix);
@@ -33,7 +33,7 @@ const u32 effect_first_send = 14, /**< Track index of the first send. */
 /// @brief Stock's effect object per track on the audio processor; 14 and 15 are the sends.
 /// @param track Zero-based stock track index.
 /// @return The encoded result `*at<const void* const volatile>(0x11b01d88u + track * 4)`.
-inline const void* effect_object(u32 track) { return *at<const void* const volatile>(0x11b01d88u + track * 4); }
+inline const void* effect_object(u32 track) { return *at<const void* const volatile>(OPXY_STOCK(11b01d88) + track * 4); }
 /// @brief The send whose slot holds this object: 0, 1, or effect_sends for neither (a call stock makes
 ///     outside the sends, or a benchmark).
 /// @param object Borrowed object supplied by the current stock callback.
