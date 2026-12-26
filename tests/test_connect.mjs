@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import * as Client from '../builder/xy-forever.mjs';
 import {assignNumbers, numbersFit} from '../builder/core.mjs';
-import {buildNumbers, createConnect, deviceChoices, errorState, getXyForever, installPlan, olderPlan, readDevice} from '../builder/connect.mjs';
+import {buildNumbers, createConnect, deviceChoices, errorState, getXyForever, installPlan, olderPlan, readDevice, readNumbers} from '../builder/connect.mjs';
 import {siteChannel, supportsSerial} from '../builder/browser.mjs';
 import {Opxy, buildZip, clientFor, crcOf, xymod} from './fixtures/fake_opxy.mjs';
 
@@ -660,4 +660,26 @@ test('XY Forever’s previous OS stays by default while it is what its uninstall
   assert.deepEqual([plan([{id: 'opxy-121', kind: 'official'}]).stays, plan([]).stays, plan([{id: 'opxy-121', pending: true}]).stays], [false, true, true]);
   assert.match(installPlan(Client, KIT, {library: [], openXy: null, mods: {files: [], settings: settings('ok')}}, [], '1.0', [plan([])]).notes.join(), /uninstalling XY Forever would need it/);
   assert.equal(olderPlan({others: [{...previous, id: 'user-open-xy-0-0-8'}], library: []})[0].stays, false);  // added through its Firmware page
+});
+
+// What a later version may add to state.json (docs/loadable-standard.md): XY Forever's client works with the rest.
+const LATER = `{"schema": "open-xy.state", "schema_version": 1, "later": {"a": [3]},
+"numbers": {"karplus": {"engine": 40, "page": 60, "second": 92}, "moth": {"kit": 100, "more": [{"b": 101}, "7"]}, "Its Name": 5},
+"skipped": {"moth": {"sha256": "77"}}}`;
+test('what a later version adds to state.json is no damage, and none of its numbers is another machine’s', async t => {
+  const bytes = text => new TextEncoder().encode(text), {numbers, how, kept} = readNumbers(bytes(LATER));
+  assert.deepEqual([numbers, how, [...kept.ids], [...kept.taken]], [NUMBERS, 'ok', ['moth', 'Its Name'], [92, 100, 101, 5]]);
+  const f = screen(t, {granted: true, files: {'/yaffs2/open-xy/state.json': bytes(LATER)}, mods: {files: [mod('karplus')], settings: settings('ok', 'karplus')}});
+  f.connect.start(); await f.settle();
+  assert.deepEqual([f.used[0].numbers, f.$('connect-notes').children.map(line => line.textContent)], [NUMBERS, []]);
+  // This browser's numbers for others: not where the OP–XY may hold them already.
+  const remembered = {moth: {engine: 60, page: 90}, dust: {engine: 100, page: 91}, felt: {effect: 38, page: 92}, comet: {engine: 61, page: 93}};
+  assert.deepEqual(buildNumbers(KIT, {numbers: readNumbers(bytes(LATER))}, remembered), {...NUMBERS, felt: remembered.felt, comet: remembered.comet});
+  // Damage stays damage.
+  for (const [what, from, to] of [['a value a field can’t have', '"engine": 40', '"engine": 300'], ['one in an entry of another form', '"kit": 100', '"page": 256'],
+    ['a number held twice', '"kit": 100', '"engine": 40, "page": 61'], ['a name given twice', '"Its Name"', '"karplus"'], ['a skip’s', '"sha256": "77"', '"crc32": 77'], ['no object', '"later": {', '{']])
+    assert.equal(readNumbers(bytes(LATER.replace(from, to))).how, 'invalid', what);
+  const newer = readNumbers(bytes(LATER.replace('"schema_version": 1', '"schema_version": 2').replace('"kit": 100', '"page": 1000')));
+  assert.deepEqual([newer.how, newer.numbers], ['too-new', NUMBERS]);
+  assert.equal(readNumbers(null).how, 'missing');
 });

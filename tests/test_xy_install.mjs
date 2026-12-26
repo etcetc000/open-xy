@@ -59,6 +59,15 @@ test('a machine on a stock page keeps its number and gets a page of its own', as
   const {effect, page} = opxy.read('state.json').numbers.pingpong; assert.equal(effect, 39); assert.ok(page > 83);
 });
 
+test('what a later version added to state.json is written back as it stands, and none of its numbers is given', async () => {
+  const added = ['"later": {"a": [3]}', '"dust": {"kit": 100, "more": [{"b": 140}]}', '"felt": {"engine": 150, "page": 170, "second": 161}', '"dust": {"sha256": "77"}'], opxy = new Opxy();
+  opxy.put('state.json', new TextEncoder().encode(`{"schema": "open-xy.state", "schema_version": 1, ${added[0]},\n"numbers": {${added[1]}, ${added[2]}},\n"skipped": {${added[3]}}}\n`));
+  await install(opxy);  // moth asks for engine 140, karplus for page 161
+  const text = new TextDecoder().decode(opxy.files.get('/yaffs2/open-xy/state.json')), {moth, karplus} = opxy.read('state.json').numbers;
+  assert.ok(added.every(part => text.includes(part)), text);
+  assert.deepEqual([moth, karplus.engine], [undefined, 141]); assert.ok(![100, 140, 161, 170].includes(karplus.page));
+});
+
 test('with the same firmware only the machines are written; what the site doesn’t have stays as it is', async () => {
   const opxy = new Opxy(); await install(opxy);
   opxy.put('modules/mine.xymod', xymod('mine')); await Client.setMods(opxy.connect(), new Map([['mine', true]]));

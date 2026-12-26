@@ -3,7 +3,7 @@
 // from a .tfw). In place of step 4 it
 // builds, installs (xy-install.mjs) and starts Open-XY. Both steps are one screen. The client (xy-forever.mjs,
 // docs/builder.md) is loaded when it first opens; the single-file builder has neither.
-import {interfaceRefusal, machineTitle, packageMachine, parseState, usableNumbers} from './core.mjs';
+import {interfaceRefusal, machineTitle, packageMachine, parseState, readContractJson, usableNumbers} from './core.mjs';
 import {siteChannel} from './browser.mjs';
 import * as Visuals from './visuals.mjs';
 import {addOs, deviceKey, installedFiles, olderLabel, readOlder, refuse, repaged, startOpenXy, unfinished, unknownOpenXy, writeBuild} from './xy-install.mjs';
@@ -99,6 +99,41 @@ export function errorState(client, error, reading = false) {
 
 const counted = (n, one, many) => n ? [n + ' ' + (n === 1 ? one : many)] : [];
 
+// state.json as the client reads it: a later version may add fields, and entries of another form (docs/loadable-standard.md).
+// `kept` is what those may hold: the mods they are of, and every number from 1 to 255 in them. A value that a known field
+// can't have is damage.
+const isHeld = n => Number.isInteger(n) && n >= 1 && n <= 255, isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const NUMBER_FIELDS = ['engine', 'effect', 'player', 'page'], MOD_ID = /^[a-z][a-z0-9_]{0,18}$/;
+const SKIP_FIELDS = {crc32: /^[0-9a-f]{8}$/, reason: /^[a-z0-9-]{1,23}$/};
+const wholeNumbers = value => value !== null && typeof value === 'object' ? Object.values(value).flatMap(wholeNumbers) : isHeld(value) ? [value] : [];
+export function readNumbers(bytes) {
+  const kept = {ids: new Set(), taken: new Set()}, no = how => ({numbers: {}, how, kept: {ids: new Set(), taken: new Set()}});
+  if (!bytes) return no('missing');
+  let value;
+  try { value = readContractJson(bytes); } catch { return no('invalid'); }
+  const {schema, schema_version, numbers = {}, skipped = {}} = isObject(value) ? value : {}, newer = schema_version > 1;
+  if (!isObject(numbers) || !isObject(skipped)) return no('invalid');
+  const known = {numbers: {}, skipped: {}};
+  let sound = true;
+  for (const [id, entry] of Object.entries(numbers)) {
+    const names = isObject(entry) ? NUMBER_FIELDS.filter(name => Object.hasOwn(entry, name)) : [], good = names.every(name => isHeld(entry[name]));
+    const whole = good && MOD_ID.test(id) && names.length === 2 && names[1] === 'page';
+    if (whole) known.numbers[id] = Object.fromEntries(names.map(name => [name, entry[name]]));
+    else kept.ids.add(id);
+    wholeNumbers(whole ? Object.entries(entry).filter(([name]) => !names.includes(name)) : entry).forEach(n => kept.taken.add(n));
+    sound &&= good;
+  }
+  for (const [id, skip] of Object.entries(skipped)) {
+    const names = isObject(skip) ? Object.keys(SKIP_FIELDS).filter(name => Object.hasOwn(skip, name)) : [];
+    sound &&= names.every(name => typeof skip[name] === 'string' && SKIP_FIELDS[name].test(skip[name]));
+    if (names.length === 2 && MOD_ID.test(id)) known.skipped[id] = {crc32: skip.crc32, reason: skip.reason};
+  }
+  // No number twice, and no more entries than there may be.
+  const {how} = parseState(new TextEncoder().encode(JSON.stringify({schema, schema_version, ...known})));
+  if (newer && schema === 'open-xy.state') return {numbers: known.numbers, how: 'too-new', kept};
+  return sound && how === 'ok' ? {numbers: known.numbers, how, kept} : no('invalid');
+}
+
 // What is on the OP–XY, without the OS.
 export async function readDevice(client, connection, kit) {
   const library = await client.libraryBases(connection), {base: startup, packs} = await client.configGet(connection);
@@ -114,7 +149,7 @@ export async function readDevice(client, connection, kit) {
   const going = library.filter(({id}) => marked.includes(id) && id !== openXy?.id), isOpenXy = ({kind}) => kind === 'open-xy';
   const several = going.filter(isOpenXy).length + others.length > 1;
   const leaving = going.map(entry => isOpenXy(entry) ? 'Your ' + oldName(olderLabel(client, entry), several) : client.firmwareName(entry));
-  return {library, startup, openXy, others, loose, marked, leaving, mods, problems: client.modProblems(mods), state, numbers: parseState(state)};
+  return {library, startup, openXy, others, loose, marked, leaving, mods, problems: client.modProblems(mods), state, numbers: readNumbers(state)};
 }
 
 // OS 1.2.1 as `load` accepts it: the OP–XY's own copy, or the one inside an Open-XY of its library.
@@ -127,12 +162,16 @@ async function readOs(client, connection, {library}, load, onProgress) {
   return false;
 }
 
+// Of numbers from elsewhere, those that state.json has no entry for and can't hold in what a later version added.
+const notKept = ({kept}, numbers) => Object.fromEntries(Object.entries(numbers ?? {}).filter(([id, {engine, effect, player}]) =>
+  !kept?.ids.has(id) && !kept?.taken.has(engine ?? effect ?? player)));
+
 // The numbers to build with: the OP–XY's, those of its older Open-XY, whose projects name machines by them, this
 // browser's for machines it holds none for, and last those of a layout.json no firmware there is known to go with.
 export function buildNumbers(kit, {numbers, others = [], loose = null}, remembered = null) {
   const own = usableNumbers(kit, numbers.numbers), older = others.find(entry => entry.layout)?.layout.machines;
-  const held = usableNumbers(kit, own, repaged(kit, own, older), remembered);
-  return usableNumbers(kit, held, repaged(kit, held, loose));
+  const held = usableNumbers(kit, own, repaged(kit, own, notKept(numbers, older)), notKept(numbers, remembered));
+  return usableNumbers(kit, held, repaged(kit, held, notKept(numbers, loose)));
 }
 
 // The older ones, and whether each stays: `keep` is what the person chose. Only one whose machines this site all has is
