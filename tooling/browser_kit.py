@@ -613,7 +613,7 @@ def write_builder(kit, output):
     require(app.startswith(imports), 'Unexpected browser imports')
     # Keep the public source as ES modules; inline a closed namespace for file://.
     exports = ('requireThat decode64 sha256 equal readObject readLayout readSelection bundleSelection offeredMachines assignNumbers numbersFit usableNumbers chosenByDefault heapBytes offersExpandedMemory memoryKit offersFullMemory fullMemoryKit fullPoolLayout hotHomeBytes graphicsKit previewModule openKit linkKit readLdr '
-               'LOADER_RECORDS_OBJECT loaderRecordsObject packageMachine loadPackagePreview retryPackagePreview pendingPreview allMachines loadableExtensions partitionSelection offeredLoadableCapabilities unmetLoadableNeeds checkLoadableSelection validateLoadableSelection planLoadableBuild '
+               'LOADER_RECORDS_OBJECT loaderRecordsObject packageMachine loadPackagePreview retryPackagePreview pendingPreview allMachines loadableExtensions partitionSelection offeredLoadableCapabilities unmetLoadableNeeds interfaceRefusal checkLoadableSelection validateLoadableSelection planLoadableBuild '
                'packageAudioBytes packageGuiBytes '
                'parseSettings mergeSettings decodeCont readXymod lookedXymod lookedKit xymodCrc32 transferBuild '
                'patchFirmware recoverFirmware stepSettings ownPages extensionSelection sharedClaim claimLabel presetFiles artworkForGraphics selectArtwork graphicsForMachine hasScreen buildAssets zipFiles sourceUrl sourceName '
@@ -661,10 +661,10 @@ def write_builder(kit, output):
     bundled += read(ROOT / 'builder/browser.mjs').decode('utf-8').replace('export ', '') + '\n'
     # Encrypted site bundles (tooling/site_bundle.py): its own namespace, on the core's helpers.
     bundle_source = read(ROOT / 'builder/site-bundle.mjs').decode('utf-8')
-    bundle_import = "import {decode64, readObject, requireThat, sha256} from './core.mjs';\n"
+    bundle_import = "import {decode64, interfaceRefusal, readObject, requireThat, sha256} from './core.mjs';\n"
     require(bundle_source.startswith(bundle_import), 'Unexpected browser imports: site-bundle.mjs')
     bundle_exports = re.findall(r'^export (?:async )?(?:function|const) ([A-Za-z0-9_]+)', bundle_source, re.M)
-    bundled += ('const Bundles = (() => {\nconst {decode64, readObject, requireThat, sha256} = Core;\n' +
+    bundled += ('const Bundles = (() => {\nconst {decode64, interfaceRefusal, readObject, requireThat, sha256} = Core;\n' +
                 bundle_source[len(bundle_import):].replace('export ', '') + '\nreturn {' + ','.join(bundle_exports) + '};\n})();\n')
     modules = [
         ('graphics-configuration.mjs', "import {graphicsForMachine, hasScreen} from './core.mjs';\n",

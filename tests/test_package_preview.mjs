@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {allMachines, graphicsForMachine, loadPackagePreview, packageMachine, pendingPreview, readPackagePreview, retryPackagePreview, sha256} from '../builder/core.mjs';
 import {createGraphicsConfiguration} from '../builder/graphics-configuration.mjs';
 import {packagePreviews, showcaseFiles} from '../builder/showcase.mjs';
-import {listedPackages} from '../vite.config.mjs';
+import {listedPackages} from '../tools/site_packages.mjs';
 import {makeXymod} from './fixtures/xymod.mjs';
 
 const utf8 = new TextEncoder();

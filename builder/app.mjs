@@ -344,9 +344,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     },
     // The mod files on the OP–XY (IDs), after each read of it.
     present(ids) {
+      // The same files as before: the lists stay, so a read never takes a row from under a click.
+      const same = installed.size === new Set(ids).size && ids.every(id => installed.has(id));
       installed = new Set(ids);
       for (const id of [...removing.keys()]) if (!installed.has(id)) removing.delete(id);
-      if (kit) { showInspected(); renderExtensions(); recalculate(); }
+      if (kit && !same) { showInspected(); renderExtensions(); recalculate(); }
     },
     removing: () => [...removing.keys()],
     next() { navigate(2); recalculate(); },
@@ -1352,12 +1354,13 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('inspector-unlock').replaceChildren(...shown.flatMap(b => [unlockZone(b, 'panel', panelStatus), ...unlockHelp(b)]));
     $('inspector-unlock').hidden = !shown.length;
   }
-  // One source's section: its heading, which folds it, and count; for a locked bundle one unlock banner, the whole
-  // section taking the dropped file; for an unlocked one, Select all and Forget unlock, shown whatever the filters show.
+  // One source's section: its heading, which folds it, its count, and Select all and Deselect all, which take the whole
+  // section whatever the filters show; for a locked bundle one unlock banner instead, the whole section taking the
+  // dropped file; for an unlocked one, Forget unlock too.
   function machineSection(source, rows, closed) {
     const bundle = sourceBundle(source), unlocked = bundle && unlockedBundles.includes(bundle);
-    // An unlocked bundle's machines, all of them, as Select all takes them.
-    const ids = unlocked ? kit.machines.filter(m => bundleOf(m.id) === bundle).map(m => m.id) : [];
+    // The section's machines, all of them, linked into the OS or loaded from files; a locked bundle has none yet.
+    const ids = catalogMachines().filter(m => sourceOf(m) === source).map(m => m.id);
     const count = rows.length + closed.length;
     const section = node('section', undefined, 'machine-section'); section.dataset.source = source;
     const open = !folded.has(source);
@@ -1373,17 +1376,25 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     };
     const title = node('h2', undefined, 'section-heading'); title.append(fold);
     head.append(title,
-      node('span', (unlocked && count < ids.length ? count + ' of ' + plural(ids.length, 'machine') + ' shown'
+      node('span', (!closed.length && count < ids.length ? count + ' of ' + plural(ids.length, 'machine') + ' shown'
         : plural(count, 'machine')) + (closed.length ? ' · locked' : ''), 'section-count'));
     section.append(head);
+    if (ids.length) {
+      // Whatever memory they need: the memory warning says when they do not fit.
+      const [all, none] = [['Select all ' + ids.length, true], ['Deselect all', false]].map(([text, on]) => {
+        const button = node('button', text, 'secondary section-select'); button.type = 'button';
+        button.setAttribute('aria-label', text + ' in ' + (bundle ? bundle.listing.title : SOURCE_NAMES[source]));
+        // Dimmed, it changes nothing, so a finished build stays.
+        button.onclick = () => { if (ids.some(id => selected.includes(id) !== on)) setSelected(ids, on); };
+        return button;
+      });
+      head.append(all, none);
+      sectionSelects.push({all, none, ids});
+    }
     if (unlocked) {
-      // Every machine of the bundle, whatever memory they need: the memory warning says when they do not fit.
-      const choose = node('button', undefined, 'secondary section-select'); choose.type = 'button';
-      choose.onclick = () => setSelected(ids, !ids.every(id => selected.includes(id)));
       const forget = node('button', 'Forget unlock', 'text-button section-forget'); forget.type = 'button';
       forget.onclick = () => forgetBundle(bundle);
-      head.append(choose, forget);
-      sectionSelects.push({choose, ids});
+      head.append(forget);
     }
     // A folded locked bundle still takes its file, dropped on its heading; how to get the file sits open under the
     // heading's divider, folded or not.
@@ -1471,8 +1482,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       face.setAttribute('aria-pressed', String(!inspectedLocked && inspected === id));
     }
     for (const [key, {face}] of lockedCards) face.setAttribute('aria-pressed', String(inspectedLocked === key));
-    for (const {choose, ids} of sectionSelects)
-      choose.textContent = ids.every(id => selected.includes(id)) ? 'Deselect all' : 'Select all ' + ids.length;
+    // aria-disabled, not disabled: the button just pressed keeps the keyboard's focus.
+    for (const {all, none, ids} of sectionSelects) {
+      const chosen = ids.filter(id => selected.includes(id)).length;
+      all.setAttribute('aria-disabled', String(chosen === ids.length)); none.setAttribute('aria-disabled', String(!chosen));
+    }
     const button = $('inspect-select'), on = selected.includes(inspected);
     const m = !inspectedLocked && inspected ? catalogMachines().find(m => m.id === inspected) : null;
     button.hidden = !m || removing.has(m.id);
@@ -1701,7 +1715,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const m = catalogMachines().find(machine => machine.id === id);
     return m && graphicsConfiguration.modeFor(m) === look;
   }).map(([id, {from, file}]) => [id, file && {from, ...file}]).filter(([, file]) => file));
+  // A package's bytes: an unlocked bundle's file, held in this page (Bundles.bundledFile), else this page's copy, else
+  // the site's packages/ folder. Every use of a package's bytes comes here, so a bundle's files are never fetched.
   async function packageBytes(pkg) {
+    const bundled = Bundles.bundledFile(unlockedBundles, pkg);
+    if (bundled) return bundled;
     const cached = packageCache.get(`${pkg.file}:${pkg.sha256}`);
     if (cached) return cached;
     let response;
@@ -2061,6 +2079,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       $('firmware').value = '';
     }
     kit = value; unlockedBundles = unlocked; noteNews();
+    // The copies of packages this kit no longer lists (a locked bundle's files) go.
+    const listed = new Set((kit.packages?.packages ?? []).map(p => `${p.file}:${p.sha256}`));
+    for (const key of [...packageCache.keys()]) if (!listed.has(key)) packageCache.delete(key);
     // A loader base offers full memory alone.
     expandedKit = offersExpanded(kit) ? core.memoryKit(kit, true) : null;
     fullKit = core.offersFullMemory?.(kit) ? core.fullMemoryKit(kit) : null;
@@ -2161,6 +2182,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         const value = unlocked.length ? await bundledKit(unlocked) : await core.openKit(siteSource);
         if (epoch !== bundleEpoch) return;
         useBundledKit(value, unlocked);
+        delete bundle.payload;  // its machines, files included, leave this page
         $('bundle-result').textContent = bundle.listing.title + ' is locked again. Saved machine numbers are kept.';
       } catch (error) { if (epoch === bundleEpoch) $('bundle-result').textContent = error.message || String(error); }
     });
