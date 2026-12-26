@@ -47,9 +47,9 @@ test('loadable synths are listed beside the built-in machines, with the screen f
   assert.deepEqual(screens, {gem:'<svg id="gem"/>\n'});
   const source = {repository:'https://github.com/example/gem', maintainer:'someone'};
   const files = showcaseFiles({machines:[{id:'fx', name:'FX', kind:'effect', artwork:'<g/>'}],
-    packages:{packages:[{...gem.pkg, source}, plain.pkg]}}, screens);
+    packages:{packages:[{...gem.pkg, source}, plain.pkg, {...plain.pkg, id:'capture', kind:'extension'}]}}, {...screens, capture:'<svg/>'});
   const {machines} = JSON.parse(files.get('showcase.json'));
-  assert.deepEqual(machines.map(m => m.id), ['fx','gem','plain']);
+  assert.deepEqual(machines.map(m => m.id), ['fx','gem','plain']);  // no extension: they are not machines
   assert.deepEqual(machines[1], {id:'gem', name:'Gem', description:'Synth Gem', kind:'synth', source, artwork:true, playable:false});
   assert.equal(machines[2].artwork, false);
   const {artwork, sha256, file} = JSON.parse(files.get('showcase/gem.json'));

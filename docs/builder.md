@@ -130,12 +130,14 @@ directing you to format.
    the selection: the count under the filters says how many selected machines
    it hides. **Presets**, beside the selection count, saves the selected
    machines under a name and chooses them again in one step, replacing the
-   selection. **Update** on a preset replaces its machines with the current
+   selected machines and leaving the extensions. **Update** on a preset replaces its machines with the current
    selection, as saving its name again does. Presets are kept in this browser
    only and name machines by ID: a machine the collection no longer offers is
    left out and named.
 4. Choose optional extensions using the same checkbox rows as machines. Select
-   a row to read what it does and how to use it in the details panel.
+   a row to read what it does and how to use it in the details panel, with its maintainer and source when it has one.
+   On a site with [loadable machines](#loadable-synths) the packaged extensions are here too, each with its file's
+   size; one can be built without any machine.
    Firmware extensions start off; continuing with none is valid. The summary lists your
    machines, extensions and memory choice. Conflicting Record-double-tap
    claims cannot be selected together.
@@ -432,7 +434,7 @@ the SDK preview gate, without device envelopes or effects, and require no
 device access.
 
 Both pages read the public `showcase.json`, which lists every machine's name,
-kind, author and description, the loadable synths of a loader-base kit included. Those show the screen
+kind, author and description, the loadable machines of a loader-base kit included; extensions aren't listed. Those show the screen
 from their package and can't be played in the browser. Artwork and browser modules load from
 `showcase/<id>.json`, only for the machines a page shows. These files exclude
 firmware objects and stock content. Release builds derive them from the
@@ -451,7 +453,8 @@ required for machine previews.
 installation disabled; returning to Machines auditions the chosen graphics mode.
 
 The extension picker has a direct preview at `#preview/extensions`, with no OS
-file required. Building remains disabled in preview mode.
+file required. Append an extension ID, for example `#preview/extensions/capture`,
+to open its details. Building remains disabled in preview mode.
 
 Installation screens have direct preview links, such as
 `http://127.0.0.1:8918/install.html#preview/mac/transfer`, `#preview/mac/restart-com`

@@ -13,6 +13,8 @@
   [`.xymod` files](docs/loadable.md). Synths whose screen reads the
   [last control touched](docs/display.md#the-last-control-touched) load too.
 - Accept a `.xymod` with its own samples in the builder, which refused it.
+- List the extensions that load from files on the builder's **Extensions** page, no longer among the machines there, on
+  **All community machines** and on the landing page.
 - Load a `.xymod` built for an older minor version of the loader's interface. A file states the version it was built
   for: the major must be the base's and the minor not above it. A file that asks for more says `needs a newer Open-XY`,
   also in the status file (`needs-newer-open-xy`, before `interface-minor-differs`).

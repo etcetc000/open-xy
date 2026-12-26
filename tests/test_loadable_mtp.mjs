@@ -526,6 +526,10 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
 
   const additive = await makeXymod({id: 'additive', name: 'Additive', defaultParams: [11, 22, 33, 44, 55, 66, 77, 88]});
   const nexus = await makeXymod({id: 'nexus', name: 'Nexus', needs: ['content.someday']});
+  // Any package will do: the page reads its kind from the index alone.
+  const capture = await makeXymod({id: 'capture', name: 'capture'});
+  const capturePkg = {...capture.pkg, kind: 'extension', title: 'Retrospective capture', description: 'Keeps what you played.',
+    source: {repository: 'https://github.com/example/extensions', tag: 'v1', commit: 'a'.repeat(40), maintainer: 'someone'}};
   const stockCatalog = utf8.encode('{"engine_types":[{"type":"prism"}],"fx_types":[{"type":"delay"}],"seq_types":[{"type":"arpeggio"}]}');
   const genericSvg = '<svg xmlns="http://www.w3.org/2000/svg"><text id="xymod_name">-</text></svg>\n';
   const kitData = {
@@ -553,7 +557,7 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
     packages: {
       schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', format: 4, interface: '1.0',
       imports: {'open-xy': '1.0'},
-      packages: [additive.pkg, nexus.pkg],
+      packages: [additive.pkg, capturePkg, nexus.pkg],
     },
   };
   $('kit-data').textContent = JSON.stringify(kitData);
@@ -575,6 +579,7 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
     isSecureContext: true,
     navigator: {requestMIDIAccess() {}, usb: {requestDevice() {}}},
     URL: {createObjectURL: () => 'blob:test', revokeObjectURL() {}},
+    CSS: {escape: text => text},
     Blob,
   };
   for (const [k, v] of Object.entries(globals)) {
@@ -608,8 +613,9 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
     core: stubCore, wizardApi: wrapWizard, visuals: Visuals, supportsBrowser: () => true,
     fetchPackage: async url => {
       fetchedUrls.push(url);
-      if (url === 'packages/additive.xymod') {
-        const body = serveCorrupt ? new Uint8Array(additive.bytes.length) : additive.bytes;
+      const pkg = {'packages/additive.xymod': additive, 'packages/capture.xymod': capture}[url];
+      if (pkg) {
+        const body = serveCorrupt ? new Uint8Array(pkg.bytes.length) : pkg.bytes;
         return {ok: true, status: 200, arrayBuffer: async () => body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength)};
       }
       return {ok: false, status: 404};
@@ -620,10 +626,10 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   $('risk-form').onsubmit({preventDefault() {}});
   await builderPromise;
 
-  // All 3 machines (1 built-in + 2 loadable packages) rendered in gallery.
+  // All 3 machines (1 built-in + 2 loadable packages) rendered in the gallery, and not the packaged extension.
   const findChecks = el => [
     ...(el.tagName === 'INPUT' && el.type === 'checkbox' ? [el] : []),
-    ...el.children.flatMap(findChecks),
+    ...(el.children ?? []).flatMap(findChecks),
   ];
   const checkboxes = findChecks($('machines'));
   const byLabel = name => checkboxes.find(c => c['aria-label'] === 'Include ' + name);
@@ -659,11 +665,47 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   assert.ok(lastWizardFiles['os.ldr']);
   assert.deepEqual(Object.keys(lastWizardFiles).filter(path => path.startsWith('content/')), ['content/op1_factory.json']);
   assert.deepEqual(lastWizardFiles['open-xy/modules/additive.xymod'], additive.bytes);
-  assert.deepEqual(lastWizardMeta, {loadableIds: ['additive'], hasLoader: true, numberRules: kitData.profile.identities, numberPages: Core.ownPages(kitData), packagedIds: ['additive', 'nexus'],
+  assert.deepEqual(lastWizardMeta, {loadableIds: ['additive'], hasLoader: true, numberRules: kitData.profile.identities, numberPages: Core.ownPages(kitData), packagedIds: ['additive', 'capture', 'nexus'],
     numbers: {probefx: {effect: 25, page: 120}}});
   const factory = JSON.parse(dec.decode(lastWizardFiles['content/op1_factory.json']));
   assert.deepEqual(factory.engine_types, [{type: 'prism'}]);
   assert.deepEqual(factory.fx_types, [{type: 'delay'}, {type: 'fx', id: 25, default_params: [0, 0, 0, 0, 0, 0, 0, 0]}]);
+
+  // The packaged extension is on the Extensions page alone, off until chosen, with its author, size and source.
+  const texts = el => typeof el === 'string' ? [el] : [el.textContent, ...el.children.flatMap(texts)].filter(Boolean);
+  const extension = () => findChecks($('extensions'))[0];
+  assert.ok(!byLabel('Retrospective capture'));
+  assert.equal(findChecks($('extensions')).length, 1);
+  assert.equal(extension()['aria-label'], 'Include Retrospective capture');
+  assert.equal(extension().checked, false);
+  assert.deepEqual(texts($('extensions')).filter(text => /someone|KiB|Community/.test(text)),
+    ['someone', (capture.pkg.bytes / 1024).toFixed(1) + ' KiB', 'Community']);
+  assert.equal($('extension-name').textContent, 'Retrospective capture');
+  assert.ok(texts($('extension-source')).includes('@someone'));
+
+  // Chosen, it counts as an extension; a preset of the machines leaves it on.
+  extension().checked = true; extension().onchange();
+  assert.deepEqual([$('selection-count').textContent, $('extension-count').textContent], ['2 selected', '1 selected']);
+  assert.deepEqual(texts($('build-selection')).slice(0, 4), ['Machines', 'FX, Additive', 'Extensions', 'Retrospective capture']);
+  $('preset-name').value = 'Both'; $('preset-form').onsubmit({preventDefault() {}});
+  assert.equal($('preset-message').textContent, 'Saved “Both”: 2 machines.');
+  $('presets-list').children[0].children[0].onclick();
+  assert.equal(extension().checked, true);
+
+  // Without a machine it builds alone, and the way to its page stays open.
+  for (const name of ['FX', 'Additive']) {
+    const check = findChecks($('machines')).find(c => c['aria-label'] === 'Include ' + name);
+    check.checked = false; check.onchange();
+  }
+  assert.deepEqual([$('selection-count').textContent, $('choose-extensions').disabled, $('build').disabled], ['0 selected', false, false]);
+  await $('build').onclick();
+  wizardInst.capture();
+  assert.deepEqual(lastWizardMeta.loadableIds, ['capture']);
+  assert.deepEqual(lastWizardFiles['open-xy/modules/capture.xymod'], capture.bytes);
+  const layout = JSON.parse(dec.decode(lastWizardFiles['layout.json']));
+  assert.deepEqual([layout.selected, layout.extensions], [['capture'], []]);
+  extension().checked = false; extension().onchange();
+  assert.deepEqual([$('build').disabled, $('build-reason').textContent, $('choose-extensions').disabled], [true, 'Choose at least one machine.', false]);
 });
 
 test('loader bases hide experimental expanded memory and fall back to standard on saved layouts or OS; compiled-in bases keep it', async t => {

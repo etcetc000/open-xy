@@ -431,10 +431,13 @@ export function readLayout(kit, saved) {
       ? (offersFullMemory(kit) ? {full: true} : {memoryUnavailable: 'full'})
       : (!kit.loader && offersExpandedMemory(kit.profile) && saved.reserved_bytes === kit.profile.experimental_memory.reserved_bytes
         ? {expanded: true} : {memoryUnavailable: saved.reserved_bytes});
-  return {machines: numbers, selected, ...memory};
+  // An extension that was linked into the OS then, and is a file now, is selected with the files.
+  const moved = loadableExtensions(kit).map(e => e.id).filter(id => Array.isArray(saved.extensions) && saved.extensions.includes(id));
+  return {machines: numbers, selected: selected && [...new Set([...selected, ...moved])], ...memory};
 }
 // Browser convenience state is separate from a build's durable machine layout.
 // A refreshed catalog can remove entries; never silently select newly added ones.
+// An extension saved while it was linked into the OS stays selected once the site has it as a file.
 export function readSelection(kit, saved) {
   check(saved?.format === 'opxy-selection/1' && saved.profile === kit.profile.id &&
     Array.isArray(saved.selected) && Array.isArray(saved.extensions) &&
@@ -443,7 +446,8 @@ export function readSelection(kit, saved) {
   return {
     selected: [
       ...kit.machines.filter(m => saved.selected.includes(m.id)).map(m => m.id),
-      ...(kit.packages?.packages ?? []).filter(p => saved.selected.includes(p.id)).map(p => p.id),
+      ...(kit.packages?.packages ?? []).filter(p => saved.selected.includes(p.id) ||
+        p.kind === 'extension' && saved.extensions.includes(p.id)).map(p => p.id),
     ],
     // Keep conflicting choices visible so they can be corrected without losing machines.
     extensions: (kit.extensions ?? []).filter(e => saved.extensions.includes(e.id)).map(e => e.id),
@@ -685,10 +689,11 @@ export const deletePreset = (presets, name) => presets.filter(p => !sameName(p.n
 // Whether a preset already holds exactly these machines, in any order: updating it would change nothing.
 export const presetMatches = (preset, machines) =>
   new Set(machines).size === preset.machines.length && preset.machines.every(id => machines.includes(id));
-// A preset's machines this kit offers, in collection order, and the IDs it does not offer.
+// A preset's machines this kit offers, in collection order, and the IDs it does not offer. An extension a preset names
+// is neither: presets hold machines alone.
 export function applyPreset(kit, preset) {
   const all = allMachines(kit);
-  const offered = new Set(all.map(m => m.id));
+  const offered = new Set([...all, ...loadableExtensions(kit)].map(m => m.id));
   return {selected: all.filter(m => preset.machines.includes(m.id)).map(m => m.id),
     missing: preset.machines.filter(id => !offered.has(id))};
 }
@@ -2341,13 +2346,18 @@ export const LOADER_BASE_USERS = ['loadable', 'trackControl', 'auxTrack', 'contr
   'player', 'trackInstrument', 'lifecycle', 'projectState',
   'motion', 'inputMonitor', 'live_input', 'master_filter', 'drumline_page', 'sampleStudio', 'romFloat', 'controlInteraction'];
 
-// Every selectable machine in a kit: compiled-in machines followed by loadable packages.
+// Every selectable machine in a kit: compiled-in machines followed by loadable packages. Packaged extensions are none
+// (loadableExtensions).
 export function allMachines(kit) {
   if (!kit) return [];
-  return [...(kit.machines ?? []), ...(kit.packages?.packages ?? []).map(packageMachine)];
+  return [...(kit.machines ?? []), ...(kit.packages?.packages ?? []).filter(p => p.kind !== 'extension').map(packageMachine)];
 }
+// The extensions the loader loads from files, by name; kit.extensions are the ones linked into the OS. A selection
+// keeps their IDs with the machines' (partitionSelection).
+export const loadableExtensions = kit =>
+  (kit?.packages?.packages ?? []).filter(p => p.kind === 'extension').map(packageMachine).sort(byName);
 
-// Split a combined UI selection into compiled-in machine IDs and loadable package IDs.
+// Split a combined UI selection into compiled-in machine IDs and loadable package IDs, extensions' included.
 export function partitionSelection(kit, ids = []) {
   const builtInSet = new Set((kit?.machines ?? []).map(m => m.id));
   const loadableSet = new Set((kit?.packages?.packages ?? []).map(p => p.id));
