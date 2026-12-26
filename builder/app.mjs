@@ -1179,7 +1179,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       const [all, none] = [['Select all ' + ids.length, true], ['Deselect all', false]].map(([text, on]) => {
         const button = node('button', text, 'secondary section-select'); button.type = 'button';
         button.setAttribute('aria-label', text + ' in ' + (bundle ? bundle.listing.title : SOURCE_NAMES[source]));
-        button.onclick = () => setSelected(ids, on);
+        // Dimmed, it changes nothing, so a finished build stays.
+        button.onclick = () => { if (ids.some(id => selected.includes(id) !== on)) setSelected(ids, on); };
         return button;
       });
       head.append(all, none);

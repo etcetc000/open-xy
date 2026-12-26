@@ -259,6 +259,10 @@ test('locked cards show in the side panel but cannot be selected; Select all tak
   page.ofClass(page.card('probe'), 'card-check')[0].checked = false;
   page.ofClass(page.card('probe'), 'card-check')[0].onchange();
   assert.deepEqual([usable(choose()), usable(drop())], [false, true]);
+  // A dimmed button does nothing: what was built from this selection stays (invalidate would disable step 4).
+  page.steps[3].disabled = false;
+  choose().onclick();
+  assert.equal(page.steps[3].disabled, false);
   // The other sections have them too, each for its own machines.
   assert.deepEqual(page.ofClass(page.section('Yours'), 'section-select').map(b => [b.textContent, usable(b)]),
     [['Select all 1', true], ['Deselect all', false]]);
