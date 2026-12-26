@@ -260,6 +260,19 @@ int sdkLoaderRegisterEffect(const opxy::platform::Record* record) __asm__(
 /// @return 1 when it has.
 int sdkLoaderScreenReady(const opxy::platform::Record* record,
                          const opxy::platform::Screen* screen) __asm__("sdk_loader_screen_ready");
+/// Whether a loaded engine's record and its own screen's page are in place, the page's artwork
+/// left out as above: the shared tables ask it whether or not the page shows.
+/// @param record The machine's record.
+/// @param screen Its screen, or null for a stock page.
+/// @return 1 when they are.
+int sdkLoaderEngineReady(const opxy::platform::Record* record,
+                         const opxy::platform::Screen* screen) __asm__("sdk_loader_engine_ready");
+/// The same for an effect.
+/// @param record The effect's record.
+/// @param screen Its screen, or null for a stock page.
+/// @return 1 when they are.
+int sdkLoaderEffectReady(const opxy::platform::Record* record,
+                         const opxy::platform::Screen* screen) __asm__("sdk_loader_effect_ready");
 /// Makes a stock Maestro object the player's, with a new State.
 /// @param object The object, a waiting player's.
 /// @param player The player.

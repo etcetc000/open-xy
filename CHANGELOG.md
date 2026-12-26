@@ -17,6 +17,11 @@
 
 - Keep the CV controls that a project saved beside a controller on track 12: opening the project could lose them.
 
+- Play a loaded effect's controls 5 to 8 as set from the moment it is on a send. They played as 0 until its page was
+  opened or the control was turned.
+
+- Leave loaded machines that are no synth out of the CPU benchmark's mixed workload.
+
 - Recover from a message lost between the processors at startup: a loaded file
   that went silent or lost its page for the session now starts a second later.
 

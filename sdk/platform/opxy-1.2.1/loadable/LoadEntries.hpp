@@ -133,6 +133,27 @@ int sdkLoaderScreenReady(const Record* record, const opxy::platform::Screen* scr
 {
     return reinterpret_cast<const char*>(stock_screen_slots[value(record->page)]) == screen->state;
 }
+/// Whether a machine's own screen has its place, asked where there are pages.
+/// @param record The machine's record.
+/// @param screen Its screen, or null.
+/// @return True when it has, or needs none.
+bool ownPageReady(const Record* record, const opxy::platform::Screen* screen)
+{
+    return !screen || audio_role || sdkLoaderScreenReady(record, screen) == 1;
+}
+/// A part's machine is ready with its record and its page in place. Stock's check wants the page's
+/// artwork too, so a machine whose page is hidden would be none of the SDK's to the shared tables.
+// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
+int sdkLoaderEngineReady(const Record* record, const opxy::platform::Screen* screen)
+{
+    return sdk_engine_ready(record, nullptr) == 1 && ownPageReady(record, screen);
+}
+/// The same for an effect's record.
+// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
+int sdkLoaderEffectReady(const Record* record, const opxy::platform::Screen* screen)
+{
+    return sdk_effect_ready(record, nullptr) == 1 && ownPageReady(record, screen);
+}
 /// Whether a page is a loaded machine's own. A machine that isn't running shows the generic page,
 /// which counts too.
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
