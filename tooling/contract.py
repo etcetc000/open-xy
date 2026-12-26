@@ -301,20 +301,39 @@ def assign(ids, held, pools, taken, kinds=None, fixed=None, reserved=None):
     return given
 
 
+def own_pages():
+    """The pages a seed may give: none a fixed machine's, the site's or the reserved last one."""
+    from .loadable.loader_source import reserved_numbers
+    from .pipeline import config
+    rules = config()['identities']
+    every, taken = pools(rules)
+    kept = taken[PAGE] | reserved_numbers(rules=rules)[PAGE] | {n.page for n in fixed_numbers(rules).values()}
+    return [p for p in every[PAGE] if p not in kept]
+
+
 def seed(state_data, numbers):
     """state.json bytes with `numbers` {id: Numbers} held as well (a manager's seed,
     such as sdk.py build's from its layout), or None when the device's state should not be
     touched: unreadable, too new, or already holding every given id. An id the device already
     holds keeps its numbers, and a given number the device holds for another id is not seeded
-    (the loader numbers that mod itself)."""
+    (the loader numbers that mod itself). A page of None (machines on a stock page have none of their
+    own in a layout), or one the device holds for another id, becomes a free one: projects find a
+    machine by its number."""
     held, skipped, how = state(state_data)
     if how in (INVALID, TOO_NEW):
         return None
+    pages = own_pages()
     used = set().union(*(n.slots() for n in held.values()))
     added = dict(held)
-    for id, given in sorted(numbers.items()):
+    for id, given in sorted(numbers.items(), key=lambda item: (item[1][1] is None, item[0])):
         given = Numbers(*given)
-        if id in held or used & given.slots() or len(added) >= MAX_HELD:
+        if id in held or len(added) >= MAX_HELD:
+            continue
+        if given.page is None or (PAGE, given.page) in used:
+            start = fnv1a(id) % len(pages)
+            given = given._replace(page=next((p for p in pages[start:] + pages[:start]
+                                              if (PAGE, p) not in used), given.page))
+        if given.page is None or used & given.slots():
             continue
         added[id] = given
         used |= given.slots()

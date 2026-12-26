@@ -1481,7 +1481,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       if (ticket !== revision) return false;
       layout = nextLayout; built = files;
       builtMeta = {loadableIds: memory.loader ? loadable : null, hasLoader: Boolean(memory.loader),
-        packagedIds: (memory.packages?.packages ?? []).map(p => p.id), numbers: result.numbers, numberRules: kit.profile.identities};
+        packagedIds: (memory.packages?.packages ?? []).map(p => p.id), numbers: result.numbers, numberRules: kit.profile.identities, numberPages: core.ownPages(kit)};
       rememberNumbers(result.numbers); downloadUrl = URL.createObjectURL(new Blob([zip], {type: 'application/zip'}));
       $('download').href = $('flow-download').href = downloadUrl;
       const modes = new Set(kit.machines.filter(machine => selection.includes(machine.id) && machine.artwork).map(machine => core.graphicsForMachine(machine, settings)));

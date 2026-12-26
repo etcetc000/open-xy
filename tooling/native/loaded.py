@@ -206,11 +206,11 @@ def link_loaded(directory, tools, machines, parts):
         if m.kind == 'extension':  # no number, so none in state.json
             continue
         # state.json holds the layout's numbers for it (seeded, never renumbered: tooling/contract.py).
-        # One on a stock page has none of its own there, so the device numbers it.
+        # One on a stock page has none of its own there, so it is given one.
         pool = xymod.KINDS[m.kind].pool
         summary.update({pool: m.identity[pool]}, page=m.identity['page'])
-        if m.kind in ('synth', 'drum', 'player') or m.display != 'stock':
-            numbers[m.id] = contract.Numbers(summary[pool], summary['page'], pool)
+        own = m.kind in ('synth', 'drum', 'player') or m.display != 'stock'
+        numbers[m.id] = contract.Numbers(summary[pool], summary['page'] if own else None, pool)
     if summaries:
         # The contract's files a build ships (sdk.py device push merges them with the device's).
         (directory / contract.SETTINGS).write_bytes(contract.merge_settings(None, summaries))

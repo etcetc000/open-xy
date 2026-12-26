@@ -3560,14 +3560,18 @@ export function parseState(bytes) {
 
 // state.json bytes with `numbers` {id: {engine, page}} (or effect, or player) held as well (tooling/contract.py seed), or null when the
 // device's file stays as it is: unreadable, too new, or with nothing to add. An ID the device holds keeps its
-// numbers, and a number it holds for another ID isn't given.
-export function seedState(existingBytesOrNull, numbers) {
+// numbers, and a number it holds for another ID isn't given. A page of null, or one it holds for another ID, becomes a
+// free one of `pages` (ownPages): projects find a machine by its number.
+export function seedState(existingBytesOrNull, numbers, pages = []) {
   const {numbers: held, skipped, how} = parseState(existingBytesOrNull);
   if (how === 'invalid' || how === 'too-new') return null;
   const taken = new Set(Object.values(held).flatMap(heldSlots)), all = {...held};
   let added = 0;
-  for (const [id, given] of Object.entries(numbers).sort(([a], [b]) => byAscii(a, b))) {
-    const slots = heldSlots(given);
+  for (const [id, asked] of Object.entries(numbers).sort(([a, m], [b, n]) => (m.page === null) - (n.page === null) || byAscii(a, b))) {
+    const page = asked.page !== null && !taken.has('page ' + asked.page) ? asked.page
+      : pages.length ? preferred(pages, id).find(p => !taken.has('page ' + p)) : undefined;
+    if (page === undefined) continue;
+    const given = {...asked, page}, slots = heldSlots(given);
     if (Object.hasOwn(held, id) || slots.some(s => taken.has(s)) || Object.keys(all).length >= CONTRACT_MAX_HELD) continue;
     all[id] = given; slots.forEach(s => taken.add(s)); added++;
   }
@@ -3581,12 +3585,19 @@ export function seedState(existingBytesOrNull, numbers) {
 }
 
 // The numbers this build's layout holds for the packages it installs: their projects open them by these. One on a
-// stock page (`rules`: the profile's identities) has no page of its own there, so the device numbers it.
+// stock page (`rules`: the profile's identities) has no page of its own there: null, for seedState to give it one.
 export const packagedNumbers = (numbers, ids, rules = null) => Object.fromEntries(ids.flatMap(id => {
   const n = Object.hasOwn(numbers ?? {}, id) ? numbers[id] : null;
   const stockPage = rules !== null && !Object.hasOwn(n ?? {}, 'player') && (n?.page === rules.effect_page || rules.sample_pages.includes(n?.page));
-  return heldNumbers(n) && !stockPage ? [[id, {[heldPool(n)]: n[heldPool(n)], page: n.page}]] : [];
+  return heldNumbers(n) ? [[id, {[heldPool(n)]: n[heldPool(n)], page: stockPage ? null : n.page}]] : [];
 }));
+// The pages a machine may be given on the OP–XY (tooling/contract.py own_pages): none a fixed machine's, one this site
+// reserves, or the last.
+export function ownPages(kit) {
+  const rules = kit.profile.identities;
+  const kept = new Set([rules.pages - 1, ...Object.values(kit.fixed ?? {}).map(n => n.page), ...(kit.reserved ?? []).map(r => r.numbers.page)]);
+  return numberPools(rules).page.filter(page => !kept.has(page));
+}
 
 // Merge selected synth IDs into open-xy/settings.json bytes (matching tooling/contract.py merge_settings).
 // Preserves options, unknown top-level keys, and unknown per-module keys. Never overwrites a newer
@@ -3863,7 +3874,7 @@ const previousOf = path => path.replace(/\.json$/, '.previous.json');
 // skip-unchanged optimization, and open-xy/settings.json merged and written strictly last. `packagedIds` are the
 // machines this site packages (mergeSettings) and `numbers` its layout's (by `numberRules`), seeded into open-xy/state.json.
 // baseUnchanged says the device's os.ldr is this one, not that the OS it runs is: only the person knows that.
-export async function transferBuild(device, {files, loadableIds = null, packagedIds = [], numbers = {}, numberRules = null, hasLoader = false}, {
+export async function transferBuild(device, {files, loadableIds = null, packagedIds = [], numbers = {}, numberRules = null, numberPages = [], hasLoader = false}, {
   isCurrent = () => true, onNote = () => {}, onFileStart = () => {}, onProgress = () => {},
 } = {}) {
   const entries = Object.entries(files ?? {}).filter(([path]) => path !== 'open-xy/settings.json');
@@ -3988,7 +3999,7 @@ export async function transferBuild(device, {files, loadableIds = null, packaged
     const waiting = state.stored === null && await readContract('open-xy/state.damaged.json') !== null;
     if (!isCurrent()) return null;
     if (!waiting) {
-      const seeded = (Object.keys(seeds).length ? seedState(state.before, seeds) : null) ?? (state.restored ? state.before : null);
+      const seeded = (Object.keys(seeds).length ? seedState(state.before, seeds, numberPages) : null) ?? (state.restored ? state.before : null);
       if (seeded) {
         if (!await replace(statePath, state.before, seeded)) return null;
         written.push(statePath);

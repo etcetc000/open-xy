@@ -79,7 +79,8 @@ numbers. The machines with [fixed numbers](rules.md#identity) get those, whateve
 the file says, and no other mod does, whether or not they are installed. A number
 the site [reserves](catalog.md#reserved-machine-numbers) is never given, but a mod
 that holds one keeps it. A manager can seed unused numbers from its build layout and preserves
-numbers the device already holds. When `state.json` is missing on a fresh
+numbers the device already holds. It seeds a machine on a stock page, which has no
+page of its own in a layout, with its number and a free page. When `state.json` is missing on a fresh
 device, the loader assigns numbers from the pools and writes the initial
 `state.json`. When it is missing or cut short and an interrupted replacement left a `state.previous.json`, it restores that instead. A held number that a new base takes for itself moves to a free one: the
 log names the module and the status counts it (`numbers_moved`), as projects that name the

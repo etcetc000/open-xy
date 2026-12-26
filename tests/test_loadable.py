@@ -564,6 +564,17 @@ class Contract(unittest.TestCase):
         moved = start(['fm2op'], {'fm2op': C.Numbers(34, 82)}, pools=pools, taken=taken)['fm2op']
         self.assertTrue(moved.number != 34 and moved.page != 82)
 
+    def test_a_seed_keeps_the_number_and_finds_a_page(self):
+        from tooling import contract as C
+        held = C.write_state({'mine': (100, 90), 'other': (8, 91, 'effect')}, {})
+        given = {'a': C.Numbers(61, None, 'effect'), 'b': C.Numbers(42, None, 'effect'), 'c': C.Numbers(101, 90),
+                 'd': C.Numbers(8, None, 'effect'), 'e': C.Numbers(102, 92)}
+        seeded = C.state(C.seed(held, given))[0]
+        self.assertEqual({id: n.number for id, n in seeded.items()},
+                         {'mine': 100, 'other': 8, 'a': 61, 'b': 42, 'c': 101, 'e': 102})  # not d: its number is held
+        self.assertEqual((seeded['mine'].page, seeded['e'].page), (90, 92))
+        self.assertTrue({seeded[id].page for id in 'abc'} <= set(C.own_pages()))
+
     def test_each_kind_takes_its_pools_numbers(self):
         from tooling import contract as C
         kinds = {'fxa': 'effect', 'npa': 'player', 'ena': 'engine'}
@@ -1626,6 +1637,45 @@ class RuntimeContractTests(unittest.TestCase):
                 f"gem {expected['gem'][0]} {expected['gem'][1]} 0",
             ])
 
+    def test_numbers_of_an_older_open_xy_stay_through_the_first_start(self):
+        # An Open-XY with its machines built in is replaced by one that loads them from files: the builder writes its
+        # numbers into state.json, then the first start reads them. Projects find a machine by its number.
+        from tooling import contract as C
+        from tooling.machines import FIXED_NUMBERS, site_reserved
+        layout = json.loads((xymod.ROOT / 'tests/fixtures/layout_0_0_8.json').read_text(encoding='utf-8'))
+        pool = lambda n: next(p for p in C.NUMBER_POOLS if p in n)
+        old = {id: (pool(n), n[pool(n)]) for id, n in layout['machines'].items()}
+        rules = config()['identities']
+        script = '''
+import {ownPages, packagedNumbers, seedState} from './builder/core.mjs';
+const {kit, machines, ids} = JSON.parse(process.argv[1]);
+process.stdout.write(seedState(null, packagedNumbers(machines, ids, kit.profile.identities), ownPages(kit)));
+'''
+        kit = dict(profile=dict(identities=rules), fixed=FIXED_NUMBERS, reserved=site_reserved())
+        base = dict(zip(('pools', 'taken'), loader_source.base_numbers(())), reserved=loader_source.reserved_numbers())
+        for ids in (list(old), layout['selected'], ['karplus']):  # what the state holds; the fixed machines' may be missing
+            with self.subTest(ids=len(ids)), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                seeded = subprocess.run(['node', '--input-type=module', '-e', script, json.dumps(dict(kit=kit, machines=layout['machines'], ids=ids))],
+                                        cwd=xymod.ROOT, check=True, capture_output=True, timeout=30).stdout
+                seeds = {id: C.Numbers(n[pool(n)], n['page'] if n['page'] not in (2, 7, 21) else None, pool(n))
+                         for id, n in layout['machines'].items() if id in ids}
+                self.assertEqual(seeded, C.seed(None, seeds))  # sdk.py build's
+                settings, state = root / 'settings.json', root / 'state.json'
+                settings.write_bytes(C.merge_settings(None, layout['selected']))
+                state.write_bytes(seeded)
+                program = self.start_program(root, base, {id: old[id][0] for id in layout['selected']})
+                subprocess.run([str(program), str(settings), str(state), str(state)], check=True, capture_output=True, timeout=10)
+                now, _skipped, how = C.state(state.read_bytes())
+                self.assertEqual(how, C.OK)
+                if len(ids) == 1:
+                    self.assertEqual({id: now[id].number for id in FIXED_NUMBERS}, {id: old[id][1] for id in FIXED_NUMBERS})
+                    continue
+                self.assertEqual({id: (n.pool, n.number) for id, n in now.items()}, {id: old[id] for id in ids})
+                for id, n in now.items():
+                    if (page := layout['machines'][id]['page']) not in (2, 7, 21):
+                        self.assertEqual(n.page, page, id)
+
     def test_held_numbers_colliding_with_new_base_are_reassigned_deterministically(self):
         # Regression: when a user flashes a new base containing built-in machines (e.g. players
         # such as chords/scales) whose page or engine numbers collide with entries already held
@@ -1997,7 +2047,7 @@ class StandalonePackaging(unittest.TestCase):
         self.assertEqual(budgets.artwork_bytes(b''), budgets.ARTWORK)
 
     def test_the_runtime_has_an_entry_point_of_each_kind_per_slot_and_the_budget(self):
-        from tooling import l2_hot
+        from tooling import contract, l2_hot
         with tempfile.TemporaryDirectory() as folder:
             text = loadable_source.unit(loader_source.generate(folder))
             tested = loadable_source.unit(loader_source.generate(folder, heap_budget=5 << 20))
@@ -2014,8 +2064,7 @@ class StandalonePackaging(unittest.TestCase):
         self.assertNotIn('slots[kSlots]', text)
         self.assertNotIn('pages[kSlots]', text)
         # The page numbers an empty base leaves free are what limit a start, not the slots.
-        pools, taken = loader_source.base_numbers(())
-        self.assertGreaterEqual(xymod.SLOTS, len(set(pools['page']) - taken['page']))
+        self.assertGreaterEqual(xymod.SLOTS, len(contract.own_pages()))
 
     def test_synthetic_exports_are_unique_and_reachable(self):
         exports = part_link.synthetic_exports()

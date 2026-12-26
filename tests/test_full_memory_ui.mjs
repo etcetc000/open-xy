@@ -111,6 +111,7 @@ test('the installer separates shared RAM from the boot limit and restores memory
       machines: data.machines.map(m => ({controls: [], identity: {}, ...m})),
     }),
     chosenByDefault: () => true,
+    ownPages: () => [],
     decode64: () => new Uint8Array(),
     moduleBytes: profile => profile.reserved_bytes - (profile.table_bytes ?? 0),
     offersExpandedMemory: profile => profile.experimental_memory !== undefined,

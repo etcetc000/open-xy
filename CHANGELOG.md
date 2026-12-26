@@ -2,6 +2,11 @@
 
 ## 2.0 beta
 
+- Keep projects made with an earlier Open-XY working when their machines now load from files. The first start gave
+  2op FM, Macro Osc, Ring Mod and Timestretch new numbers, and effects without a page of their own, such as Ping Pong,
+  could get one too, so a project no longer found them. The first four now always have their own numbers, also where an
+  earlier start gave others, and the builder passes on every effect's.
+
 - Load machines that run their float maths in the chip's [boot ROM](docs/api.md#rom-float) (`romFloat`) from
   [`.xymod` files](docs/loadable.md). Synths whose screen reads the
   [last control touched](docs/display.md#the-last-control-touched) load too.
