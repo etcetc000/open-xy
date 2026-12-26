@@ -49,6 +49,7 @@ const STATES = {
   noAnswer: {title: 'Your OP–XY isn’t in the XY Forever menu.', detail: 'Hold ▶ while switching it on.', action: 'Try again', art: {play: true}},
   inUse: {title: 'Your OP–XY is in use in another tab or app.', detail: 'Close it there. This page then connects by itself.', action: 'Try again', art: {cable: true}},
   // Disconnect was clicked: the port is free, and only Connect takes it again.
+  disconnecting: {title: 'Disconnecting…', art: {cable: true}},
   disconnected: {title: 'Disconnected.', detail: 'Other apps can use your OP–XY now.', action: 'Connect', art: {cable: true}},
   lost: {title: 'Connection lost.', detail: 'Reconnect the cable, with your OP–XY in the XY Forever menu.', action: 'Connect', art: {cable: true}},
   declined: {title: 'You chose not to allow this computer.', detail: 'Unplug the cable and connect it again to be asked again.', action: 'Try again', art: {cable: true}},
@@ -81,9 +82,9 @@ const STATES = {
 };
 // These show the progress bar; nothing else can be done meanwhile.
 const WORKING = new Set(['reading', 'preparing', 'adding', 'installing', 'starting']);
-// Writing to the OP–XY: Disconnect isn't offered.
-const WRITING = new Set(['adding', 'installing', 'starting']);
-const WAITING = new Set(['choosing', 'connecting', 'asking', ...WORKING]);
+// How long Disconnect waits for a request under way to end, and then for the port to close.
+const CLOSE_MS = 5000;
+const WAITING = new Set(['choosing', 'connecting', 'asking', 'disconnecting', ...WORKING]);
 // Step 4's own states: left with it, and shown again only by what leads to them.
 const INSTALL = new Set(['preparing', 'notPrepared', 'ready', 'installed', 'started', 'replace', 'repair', 'official', 'full', 'space', 'notInstalled', 'notStarted']);
 
@@ -308,9 +309,14 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
   let cut = null;  // when the cable was pulled during an install, and from which OP–XY (deviceKey)
   let replacing = null;  // the Open-XY the person said Install may write over, though this browser didn't install it
   let parked = false;  // Disconnect was clicked: nothing connects again but a click on Connect
+  // What the page is writing to the OP–XY (writes): its screen, shown again after XY Forever asks to allow this computer.
+  // Disconnect isn't offered meanwhile, and a click from before is ignored.
+  let writing = null;
+  let inflight = null;  // the connect() under way: a request it is sending ends before Disconnect closes the port
 
+  let shown = null;  // show's last arguments: its screen is drawn again, with Disconnect, once a write has ended
   function show(next, {detail, found = [], others = [], notes = [], buttons = [], older = []} = {}) {
-    state = next;
+    state = next; shown = [next, {detail, found, others, notes, buttons, older}];
     const view = STATES[next], had = $('connect-actions').contains(document.activeElement) || document.activeElement === $('connect-tfw-file');
     $('connect-screen').dataset.state = next;
     $('connect-screen').setAttribute('aria-busy', String(WAITING.has(next)));
@@ -341,7 +347,7 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
       return connect(true);
     }));
     // Wherever a connection is held and nothing is written, a quiet way to let it go (disconnect).
-    if (connection && !WRITING.has(next)) actions.push(Object.assign(node('button', 'Disconnect', 'text-button connect-disconnect'), {type: 'button', onclick: disconnect}));
+    if (connection && !writing) actions.push(Object.assign(node('button', 'Disconnect', 'text-button connect-disconnect'), {type: 'button', onclick: disconnect}));
     $('connect-actions').replaceChildren(...actions);
     $('connect-actions').hidden = !actions.length;
     if (had) $('connect-title').focus();
@@ -361,12 +367,28 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
   const drop = () => { const old = connection; connection = null; old?.close().catch(() => {}); };
   // Lets the OP–XY go for other apps and tabs: a read under way is cancelled (its ticket is no longer current); the
   // choices on the page and the step stay. An error while closing leaves it disconnected all the same.
-  function disconnect() {
-    if (!connection || WRITING.has(state)) return;
-    parked = true; ticket++; busy = wanted = false; cut = null; device = null; choices = null;
-    const old = connection; connection = null;
-    try { old.close().catch(() => {}); } catch {}
-    show('disconnected');
+  // It says so once the port has closed, or once CLOSE_MS has passed for each step, so a stuck close still ends there.
+  async function disconnect() {
+    if (!connection || writing) return;
+    parked = true; busy = wanted = false; cut = null; device = null; choices = null;
+    const mine = ++ticket, old = connection, under = inflight;
+    connection = null;
+    show('disconnecting');
+    const bounded = run => Promise.race([Promise.resolve().then(run).catch(() => {}), new Promise(resolve => later(resolve, CLOSE_MS))]);
+    // A request being sent holds the port's writer, and a port can't close while it is held: the cancelled read ends first.
+    await bounded(() => under);
+    await bounded(() => old.close());
+    if (mine === ticket && parked) show('disconnected');
+  }
+  // Writes to the OP–XY as `screen`, which shows meanwhile (writing).
+  async function writes(screen, run) {
+    const outer = writing;
+    writing = screen;
+    try { return await run(); } finally {
+      writing = outer;
+      // The screen it ended on (installed, replace, …) offers Disconnect now.
+      if (!writing && connection && shown?.[0] === state && !WORKING.has(state)) show(...shown);
+    }
   }
   // Text set just before the page works without a pause is drawn first.
   const drawn = () => new Promise(resolve => setTimeout(resolve, 20));
@@ -460,7 +482,7 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     if (busy || !connection) return;
     busy = true;
     const mine = ++ticket;
-    try { await unpack(mine); }
+    try { await writes('adding', () => unpack(mine)); }
     catch (error) {
       if (mine !== ticket) return;
       if (errorState(client, error, true) === 'lost') { drop(); return show('lost'); }
@@ -479,6 +501,9 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
   // Everything is read again just before it is written. `resumed`: after a pulled cable, without a click; only the same
   // OP–XY goes on.
   async function install(mine, resumed = false) {
+    return writes('installing', () => installing(mine, resumed));
+  }
+  async function installing(mine, resumed) {
     show('installing'); progress('Reading your OP–XY', 0);
     builder.installing(true);
     try {
@@ -536,9 +561,11 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     if (busy || !connection) return;
     busy = true;
     const mine = ++ticket;
-    show('starting'); progress('Getting it ready');
     try {
-      await startOpenXy(client, connection, device, share => mine === ticket && progress('Getting it ready', share));
+      await writes('starting', () => {
+        show('starting'); progress('Getting it ready');
+        return startOpenXy(client, connection, device, share => mine === ticket && progress('Getting it ready', share));
+      });
       if (mine !== ticket) return;
       connection = null; show('started');
     } catch (error) {
@@ -553,14 +580,15 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     if (!connection) return connect(true);
     busy = true;
     const mine = ++ticket;
-    show('adding'); progress('Reading the file');
     builder.installing(true);  // the address stays while it is sent
     try {
-      const data = new Uint8Array(await file.arrayBuffer());
-      const added = await addOs(client, connection, data, share => mine === ticket &&
-        progress(share < .5 ? 'Sending OS 1.2.1' : 'Unpacking OS 1.2.1', share));
+      const added = await writes('adding', async () => {
+        show('adding'); progress('Reading the file');
+        const data = new Uint8Array(await file.arrayBuffer());
+        return addOs(client, connection, data, share => mine === ticket && progress(share < .5 ? 'Sending OS 1.2.1' : 'Unpacking OS 1.2.1', share));
+      });
       if (mine !== ticket) return;
-      await (added ? read(mine) : unpack(mine));
+      await (added ? read(mine) : writes('adding', () => unpack(mine)));
     } catch (error) {
       if (mine !== ticket) return;
       if (errorState(client, error, true) === 'lost') { drop(); return show('lost'); }
@@ -571,8 +599,14 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
   const words = error => sentence(client.isXyfError(error) ? client.fileReason(error) : error.message || String(error));
 
   // From a click the browser's list opens when no OP–XY that this site was allowed before answers.
-  async function connect(clicked) {
+  function connect(clicked) {
+    const run = connecting(clicked);
+    inflight = run;
+    return run;
+  }
+  async function connecting(clicked) {
     // A click takes over from a look that is still under way.
+    // After Disconnect only a click connects (parked): no port event, poll or step does.
     if (busy && !clicked || !builder.kit() || parked && !clicked) return;
     parked = false;
     busy = true;
@@ -600,7 +634,8 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
         }});
         if (mine !== ticket) return void opened.close().catch(() => {});
         connection = opened;
-        connection.onAsk(asking => { if (mine === ticket && connection === opened) show(asking ? 'asking' : 'reading'); });
+        // During a write its screen comes back after the ask, with its progress.
+        connection.onAsk(asking => { if (mine === ticket && connection === opened) show(asking ? 'asking' : writing ?? 'reading'); });
       }
       reading = true;
       // The client takes XY Forever from protocol 1.48; marking an older Open-XY for deletion (removeOlder) needs 1.49.
@@ -622,7 +657,7 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     } finally { if (mine === ticket) busy = false; }
   }
 
-  const waiting = () => active && !connection && !busy && !parked && state !== 'unsupported';
+  const waiting = () => active && !connection && !busy && state !== 'unsupported';
   if (serial) {
     serial.addEventListener('connect', () => { for (const ms of AFTER_PORT_MS) later(() => { if (waiting()) connect(false); }, ms); });
     // While reading, the read itself fails and says so.
@@ -659,8 +694,8 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
       if (connection && device && builder.hasOs()) {
         if (step === 4) whenPrepared(device, readyHere);
         else if (INSTALL.has(state)) showConnected();
-      } else if (INSTALL.has(state) && !parked) show('idle');
-      if (['idle', 'back'].includes(state) && !parked) connect(false);
+      } else if (INSTALL.has(state)) show('idle');
+      if (['idle', 'back'].includes(state)) connect(false);
     },
     // Another step is shown: an install waiting for the cable is no longer wanted.
     leave() { if (!busy) wanted = false; },
