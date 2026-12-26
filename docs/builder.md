@@ -77,7 +77,7 @@ the OP–XY has none on and nothing was chosen in this browser.
 
 Install marks it for deletion, as XY Forever's Firmware page does. The next start takes its files out of `content/`, then
 deletes it, and goes on after a power cut. Before that, Install writes all its numbers to `state.json`, saves the project
-open in it as "From Open-XY 0.0.8" (XY Forever would delete it too), and at the end deletes `layout.json` and
+open in it as "From Open-XY 0.0.8" (XY Forever would delete it too; the page says so before and after), and at the end deletes `layout.json` and
 `build.json`. Whatever a pulled cable leaves undone, the next Install does.
 
 ## Expert mode

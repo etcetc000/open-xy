@@ -164,7 +164,7 @@ export function installPlan(kit, {library, openXy, marked = [], mods}, chosen, o
       : `${entryName({library, openXy}, version, [...goes.map(entry => entry.id), ...marked])} starts when you switch your OP–XY on. Hold ▶ to open the XY Forever menu instead.`,
     notes: [
       ...goes.map(({called, own}) => `${openXy ? 'Removes' : 'Replaces'} your ${called}. ` +
-        (own && !own.length ? 'Your projects stay.' : 'Some projects may sound different.')),
+        (own && !own.length ? 'Your projects stay' : 'Some projects may sound different') + '. The project open in it is saved to your project list.'),
       ...older.filter(entry => entry.stays).map(({called}) => `Your ${called} stays in the menu.`),
       ...[...(openXy ? changes : []), ['Removes', removed]].filter(([, ids]) => ids.length).map(([does, ids]) => `${does} ${names(ids)}`),
     ],
@@ -251,10 +251,10 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
   }
   function showInstalled({removed, projects}, older) {
     const starts = device.startup === device.openXy.id;
-    show('installed', {found: [...contents(builder.summary()), ...(starts ? ['Starts when you switch your OP–XY on'] : [])],
+    show('installed', {found: [...contents(builder.summary()), ...(starts ? ['Starts when you switch your OP–XY on'] : []),
+        ...projects.map(name => `Your open project is in your project list as “${name}”`)],
       notes: [
         ...device.leaving.map(name => `${name} is removed at the next start.`),
-        ...(projects.length ? [`Your open project is saved as “${projects.join('”, “')}”.`] : []),
         ...(removed ? [] : older.map(({called}) => `Your ${called} couldn’t be removed. Install again to retry.`)),
       ],
       detail: AGAIN, buttons: [['Start Open-XY', startIt], ['Change something else', builder.next]]});
