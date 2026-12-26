@@ -1291,12 +1291,13 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('inspector-unlock').replaceChildren(...shown.flatMap(b => [unlockZone(b, 'panel', panelStatus), ...unlockHelp(b)]));
     $('inspector-unlock').hidden = !shown.length;
   }
-  // One source's section: its heading, which folds it, and count; for a locked bundle one unlock banner, the whole
-  // section taking the dropped file; for an unlocked one, Select all and Forget unlock, shown whatever the filters show.
+  // One source's section: its heading, which folds it, its count, and Select all and Deselect all, which take the whole
+  // section whatever the filters show; for a locked bundle one unlock banner instead, the whole section taking the
+  // dropped file; for an unlocked one, Forget unlock too.
   function machineSection(source, rows, closed) {
     const bundle = sourceBundle(source), unlocked = bundle && unlockedBundles.includes(bundle);
-    // An unlocked bundle's machines, all of them, as Select all takes them.
-    const ids = unlocked ? kit.machines.filter(m => bundleOf(m.id) === bundle).map(m => m.id) : [];
+    // The section's machines, all of them, linked into the OS or loaded from files; a locked bundle has none yet.
+    const ids = catalogMachines().filter(m => sourceOf(m) === source).map(m => m.id);
     const count = rows.length + closed.length;
     const section = node('section', undefined, 'machine-section'); section.dataset.source = source;
     const open = !folded.has(source);
@@ -1312,17 +1313,25 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     };
     const title = node('h2', undefined, 'section-heading'); title.append(fold);
     head.append(title,
-      node('span', (unlocked && count < ids.length ? count + ' of ' + plural(ids.length, 'machine') + ' shown'
+      node('span', (!closed.length && count < ids.length ? count + ' of ' + plural(ids.length, 'machine') + ' shown'
         : plural(count, 'machine')) + (closed.length ? ' · locked' : ''), 'section-count'));
     section.append(head);
+    if (ids.length) {
+      // Whatever memory they need: the memory warning says when they do not fit.
+      const [all, none] = [['Select all ' + ids.length, true], ['Deselect all', false]].map(([text, on]) => {
+        const button = node('button', text, 'secondary section-select'); button.type = 'button';
+        button.setAttribute('aria-label', text + ' in ' + (bundle ? bundle.listing.title : SOURCE_NAMES[source]));
+        // Dimmed, it changes nothing, so a finished build stays.
+        button.onclick = () => { if (ids.some(id => selected.includes(id) !== on)) setSelected(ids, on); };
+        return button;
+      });
+      head.append(all, none);
+      sectionSelects.push({all, none, ids});
+    }
     if (unlocked) {
-      // Every machine of the bundle, whatever memory they need: the memory warning says when they do not fit.
-      const choose = node('button', undefined, 'secondary section-select'); choose.type = 'button';
-      choose.onclick = () => setSelected(ids, !ids.every(id => selected.includes(id)));
       const forget = node('button', 'Forget unlock', 'text-button section-forget'); forget.type = 'button';
       forget.onclick = () => forgetBundle(bundle);
-      head.append(choose, forget);
-      sectionSelects.push({choose, ids});
+      head.append(forget);
     }
     // A folded locked bundle still takes its file, dropped on its heading; how to get the file sits open under the
     // heading's divider, folded or not.
@@ -1410,8 +1419,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       face.setAttribute('aria-pressed', String(!inspectedLocked && inspected === id));
     }
     for (const [key, {face}] of lockedCards) face.setAttribute('aria-pressed', String(inspectedLocked === key));
-    for (const {choose, ids} of sectionSelects)
-      choose.textContent = ids.every(id => selected.includes(id)) ? 'Deselect all' : 'Select all ' + ids.length;
+    // aria-disabled, not disabled: the button just pressed keeps the keyboard's focus.
+    for (const {all, none, ids} of sectionSelects) {
+      const chosen = ids.filter(id => selected.includes(id)).length;
+      all.setAttribute('aria-disabled', String(chosen === ids.length)); none.setAttribute('aria-disabled', String(!chosen));
+    }
     const button = $('inspect-select'), on = selected.includes(inspected);
     const m = !inspectedLocked && inspected ? catalogMachines().find(m => m.id === inspected) : null;
     button.hidden = !m || removing.has(m.id);

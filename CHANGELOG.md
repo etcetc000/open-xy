@@ -2,6 +2,9 @@
 
 ## 2.0 beta
 
+- Every section of the builder's machine list has **Select all** and **Deselect all**, not only an unlocked bundle's. An
+  extension's checkbox takes clicks on its icon and the space around it too.
+
 - Seal a site's encrypted bundle from machine files for a site whose OS loads machines from files
   (`python -m tooling.site_bundle seal --packages <folder>`, [bundles of machine files](docs/catalog.md#bundles-of-machine-files)).
   Unlocked, its machines are the site's own packages, never downloaded; a later release opens the same bundle while
