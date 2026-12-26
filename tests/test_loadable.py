@@ -1656,7 +1656,7 @@ class RuntimeContractTests(unittest.TestCase):
                             path.unlink(missing_ok=True)
                         else:
                             path.write_bytes(data)
-                    out = subprocess.run([str(program), *map(str, paths)], check=True, capture_output=True, text=True,
+                    out = subprocess.run([str(program), *map(str, paths)], check=True, capture_output=True, text=True, encoding='utf-8',
                                          timeout=10).stdout
                     ids, _, settings_how = C.settings(settings)
                     no_mods, next_how = C.next_start(next_start)
