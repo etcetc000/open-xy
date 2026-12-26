@@ -2,6 +2,14 @@
 
 ## 2.0 beta
 
+- Every section of the builder's machine list has **Select all** and **Deselect all**, not only an unlocked bundle's. An
+  extension's checkbox takes clicks on its icon and the space around it too.
+
+- Seal a site's encrypted bundle from machine files for a site whose OS loads machines from files
+  (`python -m tooling.site_bundle seal --packages <folder>`, [bundles of machine files](docs/catalog.md#bundles-of-machine-files)).
+  Unlocked, its machines are the site's own packages, never downloaded; a later release opens the same bundle while
+  its loader takes the files. Generated content leaves data symbols, artwork and presets out of the files.
+
 - Show Open-XY's own machines as Core again, selected at first, where the site installs them from files. The list of
   files didn't say which they were, so all counted as community machines; it also left out their tags, CPU figures
   and release dates.
@@ -54,6 +62,11 @@
 - Accept a `.xymod` with its own samples in the builder, which refused it.
 - List the extensions that load from files on the builder's **Extensions** page, no longer among the machines there, on
   **All community machines** and on the landing page.
+- Install Open-XY [with XY Forever](docs/builder.md#with-xy-forever): the builder reads an OP-XY in XY Forever's menu,
+  sends only what changed and starts Open-XY. Installing without it stays as it was.
+- Replace an Open-XY without the loader when installing with XY Forever. Its machine numbers and open project are kept.
+- See in the builder which machines and extensions are on the connected OP-XY, also those turned off, and remove them.
+  Installing updates the ones that are off too; they stay off.
 - Load a `.xymod` built for an older minor version of the loader's interface. A file states the version it was built
   for: the major must be the base's and the minor not above it. A file that asks for more says `needs a newer Open-XY`,
   also in the status file (`needs-newer-open-xy`, before `interface-minor-differs`).

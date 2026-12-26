@@ -127,6 +127,26 @@ def image_of(elf, address):
     return bytes(image), stop - end, align, symbols
 
 
+def data_places(elf, address, size):
+    """The data symbols of a part's image of `size` bytes linked at `address` (link_at's ELF): [name, image offset,
+    bytes] of each OBJECT symbol in an allocated, initialized, non-executable section, local ones included, which a
+    site bundle may leave out (tooling/site_bundle.py leave_out_packages)."""
+    data = Path(elf).read_bytes()
+    headers = [h for _at, h in elf_sections(data)]
+    out = []
+    for table in (h for h in headers if h[1] == 2):
+        strings = headers[table[6]][4]
+        for pos in range(table[4], table[4] + table[5], 16):
+            name_at, value, length, info, _other, index = struct.unpack_from('<IIIBBH', data, pos)
+            if info & 15 != 1 or not length or not 0 < index < len(headers):
+                continue
+            kind, flags = headers[index][1:3]
+            if kind == 1 and flags & 2 and not flags & 4 and address <= value and value + length <= address + size:
+                name = data[strings + name_at:data.index(b'\0', strings + name_at)].decode('ascii')
+                out.append([name, value - address, length])
+    return sorted(out, key=lambda p: (p[1], p[0]))
+
+
 def relocations(elf):
     """(address, kind, value, symbol, addend) of each relocation `ld -q` kept against the image's sections."""
     data = Path(elf).read_bytes()

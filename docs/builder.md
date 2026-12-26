@@ -13,15 +13,113 @@ leaves the browser.
 ## Just browsing
 
 To look through the machines without an OS file, choose **Just browsing**, either
-on the risk notice or next to **Expert mode**. It opens the machine collection
+on the risk notice or at the top of the builder (not while an OP-XY is connected). It opens the machine collection
 in audition preview at `#preview/machines`: you can search, filter and play the
 machines, but not build or install. **Go to OS setup** or the **OS** button
 returns to the normal builder. Until an OS is loaded, **Machines** and
 **Extensions** in the sidebar open this preview again.
 
+## With XY Forever
+
+On the site, **OS** first asks how to install: with [XY Forever](https://github.com/trappar/xy-forever), a firmware
+manager for the OP–XY (Chrome, Edge or Opera on a computer), or **Install without it**, the guide below. **Get XY
+Forever** opens its Install page, which leads back to `#connect`; **I already have XY Forever** goes there, and a browser
+that has connected before opens there directly. The single-file builder only has the guide.
+
+**Connect** (`builder/connect.mjs`) takes the place of step 1. It finds an OP–XY in XY Forever's menu over Web Serial,
+reads OS 1.2.1, the installed Open-XY, its machines and extensions with their settings, and the
+[machine numbers](#capacity-and-machine-numbers), then fills the builder with them and goes on to **Machines**. Reading
+writes nothing to the OP–XY, and the OS is never kept in the browser.
+
+- What the OP–XY has on replaces this browser's choice of loadable machines; compiled-in ones stay. With nothing there,
+  or damaged settings, this browser's choice stays.
+- Its machine numbers win over this browser's. One that no build here could keep is left out and
+  that machine is numbered anew; the machines with fixed numbers have those whatever the OP–XY says.
+- What a later Open-XY added to `state.json` stays as it is, and no machine is given a number in it.
+- After a pulled cable it connects again by itself and keeps what was changed on the page meanwhile.
+- An OP–XY without its copy of OS 1.2.1 can be given one: drop the official `.tfw`. One waiting in XY Forever's inbox is
+  unpacked by starting it once, so the page asks first (**Unpack OS 1.2.1**); the OP–XY leaves the menu.
+
+On **Machines** and **Extensions**, those with a file on the OP–XY are tagged **Installed** or **Installed, off**, as they
+are after the next **Install**. Their details have **Remove**, which only marks them (**Will be removed**); **Don’t
+remove** or ticking them takes that back. The marks last until the page is reloaded. Mods this site doesn't have aren't
+listed; XY Forever's Mods page switches those.
+
+**Install** (`builder/xy-install.mjs`) takes the place of step 4: it reads the OP–XY again, builds, and sends what
+differs.
+
+- The first Open-XY is added to the library and becomes the firmware that starts. Any later one, newer or older (from
+  stable to beta and back), takes its place, and what starts stays as it was. XY Forever's client has the rules: which
+  entry it is, its name, the numbers in `state.json`, and what a crash or a cut install left.
+- Only an Open-XY that loads machines from files is written over. An older one, with its machines built in, stays until
+  the new one is on the OP–XY and set to start; then it is [removed](#an-older-open-xy). Until then it is
+  called "Old Open-XY", because XY Forever wants each name once. Beside one that is kept the new one is called
+  "Open-XY 2".
+- One that this site didn't install from this browser (the beta site counts as another), and that holds other files
+  than the build, may be someone's own: Install asks before writing over it (**Replace it**). The plan names each
+  machine whose file on the OP–XY is neither this site's nor one this browser sent, which Install writes over.
+- Before it installs, the page says which version replaces which, what is updated, added and turned off, and which mods
+  from elsewhere won't load on that version: those made for a newer [interface](loadable-standard.md#package-manifest-and-interface).
+  It also names what the update undoes: a delete mark on the Open-XY it updates, which may be XY Forever's previous OS
+  or another one without the loader that Open-XY has run from, and mods kept off after crashes, which load again.
+- Going back to an older version, settings that it can't read are kept in `settings.newer.json`. What is on stays on;
+  the options start over, and installing the newer version again doesn't bring them back.
+- Machines and extensions of this site that are no longer ticked are turned off; their files stay. One whose file is
+  there already is turned on without sending it again. Other mods, options and numbers aren't touched.
+- One that is on the OP–XY gets this site's file when that is another one, also while it is off, and stays off.
+- One marked with **Remove** is turned off and its file deleted. Its numbers stay in
+  `state.json`, so projects find it again when it comes back.
+- Only files that differ are sent. With the same OS file on the OP–XY already, that is machines alone, unless a crash or a
+  cut install left something to clear.
+- After a pulled cable it goes on by itself when the same OP–XY is back within two minutes; later, or with what looks
+  like another OP–XY, the page asks. After a reload it offers **Finish installing**. Until then this browser remembers
+  which firmware is to start and that **Replace it** was answered, for that OP–XY and Open-XY, for a day at most; another
+  OP–XY leaves it as it is. Web Serial shows no serial number, so the page tells OP–XYs apart only by the other firmwares
+  in their libraries.
+- While it writes, or sends a `.tfw`, the page stays at `#connect`: Back is undone, since leaving would close the port.
+- Nothing is written when there is no room, the library is full, or the build is one XY Forever would refuse. Nor when
+  XY Forever's own add would refuse it: a firmware switch it left unfinished (press m4 in its menu, then come back),
+  or an Open-XY to replace whose content is in place with no OP-XY 1.2.1 in the library to switch to meanwhile.
+- The end says what starts when the OP–XY is switched on and, unless that is OP-XY 1.2.1 already, how to go back to it:
+  switch on while holding ▶, turn knob 2 on the firmware row to OP-XY 1.2.1 and press m4 (XY Forever's menu).
+
+### An older Open-XY
+
+An Open-XY without the loader is replaced, unless **Keep the old one too** is ticked; this browser remembers that. The box
+is ticked to begin with when the older one may be someone's own build:
+
+- The site's builds leave `/yaffs2/build.json`, with the hash of their `os.ldr`, and `/yaffs2/layout.json`, with their
+  machines and numbers. They count only when that hash is the older one's and the two fit together. When this site has
+  every machine and extension named there, the build is replaced. A build with changed code under the same IDs can't be
+  told apart.
+- Without them, or with a machine this site doesn't have, it stays unless the box is unticked.
+- XY Forever's own entry of the OS from before it (`previous`) stays too while its library has no OP-XY 1.2.1: its
+  uninstall restores OS 1.2.1 from its own copy first, and from that entry only without one.
+- An Open-XY installed by its own guide before XY Forever is entry "Open-XY 0.0.8" in XY Forever's library, or
+  "Previous OS" when XY Forever couldn't read its version; that one counts too when `build.json` names its image. One
+  added through XY Forever's Firmware page has neither file: its numbers are only in the firmware, and the page says
+  so.
+
+Its numbers are used after those in `state.json` and before this browser's, machine by machine. Projects name a machine
+by its engine, effect or player number, so one whose page another machine has keeps that number and gets a free page.
+One whose number another machine has, or for which `state.json` holds another number, is named: projects made with the
+old one may open it as another machine. A `layout.json` that belongs to no firmware there is used last, after this
+browser's, and said. Install writes all these numbers to `state.json`, chosen or not, and then neither is said again.
+Its machines and extensions are chosen when the OP–XY has none on and nothing was chosen in this browser.
+
+Install marks it for deletion, as XY Forever's Firmware page does. The next start takes its files out of `content/`,
+then deletes it, and goes on after a power cut. With another firmware set to start, the page's **Start Open-XY** boots
+Open-XY once, which can leave the old one there (where that is what started last): the page then says it goes when the
+OP–XY is next switched on. Before that, Install saves the project open in it as "From Open-XY 0.0.8" (XY Forever would
+delete it too; the page says so before and after), and at the end deletes `layout.json`, once every number in it is
+held, and `build.json`. Whatever a pulled cable leaves undone, the next Install does. One whose open project can't be
+copied (too large for the room left, say) isn't marked: the page says why and keeps it from then on, until its box is
+unticked. Marking needs XY Forever's protocol 1.49 or later; an older one is told to update.
+
 ## Expert mode
 
-After acknowledging the notice, choose **Expert mode** for a compact build panel.
+**Expert mode** is a compact build panel for installing without XY Forever: choose it at the top once that guide is
+open. It isn't offered with XY Forever, nor on the page that asks how to install.
 The mode and your machine/extension choices are remembered in this browser.
 Load a `layout.json` config, or edit the selection, and choose a verified
 `os.ldr`. **Save config** exports your selection and machine numbers before a
@@ -219,7 +317,8 @@ screens, without modifying the machines' source or audio code.
 
 Every build shows its release at boot, `OPEN 0.0.3-1.2.1` for 0.0.3, the version in
 [`VERSION`](../VERSION) that the builder also shows under its name and records in
-`build.json`. Timestretch starts without a sample;
+`build.json`, with its `channel` (`beta` from beta.open-xy.com, else `stable`) and, where
+it loads machines from files, the `interface` it offers them. Timestretch starts without a sample;
 choose one on its sample page. Ring Mod is a send effect and has no preset.
 
 The builder accepts the stock OS 1.2.1 file or any Open-XY OS made from it,
@@ -273,6 +372,27 @@ before restarting; if already restarted, return to te-boot first. MIDI
 needs a desktop browser and a secure context; otherwise the helper links to
 hosted Ferret. The separate WebUSB MTP client reads or sends files only after
 an explicit click and USB permission, and releases the connection afterwards.
+
+### XY Forever client
+
+`builder/xy-forever.mjs` (MIT, `builder/xy-forever.LICENSE`) is the client of
+[XY Forever](https://github.com/trappar/xy-forever), unchanged: `dist/xy-forever.mjs` of its npm package. For now it is
+built from commit `4d3ff9ab`, which is not on npm yet, and its first line says so. [Connect](#with-xy-forever)
+talks to an OP–XY in XY Forever's menu through it, over Web Serial, which `Permissions-Policy` allows for the site
+itself only. The single-file builder leaves it out.
+
+The client has its own version (npm `xy-forever` 0.4.0), apart from XY Forever's on the OP–XY (0.7.1 when this was
+written). It works with an OP–XY whose XY Forever speaks protocol 1.48 or later; an older one is told to update XY
+Forever. To update the client, take the file from an exact npm version, then put that version and the file's SHA-256 in
+`tests/test_xy_forever.mjs`:
+
+```sh
+npm pack xy-forever@X.Y.Z && tar xzf xy-forever-X.Y.Z.tgz
+cp package/dist/xy-forever.mjs builder/xy-forever.mjs
+```
+
+From a commit, `pnpm install && pnpm --filter xy-forever run build` in its repository writes the same file to
+`clients/ts/dist`; add a first line that names the commit.
 
 ## Capacity and machine numbers
 
