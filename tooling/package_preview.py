@@ -100,6 +100,8 @@ def add_previews(packages, out, machines, preview_cxx, *, overwrite=False, jobs=
 
     def one(row):
         m = machines.get(row['id'])
+        if row['kind'] == 'extension':
+            return row['id'], {}, 'an extension'
         if m is None:
             return row['id'], {}, 'its release is not at hand'
         if only is not None and row['id'] not in only:
