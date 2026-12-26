@@ -719,7 +719,7 @@ void sdk_aux_machine_menu() {
 #ifdef OPXY_STOCK_AUX_MENU
     // Without the input overlay this is the site's handler: the third send first, as
     // aux_menu.cpp asks it with the overlay.
-    if (sdk_third_send && sdk_third_send->shift_m1()) return;
+    if (sdk_third_send && sdk_third_send->shiftM1()) return;
 #endif
     const u32 track = byte(kSelectedTrack);
     if (takeable(track)) open_chooser(track);

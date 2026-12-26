@@ -1,7 +1,7 @@
 /* The third send's stubs (third_send.cpp, docs/abi-1.2.1.md#third-send). Its other hooks
  * replace a CALL.A of a C function and enter third_send.cpp directly.
  */
-.include "sdk/platform/opxy-1.2.1/hook.inc"
+.include "sdk/platform/opxy-1.2.1/runtime/hook.inc"
 .section .text
 .align 2
 
