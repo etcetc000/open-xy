@@ -52,7 +52,8 @@ def manifest(id, name, kind='synth', version='0.0.0', sdk='', needs=(), own_page
              licence='', description='', **more):
     """A package's manifest (format 4): what a manager shows and the
     loader checks (id, kind, imports, device, needs; name for the record). `os`, a list, is only
-    for a file that depends on one stock OS: a base with another refuses it. No file built here has one."""
+    for a file that depends on one stock OS: a base with another refuses it. No file built here has one. `imports` is
+    the packer's own version until interface.py stated() gives the one the file needs."""
     value = dict(schema=MANIFEST_SCHEMA, schema_version=1, id=id, name=name, version=version, kind=kind, sdk=sdk,
                  imports={IMPORT: f'{ABI_MAJOR}.{ABI_MINOR}'}, device=DEVICE, needs=list(needs),
                  own_page=own_page, memory=memory or {}, content=list(content), source=source, licence=licence,
@@ -160,6 +161,14 @@ def encode_l2pl(blob, address, image_bytes, exports=None):
     if export_halves:
         out += struct.pack('<I', len(export_halves)) + b''.join(struct.pack('<3I', *h) for h in export_halves)
     return out
+
+
+def l2pl_exports(data):
+    """The ordinals of the exports that an L2PL's veneers jump to: its rows after the part halves."""
+    _bytes, segments, entries, patches, addresses, halves = L2PL.unpack_from(data)
+    at = L2PL.size + 4 * (3 * (segments + entries + addresses + halves) + 2 * patches)
+    count = struct.unpack_from('<I', data, at)[0] if at < len(data) else 0
+    return tuple(struct.unpack_from('<3I', data, at + 4 + 12 * i)[2] for i in range(count))
 
 
 def decode_l2pl(data, at, exports=None):
