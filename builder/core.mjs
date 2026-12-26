@@ -474,6 +474,23 @@ export function assignNumbers(kit, selection, layout = null) {
     layout, kit.machines.filter(m => selection.includes(m.id)).map(m => [m.id, m.kind, m.identity]), kit.reserved ?? [],
     Object.fromEntries(kit.machines.map(m => [m.id, machineLabel(m)])));
 }
+// Whether a build can go on from these numbers, as far as they are concerned.
+export function numbersFit(kit, numbers, selection = []) {
+  try { assignNumbers(kit, selection, numbers); return true; } catch { return false; }
+}
+// The numbers to go on from, of those the OP–XY and this browser hold: `sources` {id: {engine, page}}, the first to have a
+// machine counts. One that no build could keep is left out, and its machine numbered anew, so there is always something to
+// build. A machine with fixed numbers has those, whatever was held for it.
+export function usableNumbers(kit, ...sources) {
+  const linked = new Set(kit.machines.map(m => m.id));
+  let usable = {};
+  for (const [id, numbers] of sources.flatMap(source => Object.entries(source ?? {}))) {
+    if (Object.hasOwn(kit.fixed, id) || Object.hasOwn(usable, id)) continue;
+    const next = {...usable, [id]: numbers};
+    if (numbersFit(kit, next, linked.has(id) ? [id] : [])) usable = next;
+  }
+  return usable;
+}
 // Each machine's link-time numbers: its own when selected, else 0, which no
 // startup, catalog or control lookup matches.
 function numberSymbols(kit, selection, numbers) {
@@ -3538,6 +3555,11 @@ const CONTRACT_DEPTH = 16;
 const CONTRACT_MAX_ENABLED = 256;
 const CONTRACT_ID = /^[a-z][a-z0-9_]{0,18}$/;  // tooling/contract.py ID
 const byAscii = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+// A contract file's JSON, within the limits it is read with on the OP–XY; throws when it isn't.
+export function readContractJson(bytes) {
+  check(bytes.length <= CONTRACT_JSON_BYTES, 'The file exceeds the contract limits');
+  return parseStrictJson(bytes, {maxDepth: CONTRACT_DEPTH, maxTokens: CONTRACT_TOKENS});
+}
 
 // Parse open-xy/settings.json bytes under the exact contract rules (tooling/contract.py settings).
 export function parseSettings(bytes) {
