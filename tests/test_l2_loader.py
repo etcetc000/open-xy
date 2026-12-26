@@ -663,7 +663,7 @@ class Profile(unittest.TestCase):
             text = listing.read_text(encoding='utf-8')
         start = text.index('__ZN12_GLOBAL__N_15flushEjj:')
         flush = text[start:text.index('.size\t__ZN12_GLOBAL__N_15flushEjj', start)]
-        name = '__ZN4opxy8platform20clearBranchPredictorEv'
+        name = '__ZN4opxy8platformL20clearBranchPredictorEv'
         # Called out of line, after the last IFLUSH: the one copy whose place in its cache lines is fixed.
         self.assertGreater(flush.rindex(name), flush.rindex('IFLUSH'))
         start = text.index(name + ':')

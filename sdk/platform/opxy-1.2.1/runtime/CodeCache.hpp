@@ -47,9 +47,9 @@ struct InterruptsMasked {
 // the last instruction of its 32-byte cache line stopped the processor for good, at every start; the
 // same bytes elsewhere in a line ran, and so did that image without the sequence. So the code from
 // that switch to the restored SYSCFG is in one line, already fetched, wherever the linker puts it.
-// There is one copy in each unit, out of line.
+// Each unit that uses it has its own copy (the image's link refuses a shared one), out of line.
 /// @brief Forget every branch prediction.
-__attribute__((noinline)) inline void clearBranchPredictor()
+__attribute__((noinline)) static inline void clearBranchPredictor()
 {
 #if defined(__bfin__)
     volatile u32* const config = reinterpret_cast<volatile u32*>(0x1fc0a000); // BP_CFG
