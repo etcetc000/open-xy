@@ -3136,8 +3136,8 @@ call at `8d5939aa` with the step-lock handles: the profile's `step_pass` service
 whose users are both's, enters `LockHandles.cpp` `sdk_lock_step` in a build with
 the handles, else `PlayerLoops.cpp` `sdk_loop_step`. Either calls the stock pass
 (`8d5936c0(project, track, position)`), then `sdk_player_loop_note(track,
-position)`, which a build without a declaring player resolves to `kit_absent`.
-Step notes reach note start (`8d595738`) only through `8d593980`, which makes this
+position)`, which a build without a declaring player or a loader base resolves to
+`kit_absent`. Step notes reach note start (`8d595738`) only through `8d593980`, which makes this
 call first, with the note's place in the track's current pattern (480 a step);
 every note start whose flags carry bit 1 (the track's player takes notes:
 `8d57f29c`, for keys at `8d594326` and for step notes at `8d5abcc8`) reaches the

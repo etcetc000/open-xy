@@ -433,6 +433,14 @@ class PlayerOptions(unittest.TestCase):
         self.assertIn('sdk_player_note_source', imports)
         self.needs_service('probesource', manifest, data, 'player_source')
 
+    def test_a_player_hears_of_each_pass_through_its_pattern(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            m = self.player(root, 'probeloops', dict(lifecycle=1, patternLoop=1),
+                            more='inline void loop(State& s, bool start) { s.loops += start ? 2 : 1; }')
+            manifest, data, _imports = self.packaged(root, [m])['probeloops']
+        self.needs_service('probeloops', manifest, data, 'player_loops')
+
 
 class StartMarks(unittest.TestCase):
     """What a manifest states for the start is what the loader finds in the machine's part (LoadActivate.hpp marksOf)."""

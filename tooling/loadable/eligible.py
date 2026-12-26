@@ -59,7 +59,6 @@ def in_file(m, step):
 
 # What a note player may declare that needs a service no loader base links (tooling/native/services.py).
 PLAYER_REFUSED = {
-    'patternLoop': 'loops kept with the pattern',
     'globalState': 'state kept for the whole device',
     'stateExtraBytes': 'more state than a player has',
     'shiftButtons': 'Shift with a button',

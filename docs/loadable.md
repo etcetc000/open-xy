@@ -633,6 +633,8 @@ file is there: stock replaces a player type no row has with Arpeggio.
   the copies a track keeps of others.
 - **Where a note came from** (`noteSource`). Every loader base links the `player_source` service, so a player's press
   reads where its note came from as it does built in.
+- **Pattern loops** (`patternLoop`). Every loader base links the `player_loops` service, which tells the track's player
+  of each new pass through its pattern and each transport start, whichever player it is.
 - **Options.** A player that declares an option whose service no loader base links is refused when it is packaged
   (`PLAYER_REFUSED`), and so is one that saves more than the default 1,024 bytes or has extra state: a build sizes the
   service's memory for those.

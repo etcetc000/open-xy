@@ -3,6 +3,7 @@
 ## 2.0 beta
 
 - Load note players that read [where a note came from](docs/machines/player.md#a-players-note-source) (`noteSource`)
+  or are told of each [pass through their pattern](docs/machines/player.md#a-players-pattern-loop) (`patternLoop`)
   from `.xymod` files.
 
 - Load machines that run their float maths in the chip's [boot ROM](docs/api.md#rom-float) (`romFloat`) from
