@@ -24,6 +24,32 @@ enum class ActionScope : u32 {
 /// Request persistence of the current extension state.
 const u32 action_checkpoint = 1u << 3;
 
+/// When a claim fires, beside its key (claim_keys): on some stock pages, with Shift or Record
+/// held or released; and whether its owner may keep a press from stock. A chord claim
+/// (claim_chords) has no conditions.
+enum class ClaimHold : u8 {
+    any,      ///< Condition applies regardless of modifier state.
+    held,     ///< Modifier must be held.
+    released, ///< Modifier must be released.
+};
+/// Maximum stock pages attached to one claim condition.
+const u32 pages_per_claim = 4;
+/// Extra conditions checked when a claim fires.
+struct ClaimCondition {
+    u8 pages[pages_per_claim]; ///< Stock pages where this claim applies.
+    u32 page_count;            ///< Active prefix of pages (0: any page).
+    ClaimHold shift;           ///< Required Shift state.
+    ClaimHold record;          ///< Required Record state.
+    /// The owner is asked before stock sees a press of this claim's key (with its conditions
+    /// met) and may keep it, and its release, from stock.
+    bool withholds;
+};
+/// What a claim's conditions are checked against, as the key arrived.
+struct ClaimState {
+    u32 page;         ///< Selected stock page.
+    bool shift_held,  ///< Whether Shift is held.
+        record_held;  ///< Whether Record is held.
+};
 /// Build-selected extension subscriptions and action permissions.
 struct ExtensionRegistry {
     /// Reference to claim keys used by permission-checked extension events.
@@ -36,6 +62,8 @@ struct ExtensionRegistry {
     u32 action_count;
     /// Nonempty chord masks make claim_keys[c] a deferred modifier.
     const __UINT64_TYPE__* claim_chords;
+    /// Parallel conditions and withholding flags for each claim.
+    const ClaimCondition* claim_conditions;
 #ifndef OPXY_PLAIN_EXTENSIONS
     /// Reference to action scopes used by permission-checked extension events.
     const ActionScope* action_scopes;
@@ -45,10 +73,13 @@ struct ExtensionRegistry {
     /// @param required Borrowed required for this call.
     /// @param actions Operations granted by the firmware profile.
     /// @param chords Read-only uint64 type borrowed for this call.
+    /// @param conditions Parallel claim condition table.
     /// @param scopes Read-only action scope borrowed for this call.
     constexpr ExtensionRegistry(const u32* keys, u32 claims, const u32* required, u32 actions,
-                                const __UINT64_TYPE__* chords, const ActionScope* scopes = nullptr)
-        : claim_keys(keys), claim_count(claims), action_claims(required), action_count(actions), claim_chords(chords), action_scopes(scopes) {}
+                                const __UINT64_TYPE__* chords, const ClaimCondition* conditions,
+                                const ActionScope* scopes = nullptr)
+        : claim_keys(keys), claim_count(claims), action_claims(required), action_count(actions),
+          claim_chords(chords), claim_conditions(conditions), action_scopes(scopes) {}
 #endif
 };
 /// @brief Generated with the collection (tooling.extensions.generate_collection).
@@ -65,7 +96,8 @@ void extensions_input_activity(u32 track, u32 pitch, u32 velocity, bool pressed)
 void extensions_recordable_note_on(u32 track, u32 pitch, u32 velocity);
 void extensions_selected_note_off(u32 track, u32 pitch);
 void extensions_recording_tick(u32 delta);
-void extensions_queued_control(const extensions::Control& control);
+void extensions_queued_control(const extensions::Control& control, const ClaimState& state);
+bool extensions_key_withheld(const extensions::Control& control, const ClaimState& state, bool enabled = true);
 #ifndef OPXY_PLAIN_EXTENSIONS
 void extensions_motion();
 const char* extensions_monitor_owner();
@@ -108,7 +140,8 @@ u32 extension_scaled_delta(u32 track, u32 delta);
 i32 extension_collision_radius(u32 track);
 bool extension_record_held();
 u32 extension_write(u32 track, const RecordedNote* notes, u32 count, bool replace);
-void extension_notify(const char* text);
+void extension_notify(const char* text, u32 seconds_bits = 0x3f000000u);
+u32 extension_page();
 #ifndef OPXY_PLAIN_EXTENSIONS
 extensions::Motion extension_motion();
 extensions::InputMonitor extension_input_monitor();

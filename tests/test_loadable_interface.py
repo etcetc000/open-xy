@@ -81,6 +81,8 @@ class LowestVersion(unittest.TestCase):
 
     def test_a_file_states_the_version_of_its_newest_export(self):
         for minor, entry in enumerate(interface.MINORS):
+            if minor and entry['exports'] == interface.MINORS[minor - 1]['exports']:
+                continue
             with self.subTest(minor=minor):
                 part = synthetic_part(imports=[0, entry['exports'] - 1], fixups=[])
                 self.assertEqual(minor_of(packed(synthetic_file(part))), minor)

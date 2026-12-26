@@ -129,5 +129,23 @@
         "__ZN4opxy8platform9tone_stepEPv"
       ]
     }
+  },
+  {
+    "exports": 223,
+    "detectable": true,
+    "package": [
+      "uses extensionControls"
+    ],
+    "shown": {
+      "sdk/include/opxy/extension/Extension.hpp Context, longer": [
+        "uses extensionControls"
+      ],
+      "sdk/include/opxy/extension/Extension.hpp Control, longer": [
+        "uses extensionControls"
+      ],
+      "sdk/include/opxy/extension/Extension.hpp Actions, longer": [
+        "uses extensionControls"
+      ]
+    }
   }
 ]

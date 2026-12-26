@@ -48,6 +48,7 @@ enum class Key : unsigned short {
     ClickWhite = 13,     ///< Encoder 4 press.
     Sample = 23,         ///< Sample button.
     Record = 50,         ///< Record button.
+    Stop = 52,           ///< Stop button.
     Minus = 53,          ///< Minus button.
     Plus = 54,           ///< Plus button.
     None = 256,          ///< SDK sentinel for no modifier.
