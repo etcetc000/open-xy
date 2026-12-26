@@ -78,9 +78,7 @@ def lowest_minor(manifest, sections):
     imports = {ordinal for tag, data, *_ in sections for ordinal in IMPORTS[tag](data)}
     exports = 1 + max(imports, default=-1)
     served = {i: {xymod.EXPORT_NAMES.index(name) for name in minor.get('served', ())} for i, minor in enumerate(MINORS)}
-    applies = lambda minor: not minor.get('kinds') or manifest.get('kind') in minor['kinds']
-    least = max(i for i, minor in enumerate(MINORS)
-                if not i or (not minor.get('detectable') and applies(minor)) or imports & served[i])
+    least = max(i for i, minor in enumerate(MINORS) if not i or not minor.get('detectable') or imports & served[i])
     if any(tag == b'MACH' for tag, *_ in sections):
         least = max(least, tables_minor(manifest['kind']))
     uses, listed = package_uses(manifest, sections), set()
