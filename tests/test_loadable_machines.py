@@ -694,23 +694,31 @@ int main() {
 RECORD_HARNESS = r'''#include <cstdio>
 #include <cstring>
 typedef unsigned int u32; typedef unsigned char u8;
-u8 memory[64];  // address 0x100 on: a part's image of 24 bytes, then the block for its record
+u8 memory[64];  // address 0x100 on: a part's image of 24 bytes, then the block for its copies
 u8* atAddress(u32 address) { return memory + (address - 0x100); }
 void copy(u8* to, const u8* from, u32 bytes) { std::memcpy(to, from, bytes); }
-struct Part { u32 at, image, entries[1], blockAt[1]; };
 struct RecordSize { u32 minor, bytes; };
 #include "section.cpp"
 struct Record { u32 first, second, third, fourth; };  // 8 bytes at first, 12 from minor 2 on, 16 from minor 5 on
 constexpr RecordSize kSizes[] = {{0, 8}, {2, 12}, {5, 16}};
+const Record* at(u32 address) { return reinterpret_cast<const Record*>(static_cast<__UINTPTR_TYPE__>(address)); }
 int main() {
     const u32 entries[] = {0x100, 0x108, 0x10c, 0x110, 0x114, 0x118, 0x11c, 0x102, 0xfc}, minors[] = {0, 1, 2, 4, 5, 9};
     for (u32 entry : entries)
         for (u32 minor : minors) {
             for (u32 i = 0; i < 24; ++i) memory[i] = static_cast<u8>(i / 4 + 1);
-            std::memset(memory + 24, 0, 40);
-            const Record* const r = placedRecord<Record>(kSizes, minor, Part{0x100, 24, {entry}, {0x118}});
+            std::memset(memory + 24, 0xee, 40);
+            TableRoom room{0x100, 0x118, minor, 0x118, 0x140, false};
+            const Record* const r = placedTable(room, kSizes, at(entry));
             if (r) std::printf("%x %u: %x %x %x %x\n", entry, minor, r->first & 15, r->second & 15, r->third & 15, r->fourth & 15);
+            else if (!room.bad) std::printf("unflagged %x %u\n", entry, minor);
         }
+    // Two copies fit in the block's 40 bytes, a third does not; a null table is no copy and no fault.
+    TableRoom room{0x100, 0x118, 9, 0x118, 0x140, false};
+    const bool two = placedTable(room, kSizes, at(0x100)) && placedTable(room, kSizes, at(0x104)) && !room.bad;
+    const bool none = !placedTable(room, kSizes, at(0)) && !room.bad;
+    const bool full = placedTable(room, kSizes, at(0x100)) == nullptr;
+    std::printf("room: %d %d %d %d\n", two, none, full, room.bad);
 }
 '''
 
@@ -1046,9 +1054,12 @@ PLAYER_HARNESS = r'''#include <cstdio>
 #include "MachineRecord.hpp"
 using opxy::u32; using opxy::u8; using opxy::platform::Address;
 template <class F> F function(const void* p) { return reinterpret_cast<F>(const_cast<void*>(p)); }
-struct Slot { u32 number, page; const char* id; char name[16]; bool running; const opxy::platform::MachineRecord* made; };
-Slot slots[3] = {{70, 180, "karplus", "karplus", false, nullptr}, {7, 181, "chords", "chords", false, nullptr},
-                 {9, 182, "gone", "gone", false, nullptr}};
+struct Slot {
+    u32 number, page; const char* id; char name[16]; bool running; const opxy::platform::MachineRecord* made;
+    const opxy::platform::Player* player;
+};
+Slot slots[3] = {{70, 180, "karplus", "karplus", false, nullptr, nullptr}, {7, 181, "chords", "chords", false, nullptr, nullptr},
+                 {9, 182, "gone", "gone", false, nullptr, nullptr}};
 const u32 slot_count = 3;
 void sdkPlayerBecome(void* object, const opxy::platform::Player* player) {
     *static_cast<const void* const**>(object) = player->vtable;
@@ -1127,6 +1138,7 @@ int main() {
     };
     line(0), line(1);
     slots[1].made = &made;
+    slots[1].player = made.player->player();  // as placeMachine copies it (placedPlayer)
     slots[1].running = true;
     std::printf("%d\n", kPlayerRows[0].player() == &own_player);
     line(0), line(1);
@@ -1185,8 +1197,10 @@ class RuntimeMachines(unittest.TestCase):
             self.assertEqual((reason, int(got, 16)), ('0', {'1': value, '2': value & 0xffff, '3': value >> 16}[kind]))
 
     def test_a_record_is_read_as_far_as_its_minor_version_goes(self):
-        # What follows an older, shorter record in its image is not taken for the new fields, which read as zero.
+        # What follows an older, shorter record or table in its image is not taken for the new fields, which read as
+        # zero; one that would pass the image's end is refused, as one past the room is.
         got = dict(line.split(': ') for line in self.program('placed record', RECORD_HARNESS)().splitlines())
+        self.assertEqual(got.pop('room'), '1 1 1 1')
         words = {0x100: '1 2 3 4', 0x108: '3 4 5 6', 0x10c: '4 5 6 0', 0x110: '5 6 0 0'}
         fields = {0: 2, 1: 2, 2: 3, 4: 3, 5: 4, 9: 4}
         expected = {}

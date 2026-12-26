@@ -138,9 +138,12 @@ struct Slot {
     /// A synth in parts: what the shared voice code keeps for it, else null.
     loaded::Machine*
         machine; // its voice pool and storage (LoadedVoices.hpp), once its audio part is placed
-    /// A whole machine (placeMachine): its MachineRecord and its stock record, both in its part,
-    /// the factory and page that record came with, and whether it is activated.
+    /// A whole machine (placeMachine): its MachineRecord, copied beside its part with the tables it
+    /// points to (placedMachine), its stock record in its part, the factory and page that record
+    /// came with, and whether it is activated.
     const opxy::platform::MachineRecord* made;
+    /// A player's Player, copied beside its record (LoadFile.hpp placedPlayer), else null.
+    const opxy::platform::Player* player;
     /// The stock record inside its part, given the slot's numbers, name and factory when its rows
     /// appear (showRows).
     Record* own;

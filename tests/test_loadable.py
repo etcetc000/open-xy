@@ -14,7 +14,7 @@ import unittest
 from unittest import mock
 import zlib
 
-from tooling import native, platform_files, startup
+from tooling import loadable_abi, native, platform_files, startup
 from tooling.language import PORTABLE_STD
 from tooling.loadable import (
     budgets, container, descriptors, eligible, loader_source, packing, part_link, reference_loader, verifier, xymod
@@ -514,38 +514,136 @@ class Contract(unittest.TestCase):
 
 
 class RuntimeLayoutVersion(unittest.TestCase):
-    def test_the_module_abi_records_the_current_layout(self):
-        from tooling import loadable_abi
-        loadable_abi.verify(xymod.EXPORTS, loadable_abi.snapshot())
+    MACHINE, INPUT = 'runtime/MachineRecord.hpp MachineRecord', 'ui/ScreenInput.hpp Input'
+    OLD = {MACHINE: 'u32 kind ;', INPUT: 'u32 track ;', 'ui/Frame.hpp Point': 'i32 x , y ;', 'sdk_a': 'u32 sdk_a ( u32 )'}
 
-    def test_an_existing_version_cannot_be_redefined(self):
-        from tooling import loadable_abi
-        old = {'drawing_abi': 7, 'sha256': 'a' * 64}
-        new = {'drawing_abi': 8, 'sha256': 'b' * 64}
-        previous = {'abi': [0, 1], 'layouts': {'0.1': old}}
-        with self.assertRaisesRegex(ValueError, 'already has a recorded layout'):
-            loadable_abi.verify({'abi': [0, 1], 'layouts': {'0.1': new}}, new, previous)
-        loadable_abi.verify({'abi': [0, 2], 'layouts': {'0.1': old, '0.2': new}}, new, previous)
+    def verify(self, abi, exports=('sdk_a', 'sdk_b'), sizes='', **changes):
+        names = {'machine': self.MACHINE, 'input': self.INPUT, 'point': 'ui/Frame.hpp Point'}
+        layout = {**self.OLD, **{names.get(name, name): text for name, text in changes.items()}}
+        layout = {name: text for name, text in layout.items() if text}
+        loadable_abi.verify({'abi': abi, 'exports': list(exports)}, layout, layout,
+                            ({'abi': [1, 3], 'exports': ['sdk_a', 'sdk_b']}, self.OLD), sizes)
 
-    def test_the_shift_row_and_an_exports_arguments_are_part_of_the_layout(self):
-        from tooling import loadable_abi
+    def test_the_recorded_layout_is_the_current_one(self):
+        recorded = json.loads((xymod.ROOT / loadable_abi.LAYOUT_FILE).read_text())
+        observed = loadable_abi.snapshot()
+        loadable_abi.verify(xymod.EXPORTS, recorded, observed)
+        with self.assertRaisesRegex(ValueError, r'changed: sdk_voice_ticks\. If you meant it, run `python -m tooling\.loadable_abi --record`'):
+            loadable_abi.verify(xymod.EXPORTS, recorded, {**observed, 'sdk_voice_ticks': 'i32 sdk_voice_ticks ( )'})
+
+    def test_a_minor_version_only_adds(self):
+        self.verify([1, 3])
+        self.verify([1, 4], ('sdk_a', 'sdk_b', 'sdk_c'), sdk_c='void sdk_c ( )', input='u32 track ; u32 more ;')
+        sizes = 'constexpr RecordSize kMachineSizes[] = {{0, 4}, {4, sizeof(opxy::platform::MachineRecord)}};'
+        self.verify([1, 4], sizes=sizes, machine='u32 kind ; u32 more ;')
+        for message, abi, change in (
+                (r'Added to interface 1\.3: export sdk_c\. Raise "abi" .* to 1\.4', [1, 3], {'exports': ('sdk_a', 'sdk_b', 'sdk_c')}),
+                (r'MachineRecord grew: keep its size for 1.3 in kMachineSizes', [1, 5], {'sizes': sizes, 'machine': 'u32 kind ; u32 more ;'}),
+                ('went back from 1.3', [1, 2], {})):
+            with self.subTest(message), self.assertRaisesRegex(ValueError, message):
+                self.verify(abi, **change)
+
+    def test_what_would_break_older_mods_takes_a_new_major_version(self):
+        for message, change in (
+                ('export 0, sdk_a, moved or went: .*add new ones at the end', {'exports': ('sdk_b', 'sdk_a')}),
+                ('export 1, sdk_b, moved or went', {'exports': ('sdk_a',)}),
+                ('Point changed: keep it, and put new data behind a new pointer', {'point': 'i32 x , y , z ;'}),
+                ('Input changed: only add at its end', {'input': 'u32 more ; u32 track ;'}),
+                ('sdk_a changed', {'sdk_a': 'u32 sdk_a ( i32 )'}), ('Point went: keep it', {'point': ''})):
+            with self.subTest(message):
+                with self.assertRaisesRegex(ValueError, rf'(?s)interface 1\.3 would break:.*{message}.*to 2\.0'):
+                    self.verify([1, 4], **change)
+                self.verify([2, 0], **change)
+
+    def test_what_may_grow_at_its_end(self):
+        paint, stage = 'sdk/include/opxy/ui/Frame.hpp enum Paint', 'synth/TrackStage.hpp Stage'
+        self.OLD = {**self.OLD, paint: ': u32 { keep = 0 , stroke = 1 , }', stage: 'u32 hold ;', 'GUI_ENTRIES': 'display_reset display_render',
+                    'track_control/TrackControl.hpp Overlay': 'u32 count ;', 'LoadedVoices.hpp Audio': 'Note initialize ;'}
+        stage_sizes = 'constexpr RecordSize kStageSizes[] = {{0, 4}, {4, sizeof(op::track_stage::Stage)}};'
+        # An enumerator at the end, a field at the end of what the base fills, a table with its sizes, another entry.
+        self.verify([1, 4], **{paint: ': u32 { keep = 0 , stroke = 1 , fill = 2 , }'})
+        self.verify([1, 4], **{'track_control/TrackControl.hpp Overlay': 'u32 count ; u32 sources ;'})
+        self.verify([1, 4], sizes=stage_sizes, **{stage: 'u32 hold ; u32 more ;'})
+        self.verify([1, 4], GUI_ENTRIES='display_reset display_render display_more')
+        for message, change in (
+                ('Paint changed: only add at its end', {paint: ': u32 { keep = 0 , fill = 2 , stroke = 1 , }'}),
+                ('GUI_ENTRIES changed: only add at its end', {'GUI_ENTRIES': 'display_reset display_render_v2'}),
+                ('Stage changed: x holds it whole, so it can\'t grow', {stage: 'u32 hold ; u32 more ;', 'x': 'Stage stage ; u32 after ;'}),
+                ('Audio changed: keep it, .* a synth\'s new callback is a new entry at the end of ENTRIES',
+                 {'LoadedVoices.hpp Audio': 'Note initialize ; Note more ;'})):
+            with self.subTest(message), self.assertRaisesRegex(ValueError, rf'(?s)would break:.*{message}'):
+                self.verify([1, 4], sizes=stage_sizes, **change)
+        # A longer table keeps its old size, as a number for the minor versions before.
+        for listed in ('', 'constexpr RecordSize kStageSizes[] = {{4, sizeof(op::track_stage::Stage)}};',
+                       'constexpr RecordSize kStageSizes[] = {{0, sizeof(op::track_stage::Stage)}};'):
+            with self.subTest(listed), self.assertRaisesRegex(ValueError, r'Stage grew: keep its size for 1.3 in kStageSizes'):
+                self.verify([1, 4], sizes=listed, **{stage: 'u32 hold ; u32 more ;'})
+        # An enumeration the base hands to a mod grows only while it says what a mod reads an unknown value as; one no
+        # list names doesn't grow.
+        source, kinds = loadable_abi.source, 'sdk/include/opxy/player/Player.hpp enum InstrumentKind'
+        self.OLD = {**self.OLD, kinds: ': u32 { OtherInstrument , DrumInstrument , }', 'x.hpp enum Other': '{ a , }'}
+        grown = {kinds: ': u32 { OtherInstrument , DrumInstrument , PadInstrument , }'}
+        self.verify([1, 4], **grown)
+        unnoted = lambda name: source(name).replace(loadable_abi.UNKNOWN_NOTE, 'A mod reads')
+        with mock.patch.object(loadable_abi, 'source', unnoted), \
+                self.assertRaisesRegex(ValueError, 'InstrumentKind changed: say just before it what a mod reads an unknown value as'):
+            self.verify([1, 4], **grown)
+        with self.assertRaisesRegex(ValueError, 'Other changed: an enumeration may grow only if WRITTEN_ENUMS or HANDED_ENUMS'):
+            self.verify([1, 4], **{'x.hpp enum Other': '{ a , b , }'})
+        self.assertEqual({name for name in loadable_abi.snapshot() if ' enum ' in name},
+                         loadable_abi.WRITTEN_ENUMS | loadable_abi.HANDED_ENUMS)
+
+    def test_every_list_of_sizes_is_the_loaders(self):
+        loader = loadable_abi.code(loadable_abi.PLATFORM + 'loadable/LoadFile.hpp')
+        observed = loadable_abi.snapshot()
+        for name, sizes in loadable_abi.SIZES.items():
+            with self.subTest(name):
+                self.assertIn(name, observed)
+                # From minor 0, ending at this base's size, as the procedure for a longer one keeps (sizesKept checks the rest).
+                self.assertRegex(loader, rf'\bconstexpr RecordSize {sizes}\[\] = \{{\{{0, [^;]*sizeof\([\w:]+\)\}}\}};')
+                self.assertRegex(loader, rf'static_assert\(sizesKept<[\w:]+>\({sizes}\),')
+                self.assertRegex(loader, rf'placedTable\(r, {sizes},')
+
+    def test_what_the_shared_structures_reach_is_recorded(self):
+        # A type an export gives or a record points to, a callback's type and a constant an array is sized by.
+        now, source = loadable_abi.snapshot(), loadable_abi.source
+        for path, old, new in (
+                ('sdk/platform/opxy-1.2.1/player/Players.hpp', '    /// 1 while that page is in its slot.\n', '    u32 inserted;\n'),
+                ('sdk/platform/opxy-1.2.1/synth/SynthControls.hpp', 'struct SendView {', 'struct SendView { u32 inserted;'),
+                ('sdk/include/opxy/extension/Extension.hpp', 'using OnContext = void (*)(const Context&);',
+                 'using OnContext = void (*)(const Context&, u32);'),
+                ('sdk/platform/opxy-1.2.1/player/Players.hpp', 'struct PlayerInput {', 'struct PlayerInput { u32 inserted;'),
+                ('sdk/include/opxy/hardware/Facts.hpp', 'kTrackWords = 58', 'kTrackWords = 60')):
+            self.assertIn(old, source(path))
+            patched = lambda name, path=path, old=old, new=new: source(name).replace(old, new) if Path(name).as_posix() == path else source(name)
+            with self.subTest(path=path, change=new), mock.patch.object(loadable_abi, 'source', patched):
+                self.assertNotEqual(loadable_abi.snapshot(), now)
+        undefined = lambda name: source(name).replace('struct SendView {', 'struct SendView { Missing* m;') \
+            if Path(name).name == 'SynthControls.hpp' else source(name)
+        with mock.patch.object(loadable_abi, 'source', undefined), self.assertRaisesRegex(ValueError, r'no SDK header defines: Missing'):
+            loadable_abi.snapshot()
+
+    def test_a_c_routines_arguments_are_recorded_without_their_names(self):
+        sign = lambda text: loadable_abi.signature('sdk_x', text + ' __asm__("sdk_x");')
+        self.assertEqual(sign('extern "C" void sdk_x(opxy::u32 track, const opxy::u8* held)'), 'void sdk_x ( u32 , const u8 * )')
+        self.assertEqual(sign('void sdk_x(u32, const u8 *other)'), 'void sdk_x ( u32 , const u8 * )')
+        self.assertNotEqual(sign('void sdk_x(u32, u8* held)'), sign('void sdk_x(u32, const u8* held)'))
+
+    def test_an_expression_that_calls_a_c_routine_is_not_its_declaration(self):
+        declared = 'extern "C" i32 sdk_x(u32 index);'
+        for call in ('i32 f() { return sdk_x(1); }', 'bool g() { while (ready && sdk_x(1) - at < 4 && more()) {} }',
+                     'bool h() { return x; ready && sdk_x(1); }', 'void i() { sdk_x(1); }'):
+            with self.subTest(call):
+                self.assertEqual(loadable_abi.signature('_sdk_x', call + declared), 'i32 sdk_x ( u32 )')
+                with self.assertRaisesRegex(ValueError, 'declare this export'):
+                    loadable_abi.signature('_sdk_x', call)
+
+    def test_the_shift_row_is_part_of_the_layout(self):
         now, code = loadable_abi.snapshot(), loadable_abi.code
         for old, new in (('u32 held;', 'u32 held; u32 more;'), ('shift_entries = 8;', 'shift_entries = 12;')):
             self.assertIn(old, code('sdk/include/opxy/synth/Synth.hpp'))
             with self.subTest(change=new), mock.patch.object(loadable_abi, 'code', lambda path: code(path).replace(old, new)):
                 self.assertNotEqual(loadable_abi.snapshot(), now)
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(xymod, 'ROOT', Path(folder)):
-            header = Path(folder) / 'sdk/a.hpp'
-            header.parent.mkdir()
-            seen = []
-            for text in ('extern "C" i32 sdk_control_display(u32 index);  // one', 'extern "C" i32 sdk_control_display(u32 index, u32 more);',
-                         'i32 f() { return sdk_control_display(1); }',
-                         'bool g() { while (ready && sdk_control_display(1) - at < 4 && more()) {} }',
-                         'bool h() { return x; ready && sdk_control_display(1); }'):
-                header.write_text(text, encoding='utf-8')
-                seen.append(loadable_abi.export_calls(['_sdk_control_display'])['sdk_control_display'])
-        self.assertEqual([len(x) for x in seen], [1, 1, 0, 0, 0])
-        self.assertNotEqual(seen[0], seen[1])
 
 
 class Glue(unittest.TestCase):
