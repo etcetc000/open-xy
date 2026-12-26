@@ -180,12 +180,20 @@ test('whatever numbers an OP–XY holds, there is something to build', () => {
 
 test('mods this site doesn’t have are named, not chosen', () => {
   const mods = {files: [mod('karplus'), mod('mine', {name: 'My synth'}), mod('cape', {kind: 'extension'})], settings: settings('ok', 'karplus', 'mine', 'cape')};
-  const {on, found, notes} = deviceChoices(KIT, {openXy: {}, mods, problems: new Map(), numbers: {numbers: {}, how: 'read'}});
+  const {on, found, others, notes} = deviceChoices(KIT, {openXy: {}, mods, problems: new Map(), numbers: {numbers: {}, how: 'read'}});
   assert.deepEqual(on, ['karplus', 'cape']); assert.deepEqual(notes, []);
-  assert.deepEqual(found, ['Open-XY · 2 machines, 1 extension', 'Not offered here: My synth']);
+  // Nor counted: the count is of what the page offers, and can be compared with its own.
+  assert.deepEqual([found, others], [['Open-XY · 1 machine, 1 extension'], ['Not offered here: My synth']]);
   const newer = deviceChoices(KIT, {openXy: null, mods: {files: [mod('karplus'), mod('moth')], settings: settings('newer', 'moth')},
     problems: new Map(), numbers: {numbers: {}, how: 'missing'}});
   assert.deepEqual([newer.on, newer.notes], [['moth'], []]);  // a newer Open-XY's settings say what is on just as well
+});
+
+test('only what the OP–XY has ready is ticked', async t => {
+  const f = screen(t, {granted: true, mods: {files: [mod('karplus'), mod('mine')], settings: settings('ok', 'karplus', 'mine')}});
+  f.connect.start(); await f.settle();
+  assert.deepEqual(f.$('connect-found').children.map(li => [li.textContent, li.className]),
+    [['1 machine', ''], ['OS 1.2.1', ''], ['Not offered here: mine', 'unticked']]);
 });
 
 test('XY Forever’s way back to open-xy.com/#connect opens Connect in the installer', () => {

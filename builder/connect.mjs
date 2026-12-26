@@ -73,19 +73,20 @@ async function readOs(client, connection, {library}, load, onProgress) {
 // The numbers to build with: the OP–XY's, and this browser's for machines it holds none for.
 export const buildNumbers = (kit, {numbers}, remembered) => usableNumbers(kit, numbers.numbers, remembered);
 
-// What the builder takes from the OP–XY, and what to say of it. `on`: null leaves the builder's own choice.
+// What the builder takes from the OP–XY, and what to say of it. `on`: null leaves the builder's own choice. `found` counts
+// what this site offers, as the builder does its choice; `others` names the rest.
 export function deviceChoices(kit, {openXy, mods, problems, numbers}) {
   const packages = new Map((kit.packages?.packages ?? []).map(pkg => [pkg.id, pkg]));
-  const {state, on} = mods.settings, present = mods.files.filter(file => on.has(file.id));
+  const {state, on} = mods.settings, present = mods.files.filter(file => on.has(file.id)), offered = present.filter(file => packages.has(file.id));
   const extension = file => file.kind === 'extension';
-  const counts = [...counted(present.filter(file => !extension(file)).length, 'machine', 'machines'),
-    ...counted(present.filter(extension).length, 'extension', 'extensions')].join(', ');
+  const counts = [...counted(offered.filter(file => !extension(file)).length, 'machine', 'machines'),
+    ...counted(offered.filter(extension).length, 'extension', 'extensions')].join(', ');
   const added = present.filter(file => !packages.has(file.id)).map(file => file.name);
   const nameOf = file => packages.has(file.id) ? machineTitle(packageMachine(packages.get(file.id))) : file.name;
   return {
     on: state === 'damaged' || !mods.files.length && !on.size ? null : [...packages.keys()].filter(id => on.has(id)),
-    found: [...(openXy || counts ? [[openXy && 'Open-XY', counts].filter(Boolean).join(' · ')] : []),
-      ...(added.length ? ['Not offered here: ' + added.join(', ')] : [])],
+    found: openXy || counts ? [[openXy && 'Open-XY', counts].filter(Boolean).join(' · ')] : [],
+    others: added.length ? ['Not offered here: ' + added.join(', ')] : [],
     notes: [
       ...(state === 'damaged' ? ['Its settings are damaged, so none of its machines are on. Choose them again.'] : []),
       ...(numbers.how === 'invalid' ? ['Its machine numbers are damaged. Projects may open other machines.'] : []),
@@ -102,7 +103,7 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
   let client = null, connection = null, device = null, state = 'idle', active = false, busy = false, ticket = 0;
   let filled = null;  // the choice this screen last put in the builder
 
-  function show(next, {detail, found = [], notes = [], onward = false} = {}) {
+  function show(next, {detail, found = [], others = [], notes = [], onward = false} = {}) {
     state = next;
     const view = STATES[next], had = $('connect-actions').contains(document.activeElement);
     $('connect-screen').dataset.state = next;
@@ -112,8 +113,8 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     const line = detail ?? view.detail ?? '';
     $('connect-detail').textContent = line; $('connect-detail').hidden = !line;
     $('connect-progress').hidden = next !== 'reading';
-    for (const [id, lines] of [['connect-found', found], ['connect-notes', notes]]) {
-      $(id).replaceChildren(...lines.map(text => node('li', text)));
+    for (const [id, lines] of [['connect-found', [...found.map(text => [text, '']), ...others.map(text => [text, 'unticked'])]], ['connect-notes', notes.map(text => [text, ''])]]) {
+      $(id).replaceChildren(...lines.map(([text, name]) => node('li', text, name)));
       $(id).hidden = !lines.length;
     }
     const actions = [];

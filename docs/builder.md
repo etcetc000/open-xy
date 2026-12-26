@@ -13,7 +13,7 @@ leaves the browser.
 ## Just browsing
 
 To look through the machines without an OS file, choose **Just browsing**, either
-on the risk notice or next to **Expert mode**. It opens the machine collection
+on the risk notice or next to **Expert mode** (not while an OP-XY is connected). It opens the machine collection
 in audition preview at `#preview/machines`: you can search, filter and play the
 machines, but not build or install. **Go to OS setup** or the **OS** button
 returns to the normal builder. Until an OS is loaded, **Machines** and

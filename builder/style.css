@@ -807,9 +807,12 @@ main:has([data-page="2"]:not([hidden])) .main-stage { min-height:calc(100dvh - 3
 .connect-state::before { content:''; display:inline-block; width:8px; height:8px; margin-right:9px; border-radius:50%; background:var(--shared); }
 .connect-state[data-connected=true]::before { background:#73f59b; }
 #builder-workspace:has([data-page="6"]:not([hidden])) .connect-state { display:none; }
+/* With an OP–XY connected there is nothing to browse without one. */
+.mode-bar:has(+ .connect-state[data-connected=true]:not([hidden])) #just-browsing { display:none; }
 .connect-found,.connect-notes { list-style:none; margin:18px 0 0; padding:0; display:grid; gap:8px; font-size:14px; overflow-wrap:anywhere; }
 .connect-found li { position:relative; padding-left:26px; }
 .connect-found li::before { content:'✓'; position:absolute; left:0; color:#73f59b; }
+.connect-found li.unticked::before { content:none; }
 .connect-notes li { padding:12px 14px; border:1px solid var(--line); border-radius:7px; }
 #connect-actions a { flex:1 1 160px; text-align:center; text-decoration:none; }
 #connect-progress { margin-top:20px; }
