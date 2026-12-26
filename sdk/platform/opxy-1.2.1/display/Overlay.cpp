@@ -9,6 +9,7 @@
 #include "Screen.hpp"
 
 extern "C" {
+/// @brief Register the SDK overlay screen after the machines' screens (`startup.cpp.in`).
 void sdkOverlayStartup() __asm__("sdk_overlay_startup");
 }
 
@@ -18,19 +19,21 @@ using opxy::u32;
 using namespace opxy::screen;
 using opxy::platform::overlay::Client;
 
-const char kAsset[] = "openxy_overlay.svg";
-// Frames painted while the artwork loads; a build without the file then stops asking.
+const char kAsset[] = "openxy_overlay.svg"; ///< Overlay SVG asset file name.
+/// Frames painted while the artwork loads; a build without the file then stops asking.
 const u32 kLoadFrames = 120;
 
+/// Screen instance state for the SDK overlay.
 struct Object {
-    Base base;
-    u32 bound;
-    u32 loading;
-    u32 shown;
+    Base base;   ///< Stock screen base prefix.
+    u32 bound;   ///< Nonzero once clients have been bound to the loaded SVG.
+    u32 loading; ///< Frame counter while waiting for SVG load.
+    u32 shown;   ///< Nonzero if any client was shown on the previous frame.
 };
-Object overlay;
+Object overlay; ///< Global overlay screen instance.
 
-// Every client in turn.
+/// @brief Invoke `f` for every linked overlay client.
+/// @param f Callable taking `const Client*`.
 template <typename F> void each(F f)
 {
     for (const Client* const* c = sdk_overlay_clients; *c; ++c) {
@@ -38,8 +41,11 @@ template <typename F> void each(F f)
     }
 }
 
+/// Screen renderer callbacks for the SDK overlay.
 struct Overlay {
-    using Object = ::Object;
+    using Object = ::Object; ///< Screen object type for `VTable<Overlay>`.
+    /// @brief Bind all clients to the loaded SVG once.
+    /// @param o Overlay screen object.
     static void bind(Object* o)
     {
         if (!o->base.svg || o->bound) {
@@ -50,6 +56,9 @@ struct Overlay {
         });
         o->bound = 1;
     }
+    /// @brief Compositor paint predicate: nonzero while loading, wanted, or hiding the last frame.
+    /// @param o Overlay screen object.
+    /// @return 1 to paint this frame, 0 to skip.
     static u32 paint(Object* o, u32)
     {
         bind(o);
@@ -66,6 +75,8 @@ struct Overlay {
         });
         return (wanted || o->shown) ? 1u : 0u;
     }
+    /// @brief Per-frame update: notify each client and redraw the overlay SVG.
+    /// @param o Overlay screen object.
     static void frame(Object* o, i32)
     {
         bind(o);
@@ -80,17 +91,24 @@ struct Overlay {
         });
         draw(&o->base);
     }
+    /// @brief Screen init callback: bind clients if SVG is already loaded.
+    /// @param o Overlay screen object.
     static void init(Object* o)
     {
         bind(o);
     }
 };
 
+/// Stock screen vtable for the SDK overlay.
 const VTable<Overlay> kVTable = {
     &destroy<Object>, &destroy<Object>, reinterpret_cast<const void*>(&Overlay::paint),
     &Overlay::frame,  &Overlay::init,   reinterpret_cast<const void*>(kStockEntry20),
 };
 
+/// @brief Construct the overlay screen object in stock's screen slot.
+/// @param state Uninitialized screen state buffer.
+/// @param page Assigned page slot ID.
+/// @return Initialized screen object pointer.
 char* construct(char* state, u32 page)
 {
     return reinterpret_cast<char*>(opxy::screen::construct(

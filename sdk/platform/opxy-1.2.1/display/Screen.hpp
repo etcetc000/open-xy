@@ -538,7 +538,9 @@ template <class Object> void destroy(Object* o) {
 /// Stock method table: destructors, a stock entry, frame, init, a stock entry.
 /// Entry +8 says whether to paint a slot that isn't the current page, as stock's
 /// own overlays do; kPaintOwnPage (stock's) paints only the current one.
-const u32 kPaintOwnPage = 0x8d51fcd4, kStockEntry20 = 0x8c0867f0;
+const u32 kPaintOwnPage = 0x8d51fcd4, ///< Stock entry +8 that paints only the current page.
+    kStockEntry20 = 0x8c0867f0;       ///< Stock method table entry +20.
+/// Stock screen vtable layout for a custom `Renderer`.
 template <class Renderer> struct VTable {
     /// Stock object prefix used by the adapter. Field order is part of the ABI.
     typedef typename Renderer::Object Object;
