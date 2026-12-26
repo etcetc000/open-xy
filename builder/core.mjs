@@ -1450,6 +1450,7 @@ export async function openKit(kit) {
         typeof pkg.crc32 === 'string' && /^[0-9a-f]{8}$/.test(pkg.crc32) &&
         Number.isInteger(pkg.format) && typeof pkg.interface === 'string' && /^\d+\.\d+$/.test(pkg.interface) &&
         Array.isArray(pkg.needs) && pkg.needs.every(n => typeof n === 'string' && n.length > 0) &&
+        validKeywords(pkg) && (pkg.origin === undefined || pkg.source !== undefined && ['official', 'catalog'].includes(pkg.origin)) &&
         (pkg.source === undefined || (pkg.source && typeof pkg.source === 'object' &&
           validSource({repository: pkg.source.repository, tag: pkg.source.tag, commit: pkg.source.commit, maintainer: pkg.source.maintainer}) &&
           (pkg.source.path === undefined || (typeof pkg.source.path === 'string' && pkg.source.path.length > 0 && !pkg.source.path.includes('..'))))),
@@ -2316,8 +2317,9 @@ export function packageMachine(pkg) {
     name: pkg.title ?? pkg.name ?? pkg.id,
     kind: pkg.kind,
     description: pkg.description ?? '',
-    origin: pkg.source ? 'catalog' : 'personal',
+    origin: pkg.source ? pkg.origin ?? 'catalog' : 'personal',
     ...(pkg.source ? {source: pkg.source} : {}),
+    ...Object.fromEntries(['updated', 'cpu', 'keywords'].filter(key => pkg[key] !== undefined).map(key => [key, pkg[key]])),
     controls: [],
     identity: {},
     loadable: true,

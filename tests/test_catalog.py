@@ -771,6 +771,7 @@ class CatalogPackaging(unittest.TestCase):
             with (mock.patch.object(catalog, 'load', lambda: entries),
                   mock.patch.object(catalog, 'load_extensions', lambda: listed),
                   mock.patch.object(catalog, 'fetch', lambda entry, c: SimpleNamespace(id=entry['id'], root=c / entry['id'])),
+                  mock.patch.object(catalog, 'commit_date', lambda m: '2026-03-04'),
                   mock.patch.object(catalog, 'resolve_toolchain', lambda tc, comp: (root / 'bin', root / 'tc')),
                   mock.patch('tooling.native.package_refusal', lambda m: refusals.get(m.id)),
                   mock.patch('tooling.native.package_machines', side_effect=fake_package_machines) as packaging):
@@ -780,6 +781,7 @@ class CatalogPackaging(unittest.TestCase):
                 self.assertEqual(status, 0, out.getvalue())
                 self.assertEqual(captured['ids'], [*(f'synth{i}' for i in range(40)), 'ext_one'])
                 self.assertEqual(set(captured['entries']), set(captured['ids']))
+                self.assertEqual({e['updated'] for e in captured['entries'].values()}, {'2026-03-04'})
                 self.assertTrue(captured['overwrite'])
                 self.assertIn('PASS: packaged 41 modules (format 4, interface 1.2)', out.getvalue())
 
