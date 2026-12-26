@@ -47,8 +47,8 @@ differs.
   entry it is, its name, the numbers in `state.json`, and what a crash or a cut install left.
 - Only an Open-XY that loads machines from files is written over. An older one, with its machines built in, stays until
   the new one is on the OP–XY and set to start; then it is [removed](#an-older-open-xy). Until then it is
-  called "Old Open-XY", because XY Forever wants each name once. Beside one that is kept the new one is called "Open-XY"
-  and its version, with a number when the menu shows that already.
+  called "Old Open-XY", because XY Forever wants each name once. Beside one that is kept the new one is called
+  "Open-XY 2".
 - One that this site didn't install from this browser (the beta site counts as another), and that holds other files
   than the build, may be someone's own: Install asks before writing over it (**Replace it**). The plan names each
   machine whose file on the OP–XY is neither this site's nor one this browser sent, which Install writes over.
@@ -360,7 +360,7 @@ an explicit click and USB permission, and releases the connection afterwards.
 
 `builder/xy-forever.mjs` (MIT, `builder/xy-forever.LICENSE`) is the client of
 [XY Forever](https://github.com/trappar/xy-forever), unchanged: `dist/xy-forever.mjs` of its npm package. For now it is
-built from commit `e547b179`, which is not on npm yet, and its first line says so. [Connect](#with-xy-forever)
+built from commit `65ba5a9a`, which is not on npm yet, and its first line says so. [Connect](#with-xy-forever)
 talks to an OP–XY in XY Forever's menu through it, over Web Serial, which `Permissions-Policy` allows for the site
 itself only. The single-file builder leaves it out.
 

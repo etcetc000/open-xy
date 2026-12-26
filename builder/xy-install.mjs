@@ -55,16 +55,6 @@ export const olderLabel = (client, entry) => client.firmwareName({...entry, name
 // A refusal, with nothing written: the screen connect.mjs shows for it, and that screen's line where it has none.
 export const refusal = (state, detail) => Object.assign(new Error(detail ?? state), {state, detail});
 
-// The name of a first Open-XY in the library: XY Forever's own for it, with a number where the menu shows that already.
-export function openXyName(client, library, build) {
-  const names = library.map(entry => entry.name), taken = new Set([...names, ...library.map(client.firmwareName)].map(name => name.toLowerCase()));
-  const name = client.defaultOpenXyName(build, names);
-  for (let n = 1;; n++) {
-    const free = n === 1 ? name : `${name} ${n}`;
-    if (!taken.has(free.toLowerCase())) return free;
-  }
-}
-
 // The firmware that is to start afterwards; null: Open-XY, as after a first install or in place of one in `gone` (ids).
 export function startupAfter({library, startup, openXy}, kept, gone = []) {
   if (!kept && !openXy) return null;
@@ -311,8 +301,11 @@ export async function writeBuild(client, connection, device, bundle, {packaged, 
   // Every refusal before the first write: what XY Forever's own add would refuse too.
   const why = firmware && client.firmwareRefusal(bundle.osLdr);
   if (why) throw new Error('This build isn’t an OP–XY firmware: ' + why);
-  let name = openXy ? null : openXyName(client, library.filter(entry => !gone.includes(entry.id)), bundle);
-  if (name && client.nameRefusal(name)) throw new Error(client.nameRefusal(name));
+  // A name that ends in a version gets a new one with the update, as the client does it; those in `gone` give theirs up.
+  const names = without => library.filter(({id}) => id !== openXy?.id && !without.includes(id)).map(entry => entry.name);
+  const nameFor = without => openXy ? client.updatedOpenXyName(openXy.name, names(without)) : client.defaultOpenXyName(bundle, names(without));
+  let name = nameFor(gone);
+  if (!openXy && client.nameRefusal(name)) throw new Error(client.nameRefusal(name));
   if (firmware) await checkAdd(client, connection, device, bundle);
   await checkSpace(client, connection, device, bundle, firmware);
   await client.checkMods(connection, turnOn);
@@ -331,7 +324,7 @@ export async function writeBuild(client, connection, device, bundle, {packaged, 
     try { await work(); return true; }
     catch (error) { if (client.isXyfError(error, 'disconnected', 'timeout', 'in_use')) throw error; return false; }
   };
-  if (name && !await attempt(() => giveWay(client, connection, library, name, gone))) name = openXyName(client, library, bundle);
+  if (firmware && !await attempt(() => giveWay(client, connection, library, name, gone))) name = nameFor([]);
   let id = openXy?.id, taken = true;
   if (firmware) {
     ({id} = await client.addOpenXyFirmware(connection, bundle, openXy ? {replace: id} : {name}, {turnOn,

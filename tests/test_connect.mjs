@@ -345,7 +345,7 @@ test('one left beside a newer Open-XY by an earlier install goes with the next',
 test('kept on request, also the next time; nothing of it is touched', async t => {
   const opxy = withOlder(), f = await ready(t, opxy), before = opxy.files.get(Client.LIBRARY_ROOT + '/previous/manifest.json');
   const [box] = f.$('connect-keep').children[0].children; box.checked = true; box.onchange();
-  assert.deepEqual(lines(f, 'connect-notes'), ['Your old Open-XY stays in the menu.']); assert.match(f.$('connect-detail').textContent, /^Open-XY 1\.0 starts/);
+  assert.deepEqual(lines(f, 'connect-notes'), ['Your old Open-XY stays in the menu.']); assert.match(f.$('connect-detail').textContent, /^Open-XY 2 starts/);
   await installed(f);
   assert.equal(opxy.packs, ''); assert.deepEqual(left(opxy), LEFT); assert.deepEqual(lines(f, 'connect-notes'), []);
   assert.equal(opxy.files.get(Client.LIBRARY_ROOT + '/previous/manifest.json'), before);

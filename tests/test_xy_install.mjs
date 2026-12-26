@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import * as Client from '../builder/xy-forever.mjs';
 import {readDevice} from '../builder/connect.mjs';
-import {addOs, olderLabel, openXyName, refuse, startOpenXy, startupAfter, unfinished, writeBuild} from '../builder/xy-install.mjs';
+import {addOs, olderLabel, refuse, startOpenXy, startupAfter, unfinished, writeBuild} from '../builder/xy-install.mjs';
 import {Opxy, buildZip, xymod} from './fixtures/fake_opxy.mjs';
 
 const OPEN_XY = {id: 'user-open-xy', name: 'Open-XY', kind: 'open-xy', loader: 'yes'};
@@ -92,9 +92,15 @@ test('beside an older Open-XY the new one is added, under a free name, and start
   for (const older of [true, false]) {
     const opxy = new Opxy(); opxy.firmware('user-old', {name: 'open-xy', kind: 'open-xy', loader: 'no'}); if (older) opxy.startup = 'user-old';
     await install(opxy);
-    assert.deepEqual([opxy.library.length, opxy.record(opxy.startup).name], [3, 'Open-XY 0.0.8']);
+    assert.deepEqual([opxy.library.length, opxy.record(opxy.startup).name], [3, 'Open-XY 2']);
   }
-  assert.equal(openXyName(Client, [{name: 'Open-XY'}, {name: 'Open-XY 1.0'}], {version: '1.0', loader: true}), 'Open-XY 1.0 2');
+});
+
+test('a version in the name goes with the next update; a name of one’s own stays', async () => {
+  for (const [name, then] of [['Open-XY 0.0.7', 'Open-XY'], ['Open-XY 0.0.9 beta', 'Open-XY'], ['Mine', 'Mine']]) {
+    const opxy = new Opxy(); await install(opxy); opxy.firmware('user-open-xy', {name, version: '0.0.7', kind: 'open-xy', loader: 'yes'});
+    await install(opxy); assert.deepEqual([opxy.library.length, opxy.record('user-open-xy').name], [2, then]);
+  }
 });
 
 test('a cable pulled at any write: the next install ends as one that was never cut', async () => {
@@ -241,18 +247,23 @@ test('a cable pulled at any write leaves one that starts, and installing again f
 });
 
 test('"Open-XY" is free for the new one, whatever is there of an earlier run', async () => {
-  const names = async ({name = 'Open-XY', other = null, kept = false, damaged = false} = {}) => {
+  const names = async ({name = 'Open-XY', other = null, kept = false, damaged = false, loader = null} = {}) => {
     const opxy = withOlder(); opxy.firmware('previous', {name, version: '0.0.8', kind: 'open-xy'});
     if (other) opxy.firmware('x', other);
+    if (loader) opxy.firmware('user-open-xy', {name: loader, version: '0.0.7', kind: 'open-xy', loader: 'yes'});
     if (damaged) opxy.files.set(`${Client.LIBRARY_ROOT}/previous/files.sha256`, json(''));
     await replace(opxy, {...old, version: '0.0.8', remove: () => !kept});
-    return ['previous', 'user-open-xy', 'user-open-xy-0-0-8', 'user-open-xy-0-0-8-2'].filter(id => opxy.library.includes(id)).map(id => opxy.record(id).name);
+    return ['previous', 'user-open-xy', 'user-open-xy-2'].filter(id => opxy.library.includes(id)).map(id => opxy.record(id).name);
   };
   assert.deepEqual(await names({name: 'Old Open-XY'}), ['Old Open-XY', 'Open-XY']);
   assert.deepEqual(await names({other: {name: 'old open-xy', kind: 'custom'}}), ['Old Open-XY 2', 'Open-XY']);
-  // Beside one that stays, or can't be renamed, the menu would show "Open-XY 0.0.8" twice.
-  assert.deepEqual(await names({kept: true}), ['Open-XY', 'Open-XY 0.0.8 2']);
-  assert.deepEqual(await names({damaged: true}), ['Open-XY', 'Open-XY 0.0.8 2']);
+  // Beside one that stays, or can't be renamed.
+  assert.deepEqual(await names({kept: true}), ['Open-XY', 'Open-XY 2']);
+  assert.deepEqual(await names({damaged: true}), ['Open-XY', 'Open-XY 2']);
+  // One that is updated and has a version in its name gets "Open-XY" too.
+  assert.deepEqual(await names({loader: 'Open-XY 0.0.7'}), ['Old Open-XY', 'Open-XY']);
+  assert.deepEqual(await names({loader: 'Open-XY 0.0.7', kept: true}), ['Open-XY', 'Open-XY 2']);
+  assert.deepEqual(await names({loader: 'Mine'}), ['Open-XY', 'Mine']);
   assert.deepEqual(['Old Open-XY', 'Old Open-XY 2', 'Old Open-XY mine'].map(name => olderLabel(Client, {name, version: '0.0.8', kind: 'open-xy'})),
     ['Open-XY 0.0.8', 'Open-XY 0.0.8', 'Old Open-XY mine 0.0.8']);
 });
