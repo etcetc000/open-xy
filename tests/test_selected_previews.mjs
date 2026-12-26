@@ -55,7 +55,7 @@ function kitApi() {
 const kitMachine = {...machine, id:'kit', name:'Kit', controls:['CTRL 1', 'CTRL 2', 'CTRL 3', 'CTRL 4', 'CTRL 5', 'CTRL 6', 'CTRL 7', 'CTRL 8'],
   preview:{...machine.preview, kit:{models:3, padMix:true, groups:[{label:'TRX', count:2}, {label:'EFM', count:1}]}}};
 
-async function harness({machines = [machine], delayed = false} = {}) {
+async function harness({machines = [machine], delayed = false, keptInColour = undefined} = {}) {
   const html = readFileSync(new URL('../builder/install.html', import.meta.url), 'utf8');
   const elements = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [id, new Element()]));
   const $ = id => { assert.ok(elements.has(id), id); return elements.get(id); };
@@ -87,7 +87,7 @@ async function harness({machines = [machine], delayed = false} = {}) {
       if (!delayed) resolve(module);
     });
   }});
-  const dialog = createGraphicsDialog({elements:Object.fromEntries(elements), configuration:config, snapshots, document,
+  const dialog = createGraphicsDialog({elements:Object.fromEntries(elements), configuration:config, snapshots, document, keptInColour,
     onChange() { invalidations++; }, urlApi:{
       createObjectURL(blob) { const url = 'blob:preview-' + ++nextUrl; blobs.set(url, blob); return url; },
       revokeObjectURL(url) { blobs.delete(url); },
@@ -373,4 +373,23 @@ test('each machine is headed, and its appearance select labelled, by its builder
   assert.deepEqual(h.figures().map(figure => figure.children[3].children[1].attributes['aria-label']),
     ['Animated Pad screen appearance', 'Second screen appearance']);
   h.close();
+});
+
+test('a machine file known to stay in colour shows its colour screen and says so, with no look to choose', async () => {
+  // One whose file can't be recoloured (its artwork drawn as it is), and one whose preview is missing for good.
+  const refused = {...machine, id:'refused', name:'Refused', loadable:true, preview:undefined};
+  const missing = {id:'missing', name:'Missing', loadable:true, previewFile:{file:'missing.preview.json'}};
+  const h = await harness({machines:[refused, missing, machine], keptInColour:m => m.loadable === true});
+  h.defaultGraphics('grayscale');
+  h.open(); await h.dialog.settled();
+  const [first, second, third] = h.figures();
+  assert.equal(first.children.length, 3);  // title, screen, caption: no selector
+  assert.match(first.children[2].textContent, /^Stays in colour: its file can’t be recoloured/);
+  assert.ok((await h.artwork(0)).includes(original));
+  assert.equal(second.children[2].textContent, 'Stays in colour: its file can’t be recoloured');
+  assert.doesNotMatch(second.children[2].textContent, /Stock screen/);
+  assert.equal(second.children[1].children[0].textContent, 'Its screen isn’t available in the browser.');
+  // A machine without a known refusal keeps its selector and its grayscale screen.
+  assert.equal(third.children.length, 4);
+  assert.ok((await h.artwork(2)).includes(grayscale));
 });

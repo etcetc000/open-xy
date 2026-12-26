@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {allMachines, graphicsForMachine, loadPackagePreview, packageMachine, pendingPreview, readPackagePreview, retryPackagePreview, sha256} from '../builder/core.mjs';
+import {allMachines, graphicsForMachine, loadPackagePreview, packageMachine, pendingPreview, previewMissing, readPackagePreview, retryPackagePreview, sha256} from '../builder/core.mjs';
 import {createGraphicsConfiguration} from '../builder/graphics-configuration.mjs';
 import {packagePreviews, showcaseFiles} from '../builder/showcase.mjs';
 import {listedPackages} from '../tools/site_packages.mjs';
@@ -21,11 +21,11 @@ async function listed(id, record = {}) {
     preview:{file:id + '.preview.json', bytes:preview.length, sha256:await sha256(preview)}}, bytes, preview};
 }
 
-const served = files => {
+const served = (files, status = undefined) => {
   const urls = [];
   const fetchBytes = async url => {
     urls.push(url);
-    if (!Object.hasOwn(files, url)) throw new Error('missing ' + url);
+    if (!Object.hasOwn(files, url)) throw Object.assign(new Error('missing ' + url), {status});
     return files[url];
   };
   return {urls, fetchBytes};
@@ -50,7 +50,7 @@ test('a listed machine fetches its preview once, when asked, and keeps it', asyn
   assert.deepEqual(allMachines(kit)[0].preview, PREVIEW);
 });
 
-test("a listed machine takes the look chosen for all, even before its preview is fetched, and none of its own", async () => {
+test("a listed machine takes the look chosen for all, even before its preview is fetched, and one of its own after", async () => {
   const gem = await listed('gem'), {pkg} = await makeXymod({id:'plain', name:'Plain'});
   const machine = packageMachine(gem.pkg), plain = packageMachine(pkg);
   const looks = createGraphicsConfiguration();
@@ -58,36 +58,46 @@ test("a listed machine takes the look chosen for all, even before its preview is
   assert.equal(looks.setAll([machine, plain], 'grayscale'), true);
   assert.deepEqual(looks.summary([machine, plain]), {enabled:true, customized:0});
   assert.deepEqual([looks.modeFor(machine), looks.modeFor(plain)], ['grayscale', 'colorful']);
+  // Its own look needs its screen: none before its preview is fetched.
+  assert.equal(looks.setMachine(machine, 'colorful'), false);
   await loadPackagePreview(machine, served({'packages/gem.preview.json':gem.preview}).fetchBytes);
   assert.equal(looks.modeFor(machine), 'grayscale');
-  // No look of its own: a build could not apply it (buildAssets takes overrides for linked machines alone).
-  assert.equal(looks.setMachine(machine, 'colorful'), false);
-  assert.deepEqual(looks.settings([machine]), {graphics:'grayscale'});
-  assert.equal(graphicsForMachine(machine, {graphics:'grayscale', graphicsOverrides:{gem:'colorful'}}), 'grayscale');
-  assert.equal(looks.setAll([machine], 'colorful'), true);
-  assert.deepEqual(looks.summary([machine]), {enabled:false, customized:0});
+  assert.equal(looks.setMachine(machine, 'colorful'), true);
+  assert.deepEqual([looks.modeFor(machine), looks.summary([machine])], ['colorful', {enabled:false, customized:1}]);
+  assert.equal(graphicsForMachine(machine, {graphics:'grayscale', graphicsOverrides:{gem:'colorful'}}), 'colorful');
+  // A grayscale design with its own display code stays in colour in a file: its code can't be swapped.
+  const coded = await listed('coded', {grayscaleCode:true});
+  const file = packageMachine(coded.pkg);
+  await loadPackagePreview(file, served({'packages/coded.preview.json':coded.preview}).fetchBytes);
+  assert.equal(file.grayscaleCode, true);
+  assert.equal(looks.modeFor(file), 'colorful');
+  assert.equal(looks.setMachine(file, 'grayscale'), false);
+  assert.deepEqual(looks.summary([file]), {enabled:false, customized:0});
 });
 
 test('a preview file that is missing, altered or not its own leaves the machine its icon', async () => {
   const gem = await listed('gem'), other = await listed('other');
+  // Unreachable (no answer, as offline) may pass next time; the others are final: the site has none, or sent another.
   const cases = {
-    missing:{},
+    unreachable:{},
+    missing:{status:404},
     altered:{'packages/gem.preview.json':gem.preview.map((b, i) => i === 20 ? b ^ 1 : b)},
     shorter:{'packages/gem.preview.json':gem.preview.slice(1)},
     another:{'packages/gem.preview.json':other.preview},
   };
-  for (const [why, files] of Object.entries(cases)) {
-    const machine = packageMachine(gem.pkg);
-    const {urls, fetchBytes} = served(files);
+  for (const [why, {status, ...files}] of Object.entries(cases)) {
+    const machine = packageMachine(gem.pkg), final = why !== 'unreachable';
+    const {urls, fetchBytes} = served(files, status);
     assert.equal(await loadPackagePreview(machine, fetchBytes), false, why);
     assert.deepEqual([machine.artwork, machine.preview, pendingPreview(machine)], [undefined, undefined, false], why);
     // Not fetched again (a card keeps its icon) until the side panel asks for it.
     assert.equal(await loadPackagePreview(machine, fetchBytes), false, why);
     assert.equal(urls.length, 1, why);
+    assert.equal(previewMissing(machine), final, why);
     retryPackagePreview(machine);
-    assert.equal(pendingPreview(machine), true, why);
+    assert.equal(pendingPreview(machine), !final, why);
     assert.equal(await loadPackagePreview(machine, fetchBytes), false, why);
-    assert.equal(urls.length, 2, why);
+    assert.equal(urls.length, final ? 1 : 2, why);
   }
   // A retry that finds the file gives the machine its preview.
   const machine = packageMachine(gem.pkg), files = {};

@@ -43,6 +43,9 @@ def document(m, work, preview_cxx):
     # own display code is left out with that code: the preview converts its artwork instead.
     if m.grayscale and not m.grayscale_include:
         record['grayscaleArtwork'] = (m.root / m.grayscale).read_text(encoding='utf-8')
+    # One with its own code: the builder keeps the file in colour (core.graphicsForMachine).
+    if m.grayscale_include:
+        record['grayscaleCode'] = True
     # A whole-screen canvas draws no stock header (builder/machine-snapshots.mjs).
     if m.definition['resources'].get('display', {}).get('fullCanvas'):
         record['fullCanvas'] = 1

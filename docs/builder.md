@@ -37,6 +37,9 @@ writes nothing to the OP–XY, and the OS is never kept in the browser.
   that machine is numbered anew; the machines with fixed numbers have those whatever the OP–XY says.
 - What a later Open-XY added to `state.json` stays as it is, and no machine is given a number in it.
 - After a pulled cable it connects again by itself and keeps what was changed on the page meanwhile.
+- While the page holds the OP–XY's serial port and writes nothing, **Disconnect** lets it go for other apps and tabs,
+  cancelling a read under way; it isn't offered during an install. The page keeps its choices and step, and connects
+  again only on **Connect**: not by itself when the OP–XY reappears, on another step or when coming back.
 - An OP–XY without its copy of OS 1.2.1 can be given one: drop the official `.tfw`. One waiting in XY Forever's inbox is
   unpacked by starting it once, so the page asks first (**Unpack OS 1.2.1**); the OP–XY leaves the menu.
 

@@ -59,16 +59,39 @@ pages, and the browser preview a kit gives a machine it links in, built with `--
 `clang++`). Its index row lists the file as `preview` (`file`, `bytes`, `sha256`) with the labels of the machine's
 `controls` and its `icon`, which the builder's lists show without the file. The builder fetches the file only when
 the machine's card scrolls into view, the machine is inspected or Configure opens with it selected, checks its size and
-hash, and otherwise shows the machine's icon; inspecting the machine again fetches a failed file again. Until files can
-be recoloured, the look chosen for all applies to a file machine's pictures on the page alone: its file installs in its
-own colours, as the page says. The site's landing page plays the machine from it. A machine on a stock page and an extension have no
-file; one whose preview fails to build is listed without, and named (`NO PREVIEW`). The file shows the one screen the
-package carries: the look chosen for all machines (grayscale or not) shows in its preview alone, with a developer's
-grayscale design where it has one without its own display code, and the builder offers no look of its own for it.
+hash, and otherwise shows the machine's icon; inspecting the machine again fetches a failed file again. The site's
+landing page plays the machine from it. A machine on a stock page and an extension have no
+file; one whose preview fails to build is listed without, and named (`NO PREVIEW`). The file holds a developer's
+grayscale design without its own display code (`grayscaleArtwork`), and marks one with it (`grayscaleCode`).
 `--no-previews` writes none. An index without previews opens as before.
 
 `sdk.py catalog previews --packages <folder> --out <new folder>` copies a packages folder with the preview files
 added, each built from the catalog release its package was packaged from (a package from another release gets none).
+
+### Looks
+
+The builder installs a machine file in the look chosen for its machine, as it does a linked machine: in grayscale,
+before a ZIP or a Connect install writes the file, it replaces the artwork in the file's display (`CONT`) with the one
+`selectArtwork` gives (a developer's grayscale design, or the automatic conversion) and packs the file again as
+`container.pack` and `packing.with_content` do: the same sections but `CONT`, the manifest's `content` sizes and
+`load_overhead`, `SUMS`, size and CRC-32. The automatic conversion changes only colours, so the page the device counts
+(`svgBytes`) stays the same. A developer's design can be larger: it is used only while the page stays within the artwork
+room and has no more `<text>` elements than the published page, as the device checks each page's texts against its
+kernel heap when it shows the page (`parseSvg`); otherwise the device would show the generic page. It needs the
+machine's preview file (its artwork). A file it cannot rewrite (one not packed as `container.pack` packs one, whose
+display doesn't hold that artwork once, or whose design doesn't fit as above) is installed as published, and so is a
+grayscale design with its own display code, which a file cannot swap: that machine stays in colour, as the page says.
+The original look installs the published bytes. A preview file the site doesn't have (a 4xx answer) or that isn't the
+one listed keeps its machine in colour, installed as published, as the page says. One that couldn't be fetched
+(offline, a timeout, a 5xx answer), like a machine file that couldn't be fetched, is tried again the next time; a
+build or install that needs it in grayscale stops and says so rather than install it in colour. A wrong or missing
+machine file always stops it.
+
+Connect compares each chosen machine's file on the OP–XY with the one the page would install in the chosen look: a
+file sent in that look is up to date, and the published file, or one in another look, is updated. A file there that
+isn't chosen is updated only for a newer release: a copy of this release in either look is up to date. A rewritten
+file is the same for the same published file and look, and a refusal is not tried again while the page is open. While
+step 4 fetches and rewrites the files it needs, a few at a time, it says so.
 
 ### Changing a loaded synth
 
