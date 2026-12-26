@@ -1,4 +1,4 @@
-// trappar/xy-forever 65ba5a9a, built from source: not on npm yet (docs/builder.md, XY Forever client).
+// trappar/xy-forever 4d3ff9ab, built from source: not on npm yet (docs/builder.md, XY Forever client).
 /*!
 xy-forever 0.4.0, https://github.com/trappar/xy-forever/tree/main/clients/ts#readme
 
@@ -288,7 +288,7 @@ var v1_exports = /* @__PURE__ */ __exportAll({
 	u32: () => u32,
 	unpack: () => unpack
 });
-var VERSION = "1.58";
+var VERSION = "1.59";
 /** largest payload in either direction; a frame announcing more is treated as noise */
 var MAX_PAYLOAD = 4160;
 /** largest file or image data in one reply */
@@ -670,7 +670,7 @@ var VALUES = {
 	"menu.converge.request.mode": {
 		0: "report the sequence's state only",
 		1: "converge to the saved inputs, then boot the startup firmware (as m4 in the menu)",
-		2: "boot library entry `id` once with its own content: its content switch, then the boot; the saved inputs, the startup firmware and the fingerprint stay",
+		2: "boot library entry `id` once with its own content: its content switch, then the boot; the saved inputs, the startup firmware and the fingerprint stay. Since 1.59, `xyf-dev` with `loader` `yes` in its manifest starts with `/yaffs2/xy-forever/open-xy-test`, when it is there, in the place of `/yaffs2/open-xy`; the next start of the menu or of the startup firmware puts that back, with the numbers the test added to `state.json`",
 		3: "save base id with its content, staying in the menu for verification; settings stay as they are (since 1.41)",
 		4: "unpack the queued firmware `id` now, as the next start would, staying in the menu; the first one saves the factory files before it (about 20 s); `state` for OP-XY 1.2.1, and from builds that leave the first one to the next start: that does those (since 1.54)"
 	},
@@ -5339,8 +5339,8 @@ var GOLDEN = [
 		direction: "reply",
 		seq: 1,
 		status: "ok",
-		fields: { "info": "XYF1;service=usb;role=b;proto=1.58;install=stock-88a06a7e;version=0.1.0;image=f458e3cc;mode=product;payload=4160;read=1024;stage=7340032;cmds=0000002000046eea03f7001f7fff003e;dev=1;confirm=1;trust=none;serial=on;pipe=4;stage2=0" },
-		hex: "58468101e700000000000000585946313b736572766963653d7573623b726f6c653d623b70726f746f3d312e35383b696e7374616c6c3d73746f636b2d38386130366137653b76657273696f6e3d302e312e303b696d6167653d66343538653363633b6d6f64653d70726f647563743b7061796c6f61643d343136303b726561643d313032343b73746167653d373334303033323b636d64733d30303030303032303030303436656561303366373030316637666666303033653b6465763d313b636f6e6669726d3d313b74727573743d6e6f6e653b73657269616c3d6f6e3b706970653d343b7374616765323d302fbbda85"
+		fields: { "info": "XYF1;service=usb;role=b;proto=1.59;install=stock-88a06a7e;version=0.1.0;image=f458e3cc;mode=product;payload=4160;read=1024;stage=7340032;cmds=0000002000046eea03f7001f7fff003e;dev=1;confirm=1;trust=none;serial=on;pipe=4;stage2=0" },
+		hex: "58468101e700000000000000585946313b736572766963653d7573623b726f6c653d623b70726f746f3d312e35393b696e7374616c6c3d73746f636b2d38386130366137653b76657273696f6e3d302e312e303b696d6167653d66343538653363633b6d6f64653d70726f647563743b7061796c6f61643d343136303b726561643d313032343b73746167653d373334303033323b636d64733d30303030303032303030303436656561303366373030316637666666303033653b6465763d313b636f6e6669726d3d313b74727573743d6e6f6e653b73657269616c3d6f6e3b706970653d343b7374616765323d30d4b44b34"
 	},
 	{
 		name: "read 1024 bytes from offset 0",
@@ -8497,17 +8497,33 @@ var STOCK_PAGES = /* @__PURE__ */ new Set([
 * always have, nor those from 203, where Open-XY reserves some. One the firmware has itself, the loader changes. */
 var FIRST_PAGE = 84;
 var PAGES = 119;
+var isHeld = (n) => Number.isInteger(n) && n >= 1 && n <= 255;
+var NUMBER_FIELDS = {
+	engine: isHeld,
+	effect: isHeld,
+	player: isHeld,
+	page: isHeld
+};
+var SKIP_FIELDS = {
+	crc32: (value) => typeof value === "string" && /^[0-9a-f]{8}$/.test(value),
+	reason: (value) => typeof value === "string" && /^[a-z0-9-]{1,23}$/.test(value)
+};
+/** The names of an entry's fields that this client knows; null: one has a value it can't have. */
+function knownFields(entry, fields) {
+	const names = isObject(entry) ? Object.keys(fields).filter((name) => Object.hasOwn(entry, name)) : [];
+	return names.every((name) => fields[name](entry[name])) ? names : null;
+}
 /** An entry of state.json's or layout.json's numbers, or null. */
 function modNumbers(entry) {
-	if (!isObject(entry)) return null;
-	const [pool, ...more] = POOLS.filter((name) => Object.hasOwn(entry, name));
-	if (!pool || more.length) return null;
+	const names = knownFields(entry, NUMBER_FIELDS);
+	const pool = POOLS.find((name) => name === names?.[0]);
+	if (!pool || names?.length !== 2 || names[1] !== "page") return null;
 	const { [pool]: number, page } = entry;
-	return [number, page].every((n) => Number.isInteger(n) && n >= 1 && n <= 255) ? {
+	return {
 		pool,
 		number,
 		page
-	} : null;
+	};
 }
 /** The numbers a build's layout.json (its machines) has for the mods ids. */
 function layoutNumbers(machines, ids) {
@@ -8536,66 +8552,153 @@ function freePage(id, used) {
 	}
 	return null;
 }
-/** state.json, whole and of this version (a missing one: empty); null: damaged, or newer. */
-function readState(data) {
-	if (!data) return {
-		numbers: /* @__PURE__ */ new Map(),
-		skipped: /* @__PURE__ */ new Map()
-	};
+/** The fields of the object at text[at] (text is JSON). */
+function textRows(text, at) {
+	const token = /"(?:[^"\\]|\\.)*"|[[\]{},:]|[^[\]{},:"\s]+/g;
+	token.lastIndex = at;
+	const rows = [];
+	let row = null;
+	let depth = 0;
+	for (let found = token.exec(text); found; found = token.exec(text)) {
+		const [word] = found;
+		if (word === "}" || word === "]") depth--;
+		if (depth === 0 && word === "}" || depth === 1 && word === ",") {
+			if (row) rows.push(row);
+			row = null;
+			if (depth === 0) break;
+		} else if (depth && row && word !== ":") {
+			row.from ||= found.index;
+			row.end = token.lastIndex;
+		} else if (depth && !row) row = {
+			name: JSON.parse(word),
+			at: found.index,
+			from: 0,
+			end: 0
+		};
+		if (word === "{" || word === "[") depth++;
+	}
+	return rows;
+}
+/** Every number from 1 to 255 in a JSON value, at any depth. */
+function wholeNumbers(value) {
+	if (value !== null && typeof value === "object") return Object.values(value).flatMap(wholeNumbers);
+	return isHeld(value) ? [value] : [];
+}
+var NO_STATE = "{\"schema\": \"open-xy.state\", \"schema_version\": 1,\n\"numbers\": {\n},\n\"skipped\": {\n}}\n";
+/** state.json, whole and of this version (a missing one: empty); null: damaged, or newer. A later version may add fields
+* and entries of another form (Open-XY's docs/loadable-standard.md): any of the numbers there may be held, in every pool.
+* A value that a known field can't have is damage. */
+function readState(existing) {
+	const data = existing ?? new TextEncoder().encode(NO_STATE);
 	const value = data.length <= MAX_SETTINGS ? jsonObject(data) : null;
 	if (value?.["schema"] !== "open-xy.state" || value["schema_version"] !== 1 || !withinLimits(value)) return null;
-	const { numbers: held = {}, skipped = {} } = value;
-	if (!isObject(held) || !isObject(skipped)) return null;
-	const known = (id) => MOD_ID.test(id);
-	const numbers = /* @__PURE__ */ new Map();
+	const { numbers: held = {}, skipped: skipping = {} } = value;
+	if (!isObject(held) || !isObject(skipping)) return null;
+	const text = new TextDecoder().decode(data);
+	const root = textRows(text, text.indexOf("{"));
+	const part = (name) => {
+		const row = root.find((field) => field.name === name);
+		return row ? textRows(text, row.from) : [];
+	};
+	const [numbers, skipped] = [part("numbers"), part("skipped")];
+	const once = (rows, object) => rows.length === Object.keys(object).length;
+	if (!once(root, value) || !once(numbers, held) || !once(skipped, skipping)) return null;
+	const slots = [];
+	const others = [];
 	for (const [id, entry] of Object.entries(held)) {
-		const own = known(id) ? modNumbers(entry) : null;
-		if (!own) return null;
-		numbers.set(id, own);
+		if (!knownFields(entry, NUMBER_FIELDS)) return null;
+		const own = MOD_ID.test(id) ? modNumbers(entry) : null;
+		if (own) slots.push(...taken(own));
+		const rest = own ? Object.entries(entry).filter(([name]) => !Object.hasOwn(NUMBER_FIELDS, name)) : entry;
+		others.push(...wholeNumbers(rest));
 	}
-	const skips = /* @__PURE__ */ new Map();
-	for (const [id, skip] of Object.entries(skipped)) {
-		if (!(known(id) && isObject(skip) && /^[0-9a-f]{8}$/.test(String(skip["crc32"]))) || !/^[a-z0-9-]{1,23}$/.test(String(skip["reason"]))) return null;
-		skips.set(id, skip);
+	const skips = /* @__PURE__ */ new Set();
+	for (const [id, skip] of Object.entries(skipping)) {
+		const known = knownFields(skip, SKIP_FIELDS);
+		if (!known) return null;
+		if (known.length === 2 && MOD_ID.test(id)) skips.add(id);
 	}
-	const all = [...numbers.values()].flatMap(taken);
-	if (numbers.size > MAX_HELD || skips.size > MAX_SKIPPED || new Set(all).size !== all.length) return null;
+	if (slots.length > 2 * MAX_HELD || skips.size > MAX_SKIPPED || new Set(slots).size !== slots.length) return null;
 	return {
+		text,
+		root,
 		numbers,
-		skipped: skips
+		skipped,
+		used: /* @__PURE__ */ new Set([...slots, ...others.flatMap((n) => [
+			`engine ${n}`,
+			`player ${n}`,
+			`page ${n}`
+		])]),
+		skips
 	};
 }
+/** Whether data is state.json whole, of this version or a newer one. */
+function stateWhole(data) {
+	const value = jsonObject(data);
+	const version = value?.["schema"] === "open-xy.state" ? value["schema_version"] : void 0;
+	return Number.isInteger(version) && version > 1 || readState(data) !== null;
+}
 /**
-* state.json with each mod's numbers in it as well, as the loader writes it, or null: nothing to add, or existing is
-* damaged or a newer version. A mod that has numbers there keeps them. One without a page of its own, or whose page
-* another mod has, gets a free one; one whose number another mod has gets its own from the loader. unskip: the mods it
-* skips after a crash are no longer skipped.
+* state.json with each mod's numbers in it as well, or null: nothing to add, or existing is damaged or a newer version.
+* The rest of its text stays as it stands. A mod that has an entry there keeps it. One without a page of its own, or
+* whose page another mod has, gets a free one; one whose number another mod has gets its own from the loader, as all do
+* when the file would be more than Open-XY reads. unskip: the mods it skips after a crash are no longer skipped.
 */
 function seedState(existing, numbers, unskip = false) {
 	const state = readState(existing);
 	if (!state) return null;
-	const held = state.numbers;
-	const used = new Set([...held.values()].flatMap(taken));
-	const before = held.size;
+	const { root, used, skips } = state;
+	const held = new Set(state.numbers.map(({ name }) => name));
+	const added = [];
 	const pageless = ({ page }) => Number(page === null);
 	for (const [id, asked] of [...numbers].sort(([a, m], [b, n]) => pageless(m) - pageless(n) || order$2(a, b))) {
 		const own = asked.page !== null && !used.has(`page ${asked.page}`) ? asked : {
 			...asked,
 			page: freePage(id, used)
 		};
-		if (own.page === null || held.has(id) || held.size >= MAX_HELD || taken(own).some((slot) => used.has(slot))) continue;
-		held.set(id, own);
+		const full = held.size + added.length >= MAX_HELD;
+		if (own.page === null || held.has(id) || full || taken(own).some((slot) => used.has(slot))) continue;
+		added.push(`  "${id}": {"${own.pool}": ${own.number}, "page": ${own.page}}`);
 		for (const slot of taken(own)) used.add(slot);
 	}
-	const skipped = unskip ? /* @__PURE__ */ new Map() : state.skipped;
-	if (held.size === before && skipped.size === state.skipped.size) return null;
-	const rows = (lines) => {
-		const sorted = lines.sort(([a], [b]) => order$2(a, b)).map(([id, text]) => `  "${id}": {${text}}`);
-		return sorted.join(",\n") + (sorted.length ? "\n" : "");
-	};
-	const heldRows = [...held].map(([id, n]) => [id, `"${n.pool}": ${n.number}, "page": ${n.page}`]);
-	const skipRows = [...skipped].map(([id, skip]) => [id, `"crc32": "${String(skip["crc32"])}", "reason": "${String(skip["reason"])}"`]);
-	return new TextEncoder().encode(`{"schema": "open-xy.state", "schema_version": 1,\n"numbers": {\n${rows(heldRows)}},\n"skipped": {\n${rows(skipRows)}}}\n`);
+	const unskips = unskip && skips.size > 0;
+	if (!added.length && !unskips) return null;
+	const edits = [];
+	const place = (name) => root.find((row) => row.name === name);
+	if (unskips) {
+		const left = state.skipped.filter(({ name }) => !skips.has(name));
+		const rows = left.map(({ at, end }) => `  ${state.text.slice(at, end)}`).join(",\n");
+		const { from, end } = place("skipped");
+		edits.push({
+			at: from,
+			end,
+			text: `{\n${rows}${left.length ? "\n" : ""}}`
+		});
+	}
+	if (added.length) {
+		const rows = added.sort(order$2).join(",\n");
+		const last = state.numbers.at(-1);
+		const all = place("numbers");
+		if (last) edits.push({
+			at: last.end,
+			end: last.end,
+			text: `,\n${rows}`
+		});
+		else if (all) edits.push({
+			at: all.from,
+			end: all.end,
+			text: `{\n${rows}\n}`
+		});
+		else edits.push({
+			at: root.at(-1).end,
+			end: root.at(-1).end,
+			text: `,\n"numbers": {\n${rows}\n}`
+		});
+	}
+	let { text } = state;
+	for (const edit of edits.sort((a, b) => b.at - a.at)) text = text.slice(0, edit.at) + edit.text + text.slice(edit.end);
+	const data = new TextEncoder().encode(text);
+	return added.length && !readState(data) ? seedState(existing, /* @__PURE__ */ new Map(), unskip) : data;
 }
 var readOr = (client, path, options) => orMissing(client.readFile(path, options), null);
 /** The file at path, and what to go on from: itself, or the copy left of it (`copied`) when it is missing or damaged. */
@@ -8628,7 +8731,7 @@ async function writeContract(client, path, data, copied, options) {
 * stays as it is: the loader reads the numbers in it. */
 async function keepNumbers(client, numbers, options, unskip = false) {
 	if (!numbers.size && !unskip) return;
-	const { stored, from, copied } = await readContract(client, STATE, (data) => readState(data) !== null, options);
+	const { stored, from, copied } = await readContract(client, STATE, stateWhole, options);
 	if (!stored && await readOr(client, STATE_DAMAGED, options)) return;
 	const seeded = seedState(from, numbers, unskip);
 	if (seeded) await writeContract(client, STATE, seeded, copied, options);
