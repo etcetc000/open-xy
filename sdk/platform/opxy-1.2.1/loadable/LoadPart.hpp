@@ -323,7 +323,19 @@ u32 fix(const unsigned char* x, unsigned char* place, u32 start, u32 image, u32 
 
 // One part (AUDP or GUIP) from the file's copy into a heap block of slot s, aligned as it
 // and its blocks ask, its blocks after it; fix-ups applied, caches synced. 0, or the reason
-// (13-17; 17: the heap refused the block).
+// (13-17; 17: the heap refused the block; kMissingExport).
+/// The reason for a part that imports an export this base leaves out: one whose service this build doesn't link and
+/// whose 0 a mod can't take for "none", bound to kitMissing (tooling/loadable/xymod.py REASONS).
+const u32 kMissingExport = 32;
+/// A service's export, which a base may leave out.
+struct ServiceExport {
+    /// Its place in the export table.
+    u32 ordinal;
+    /// Its name, short.
+    const char* name;
+};
+/// Those exports (sdk/abi/exports.json "services"), by name for the refusal.
+const ServiceExport kServiceExports[] = {OPXY_LOAD_SERVICE_EXPORTS};
 /// Place one part (AUDP or GUIP) from the file's copy in a heap block of the slot, with its blocks
 /// after it, apply its fix-ups and sync the caches.
 /// @param part The part in the file's copy.
@@ -335,17 +347,33 @@ u32 fix(const unsigned char* x, unsigned char* place, u32 start, u32 image, u32 
 /// @param blocks How many blocks there are, at most 4.
 /// @param entriesNeeded The fewest entries the part must have.
 /// @param o Receives where everything is.
-/// @return 0, or the reason (13-17; 17: the heap refused the block).
+/// @param need Set to the export it lacks, for kMissingExport (32 bytes).
+/// @return 0, or the reason (13-17; 17: the heap refused the block; kMissingExport).
 u32 placePart(const unsigned char* part, u32 partBytes, Slot& s, const u32* blockBytes,
-              const u32* blockAlign, const u32* purposes, u32 blocks, u32 entriesNeeded, Part& o)
+              const u32* blockAlign, const u32* purposes, u32 blocks, u32 entriesNeeded, Part& o,
+              char* need)
 {
     PartHead h{};
     if (const u32 reason = partHead(part, partBytes, entriesNeeded, h)) {
         return reason;
     }
     for (u32 k = 0; k < h.imports; ++k) {
-        if (get32(part + h.importsAt + static_cast<Address>(4 * k)) >= kExportCount) {
+        const u32 ordinal = get32(part + h.importsAt + static_cast<Address>(4 * k));
+        if (ordinal >= kExportCount) {
             return 16;
+        }
+        // A build without the export's service binds kitMissing there: refused before anything runs.
+        if (kExports[ordinal] == reinterpret_cast<const void*>(&kitMissing)) {
+            const char* name = "";
+            for (const ServiceExport& e : kServiceExports) {
+                name = e.ordinal == ordinal ? e.name : name;
+            }
+            u32 n = 0;
+            for (; name[n] && n < 31; ++n) {
+                need[n] = name[n];
+            }
+            need[n] = 0;
+            return kMissingExport;
         }
     }
     u32 align = h.align;

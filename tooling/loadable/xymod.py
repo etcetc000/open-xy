@@ -103,7 +103,7 @@ CONTROL_ENTRIES = ('control_reset', 'control', 'control_save', 'control_load')
 # Why the GUI role drew a loaded machine's generic page instead of its GUI part (the log's
 # `display=generic reason=`); 13-17 are the part's placement refusals (REASONS).
 DISPLAY_REASONS = {0: 'ok', 1: 'no-part', 2: 'no-display', 3: 'budget', 4: 'no-state', 5: 'no-artwork', 13: 'bad-part',
-                   14: 'bad-fixup', 15: 'reach', 16: 'needs-export', 17: 'no-room', 18: 'failed'}
+                   14: 'bad-fixup', 15: 'reach', 16: 'needs-export', 17: 'no-room', 18: 'failed', 32: 'missing-export'}
 EXTENSION = '.xymod'
 # The most mods one start plans (LoadSlots.hpp kSlots): one entry point of each kind per
 # slot in the base, every slot's state on the heap. 144 is above the 143 page numbers an
@@ -121,14 +121,15 @@ REASONS = {1: 'no file', 2: 'bad header', 3: 'bad length', 4: 'CRC mismatch', 5:
            16: 'bad import', 17: 'no room', 18: 'number refused', 19: 'no free slot', 20: 'unknown critical section',
            21: 'missing capability', 22: 'turned off', 23: 'processors disagree', 24: 'skipped after a crash',
            25: 'no modules this start', 26: 'no number', 27: 'missing import', 28: 'heap budget', 29: 'conflict',
-           30: 'stock code differs', 31: 'file changed'}
-# The status files' name for each reason (logs/status-*.json "why"; 21, 27 and 29 add ":<name>").
+           30: 'stock code differs', 31: 'file changed', 32: 'export not in this base'}
+# The status files' name for each reason (logs/status-*.json "why"; 21, 27, 29 and 32 add ":<name>").
 WHY = {1: 'not-installed', 2: 'damaged', 3: 'damaged', 4: 'damaged', 5: 'needs-newer-open-xy',
        6: 'interface-major-differs', 7: 'needs-newer-open-xy', 8: 'other-device', 9: 'other-os',
        10: 'kind-not-supported', 11: 'wrong-file-name', 12: 'damaged', 13: 'damaged', 14: 'damaged', 15: 'damaged',
        16: 'damaged', 17: 'no-room', 18: 'number-taken', 19: 'no-free-slot', 20: 'needs-newer-open-xy',
        21: 'missing-capability', 22: 'not-enabled', 23: 'processors-disagree', 24: 'crashed', 25: 'no-modules',
-       26: 'no-number', 27: 'missing-import', 28: 'heap-budget', 29: 'conflict', 30: 'stock-code-differs', 31: 'file-changed'}
+       26: 'no-number', 27: 'missing-import', 28: 'heap-budget', 29: 'conflict', 30: 'stock-code-differs', 31: 'file-changed',
+       32: 'missing-export'}
 
 # What a machine's page says when it did not load (the standard's required behaviour):
 # "<id>: <message>", from the GUI role's own reason or the audio role's telemetry word.
@@ -139,7 +140,7 @@ MESSAGES = {1: 'not installed', 2: 'damaged file', 3: 'damaged file', 4: 'damage
             19: 'too many machines', 20: 'needs a newer Open-XY', 21: 'needs a newer Open-XY', 22: 'turned off',
             23: 'processors disagree', 24: 'skipped after a crash', 25: 'modules off this start',
             26: 'has no number', 27: 'needs a newer Open-XY', 28: 'over the memory budget', 29: 'blocked by',  # then the other extension's ID
-            30: 'OS code differs', 31: 'restart to use it'}
+            30: 'OS code differs', 31: 'restart to use it', 32: 'not in this Open-XY'}
 
 
 def failure_message(id, reason):

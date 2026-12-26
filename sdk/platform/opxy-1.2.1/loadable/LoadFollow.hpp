@@ -418,7 +418,7 @@ void followAudio()
                     at = put(at, " l2-added=1"); // preloading
                 }
             } else {
-                at = put(put(put(put(at, " off shows="), s.id), ": "), kMessages[audio & 31]);
+                at = put(put(put(put(at, " off shows="), s.id), ": "), kMessages[audio & 63]);
             }
             emit(at);
         }

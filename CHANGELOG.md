@@ -17,6 +17,9 @@
   another OS.
 - The loader's interface is now 1.0: later 1.x versions only add to it, so a `.xymod` packed for 1.0 keeps loading. Pack
   earlier test files again. A file no longer lists the loader's own services (`service.*`) in `needs`.
+- A `.xymod` that uses a service the base leaves out is refused (`not in this Open-XY`, reason 32), naming it in the
+  logs and the status file (`missing-export:<name>`), instead of loading with that service answering 0. A file reads
+  its interface version before the OS it names, and an escaped digit in that version is refused, as the builder does.
 
 - Keep loading machines after the OP-XY was switched off or restarted soon after two starts in a row. A start now counts
   as finished 3 seconds after its machines are in use, on each processor, not 30. One that hangs before that, on either

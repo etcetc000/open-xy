@@ -122,15 +122,6 @@ static u32 checkManifest(const unsigned char* text, u32 bytes, Token* tokens, co
     if (!device || !equals(j, device, "op-xy")) {
         return 8;
     }
-    // Only a file that depends on one OS states `os`: the interface's version decides for every other.
-    bool forOs = !os;
-    for (u32 t = os + 1; os && j.tokens[os].type == Array && t < j.tokens[os].next;
-         t = j.tokens[t].next) {
-        forOs = forOs || equals(j, t, osName);
-    }
-    if (!forOs) {
-        return 9;
-    }
     const u32 imports = member(j, 0, "imports");
     if (!imports || j.tokens[imports].type != Object) {
         return 12;
@@ -174,6 +165,16 @@ static u32 checkManifest(const unsigned char* text, u32 bytes, Token* tokens, co
     }
     if (minor > abiMinor) {
         return 7;
+    }
+    // Only a file that depends on one OS states `os`: the interface's version decides for every
+    // other, and is read first, so that a file for another interface says so whatever it states.
+    bool forOs = !os;
+    for (u32 t = os + 1; os && j.tokens[os].type == Array && t < j.tokens[os].next;
+         t = j.tokens[t].next) {
+        forOs = forOs || equals(j, t, osName);
+    }
+    if (!forOs) {
+        return 9;
     }
     const u32 needs = member(j, 0, "needs");
     if (needs) {

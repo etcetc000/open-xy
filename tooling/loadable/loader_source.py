@@ -1,4 +1,5 @@
 """Open-XY loadable / loader_source: the loader's source with a build's values, and its records."""
+import functools
 import json
 from pathlib import Path
 import struct
@@ -16,10 +17,28 @@ from .xymod import (
 TEMPLATE = 'loadable/loadable.cpp.in'
 
 
+@functools.cache
+def answers_none():
+    """The exports of a service whose 0 means "none" to a mod, as to the base's own units, which a link binds to
+    kit_absent without it (native.service_fallbacks): a base that leaves one out still loads the files that import it."""
+    from .. import native
+    services = {*native.config()['services'], 'loadable'}
+    fallbacks = {name for shared in (False, True) for each in native.service_fallbacks(services, shared).values()
+                 for name in each}
+    return frozenset(name for name, symbol in zip(EXPORT_NAMES, EXPORT_SYMBOLS)
+                     if name in EXPORTS['services'] and symbol in fallbacks)
+
+
+def absent_symbol(name):
+    """What an export a base leaves out binds: kit_absent (answers 0) for one that answers none, else kit_missing, which
+    answers 0 too, but the loader refuses a file that imports it (LoadPart.hpp kMissingExport)."""
+    return 'kit_absent' if name in answers_none() else 'kit_missing'
+
+
 def export_symbols(services):
-    """The base symbol each export binds in a build linking `services`: kit_absent (answers 0)
-    for one whose service the base does not link."""
-    return tuple('kit_absent' if EXPORTS['services'].get(name, '') not in ('', *services) else symbol
+    """The base symbol each export binds in a build linking `services`: absent_symbol for one whose service the base
+    does not link."""
+    return tuple(absent_symbol(name) if EXPORTS['services'].get(name, '') not in ('', *services) else symbol
                  for name, symbol in zip(EXPORT_NAMES, EXPORT_SYMBOLS))
 
 
@@ -68,6 +87,15 @@ def records_space_bytes(built):
     trailing companion row: the runtime adds a row per slot in its slot block (slots_take)."""
     rows = built + 1
     return rows, rows * LOADER_ROW_BYTES + COMPANION_ROW_BYTES
+
+
+def short_export(name):
+    """An export's name as a refusal names it, at most 31 characters: a C++ one's function with its innermost scope."""
+    if name.startswith('__Z'):
+        from ..loadable_abi import mangled_name
+        scope, function = mangled_name(name)
+        name = '::'.join((*scope[-1:], function))
+    return name.lstrip('_')[:31]
 
 
 def bitmask_words(numbers):
@@ -232,7 +260,9 @@ def generate(directory, machines=(), root=DEFAULT_ROOT, preload=False, disagree=
                   REST=((leave or LEAVE_MS) * TICKS_PER_SECOND + 999) // 1000, FILL='true' if leave else 'false',
                   SITES=site_table(json.loads((ROOT / 'profiles/opxy-1.2.1.json').read_text(encoding='utf-8'))),
                   ASSET=GENERIC_ASSET, GENERIC_PAGE=', '.join(map(str, generic_page())),
-                  MESSAGES=', '.join('"' + MESSAGES.get(r, 'did not load') + '"' for r in range(32)),
-                  WHY=', '.join('"' + WHY.get(r, 'refused') + '"' for r in range(32)),
-                  DISPLAY_REASONS=', '.join('"' + DISPLAY_REASONS.get(r, str(r)) + '"' for r in range(32)))
+                  MESSAGES=', '.join('"' + MESSAGES.get(r, 'did not load') + '"' for r in range(64)),
+                  WHY=', '.join('"' + WHY.get(r, 'refused') + '"' for r in range(64)),
+                  DISPLAY_REASONS=', '.join('"' + DISPLAY_REASONS.get(r, str(r)) + '"' for r in range(64)),
+                  SERVICE_EXPORTS=', '.join(f'{{{i}, "{short_export(name)}"}}' for i, name in enumerate(EXPORT_NAMES)
+                                            if name in EXPORTS['services']))
     return expand(TEMPLATE, values, Path(directory) / 'loadable.cpp')

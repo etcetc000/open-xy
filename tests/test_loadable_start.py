@@ -12,7 +12,7 @@ import zlib
 
 from tooling import platform_files
 from tooling.language import PORTABLE_STD
-from tooling.loadable import container, xymod
+from tooling.loadable import container, reference_loader, xymod
 import loadable_source
 from test_sample_services import HOST_CXX
 
@@ -22,13 +22,16 @@ KINDS = ((0, 'synth', ENGINES, (0,)), (1, 'drum', ENGINES, (2, 6)), (2, 'sample'
          (3, 'effect', EFFECTS, (0,)), (4, 'player', PLAYERS, (0,)), (16, 'synth', ENGINES, (0,)))
 
 
-def package(kind='synth', code=0, marks=0, body=b'\x5a' * 40000, id='mod', rewrite={}, **more):
-    """A package's file: its head, one section's row, the manifest and the section."""
+def package(kind='synth', code=0, marks=0, body=b'\x5a' * 40000, id='mod', rewrite={}, spelled=(), **more):
+    """A package's file: its head, one section's row, the manifest (with each (text, as written) of `spelled` written so)
+    and the section."""
     manifest = container.manifest(id, 'Mod', kind, needs=('content.presets',), **more)
     if marks is not None:
         manifest['start_marks'] = marks
     manifest.update(rewrite)
     text = json.dumps(manifest).encode()
+    for plain, written in spelled:
+        text = text.replace(plain, written)
     at = 48
     section = (at + len(text) + 15) & ~15
     data = bytearray(struct.pack('<4s2H2I2H3I', b'XYMD', 4, 32, section + len(body), 0, 1, 0, at, len(text), code) +
@@ -119,6 +122,20 @@ class StartTests(unittest.TestCase):
         # A refused file is still listed, so that its page can say why.
         self.assertTrue(self.run_files(package(content=held, default_params=params, os=['9.9.9']))[0].startswith('whole 9 '))
         self.assertEqual(self.content, told(2, 1, 1, params, listing))
+
+    def test_the_interface_is_read_before_the_os_and_as_written(self):
+        # A file for another interface says so whatever OS it names; an escaped digit is no version (27), as the builder
+        # and the reference loader read it too.
+        self.assertTrue(self.run_files(package(os=['9.9.9'], rewrite={'imports': {'open-xy': '9.0'}}))[0].startswith('whole 6 '))
+        self.assertTrue(self.run_files(package(os=['9.9.9']))[0].startswith('whole 9 '))
+        version = f'"{xymod.ABI_MAJOR}.{xymod.ABI_MINOR}"'.encode()
+        escaped = version[:-2] + b'\\u003' + version[-2:-1] + b'"'
+        data = package(spelled=[(version, escaped)])
+        self.assertTrue(self.run_files(data)[0].startswith('whole 27 '))
+        manifest_at, manifest_bytes = struct.unpack_from('<2I', data, 20)
+        text = data[manifest_at:manifest_at + manifest_bytes]
+        self.assertEqual(json.loads(text)['imports']['open-xy'], f'{xymod.ABI_MAJOR}.{xymod.ABI_MINOR}')
+        self.assertEqual(reference_loader.manifest_reason(text, 'mod', 0)[0], 27)
 
     def test_a_manifest_that_is_wrong_about_the_content_gives_only_what_fits(self):
         centre = ','.join(['16384'] * 8)

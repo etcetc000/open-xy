@@ -6,14 +6,14 @@
 #include "LoadContract.hpp"
 
 namespace opxy::platform::contract {
-/// A slot's state in an answer. 1-31 is the reason it was refused.
+/// A slot's state in an answer. 1-63 is the reason it was refused.
 /// @var kActive
 /// It runs.
 /// @var kResting
 /// It isn't loaded, or no longer runs.
 /// @var kLeaving
 /// It is on its way out of memory, so there will be another answer.
-inline constexpr u32 kActive = 0, kResting = 32, kLeaving = 33;
+inline constexpr u32 kActive = 0, kResting = 64, kLeaving = 65;
 /// A set not settled this long after it was sent is sent again (voice ticks, about 1 s).
 inline constexpr u32 kRepeatTicks = 3049;
 

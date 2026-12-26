@@ -531,7 +531,7 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
             genericPageSha256=sha(generic),
             capabilities=list(xymod.CAPABILITIES),
             exports=[dict(name=name, symbol=symbol,
-                          **({'service': xymod.EXPORTS['services'][name]}
+                          **({'service': xymod.EXPORTS['services'][name], 'absent': loader_source.absent_symbol(name)}
                              if name in xymod.EXPORTS['services'] else {}))
                      for name, symbol in zip(xymod.EXPORT_NAMES, xymod.EXPORT_SYMBOLS)],
         )
