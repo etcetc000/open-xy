@@ -48,6 +48,13 @@
 // player_project big switch <song.xy> <other.xy> <again.xy>: compiled with OPXY_PLAYER_PROJECT_LOADED, alpha's file
 //   missing: loads song.xy for a project stock then refuses, then for the one it opens, then other.xy, printing
 //   "blocks:<n>" after each, and saves to <again.xy>.
+// player_project types save <song.xy>: alpha on track 0 (300 bytes), keeping gamma (40 bytes and words 1..8), gamma
+//   on track 5 (1024 bytes). FIXTURE_TYPES=<alpha>,<beta>,<gamma>,<delta> gives the players'
+//   types (6, 7, 8, 9 by default), PLAYERS (player_machines.hpp) what the companion lists.
+// player_project types load <song.xy> [<again.xy>]: stock's deserialize gives the patterns FIXTURE_PATTERNS ("<track>:<type>,...;
+//   ..." in the saving build's numbers, each track's first pattern current); loads, prints each such track's types
+//   ("types<t>:..."), publishes, installs the kept copies and builds each track's player of its current pattern's
+//   type, printing as `load` and `kept load` do; then, given <again.xy>, saves the project there.
 // player_project big forget <song.xy>: compiled with OPXY_PLAYER_PROJECT_LOADED, reads track 0's entry and track 4's
 //   kept copy by hand, the loader taking alpha's room back in the middle of each; then as `big load`.
 #include <cstdio>
@@ -55,6 +62,7 @@
 #include <cstring>
 #include <utility>
 #include <ProjectCompanion.cpp>
+#include "player_machines.hpp"
 #include "project_master.hpp"
 // The sequencer's turn in the middle of the save's copy (PlayerProject.cpp copy_state).
 void preempt(unsigned point);
@@ -179,7 +187,24 @@ u32 stock_save(void*, const char* path) {
     std::fclose(file);
     return 1;
 }
-u32 stock_deserialize(void*, const char*) { return 1; }
+// FIXTURE_PATTERNS: the patterns' player types stock's deserialize gives (the `types` mode).
+u8* deserialized = nullptr;
+u32 stock_deserialize(void* project, const char*) {
+    const char* at = std::getenv("FIXTURE_PATTERNS");
+    deserialized = static_cast<u8*>(project);
+    while (at && *at) {
+        char* end = nullptr;
+        const u32 track = static_cast<u32>(std::strtoul(at, &end, 10));
+        u32 patterns = 0;
+        while (*end == ':' || *end == ',') {
+            const u32 type = static_cast<u32>(std::strtoul(end + 1, &end, 10));
+            std::memcpy(deserialized + 0xd7c + track * 0x53f44 + patterns++ * 0x53f4 + 0x34, &type, 4);
+        }
+        std::memcpy(deserialized + 0xd7c + track * 0x53f44 + 0x53f40, &patterns, 4);
+        at = *end == ';' ? end + 1 : end;
+    }
+    return 1;
+}
 
 // Each track's player: its method table, and its State, whose first word is the byte
 // count its save answers and whose bytes from 4 on are what it saves.
@@ -254,10 +279,21 @@ u32 save_gamma(const void* state, u8* out, u32 capacity) {
 const opxy::platform::PlayerSaved gamma_saved = {"gamma", save_gamma, load_gamma};
 const opxy::platform::PlayerSaved delta_saved = {"longest-machine", save, load_gamma};  // 15 characters
 const char* type_id(u32 n) { return reinterpret_cast<const char*>(static_cast<Address>(n)); }
-const opxy::platform::Player alpha = {type_id(6), "Alpha", tables[0], nullptr, nullptr, {}, false, false, 0, nullptr, &alpha_saved};
-const opxy::platform::Player beta = {type_id(7), "Beta", tables[1], nullptr, nullptr, {}, false, false, 0, nullptr, nullptr};
-const opxy::platform::Player gamma_player = {type_id(8), "Gamma", tables[2], nullptr, nullptr, {}, false, false, 0, nullptr, &gamma_saved};
-const opxy::platform::Player delta = {type_id(9), "Delta", tables[3], nullptr, nullptr, {}, false, false, 0, nullptr, &delta_saved};
+// The i-th player's type: FIXTURE_TYPES's, else `type`.
+u32 fixture_type(u32 i, u32 type) {
+    const char* at = std::getenv("FIXTURE_TYPES");
+    for (u32 k = 0; at && *at; ++k) {
+        char* end = nullptr;
+        const u32 n = static_cast<u32>(std::strtoul(at, &end, 10));
+        if (k == i) return n;
+        at = *end == ',' ? end + 1 : end;
+    }
+    return type;
+}
+const opxy::platform::Player alpha = {type_id(fixture_type(0, 6)), "Alpha", tables[0], nullptr, nullptr, {}, false, false, 0, nullptr, &alpha_saved};
+const opxy::platform::Player beta = {type_id(fixture_type(1, 7)), "Beta", tables[1], nullptr, nullptr, {}, false, false, 0, nullptr, nullptr};
+const opxy::platform::Player gamma_player = {type_id(fixture_type(2, 8)), "Gamma", tables[2], nullptr, nullptr, {}, false, false, 0, nullptr, &gamma_saved};
+const opxy::platform::Player delta = {type_id(fixture_type(3, 9)), "Delta", tables[3], nullptr, nullptr, {}, false, false, 0, nullptr, &delta_saved};
 const opxy::platform::Player* first() { return &alpha; }
 const opxy::platform::Player* second() { return &beta; }
 const opxy::platform::Player* third() { return &gamma_player; }
@@ -749,6 +785,67 @@ int extras(bool swapped) {
 }
 #endif
 
+// The `types` mode (above).
+void print_kept(u32 track) {
+    for (u32 i = 0; i < sdk_player_count; ++i) {
+        const opxy::platform::Player* p = sdk_players[i].player();
+        const void* state;
+        const opxy::i32* words;
+        if (!p->saved || !opxy::platform::player_kept(track, p->type(), &state, &words)) continue;
+        if (state) {
+            const u8* bytes = static_cast<const u8*>(state);
+            u32 count, sum = 0;
+            std::memcpy(&count, bytes, 4);
+            for (u32 b = 0; b < count && b + 4 < opxy::player::state_bytes; ++b) sum = sum * 31 + bytes[4 + b];
+            std::printf("%u:%s:state:%u:%u\n", track, p->saved->id, count, sum);
+        }
+        if (words) std::printf("%u:%s:words:%d\n", track, p->saved->id, static_cast<int>(words[7]));
+    }
+}
+int types(int argc, char** argv, u8* project) {
+    if (argc < 4) return 2;
+    if (!std::strcmp(argv[2], "save")) {
+        place(0, alpha, 300, 1);
+        place(5, gamma_player, opxy::player::project_state_bytes, 5);
+        keep(0, gamma_player, 40, 9, true, true);
+        return sdk_project_save(project, argv[3]) ? 0 : 1;
+    }
+    if (std::strcmp(argv[2], "load")) return 2;
+    std::memset(kept_bits, 0, sizeof kept_bits);
+    std::memset(kept_word_bits, 0, sizeof kept_word_bits);
+    if (!sdk_project_load(project, argv[3])) return 1;
+    for (u32 track = 0; track < opxy::platform::kTracks; ++track) {
+        u32 patterns;
+        std::memcpy(&patterns, project + 0xd7c + track * 0x53f44 + 0x53f40, 4);
+        if (!patterns) continue;
+        std::printf("types%u:", track);
+        for (u32 k = 0; k < patterns; ++k) {
+            u32 type;
+            std::memcpy(&type, project + 0xd7c + track * 0x53f44 + k * 0x53f4 + 0x34, 4);
+            std::printf(k ? ",%u" : "%u", type);
+        }
+        std::printf("\n");
+    }
+    sdk_player_project_publish(static_cast<u32>(reinterpret_cast<Address>(project)));
+    sdk_player_project_install();
+    for (u32 track = 0; track < opxy::platform::kTracks; ++track) {
+        u32 patterns, type;
+        std::memcpy(&patterns, project + 0xd7c + track * 0x53f44 + 0x53f40, 4);
+        std::memcpy(&type, project + 0xd7c + track * 0x53f44 + 0x34, 4);
+        const opxy::platform::Player* p = patterns ? opxy::platform::player_owned(type) : nullptr;
+        if (p) {
+            live[track] = p->vtable;
+            std::memset(state_of(track), 0, opxy::player::state_bytes);
+            loaded_by = nullptr;
+            sdk_player_project_restore(track, type, slots[track]);
+            if (loaded_by) std::printf("%u:%s:%u:%u\n", track, loaded_by, loaded_count, loaded_sum);
+            else std::printf("%u:none\n", track);
+        }
+        print_kept(track);
+    }
+    return argc > 4 && !sdk_project_save(project, argv[4]) ? 1 : 0;
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) return 2;
 #ifdef OPXY_PLAYER_PROJECT_EXTRAS
@@ -776,6 +873,7 @@ int main(int argc, char** argv) {
     if (!std::strcmp(argv[1], "worst") && argc > 3) return worst(argv[2], argv[3], project, argc > 4 ? argv[4] : "worst");
 #endif
     if (!std::strcmp(argv[1], "kept")) return kept(argc, argv, project);
+    if (!std::strcmp(argv[1], "types")) return types(argc, argv, project);
     if (!std::strcmp(argv[1], "big")) return big(argc, argv, project);
     if (!std::strcmp(argv[1], "full") && argc > 2)
         return full(argv[2], argc > 4 ? static_cast<u32>(std::strtoul(argv[3], nullptr, 10)) : 0,

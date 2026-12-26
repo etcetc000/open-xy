@@ -109,19 +109,25 @@ static void check() {
     u8 kits[256] = {};
     for (u32 i = 0; i < sdk_drum_machine_count; ++i) kits[sdk_drum_machines[i].engine() & 255] = 1;
     EXPECT(std::memcmp(kits, sdk_drum_possible, sizeof kits) == 0);
-    // The companion table: every record's row, by ID, then an empty one.
+    // The companion table: every engine's and effect's row, by ID, then an empty one. A player's row (its ID and
+    // type, PlayerMachines.cpp) stays out of it.
     u32 n = 0;
     for (; sdk_companion_machines[n].id; ++n) {
         if (n) EXPECT(std::strcmp(sdk_companion_machines[n - 1].id, sdk_companion_machines[n].id) < 0);
         bool found = false;
         for (u32 i = 0; i < sdk_machine_record_count; ++i)
-            if (sdk_machine_records[i]->companion &&
+            if (sdk_machine_records[i]->companion && sdk_machine_records[i]->kind != opxy::platform::machine_kind::kPlayer &&
                 std::memcmp(sdk_machine_records[i]->companion, &sdk_companion_machines[n], sizeof(CompanionMachine)) == 0)
                 found = true;
         EXPECT(found);
     }
-    u32 companions = 0;
-    for (u32 i = 0; i < sdk_machine_record_count; ++i) companions += sdk_machine_records[i]->companion != nullptr;
+    u32 companions = 0, players = 0;
+    for (u32 i = 0; i < sdk_machine_record_count; ++i) {
+        const bool player = sdk_machine_records[i]->kind == opxy::platform::machine_kind::kPlayer;
+        companions += !player && sdk_machine_records[i]->companion != nullptr;
+        players += player && sdk_machine_records[i]->companion != nullptr;
+    }
+    EXPECT(players == sdk_player_count);
     EXPECT(n == companions);
     static const CompanionMachine empty = {};
     EXPECT(std::memcmp(&sdk_companion_machines[n], &empty, sizeof empty) == 0);

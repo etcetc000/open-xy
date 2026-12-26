@@ -470,6 +470,11 @@ opxy::u32 sdk_player_state_track(const void* state) __asm__("sdk_player_state_tr
 /// @return The block, or null.
 opxy::u8* sdk_loader_player_spill(const char* id, opxy::u32 length, opxy::u8* old, opxy::u32 bytes)
     __asm__("sdk_loader_player_spill");
+/// @brief The machine ID of the loaded player whose slot holds type `type` (PlayerMachines.cpp asks), whether its file
+///     is there, off or refused: null for a type no slot holds, and kit_absent's null in a build without the loader.
+/// @param type The player's type.
+/// @return The slot's machine ID, or null.
+const char* sdk_loader_player_id(opxy::u32 type) __asm__("sdk_loader_player_id");
 /// @brief The bytes a project gave track's player of `type`, or (`kept`) the track's kept copy of it, that went to a
 ///     spilled block and not to a State (the slot had no room then), for the player's own load when its slot is
 ///     activated; null for none.

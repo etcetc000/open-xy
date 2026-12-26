@@ -172,18 +172,26 @@ bool before(const char* a, const char* b) {
     return static_cast<u8>(*a) < static_cast<u8>(*b);
 }
 
+/// @brief An engine's or effect's companion row; a player's (its ID and type, PlayerMachines.cpp) is not one.
+/// @param m The record.
+/// @return The row, or null.
+const CompanionMachine* machine_companion(const MachineRecord& m) {
+    return m.kind == machine_kind::kPlayer ? nullptr : m.companion;
+}
+
 /// @brief Each row goes straight to its place in ID order, so a later build never moves one.
 /// @param space Live space used by binding machine IDs to firmware layout slots.
 void build_companions(Space& space) {
-    const u32 total = rows(&MachineRecord::companion);
+    u32 total = 0;
+    for (u32 i = 0; i < sdk_machine_record_count; ++i) total += machine_companion(*sdk_machine_records[i]) != nullptr;
     u8* to = space.take((total + 1) * sizeof(CompanionMachine));
     if (!to) return;
     for (u32 i = 0; i < sdk_machine_record_count; ++i) {
-        const CompanionMachine* entry = sdk_machine_records[i]->companion;
+        const CompanionMachine* entry = machine_companion(*sdk_machine_records[i]);
         if (!entry) continue;
         u32 place = 0;
         for (u32 j = 0; j < sdk_machine_record_count; ++j) {
-            const CompanionMachine* other = sdk_machine_records[j]->companion;
+            const CompanionMachine* other = machine_companion(*sdk_machine_records[j]);
             if (other && before(other->id, entry->id)) ++place;
         }
         copy(to + sizeof(CompanionMachine) * place, entry, sizeof(CompanionMachine));

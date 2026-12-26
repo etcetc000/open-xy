@@ -16,8 +16,9 @@
 // open-xy.players (docs/projects.md) lists each saved track's player ID and bytes, base64.
 // size() runs the saves and answers what the section takes with their bytes; the next write()
 // writes those bytes, so the section is exactly what the writer reserved for it, whatever a
-// player answers in between. (A track whose entry is being loaded saves as the section is
-// written, reserved at its full room.)
+// player answers in between. (A track whose entry is being read saves as the section is
+// written, reserved at its full room. A track whose entry the open project gave it waits for its
+// player's next build: until then a save writes that entry as it came.)
 //
 // Load (inside stock's deserialize, the companion reader): each listed track's ID and bytes
 // are staged, kept only when the companion matches the project (loaded()). Publication of
@@ -287,7 +288,8 @@ Entry entries[kTracks];
 enum How : u8 {
     kSkip, /**< Select skip for project-scoped player storage. */
         kKept, /**< Select kept for project-scoped player storage. */
-        kFresh /**< Select fresh for project-scoped player storage. */
+        kFresh, /**< Select fresh for project-scoped player storage. */
+        kHeld /**< The entry the open project gave the track, its player not built since: as it came, under its ID. */
 };
 /// Scheduled tone state waiting for playback.
 struct Planned {
@@ -858,8 +860,16 @@ u32 sdk_player_project_size() {
         const Player* p = pp::saved_player(track, &object);
         pp::Planned& planned = pp::planned[track];
         planned = {pp::kSkip, p};
-        if (!p) continue;
         pp::Entry& e = pp::entries[track];
+        // What the open project gave the track, which no build of its player has taken yet (the track's next build
+        // does): the project's bytes for the track, as they came, whatever the track holds until then.
+        if (e.stage == pp::kPending) {
+            planned.how = pp::kHeld;
+            entries += pp::entry_bytes(e.id_length, e.count);
+            ++tracks;
+            continue;
+        }
+        if (!p) continue;
 #ifdef OPXY_PLAYER_PROJECT_LOADED
         if (e.stage == pp::kSaved && e.type == p->type() && pp::spilled(e, p)) {  // as they came
             planned.how = pp::kKept;
@@ -893,7 +903,7 @@ u32 sdk_player_project_size() {
             planned.how = pp::kKept;  // what was just saved, or last saved or loaded for it
             entries += pp::entry_bytes(pp::text(p->saved->id), e.count);
         } else {
-            planned.how = pp::kFresh;  // an entry being loaded: saved as the section is written
+            planned.how = pp::kFresh;  // an entry being read for another project: saved as the section is written
             entries += pp::entry_bytes(pp::kIdBytes, OPXY_PROJECT_ROOM(p));
         }
         ++tracks;
@@ -940,6 +950,19 @@ u32 sdk_player_project_write(void* file) {
         pp::Entry& e = pp::entries[track];
         const opxy::u8* bytes;
         u32 count;
+        if (planned.how == pp::kHeld) {  // under the entry's own ID, as size() measured it
+            // Taken by its player's build since size() (kSaved, the same bytes), or dropped by another player's build
+            // (kEmpty, a spilled block given back): written only while the bytes are still the entry's.
+            if (e.stage != pp::kPending && e.stage != pp::kSaved) continue;
+            w.put(written++ ? pp::kNext : opened ? pp::kTracksOpen : pp::kOpen);
+            w.byte(static_cast<char>('0' + track));
+            w.put(pp::kKey);
+            for (u32 i = 0; i < e.id_length; ++i) w.byte(e.id[i]);
+            w.put(pp::kStateKey);
+            w.base64(OPXY_ENTRY_BYTES(e, track), e.count);
+            w.put(pp::kEndEntry);
+            continue;
+        }
         if (planned.how == pp::kKept) {
             bytes = OPXY_ENTRY_BYTES(e, track);
             count = e.count;
