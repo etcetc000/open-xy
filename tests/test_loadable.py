@@ -95,6 +95,13 @@ def refused(data, at=0x8d110000, end=0x8d200000, line='sift'):
     return 0
 
 
+
+def numbered(id, n, display='stock'):
+    """A loaded machine with layout numbers `n`, as tooling/native/loaded.py state_entry takes it."""
+    kind = 'player' if 'player' in n else 'effect' if 'effect' in n else 'sample' if n['page'] in (2, 7) else 'synth'
+    return SimpleNamespace(id=id, kind=kind, display=display, identity=n)
+
+
 class File(unittest.TestCase):
     def test_round_trip(self):
         content = {'display/sift.svg': b'<svg/>', 'presets/sift/a.json': b'{}\n'}
@@ -1642,6 +1649,24 @@ class RuntimeContractTests(unittest.TestCase):
                 f"gem {expected['gem'][0]} {expected['gem'][1]} 0",
             ])
 
+    def test_a_stock_page_is_one_rule_for_sdk_build_and_the_builder(self):
+        # sdk.py build (tooling/native/loaded.py) and the site (builder/core.mjs packagedNumbers) seed state.json from the
+        # same layout: a machine is on a stock page by its page number alone, whatever its display says.
+        layout = json.loads((xymod.ROOT / 'tests/fixtures/layout_0_0_8.json').read_text(encoding='utf-8'))
+        rules = config()['identities']
+        script = '''
+import {packagedNumbers} from './builder/core.mjs';
+const {machines, rules} = JSON.parse(process.argv[1]);
+process.stdout.write(JSON.stringify(packagedNumbers(machines, Object.keys(machines), rules)));
+'''
+        site = json.loads(subprocess.run(['node', '--input-type=module', '-e', script, json.dumps(dict(machines=layout['machines'], rules=rules))],
+                                         cwd=xymod.ROOT, check=True, capture_output=True, timeout=30).stdout)
+        for display in ('stock', 'own'):
+            for id, n in layout['machines'].items():
+                with self.subTest(id=id, display=display):
+                    held = native.loaded.state_entry(numbered(id, n, display), rules)
+                    self.assertEqual({held.pool: held.number, 'page': held.page}, site[id])
+
     def test_numbers_of_an_older_open_xy_stay_through_the_first_start(self):
         # An Open-XY with its machines built in is replaced by one that loads them from files: the builder writes its
         # numbers into state.json, then the first start reads them. Projects find a machine by its number.
@@ -1663,8 +1688,7 @@ process.stdout.write(seedState(null, packagedNumbers(machines, ids, kit.profile.
                 root = Path(temp)
                 seeded = subprocess.run(['node', '--input-type=module', '-e', script, json.dumps(dict(kit=kit, machines=layout['machines'], ids=ids))],
                                         cwd=xymod.ROOT, check=True, capture_output=True, timeout=30).stdout
-                seeds = {id: C.Numbers(n[pool(n)], n['page'] if n['page'] not in (2, 7, 21) else None, pool(n))
-                         for id, n in layout['machines'].items() if id in ids}
+                seeds = {id: native.loaded.state_entry(numbered(id, n), rules) for id, n in layout['machines'].items() if id in ids}
                 self.assertEqual(seeded, C.seed(None, seeds))  # sdk.py build's
                 settings, state = root / 'settings.json', root / 'state.json'
                 settings.write_bytes(C.merge_settings(None, layout['selected']))

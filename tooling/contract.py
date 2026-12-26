@@ -229,13 +229,19 @@ def can_assign(how):
     return how in (OK, MISSING)
 
 
+def state_numbers(identity, rules):
+    """The Numbers state.json holds for a machine with these layout numbers ({pool: number, 'page': page}). One on a
+    stock page (a sampler's or the effects', by number: what builder/core.mjs packagedNumbers and XY Forever go by) has
+    none of its own there: its page is None, and as a loaded mod it gets one like any other. A player is never on one."""
+    pool = next(pool for pool in NUMBER_POOLS if pool in identity)
+    stock = pool != PLAYER and identity['page'] in {*rules['sample_pages'], rules['effect_page']}
+    return Numbers(identity[pool], None if stock else identity['page'], pool)
+
+
 def fixed_numbers(rules):
-    """{id: Numbers} of the machines whose numbers are the same in every firmware (machines.FIXED_NUMBERS). The page of
-    one on a stock page is None: as a loaded mod it gets one like any other."""
+    """{id: Numbers} of the machines whose numbers are the same in every firmware (machines.FIXED_NUMBERS)."""
     from .machines import FIXED_NUMBERS
-    stock = {*rules['sample_pages'], rules['effect_page']}
-    return {id: Numbers(n[pool], None if n['page'] in stock else n['page'], pool)
-            for id, n in FIXED_NUMBERS.items() for pool in NUMBER_POOLS if pool in n}
+    return {id: state_numbers(n, rules) for id, n in FIXED_NUMBERS.items()}
 
 
 def assign(ids, held, pools, taken, kinds=None, fixed=None, reserved=None):
