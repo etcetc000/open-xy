@@ -39,7 +39,7 @@ test('dev server serves browser sources and rejects private paths and writes', a
     assert.match(installer,/src="\/entry.mjs"/);
     assert.match(installer,/id="risk-gate"/);
     assert.deepEqual(await (await fetch(url+'/showcase.json')).json(),{machines:[]});
-    for (const path of ['/landing.mjs','/landing.css','/showcase.mjs','/machine-player.mjs','/device.mjs','/machines.mjs','/cards.mjs','/pagination.mjs','/preview-dialog.mjs','/entry.mjs','/style.css','/app.mjs','/graphics-configuration.mjs','/machine-snapshots.mjs','/graphics-dialog.mjs','/browser.mjs','/wizard.mjs','/ferret.mjs','/mtp.mjs','/visuals.mjs','/audition.mjs','/site-bundle.mjs','/hot_code.mjs']) {
+    for (const path of ['/landing.mjs','/landing.css','/showcase.mjs','/machine-player.mjs','/device.mjs','/machines.mjs','/cards.mjs','/pagination.mjs','/preview-dialog.mjs','/entry.mjs','/style.css','/app.mjs','/graphics-configuration.mjs','/machine-snapshots.mjs','/graphics-dialog.mjs','/browser.mjs','/wizard.mjs','/ferret.mjs','/xy-forever.mjs','/mtp.mjs','/visuals.mjs','/audition.mjs','/site-bundle.mjs','/hot_code.mjs']) {
       const response = await fetch(url+path); assert.equal(response.status,200,path);
     }
     // Vite's client and the shared renderers load through /@fs/ on every platform.
@@ -79,7 +79,7 @@ test('public UI build works without a collection; release build requires one', a
     assert.match(installer,/id="risk-gate"/);
     assert.deepEqual(JSON.parse(await readFile(join(directory,'showcase.json'),'utf8')),{machines:[]});
     const headers = await readFile(join(directory,'_headers'),'utf8');
-    assert.match(headers,/Permissions-Policy: midi=\(self\), usb=\(self\)/);
+    assert.match(headers,/Permissions-Policy: midi=\(self\), usb=\(self\), serial=\(self\)$/m);
     const allow = '  Access-Control-Allow-Origin: https://xy-forever.trappar.com';
     assert.ok(headers.includes(`\n/kit.json.gz\n  Cache-Control: no-cache\n${allow}\n/sdk/*\n${allow}\n/assets/*\n`));
     assert.equal(headers.match(/Access-Control-Allow-Origin:/gi)?.length,2);
