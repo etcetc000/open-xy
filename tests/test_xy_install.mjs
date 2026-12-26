@@ -304,3 +304,10 @@ test('Start gives up when the OP–XY neither boots nor works on it', async () =
     assert.ok(pauses > 10 && pauses <= 2401, String(pauses));
   }
 });
+
+test('a refusal comes before a mod marked Remove is deleted', async () => {
+  const f = opxy({library: [STOCK, OPEN_XY], startup: 'user-open-xy', on: ['karplus']});
+  f.client.firmwareRefusal = () => 'its first block is damaged.';
+  await assert.rejects(f.write(bundle({moth: 1}), undefined, ['karplus']), /isn’t an OP–XY firmware/);
+  assert.deepEqual(f.calls, []);
+});
