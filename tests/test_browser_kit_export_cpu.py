@@ -170,6 +170,8 @@ class BrowserKitExport(KitExport, unittest.TestCase):
         cpu = ROOT / 'extensions/cpu'
         kit_dir = self.export(*machines, extensions=[cpu, probe])
         kit = json.loads((kit_dir / 'kit.json').read_text(encoding='utf-8'))
+        pool = [o['name'] for o in kit['objects'] if o.get('service') == 'full_memory']
+        self.assertEqual(pool, ['sdk/shared_pool.o', 'sdk/shared_pool_hooks.o'])
         names = [o['name'] for o in kit['objects']]
         self.assertLess(names.index('sdk/extension_runtime.o'), names.index('sdk/l2_loader.o'))
         # Only the full-memory pool's units, which this link leaves out, come between the loader and the extension.
@@ -177,7 +179,7 @@ class BrowserKitExport(KitExport, unittest.TestCase):
         self.assertEqual(names[at + 1:at + 4],
                          ['sdk/shared_pool.o', 'sdk/shared_pool_hooks.o', 'sdk/extension_probe.o'])
         self.assertTrue(kit['layoutObjects']['expanded'])
-        for memory in ('standard', 'expanded'):
+        for memory in ('standard', 'expanded', 'full'):
             with self.subTest(memory=memory):
                 built = self.build(*machines, extensions=[cpu, probe], profiling='off', memory=memory)
                 report = json.loads((built / 'analysis/compile-report.json').read_text(encoding='utf-8'))
