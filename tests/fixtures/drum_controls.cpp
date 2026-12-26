@@ -57,11 +57,11 @@ extern "C" {
 opxy::u32 sdk_sample_alias(opxy::u32) __asm__("sdk_sample_alias");
 opxy::u32 sdk_sample_neutral_engine(opxy::u32) __asm__("sdk_sample_neutral_engine");
 opxy::u32 sdk_screen_sample_page() { return 0; }
-static const SampleMachine sdk_sample_machines_rows[] = {
-    {reinterpret_cast<const char*>(35), 7, owned, defaults, assign, control, nullptr, 0, nullptr, nullptr, nullptr, nullptr, slice_clock},
-    {reinterpret_cast<const char*>(36), 2, owned, nullptr, nullptr, nullptr, nullptr, 0, nullptr, nullptr, nullptr, nullptr, nullptr},
-    {reinterpret_cast<const char*>(37), 7, owned, defaults, assign, nullptr, nullptr, 0, nullptr, nullptr, nullptr, nullptr, slice_clock},
-    {reinterpret_cast<const char*>(38), 2, owned, nullptr, nullptr, nullptr, nullptr, 0, nullptr, nullptr, nullptr, nullptr, nullptr}
+static SampleMachine sdk_sample_machines_rows[] = {
+    {reinterpret_cast<const char*>(35), 7, 0, 0, owned, defaults, assign, control, nullptr, 0, nullptr, nullptr, nullptr, nullptr, slice_clock},
+    {reinterpret_cast<const char*>(36), 2, 0, 0, owned, nullptr, nullptr, nullptr, nullptr, 0, nullptr, nullptr, nullptr, nullptr, nullptr},
+    {reinterpret_cast<const char*>(37), 7, 0, 0, owned, defaults, assign, nullptr, nullptr, 0, nullptr, nullptr, nullptr, nullptr, slice_clock},
+    {reinterpret_cast<const char*>(38), 2, 0, 0, owned, nullptr, nullptr, nullptr, nullptr, 0, nullptr, nullptr, nullptr, nullptr, nullptr}
 };
 const SampleMachine* sdk_sample_machines = sdk_sample_machines_rows;
 opxy::u32 sdk_sample_machine_count = 4;
@@ -98,7 +98,12 @@ static bool paste_succeeds = true;
 static unsigned get_engine(unsigned track) { check(track < 8); return engine; }
 static int get_octave(unsigned track) { check(track == selected_track_value); return octave; }
 static unsigned get_shift() { return shifted; }
-static unsigned get_held(unsigned key) { check(key >= 10 && key <= 13); return held; }
+static unsigned held_mask, enabled = 1, edit_key = ~0u;
+static unsigned pad_project = 1, loading;
+static bool no_controller;
+static unsigned current_pad_project() { return pad_project; }
+static const unsigned* top_pad_controller() { static const unsigned controller = kPadController; return no_controller ? nullptr : &controller; }
+static unsigned get_held(unsigned key) { check(key >= 10 && key <= 13); return held || (held_mask & (1u << (key - 10))); }
 static unsigned inverse_key(unsigned pad, int value) {
     check(pad < 24 && value == octave);
     const int note = 53 + int(pad) + 12 * value;
@@ -110,6 +115,7 @@ static void* get_region(unsigned track, unsigned note, unsigned*, unsigned neare
     return pads[sample_drum_key(note, octave) - 53];
 }
 static unsigned publish_region(unsigned note, unsigned knob, const unsigned* event, unsigned fine) {
+    if (knob == 0 && held_mask == 2 && note == 60 && event[1] == 1 && !fine) return 1;
     check(note == last_note && knob == 5 && !event[0] && !event[1] && !event[2] && !fine);
     ++region_publications; return 1;
 }
@@ -224,6 +230,11 @@ static void reset_octave(unsigned track, int value) {
     octave = value; ++octave_resets;
 }
 Address opxy::platform::host_stock_address(Address address) {
+    if (address == 0x08023c48) return reinterpret_cast<Address>(&enabled);
+    if (address == 0x840a0528) return reinterpret_cast<Address>(&loading);
+    if (address == 0x8d584210) return reinterpret_cast<Address>(&current_pad_project);
+    if (address == 0x8c0944b0) return reinterpret_cast<Address>(&top_pad_controller);
+    if (address == kDrumEditKey) return reinterpret_cast<Address>(&edit_key);
     if (address == 0x8d5b8688) return reinterpret_cast<Address>(&key_to_pad);
     if (address == 0x8d58f5b0) return reinterpret_cast<Address>(&reset_octave);
     if (address == 0x8d4d6c98) return reinterpret_cast<Address>(&selected_key);
@@ -638,6 +649,76 @@ int main() {
         engine = 35;
     }
     shift_press_takes = false;
+    for (unsigned extra : {0u, 1u}) {
+        sdk_sample_machines_rows[0].extra_shift_presses = extra;
+        shifted = true;
+        for (unsigned button : {10u, 13u}) {
+            unsigned before[24];
+            std::memcpy(before, edits, sizeof(edits));
+            check(sdk_sample_multi_press(selection, 0, button) == 35);
+            if (extra) check(last_index == button - 10 + 12);
+            for (unsigned pad = 0; pad < 24; ++pad)
+                check(edits[pad] == before[pad] + (extra & (selection[2] >> pad)));
+        }
+        for (bool shift : {false, true}) {
+            shifted = shift;
+            for (unsigned button = 3; button <= 8; ++button) {
+                const unsigned before = edits[key_pad];
+                check(sdk_sample_press_engine_owned(0, button) == 35);
+                const bool outer = button == 4 || button == 7;
+                const bool edit = button >= 4 && button < 8 && (shift ? extra || !outer : outer);
+                check(edits[key_pad] == before + edit);
+                if (edit) check(last_index == button + (shift ? 8 : 4));
+            }
+        }
+    }
+    sdk_sample_machines_rows[0].extra_shift_presses = 0;
     shifted = false;
     check(sdk_sample_press_engine_owned(8, 5) == kNoEngine);
+    sdk_sample_machines_rows[0].release_mask = 10;
+    page_word = 0;
+    sdk_sample_pad_clicks();
+    unsigned count = edits[key_pad];
+    sdk_sample_machines_rows[0].extra_shift_presses = 1;
+    for (bool already_down : {false, true}) {
+        held_mask = 8;
+        if (already_down) sdk_sample_pad_clicks();
+        shifted = true;
+        check(sdk_sample_press_engine_owned(0, 7) == 35 && edits[key_pad] == ++count && last_index == 15);
+        shifted = false;
+        if (!already_down) sdk_sample_pad_clicks();
+        held_mask = 0;
+        sdk_sample_pad_clicks();
+        check(edits[key_pad] == count);
+    }
+    for (unsigned encoder : {1u, 3u}) {
+        held_mask = 1u << encoder;
+        sdk_sample_pad_clicks();
+        check(sdk_sample_press_engine_owned(0, 4 + encoder) == 35 && edits[key_pad] == count);
+        held_mask = 0;
+        sdk_sample_pad_clicks();
+        sdk_sample_pad_clicks();
+        check(edits[key_pad] == ++count && last_index == 8 + encoder);
+        for (unsigned cancel = 0; cancel < 6; ++cancel) {
+            held_mask = 1u << encoder;
+            sdk_sample_pad_clicks();
+            shifted = cancel == 0;
+            page_word = cancel == 1;
+            if (cancel == 3) ++pad_project;
+            loading = cancel == 4;
+            no_controller = cancel == 5;
+            if (cancel == 2) {
+                const unsigned event[3] = {0, 1, 0};
+                sdk_sample_region_control(60, encoder, event, 0);
+                count = edits[key_pad];
+            }
+            sdk_sample_pad_clicks();
+            loading = 0;
+            no_controller = false;
+            page_word = held_mask = 0;
+            shifted = false;
+            sdk_sample_pad_clicks();
+            check(edits[key_pad] == count);
+        }
+    }
 }

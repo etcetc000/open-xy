@@ -300,6 +300,7 @@ means 0. Callbacks are functions in the machine's namespace.
 | `outputGainDb` | A number of dB, 0 to 30.1; synths, drum kits and sample engines | Stock gives each of the machine's voices that much more level after `render` ([output gain](machines/synth.md#output-gain)) | |
 | `padSettings` | 0 or 1; drum sampler base | The SDK saves 18 machine-defined bits with each pad | `sample_defaults`, `sample_assign` |
 | `drumControls` | 0 or 1; needs `padSettings` | The drum page's machine encoders and panel | `drum_control`, `drum_panel` |
+| `extraShiftPresses` | SDK 2, 0 or 1. Requires `drumControls` | Also receive Shift + encoder 1 and 4 presses | `drum_control` |
 | `sliceTiming` | 0 or 1; needs `drumControls` | Lazy-chop audition through the machine, with a matching source-frame tap clock | `slice_clock` |
 | `stockShift` | Up to four names, one per encoder; needs an [own screen](machines/sample-engine.md#own-screen) | Shift and those encoders edit the stock sampler page's controls ([own screen](machines/sample-engine.md#own-screen)) | |
 | `sampleAnalysis` | Budget in bytes, 4096..2 MiB, whole words | Prepared per-sample data | `analysis_words`, `prepare_begin`, `prepare_step`, `prepared` |

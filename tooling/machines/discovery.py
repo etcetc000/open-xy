@@ -226,6 +226,10 @@ def machine_at(root, identity=None):
     # Only a set flag needs 1.12: an explicit 0 is the mono, callback-free default.
     if kind == 'synth' and any(definition['resources'].get(k) for k in ('stereoOutput', 'releaseCallback')):
         require_sdk(version, (1, 12), 'Stereo synth output and voice release callbacks (stereoOutput, releaseCallback)')
+    if 'padReleaseMask' in definition['resources']:
+        require_sdk(version, (2, 0), 'Pad encoder release events (padReleaseMask)')
+    if 'extraShiftPresses' in definition['resources']:
+        require_sdk(version, (2, 0), 'Extra sample encoder presses (extraShiftPresses)')
     if definition['resources'].get('sliceTiming'):
         require_sdk(version, (1, 7), 'A sample slicing clock (sliceTiming)')
     if 'bufferBytes' in definition['resources']:
