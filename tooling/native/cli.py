@@ -145,7 +145,10 @@ def main(argv=None, command=None):
                 command == 'build' and (args.late or args.profiling) == 'on')
         require(command != 'build' or args.profiling == 'on' or not late, 'The late-block counter needs --profiling on')
         loader_base = package_loadable_base(args.package) if command == 'verify' else args.loader_base
-        profile, machines, definitions = configuration(entries, layout, memory, late, loader_base=loader_base)
+        loadable = (document(args.package / 'manifest.json').get('loadable', {}).get('machines', ()) if command == 'verify'
+                    else getattr(args, 'loadable', ()))
+        profile, machines, definitions = configuration(entries, layout, memory, late, loader_base=loader_base,
+                                                       loadable=loadable)
         if command == 'build':
             stack.enter_context(benchmark.drum_probes(args.drum_probe, machines, args.profiling == 'on'))
         elif command == 'verify':
