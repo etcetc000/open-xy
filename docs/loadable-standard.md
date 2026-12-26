@@ -201,23 +201,34 @@ The packer writes none.
 
 A minor version only adds, so what was built for an older one keeps working:
 
-- a routine at the end of the export list, a field at the end of `MachineRecord`, `ExtensionRecord`, an extension's
-  `Context` or a page's `Input`, a new optional section or a new kind;
-- a base reads the two records only as far as the package's minor version goes, and the rest as zero, so a new field's
-  zero means what a package without it did (`LoadFile.hpp` `kMachineSizes`, `kExtensionSizes`);
-- a package may hold an older, shorter `Context` or `Input` itself and pass it to the base: a routine that was there
-  before the new field neither reads nor writes it.
+- a routine at the end of the export list, a new optional section, a new kind, an entry at the end of a part's entries
+  (a synth's new callback is one), or an enumerator at the end of an enumeration: a mod ignores a value it does not know;
+- a field at the end of a mod's record (`MachineRecord`, `ExtensionRecord`) or of a table the record points to that the
+  base reads (a machine's rows, its `ControlMachine`, a player's `Player`, `PlayerShift` and `PlayerGlobal`, an
+  extension's `Hooks`, `MotionHooks`, `LiveInput`, master processor `Registration`, `DrumlinePage` and Sample Studio
+  tables). The base reads a copy of each as long as its own, the fields the package's minor version did not have yet zero,
+  so a new field's zero must mean what a package without it did (`LoadFile.hpp` `placedTable` and its lists of sizes,
+  `tooling/loadable_abi.py` `SIZES`);
+- a field at the end of what the base fills and hands to a mod: a page's `Input`, track control's `Input` and `Overlay`
+  (whose outputs the base clears before each call), an extension's `Context` (`BASE_FILLED`). A package may hold an
+  older, shorter one itself and pass it to the base: a routine that was there before the new field neither reads nor
+  writes it.
 
-Anything else raises the major: moving or removing an export, changing its arguments or its meaning, or changing any
-other structure. New data for one of those goes behind a new pointer at the end of the main record. An export no longer
-wanted keeps its place and does something harmless.
+None of these may grow while another structure holds it whole rather than behind a pointer, and a table reached through
+one of those tables does not grow: new data for it goes behind a new pointer at the end of the table that points to it.
+`PlayerSaved` never grows, as it leads `PlayerSavedMore`. Anything else raises the major: moving or removing an export,
+changing its arguments, what it gives or its meaning, or changing any other structure, enumerator or constant. An export
+no longer wanted keeps its place and does something harmless.
 
-`sdk/abi/layout.json` records those structures and the arguments of the exports with plain C names (a C++ name holds its
-own). CI compares a pull request with its base (`python -m tooling.loadable_abi --base main` does the same) and says
-what to do when an old export moved, a structure or argument changed, or something was added under the same version. After
-a change you mean, raise `abi` in `sdk/abi/exports.json` and run `python -m tooling.loadable_abi --record`. The check
-reads declarations: a changed meaning, or a routine that writes a new field of a shorter `Context` or `Input`, is for
-the reviewer. It also counts a renamed field and an enumerator added at the end as a change.
+Interface additions land on staging only, never on a release branch, so that one minor version means the same everywhere.
+
+`sdk/abi/layout.json` records those structures, callbacks and exports (a C++ export's declaration too: its symbol does
+not say what it gives), and every structure, enumeration, alias and constant they reach in the SDK's headers
+(`tooling/abi_types.py`; a name no header defines is an error). CI compares a pull request with its base
+(`python -m tooling.loadable_abi --base main` does the same) and says what to do when an old export moved, something
+changed, or something was added under the same version. After a change you mean, raise `abi` in `sdk/abi/exports.json`
+and run `python -m tooling.loadable_abi --record`. The check reads declarations: a changed meaning, or a routine that
+writes a new field of a shorter `Context` or `Input`, is for the reviewer. It also counts a renamed field as a change.
 
 A base fix that preserves the interface reaches installed packages at the next
 start. The base supplies the voice pool, display renderer, and track-control

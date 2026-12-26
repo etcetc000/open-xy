@@ -520,8 +520,9 @@ A synth's file holds what the base's own adapter calls, so the base's fixes to v
 features don't fit that split: a [track stage](machines/synth.md#track-stage), and a page the base's renderer can't
 draw or that shows the synth's own audio. A synth that declares one is packaged whole (`tooling/loadable/eligible.py` `whole`),
 as every other kind is (those the loader loads are in `KINDS`), and its kind code is 16. Such a file holds the machine as a build links it in: its adapter, sources, page and
-`record.cpp`, in one part, `MACH` 1.0, whose one entry is its `MachineRecord`. Both processors place the whole part. They read a copy of the record, as long as this base's, with the
-fields zero that the file's minor version did not have yet (`placedRecord`).
+`record.cpp`, in one part, `MACH` 1.0, whose one entry is its `MachineRecord`. Both processors place the whole part. They read a copy of the record and of the
+tables it points to, as long as this base's, with the fields zero that the file's minor version did not have yet
+(`placedTable`), in a block after the part.
 
 - **Imports.** The interface exports what the adapters of every kind of published machine import, enabled or not, so
   enabling a kind leaves its version alone. A part with the sample kernel (`opxy/sampling/Kernel.hpp`) carries its own copy.

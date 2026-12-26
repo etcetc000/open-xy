@@ -408,7 +408,7 @@ u32 workSlot(u32 k, bool wanted)
 /// @return True when a track still has something of the player's (GUI role).
 bool playerHeld(const Slot& s)
 {
-    const opxy::platform::Player* const own = s.made->player->player();
+    const opxy::platform::Player* const own = s.player;
     for (u32 track = 0; track < opxy::control::all_tracks; ++track) {
         const void* state;
         const opxy::i32* words;
