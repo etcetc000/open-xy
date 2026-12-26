@@ -2,6 +2,11 @@
 
 ## 2.0 beta
 
+- Seal a site's encrypted bundle from machine files for a site whose OS loads machines from files
+  (`python -m tooling.site_bundle seal --packages <folder>`, [bundles of machine files](docs/catalog.md#bundles-of-machine-files)).
+  Unlocked, its machines are the site's own packages, never downloaded; a later release opens the same bundle while
+  its loader takes the files. Generated content leaves data symbols, artwork and presets out of the files.
+
 - Say `not installed` on the page of a machine whose file was removed, where a project still uses it. It said `turned off`.
 
 - Keep projects made with an earlier Open-XY working when their machines now load from files. The first start gave

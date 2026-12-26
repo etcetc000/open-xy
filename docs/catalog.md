@@ -283,6 +283,78 @@ python -m tooling.site_bundle seal ... --unlock <first-build> --unlock <second-b
 With the earlier bundle's salt, a browser that kept the unlock of a bundle
 sealed to one of those files opens this one without the file.
 
+### Bundles of machine files
+
+A site whose OS loads machines from files (a [loader base](builder.md),
+`sdk.py kit --loader-base --packages <folder>`) takes a bundle of those files
+instead. Package the bundle's machines as the site's (`index.json` and one
+`<id>.xymod` each, `tooling/native/loaded.py` `package_machines`) into a folder
+of their own, and seal that folder in place of a combined kit:
+
+```sh
+python -m tooling.site_bundle seal --site <site>/kit.json --packages <folder> --unlock <unlock-file> --label "your license file" --name extra-machines --out <folder>
+```
+
+The payload holds each machine's package index entry, without its `content`
+list and `crc32` (the file gives them) or `source`, and its file. Once unlocked, the files
+are the site's own packages: the builder lists them, selects, sizes and
+numbers them, writes them into the ZIP and sends them over USB as it does the
+files the site publishes, taking their bytes from the unlocked bundle instead
+of fetching `packages/`. **Forget unlock** takes them away again. A bundle
+holds machines only, not extensions.
+
+Nothing of a bundle of files is linked into the site's OS, so it does not
+depend on the site kit's objects. Its listing requires a site kit whose loader
+is for the same device and package format, of the same interface major and a
+minor at least the highest its files were built for, offering every capability
+a file `needs`; the numbers the site reserves for its machines, unchanged; and
+none of its IDs a site machine, extension, package or fixed number. Any later
+release that still meets this opens the same bundle: list it again. `check`
+says whether one does. `--site` names the release the printed entry is for,
+and `seal` refuses a site that does not take the bundle.
+
+Its machines can have [generated content](#generated-content) too, with the
+same spec, `--generated` and `--folder`, but `data` and `fields` only, and
+`fields` of `artwork` and `presets`. Give `package_machines` `places=True`: it
+then writes each machine's `<id>.places.json` beside its file (its parts' data
+symbols, where its artwork's fragment sits in its display file and its own
+presets' names), which `seal` reads from the folder. `seal` refuses a data
+rule that matches no symbol in the record (a table in code or on-chip memory,
+or one without a size, is not in it), a record whose presets are not those in
+the file, a machine with aux presets, a field with nothing in the file, and
+a file that leaves out fewer than 16 bytes in all, which its SHA-256 would give
+away. The record names
+content, so it stays with you; the files are the same with or without it. What
+`seal` leaves out of a file, as zeros:
+
+- each named data symbol's bytes, in any part, unless a fix-up writes into it;
+- for `artwork`, the fragment of the machine's display file that is its
+  artwork (the generated `artwork` value's UTF-8 bytes);
+- for `presets`, each of its own presets' file, its name in that file's path
+  and in the manifest's `content` list, and, with its own `default`, the
+  manifest's `default_params`. The generated `presets` value is an object of
+  presets by name, each as the file holds it; the file's bytes are Python's
+  `json.dumps(preset, indent=2)` and a newline, so `seal` refuses a preset
+  holding a fraction or an integer key, which a browser writes otherwise;
+- the same bytes anywhere else in the file (parts of at least 8 bytes, not all
+  zeros);
+- the CRC-32 in `SUMS` of each section holding any of these, and the head's.
+
+The payload records each place (machine, file offset and size, and what the
+generator makes there) and no digest of a part: at unlock the builder runs the
+generator, puts every place back (each must still hold zeros), computes the
+CRC-32s, and then requires the whole file's SHA-256 to be its index entry's;
+one wrong file unlocks nothing. The made files, not the folder's, are kept in
+this browser's IndexedDB by that SHA-256, as made parts are below. Sizes stay
+as they are: each place's size is in the record anyway.
+
+To see what of the generated content a sealed bundle still holds, run
+`python -m tooling.site_bundle leftovers --bundle <bundle> --unlock <unlock-file> --packages <folder>`
+where you sealed it. It lists every run of 8 or more bytes of each left-out
+part found in the sealed files or the rest of the payload, also as the
+presets' integers in int16, int32 and float32, longest first. Short runs of
+JSON keys and SVG attribute names are expected.
+
 ### Generated content
 
 A bundle can leave parts of its machines out of its payload and have the builder
@@ -474,18 +546,21 @@ its own machines.
 
 ### Format
 
-A bundle is one JSON document, identified as `opxy-site-bundle/3`. A builder
-also opens the second format (no wrapped keys: the payload sealed under the
-unlock file's key itself) and refuses earlier ones:
+A bundle is one JSON document, identified as `opxy-site-bundle/3`, or
+`opxy-site-bundle/4` for a [bundle of machine files](#bundles-of-machine-files).
+A builder also opens the second format (no wrapped keys: the payload sealed
+under the unlock file's key itself) and refuses earlier ones:
 
 | Key | Meaning |
 |---|---|
 | `requires` | What its payload relies on in the site kit (`tooling.site_bundle.requirements`): `kit` (the kit format), `profile` (the SHA-256 of the kit's `profileSource`), `fixed`, `objects` (SDK object name to SHA-256), `alternatives` (`units/<capability>/<value>/<object>` or `switch/<capability>/<object>` to SHA-256), `definitions` (stock address name to value), `serviceFallbacks` (service to entry point to fallback) and `reserved` (reserved machine name to numbers); `absent` (`ids`, `prefixes`, `objects`, `services`, `traits`, `names`, `fallbacks` and, with plans, `l2`: what the site must not hold) and `runtime` (each runtime member it carries: `sha256` and the `names` it defines). A site kit lacking any required part, holding one changed, or holding what is absent leaves the bundle out. Numbers are integers, written without fraction or exponent |
+| `requires` (format 4) | `device`, `format` (the package format), `interface` (the highest its files were built for), `needs` (every capability its files need), `reserved` and `ids` (its machines, none of which the site may hold) |
 | `title` | The bundle's name, up to 80 characters |
 | `machines` | Its machines' `id`, `name`, `kind`, `description` and builder `title` where one has it, which the builder lists before unlocking. At most 64 |
 | `unlock` | `kind` `"file-sha256"`, the `label` of the file that unlocks it (up to 160 characters), the key `salt` (base64) and, optionally, `help`: 1 to 8 steps of up to 300 printable characters each on how to get that file, shown as text with `https://` URLs as links, `folder`: for a bundle with [generated content](#generated-content), the unlock file's path in the folder the builder asks for, and, beside it, `version`: the path there of a file naming the unlock file's version. `wraps`: the content key wrapped for each accepted unlock file, 1 to 16 distinct base64 strings of 60 bytes (a 12-byte IV, the 32-byte key sealed with AES-256-GCM, the 16-byte tag), in sorted order. Bundles without `help`, `folder` or `version` load as before |
 | `cipher` | `"AES-256-GCM"` |
 | `iv` | The 12-byte AES-GCM IV (base64) |
+| `payload` (format 4) | Encrypted as below: `packages`, each machine's index entry without `content` and its file's bytes (base64), and, with generated content, `generated`: the generator's source, the folder `files` with their SHA-256 and the left-out `places` |
 | `payload` | What the combined kit adds, encrypted, followed by the 16-byte tag (base64): the machines' kit entries, their objects and larger-memory layout units, their grayscale designs' own units, their on-chip loader plans and table verdicts, their notices, the SDK's additions for them (service units and runtime members at their place in the link order, counted from the first SDK object, stock addresses, fallbacks) and, with generated content, `generated`: the generator's source, the folder `files` it reads with their SHA-256, and the left-out `data` symbols, `previews` places and `fields` with theirs |
 
 The payload is sealed under a random 32-byte content key, drawn anew at each

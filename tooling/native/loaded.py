@@ -7,7 +7,7 @@ from pathlib import Path
 from .. import (benchmark, contract, extensions, l2_escape, l2_hot, l2_loader, machine_modules, rom_float, runtime,
                 screen, stock_content, track_stage)
 from ..adapters import aux_preset_files, preset_files, track_control
-from ..formats import elf32, require
+from ..formats import elf32, require, sha
 from ..loadable import container, eligible, packing, part_link, verifier, xymod
 from ..machines import sample_path
 from ..pipeline import ROOT, config, fresh_output, read, save_json, tool_paths
@@ -316,12 +316,32 @@ def package_refusal(m):
     return reason
 
 
+def seal_places(directory, m, data):
+    """What sealing the package `data` of machine `m` into a site bundle with generated content needs
+    (tooling/site_bundle.py leave_out_packages), from its link in `directory`: each part's data symbols
+    (part_link.data_places), where its artwork's fragment sits in its display file and its own presets' names. It
+    names content, so it stays with the sealer and is never published."""
+    address, sections = part_link.SYNTHETIC_LINK_ADDRESS, container.section_bytes(data)
+    symbols = {tag: part_link.data_places(Path(directory) / f'{m.id}.{part}.{address:x}.elf', address,
+                                          xymod.PART.unpack_from(sections[tag.encode()])[0])
+               for tag, part in (('MACH', 'loadable'), ('AUDP', 'loadable'), ('GUIP', 'gui')) if tag.encode() in sections}
+    out = dict(id=m.id, sha256=sha(data), symbols=symbols)
+    if m.display != 'stock':  # machine_content's display file: the fragment before the template's end
+        canvas = m.definition['resources'].get('display', {}).get('fullCanvas')
+        out['artwork'] = dict(path=f'display/{m.native_name}.svg', size=len(page_artwork(m)),
+                              offset=(screen.CANVAS if canvas else screen.template()).index(b'</svg>'))
+    if m.presets and preset_files(m):
+        out['presets'] = sorted(m.presets)
+    return out
+
+
 def package_machines(out, toolchain, compiler, machines, *, catalog_entries=None, overwrite=False, profile=None,
-                     refused=None):
+                     refused=None, places=False):
     """Build standalone format-4 `.xymod` packages for `machines` (any number,
     without `--stock-os`, a base `module.elf`, or the loader's slot limit) into `out`, verify
     each on the current runtime interface, and write `out/index.json`. One whose parts need a routine the export
-    table doesn't have stops it, or, with `refused` (a dict), is left out and its reason noted there by ID."""
+    table doesn't have stops it, or, with `refused` (a dict), is left out and its reason noted there by ID. With
+    `places`, each machine's seal_places is written beside its file as `<id>.places.json`, its file unchanged."""
     from . import execute
     machines = [dataclasses.replace(m, loadable=1) for m in machines]
     require(machines, 'At least one machine is required to package')
@@ -372,6 +392,8 @@ def package_machines(out, toolchain, compiler, machines, *, catalog_entries=None
             data = packing.with_content(data, machine_content(m, profile))
             verified = verifier.verify_package(data, m.id, exports=exports, address=part_link.SYNTHETIC_LINK_ADDRESS)
             (output / (m.id + xymod.EXTENSION)).write_bytes(data)
+            if places and m.kind != 'extension':
+                save_json(output / f'{m.id}.places.json', seal_places(work, m, data))
             with lock:
                 results[m.id] = package_record(m, data, verified, entry)
 
