@@ -4,6 +4,7 @@ import dataclasses
 import json
 import os
 from pathlib import Path
+from random import Random
 import re
 import shutil
 import struct
@@ -514,6 +515,64 @@ class Contract(unittest.TestCase):
         self.assertEqual(C.salvage(clash), {'a': C.Numbers(100, 100)})  # what can be read stays registered, silent
         self.assertEqual(C.salvage(state[:-9]), {'karplus': C.Numbers(191, 251)})
         self.assertEqual(C.salvage(b'nonsense'), {})
+
+    # A file of this version with what a later one may add: fields, forms of an entry, and names.
+    LATER = b'''{ "later" : {"a": [1, 2.50]}, "schema":"open-xy.state","schema_version":1,
+ "skipped":{"zeta":{"sha256":"77","reason":"crashed"}, "off":{"crc32":"00000001","reason":"crashed", "at":3},"fxb":"too-big"},
+ "numbers":{"zed": {"kit":100, "page" :101,"more":[{"b":120}]},"mine":{"engine":90,"page":91, "seen" : "\\u00e9\xc3\xa9 7","second":92},
+  "Its Name":5,"a":{"engine":93,"effect":8,"page":94},"off":{"effect":1,"page":95}},"next":null}'''
+
+    def test_what_a_later_version_adds_is_kept(self):
+        from tooling import contract as C
+        numbers, skipped, how = C.state(self.LATER)
+        self.assertEqual((numbers, skipped, how), ({'mine': C.Numbers(90, 91), 'off': C.Numbers(1, 95, 'effect')}, {'off': (1, 'crashed')}, C.OK))
+        kept = C.kept(self.LATER)
+        # Every number there may be a mod's; the 7 in a text, 2.50 and the 1 outside "numbers" are none.
+        self.assertEqual(kept, C.Kept(frozenset({'zed', 'a'}), frozenset({100, 101, 120, 92, 5, 93, 8, 94})))
+        pools = dict(self.POOLS[0], engine=[90, 92, 93, 100, 102], effect=[1, 8, 34], page=[91, 94, 101, 103, 104, 105])
+        given = C.assign(['a', 'fxa', 'fxb', 'new', 'zed'], numbers, pools, self.POOLS[1], {'fxa': 'effect', 'fxb': 'effect'}, kept=kept)
+        self.assertEqual({id: n.number for id, n in given.items()}, {'fxa': 34, 'new': 102})  # fxb: no effect number is left
+        # A fixed machine gets its own all the same: no other is ever given that.
+        own = C.assign(['new'], numbers, pools, self.POOLS[1], fixed={'new': C.Numbers(100, 101)}, kept=kept)
+        self.assertEqual(own, {'new': C.Numbers(100, 101)})
+        written = C.write_state({**numbers, 'new': (102, 103)}, {**skipped, 'zeta': (9, 'crashed')}, self.LATER)
+        self.assertEqual(written.decode(), '''{"schema": "open-xy.state", "schema_version": 1,
+"numbers": {
+  "mine": {"engine": 90, "page": 91, "seen" : "\\u00e9é 7", "second":92},
+  "new": {"engine": 102, "page": 103},
+  "off": {"effect": 1, "page": 95},
+  "zed": {"kit":100, "page" :101,"more":[{"b":120}]},
+  "Its Name":5,
+  "a":{"engine":93,"effect":8,"page":94}
+},
+"skipped": {
+  "off": {"crc32": "00000001", "reason": "crashed", "at":3},
+  "zeta": {"crc32": "00000009", "reason": "crashed", "sha256":"77"},
+  "fxb":"too-big"
+},
+"later" : {"a": [1, 2.50]},
+"next":null}
+''')
+        self.assertEqual(C.write_state(*C.state(written)[:2], written), written)
+        # A seed keeps it too, and gives none of its numbers.
+        seeded = C.seed(self.LATER, {'a': (110, 110), 'b': (100, 111), 'c': (93, 112), 'd': (113, 113)})
+        self.assertEqual(set(C.state(seeded)[0]), {'mine', 'off', 'd'})
+        self.assertEqual(C.kept(seeded), kept)
+
+    def test_what_a_later_version_adds_is_not_mistaken_for_damage(self):
+        from tooling import contract as C
+        for old, new in ((b'"page" :101', b'"page" :256'), (b'"kit":100', b'"engine":"100"'), (b'"engine":93', b'"engine":0'),
+                         (b'"page":95', b'"page":91'), (b'"effect":1,', b'"effect":90,'), (b'"00000001"', b'"0000001"'),
+                         (b'"sha256":"77"', b'"crc32":77'), (b'"kit":100,', b'"kit":100,"kit":100,'), (b'"next":null}', b'"next":null'),
+                         (b'"numbers":', b'"numbers":[],"other":')):
+            with self.subTest(new=new):
+                damaged = self.LATER.replace(old, new)
+                self.assertNotEqual(damaged, self.LATER)
+                self.assertEqual(C.state(damaged), ({}, {}, C.INVALID))
+                self.assertIsNone(C.seed(damaged, {'d': (113, 113)}))
+        # A later schema_version may change what a field can have: what can be read counts, and the file isn't damaged.
+        newer = self.LATER.replace(b'"schema_version":1', b'"schema_version":2').replace(b'"page":95', b'"page":1000')
+        self.assertEqual(C.state(newer), ({'mine': C.Numbers(90, 91)}, {'off': (1, 'crashed')}, C.TOO_NEW))
 
     def test_numbers_are_held_for_good(self):
         from tooling import contract as C
@@ -1279,11 +1338,11 @@ static const Kind* package(const char* id, void*) {
 int main(int argc, char** argv) {
     if (argc != 4) return 1;
     static Start s;
-    static unsigned char text[kJsonBytes + 1];
+    static unsigned char text[kJsonBytes + 1], saved[kJsonBytes + 1];
     static Token tokens[kTokens];
     readSettings(s, text, read_all(argv[1], text, sizeof text), tokens);
     readNextStart(s, text, ~0u, tokens);
-    readState(s, text, read_all(argv[2], text, sizeof text), tokens);
+    readState(s, saved, read_all(argv[2], saved, sizeof saved), tokens);
 @NUMBERS@
     assign(s, {pools, fixed, sizeof fixed / sizeof *fixed}, package, nullptr);
     Planned slots[32];
@@ -1292,7 +1351,7 @@ int main(int argc, char** argv) {
     for (u32 k = 0; k < count; ++k)
         std::printf("%s %u %u %u\n", slots[k].id, slots[k].number, slots[k].page, slots[k].outcome);
     if ((s.state == Ok || s.state == Missing) && s.given) {
-        const u32 n = writeState(s, reinterpret_cast<char*>(text), sizeof text);
+        const u32 n = writeState(s, reinterpret_cast<char*>(text), sizeof text, saved, tokens);
         FILE* out = std::fopen(argv[3], "wb");
         if (!out || std::fwrite(text, 1, n, out) != n) return 2;
         std::fclose(out);
@@ -1398,11 +1457,11 @@ int main(int argc, char** argv) {
     if (argc == 2 && !std::strcmp(argv[1], "chunks")) return chunks();
     if (argc != 4) return 1;
     static Start start;
-    static unsigned char text[kJsonBytes + 1];
+    static unsigned char text[kJsonBytes + 1], saved[kJsonBytes + 1];
     static Token tokens[kTokens];
     readSettings(start, text, read(argv[1], text, sizeof text), tokens);
     readNextStart(start, text, read(argv[2], text, sizeof text), tokens);
-    readState(start, text, read(argv[3], text, sizeof text), tokens);
+    readState(start, saved, read(argv[3], saved, sizeof saved), tokens);
     std::printf("%s %s %d %s\n", kHows[start.settings], kHows[start.nextStart], start.noModules, kHows[start.state]);
     for (u32 i = 0; i < start.enabledCount; ++i) std::printf("enabled %s\n", start.enabled[i]);
 
@@ -1434,7 +1493,7 @@ int main(int argc, char** argv) {
         std::printf("slot %s %u %u %u %s\n", slot.id, slot.number, slot.page, slot.outcome, slot.kind ? slot.kind->name : "none");
     }
     if (start.state == Ok || (start.state == Missing && start.given)) {
-        const u32 n = writeState(start, reinterpret_cast<char*>(text), sizeof text);
+        const u32 n = writeState(start, reinterpret_cast<char*>(text), sizeof text, saved, tokens);
         std::fwrite(text, 1, n, stdout);
     }
 }
@@ -1565,10 +1624,27 @@ class RuntimeContractTests(unittest.TestCase):
             'extensions this start without modules': (extensions, no_modules, None),
             'an extension installed under a held id': (extensions, None, C.write_state(
                 {'xta': (90, 90), 'xtz': (91, 91)}, {})),
+            'what a later version adds': (enabled, None, Contract.LATER),
+            'what a later version adds, by kind': (kinds, None, Contract.LATER),
+            'a number given back that an addition may hold': (kinds, None, Contract.LATER.replace(b'"mine"', b'"fxa"').replace(b'"second":92', b'"second":90')),
+            'a fixed number that an addition may hold': (fixed, None, Contract.LATER.replace(b'"second":92', b'"second":34')),
+            'a later version with another range': (enabled, None, Contract.LATER.replace(
+                b'"schema_version":1', b'"schema_version":2').replace(b'"page":95', b'"page":1000')),
+            'more entries of another form than mods': (enabled, None, document('state', numbers={f'k{i}': i for i in range(257)})),
+            'an addition that fills the file': (enabled, None, Contract.LATER.replace(b'null', b'"' + b'x' * 32150 + b'"')),
         }
         # What the harness's base has of these; enbase it has itself.
         numbers_of_base = dict(fixed={'enfix': C.Numbers(34, 83), 'fxfix': C.Numbers(1, None, 'effect'),
                                       'enbase': C.Numbers(35, 82)}, reserved={'engine': {100}, 'page': {101}})
+        # The same with a byte lost, doubled or changed, or a piece moved: Python and the firmware agree on each.
+        random, whole = Random(1), Contract.LATER
+        for i in range(200):
+            at, end = sorted(random.sample(range(len(whole)), 2))
+            to = random.randrange(len(whole))
+            cases[f'mutated {i}'] = (enabled, None, (
+                whole[:at] + whole[at + 1:], whole[:at] + whole[at:at + 1] + whole[at:],
+                whole[:at] + random.choice(b'{}[]",:0129eaz\\ -.').to_bytes(1, 'big') + whole[at + 1:],
+                whole[:to] + whole[at:min(end, at + 30)] + whole[to:])[i % 4])
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             program = self.build_contract(root)
@@ -1594,7 +1670,7 @@ class RuntimeContractTests(unittest.TestCase):
                         numbers = {id: n for id, n in C.salvage(state).items()
                                    if n.number not in taken[n.pool] and n.page not in taken[C.PAGE] and
                                    not n.slots() & others(id) and kinds.get(id) != 'extension'}
-                    assigned = C.assign(ids, numbers, *Contract.POOLS, kinds, **numbers_of_base) if C.can_assign(state_how) else {}
+                    assigned = C.assign(ids, numbers, *Contract.POOLS, kinds, kept=C.kept(state), **numbers_of_base) if C.can_assign(state_how) else {}
                     moved = [id for id in sorted(assigned) if id in numbers and assigned[id] is not None]
                     numbers.update(assigned)
                     numbers = {id: held for id, held in numbers.items() if held is not None}
@@ -1608,7 +1684,8 @@ class RuntimeContractTests(unittest.TestCase):
                               for id, number, page, outcome in slots]
                     expected = '\n'.join(lines) + '\n'
                     if state_how == C.OK or (state_how == C.MISSING and assigned):
-                        expected += C.write_state(numbers, skipped).decode('utf-8')
+                        after = C.write_state(numbers, skipped, state)
+                        expected += after.decode('utf-8') if C.state(after)[2] == C.OK else ''  # too long: not written
                     self.assertEqual(out, expected)
 
     def test_fresh_device_missing_state_assigns_numbers_with_base_bitmasks(self):
@@ -2538,6 +2615,9 @@ class RuntimeStartTests(unittest.TestCase):
             'saved 5: restored=1 held=1 missing=0 invalid=0',  # state.json cut short
             'saved 6: restored=0 held=0 missing=0 invalid=1',
             'saved 7: restored=0 held=1 missing=0 invalid=0',  # a newer Open-XY's copy is read, not written
+            'kept: {"schema": "open-xy.state", "schema_version": 1, "numbers": {   "b":{"kit":9} }, "skipped": {   '
+            '"b": {"crc32": "00000101", "reason": "crashed", "sha256":"77"},   "a":{"sha256":"78"} }, "later":[1]} ',
+            'no room: 0',
             'row: 0 row=1 1 row=0 0 row=1 11',
             'row: 0 row=1 1 row=1 0 row=2 00',  # 3 s clear the marker, not the row
             'row: 0 row=1 1 row=1 0 row=2 00',

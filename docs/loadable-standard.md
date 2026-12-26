@@ -89,8 +89,29 @@ log names the module and the status counts it (`numbers_moved`), as projects tha
 old number no longer find it. A damaged state file hands out no numbers and is moved aside as
 `state.damaged.json`, which continues to hold off new number assignment until a
 manager repairs or removes it. Until then the modules whose numbers can still be read from it
-stay registered with them and silent, the enabled ones with reason 26. A newer state file can contribute readable holds,
+stay registered with them and silent, the enabled ones with reason 26. A file with a newer `schema_version` can contribute readable holds,
 and the loader leaves it as-is. The start plans up to 144 slots, with enabled IDs first.
+
+A later version may add to this file without raising `schema_version`. A loader that doesn't know an addition works
+with the rest and keeps the addition as it stands when it rewrites the file:
+
+| A later version may add | What an older loader does with it |
+| --- | --- |
+| A field of the file, or of an entry it otherwise knows | Uses the entry as before. The field goes when its entry does. |
+| An entry of another form in `numbers`: without one of `engine`, `effect` and `player` or with several, without a `page`, or under a name that is no module ID | Gives that module no number, so it stays off with reason 26 and a project opens its track without it. Prefer a new field. |
+| An entry of another form in `skipped`: without `crc32` or `reason`, or under a name that is no module ID | Loads the module. If it crashes, `crc32` and `reason` are added to the entry. |
+
+It must keep to this:
+
+- The fields above keep their meaning and range: `engine`, `effect`, `player` and `page` are whole numbers from 1 to
+  255, `crc32` is eight lowercase hexadecimal digits, `reason` is 1 to 23 of `a-z`, `0-9` and `-`. Anything else there is
+  damage.
+- A whole number from 1 to 255 in an addition to `numbers`, at any depth, counts as held in every pool, so an older loader gives
+  it to no other module. Write one that isn't a held number as text, or outside `numbers`.
+- The file stays within 32 KiB, 2,048 JSON values, 256 modules in `numbers` and 32 skips. A rewrite past the first two isn't
+  written.
+
+Anything else needs a higher `schema_version`, and then an older loader gives out no numbers. A manager follows the same rules.
 
 A skip applies only to the package with the recorded CRC. A replacement
 package can load at the next start. The loader uses a temporary `.part` file

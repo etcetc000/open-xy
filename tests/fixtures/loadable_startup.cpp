@@ -199,6 +199,25 @@ int main() {
                     o.state == contract::Missing, o.state == contract::Invalid);
     }
 
+    // A crash adds its skip to an entry of a form this version doesn't know, and the file keeps the rest.
+    {
+        files.clear();
+        files[kState] = "{\"schema\":\"open-xy.state\",\"schema_version\":1,\"later\":[1],\"skipped\":"
+                        "{\"b\":{\"sha256\":\"77\"},\"a\":{\"sha256\":\"78\"}},\"numbers\":{\"b\":{\"kit\":9}}}";
+        static contract::Start o;
+        static unsigned char saved[contract::kJsonBytes + 4];
+        static char text[contract::kJsonBytes];
+        static contract::Token tokens[contract::kTokens];
+        readSaved(o, saved, tokens);
+        addSkip(o, "b\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", 0x101);
+        const u32 bytes = contract::writeState(o, text, sizeof text, saved, tokens);
+        for (u32 i = 0; i < bytes; ++i) {
+            text[i] = text[i] == '\n' ? ' ' : text[i];
+        }
+        std::printf("kept: %.*s\n", static_cast<int>(bytes), text);
+        std::printf("no room: %u\n", contract::writeState(o, text, bytes - 1, saved, tokens));
+    }
+
     // Two crashes no mod is blamed for, with a start of 30 s between them, one of 3 s, and one that isn't finished.
     for (const u32 between : {2u, 1u, 0u}) {
         files.clear();
