@@ -277,7 +277,8 @@ an explicit click and USB permission, and releases the connection afterwards.
 ### XY Forever client
 
 `builder/xy-forever.mjs` (MIT, `builder/xy-forever.LICENSE`) is the client of
-[XY Forever](https://github.com/trappar/xy-forever), unchanged: `dist/xy-forever.mjs` of its npm package. The site's
+[XY Forever](https://github.com/trappar/xy-forever), unchanged: `dist/xy-forever.mjs` of its npm package. For now it is
+built from commit `e547b179`, which is not on npm yet, and its first line says so. The site's
 pages talk to an OP–XY in XY Forever's menu through it, over Web Serial, which `Permissions-Policy` allows for the site
 itself only. The single-file builder leaves it out.
 
@@ -290,6 +291,9 @@ Forever. To update the client, take the file from an exact npm version, then put
 npm pack xy-forever@X.Y.Z && tar xzf xy-forever-X.Y.Z.tgz
 cp package/dist/xy-forever.mjs builder/xy-forever.mjs
 ```
+
+From a commit, `pnpm install && pnpm --filter xy-forever run build` in its repository writes the same file to
+`clients/ts/dist`; add a first line that names the commit.
 
 ## Capacity and machine numbers
 
