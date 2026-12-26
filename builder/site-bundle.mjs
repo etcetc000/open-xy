@@ -485,9 +485,9 @@ async function fillPreview(machine, text, places, partOf) {
     let value;
     if (e.checksum === 'wasm') value = await hex(wasm);
     else {
-      const artwork = partOf({field: 'artwork'}, false);
+      const artwork = partOf({field: e.checksum}, false);
       if (!(artwork instanceof Uint8Array)) return null;
-      value = await artworkDigest(artwork, e.cut);
+      value = await artworkDigest(artwork, e.checksum === 'artwork' ? e.cut : undefined);
     }
     if (!put(out, e, utf8.encode(value))) return null;
   }
@@ -744,12 +744,13 @@ function validPlaces(g, packages) {
     const ok = sizes.has(where) && count(e.offset) && count(e.size) && e.size > 0 &&
       e.offset + e.size <= sizes.get(where) && e.offset >= (end.get(where) ?? 0) && (
       keysAre(place, 'machine,offset,size,symbol') && typeof e.symbol === 'string' ||
-      keysAre(place, 'field,machine,offset,size') && e.field === 'artwork' ||
+      keysAre(place, 'field,machine,offset,size') && (e.field === 'artwork' || file === 'preview' && e.field === 'grayscaleArtwork') ||
       keysAre(place, 'field,machine,offset,part,preset,size') && e.field === 'presets' && ['file', 'name'].includes(e.part) && count(e.preset) ||
       keysAre(place, 'field,machine,offset,part,size') && e.field === 'presets' && e.part === 'params' ||
       file === undefined && keysAre(place, 'checksum,machine,offset,size') && e.size === 4 &&
         (e.checksum === 'file' ? e.offset === 12 : /^[A-Z0-9]{4}$/.test(e.checksum)) ||
-      file === 'preview' && e.size === 64 && (keysAre(place, 'checksum,machine,offset,size') && ['wasm', 'artwork'].includes(e.checksum) ||
+      file === 'preview' && e.size === 64 && (keysAre(place, 'checksum,machine,offset,size') &&
+        ['wasm', 'artwork', 'grayscaleArtwork'].includes(e.checksum) ||
         keysAre(place, 'checksum,cut,machine,offset,size') && e.checksum === 'artwork' && Array.isArray(e.cut) &&
         e.cut.length === 2 && e.cut.every(count)));
     if (ok) end.set(where, e.offset + e.size);
@@ -769,7 +770,7 @@ function pythonJson(value) {
 // (tooling.site_bundle.field_bytes, the same derivation): the artwork's fragment; a preset's file, its name (presets
 // in their files' order, by path), or the default preset's parameters as the manifest lists them.
 export function fieldBytes(machine, value, place) {
-  if (place.field === 'artwork') {
+  if (place.field === 'artwork' || place.field === 'grayscaleArtwork') {
     check(typeof value === 'string', 'Generated artwork is text');
     return utf8.encode(value);
   }

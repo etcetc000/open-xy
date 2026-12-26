@@ -277,6 +277,8 @@ test('a bundle of files with generated content is made from a folder, built with
   await again.tick(() => !store.map.size);
   assert.equal(store.map.size, 0);
   assert.deepEqual(again.locked(), ['wisp']);
+  // Nothing asked the site for anything of the machine: not its file, not a preview, before or after Forget unlock.
+  for (const page of [p, again]) assert.ok(!page.fetched.some(url => url.includes('wisp')), page.fetched.join());
 });
 
 // A machine's preview file as tooling/package_preview.py writes it, with artwork and no module.
@@ -296,7 +298,11 @@ test("a bundle machine's preview comes from the bundle, never the site, and one 
   try { await p.$('preview-selected').onclick(); } catch {}  // the dialog itself needs a real page
   await p.tick(() => p.previewed.length);
   assert.deepEqual(p.previewed, [['wisp', true, art]]);
-  assert.ok(!p.fetched.some(url => url.includes('preview')));
+  // Forgotten, the machine leaves, and nothing of it is asked of the site, even by a preview still on its way.
+  await p.forget();
+  await p.tick(() => p.locked().length === 1);
+  try { await p.$('preview-selected').onclick(); } catch {}
+  assert.ok(!p.fetched.some(url => url.includes('wisp')), p.fetched.join());
 
   // A format-4 bundle whose entry lists a preview it does not hold: the listing is dropped, and nothing is asked for.
   const q = await page(t, {siteFiles: {'packages/additive.xymod': site}, bundle: await seal([wisp], {listed: {wisp: previewFile('wisp', art)}})});
