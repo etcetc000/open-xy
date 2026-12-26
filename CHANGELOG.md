@@ -7,6 +7,10 @@
   Unlocked, its machines are the site's own packages, never downloaded; a later release opens the same bundle while
   its loader takes the files. Generated content leaves data symbols, artwork and presets out of the files.
 
+- Show Open-XY's own machines as Core again, selected at first, where the site installs them from files. The list of
+  files didn't say which they were, so all counted as community machines; it also left out their tags, CPU figures
+  and release dates.
+
 - Say `not installed` on the page of a machine whose file was removed, where a project still uses it. It said `turned off`.
 
 - Keep projects made with an earlier Open-XY working when their machines now load from files. The first start gave

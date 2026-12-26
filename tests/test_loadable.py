@@ -2374,6 +2374,9 @@ class StandalonePackaging(unittest.TestCase):
             'tag': 'v1.0.0',
             'commit': 'a' * 40,
             'path': '.',
+            'updated': '2026-03-04',
+            'cpu': {'peak_percent': 9.5},
+            'keywords': ['bass'],
         }
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -2388,6 +2391,14 @@ class StandalonePackaging(unittest.TestCase):
                              (m.id, 4, '1.0', 'v1.0.0'))
             self.assertEqual(idx1['interface'], f'{xymod.ABI_MAJOR}.{xymod.ABI_MINOR}')
             self.assertEqual(pkg['source'], {k: entry[k] for k in ('repository', 'tag', 'commit', 'path', 'maintainer')})
+            # What the builder shows and sorts by, as a linked machine's kit entry has it.
+            self.assertEqual({k: pkg[k] for k in ('origin', 'updated', 'cpu', 'keywords')},
+                             {'origin': 'catalog', **{k: entry[k] for k in ('updated', 'cpu', 'keywords')}})
+            from tooling.native.loaded import package_record
+            verified = {k: pkg[k] for k in ('bytes', 'sha256', 'crc32', 'format', 'interface', 'has_gui_part', 'has_l2')}
+            own = package_record(m, (out1 / f'{m.id}.xymod').read_bytes(), verified, {**entry, 'id': 'karplus'})
+            self.assertEqual(own['origin'], 'official')   # catalog.OFFICIAL
+            self.assertNotIn('origin', package_record(m, (out1 / f'{m.id}.xymod').read_bytes(), verified, None))
             self.assertTrue(pkg['has_gui_part'])
             self.assertIn(f'display/{m.native_name}.svg', [c['path'] for c in pkg['content']])
             self.assertIn(f'presets/{m.id}/default.json', [c['path'] for c in pkg['content']])
