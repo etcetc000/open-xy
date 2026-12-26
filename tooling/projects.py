@@ -67,6 +67,11 @@ NUMBERS, EFFECT_NUMBERS = ENGINE_COUNT, EFFECT_COUNT
 FALLBACK = {'engine': 18, 'effect': 0}
 
 
+
+def version_is(value, number):
+    """Whether an object's version is that integer: a boolean is not one, as the firmware reader's natural() says."""
+    return type(value.get('version')) is int and value['version'] == number
+
 def companion_path(project):
     project = Path(project)
     require(project.suffix == '.xy', f'{project} is not a .xy project')
@@ -110,11 +115,11 @@ def part_status(document, project):
         part = json.loads(raw)
     except ValueError:
         return 'stale'
-    if not isinstance(part, dict) or part.get('format') != FORMAT or part.get('version') != VERSION:
+    if not isinstance(part, dict) or part.get('format') != FORMAT or not version_is(part, VERSION):
         return 'stale'
     sections = part.get('sections')
     players = sections.get(PLAYERS) if isinstance(sections, dict) else None
-    if part.get('project') != document.get('project') or not isinstance(players, dict) or players.get('version') != 1 \
+    if part.get('project') != document.get('project') or not isinstance(players, dict) or not version_is(players, 1) \
             or not isinstance(players.get('tracks'), dict):
         return 'stale'
     return 'ok'
@@ -241,7 +246,7 @@ def player_states(document, data, rooms=None, project=None):
     section = document['sections'].get(PLAYERS)
     if section is None and project is not None and part_status(document, project) == 'ok':
         section = json.loads(part_path(project).read_bytes())['sections'][PLAYERS]
-    if not describes(document, data) or not isinstance(section, dict) or section.get('version') != PLAYERS_VERSION:
+    if not describes(document, data) or not isinstance(section, dict) or not version_is(section, PLAYERS_VERSION):
         return {}
     tracks = section.get('tracks')
     result = {}
@@ -268,7 +273,7 @@ def saved_player_types(document, data, profile=None):
     or profile, or whose players are not each a valid ID with a non-negative integer, at most
     PLAYER_LIMIT, translates nothing (ProjectCompanion.cpp player_types_section)."""
     section = document['sections'].get(PLAYER_TYPES)
-    if not describes(document, data) or not isinstance(section, dict) or section.get('version') != PLAYER_TYPES_VERSION:
+    if not describes(document, data) or not isinstance(section, dict) or not version_is(section, PLAYER_TYPES_VERSION):
         return None
     players = section.get('players')
     if section.get('profile') != (profile or config()['id']) or not isinstance(players, dict) or len(players) > PLAYER_LIMIT:
@@ -285,7 +290,7 @@ def named_players(document, data, project=None):
     section = document['sections'].get(PLAYERS)
     if section is None and project is not None and part_status(document, project) == 'ok':
         section = json.loads(part_path(project).read_bytes())['sections'][PLAYERS]
-    if not describes(document, data) or not isinstance(section, dict) or section.get('version') != PLAYERS_VERSION:
+    if not describes(document, data) or not isinstance(section, dict) or not version_is(section, PLAYERS_VERSION):
         return {}
     tracks = section.get('tracks')
     if not isinstance(tracks, dict):

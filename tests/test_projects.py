@@ -48,6 +48,17 @@ class Companions(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'invalid numbers'):
             companion(PROJECT, dict(SAVED, sequencer={'player': 21}))
 
+    def test_a_boolean_version_is_no_version(self):
+        # The firmware reads `true` as no number (Parser::natural), so neither section applies there.
+        document = parse(companion(PROJECT, SAVED))
+        document['sections'][projects.PLAYERS] = {'version': True, 'tracks': {'0': {'player': 'sequencer', 'state': 'AQID'}}}
+        self.assertEqual(projects.player_states(document, PROJECT), {})
+        self.assertEqual(projects.named_players(document, PROJECT), {})
+        document['sections'][projects.PLAYER_TYPES] = {'version': True, 'profile': config()['id'], 'players': {'sequencer': 21}}
+        self.assertIsNone(projects.saved_player_types(document, PROJECT))
+        document['sections'][projects.PLAYER_TYPES]['version'] = 1
+        self.assertEqual(projects.saved_player_types(document, PROJECT), {'sequencer': 21})
+
     def test_writers_emit_one_canonical_form(self):
         raw = companion(PROJECT, SAVED)
         self.assertEqual(raw, companion(PROJECT, dict(reversed(SAVED.items()))))
