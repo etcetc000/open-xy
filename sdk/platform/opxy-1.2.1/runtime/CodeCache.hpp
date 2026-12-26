@@ -40,25 +40,39 @@ struct InterruptsMasked {
 // hold (seen on a device: a store through a null pointer in a blob loaded over another). As the
 // vendor's run-time library clears it after changing code (adi_code_cache_invalidate): interrupts
 // off, the predictor enabled while BP_CFG's clear bit is set, then disabled for the clear's 150
-// cycles, and SYSCFG restored. Costs about 200 cycles per load; a no-op for the predictions of a
+// cycles, and SYSCFG restored. Costs about 350 cycles per load; a no-op for the predictions of a
 // predictor stock left disabled.
+//
+// Where the sequence sits matters. On a device, one whose CSYNC after switching the predictor off was
+// the last instruction of its 32-byte cache line stopped the processor for good, at every start; the
+// same bytes elsewhere in a line ran, and so did that image without the sequence. So the code from
+// that switch to the restored SYSCFG is in one line, wherever the linker puts it. Why the processor
+// stops isn't known; the image that froze at every start runs with this placement.
+// Each unit that uses it has its own copy (the image's link refuses a shared one), out of line.
 /// @brief Forget every branch prediction.
-inline void clearBranchPredictor()
+__attribute__((noinline)) static inline void clearBranchPredictor()
 {
 #if defined(__bfin__)
-    const u32 kPredictorEnable = 0x100, kClearPredictions = 1, kClearCycles = 150;
-    volatile u32& config = *reinterpret_cast<volatile u32*>(0x1fc0a000); // BP_CFG
-    const InterruptsMasked masked;
+    volatile u32* const config = reinterpret_cast<volatile u32*>(0x1fc0a000); // BP_CFG
+    const u32 kClearCycles = 150;
+    u32 mask;
     u32 syscfg;
-    __asm__ __volatile__("CSYNC; %0 = SYSCFG;" : "=d"(syscfg) : : "memory");
-    __asm__ __volatile__("SYSCFG = %0; CSYNC;" : : "d"(syscfg | kPredictorEnable) : "memory");
-    config = config | kClearPredictions;
-    __asm__ __volatile__("SSYNC;" : : : "memory");
-    __asm__ __volatile__("SYSCFG = %0; CSYNC;" : : "d"(syscfg & ~kPredictorEnable) : "memory");
-    for (u32 i = 0; i < kClearCycles; ++i) {
-        __asm__ __volatile__("NOP;" : : : "memory");
-    }
-    __asm__ __volatile__("SYSCFG = %0; CSYNC;" : : "d"(syscfg) : "memory");
+    u32 value;
+    // SYSCFG bit 8 enables the predictor; BP_CFG bit 0 clears it. The padding is NOPs (zeros).
+    __asm__ __volatile__(".p2align 5;"
+                         "CLI %0; CSYNC;"
+                         "%1 = SYSCFG; %2 = %1; BITSET (%2, 8); SYSCFG = %2; CSYNC;"
+                         "%2 = [%3]; BITSET (%2, 0); [%3] = %2; SSYNC;"
+                         "%2 = %1; BITCLR (%2, 8);"
+                         ".p2align 5;"
+                         "SYSCFG = %2; CSYNC;"
+                         "LSETUP (1f, 2f) LC0 = %4;"
+                         "1: NOP; 2: NOP;"
+                         "SYSCFG = %1; CSYNC;"
+                         "STI %0;"
+                         : "=&d"(mask), "=&d"(syscfg), "=&d"(value)
+                         : "a"(config), "a"(kClearCycles)
+                         : "LC0", "LT0", "LB0", "memory");
 #endif
 }
 /// @brief Make the code just written to [first, end) what the processor fetches: write the data
