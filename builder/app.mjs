@@ -307,6 +307,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   });
   const connection = connect?.({
     kit: () => kit, selection: () => selected, numbers: () => numbers, hasOs: () => stock != null,
+    // Whether a choice was made in this browser, now or before.
+    remembered: () => selectionRemembered,
     // One OS file, or an Open-XY made from it: whether it was accepted.
     async loadOs(bytes) {
       const accepted = await acceptFirmware(new File([bytes], 'os.ldr'), () => connecting);

@@ -6,7 +6,7 @@
 import {interfaceRefusal, machineTitle, packageMachine, parseState, readContractJson, usableNumbers} from './core.mjs';
 import {siteChannel} from './browser.mjs';
 import * as Visuals from './visuals.mjs';
-import {addOs, deviceKey, installedFiles, refuse, startOpenXy, unfinished, unknownOpenXy, writeBuild} from './xy-install.mjs';
+import {addOs, deviceKey, installedFiles, olderLabel, readOlder, refuse, repaged, startOpenXy, unfinished, unknownOpenXy, writeBuild} from './xy-install.mjs';
 
 const XY_FOREVER = 'https://xy-forever.trappar.com';
 // XY Forever's Install page, which leads back here (its app/from.ts knows both sites).
@@ -16,12 +16,17 @@ const CONNECTED_KEY = 'open-xy-connected';
 export function hasConnected() { try { return localStorage.getItem(CONNECTED_KEY) === 'true'; } catch { return false; } }
 const MENU = 'Hold ▶ while switching it on to open the XY Forever menu. Then connect it by USB.';
 const AGAIN = 'To change it later, switch on while holding ▶ and open this page.';
+// Whether an older Open-XY stays, by its image's SHA-256, where the person said so in this browser.
+const KEEP_KEY = 'open-xy-keep-older';
 // XY Forever's menu (its docs/guide/menu.md): knob 2 on Home's firmware row picks the startup firmware, m4 boots it.
 const BACK = 'To go back to the official OS, switch on while holding ▶, turn knob 2 on the firmware row to OP-XY 1.2.1 and press m4.';
 // What to do from here on: nothing goes back to the official OS where that starts already.
 const after = ({startup}) => startup === 'opxy-121' ? AGAIN : AGAIN + ' ' + BACK;
 // An install cut by a pulled cable goes on by itself when the same OP–XY is back within this time; later it asks.
 const RESUME_MS = 120_000;
+// The protocol minor (1.x) the page needs: delete marks for any firmware, as removeOlder sets them (XY Forever's
+// docs/protocol/cmd-config.md: since 1.49).
+const NEEDS_MINOR = 49;
 // The menu answers shortly after its port appears, and later still after a slow start.
 const AFTER_PORT_MS = [0, 500, 2000, 5000];
 // Another tab closing the port is no event.
@@ -75,6 +80,9 @@ const WAITING = new Set(['choosing', 'connecting', 'asking', ...WORKING]);
 // Step 4's own states: left with it, and shown again only by what leads to them.
 const INSTALL = new Set(['ready', 'installed', 'started', 'replace', 'repair', 'official', 'full', 'space', 'notInstalled', 'notStarted']);
 
+// An older Open-XY on the screen: never by its version alone, which the new one can have too. Its label follows where there
+// are several, or where it has a name of its own.
+const oldName = (label, several) => /^Open-XY\b/.test(label) ? 'old ' + (several ? label : 'Open-XY') : `old Open-XY “${label}”`;
 const sentence = text => text[0].toUpperCase() + text.slice(1);
 
 // The state that says what went wrong. `reading`: the OP–XY had answered.
@@ -127,18 +135,21 @@ export function readNumbers(bytes) {
 }
 
 // What is on the OP–XY, without the OS.
-export async function readDevice(client, connection) {
+export async function readDevice(client, connection, kit) {
   const library = await client.libraryBases(connection), {base: startup, packs} = await client.configGet(connection);
   const mods = await client.installedMods(connection);
-  // Install writes over `openXy`, the one that loads mods from files. `others` are left alone: an older build may be
-  // someone's own, and its machine numbers can't be read back. `marked` are deleted at the next start. A developer's test
-  // slots have a source.
-  const openXy = await client.findOpenXy(connection) ?? null;
-  const others = library.filter(entry => entry.kind === 'open-xy' && !entry.source && entry.id !== openXy?.id && entry.loader !== 'yes');
+  // Install writes over `openXy`, the one that loads mods from files. `others` are older, with their machines built in:
+  // olderPlan says which it removes. `marked` are deleted at the next start. A developer's test slots have a source.
+  const openXy = await client.findOpenXy(connection) ?? null, marked = packs?.deleted ?? [];
+  const beside = kind => library.filter(entry => entry.kind === kind && !entry.source && entry.id !== openXy?.id && entry.loader !== 'yes' && !marked.includes(entry.id));
+  const {older: others, loose} = await readOlder(client, connection, kit, beside('open-xy'), beside('unverified'));
   let state = null;
   try { state = await connection.readFile('/yaffs2/open-xy/state.json'); }
   catch (error) { if (!client.isXyfError(error, 'not_found')) throw error; }
-  return {library, startup, openXy, others, marked: packs?.deleted ?? [], mods, problems: client.modProblems(mods), state, numbers: readNumbers(state)};
+  const going = library.filter(({id}) => marked.includes(id) && id !== openXy?.id), isOpenXy = ({kind}) => kind === 'open-xy';
+  const several = going.filter(isOpenXy).length + others.length > 1;
+  const leaving = going.map(entry => isOpenXy(entry) ? 'Your ' + oldName(olderLabel(client, entry), several) : client.firmwareName(entry));
+  return {library, startup, openXy, others, loose, marked, leaving, mods, problems: client.modProblems(mods), state, numbers: readNumbers(state)};
 }
 
 // OS 1.2.1 as `load` accepts it: the OP–XY's own copy, or the one inside an Open-XY of its library.
@@ -155,27 +166,60 @@ async function readOs(client, connection, {library}, load, onProgress) {
 const notKept = ({kept}, numbers) => Object.fromEntries(Object.entries(numbers ?? {}).filter(([id, {engine, effect, player}]) =>
   !kept?.ids.has(id) && !kept?.taken.has(engine ?? effect ?? player)));
 
-// The numbers to build with: the OP–XY's, and this browser's for machines it holds none for.
-export const buildNumbers = (kit, {numbers}, remembered) => usableNumbers(kit, numbers.numbers, notKept(numbers, remembered));
+// The numbers to build with: the OP–XY's, those of its older Open-XY, whose projects name machines by them, this
+// browser's for machines it holds none for, and last those of a layout.json no firmware there is known to go with.
+export function buildNumbers(kit, {numbers, others = [], loose = null}, remembered = null) {
+  const own = usableNumbers(kit, numbers.numbers), older = others.find(entry => entry.layout)?.layout.machines;
+  const held = usableNumbers(kit, own, repaged(kit, own, notKept(numbers, older)), notKept(numbers, remembered));
+  return usableNumbers(kit, held, repaged(kit, held, notKept(numbers, loose)));
+}
 
-// What the builder takes from the OP–XY, and what to say of it. `on`: null leaves the builder's own choice. `found` counts
-// what this site offers, as the builder does its choice; `others` names the rest.
-export function deviceChoices(kit, {openXy, mods, problems, numbers}) {
+// The older ones, and whether each stays: `keep` is what the person chose. Only one whose machines this site all has is
+// replaced without asking; any other may be someone's own.
+// XY Forever's own `previous` entry (the OS from before it) is what its uninstall restores when it has no OS 1.2.1 of its
+// own: then it stays too.
+export const olderPlan = ({others, library = []}, keep = {}) => {
+  const stock = library.some(entry => entry.id === 'opxy-121' && !entry.pending);
+  return others.map(entry => ({...entry, called: oldName(entry.label, others.length > 1), needed: entry.id === 'previous' && !stock,
+    stays: keep[entry.image ?? entry.id] ?? (!(entry.own && !entry.own.length) || entry.id === 'previous' && !stock)}));
+};
+
+// What the builder takes from the OP–XY, and what to say of it. `on`: null leaves the builder's own choice. An older
+// Open-XY's machines are chosen where nothing was in this browser (`remembered`). `found` counts what this site offers, as
+// the builder does its choice; `others` names the rest. `held` is buildNumbers' answer, `kept` whether the person said that
+// an older one stays.
+export function deviceChoices(kit, {openXy, others = [], loose = null, mods, problems, numbers, kept = false}, remembered = true, held = buildNumbers(kit, {numbers, others, loose})) {
   const packages = new Map((kit.packages?.packages ?? []).map(pkg => [pkg.id, pkg]));
   const {state, on} = mods.settings, present = mods.files.filter(file => on.has(file.id)), offered = present.filter(file => packages.has(file.id));
   const extension = file => file.kind === 'extension';
   const counts = [...counted(offered.filter(file => !extension(file)).length, 'machine', 'machines'),
     ...counted(offered.filter(extension).length, 'extension', 'extensions')].join(', ');
   const added = present.filter(file => !packages.has(file.id)).map(file => file.name);
+  const older = others.find(entry => entry.layout)?.layout;
   const nameOf = file => packages.has(file.id) ? machineTitle(packageMachine(packages.get(file.id))) : file.name;
+  const title = id => (m => m ? machineTitle(m) : id)(kit.machines?.find(m => m.id === id) ?? (packages.has(id) ? packageMachine(packages.get(id)) : null));
+  const list = ids => (ids.length > 6 ? ids.slice(0, 5) : ids).map(title).join(', ') + (ids.length > 6 ? ` and ${ids.length - 5} more` : '');
+  // An older one's numbers: those it takes over (`fresh`: not on the OP–XY yet, which Install writes), and those that
+  // another machine has here, or this one has others for (`lost`). Said until an install has taken over the rest.
+  const number = n => Object.entries(n ?? {}).find(([key]) => key !== 'page')?.join(' '), theirs = older?.machines ?? loose ?? {};
+  const lost = [...older?.lost ?? [], ...Object.keys(theirs).filter(id => number(held[id]) !== number(theirs[id]))];
+  const fresh = Object.keys(theirs).filter(id => !lost.includes(id) && !Object.hasOwn(numbers.numbers ?? {}, id));
+  const from = older ? 'your old' : 'an earlier';
+  // Numbers whose source isn't certain are said, never applied silently.
+  const unsure = others.length && !older ? [loose ? 'Machine numbers come from a layout.json an earlier Open-XY left on your OP–XY, which may not be your old Open-XY’s: some projects may open other machines.'
+    : 'Your old Open-XY’s machine numbers aren’t on your OP–XY: projects made with it may open other machines in the new one. Keep the old one to open them there.']
+    : [...(!older && fresh.length ? [`The machine numbers of ${list(fresh)} come from a layout.json that an earlier Open-XY left on your OP–XY.`] : []),
+      ...(lost.length && (fresh.length || older && !kept) ? [`In projects made with ${from} Open-XY, ${list(lost)} may open as ${lost.length > 1 ? 'other machines' : 'another machine'}.`] : [])];
   return {
-    on: state === 'damaged' || !mods.files.length && !on.size ? null : [...packages.keys()].filter(id => on.has(id)),
+    on: state === 'damaged' ? null : mods.files.length || on.size ? [...packages.keys()].filter(id => on.has(id))
+      : older && !remembered ? [...packages.keys()].filter(id => older.selected.includes(id) || older.extensions.includes(id)) : null,
     found: openXy || counts ? [[openXy && 'Open-XY', counts].filter(Boolean).join(' · ')] : [],
     others: added.length ? ['Not offered here: ' + added.join(', ')] : [],
     notes: [
       ...(state === 'damaged' ? ['Its settings are damaged, so none of its machines are on. Choose them again.'] : []),
       ...(numbers.how === 'invalid' ? ['Its machine numbers are damaged. Projects may open other machines.'] : []),
       ...mods.files.filter(file => problems.has(file.id)).map(file => nameOf(file) + ': ' + problems.get(file.id)),
+      ...unsure,
     ],
   };
 }
@@ -200,8 +244,9 @@ function undoes(client, kit, {openXy, marked = [], mods, state}, chosen) {
   ];
 }
 
-// What Install will do, in names: `chosen` are the loadable IDs selected on the page, `version` the one it installs.
-export function installPlan(client, kit, {library, openXy, others, marked, mods, state, known = []}, chosen, version) {
+// What Install will do, in names: `chosen` are the loadable IDs selected on the page, `version` the one it installs,
+// `older` is olderPlan's.
+export function installPlan(client, kit, {library, openXy, marked = [], mods, state, known = []}, chosen, version, older = []) {
   const packages = new Map((kit.packages?.packages ?? []).map(pkg => [pkg.id, pkg]));
   const {on} = mods.settings, nameOf = id => machineTitle(packageMachine(packages.get(id)));
   const names = ids => ids.length > 6 ? ids.slice(0, 5).map(nameOf).join(', ') + ` and ${ids.length - 5} more` : ids.map(nameOf).join(', ');
@@ -210,9 +255,7 @@ export function installPlan(client, kit, {library, openXy, others, marked, mods,
   // Mods from elsewhere stay on, but one made for a newer version, or for another major one, won't load.
   const refused = mods.files.filter(file => on.has(file.id) && !packages.has(file.id) && file.needs && kit.loader && interfaceRefusal(kit.loader.interface, file.needs));
   const added = chosen.filter(id => !on.has(id)), off = [...packages.keys()].filter(id => on.has(id) && !chosen.includes(id));
-  const age = others.every(entry => entry.loader === 'no') ? 'older' : 'other';
-  const named = others.map(entry => entry.name).join(', '), called = named === 'Open-XY' ? '' : ` (${named})`;
-  const stays = others.length ? [`Your ${age} Open-XY${called} stays in the menu.`] : [];
+  const goes = older.filter(entry => !entry.stays), gone = [...goes.map(entry => entry.id), ...marked];
   const replaces = openXy?.version && openXy.version !== version ? `Open-XY ${version} replaces Open-XY ${openXy.version}.` : 'This updates the Open-XY on your OP–XY.';
   const kept = mods.settings.state === 'newer' ? 'Your projects and what’s on stay. Other mod settings start over.' : 'Your projects and settings stay.';
   // A file of the same ID that is neither this site's nor one this browser sent (`known`: their CRC-32s) is written over: it
@@ -220,11 +263,15 @@ export function installPlan(client, kit, {library, openXy, others, marked, mods,
   const over = chosen.filter(id => held.has(id) && held.get(id) !== packages.get(id).crc32 && !known.includes(held.get(id)));
   return {
     detail: openXy ? `${replaces} ${kept}`
-      : `${others.length ? 'The new ' : ''}${client.defaultOpenXyName({version}, library.map(entry => entry.name))} starts when you switch your OP–XY on. Hold ▶ to open the XY Forever menu instead.`,
+      : `${client.defaultOpenXyName({version}, library.filter(entry => !gone.includes(entry.id)).map(entry => entry.name))} starts when you switch your OP–XY on. Hold ▶ to open the XY Forever menu instead.`,
     notes: [
       ...(refused.length ? [`Won’t load on Open-XY ${version}: ${refused.map(file => file.name).join(', ')}`] : []),
+      ...goes.map(({called, own}) => `${openXy ? 'Removes' : 'Replaces'} your ${called}. ` +
+        (own && !own.length ? 'Your projects stay' : 'Some projects may sound different') + '. The project open in it is saved to your project list.'),
+      ...older.filter(entry => entry.stays).map(({called, needed}) => `Your ${called} stays in the menu.` +
+        (needed ? ' Without OS 1.2.1 in XY Forever’s library, uninstalling XY Forever would need it.' : '')),
       ...(openXy ? [['Updates', updated.filter(id => !over.includes(id))], ['Adds', added], ['Turns off', off]] : []).filter(([, ids]) => ids.length).map(([does, ids]) => `${does} ${names(ids)}`),
-      ...(over.length ? [`Replaces files already on your OP–XY: ${names(over)}`] : []), ...stays,
+      ...(over.length ? [`Replaces files already on your OP–XY: ${names(over)}`] : []),
       ...undoes(client, kit, {openXy, marked, mods, state}, chosen),
     ],
   };
@@ -238,11 +285,12 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
   let client = null, connection = null, device = null, state = 'idle', active = false, busy = false, ticket = 0;
   let filled = null;  // the choice this screen last put in the builder
   let choices = null, step = 1;
+  let keep = kept();
   let wanted = false;  // Install was clicked and hasn't finished: it goes on once the OP–XY is back
   let cut = null;  // when the cable was pulled during an install, and from which OP–XY (deviceKey)
   let replacing = null;  // the Open-XY the person said Install may write over, though this browser didn't install it
 
-  function show(next, {detail, found = [], others = [], notes = [], buttons = []} = {}) {
+  function show(next, {detail, found = [], others = [], notes = [], buttons = [], older = []} = {}) {
     state = next;
     const view = STATES[next], had = $('connect-actions').contains(document.activeElement) || document.activeElement === $('connect-tfw-file');
     $('connect-screen').dataset.state = next;
@@ -258,6 +306,13 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
       $(id).replaceChildren(...lines.map(([text, name]) => node('li', text, name)));
       $(id).hidden = !lines.length;
     }
+    $('connect-keep').replaceChildren(...older.map(entry => {
+      const label = node('label', ''), box = Object.assign(node('input', ''), {type: 'checkbox', checked: entry.stays});
+      box.onchange = () => keepOlder(entry, box.checked);
+      label.replaceChildren(box, node('span', entry.called === 'old Open-XY' ? 'Keep the old one too' : `Keep the ${entry.called} too`));
+      return label;
+    }));
+    $('connect-keep').hidden = !older.length;
     const actions = [];
     const button = (label, onclick) => Object.assign(node('button', label, actions.length ? 'secondary' : 'primary'), {type: 'button', onclick});
     for (const [label, run] of buttons) actions.push(button(label, run));
@@ -289,19 +344,43 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
   const showConnected = () => show('connected', {...choices, found: [...choices.found, 'OS 1.2.1'], buttons: [['Choose machines →', builder.next]]});
   const contents = ({version, machines, extensions}) => [`Open-XY ${version}`,
     [...counted(machines, 'machine', 'machines'), ...counted(extensions, 'extension', 'extensions')].join(', ')].filter(Boolean);
+  function kept() { try { return JSON.parse(storage.getItem(KEEP_KEY)) ?? {}; } catch { return {}; } }
+  const choicesOf = (found, ...more) => deviceChoices(builder.kit(), {...found, kept: found.others.some(({image, id}) => keep[image ?? id])}, ...more);
+  function keepOlder({image, id}, stays) {
+    keep = {...keep, [image ?? id]: stays};
+    try { storage.setItem(KEEP_KEY, JSON.stringify(keep)); } catch {}
+    const at = [...$('connect-keep').children].findIndex(label => label.contains(document.activeElement));
+    showReady();
+    $('connect-keep').children[at]?.children[0].focus();
+  }
   function showReady() {
-    show('ready', {...installPlan(client, builder.kit(), {...device, known: installedFiles(storage)}, builder.loadable(), builder.summary().version), found: [contents(builder.summary()).join(' · ')],
+    const older = olderPlan(device, keep);
+    show('ready', {...installPlan(client, builder.kit(), {...device, known: installedFiles(storage)}, builder.loadable(), builder.summary().version, older), older, found: [contents(builder.summary()).join(' · ')],
       buttons: [['Install', () => { wanted = true; return connect(true); }], ['← Extensions', builder.extensions]]});
   }
-  function showInstalled() {
+  function showInstalled({removed, projects, kept = []}, older) {
+    // One whose project couldn't be saved stays from now on, so the next install doesn't fail on it again.
+    for (const {id, why} of kept) {
+      const entry = older.find(other => other.id === id);
+      keep = {...keep, [entry.image ?? id]: true};
+      try { storage.setItem(KEEP_KEY, JSON.stringify(keep)); } catch {}
+    }
     const starts = device.library.find(entry => entry.id === device.startup), when = 'when you switch your OP–XY on';
-    show('installed', {found: [...contents(builder.summary()), ...(!starts ? [] : [starts.id === device.openXy.id ? `Starts ${when}` : `${client.firmwareName(starts)} starts ${when}`])],
+    show('installed', {found: [...contents(builder.summary()), ...(!starts ? [] : [starts.id === device.openXy.id ? `Starts ${when}` : `${client.firmwareName(starts)} starts ${when}`]),
+        ...projects.map(name => `Your open project is in your project list as “${name}”`)],
+      notes: [
+        // With another firmware set to start, the page's Start boots Open-XY once: XY Forever then deletes the old one only
+        // where that isn't what started last, and else at the next normal start.
+        ...device.leaving.map(name => `${name} is removed ${starts?.id === device.openXy.id ? 'at the next start' : 'the next time you switch your OP–XY on'}.`),
+        ...(removed ? [] : older.map(({called}) => `Your ${called} couldn’t be removed. Install again to retry.`)),
+        ...kept.map(({id, why}) => `Your ${older.find(other => other.id === id).called} stays: the project open in it couldn’t be saved to your project list (${why}). Free some space, or save it as a project in the old one, then untick its Keep box to remove it.`),
+      ],
       buttons: [['Start Open-XY', startIt], ['Change something else', builder.next]]});
   }
 
   async function read(mine) {
     show('reading'); progress('Machines and settings');
-    const found = await readDevice(client, connection);
+    const found = await readDevice(client, connection, builder.kit());
     if (mine !== ticket) return;
     const total = builder.kit().profile.stock_bytes, mb = bytes => (bytes / 1e6).toFixed(1);
     // Read once a visit: the OS file is the same whenever this OP–XY comes back.
@@ -312,10 +391,11 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     if (mine !== ticket) return;
     try { storage.setItem(CONNECTED_KEY, 'true'); } catch {}
     const first = device === null, halfway = unfinished(storage, found, clock()) !== null;
-    choices = deviceChoices(builder.kit(), found); device = found;
+    const numbers = buildNumbers(builder.kit(), found, builder.numbers());
+    choices = choicesOf(found, builder.remembered(), numbers); device = found;
     // Coming back after a pulled cable keeps what was changed here meanwhile, and what an unfinished install was for.
     const chosen = () => [...builder.selection()].sort().join(), untouched = !halfway && !wanted && (filled === null || filled === chosen());
-    builder.use({on: untouched ? choices.on : null, numbers: buildNumbers(builder.kit(), found, builder.numbers())});
+    builder.use({on: untouched ? choices.on : null, numbers});
     if (untouched) filled = chosen();
     if (!hasOs) return found.library.some(entry => entry.pending && entry.id === client.STOCK_ID) ? show('pending', {buttons: [['Unpack OS 1.2.1', unpackIt]]}) : show('noOs');
     if (wanted) return install(mine);
@@ -352,12 +432,12 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     show('installing'); progress('Reading your OP–XY', 0);
     builder.installing(true);
     try {
-      const found = await readDevice(client, connection);
+      const found = await readDevice(client, connection, builder.kit());
       if (mine !== ticket) return;
       const before = cut;
       cut = null;
       if (resumed && deviceKey(found) !== before.from) {
-        wanted = false; device = found; choices = deviceChoices(builder.kit(), found);
+        wanted = false; device = found; choices = choicesOf(found);
         return show('unfinished', {detail: 'This may be another OP–XY than the one being installed.',
           buttons: [['Install on this one', builder.install], ['Choose machines', builder.next]]});
       }
@@ -375,17 +455,18 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
           buttons: [['Replace it', () => { replacing = id; wanted = true; return connect(true); }], ['← Extensions', builder.extensions]]});
       }
       progress('Sending', .1);
-      await writeBuild(client, connection, device, bundle, {
+      const remove = olderPlan(device, keep).filter(entry => !entry.stays);
+      const result = await writeBuild(client, connection, device, bundle, {remove, numbers: builder.numbers() ?? {}, rules: builder.kit().profile.identities ?? null,
         packaged: (builder.kit().packages?.packages ?? []).map(pkg => pkg.id), storage,
         onProgress: share => mine === ticket && progress('Sending', .1 + share * .85)});
       if (mine !== ticket) return;
       progress('Checking', .95);
-      device = await readDevice(client, connection);
+      device = await readDevice(client, connection, builder.kit());
       if (mine !== ticket) return;
       if (!device.openXy || [...bundle.mods.keys()].some(id => !device.mods.settings.on.has(id))) throw new Error('What is on your OP–XY isn’t what was sent.');
       wanted = false; replacing = null; filled = [...builder.selection()].sort().join();
-      choices = deviceChoices(builder.kit(), device);
-      showInstalled();
+      choices = choicesOf(device);
+      showInstalled(result, remove);
     } catch (error) {
       if (mine !== ticket) return;
       const next = error.state ?? errorState(client, error, true);
@@ -465,7 +546,8 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
         connection.onAsk(asking => { if (mine === ticket && connection === opened) show(asking ? 'asking' : 'reading'); });
       }
       reading = true;
-      if (connection.info.outdated) { drop(); return show('outdated'); }
+      // The client takes XY Forever from protocol 1.48; marking an older Open-XY for deletion (removeOlder) needs 1.49.
+      if (connection.info.outdated || Number(String(connection.info.proto ?? '').split('.')[1]) < NEEDS_MINOR) { drop(); return show('outdated'); }
       // Install, with the OP–XY still connected: it reads what it needs itself. Without a click, only shortly after the cable
       // was pulled; later it asks.
       const resumed = !clicked && cut !== null && clock() - cut.at < RESUME_MS;

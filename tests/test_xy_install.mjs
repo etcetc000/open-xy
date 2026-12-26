@@ -1,21 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import * as Client from '../builder/xy-forever.mjs';
 import {readDevice} from '../builder/connect.mjs';
-import {addOs, refuse, startOpenXy, startupAfter, unfinished, writeBuild} from '../builder/xy-install.mjs';
+import {addOs, olderLabel, refuse, startOpenXy, startupAfter, unfinished, writeBuild} from '../builder/xy-install.mjs';
 import {Opxy, buildZip, ldr, xymod} from './fixtures/fake_opxy.mjs';
 
 const OPEN_XY = {id: 'user-open-xy', name: 'Open-XY', kind: 'open-xy', loader: 'yes'};
 const memory = () => { const kept = new Map(); return {getItem: key => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, value), removeItem: key => kept.delete(key)}; };
 const NUMBERS = {moth: {engine: 140, page: 160}, karplus: {engine: 141, page: 161}};
 const MODS = {moth: xymod('moth'), karplus: xymod('karplus')};
+const KIT = {profile: {id: 'opxy-1.2.1', identities: JSON.parse(readFileSync(new URL('../profiles/opxy-1.2.1.json', import.meta.url), 'utf8')).identities},
+  machines: [], fixed: {}, packages: {packages: Object.keys(MODS).map(id => ({id, kind: 'synth'}))}};
 
 // Install as the page does it, with the client the site carries. Resolves with what was written.
-async function install(opxy, {storage = memory(), packaged = Object.keys(MODS), onProgress, client = Client, ...build} = {}) {
-  const connection = opxy.connect(), from = opxy.writes.length;
-  const bundle = await Client.parseOpenXyZip(buildZip({mods: MODS, numbers: NUMBERS, ...build}));
-  await writeBuild(client, connection, await readDevice(Client, connection), bundle, {packaged, storage, onProgress});
-  return opxy.writes.slice(from);
+async function install(opxy, options) { const from = opxy.writes.length; await replace(opxy, {remove: () => false, ...options}); return opxy.writes.slice(from); }
+// The same, for what became of the older ones that `remove` picks.
+async function replace(opxy, {storage = memory(), packaged = Object.keys(MODS), onProgress, client = Client, remove = () => true, numbers = NUMBERS, ...build} = {}) {
+  const connection = opxy.connect(), bundle = await Client.parseOpenXyZip(buildZip({mods: MODS, numbers, ...build}));
+  const device = await readDevice(Client, connection, KIT);
+  return writeBuild(client, connection, device, bundle, {packaged, storage, onProgress, remove: device.others.filter(remove), numbers, rules: KIT.profile.identities});
 }
 const sentMods = writes => writes.filter(what => /^write .*\.xymod$/.test(what)).map(what => what.split('/').at(-1).slice(0, -6));
 const firmwareWrites = writes => writes.filter(what => /^write .*os\.ldr$/.test(what));
@@ -25,7 +29,7 @@ test('a first install is added as Open-XY and starts from then on', async () => 
   await install(opxy, {storage, onProgress: share => shares.push(share)});
   assert.deepEqual([opxy.library, opxy.startup, opxy.record('user-open-xy').name], [['opxy-121', 'user-open-xy'], 'user-open-xy', 'Open-XY']);
   assert.deepEqual(opxy.mods, {karplus: true, moth: true}); assert.deepEqual(opxy.read('state.json').numbers, NUMBERS);
-  assert.equal(unfinished(storage, await readDevice(Client, opxy.connect())), null);
+  assert.equal(unfinished(storage, await readDevice(Client, opxy.connect(), KIT)), null);
   assert.ok(shares.length && shares.every((share, i) => share <= 1 && share >= (shares[i - 1] ?? 0)));
 });
 
@@ -122,7 +126,7 @@ test('a cable pulled at any write: the next install ends as one that was never c
     const end = opxy => [...opxy.files].filter(([path]) => !path.endsWith('/')).map(([path, data]) => [path, Client.hex(data)]).sort(([a], [b]) => a < b ? -1 : 1);
     for (let cut = 1; cut <= count; cut++) {
       const opxy = from.copy(), storage = memory(); opxy.cut = cut;
-      await assert.rejects(install(opxy, {storage}), {code: 'disconnected'}); assert.ok(unfinished(storage, await readDevice(Client, opxy.connect())));
+      await assert.rejects(install(opxy, {storage}), {code: 'disconnected'}); assert.ok(unfinished(storage, await readDevice(Client, opxy.connect(), KIT)));
       // What is set to start is there, but between the two renames of XY Forever's swap, which leave no entry for a moment.
       const swapped = /^move \S+\/firmware\/(\S+) \S+-old$/.exec(opxy.writes.at(-1))?.[1] === opxy.startup;
       if (swapped) gaps.push(name);
@@ -130,7 +134,7 @@ test('a cable pulled at any write: the next install ends as one that was never c
       for (const [id, own] of Object.entries(from.read('state.json')?.numbers ?? {})) assert.deepEqual(opxy.read('state.json').numbers[id], own);
       await install(opxy, {storage});
       assert.deepEqual(end(opxy), end(whole), `${name}, cut at write ${cut}`);
-      assert.deepEqual([opxy.startup, unfinished(storage, await readDevice(Client, opxy.connect()))], [whole.startup, null]);
+      assert.deepEqual([opxy.startup, unfinished(storage, await readDevice(Client, opxy.connect(), KIT))], [whole.startup, null]);
     }
   }
   assert.deepEqual(gaps, ['back to stable']);
@@ -155,16 +159,16 @@ test('it is done once the OP–XY has stored what starts', async () => {
   const opxy = new Opxy(), storage = memory(), writes = ['saved', 'writing', 'writing', 'saved'];  // the first: before the change
   let pauses = 0;
   const client = {...Client, configGet: async () => ({base: opxy.startup, write: writes.shift()})}, connect = opxy.connect.bind(opxy);
-  opxy.connect = () => Object.assign(connect(), {async pause() { pauses++; assert.ok(unfinished(storage, await readDevice(Client, opxy.connect()))); }});
-  await install(opxy, {client, storage}); assert.deepEqual([pauses, unfinished(storage, await readDevice(Client, opxy.connect()))], [2, null]);
+  opxy.connect = () => Object.assign(connect(), {async pause() { pauses++; assert.ok(unfinished(storage, await readDevice(Client, opxy.connect(), KIT))); }});
+  await install(opxy, {client, storage}); assert.deepEqual([pauses, unfinished(storage, await readDevice(Client, opxy.connect(), KIT))], [2, null]);
   client.configGet = async () => ({base: opxy.startup, write: 'failed'});
-  await assert.rejects(install(opxy, {client, storage}), /didn’t save/); assert.ok(unfinished(storage, await readDevice(Client, opxy.connect())));
+  await assert.rejects(install(opxy, {client, storage}), /didn’t save/); assert.ok(unfinished(storage, await readDevice(Client, opxy.connect(), KIT)));
 });
 
 test('nothing is written without room or into a full library', async () => {
   const opxy = new Opxy(), storage = memory(); opxy.space = 10;
   await assert.rejects(install(opxy, {storage}), {state: 'space', detail: 'This needs 1 MB and your OP–XY has 0 MB free.'});
-  assert.deepEqual([opxy.writes, unfinished(storage, await readDevice(Client, opxy.connect()))], [[], null]);
+  assert.deepEqual([opxy.writes, unfinished(storage, await readDevice(Client, opxy.connect(), KIT))], [[], null]);
   const library = Array(16).fill({id: 'opxy-121'});
   assert.throws(() => refuse(Client, {library, openXy: null}), {state: 'full'});
   refuse(Client, {library, openXy: OPEN_XY});  // it is replaced in place
@@ -193,7 +197,7 @@ test('only the official 1.2.1 .tfw is added', async () => {
 test('an unfinished install’s choice holds for the OP–XY and Open-XY it was for, for a day', async () => {
   const opxy = new Opxy(), storage = memory(); await install(opxy, {storage}); opxy.cut = 3;
   await assert.rejects(install(opxy, {storage, os: 2}), {code: 'disconnected'});
-  const kept = storage.getItem('open-xy-unfinished-install'), now = Date.now(), device = await readDevice(Client, opxy.connect());
+  const kept = storage.getItem('open-xy-unfinished-install'), now = Date.now(), device = await readDevice(Client, opxy.connect(), KIT);
   assert.deepEqual(unfinished(storage, device, now), {startup: null});
   for (const other of [{...device, library: [...device.library, {id: 'mine', name: 'Mine', kind: 'custom'}]},
     {...device, openXy: {...OPEN_XY, id: 'user-open-xy-2'}}, device]) {
@@ -242,5 +246,124 @@ test('what XY Forever’s own add would refuse is said before anything is writte
     await install(opxy, {os: 2});
     assert.deepEqual([opxy.startup, read(opxy, record).includes('"state":"installed","entry":"user-open-xy"'), Client.hex(opxy.files.get(`${Client.LIBRARY_ROOT}/user-open-xy/os.ldr`))], ['user-open-xy', true, Client.hex(ldr(2))]);
   }
+});
 
+test('one a cut swap took out that comes back under another ID: the project open in it is saved among the others', async () => {
+  const from = new Opxy(); from.firmware('user-open-xy-2', {name: 'Mine', version: '0.0.7', kind: 'open-xy', loader: 'yes'}); from.startup = 'user-open-xy-2';
+  for (const [path, data] of Object.entries({'/yaffs2/xy-forever/workspace-state.json': json({state: 'active', entry: 'user-open-xy-2'}),
+    '/fat32/projects/workspace.xy': json('song')})) from.files.set(path, data);
+  const writes = await install(from.copy()), opxy = from.copy(), storage = memory();
+  opxy.cut = writes.findIndex(what => what.endsWith('-old')) + 2;
+  await assert.rejects(install(opxy, {storage}), {code: 'disconnected'});
+  assert.deepEqual((await replace(opxy, {storage, remove: () => false})).projects, ['From Mine 0.0.7']);  // the version it was, not the new one's
+  assert.deepEqual([opxy.library, saved(opxy)], [['opxy-121', 'user-mine'], ['From Mine 0.0.7.xy']]);
+});
+
+// An OP–XY with an older Open-XY, what its build left, and a project open in it.
+const LAYOUT = '/yaffs2/layout.json', BUILD = '/yaffs2/build.json', PROJECTS = '/fat32/projects/user/', SAVED = 'From Open-XY 0.0.8';
+const OLD_NUMBERS = {moth: {engine: 40, page: 60}, gone: {engine: 42, page: 62}}, json = value => new TextEncoder().encode(JSON.stringify(value));
+function withOlder({more = {}, workspace = {state: 'active', entry: 'previous'}} = {}) {
+  const opxy = new Opxy(); opxy.firmware('previous', {name: 'Open-XY', version: '0.0.8', kind: 'open-xy'}); opxy.startup = 'previous';
+  for (const [path, data] of Object.entries({[BUILD]: json({format: 'opxy-kit-build/1', files: {'os.ldr': opxy.record('previous').sha256}}),
+    [LAYOUT]: json({format: 'opxy-layout/1', profile: 'opxy-1.2.1', selected: ['moth'], machines: OLD_NUMBERS}),
+    '/yaffs2/xy-forever/workspace-state.json': json(workspace), '/fat32/projects/workspace.xy': json('song'), '/fat32/projects/workspace.oxy': json('more'), ...more})) opxy.files.set(path, data);
+  return opxy;
+}
+const old = {numbers: OLD_NUMBERS, mods: {moth: MODS.moth}, version: '0.1.0'};
+const saved = opxy => opxy.under(PROJECTS.slice(0, -1)).map(({name}) => name).sort();
+const marked = opxy => opxy.packs.includes('deleted=previous');
+
+test('an older Open-XY goes last: the new one starts, the numbers and the open project are kept', async () => {
+  const opxy = withOlder(), before = opxy.record('previous');
+  assert.deepEqual(await replace(opxy, old), {removed: true, projects: [SAVED], kept: []});
+  const order = ['startup user-open-xy', `write ${PROJECTS}${SAVED}.oxy`, `write ${PROJECTS}${SAVED}.xy`, 'config', `delete ${LAYOUT}`, `delete ${BUILD}`];
+  assert.deepEqual(opxy.writes.slice(-order.length - 1).filter(what => order.includes(what)), order);
+  assert.deepEqual(opxy.read('state.json').numbers, OLD_NUMBERS); assert.ok(marked(opxy));
+  // Its record says so, and its list of files has that record's hash: nothing else in them changes.
+  assert.deepEqual([opxy.record('user-open-xy').name, opxy.record('previous')], ['Open-XY', {...before, name: 'Old Open-XY'}]);
+  const [list, record] = ['files.sha256', 'manifest.json'].map(name => opxy.files.get(`${Client.LIBRARY_ROOT}/previous/${name}`));
+  assert.ok(new TextDecoder().decode(list).includes(Client.hex(await Client.sha256(record)) + '  manifest.json\n'));
+});
+
+test('a cable pulled at any write leaves one that starts, and installing again finishes', async () => {
+  const whole = withOlder(); await replace(whole, old);
+  for (let cut = 1; cut <= whole.writes.length; cut++) {
+    const opxy = withOlder(), storage = memory(); opxy.cut = cut;
+    await assert.rejects(replace(opxy, {...old, storage}), {code: 'disconnected'});
+    assert.ok(opxy.files.has(`${Client.LIBRARY_ROOT}/${opxy.startup}/os.ldr`)); assert.equal(marked(opxy) && opxy.startup === 'previous', false);
+    await replace(opxy, {...old, storage});
+    assert.deepEqual([opxy.startup, marked(opxy), saved(opxy), opxy.files.has(LAYOUT), opxy.files.has(BUILD), opxy.read('state.json').numbers],
+      ['user-open-xy', true, [SAVED + '.oxy', SAVED + '.xy'], false, false, OLD_NUMBERS], `cut at write ${cut}`);
+  }
+});
+
+test('"Open-XY" is free for the new one, whatever is there of an earlier run', async () => {
+  const names = async ({name = 'Open-XY', other = null, kept = false, damaged = false, loader = null} = {}) => {
+    const opxy = withOlder(); opxy.firmware('previous', {name, version: '0.0.8', kind: 'open-xy'});
+    if (other) opxy.firmware('x', other);
+    if (loader) opxy.firmware('user-open-xy', {name: loader, version: '0.0.7', kind: 'open-xy', loader: 'yes'});
+    if (damaged) opxy.files.set(`${Client.LIBRARY_ROOT}/previous/files.sha256`, json(''));
+    await replace(opxy, {...old, version: '0.0.8', remove: () => !kept});
+    return ['previous', 'user-open-xy', 'user-open-xy-2'].filter(id => opxy.library.includes(id)).map(id => opxy.record(id).name);
+  };
+  assert.deepEqual(await names({name: 'Old Open-XY'}), ['Old Open-XY', 'Open-XY']);
+  assert.deepEqual(await names({other: {name: 'old open-xy', kind: 'custom'}}), ['Old Open-XY 2', 'Open-XY']);
+  // Beside one that stays, or can't be renamed.
+  assert.deepEqual(await names({kept: true}), ['Open-XY', 'Open-XY 2']);
+  assert.deepEqual(await names({damaged: true}), ['Open-XY', 'Open-XY 2']);
+  // One that is updated and has a version in its name gets "Open-XY" too.
+  assert.deepEqual(await names({loader: 'Open-XY 0.0.7'}), ['Old Open-XY', 'Open-XY']);
+  assert.deepEqual(await names({loader: 'Open-XY 0.0.7', kept: true}), ['Open-XY', 'Open-XY 2']);
+  assert.deepEqual(await names({loader: 'Mine'}), ['Open-XY', 'Mine']);
+  assert.deepEqual(['Old Open-XY', 'Old Open-XY 2', 'Old Open-XY mine'].map(name => olderLabel(Client, {name, version: '0.0.8', kind: 'open-xy'})),
+    ['Open-XY 0.0.8', 'Open-XY 0.0.8', 'Old Open-XY mine 0.0.8']);
+});
+
+test('the saved project is named after the version, not after the number XY Forever gave its name', async () => {
+  for (const [name, project] of [['Open-XY 2', SAVED], ['Old Open-XY 2', SAVED], ['Mine 2', 'From Mine 2 0.0.8']]) {
+    const opxy = withOlder(); opxy.firmware('previous', {name, version: '0.0.8', kind: 'open-xy'});
+    opxy.files.set(BUILD, json({format: 'opxy-kit-build/1', files: {'os.ldr': opxy.record('previous').sha256}}));
+    assert.deepEqual((await replace(opxy, old)).projects, [project]);
+  }
+});
+
+test('its workspace is saved only when it would be lost, beside a project of that name', async () => {
+  const parked = {'/fat32/xy-forever/workspaces/previous/workspace.xy': json('parked')};
+  for (const [options, projects] of [
+    [{workspace: {state: 'active', entry: 'opxy-121'}}, []],
+    [{workspace: {state: 'active', entry: 'opxy-121'}, more: parked}, [SAVED]],
+    [{more: {[PROJECTS + SAVED + '.xy']: json('else')}}, [SAVED + ' 2']],
+    [{more: {[PROJECTS + SAVED + '.xy']: json('song')}}, [SAVED]],
+  ]) assert.deepEqual((await replace(withOlder(options), old)).projects, projects);
+});
+
+test('a copy cut short is finished under its own name, and both the open and the parked project are named', async () => {
+  const parked = {more: {'/fat32/xy-forever/workspaces/previous/workspace.xy': json('parked')}}, whole = withOlder(parked); await replace(whole, old);
+  const opxy = withOlder(parked); opxy.cut = whole.writes.indexOf(`write ${PROJECTS}${SAVED}.xy`) + 1;
+  await assert.rejects(replace(opxy, old), {code: 'disconnected'}); assert.deepEqual(saved(opxy), [SAVED + '.oxy']);
+  assert.deepEqual((await replace(opxy, old)).projects, [SAVED, SAVED + ' 2']);
+  assert.deepEqual(saved(opxy), [SAVED + ' 2.xy', SAVED + '.oxy', SAVED + '.xy']);
+});
+
+test('layout.json and build.json stay while they belong to one that stays, or hold a number that isn’t kept', async () => {
+  const left = opxy => [BUILD, LAYOUT].every(path => opxy.files.has(path));
+  const kept = withOlder(); await replace(kept, {...old, remove: () => false}); assert.ok(left(kept)); assert.equal(marked(kept), false);
+  const other = withOlder({more: {[LAYOUT]: json({format: 'opxy-layout/1', machines: {theirs: {engine: 50, page: 70}}})}});
+  await replace(other, old); assert.ok(left(other)); assert.ok(marked(other));
+  const foreign = withOlder({more: {[BUILD]: json({format: 'mine'})}}); await replace(foreign, old); assert.ok(left(foreign));
+});
+
+test('an OP–XY that can’t save what starts: nothing is written, the older one keeps its name', async () => {
+  const opxy = withOlder(), client = {...Client, configGet: async c => ({...await Client.configGet(c), write: 'failed'})};
+  opxy.firmware('user-open-xy', {name: 'Open-XY 0.0.7', version: '0.0.7', kind: 'open-xy', loader: 'yes'});
+  await assert.rejects(replace(opxy, {...old, version: '0.0.8', client}), /didn’t save/);
+  assert.deepEqual([opxy.writes, opxy.record('previous').name], [[], 'Open-XY']);
+});
+
+test('an old one whose open project can’t be copied stays, and says why', async () => {
+  const opxy = withOlder(); opxy.refuse = {[`write ${PROJECTS}${SAVED}.oxy`]: 'storage'};
+  const {projects, kept, removed} = await replace(opxy, old);
+  assert.deepEqual([projects, kept.map(({id}) => id), typeof kept[0].why, removed], [[], ['previous'], 'string', true]);
+  assert.equal(marked(opxy), false);  // its project stays with it
+  assert.ok(opxy.files.has(LAYOUT) && opxy.files.has(BUILD));  // still of a firmware that stays
 });

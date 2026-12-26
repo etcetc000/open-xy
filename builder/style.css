@@ -814,6 +814,10 @@ main:has([data-page="2"]:not([hidden])) .main-stage { min-height:calc(100dvh - 3
 .connect-found li::before { content:'✓'; position:absolute; left:0; color:#73f59b; }
 .connect-found li.unticked::before { content:none; }
 .connect-notes li { padding:12px 14px; border:1px solid var(--line); border-radius:7px; }
+.connect-keep { margin:14px 0 0; display:grid; gap:10px; font-size:14px; }
+.connect-keep[hidden] { display:none; }
+.connect-keep label { display:flex; align-items:center; gap:10px; cursor:pointer; }
+.connect-keep input { flex:none; width:18px; height:18px; margin:0; accent-color:#73f59b; }
 #connect-actions a { flex:1 1 160px; text-align:center; text-decoration:none; }
 #connect-progress { margin-top:20px; }
 #connect-progress .file-result { margin:10px 0 0; }
