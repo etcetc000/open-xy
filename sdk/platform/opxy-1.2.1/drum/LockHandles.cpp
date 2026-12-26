@@ -13,7 +13,7 @@ namespace {
 // current-pattern lookup (8d586014) address. Load deserializes into the other one.
 /// The active project's buffer, whose patterns stock's lock writer (8d586f40) and current-pattern lookup
 ///     (8d586014) address.
-const u32 kProjectPointer = 0x840a0524;
+OPXY_STOCK_AT(kProjectPointer, 840a0524);
 // A project's patterns: track t at +0xd7c + t * 0x53f44, pattern k of it at
 // + k * 0x53f4, the track's pattern count at its +0x53f40 (16 slots at most).
 const Address kFirstTrack = 0xd7c, /**< Profile layout value for first track in storage and recall of drum step locks. */
@@ -39,20 +39,24 @@ const Address kHandleSlot = kHandleWord * 2;
 const u32 kHandleBit = 1u << (kHandleWord - 32);
 // Stock's step clipboard (copy step 8d5824e0, paste step 8d582218): one step's 42
 // values from 0x84ffd1ac, its mask at 0x84ffd200 (low word) and 0x84ffd204.
-const Address kStepClipValues = 0x84ffd1ac, /**< Stock address for step clip values in this firmware profile. */
-    kStepClipMask = 0x84ffd200; /**< Stock address for step clip mask in this firmware profile. */
+/// The 42 values copied from a drum step.
+OPXY_STOCK_AT(kStepClipValues, 84ffd1ac);  // Stock address for step clip values.
+/// Two words marking the copied step locks.
+OPXY_STOCK_AT(kStepClipMask, 84ffd200);    // Stock address for step clip mask.
 /// The pattern clipboard (copy pattern 8d581a2c, copy for page duplication 8d5819cc, copy sound 8d581d48):
 ///     one whole pattern.
-const Address kPatternClip = 0x84ffd208;
+OPXY_STOCK_AT(kPatternClip, 84ffd208);
 // The recorder's snapshot of one pattern's steps (8d5adaf4, restored by 8d5adde4, the
 // take's undo): the recorder at 0x860c6adc, the snapshot at its +0x461c, rows from
 // +0x788 (0x54 a step) and masks from +0x3188.
-const Address kSnapshot = 0x860c6adc + 0x461c, /**< Stock address for snapshot in this firmware profile. */
-    kSnapValues = 0x788, /**< Profile layout value for snap values in storage and recall of drum step locks. */
+/// Recorder snapshot used to undo a take.
+OPXY_STOCK_AT(kSnapshot, 860cb0f8);  // 860c6adc + 0x461c
+const Address kSnapValues = 0x788, /**< Profile layout value for snap values in storage and recall of drum step locks. */
     kSnapMasks = 0x3188; /**< Profile layout value for snap masks in storage and recall of drum step locks. */
 // The GUI's live words, 58 a track (8d5acea8 writes them; the lock pass too).
-const u32 kLive = 0x86bd027c + 0x4080, /**< Stock address for live in this firmware profile. */
-    kLiveBytes = 0xe8; /**< Profile layout value for live bytes in storage and recall of drum step locks. */
+/// First live track word on the GUI board.
+OPXY_STOCK_AT(kLive, 86bd42fc);  // 86bd027c + 0x4080
+const u32 kLiveBytes = 0xe8; /**< Profile layout value for live bytes in storage and recall of drum step locks. */
 
 /// Fixed storage for pools in storage and recall of drum step locks.
 Pool pools[2];
@@ -173,7 +177,7 @@ void clear_word(const Slot& slot) {
 /// @brief Collect all references that must survive the next edit.
 /// @param p Operand 1 in the stock calling convention.
 void union_of(Address p) {
-    if (p) stock<void(Address)>(0x8d5843ec)(p);
+    if (p) stock<void(Address)>(OPXY_STOCK(8d5843ec))(p);
 }
 /// @brief Clear slot during storage and recall of drum step locks.
 /// @param slot Read-only slot borrowed for this call.
@@ -311,9 +315,9 @@ void commit() {
 /// @return False if `!step_held() || track >= kAllTracks` or a subsequent check fails.
 bool held_slot(u32 track, Slot& slot, u32& step) {
     if (!step_held() || track >= kAllTracks) return false;
-    step = stock<u32()>(0x8d5b7e4c)() + 16 * stock<u32(u32)>(0x8d585fb4)(track);
+    step = stock<u32()>(OPXY_STOCK(8d5b7e4c))() + 16 * stock<u32(u32)>(OPXY_STOCK(8d585fb4))(track);
     if (step >= kSteps) return false;
-    slot = step_slot(stock<Address(u32)>(0x8d586014)(track), step);
+    slot = step_slot(stock<Address(u32)>(OPXY_STOCK(8d586014))(track), step);
     return true;
 }
 
@@ -356,7 +360,7 @@ u32 fresh_handle(Pool& pool) {
 
 /// @brief After a lock edit: stock's own redraw request, as its editor makes after a write (8d5ad4d2,
 ///     8d5ad4d6).
-void edited() { stock<void(Address)>(0x8d54b3b6)(stock<Address()>(0x8d54b438)()); }
+void edited() { stock<void(Address)>(OPXY_STOCK(8d54b3b6))(stock<Address()>(OPXY_STOCK(8d54b438))()); }
 
 /// The section's text around its base64.
 const char kOpen[] = "    \"open-xy.locks\": {\n      \"pool\": \"";
@@ -382,7 +386,7 @@ u32 base64_bytes(u32 bytes) { return 4 * ((bytes + 2) / 3); }
 /// @param file Open stream owned by the caller.
 /// @return Whole elements transferred before EOF or an error.
 u32 file_write(const void* data, u32 size, u32 count, void* file) {
-    return stock<u32(const void*, u32, u32, void*)>(0x8fed0780)(data, size, count, file);
+    return stock<u32(const void*, u32, u32, void*)>(OPXY_STOCK(8fed0780))(data, size, count, file);
 }
 /// Encoding alphabet for companion payloads.
 const char kBase64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -440,7 +444,7 @@ private:
 
 /// @brief Check the step held condition for storage and recall of drum step locks.
 /// @return True when `stock<u32()>(0x8d5b7e34)() != 0`.
-bool step_held() { return stock<u32()>(0x8d5b7e34)() != 0; }
+bool step_held() { return stock<u32()>(OPXY_STOCK(8d5b7e34))() != 0; }
 
 /// @brief Resolve take step for storage and recall of drum step locks.
 /// @param track Zero-based stock track index.
@@ -515,9 +519,9 @@ bool held_set(u32 track, u32 key, u32 field, bool present, i32 value) {
     // The step's handle word: the handle through stock's own writer, which sets the
     // mask and union bits; none left, the word cleared.
     if (pool.has(next)) {
-        if (next != slot.handle()) stock<void(u32, u32, u32, u32)>(0x8d586f40)(track, step, kHandleWord, next);
+        if (next != slot.handle()) stock<void(u32, u32, u32, u32)>(OPXY_STOCK(8d586f40))(track, step, kHandleWord, next);
     } else if (slot.handle()) {
-        stock<void(u32, u32, u32, u32)>(0x8d586f40)(track, step, kHandleWord, 0);
+        stock<void(u32, u32, u32, u32)>(OPXY_STOCK(8d586f40))(track, step, kHandleWord, 0);
         clear_slot(slot);
     }
     edited();
@@ -543,7 +547,7 @@ using opxy::i32;
 /// @param position Offset in the current sequence.
 /// @return Value of `result` on completion.
 u32 sdk_lock_step(u32 project, u32 track, u32 position) {
-    const u32 result = stock<u32(u32, u32, u32)>(0x8d5936c0)(project, track, position);
+    const u32 result = stock<u32(u32, u32, u32)>(OPXY_STOCK(8d5936c0))(project, track, position);
     // The players' pattern loops share this site (PlayerLoops.cpp); kit_absent without them.
     sdk_player_loop_note(track, position);
     if (track >= kAllTracks || !handle_client(track)) return result;
@@ -551,7 +555,7 @@ u32 sdk_lock_step(u32 project, u32 track, u32 position) {
     const i32 step = (static_cast<i32>(position) + 240) / 480;  // as the pass finds it (8d593708..8d593714)
     u32 h = 0;
     if (step >= 0 && static_cast<u32>(step) < kSteps) {
-        const Address p = stock<Address(u32)>(0x8d586014)(track);
+        const Address p = stock<Address(u32)>(OPXY_STOCK(8d586014))(track);
         h = step_slot(p, static_cast<u32>(step)).handle();
         if (h) {
             const u32 now = word_at(kLive + track * kLiveBytes + kHandleWord * 4);

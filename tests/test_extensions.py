@@ -50,6 +50,13 @@ class Extensions(unittest.TestCase):
         _, machines, _ = native.configuration(read_collection(None, (), [PROBE]))
         selected = native.subset(machines, [])
         assembly = records.assembly(selected)
+        # A build's own object, with its assembler left out.
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(native, 'execute', side_effect=InterruptedError), \
+                self.assertRaises(InterruptedError):
+            try:
+                native.records_object(folder, {'as': 'as'}, selected)
+            finally:
+                self.assertEqual((Path(folder) / records.OBJECT).with_suffix('.s').read_text(encoding='utf-8'), assembly)
         self.assertIn('sdk_machine_record_count:\n    .long 0\n', assembly)
         self.assertIn('sdk_machine_records:\n.section .bss', assembly)
         self.assertIn(f'sdk_machine_record_space_bytes:\n    .long {records.RECORD_TABLE_BYTES}\n', assembly)
@@ -186,8 +193,9 @@ class Extensions(unittest.TestCase):
             for input_features in (False, True):
                 source = extensions.generate_collection(Path(output), [configured],
                                                         input_features=input_features).read_text()
-                self.assertIn('{"probe", 0x2u, 0x8u, hooks}', source)
                 self.assertIn('claim_keys, 5, action_claims, 4, claim_chords, claim_conditions', source)
+            source = extensions.generate_extension(Path(output), configured).read_text()
+            self.assertIn('sdk_extension_probe_record = {opxy::platform::extension_kind, "probe", 0x2u, 0x8u, 0x0u, ', source)
 
     def test_every_extension_hook_names_its_events_and_every_event_has_a_site(self):
         profile = config()
@@ -227,14 +235,13 @@ class Extensions(unittest.TestCase):
             adapter = extensions.generate_extension(output, probe).read_text()
             self.assertIn('opxy::extensions::probe::reset_input()', adapter)
             self.assertIn('opxy::extensions::probe::process_input(stereo)', adapter)
-            self.assertIn('sdk_live_input_controls() { return nullptr; }', adapter)
+            self.assertIn('live_input_processor = {nullptr, ', adapter)
+            self.assertIn(', &live_input_processor, nullptr, nullptr, nullptr, nullptr, nullptr};', adapter)
             configured = extensions.extension_at(folder.declare(live_input={'controls': True}))
             adapter = extensions.generate_extension(output, configured).read_text()
-            self.assertIn('opxy::extensions::probe::input_controls', adapter)
+            self.assertIn('live_input_processor = {&opxy::extensions::probe::input_controls, ', adapter)
             self.assertIn('opxy::extensions::probe::prepare_input(parameters)', adapter)
             self.assertIn('static_assert(opxy::live_input::valid_controls', adapter)
-            table = extensions.generate_collection(output, [configured]).read_text()
-            self.assertIn('sdk_live_input_gui_tick() { sdk_live_input_publish(); }', table)
             with self.assertRaisesRegex(ValueError, 'Only one live input processor'):
                 extensions.check_collection([probe, replace(probe, id='other', claims=(), actions=())])
         ordinary = native.Collection([], [extensions.extension_at(PROBE)])

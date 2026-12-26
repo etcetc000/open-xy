@@ -361,6 +361,10 @@
     "synth_shift": [
       "synthShift"
     ],
+    "effect_slot": [
+      "effect",
+      "loadable"
+    ],
     "idle": [
       "idle"
     ],
@@ -375,6 +379,9 @@
     ],
     "aux_brain": [
       "aux_brain"
+    ],
+    "dev_tools": [
+      "dev_tools"
     ],
     "load_governor": [
       "load_governor"
@@ -402,6 +409,9 @@
     "rom_float": [
       "romFloat"
     ],
+    "control_interaction": [
+      "controlInteraction"
+    ],
     "hot_code": [
       "hot_code"
     ],
@@ -413,13 +423,21 @@
     ],
     "audio_tick": [
       "audioTransport",
-      "l2_loader"
+      "l2_loader",
+      "loadable"
     ],
     "fast_memory": [
       "fast_memory"
     ],
     "l2_data": [
       "l2_data"
+    ],
+    "loadable": [
+      "loadable"
+    ],
+    "site_switch": [
+      "aux_brain",
+      "loadable"
     ]
   },
   "patches": [
@@ -766,6 +784,17 @@
       "length": 8,
       "before": "08da03086c910000",
       "after": "08da4c8d80c30000"
+    },
+    {
+      "kind": "hook",
+      "name": "Clear a send's slot before an effect is built there",
+      "service": "effect_slot",
+      "address": "0x8d506f54",
+      "file_offset": "0x13e1b0",
+      "length": 4,
+      "before": "01506100",
+      "symbol": "sdk_effect_slot",
+      "call": true
     },
     {
       "kind": "table",
@@ -1297,7 +1326,7 @@
     },
     {
       "kind": "hook",
-      "name": "Audio processor's background service, after stock's: the audio transport's, the on-chip loader's tick",
+      "name": "Audio processor's background service, after stock's: the audio transport's, the on-chip loader's tick, the machine loader's",
       "address": "0x8c0ba4f4",
       "file_offset": "0xf1730",
       "length": 8,
@@ -1306,6 +1335,7 @@
       "service": "audio_tick",
       "call": true,
       "symbols": {
+        "loadable": "sdk_loader_tick_hook",
         "l2_loader": "sdk_l2_tick_hook",
         "telemetry": "sdk_telemetry_tick"
       }
@@ -1319,6 +1349,160 @@
       "before": "f9e3d525",
       "symbol": "sdk_telemetry_receive_hook",
       "service": "telemetry",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: the processors' agreement message, in the board receiver's default case before stock's handler",
+      "address": "0x8d5b18c4",
+      "file_offset": "0x1e8b1c",
+      "length": 4,
+      "before": "ffe34ae9",
+      "symbol": "sdk_loader_board",
+      "service": "loadable",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: the start's pass over every page's artwork, which leaves a loaded machine's until it shows",
+      "address": "0x8d520d50",
+      "file_offset": "0x157fac",
+      "length": 4,
+      "before": "ffe3c8ff",
+      "symbol": "sdk_loader_page",
+      "service": "loadable",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: svg_loader's read of a page's SVG file, the generic page's and a loaded synth's artwork from the base and its .xymod",
+      "address": "0x8d56d6b6",
+      "file_offset": "0x1a4912",
+      "length": 4,
+      "before": "04e3a526",
+      "symbol": "sdk_loader_svg",
+      "service": "loadable",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: db2's read of content/op1_factory.json, with each loaded synth's engine entry added",
+      "address": "0x8d4e06e4",
+      "file_offset": "0x117940",
+      "length": 8,
+      "before": "00de048c90240000",
+      "symbol": "sdk_loader_factory_json",
+      "service": "loadable",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: FileManager::read_file's size of a file, the catalog's with the added entries, a preset from a .xymod",
+      "address": "0x8c0414a0",
+      "file_offset": "0x786dc",
+      "length": 8,
+      "before": "ffe39afa2830050d",
+      "symbol": "sdk_loader_file_size_hook",
+      "service": "loadable",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: FileManager::read_file's open, a preset from a .xymod",
+      "address": "0x8c0414fc",
+      "file_offset": "0x78738",
+      "length": 8,
+      "before": "00deed8f48030000",
+      "symbol": "sdk_loader_file_open",
+      "service": "loadable",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: FileManager::read_file's read, the catalog's entries spliced in",
+      "address": "0x8c041554",
+      "file_offset": "0x78790",
+      "length": 8,
+      "before": "00deed8fbc050000",
+      "symbol": "sdk_loader_file_read",
+      "service": "loadable",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: the WAV reader's open, a sample from a .xymod",
+      "address": "0x8d4fda5c",
+      "file_offset": "0x134cb8",
+      "length": 8,
+      "before": "00deed8f48030000",
+      "symbol": "sdk_loader_wav_open",
+      "service": "loadable",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: the WAV reader's seek, in a sample from a .xymod",
+      "address": "0x8d4fd85a",
+      "file_offset": "0x134ab6",
+      "length": 8,
+      "before": "00deed8fcc060000",
+      "symbol": "sdk_loader_wav_seek",
+      "service": "loadable",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: the preset scan's opendir, the folders loaded synths carry in their .xymod",
+      "address": "0x8d4eb948",
+      "file_offset": "0x122ba4",
+      "length": 8,
+      "before": "00de0b8c4ae50000",
+      "symbol": "sdk_loader_dir_open",
+      "service": "loadable",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: the preset scan's readdir",
+      "address": "0x8d4eb97c",
+      "file_offset": "0x122bd8",
+      "length": 8,
+      "before": "00de0b8ca4e60000",
+      "symbol": "sdk_loader_dir_next",
+      "service": "loadable",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: the preset scan's closedir",
+      "address": "0x8d4ebbf4",
+      "file_offset": "0x122e50",
+      "length": 8,
+      "before": "00de0b8cb2e70000",
+      "symbol": "sdk_loader_dir_close",
+      "service": "loadable",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: a preset read by any of stock's three preset jobs, whose machine is loaded before the job ends",
+      "address": "0x8d4e56e4",
+      "file_offset": "0x11c940",
+      "length": 4,
+      "before": "ffe3c8f4",
+      "symbol": "sdk_loader_preset",
+      "service": "loadable",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: the end of the job that gives a track an engine and its default preset, dropped when another was chosen meanwhile",
+      "address": "0x8d4df15c",
+      "file_offset": "0x1163b8",
+      "length": 8,
+      "before": "00de058cc03f0000",
+      "symbol": "sdk_loader_preset_end",
+      "service": "loadable",
       "call": true
     },
     {
@@ -1355,6 +1539,16 @@
       "length": 4,
       "before": "ffe3c0fe",
       "symbol": "sdk_preset_type",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "The folder walk's call of itself: packs' names and presets without listing every file",
+      "address": "0x8c042a70",
+      "file_offset": "0x79cac",
+      "length": 12,
+      "before": "03c80018f3b0b8a0ffe35eff",
+      "symbol": "sdk_walk_folder_hook",
       "call": true
     },
     {
@@ -2821,14 +3015,16 @@
     },
     {
       "kind": "hook",
-      "name": "Late blocks: the audio task's wait for the next block boundary (the semaphore take 8c03e6f4), after each block",
+      "name": "The audio task's wait for the next block boundary (the semaphore take 8c03e6f4): overload relief (docs/abi-1.2.1.md#overload-relief)",
       "address": "0x8d4d247e",
       "file_offset": "0x1096da",
       "length": 8,
       "before": "00de038cf4e60000",
-      "symbol": "sdk_late_wait",
+      "symbol": "sdk_audio_wait",
       "call": true,
-      "service": "late_blocks"
+      "symbols": {
+        "late_blocks": "sdk_late_wait"
+      }
     },
     {
       "kind": "hook",
@@ -2906,6 +3102,17 @@
       "symbol": "sdk_aux_brain_cut_hook",
       "call": true,
       "service": "aux_brain"
+    },
+    {
+      "kind": "hook",
+      "name": "Developer tools: the USB MIDI command handler's call of the common dispatcher (8d5aeb58) for a type it does not switch on itself",
+      "address": "0x8d577530",
+      "file_offset": "0x1ae78c",
+      "length": 4,
+      "before": "01e314bb",
+      "symbol": "sdk_dev_tools_message",
+      "call": true,
+      "service": "dev_tools"
     },
     {
       "kind": "hook",
@@ -3110,6 +3317,53 @@
       "length": 1,
       "before": "01",
       "after": "00"
+    },
+    {
+      "kind": "hook",
+      "name": "Voice pool: the budget cut's recount (8d51cc4a), uninterrupted (docs/abi-1.2.1.md#voice-recount)",
+      "address": "0x8d51cf46",
+      "file_offset": "0x1541a2",
+      "length": 4,
+      "before": "ffe382fe",
+      "symbol": "sdk_voice_recount",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Voice pool: the note-on's recount (8d51cc4a), uninterrupted (docs/abi-1.2.1.md#voice-recount)",
+      "address": "0x8d51de08",
+      "file_offset": "0x155064",
+      "length": 4,
+      "before": "ffe321f7",
+      "symbol": "sdk_voice_recount",
+      "call": true
+    },
+    {
+      "kind": "limit",
+      "name": "Voice limiter, choosing the voices to cut (8d51ce6a): CC = R5 == R7 (stage 6, dying) becomes CC = R7 <= R5, so a voice that finished dying (stage 7, gate off, not freed yet) is passed over too, and the next block frees it (docs/abi-1.2.1.md)",
+      "address": "0x8d51ceac",
+      "file_offset": "0x154108",
+      "length": 2,
+      "before": "3d08",
+      "after": "2f09"
+    },
+    {
+      "kind": "limit",
+      "name": "Voice limiter, counting the voices over the budget (8d51cf3c): CC = R6 == R2 (stage 6, dying) becomes CC = R2 <= R6, so a voice that finished dying counts as gone (docs/abi-1.2.1.md)",
+      "address": "0x8d51d066",
+      "file_offset": "0x1542c2",
+      "length": 2,
+      "before": "1608",
+      "after": "3209"
+    },
+    {
+      "kind": "limit",
+      "name": "Voice limiter, the quiet-tail kill (8d51e3fc): CC = R1 == R5 (stage 6, dying) becomes CC = R5 <= R1, so it takes a voice that still sounds, not one that finished dying (docs/abi-1.2.1.md)",
+      "address": "0x8d51e442",
+      "file_offset": "0x15569e",
+      "length": 2,
+      "before": "2908",
+      "after": "0d09"
     },
     {
       "kind": "limit",

@@ -2,12 +2,10 @@
 
 #include "LiveInputTransport.hpp"
 #include "Stock.hpp"
+#include "../../common/extension/ExtensionRuntime.hpp"
 #include <opxy/live_input.hpp>
 
 extern "C" {
-/// @brief Resolve the registered rows for the external audio page.
-/// @return Pointer into the storage used for the external audio page.
-const opxy::live_input::Controls* sdk_live_input_controls() __asm__("sdk_live_input_controls");
 opxy::u32 sdk_live_input_page() __asm__("sdk_live_input_page");
 bool sdk_live_input_toggle_page() __asm__("sdk_live_input_toggle_page");
 bool sdk_live_input_turn(opxy::u32, const opxy::i32*) __asm__("sdk_live_input_turn");
@@ -23,7 +21,7 @@ using namespace opxy::platform;
 using namespace live_input_transport;
 
 /// Controls published to the live input page.
-constexpr u32 gui_parameters = 0x86bd027c;
+OPXY_STOCK_AT(gui_parameters, 86bd027c);
 /// Current page of the live input menu.
 constexpr u32 selected_page = 0x0801eae4;
 /// Current destination chosen by the GUI.
@@ -36,7 +34,8 @@ bool initialized, /**< Tracks whether initialized applies during the external au
 /// @brief Resolve shift controls for the external audio page.
 /// @return Pointer into the storage used for the external audio page.
 const live_input::Controls* shift_controls() {
-    const auto* controls = sdk_live_input_controls();
+    const auto* live = extensions_live_input();
+    const auto* controls = live ? live->controls : nullptr;
     if (controls && !initialized) {
         for (u32 row = 0; row < live_input::row_count; ++row) selected[row] = controls->rows[row].initial;
         initialized = true;
@@ -65,7 +64,9 @@ u32 brain_scale() {
     // The stock Brain M1 renderer selects its manual scale triple or the
     // resolved triple returned by 8d58b324. Its keyboard uses the first word
     // as the pitch-class base and the third as the scale family (8d5ab190).
-    constexpr u32 project = 0x840a0524, manual = 0x84eb5584, resolved = 0x860bf520;
+    OPXY_STOCK_AT(project, 840a0524);
+    OPXY_STOCK_AT(manual, 84eb5584);
+    OPXY_STOCK_AT(resolved, 860bf520);
     if (!word(project) || word(project + 4)) return 0;
     const bool follows_brain = byte(manual) || byte(manual + 8);
     const u32 source = follows_brain
@@ -154,5 +155,5 @@ void sdk_live_input_publish() {
     const u32 previous = word(address);
     const u32 value = (monitoring(previous) ? previous & ~option_mask : tag) | options;
     if (previous != value)
-        stock<void(u32, u32, u32, i32)>(0x8d5acea8)(gui_parameters, track, slot, static_cast<i32>(value));
+        stock<void(u32, u32, u32, i32)>(OPXY_STOCK(8d5acea8))(gui_parameters, track, slot, static_cast<i32>(value));
 }

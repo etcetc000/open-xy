@@ -5,7 +5,9 @@
 #include <cstdlib>
 #include <string>
 #include <ProjectCompanion.cpp>
+#include "player_machines.hpp"
 #include "project_master.hpp"
+#include "host_heap.hpp"
 #include <TrackControlProject.cpp>
 extern "C" void sdk_control_forget() {}
 void opxy::platform::control_loaded(const opxy::platform::ControlMachine&) {}
@@ -61,7 +63,7 @@ namespace {
 const opxy::u8 saved_bytes[5] = {'s', 't', 'a', 't', 0xff};
 opxy::u32 loaded = 99;
 opxy::u8 loaded_bytes[16];
-int ready() { return 1; }
+int ready() { return !std::getenv("OFF"); }  // OFF: the keeping machine is off
 opxy::u32 save(opxy::u8* data) {
     for (opxy::u32 i = 0; i < 5; ++i) data[i] = saved_bytes[i];
     return 5;
@@ -79,6 +81,8 @@ static const opxy::platform::ControlMachine sdk_control_machines_rows[] = {
     {nullptr, nullptr, nullptr, nullptr, nullptr, 0, nullptr, nullptr, false, 0, nullptr, {}, false, false}};
 const opxy::platform::ControlMachine* sdk_control_machines = sdk_control_machines_rows;
 opxy::u32 sdk_control_machine_count = 2;
+void (*sdk_control_stopping)(const opxy::platform::ControlMachine&) = nullptr;
+void (*sdk_control_starting)(const opxy::platform::ControlMachine&) = nullptr;
 }
 
 // Aux tracks (AuxTracks.cpp): a machine may hold patterns of track 11, with
@@ -135,12 +139,14 @@ Address opxy::platform::host_stock_address(Address address) {
     case 0x8d588988: return reinterpret_cast<Address>(&stock_clear);
     case 0x840a0528: return reinterpret_cast<Address>(&loading);
     }
+    if (const Address at = host_heap::at(address)) return at;
     std::abort();
 }
 
-// project_companion <path> <stock result> [read | clear | random | busy]: saves, or
+// project_companion <path> <stock result> [read | clear | random | busy | again | next]: saves, or
 // loads the project, starts a new one (clear or random), or tries to while a project
 // is loading (busy), and prints what the keeping machine got back as hex, or "none".
+// again loads the project and saves it; next loads it, starts a new one and saves that there. FULL: no room to hold.
 int main(int argc, char** argv) {
     if (argc != 3 && argc != 4 && argc != 5) return 2;
     char* packet_end=nullptr;
@@ -160,6 +166,15 @@ int main(int argc, char** argv) {
     if (argc == 3 || master) return sdk_project_save(nullptr, saving) == save_result ? 0 : 1;
     const std::string mode = argv[3];
     loading = mode == "busy";
+    host_heap::full = std::getenv("FULL") != nullptr;
+    if (mode == "again" || mode == "next") {
+        sdk_control_kept_load(saving);
+        std::printf("held %d\n", host_heap::blocks);
+        if (mode == "next") sdk_project_clear(0, 0, 0);
+        const bool saved = sdk_project_save(nullptr, saving) == save_result;
+        forget_kept();
+        return saved && !host_heap::blocks ? 0 : 1;
+    }
     if (mode == "read") {
         // The companion's load hook (project_load.cpp tests it) gives track control
         // the path after a load that succeeds, and nothing after one that fails.

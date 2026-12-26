@@ -6,11 +6,12 @@ COMMANDS = '''Commands:
   definition  Upgrade definition.json or generate an editor header: python sdk.py definition --help
   migrate     Upgrade a definition and preview mechanical C++ edits: python sdk.py migrate --machine <folder> --dry-run
   profile   Hardware machine measurements: python sdk.py profile --help
+  dev       Screenshots, keys, notes and state of a running OP-XY over USB MIDI: python sdk.py dev --help
   check     Contributor checks: python sdk.py check [--help]
   preview   Browser audition build: python sdk.py preview --machine ../mymachine --out local/preview-001
   new       Start a machine repository: python sdk.py new --repository [--kind synth|effect] [--controls 4..8] --id mymachine --name "My Machine" --out ../mymachine
   test      Check machine and extension folders anywhere: python sdk.py test --machine ../mymachine | --extension ../myextension [--firmware]
-  catalog   Published machines and extensions: python sdk.py catalog check | fetch | test [--tags]
+  catalog   Published machines and extensions: python sdk.py catalog check | fetch | test | package [--tags]
   project   Project companions: python sdk.py project write --layout layout.json song.xy | check song.xy
   compile   Native module only: python sdk.py compile --help
   build     Native firmware package: python sdk.py build [--machine <folder>] --help
@@ -34,6 +35,9 @@ if __name__ == '__main__':
         raise SystemExit(main(argv, command))
     if command == 'profile':
         from tools.benchmark import main
+        raise SystemExit(main(argv))
+    if command == 'dev':
+        from tools.dev_tools import main
         raise SystemExit(main(argv))
     if command == 'new':
         from tooling.custom_preview import main

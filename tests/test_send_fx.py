@@ -45,6 +45,7 @@ class SendFx(unittest.TestCase):
                                   'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             stock = stock.replace('reinterpret_cast<T*>(address)', 'reinterpret_cast<T*>(host_stock_address(address))')
             (folder / 'Stock.hpp').write_text(stock)
+            copy_unit(folder, 'StockSymbol.hpp')
             source = folder / 'SendFx.cpp'
             source.write_text((PLATFORM / 'audio/SendFx.cpp').read_text())
             for name in ('SendBus.hpp', 'IdleCut.hpp'):

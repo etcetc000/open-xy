@@ -2,16 +2,28 @@
 
 #include "ExtensionRuntime.hpp"
 
+/// This processor's parts, from its active extensions (ExtensionRecord.hpp).
+opxy::platform::ExtensionParts sdk_extension_parts;
+
 namespace opxy { namespace platform {
 namespace {
 /// Selection observed by this update.
 extensions::Context current;
-/// Contiguous items in registration order.
-const ExtensionEntry* entries;
-/// Reference to registry used by permission-checked extension events.
+/// An extension's place in callback order: held once it has a record, called while it is active.
+struct Row {
+    const ExtensionRecord* record; /**< Its record, or null. */
+    bool active; /**< Its callbacks run. */
+    const master_processor::Registration* master; /**< Its master processor, or null: none, or none that can run. */
+};
+/// The extension table (ExtensionRecord.hpp).
+Row rows[extension_rows];
+u32 row_count, /**< Rows up to the last one ever held. */
+    active_count, /**< Rows whose callbacks run: with none, every event returns at once. */
+    built_in; /**< Rows of the build's own collection. */
+/// Null until ready() accepts the build's registry and collection.
 const ExtensionRegistry* registry;
-/// Valid prefix of the adjacent registration table.
-u32 entry_count;
+/// The extension whose callback runs (sdkExtensionsRunning).
+const ExtensionRecord* volatile running;
 bool initialized, /**< Tracks whether initialized applies during permission-checked extension events. */
     dispatching; /**< Tracks whether dispatching applies during permission-checked extension events. */
 /// Fixed storage for notification in permission-checked extension events.
@@ -60,11 +72,7 @@ bool same_text(const char* a, const char* b) {
 /// @param count Number of valid elements.
 /// @return The encoded result `count >= 32 ? ~0u : (1u << count) - 1`.
 u32 bits(u32 count) { return count >= 32 ? ~0u : (1u << count) - 1; }
-#ifdef OPXY_PLAIN_EXTENSIONS
-
-// The collection must agree with the registry, whatever the build checked:
-// claims exclusive and known, every action backed by a claim its holder owns.
-#else
+#ifndef OPXY_PLAIN_EXTENSIONS
 /// @brief Limits of the current extension callback.
 /// @param table Read-only extension registry borrowed for this call.
 /// @param action Operation requested by the active extension.
@@ -72,19 +80,95 @@ u32 bits(u32 count) { return count >= 32 ? ~0u : (1u << count) - 1; }
 ActionScope scope(const ExtensionRegistry& table, u32 action) {
     return table.action_scopes ? table.action_scopes[action] : ActionScope::claimed_control;
 }
-
-// The collection must agree with the registry, whatever the build checked:
-// Claims are exclusive and known; actions need their claimed key or event scope.
 #endif
-/// @brief The producer has completed its update.
-/// @return False if `scope(known, a) != ActionScope::claimed_control` or a subsequent check fails.
+/// @brief Claims that grant an action to an extension.
+/// @param record The extension's record.
+/// @param action The action's place in the registry.
+/// @param any The claims to take when neither names one.
+/// @return A claim mask.
+u32 needed(const ExtensionRecord& record, u32 action, u32 any) {
+    const u32 named = 1u << action == action_edit_notes ? record.editClaims : registry->action_claims[action];
+    return named ? named : any;
+}
+/// @brief Check a master processor: all the host calls is there, and its name fits stock's list.
+/// @param master The processor.
+/// @return Whether it can be chosen.
+bool valid(const master_processor::Registration& master) {
+    const master::Processor* const p = master.processor;
+    if (!master.id || !*master.id || !p || !p->label || !*p->label || !p->reset || !p->prepare || !p->process ||
+        master.parameterCount > parameter_slots || (master.parameterCount && !master.parameters) ||
+        !master.display || !master.display->frame || !master.display->reset ||
+        !master.display->parameterReset) return false;
+    for (u32 i = 0; i < 16; ++i) if (!p->label[i]) return true;
+    return false;
+}
+/// @brief Check one record against the registry, whatever the build or the file's package checked: its claims
+///     and actions are known, and each action has the claimed key or the event it needs.
+/// @param record The extension's record.
+/// @return Whether its callbacks may run.
+bool valid(const ExtensionRecord& record) {
+    if (record.kind != extension_kind || !record.id || !*record.id || !record.hooks ||
+        (record.claims & ~bits(registry->claim_count)) || (record.actions & ~bits(registry->action_count)) ||
+        (record.editClaims & ~record.claims) || (record.claims && !record.hooks->queued_control) ||
+        (record.live && (!record.live->reset || !record.live->process ||
+                         !record.live->controls != !record.live->prepare))) return false;
+    for (u32 a = 0; a < registry->action_count; ++a) {
+        if (!(record.actions & (1u << a))) continue;
+#ifndef OPXY_PLAIN_EXTENSIONS
+        if (scope(*registry, a) == ActionScope::motion) {
+            if (!record.motion || !record.motion->motion || registry->action_claims[a]) return false;
+            continue;
+        }
+        if (scope(*registry, a) != ActionScope::claimed_control) return false;
+#endif
+        if (!(record.claims & needed(record, a, record.claims))) return false;
+    }
+    return true;
+}
+/// @brief Check an extension's master processor apart from the rest: one of the build's own that can't run is left out
+///     alone, so the extension and every other go on.
+/// @param record The extension's record.
+/// @return It, or null when it has none, or none that can run.
+const master_processor::Registration* usable_master(const ExtensionRecord& record) {
+    return record.master && record.artwork && valid(*record.master) ? record.master : nullptr;
+}
+/// @brief Find the extension that already has something a new one can't share: an ID, a claim, a master processor's
+///     name in projects, an artwork file, or the one input monitor, live input processor, Drumline page,
+///     Sample Studio or checkpoint.
+/// @param record The new extension's record.
+/// @return The other's record, or null.
+const ExtensionRecord* conflict(const ExtensionRecord& record) {
+    for (u32 i = 0; i < row_count; ++i) {
+        const ExtensionRecord* const other = rows[i].record;
+        if (other && ((other->claims & record.claims) ||
+                      (other->actions & record.actions & (action_monitor_input | action_checkpoint)) ||
+                      (other->live && record.live) || (other->page && record.page) ||
+                      (other->editor && record.editor) ||
+                      (rows[i].master && record.master && same_text(rows[i].master->id, record.master->id)) ||
+                      same_text(other->artwork, record.artwork) ||
+                      same_text(other->id, record.id))) return other;
+    }
+    return nullptr;
+}
+/// @brief Give the hooks what an active extension supplies: conflict() lets a start have one of each.
+/// @param record The extension's record.
+void supply(const ExtensionRecord& record) {
+    if (record.live) sdk_extension_parts.live = record.live;
+    if (record.page) sdk_extension_parts.page = record.page;
+    if (record.editor) {
+        sdk_extension_parts.editor = record.editor;
+        sdk_extension_parts.player = record.player;
+    }
+}
+/// @brief Take the build's registry and collection, once. One bad record turns the whole collection off.
+/// @return Whether extensions can run.
 bool ready() {
-    if (initialized) return entries != nullptr;
+    if (initialized) return registry != nullptr;
     initialized = true;
     u32 count = 0;
-    const ExtensionEntry* list = extension_collection(count);
+    const ExtensionRecord* const* const list = extension_collection(count);
     const ExtensionRegistry& known = extension_registry();
-    if (!list || count > 16 || known.claim_count > 32 || known.action_count > 32 ||
+    if (!list || count > extension_rows || known.claim_count > 32 || known.action_count > 32 ||
         !known.claim_keys || !known.claim_chords || !known.claim_conditions || !known.action_claims) return false;
     for (u32 c = 0; c < known.claim_count; ++c)
         if (known.claim_keys[c] >= claim_key_limit || known.claim_conditions[c].page_count > pages_per_claim ||
@@ -96,46 +180,29 @@ bool ready() {
             (known.claim_keys[c] >= 56 || (known.claim_keys[c] >= 26 && known.claim_keys[c] < 50) ||
              known.claim_chords[c] >> 56 || (known.claim_chords[c] & (((1ull << 24) - 1) << 26)) ||
              (known.claim_chords[c] & (1ull << known.claim_keys[c]))))) return false;
-#ifdef OPXY_PLAIN_EXTENSIONS
-    u32 claimed = 0;
-#else
-    u32 claimed = 0, monitor_owners = 0;
-#endif
-    bool checkpoint_owner = false;
-    for (u32 i = 0; i < count; ++i) {
-        const ExtensionEntry& entry = list[i];
-        if (!entry.id || !*entry.id || !entry.hooks || (entry.claims & claimed) ||
-            (entry.claims & ~bits(known.claim_count)) || (entry.actions & ~bits(known.action_count)) ||
-            (entry.claims && !entry.hooks->queued_control)) return false;
-        for (u32 a = 0; a < known.action_count; ++a) {
-            if (!(entry.actions & (1u << a))) continue;
-#ifndef OPXY_PLAIN_EXTENSIONS
-            if (scope(known, a) == ActionScope::motion) {
-                if (!entry.motion_hooks || !entry.motion_hooks->motion || known.action_claims[a]) return false;
-                continue;
-            }
-            if (scope(known, a) != ActionScope::claimed_control) return false;
-#endif
-            const u32 needs = known.action_claims[a] ? known.action_claims[a] : bits(known.claim_count);
-            if (!(entry.claims & needs)) return false;
-        }
-#ifndef OPXY_PLAIN_EXTENSIONS
-        if (entry.actions & action_monitor_input) ++monitor_owners;
-        if (monitor_owners > 1) return false;
-#endif
-        if (entry.actions & action_checkpoint) {
-            if (checkpoint_owner) return false;
-            checkpoint_owner = true;
-        }
-        claimed |= entry.claims;
-        for (u32 j = 0; j < i; ++j)
-            if (same_text(entry.id, list[j].id)) return false;
-    }
-    entries = list;
     registry = &known;
-    entry_count = count;
+    for (row_count = 0; row_count < count; ++row_count) {
+        const ExtensionRecord* const record = list[row_count];
+        if (!record || !valid(*record) || conflict(*record)) {
+            registry = nullptr;
+            row_count = active_count = 0;
+            sdk_extension_parts = {};
+            return false;
+        }
+        rows[row_count] = {record, true, usable_master(*record)};
+        supply(*record);
+    }
+    for (u32 i = count; i < extension_rows; ++i) rows[i] = {};
+    active_count = built_in = count;
     return true;
 }
+/// @brief The record of a row whose callbacks run.
+/// @param row The row.
+/// @return The record, or null for a row that is empty or only held.
+const ExtensionRecord* active(u32 row) { return rows[row].active ? rows[row].record : nullptr; }
+/// @brief Whether an event has anyone to go to.
+/// @return False during another event's callbacks and with no active extension.
+bool listening() { return !dispatching && ready() && active_count; }
 
 /// @brief Whether a claim's page and modifier conditions hold as the key arrived.
 /// @param claim Claim condition from the registry.
@@ -173,7 +240,7 @@ bool fires(u32 c, const extensions::Control& control, const ClaimState& state) {
 /// @param state Live controller state at key dispatch.
 /// @param withholding When true, keep only withholding claims.
 /// @return Bitmask of matching claims.
-u32 fired(const ExtensionEntry& entry, const extensions::Control& control, const ClaimState& state,
+u32 fired(const ExtensionRecord& entry, const extensions::Control& control, const ClaimState& state,
           bool withholding) {
     u32 result = 0;
     for (u32 c = 0; c < registry->claim_count; ++c)
@@ -183,17 +250,16 @@ u32 fired(const ExtensionEntry& entry, const extensions::Control& control, const
 }
 
 /// @brief The claimed-control actions a set of fired claims grants their holder.
-/// @param entry Extension entry to test.
+/// @param entry Extension record to test.
 /// @param claims Bitmask of fired claims.
 /// @return Bitmask of granted actions.
-u32 grants(const ExtensionEntry& entry, u32 claims) {
+u32 grants(const ExtensionRecord& entry, u32 claims) {
     u32 result = 0;
     for (u32 a = 0; claims && a < registry->action_count; ++a) {
 #ifndef OPXY_PLAIN_EXTENSIONS
         if (scope(*registry, a) != ActionScope::claimed_control) continue;
 #endif
-        const u32 needs = registry->action_claims[a] ? registry->action_claims[a] : entry.claims;
-        if ((entry.actions & (1u << a)) && (claims & needs)) result |= 1u << a;
+        if ((entry.actions & (1u << a)) && (claims & needed(entry, a, entry.claims))) result |= 1u << a;
     }
     return result;
 }
@@ -323,10 +389,11 @@ const extensions::MotionActions motion_actions = {monitor_input};
 
 /// @brief Resolve monitor owner for permission-checked extension events.
 /// @return Borrowed pointer, null if no matching record is available.
-static const ExtensionEntry* monitor_owner() {
+static const ExtensionRecord* monitor_owner() {
     if (!ready()) return nullptr;
-    for (u32 i = 0; i < entry_count; ++i)
-        if (entries[i].actions & action_monitor_input) return &entries[i];
+    for (u32 i = 0; i < row_count; ++i)
+        if (const auto* e = active(i))
+            if (e->actions & action_monitor_input) return e;
     return nullptr;
 }
 
@@ -341,46 +408,52 @@ const char* extensions_monitor_owner() {
 /// @return Borrowed pointer, null if no matching record is available.
 const extensions::InputMonitorText* extensions_monitor_text() {
     const auto* owner = monitor_owner();
-    return owner && owner->motion_hooks ? owner->motion_hooks->monitor_text : nullptr;
+    return owner && owner->motion ? owner->motion->monitor_text : nullptr;
 }
 
 /// @brief Check the extensions monitor available condition for permission-checked extension events.
 /// @return True when `monitor_owner() != nullptr`.
 bool extensions_monitor_available() { return monitor_owner() != nullptr; }
+
+/// @brief Find the live input processor, on either processor and from an audio block.
+/// @return Its callbacks, or null while no active extension has one.
+const LiveInput* extensions_live_input() { return ready() ? sdk_extension_parts.live : nullptr; }
 #endif
 
 /// @brief Handle extensions sync during permission-checked extension events.
 void extensions_sync() {
-    if (dispatching || !ready()) return;
+    if (!listening()) return;
     if (extension_checkpoint_backend().sync) extension_checkpoint_backend().sync();
     current.recording = extension_context(current.playing);
     current.page = extension_page();
     dispatching = true;
-    for (u32 i = 0; i < entry_count; ++i)
-        if (entries[i].hooks->context) entries[i].hooks->context(current);
+    for (u32 i = 0; i < row_count; ++i)
+        if (const auto* e = active(i))
+            if (e->hooks->context) running = e, e->hooks->context(current);
+    running = nullptr;
     dispatching = false;
 }
 
 /// @brief Check the extensions chord condition for permission-checked extension events.
 /// @param modifier Key held during the gesture.
 /// @param key Key associated with the event.
-/// @return False if `dispatching || key >= 56 || !ready()` or a subsequent check fails.
+/// @return False if `key >= 56 || !listening()` or a subsequent check fails.
 bool extensions_chord(u32 modifier, u32 key) {
-    if (dispatching || key >= 56 || !ready()) return false;
-    for (u32 i = 0; i < entry_count; ++i)
-        for (u32 c = 0; c < registry->claim_count; ++c)
-            if ((entries[i].claims & (1u << c)) && registry->claim_keys[c] == modifier &&
+    if (key >= 56 || !listening()) return false;
+    for (u32 i = 0; i < row_count; ++i)
+        for (u32 c = 0; active(i) && c < registry->claim_count; ++c)
+            if ((rows[i].record->claims & (1u << c)) && registry->claim_keys[c] == modifier &&
                 (registry->claim_chords[c] & (1ull << key))) return true;
     return false;
 }
 /// @brief Check the extensions modifier condition for permission-checked extension events.
 /// @param key Key associated with the event.
-/// @return False if `dispatching || !ready()` or a subsequent check fails.
+/// @return False if `!listening()` or a subsequent check fails.
 bool extensions_modifier(u32 key) {
-    if (dispatching || !ready()) return false;
-    for (u32 i = 0; i < entry_count; ++i)
-        for (u32 c = 0; c < registry->claim_count; ++c)
-            if ((entries[i].claims & (1u << c)) && registry->claim_keys[c] == key && registry->claim_chords[c]) return true;
+    if (!listening()) return false;
+    for (u32 i = 0; i < row_count; ++i)
+        for (u32 c = 0; active(i) && c < registry->claim_count; ++c)
+            if ((rows[i].record->claims & (1u << c)) && registry->claim_keys[c] == key && registry->claim_chords[c]) return true;
     return false;
 }
 /// @brief Handle extensions input activity during permission-checked extension events.
@@ -389,13 +462,17 @@ bool extensions_modifier(u32 key) {
 /// @param velocity Note attack intensity.
 /// @param pressed Enable the pressed path for this call.
 void extensions_input_activity(u32 track, u32 pitch, u32 velocity, bool pressed) {
-    if (dispatching || !ready()) return;
+    if (!listening()) return;
     const extensions::InputActivity activity = {track, pitch, velocity, pressed};
     dispatching = true;
-    for (u32 i = 0; i < entry_count; ++i) {
-        if (entries[i].hooks->input_activity) entries[i].hooks->input_activity();
-        if (entries[i].hooks->input_activity_details) entries[i].hooks->input_activity_details(activity);
+    for (u32 i = 0; i < row_count; ++i) {
+        const ExtensionRecord* const e = active(i);
+        if (!e) continue;
+        running = e;
+        if (e->hooks->input_activity) e->hooks->input_activity();
+        if (e->hooks->input_activity_details) e->hooks->input_activity_details(activity);
     }
+    running = nullptr;
     dispatching = false;
 }
 /// @brief Handle extensions recordable note on during permission-checked extension events.
@@ -403,66 +480,75 @@ void extensions_input_activity(u32 track, u32 pitch, u32 velocity, bool pressed)
 /// @param pitch Note or increment provided by the caller.
 /// @param velocity Note attack intensity.
 void extensions_recordable_note_on(u32 track, u32 pitch, u32 velocity) {
-    if (dispatching) return;
+    if (!listening()) return;
     extensions_sync();
-    if (!entries || track != current.recording.track || !current.recording.recordable ||
+    if (track != current.recording.track || !current.recording.recordable ||
         !current.playing || pitch > 127 || velocity > 127) return;
     const i32 radius = extension_collision_radius(track);
     if (radius < 0) return;
     const extensions::LiveNote note = {track, pitch, velocity, extension_position(track),
                                        static_cast<u32>(radius)};
     dispatching = true;
-    for (u32 i = 0; i < entry_count; ++i)
-        if (entries[i].hooks->recordable_note_on) entries[i].hooks->recordable_note_on(current, note);
+    for (u32 i = 0; i < row_count; ++i)
+        if (const auto* e = active(i))
+            if (e->hooks->recordable_note_on) running = e, e->hooks->recordable_note_on(current, note);
+    running = nullptr;
     dispatching = false;
 }
 /// @brief Handle extensions selected note off during permission-checked extension events.
 /// @param track Zero-based stock track index.
 /// @param pitch Note or increment provided by the caller.
 void extensions_selected_note_off(u32 track, u32 pitch) {
-    if (dispatching) return;
+    if (!listening()) return;
     extensions_sync();
     extensions_input_activity(track, pitch, 0, false);
-    if (!entries || track != current.recording.track) return;
+    if (track != current.recording.track) return;
     const extensions::NoteOff note = {track, pitch};
     dispatching = true;
-    for (u32 i = 0; i < entry_count; ++i)
-        if (entries[i].hooks->selected_note_off) entries[i].hooks->selected_note_off(current, note);
+    for (u32 i = 0; i < row_count; ++i)
+        if (const auto* e = active(i))
+            if (e->hooks->selected_note_off) running = e, e->hooks->selected_note_off(current, note);
+    running = nullptr;
     dispatching = false;
 }
 /// @brief Handle extensions recording tick during permission-checked extension events.
 /// @param delta Signed change relative to the preceding update.
 void extensions_recording_tick(u32 delta) {
-    if (dispatching) return;
+    if (!listening()) return;
     extensions_sync();
-    if (!entries || !current.recording.recordable || !current.playing) return;
+    if (!current.recording.recordable || !current.playing) return;
     const bool discontinuity = delta > 0x007fffffu;
     const extensions::Tick tick = {discontinuity ? 0 : extension_scaled_delta(current.recording.track, delta),
                                    discontinuity};
     dispatching = true;
-    for (u32 i = 0; i < entry_count; ++i)
-        if (entries[i].hooks->recording_tick) entries[i].hooks->recording_tick(current, tick);
+    for (u32 i = 0; i < row_count; ++i)
+        if (const auto* e = active(i))
+            if (e->hooks->recording_tick) running = e, e->hooks->recording_tick(current, tick);
+    running = nullptr;
     dispatching = false;
 }
 /// @brief Handle extensions queued control during permission-checked extension events.
 /// @param control Read-only control borrowed for this call.
 /// @param state Claim state captured when the key arrived.
 void extensions_queued_control(const extensions::Control& control, const ClaimState& state) {
-    if (dispatching) return;
+    if (!listening()) return;
     extensions_sync();
-    if (!entries) return;
     dispatching = true;
-    for (u32 i = 0; i < entry_count; ++i) {
+    for (u32 i = 0; i < row_count; ++i) {
+        const ExtensionRecord* const e = active(i);
+        if (!e) continue;
+        running = e;
         // Actions are granted while a claim fires and stock accepted the key.
-        const u32 claims = control.accepted ? fired(entries[i], control, state, false) : 0;
+        const u32 claims = control.accepted ? fired(*e, control, state, false) : 0;
 #ifdef OPXY_PLAIN_EXTENSIONS
-        transaction = {grants(entries[i], claims), false, false, false, false};
+        transaction = {grants(*e, claims), false, false, false, false};
 #else
-        transaction = {grants(entries[i], claims), false, false, ActionScope::claimed_control, false, false};
+        transaction = {grants(*e, claims), false, false, ActionScope::claimed_control, false, false};
 #endif
-        if (entries[i].hooks->queued_control) entries[i].hooks->queued_control(current, control, actions);
+        if (e->hooks->queued_control) e->hooks->queued_control(current, control, actions);
         transaction = {};
     }
+    running = nullptr;
     dispatching = false;
 }
 /// @brief Decide whether a key press or release should be withheld from stock.
@@ -471,7 +557,7 @@ void extensions_queued_control(const extensions::Control& control, const ClaimSt
 /// @param enabled False when the withholding path is bypassed; still clears held releases.
 /// @return True if the event is withheld from stock.
 bool extensions_key_withheld(const extensions::Control& control, const ClaimState& state, bool enabled) {
-    if (dispatching || control.key >= claim_key_limit) return false;
+    if (!listening() || control.key >= claim_key_limit) return false;
     if (!control.pressed) {
         // A release ends ownership, whether or not stock would take it.
         const bool paired = withheld_keys[control.key];
@@ -484,23 +570,26 @@ bool extensions_key_withheld(const extensions::Control& control, const ClaimStat
     if (withheld_keys[control.key]) return true;
     if (!enabled) return false;
     extensions_sync();
-    if (!entries) return false;
     bool withheld = false;
     dispatching = true;
-    for (u32 i = 0; i < entry_count; ++i) {
-        const u32 claims = fired(entries[i], control, state, true);
-        if (!claims || !entries[i].hooks->queued_control) continue;
+    for (u32 i = 0; i < row_count; ++i) {
+        const ExtensionRecord* const e = active(i);
+        if (!e) continue;
+        const u32 claims = fired(*e, control, state, true);
+        if (!claims || !e->hooks->queued_control) continue;
         // Only events stock would take are asked: input is enabled.
         extensions::Control asked = control;
         asked.accepted = true;
         asked.before_stock = true;
+        running = e;
         transaction = {};  // zero: no actions taken, scope claimed_control
-        transaction.granted = grants(entries[i], claims);
+        transaction.granted = grants(*e, claims);
         transaction.deciding = true;
-        entries[i].hooks->queued_control(current, asked, actions);
+        e->hooks->queued_control(current, asked, actions);
         withheld = withheld || transaction.withheld;
         transaction = {};
     }
+    running = nullptr;
     dispatching = false;
     withheld_keys[control.key] = withheld;
     return withheld;
@@ -509,24 +598,27 @@ bool extensions_key_withheld(const extensions::Control& control, const ClaimStat
 
 /// @brief Handle extensions motion during permission-checked extension events.
 void extensions_motion() {
-    if (dispatching || !ready()) return;
+    if (!listening()) return;
     extensions_sync();
     bool subscribed = false;
-    for (u32 i = 0; i < entry_count; ++i) subscribed |= entries[i].motion_hooks && entries[i].motion_hooks->motion;
+    for (u32 i = 0; i < row_count; ++i) subscribed |= active(i) && active(i)->motion && active(i)->motion->motion;
     if (!subscribed) return;
     const extensions::Motion motion = extension_motion();
     const extensions::InputMonitor monitor = extension_input_monitor();
     monitor_requested = false;
     dispatching = true;
-    for (u32 i = 0; i < entry_count; ++i) {
+    for (u32 i = 0; i < row_count; ++i) {
+        const ExtensionRecord* const e = active(i);
+        if (!e || !e->motion || !e->motion->motion) continue;
         u32 granted = 0;
         for (u32 a = 0; a < registry->action_count; ++a)
-            if (scope(*registry, a) == ActionScope::motion) granted |= entries[i].actions & (1u << a);
+            if (scope(*registry, a) == ActionScope::motion) granted |= e->actions & (1u << a);
         transaction = {granted, false, false, ActionScope::motion, false, false};
-        if (entries[i].motion_hooks && entries[i].motion_hooks->motion)
-            entries[i].motion_hooks->motion(motion, monitor, motion_actions);
+        running = e;
+        e->motion->motion(motion, monitor, motion_actions);
         transaction = {0, false, false, ActionScope::claimed_control, false, false};
     }
+    running = nullptr;
     dispatching = false;
     // A request is a lease for one update; an omitted renewal releases it.
     if (!monitor_requested) extension_monitor_input(false);
@@ -536,10 +628,46 @@ void extensions_motion() {
 /// @brief Handle extensions USB host ready during permission-checked extension events.
 /// @param registry Read-only registry borrowed for this call.
 void extensions_usb_host_ready(const usb::Registry& registry) {
-    if (dispatching || !ready()) return;
+    if (!listening()) return;
     dispatching = true;
-    for (u32 i = 0; i < entry_count; ++i)
-        if (entries[i].hooks->usb_host_ready) entries[i].hooks->usb_host_ready(registry);
+    for (u32 i = 0; i < row_count; ++i)
+        if (const auto* e = active(i))
+            if (e->hooks->usb_host_ready) running = e, e->hooks->usb_host_ready(registry);
+    running = nullptr;
     dispatching = false;
 }
 }}
+
+using namespace opxy;
+using namespace opxy::platform;
+
+u32 sdkExtensionsBuiltIn() { return ready() ? built_in : 0; }
+bool sdkExtensionsHold(u32 row, const ExtensionRecord* record, const char** other) {
+    *other = nullptr;
+    if (!ready() || row >= extension_rows || rows[row].record || !valid(*record) ||
+        !usable_master(*record) != !record->master) return false;
+    if (const ExtensionRecord* const has = conflict(*record)) {
+        *other = has->id;
+        return false;
+    }
+    rows[row].record = record;
+    rows[row].master = record->master;
+    if (row_count <= row) row_count = row + 1;
+    return true;
+}
+void sdkExtensionsActivate(u32 row) {
+    // Its record has been in place since before both processors agreed: the flag alone starts its events.
+    rows[row].active = true;
+    supply(*rows[row].record);
+    ++active_count;
+}
+bool sdkExtensionsRelease(u32 row) {
+    if (rows[row].active) return false;
+    rows[row].record = nullptr;
+    rows[row].master = nullptr;
+    return true;
+}
+const master_processor::Registration* sdkExtensionsMaster(u32 row) {
+    return ready() && row < extension_rows && rows[row].active ? rows[row].master : nullptr;
+}
+const ExtensionRecord* sdkExtensionsRunning() { return running; }

@@ -5,6 +5,7 @@
 // clocked step plays the chord records note-on appends, and releases them.
 #pragma once
 #include <opxy/player.hpp>
+#include "../runtime/StockSymbol.hpp"
 
 namespace opxy { namespace platform {
 // A player's shift row: its enums' choice counts and default words.
@@ -90,6 +91,19 @@ struct PlayerSavedMore {
     u8* room;
     /// Dispatch extra bank through the registration for scheduling held chords on the player clock.
     u8* (*extra_bank)(u32 index);
+};
+/// A player's room with the project service (PlayerProject.cpp): its machine ID, the most its save may write,
+///     whether that is above the default (a big room) and, for one, the service's buffers for it
+///     (opxy/player.hpp project_room_bytes), or null while it has none.
+struct PlayerRoom {
+    /// The machine ID.
+    const char* id;
+    /// The most its save may write.
+    u32 bytes;
+    /// Above opxy::player::project_state_bytes.
+    bool big;
+    /// A big room's buffers, or null.
+    u8* room;
 };
 /// A player declaring globalState (PlayerGlobal.cpp): its machine ID and its adapter's calls of its own
 ///     save_global and load_global on a State (opxy/player.hpp).
@@ -283,17 +297,17 @@ void tone_update(void* object, const opxy::player::v1::Update& update);
 void tone_step(void* object);
 #endif
 /// Stock Maestro methods a player keeps.
-const u32 kMaestroVtable = 0x8409f6d0;
+OPXY_STOCK_AT(kMaestroVtable, 8409f6d0);
 /// +0x18 (object, note).
-const u32 kMaestroRelease = 0x8d57d744;
+OPXY_STOCK_AT(kMaestroRelease, 8d57d744);
 /// +0x1c (object).
-const u32 kMaestroReset = 0x8d57d9a2;
+OPXY_STOCK_AT(kMaestroReset, 8d57d9a2);
 /// +0x28 (object).
-const u32 kMaestroAllOff = 0x8d57d414;
+OPXY_STOCK_AT(kMaestroAllOff, 8d57d414);
 /// +0x2c (object): whether it holds a chord record.
-const u32 kMaestroActive = 0x8d57d464;
+OPXY_STOCK_AT(kMaestroActive, 8d57d464);
 /// +0x34 (object), sequencer role.
-const u32 kMaestroStep = 0x8d57d8cc;
+OPXY_STOCK_AT(kMaestroStep, 8d57d8cc);
 
 // SDK 1.38, the player_lifecycle service (PlayerLifecycle.cpp), linked only with a
 // player declaring controlUpdates, lifecycle or saveShift: these words follow the
@@ -410,4 +424,65 @@ extern opxy::u32 sdk_player_count __asm__("sdk_player_count");
 /// @param object Borrowed object supplied by the current stock callback.
 /// @return Routing state for the player lifecycle callback.
 opxy::u32 sdk_life_routing(void* object) __asm__("sdk_life_routing");
+// A build with the machine loader (loadable/LoadStandIns.hpp), for the players its slots hold, which the project
+// service of such a build asks (PlayerProject.cpp, OPXY_PLAYER_PROJECT_LOADED):
+/// @brief The room of the loaded player whose ID is the `length` characters at `id`: null for a player the loader does
+///     not hold, and for one with the default room and no extra state, whose project bytes are as any built-in
+///     player's. `make` (never the sequencer or an audio callback) takes a big room's buffers now, from the loader's
+///     heap and counted in its budget, if it has none: only for a slot whose file stated a big room. A slot whose
+///     file stated nothing (it is missing, off, or was refused before its manifest was read) never takes one: its
+///     player cannot run, and the bytes a project gives it are spilled (sdk_loader_player_spill).
+/// @param id The machine ID, not necessarily ended by a NUL.
+/// @param length Its characters.
+/// @param make Whether to take the buffers now.
+/// @return The room, or null.
+const opxy::platform::PlayerRoom* sdk_loader_player_room(const char* id, opxy::u32 length, opxy::u32 make)
+    __asm__("sdk_loader_player_room");
+/// @brief The bytes the project service copies beside a copy of p's State from `track` (opxy::platform::kTracks:
+///     the copy's own), and where from and to: a loaded player's extra state (stateExtraBytes), or what a waiting
+///     player keeps past its State. 0 for none.
+/// @param p A player the table gives.
+/// @param track The track whose bytes are copied.
+/// @param from Set to the track's bytes.
+/// @param to Set to the copy's.
+/// @return Their count.
+opxy::u32 sdk_loader_player_extra(const opxy::platform::Player* p, opxy::u32 track, const opxy::u8** from,
+                                  opxy::u8** to) __asm__("sdk_loader_player_extra");
+/// @brief Before a loaded player's room goes back to the heap: nothing of the project service points into it from
+///     here on.
+/// @param room The room.
+void sdk_player_project_forget(const opxy::platform::PlayerRoom* room) __asm__("sdk_player_project_forget");
+/// @brief The track whose slot holds `state` (its live object's or a copy kept there), or kTracks for any other State
+///     (the project save's copy): which of its extra-state banks a loaded player's state_extra gives
+///     (player_object.cpp.in). A file holds no stock address; the base answers.
+/// @param state A State.
+/// @return The track, or kTracks.
+opxy::u32 sdk_player_state_track(const void* state) __asm__("sdk_player_state_track");
+/// @brief A heap block of `bytes` for a track's entry of the loaded player whose ID is the `length` characters at
+///     `id`, when its bytes outgrow the service's own and it has no room: what `old` held copied to its start and
+///     `old` given back. Bytes 0 gives `old` back. Taken from the loader's heap and counted in its budget; null (and
+///     `old` kept as it was) for a player the loader does not hold or when there is no room, which the screen then
+///     says. Never the sequencer or an audio callback.
+/// @param id The machine ID, not necessarily ended by a NUL.
+/// @param length Its characters.
+/// @param old The block it replaces, or null.
+/// @param bytes Its size, at most the most room a player may declare.
+/// @return The block, or null.
+opxy::u8* sdk_loader_player_spill(const char* id, opxy::u32 length, opxy::u8* old, opxy::u32 bytes)
+    __asm__("sdk_loader_player_spill");
+/// @brief The machine ID of the loaded player whose slot holds type `type` (PlayerMachines.cpp asks), whether its file
+///     is there, off or refused: null for a type no slot holds, and kit_absent's null in a build without the loader.
+/// @param type The player's type.
+/// @return The slot's machine ID, or null.
+const char* sdk_loader_player_id(opxy::u32 type) __asm__("sdk_loader_player_id");
+/// @brief The bytes a project gave track's player of `type`, or (`kept`) the track's kept copy of it, that went to a
+///     spilled block and not to a State (the slot had no room then), for the player's own load when its slot is
+///     activated; null for none.
+/// @param track The track.
+/// @param type The player's type.
+/// @param kept The kept copy's, else the track's own player's.
+/// @param count Set to their count.
+/// @return The bytes, or null.
+const opxy::u8* sdk_player_project_spilled(opxy::u32 track, opxy::u32 type, opxy::u32 kept, opxy::u32* count)
+    __asm__("sdk_player_project_spilled");
 }

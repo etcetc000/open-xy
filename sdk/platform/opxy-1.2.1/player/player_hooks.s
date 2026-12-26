@@ -34,15 +34,15 @@ extensions_player_turn:
     CC = R0 == 0;
     IF CC JUMP .Lturn_stock;
     HOOK_RESTORE
-    P0.H = 0x8c08;
-    P0.L = 0x4d46;
+    P0.H = stock_8c084d46;
+    P0.L = stock_8c084d46;
     JUMP (P0);
 .Lturn_stock:
     HOOK_RESTORE
     R0 = R5;
     R3 = R1;
-    P0.H = 0x8c08;
-    P0.L = 0x4afc;
+    P0.H = stock_8c084afc;
+    P0.L = stock_8c084afc;
     JUMP (P0);
 .size extensions_player_turn, .-extensions_player_turn
 
@@ -57,13 +57,13 @@ extensions_player_click:
     CC = R0 == 0;
     IF CC JUMP .Lclick_stock;
     HOOK_RESTORE
-    P0.H = 0x8c08;
-    P0.L = 0x4e44;
+    P0.H = stock_8c084e44;
+    P0.L = stock_8c084e44;
     JUMP (P0);
 .Lclick_stock:
     HOOK_RESTORE
-    P0.H = 0x8d57;
-    P0.L = 0xd478;
+    P0.H = stock_8d57d478;
+    P0.L = stock_8d57d478;
     JUMP (P0);
 .size extensions_player_click, .-extensions_player_click
 

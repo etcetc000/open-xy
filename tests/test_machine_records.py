@@ -106,19 +106,28 @@ static void table(const char* name, const Row* MachineRecord::*member, const Row
 }
 static void check() {
 @TABLES@
-    // The companion table: every record's row, by ID, then an empty one.
+    u8 kits[256] = {};
+    for (u32 i = 0; i < sdk_drum_machine_count; ++i) kits[sdk_drum_machines[i].engine() & 255] = 1;
+    EXPECT(std::memcmp(kits, sdk_drum_possible, sizeof kits) == 0);
+    // The companion table: every engine's and effect's row, by ID, then an empty one. A player's row (its ID and
+    // type, PlayerMachines.cpp) stays out of it.
     u32 n = 0;
     for (; sdk_companion_machines[n].id; ++n) {
         if (n) EXPECT(std::strcmp(sdk_companion_machines[n - 1].id, sdk_companion_machines[n].id) < 0);
         bool found = false;
         for (u32 i = 0; i < sdk_machine_record_count; ++i)
-            if (sdk_machine_records[i]->companion &&
+            if (sdk_machine_records[i]->companion && sdk_machine_records[i]->kind != opxy::platform::machine_kind::kPlayer &&
                 std::memcmp(sdk_machine_records[i]->companion, &sdk_companion_machines[n], sizeof(CompanionMachine)) == 0)
                 found = true;
         EXPECT(found);
     }
-    u32 companions = 0;
-    for (u32 i = 0; i < sdk_machine_record_count; ++i) companions += sdk_machine_records[i]->companion != nullptr;
+    u32 companions = 0, players = 0;
+    for (u32 i = 0; i < sdk_machine_record_count; ++i) {
+        const bool player = sdk_machine_records[i]->kind == opxy::platform::machine_kind::kPlayer;
+        companions += !player && sdk_machine_records[i]->companion != nullptr;
+        players += player && sdk_machine_records[i]->companion != nullptr;
+    }
+    EXPECT(players == sdk_player_count);
     EXPECT(n == companions);
     static const CompanionMachine empty = {};
     EXPECT(std::memcmp(&sdk_companion_machines[n], &empty, sizeof empty) == 0);
@@ -226,6 +235,14 @@ class RecordOrder(unittest.TestCase):
         text = records.assembly(every_row())
         self.assertEqual(re.findall(r'\.long ([a-z0-9_]+_record)', text), [records.symbol(m) for m in ordered])
         self.assertIn(f'.space {records.space_bytes(12)}', text)
+
+    def test_a_build_of_loaded_machines_only_has_no_records(self):
+        # Loaded machines have no record (the runtime registers them from their files): with none built in, the
+        # table is empty, which a build with nothing selected at all still refuses.
+        text = records.assembly([], loaded=True)
+        self.assertIn('sdk_machine_record_count:\n    .long 0', text)
+        with self.assertRaisesRegex(ValueError, 'No machines or extensions selected'):
+            records.assembly([])
 
     def test_a_record_never_depends_on_the_other_machines(self):
         alone = {m.id: records.render(m) for m in every_row()}

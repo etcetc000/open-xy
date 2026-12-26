@@ -182,6 +182,7 @@ def read_layout(path):
     except OverflowError:
         reserved = None  # JavaScript reads it as Infinity
     require(('memory' not in value and 'reserved_bytes' not in value) or
+            (value.get('memory') == 'full' and 'reserved_bytes' not in value) or
             (value.get('memory') == 'expanded' and reserved is not None and reserved.is_integer() and
              reserved > 0 and reserved % LAYOUT_STEP == 0),
             f'{path} has an invalid memory choice')
@@ -189,13 +190,15 @@ def read_layout(path):
 
 
 def layout_memory(path):
-    """The memory a layout's build used: 'expanded' for the experimental larger memory this
-    SDK offers, else 'standard'. A layout from an experimental size this SDK doesn't offer is
-    refused, so a build never quietly takes another size; --memory chooses one instead."""
+    """The memory a layout's build used: 'expanded' or 'full' when recorded and offered by this
+    SDK, else 'standard'. A layout from a size this SDK doesn't offer is refused, so a build
+    never quietly takes another size; --memory chooses one instead."""
     read_layout(path)
     value = json.loads(Path(path).read_text(encoding='utf-8'))
     if 'memory' not in value:
         return 'standard'
+    if value['memory'] == 'full':
+        return 'full'
     offered = config().get('experimental_memory', {}).get('reserved_bytes')
     require(offered is not None and value['reserved_bytes'] == offered,
             f"{path} is from a build with {mib_name(value['reserved_bytes'])} experimental memory, which this SDK "
@@ -212,12 +215,14 @@ def check_layout_numbers(machines, where):
     return machines
 
 
-def layout_document(numbers, reserved_bytes=None):
-    """A layout of these numbers; with reserved_bytes, from a build with the experimental
-    larger memory of that size, as the builder records it."""
+def layout_document(numbers, reserved_bytes=None, memory=None):
+    """A layout of these numbers; with memory='full' for the dynamic full-memory layout, or
+    reserved_bytes for a fixed experimental memory layout, as the builder records it."""
     document = {'format': LAYOUT_FORMAT, 'profile': config()['id'], 'machines': dict(sorted(numbers.items()))}
-    if reserved_bytes is not None:
-        document.update(memory='expanded', reserved_bytes=reserved_bytes)
+    if memory == 'full':
+        document.update(memory='full')
+    elif reserved_bytes is not None:
+        document.update(memory=memory or 'expanded', reserved_bytes=reserved_bytes)
     return document
 
 

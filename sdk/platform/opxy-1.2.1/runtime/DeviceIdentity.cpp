@@ -35,7 +35,7 @@ const u32 kBytes = device_identity_bytes, /**< Byte budget of the fixed working 
     kWordBytes = 3, /**< Number of bytes in a transport word. */
     kValueLimit = 1u << 24; /**< Bit selection for value limit in the packed record. */
 /// Byte, nonzero on the GUI processor.
-const u32 kRole = 0x86c05ca4;
+OPXY_STOCK_AT(kRole, 86c05ca4);
 // Stock's boot information: the identity, and the word at 08010e68, which holds
 // an address in a 1000-byte window at 0x84000 once the information is in place.
 const u32 kBootIdentity = 0x08010e52, /**< Stock address for boot identity in this firmware profile. */
@@ -43,10 +43,12 @@ const u32 kBootIdentity = 0x08010e52, /**< Stock address for boot identity in th
 // The global parameter message: the GUI's sender (u8 id, i32 value), and the
 // audio processor's setter that the receiver calls for it, which stores
 // any id's value at base + 0x54 + 4 * id unchecked.
-const u32 kSend = 0x8d4dc84c, /**< Stock address for send in this firmware profile. */
-    kStockSet = 0x8d50eb8c; /**< Stock address for stock set in this firmware profile. */
+/// Stock sender for identity parameter updates.
+OPXY_STOCK_AT(kSend, 8d4dc84c);
+/// Audio-side setter for a received identity parameter.
+OPXY_STOCK_AT(kStockSet, 8d50eb8c);
 /// The clock: the time in microseconds, written as 64 bits through its argument.
-const u32 kClock = 0x8d5be3a0;
+OPXY_STOCK_AT(kClock, 8d5be3a0);
 // Parameter numbers: stock sends 0..3, the master processor 128..137.
 // A message is begin(sequence), six words, commit(check).
 /// Message starting an identity update.

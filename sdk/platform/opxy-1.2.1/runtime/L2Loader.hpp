@@ -150,6 +150,10 @@ struct Table {
 
 /// No selection or assignment.
 const u32 kNone = 0xffffffffu;
+/// One shared voice adapter for split synths. The step chooses it from the selected engines.
+const u32 kShared = 2;
+/// The shared blob's number: LoadFile.hpp sdk_loaded_engine_id.
+const u32 kSharedNumber = 0xfffffffeu;
 /// Bytes in one cache line used for executable synchronization.
 const u32 kLine = 32;
 /// Eight engine selections followed by two send selections.
@@ -239,7 +243,7 @@ struct State {
     /// The generation of its last miss + 1 (0: none).
     u32 missed[kMaxBlobs];
     /// Re-pointed to DDR, its space not yet free.
-    u32 leaving[kMaxBlobs];
+    bool leaving[kMaxBlobs];
     u32 draining, /**< A retired copy must remain intact until the audio path releases it. */
         flips, /**< Observed changes of the audio block flag since retirement. */
         last; /**< Most recent observation for change detection. */     // waiting for the block flag: changes seen, the flag last read
@@ -254,6 +258,16 @@ struct State {
     u32 held[kMaxBlobs];
     u32 seen[kSlots], /**< The current generation has already been observed. */
         seen_ticks[kSlots]; /**< Fixed storage for seen ticks in residency of relocated machine code in L2. */   // reconcile: the differing number last seen, and on how many ticks in a row
+    /// A runtime blob being removed (remove): never loaded or re-adopted again.
+    bool removing[kMaxBlobs];
+    /// @var lingering
+    /// Summary of a completed worker pass. A settled tick need not scan the catalog.
+    /// @var check_held
+    /// The last pass left a machine out only because blobs in use stood in its way. The tick then
+    /// looks for them to go idle.
+    bool lingering, check_held;
+    /// Only split synths call the shared voice adapter. Whole machines have their own.
+    bool uses_pool[kMaxBlobs];
 #ifdef OPXY_L2_WIDE
     u32 wide;                      // the second range: 0 not checked yet, 1 usable, 2 refused (L2Loader.cpp wide_check)
 #endif
@@ -266,9 +280,13 @@ struct State {
 #endif
 };
 
+/// @brief The primary range is always usable. The optional bank must pass the board check.
+/// @param r The range, from 0.
+/// @return Whether blobs may be placed in it.
 #ifdef OPXY_L2_WIDE
-// Whether range r may hold blobs: the first always, the second once checked usable on this board.
 inline bool usable(const State& s, u32 r) { return r == 0 || s.wide == 1; }
+#else
+inline bool usable(const State&, u32 r) { return r == 0; }
 #endif
 
 /// @brief Match the machine number and slot class against the relocation table.
@@ -281,6 +299,16 @@ inline u32 find(const Table& t, u32 number, u32 cls) {
     for (u32 i = 0; i < t.count && i < kMaxBlobs; ++i)
         if (t.blob[i]->number == number && t.blob[i]->cls == cls) return i;
     return kNone;
+}
+/// @brief The blob whose copy in the arena holds an address, one that is leaving included.
+/// @param s Current loader state.
+/// @param t The table it works on.
+/// @param pc The address.
+/// @return Its record, or null.
+inline const Blob* owner(const State& s, const Table& t, u32 pc) {
+    for (u32 i = 0; i < t.count && i < kMaxBlobs; ++i)
+        if (s.at[i] && pc - s.at[i] < t.blob[i]->bytes) return t.blob[i];
+    return nullptr;
 }
 
 // Whether a request for the machine a slot already selects would change nothing: it has no blob, its blob is in
@@ -332,9 +360,7 @@ inline bool request(State& s, const Table& t, u32 track, u32 number) {
 /// @return Start of a free span in the arena, zero when none fits.
 inline u32 place(const State& s, const Table& t, u32 bytes, const bool* gone) {
     for (u32 r = 0; r < kRanges; ++r) {
-#ifdef OPXY_L2_WIDE
         if (!usable(s, r)) continue;
-#endif
         u32 at = (t.range[r].start + kLine - 1) & ~(kLine - 1);
         for (;;) {
             if (at + bytes > t.range[r].start + t.range[r].bytes) break;
@@ -368,9 +394,7 @@ inline u32 residue_of(const Blob& b, u32 phase) {
 // start, so a blob leaves less than kWay bytes free before it (*padding). 0: none in any range.
 inline u32 place_at(const State& s, const Table& t, u32 bytes, u32 residue, u32* padding) {
     for (u32 r = 0; r < kRanges; ++r) {
-#ifdef OPXY_L2_WIDE
         if (!usable(s, r)) continue;
-#endif
         u32 gap = (t.range[r].start + kLine - 1) & ~(kLine - 1);
         for (;;) {
             const u32 at = gap + ((residue - gap) & (kWay - 1));
@@ -420,21 +444,37 @@ inline void load(State& s, const Table& t, const Platform& p, u32 i, u32 at) {
     ++s.count.loads;
 }
 
-// The selected blobs, each once, in slot order.
-/// @brief Rank selected machines by the first track or send that needs each one.
-/// @param want Borrowed want for this call.
-/// @param out Caller-owned destination.
-/// @return Position of this slot in the loader's service order.
-inline u32 order_of(const u32* want, u32* out) {
-    u32 n = 0;
+/// @brief Select the same distinct machines for placement and retries, including the shared adapter.
+/// @param s Current selections. Benchmark focus limits service to one slot.
+/// @param t Live relocation table.
+/// @param referenced Cleared flags, set here for every selected machine and its required adapter.
+/// @param list Room for kSlots + 1 indices.
+/// @return Number of indices in service order.
+[[gnu::noinline]] inline u32 selection(const State& s, const Table& t, bool* referenced, unsigned char* list) {
+    static_assert(kMaxBlobs <= 256, "service order stores byte indices");
+    const u32 only = s.focus ? s.focus - 1 : kNone;
+    u32 count = 0;
+    bool pool = false;
     for (u32 k = 0; k < kSlots; ++k) {
-        const u32 i = want[k];
-        if (i == kNone) continue;
-        bool dup = false;
-        for (u32 m = 0; m < n; ++m) dup |= out[m] == i;
-        if (!dup) out[n++] = i;
+        const u32 i = find(t, s.wanted[k], class_of(k));
+        if (i == kNone || s.removing[i]) continue;
+        if (only == kNone ? !referenced[i] : k == only) {
+            list[count++] = i;
+            pool |= s.uses_pool[i];
+        }
+        referenced[i] = true;
     }
-    return n;
+    if (!pool) return count;
+    const u32 shared = find(t, kSharedNumber, kShared);
+    if (shared == kNone) return count;
+    // A single engine may fit only if the adapter stays in DDR.
+    const u32 room = t.range[0].bytes;
+    const u32 bytes = t.blob[list[0]]->bytes;
+    if (count == 1 && !usable(s, 1) && bytes <= room && t.blob[shared]->bytes > room - bytes) return count;
+    for (u32 k = count; k; --k) list[k] = list[k - 1];
+    list[0] = shared;
+    referenced[shared] = true;
+    return count + 1;
 }
 
 // One decision for blob i: the victims to re-point (gone[]), machines no slot selects (with a focus: any but the
@@ -444,7 +484,7 @@ inline u32 order_of(const u32* want, u32* out) {
 /// @param t Read-only table borrowed for this call.
 /// @param i Zero-based iteration position.
 /// @param referenced Borrowed referenced for this call.
-/// @param busy An earlier operation is still in progress.
+/// @param busy Additional non-evictable blobs, or null if referenced already covers them.
 /// @param only Restrict processing to the selected entry.
 /// @param gone Borrowed gone for this call.
 /// @return Decide with an explicit zero fallback.
@@ -455,7 +495,9 @@ inline u32 decide(const State& s, const Table& t, u32 i, const bool* referenced,
     for (;;) {
         u32 victim = kNone;
         for (u32 j = 0; j < n; ++j)
-            if (s.at[j] && !s.leaving[j] && !busy[j] && !(only != kNone ? j == i : referenced[j]) && !gone[j] &&
+            // The shared blob stays while a machine it serves is wanted (in focus: the focus slot's).
+            if (s.at[j] && !s.leaving[j] && (!busy || !busy[j]) && !(only != kNone ? j == i : referenced[j]) && !gone[j] &&
+                !(referenced[j] && t.blob[j]->cls == kShared) &&
                 (victim == kNone || s.used[j] < s.used[victim])) victim = j;
         if (victim == kNone) return 0;
         gone[victim] = true;
@@ -476,51 +518,49 @@ inline Result step(State& s, const Table& t, const Platform& p) {
         const u32 now = p.flag();
         if (now != s.last) { ++s.flips; s.last = now; }
         if (s.flips < 2) return kWait;
-        // The in-use check after the re-point (the invariant above): a leaving machine still alive keeps its space.
-        for (u32 i = 0; i < n; ++i) {
-            if (!s.leaving[i]) continue;
-            if (p.in_use(*t.blob[i])) { ++s.count.in_use_waits; continue; }
-            s.leaving[i] = 0; s.at[i] = 0;
-        }
+    }
+    // Both a fresh drain and a later retry can reclaim a copy only after its last user
+    // has gone. Check each resident once, including those that stay after this pass.
+    bool referenced[kMaxBlobs], busy[kMaxBlobs];
+    bool freed = false, lingering = false;
+    for (u32 i = 0; i < n; ++i) {
+        referenced[i] = false;
+        busy[i] = s.at[i] && !s.removing[i] && p.in_use(*t.blob[i]);
+        if (!s.leaving[i]) continue;
+        if (busy[i]) { ++s.count.in_use_waits; lingering = true; continue; }
+        s.leaving[i] = false;
+        s.at[i] = 0;
+        freed = true;
+    }
+    if (s.draining) {
         s.draining = 0;
         ++s.count.drains;
-    } else {
-        // Lingering blobs (in use at their drain; two flips have passed): freed once idle.
-        bool freed = false;
-        for (u32 i = 0; i < n; ++i) {
-            if (!s.leaving[i]) continue;
-            if (p.in_use(*t.blob[i])) { ++s.count.in_use_waits; continue; }
-            s.leaving[i] = 0; s.at[i] = 0; freed = true;
-        }
-        if (freed) s.generation = s.generation + 1;
+    } else if (freed) {
+        s.generation = s.generation + 1;
     }
     const u32 generation = s.generation;
-    bool referenced[kMaxBlobs], busy[kMaxBlobs], idle[kMaxBlobs];
-    for (u32 i = 0; i < n; ++i) { referenced[i] = false; idle[i] = false; busy[i] = s.at[i] && p.in_use(*t.blob[i]); }
-    u32 want[kSlots];
-    ++s.clock;
-    for (u32 k = 0; k < kSlots; ++k) {
-        want[k] = find(t, s.wanted[k], class_of(k));
-        if (want[k] != kNone) { referenced[want[k]] = true; s.used[want[k]] = s.clock; }
-    }
+    bool held = false;
+    unsigned char list[kSlots + 1];
+    const u32 m = selection(s, t, referenced, list);
     const u32 only = s.focus ? s.focus - 1 : kNone;
-    u32 list[kSlots];
-    u32 m = 0;
-    if (only == kNone) m = order_of(want, list);
-    else if (want[only] != kNone) list[m++] = want[only];
+    ++s.clock;
+    for (u32 i = 0; i < n; ++i) if (referenced[i]) s.used[i] = s.clock;
     for (u32 k = 0; k < m; ++k) {
         const u32 i = list[k];
         // A miss is not retried until a request changes the picture, except by the benchmark's synchronous load
         // (focus), which may make room by evicting what the other slots select: a case that selects the machine its
         // slot already had, after a miss, still measures it from the arena when it fits there alone.
-        if (s.missed[i] == generation + 1 && only == kNone) continue;
+        if (s.missed[i] == generation + 1 && only == kNone) {
+            held |= s.held[i] == generation + 1 && !s.at[i];
+            continue;
+        }
         if (s.at[i]) {
             if (!s.leaving[i]) continue;
             // Re-adoption: a lingering copy (its drain has passed: no drain runs here) selected again. Its bytes are
             // those of its load (complete and flushed); only the words change.
             const Blob& b = *t.blob[i];
             for (u32 e = 0; e < b.entries; ++e) p.store(b.entry[e].word, s.at[i] + b.entry[e].offset);
-            s.leaving[i] = 0;
+            s.leaving[i] = false;
             ++s.count.readopted;
             return kAgain;
         }
@@ -541,25 +581,21 @@ inline Result step(State& s, const Table& t, const Platform& p) {
             // no blob been in use.
             s.missed[i] = generation + 1;
             ++s.count.misses;
-            if (decide(s, t, i, referenced, idle, only, gone)) {
+            if (decide(s, t, i, referenced, nullptr, only, gone)) {
+                held = true;
                 s.held[i] = generation + 1;
                 ++s.count.held;
                 continue;
             }
             u32 free = 0;
-#ifdef OPXY_L2_WIDE
-            for (u32 r = 0; r < kRanges; ++r) if (usable(s, r)) free += t.range[r].bytes;
-#else
-            for (u32 r = 0; r < kRanges; ++r) free += t.range[r].bytes;
-#endif
+            bool big = true;
+            for (u32 r = 0; r < kRanges; ++r) {
+                if (!usable(s, r)) continue;
+                free += t.range[r].bytes;
+                if (bytes <= t.range[r].bytes) big = false;
+            }
             for (u32 j = 0; j < n; ++j)
                 if (s.at[j] && referenced[j]) free -= t.blob[j]->bytes;
-            bool big = true;
-#ifdef OPXY_L2_WIDE
-            for (u32 r = 0; r < kRanges; ++r) big = big && (!usable(s, r) || bytes > t.range[r].bytes);
-#else
-            for (u32 r = 0; r < kRanges; ++r) big = big && bytes > t.range[r].bytes;
-#endif
             if (big) ++s.count.too_big;
             else if (free >= bytes) ++s.count.fragmented;
             continue;
@@ -569,7 +605,7 @@ inline Result step(State& s, const Table& t, const Platform& p) {
             if (!gone[j] || !s.at[j]) continue;
             const Blob& v = *t.blob[j];
             for (u32 e = 0; e < v.entries; ++e) p.store(v.entry[e].word, v.entry[e].original);
-            s.leaving[j] = 1;
+            s.leaving[j] = true;
             ++s.count.evictions;
         }
         s.draining = 1;
@@ -577,6 +613,8 @@ inline Result step(State& s, const Table& t, const Platform& p) {
         s.last = p.flag();
         return kWait;
     }
+    s.lingering = lingering;
+    s.check_held = held;
     return kDone;
 }
 
@@ -590,7 +628,7 @@ inline u32 release_all(State& s, const Table& t, const Platform& p) {
         if (!s.at[j] || s.leaving[j]) continue;
         const Blob& v = *t.blob[j];
         for (u32 e = 0; e < v.entries; ++e) p.store(v.entry[e].word, v.entry[e].original);
-        s.leaving[j] = 1;
+        s.leaving[j] = true;
         ++s.count.evictions;
         ++released;
     }
@@ -643,29 +681,208 @@ inline bool reconcile(State& s, const Table& t, const u32* stock) {
 /// @return False if `s.draining || s.pending || s.busy || s.sync` or a subsequent check fails.
 inline bool kick(State& s, const Table& t, const Platform& p) {
     if (s.draining || s.pending || s.busy || s.sync) return false;
-    const u32 n = t.count < kMaxBlobs ? t.count : kMaxBlobs;
-    bool lingering = false, held = false;
-    for (u32 i = 0; i < n; ++i) {
-        lingering |= s.leaving[i] != 0;
-        held |= s.held[i] == s.generation + 1 && !s.at[i];
-    }
     bool retry = false;
-    if (held) {
-        bool referenced[kMaxBlobs], busy[kMaxBlobs], gone[kMaxBlobs];
-        for (u32 i = 0; i < n; ++i) { referenced[i] = false; busy[i] = s.at[i] && p.in_use(*t.blob[i]); }
-        for (u32 k = 0; k < kSlots; ++k) {
-            const u32 i = find(t, s.wanted[k], class_of(k));
-            if (i != kNone) referenced[i] = true;
+    if (s.check_held) {
+        const u32 n = t.count < kMaxBlobs ? t.count : kMaxBlobs;
+        // No benchmark focus here. Both selected machines and live voices pin their
+        // copies, so one set covers both and only unselected copies need a voice check.
+        bool keep[kMaxBlobs], gone[kMaxBlobs];
+        for (u32 i = 0; i < n; ++i) keep[i] = false;
+        unsigned char list[kSlots + 1];
+        const u32 m = selection(s, t, keep, list);
+        for (u32 i = 0; i < n; ++i)
+            if (!keep[i] && s.at[i] && !s.leaving[i]) keep[i] = p.in_use(*t.blob[i]);
+        for (u32 k = 0; k < m && !retry; ++k) {
+            const u32 i = list[k];
+            retry = s.held[i] == s.generation + 1 && !s.at[i] &&
+                    (place(s, t, t.blob[i]->bytes, 0) || decide(s, t, i, keep, nullptr, kNone, gone));
         }
-        for (u32 i = 0; i < n && !retry; ++i)
-            retry = s.held[i] == s.generation + 1 && !s.at[i] && referenced[i] &&
-                    (place(s, t, t.blob[i]->bytes, 0) || decide(s, t, i, referenced, busy, kNone, gone));
         if (retry) { s.generation = s.generation + 1; ++s.count.retried; }
     }
-    if (!lingering && !retry) return false;
+    if (!s.lingering && !retry) return false;
     s.pending = 1;
     ++s.count.kicks;
     return true;
+}
+
+// ------------------------------------------------------------------------------------------------- runtime blobs
+// A machine loaded from a file while the OS runs (loadable/loadable.cpp.in) registers its blob here, so built-in and loaded
+// machines share one path. The generated Table stays as the build made it; the loader works on a live copy in RAM
+// (Live: a Table with room for kMaxBlobs): the generated blobs first (indices below `built`), then the runtime ones.
+// On the audio processor both calls run where the job runs (bg_worker), between its steps, with the request's and the
+// tick's threads held off, as they are. Preloading (--loadable-preload), the GUI processor's main task adds too, for the
+// benchmark's synchronous loads; it posts no job and removes nothing.
+//
+// add: the record is checked against fixed bounds first: at most kMaxSegments segments, kMaxEntries entries,
+// kMaxPatches patches and kMaxAddresses table addresses, every offset inside the blob, the blob no larger than the
+// largest range, no second blob for its number and class, and room in the list (an entry a removal emptied is
+// reused). The record and everything it points to must stay valid until it is removed. When a slot selects the
+// machine already, *post asks the caller for a job, as a request would.
+// remove: called again until it returns kGone. The first call re-points the blob's words to their originals and
+// starts a drain, as an eviction does; it is never loaded or re-adopted again. A step frees its space once two block
+// flips have passed, whatever stock's words say: the caller sees to it that nothing runs the machine, and a track or a
+// send may have its number again by then, with a silent object. Then its entry is emptied and
+// kGone says the memory behind its originals and its record may go. A generated blob is never removed.
+const u32 kMaxSegments = 64, /**< Most segments one runtime blob may hold. */
+    kMaxEntries = 16, /**< Most table words one runtime blob may point at its copy. */
+    kMaxPatches = 4096, /**< Most displacement patches one runtime blob may hold. */
+    kMaxAddresses = 1024; /**< Most in-blob addresses one runtime blob may hold. */
+/// The table the loader works on: a Table with room for kMaxBlobs, in RAM.
+struct Live {
+    /// How many of its blobs the build made; the runtime ones follow.
+    u32 built;
+    /// The table, over the room its blob list can grow into.
+    union {
+        Table table; /**< The table itself. */
+        unsigned char room[sizeof(Table) + kMaxBlobs * sizeof(const Blob*)]; /**< Its bytes, with that room. */
+    };
+};
+/// @brief The table a live copy holds.
+/// @param live The live copy.
+/// @return Its table.
+inline const Table& table_of(const Live& live) { return live.table; }
+/// @brief An emptied entry: no number, so find never names it.
+/// @return The one record every emptied entry points to.
+inline const Blob& removed_blob() {
+    static const Blob none = {kNone, kNone, 0, 0, nullptr, 0, nullptr, 0, nullptr, 0, nullptr};
+    return none;
+}
+/// @brief Copies the generated table into the live one.
+/// @param live The live copy.
+/// @param t The generated table.
+inline void start(Live& live, const Table& t) {
+    const u32 n = t.count < kMaxBlobs ? t.count : kMaxBlobs;
+    for (u32 r = 0; r < kRanges; ++r) live.table.range[r] = t.range[r];
+    for (u32 i = 0; i < n; ++i) live.table.blob[i] = t.blob[i];
+    live.built = n;
+    live.table.count = n;
+}
+/// What add made of a blob.
+enum Added : u32 {
+    kAdded = 1, /**< It is in the table. */
+    kInvalid = 2, /**< Its record breaks a bound. */
+    kDuplicate = 3, /**< The table holds a blob for its number and class. */
+    kFull = 4, /**< The table has no room. */
+    kTooBig = 5 /**< It is larger than every range. */
+};
+/// @brief Whether a run of bytes lies inside a limit, without overflow.
+/// @param offset Where it starts.
+/// @param bytes How long it is.
+/// @param limit The end it may not pass.
+/// @return True when it does.
+inline bool inside(u32 offset, u32 bytes, u32 limit) { return offset <= limit && bytes <= limit - offset; }
+/// @brief Checks a runtime blob's record against the fixed bounds. It reads the record and the ranges, which nothing
+///     changes, so it needs no lock: with thousands of patches it takes tens of microseconds.
+/// @param blob The record.
+/// @param t The table whose ranges it must fit.
+/// @return 0, or the Added that refuses it.
+inline u32 check(const Blob* blob, const Table& t) {
+    if (!blob) return kInvalid;
+    const Blob& b = *blob;
+    if (b.number == kNone || b.cls > 1 || !b.bytes || (b.bytes & 1) || b.segments > kMaxSegments || !b.entries ||
+        b.entries > kMaxEntries || b.patches > kMaxPatches || b.addresses > kMaxAddresses ||
+        (b.segments && !b.segment) || !b.entry || (b.patches && !b.patch) || (b.addresses && !b.address))
+        return kInvalid;
+    u32 largest = 0;
+    for (u32 r = 0; r < kRanges; ++r) largest = t.range[r].bytes > largest ? t.range[r].bytes : largest;
+    if (b.bytes > largest) return kTooBig;
+    for (u32 k = 0; k < b.segments; ++k)
+        if (!b.segment[k].bytes || (b.segment[k].bytes & 1) || (b.segment[k].offset & 1) || (b.segment[k].source & 1) ||
+            !inside(b.segment[k].offset, b.segment[k].bytes, b.bytes)) return kInvalid;
+    for (u32 k = 0; k < b.entries; ++k)
+        if ((b.entry[k].word & 3) || (b.entry[k].offset & 1) || b.entry[k].offset >= b.bytes) return kInvalid;
+    for (u32 k = 0; k < b.patches; ++k)
+        if ((b.patch[k].offset & 1) || !inside(b.patch[k].offset, 2, b.bytes) || b.patch[k].value > 0xffff) return kInvalid;
+    for (u32 k = 0; k < b.addresses; ++k)
+        if ((b.address[k].offset & 1) || !inside(b.address[k].offset, 2, b.bytes) || b.address[k].high > 1 ||
+            b.address[k].target > b.bytes) return kInvalid;
+    return 0;
+}
+/// @brief Enters a checked blob in the live table: short, for the caller holds the request's and the tick's threads off.
+/// @param s The loader's state.
+/// @param live The live table.
+/// @param b The blob's record, which check accepted.
+/// @param post Set when a slot selects the machine already, so a job should run.
+/// @param uses_pool Whether this render callback needs the shared synth adapter.
+/// @param entry Receives a one-based table index for status calls, zero on failure.
+/// @return An Added.
+inline u32 enter(State& s, Live& live, const Blob* b, bool* post, bool uses_pool, u32* entry) {
+    Table& t = live.table;
+    if (find(t, b->number, b->cls) != kNone) return kDuplicate;
+    u32 i = kNone;
+    for (u32 j = live.built; j < t.count && i == kNone; ++j)
+        if (t.blob[j] == &removed_blob() && !s.at[j] && !s.leaving[j]) i = j;
+    if (i == kNone) {
+        if (t.count >= kMaxBlobs) return kFull;
+        i = t.count;
+    }
+    s.at[i] = 0; s.leaving[i] = false; s.used[i] = 0; s.missed[i] = 0; s.held[i] = 0; s.removing[i] = false; s.uses_pool[i] = uses_pool;
+    if (entry) *entry = i + 1;
+    t.blob[i] = b;
+    __asm__ __volatile__("" : : : "memory");   // the record before the count that shows it
+    if (i == t.count) t.count = i + 1;
+    for (u32 k = 0; k < kSlots; ++k) *post = *post || (s.wanted[k] == b->number && class_of(k) == b->cls);
+    return kAdded;
+}
+/// @brief Adds a runtime blob to the live table: check, then enter.
+/// @param s The loader's state.
+/// @param live The live table.
+/// @param b The blob's record.
+/// @param post Set when a slot selects the machine already, so a job should run.
+/// @param uses_pool Whether this render callback needs the shared synth adapter.
+/// @param entry Receives a one-based table index for status calls, zero on failure.
+/// @return An Added.
+inline u32 add(State& s, Live& live, const Blob* b, bool* post, bool uses_pool = false, u32* entry = nullptr) {
+    if (entry) *entry = 0;
+    *post = false;
+    const u32 why = check(b, live.table);
+    return why ? why : enter(s, live, b, post, uses_pool, entry);
+}
+/// @brief Read residency in constant time. A removed or reused entry never reports a different machine.
+/// @param s Live state on this processor.
+/// @param t Live relocation table.
+/// @param entry One-based index from add, or zero.
+/// @param blob Record belonging to the slot.
+/// @return 1 absent, 2 in L2, 3 in RAM, 4 in RAM after a miss.
+inline u32 where(const State& s, const Table& t, u32 entry, const Blob* blob) {
+    const u32 i = entry - 1;
+    if (i >= t.count || t.blob[i] != blob) return 1;
+    if (s.at[i] && !s.leaving[i]) return 2;
+    return s.missed[i] == s.generation + 1 ? 4 : 3;
+}
+/// How far a removal is.
+enum Removed : u32 {
+    kGone = 1, /**< Nothing refers to the blob any more. */
+    kRemoving = 2, /**< Its drain is still running: ask again. */
+    kBuiltIn = 3 /**< The build made it: never removed. */
+};
+/// @brief Removes a runtime blob; called until it returns kGone.
+/// @param s The loader's state.
+/// @param live The live table.
+/// @param number The machine's number.
+/// @param cls The machine's class.
+/// @param p Memory and flag access.
+/// @return A Removed.
+inline u32 remove(State& s, Live& live, u32 number, u32 cls, const Platform& p) {
+    const Table& t = table_of(live);
+    const u32 i = find(t, number, cls);
+    if (i == kNone) return kGone;
+    if (i < live.built) return kBuiltIn;
+    s.removing[i] = true;
+    if (s.at[i] && !s.leaving[i]) {
+        const Blob& b = *t.blob[i];
+        for (u32 e = 0; e < b.entries; ++e) p.store(b.entry[e].word, b.entry[e].original);
+        s.leaving[i] = true;
+        ++s.count.evictions;
+        s.draining = 1;
+        s.flips = 0;
+        s.last = p.flag();
+        return kRemoving;
+    }
+    if (s.at[i]) return kRemoving;   // leaving: a step frees its space once its drain is over
+    live.table.blob[i] = &removed_blob();
+    s.removing[i] = false;
+    return kGone;
 }
 
 #ifdef OPXY_L2_DATA

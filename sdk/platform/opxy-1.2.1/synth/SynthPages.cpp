@@ -64,7 +64,7 @@ void sdk_synth_pages() {
         key_track = track;
         key_number = page + 1;
     }
-    stock<void(u32)>(0x8c0b19c4)(m->hidden_pages >> page_before & 1 ? 0 : page_before);
+    stock<void(u32)>(OPXY_STOCK(8c0b19c4))(m->hidden_pages >> page_before & 1 ? 0 : page_before);
 }
 
 /// @brief Retain a module key until the next controller tick.

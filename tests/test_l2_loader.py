@@ -16,7 +16,7 @@ import unittest
 from test_divide import blackfin_compiler
 import test_floor_hooks
 from test_sample_services import HOST_CXX
-from tooling import extensions, l2_hot, l2_loader, pipeline
+from tooling import extensions, l2_escape, l2_hot, l2_loader, pipeline
 from tooling.formats import elf32, ldr
 from tooling.pipeline import config, document
 from tooling.language import DEVICE_STD, PORTABLE_STD
@@ -149,6 +149,83 @@ class Records(unittest.TestCase):
                 self.assertEqual([t['name'] for t in blob['tables']], ['tab'] if copied else [])
                 self.assertEqual(len(blob['addresses']), 2 if copied else 0)
 
+    def test_package_rebinds_only_a_proven_render_tail_jump(self):
+        start, target = 0x8d000010, 0x8d000060
+        fake = copy.deepcopy(FAKE)
+        fake['words'][0x8d003004] = start
+        fake['relocations']['m.o|.text.a'] = [[6, 7, target], [10, 6, target]]
+        words = [0xe14a, target >> 16, 0xe10a, target & 65535, 0x0052]
+        fake['halves'].update({start + 4 + 2 * i: value for i, value in enumerate(words)})
+
+        def build(case, prefix='R0 = [SP + 0x10]', compiled=('m.o',)):
+            lines = [f'{start:08x} <entry>:', f'{start:08x}:\t00 00 00 00 \t{prefix};',
+                     f'{start+4:08x}:\t4a e1 00 8d \tP2.H = 0x8d00;',
+                     f'{start+8:08x}:\t0a e1 60 00 \tP2.L = 0x60;',
+                     f'{start+12:08x}:\t52 00 \tJUMP (P2);',
+                     f'{target:08x} <render>:', f'{target:08x}:\t10 00 \tRTS;']
+            code = l2_escape.Code('\n'.join(lines))
+            blob, reason = l2_loader.finalize_package(case['plan'], {}, FakeLink(case), code, compiled)
+            self.assertIsNone(reason)
+            return blob
+
+        blob = build(fake)
+        entry = blob['entries'][0]
+        self.assertEqual(entry[1], start)  # Eviction restores the original DDR adapter.
+        at = entry[2] + 4
+        dest = next(o + target - a for a, n, o in blob['segments'] if a <= target < a + n)
+        self.assertEqual(blob['addresses'], [(at + 2, 1, dest), (at + 6, 0, dest)])
+        for base in (0x08025000, 0x08040000):
+            data = l2_loader.apply([bytes(n) for _, n, _ in blob['segments']], blob, base)
+            self.assertEqual(struct.unpack_from('<H', data, at + 2)[0] << 16 |
+                             struct.unpack_from('<H', data, at + 6)[0], base + dest)
+        self.assertFalse(build(fake, 'IF CC JUMP 0x8d000018')['addresses'])
+        self.assertFalse(build(fake, compiled=())['addresses'])
+        broken = copy.deepcopy(fake)
+        broken['relocations']['m.o|.text.a'].pop()
+        self.assertFalse(build(broken)['addresses'])
+        for i in range(4):
+            broken = copy.deepcopy(fake)
+            broken['halves'][start + 4 + i * 2] ^= 1
+            self.assertFalse(build(broken)['addresses'])
+
+    def test_package_stage_requires_a_linked_word_and_a_portable_copy(self):
+        case = copy.deepcopy(FAKE)
+        word, target = 0x8d003000, 0x8d000010
+        case['symbols'].update(pointer=word, process=target)
+        case['words'][word] = target
+        code = l2_escape.Code(f'{target:08x} <process>:\n{target:08x}:\t10 00 \tRTS;')
+
+        def build(stage=('pointer', 'process')):
+            return l2_loader.finalize_package(case['plan'], {}, FakeLink(case), code, (), stage)[0]
+
+        blob = build()
+        self.assertEqual(blob['entries'][-1], (word, target, blob['segments'][0][2]))
+        self.assertEqual(len(build(None)['entries']), 1)
+        case['words'][word] += 4
+        self.assertIsNone(build())
+        case['words'][word] = target
+        case['plan']['code'].append(['m.o', '.text.extra'])
+        case['sections'].append(['m.o', '.text.extra', 0x8d010000, l2_loader.blob_limit(False)])
+        self.assertIsNone(build())
+        self.assertIsNotNone(build(None))
+
+    def test_package_uses_extra_capacity_only_if_the_normal_plan_cannot_fit(self):
+        def package(link):
+            return l2_loader.finalize_package(link['plan'], link['verdicts'], FakeLink(link), None, ())
+
+        narrow = l2_loader.blob_limit(False)
+        self.assertEqual(package(FAKE), l2_loader.finalize(FAKE['plan'], FAKE['verdicts'], FakeLink(FAKE), narrow))
+        large = copy.deepcopy(FAKE)
+        large['plan']['code'].append(['m.o', '.text.extra'])
+        large['sections'].append(['m.o', '.text.extra', 0x8d010000, narrow])
+        blob, reason = package(large)
+        self.assertIsNone(reason)
+        self.assertGreater(blob['bytes'], narrow)
+        large['sections'][-1][-1] = l2_loader.BLOB_LIMIT
+        blob, reason = package(large)
+        self.assertIsNone(blob)
+        self.assertIn('larger than the arena', reason)
+
     def test_an_objects_identity_is_its_name_and_content_hash(self):
         # Link.identity, what a verdict key names: two builds of one object name are two identities (the builder's
         # l2Link.identity names the kit object's sha256 the same way).
@@ -193,6 +270,22 @@ class Records(unittest.TestCase):
                                           l2_hot.TABLE_LIMIT)
         self.assertIsNone(reason)
         self.assertEqual([t['bytes'] for t in wide['tables']], [20000])
+
+    @unittest.skipUnless(shutil.which('node'), 'needs node')
+    def test_a_table_off_halfwords_stays_in_ddr(self):
+        # The loader copies halfwords: a table at an odd address (a byte table, say) stays in DDR in both builders.
+        odd = copy.deepcopy(FAKE)
+        odd['sections'][3] = ['m.o', '.rodata.t', 0x8d002005, 0x40]
+        blob, reason = l2_loader.finalize(odd['plan'], odd['verdicts'], FakeLink(odd), 0x08034c00 - 0x08025000)
+        self.assertIsNone(reason)
+        self.assertEqual((blob['tables'], blob['addresses']), ([], []))
+        self.assertEqual(blob['tables_kept'][0]['reason'], 'not on halfwords (the loader copies halfwords)')
+        js = json.dumps({**odd, 'halves': {str(k): v for k, v in odd['halves'].items()},
+                         'words': {str(k): v for k, v in odd['words'].items()}})
+        out = subprocess.run(['node', '--input-type=module', '-e', FAKE_JS, js], cwd=ROOT, capture_output=True,
+                             text=True)
+        self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+        self.assertEqual(out.stdout, l2_loader.records_data([blob], 0x8d0c0000).hex())
 
     @unittest.skipUnless(shutil.which('node'), 'needs node')
     def test_a_blob_over_64_kib(self):
@@ -506,13 +599,14 @@ class Profile(unittest.TestCase):
         tick = [p for p in profile['patches'] if p['address'] == '0x8c0ba4f4']
         self.assertEqual(len(tick), 1)
         self.assertEqual(tick[0]['service'], 'audio_tick')
-        self.assertEqual(tick[0]['symbols'], {'l2_loader': 'sdk_l2_tick_hook', 'telemetry': 'sdk_telemetry_tick'})
+        self.assertEqual(tick[0]['symbols'], {'loadable': 'sdk_loader_tick_hook', 'l2_loader': 'sdk_l2_tick_hook',
+                                             'telemetry': 'sdk_telemetry_tick'})
         hooks = (PLATFORM / 'runtime/l2_loader_hooks.s').read_text(encoding='utf-8')
         body = hooks[hooks.index('sdk_l2_tick_hook:'):]
         # Stock's work (the transport's handler, else stock's routine: sdk_telemetry_tick falls back to kit_absent)
         # first, then the loader's tick.
         self.assertLess(body.index('CALL (P1);'), body.index('CALL sdk_l2_tick;'))
-        self.assertIn('P1.L = 0x6a10;', body)
+        self.assertIn('P1.L = stock_8d4d6a10;', body)
         from tooling import native
         self.assertEqual(native.service_fallbacks({'l2_loader'})['telemetry'], {'sdk_telemetry_tick': 'kit_absent'})
         self.assertNotIn('telemetry', native.service_fallbacks(set()))
@@ -530,8 +624,8 @@ class Profile(unittest.TestCase):
         self.assertEqual(int(hook['address'], 16) + 2 * offset, 0x8d50e81c)
         source = (PLATFORM / 'runtime/l2_loader_hooks.s').read_text(encoding='utf-8')
         body = source[source.index('sdk_l2_note_hook:'):]
-        self.assertIn('P1.L = 0xe81c;', body)
-        self.assertIn('P1.H = 0x8d50;', body)
+        self.assertIn('P1.L = stock_8d50e81c;', body)
+        self.assertIn('P1.H = stock_8d50e81c;', body)
         loader = (PLATFORM / 'runtime/L2Loader.cpp').read_text(encoding='utf-8')
         self.assertIn('if (post && !skipped) { sdk_l2_state.pending = 0; post = false; }', loader)
         self.assertIn('if (gui && from != kBenchmarkCall) return;', loader)
@@ -542,12 +636,14 @@ class Profile(unittest.TestCase):
         flush = header.index('p.flush(at, at + b.bytes);')
         self.assertLess(flush, header.index('p.store(', flush))
         loader = (PLATFORM / 'runtime/L2Loader.cpp').read_text(encoding='utf-8')
-        body = loader[loader.index('void flush(u32 first, u32 end) {'):]
-        body = body[:body.index('\n}\n')]
+        self.assertIn('void flush(u32 first, u32 end) { opxy::platform::publishCode(first, end); }', loader)
+        shared = (PLATFORM / 'runtime/CodeCache.hpp').read_text(encoding='utf-8')
+        body = shared[shared.index('void publishCode(u32 first, u32 end)'):]
+        body = body[:body.index('#else\n')]
         self.assertLess(body.index('FLUSHINV'), body.index('IFLUSH'))
         # Then the branch predictor is cleared (a stale prediction from code loaded there before crashed a device).
         self.assertTrue(body.rstrip().endswith('__asm__ __volatile__("SSYNC; CSYNC;" : : : "memory");\n'
-                                               '    clear_predictor();'))
+                                               '    clearBranchPredictor();'))
 
     def test_a_load_clears_the_branch_predictor_as_the_vendor_library_does(self):
         # The device flush, compiled: after the last IFLUSH it clears the Blackfin+ branch predictor (BP_CFG at
@@ -675,6 +771,8 @@ class Loader(unittest.TestCase):
                 # refused, the same pressure stays in the first range.
                 wide = '-DOPXY_L2_WIDE=1' in defines
                 self.assertIn('wide refused ok:' if wide else 're-adoption ok:', result.stdout)
+                if not wide:
+                    self.assertIn('shared pool ok:', result.stdout)
                 if wide:
                     self.assertIn('wide ok:', result.stdout)
                 if '-DOPXY_L2_PLACEMENT=1' in defines:
@@ -914,6 +1012,14 @@ class Callees(unittest.TestCase):
 
 
 class KitOrder(unittest.TestCase):
+    def test_a_loaded_record_is_checked_with_interrupts_on(self):
+        # Thousands of patches take tens of microseconds, in which the audio task could not wake.
+        loader = (PLATFORM / 'runtime/L2Loader.cpp').read_text(encoding='utf-8')
+        body = loader[loader.index('u32 sdk_l2_add(const ll::Blob* blob, bool uses_pool, u32* entry) {'):]
+        body = body[:body.index('\n}\n')]
+        self.assertLess(body.index('ll::check('), body.index('Masked m;'))
+        self.assertNotIn('ll::add(', body)
+
     def test_the_kit_links_the_loader_units_where_a_native_build_does(self):
         # A kit carries the loader's units off (tooling/browser_kit.py loader_objects) and inserts them where a native
         # build with the loader on links them (native.sdk_plan): after every SDK unit, the SDK's own extension units
@@ -988,10 +1094,11 @@ def run_simulator(out=None):
             return r.stdout + r.stderr
 
         for source, obj in ((SIM / 'probe.cpp', 'probe'), (PLATFORM / 'runtime/L2Loader.cpp', 'loader')):
-            run([compiler, *flags, *platform_files.FLAGS, '-S', source, '-o', obj + '.gs'])
+            run([compiler, *flags, *platform_files.FLAGS, f'-I{ROOT / "sdk/include"}', '-S', source, '-o', obj + '.gs'])
             run([tool('as'), '-mcpu=bf707', obj + '.gs', '-o', obj + '.o'])
         run([tool('as'), '-mcpu=bf707', SIM / 'blobs.s', '-o', 'blobs.o'])
         (folder / 'native.ld').write_text(
+            test_floor_hooks.stock_definitions(folder, ('probe.o', 'loader.o', 'blobs.o')) +
             f'OUTPUT_ARCH(bfin)\nENTRY(sim_probe)\nSECTIONS {{ .text {MODULE:#x} : {{ *(.text.sim_probe) *(.text*) }} '
             '.rodata : { *(.rodata*) } .data : { *(.data*) } .bss : { __sim_bss_start = .; *(.bss*) *(COMMON) '
             '. = ALIGN(4); __sim_bss_end = .; } /DISCARD/ : { *(.comment .note* .eh_frame*) } }\n')

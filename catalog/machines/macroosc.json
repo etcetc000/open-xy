@@ -4,8 +4,8 @@
   "maintainer": "etcetc000",
   "status": "published",
   "repository": "https://github.com/etcetc000/open-xy-core-machines",
-  "tag": "v1.10.0",
-  "commit": "2e8069a88755d8a0263764842698afa77c1c1887",
+  "tag": "v1.14.0",
+  "commit": "46feb2202e00853761062b68d81605c33280bd17",
   "path": "machines/macroosc",
   "keywords": [
     "emulation",
@@ -15,17 +15,18 @@
   ],
   "cpu": {
     "benchmark": "opxy-synth-c8-sweep-v1",
-    "commit": "2e8069a88755d8a0263764842698afa77c1c1887",
-    "firmware_sha256": "815ca498aab032ea0c2dc02e3e23b06a3d9462d7e303e59a49656e6f0b6eaae8",
+    "commit": "46feb2202e00853761062b68d81605c33280bd17",
+    "firmware_sha256": "ea21c91bfff3d087eac30474a4536c8bfdb67ea4f0902f59206c43b813b8d737",
     "runs": 3,
-    "block_percent": 2.355993,
-    "midpoint_percent": 2.355993,
-    "combined_percent": 2.355993,
+    "block_percent": 3.17998,
+    "peak_percent": 4.385443,
+    "midpoint_percent": 1.594568,
+    "combined_percent": 1.591516,
     "worst_setting": {
-      "control": 1,
-      "label": "Timbre",
-      "value": 1073741823
-    },
-    "peak_percent": 2.502479
+      "control": 0,
+      "label": "Model",
+      "value": 1484962096,
+      "option": "bell"
+    }
   }
 }

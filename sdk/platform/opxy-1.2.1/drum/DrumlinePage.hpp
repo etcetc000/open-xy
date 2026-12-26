@@ -2,7 +2,7 @@
 
 // A drumline_page extension's page as the SDK reads it: the table
 // tooling/extensions.py generates from its extension.json into the extension's
-// own object, behind sdk_drumline_page_extension (Drumline.hpp).
+// own object, which its record names (ExtensionRecord.hpp).
 #pragma once
 #include <opxy/drumline_page.hpp>
 

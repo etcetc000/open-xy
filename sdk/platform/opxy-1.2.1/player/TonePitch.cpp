@@ -45,9 +45,9 @@ static_assert(offsetof(player::Plan, offset) == sizeof(u32) + sizeof(player::Ton
               "Plan.offset ends Plan, and plan ends Update");
 namespace {
 /// (controller, track, pitch, ... flags, event): stock's note start.
-const u32 kNoteStart = 0x8d595738;
+OPXY_STOCK_AT(kNoteStart, 8d595738);
 /// Stock's note-message channel to the audio processor.
-const u32 kMessages = 0x841460b4;
+OPXY_STOCK_AT(kMessages, 841460b4);
 /// @brief Resolve records for per-tone pitch offsets.
 /// @param object Borrowed object supplied by the current stock callback.
 /// @return Pointer into the storage used for per-tone pitch offsets.

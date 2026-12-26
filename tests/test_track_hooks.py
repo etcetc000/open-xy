@@ -50,7 +50,7 @@ class TrackHooks(unittest.TestCase):
         self.assertEqual(native.UNIT_SERVICES['track_hooks'], 'block_trims')
         source = (PLATFORM / 'track/track_hooks.s').read_text()
         # The hook jumps back to 8d511182, stock's code after the five mixes.
-        self.assertEqual(source.count('P1.L = 0x1182; P1.H = 0x8d51;\n    JUMP (P1);'), 1)
+        self.assertEqual(source.count('P1.L = stock_8d511182; P1.H = stock_8d511182;\n    JUMP (P1);'), 1)
 
     def test_the_silence_scan_reads_all_128_words(self):
         # Both halves of the 128-word track buffer (11903600: I0 the first 64 words, I1 the second), every word
@@ -122,7 +122,7 @@ def run_simulator(stock_os, out=None):
         (folder / 'mix.bin').write_bytes(stock_bytes(regions, 0x8d511014, 0x8d511182 - 0x8d511014))
         (folder / 'tap.bin').write_bytes(stock_bytes(regions, 0x8d510f04, 0x8d511014 - 0x8d510f04))
         hooks = (PLATFORM / 'track/track_hooks.s').read_text()
-        hooks = hooks.replace('    P1.L = 0x1182; P1.H = 0x8d51;\n    JUMP (P1);', '    JUMP.L mix_return;')
+        hooks = hooks.replace('    P1.L = stock_8d511182; P1.H = stock_8d511182;\n    JUMP (P1);', '    JUMP.L mix_return;')
         (folder / 'track_hooks.s').write_text(hooks)
         run([compiler, *flags, *platform_files.FLAGS, '-S', SIM / 'harness.cpp', '-o', 'harness.s'])
         for source, obj in (('harness.s', 'harness.o'), ('track_hooks.s', 'hooks.o'), (SIM / 'harness.s', 'glue.o')):
@@ -130,6 +130,7 @@ def run_simulator(stock_os, out=None):
         (folder / 'native.ld').write_text(
             # The hooks name stock data through the data symbols (Stock.hpp): stock's addresses here.
             ''.join(f'{name} = {value:#x};\n' for name, value in data_moves.symbols(config(), set()).items()) +
+            test_floor_hooks.stock_definitions(folder, ('glue.o', 'harness.o', 'hooks.o')) +
             f'OUTPUT_ARCH(bfin)\nENTRY(_sim_probe)\nSECTIONS {{ .mixwin {MIXES:#x} : {{ KEEP(glue.o(.mixwin)) }} .tapwin {TAP:#x} : {{ KEEP(glue.o(.tapwin)) }} .text 0x08050000 : {{ *(.text*) }} .rodata : {{ *(.rodata*) }} '
             '.data : { *(.data*) } .bss : { *(.bss*) *(COMMON) } /DISCARD/ : { *(.comment .note* .eh_frame*) } }\n')
         libgcc = next(compiler.parent.parent.glob('lib/gcc/bfin-elf/*/libgcc.a'))

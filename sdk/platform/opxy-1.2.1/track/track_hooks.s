@@ -221,6 +221,6 @@ sdk_track_mix:
 .Lmaster_done:
     P2 = [FP - 0x34];
     [P2 + 4] = R0;
-    P1.L = 0x1182; P1.H = 0x8d51;
+    P1.L = stock_8d511182; P1.H = stock_8d511182;
     JUMP (P1);
 .size sdk_track_mix, .-sdk_track_mix

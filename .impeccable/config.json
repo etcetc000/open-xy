@@ -11,6 +11,24 @@
         ],
         "createdAt": "2026-10-28T04:07:05.365Z",
         "reason": "Agent: user requested matching the OS install website; its live styles and builder/style.css use Arial. Retaining that font preserves the requested visual consistency."
+      },
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "builder/index.html"
+        ],
+        "createdAt": "2026-11-03T01:31:59.433Z",
+        "reason": "Codex verified rendered computed sizes: body 15px, h1 58.88px, h2 25px and section headings 32px; independent finish reviewer confirmed distinct hierarchy. Detector misses CSS imported through landing.mjs."
+      },
+      {
+        "rule": "overused-font",
+        "value": "arial",
+        "files": [
+          "builder/index.html"
+        ],
+        "createdAt": "2026-11-03T02:31:01.172Z",
+        "reason": "User requested the current installer and workbench design language. Both builder/style.css and harness/style.css use Arial; retaining that existing typography is intentional for this landing-page extension."
       }
     ]
   }

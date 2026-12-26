@@ -23,7 +23,9 @@ on each stock Drumline voice. The SDK owns everything else:
 
 One extension per build supplies the page. Two can't be built together, and
 the builder offers the page like a [claim](../extensions.md#claims-and-actions).
-Without one, nothing of it is linked and Drumline is stock's.
+Without one, nothing of it is linked and Drumline is stock's. A build with the
+startup loader always links it, since a [`.xymod` file](../loadable.md#extensions)
+may supply the page.
 
 ## Declare the page
 

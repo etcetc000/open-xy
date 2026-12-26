@@ -180,3 +180,21 @@ test('a stalled endpoint is cleared and the transfer retried once', async () => 
   assert.deepEqual(state.halts, ['out 10']);
   assert.deepEqual(state.read('os.ldr'), Uint8Array.of(3));
 });
+
+test('stat and readOptional inspect missing and existing paths without creating folders', async () => {
+  const {device, state} = fakeDevice({files: {'open-xy/settings.json': Uint8Array.of(123, 125), 'content': null}});
+  const mtp = new Device(device);
+  await mtp.open();
+  assert.deepEqual(await mtp.stat('open-xy/settings.json'), {size: 2, folder: false});
+  assert.deepEqual(await mtp.stat('open-xy'), {size: 0, folder: true});
+  assert.deepEqual(await mtp.stat('content'), {size: 0, folder: true});
+  assert.equal(await mtp.stat('missing.bin'), null);
+  assert.equal(await mtp.stat('open-xy/missing/file.bin'), null);
+  assert.equal(await mtp.stat('open-xy/settings.json/child'), null);
+  assert.deepEqual(await mtp.readOptional('open-xy/settings.json'), Uint8Array.of(123, 125));
+  assert.equal(await mtp.readOptional('open-xy/missing.json'), null);
+  assert.equal(await mtp.readOptional('nope/settings.json'), null);
+  await assert.rejects(mtp.readOptional('open-xy'), /Unexpected file or folder/);
+  assert.deepEqual(state.paths(), ['content/', 'open-xy/', 'open-xy/settings.json']);
+  await mtp.close();
+});

@@ -86,7 +86,7 @@ class Sites(unittest.TestCase):
             replayed = ''.join(re.findall(r'[0-9a-f]{4}', comment.rsplit('(', 1)[1].split(')')[0].replace(' ', '')))
             self.assertEqual(replayed, before, stub)
             target = int(address, 16) + 8
-            self.assertIn(f'P0.H = 0x{target >> 16:04x}; P0.L = 0x{target & 0xffff:04x};', body)
+            self.assertIn(f'P0.H = stock_{target:08x}; P0.L = stock_{target:08x};', body)
             self.assertIn('JUMP (P0);', body)
 
     def test_each_entry_hands_the_editor_its_input_and_falls_back_to_stock(self):
@@ -99,7 +99,7 @@ class Sites(unittest.TestCase):
             self.assertIn(fallback, body.group(1), symbol)              # what the editor doesn't take is stock's
             self.assertIn('const studio::Editor* e = editor();' if symbol.endswith('frame') else
                           'const studio::Editor* e = keys_editor();', body.group(1), symbol)
-        self.assertIn('const studio::Editor* editor() { return sdk_sample_studio_editor(); }', host)
+        self.assertIn('const studio::Editor* editor() { return sdk_extension_parts.editor; }', host)
         frame = re.search(r'\nvoid sdk_sample_studio_frame\(void\* screen, i32 elapsed\) \{(.*?)\n\}', host, re.S).group(1)
         self.assertIn('e->frame(elapsed)', frame)
 
@@ -153,8 +153,8 @@ class Sites(unittest.TestCase):
         audio = AUDIO.read_text()
         self.assertIn('const u32 kFirstId = 146, kChannels = 15;', audio)
         receiver = re.search(r'void sdk_master_receive\(u32 base, u32 id, i32 value\) \{(.*?)\n\}', audio, re.S).group(1)
-        self.assertEqual(receiver.count('0x8d50eb8c'), 1)   # stock's setter has no bounds check
-        self.assertLess(receiver.index('id >= kFirstId && id < kFirstId + kChannels'), receiver.index('0x8d50eb8c'))
+        self.assertEqual(receiver.count('8d50eb8c'), 1)   # stock's setter has no bounds check
+        self.assertLess(receiver.index('id >= kFirstId && id < kFirstId + kChannels'), receiver.index('8d50eb8c'))
         self.assertIn('p->receive(id - kFirstId, value);', receiver)
         master = re.search(r'void sdk_master_process\(void\* object, i32\* left, i32\* right\) \{(.*?)\n\}', audio, re.S).group(1)
         self.assertLess(master.index('0x11a02c10'), master.index('p->master(left, right)'))   # stock's EQ first
@@ -171,7 +171,7 @@ class Sites(unittest.TestCase):
         self.assertLess(receive.index('if (sdk_studio_receive(id, value)) return;'), receive.index('sdk_processor_receive(base, id, value)'))
         self.assertIn('kStockSet', receive)
         self.assertIn('0x11a02c10', shared)
-        self.assertIn('0x8d50eb8c', shared)
+        self.assertIn('8d50eb8c', shared)
         audio, processor = AUDIO.read_text(), (PLATFORM / 'extension/MasterFilterStock.cpp').read_text()
         for text, names in ((audio, ('sdk_studio_master', 'sdk_studio_receive')),
                             (processor, ('sdk_processor_receive', 'sdk_processor_process'))):
@@ -234,7 +234,7 @@ class Sites(unittest.TestCase):
         for name, (low, high) in ranges.items():
             self.assertTrue(0 <= low <= high <= 255, name)
         # the editor's channels reach the player at the same base, both ways
-        self.assertIn('stock<void(u32, i32)>(0x8d4dc84c)(%d + channel, value);' % first, HOST.read_text())
+        self.assertIn('stock<void(u32, i32)>(OPXY_STOCK(8d4dc84c))(%d + channel, value);' % first, HOST.read_text())
         self.assertIn('if (channel < %d)' % count, HOST.read_text())
 
     def test_the_player_reaches_the_mixer_through_its_service(self):
@@ -320,7 +320,7 @@ class Tooling(unittest.TestCase):
         text = (ROOT / 'tooling/extensions.py').read_text()
         self.assertIn("require(len(studios) <= 1, 'Sample Studio has multiple owners: '", text)
         self.assertNotIn('build them apart', text)   # a master processor shares the build (MasterBus.cpp)
-        self.assertIn('sdk_sample_studio_', text)   # the editor and player accessors the SDK's sites call
+        self.assertIn('const studio::Player* player() { return sdk_extension_parts.player; }', AUDIO.read_text())
 
     def test_service_user_from_the_extension(self):
         from tooling import native
@@ -336,6 +336,9 @@ class Tooling(unittest.TestCase):
         self.assertIn('sampleStudio', native.service_users(Built([Machine()], [Studio()])))
         with self.assertRaises(Exception):
             native.service_users(Built([Synth()], [Studio()]))   # needs the samples service
+        base = Built([], [Studio()])
+        base.inputs = {native.LOADABLE_BASE: True}   # which every loader base links
+        self.assertIn('sampleStudio', native.service_users(base))
 
         class Identity(Machine):
             definition = {'resources': {'deviceIdentity': 1}}

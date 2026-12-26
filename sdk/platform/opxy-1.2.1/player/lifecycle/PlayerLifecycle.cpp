@@ -1,7 +1,7 @@
 /// @file
 
-// Note players' lifecycle: the player_lifecycle service, linked only with a
-// player declaring resources.controlUpdates, lifecycle or saveShift (tooling/native.py).
+// Note players' lifecycle: the player_lifecycle service, linked only in a loader
+// base or with a player declaring resources.controlUpdates, lifecycle or saveShift (tooling/native.py).
 // Every other build links neither this unit nor its hooks, and compiles Players.cpp and
 // every player's own unit as it is without them.
 //
@@ -66,11 +66,11 @@ void sdk_project_players_install() __asm__("sdk_project_players_install");
 namespace opxy { namespace platform {
 namespace {
 /// The selected track's live or stored type.
-const u32 kSelectedType = 0x8d57efb8;
+OPXY_STOCK_AT(kSelectedType, 8d57efb8);
 /// (track) -> the track's eight parameter words.
-const u32 kParameters = 0x8d5863d8;
+OPXY_STOCK_AT(kParameters, 8d5863d8);
 /// (track, slot, word): live parameter and pattern.
-const u32 kSetParameter = 0x8d586474;
+OPXY_STOCK_AT(kSetParameter, 8d586474);
 /// Stock address for continue in this firmware profile.
 const u32 kContinue = 0xffffffffu;
 /// One per track.
@@ -94,12 +94,12 @@ const u32 kKeptStride = (kKeptBytes + 15) & ~15u, /**< Profile constant for kept
 static_assert(kPlayerLifeOffset + sizeof(PlayerLife) <= kKeptOffset, "Player lifecycle words overlap the kept copies");
 static_assert(kKeptOffset + kOwnedTypes * kKeptStride <= 0x10000, "Kept player states exceed the stock slot");
 /// (track): stock's removal, all-notes-off and reset first.
-const u32 kRemove = 0x8d57ed9a;
+OPXY_STOCK_AT(kRemove, 8d57ed9a);
 /// () -> the active project.
-const u32 kActiveProject = 0x8d584210;
+OPXY_STOCK_AT(kActiveProject, 8d584210);
 /// (track): stock's track update, which builds the pattern's player when the track has none and the player
 ///     is on there (8d57f004, which stock ran just before publishing).
-const u32 kTrackUpdate = 0x8d57f004;
+OPXY_STOCK_AT(kTrackUpdate, 8d57f004);
 // Which types' copies hold this boot's state, per track (zero at boot), and which
 // of them hold the parameter words the player menu overwrote.
 u32 kept[kPlayerSlots], /**< Fixed storage for kept in player activation and reset. */
@@ -119,7 +119,7 @@ void* slot_of[kPlayerSlots];
 /// Per track: 1 while a build entered here is in Players.cpp.
 u8 building[kPlayerSlots];
 /// Each track's slot: stock's factory builds every player of the track at this address.
-const u32 kSlotBase = 0x84efc7a8;
+OPXY_STOCK_AT(kSlotBase, 84efc7a8);
 /// @brief Resolve slot base for player activation and reset.
 /// @param track Zero-based stock track index.
 /// @return The encoded result `stock<char>(kSlotBase + (track << 16))`.

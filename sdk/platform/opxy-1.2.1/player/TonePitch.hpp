@@ -7,6 +7,7 @@
 #include <opxy/player.hpp>
 #include "PlayerActivity.hpp"
 #include "PlayerPlans.hpp"
+#include "../runtime/StockSymbol.hpp"
 
 namespace opxy { namespace platform {
 // The message the GUI sends the audio processor before a tone with an offset starts, and
@@ -203,7 +204,7 @@ inline const ToneVoice* tone_recall(ToneAudio& audio, const void* pitch, u32 tra
 /// @return Whether the tone queue plain check succeeded.
 inline bool tone_queue_plain(const volatile u8* channel, const volatile u8* (*at)(u32)) {
     const u32 pointer = *reinterpret_cast<const volatile u32*>(channel + 0x3f4f8);
-    if (pointer != 0x84185824u) return false;
+    if (pointer != OPXY_STOCK(84185824)) return false;
     const volatile u8* queue = at(pointer);
     const u32 note_on = 0x98;  // stock's note-on, which must stay in order with the service's kind
     return *reinterpret_cast<const volatile u32*>(queue) == 0x0803f134u &&

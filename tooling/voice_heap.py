@@ -44,7 +44,7 @@ def pool_bytes(resources):
 # The module memory layouts a build may use (tooling/memory.py): the standard 2 MiB
 # reservation, and the experimental 3.84 MiB that the builder (builder/core.mjs memoryKit) and
 # `sdk.py build --memory expanded` (native.compile_collection) both link.
-from .memory import EXPANDED, STANDARD  # noqa: E402
+from .memory import EXPANDED, FULL, STANDARD  # noqa: E402
 # The generated units of a synth whose text placement shapes (adapters.generate_voice,
 # adapters.generate_registration), by plan step (native.plan).
 PLACED_STEPS = ('voice', 'registration')
@@ -52,10 +52,13 @@ PLACED_STEPS = ('voice', 'registration')
 
 def on_heap(m, memory=STANDARD):
     """Whether a synth's voices go to a heap arena: with the standard layout, when its pool
-    exceeds the static limit and it declares SDK 1.19 or later. With the larger layout,
-    never: its smaller stock heap holds no voices, and its module memory has room."""
-    require(memory in (STANDARD, EXPANDED), 'Unknown memory layout: %s' % memory)
-    return (memory == STANDARD and m.kind == 'synth' and
+    exceeds the static limit and it declares SDK 1.19 or later. With the larger or full layout,
+    never: module memory has room for static voices. Nor for a machine loaded from its file: the
+    loader takes its pool in a block of the slot's own (docs/loadable.md#voices), or a whole file's
+    bss, which the slot's budget counts and the slot gives back when it leaves."""
+    from .loadable.eligible import loaded
+    require(memory in (STANDARD, EXPANDED, FULL), 'Unknown memory layout: %s' % memory)
+    return (memory == STANDARD and m.kind == 'synth' and not loaded(m) and
             pool_bytes(m.definition['resources']) > STATIC_VOICE_LIMIT and m.sdk >= VOICE_HEAP_SDK)
 
 
@@ -84,12 +87,12 @@ def check_budget(machines):
 def placement(m, memory=STANDARD):
     """voice.cpp.in's storage placeholders for a layout: the static text, or a heap arena's."""
     if not on_heap(m, memory):
-        return dict(SLOT_VOICE='Voice voice; ', VOICE_ARENA='', VOICE_START_GUARD='',
+        return dict(SLOT_VOICE='Voice voice; ', VOICE_ARENA='', VOICE_STARTABLE='true',
                     VOICE_OF_SLOT='slot.voice', VOICE_OF_HELD='slot->voice')
     arena = ARENA_TEMPLATE.read_text(encoding='utf-8')
     for key, value in (('PREFIX', m.prefix), ('ARENA_BYTES', arena_bytes(m))):
         require(('@%s@' % key) in arena, 'Heap voice template placeholder missing')
         arena = arena.replace('@%s@' % key, str(value))
     return dict(SLOT_VOICE='', VOICE_OF_SLOT='voice_of(slot)', VOICE_OF_HELD='voice_of(*slot)',
-                VOICE_START_GUARD='    if (!voice_arena.voices) return 0;  // no arena: the note stays silent\n',
+                VOICE_STARTABLE='voice_arena.voices != nullptr',  # no arena: a note stays silent
                 VOICE_ARENA=arena)

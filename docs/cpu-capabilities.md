@@ -456,7 +456,7 @@ SDK code names an address in either block through link-time data symbols
 (`sdk/platform/opxy-1.2.1/runtime/Stock.hpp`; the firmware profile's `data_symbols`): every
 link defines them, at stock's address, or at the moved one in a link with `fast_memory`. So
 the same objects serve both, and the builder places them per selection as `sdk.py build`
-does. Only the deprecated `idle` send hook keeps stock's literal addresses, so a build refuses
+does. Only the deprecated `idle` send hook keeps stock's addresses (their stock symbols), so a build refuses
 `idle` together with `fast_memory`.
 
 Off: every one of the 193 sites keeps stock's bytes, no fill record is added, the data
@@ -496,7 +496,7 @@ the cache gains nothing and pays only that memory.
 
 What it risks, bluntly: any reference to a moved address the audit missed reads or writes
 the old, unused range (the scan found none in stock; SDK source is checked for literal
-addresses in the blocks, a heuristic for the forms its docstring lists); a later stock patch
+addresses and stock symbols in the blocks, a heuristic for the forms its docstring lists); a later stock patch
 site inside a moved instruction conflicts (the profile check refuses overlaps); and the
 static proof of free memory above. A mistake shows only on a device: a wrong mix or a halt.
 
@@ -796,7 +796,13 @@ that read an old word can still be running there. A machine with a voice or an e
 still alive in stock's state (its voice pool, its effect words) is never evicted; its
 copy lingers and is taken back if it is selected again. A newly selected machine that only a
 live machine's space could take stays in DDR (held) until that machine goes idle; the tick
-then posts a job that loads it. Only the DSP board loads; on the
+then posts a job that loads it. The worker records whether a copy lingers or a
+selected machine is waiting for space. When both flags are clear the retry check
+skips the catalog. It considers the same engines and shared adapter as the worker.
+The [shared voice adapter](loadable.md#l2) normally
+has priority for split synths. A lone engine that needs the adapter's space gets priority
+when the wide range is unavailable.
+Only the DSP board loads; on the
 GUI board the hooks change nothing, except that the benchmark's own synchronous load runs
 there (the USB benchmark runs on the GUI board).
 
@@ -815,6 +821,7 @@ one passed to a direct call is followed into the callee, which must keep it the 
 a copy the callee leaves in R0 or R1 is followed on in the caller; an address of the
 caller's own frame is never followed), writes the records and links again. A table that
 does not fit beside its blob's code in the arena stays in DDR.
+[Packaged machines](loadable.md#l2) also relocate proven register calls within a blob.
 
 The hot set is found from the code alone: no machine lists its functions, and a machine needs no change to be served.
 A call out of the hot set (to a hand-written routine with writable data, say) is a long call through a veneer, also
