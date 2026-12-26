@@ -116,18 +116,24 @@ test('a cable pulled at any write: the next install ends as one that was never c
   start.put('settings.json', {...start.read('settings.json'), schema_version: 2});
   start.put('state.json', {...start.read('state.json'), skipped: {moth: {crc32: '00000001', reason: 'crash'}}});
   const mine = start.copy(); mine.firmware('mine', {name: 'Mine', kind: 'custom'}); mine.startup = 'mine';
+  const gaps = [];
   for (const [name, from] of [['first', new Opxy()], ['back to stable', start], ['another one starts', mine]]) {
     const whole = from.copy(), count = (await install(whole)).length; assert.ok(count > 10);
     const end = opxy => [...opxy.files].filter(([path]) => !path.endsWith('/')).map(([path, data]) => [path, Client.hex(data)]).sort(([a], [b]) => a < b ? -1 : 1);
     for (let cut = 1; cut <= count; cut++) {
       const opxy = from.copy(), storage = memory(); opxy.cut = cut;
       await assert.rejects(install(opxy, {storage}), {code: 'disconnected'}); assert.ok(unfinished(storage, await readDevice(Client, opxy.connect())));
+      // What is set to start is there, but between the two renames of XY Forever's swap, which leave no entry for a moment.
+      const swapped = /^move \S+\/firmware\/(\S+) \S+-old$/.exec(opxy.writes.at(-1))?.[1] === opxy.startup;
+      if (swapped) gaps.push(name);
+      else assert.ok(opxy.files.has(`${Client.LIBRARY_ROOT}/${opxy.startup}/os.ldr`), `${name}, cut at write ${cut}: ${opxy.writes.at(-1)}`);
       for (const [id, own] of Object.entries(from.read('state.json')?.numbers ?? {})) assert.deepEqual(opxy.read('state.json').numbers[id], own);
       await install(opxy, {storage});
       assert.deepEqual(end(opxy), end(whole), `${name}, cut at write ${cut}`);
       assert.deepEqual([opxy.startup, unfinished(storage, await readDevice(Client, opxy.connect()))], [whole.startup, null]);
     }
   }
+  assert.deepEqual(gaps, ['back to stable']);
   assert.equal(mine.startup, 'mine');
   assert.equal(startupAfter({library: [], startup: 'opxy-121', openXy: OPEN_XY}, {startup: 'deleted since'}), null);
 });
