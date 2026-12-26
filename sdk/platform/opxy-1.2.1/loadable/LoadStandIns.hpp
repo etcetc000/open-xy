@@ -201,12 +201,8 @@ const void* takenOver(void* self, u32 method)
 /// @return The bank.
 u8* tailOf(const WaitingPlayer& w, const void* state)
 {
-    // Stock's factory builds each track's players in its 64 KiB slot from here (PlayerLifecycle.cpp kSlotBase).
-    const Address base = static_cast<Address>(0x84efc7a8u);
-    const Address at = reinterpret_cast<Address>(state);
-    const u32 track = at >= base && at - base < (opxy::platform::kTracks << 16) ? (at - base) >> 16
-                                                                                 : opxy::platform::kTracks;
-    return w.banks + track * ((w.tail + 3) & ~3u);
+    // The project service says whose it is, as it does for a loaded player's own extra state.
+    return w.banks + sdk_player_state_track(state) * ((w.tail + 3) & ~3u);
 }
 /// The saved bytes given back to the project as they came.
 /// @param i The stand-in's index.

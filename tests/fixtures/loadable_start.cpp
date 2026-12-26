@@ -35,6 +35,8 @@ struct Slot {
     char need[32];
     u32 crc, fileBytes, heap, off;
     u32 scanned, marks, presets, aux, listed, params[8];
+    u32 playerRoom, playerExtra;
+    bool playerKnown;
     char* paths;
     volatile bool headed;
     bool registered;

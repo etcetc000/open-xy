@@ -231,8 +231,8 @@ class EnabledKinds(unittest.TestCase):
             self.assertIsNone(reason(**{name: 0}))
         self.assertIsNone(reason(trackInstrument=1, encoderTurns=1, lifecycle=1, controlUpdates=1, saveShift=1,
                                  runAfterReset=1))
-        self.assertIsNone(reason(lifecycle=1, projectState=1, projectStateBytes=1024))
-        self.assertIn('(resources.projectStateBytes)', reason(lifecycle=1, projectState=1, projectStateBytes=1025))
+        # Every base serves the most room and extra state a player may declare (LoadRooms.hpp).
+        self.assertIsNone(reason(lifecycle=1, projectState=1, projectStateBytes=4096, stateExtraBytes=4096))
 
     def test_the_builder_reads_the_same_kinds(self):
         text = (xymod.ROOT / 'builder/core.mjs').read_text(encoding='utf-8')
@@ -1225,6 +1225,8 @@ void* player_kept_install(u32 track, u32 type) {
     return std::memset(kept[track], 0, sizeof kept[track]);
 }
 }}
+// The project service's answer: these States are in no track's slot.
+u32 sdk_player_state_track(const void*) { return 2; }
 #include "section.cpp"
 u32 own_save(const void* state, opxy::u8* out, u32) { *out = *static_cast<const opxy::u8*>(state); return 1; }
 bool own_load(void* state, const opxy::u8* in, u32 size) { *static_cast<opxy::u8*>(state) = in[0]; return size == 3; }
