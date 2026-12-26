@@ -361,9 +361,9 @@ class Confidentiality(unittest.TestCase):
             self.sealed(package(artwork=False))
 
     def test_where_the_file_came_from_stays_out_of_the_payload(self):
-        source = dict(repository='https://example.com/r', tag='v1', commit='a' * 40, path='m', maintainer='someone')
+        source = dict(id='wisp', repository='https://example.com/r', tag='v1', commit='a' * 40, path='m', maintainer='someone')
         payload = self.sealed(source=source)
-        self.assertNotIn('source', payload['packages'][0]['entry'])
+        self.assertFalse({'source', 'origin'} & set(payload['packages'][0]['entry']))
         self.assertNotIn(b'example.com', site_bundle.canonical(payload))
 
     def test_leaving_out_fewer_than_16_bytes_in_all_is_refused(self):

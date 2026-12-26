@@ -1183,8 +1183,9 @@ def reservations(site_machines, bundle_machines, reserved=None):
 PACKAGE_REQUIRED = ('device', 'format', 'ids', 'interface', 'needs', 'reserved')
 # The fields generated content may make for a package, and the parts of its file each puts back.
 PACKAGE_FIELDS = ('artwork', 'presets')
-# Index entry fields a payload leaves out: those its file gives once whole (content, crc32), and where it came from.
-FILE_FIELDS = ('content', 'crc32', 'source')
+# Index entry fields a payload leaves out: those its file gives once whole (content, crc32), and where it came from
+# (source, and origin, which says whose of the catalog's it is).
+FILE_FIELDS = ('content', 'crc32', 'source', 'origin')
 # The fewest bytes a file may leave out in all (package_holes).
 SMALLEST_SOURCE = 16
 
@@ -1481,7 +1482,7 @@ def seal_packages(site, directory, unlock, label, places=None, **options):
 
 
 def file_fields(data):
-    """The index entry fields a whole file gives (FILE_FIELDS but source): its content list and its CRC-32."""
+    """The index entry fields a whole file gives (FILE_FIELDS but source and origin): its content list and its CRC-32."""
     from .loadable import container
     return dict(content=container.unpack(data)['manifest']['content'], crc32=f"{struct.unpack_from('<I', data, 12)[0]:08x}")
 
