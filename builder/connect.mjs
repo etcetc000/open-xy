@@ -177,9 +177,26 @@ export function deviceChoices(kit, {openXy, others = [], loose = null, mods, pro
   };
 }
 
+// What an install undoes that the person or the OP–XY chose, as XY Forever's add does with the firmware: the Open-XY it
+// takes to update may be its `previous` entry (the OS from before it) or one without the loader that Open-XY has run from,
+// a delete mark on that one goes, and so does what keeps mods off after crashes. `chosen`: as installPlan's.
+function undoes(client, kit, {openXy, marked = [], mods, numbers}, chosen) {
+  const packages = new Map((kit.packages?.packages ?? []).map(pkg => [pkg.id, pkg]));
+  const title = id => packages.has(id) ? machineTitle(packageMachine(packages.get(id))) : mods.files.find(file => file.id === id)?.name ?? id;
+  const name = () => `“${client.firmwareName(openXy)}”`;
+  // A crashed mod that is on afterwards: one chosen here, or one from elsewhere that is on.
+  const crashed = Object.keys(numbers?.skipped ?? {}).filter(id => chosen.includes(id) || !packages.has(id) && mods.settings.on.has(id));
+  return [
+    ...(openXy && openXy.loader !== 'yes' ? [`Updates ${name()}${openXy.id === 'previous' ? ', the OS XY Forever kept from before it,' : ''} in place: Open-XY has run from it.`] : []),
+    ...(openXy && marked.includes(openXy.id) ? [`${name()} is marked for deletion: this keeps it.`] : []),
+    ...(mods.held ? ['Your OP–XY turned every mod off after crashes: they load again.'] : []),
+    ...(crashed.length ? [`Load again, though they crashed your OP–XY: ${crashed.map(title).join(', ')}`] : []),
+  ];
+}
+
 // What Install will do, in names: `chosen` are the loadable IDs selected on the page, `version` the one it installs,
 // `older` is olderPlan's.
-export function installPlan(client, kit, {library, openXy, marked = [], mods, known = []}, chosen, version, older = []) {
+export function installPlan(client, kit, {library, openXy, marked = [], mods, numbers, known = []}, chosen, version, older = []) {
   const packages = new Map((kit.packages?.packages ?? []).map(pkg => [pkg.id, pkg]));
   const {on} = mods.settings, nameOf = id => machineTitle(packageMachine(packages.get(id)));
   const names = ids => ids.length > 6 ? ids.slice(0, 5).map(nameOf).join(', ') + ` and ${ids.length - 5} more` : ids.map(nameOf).join(', ');
@@ -205,6 +222,7 @@ export function installPlan(client, kit, {library, openXy, marked = [], mods, kn
         (needed ? ' Without OS 1.2.1 in XY Forever’s library, uninstalling XY Forever would need it.' : '')),
       ...(openXy ? [['Updates', updated.filter(id => !over.includes(id))], ['Adds', added], ['Turns off', off]] : []).filter(([, ids]) => ids.length).map(([does, ids]) => `${does} ${names(ids)}`),
       ...(over.length ? [`Writes over the file on your OP–XY of ${names(over)}`] : []),
+      ...undoes(client, kit, {openXy, marked, mods, numbers}, chosen),
     ],
   };
 }

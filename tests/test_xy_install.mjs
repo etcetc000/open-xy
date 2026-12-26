@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import * as Client from '../builder/xy-forever.mjs';
 import {readDevice} from '../builder/connect.mjs';
 import {addOs, olderLabel, refuse, startOpenXy, startupAfter, unfinished, writeBuild} from '../builder/xy-install.mjs';
-import {Opxy, buildZip, xymod} from './fixtures/fake_opxy.mjs';
+import {Opxy, buildZip, ldr, xymod} from './fixtures/fake_opxy.mjs';
 
 const OPEN_XY = {id: 'user-open-xy', name: 'Open-XY', kind: 'open-xy', loader: 'yes'};
 const memory = () => { const kept = new Map(); return {getItem: key => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, value), removeItem: key => kept.delete(key)}; };
@@ -108,20 +108,39 @@ test('a cable pulled at any write: the next install ends as one that was never c
   start.put('settings.json', {...start.read('settings.json'), schema_version: 2});
   start.put('state.json', {...start.read('state.json'), skipped: {moth: {crc32: '00000001', reason: 'crash'}}});
   const mine = start.copy(); mine.firmware('mine', {name: 'Mine', kind: 'custom'}); mine.startup = 'mine';
+  const gaps = [];
   for (const [name, from] of [['first', new Opxy()], ['back to stable', start], ['another one starts', mine]]) {
     const whole = from.copy(), count = (await install(whole)).length; assert.ok(count > 10);
     const end = opxy => [...opxy.files].filter(([path]) => !path.endsWith('/')).map(([path, data]) => [path, Client.hex(data)]).sort(([a], [b]) => a < b ? -1 : 1);
     for (let cut = 1; cut <= count; cut++) {
       const opxy = from.copy(), storage = memory(); opxy.cut = cut;
       await assert.rejects(install(opxy, {storage}), {code: 'disconnected'}); assert.ok(unfinished(storage, await readDevice(Client, opxy.connect(), KIT)));
+      // What is set to start is there, but between the two renames of XY Forever's swap, which leave no entry for a moment.
+      const swapped = /^move \S+\/firmware\/(\S+) \S+-old$/.exec(opxy.writes.at(-1))?.[1] === opxy.startup;
+      if (swapped) gaps.push(name);
+      else assert.ok(opxy.files.has(`${Client.LIBRARY_ROOT}/${opxy.startup}/os.ldr`), `${name}, cut at write ${cut}: ${opxy.writes.at(-1)}`);
       for (const [id, own] of Object.entries(from.read('state.json')?.numbers ?? {})) assert.deepEqual(opxy.read('state.json').numbers[id], own);
       await install(opxy, {storage});
       assert.deepEqual(end(opxy), end(whole), `${name}, cut at write ${cut}`);
       assert.deepEqual([opxy.startup, unfinished(storage, await readDevice(Client, opxy.connect(), KIT))], [whole.startup, null]);
     }
   }
+  assert.deepEqual(gaps, ['back to stable']);
   assert.equal(mine.startup, 'mine');
   assert.equal(startupAfter({library: [], startup: 'opxy-121', openXy: OPEN_XY}, {startup: 'deleted since'}), null);
+});
+
+test('cut between the two renames of XY Forever’s swap, the Open-XY comes back under its name, or the one that gives its ID', async () => {
+  for (const [id, name, back] of [['user-mine', 'Mine', ['user-mine', 'Mine']], ['user-open-xy', 'Mine', ['user-open-xy', 'Open-XY']],
+    ['user-open-xy-2', 'Mine', ['user-mine', 'Mine']]]) {
+    const from = new Opxy(); from.firmware(id, {name, version: '0.0.7', kind: 'open-xy', loader: 'yes'}); from.startup = id;
+    const writes = await install(from.copy()), opxy = from.copy(), storage = memory();
+    opxy.cut = writes.findIndex(what => what.endsWith('-old')) + 2;
+    await assert.rejects(install(opxy, {storage}), {code: 'disconnected'}); assert.ok(!opxy.library.includes(id));
+    await install(opxy, {storage});
+    const now = opxy.library.filter(one => one !== 'opxy-121');
+    assert.deepEqual([now, opxy.record(now[0]).name, opxy.startup], [[back[0]], back[1], back[0]], id);
+  }
 });
 
 test('it is done once the OP–XY has stored what starts', async () => {
@@ -167,7 +186,7 @@ test('an unfinished install’s choice holds for the OP–XY and Open-XY it was 
   const opxy = new Opxy(), storage = memory(); await install(opxy, {storage}); opxy.cut = 3;
   await assert.rejects(install(opxy, {storage, os: 2}), {code: 'disconnected'});
   const kept = storage.getItem('open-xy-unfinished-install'), now = Date.now(), device = await readDevice(Client, opxy.connect(), KIT);
-  assert.deepEqual(unfinished(storage, device, now), {startup: null});
+  assert.deepEqual(unfinished(storage, device, now), {startup: null, entry: 'user-open-xy', name: 'Open-XY'});
   for (const other of [{...device, library: [...device.library, {id: 'mine', name: 'Mine', kind: 'custom'}]},
     {...device, openXy: {...OPEN_XY, id: 'user-open-xy-2'}}, device]) {
     storage.setItem('open-xy-unfinished-install', kept);
@@ -196,15 +215,24 @@ test('Start gives up when the OP–XY neither boots nor works on it', async () =
 test('what XY Forever’s own add would refuse is said before anything is written', async () => {
   const root = '/yaffs2/xy-forever/', record = root + 'content-state.json', official = root + 'firmware/opxy-121/';
   const has = (opxy, path, text) => opxy.files.set(path, new TextEncoder().encode(text)), read = (opxy, path) => new TextDecoder().decode(opxy.files.get(path));
+  const cut = opxy => { opxy.content('user-open-xy'); has(opxy, record, read(opxy, record).replace('"installed"', '"switching"')); };
+  const noOfficial = opxy => { for (const path of [...opxy.files.keys()]) if (path.startsWith(official)) opxy.files.delete(path); };
   for (const [leave, refused] of [
-    [opxy => { opxy.content('user-open-xy'); has(opxy, record, read(opxy, record).replace('"installed"', '"switching"')); }, {state: 'repair'}],
-    [opxy => { opxy.content('user-open-xy'); for (const path of [...opxy.files.keys()]) if (path.startsWith(official)) opxy.files.delete(path); }, {state: 'official'}],
+    [opxy => has(opxy, record, 'damaged\n'), {state: 'repair'}],
+    [opxy => { opxy.content('user-open-xy'); noOfficial(opxy); }, {state: 'official'}],
+    [opxy => { cut(opxy); noOfficial(opxy); }, {state: 'official'}],
     [opxy => has(opxy, official + 'content.sha256', `${'0'.repeat(64)}  a.json\n`), /content\/a\.json would replace a file of the official OS/],
   ]) {
     const opxy = new Opxy(), storage = memory(); await install(opxy, {storage}); leave(opxy);
     const from = opxy.writes.length;
     await assert.rejects(install(opxy, {storage, os: 2, content: {'a.json': new Uint8Array(4)}}), refused);
     assert.equal(opxy.writes.length, from); assert.equal(storage.getItem('open-xy-unfinished-install'), null);
+  }
+  // A cut content switch, with OS 1.2.1 to switch to meanwhile, the client's add finishes.
+  for (const leave of [cut, opxy => { cut(opxy); opxy.files.set(record + '.old', opxy.files.get(record)); opxy.files.delete(record); }]) {
+    const opxy = new Opxy(); await install(opxy); leave(opxy);
+    await install(opxy, {os: 2});
+    assert.deepEqual([opxy.startup, read(opxy, record).includes('"state":"installed","entry":"user-open-xy"'), Client.hex(opxy.files.get(`${Client.LIBRARY_ROOT}/user-open-xy/os.ldr`))], ['user-open-xy', true, Client.hex(ldr(2))]);
   }
 });
 
