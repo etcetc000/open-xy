@@ -346,7 +346,7 @@ test('every screen that stops an install has a way on, and the end says how to g
   assert.deepEqual(actions, ['Reload', 'Open XY Forever']);
   const done = screen(t, {granted: true, selection: ['moth']});
   done.connect.start(); await done.settle(); done.connect.start(4); await done.click('Install'); await done.until('installed');
-  assert.match(lines(done, 'connect-notes').join(), /official OS.*knob 2.*OP-XY 1\.2\.1/);
+  assert.match(done.$('connect-detail').textContent, /official OS.*knob 2.*OP-XY 1\.2\.1/);
   const broken = screen(t, {granted: true, load: async () => { throw new Error('offline'); }});
   broken.connect.start(); await broken.settle();
   assert.equal(broken.state(), 'failed'); assert.ok(broken.$('connect-actions').children.some(item => item.textContent === 'Reload'));

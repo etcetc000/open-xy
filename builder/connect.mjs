@@ -223,7 +223,7 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
   function showInstalled() {
     const starts = device.startup === device.openXy.id;
     show('installed', {found: [...contents(builder.summary()), ...(starts ? ['Starts when you switch your OP–XY on'] : [])],
-      notes: [BACK], detail: AGAIN, buttons: [['Start Open-XY', startIt], ['Change something else', builder.next]]});
+      detail: AGAIN + ' ' + BACK, buttons: [['Start Open-XY', startIt], ['Change something else', builder.next]]});
   }
 
   async function read(mine) {
