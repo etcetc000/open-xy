@@ -5,8 +5,8 @@ import re
 import unittest
 from unittest import mock
 
-from tooling import loadable_abi
-from tooling.loadable import container, interface, packing, reference_loader, xymod
+from tooling import loadable_abi, native
+from tooling.loadable import container, eligible, interface, packing, reference_loader, xymod
 import loadable_source
 import test_loadable
 from test_loadable import EXPORTS, gui_file, gui_part, synthetic_file, synthetic_part
@@ -176,11 +176,23 @@ class Lists(unittest.TestCase):
         self.assertEqual({name for name in listed if name.startswith('section ')},
                          {f'section {tag.decode()} {major}.{minor}' for tag, (major, minor, *_) in xymod.KNOWN.items()})
         self.assertEqual(interface.IMPORTS.keys(), xymod.KNOWN.keys() - {b'SUMS'})
-        source = ''.join((loadable_source.FOLDER / name).read_text(encoding='utf-8') for name in ('LoadManifest.hpp', 'LoadPackage.hpp'))
-        read = set(re.findall(r'\bmember\(j, \w+, "(\w+)"\)', source))
-        self.assertEqual(source.count('member(j, '), len(re.findall(r'\bmember\(j, \w+, "\w+"\)', source)) + 1)  # importName
-        self.assertLessEqual(read, {name.rpartition('.')[2] for name in re.findall(r'field (\S+)', '\n'.join(listed))})
+        read = {path for name in ('LoadManifest.hpp', 'LoadPackage.hpp')
+                for path in self.paths((loadable_source.FOLDER / name).read_text(encoding='utf-8'))}
+        self.assertLessEqual({'content.path', 'player.extra_bytes', 'imports.open-xy'}, read)
+        self.assertLessEqual({f'field {path}' for path in read}, listed)
         self.assertFalse(read & interface.FOR_PEOPLE)
+
+    def paths(self, source):
+        """The whole path of every manifest field that a loader source reads, by the variable that holds what it is in."""
+        at = {'0': ''}
+        for variable, inside, name, item, items in re.findall(
+                r'\bu32 (\w+) = [^;=]*?\bmember\(j, (\w+), ("\w+"|importName)\)|\bu32 (\w+) = (\w+) \+ 1; \4 < end;', source):
+            if item:
+                at[item] = at[items]
+            else:
+                at[variable] = at[inside] + (xymod.IMPORT if name == 'importName' else name.strip('"')) + '.'
+                yield at[variable][:-1]
+        self.assertEqual(source.count('member(j, '), len(re.findall(r'\bu32 \w+ = [^;=]*?\bmember\(j, \w+, ', source)))
 
     def test_every_table_with_sizes_is_a_whole_files(self):
         machine, extension = interface.table_lists('drum'), interface.table_lists('extension')
@@ -191,11 +203,14 @@ class Lists(unittest.TestCase):
 class Check(unittest.TestCase):
     """The interface check keeps the entry of each version (tooling/loadable_abi.py)."""
 
-    def verify(self, new, added=(), exports=('sdk_a', 'sdk_b'), abi=(1, 1), old=({'exports': 1}, {'exports': 2, 'detectable': True})):
-        loadable_abi.verify_minors({'abi': abi, 'exports': exports}, [*old, *new], list(old), added)
+    THREE = dict(exports=('sdk_a', 'sdk_b', 'sdk_c'), abi=(1, 2))
+
+    def verify(self, new, added=(), exports=('sdk_a', 'sdk_b'), abi=(1, 1), old=({'exports': 1}, {'exports': 2, 'detectable': True}), **lists):
+        loadable_abi.verify_minors({'abi': abi, 'exports': exports}, [*old, *new], list(old), added, **lists)
 
     def test_the_entries_are_this_versions(self):
-        loadable_abi.verify_minors(xymod.EXPORTS, interface.MINORS, interface.MINORS)
+        loadable_abi.verify_minors(xymod.EXPORTS, interface.MINORS, interface.MINORS, users=native.LOADER_BASE_USERS,
+                                   refused=eligible.PLAYER_REFUSED)
         self.verify([])
         with self.assertRaisesRegex(ValueError, r'minors\.json needs an entry .* from 1\.0 to 1\.2, the last with "exports": 3'):
             self.verify([], exports='abc', abi=(1, 2))
@@ -207,18 +222,18 @@ class Check(unittest.TestCase):
             loadable_abi.verify_minors({'abi': (1, 0), 'exports': 'a'}, [{'exports': 1, 'package': ['field x']}], [{'exports': 1}])
 
     def test_served_names_exports_of_an_earlier_version(self):
-        three = dict(exports=('sdk_a', 'sdk_b', 'sdk_c'), abi=(1, 2))
+        three = self.THREE
         self.verify([{'exports': 3, 'detectable': True, 'served': ['sdk_b']}], **three)
         for name in ('sdk_c', 'sdk_typo'):
             with self.assertRaisesRegex(ValueError, f'exports of an earlier version, not {name}'):
                 self.verify([{'exports': 3, 'detectable': True, 'served': [name]}], **three)
 
     def test_only_what_a_file_shows_is_detectable(self):
-        three = dict(exports=('sdk_a', 'sdk_b', 'sdk_c'), abi=(1, 2))
-        seen = ['export sdk_c', 'sdk_c', 'sdk/x.hpp New', 'runtime/MachineRecord.hpp MachineRecord, longer']
+        three = self.THREE
+        seen = ['export sdk_c', 'sdk_c', 'runtime/MachineRecord.hpp MachineRecord, longer']
         self.verify([{'exports': 3, 'detectable': True}], seen, **three)
         for hidden in ('ui/ScreenInput.hpp Input, longer', 'sdk/include/opxy/ui/Frame.hpp enum Paint, longer', 'GUI_ENTRIES, longer',
-                       'display flag new', 'format NEW'):
+                       'display flag new', 'format NEW', 'player/Players.hpp More', 'sdk/x.hpp enum New'):
             with self.subTest(hidden):
                 self.verify([{'exports': 3}], [*seen, hidden], **three)
                 with self.assertRaisesRegex(ValueError, f'does not show whether it uses {hidden}: leave "detectable" out'):
@@ -226,6 +241,55 @@ class Check(unittest.TestCase):
         # What may grow is a table with sizes, or something no file shows.
         for name in loadable_abi.GROWS:
             self.assertEqual(loadable_abi.shown(f'{name}, longer', ()), name in loadable_abi.SIZES)
+
+    def test_an_entry_says_what_shows_an_addition_a_file_does_not(self):
+        entry = lambda *by, **more: {'exports': 3, 'detectable': True, 'package': ['field new'], 'shown': {'x.hpp New': list(by)}, **more}
+        for by in ('field new', 'sdk_c', 'sdk_b'):
+            self.verify([entry(by, served=['sdk_b'])], ['x.hpp New'], **self.THREE)
+        for by in ((), ('sdk_b',), ('field other',), ('sdk_c', 'field other')):
+            with self.subTest(by), self.assertRaisesRegex(ValueError, r'"shown" must name what shows x\.hpp New'):
+                self.verify([entry(*by)], ['x.hpp New'], **self.THREE)
+
+    def test_two_versions_at_once_hide_nothing(self):
+        # Nothing says which of the two an addition came with.
+        four = dict(exports=('sdk_a', 'sdk_b', 'sdk_c', 'sdk_d'), abi=(1, 3))
+        shows, hides = (lambda n: {'exports': n, 'detectable': True}), (lambda n: {'exports': n})
+        self.verify([shows(3), shows(4)], ['sdk_c', 'sdk_d'], **four)
+        self.verify([hides(3), hides(4)], ['x.hpp New'], **four)
+        for new in ([hides(3), shows(4)], [shows(3), hides(4)], [shows(3), shows(4)]):
+            with self.subTest(new), self.assertRaisesRegex(ValueError, 'does not show whether it uses x.hpp New'):
+                self.verify(new, ['x.hpp New'], **four)
+
+    def test_a_service_that_every_base_gains_is_a_versions(self):
+        old = ({'exports': 1, 'links': ['player'], 'refuses': ['loop', 'state']}, {'exports': 2, 'detectable': True})
+        check = lambda entry, users=('player', 'loop'), refused=('state',), old=old: self.verify(
+            entry, old=old, users=users, refused=refused, **(self.THREE if entry else {}))
+        check([], ('player',), ('state', 'loop'))
+        opened = {'exports': 3, 'links': ['loop'], 'accepts': ['loop']}
+        check([opened])
+        check([{**opened, 'detectable': True, 'package': ['uses loop'], 'shown': {'loop': ['uses loop']}}])
+        with self.assertRaisesRegex(ValueError, 'does not show whether it uses loop: leave "detectable" out'):
+            check([{**opened, 'detectable': True}])
+        for message, changes in (('"links" .*loop', {'users': ('player', 'loop')}), ('"accepts" .*loop', {'refused': ('state',)}),
+                                 ('player went .*major', {'users': ()}), ('"refuses" .*new', {'refused': ('loop', 'state', 'new')})):
+            with self.subTest(message), self.assertRaisesRegex(ValueError, message):
+                check([], **{'users': ('player',), 'refused': ('loop', 'state'), **changes})
+        # An option that is new and refused changes no base; one refused before is only ever accepted.
+        for refuses, message in ((['loop', 'state', 'new'], None), (['state'], 'keep the entries of the versions before')):
+            now = [{**old[0], 'refuses': refuses}, old[1]]
+            with self.subTest(refuses), contextlib.nullcontext() if message is None else self.assertRaisesRegex(ValueError, message):
+                loadable_abi.verify_minors({'abi': (1, 1), 'exports': ('a', 'b')}, now, list(old), users=('player',), refused=refuses)
+
+    def test_each_version_so_far_passes_as_a_change_to_the_one_before(self):
+        added = {1: ['export _opxy_device_identity', '_opxy_device_identity'],
+                 2: ['export sdk_player_state_track', 'sdk_player_state_track', 'player/Players.hpp PlayerSavedMore']}
+        for minor, names in added.items():
+            minors = interface.MINORS[:minor + 1]
+            document = {'abi': (1, minor), 'exports': xymod.EXPORT_NAMES[:minors[-1]['exports']]}
+            loadable_abi.verify_minors(document, minors, minors[:-1], names)
+        with self.assertRaisesRegex(ValueError, 'PlayerSavedMore'):
+            shown = {name: by for name, by in minors[-1]['shown'].items() if name != names[-1]}
+            loadable_abi.verify_minors(document, [*minors[:-1], {**minors[-1], 'shown': shown}], minors[:-1], names)
 
 
 if __name__ == '__main__':

@@ -26,11 +26,56 @@
       "field content.bytes",
       "field start_marks",
       "field default_params"
+    ],
+    "links": [
+      "loadable",
+      "trackControl",
+      "auxTrack",
+      "controlNotes",
+      "synthShift",
+      "audioTransport",
+      "trackStage",
+      "drum",
+      "padMix",
+      "playedPad",
+      "kitControls",
+      "ampEnvelope",
+      "trackEnvelope",
+      "kitTonePitch",
+      "sample",
+      "player",
+      "trackInstrument",
+      "lifecycle",
+      "projectState",
+      "motion",
+      "inputMonitor",
+      "live_input",
+      "master_filter",
+      "drumline_page",
+      "sampleStudio",
+      "romFloat",
+      "controlInteraction"
+    ],
+    "refuses": [
+      "patternLoop",
+      "globalState",
+      "stateExtraBytes",
+      "shiftButtons",
+      "noteSource",
+      "tonePitch"
     ]
   },
   {
     "exports": 222,
-    "detectable": true
+    "detectable": true,
+    "links": [
+      "deviceIdentity"
+    ],
+    "shown": {
+      "deviceIdentity": [
+        "_opxy_device_identity"
+      ]
+    }
   },
   {
     "exports": 223,
@@ -48,6 +93,41 @@
       "field uses",
       "uses patternLoop",
       "uses shiftButtons"
-    ]
+    ],
+    "links": [
+      "noteSource",
+      "patternLoop",
+      "shiftButtons",
+      "tonePitch"
+    ],
+    "accepts": [
+      "noteSource",
+      "patternLoop",
+      "shiftButtons",
+      "stateExtraBytes",
+      "tonePitch"
+    ],
+    "shown": {
+      "player/Players.hpp PlayerSavedMore": [
+        "field player"
+      ],
+      "noteSource": [
+        "sdk_player_note_source"
+      ],
+      "patternLoop": [
+        "uses patternLoop"
+      ],
+      "shiftButtons": [
+        "uses shiftButtons"
+      ],
+      "stateExtraBytes": [
+        "field player.extra_bytes"
+      ],
+      "tonePitch": [
+        "__ZN4opxy8platform9tone_playEPvmRKNS_6player4PlanE",
+        "__ZN4opxy8platform11tone_updateEPvRKNS_6player2v16UpdateE",
+        "__ZN4opxy8platform9tone_stepEPv"
+      ]
+    }
   }
 ]

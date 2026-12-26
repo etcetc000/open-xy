@@ -10,7 +10,8 @@ from .reference_loader import part_head
 
 # What each minor version since 0 has: how many of the exports; the older ones whose service every base links since it
 # (`served`); the sections, manifest fields and values of the manifest's `uses` that a file can have since it
-# (`package`); and `detectable`, when all it added is those, or a longer table with its size in LoadFile.hpp.
+# (`package`); and `detectable`, when all it added is those, or a longer table with its size in LoadFile.hpp. The rest is
+# for the check of a new version (tooling/loadable_abi.py): `links`, `refuses`, `accepts` and `shown`.
 MINORS_FILE = 'sdk/abi/minors.json'
 MINORS = json.loads((xymod.ROOT / MINORS_FILE).read_text(encoding='utf-8'))
 TABLES_FILE = 'sdk/platform/opxy-1.2.1/loadable/LoadFile.hpp'
