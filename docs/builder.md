@@ -47,18 +47,20 @@ differs.
 - Only an Open-XY that loads machines from files is replaced. An older one, or one whose record doesn't say, stays in the
   library, and the new one is added beside it ("Open-XY 2" when the name is taken).
 - One that this browser didn't install, and that holds other files than the build, may be someone's own: Install asks
-  before writing over it (**Replace it**). The plan names each machine whose file on the OP–XY differs from this site's,
-  which Install writes over.
+  before writing over it (**Replace it**). The plan names each machine whose file on the OP–XY is neither this site's
+  nor one this browser sent, which Install writes over.
 - Machines of this site that are no longer selected are turned off; their files stay. Other mods, options and numbers
   aren't touched.
 - With the same OS file on the OP–XY already, only machines are sent.
 - After a pulled cable it goes on by itself when the same OP–XY is back within two minutes; later, or with what looks
   like another OP–XY, the page asks. After a reload it offers **Finish installing**. Until then this browser remembers
-  which firmware is to start, for that OP–XY and Open-XY and for a day at most. Web Serial shows no serial number, so the
+  which firmware is to start, for that OP–XY and Open-XY, for a day at most; another OP–XY leaves it as it is. Web Serial shows no serial number, so the
   page tells OP–XYs apart only by the other firmwares in their libraries.
-- While it writes, the page stays at `#connect`: Back is undone, since leaving would close the port.
+- While it writes, or sends a `.tfw`, the page stays at `#connect`: Back is undone, since leaving would close the port.
 - Nothing is written when there is no room, the library is full, the build is one XY Forever would refuse, or the settings
-  are from a newer Open-XY.
+  are from a newer Open-XY. Nor when XY Forever's own add would refuse it: a firmware switch it left unfinished (press m4
+  in its menu, then come back), or an Open-XY to replace whose content is in place with no OP-XY 1.2.1 in the library to
+  switch to meanwhile.
 - The end says how to go back to the official OS: switch on while holding ▶, turn knob 2 on the firmware row to
   OP-XY 1.2.1 and press m4 (XY Forever's menu).
 
