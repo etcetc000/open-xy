@@ -75,7 +75,7 @@ void run(const Test* test, u32 index, u32 total) {
 /// @param id Receives its machine ID.
 /// @param engine Receives its engine number.
 /// @param factory Receives its voice factory.
-/// @return 0 past the last one, 1 when it can be measured now, 2 when it cannot.
+/// @return 0 past the last one, 1 when it can be measured now, 2 when it cannot, 3 when it is no synth.
 int loaded(u32 slot, const char** id, u32* engine, void* (**factory)(u32)) {
     int (*const lookup)(u32, const char**, u32*, void* (**)(u32)) = sdk_benchmark_loaded;
     return lookup ? lookup(slot, id, engine, factory) : 0;
