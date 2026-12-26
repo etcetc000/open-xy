@@ -77,7 +77,6 @@ extern "C" void sdk_project_players_install() { sdk_player_project_install(); }
 extern "C" opxy::u32 sdk_player_turn(opxy::u32, const opxy::i32*) { return 0; }
 
 namespace {
-const u32 kTracks = opxy::platform::kTracks;
 // While stock's sequencer task runs (its track update on a pattern change), and the loader's heap blocks held.
 bool on_sequencer;
 int heap_blocks;
@@ -148,7 +147,6 @@ void stock_update(u32 track) {
 u32 active_project() { return static_cast<u32>(reinterpret_cast<Address>(project)); }
 void maestro_reset(void*) {}
 void maestro_all_off(void*) {}
-const void* const maestro_table[16] = {};
 }
 
 Address opxy::platform::host_stock_address(Address address) {
