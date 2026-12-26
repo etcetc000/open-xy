@@ -341,6 +341,37 @@ test('an Open-XY this browser didn’t install is written over only when the per
   f.connect.start(4); await f.click('Install'); await f.until('installed');
 });
 
+test('Replace it is asked once: Finish installing goes on with that answer, for that Open-XY only', async t => {
+  const theirs = () => { const opxy = new Opxy(); opxy.firmware('user-open-xy', {name: 'Mine', version: '0.9', kind: 'open-xy', loader: 'yes'}, Uint8Array.of(9)); return opxy; };
+  const site = siteOf('1.0', {moth: xymod('moth')}), page = (opxy, kept = {}) => screen(t, {granted: true, selection: ['moth'], opxy, site, kept});
+  const answered = async opxy => {
+    const f = page(opxy); f.connect.start(); await f.settle(); f.connect.start(4); await f.click('Install'); await f.until('replace');
+    return f;
+  };
+  const whole = theirs(), all = await answered(whole); await all.click('Replace it'); await all.until('installed'); all.connect.stop();
+  for (let cut = 1; cut <= whole.writes.length; cut++) for (const other of [false, true]) {
+    const opxy = theirs(), f = await answered(opxy); opxy.cut = cut;
+    await f.click('Replace it'); await f.until('lost'); f.connect.stop();
+    // Meanwhile another build took its place.
+    if (other) opxy.firmware('user-open-xy', {name: 'Mine', version: '0.9', kind: 'open-xy', loader: 'yes'}, Uint8Array.of(8));
+    const again = page(opxy, Object.fromEntries(f.stored)); again.connect.start(); await again.settle(); assert.equal(again.state(), 'unfinished');
+    await again.click('Finish installing'); await again.until(other ? 'replace' : 'installed'); again.connect.stop();
+  }
+});
+
+test('the end says what starts, and the way back to OP-XY 1.2.1 unless that starts already', async t => {
+  for (const [startup, line, back] of [['opxy-121', 'OP-XY 1.2.1 starts when you switch your OP–XY on', false], ['mine', 'Mine starts when you switch your OP–XY on', true],
+    ['user-open-xy', 'Starts when you switch your OP–XY on', true]]) {
+    const opxy = new Opxy(); opxy.firmware('mine', {name: 'Mine', version: '2', kind: 'custom'});
+    opxy.firmware('user-open-xy', {name: 'Open-XY', version: '1.0', kind: 'open-xy', loader: 'yes'}); opxy.startup = startup;
+    const f = screen(t, {granted: true, selection: ['moth'], opxy, site: siteOf('1.0', {moth: xymod('moth')}), kept: {'open-xy-installed': JSON.stringify([opxy.record('user-open-xy').sha256])}});
+    f.connect.start(); await f.settle(); f.connect.start(4); await f.click('Install'); await f.until('installed');
+    assert.deepEqual(lines(f, 'connect-found'), ['Open-XY 1.0', '1 machine', line]);
+    const detail = () => f.$('connect-detail').textContent; assert.match(detail(), /^To change it later/); assert.equal(/official OS/.test(detail()), back);
+    f.connect.stop();
+  }
+});
+
 test('one this browser installed is recognised by its image', async t => {
   const image = Client.hex(await Client.sha256(Uint8Array.of(9)));
   const f = screen(t, {granted: true, selection: ['moth'], library: [{id: 'user-open-xy', name: 'Open-XY', kind: 'open-xy', loader: 'yes'}],
@@ -391,7 +422,7 @@ test('a file of the same ID that isn’t this site’s is named before Install w
   const kit = {...KIT, packages: {packages: [{...pkg('moth'), crc32: '0000000a'}, {...pkg('karplus'), crc32: '0000000b'}]}};
   const mods = {files: [mod('moth', {crc32: '000000ff'}), mod('karplus', {crc32: '0000000b'})], settings: settings('ok', 'moth', 'karplus')};
   const plan = known => installPlan(Client, kit, {library: [], openXy: {version: '1.0'}, others: [], mods, known}, ['moth', 'karplus'], '1.0');
-  assert.deepEqual(plan().notes, ['Writes over the file on your OP–XY of moth']);
+  assert.deepEqual(plan().notes, ['Replaces files already on your OP–XY: moth']);
   // One this browser sent is no one else's: it is only updated.
   assert.deepEqual(plan(['000000ff']).notes, ['Updates moth']);
 });

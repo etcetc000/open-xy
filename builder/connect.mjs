@@ -18,6 +18,8 @@ const MENU = 'Hold ▶ while switching it on to open the XY Forever menu. Then c
 const AGAIN = 'To change it later, switch on while holding ▶ and open this page.';
 // XY Forever's menu (its docs/guide/menu.md): knob 2 on Home's firmware row picks the startup firmware, m4 boots it.
 const BACK = 'To go back to the official OS, switch on while holding ▶, turn knob 2 on the firmware row to OP-XY 1.2.1 and press m4.';
+// What to do from here on: nothing goes back to the official OS where that starts already.
+const after = ({startup}) => startup === 'opxy-121' ? AGAIN : AGAIN + ' ' + BACK;
 // An install cut by a pulled cable goes on by itself when the same OP–XY is back within this time; later it asks.
 const RESUME_MS = 120_000;
 // The menu answers shortly after its port appears, and later still after a slow start.
@@ -53,9 +55,9 @@ const STATES = {
   unfinished: {title: 'The last install didn’t finish.', art: {cable: true}},
   ready: {title: 'Ready to install.', art: {cable: true}},
   installing: {title: 'Installing Open-XY…', detail: 'Keep the cable connected.', art: {cable: true}},
-  installed: {title: 'Installed.', art: {cable: true}},
+  installed: {title: 'Installed.', detail: after, art: {cable: true}},
   starting: {title: 'Starting Open-XY…', art: {cable: true}},
-  started: {title: 'Open-XY is starting.', detail: AGAIN + ' ' + BACK},
+  started: {title: 'Open-XY is starting.', detail: after},
   replace: {title: 'Replace this Open-XY?', art: {cable: true}},
   // What XY Forever's own add would refuse, said before anything is written.
   repair: {title: 'Let XY Forever finish a firmware switch first.', detail: 'It was cut short. Press m4 in the XY Forever menu: your OP–XY finishes it and starts. Then switch it off, hold ▶ while switching it on, and install again.',
@@ -163,7 +165,7 @@ export function installPlan(client, kit, {library, openXy, others, mods, known =
     notes: [
       ...(refused.length ? [`Won’t load on Open-XY ${version}: ${refused.map(file => file.name).join(', ')}`] : []),
       ...(openXy ? [['Updates', updated.filter(id => !over.includes(id))], ['Adds', added], ['Turns off', off]] : []).filter(([, ids]) => ids.length).map(([does, ids]) => `${does} ${names(ids)}`),
-      ...(over.length ? [`Writes over the file on your OP–XY of ${names(over)}`] : []), ...stays,
+      ...(over.length ? [`Replaces files already on your OP–XY: ${names(over)}`] : []), ...stays,
     ],
   };
 }
@@ -187,7 +189,7 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     $('connect-screen').setAttribute('aria-busy', String(WAITING.has(next)));
     $('connect-art').replaceChildren(visuals.device(view.art ?? {}));
     $('connect-title').textContent = view.title;
-    const line = detail ?? view.detail ?? '';
+    const line = detail ?? (typeof view.detail === 'function' ? view.detail(device) : view.detail) ?? '';
     $('connect-detail').textContent = line; $('connect-detail').hidden = !line;
     $('connect-progress').hidden = !WORKING.has(next);
     $('connect-tfw').hidden = next !== 'noOs';
@@ -232,9 +234,9 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
       buttons: [['Install', () => { wanted = true; return connect(true); }], ['← Extensions', builder.extensions]]});
   }
   function showInstalled() {
-    const starts = device.startup === device.openXy.id;
-    show('installed', {found: [...contents(builder.summary()), ...(starts ? ['Starts when you switch your OP–XY on'] : [])],
-      detail: AGAIN + ' ' + BACK, buttons: [['Start Open-XY', startIt], ['Change something else', builder.next]]});
+    const starts = device.library.find(entry => entry.id === device.startup), when = 'when you switch your OP–XY on';
+    show('installed', {found: [...contents(builder.summary()), ...(!starts ? [] : [starts.id === device.openXy.id ? `Starts ${when}` : `${client.firmwareName(starts)} starts ${when}`])],
+      buttons: [['Start Open-XY', startIt], ['Change something else', builder.next]]});
   }
 
   async function read(mine) {
