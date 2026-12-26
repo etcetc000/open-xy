@@ -80,8 +80,8 @@ using opxy::platform::set_shown;
 using opxy::platform::stock;
 using opxy::platform::word;
 OPXY_STOCK_AT(kProject, 86bd027c); ///< GUI project address.
-const u32 kVisible = 0x5c;       ///< Node visibility byte offset (`set_shown`).
-const u32 kMainOut = 4;          ///< Input page's fifth icon index (main out / send).
+const u32 kVisible = 0x5c;         ///< Node visibility byte offset (`set_shown`).
+const u32 kMainOut = 4;            ///< Input page's fifth icon index (main out / send).
 /// @brief Whether Aux 5 is currently on send.
 /// @return True when Aux 5's Input is on send.
 bool onSend()
@@ -178,10 +178,10 @@ namespace {
 OPXY_STOCK_AT(kSelectedPage, 84053434); ///< Compositor snapshot of the selected page.
 /// Compositor snapshot of the covering page (`kNoCover` = none).
 OPXY_STOCK_AT(kCoveringPage, 84053438);
-const u32 kNoCover = 81;   ///< Sentinel value for no covering page.
-const u32 kInputPage = 63; ///< Stock Input page ID.
-const u32 kPopupPage = 22; ///< Stock send popup page ID.
-const u32 kMixerPage = 32; ///< Stock mixer page ID.
+const u32 kNoCover = 81;             ///< Sentinel value for no covering page.
+const u32 kInputPage = 63;           ///< Stock Input page ID.
+const u32 kPopupPage = 22;           ///< Stock send popup page ID.
+const u32 kMixerPage = 32;           ///< Stock mixer page ID.
 OPXY_STOCK_AT(kMixerMask, 8400b60a); ///< Bitmask of mixer tracks edited together, or 0.
 OPXY_STOCK_AT(kMixerMode, 8400b97c); ///< Mixer encoder last turned (0..3).
 const u32 kSendTurned = 0x0801ec70; ///< Timestamp stamped by `8d5be3a0` when a mixer encoder turns.
@@ -260,9 +260,17 @@ bool sendsWanted()
 // is up, which is the only time the pointer moves.
 namespace {
 OPXY_STOCK_AT(kPalette, 84eb3abc); ///< Stock mixer theme palette address.
-OPXY_STOCK_AT(kMixer, 84eb56ac);   ///< Stock mixer page object address (`+0x58` squares, `+0x98` headers).
+OPXY_STOCK_AT(kMixer,
+              84eb56ac); ///< Stock mixer page object address (`+0x58` squares, `+0x98` headers).
 u32 standIn[0x60 / 4];   ///< Stand-in node absorbing stock's square-visibility writes.
 u32 moved[kMixerTracks]; ///< Saved real square pointers while `standIn` is installed.
+/// @brief Address of mixer column `column`'s squares pointer.
+/// @param column Zero-based mixer column index.
+/// @return Stock address of the column's squares pointer.
+Address square(u32 column)
+{
+    return kMixer + 0x58 + 4 * static_cast<Address>(column);
+}
 /// @brief Restore a mixer column's real square pointer if it was swapped to `standIn`.
 /// @param column Zero-based mixer column index.
 void putBack(u32 column)
@@ -270,7 +278,7 @@ void putBack(u32 column)
     if (!moved[column]) {
         return;
     }
-    *at<volatile u32>(kMixer + 0x58 + 4 * column) = moved[column];
+    *at<volatile u32>(square(column)) = moved[column];
     moved[column] = 0;
 }
 /// @brief Restore all mixer columns' real square pointers.
@@ -294,19 +302,18 @@ void bars(void* mixer, i32 track)
         stock<void(void*, i32)>(OPXY_STOCK(8d545b3a))(mixer, track);
         return;
     }
-    if (const u32 squares = word(kMixer + 0x58 + 4 * column)) {
+    if (const u32 squares = word(square(column))) {
         set_shown(at<void>(squares), false);
         moved[column] = squares;
-        *at<volatile u32>(kMixer + 0x58 + 4 * column) =
-            static_cast<u32>(reinterpret_cast<Address>(standIn));
+        *at<volatile u32>(square(column)) = static_cast<u32>(reinterpret_cast<Address>(standIn));
     }
     const bool midi = opxy::platform::track_engine(column) == kMidiEngine;
-    const u32 send =
-        midi ? 0
-             : stock<u32(u32, u32, u32, u32)>(OPXY_STOCK(8d5ac9dc))(kProject, column, kAuxSendWord, 0) &
-                   0x7fffffffu;
+    const u32 send = midi ? 0
+                          : stock<u32(u32, u32, u32, u32)>(OPXY_STOCK(8d5ac9dc))(kProject, column,
+                                                                                 kAuxSendWord, 0) &
+                                0x7fffffffu;
     const i32 top = 215 - static_cast<i32>(((send >> 16u) * 187u) >> 15u);
-    u32 colour = word(kPalette + 4 * (column < 2 ? 6 : column - 2));
+    u32 colour = word(kPalette + 4 * static_cast<Address>(column < 2 ? 6 : column - 2));
     for (u32 x = 60 * column; x < 60 * column + 60; ++x) {
         stock<void(u32, i32, u32, u32*)>(OPXY_STOCK(8d545a84))(x, top, 220, &colour);
     }
@@ -387,7 +394,7 @@ u32 mark()
     if (page == kInputPage) {
         return opxy::third_send::bypassed() ? InputOff : InputMark;
     }
-    if (page == kMixerPage && shown(word(kMixer + 0x98 + 4 * 4))) {
+    if (page == kMixerPage && shown(word(kMixer + 0x98 + 16))) {
         return MixerMark;
     }
     return Marks;
