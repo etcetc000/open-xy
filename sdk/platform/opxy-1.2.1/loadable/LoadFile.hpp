@@ -314,43 +314,43 @@ constexpr RecordSize kMachineSizes[] = {{0, sizeof(op::MachineRecord)}};
 constexpr RecordSize kExtensionSizes[] = {{0, sizeof(op::ExtensionRecord)}};
 /// The sizes each table a MachineRecord points to has had.
 constexpr RecordSize kSynthControlsSizes[] = {{0, sizeof(op::SynthControls)}};
-/// @copydoc kSynthControlsSizes
+/// The sizes this table a MachineRecord points to has had.
 constexpr RecordSize kLfoMachineSizes[] = {{0, sizeof(op::LfoMachine)}};
-/// @copydoc kSynthControlsSizes
+/// The sizes this table a MachineRecord points to has had.
 constexpr RecordSize kSampleMachineSizes[] = {{0, sizeof(op::SampleMachine)}};
-/// @copydoc kSynthControlsSizes
+/// The sizes this table a MachineRecord points to has had.
 constexpr RecordSize kDrumMachineSizes[] = {{0, sizeof(op::DrumMachine)}};
-/// @copydoc kSynthControlsSizes
+/// The sizes this table a MachineRecord points to has had.
 constexpr RecordSize kDrumModelEditSizes[] = {{0, sizeof(op::DrumModelEdit)}};
-/// @copydoc kSynthControlsSizes
+/// The sizes this table a MachineRecord points to has had.
 constexpr RecordSize kDrumKitSizes[] = {{0, sizeof(op::DrumKit)}};
-/// @copydoc kSynthControlsSizes
+/// The sizes this table a MachineRecord points to has had.
 constexpr RecordSize kDrumSendKitSizes[] = {{0, sizeof(op::DrumSendKit)}};
-/// @copydoc kSynthControlsSizes
+/// The sizes this table a MachineRecord points to has had.
 constexpr RecordSize kStageSizes[] = {{0, sizeof(op::track_stage::Stage)}};
-/// @copydoc kSynthControlsSizes
+/// The sizes this table a MachineRecord points to has had.
 constexpr RecordSize kOwnerSizes[] = {{0, sizeof(op::telemetry::Owner)}};
-/// @copydoc kSynthControlsSizes
+/// The sizes this table a MachineRecord points to has had.
 constexpr RecordSize kControlMachineSizes[] = {{0, sizeof(op::ControlMachine)}};
 /// The sizes a player's Player (which its record's PlayerEntry gives) and its tables have had.
 constexpr RecordSize kPlayerSizes[] = {{0, sizeof(op::Player)}};
-/// @copydoc kPlayerSizes
+/// The sizes this table of a player has had.
 constexpr RecordSize kPlayerShiftSizes[] = {{0, sizeof(op::PlayerShift)}};
-/// @copydoc kPlayerSizes
+/// The sizes this table of a player has had.
 constexpr RecordSize kPlayerGlobalSizes[] = {{0, sizeof(op::PlayerGlobal)}};
 /// The sizes each table an ExtensionRecord points to has had.
 constexpr RecordSize kHooksSizes[] = {{0, sizeof(opxy::extensions::Hooks)}};
-/// @copydoc kHooksSizes
+/// The sizes this table an ExtensionRecord points to has had.
 constexpr RecordSize kMotionHooksSizes[] = {{0, sizeof(opxy::extensions::MotionHooks)}};
-/// @copydoc kHooksSizes
+/// The sizes this table an ExtensionRecord points to has had.
 constexpr RecordSize kLiveInputSizes[] = {{0, sizeof(op::LiveInput)}};
-/// @copydoc kHooksSizes
+/// The sizes this table an ExtensionRecord points to has had.
 constexpr RecordSize kRegistrationSizes[] = {{0, sizeof(op::master_processor::Registration)}};
-/// @copydoc kHooksSizes
+/// The sizes this table an ExtensionRecord points to has had.
 constexpr RecordSize kDrumlinePageSizes[] = {{0, sizeof(op::DrumlinePage)}};
-/// @copydoc kHooksSizes
+/// The sizes this table an ExtensionRecord points to has had.
 constexpr RecordSize kEditorSizes[] = {{0, sizeof(opxy::studio::Editor)}};
-/// @copydoc kHooksSizes
+/// The sizes this table an ExtensionRecord points to has had.
 constexpr RecordSize kStudioPlayerSizes[] = {{0, sizeof(opxy::studio::Player)}};
 /// The room the copies of a whole machine's or player's record and tables take, at most.
 constexpr u32 kMachineRoom =
