@@ -186,3 +186,12 @@ test('mods this site doesn’t have are named, not chosen', () => {
   const newer = {files: [mod('karplus')], settings: settings('newer')};
   assert.equal(deviceChoices(KIT, {openXy: null, mods: newer, problems: new Map(), numbers: {numbers: {}, how: 'missing'}}).on, null);
 });
+
+test('XY Forever’s way back to open-xy.com/#connect opens Connect in the installer', () => {
+  const line = readFileSync(new URL('../builder/landing.mjs', import.meta.url), 'utf8').split('\n').find(text => text.includes('location.replace('));
+  for (const [hash, to] of [['#connect', './install.html#connect'], ['#preview/moth', './install.html#preview/moth'], ['', null], ['#connected', null]]) {
+    let went = null;
+    new Function('location', line)({hash, search: '', replace: url => { went = url; }});
+    assert.equal(went, to, hash);
+  }
+});
