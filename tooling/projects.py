@@ -37,6 +37,18 @@ PLAYERS_VERSION = 1
 PLAYER_KEYS = {str(i) for i in range(8)}
 # A player's bytes: at most 1024, or the more it declares (resources.projectStateBytes, SDK 1.44).
 PLAYER_STATE_BYTES = 1024
+# What each player type number of the saving firmware meant, by machine ID (ProjectCompanion.cpp
+# write_player_types). A section of its own: a row with "player" in open-xy.machines voids that section,
+# and with it the whole companion, for a reader before it.
+PLAYER_TYPES = 'open-xy.player-types'
+PLAYER_TYPES_VERSION = 1
+# The types a build gives its own players; stock's (0..4) are never translated.
+OWN_PLAYER_TYPES = range(6, 32)
+# What a listed player this firmware lacks, or a type two listed players claim, becomes: stock's own
+# fallback for a type no player has, Arpeggio.
+PLAYER_FALLBACK = 2
+# Distinct players open-xy.player-types may list, as many as the firmware reader holds (kMostPlayers).
+PLAYER_LIMIT = 32
 # The track and pattern keys of open-xy.control's aux section: indices 0..15.
 AUX_KEYS = {str(i) for i in range(16)}
 # owner.name: the owner is a GitHub user or organisation, lowercased; `open-xy` is the SDK's.
@@ -250,6 +262,75 @@ def player_states(document, data, rooms=None, project=None):
     return result
 
 
+def saved_player_types(document, data, profile=None):
+    """The saving firmware's player types by machine ID (open-xy.player-types), or None when the
+    companion does not describe these bytes or has no such section that applies: one of another version
+    or profile, or whose players are not each a valid ID with a non-negative integer, at most
+    PLAYER_LIMIT, translates nothing (ProjectCompanion.cpp player_types_section)."""
+    section = document['sections'].get(PLAYER_TYPES)
+    if not describes(document, data) or not isinstance(section, dict) or section.get('version') != PLAYER_TYPES_VERSION:
+        return None
+    players = section.get('players')
+    if section.get('profile') != (profile or config()['id']) or not isinstance(players, dict) or len(players) > PLAYER_LIMIT:
+        return None
+    if not all(MACHINE_ID.fullmatch(name) and type(n) is int and n >= 0 for name, n in players.items()):
+        return None
+    return players
+
+
+def named_players(document, data, project=None):
+    """The player ID open-xy.players gives each instrument track's entry the firmware takes whole (a valid
+    ID and at least one byte of valid base64, whatever that player's room), by track index; from the
+    players' part too when given the project's path, as player_states reads it."""
+    section = document['sections'].get(PLAYERS)
+    if section is None and project is not None and part_status(document, project) == 'ok':
+        section = json.loads(part_path(project).read_bytes())['sections'][PLAYERS]
+    if not describes(document, data) or not isinstance(section, dict) or section.get('version') != PLAYERS_VERSION:
+        return {}
+    tracks = section.get('tracks')
+    if not isinstance(tracks, dict):
+        return {}
+    named = {}
+    for track, entry in tracks.items():
+        if track not in PLAYER_KEYS or not isinstance(entry, dict):
+            continue
+        player, state = entry.get('player'), entry.get('state')
+        if isinstance(player, str) and MACHINE_ID.fullmatch(player) and isinstance(state, str) and \
+                PLAYER_STATE_BASE64.fullmatch(state) and base64.b64decode(state):
+            named[int(track)] = player
+    return named
+
+
+def player_translation(document, data, layout, current=None, project=None, profile=None):
+    """Each saved player type and this firmware's for it, as the firmware reader translates a project's
+    player types (ProjectCompanion.cpp fill_player_map), for a companion whose machines apply: by
+    open-xy.player-types; or, without that section, by what open-xy.players names, where `current` gives the
+    type each track's current pattern holds: that type meant the track's player, where no other track gives
+    the type another ID and the ID no other type. A player missing from `layout`, or a type two listed
+    players claim, becomes PLAYER_FALLBACK. Types not given, and stock's, are read as saved."""
+    if saved_numbers(document, data, profile) is None:
+        return {}
+    here = {name: row['player'] for name, row in layout.items() if 'player' in row}
+    if PLAYER_TYPES in document['sections']:
+        saved = saved_player_types(document, data, profile) or {}
+        claims, result = {}, {}
+        for name, old in saved.items():
+            if old in OWN_PLAYER_TYPES:
+                claims[old] = claims.get(old, 0) + 1
+                result[old] = here.get(name, PLAYER_FALLBACK)
+        return {old: PLAYER_FALLBACK if claims[old] > 1 else n for old, n in result.items()}
+    owners = {}
+    for track, player in named_players(document, data, project).items():
+        if (current or {}).get(track) in OWN_PLAYER_TYPES:
+            owners.setdefault(current[track], set()).add(player)
+    types_of = {}
+    for old, players in owners.items():
+        for player in players:
+            types_of.setdefault(player, set()).add(old)
+    return {old: here.get(next(iter(players)), PLAYER_FALLBACK) for old, players in owners.items()
+            if len(players) == 1 and len(types_of[next(iter(players))]) == 1}
+
+
 def translation(saved, layout):
     """Each saved (slot, number) and what it is in `layout`: the machine's own number
     there, or None when the machine is not in it, which a reader opens as FALLBACK.
@@ -277,11 +358,16 @@ def companion(data, layout, previous=None, profile=None, kept=None, aux=None):
     it. Other sections are kept from `previous` only while it still describes the same bytes."""
     sections = {}
     if previous and describes(previous, data):
-        sections = {name: section for name, section in previous['sections'].items() if name != MACHINES}
-    # Match companion_row on the device. Players keep state in their own section.
+        sections = {name: section for name, section in previous['sections'].items() if name not in (MACHINES, PLAYER_TYPES)}
+    # Match the device's companion table: engines and effects in open-xy.machines, players' types by ID in
+    # open-xy.player-types (only with players). Players keep state in their own section.
     numbers = check_layout_numbers(layout, 'the layout')
     sections[MACHINES] = {'version': MACHINES_VERSION, 'profile': profile or config()['id'],
                           'machines': {name: row for name, row in numbers.items() if 'player' not in row}}
+    players = {name: row['player'] for name, row in numbers.items() if 'player' in row}
+    if players:
+        sections[PLAYER_TYPES] = {'version': PLAYER_TYPES_VERSION, 'profile': profile or config()['id'],
+                                  'players': players}
     if kept or aux:
         sections[CONTROL] = {'version': CONTROL_VERSION}
     if kept:
@@ -330,6 +416,9 @@ def main(argv=None):
                 saved = saved_numbers(previous, data)
                 print(f'{project}: ' + (f"companion applies: {', '.join(sorted(saved))}" if saved is not None else
                                         'companion does not describe this project; its numbers are read as saved'))
+                players = saved_player_types(previous, data) if saved is not None else None
+                if players:
+                    print(f"{project}: players: {', '.join(sorted(players))}")
                 status = part_status(previous, project)
                 if status:
                     print(f'{project}: players part {status}' + ('' if status == 'ok' else '; players not in the companion start fresh'))

@@ -1432,6 +1432,289 @@ class FirmwareReader(unittest.TestCase):
                          [('0x8d58913e', '0x1c039a', '00e3e984', True)])
 
 
+# Players' type numbers (open-xy.player-types): the saving firmware's and this one's. The report that
+# found it: five players at 31, 30, 29, 27 and 19 opened where they are 6..10.
+SAVING_PLAYERS = {'probeplayer': 31, 'probetones': 30, 'probeheld': 29, 'probeloop': 27, 'probesaved': 19}
+HERE_PLAYERS = {'probeplayer': 6, 'probetones': 7, 'probeheld': 8, 'probeloop': 9, 'probesaved': 10}
+ARPEGGIO = projects.PLAYER_FALLBACK
+
+
+def player_layout(players, machines=SAVED):
+    """A layout of `machines` and `players` (their types; pages 201 on)."""
+    return dict(machines, **{name: {'player': n, 'page': 201 + i} for i, (name, n) in enumerate(sorted(players.items()))})
+
+
+def players_env(players):
+    return dict(os.environ, PLAYERS=','.join(f'{name}:{n}' for name, n in players.items()))
+
+
+class PlayerTypes(unittest.TestCase):
+    """A project's player types follow their players by machine ID (open-xy.player-types), with
+    the real reader (tests/fixtures/project_load.cpp) and tooling/projects.py agreeing."""
+
+    @classmethod
+    def setUpClass(cls):
+        from test_sample_services import HOST_CXX
+        if not HOST_CXX:
+            raise unittest.SkipTest('No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+        cls.folder = tempfile.TemporaryDirectory(prefix='player-types-')
+        cls.reader = host_writer(Path(cls.folder.name), 'project_load.cpp')
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.folder.cleanup()
+
+    def load(self, raw, players, here=HERE_PLAYERS, current=None, project=PROJECT, machines=None):
+        """Each track's pattern player types after the firmware with players `here` loads `project`,
+        saved with types `players` by track, beside companion bytes `raw`; `current` selects tracks'
+        patterns in the current scene, `machines` gives tracks' engine numbers."""
+        with tempfile.TemporaryDirectory(prefix='companion-') as directory:
+            song = Path(directory) / 'song.xy'
+            song.write_bytes(project)
+            if raw is not None:
+                (Path(directory) / 'song.oxy').write_bytes(raw)
+            specs = [f"{t}:{','.join(map(str, n))}" for t, n in (machines or {}).items()]
+            specs += [f"p{t}:{','.join(map(str, n))}" for t, n in players.items()]
+            specs += [f's{t}:{k}' for t, k in (current or {}).items()]
+            run = subprocess.run([str(self.reader), str(song), '1', *specs], capture_output=True, text=True,
+                                 timeout=30, env=players_env(here))
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return {int(t[1:]): [int(n) for n in numbers.split(',')]
+                for t, numbers in (line.split(':') for line in run.stdout.split()) if t.startswith('p')}
+
+    def check(self, raw, players, expected, here=HERE_PLAYERS, current=None, **kwargs):
+        loaded = self.load(raw, players, here, current, **kwargs)
+        self.assertEqual(loaded, expected)
+        # tooling/projects.py agrees: the same translation of every saved type.
+        try:
+            document = parse(raw)
+        except (ValueError, TypeError):
+            document = None
+        layout = player_layout(here, HERE)
+        selected = {t: types[(current or {}).get(t, 0)] for t, types in players.items() if (current or {}).get(t, 0) < len(types)}
+        table = projects.player_translation(document, kwargs.get('project', PROJECT), layout, selected) if document else {}
+        self.assertEqual(loaded, {t: [table.get(n, n) for n in types] for t, types in players.items()}, 'tooling/projects.py agrees')
+
+    def test_players_keep_their_machines_whatever_their_numbers(self):
+        raw = companion(PROJECT, player_layout(SAVING_PLAYERS))
+        saved = {t: [n] for t, n in enumerate(SAVING_PLAYERS.values())}
+        self.check(raw, saved, {t: [n] for t, n in enumerate(HERE_PLAYERS.values())})
+        # Without the companion, as stock reads them: types no player has here.
+        self.assertEqual(self.load(None, saved), saved)
+
+    def test_two_players_trade_numbers_at_once(self):
+        saving = {'probeplayer': 7, 'probetones': 6}
+        here = {'probeplayer': 6, 'probetones': 7}
+        self.check(companion(PROJECT, player_layout(saving)), {0: [6, 7, 6], 3: [7]}, {0: [7, 6, 7], 3: [6]}, here)
+
+    def test_several_patterns_of_one_track_each_keep_their_player(self):
+        raw = companion(PROJECT, player_layout(SAVING_PLAYERS))
+        self.check(raw, {2: [31, 0, 19, 30, 3, 27, 29, 31]}, {2: [6, 0, 10, 7, 3, 9, 8, 6]})
+
+    def test_a_missing_player_never_opens_whatever_holds_its_number(self):
+        saving = {'probeplayer': 6, 'probegone': 7, 'probetones': 8}
+        here = {'probeplayer': 7, 'probetones': 6}  # probegone's 7 is probeplayer's here
+        self.check(companion(PROJECT, player_layout(saving)), {0: [6, 7, 8], 4: [7]}, {0: [7, ARPEGGIO, 6], 4: [ARPEGGIO]},
+                   here)
+        # Its type free here: Arpeggio all the same, which stock would also make of it.
+        self.check(companion(PROJECT, player_layout(saving)), {0: [7]}, {0: [ARPEGGIO]}, {'probeplayer': 6})
+
+    def test_a_player_whose_file_is_off_or_missing_keeps_its_number(self):
+        # A loaded player's slot holds its number whether or not its file is there (the loader
+        # answers for it, PlayerMachines.cpp): it is not missing.
+        saving = {'probeplayer': 12, 'probetones': 13}
+        self.check(companion(PROJECT, player_layout(saving)), {0: [12, 13]}, {0: [12, 13]}, saving)
+
+    def test_a_number_two_listed_players_claim_trusts_neither(self):
+        raw = companion(PROJECT, player_layout({'probeplayer': 9, 'probetones': 11}))
+        raw = raw.replace(b'"probetones": 11', b'"probetones": 9')
+        self.check(raw, {0: [9]}, {0: [ARPEGGIO]})
+
+    def test_stock_types_and_unlisted_numbers_are_read_as_saved(self):
+        raw = companion(PROJECT, player_layout({'probeplayer': 2, 'probetones': 31}))
+        self.check(raw, {0: [0, 1, 2, 3, 4, 5, 30, 31, 32]}, {0: [0, 1, 2, 3, 4, 5, 30, 7, 32]})
+
+    def test_a_companion_for_another_project_or_firmware_translates_nothing(self):
+        raw = companion(PROJECT, player_layout(SAVING_PLAYERS))
+        self.check(raw, {0: [31, 19]}, {0: [31, 19]}, project=PROJECT + b'!')
+        other = companion(PROJECT, player_layout(SAVING_PLAYERS), profile='opxy-9.9.9')
+        self.check(other, {0: [31, 19]}, {0: [31, 19]})
+        # The section alone for other firmware, or a newer version: the machines still apply.
+        for edit in (b'"profile": "opxy-9.9.9",\n      "version": 1\n    }\n  },',
+                     b'"profile": "opxy-1.2.1",\n      "version": 2\n    }\n  },'):
+            with self.subTest(edit=edit):
+                changed = raw.replace(b'"profile": "opxy-1.2.1",\n      "version": 1\n    }\n  },', edit)
+                self.assertNotEqual(changed, raw)
+                self.check(changed, {0: [31, 19]}, {0: [31, 19]})
+                self.assertEqual(self.engines(changed), ['0:41'])
+
+    def test_an_invalid_entry_voids_the_section_and_nothing_else(self):
+        document = parse(companion(PROJECT, player_layout(SAVING_PLAYERS)))
+        for players in ({'probeplayer': 6, 'Bad': 7}, {'probeplayer': 1.5}, {'probeplayer': -1}, {'probeplayer': True},
+                        {'probeplayer': '6'}, [], {f'p{i}': 6 + i % 26 for i in range(33)}):
+            with self.subTest(players=players):
+                document['sections'][projects.PLAYER_TYPES]['players'] = players
+                raw = json.dumps(document).encode()
+                self.check(raw, {0: [31, 19]}, {0: [31, 19]})
+        # A valid section repeated: the last counts.
+        valid = parse(companion(PROJECT, player_layout(SAVING_PLAYERS)))
+        valid['sections'][projects.PLAYER_TYPES]['players'] = {'probeplayer': 19, 'probeplayer2': 6}
+        text = json.dumps(valid)
+        self.check(text.replace('"probeplayer2": 6', '"probeplayer": 31').encode(), {0: [31, 19]}, {0: [6, 19]})
+
+    def test_a_project_saved_before_the_section_follows_the_players_it_names(self):
+        # open-xy.players names track 0's and 5's players: each one's current pattern's type was it.
+        document = parse(companion(PROJECT, SAVED))
+        document['sections'][projects.PLAYERS] = {'version': 1, 'tracks': {
+            '0': {'player': 'probesaved', 'state': 'AQID'}, '5': {'player': 'probegone', 'state': 'AQ=='}}}
+        raw = json.dumps(document).encode()
+        here = {'probesaved': 19, 'probeplayer': 31}
+        # The type means that player in every pattern; a player missing here becomes Arpeggio.
+        self.check(raw, {0: [8, 31], 5: [12], 6: [31]}, {0: [8, 19], 5: [ARPEGGIO], 6: [19]}, here, current={0: 1})
+        # A stock type, or a current pattern the track does not have: nothing is certain.
+        self.check(raw, {0: [3, 31], 5: [3]}, {0: [3, 31], 5: [3]}, here, current={0: 0})
+        self.check(raw, {0: [31]}, {0: [31]}, here, current={0: 1})
+        # Without player state, as saved.
+        self.check(companion(PROJECT, SAVED), {0: [31], 5: [12]}, {0: [31], 5: [12]}, here)
+
+    def test_a_project_saved_before_the_section_acts_only_where_certain(self):
+        document = parse(companion(PROJECT, SAVED))
+        tracks = {'0': {'player': 'probesaved', 'state': 'AQID'}, '1': {'player': 'probeheld', 'state': 'AQID'},
+                  '2': {'player': 'probesaved', 'state': 'AQID'}, '3': {'player': 'probeloop', 'state': 'AQID'},
+                  '4': {'player': 'probetones', 'state': ''}, '7': {'player': 'probeplayer', 'state': 'AQ'}}
+        document['sections'][projects.PLAYERS] = {'version': 1, 'tracks': tracks}
+        raw = json.dumps(document).encode()
+        here = {'probesaved': 10, 'probeheld': 8, 'probeloop': 9, 'probetones': 7, 'probeplayer': 6}
+        # 20 named twice for one player, 21 and 22 once each: certain. No bytes, or invalid base64: not named.
+        saved = {0: [20], 1: [21], 2: [20], 3: [22], 6: [21], 4: [23], 7: [24]}
+        self.check(raw, saved, {0: [10], 1: [8], 2: [10], 3: [9], 6: [8], 4: [23], 7: [24]}, here)
+        # Then 21 named for two players, and probeloop at both 22 and 21: neither is certain.
+        document['sections'][projects.PLAYERS]['tracks']['6'] = {'player': 'probeloop', 'state': 'AQID'}
+        self.check(json.dumps(document).encode(), saved, {0: [10], 1: [21], 2: [10], 3: [22], 6: [21], 4: [23], 7: [24]}, here)
+        # A section of the player types, even one that does not apply, is never second-guessed.
+        document['sections'][projects.PLAYER_TYPES] = {'version': 2}
+        self.check(json.dumps(document).encode(), saved, saved, here)
+
+    def test_every_save_lists_each_players_type_by_id(self):
+        players = {'probetones': 7, 'probeplayer': 31}
+        with tempfile.TemporaryDirectory(prefix='companion-') as directory:
+            folder = Path(directory)
+            writer, project = host_writer(folder, 'project_companion.cpp'), folder / 'song.xy'
+            run = subprocess.run([str(writer), str(project), '1'], timeout=30, env=players_env(players))
+            self.assertEqual(run.returncode, 0)
+            raw = (folder / 'song.oxy').read_bytes()
+            # The reference writer's bytes, from the same layout: sorted by ID, in canonical form.
+            self.assertEqual(raw, companion(project.read_bytes(), player_layout(players), kept={'morph': b'stat\xff'}))
+            self.assertLess(raw.index(b'"open-xy.player-types"'), len(raw))
+            # Without players, no section: the companion before it.
+            run = subprocess.run([str(writer), str(project), '1'], timeout=30, env=players_env({}))
+            self.assertEqual((folder / 'song.oxy').read_bytes(), companion(project.read_bytes(), SAVED, kept={'morph': b'stat\xff'}))
+            self.assertNotIn(b'player-types', (folder / 'song.oxy').read_bytes())
+
+    def test_an_older_reader_keeps_the_companion(self):
+        # open-xy.player-types is any other owner's section to a reader before it, which then still
+        # applies the machines; a player row in open-xy.machines would void the whole companion.
+        raw = companion(PROJECT, player_layout(SAVING_PLAYERS))
+        document = parse(raw)
+        self.assertEqual(document['sections'][projects.PLAYER_TYPES],
+                         {'players': SAVING_PLAYERS, 'profile': config()['id'], 'version': 1})
+        self.assertNotIn('probeplayer', document['sections'][MACHINES]['machines'])
+        with_row = json.loads(raw)
+        with_row['sections'][MACHINES]['machines']['probeplayer'] = {'player': 31, 'page': 201}
+        with self.assertRaisesRegex(ValueError, 'invalid numbers'):
+            parse(json.dumps(with_row).encode())
+        # The firmware reader: karplus's 36 is 41 here; a row with "player" voids the whole companion.
+        self.assertEqual(self.engines(raw), ['0:41'])
+        self.assertEqual(self.engines(json.dumps(with_row).encode()), ['0:36'])
+
+    def engines(self, raw):
+        """Track 0's engine 36 after a load beside companion bytes `raw`, as the reader prints it."""
+        with tempfile.TemporaryDirectory(prefix='companion-') as directory:
+            song = Path(directory) / 'song.xy'
+            song.write_bytes(PROJECT)
+            (Path(directory) / 'song.oxy').write_bytes(raw)
+            run = subprocess.run([str(self.reader), str(song), '1', '0:36'], capture_output=True, text=True, timeout=30,
+                                 env=players_env(HERE_PLAYERS))
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return run.stdout.split()
+
+
+class PlayerTypesWithState(unittest.TestCase):
+    """Players' project state and kept copies follow their players across builds that number them
+    differently, and a project saved again comes back the same (tests/fixtures/player_project.cpp
+    `types`, the real companion and player_project service)."""
+
+    @classmethod
+    def setUpClass(cls):
+        from test_sample_services import HOST_CXX
+        if not HOST_CXX:
+            raise unittest.SkipTest('No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+        cls.folder = tempfile.TemporaryDirectory(prefix='player-types-state-')
+        cls.binary = host_writer(Path(cls.folder.name), 'player_project.cpp')
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.folder.cleanup()
+
+    # The fixture's players in two builds: its own numbers, and another build's.
+    FIRST = {'alpha': 6, 'beta': 7, 'gamma': 8, 'longest-machine': 9}
+    SECOND = {'alpha': 9, 'beta': 8, 'gamma': 6, 'longest-machine': 7}
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='player-types-song-')
+        self.addCleanup(self.temp.cleanup)
+        self.path = lambda name: Path(self.temp.name) / name
+
+    def run_build(self, build, *args, patterns=''):
+        order = ('alpha', 'beta', 'gamma', 'longest-machine')
+        env = dict(players_env(build), FIXTURE_TYPES=','.join(str(build[name]) for name in order),
+                   FIXTURE_PATTERNS=patterns)
+        result = subprocess.run([str(self.binary), 'types', *args], capture_output=True, text=True, timeout=30, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.splitlines()
+
+    def expected(self, alpha, gamma):
+        """What the second build loads: track 0's patterns alpha then gamma, track 5's gamma, in its numbers."""
+        words = str(8 << 16)
+        return [f'types0:{alpha},{gamma}', f'types5:{gamma}',
+                f'0:alpha:300:{player_sum(player_bytes(1, 300))}',
+                f'0:gamma:state:40:{player_sum(player_bytes(9, 40))}', f'0:gamma:words:{words}',
+                f'5:gamma:1024:{player_sum(player_bytes(5, 1024))}']
+
+    def test_state_and_kept_copies_follow_their_players_and_saving_again_gives_the_same_bytes(self):
+        song = self.path('song.xy')
+        self.run_build(self.FIRST, 'save', str(song))
+        first = song.with_suffix('.oxy').read_bytes()
+        # delta's ID (longest-machine) is no machine ID, which a reader would refuse: never listed.
+        listed = lambda build: {name: n for name, n in build.items() if name != 'longest-machine'}
+        self.assertEqual(parse(first)['sections'][projects.PLAYER_TYPES]['players'], listed(self.FIRST))
+        # Opened where the players have other numbers: each pattern keeps its player, each player its
+        # bytes and the track's kept copies theirs; then saved there.
+        again = self.path('again.xy')
+        lines = self.run_build(self.SECOND, 'load', str(song), str(again), patterns='0:6,8;5:8')
+        self.assertEqual(lines, self.expected(9, 6))
+        second = again.with_suffix('.oxy').read_bytes()
+        self.assertEqual(parse(second)['sections'][projects.PLAYER_TYPES]['players'], listed(self.SECOND))
+        # Back in the first build, from the second's numbers: the same, and the same bytes saved.
+        last = self.path('last.xy')
+        self.assertEqual(self.run_build(self.FIRST, 'load', str(again), str(last), patterns='0:9,6;5:6'),
+                         self.expected(6, 8))
+        self.assertEqual(last.with_suffix('.oxy').read_bytes(), first)
+        # And saved again in the same build: the same bytes.
+        same = self.path('same.xy')
+        self.run_build(self.SECOND, 'load', str(again), str(same), patterns='0:9,6;5:6')
+        self.assertEqual(same.with_suffix('.oxy').read_bytes(), second)
+
+    def test_a_project_saved_before_the_section_follows_its_players_state(self):
+        song = self.path('song.xy')
+        self.run_build(self.FIRST, 'save', str(song))
+        document = parse(song.with_suffix('.oxy').read_bytes())
+        del document['sections'][projects.PLAYER_TYPES]
+        song.with_suffix('.oxy').write_text(json.dumps(document, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+        # Track 0's entry names alpha at its current pattern's 6, track 5's gamma at 8: certain.
+        self.assertEqual(self.run_build(self.SECOND, 'load', str(song), patterns='0:6,8;5:8'), self.expected(9, 6))
+
+
 class EffectNumbersGivenUp(unittest.TestCase):
     """Earlier SDKs gave engines effect numbers; a layout now lets those go (tooling.machines
     number_layout). A project an earlier firmware saved reopens with its machines on the

@@ -1456,6 +1456,29 @@ treated the same way, and a machine listed twice counts once, by its last
 entry, as in `tooling/projects.py`. The firmware shows no notice for a missing
 machine yet.
 
+Each pattern's note player type is the word at pattern `+ 0x34`. Stock reads it
+only after deserialize: `load_project` calls its validation (`0x8d589024`, at
+`0x8d589184`), which calls `0x8d588f2e` for each of the 16 tracks and that
+`0x8d588d80` for each pattern, where the players hook (`0x8d588d94`) keeps a type
+a player of the build has and stock turns 1 and every other type from 5 into
+Arpeggio (2). So the same hook, after the machines, maps every pattern's type on
+all 16 tracks through the companion's `open-xy.player-types`, all at once, when
+the companion's machines apply ([format](projects.md#open-xyplayer-types)).
+Its machine IDs are matched against `sdk_player_machine`
+([`PlayerMachines.cpp`](../sdk/platform/opxy-1.2.1/player/PlayerMachines.cpp),
+the players service; `kit_absent` without it): each row of the player table with
+its type, the ID from a built-in player's record (its companion row, which the
+machine tables keep out of `sdk_companion_machines`) or from the loader's slot
+(`sdk_loader_player_id`, for a file that is off, refused or missing too). A listed
+player this firmware lacks, and a type two listed players claim, become Arpeggio.
+A companion without the section takes the types its `open-xy.players` names
+(read from the players' part first, when it has one): the current scene is the
+byte at project `+ 6` and track `t`'s current pattern its record's byte
+`+ 0x98 + scene * 33 + t`. The writer lists the same players, sorted by ID,
+between `open-xy.parts` and `open-xy.players`, and the locks' budget leaves 128
+bytes for the section and 32 for each player. The loader then loads the slots
+the translated types name, and publication finds them.
+
 After those numbers, the same hook gives track control machines what they kept:
 in builds with the control service (through `startup.cpp`), it decodes each
 machine's `open-xy.control` entry from a companion whose binding matches and
@@ -2899,7 +2922,9 @@ press switches nothing, the turn hook edits parameters 0..3 and encoder 4's
 click continues to the stock query.
 
 Player types use the profile's unused 6..31 range and `seq_types` catalog IDs
-are type + 4. The UI selects Maestro's controller for owned types, keeping
+are type + 4. A project stores each pattern's type; its companion records them
+by machine ID and the reader translates them before stock's check
+([project companions](#project-companions)). The UI selects Maestro's controller for owned types, keeping
 its five-entry controller table in bounds. The compositor substitutes an
 owned, ready player page for Maestro's page at its original layer, skips
 the replacement's later slot, and retains stock overlays. Page construction
@@ -3202,7 +3227,9 @@ its machine ID and its adapter's calls of its own `save` and `load` on a
   when there are none.
 - **Load.** The reader (inside stock's deserialize `8d599b10`) hands each
   entry of a version 1 section to the service, which stages it whole (track,
-  ID, bytes) or not at all. Only when the companion's binding matches the
+  ID, bytes) or not at all, with this build's type for the ID; the patterns'
+  types are translated to this build's before the project is published
+  ([project companions](#project-companions)), so builds find the entries. Only when the companion's binding matches the
   project does the service note the project buffer they were loaded for, with a
   hash of its instrument tracks' pattern counts and machine numbers as loaded.
 - **Publication.** `sdk_life_project` (the lifecycle service's entry at

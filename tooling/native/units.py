@@ -412,7 +412,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'track_control_hooks', 'track_control_project',
              'synth_pages', 'aux_tracks', 'aux_hooks', 'presets', 'folder_hooks',
              'master_filter_state', 'master_filter_stock', 'master_filter_hooks', 'master_filter_panel',
-             'players', 'player_hooks', 'keyboard_octaves', 'sample_overview', 'sample_overview_stock',
+             'players', 'player_hooks', 'player_machines', 'keyboard_octaves', 'sample_overview', 'sample_overview_stock',
              'drum_machines', 'drum_values_stock', 'drum_synthesis_stock', 'drum_trigger', 'drum_hooks',
              'mixer', 'mixer_hooks', 'drum_send', 'drum_send_hooks', 'track_call', 'track_stage', 'drum_locks',
              'lock_handles', 'drumline', 'drumline_hooks', 'synth_shift_hooks', 'drum_kit_controls', 'drum_amp_envelope', 'drum_track_envelope',
@@ -426,7 +426,8 @@ UNIT_SERVICES = dict.fromkeys(('sample_machines', 'sample_hooks', 'sample_callba
                                'sample_cache_stock', 'sample_cache_hooks', 'sample_progress',
                                'sample_progress_stock', 'pad_assignment', 'pad_assignment_stock', 'drum_page',
                                'drum_controls_stock', 'sample_slice_entry', 'sample_slice_clock', 'drum_display_stock', 'sample_overview', 'sample_overview_stock'), 'samples')
-UNIT_SERVICES.update(dict.fromkeys(('players', 'player_hooks'), 'players'))
+# Which machine ID each player type is (PlayerMachines.cpp), for the project companion's open-xy.player-types.
+UNIT_SERVICES.update(dict.fromkeys(('players', 'player_hooks', 'player_machines'), 'players'))
 UNIT_SERVICES['keyboard_octaves'] = 'octaves'
 # The l2_loader capability's run-time loader, its request, benchmark-status and background-tick hooks
 # (tooling/l2_loader.py).

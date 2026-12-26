@@ -616,7 +616,9 @@ A file can't have other capabilities or the `checkpoint` action yet: these are p
 
 A player registers nothing with stock: a row in the shared player table (`sdk_players`) and its page are all of it.
 Its slot has that row from the moment the start's plan is read, before stock reads a project, and whether or not its
-file is there: stock replaces a player type no row has with Arpeggio.
+file is there: stock replaces a player type no row has with Arpeggio. A project's companion records each type by the
+slot's ID ([`open-xy.player-types`](projects.md#open-xyplayer-types)), so a project saved where the player had another
+number opens with it.
 
 - **While it is not active**, and for good in a refused slot, the row gives a player of the base's own
   (`waiting_players`): a stock Maestro that tells stock it takes no notes, so the track's instrument plays and

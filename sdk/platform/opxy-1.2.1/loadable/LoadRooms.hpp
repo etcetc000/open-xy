@@ -197,6 +197,19 @@ const opxy::platform::PlayerRoom* sdk_loader_player_room(const char* id, opxy::u
     return &w->room;
 }
 
+// The project companion's question: whose type a player number is (documented in Players.hpp).
+// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
+const char* sdk_loader_player_id(opxy::u32 type)
+{
+    for (u32 i = 0; i < waiting_count; ++i) {
+        const Slot& s = slots[waiting_players[i].k];
+        if (s.number == type) {
+            return s.id;
+        }
+    }
+    return nullptr;
+}
+
 // The project service's question: the bytes copied beside a copy of a player's State (documented in Players.hpp).
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 opxy::u32 sdk_loader_player_extra(const opxy::platform::Player* p, opxy::u32 track, const opxy::u8** from,

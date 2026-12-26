@@ -56,7 +56,7 @@ DOMAINS = {
         'PlayerButtons.cpp', 'PlayerControls.hpp', 'player_drawing.cpp.in',
         'PlayerHandoffs.hpp', 'player_hooks.s',
         'PlayerLifetimes.hpp', 'player_object.cpp.in', 'player_page.cpp.in',
-        'PlayerPlans.hpp', 'player_source_hooks.s', 'Players.cpp', 'Players.hpp',
+        'PlayerMachines.cpp', 'PlayerPlans.hpp', 'player_source_hooks.s', 'Players.cpp', 'Players.hpp',
         'TonePitch.cpp', 'TonePitch.hpp', 'tone_pitch_hooks.s', 'ToneVoices.cpp', 'tone_voices_hooks.s',
         'TrackInstrument.cpp', 'track_instrument_hooks.s',
     ),
