@@ -5,6 +5,7 @@ import json
 import zlib
 import os
 import re
+import shutil
 import struct
 from pathlib import Path
 import subprocess
@@ -1713,6 +1714,149 @@ class PlayerTypesWithState(unittest.TestCase):
         song.with_suffix('.oxy').write_text(json.dumps(document, indent=2, sort_keys=True) + '\n', encoding='utf-8')
         # Track 0's entry names alpha at its current pattern's 6, track 5's gamma at 8: certain.
         self.assertEqual(self.run_build(self.SECOND, 'load', str(song), patterns='0:6,8;5:8'), self.expected(9, 6))
+
+
+class PlayerBytesAcrossBuilds(unittest.TestCase):
+    """A project's player bytes, tracks' and kept copies', through a loader base where the players do not run, for
+    every reason one may not, and back to a build that has them built in: the same bytes
+    (tests/fixtures/waiting_players.cpp, with the loader's own stand-ins and rooms)."""
+
+    # Five players as a built-in image numbers them, and as a loader base's state.json does.
+    BUILT = 'probeplayer:31:64,probetones:30:1024,probeheld:29:3728,probeloop:27:1024,probesaved:19:64'
+    LOADER = 'probeplayer:6:64,probetones:7:1024,probeheld:8:3728,probeloop:9:1024,probesaved:10:64'
+    REASONS = ('running', 'nomodules', 'off', 'missing', 'refused', 'crash', 'nomemory')
+
+    @classmethod
+    def setUpClass(cls):
+        from test_sample_services import HOST_CXX
+        import loadable_source
+        if not HOST_CXX:
+            raise unittest.SkipTest('No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+        cls.folder = tempfile.TemporaryDirectory(prefix='player-bytes-')
+        root = Path(cls.folder.name)
+
+        def build(name, flags):
+            out = root / name
+            out.mkdir()
+            for unit in ('PlayerMachines.cpp', 'PlayerLifecycle.cpp'):
+                copy_unit(out, unit)
+            (out / 'loader_players.inc').write_text(
+                loadable_source.piece('waiting player') + '\n' + loadable_source.piece('player rooms'), encoding='utf-8')
+            (out / 'loader_answers.inc').write_text(loadable_source.piece('player room answers'), encoding='utf-8')
+            return host_writer(out, 'waiting_players.cpp', flags)
+        cls.built = build('built', ('-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_SIZE(probeplayer,64) '
+                                    'OPXY_PROJECT_BIG(probeheld,3728) OPXY_PROJECT_SIZE(probesaved,64)',))
+        cls.loader = build('loader', ('-DOPXY_PLAYER_PROJECT_LOADED=1', '-DFIXTURE_LOADER=1'))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.folder.cleanup()
+
+    def run_build(self, binary, players, *args, between=None):
+        env = dict(os.environ, FIXTURE_PLAYERS=players)
+        env.pop('FIXTURE_BETWEEN', None)
+        if between:
+            env['FIXTURE_BETWEEN'] = between
+        result = subprocess.run([str(binary), *args], capture_output=True, text=True, timeout=60, cwd=self.work,
+                                env=env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout.splitlines()
+
+    def edited(self, edit='edit'):
+        """The built-in image's edits, saved: what it prints of them."""
+        self.work = tempfile.mkdtemp(prefix='player-bytes-song-')
+        self.addCleanup(shutil.rmtree, self.work, True)
+        before = self.run_build(self.built, self.BUILT, 'builtin', edit, 'save', 'song.xy', 'print')
+        self.assertEqual(self.run_build(self.built, self.BUILT, 'builtin', 'open', 'song.xy', 'print'), before)
+        return before
+
+    def reopened(self):
+        return self.run_build(self.built, self.BUILT, 'builtin', 'open', 'song.xy', 'print')
+
+    def trip(self, edit, reason, first, opening='open'):
+        """The built-in image's edits, saved; opened and saved twice in the loader base; opened in the built-in image."""
+        before = self.edited(edit)
+        first_companion = (Path(self.work) / 'song.oxy').read_bytes()
+        self.run_build(self.loader, self.LOADER, f'loader:{reason}:{first}', opening, 'song.xy', 'save', 'song.xy',
+                       'save', 'song.xy')
+        # Saved there: its own numbers, so a companion of its own.
+        companion = parse((Path(self.work) / 'song.oxy').read_bytes())
+        self.assertNotEqual(companion, parse(first_companion))
+        self.assertEqual(companion['sections'][projects.PLAYER_TYPES]['players'],
+                         {p.split(':')[0]: int(p.split(':')[1]) for p in self.LOADER.split(',')})
+        return before, self.reopened()
+
+    def test_every_reason_a_player_may_not_run_keeps_its_bytes(self):
+        for reason in self.REASONS:
+            for first in (0, 37):  # the players first (a start of enabled mods), or after held slots
+                with self.subTest(reason=reason, first=first):
+                    before, after = self.trip('edit', reason, first)
+                    self.assertIn('5:probeheld:3728:3003069944', before)
+                    self.assertEqual(after, before)
+
+    def test_bytes_in_the_players_part_come_back_too(self):
+        for reason in self.REASONS:
+            with self.subTest(reason=reason):
+                before, after = self.trip('edit-all', reason, 0)
+                self.assertTrue((Path(self.work) / 'song@players.oxy').exists())
+                self.assertEqual(len([line for line in before if line.startswith('kept')]), 40)
+                self.assertEqual(after, before)
+
+    # Saved before the tracks' players are built. Publication hands each track its entry; the track's next build
+    # takes it. A save in between writes the entry as it came, not the empty player the track holds until then.
+    def test_a_save_before_the_tracks_players_are_built_keeps_their_bytes(self):
+        for reason in self.REASONS:
+            with self.subTest(reason=reason):
+                before, after = self.trip('edit', reason, 0, opening='open-lazy')
+                self.assertIn('3:probeplayer:64:233663456', before)
+                self.assertEqual(after, before)
+        with self.subTest(build='builtin'):
+            before = self.edited()
+            self.run_build(self.built, self.BUILT, 'builtin', 'open-lazy', 'song.xy', 'save', 'song.xy', 'save',
+                           'song.xy')
+            self.assertEqual(self.reopened(), before)
+
+    def test_a_build_during_the_save_writes_what_it_measured_or_nothing(self):
+        for reason in ('running', 'nomodules'):
+            with self.subTest(reason=reason, between='update'):
+                before = self.edited()
+                self.run_build(self.loader, self.LOADER, f'loader:{reason}:0', 'open-lazy', 'song.xy', 'save',
+                               'song.xy', between='update')
+                self.assertEqual(self.reopened(), before)
+            # Another player picked on track 5 (its big entry, spilled without modules, given back) between the
+            # save's measure and its write: the track leaves the section, the rest are unchanged. (The song file,
+            # written before, still names the old player, which reopens at its defaults: the companion is written
+            # on the saving thread straight after, so a build in between needs another thread building players.)
+            with self.subTest(reason=reason, between='pick'):
+                before = self.edited()
+                self.run_build(self.loader, self.LOADER, f'loader:{reason}:0', 'open-lazy', 'song.xy', 'save',
+                               'song.xy', between='pick:5:0')
+                tracks = parse((Path(self.work) / 'song.oxy').read_bytes())['sections'][projects.PLAYERS]['tracks']
+                self.assertEqual(sorted(tracks), ['3', '4', '6', '7'])
+                self.assertEqual([line for line in self.reopened() if not line.startswith('5:')],
+                                 [line for line in before if not line.startswith('5:')])
+
+    def test_what_the_user_does_while_an_entry_waits_wins(self):
+        with self.subTest('another player picked'):
+            before = self.edited()
+            self.run_build(self.loader, self.LOADER, 'loader:running:0', 'open-lazy', 'song.xy', 'pick', '4', '0',
+                           'save', 'song.xy')
+            expect = ['4:probeplayer:0:0' if line.startswith('4:') else line for line in before]
+            self.assertEqual(self.reopened(), expect)
+        with self.subTest('the player built, then edited'):
+            before = self.edited()
+            self.run_build(self.loader, self.LOADER, 'loader:running:0', 'open-lazy', 'song.xy', 'update', 'change',
+                           '3', '55', 'save', 'song.xy')
+            after = self.reopened()
+            self.assertNotIn('3:probeplayer:64:233663456', after)
+            self.assertEqual([line for line in after if not line.startswith('3:')],
+                             [line for line in before if not line.startswith('3:')])
+        with self.subTest('another project opened'):
+            self.edited()
+            self.run_build(self.built, self.BUILT, 'builtin', 'save', 'empty.xy')
+            self.run_build(self.built, self.BUILT, 'builtin', 'open-lazy', 'song.xy', 'open', 'empty.xy', 'save',
+                           'other.xy')
+            self.assertNotIn(projects.PLAYERS, parse((Path(self.work) / 'other.oxy').read_bytes())['sections'])
 
 
 class EffectNumbersGivenUp(unittest.TestCase):

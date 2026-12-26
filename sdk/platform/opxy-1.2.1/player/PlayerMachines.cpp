@@ -27,7 +27,7 @@ using opxy::platform::MachineRecord;
 /// @brief The word a link-time symbol stands for.
 /// @param symbol The symbol.
 /// @return Its value.
-u32 value(const char* symbol) { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(symbol)); }
+u32 symbol_value(const char* symbol) { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(symbol)); }
 
 /// @brief The machine ID of the player of `type`: a built-in one's, from its record's companion row, else the loader's.
 /// @param type The player's type.
@@ -36,7 +36,7 @@ const char* machine_id(u32 type) {
     for (u32 i = 0; i < sdk_machine_record_count; ++i) {
         const MachineRecord& m = *sdk_machine_records[i];
         if (m.kind == opxy::platform::machine_kind::kPlayer && m.companion && m.companion->id &&
-            value(m.companion->number) == type)
+            symbol_value(m.companion->number) == type)
             return m.companion->id;
     }
     return sdk_loader_player_id(type);

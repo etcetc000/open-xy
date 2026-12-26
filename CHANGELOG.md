@@ -9,6 +9,10 @@
   project saved before this keeps the players its `open-xy.players` section names. Older firmware reads such a
   companion as before.
 
+- Keep a note player's saved state when a project is saved before the track's player is built again after opening:
+  the save wrote that track's player empty, or left it out, and the project reopened with the player at its
+  defaults (its type and eight words kept).
+
 - Load note players that read [where a note came from](docs/machines/player.md#a-players-note-source) (`noteSource`)
   or are told of each [pass through their pattern](docs/machines/player.md#a-players-pattern-loop) (`patternLoop`),
   and players that take [buttons pressed with Shift](docs/machines/player.md#a-players-shift-buttons) (`shiftButtons`)

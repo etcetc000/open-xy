@@ -172,6 +172,7 @@ void freeRoom(u32 k)
 // END player rooms
 } // namespace
 
+// BEGIN player room answers
 // The project service's question: a loaded player's room (documented in Players.hpp).
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 const opxy::platform::PlayerRoom* sdk_loader_player_room(const char* id, opxy::u32 length, opxy::u32 make)
@@ -271,6 +272,7 @@ opxy::u8* sdk_loader_player_spill(const char* id, opxy::u32 length, opxy::u8* ol
     }
     return reinterpret_cast<opxy::u8*>(block + 1);
 }
+// END player room answers
 
 namespace {
 /// GUI frames: stock's popup says a project's bytes for a loaded player could not be kept, for two seconds, as
