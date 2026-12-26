@@ -101,7 +101,8 @@ export function refuse(client, {openXy, library}) {
 function settled({openXy, marked, mods, state}, {version}) {
   let skipped = {};
   try { skipped = JSON.parse(new TextDecoder().decode(state)).skipped ?? {}; } catch {}
-  return openXy?.version === version && !marked.includes(openXy.id) && !mods.held && mods.settings.state !== 'newer' && !Object.keys(skipped).length;
+  return openXy?.version === version && !marked.includes(openXy.id) && !mods.held && mods.settings.state !== 'newer' &&
+    !Object.values(skipped).some(skip => skip?.crc32 && skip.reason);  // a later version's own stay
 }
 
 // The library entry holds this very os.ldr and content; its mods are not part of it.
