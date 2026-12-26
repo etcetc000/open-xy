@@ -3348,8 +3348,9 @@ player's own unit without the declaration compiles to the same object as before.
 ### Players: note source
 
 The note source (SDK 1.46, `noteSource`) is the `player_source` service
-(`player_source_hooks.s`), linked only with a declaring player; its one hook,
-and so the call it replaces, is stock in any other build.
+(`player_source_hooks.s`), linked only with a declaring player or in a
+[loader base](loadable.md#note-players); its one hook, and so the call it
+replaces, is stock in any other build.
 
 Stock hands a track's player a note in one place: note start (`8d595738`,
 `LINK 0x4c`; arguments controller, track, note, `a3`, `a4`, velocity, `a6`,

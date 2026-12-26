@@ -2,6 +2,9 @@
 
 ## 2.0 beta
 
+- Load note players that read [where a note came from](docs/machines/player.md#a-players-note-source) (`noteSource`)
+  from `.xymod` files.
+
 - Load machines that run their float maths in the chip's [boot ROM](docs/api.md#rom-float) (`romFloat`) from
   [`.xymod` files](docs/loadable.md). Synths whose screen reads the
   [last control touched](docs/display.md#the-last-control-touched) load too. The runtime interface is now 0.7, so files

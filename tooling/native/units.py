@@ -193,7 +193,7 @@ LOADER_BASE_USERS = ('loadable', 'trackControl', 'auxTrack', 'controlNotes', 'sy
                      'audioTransport', 'trackStage',
                      'drum', 'padMix', 'playedPad', 'kitControls', 'ampEnvelope', 'trackEnvelope', 'kitTonePitch',
                      'sample',
-                     'player', 'trackInstrument', 'lifecycle', 'projectState',
+                     'player', 'trackInstrument', 'lifecycle', 'projectState', 'noteSource',
                      'motion', 'inputMonitor', 'live_input', 'master_filter', 'drumline_page',
                      'sampleStudio', 'romFloat', 'controlInteraction')
 

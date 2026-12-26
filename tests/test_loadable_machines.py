@@ -359,6 +359,81 @@ class LastControl(unittest.TestCase):
         self.assertFalse([name for name in xymod.EXPORT_NAMES if 'sample_interpolate' in name])
 
 
+# An invented note player for the options a loader base serves: it counts presses and keeps the notes in State.
+OPTION_PLAYER = r"""#include <opxy/player.hpp>
+namespace probeoption {
+struct State { opxy::u32 presses, loops, sources; opxy::u8 notes[64]; };
+inline bool press(State& s, const opxy::player::Controls& c, opxy::u32 note, opxy::u32 velocity, opxy::player::Plan& plan) {
+    ++s.presses;
+    s.notes[s.presses % 64] = static_cast<opxy::u8>(note);
+    PRESS
+    plan.count = 1;
+    plan.tones[0].pitch = static_cast<opxy::u8>(note);
+    plan.tones[0].velocity = static_cast<opxy::u8>(velocity);
+    plan.tones[0].delay = 0;
+    return true;
+}
+inline bool release(State&, opxy::u32) { return false; }
+inline void reset(State& s) { s.loops = 0; }
+inline void display(const State& s, const opxy::player::Controls&, opxy::player::Display& d) {
+    d.text[0] = static_cast<char>('0' + s.presses % 10);
+}
+MORE
+}
+"""
+
+
+@unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+class PlayerOptions(unittest.TestCase):
+    """A note player's options that every loader base serves: its file needs the service behind them, a base
+    without it refuses the file by name, and every loader base offers it."""
+
+    @staticmethod
+    def player(root, name, resources, press='(void)c;', more=''):
+        folder = root / name
+        folder.mkdir()
+        (folder / 'machine.json').write_text(json.dumps(dict(schema=1, sdk='1.46', kind='player',
+                                                             description='Player options fixture.')), encoding='utf-8')
+        (folder / 'definition.json').write_text(json.dumps(dict(
+            schema=1, id=name, name='Options', presets={}, resources=resources,
+            parameters=[dict(id=f'p{i}', label=f'P{i}', default=0, display='percent',
+                             mapping=dict(kind='linear', minimum=0, maximum=1)) for i in range(4)])), encoding='utf-8')
+        source = OPTION_PLAYER.replace('probeoption', name).replace('PRESS', press).replace('MORE', more)
+        (folder / 'player.cpp').write_text(source, encoding='utf-8')
+        panel = (FOLDER / 'probetones/panel.svg.fragment').read_text(encoding='utf-8')
+        (folder / 'panel.svg.fragment').write_text(panel.replace('probetones', name), encoding='utf-8')
+        return machine_at(folder)
+
+    def packaged(self, root, machines):
+        """Each machine's file: its manifest and the imports of its part."""
+        for m in machines:
+            self.assertIsNone(native.package_refusal(m), m.id)
+        native.package_machines(root / 'out', *resolve_toolchain(blackfin_compiler().parent, blackfin_compiler().parents[1]),
+                                machines)
+        files = {m.id: (root / f'out/{m.id}.xymod').read_bytes() for m in machines}
+        return {id: (container.unpack(data)['manifest'], data,
+                     EnabledKinds.imports(next(d for tag, d, _word in container.unpack(data)['sections'] if tag == b'MACH')))
+                for id, data in files.items()}
+
+    def needs_service(self, id, manifest, data, service):
+        """The file needs `service`, which every loader base offers and one without it refuses by name."""
+        self.assertIn('service.' + service, manifest['needs'], id)
+        services = native.active_services(native.config(), native.LOADER_BASE_USERS)
+        self.assertIn(service, services)
+        code, text = xymod.HEADER.unpack_from(data)[-1], json.dumps(manifest).encode()
+        self.assertEqual(reference_loader.manifest_reason(text, id, services, code)[0], 0)
+        self.assertEqual(reference_loader.manifest_reason(text, id, services - {service}, code), (21, 'service.' + service))
+
+    def test_a_press_reads_where_its_note_came_from(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            m = self.player(root, 'probesource', dict(noteSource=1),
+                            press='if (c.note_source == opxy::player::NoteSource::KeyboardNote) ++s.sources;')
+            manifest, data, imports = self.packaged(root, [m])['probesource']
+        self.assertIn('sdk_player_note_source', imports)
+        self.needs_service('probesource', manifest, data, 'player_source')
+
+
 class StartMarks(unittest.TestCase):
     """What a manifest states for the start is what the loader finds in the machine's part (LoadActivate.hpp marksOf)."""
     def test_each_kind_states_its_marks(self):

@@ -63,7 +63,6 @@ PLAYER_REFUSED = {
     'globalState': 'state kept for the whole device',
     'stateExtraBytes': 'more state than a player has',
     'shiftButtons': 'Shift with a button',
-    'noteSource': 'where a note came from',
     'tonePitch': 'tones moved in pitch',
 }
 

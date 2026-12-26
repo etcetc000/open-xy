@@ -631,6 +631,8 @@ file is there: stock replaces a player type no row has with Arpeggio.
   file, gives its bytes to the base's own player, which holds them in the object's `State` as they came and saves
   them again as they are. Activation hands them to the player's `load` (`giveSavedStates`), for a track's player and
   the copies a track keeps of others.
+- **Where a note came from** (`noteSource`). Every loader base links the `player_source` service, so a player's press
+  reads where its note came from as it does built in.
 - **Options.** A player that declares an option whose service no loader base links is refused when it is packaged
   (`PLAYER_REFUSED`), and so is one that saves more than the default 1,024 bytes or has extra state: a build sizes the
   service's memory for those.
