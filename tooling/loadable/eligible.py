@@ -102,9 +102,22 @@ def player_room(m):
 
 
 def unseen_services(m):
-    """What a player's manifest lists in `uses`: the services it needs that nothing else in its file shows, as the base
-    calls it or counts for it through its own record (Players.hpp Player::loop, shift_buttons). No base reads the
-    field: the packer finds the interface version the file needs from it (interface.py)."""
+    """What a player's or extension's manifest lists in `uses`: the services or additions it needs that nothing else in
+    its file shows, as the base calls it or counts for it through its own record (Players.hpp Player::loop,
+    shift_buttons; Extension.hpp 1.3 additions). No base reads the field: the packer finds the interface version the
+    file needs from it (interface.py)."""
+    if m.kind == 'extension':
+        from .. import extensions
+        claims, _ = extensions.registry()
+        if any(any(k in claims[c] for k in ('withholds', 'pages', 'shift', 'record')) for c in m.claims if c in claims):
+            return ['extensionControls']
+        for path in m.sources().values():
+            if path.suffix in ('.cpp', '.hpp', '.cc', '.h') and any(
+                tok in path.read_text(encoding='utf-8', errors='replace')
+                for tok in ('notify_for', 'withhold', 'before_stock', 'pages::')
+            ):
+                return ['extensionControls']
+        return []
     from ..adapters import player_buttons, player_pattern_loop
     return [name for name, used in (('patternLoop', player_pattern_loop(m)), ('shiftButtons', player_buttons(m))) if used]
 
