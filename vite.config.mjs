@@ -48,7 +48,7 @@ const kitModules = ['builder/core.mjs', 'builder/hot_code.mjs', 'sdk/browser/gra
 const crossOrigin = '  Access-Control-Allow-Origin: https://xy-forever.trappar.com';
 // The site's pages: the landing page, the installer and the list of every machine.
 const pages = ['index.html', 'install.html', 'machines.html'];
-const browserFiles = [...pages, 'landing.mjs', 'landing.css', 'showcase.mjs', 'machine-player.mjs', 'device.mjs', 'machines.mjs', 'cards.mjs', 'pagination.mjs', 'preview-dialog.mjs', 'entry.mjs', 'style.css', 'app.mjs', 'graphics-configuration.mjs', 'machine-snapshots.mjs', 'graphics-dialog.mjs', 'core.mjs', 'browser.mjs', 'wizard.mjs', 'ferret.mjs', 'mtp.mjs', 'visuals.mjs', 'audition.mjs', 'site-bundle.mjs', 'hot_code.mjs'];
+const browserFiles = [...pages, 'landing.mjs', 'landing.css', 'showcase.mjs', 'machine-player.mjs', 'device.mjs', 'machines.mjs', 'cards.mjs', 'pagination.mjs', 'preview-dialog.mjs', 'entry.mjs', 'style.css', 'app.mjs', 'graphics-configuration.mjs', 'machine-snapshots.mjs', 'graphics-dialog.mjs', 'core.mjs', 'browser.mjs', 'wizard.mjs', 'ferret.mjs', 'xy-forever.mjs', 'mtp.mjs', 'visuals.mjs', 'audition.mjs', 'site-bundle.mjs', 'hot_code.mjs'];
 // Vite's /@fs/ URLs: C:/x becomes /@fs/C:/x and /x becomes /@fs/x.
 const fsUrl = path => posix.join('/@fs/', normalizePath(path));
 // The site's icon (builder/favicon.ico), written into each page's <!-- icon --> as a data
@@ -267,7 +267,7 @@ export default defineConfig(async ({command, mode}) => {
           '  X-Content-Type-Options: nosniff',
           '  Referrer-Policy: no-referrer',
           '  X-Frame-Options: DENY',
-          '  Permissions-Policy: midi=(self), usb=(self)',
+          '  Permissions-Policy: midi=(self), usb=(self), serial=(self)',
           // Pages and the showcase are revalidated on every visit; hashed assets below are not.
           ...['/', ...pages.slice(1).map(page => '/' + page), '/showcase.json', '/showcase/*']
             .flatMap(path => [path, '  Cache-Control: no-cache']),
