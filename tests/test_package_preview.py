@@ -99,7 +99,7 @@ class PreviewListing(unittest.TestCase):
             self.assertNotIn('preview', listed['probekit23'])
             self.assertEqual(listed['probekit23']['controls'], [p['label'] for p in kit.definition['parameters']])
             self.assertEqual(left, {'probekit23': 'Clang++ with wasm32/wasm-ld is required', 'probefx': 'on a stock page',
-                                    'lost': 'its release is not at hand', 'ext': 'its release is not at hand'})
+                                    'lost': 'its release is not at hand', 'ext': 'an extension'})
             self.assertEqual(sorted(p.name for p in out.glob('*.xymod')), sorted(row['file'] for row in rows))
             self.assertEqual(json.loads((out / 'index.json').read_text(encoding='utf-8')), index)
             # The source folder is left as it was.

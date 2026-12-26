@@ -1122,10 +1122,10 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     // A machine with its own screen: drawn by its preview module, or its artwork as it is without one (a player or
     // effect that draws nothing of its own), as the landing page shows it (cards.mjs createScreens).
     if (!m.artwork && !core.pendingPreview(m)) return;
-    if (m.artwork) {
-      const artwork = core.selectArtwork(m, graphicsConfiguration.modeFor(m)), kept = screens.get(m);
-      if (kept?.artwork === artwork) return showScreen(element, m, kept.url);
-    }
+    const kept = screens.get(m);
+    // Artwork the chosen look cannot convert is left to drawScreen, which keeps the icon.
+    if (kept && kept.artwork === (() => { try { return core.selectArtwork(m, graphicsConfiguration.modeFor(m)); } catch { return null; } })())
+      return showScreen(element, m, kept.url);
     waiting.set(element, m);
     screenObserver?.observe(element);
   }
