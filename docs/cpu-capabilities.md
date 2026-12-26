@@ -188,7 +188,8 @@ absent with the capability off.
 What it changes in stock: per-block work replaced by exact equivalents that skip
 what cannot change the result.
 - [Track mixing](abi-1.2.1.md#track-mixing) (`8d511014`): a sounding track's five
-  bus mixes skip a zero gain or an all-zero track buffer; without profiling,
+  bus mixes skip a zero gain or an all-zero track buffer, except the FX and master
+  mixes of a track with a key that sends its own amount, which stay stock's; without profiling,
   `8d510f04` also skips the monitor tap's stage timer.
 - [LFO pass check](abi-1.2.1.md#lfo-pass-check) (`11a044e6`) without its two DDR
   helper calls.

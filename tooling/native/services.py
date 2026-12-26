@@ -277,6 +277,9 @@ def service_fallbacks(services, shared=False):
         fallbacks['sample_studio'] = dict.fromkeys(MIXER_STUDIO, 'kit_absent')
     if 'track_stage' in services:
         fallbacks['mixer'] = {'sdk_mixer_begin': 'kit_absent'}
+    if 'block_trims' in services:
+        # The trimmed track mixes ask whether a key of the track sends its own amount (track_hooks.s): none without the mixer.
+        fallbacks.setdefault('mixer', {})['sdk_mixer_kept'] = 'kit_absent'
     # Also where the site declares them (site_features): its shared drum units then call them in every build.
     if 'kit_controls' in services or 'kit_controls' in site_features():
         fallbacks['kit_controls'] = dict.fromkeys(KIT_CONTROLS_CALLS, 'kit_absent')
@@ -330,7 +333,8 @@ def service_fallbacks(services, shared=False):
 
 # What Mixer.cpp calls at each of the mixer's sites: the per-key sends' entry points and
 # Sample Studio's player's.
-MIXER_SENDS = ('sdk_drum_send_begin', 'sdk_drum_send_voice', 'sdk_drum_send_gain', 'sdk_drum_send_own_mix')
+MIXER_SENDS = ('sdk_drum_send_begin', 'sdk_drum_send_voice', 'sdk_drum_send_gain', 'sdk_drum_send_own_mix',
+               'sdk_drum_send_kept')
 MIXER_STUDIO = ('sdk_studio_mixer_begin', 'sdk_studio_voice', 'sdk_studio_gain', 'sdk_studio_level')
 # What the master bus's shared handler calls (MasterBus.cpp): the master processor's entries
 # and Sample Studio's player's.
