@@ -121,7 +121,8 @@ enum class CheckpointCommand {
     restore, ///< Apply the previously captured scene.
     undo,    ///< Revert the previous checkpoint operation.
 };
-/// Outcome of an attempted scene snapshot operation.
+/// Outcome of an attempted scene snapshot operation. A mod reads a value it doesn't know as
+///     `unavailable`.
 enum class CheckpointResult {
     success,     ///< Requested operation completed.
     empty,       ///< No stored snapshot to recall.
