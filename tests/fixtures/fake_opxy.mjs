@@ -11,7 +11,7 @@ const FIRMWARE = Client.LIBRARY_ROOT, OPEN_XY = '/yaffs2/open-xy';
 const fail = code => { throw new Client.XyfError(code, code); };
 
 export class Opxy {
-  files = new Map(); startup = ''; packs = ''; space = 1e9; writes = []; cut = 0; refuse = {}; opened = 0;
+  files = new Map(); startup = ''; packs = ''; space = 1e9; proto = '1.58'; writes = []; cut = 0; refuse = {}; opened = 0;
   constructor() {
     this.firmware(Client.STOCK_ID, {name: 'OP-XY', version: '1.2.1', kind: 'official'});
     this.startup = Client.STOCK_ID; this.content(Client.STOCK_ID);
@@ -31,7 +31,7 @@ export class Opxy {
   get library() { return this.under(FIRMWARE).filter(({kind}) => kind === 'folder').map(({name}) => name); }
   // Each mod in settings.json: on or off.
   get mods() { return Object.fromEntries(Object.entries(this.read('settings.json')?.modules ?? {}).map(([id, {enabled}]) => [id, enabled])); }
-  copy() { return Object.assign(new Opxy(), {files: new Map(this.files), startup: this.startup, packs: this.packs, space: this.space}); }
+  copy() { return Object.assign(new Opxy(), {files: new Map(this.files), startup: this.startup, packs: this.packs, space: this.space, proto: this.proto}); }
   under(folder) {
     const found = new Map();
     for (const [path, data] of this.files) if (path.startsWith(folder + '/')) {
@@ -69,7 +69,7 @@ export class Opxy {
       'storage.space': () => ({free_high: 0, free_low: opxy.space}),
     };
     const c = {
-      connected: true, info: {proto: '1.58', outdated: false, hello: {proto: '1.58', answers: () => true}, limits: {read: 512}},
+      connected: true, info: {proto: opxy.proto, outdated: false, hello: {proto: opxy.proto, answers: () => true}, limits: {read: 512}},
       onAsk() {}, async pause() {}, async close() { c.connected = false; }, link: {waitClosed: async () => true},
       async call(name, fields) { if (!c.connected) fail('disconnected'); return (calls[name] ?? fail('refused'))(fields); },
       async listDir(path) { const found = opxy.under(path); return found.length || path === '/yaffs2' ? found : fail('not_found'); },

@@ -60,7 +60,10 @@ differs.
   machine whose file on the OP–XY is neither this site's nor one this browser sent, which Install writes over.
 - Before it installs, the page says which version replaces which, what is updated, added and turned off, and which mods
   from elsewhere won't load on that version: those made for a newer [interface](loadable-standard.md#package-manifest-and-interface).
-- Going back to an older version, settings that it can't read are kept in `settings.newer.json`. What is on stays on.
+  It also names what the update undoes: a delete mark on the Open-XY it updates, which may be XY Forever's previous OS
+  or another one without the loader that Open-XY has run from, and mods kept off after crashes, which load again.
+- Going back to an older version, settings that it can't read are kept in `settings.newer.json`. What is on stays on;
+  the options start over, and installing the newer version again doesn't bring them back.
 - Machines and extensions of this site that are no longer ticked are turned off; their files stay. One whose file is
   there already is turned on without sending it again. Other mods, options and numbers aren't touched.
 - One that is on the OP–XY gets this site's file when that is another one, also while it is off, and stays off.
