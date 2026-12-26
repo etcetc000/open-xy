@@ -205,9 +205,10 @@ test('whatever numbers an OP–XY holds, there is something to build', () => {
 
 test('mods this site doesn’t have are named, not chosen', () => {
   const mods = {files: [mod('karplus'), mod('mine', {name: 'My synth'}), mod('cape', {kind: 'extension'})], settings: settings('ok', 'karplus', 'mine', 'cape')};
-  const {on, found, notes} = deviceChoices(KIT, {openXy: {}, mods, problems: new Map(), numbers: {numbers: {}, how: 'read'}});
+  const {on, found, others, notes} = deviceChoices(KIT, {openXy: {}, mods, problems: new Map(), numbers: {numbers: {}, how: 'read'}});
   assert.deepEqual(on, ['karplus', 'cape']); assert.deepEqual(notes, []);
-  assert.deepEqual(found, ['Open-XY · 2 machines, 1 extension', 'Not offered here: My synth']);
+  // Nor counted: the count is of what the page offers, and can be compared with its own.
+  assert.deepEqual([found, others], [['Open-XY · 1 machine, 1 extension'], ['Not offered here: My synth']]);
   const newer = deviceChoices(KIT, {openXy: null, mods: {files: [mod('karplus'), mod('moth')], settings: settings('newer', 'moth')},
     problems: new Map(), numbers: {numbers: {}, how: 'missing'}});
   assert.deepEqual([newer.on, newer.notes], [['moth'], []]);  // a newer Open-XY's settings say what is on just as well
@@ -463,6 +464,13 @@ test('OS 1.2.1 from its .tfw: unpacked on the way to a start, then the page goes
   assert.equal(f.state(), 'connected');
 });
 
+test('only what the OP–XY has ready is ticked', async t => {
+  const f = screen(t, {granted: true, mods: {files: [mod('karplus'), mod('mine')], settings: settings('ok', 'karplus', 'mine')}});
+  f.connect.start(); await f.settle();
+  assert.deepEqual(f.$('connect-found').children.map(li => [li.textContent, li.className]),
+    [['1 machine', ''], ['OS 1.2.1', ''], ['Not offered here: mine', 'unticked']]);
+});
+
 test('XY Forever’s way back to open-xy.com/#connect opens Connect in the installer', () => {
   const line = readFileSync(new URL('../builder/landing.mjs', import.meta.url), 'utf8').split('\n').find(text => text.includes('location.replace('));
   for (const [hash, to] of [['#connect', './install.html#connect'], ['#preview/moth', './install.html#preview/moth'], ['', null], ['#connected', null]]) {
@@ -482,6 +490,37 @@ test('an Open-XY this browser didn’t install is written over only when the per
   // Installed from here, it is updated without asking.
   files['/yaffs2/xy-forever/firmware/user-open-xy/manifest.json'] = json({sha256: Client.hex(await Client.sha256(Uint8Array.of(1)))});
   f.connect.start(4); await f.click('Install'); await f.until('installed');
+});
+
+test('Replace it is asked once: Finish installing goes on with that answer, for that Open-XY only', async t => {
+  const theirs = () => { const opxy = new Opxy(); opxy.firmware('user-open-xy', {name: 'Mine', version: '0.9', kind: 'open-xy', loader: 'yes'}, Uint8Array.of(9)); return opxy; };
+  const site = siteOf('1.0', {moth: xymod('moth')}), page = (opxy, kept = {}) => screen(t, {granted: true, selection: ['moth'], opxy, site, kept});
+  const answered = async opxy => {
+    const f = page(opxy); f.connect.start(); await f.settle(); f.connect.start(4); await f.click('Install'); await f.until('replace');
+    return f;
+  };
+  const whole = theirs(), all = await answered(whole); await all.click('Replace it'); await all.until('installed'); all.connect.stop();
+  for (let cut = 1; cut <= whole.writes.length; cut++) for (const other of [false, true]) {
+    const opxy = theirs(), f = await answered(opxy); opxy.cut = cut;
+    await f.click('Replace it'); await f.until('lost'); f.connect.stop();
+    // Meanwhile another build took its place.
+    if (other) opxy.firmware('user-open-xy', {name: 'Mine', version: '0.9', kind: 'open-xy', loader: 'yes'}, Uint8Array.of(8));
+    const again = page(opxy, Object.fromEntries(f.stored)); again.connect.start(); await again.settle(); assert.equal(again.state(), 'unfinished');
+    await again.click('Finish installing'); await again.until(other ? 'replace' : 'installed'); again.connect.stop();
+  }
+});
+
+test('the end says what starts, and the way back to OP-XY 1.2.1 unless that starts already', async t => {
+  for (const [startup, line, back] of [['opxy-121', 'OP-XY 1.2.1 starts when you switch your OP–XY on', false], ['mine', 'Mine starts when you switch your OP–XY on', true],
+    ['user-open-xy', 'Starts when you switch your OP–XY on', true]]) {
+    const opxy = new Opxy(); opxy.firmware('mine', {name: 'Mine', version: '2', kind: 'custom'});
+    opxy.firmware('user-open-xy', {name: 'Open-XY', version: '1.0', kind: 'open-xy', loader: 'yes'}); opxy.startup = startup;
+    const f = screen(t, {granted: true, selection: ['moth'], opxy, site: siteOf('1.0', {moth: xymod('moth')}), kept: {'open-xy-installed': JSON.stringify([opxy.record('user-open-xy').sha256])}});
+    f.connect.start(); await f.settle(); f.connect.start(4); await f.click('Install'); await f.until('installed');
+    assert.deepEqual(lines(f, 'connect-found'), ['Open-XY 1.0', '1 machine', line]);
+    const detail = () => f.$('connect-detail').textContent; assert.match(detail(), /^To change it later/); assert.equal(/official OS/.test(detail()), back);
+    f.connect.stop();
+  }
 });
 
 test('one this browser installed is recognised by its image', async t => {
@@ -534,12 +573,12 @@ test('a file of the same ID that isn’t this site’s is named before Install w
   const kit = {...KIT, packages: {packages: [{...pkg('moth'), crc32: '0000000a'}, {...pkg('karplus'), crc32: '0000000b'}]}};
   const mods = {files: [mod('moth', {crc32: '000000ff'}), mod('karplus', {crc32: '0000000b'})], settings: settings('ok', 'moth', 'karplus')};
   const plan = known => installPlan(Client, kit, {library: [], openXy: {version: '1.0'}, others: [], mods, known}, ['moth', 'karplus'], '1.0');
-  assert.deepEqual(plan().notes, ['Writes over the file on your OP–XY of moth']);
+  assert.deepEqual(plan().notes, ['Replaces files already on your OP–XY: moth']);
   // One this browser sent is no one else's: it is only updated.
   assert.deepEqual(plan(['000000ff']).notes, ['Updates moth']);
   // Off or not, and without an Open-XY there.
   const off = {files: mods.files, settings: settings('ok')};
-  assert.deepEqual(installPlan(Client, kit, {library: [], openXy: null, others: [], mods: off}, [], '1.0').notes, ['Writes over the file on your OP–XY of moth']);
+  assert.deepEqual(installPlan(Client, kit, {library: [], openXy: null, others: [], mods: off}, [], '1.0').notes, ['Replaces files already on your OP–XY: moth']);
 });
 
 // An OP–XY that ran Open-XY 0.0.8 before XY Forever: what its library and top folder hold (XY Forever 0.7.1: the install
@@ -575,7 +614,45 @@ test('numbers are kept machine by machine: one that can’t be is named, the res
     machines: {karplus: {engine: 50, page: 70}, moth: {engine: 51, page: 71}, clash: {engine: 50, page: 72}}}});
   assert.deepEqual(numbers, {karplus: {engine: 50, page: 70}, moth: {engine: 51, page: 71}});
   assert.deepEqual(older.layout.lost, ['clash']);
-  assert.match(notes.join(), /numbers for clash can’t be kept/);
+  assert.deepEqual(notes, ['In projects made with your old Open-XY, clash may open as another machine.']);
+});
+
+// A project names a machine by its engine, effect or player number, not by its page.
+test('an older one’s number is lost only to another machine that has it; one whose page is taken gets a free page', async () => {
+  const {numbers, notes, device} = await upgraded({state: {theirs: {engine: 50, page: 90}, others: {engine: 91, page: 71}}});
+  assert.deepEqual(Object.keys(numbers).sort(), ['moth', 'others', 'theirs']); assert.equal(numbers.moth.engine, 51); assert.notEqual(numbers.moth.page, 71);
+  assert.deepEqual(notes, ['In projects made with your old Open-XY, karplus may open as another machine.']);
+  // Kept on request, with every number held that can be: it has been said.
+  assert.deepEqual(deviceChoices(KIT, {...device, kept: true, numbers: {numbers}}).notes, []);
+});
+
+test('what an older one’s numbers are lost to is said until an install has taken over the rest', async t => {
+  const opxy = withOlder(); opxy.put('state.json', {schema: 'open-xy.state', schema_version: 1, numbers: {theirs: {engine: 42, page: 90}, others: {engine: 91, page: 61}}});
+  const f = await ready(t, opxy); f.connect.start(1);
+  assert.deepEqual(lines(f, 'connect-notes'), ['In projects made with your old Open-XY, gone may open as another machine.']);
+  f.connect.start(4); await installed(f); f.connect.stop();
+  const {gone, moth, mine, theirs} = opxy.read('state.json').numbers; assert.deepEqual([gone, moth.engine, mine, theirs.engine], [undefined, 41, {engine: 43, page: 63}, 42]);
+  // Its layout.json stays for the one that isn't held, and is no news.
+  opxy.files.delete(Client.LIBRARY_ROOT + '/previous/os.ldr'); opxy.files.delete(Client.LIBRARY_ROOT + '/previous/manifest.json'); opxy.files.delete(Client.LIBRARY_ROOT + '/previous/files.sha256'); opxy.packs = '';
+  assert.equal(left(opxy).length, 2);
+  const again = screen(t, {granted: true, opxy, site: SITE}); again.connect.start(); await again.settle();
+  assert.deepEqual([again.state(), lines(again, 'connect-notes')], ['connected', []]);
+});
+
+test('the numbers of a layout.json with no firmware are named, and written with the next install', async t => {
+  const opxy = withOlder(); for (const file of ['os.ldr', 'manifest.json', 'files.sha256']) opxy.files.delete(`${Client.LIBRARY_ROOT}/previous/${file}`);
+  opxy.put('state.json', {schema: 'open-xy.state', schema_version: 1, numbers: {karplus: {engine: 40, page: 60}, theirs: {engine: 42, page: 90}}});
+  const f = screen(t, {granted: true, opxy, site: SITE, selection: ['moth'], remembered: true}); f.connect.start(); await f.settle();
+  assert.deepEqual(lines(f, 'connect-notes'), ['The machine numbers of moth, mine come from a layout.json that an earlier Open-XY left on your OP–XY.',
+    'In projects made with an earlier Open-XY, gone may open as another machine.']);
+  f.connect.start(4); await installed(f); assert.deepEqual(Object.keys(opxy.read('state.json').numbers).sort(), ['karplus', 'mine', 'moth', 'theirs']);
+});
+
+test('with another firmware set to start, the old one goes when the OP–XY is next switched on', async t => {
+  const opxy = withOlder({more: [['user-open-xy', {name: 'Open-XY 2', version: '1.0', loader: 'yes'}]]});
+  const f = await ready(t, opxy, {kept: {'open-xy-installed': JSON.stringify([opxy.record('user-open-xy').sha256])}}); await installed(f);
+  assert.equal(opxy.startup, Client.STOCK_ID);
+  assert.deepEqual(lines(f, 'connect-notes'), ['Your old Open-XY is removed the next time you switch your OP–XY on.']);
 });
 
 test('a layout.json of another build is used last and said; with none the page says the numbers are unknown', async () => {
@@ -592,7 +669,7 @@ test('a layout.json of another build is used last and said; with none the page s
 test('numbers on the OP–XY win over the old Open-XY’s, and where they differ the page says so', async () => {
   const {numbers, notes} = await upgraded({state: {karplus: {engine: 52, page: 73}}});
   assert.deepEqual(numbers, {karplus: {engine: 52, page: 73}, moth: {engine: 51, page: 71}});
-  assert.match(notes.join(), /other numbers for karplus than your old Open-XY used/);
+  assert.deepEqual(notes, ['In projects made with your old Open-XY, karplus may open as another machine.']);
 });
 
 test('an XY Forever without delete marks for any firmware (before protocol 1.49) is told to update', async t => {

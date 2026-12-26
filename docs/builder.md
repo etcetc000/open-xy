@@ -13,7 +13,7 @@ leaves the browser.
 ## Just browsing
 
 To look through the machines without an OS file, choose **Just browsing**, either
-on the risk notice or at the top of the builder. It opens the machine collection
+on the risk notice or at the top of the builder (not while an OP-XY is connected). It opens the machine collection
 in audition preview at `#preview/machines`: you can search, filter and play the
 machines, but not build or install. **Go to OS setup** or the **OS** button
 returns to the normal builder. Until an OS is loaded, **Machines** and
@@ -69,14 +69,15 @@ differs.
   cut install left something to clear.
 - After a pulled cable it goes on by itself when the same OP–XY is back within two minutes; later, or with what looks
   like another OP–XY, the page asks. After a reload it offers **Finish installing**. Until then this browser remembers
-  which firmware is to start, for that OP–XY and Open-XY, for a day at most; another OP–XY leaves it as it is. Web
-  Serial shows no serial number, so the page tells OP–XYs apart only by the other firmwares in their libraries.
+  which firmware is to start and that **Replace it** was answered, for that OP–XY and Open-XY, for a day at most; another
+  OP–XY leaves it as it is. Web Serial shows no serial number, so the page tells OP–XYs apart only by the other firmwares
+  in their libraries.
 - While it writes, or sends a `.tfw`, the page stays at `#connect`: Back is undone, since leaving would close the port.
 - Nothing is written when there is no room, the library is full, or the build is one XY Forever would refuse. Nor when
   XY Forever's own add would refuse it: a firmware switch it left unfinished (press m4 in its menu, then come back),
   or an Open-XY to replace whose content is in place with no OP-XY 1.2.1 in the library to switch to meanwhile.
-- The end says how to go back to the official OS: switch on while holding ▶, turn knob 2 on the firmware row to
-  OP-XY 1.2.1 and press m4 (XY Forever's menu).
+- The end says what starts when the OP–XY is switched on and, unless that is OP-XY 1.2.1 already, how to go back to it:
+  switch on while holding ▶, turn knob 2 on the firmware row to OP-XY 1.2.1 and press m4 (XY Forever's menu).
 
 ### An older Open-XY
 
@@ -95,15 +96,18 @@ is ticked to begin with when the older one may be someone's own build:
   added through XY Forever's Firmware page has neither file: its numbers are only in the firmware, and the page says
   so.
 
-Its numbers are used after those in `state.json` and before this browser's, machine by machine: one that no build here
-could keep is left out and named. Where `state.json` holds another number for one of its machines, that one wins and the
-page says so. A `layout.json` that belongs to no firmware there is used last, after this browser's, and said. Its
+Its numbers are used after those in `state.json` and before this browser's, machine by machine. Projects name a machine by
+its engine, effect or player number, so one whose page another machine has keeps that number and gets a free page. One
+whose number another machine has, or for which `state.json` holds another number, is named: projects made with the old one
+may open it as another machine. A `layout.json` that belongs to no firmware there is used last, after this browser's, and
+said. Install writes all these numbers to `state.json`, chosen or not, and then neither is said again. Its
 machines and extensions are chosen when the OP–XY has none on and nothing was chosen in this browser.
 
-Install marks it for deletion, as XY Forever's Firmware page does. The next start takes its files out of `content/`, then
-deletes it, and goes on after a power cut. Before that, Install writes all its numbers to `state.json`, saves the project
-open in it as "From Open-XY 0.0.8" (XY Forever would delete it too; the page says so before and after), and at the end deletes `layout.json` and
-`build.json`. Whatever a pulled cable leaves undone, the next Install does. One whose open project can't be copied (too
+Install marks it for deletion, as XY Forever's Firmware page does. The next start of the startup firmware takes its files out of `content/`, then
+deletes it, and goes on after a power cut. With another firmware set to start, the page's **Start Open-XY** boots Open-XY
+once and leaves it there; it goes when the OP–XY is next switched on, and the page says so. Before that, Install saves the
+project open in it as "From Open-XY 0.0.8" (XY Forever would delete it too; the page says so before and after), and at the
+end deletes `layout.json`, once every number in it is held, and `build.json`. Whatever a pulled cable leaves undone, the next Install does. One whose open project can't be copied (too
 large for the room left, say) isn't marked: the page says why and keeps it from then on, until its box is unticked.
 Marking needs XY Forever's protocol 1.49 or later; an older one is told to update.
 

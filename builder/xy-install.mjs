@@ -1,7 +1,7 @@
 // What the Connect mode writes to an OP–XY in XY Forever's menu (connect.mjs has its screens): the build as its own
 // Open-XY in the library, its machines and extensions, and what starts. `client` is xy-forever.mjs, `connection` an open
 // one, `device` what connect.mjs readDevice read just before.
-import {LAYOUT_FORMAT, packagedNumbers, readLayout, usableNumbers} from './core.mjs';
+import {LAYOUT_FORMAT, ownPages, packagedNumbers, preferred, readLayout, usableNumbers} from './core.mjs';
 
 // What every published Open-XY without the loader left in the top folder: its build's machine numbers and file hashes.
 const LAYOUT = '/yaffs2/layout.json', BUILD = '/yaffs2/build.json', BUILD_FORMAT = 'opxy-kit-build/1';
@@ -9,7 +9,8 @@ const PROJECTS = '/fat32/projects/user';
 const utf8 = new TextEncoder();
 // While an install is under way: which firmware is to start afterwards (null: Open-XY). A cable pulled while the firmware
 // is replaced leaves OP-XY 1.2.1 as that, so the choice is kept in this browser until the install is finished, for that
-// OP–XY and the Open-XY it writes over, and for a day at most.
+// OP–XY and the Open-XY it writes over, and for a day at most. With it the images (SHA-256) that Open-XY can have meanwhile:
+// the one written over, for which the person has given their word where that was needed, and the new one.
 const UNFINISHED_KEY = 'open-xy-unfinished-install', UNFINISHED_MS = 24 * 3600_000;
 // The Open-XY firmwares this browser installed, by their image's SHA-256: Install writes over these without asking. And
 // the mod files it sent, by the CRC-32 in their header, which a plan doesn't name as someone else's.
@@ -19,19 +20,26 @@ const INSTALLED_KEY = 'open-xy-installed', INSTALLED_LIMIT = 20, FILES_KEY = 'op
 // shows no serial number, so two with the same firmwares are alike.
 export const deviceKey = ({library}) => library.filter(entry => entry.kind !== 'open-xy').map(entry => entry.id).sort().join();
 
-// The unfinished install's choice for `device`: none when it was for another OP–XY or Open-XY, which keeps it for when
+// The unfinished install of `device`: null when it was for another OP–XY or Open-XY, which keeps it for when
 // that one is back. Only its age and a finished install drop it.
-export function unfinished(storage, device, now = Date.now()) {
+function begun(storage, device, now = Date.now()) {
   let kept;
   try { kept = JSON.parse(storage.getItem(UNFINISHED_KEY)); } catch { return null; }
   if (!kept || !(kept.startup === null || typeof kept.startup === 'string')) return null;
   if (!(now - kept.at >= 0 && now - kept.at < UNFINISHED_MS)) { forget(storage); return null; }
   const entry = device.openXy?.id ?? null;
   // Either is null where a first install was cut, or one that had taken the old Open-XY out and not yet put the new one in.
-  return kept.device === deviceKey(device) && (kept.entry === entry || kept.entry === null || entry === null) ? {startup: kept.startup} : null;
+  return kept.device === deviceKey(device) && (kept.entry === entry || kept.entry === null || entry === null) ? kept : null;
 }
-const remember = (storage, startup, device) => {
-  try { storage.setItem(UNFINISHED_KEY, JSON.stringify({startup, device: deviceKey(device), entry: device.openXy?.id ?? null, at: Date.now()})); } catch {}
+// Its choice of what starts.
+export function unfinished(storage, device, now) {
+  const kept = begun(storage, device, now);
+  return kept && {startup: kept.startup};
+}
+const begunImages = (storage, device) => { const images = begun(storage, device)?.images; return Array.isArray(images) ? images : []; };
+const remember = (storage, startup, device, images) => {
+  const known = [...begunImages(storage, device), ...images].filter(Boolean);
+  try { storage.setItem(UNFINISHED_KEY, JSON.stringify({startup, device: deviceKey(device), entry: device.openXy?.id ?? null, images: [...new Set(known)], at: Date.now()})); } catch {}
 };
 const forget = storage => { try { storage.removeItem(UNFINISHED_KEY); } catch {} };
 function installed(storage) {
@@ -62,14 +70,19 @@ export function startupAfter({library, startup, openXy}, kept, gone = []) {
   return library.some(entry => entry.id === id) && id !== openXy?.id && !gone.includes(id) ? id : null;
 }
 
+// The image of a library entry, by its record's SHA-256; null: unknown.
+async function imageOf(client, connection, id) {
+  try { return JSON.parse(new TextDecoder().decode(await connection.readFile(`${client.LIBRARY_ROOT}/${id}/manifest.json`))).sha256 ?? null; }
+  catch (error) { if (client.isXyfError(error) && !client.isXyfError(error, 'not_found')) throw error; return null; }
+}
+
 // Whether writing over the Open-XY that loads from files needs the person's word: it holds other files than `bundle`,
-// and its image isn't one this browser installed. It may be a build of someone's own.
-export async function unknownOpenXy(client, connection, {openXy}, bundle, storage) {
+// and its image isn't one this browser installed, or began to. It may be a build of someone's own.
+export async function unknownOpenXy(client, connection, device, bundle, storage) {
+  const {openXy} = device;
   if (!openXy || await sameFirmware(client, connection, openXy.id, bundle)) return false;
-  let image = null;
-  try { image = JSON.parse(new TextDecoder().decode(await connection.readFile(`${client.LIBRARY_ROOT}/${openXy.id}/manifest.json`))).sha256 ?? null; }
-  catch (error) { if (client.isXyfError(error) && !client.isXyfError(error, 'not_found')) throw error; }
-  return !image || !installed(storage).includes(image);
+  const image = await imageOf(client, connection, openXy.id);
+  return !image || ![...installed(storage), ...begunImages(storage, device)].includes(image);
 }
 
 // What XY Forever's own add refuses only once the page may have written (its activeSwitchPlan and checkOfficialContent,
@@ -132,13 +145,27 @@ async function readJson(client, connection, path) {
   try { return JSON.parse(new TextDecoder().decode(data)); } catch { return null; }
 }
 
+// An older Open-XY's `numbers`, to go beside those in `held`. A project names a machine by its engine, effect or player
+// number alone, so one whose page another machine has here keeps that number and gets a free page.
+export function repaged(kit, held, numbers) {
+  const pages = ownPages(kit), {effect_page: effect, sample_pages: samples} = kit.profile.identities;
+  const theirs = new Set([...Object.values(held), ...Object.values(kit.fixed)].map(({page}) => page));
+  const taken = new Set([...theirs, ...Object.values(numbers ?? {}).map(({page}) => page)]);
+  return Object.fromEntries(Object.entries(numbers ?? {}).map(([id, own]) => {
+    if (!theirs.has(own.page) || [effect, ...samples].includes(own.page) || Object.hasOwn(held, id) || Object.hasOwn(kit.fixed, id)) return [id, own];
+    const page = preferred(pages, id).find(free => !taken.has(free));
+    taken.add(page);
+    return [id, page === undefined ? own : {...own, page}];
+  }));
+}
+
 // A layout.json's numbers that a build here can go on from, machine by machine: one of a malformed name or kind, or that
 // no build could keep, is left out; those with fixed numbers have those anyway. Null: not a layout for this OS.
 function keptNumbers(kit, layout) {
   if (layout?.format !== LAYOUT_FORMAT || !layout.machines || typeof layout.machines !== 'object' || Array.isArray(layout.machines)) return null;
   const read = machines => { try { readLayout(kit, {...layout, selected: undefined, machines}); return true; } catch { return false; } };
   if (!read({})) return null;
-  return usableNumbers(kit, Object.fromEntries(Object.entries(layout.machines).filter(([name, identity]) => read({[name]: identity}))));
+  return usableNumbers(kit, repaged(kit, {}, Object.fromEntries(Object.entries(layout.machines).filter(([name, identity]) => read({[name]: identity})))));
 }
 
 // The layout beside `build`, when both are of the firmware whose os.ldr has this SHA-256 and fit together; else null: they
@@ -175,8 +202,10 @@ export async function readOlder(client, connection, kit, entries, maybe = []) {
 }
 
 // XY Forever deletes a firmware's workspace, the project open in it, with the firmware. Unless nothing would be lost, that
-// project is first saved among the others, and so is the one parked in its workspace; their names.
-async function saveOpenProject(client, connection, {id, label}) {
+// project is first saved among the others, and so is the one parked in its workspace; their names. They say the version
+// ("Open-XY 0.0.8"), without the number XY Forever adds to a name that is taken ("Open-XY 2").
+async function saveOpenProject(client, connection, {id, name: called, label, ...entry}) {
+  label = /^(Old )?Open-XY( \d+)?$/.test(called) ? client.firmwareName({...entry, id, name: 'Open-XY'}) : label;
   const record = await readJson(client, connection, '/yaffs2/xy-forever/workspace-state.json') ?? {};
   const open = {active: record.entry, parking: record.from, restoring: record.to}[record.state] === id;
   const list = async folder => {
@@ -295,8 +324,8 @@ export async function writeBuild(client, connection, device, bundle, {packaged, 
   refuse(client, device);
   const {openXy, library} = device, turnOn = [...bundle.mods.keys()];
   const gone = [...remove.map(entry => entry.id), ...device.marked ?? []], startup = startupAfter(device, unfinished(storage, device), gone);
-  // Also the numbers of an older one's machines that aren't chosen now, so no other machine gets one that a project may name.
-  const old = packagedNumbers(numbers, remove.flatMap(({layout}) => Object.keys(layout?.machines ?? {})), rules);
+  // Also the numbers of the older ones' machines that aren't chosen now, so no other machine gets one that a project may name.
+  const old = packagedNumbers(numbers, [...(device.others ?? []).map(({layout}) => layout?.machines), device.loose].flatMap(machines => Object.keys(machines ?? {})), rules);
   bundle = {...bundle, numbers: new Map([...Object.entries(old).map(([id, {page, ...own}]) =>
     [id, {pool: Object.keys(own)[0], number: Object.values(own)[0], page}]), ...bundle.numbers])};
   const firmware = !settled(device, bundle) || !await sameFirmware(client, connection, openXy.id, bundle);
@@ -312,7 +341,8 @@ export async function writeBuild(client, connection, device, bundle, {packaged, 
   const freed = device.mods.files.filter(file => removeMods.includes(file.id)).reduce((sum, file) => sum + file.size, 0);
   await checkSpace(client, connection, device, {...bundle, mods: new Map([...bundle.mods, ...updates])}, firmware, freed);
   await client.checkMods(connection, turnOn);
-  remember(storage, startup, device);
+  const image = client.hex(await client.sha256(bundle.osLdr));
+  remember(storage, startup, device, [openXy && await imageOf(client, connection, openXy.id), image]);
   // Not yet over a newer version's settings: once this one's are in their place.
   const deleted = !removeMods.length || await client.removeMods(connection, removeMods);
 
@@ -352,7 +382,7 @@ export async function writeBuild(client, connection, device, bundle, {packaged, 
   if (result.removed) await attempt(() => clearLayout(client, connection, staying.map(entry => entry.image), rules));
   await untilStored(client, connection);
   forget(storage);
-  keepInstalled(storage, client.hex(await client.sha256(bundle.osLdr)), [...bundle.mods.values(), ...updates.values()].map(crcOf));
+  keepInstalled(storage, image, [...bundle.mods.values(), ...updates.values()].map(crcOf));
   return result;
 }
 
