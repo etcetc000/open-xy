@@ -885,7 +885,8 @@ def main(argv=None):
             tools = resolve_toolchain(args.toolchain, args.compiler)
             refused = None if args.id else {}
             index = native.package_machines(args.out, *tools, fetched,
-                                            catalog_entries={e['id']: e for e in entries},
+                                            catalog_entries={m.id: {**e, 'updated': commit_date(m)}
+                                                             for m in fetched for e in entries if e['id'] == m.id},
                                             overwrite=args.overwrite, refused=refused)
             for name, reason in sorted((refused or {}).items()):
                 print(f'SKIPPED: {name}: {reason}')

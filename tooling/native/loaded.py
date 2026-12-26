@@ -7,6 +7,7 @@ from pathlib import Path
 from .. import (benchmark, contract, extensions, l2_escape, l2_hot, l2_loader, machine_modules, rom_float, runtime,
                 screen, stock_content, track_stage)
 from ..adapters import aux_preset_files, preset_files, track_control
+from ..catalog import official
 from ..formats import elf32, require
 from ..loadable import container, eligible, packing, part_link, verifier, xymod
 from ..machines import sample_path
@@ -303,6 +304,10 @@ def package_record(m, data, verified, entry):
     source = ('repository', 'tag', 'commit', 'path', 'maintainer')
     if entry and all(key in entry for key in source):
         record['source'] = {key: entry[key] for key in source}
+        # What the builder shows and sorts by, as for a linked machine (browser_kit.machine_entry): Open-XY's own are
+        # Core and selected at first.
+        record['origin'] = 'official' if official(entry) else 'catalog'
+        record.update({key: entry[key] for key in ('updated', 'cpu', 'keywords') if key in entry})
     return record
 
 
