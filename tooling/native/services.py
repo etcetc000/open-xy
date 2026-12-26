@@ -10,6 +10,7 @@ from ..adapters import (
 from ..definitions import device_identity as declares_device_identity, synth_shift
 from ..firmware import active_services
 from ..formats import require
+from ..l1_decode import ON_CHIP, SDRAM
 from ..machines import site_features
 from ..startup import LOCK_CALLS, PLAYER_CALLS
 from .settings import collection_inputs, extensions_of, linked_extensions
@@ -155,7 +156,8 @@ def stock_imports(name, step, symbols, extensions=()):
             ('extension:' + e.id, f'sdk/extension_{e.id}.o'), ('extension', f'{e.id}/extension.o')) for e in extensions)
         require(platform or adapter or panel, f'{name}: stock symbols are private to platform code and generated adapters')
         for symbol in sorted(imports):
-            require(0x84000000 <= int(symbol[6:], 16) < 0x90000000, f'{name}: {symbol} outside stock SDRAM')
+            require(any(low <= int(symbol[6:], 16) < high for low, high in (SDRAM, *ON_CHIP)),
+                    f"{name}: {symbol} outside stock's memory")
     return imports
 
 

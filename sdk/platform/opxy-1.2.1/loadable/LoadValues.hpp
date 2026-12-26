@@ -8,7 +8,7 @@
 #define OPXY_LOAD_SLOTS 2
 /// The folder of the contract's files.
 #define OPXY_LOAD_FOLDER "/loader"
-/// The stock OS version a file must be made for.
+/// This base's stock OS version.
 #define OPXY_LOAD_OS "1.2.1"
 /// The name of the interface a file's parts import.
 #define OPXY_LOAD_IMPORT "import"
@@ -46,12 +46,14 @@
 #define OPXY_LOAD_ASSET ""
 /// That artwork's bytes, separated by commas.
 #define OPXY_LOAD_GENERIC_PAGE 0
-/// What a page says for each reason a mod isn't running, 32 strings by reason.
+/// What a page says for each reason a mod isn't running, 64 strings by reason.
 #define OPXY_LOAD_MESSAGES ""
-/// The status files' name for each of those reasons, 32 strings.
+/// The status files' name for each of those reasons, 64 strings.
 #define OPXY_LOAD_WHY ""
-/// The status files' name for each reason a page is the generic one, 32 strings.
+/// The status files' name for each reason a page is the generic one, 64 strings.
 #define OPXY_LOAD_DISPLAY_REASONS ""
+/// Each service's export, {ordinal, "name"} (LoadPart.hpp ServiceExport).
+#define OPXY_LOAD_SERVICE_EXPORTS {0, ""}
 /// How long nothing may use a machine before it leaves memory, in sdk_voice_ticks.
 #define OPXY_LOAD_REST 0
 /// Development: whether the GUI processor places every enabled mod's audio part too.

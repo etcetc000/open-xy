@@ -335,7 +335,7 @@ is set to grayscale, always with the design's artwork (never the original, even
 an already-grayscale one), and links the machine's own units otherwise. The
 design's bindings keep their IDs, types and mutable-outline form; as its display
 code is its own, their origins, ancestor transforms and fill behaviour may
-change. The memory bar and the build's size follow the chosen look. `sdk.py
+change. The build's size follows the chosen look. `sdk.py
 build` and the browser preview build the original design.
 
 ## Extended drawing

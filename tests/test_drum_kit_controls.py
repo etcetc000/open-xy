@@ -888,8 +888,8 @@ class Adapter(unittest.TestCase):
             folder = Path(directory)
             source = generate_voice(folder, machine)
             generated = source.read_text(encoding='utf-8')
-            generated = (generated.replace('reinterpret_cast<const opxy::u32*>(opxy::platform::kPitchIncrements)', 'fixture_pitch')
-                         .replace('reinterpret_cast<const opxy::i32*>(0x11903400)', 'fixture_amplitude')
+            generated = (generated.replace('reinterpret_cast<const opxy::u32*>(opxy::platform::kPitchIncrements.pointer())', 'fixture_pitch')
+                         .replace('reinterpret_cast<const opxy::i32*>(kStockAmplitude.pointer())', 'fixture_amplitude')
                          .replace('kTransport ? opxy::platform::audio_transport() : opxy::Transport()',
                                   'kTransport ? fixture_transport() : opxy::Transport()'))
             for native, double in FILTER_STOCK.items():

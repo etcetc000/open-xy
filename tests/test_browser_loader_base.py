@@ -97,9 +97,9 @@ if (spec.checkRejections) {
     await expectFail('missing_artifact', () => validateLoadableSelection(kit, plan.linked, [first.id], {}));
     const badHash = {...artifacts, [first.file]: new Uint8Array(first.bytes)};
     await expectFail('bad_sha256', () => validateLoadableSelection(kit, plan.linked, [first.id], badHash));
-    const badIfaceKit = {...kit, packages: {...kit.packages, packages: [{...first, interface: '0.1', imports: {'open-xy': '0.1'}}]}};
+    const badIfaceKit = {...kit, packages: {...kit.packages, packages: [{...first, interface: '999.0', imports: {'open-xy': '999.0'}}]}};
     await expectFail('bad_interface', () => validateLoadableSelection(badIfaceKit, plan.linked, [first.id], artifacts));
-    const unmetNeedKit = {...kit, packages: {...kit.packages, packages: [{...first, needs: ['service.control']}]}};
+    const unmetNeedKit = {...kit, packages: {...kit.packages, packages: [{...first, needs: ['content.someday']}]}};
     await expectFail('unmet_need', () => validateLoadableSelection(unmetNeedKit, plan.linked, [first.id], artifacts));
   }
   result.rejected = rejected;
@@ -220,7 +220,8 @@ console.log(JSON.stringify(cases.map(c => [parseState(enc(c)).how, (b => b && Bu
             slots=xymod.SLOTS, rowBytes=loader_source.LOADER_ROW_BYTES, companionBytes=loader_source.COMPANION_ROW_BYTES,
             asset=loader_source.GENERIC_ASSET, capabilities=list(xymod.CAPABILITIES),
             exports=[dict(name=n, symbol=s,
-                          **({'service': xymod.EXPORTS['services'][n]} if n in xymod.EXPORTS['services'] else {}))
+                          **({'service': xymod.EXPORTS['services'][n], 'absent': loader_source.absent_symbol(n)}
+                             if n in xymod.EXPORTS['services'] else {}))
                      for n, s in zip(xymod.EXPORT_NAMES, xymod.EXPORT_SYMBOLS)],
         )
         kit = dict(profile=profile, fixed=FIXED_NUMBERS, reserved=site_reserved(), loader=loader_meta)
@@ -369,16 +370,8 @@ class BrowserLoaderBaseParity(KitExport, unittest.TestCase):
         self.assertEqual(mod_full, (native_full / 'analysis/module.bin').read_bytes())
         self.assertEqual(ldr_full, (native_full / 'candidate/os.ldr').read_bytes())
         self.assertEqual((info_empty['recovered_memory'], info_full['recovered_memory']), ('standard', 'full'))
-        # Loader base automatically offers every service a loadable machine of any kind can need.
-        for cap in ('service.loadable', 'service.audio_tick', 'service.control', 'service.aux', 'service.aux_menu',
-                    'service.extensions', 'service.control_keys',
-                    'service.drums', 'service.drum_locks', 'service.step_pass', 'service.synth_shift',
-                    'service.telemetry', 'service.samples', 'service.octaves', 'service.drum_sends', 'service.mixer',
-                    'service.track_call', 'service.played_pad', 'service.kit_controls', 'service.amp_envelope',
-                    'service.track_envelope', 'service.kit_tone', 'service.players', 'service.track_instrument',
-                    'service.player_lifecycle', 'service.player_project', 'service.rom_float',
-                    'service.control_interaction', 'service.device_identity', 'service.parameter_receive'):
-            self.assertIn(cap, info_empty['loader']['capabilities'])
+        # What a file's `needs` may name; the services behind the exports are not among it.
+        self.assertEqual(info_empty['loader']['capabilities'], list(xymod.CAPABILITIES))
         # Single-file kit without packages keeps connect-src 'none'.
         self.assertIn("connect-src 'none'", (kit_empty / 'opxy-builder.html').read_text(encoding='utf-8'))
 

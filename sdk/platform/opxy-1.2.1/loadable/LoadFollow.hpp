@@ -303,7 +303,7 @@ void guiJob(void*)
     for (u32 k = 0; k < slot_count; ++k) {
         workGui(k);
     }
-    if (answered && startupSettles()) {
+    if (startupSettles()) {
         settleStartup();
         status_due = true;
     }
@@ -317,7 +317,7 @@ void postGui()
     if (job_posted) {
         return;
     }
-    bool work = answered && startupSettles();
+    bool work = startupSettles();
     for (u32 k = 0; k < slot_count; ++k) {
         work = work || (slots[k].leaving ? mayGo(slots[k]) : slots[k].asked);
     }
@@ -328,9 +328,37 @@ void postGui()
     stock<void(void*, u32, void (*)(void*), u32)>(OPXY_STOCK(8d4dd728))(
         nullptr, 0, work ? guiJob : writeJob, 0);
 }
+// BEGIN start placed
+/// Once a frame, before any page draws: a machine whose part is here starts on this role without
+/// waiting for the audio role, so its own page is the first the user sees. Nothing on a page needs
+/// the other role: its values are the project's, and its meters and notes are still until it plays.
+/// It counts as away until the audio role answers that it has it too; one refused there stops here
+/// again (followAudio). Two kinds wait for the answer: an extension, which changes stock's code on
+/// both roles, and a player, as a track that has begun to use one keeps it, refused or not.
+void startPlaced()
+{
+    for (u32 k = 0; k < slot_count; ++k) {
+        Slot& s = slots[k];
+        if (!s.placed || s.active || s.leaving || why(s) || s.pool == contract::Extensions ||
+            s.pool == contract::Players) {
+            continue;
+        }
+        s.away = true; // before it is active: a project or preset on its way waits for both roles
+        opxy::platform::barrier();
+        const char* const shown = activateGui(k);
+        status_due = true;
+        u32 at = put(put(put(put(0, "gui t=", sdk_voice_ticks()), " slot ", k), " "), s.id);
+        at = put(at, shown                ? shown
+                     : displays[k].record ? " active display=part"
+                                          : " active display=generic");
+        emit(s.l2Entry ? put(at, " l2-added=1") : at); // preloading
+    }
+}
+
+// END start placed
 /// The audio role's newest answer, at the start of a GUI frame, before any page draws: a slot it
-/// says is active is activated here too; one it refused is wanted no more, its page says why and
-/// the worker gives back its blocks. One the GUI role didn't want has a reason that stays. A
+/// says is active runs on both from here on; one it refused is wanted no more, its page says why
+/// and the worker gives back its blocks. One the GUI role didn't want has a reason that stays. A
 /// machine it wanted no more has left there. Then a set that changed, or has no answer yet, is
 /// sent.
 void followAudio()
@@ -354,8 +382,10 @@ void followAudio()
             if (starts) {
                 s.away = false;
             }
-            if (starts && s.active) {
-                continue; // it is back
+            if (starts && s.active) { // both have it now
+                emit(put(put(put(put(put(0, "gui t=", sdk_voice_ticks()), " slot ", k), " "), s.id),
+                         " audio reason=0"));
+                continue;
             }
             const bool stops = !starts && s.active;
             if (stops &&
@@ -388,7 +418,7 @@ void followAudio()
                     at = put(at, " l2-added=1"); // preloading
                 }
             } else {
-                at = put(put(put(put(at, " off shows="), s.id), ": "), kMessages[audio & 31]);
+                at = put(put(put(put(at, " off shows="), s.id), ": "), kMessages[audio & 63]);
             }
             emit(at);
         }

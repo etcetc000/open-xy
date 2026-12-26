@@ -7,7 +7,7 @@ from .. import l2_loader
 from ..formats import require
 from .xymod import (
     ABI_MAJOR, ABI_MINOR, ALIGN, DEVICE, FIXUP, HEADER, IMPORT, KINDS, KNOWN, MAGIC, MANIFEST_LIMIT, MANIFEST_SCHEMA,
-    OS, PART, REQUEST, ROLE_AUDIO, ROLE_GUI, SECTION, STANDARD, WHOLE
+    PART, REQUEST, ROLE_AUDIO, ROLE_GUI, SECTION, STANDARD, WHOLE
 )
 
 
@@ -51,9 +51,10 @@ def decode_cont(data):
 def manifest(id, name, kind='synth', version='0.0.0', sdk='', needs=(), own_page=True, memory=None, content=(), source='',
              licence='', description='', **more):
     """A package's manifest (format 4): what a manager shows and the
-    loader checks (id, kind, imports, device, os, needs; name for the record)."""
+    loader checks (id, kind, imports, device, needs; name for the record). `os`, a list, is only
+    for a file that depends on one stock OS: a base with another refuses it. No file built here has one."""
     value = dict(schema=MANIFEST_SCHEMA, schema_version=1, id=id, name=name, version=version, kind=kind, sdk=sdk,
-                 imports={IMPORT: f'{ABI_MAJOR}.{ABI_MINOR}'}, device=DEVICE, os=[OS], needs=list(needs),
+                 imports={IMPORT: f'{ABI_MAJOR}.{ABI_MINOR}'}, device=DEVICE, needs=list(needs),
                  own_page=own_page, memory=memory or {}, content=list(content), source=source, licence=licence,
                  description=description)
     value.update(more)

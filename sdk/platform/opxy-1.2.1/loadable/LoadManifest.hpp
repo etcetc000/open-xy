@@ -79,20 +79,21 @@ static bool displayName(const Json& j, char* nameOut)
 /// @param tokens Scratch for its values: kTokens.
 /// @param lineId The ID it must have, its file's name.
 /// @param headKind The kind the file's head names, or null for one this base doesn't load.
-/// @param osName The OS version it must list.
+/// @param osName This base's OS version, which `os` must list in a file that has one.
 /// @param importName The one interface a file may import.
-/// @param abiMajor The interface's major version here.
-/// @param abiMinor Its minor version, which must match too.
+/// @param abiMajor The interface's major version here, which the file's must equal.
+/// @param abiMinor Its minor version here, the highest the file may ask for.
 /// @param offered The services this base has.
 /// @param offeredCount How many.
 /// @param nameOut Set to the display name (16 bytes).
+/// @param minor Set to the interface's minor version the file was built for.
 /// @param need Set to the need or import it is refused for.
 /// @param room The bytes in `need`.
 /// @return 0, or the reason it is refused.
 static u32 checkManifest(const unsigned char* text, u32 bytes, Token* tokens, const char* lineId,
                          const Kind* headKind, const char* osName, const char* importName,
                          u32 abiMajor, u32 abiMinor, const char* const* offered, u32 offeredCount,
-                         char* nameOut, char* need, u32 room)
+                         char* nameOut, u32& minor, char* need, u32 room)
 {
     Json j{};
     if (!parse(j, text, bytes, tokens)) {
@@ -100,7 +101,7 @@ static u32 checkManifest(const unsigned char* text, u32 bytes, Token* tokens, co
     }
     u32 version;
     u32 major = 0;
-    u32 minor = 0;
+    minor = 0;
     char id[kIdBytes];
     const u32 schema = member(j, 0, "schema");
     const u32 v = member(j, 0, "schema_version");
@@ -120,14 +121,6 @@ static u32 checkManifest(const unsigned char* text, u32 bytes, Token* tokens, co
     }
     if (!device || !equals(j, device, "op-xy")) {
         return 8;
-    }
-    bool forOs = false;
-    for (u32 t = os + 1; os && j.tokens[os].type == Array && t < j.tokens[os].next;
-         t = j.tokens[t].next) {
-        forOs = forOs || equals(j, t, osName);
-    }
-    if (!forOs) {
-        return 9;
     }
     const u32 imports = member(j, 0, "imports");
     if (!imports || j.tokens[imports].type != Object) {
@@ -170,8 +163,18 @@ static u32 checkManifest(const unsigned char* text, u32 bytes, Token* tokens, co
     if (major != abiMajor) {
         return 6;
     }
-    if (minor != abiMinor) {
+    if (minor > abiMinor) {
         return 7;
+    }
+    // Only a file that depends on one OS states `os`: the interface's version decides for every
+    // other, and is read first, so that a file for another interface says so whatever it states.
+    bool forOs = !os;
+    for (u32 t = os + 1; os && j.tokens[os].type == Array && t < j.tokens[os].next;
+         t = j.tokens[t].next) {
+        forOs = forOs || equals(j, t, osName);
+    }
+    if (!forOs) {
+        return 9;
     }
     const u32 needs = member(j, 0, "needs");
     if (needs) {

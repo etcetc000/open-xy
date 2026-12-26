@@ -6,8 +6,29 @@
   [`.xymod` files](docs/loadable.md). Synths whose screen reads the
   [last control touched](docs/display.md#the-last-control-touched) load too, as do machines of any kind that read the
   [device identity](docs/api.md#device-identity) or a device seed, synths and drum kits that hide pages, and synths whose
-  voice pool is too large for module memory: the loader holds those voices and gives them back when the synth leaves. The runtime
-  interface is now 0.8, so files packaged for 0.7 need packaging again.
+  voice pool is too large for module memory: the loader holds those voices and gives them back when the synth leaves.
+- Accept a `.xymod` with its own samples in the builder, which refused it.
+- Load a `.xymod` built for an older minor version of the loader's interface. A file states the version it was built
+  for: the major must be the base's and the minor not above it. A file that asks for more says `needs a newer Open-XY`,
+  also in the status file (`needs-newer-open-xy`, before `interface-minor-differs`).
+- A `.xymod` names every address of the stock OS through the loader's interface, those in the chip's own memory too. The
+  packer refuses a file whose code holds one as a number, and says where. Nothing in a machine's source changes.
+- The interface's version decides whether a `.xymod` loads, not the OS it was built for: a file names an OS only if it
+  depends on one. The format's document says
+  [what a mod may rely on](docs/loadable-standard.md#what-a-package-may-rely-on), so that one file can later serve a base on
+  another OS.
+- The loader's interface is now 1.0: later 1.x versions only add to it, so a `.xymod` packed for 1.0 keeps loading. Pack
+  earlier test files again. A file no longer lists the loader's own services (`service.*`) in `needs`.
+- A `.xymod` that uses a service the base leaves out is refused (`not in this Open-XY`, reason 32), naming it in the
+  logs and the status file (`missing-export:<name>`), instead of loading with that service answering 0. A file reads
+  its interface version before the OS it names, and an escaped digit in that version is refused, as the builder does.
+
+- Keep loading machines after the OP-XY was switched off or restarted soon after two starts in a row. A start now counts
+  as finished 3 seconds after its machines are in use, on each processor, not 30. One that hangs before that, on either
+  processor, still counts, and after two in a row the next start loads none.
+
+- Remove the memory bars from the builder. Machines load from files as a project needs them, so a total of the
+  selection said little. A selection that does not fit is still refused, with the reason beside the button.
 
 - Load only the machines that a project uses. Each `.xymod` is registered at start and takes its memory when a project
   or a track names it: any number can be installed, and samples get the rest. A machine that finds no room says so and
@@ -19,6 +40,11 @@
 
 - Keep the CV controls that a project saved beside a controller on track 12: opening the project could lose them.
 
+- Play a loaded effect's controls 5 to 8 as set from the moment it is on a send. They played as 0 until its page was
+  opened or the control was turned.
+
+- Leave loaded machines that are no synth out of the CPU benchmark's mixed workload.
+
 - Recover from a message lost between the processors at startup: a loaded file
   that went silent or lost its page for the session now starts a second later.
 
@@ -27,6 +53,9 @@
 
 - Keep what a track control machine saved with a [project](docs/projects.md#open-xycontrol) while its file is off,
   refused or missing, and its track 12 patterns while it is off or refused.
+
+- Show a loaded machine's own page from the first frame of a start, instead of a page saying `loading` until the audio
+  processor has it too. A page that has to wait stays empty for a third of a second before it says so.
 
 - Load [extensions from `.xymod` files](docs/loadable.md#extensions) at startup, as machines load. Of two with the
   same claim the first by ID loads. A loader build names the ones left off on screen after the start.

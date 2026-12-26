@@ -106,7 +106,7 @@ directing you to format.
    is its 24 keys, each set up as the kit sets it up: pressing one selects it and
    plays its machine, and **Machine** and the sliders edit the selected key, as
    Shift and the encoders do on the device ([kit previews](preview.md#drum-kits)). Each row shows
-   its code, data and state size against the memory meter.
+   its code, data and state size.
    Machines from the [catalog](catalog.md) are marked
    **Community** and start unselected; their details name the maintainer and
    link to the machine's code at the commit the catalog pins. Open-XY's own
@@ -137,7 +137,7 @@ directing you to format.
 4. Choose optional extensions using the same checkbox rows as machines. Select
    a row to read what it does and how to use it in the details panel.
    Firmware extensions start off; continuing with none is valid. The summary lists your
-   machines, extensions and combined memory use. Conflicting Record-double-tap
+   machines, extensions and memory choice. Conflicting Record-double-tap
    claims cannot be selected together.
    **Grayscale machine graphics** is also available on this page, including in
    collections without firmware extensions. It starts off; enabling it changes custom
@@ -275,8 +275,8 @@ an explicit click and USB permission, and releases the connection afterwards.
 
 In standard mode, the firmware reserves **2 MiB** of the application heap: 2032 KiB that every
 selected machine shares for code, data and state, and 16 KiB for relocated stock
-tables. The memory meter shows each machine's share; see
-[memory and limits](rules.md#memory-and-limits). CPU headroom is not measured.
+tables; see [memory and limits](rules.md#memory-and-limits). The builder shows no running total: it refuses a
+selection that does not fit and says why. CPU headroom is not measured.
 
 The builder selects **Use shared RAM (220 MiB)** by default for new selections on OS 1.2.1.
 Saved selections keep their memory setting. If a kit does not support shared RAM,
@@ -294,14 +294,14 @@ the stock heap ran out once at that size, as 3888 KiB (about 3.8 MiB), and then
 took 48 KiB of it again for a saved selection that had outgrown 3888 KiB. An OS
 or layout from an earlier size recovers or restores as one from another site
 (its machines are chosen again; a layout keeps its numbers). A selection that
-does not fit is drawn past the meter's limit, hatched, with one short line
+does not fit is refused with one short line
 ("Over the memory limit by 3.0 KiB.", and the larger memory's hint when it would make room)
-beside it on the machines page, at the top of the extensions page and in the
+beside **Choose extensions** on the machines page, at the top of the extensions page and in the
 build's reason, not as the site opens with a saved selection. The stock OS needs that heap for its interface, projects,
 presets, file browsing and MTP, and running out of it is fatal, so this build
 may be unstable under heavy use. A synth that keeps a large voice pool in
 the stock heap with standard memory keeps it in module memory with this
-option, where the meter counts it ([memory and limits](rules.md#memory-and-limits)).
+option, where it counts like any other state ([memory and limits](rules.md#memory-and-limits)).
 The selection summary shows the choice,
 `build.json` and `layout.json` record it (`reserved_bytes`, and
 `"memory": "expanded"` in the layout). Loader-base sites do not offer this
@@ -326,16 +326,16 @@ share the rest. The heap gets what the selection leaves.
 The bootloader reads up to 8 MiB from `os.ldr`. Stock OS 1.2.1 uses about 2.26 MiB.
 That leaves about 5.74 MiB for machine code, graphics, extensions and loader records. Zero-initialized
 buffers use RAM without adding their full size to the file. The builder checks
-the final file size after any CPU extension changes. The meter shows the boot
-file size separately from [shared RAM](abi-1.2.1.md#full-memory). Sampler and
-Multisampler share the remaining pool after a 21 MiB OS reserve. The builder
-shows their combined upper limit. If the OS needs more RAM, less is available for samples. For example, a 213 MiB pool
+the final file size after any CPU extension changes. In
+[shared RAM](abi-1.2.1.md#full-memory), Sampler and
+Multisampler share the remaining pool after a 21 MiB OS reserve. If the OS needs more RAM, less is available for samples. For example, a 213 MiB pool
 allows up to 192 MiB for samples. The boot partition and transfer tool can have
 lower file size limits. The choice is saved with the selection, `layout.json` records it as
 `"memory": "full"`, and `build.json` adds the heap's address and size (`pool_base`,
 `pool_bytes`). Loading an open-xy OS or a `layout.json` that used it turns it on, and recovering
 such an OS gives back stock OS 1.2.1. A loader-base site starts with this option on, and with it off
-uses standard memory; the runtime memory meter follows ([budgets](loadable.md#heap-budgets)).
+uses standard memory. Machines from files take memory only when a project names them, within the
+loader's [budgets](loadable.md#heap-budgets), so the builder does not add them up.
 `sdk.py build --memory full` builds the same module and OS.
 
 Projects save each track's machine by number, so a machine keeps its numbers

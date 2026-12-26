@@ -95,7 +95,7 @@ startup.
 SDRAM (at `8bfff800`, or `800c1000` with full memory), the loader records the processor, exception, cause, PC and active module
 count. A crash in a module's memory, or in its copy in on-chip memory, is attributed to it and records its ID and CRC. A crash with active
 mods and no attribution causes a start with modules off. Two unattributed crashes
-with mods active and no finished start with mods between them keep that setting in effect while the
+with mods active and no start with mods that ran for 30 seconds between them keep that setting in effect while the
 crash report remains unacknowledged. SDRAM is retained across the relevant soft
 reset only. Device qualification of the crash capture and restart path is pending.
 
@@ -120,9 +120,10 @@ A module can load in RAM when L2 placement is unavailable. See the
 
 **Unfinished starts.** Each processor writes its own `open-xy.starting` version-1
 record before it reads a package in a start that would load modules. Its `attempts` counts
-consecutive marked starts. The audio processor clears its marker in the background worker after
-the first [wanted set](loadable.md#wanted-set) and about 30 seconds of audio-side progress. The
-GUI processor clears its own, in its worker, about 30 seconds after it has drawn its first frame. A one-shot
+consecutive marked starts. The audio processor clears its marker in the background worker 3 seconds after
+the first [wanted set](loadable.md#wanted-set) is done. The GUI processor clears its own, in its worker, 3 seconds after
+it has drawn a frame and has the answer to that set. So one switched off or restarted before that counts as unfinished,
+and one that stops on either processor after it does not. A one-shot
 start with modules off leaves the count as-is. After two marked starts without
 completion, that processor starts with modules off, before it reads any package, and the other follows it. An unreadable marker
 or a failed marker write also leaves modules off. When a start held that way finishes, its marker goes
@@ -170,14 +171,14 @@ carries at most 16,384 fix-ups, with every target bounded by its section.
 ## Package manifest and interface
 
 The manifest is UTF-8 JSON of schema `open-xy.module`, version `1`. It includes
-`id`, `name`, `kind`, `version`, `sdk`, `device`, `os` and `imports`, plus
-`needs`, `memory`, `content` and authoring metadata. The runtime reads synth
-packages targeting `op-xy` and stock `1.2.1`. `id` is a lowercase letter, then letters,
+`id`, `name`, `kind`, `version`, `sdk`, `device` and `imports`, plus
+`needs`, `memory`, `content` and authoring metadata. The runtime reads packages
+whose `device` is `op-xy`. `id` is a lowercase letter, then letters,
 digits or `_`: at most 15 characters for a machine and 19 for an extension. `name` is 1–15 printable ASCII
 characters without quotes or backslashes. A mod whose own name is longer, as an
 extension's may be, has its ID there, cut to 15 characters, and that name in `title`, which the builder
-shows and the runtime does not read. `needs` lists up to 32 capabilities,
-such as `service.control`, `memory.shared`, or `content.artwork`, `content.presets` and
+shows and the runtime does not read. `needs` lists up to 32 capabilities a
+base may lack: `memory.voices` and `memory.shared`, and `content.artwork`, `content.presets` and
 `content.catalog` when the base serves `CONT` directly from the package. The memory record describes
 per-processor costs including temporary space. Heap allocation determines
 whether a module fits when it is loaded. `start_marks` lets a start register a machine from the head and manifest
@@ -189,15 +190,83 @@ file without a value that fits its kind is read whole at each start. `content` l
 
 The format version describes how to parse the file. The `sdk` field records
 source tooling information. `imports` describes the binary interface the file
-calls. The base exports `{"open-xy":"0.8"}` and accepts an exact match. A package of
-another version is refused as `for another Open-XY`; build
-it again for this one. A
-change to an export, a callback signature or a passed layout bumps `0.x`.
-The source check compares those declarations and the browser drawing ABI with
-the recorded interface layout in `sdk/abi/exports.json`. After changing the
-interface version, use `python -m tooling.loadable_abi --show` to record the
-new layout. Keep previous layout records intact so CI can compare the PR with
-its base.
+calls: the version its build was made with. The base exports `{"open-xy":"1.0"}` and loads a package whose major
+version is the same and whose minor version is not above its own. One that asks for a higher minor is refused as
+`needs a newer Open-XY`, and one with another major as `for another Open-XY`.
+
+The interface's version decides, not the stock OS: a package names no OS, and one file is meant for every base with its
+interface, whichever OS that base is built on ([what it may rely on](#what-a-package-may-rely-on)). Only a package that
+truly depends on one OS states `os`, a list of versions (`["1.2.1"]`): a base on another refuses it as `for another OS`.
+The packer writes none.
+
+A minor version only adds, so what was built for an older one keeps working:
+
+- a routine at the end of the export list, a new optional section, a new kind, an entry at the end of a part's entries
+  (a synth's new callback is one), or an enumerator at the end of an enumeration: a mod ignores a value it does not know;
+- a field at the end of a mod's record (`MachineRecord`, `ExtensionRecord`) or of a table the record points to that the
+  base reads (a machine's rows, its `ControlMachine`, a player's `Player`, `PlayerShift` and `PlayerGlobal`, an
+  extension's `Hooks`, `MotionHooks`, `LiveInput`, master processor `Registration`, `DrumlinePage` and Sample Studio
+  tables). The base reads a copy of each as long as its own, the fields the package's minor version did not have yet zero,
+  so a new field's zero must mean what a package without it did (`LoadFile.hpp` `placedTable` and its lists of sizes,
+  `tooling/loadable_abi.py` `SIZES`);
+- a field at the end of what the base fills and hands to a mod: a page's `Input`, track control's `Input` and `Overlay`
+  (whose outputs the base clears before each call), an extension's `Context` (`BASE_FILLED`). A package may hold an
+  older, shorter one itself and pass it to the base: a routine that was there before the new field neither reads nor
+  writes it.
+
+None of these may grow while another structure holds it whole rather than behind a pointer, and a table reached through
+one of those tables does not grow: new data for it goes behind a new pointer at the end of the table that points to it.
+`PlayerSaved` never grows, as it leads `PlayerSavedMore`. Anything else raises the major: moving or removing an export,
+changing its arguments, what it gives or its meaning, or changing any other structure, enumerator or constant. An export
+no longer wanted keeps its place and does something harmless.
+
+Interface additions land on staging only, never on a release branch, so that one minor version means the same everywhere.
+
+`sdk/abi/layout.json` records those structures, callbacks and exports (a C++ export's declaration too: its symbol does
+not say what it gives), and every structure, enumeration, alias and constant they reach in the SDK's headers
+(`tooling/abi_types.py`; a name no header defines is an error). CI compares a pull request with its base
+(`python -m tooling.loadable_abi --base main` does the same) and says what to do when an old export moved, something
+changed, or something was added under the same version. After a change you mean, raise `abi` in `sdk/abi/exports.json`
+and run `python -m tooling.loadable_abi --record`. The check reads declarations: a changed meaning, or a routine that
+writes a new field of a shorter `Context` or `Input`, is for the reviewer. It also counts a renamed field as a change.
+
 A base fix that preserves the interface reaches installed packages at the next
 start. The base supplies the voice pool, display renderer, and track-control
 handling around the machine's callbacks.
+
+### What a package may rely on
+
+This is what lets a base on a later OS load a file built today, without looking into it. Within one major version:
+
+**A package may use** its own memory, what the base passes to its callbacks, and the exports. Each `stock_<address>` is one
+too: the address is only its name, that of OS 1.2.1, and the base binds it to where its own OS has the same thing. With the
+export goes the layout of what it leads to, as the SDK's headers read it:
+
+- a stock routine's arguments, result and effect;
+- the GUI's objects: a page's base with its controls, path and text leaves, the drawn document, the hold strip
+  ([`Screen.hpp`](../sdk/platform/opxy-1.2.1/display/Screen.hpp),
+  [`DrumHoldStrip.hpp`](../sdk/platform/opxy-1.2.1/drum/DrumHoldStrip.hpp)), the envelope words
+  ([`AmpEnvelope.hpp`](../sdk/platform/opxy-1.2.1/audio/AmpEnvelope.hpp)) and the level table
+  ([`OutputLevels.hpp`](../sdk/platform/opxy-1.2.1/telemetry/OutputLevels.hpp));
+- the audio side's data: a voice's fields and method table, a track's 58 words, the sample object and the region being
+  played ([`StockSample.hpp`](../sdk/platform/opxy-1.2.1/sample/StockSample.hpp)), the pitch, amplitude and filter-envelope
+  blocks, the filter object ([`DrumFilter.hpp`](../sdk/platform/opxy-1.2.1/drum/DrumFilter.hpp)), and an effect's object and
+  method table with the send's requested, current and gain words
+  ([`SendFade.hpp`](../sdk/platform/opxy-1.2.1/audio/SendFade.hpp));
+- a player's object and method table ([`Players.hpp`](../sdk/platform/opxy-1.2.1/player/Players.hpp));
+- stock's numbers in those: engines, effects, filter types and pages.
+
+The boot ROM's float routines (`opxy_rom_<name>`) are the chip's, not the OS's. They are exports like the others: a base
+answers for what they compute, not for where they are.
+
+**A package may not** hold an address of stock's or of the boot ROM as a number, change stock's code, call or read anything of
+stock's that is not an export, or tell OS versions apart. The packer refuses a number that is an address in the chip's memory
+or of those ROM routines
+([stock's memory](loadable.md#the-file)). For the rest it relies on the SDK: a machine's own source has no access to
+stock, and the SDK's adapters keep to this.
+
+**A base promises**, for the major version it states, that every export and every layout above is there with the same
+meaning. If its OS has moved something, it binds the new address. If a layout or a routine there differs, it puts a routine
+or a copy with the old form behind the export. If it can do neither for an export, it leaves that one unbound and refuses
+only the files that import it (reason 32, `missing-export:<name>` in the status file), or it states another major version.
+A base without a service's code, a build for named machines only, binds that service's exports the same way.

@@ -74,8 +74,9 @@ bool startupPending();
 #include "loadable_startup.inc"
 bool startupPending() { return startup_state == StartupPending; }
 
-/// One start of a role: its marker read, mods planned, and what runs. @return Whether mods load.
-bool start(bool audio, bool modules, bool finishes) {
+/// One start of a role: its marker read, mods planned, and what runs: whether it is in use for 3 s, and then for 30.
+/// @return Whether mods load.
+bool start(bool audio, bool modules, bool finishes, bool stays = true) {
     static contract::Start o;
     static unsigned char text[contract::kJsonBytes + 4];
     static contract::Token tokens[contract::kTokens];
@@ -83,7 +84,7 @@ bool start(bool audio, bool modules, bool finishes) {
     audio_role = audio;
     startup_state = StartupIdle;
     startup_attempts = 0;
-    startup_agreed = false;
+    startup_agreed = crash_row_open = false;
     o.noModules = !modules;
     crashPolicy(o, text, tokens);
     const char* const marker = audio ? kStarting : kStartingGui;
@@ -105,6 +106,13 @@ bool start(bool audio, bool modules, bool finishes) {
         if (startupSettles()) std::printf("settled early\n");
         ++now;
         if (startupSettles()) settleStartup();
+        if (startupSettles()) std::printf("settled twice\n");
+        if (!stays) return !planned[0].outcome;
+        now += contract::kCrashRowTicks - contract::kStartupTicks - 1;
+        if (startupSettles()) std::printf("row ended early\n");
+        ++now;
+        if (startupSettles()) settleStartup();
+        if (startupSettles()) std::printf("never settled\n");
     }
     return !planned[0].outcome;
 }
@@ -126,7 +134,10 @@ int main() {
         const int other = files.count(audio ? kStartingGui : kStarting) != 0;
         std::printf("%s: %d%d held=%d%d retry=%d after=%d", audio ? "audio" : "gui", first, second, held, still, again, back);
         const int next = start(audio, true, true);
-        std::printf(" next=%d marker=%d other=%d\n", next, static_cast<int>(files.count(audio ? kStarting : kStartingGui)), other);
+        std::printf(" next=%d marker=%d other=%d", next, static_cast<int>(files.count(audio ? kStarting : kStartingGui)), other);
+        std::printf(" quick=");
+        for (u32 k = 0; k < 6; ++k) std::printf("%d", start(audio, true, true, false));
+        std::printf("\n");
     }
     audio_role = true;
     files.clear();
@@ -188,8 +199,8 @@ int main() {
                     o.state == contract::Missing, o.state == contract::Invalid);
     }
 
-    // Two crashes no mod is blamed for, with a finished start between them and without.
-    for (const bool between : {true, false}) {
+    // Two crashes no mod is blamed for, with a start of 30 s between them, one of 3 s, and one that isn't finished.
+    for (const u32 between : {2u, 1u, 0u}) {
         files.clear();
         crash_slot = {};
         std::printf("row:");
@@ -197,7 +208,7 @@ int main() {
         crash(0x8c000000);
         std::printf(" %d", start(true, true, true));   // off after it: that start doesn't end the row
         std::printf(" row=%d", row());
-        std::printf(" %d", start(true, true, between));
+        std::printf(" %d", start(true, true, between > 0, between > 1));
         std::printf(" row=%d", row());
         crash(0x8c000000);
         std::printf(" %d", start(true, true, true));

@@ -77,7 +77,6 @@ test('the installer separates shared RAM from the boot limit and restores memory
       querySelector: selector => {
         const step = /data-step="(\d)"/.exec(selector);
         if (step) return steps[Number(step[1]) - 1];
-        if (selector === '.memory-bar') return new Element();
         const page = /data-page="(\d)"/.exec(selector);
         assert.ok(page, selector);
         return selector.endsWith(' h1') ? $(titles[Number(page[1]) - 1]) : pages[Number(page[1]) - 1];
@@ -182,24 +181,15 @@ test('the installer separates shared RAM from the boot limit and restores memory
   assert.equal($('full-memory-option').hidden, false);
   // One warning covers both options; the note describes full memory alone. Both are tied to their checkboxes.
   assert.equal($('full-memory-note').hidden, false);
-  assert.equal($('memory-warning').hidden, false);
+  assert.equal($('memory-choice').hidden, false);
   assert.match(html, /id="expanded-memory" type="checkbox" aria-describedby="memory-warning"/);
   assert.match(html, /id="full-memory" type="checkbox" aria-describedby="full-memory-note memory-warning"/);
   assert.equal(fullInput.disabled, false);
-  // A fresh selection uses shared RAM. The boot budget excludes the stock OS.
+  // A fresh selection uses shared RAM.
   assert.equal($('full-memory-size').textContent, '220 MiB');
-  assert.match($('full-memory-note').textContent, /OS uses 2[.]26 MiB of the 8 MiB boot file/);
-  assert.match($('full-memory-note').textContent, /5[.]74 MiB for machine code, graphics, extensions and loader data/);
-  assert.match($('full-memory-note').textContent, /Sampler and Multisampler share up to 198[.]75 MiB.*21 MiB OS reserve/);
-  assert.ok($('capacity-details').children.some(e => e.textContent === '5.61 MiB'));
   assert.equal(fullInput.checked, true);
   assert.equal(expandedInput.checked, false);
   assert.ok(linkedKits.at(-1).profile.full_memory);
-  assert.equal($('room-value').textContent, 'os.ldr 2.39 MiB / 8 MiB');
-  assert.equal($('memory-map').children[0].style.width, '1.5625%'); // 128 KiB of code / 8 MiB
-  assert.match($('memory-map').getAttribute('aria-label'), /Stock OS/);
-  assert.equal($('capacity-details').children.at(-1).textContent, '198.75 MiB');
-  assert.match($('capacity-foot').textContent, /^219\.75 MiB of RAM left for samples and the OS \(21 MiB kept for the OS\)/);
   assert.deepEqual($('build-selection').children.slice(-4, -2).map(e => e.textContent), ['Memory', 'Shared RAM, 220 MiB (experimental)']);
 
   // A boot limit failure blocks all build buttons even if machine RAM fits.
@@ -207,7 +197,6 @@ test('the installer separates shared RAM from the boot limit and restores memory
   for (const input of [expandedInput, fullInput]) {
     input.checked = true; input.onchange();
     assert.match($('selection-warning').textContent, /8 MiB boot limit/);
-    assert.doesNotMatch($('full-memory-note').textContent, /198[.]75 MiB/);
     for (const id of ['build', 'expert-build', 'expert-run']) assert.equal($(id).disabled, true);
   }
   linkError = null;
@@ -240,7 +229,7 @@ test('the installer separates shared RAM from the boot limit and restores memory
   linkError = Object.assign(new Error('Over limit'), {capacity: true, fullOnly: true});
   expandedInput.onchange();
   linkError = null;
-  assert.match($('extension-memory').textContent, /Turn on “Use shared RAM \(220 MiB\)” \(experimental\) to make room\./);
+  assert.match($('selection-warning').textContent, /Turn on “Use shared RAM \(220 MiB\)” \(experimental\) to make room\./);
 
   // Recovering a full-memory OS selects full memory and announces it.
   recoverResult = {stock: Uint8Array.of(1), selected: ['probe'], extensions: [], memory: 'full'};
@@ -271,7 +260,6 @@ test('the installer separates shared RAM from the boot limit and restores memory
     await builder.loadCollection(baseKit);
     assert.equal(expandedInput.checked, expanded);
     assert.equal(fullInput.checked, false);
-    assert.doesNotMatch($('full-memory-note').textContent, /198[.]75 MiB/);
   }
   savedBrowserState.clear();
   // A collection without fullMemory hides the option and keeps standard/expanded working.
@@ -288,6 +276,7 @@ test('the installer separates shared RAM from the boot limit and restores memory
   delete standard.profile.experimental_memory;
   await builder.loadCollection(standard);
   assert.equal(expandedInput.disabled, true);
+  assert.equal($('memory-choice').hidden, true);
   for (const selected of [fullLayout.selected, undefined]) {
     await restoreLayout({...fullLayout, memory: undefined, selected});
     assert.match($('status').textContent, /^Layout loaded/);

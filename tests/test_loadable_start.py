@@ -12,7 +12,7 @@ import zlib
 
 from tooling import platform_files
 from tooling.language import PORTABLE_STD
-from tooling.loadable import container, xymod
+from tooling.loadable import container, reference_loader, xymod
 import loadable_source
 from test_sample_services import HOST_CXX
 
@@ -22,13 +22,16 @@ KINDS = ((0, 'synth', ENGINES, (0,)), (1, 'drum', ENGINES, (2, 6)), (2, 'sample'
          (3, 'effect', EFFECTS, (0,)), (4, 'player', PLAYERS, (0,)), (16, 'synth', ENGINES, (0,)))
 
 
-def package(kind='synth', code=0, marks=0, body=b'\x5a' * 40000, id='mod', rewrite={}, **more):
-    """A package's file: its head, one section's row, the manifest and the section."""
-    manifest = container.manifest(id, 'Mod', kind, needs=('service.loadable',), **more)
+def package(kind='synth', code=0, marks=0, body=b'\x5a' * 40000, id='mod', rewrite={}, spelled=(), **more):
+    """A package's file: its head, one section's row, the manifest (with each (text, as written) of `spelled` written so)
+    and the section."""
+    manifest = container.manifest(id, 'Mod', kind, needs=('content.presets',), **more)
     if marks is not None:
         manifest['start_marks'] = marks
     manifest.update(rewrite)
     text = json.dumps(manifest).encode()
+    for plain, written in spelled:
+        text = text.replace(plain, written)
     at = 48
     section = (at + len(text) + 15) & ~15
     data = bytearray(struct.pack('<4s2H2I2H3I', b'XYMD', 4, 32, section + len(body), 0, 1, 0, at, len(text), code) +
@@ -65,7 +68,9 @@ class StartTests(unittest.TestCase):
         (cls.folder / 'loader_start.inc').write_text(rule + kit + marks + part('crc32') + part('read manifest') + part('read file') + part('place slot') + part('load slot'),
                                                      encoding='utf-8')
         cls.program = cls.folder / ('start.exe' if os.name == 'nt' else 'start')
-        subprocess.run([HOST_CXX, PORTABLE_STD, '-O1', '-Wall', '-Werror', '-I' + folder.name, '-I' + str(root / 'sdk/include'),
+        # One minor above what the packages here state, so each of them was built for an older base.
+        interface = (f'-DABI_MAJOR={xymod.ABI_MAJOR}', f'-DABI_MINOR={xymod.ABI_MINOR + 1}')
+        subprocess.run([HOST_CXX, PORTABLE_STD, '-O1', '-Wall', '-Werror', *interface, '-I' + folder.name, '-I' + str(root / 'sdk/include'),
                         *platform_files.FLAGS, str(root / 'tests/fixtures/loadable_start.cpp'), '-o', str(cls.program)],
                        check=True, timeout=120)
 
@@ -118,6 +123,20 @@ class StartTests(unittest.TestCase):
         self.assertTrue(self.run_files(package(content=held, default_params=params, os=['9.9.9']))[0].startswith('whole 9 '))
         self.assertEqual(self.content, told(2, 1, 1, params, listing))
 
+    def test_the_interface_is_read_before_the_os_and_as_written(self):
+        # A file for another interface says so whatever OS it names; an escaped digit is no version (27), as the builder
+        # and the reference loader read it too.
+        self.assertTrue(self.run_files(package(os=['9.9.9'], rewrite={'imports': {'open-xy': '9.0'}}))[0].startswith('whole 6 '))
+        self.assertTrue(self.run_files(package(os=['9.9.9']))[0].startswith('whole 9 '))
+        version = f'"{xymod.ABI_MAJOR}.{xymod.ABI_MINOR}"'.encode()
+        escaped = version[:-2] + b'\\u003' + version[-2:-1] + b'"'
+        data = package(spelled=[(version, escaped)])
+        self.assertTrue(self.run_files(data)[0].startswith('whole 27 '))
+        manifest_at, manifest_bytes = struct.unpack_from('<2I', data, 20)
+        text = data[manifest_at:manifest_at + manifest_bytes]
+        self.assertEqual(json.loads(text)['imports']['open-xy'], f'{xymod.ABI_MAJOR}.{xymod.ABI_MINOR}')
+        self.assertEqual(reference_loader.manifest_reason(text, 'mod', 0)[0], 27)
+
     def test_a_manifest_that_is_wrong_about_the_content_gives_only_what_fits(self):
         centre = ','.join(['16384'] * 8)
         for wrong in ([], [1] * 7, [1] * 9, [1] * 7 + [32768], [1] * 7 + [-1], [1] * 7 + ['1'], [1] * 7 + [None], {'a': 1}, 5, None):
@@ -143,6 +162,8 @@ class StartTests(unittest.TestCase):
             self.assertIn(f'read={read} ', start)
 
     def test_a_fault_a_start_can_see_is_refused_then_with_its_reason(self):
+        interface = lambda major, minor: {'open-xy': f'{xymod.ABI_MAJOR + major}.{xymod.ABI_MINOR + minor}'}
+        self.assertTrue(self.run_files(package(imports=interface(0, 1)))[0].startswith('head 0 '))
         good = package()
         other = bytearray(good)
         other[4] = 9
@@ -151,7 +172,7 @@ class StartTests(unittest.TestCase):
                 ('none', None, 1), ('empty', b'\0', 2), ('head cut', good[:20], 2), ('magic', flipped(good, 0), 2),
                 ('head size', flipped(good, 6), 2), ('length', flipped(good, 11), 3), ('manifest cut', good[:48 + cut // 2], 3),
                 ('manifest place', flipped(good, 20), 4), ('manifest text', flipped(good, 48), 4), ('version', sealed(other), 5),
-                ('interface', package(imports={'open-xy': '0.3'}), 7), ('newer', package(imports={'open-xy': '1.0'}), 6),
+                ('newer', package(imports=interface(0, 2)), 7), ('next major', package(imports=interface(1, 0)), 6),
                 ('device', package(device='op-z'), 8), ('os', package(os=['9.9.9']), 9), ('kind', package('drum', 0), 10),
                 ('name', package(id='another'), 11), ('import', package(imports={'other': '0.4'}), 27)):
             with self.subTest(name):
@@ -159,10 +180,14 @@ class StartTests(unittest.TestCase):
                 self.assertTrue(start.startswith(f'whole {reason} '), start)
                 self.assertIn('held=0', start)
                 self.assertEqual(load, '')
+        for os, start in ((['1.2.1'], 'head 0 '), (['1.2.6', '1.2.1'], 'head 0 '), (['1.2.6'], 'whole 9 '), ([], 'whole 9 '),
+                          ('1.2.1', 'whole 9 '), (None, 'whole 9 ')):
+            with self.subTest(os=os):
+                self.assertTrue(self.run_files(package(os=os))[0].startswith(start))
         data = package()
-        manifest = data.replace(b'service.loadable', b'service.someday!')
+        manifest = data.replace(b'content.presets', b'content.someday')
         self.assertIn('whole 21 ', self.run_files(sealed(manifest))[0])
-        self.assertIn('need=service.someday!', self.run_files(sealed(manifest))[0])
+        self.assertIn('need=content.someday', self.run_files(sealed(manifest))[0])
 
     def test_a_manifest_whose_marks_are_not_its_parts_is_refused_when_loaded(self):
         for code, kind, pool, marks in KINDS[1:3]:

@@ -125,6 +125,9 @@ class LoaderBaseServices(unittest.TestCase):
         linked = set(native.active_services(profile, native.LOADER_BASE_USERS))
         for m in machines:
             self.assertLessEqual(set(native.active_services(profile, native.service_users([m]))), linked, m.id)
+        # The rest behind the exports: only a player that is refused a package needs them (eligible.PLAYER_REFUSED).
+        behind = {service for name, service in xymod.EXPORTS['services'].items() if name != 'comment'}
+        self.assertEqual(behind - linked, {'tone_voices', 'player_source', 'tone_pitch', 'player_global'})
         options = ('padMix', 'trackEnvelope', 'lifecycle', 'projectState')
         self.assertLessEqual(set(native.active_services(profile, options)), linked)
         # The shared drum editor turns across models for a kit loaded later, as for one built in.
@@ -198,12 +201,8 @@ class EnabledKinds(unittest.TestCase):
         codes = {id: xymod.HEADER.unpack_from(files[id])[-1] for id in parts}
         self.assertEqual({codes[id] for id in ('probescope', 'probestagemeter')}, {xymod.SYNTH | xymod.WHOLE})
         self.assertEqual(codes['probemeter'], xymod.KINDS['effect'].code)
-        needs = {id: set(part['manifest']['needs']) for id, part in parts.items()}
-        self.assertLessEqual({'service.samples', 'service.octaves', 'service.drums'}, needs['probekit16'])
-        self.assertLessEqual({'service.samples', 'service.octaves'}, needs['probesample'])
-        self.assertLessEqual({'service.players', 'service.octaves', 'service.track_instrument'}, needs['probepads'])
-        self.assertIn('service.telemetry', needs['probemeter'])
-        self.assertLessEqual({'service.telemetry', 'service.track_stage'}, needs['probestagemeter'])
+        # A file does not name the services it uses: every loader base has them.
+        self.assertLessEqual({need for part in parts.values() for need in part['manifest']['needs']}, set(xymod.CAPABILITIES))
         # Only a synth with a stage gets a second redirectable word. Check the
         # DDR originals at two placements, including the telemetry stage.
         exports = part_link.synthetic_exports()
@@ -218,11 +217,13 @@ class EnabledKinds(unittest.TestCase):
                     self.assertEqual(struct.unpack_from('<I', part['image'], word - part['at'])[0], original)
                     self.assertTrue(any(a <= original < a + n and o + original - a == dest
                                         for a, n, o in blob['segments']))
-        # A file needs the service behind each export it uses, but for a kit's tone offsets: 0 without a player giving any.
+        # A loader base links the service behind each export a file uses, but for a kit's tone offsets,
+        # 0 without a player giving any, and that player, which is refused a package without this test's patch.
+        linked = set(native.active_services(native.config(), native.LOADER_BASE_USERS))
         for id, part in parts.items():
             used = {xymod.EXPORTS['services'].get(name) for name in imports[id]} - {None}
-            missing = {'tone_voices'} if id == 'probekittone' else set()
-            self.assertEqual({service for service in used if 'service.' + service not in needs[id]}, missing, id)
+            missing = {'probekittone': {'tone_voices'}, 'probetones': {'tone_pitch', 'player_source'}}.get(id, set())
+            self.assertEqual(used - linked, missing, id)
 
     def test_a_player_that_needs_a_service_no_base_links_is_refused(self):
         reason = lambda **resources: eligible.disqualified(SimpleNamespace(kind='player', definition={'resources': resources}))
@@ -285,15 +286,11 @@ class RomFloat(unittest.TestCase):
         for id, data in files.items():
             for address in addresses:
                 self.assertNotIn(struct.pack('<I', address), data, id)
-            # A base without the service refuses the file by name; every loader base offers it.
+            # Every loader base has the entries, so the file names no service, only the interface's version.
             head = container.unpack(data)['manifest']
-            self.assertIn('service.rom_float', head['needs'])
-            services = native.active_services(native.config(), native.LOADER_BASE_USERS)
-            code = xymod.HEADER.unpack_from(data)[-1]
-            text = json.dumps(head).encode()
-            self.assertEqual(reference_loader.manifest_reason(text, id, services, code)[0], 0)
-            self.assertEqual(reference_loader.manifest_reason(text, id, services - {'rom_float'}, code),
-                             (21, 'service.rom_float'))
+            self.assertEqual([need for need in head['needs'] if need.startswith('service.')], [])
+            self.assertIn('rom_float', native.active_services(native.config(), native.LOADER_BASE_USERS))
+            self.assertEqual(reference_loader.manifest_reason(json.dumps(head).encode(), id, xymod.HEADER.unpack_from(data)[-1])[0], 0)
         # The audio's on-chip copy is too far from the entries for a call: it goes through a veneer, at any base's address.
         plan = container.section_bytes(files['probefloat'])[b'L2PL']
         entry = xymod.EXPORT_NAMES.index(entries['__mulsf3'])
@@ -338,12 +335,10 @@ class LastControl(unittest.TestCase):
                 part = container.section_bytes(files[id])[tag]
                 self.assertIn(self.LATEST, EnabledKinds.imports(part))
                 head = container.unpack(files[id])['manifest']
-                self.assertIn('service.control_interaction', head['needs'])
-                services = native.active_services(native.config(), native.LOADER_BASE_USERS)
+                self.assertEqual([need for need in head['needs'] if need.startswith('service.')], [])
+                self.assertIn('control_interaction', native.active_services(native.config(), native.LOADER_BASE_USERS))
                 code, manifest = xymod.HEADER.unpack_from(files[id])[-1], json.dumps(head).encode()
-                self.assertEqual(reference_loader.manifest_reason(manifest, id, services, code)[0], 0)
-                self.assertEqual(reference_loader.manifest_reason(manifest, id, services - {'control_interaction'}, code),
-                                 (21, 'service.control_interaction'))
+                self.assertEqual(reference_loader.manifest_reason(manifest, id, code)[0], 0)
 
     @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
     def test_a_synths_file_carries_its_own_sample_kernel(self):
@@ -579,7 +574,6 @@ class ExtensionPackages(unittest.TestCase):
         entry = index['packages'][0]
         self.assertEqual((entry['kind'], entry['name'], entry['title'], entry['description'], entry['content']),
                          ('extension', 'probe', 'A name of many characters', 'Text', []))
-        self.assertIn('service.extensions', entry['needs'])
         self.assertEqual(xymod.HEADER.unpack_from(data)[-1], xymod.KINDS['extension'].code)
         placed = reference_loader.place_machine(data, AT, END, EXPORTS, 'probe', ())
         at = placed['entries'][0] - placed['at']
@@ -619,7 +613,6 @@ extern constexpr MotionHooks motion_hooks = {motion, nullptr};
             index = native.package_machines(out, *resolve_toolchain(blackfin_compiler().parent, blackfin_compiler().parents[1]),
                                             [extensions.extension_at(root)])
             data = (out / 'monitor.xymod').read_bytes()
-        self.assertLessEqual({'service.motion_runtime', 'service.input_monitor', 'service.live_input'}, set(index['packages'][0]['needs']))
         placed = reference_loader.place_machine(data, AT, END, EXPORTS, 'monitor', ())
         inside = lambda address: placed['at'] <= address < placed['at'] + len(placed['image'])
         *_rest, motion, _sites, live = struct.unpack_from('<9I', placed['image'], placed['entries'][0] - placed['at'])
@@ -646,7 +639,6 @@ extern const drumline::Processor drumline_processor = {start, process};
             out = Path(temporary) / 'out'
             index = native.package_machines(out, *resolve_toolchain(blackfin_compiler().parent, blackfin_compiler().parents[1]), [source])
             data = (out / 'grit.xymod').read_bytes()
-        self.assertIn('service.drumline', index['packages'][0]['needs'])
         placed = reference_loader.place_machine(data, AT, END, EXPORTS, 'grit', ())
         read = lambda form, address: struct.unpack_from(form, placed['image'], address - placed['at'])
         text = lambda address: placed['image'][address - placed['at']:].split(b'\0')[0].decode('ascii')
@@ -686,8 +678,7 @@ extern const studio::Player player = {receive, mixer_begin, voice, level, level,
             out = Path(temporary) / 'out'
             index = native.package_machines(out, *resolve_toolchain(blackfin_compiler().parent, blackfin_compiler().parents[1]), [source])
             data = (out / 'editor_test.xymod').read_bytes()
-        needed = index['packages'][0]['needs']
-        self.assertTrue({'service.sample_studio', 'service.samples', 'service.mixer', 'service.master_bus', 'content.artwork'} <= set(needed), needed)
+        self.assertEqual(index['packages'][0]['needs'], ['content.artwork'])
         placed = reference_loader.place_machine(data, AT, END, EXPORTS, 'editor_test', ())
         read = lambda form, address: struct.unpack_from(form, placed['image'], address - placed['at'])
         record = read(f'<{reference_loader.EXTENSION_RECORD_BYTES // 4}I', placed['entries'][0])
@@ -732,7 +723,7 @@ void display(DisplayState& s, const draw::Input&, Frame& f) { ++s.count; f = {};
             index = native.package_machines(out, *resolve_toolchain(blackfin_compiler().parent, blackfin_compiler().parents[1]), [source])
             data = (out / 'a_long_filter_id.xymod').read_bytes()
         entry, id = index['packages'][0], 'a_long_filter_id'
-        self.assertLessEqual({'service.master_filter', 'content.artwork'}, set(entry['needs']))
+        self.assertEqual(entry['needs'], ['content.artwork'])
         self.assertTrue(entry['own_page'])
         parts = container.unpack(data)
         sections = {tag: body for tag, body, _word in parts['sections']}
@@ -755,8 +746,6 @@ void display(DisplayState& s, const draw::Input&, Frame& f) { ++s.count; f = {};
                                                              'actions': [], 'capabilities': ['long_samples']}), encoding='utf-8')
             longer = extensions.extension_at(root)
             self.assertIsNone(eligible.disqualified(longer))
-            # The base switches the capability on: its file needs no base that has it built in.
-            self.assertEqual(packing.needs(longer, {'requests': []}), ['service.extensions', 'service.site_switch'])
             source = extensions.generate_extension(Path(temporary), longer).read_text(encoding='utf-8')
         self.assertNotIn('extension.cpp', source)
         self.assertIn('0x0u, 0x0u, 0x0u, &subscribed_hooks, nullptr, 0x2u, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};', source)
@@ -812,6 +801,37 @@ int main() {
             const u32 reason = fix(record, image, 0x1000, 8, 0, nullptr, 0, nullptr, nullptr, 0, given, veneer);
             std::printf("%u %u %u %x\n", kind, index, reason, get32(image + 4));
         }
+}
+'''
+
+RECORD_HARNESS = r'''#include <cstdio>
+#include <cstring>
+typedef unsigned int u32; typedef unsigned char u8;
+u8 memory[64];  // address 0x100 on: a part's image of 24 bytes, then the block for its copies
+u8* atAddress(u32 address) { return memory + (address - 0x100); }
+void copy(u8* to, const u8* from, u32 bytes) { std::memcpy(to, from, bytes); }
+struct RecordSize { u32 minor, bytes; };
+#include "section.cpp"
+struct Record { u32 first, second, third, fourth; };  // 8 bytes at first, 12 from minor 2 on, 16 from minor 5 on
+constexpr RecordSize kSizes[] = {{0, 8}, {2, 12}, {5, 16}};
+const Record* at(u32 address) { return reinterpret_cast<const Record*>(static_cast<__UINTPTR_TYPE__>(address)); }
+int main() {
+    const u32 entries[] = {0x100, 0x108, 0x10c, 0x110, 0x114, 0x118, 0x11c, 0x102, 0xfc}, minors[] = {0, 1, 2, 4, 5, 9};
+    for (u32 entry : entries)
+        for (u32 minor : minors) {
+            for (u32 i = 0; i < 24; ++i) memory[i] = static_cast<u8>(i / 4 + 1);
+            std::memset(memory + 24, 0xee, 40);
+            TableRoom room{0x100, 0x118, minor, 0x118, 0x140, false};
+            const Record* const r = placedTable(room, kSizes, at(entry));
+            if (r) std::printf("%x %u: %x %x %x %x\n", entry, minor, r->first & 15, r->second & 15, r->third & 15, r->fourth & 15);
+            else if (!room.bad) std::printf("unflagged %x %u\n", entry, minor);
+        }
+    // Two copies fit in the block's 40 bytes, a third does not; a null table is no copy and no fault.
+    TableRoom room{0x100, 0x118, 9, 0x118, 0x140, false};
+    const bool two = placedTable(room, kSizes, at(0x100)) && placedTable(room, kSizes, at(0x104)) && !room.bad;
+    const bool none = !placedTable(room, kSizes, at(0)) && !room.bad;
+    const bool full = placedTable(room, kSizes, at(0x100)) == nullptr;
+    std::printf("room: %d %d %d %d\n", two, none, full, room.bad);
 }
 '''
 
@@ -1147,9 +1167,12 @@ PLAYER_HARNESS = r'''#include <cstdio>
 #include "MachineRecord.hpp"
 using opxy::u32; using opxy::u8; using opxy::platform::Address;
 template <class F> F function(const void* p) { return reinterpret_cast<F>(const_cast<void*>(p)); }
-struct Slot { u32 number, page; const char* id; char name[16]; bool running; const opxy::platform::MachineRecord* made; };
-Slot slots[3] = {{70, 180, "karplus", "karplus", false, nullptr}, {7, 181, "chords", "chords", false, nullptr},
-                 {9, 182, "gone", "gone", false, nullptr}};
+struct Slot {
+    u32 number, page; const char* id; char name[16]; bool running; const opxy::platform::MachineRecord* made;
+    const opxy::platform::Player* player;
+};
+Slot slots[3] = {{70, 180, "karplus", "karplus", false, nullptr, nullptr}, {7, 181, "chords", "chords", false, nullptr, nullptr},
+                 {9, 182, "gone", "gone", false, nullptr, nullptr}};
 const u32 slot_count = 3;
 void sdkPlayerBecome(void* object, const opxy::platform::Player* player) {
     *static_cast<const void* const**>(object) = player->vtable;
@@ -1228,6 +1251,7 @@ int main() {
     };
     line(0), line(1);
     slots[1].made = &made;
+    slots[1].player = made.player->player();  // as placeMachine copies it (placedPlayer)
     slots[1].running = true;
     std::printf("%d\n", kPlayerRows[0].player() == &own_player);
     line(0), line(1);
@@ -1284,6 +1308,20 @@ class RuntimeMachines(unittest.TestCase):
                 continue
             value += 0x10002
             self.assertEqual((reason, int(got, 16)), ('0', {'1': value, '2': value & 0xffff, '3': value >> 16}[kind]))
+
+    def test_a_record_is_read_as_far_as_its_minor_version_goes(self):
+        # What follows an older, shorter record or table in its image is not taken for the new fields, which read as
+        # zero; one that would pass the image's end is refused, as one past the room is.
+        got = dict(line.split(': ') for line in self.program('placed record', RECORD_HARNESS)().splitlines())
+        self.assertEqual(got.pop('room'), '1 1 1 1')
+        words = {0x100: '1 2 3 4', 0x108: '3 4 5 6', 0x10c: '4 5 6 0', 0x110: '5 6 0 0'}
+        fields = {0: 2, 1: 2, 2: 3, 4: 3, 5: 4, 9: 4}
+        expected = {}
+        for at, whole in words.items():
+            for minor, n in fields.items():
+                if at + 4 * n <= 0x118:  # else it would pass the image's end
+                    expected[f'{at:x} {minor}'] = ' '.join(whole.split()[:n] + ['0'] * (4 - n))
+        self.assertEqual(got, expected)
 
     def test_a_machines_rows_come_and_go_under_every_reader(self):
         # The readers run at each word written: a row is whole or empty, no other row moves, a place is taken again

@@ -1,4 +1,5 @@
 """Open-XY loadable / loader_source: the loader's source with a build's values, and its records."""
+import functools
 import json
 from pathlib import Path
 import struct
@@ -10,16 +11,34 @@ from .budgets import ARTWORK_ROOM, FULL_BUDGET, GUI_BUDGET, HEAP_BUDGET, MACHINE
 from .eligible import loaded
 from .xymod import (
     ABI_MAJOR, ABI_MINOR, CAPABILITIES, DEFAULT_ROOT, DISPLAY_REASONS, EXPORTS, EXPORT_NAMES, EXPORT_SYMBOLS, IMPORT,
-    KINDS, MESSAGES, OS, ROOT, SERVICE, SLOTS, WHY, head_kinds
+    KINDS, MESSAGES, OS, ROOT, SLOTS, WHY, head_kinds
 )
 
 TEMPLATE = 'loadable/loadable.cpp.in'
 
 
+@functools.cache
+def answers_none():
+    """The exports of a service whose 0 means "none" to a mod, as to the base's own units, which a link binds to
+    kit_absent without it (native.service_fallbacks): a base that leaves one out still loads the files that import it."""
+    from .. import native
+    services = {*native.config()['services'], 'loadable'}
+    fallbacks = {name for shared in (False, True) for each in native.service_fallbacks(services, shared).values()
+                 for name in each}
+    return frozenset(name for name, symbol in zip(EXPORT_NAMES, EXPORT_SYMBOLS)
+                     if name in EXPORTS['services'] and symbol in fallbacks)
+
+
+def absent_symbol(name):
+    """What an export a base leaves out binds: kit_absent (answers 0) for one that answers none, else kit_missing, which
+    answers 0 too, but the loader refuses a file that imports it (LoadPart.hpp kMissingExport)."""
+    return 'kit_absent' if name in answers_none() else 'kit_missing'
+
+
 def export_symbols(services):
-    """The base symbol each export binds in a build linking `services`: kit_absent (answers 0)
-    for one whose service the base does not link."""
-    return tuple('kit_absent' if EXPORTS['services'].get(name, '') not in ('', *services) else symbol
+    """The base symbol each export binds in a build linking `services`: absent_symbol for one whose service the base
+    does not link."""
+    return tuple(absent_symbol(name) if EXPORTS['services'].get(name, '') not in ('', *services) else symbol
                  for name, symbol in zip(EXPORT_NAMES, EXPORT_SYMBOLS))
 
 
@@ -70,9 +89,13 @@ def records_space_bytes(built):
     return rows, rows * LOADER_ROW_BYTES + COMPANION_ROW_BYTES
 
 
-def offered_capabilities(services):
-    """Capability strings this base offers in manifest checks and status files."""
-    return [*CAPABILITIES, *(SERVICE + s for s in sorted(services))]
+def short_export(name):
+    """An export's name as a refusal names it, at most 31 characters: a C++ one's function with its innermost scope."""
+    if name.startswith('__Z'):
+        from ..loadable_abi import mangled_name
+        scope, function = mangled_name(name)
+        name = '::'.join((*scope[-1:], function))
+    return name.lstrip('_')[:31]
 
 
 def bitmask_words(numbers):
@@ -118,8 +141,7 @@ def records_assembly(machines, *, services=(), l2=False, rules=None, fixed=None,
     built_gui = built_in_gui_bytes(machines)
     _pools, taken = base_numbers(machines, rules=rules, fixed=fixed, reserved=reserved)
     exports = export_symbols(services)
-    offers = offered_capabilities(services)
-    for cap in offers:
+    for cap in CAPABILITIES:
         require(cap.isascii() and '"' not in cap and '\\' not in cap and '\n' not in cap,
                 f'Invalid capability name: {cap!r}')
     lines = [
@@ -140,7 +162,7 @@ def records_assembly(machines, *, services=(), l2=False, rules=None, fixed=None,
         f'    .long {space}',
         '.global sdk_loader_capability_count',
         'sdk_loader_capability_count:',
-        f'    .long {len(offers)}',
+        f'    .long {len(CAPABILITIES)}',
         '.global sdk_loader_built_in_gui_bytes',
         'sdk_loader_built_in_gui_bytes:',
         f'    .long {built_gui}',
@@ -149,9 +171,9 @@ def records_assembly(machines, *, services=(), l2=False, rules=None, fixed=None,
         *(f'    .long {symbol}' for symbol in exports),
         '.global sdk_loader_capabilities',
         'sdk_loader_capabilities:',
-        *(f'    .long .Lcap_{i}' for i in range(len(offers))),
+        *(f'    .long .Lcap_{i}' for i in range(len(CAPABILITIES))),
     ]
-    for i, cap in enumerate(offers):
+    for i, cap in enumerate(CAPABILITIES):
         lines.append(f'.Lcap_{i}:')
         lines.append(f'    .asciz "{cap}"')
     lines.append('')
@@ -238,7 +260,9 @@ def generate(directory, machines=(), root=DEFAULT_ROOT, preload=False, disagree=
                   REST=((leave or LEAVE_MS) * TICKS_PER_SECOND + 999) // 1000, FILL='true' if leave else 'false',
                   SITES=site_table(json.loads((ROOT / 'profiles/opxy-1.2.1.json').read_text(encoding='utf-8'))),
                   ASSET=GENERIC_ASSET, GENERIC_PAGE=', '.join(map(str, generic_page())),
-                  MESSAGES=', '.join('"' + MESSAGES.get(r, 'did not load') + '"' for r in range(32)),
-                  WHY=', '.join('"' + WHY.get(r, 'refused') + '"' for r in range(32)),
-                  DISPLAY_REASONS=', '.join('"' + DISPLAY_REASONS.get(r, str(r)) + '"' for r in range(32)))
+                  MESSAGES=', '.join('"' + MESSAGES.get(r, 'did not load') + '"' for r in range(64)),
+                  WHY=', '.join('"' + WHY.get(r, 'refused') + '"' for r in range(64)),
+                  DISPLAY_REASONS=', '.join('"' + DISPLAY_REASONS.get(r, str(r)) + '"' for r in range(64)),
+                  SERVICE_EXPORTS=', '.join(f'{{{i}, "{short_export(name)}"}}' for i, name in enumerate(EXPORT_NAMES)
+                                            if name in EXPORTS['services']))
     return expand(TEMPLATE, values, Path(directory) / 'loadable.cpp')

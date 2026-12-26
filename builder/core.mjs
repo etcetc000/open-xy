@@ -628,8 +628,7 @@ export const MACHINE_SORTS = Object.keys(SORTS);
 // The words people use for each kind, as the builder's filters and details name them.
 const KIND_WORDS = {synth: 'synth synths synthesizer', drum: 'drum drums drum kit', sample: 'sample sampler samplers sample engine',
   effect: 'effect effects fx send effect', player: 'player players note player', controller: 'controller controllers aux auxiliary cv track 12'};
-// The machines to list, each with its collection index (which keeps its memory-map
-// colour), in the chosen order. Every word of `query` must appear in the machine's name,
+// The machines to list, each with its collection index, in the chosen order. Every word of `query` must appear in the machine's name,
 // ID, description, maintainer, repository (owner/name, which names a collection), kind
 // or one of its keywords; every keyword in `keywords` must be its own.
 export function browseMachines(machines, {query = '', kind = 'all', keywords = [], favorites = null, sort = 'featured'} = {}) {
@@ -1125,9 +1124,7 @@ export const fullMemoryKit = kit => {
   const place = fullMemoryPlace(profile);
   const definitions = Object.fromEntries(Object.entries(kit.definitions ?? {}).map(([k, v]) => [k, place(v)]));
   const moved = new Map((kit.layoutObjects?.expanded ?? []).map(o => [o.name, o]));
-  // The loaded machines' budget on each processor is this layout's (LoadSlots.hpp heapBudget, guiBudget).
-  const loader = kit.loader && {...kit.loader, heapBudget: kit.loader.fullBudget, guiBudget: kit.loader.fullBudget};
-  return {...kit, profile, definitions, experimental: true, fullMemoryMode: true, ...(loader ? {loader} : {}),
+  return {...kit, profile, definitions, experimental: true, fullMemoryMode: true,
     objects: kit.objects.map(o => moved.get(o.name) ?? o), moduleVoices: new Set([...moved.values()].map(o => o.owner))};
 };
 
@@ -1414,9 +1411,6 @@ export async function openKit(kit) {
       Number.isInteger(loader.format) && loader.format === 4 &&
       loader.device === 'op-xy' && loader.os === '1.2.1' &&
       Number.isInteger(loader.slots) && loader.slots > 0 && loader.slots <= 254 &&
-      [loader.heapBudget, loader.guiBudget, loader.fullBudget].every(n =>
-        Number.isInteger(n) && n >= 0 && n < 2 ** 32) &&
-      Number.isInteger(loader.heapBudgetReason) && loader.heapBudgetReason > 0 &&
       Number.isInteger(loader.rowBytes) && loader.rowBytes > 0 &&
       Number.isInteger(loader.companionBytes) && loader.companionBytes > 0 &&
       loader.asset === 'xymod.svg' && typeof loader.genericPage === 'string' &&
@@ -1435,7 +1429,7 @@ export async function openKit(kit) {
     const index = kit.packages;
     check(index && typeof index === 'object' && !Array.isArray(index) &&
       index.schema === 'open-xy.catalog-packages' && index.schema_version === 1 &&
-      index.device === kit.loader.device && index.os === kit.loader.os &&
+      index.device === kit.loader.device &&
       Array.isArray(index.packages), 'Invalid loadable package index');
     const packageIds = new Set();
     for (const pkg of index.packages) {
@@ -1685,10 +1679,12 @@ export function loaderRecordsObject(kit, builtInMachines, numbers, services, sel
   const space = rows * loader.rowBytes + loader.companionBytes;
   const builtInGuiBytes = builtInMachines.reduce((n, m) => n + (m.guiPageBytes ?? 0), 0) +
     selectedExtensions.reduce((n, e) => n + (e.guiPageBytes ?? 0), 0);
-  const exportSymbols = loader.exports.map(e => e.service && !services.has(e.service) ? 'kit_absent' : e.symbol);
+  // An export whose service the base leaves out: kit_absent when its 0 means none, else kit_missing, which the loader
+  // refuses a file for importing (tooling/loadable/loader_source.py absent_symbol).
+  const exportSymbols = loader.exports.map(e => e.service && !services.has(e.service) ? (e.absent ?? 'kit_absent') : e.symbol);
   const uniqueExports = [];
   for (const sym of exportSymbols) if (!uniqueExports.includes(sym)) uniqueExports.push(sym);
-  const capabilities = [...loader.capabilities, ...[...services].sort().map(s => 'service.' + s)];
+  const {capabilities} = loader;
   const encodedCaps = capabilities.map(c => utf8.encode(c + '\0'));
   const exportsAt = 0x94, capsAt = exportsAt + 4 * exportSymbols.length;
   const capStringsAt = capsAt + 4 * capabilities.length;
@@ -1755,7 +1751,7 @@ export function loaderRecordsObject(kit, builtInMachines, numbers, services, sel
   section(6, [0x01, 2, 0, 0, symtab, 16 * symbols, 7, 5, 4, 16]);
   section(7, [0x09, 3, 0, 0, strtab, strings.length, 0, 0, 1, 0]);
   section(8, [0x11, 3, 0, 0, shstrtab, sectionNames.length, 0, 0, 1, 0]);
-  return {elf: bytes, meta: {l2: Boolean(l2), taken, rows, space, builtInGuiBytes, capabilities, exports: exportSymbols}};
+  return {elf: bytes, meta: {l2: Boolean(l2), taken, rows, space, capabilities, exports: exportSymbols}};
 }
 
 // The data symbols SDK code names stock data through (tooling/native.py data_symbols): every link
@@ -1771,6 +1767,9 @@ export function dataSymbols(profile, services) {
 const stockAdapters = new Set(['voice.o', 'display.o', 'screen.o', 'registration.o', 'control.o',
   'fx_object.o', 'sample_voice.o', 'player_object.o']);
 const stockSymbol = /^stock_[0-9a-f]{8}$/;
+// tooling/l1_decode.py SDRAM and ON_CHIP.
+const stockMemory = [[0x84000000, 0x90000000], [0x08010000, 0x08040000], [0x11800000, 0x11808000],
+  [0x11900000, 0x11908000], [0x11a00000, 0x11a10000], [0x11b00000, 0x11b02000]];
 export function stockImports(object, extensions = []) {
   const imports = [];
   for (const symbol of object.symbols) {
@@ -1785,7 +1784,8 @@ export function stockImports(object, extensions = []) {
       extensions.some(e => e.id === object.extension && processorOf(e));
     check(platform || adapter || panel, object.name + ': stock symbols are private to platform code and generated adapters');
     const address = parseInt(symbol.name.slice(6), 16);
-    check(address >= 0x84000000 && address < 0x90000000, object.name + ': ' + symbol.name + ' outside stock SDRAM');
+    check(stockMemory.some(([low, high]) => address >= low && address < high),
+      object.name + ': ' + symbol.name + " outside stock's memory");
     imports.push(symbol.name);
   }
   return imports;
@@ -2363,10 +2363,10 @@ export function partitionSelection(kit, ids = []) {
   return {builtIn, loadable};
 }
 
-// Capabilities offered by a linked loader base (built-in capabilities + service.<name> for each linked service).
+// Capabilities offered by a linked loader base (the manifest's `needs` name them).
 export function offeredLoadableCapabilities(kit, linked) {
   if (!kit?.loader || !linked?.services?.has('loadable')) return new Set();
-  return new Set([...kit.loader.capabilities, ...[...linked.services].map(s => 'service.' + s)]);
+  return new Set(kit.loader.capabilities);
 }
 
 // Unmet capability needs of a loadable package against a linked loader base.
@@ -2375,6 +2375,14 @@ export function unmetLoadableNeeds(kit, linked, pkg) {
   if (!needs.length) return [];
   const offered = offeredLoadableCapabilities(kit, linked);
   return needs.filter(need => !offered.has(need));
+}
+
+// Why a base of interface `base` can't load a package built for interface `stated`, or null when it can (LoadManifest.hpp
+// checkManifest): the major version must be the same and the minor not above the base's.
+export function interfaceRefusal(base, stated) {
+  const [major, minor] = base.split('.').map(Number), [asked, least] = stated.split('.').map(Number);
+  if (asked !== major) return `made for another Open-XY (interface ${stated}, and this base has ${base}).`;
+  return least > minor ? `needs a newer Open-XY (interface ${stated}, and this base has ${base}).` : null;
 }
 
 // Synchronous validation of loadable package catalog metadata, interface version, and base capabilities.
@@ -2394,8 +2402,9 @@ export function checkLoadableSelection(kit, linked, synthIds = []) {
     check(pkg !== undefined, `${id}: loadable package is missing from this kit.`);
     check(LOADABLE_KINDS.includes(pkg.kind), `${id}: the loader does not load ${pkg.kind} machines yet.`);
     check(pkg.format === kit.loader.format, `${id}: package format ${pkg.format} is not supported (expected ${kit.loader.format}).`);
-    check(pkg.interface === kit.loader.interface && (!pkg.imports || pkg.imports['open-xy'] === kit.loader.interface),
-      `${id}: package interface ${pkg.interface} does not match base interface ${kit.loader.interface}.`);
+    check(!pkg.imports || pkg.imports['open-xy'] === pkg.interface, `${id}: package interface ${pkg.interface} is not the one it imports.`);
+    const refusal = interfaceRefusal(kit.loader.interface, pkg.interface);
+    check(!refusal, `${id}: ${refusal}`);
     for (const need of pkg.needs ?? []) {
       check(offered.has(need), `${id}: requires ${need}, which this base does not offer.`);
     }
@@ -2416,32 +2425,10 @@ export const packageGuiBytes = pkg => {
   return (g.code ?? 0) + (g.data ?? 0) + (g.working ?? 0) + (g.page ?? 0);
 };
 
-// Which selected loadable machines the device will load under its heap budgets, as both roles decide at start
-// (tooling/loadable/budgets.py budget_plan): in slot order (bytewise ID), until the next would cross the audio or the
-// GUI budget; it and every later one stay off ('heap budget'; `over` names the heap the first one crossed).
-// Beyond the base's slots, the rest stay off too ('no free slot').
-// Returns {budget, used, guiBudget, gui, over, loaded: [pkg], off: [{pkg, reason}]}.
-export function loadableBudget(kit, packages = [], builtInGui = 0) {
-  const budget = kit?.loader?.heapBudget ?? 0, rawGuiBudget = kit?.loader?.guiBudget ?? 0;
-  const guiBudget = Math.max(0, rawGuiBudget - builtInGui);
-  const slots = kit?.loader?.slots ?? 0;
-  const ordered = [...packages].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  const loaded = [], off = [];
-  let used = 0, gui = 0, over = null;
-  for (const pkg of ordered) {
-    const bytes = packageAudioBytes(pkg), page = packageGuiBytes(pkg);
-    if (loaded.length + off.length >= slots) { off.push({pkg, reason: 'no free slot'}); continue; }
-    over ??= bytes > budget - used ? 'audio' : page > guiBudget - gui ? 'gui' : null;
-    if (over) off.push({pkg, reason: 'heap budget'});
-    else { used += bytes; gui += page; loaded.push(pkg); }
-  }
-  return {budget, used, guiBudget, gui, over, loaded, off};
-}
-
 // Validate a selection of loadable packages against a linked loader base (and optional
-// artifact bytes keyed by filename). Rejects missing packages/artifacts, mismatched interface
-// versions (!= kit.loader.interface), wrong format, digest/size/CRC mismatches, corrupt headers
-// or CONT sections, or unmet base service needs before installation. Selected loadable machines
+// artifact bytes keyed by filename). Rejects missing packages/artifacts, interface versions the
+// base can't load (interfaceRefusal), wrong format, digest/size/CRC mismatches, corrupt headers
+// or CONT sections, or unmet base needs before installation. Selected loadable machines
 // never enter linkKit.
 export async function validateLoadableSelection(kit, linked, synthIds = [], artifacts = null) {
   const checked = checkLoadableSelection(kit, linked, synthIds);
@@ -2458,7 +2445,7 @@ export async function validateLoadableSelection(kit, linked, synthIds = [], arti
       expectedBytes: pkg.bytes,
       expectedSha256: pkg.sha256,
       expectedCrc32: pkg.crc32,
-      expectedInterface: kit.loader.interface,
+      baseInterface: kit.loader.interface,
       offeredCapabilities: offered,
     });
     xymods.push(parsed);
@@ -2487,8 +2474,7 @@ function placeObjects(kit, objects, definitions, extensions, services, limit, se
     for (const {o, s} of all) {
       cursor = align(cursor, s.alignment);
       placements.set(o.name + ':' + s.index, cursor);
-      if (s.size) segments.push({owner: o.owner, name: s.name, group, address: cursor, size: s.size,
-        ...(o.moduleUsers || o.name.startsWith('sdk/runtime/_opxy_') ? {library: true} : {})});
+      if (s.size) segments.push({owner: o.owner, name: s.name, group, address: cursor, size: s.size});
       cursor += s.size;
     }
     if (group === 'data') initializedEnd = cursor;
@@ -2509,9 +2495,7 @@ function placeObjects(kit, objects, definitions, extensions, services, limit, se
       `${moved.length === 1 ? 'keeps its' : 'keep their'} voices here rather than in the stock heap` : '';
     const error = new Error(`These machines need more than the ${Number((limit / 1024).toFixed(2))} KiB available: ${shares.join(', ')}${voices}`);
     error.capacity = true;  // callers can tell a selection that does not fit from other link errors
-    // The whole selection is placed, past the limit too, so the memory bar can draw it: each owner's segments and the
-    // bytes allocated, as a link that fits gives them (the builder's memory bar).
-    error.segments = segments;
+    // The whole selection is placed, past the limit too, so the builder can say how far over it is.
     error.sizes = {allocated, limit, over: allocated - limit};
     throw error;
   }
@@ -3707,6 +3691,10 @@ function validContPathFor(id, path, displayAsset) {
     const match = /^aux_presets\/([a-z][a-z0-9_]{0,14})\/[a-z0-9][a-z0-9 _-]{0,63}\.json$/.exec(path);
     return Boolean(match && (match[1] === id || match[1] === 'cv'));
   }
+  if (path.startsWith('samples/')) {
+    const match = /^samples\/([a-z][a-z0-9_]{0,14})\/[a-z0-9][a-z0-9_-]{0,23}\.wav$/.exec(path);
+    return Boolean(match && match[1] === id);
+  }
   return false;
 }
 
@@ -3747,7 +3735,7 @@ function describedSynth(id, desc) {
 // Parse and verify a format-4 .xymod package, extracting its manifest, a synth's DESC metadata, CONT files,
 // and a synth's stock op1_factory.json catalog entry (empty string for the others and aux-track synths).
 export async function readXymod(bytes, {expectedId = null, expectedBytes = null, expectedSha256 = null,
-  expectedCrc32 = null, expectedInterface = null, offeredCapabilities = null} = {}) {
+  expectedCrc32 = null, baseInterface = null, offeredCapabilities = null} = {}) {
   check(bytes instanceof Uint8Array && bytes.length >= XYMD_HEADER_BYTES, 'Corrupt .xymod package: truncated header');
   check(bytes.length <= XYMD_FILE_LIMIT && bytes.length % 4 === 0, 'Corrupt .xymod package: invalid file size');
   if (expectedBytes !== null) check(bytes.length === expectedBytes, `Package size mismatch (${bytes.length} != ${expectedBytes})`);
@@ -3777,14 +3765,18 @@ export async function readXymod(bytes, {expectedId = null, expectedBytes = null,
   if (expectedId !== null) check(manifest.id === expectedId, `Module ID mismatch (${manifest.id} != ${expectedId})`);
   check(LOADABLE_KINDS.includes(manifest.kind), `${manifest.id}: unsupported module kind ${manifest.kind}`);
   check(manifest.device === 'op-xy', `${manifest.id}: module is not for op-xy`);
-  check(Array.isArray(manifest.os) && manifest.os.includes('1.2.1'), `${manifest.id}: module is not for OS 1.2.1`);
+  // The version as its text has it, as the device reads it (LoadManifest.hpp): an escaped digit is no version there.
+  const manifestText = new TextDecoder().decode(bytes.subarray(manifestAt, manifestAt + manifestBytes));
   check(isPlainObject(manifest.imports) && Object.keys(manifest.imports).length === 1 &&
-    typeof manifest.imports['open-xy'] === 'string' && /^\d{1,3}\.\d{1,3}$/.test(manifest.imports['open-xy']),
+    typeof manifest.imports['open-xy'] === 'string' && /^\d{1,3}\.\d{1,3}$/.test(manifest.imports['open-xy']) &&
+    /"open-xy"\s*:\s*"\d{1,3}\.\d{1,3}"/.test(manifestText),
     `${manifest.id}: invalid module imports`);
-  if (expectedInterface !== null) {
-    check(manifest.imports['open-xy'] === expectedInterface,
-      `${manifest.id}: module interface ${manifest.imports['open-xy']} does not match ${expectedInterface}`);
+  if (baseInterface !== null) {
+    const refusal = interfaceRefusal(baseInterface, manifest.imports['open-xy']);
+    check(!refusal, `${manifest.id}: ${refusal}`);
   }
+  // Only a file that depends on one OS states `os`; read after the interface, as the device does.
+  check(manifest.os === undefined || (Array.isArray(manifest.os) && manifest.os.includes('1.2.1')), `${manifest.id}: module is not for OS 1.2.1`);
   const needs = manifest.needs === undefined ? [] : manifest.needs;
   check(Array.isArray(needs) && needs.length <= 32 && needs.every(n => typeof n === 'string' && n.length > 0),
     `${manifest.id}: invalid module needs`);

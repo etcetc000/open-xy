@@ -524,10 +524,6 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
             device=xymod.DEVICE,
             os=xymod.OS,
             slots=xymod.SLOTS,
-            heapBudget=budgets.HEAP_BUDGET,
-            guiBudget=budgets.GUI_BUDGET,
-            fullBudget=budgets.FULL_BUDGET,
-            heapBudgetReason=budgets.HEAP_BUDGET_REASON,
             rowBytes=loader_source.LOADER_ROW_BYTES,
             companionBytes=loader_source.COMPANION_ROW_BYTES,
             asset=loader_source.GENERIC_ASSET,
@@ -535,7 +531,7 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
             genericPageSha256=sha(generic),
             capabilities=list(xymod.CAPABILITIES),
             exports=[dict(name=name, symbol=symbol,
-                          **({'service': xymod.EXPORTS['services'][name]}
+                          **({'service': xymod.EXPORTS['services'][name], 'absent': loader_source.absent_symbol(name)}
                              if name in xymod.EXPORTS['services'] else {}))
                      for name, symbol in zip(xymod.EXPORT_NAMES, xymod.EXPORT_SYMBOLS)],
         )
@@ -597,9 +593,9 @@ def write_builder(kit, output):
                "import * as Bundles from './site-bundle.mjs';\n")
     require(app.startswith(imports), 'Unexpected browser imports')
     # Keep the public source as ES modules; inline a closed namespace for file://.
-    exports = ('requireThat decode64 sha256 equal readObject readLayout readSelection bundleSelection offeredMachines assignNumbers chosenByDefault moduleBytes heapBytes offersExpandedMemory memoryKit offersFullMemory fullMemoryKit fullPoolLayout hotHomeBytes bootImageBytes BOOT_IMAGE_LIMIT graphicsKit previewModule openKit linkKit readLdr '
+    exports = ('requireThat decode64 sha256 equal readObject readLayout readSelection bundleSelection offeredMachines assignNumbers chosenByDefault heapBytes offersExpandedMemory memoryKit offersFullMemory fullMemoryKit fullPoolLayout hotHomeBytes graphicsKit previewModule openKit linkKit readLdr '
                'LOADER_RECORDS_OBJECT loaderRecordsObject packageMachine allMachines partitionSelection offeredLoadableCapabilities unmetLoadableNeeds checkLoadableSelection validateLoadableSelection planLoadableBuild '
-               'packageAudioBytes packageGuiBytes loadableBudget '
+               'packageAudioBytes packageGuiBytes '
                'parseSettings mergeSettings decodeCont readXymod transferBuild '
                'patchFirmware recoverFirmware stepSettings extensionSelection sharedClaim claimLabel presetFiles artworkForGraphics selectArtwork graphicsForMachine buildAssets zipFiles sourceUrl sourceName '
                'KIT_KEYS kitWord kitKey kitModel kitGroup kitChoices kitSelectedKey kitMix kitHeader '

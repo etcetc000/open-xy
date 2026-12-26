@@ -260,6 +260,19 @@ int sdkLoaderRegisterEffect(const opxy::platform::Record* record) __asm__(
 /// @return 1 when it has.
 int sdkLoaderScreenReady(const opxy::platform::Record* record,
                          const opxy::platform::Screen* screen) __asm__("sdk_loader_screen_ready");
+/// Whether a loaded engine's record and its own screen's page are in place, the page's artwork
+/// left out as above: the shared tables ask it whether or not the page shows.
+/// @param record The machine's record.
+/// @param screen Its screen, or null for a stock page.
+/// @return 1 when they are.
+int sdkLoaderEngineReady(const opxy::platform::Record* record,
+                         const opxy::platform::Screen* screen) __asm__("sdk_loader_engine_ready");
+/// The same for an effect.
+/// @param record The effect's record.
+/// @param screen Its screen, or null for a stock page.
+/// @return 1 when they are.
+int sdkLoaderEffectReady(const opxy::platform::Record* record,
+                         const opxy::platform::Screen* screen) __asm__("sdk_loader_effect_ready");
 /// Makes a stock Maestro object the player's, with a new State.
 /// @param object The object, a waiting player's.
 /// @param player The player.
@@ -268,7 +281,11 @@ void sdkPlayerBecome(void* object, const opxy::platform::Player* player) __asm__
 /// Stands in for an export whose service this base does not have.
 /// @return 0.
 int kitAbsent() __asm__(
-    "kit_absent"); // startup's 0: an export whose service this base does not link
+    "kit_absent"); // startup's 0: an export whose service this base does not link, which answers none
+/// Stands in for an export this base leaves out whose 0 a mod can't take for "none": the loader refuses a file
+/// that imports it (LoadPart.hpp kMissingExport). Its own function, so that its address is its own.
+/// @return 0.
+int kitMissing() __asm__("kit_missing");
 /// The low 64 bits of a 64-bit product, for a part's long long multiplies.
 /// @param a A factor.
 /// @param b The other.
@@ -281,6 +298,13 @@ unsigned long long sdkMuldi3(unsigned long long a, unsigned long long b) __asm__
 /// @return False when the descriptor has no caption for it.
 bool sdkLoaderDescriptorCaption(const opxy::parameters::ParameterDescriptor& item, opxy::i32 value,
                                 char* text) __asm__("sdk_loader_descriptor_caption");
+}
+
+/// See its declaration.
+int kitMissing()
+{
+    __asm__ volatile(""); // keeps it apart from any other function that returns 0
+    return 0;
 }
 
 // The export ___muldi3 (a 64-bit product's low 64 bits, the compiler's call for a long long

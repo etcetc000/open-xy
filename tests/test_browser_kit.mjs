@@ -76,9 +76,8 @@ test('shared modules link once for any user and disappear with the last user', (
   for (const selected of [['a'], ['b'], ['a','b'], ['c']]) {
     const linked = linkKit(kit, selected);
     assert.equal(linked.globals.has('pulse'), !selected.includes('c'));
-    const library = linked.segments.filter(s => s.library);
-    assert.equal(library.reduce((n,s) => n+s.size, 0), selected.includes('c') ? 0 : 4);
-    assert.ok(library.every(s => s.owner === null));
+    const shared = linked.segments.filter(s => s.owner === null);
+    assert.equal(shared.reduce((n,s) => n+s.size, 0), selected.includes('c') ? 0 : 4);
   }
 });
 
@@ -532,14 +531,11 @@ test('a larger-memory build loads its module lower, shrinks the heap and restore
   assert.throws(() => linkKit(large, ['a']), e => e.capacity === true && /need more than the 2048 KiB available/.test(e.message));
   const big = linkKit(memoryKit(large, true), ['a']);
   assert.ok(big.sizes.allocated > kit.profile.reserved_bytes);
-  // The refusal carries the whole selection's sizes, placed past the limit as the larger layout places them, for the
-  // builder's memory bar: what it needs, the limit, how far over, and each owner's segments.
+  // The refusal carries the whole selection's sizes, placed past the limit as the larger layout places them: what it
+  // needs, the limit and how far over.
   const refused = (() => { try { linkKit(large, ['a']); } catch (error) { return error; } })();
   assert.deepEqual(refused.sizes, {allocated:big.sizes.allocated, limit:moduleBytes(kit.profile),
     over:big.sizes.allocated - moduleBytes(kit.profile)});
-  const owned = segments => segments.filter(s => s.owner === 'a').reduce((n, s) => n + s.size, 0);
-  assert.equal(owned(refused.segments), owned(big.segments));
-  assert.ok(owned(refused.segments) >= 3 * 1024 ** 2);
   await assert.rejects(patchFirmware(kit, big, stock), /Module exceeds its profile/);
   assert.equal(readLdr(await patchFirmware(memoryKit(large, true), big, stock)).at(-2).target, module.target);
   // Recovery's search skips selections that cannot fit, here 'b' tried before 'a'.
@@ -1621,7 +1617,7 @@ test('machine capacity includes the moved log ring and aligned Drumline copy bef
   for (const over of [1, 1928, moduleBytes(k.profile) - limit + 1]) {
     state.size += over;
     assert.throws(() => link(k), error => error.capacity && error.sizes.limit === limit &&
-      error.sizes.over === over && error.segments.some(s => s.name === '.bss'));
+      error.sizes.over === over);
     state.size -= over;
   }
   state.size += 1928;
@@ -1898,8 +1894,8 @@ test('loader base links empty and built-in selections, installs nothing below co
       name:'sdk/loadable.o', owner:null, service:'loadable'},
   ];
   kit.loader = {
-    interface: '0.8', abi: [0, 8], format: 4, device: 'op-xy', os: '1.2.1',
-    slots: 144, heapBudget: 3984588, guiBudget: 3984588, fullBudget: 16777216, heapBudgetReason: 28, rowBytes: 172, companionBytes: 16, asset: 'xymod.svg',
+    interface: '1.0', abi: [1, 0], format: 4, device: 'op-xy', os: '1.2.1',
+    slots: 144, rowBytes: 172, companionBytes: 16, asset: 'xymod.svg',
     genericPage: genericSvg, genericPageSha256: genericHash,
     capabilities: ['memory.voices', 'memory.shared'],
     exports: [
@@ -1910,14 +1906,14 @@ test('loader base links empty and built-in selections, installs nothing below co
   };
   const pkgA = await makeXymod({id:'additive', name:'Additive'});
   const pkgB = await makeXymod({id:'gem', name:'Gem'});
-  const pkgOld = await makeXymod({id:'oldabi', name:'Old', iface:'0.2', needs:['service.loadable']});
-  const pkgConductor = await makeXymod({id:'conductor', name:'Conductor', needs:['service.aux', 'service.aux_menu', 'service.control']});
-  const pkgNexus = await makeXymod({id:'nexus', name:'Nexus', needs:['service.drum_locks', 'service.drums', 'service.step_pass', 'service.synth_shift']});
-  const pkgGlobal = await makeXymod({id:'needsglobal', name:'NeedsGlobal', needs:['service.player_global']});
+  const pkgNew = await makeXymod({id:'newabi', name:'New', iface:'1.1'});
+  const pkgConductor = await makeXymod({id:'conductor', name:'Conductor'});
+  const pkgNexus = await makeXymod({id:'nexus', name:'Nexus'});
+  const pkgSomeday = await makeXymod({id:'someday', name:'Someday', needs:['content.someday']});
   kit.packages = {
-    schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', os: '1.2.1', format: 4, interface: '0.8',
-    imports: {'open-xy': '0.8'},
-    packages: [pkgA.pkg, pkgB.pkg, pkgOld.pkg, pkgConductor.pkg, pkgNexus.pkg, pkgGlobal.pkg],
+    schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', format: 4, interface: '1.0',
+    imports: {'open-xy': '1.0'},
+    packages: [pkgA.pkg, pkgB.pkg, pkgNew.pkg, pkgConductor.pkg, pkgNexus.pkg, pkgSomeday.pkg],
   };
   // Empty loader base (0 built-ins) links loadable + catalog synth services, installs only stock's catalog below
   // content/ (the generic page's artwork is the base's own), and recovers.
@@ -1949,11 +1945,11 @@ test('loader base links empty and built-in selections, installs nothing below co
   const custom = linkKit(kit, ['probefx', 'customsynth']);
   assert.ok(custom.globals.has('customsynth_entry'));
 
-  // Missing package, missing artifact, mismatched interface (!= 0.2), and unmet service needs are rejected.
+  // Missing package, missing artifact, an interface above the base's, and unmet needs are rejected.
   await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['missing']), /missing from this kit/);
   await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['additive'], {}), /missing package artifact additive\.xymod/);
   await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['additive'], {'additive.xymod': new Uint8Array(pkgA.bytes.length)}),
     /SHA-256 mismatch/);
-  await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['oldabi']), /does not match base interface 0\.8/);
-  await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['needsglobal']), /requires service\.player_global/);
+  await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['newabi']), /^Error: newabi: needs a newer Open-XY/);
+  await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['someday']), /requires content\.someday/);
 });
