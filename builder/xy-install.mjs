@@ -357,6 +357,8 @@ export async function writeBuild(client, connection, device, bundle, {packaged, 
   if (firmware) await checkAdd(client, connection, device, bundle);
   await checkSpace(client, connection, device, bundle, firmware);
   await client.checkMods(connection, turnOn);
+  // XY Forever's add of one in place refuses when the OP–XY can't save what starts: so do the writes before it.
+  if (firmware && openXy) await untilStored(client, connection);
   const image = client.hex(await client.sha256(bundle.osLdr));
   remember(storage, startup, device, [openXy && await imageOf(client, connection, openXy.id), image], openXy?.id ?? kept?.entry ?? null, name);
 
