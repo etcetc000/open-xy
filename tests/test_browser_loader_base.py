@@ -114,7 +114,9 @@ class LoaderRecordsParity(unittest.TestCase):
         profile = config()
         catalog = (native.STOCK_CONTENT / 'op1_factory.json').read_bytes()
         machines = native.Collection([], (), {native.LOADABLE_BASE: True})
-        self.assertEqual(native.prepare_assets(catalog, profile, machines), {'content/op1_factory.json': catalog})
+        self.assertEqual(native.prepare_assets(catalog, profile, machines),
+                         {'content/op1_factory.json': catalog,
+                          'content/display/openxy_overlay.svg': (native.STOCK_CONTENT.parents[2] / native.OVERLAY_ARTWORK).read_bytes()})
 
     def test_js_settings_merge_agrees_with_python_contract(self):
         from tooling import contract
