@@ -2,10 +2,11 @@
 
 1. Fetch every published catalog machine at its pinned commit, confirming
    its tag (sdk.py catalog fetch --tags).
-2. Export the release kit from the bundled machines plus those, and the SDK's own
-   extensions (extensions/, such as cpu), with release verification on the release host
+2. Pack every one of them the loader loads as a verified .xymod file (sdk.py catalog package).
+3. Export the release kit with the startup loader and those files, the rest compiled in, and the
+   SDK's own extensions (extensions/, such as cpu), with release verification on the release host
    (sdk.py kit).
-3. Build the site around the kit and deploy it to Cloudflare: --deploy beta
+4. Build the site around the kit and deploy it to Cloudflare: --deploy beta
    from staging (beta.open-xy.com), --deploy production from main
    (open-xy.com). --dry-run builds and checks everything without publishing.
 
@@ -88,7 +89,11 @@ def main(argv=None):
                            [args.stock_os, args.stock_content, *filter(None, (args.toolchain, args.compiler))])
         python = sys.executable
         run([python, 'sdk.py', 'catalog', 'fetch', '--tags'])
-        kit = out / 'kit'
+        kit, packages = out / 'kit', out / 'packages'
+        tools = [*(['--toolchain', args.toolchain] if args.toolchain else []),
+                 *(['--compiler', args.compiler] if args.compiler else [])]
+        # A machine that cannot be a file is named and stays compiled into the kit (browser_kit.kit_collection_entries).
+        run([python, 'sdk.py', 'catalog', 'package', '--out', packages, *tools])
         # The SDK's own extensions ship with the SDK, not the catalog (browser_kit.sdk_extension); those for
         # developers alone (extensions/dev) do not ship.
         folders = [ROOT / Path(name).parent for name in sorted(git('ls-files', ':(glob)extensions/*/extension.json').split())]
@@ -97,8 +102,7 @@ def main(argv=None):
         run([python, 'sdk.py', 'kit', '--collection', ROOT / 'local/catalog/collection.json', *own,
              '--stock-os', args.stock_os.resolve(), '--stock-content', args.stock_content.resolve(),
              '--preview-cxx', args.preview_cxx, '--host-cxx', args.host_cxx, '--out', kit,
-             *(['--toolchain', args.toolchain] if args.toolchain else []),
-             *(['--compiler', args.compiler] if args.compiler else []),
+             '--loader-base', '--packages', packages, *tools,
              *(['--reuse-check'] if args.reuse_check else []), *(['--fail-fast'] if args.fail_fast else []),
              *(['--full-check'] if args.full_check else []), '--check-report', out / 'checks.json'])
         print('Release kit: ' + str(kit / 'kit.json'))

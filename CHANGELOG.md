@@ -42,6 +42,10 @@
   The loader's interface is now 1.2, which adds the call that says which track's slot a player's `State` is in and
   the layout of a player's larger saved record (`PlayerSavedMore`); files packed for 1.0 and 1.1 keep loading.
 
+- Keep what a later version adds to [`state.json`](docs/loadable-standard.md#device-files). An entry the loader didn't
+  know made it set the whole file aside as damaged, which silenced every loaded machine, and it dropped fields it didn't
+  know. It now works with the rest, gives no machine a number such an entry may hold, and writes it back unchanged.
+
 - Load machines that run their float maths in the chip's [boot ROM](docs/api.md#rom-float) (`romFloat`) from
   [`.xymod` files](docs/loadable.md). Synths whose screen reads the
   [last control touched](docs/display.md#the-last-control-touched) load too, as do machines of any kind that read the
@@ -51,6 +55,11 @@
 - Accept a `.xymod` with its own samples in the builder, which refused it.
 - List the extensions that load from files on the builder's **Extensions** page, no longer among the machines there, on
   **All community machines** and on the landing page.
+- Install Open-XY [with XY Forever](docs/builder.md#with-xy-forever): the builder reads an OP-XY in XY Forever's menu,
+  sends only what changed and starts Open-XY. Installing without it stays as it was.
+- Replace an Open-XY without the loader when installing with XY Forever. Its machine numbers and open project are kept.
+- See in the builder which machines and extensions are on the connected OP-XY, also those turned off, and remove them.
+  Installing updates the ones that are off too; they stay off.
 - Load a `.xymod` built for an older minor version of the loader's interface. A file states the version it was built
   for: the major must be the base's and the minor not above it. A file that asks for more says `needs a newer Open-XY`,
   also in the status file (`needs-newer-open-xy`, before `interface-minor-differs`).
