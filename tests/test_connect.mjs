@@ -279,13 +279,26 @@ test('a mod from elsewhere is named when this site’s Open-XY offers less than 
 
 test('what an install changes is named', () => {
   const mods = {files: [], settings: settings('ok', 'karplus', 'mine')};
-  assert.deepEqual(installPlan(Client, KIT, {library: [], openXy: {}, mods}, ['moth'], '1.0').notes, ['Adds moth', 'Turns off karplus']);
+  assert.deepEqual(installPlan(Client, KIT, {library: [], openXy: {loader: 'yes'}, mods}, ['moth'], '1.0').notes, ['Adds moth', 'Turns off karplus']);
   assert.deepEqual(installPlan(Client, KIT, {library: [], openXy: null, mods}, ['moth'], '1.0').notes, []);
-  const detail = (version, there) => installPlan(Client, KIT, {library: [], openXy: {version: there}, mods}, [], version).detail;
+  const detail = (version, there) => installPlan(Client, KIT, {library: [], openXy: {version: there, loader: 'yes'}, mods}, [], version).detail;
   assert.equal(detail('0.0.9', '0.0.8'), 'Open-XY 0.0.9 replaces Open-XY 0.0.8. Your projects and settings stay.');
   for (const there of ['0.0.9', '']) assert.equal(detail('0.0.9', there), 'This updates the Open-XY on your OP–XY. Your projects and settings stay.');
   assert.match(getXyForever('beta.open-xy.com'), /from=open-xy-beta$/); assert.match(getXyForever('open-xy.com'), /from=open-xy$/);
   assert.deepEqual(['beta.open-xy.com', 'open-xy.com', ''].map(siteChannel), ['beta', 'stable', 'stable']);
+});
+
+test('what an install undoes is named: the Open-XY taken to update, its delete mark, and mods kept off after crashes', async () => {
+  const opxy = new Opxy(), plan = async chosen => installPlan(Client, KIT, await readDevice(Client, opxy.connect(), KIT), chosen, '1.0').notes;
+  opxy.firmware('previous', {name: 'Previous OS', version: '0.0.8', kind: 'open-xy'}); opxy.put('logs/status-audio.json', {});
+  opxy.put('modules/moth.xymod', xymod('moth')); opxy.put('modules/mine.xymod', xymod('mine'));
+  opxy.put('settings.json', {schema: 'open-xy.settings', schema_version: 1, modules: {moth: {enabled: true}, mine: {enabled: true}}, options: {}});
+  assert.deepEqual((await plan(['moth'])).slice(-1), ['Updates “Previous OS 0.0.8”, the OS XY Forever kept from before it, in place: Open-XY has run from it.']);
+  opxy.packs = 'deleted=previous\n';
+  opxy.put('state.json', {schema: 'open-xy.state', schema_version: 1, numbers: {}, skipped: Object.fromEntries(['moth', 'mine', 'karplus'].map(id => [id, {crc32: '00000001', reason: 'crash'}]))});
+  opxy.put('crash.json', {schema: 'open-xy.crash', schema_version: 1, unattributed_in_a_row: 2});
+  assert.deepEqual((await plan(['moth'])).slice(-3), ['“Previous OS 0.0.8” is marked for deletion: this keeps it.',
+    'Your OP–XY turned every mod off after crashes: they load again.', 'Load again, though they crashed your OP–XY: moth, mine']);
 });
 
 // An Open-XY 0.0.8 as XY Forever's first start keeps it, and the files its build left in the top folder.
@@ -420,7 +433,8 @@ test('Install writes over the Open-XY that loads mods from files; older ones and
     for (const [id, loader, source] of library) opxy.firmware(id, {name: id.toUpperCase(), kind: 'open-xy', source, loader});
     const device = await readDevice(Client, opxy.connect(), KIT), plan = installPlan(Client, SITE.kit, device, [], '1.0', olderPlan(device));
     assert.equal(device.openXy?.id ?? null, replaced); assert.deepEqual(device.others.map(({label}) => label), others);
-    assert.deepEqual(plan.notes, others.map(name => `Your old Open-XY “${name}” stays in the menu.`));
+    assert.deepEqual(plan.notes, [...others.map(name => `Your old Open-XY “${name}” stays in the menu.`),
+      ...marked.includes(replaced) ? [`“${replaced.toUpperCase()}” is marked for deletion: this keeps it.`] : []]);
     assert.match(plan.detail, replaced ? /^This updates/ : /^Open-XY starts/);
   }
 });
@@ -548,7 +562,7 @@ test('every screen that stops an install has a way on, and the end says how to g
 test('a file of the same ID that isn’t this site’s is named before Install writes over it', () => {
   const kit = {...KIT, packages: {packages: [{...pkg('moth'), crc32: '0000000a'}, {...pkg('karplus'), crc32: '0000000b'}]}};
   const mods = {files: [mod('moth', {crc32: '000000ff'}), mod('karplus', {crc32: '0000000b'})], settings: settings('ok', 'moth', 'karplus')};
-  const plan = known => installPlan(Client, kit, {library: [], openXy: {version: '1.0'}, others: [], mods, known}, ['moth', 'karplus'], '1.0');
+  const plan = known => installPlan(Client, kit, {library: [], openXy: {version: '1.0', loader: 'yes'}, others: [], mods, known}, ['moth', 'karplus'], '1.0');
   assert.deepEqual(plan().notes, ['Replaces files already on your OP–XY: moth']);
   // One this browser sent is no one else's: it is only updated.
   assert.deepEqual(plan(['000000ff']).notes, ['Updates moth']);
