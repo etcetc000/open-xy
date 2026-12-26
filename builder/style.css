@@ -802,3 +802,21 @@ main:has([data-page="2"]:not([hidden])) .main-stage { min-height:calc(100dvh - 3
 .machine-card .card-open { grid-template-columns:minmax(0,1fr); }
 /* A long list of what does not fit stays two lines in the tray; the whole message is its title. */
 .selection-warning { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; overflow:hidden; }
+/* The Connect screen (connect.mjs). */
+.connect-state { align-self:flex-start; margin:0 0 12px; font-size:13px; }
+.connect-state::before { content:''; display:inline-block; width:8px; height:8px; margin-right:9px; border-radius:50%; background:var(--shared); }
+.connect-state[data-connected=true]::before { background:#73f59b; }
+#builder-workspace:has([data-page="6"]:not([hidden])) .connect-state { display:none; }
+/* With an OP–XY connected there is nothing to browse without one. */
+.mode-bar:has(+ .connect-state[data-connected=true]:not([hidden])) #just-browsing { display:none; }
+.connect-found,.connect-notes { list-style:none; margin:18px 0 0; padding:0; display:grid; gap:8px; font-size:14px; overflow-wrap:anywhere; }
+.connect-found li { position:relative; padding-left:26px; }
+.connect-found li::before { content:'✓'; position:absolute; left:0; color:#73f59b; }
+.connect-found li.unticked::before { content:none; }
+.connect-notes li { padding:12px 14px; border:1px solid var(--line); border-radius:7px; }
+#connect-actions a { flex:1 1 160px; text-align:center; text-decoration:none; }
+#connect-progress { margin-top:20px; }
+#connect-progress .file-result { margin:10px 0 0; }
+.transfer-bar[data-moving=true] span { width:30%!important; }
+@media(prefers-reduced-motion:no-preference) { .transfer-bar[data-moving=true] span { animation:connect-moving 1.4s ease-in-out infinite alternate; } }
+@keyframes connect-moving { to { transform:translateX(233%); } }

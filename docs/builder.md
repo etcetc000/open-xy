@@ -13,11 +13,26 @@ leaves the browser.
 ## Just browsing
 
 To look through the machines without an OS file, choose **Just browsing**, either
-on the risk notice or next to **Expert mode**. It opens the machine collection
+on the risk notice or next to **Expert mode** (not while an OP-XY is connected). It opens the machine collection
 in audition preview at `#preview/machines`: you can search, filter and play the
 machines, but not build or install. **Go to OS setup** or the **OS** button
 returns to the normal builder. Until an OS is loaded, **Machines** and
 **Extensions** in the sidebar open this preview again.
+
+## Connect
+
+`#connect` replaces step 1 with one screen, **Connect** (`builder/connect.mjs`); nothing links to it yet. It finds an
+OP–XY in XY Forever's menu over Web Serial (Chrome, Edge or Opera on a computer), reads OS 1.2.1, the installed Open-XY,
+its machines and extensions with their settings, and the [machine numbers](#capacity-and-machine-numbers), then fills
+the builder with them and goes on to **Machines**. It writes nothing to the OP–XY and saves nothing in the browser.
+
+- What the OP–XY has on replaces this browser's choice of loadable machines; compiled-in ones stay. With nothing there,
+  or damaged settings, this browser's choice stays.
+- Its machine numbers win over this browser's. One that no build here could keep is left out and
+  that machine is numbered anew; the machines with fixed numbers have those whatever the OP–XY says.
+- What a later Open-XY added to `state.json` stays as it is, and no machine is given a number in it.
+- After a pulled cable it connects again by itself and keeps what was changed on the page meanwhile.
+- **Install** is still the step for the dev menu.
 
 ## Expert mode
 
@@ -278,8 +293,8 @@ an explicit click and USB permission, and releases the connection afterwards.
 
 `builder/xy-forever.mjs` (MIT, `builder/xy-forever.LICENSE`) is the client of
 [XY Forever](https://github.com/trappar/xy-forever), unchanged: `dist/xy-forever.mjs` of its npm package. For now it is
-built from commit `4d3ff9ab`, which is not on npm yet, and its first line says so. The site's
-pages talk to an OP–XY in XY Forever's menu through it, over Web Serial, which `Permissions-Policy` allows for the site
+built from commit `4d3ff9ab`, which is not on npm yet, and its first line says so. [Connect](#connect)
+talks to an OP–XY in XY Forever's menu through it, over Web Serial, which `Permissions-Policy` allows for the site
 itself only. The single-file builder leaves it out.
 
 The client has its own version (npm `xy-forever` 0.4.0), apart from XY Forever's on the OP–XY (0.7.1 when this was

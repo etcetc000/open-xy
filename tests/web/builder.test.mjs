@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {createServer, build} from 'vite';
-import {mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile} from 'node:fs/promises';
+import {mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {outsideCheckout} from '../../vite.config.mjs';
@@ -39,7 +39,7 @@ test('dev server serves browser sources and rejects private paths and writes', a
     assert.match(installer,/src="\/entry.mjs"/);
     assert.match(installer,/id="risk-gate"/);
     assert.deepEqual(await (await fetch(url+'/showcase.json')).json(),{machines:[]});
-    for (const path of ['/landing.mjs','/landing.css','/showcase.mjs','/machine-player.mjs','/device.mjs','/machines.mjs','/cards.mjs','/pagination.mjs','/preview-dialog.mjs','/entry.mjs','/style.css','/app.mjs','/graphics-configuration.mjs','/machine-snapshots.mjs','/graphics-dialog.mjs','/browser.mjs','/wizard.mjs','/ferret.mjs','/xy-forever.mjs','/mtp.mjs','/visuals.mjs','/audition.mjs','/site-bundle.mjs','/hot_code.mjs']) {
+    for (const path of ['/landing.mjs','/landing.css','/showcase.mjs','/machine-player.mjs','/device.mjs','/machines.mjs','/cards.mjs','/pagination.mjs','/preview-dialog.mjs','/entry.mjs','/style.css','/app.mjs','/graphics-configuration.mjs','/machine-snapshots.mjs','/graphics-dialog.mjs','/browser.mjs','/wizard.mjs','/ferret.mjs','/xy-forever.mjs','/connect.mjs','/mtp.mjs','/visuals.mjs','/audition.mjs','/site-bundle.mjs','/hot_code.mjs']) {
       const response = await fetch(url+path); assert.equal(response.status,200,path);
     }
     // Vite's client and the shared renderers load through /@fs/ on every platform.
@@ -77,6 +77,9 @@ test('public UI build works without a collection; release build requires one', a
     assert.match(await readFile(join(directory,'machines.html'),'utf8'),/all community machines/);
     const installer = await readFile(join(directory,'install.html'),'utf8');
     assert.match(installer,/id="risk-gate"/);
+    const client = (await readdir(join(directory,'assets'))).filter(name => /^xy-forever-.*\.js$/.test(name));
+    assert.equal(client.length,1);  // its own file: loaded when Connect opens, with its licence
+    assert.match(await readFile(join(directory,'assets',client[0]),'utf8'),/^\/\*!\nMIT License\n\nCopyright \(c\) 2026 XY Forever/);
     assert.deepEqual(JSON.parse(await readFile(join(directory,'showcase.json'),'utf8')),{machines:[]});
     const headers = await readFile(join(directory,'_headers'),'utf8');
     assert.match(headers,/Permissions-Policy: midi=\(self\), usb=\(self\), serial=\(self\)$/m);
