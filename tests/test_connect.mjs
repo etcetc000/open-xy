@@ -267,6 +267,14 @@ test('from a beta back to stable: said before, then done, though its settings ar
   assert.deepEqual(opxy.mods, {karplus: true, mine: true, moth: true}); assert.equal(opxy.record('user-open-xy').version, '0.0.8');
 });
 
+test('a mod from elsewhere is named when this site’s Open-XY offers less than it was made for', () => {
+  for (const [offers, named] of [['1.0', ['1.1', '1.2', '2.0']], ['1.1', ['1.2', '2.0']], ['1.2', ['2.0']]]) {
+    const files = ['1.0', '1.1', '1.2', '2.0'].map(needs => mod('for-' + needs, {needs})), mods = {files, settings: settings('ok', ...files.map(({id}) => id))};
+    assert.deepEqual(installPlan(Client, {...KIT, loader: {interface: offers}}, {library: [], openXy: {}, others: [], mods}, [], '0.0.9').notes,
+      ['Won’t load on Open-XY 0.0.9: ' + named.map(needs => 'for-' + needs).join(', ')]);
+  }
+});
+
 test('what an install changes is named', () => {
   const mods = {files: [], settings: settings('ok', 'karplus', 'mine')};
   assert.deepEqual(installPlan(Client, KIT, {library: [], openXy: {}, others: [], mods}, ['moth'], '1.0').notes, ['Adds moth', 'Turns off karplus']);

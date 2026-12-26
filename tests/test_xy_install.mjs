@@ -36,9 +36,9 @@ test('stable to beta and back: one Open-XY, its numbers and what is on kept, onl
   const numbers = {...opxy.read('state.json').numbers, mine: {engine: 200, page: 200}, gone: {effect: 201, page: 201}};
   opxy.put('state.json', {...opxy.read('state.json'), numbers});
 
-  const moth = xymod('moth', {version: '2.0.0', needs: '1.1'}), beta = {version: '0.0.9', channel: 'beta', interface: '1.1', os: 2};
+  const moth = xymod('moth', {version: '2.0.0', needs: '1.2'}), beta = {version: '0.0.9', channel: 'beta', interface: '1.2', os: 2};
   assert.deepEqual(sentMods(await install(opxy, {...beta, mods: {...MODS, moth}, numbers: {moth: {engine: 150, page: 170}}})), ['moth']);
-  assert.deepEqual(entry(), ['Open-XY', '0.0.9 beta', '1.1']); assert.deepEqual(opxy.read('state.json').numbers, numbers);
+  assert.deepEqual(entry(), ['Open-XY', '0.0.9 beta', '1.2']); assert.deepEqual(opxy.read('state.json').numbers, numbers);
   // The beta wrote its settings in a form that the stable one doesn't read.
   opxy.put('settings.json', {...opxy.read('settings.json'), schema_version: 2, options: {speed: 2}}); const newer = opxy.read('settings.json');
   opxy.put('crash.json', {schema: 'open-xy.crash', schema_version: 1, unattributed_in_a_row: 2});
