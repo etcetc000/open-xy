@@ -4,8 +4,8 @@
   "maintainer": "lowlevelgamedev",
   "status": "published",
   "repository": "https://github.com/meemknight/OPXY-breadboard",
-  "tag": "v1.1.0",
-  "commit": "4a5f90abd751164af85abfd850bc791df0c3ba8e",
+  "tag": "v1.2.0",
+  "commit": "b17f1b57eaebf11e582f06c6aeefab9c8c40d4fb",
   "path": ".",
   "keywords": [
     "lofi",
@@ -13,11 +13,19 @@
     "emulation"
   ],
   "cpu": {
-    "benchmark": "opxy-synth-c8-v1",
-    "commit": "4a5f90abd751164af85abfd850bc791df0c3ba8e",
-    "firmware_sha256": "e279bff69e22d10570c972e60125127f0ec3a2b476632ed3c971e32e46c538f4",
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "b17f1b57eaebf11e582f06c6aeefab9c8c40d4fb",
+    "firmware_sha256": "a1a1b1efdb6fd939e29f4e2f0baa350ae036b75cba28f3c8fd82ecbc9075f83f",
     "runs": 3,
-    "block_percent": 2.171,
-    "report": "https://github.com/meemknight/OPXY-breadboard/blob/4a5f90abd751164af85abfd850bc791df0c3ba8e/CPU_PROFILE.md"
+    "block_percent": 3.5523,
+    "peak_percent": 9.768826,
+    "midpoint_percent": 2.279698,
+    "combined_percent": 3.5523,
+    "worst_setting": {
+      "control": 2,
+      "label": "DetuneRM",
+      "value": 0
+    },
+    "report": "https://github.com/meemknight/OPXY-breadboard/blob/8c9e2e1fbd19b667ae82c236c8ab95e93882104e/CPU_PROFILE.md"
   }
 }

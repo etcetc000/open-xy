@@ -41,6 +41,7 @@ class PackagePreviewFile(unittest.TestCase):
                     self.assertEqual(record[key], entry[key], key)
                 self.assertEqual(record.get('fullCanvas'), entry.get('fullCanvas'))
                 self.assertEqual(record.get('grayscaleArtwork'), None if m.grayscale_include else entry.get('grayscaleArtwork'))
+                self.assertEqual(record.get('grayscaleCode'), entry.get('grayscaleCode'))
                 fields = package_preview.row_fields(m, data)
                 self.assertEqual(fields['controls'], entry['controls'])
                 self.assertEqual(fields['preview'], dict(file=m.id + '.preview.json', bytes=len(data), sha256=sha(data)))

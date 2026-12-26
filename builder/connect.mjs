@@ -42,10 +42,15 @@ const STATES = {
   connecting: {title: 'Connecting…', art: {cable: true}},
   asking: {title: 'Press m4 on your OP–XY.', detail: 'It asks you to allow this computer.', art: {module: 4}},
   reading: {title: 'Reading your OP–XY…', detail: 'Keep the cable connected.', art: {cable: true}},
+  // Step 4: the chosen machines' files in their looks, fetched and rewritten before they are compared (whenPrepared).
+  preparing: {title: 'Preparing machine files…', detail: 'Fetching each machine’s file in its look, to compare with your OP–XY.', art: {cable: true}},
   connected: {title: 'OP–XY connected.', art: {cable: true}},
   notChosen: {title: 'No OP–XY chosen.', detail: 'Not in the list? ' + MENU, action: 'Try again', art: {play: true}},
   noAnswer: {title: 'Your OP–XY isn’t in the XY Forever menu.', detail: 'Hold ▶ while switching it on.', action: 'Try again', art: {play: true}},
   inUse: {title: 'Your OP–XY is in use in another tab or app.', detail: 'Close it there. This page then connects by itself.', action: 'Try again', art: {cable: true}},
+  // Disconnect was clicked: the port is free, and only Connect takes it again.
+  disconnecting: {title: 'Disconnecting…', art: {cable: true}},
+  disconnected: {title: 'Disconnected.', detail: 'Other apps can use your OP–XY now.', action: 'Connect', art: {cable: true}},
   lost: {title: 'Connection lost.', detail: 'Reconnect the cable, with your OP–XY in the XY Forever menu.', action: 'Connect', art: {cable: true}},
   declined: {title: 'You chose not to allow this computer.', detail: 'Unplug the cable and connect it again to be asked again.', action: 'Try again', art: {cable: true}},
   serialOff: {title: 'Turn on serial on your OP–XY.', detail: 'In the XY Forever menu: Settings → USB → USB mode → MTP + serial.', action: 'Try again'},
@@ -57,6 +62,7 @@ const STATES = {
   adding: {title: 'Adding OS 1.2.1…', detail: 'Keep the cable connected.', art: {cable: true}},
   restart: {title: 'Restart your OP–XY.', detail: 'OS 1.2.1 is on it now. Switch it off, then hold ▶ while switching it on. This page goes on by itself.', art: {play: true}},
   failed: {title: 'Your OP–XY couldn’t be read.', action: 'Try again', art: {cable: true}},
+  notPrepared: {title: 'Machine files couldn’t be prepared.', art: {cable: true}},
   unfinished: {title: 'The last install didn’t finish.', art: {cable: true}},
   ready: {title: 'Ready to install.', art: {cable: true}},
   installing: {title: 'Installing Open-XY…', detail: 'Keep the cable connected.', art: {cable: true}},
@@ -75,10 +81,12 @@ const STATES = {
   notStarted: {title: 'Open-XY couldn’t be started.', art: {cable: true}},
 };
 // These show the progress bar; nothing else can be done meanwhile.
-const WORKING = new Set(['reading', 'adding', 'installing', 'starting']);
-const WAITING = new Set(['choosing', 'connecting', 'asking', ...WORKING]);
+const WORKING = new Set(['reading', 'preparing', 'adding', 'installing', 'starting']);
+// How long Disconnect waits for a request under way to end, and then for the port to close.
+const CLOSE_MS = 5000;
+const WAITING = new Set(['choosing', 'connecting', 'asking', 'disconnecting', ...WORKING]);
 // Step 4's own states: left with it, and shown again only by what leads to them.
-const INSTALL = new Set(['ready', 'installed', 'started', 'replace', 'repair', 'official', 'full', 'space', 'notInstalled', 'notStarted']);
+const INSTALL = new Set(['preparing', 'notPrepared', 'ready', 'installed', 'started', 'replace', 'repair', 'official', 'full', 'space', 'notInstalled', 'notStarted']);
 
 const fileIds = ({mods}) => mods.files.map(file => file.id);
 // An older Open-XY on the screen: never by its version alone, which the new one can have too. Its label follows where there
@@ -225,10 +233,13 @@ export function deviceChoices(kit, {openXy, others = [], loose = null, mods, pro
   };
 }
 
-// The mods on the OP–XY, on or off, that this site has another file of; those in `removed` go.
-const outdated = (kit, {mods}, removed) => {
+// The mods on the OP–XY, on or off, that this site has another file of; those in `removed` go. A chosen one (`chosen`: the
+// loadable IDs selected) is updated to its file in the look chosen for it; one not chosen only for a newer release: a copy
+// in any look of this one (its row's `looks`, core.lookedKit) is up to date.
+const outdated = (kit, {mods}, removed, chosen) => {
   const held = new Map(mods.files.map(file => [file.id, file.crc32]));
-  return (kit.packages?.packages ?? []).filter(({id, crc32}) => held.has(id) && held.get(id) !== crc32 && !removed.includes(id)).map(({id}) => id);
+  return (kit.packages?.packages ?? []).filter(({id, crc32, looks = [crc32]}) => held.has(id) && held.get(id) !== crc32 &&
+    !removed.includes(id) && (chosen.includes(id) || !looks.includes(held.get(id)))).map(({id}) => id);
 };
 
 // What an install undoes that the person or the OP–XY chose, as XY Forever's add does with the firmware: the Open-XY it
@@ -262,7 +273,7 @@ export function installPlan(client, kit, {library, openXy, marked = [], mods, st
   const there = new Set(fileIds({mods}));
   // A file of the same ID that is neither this site's nor one this browser sent (`known`: their CRC-32s) is written over: it
   // may be someone's own build. The site's earlier releases aren't listed anywhere the page can read.
-  const held = new Map(mods.files.map(file => [file.id, file.crc32])), other = outdated(kit, {mods}, removed);
+  const held = new Map(mods.files.map(file => [file.id, file.crc32])), other = outdated(kit, {mods}, removed, chosen);
   const over = other.filter(id => !known.includes(held.get(id)));
   const changes = [['Updates', other.filter(id => !over.includes(id))], ['Adds', chosen.filter(id => !there.has(id))], ['Turns on', chosen.filter(id => there.has(id) && !on.has(id))],
     ['Turns off', [...packages.keys()].filter(id => there.has(id) && on.has(id) && !chosen.includes(id) && !removed.includes(id))]];
@@ -297,9 +308,15 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
   let wanted = false;  // Install was clicked and hasn't finished: it goes on once the OP–XY is back
   let cut = null;  // when the cable was pulled during an install, and from which OP–XY (deviceKey)
   let replacing = null;  // the Open-XY the person said Install may write over, though this browser didn't install it
+  let parked = false;  // Disconnect was clicked: nothing connects again but a click on Connect
+  // What the page is writing to the OP–XY (writes): its screen, shown again after XY Forever asks to allow this computer.
+  // Disconnect isn't offered meanwhile, and a click from before is ignored.
+  let writing = null;
+  let inflight = null;  // the connect() under way: a request it is sending ends before Disconnect closes the port
 
+  let shown = null;  // show's last arguments: its screen is drawn again, with Disconnect, once a write has ended
   function show(next, {detail, found = [], others = [], notes = [], buttons = [], older = []} = {}) {
-    state = next;
+    state = next; shown = [next, {detail, found, others, notes, buttons, older}];
     const view = STATES[next], had = $('connect-actions').contains(document.activeElement) || document.activeElement === $('connect-tfw-file');
     $('connect-screen').dataset.state = next;
     $('connect-screen').setAttribute('aria-busy', String(WAITING.has(next)));
@@ -329,6 +346,8 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
       if (INSTALL.has(next)) wanted = true;
       return connect(true);
     }));
+    // Wherever a connection is held and nothing is written, a quiet way to let it go (disconnect).
+    if (connection && !writing) actions.push(Object.assign(node('button', 'Disconnect', 'text-button connect-disconnect'), {type: 'button', onclick: disconnect}));
     $('connect-actions').replaceChildren(...actions);
     $('connect-actions').hidden = !actions.length;
     if (had) $('connect-title').focus();
@@ -346,6 +365,31 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     track.setAttribute('aria-valuetext', text);
   }
   const drop = () => { const old = connection; connection = null; old?.close().catch(() => {}); };
+  // Lets the OP–XY go for other apps and tabs: a read under way is cancelled (its ticket is no longer current); the
+  // choices on the page and the step stay. An error while closing leaves it disconnected all the same.
+  // It says so once the port has closed, or once CLOSE_MS has passed for each step, so a stuck close still ends there.
+  async function disconnect() {
+    if (!connection || writing) return;
+    parked = true; busy = wanted = false; cut = null; device = null; choices = null;
+    const mine = ++ticket, old = connection, under = inflight;
+    connection = null;
+    show('disconnecting');
+    const bounded = run => Promise.race([Promise.resolve().then(run).catch(() => {}), new Promise(resolve => later(resolve, CLOSE_MS))]);
+    // A request being sent holds the port's writer, and a port can't close while it is held: the cancelled read ends first.
+    await bounded(() => under);
+    await bounded(() => old.close());
+    if (mine === ticket && parked) show('disconnected');
+  }
+  // Writes to the OP–XY as `screen`, which shows meanwhile (writing).
+  async function writes(screen, run) {
+    const outer = writing;
+    writing = screen;
+    try { return await run(); } finally {
+      writing = outer;
+      // The screen it ended on (installed, replace, …) offers Disconnect now.
+      if (!writing && connection && shown?.[0] === state && !WORKING.has(state)) show(...shown);
+    }
+  }
   // Text set just before the page works without a pause is drawn first.
   const drawn = () => new Promise(resolve => setTimeout(resolve, 20));
 
@@ -361,6 +405,24 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     showReady();
     $('connect-keep').children[at]?.children[0].focus();
   }
+  // The files chosen, each in the look chosen for it, and those on the OP–XY (builder.prepare), before they are compared
+  // with what the OP–XY holds: a file sent in that look is up to date. Meanwhile the screen says so, or, during an install,
+  // its progress line. `then` runs at once when there is nothing to fetch. During an install what fails goes to the
+  // install; otherwise the screen says it, never left preparing.
+  function whenPrepared(found, then) {
+    const mine = ticket, installing = state === 'installing';
+    const say = (done, total) => mine === ticket && progress(`Preparing machine files · ${done} of ${total}`, total ? done / total : 0);
+    const pending = builder.prepare?.(new Map(found.mods.files.map(file => [file.id, file.crc32])), builder.loadable(), say);
+    if (!pending) return then();
+    if (!installing) show('preparing');
+    const done = pending.then(() => mine === ticket ? then() : undefined);
+    return installing ? done : done.catch(error => {
+      if (mine === ticket && state === 'preparing') show('notPrepared', {detail: error?.message || String(error),
+        buttons: [['Try again', () => whenPrepared(found, readyHere)], ['← Extensions', builder.extensions]]});
+    });
+  }
+  // Step 4's Ready, while it is still step 4 and the OP–XY still connected (a pulled cable stays lost).
+  const readyHere = () => step === 4 && connection?.connected !== false && connection && device && showReady();
   function showReady() {
     const older = olderPlan(device, keep);
     show('ready', {...installPlan(client, builder.kit(), {...device, known: installedFiles(storage)}, builder.loadable(), builder.summary().version, older, builder.removing()), older, found: [contents(builder.summary()).join(' · ')],
@@ -408,7 +470,8 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     if (untouched) filled = chosen();
     if (!hasOs) return found.library.some(entry => entry.pending && entry.id === client.STOCK_ID) ? show('pending', {buttons: [['Unpack OS 1.2.1', unpackIt]]}) : show('noOs');
     if (wanted) return install(mine);
-    if (step === 4) return showReady();
+    // Not waited for: the reading is over, so a pulled cable meanwhile is said (lost) and leaving step 4 is possible.
+    if (step === 4) { whenPrepared(found, readyHere); return; }
     if (halfway) return show('unfinished', {buttons: [['Finish installing', builder.install], ['Choose machines', builder.next]]});
     showConnected();
     if (first && !choices.notes.length && active) builder.next();
@@ -419,7 +482,7 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     if (busy || !connection) return;
     busy = true;
     const mine = ++ticket;
-    try { await unpack(mine); }
+    try { await writes('adding', () => unpack(mine)); }
     catch (error) {
       if (mine !== ticket) return;
       if (errorState(client, error, true) === 'lost') { drop(); return show('lost'); }
@@ -438,6 +501,9 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
   // Everything is read again just before it is written. `resumed`: after a pulled cable, without a click; only the same
   // OP–XY goes on.
   async function install(mine, resumed = false) {
+    return writes('installing', () => installing(mine, resumed));
+  }
+  async function installing(mine, resumed) {
     show('installing'); progress('Reading your OP–XY', 0);
     builder.installing(true);
     try {
@@ -464,8 +530,10 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
         return show('replace', {detail: `Install writes over “${name}”, which this site didn’t install from this browser. If it’s a build of your own, keep a copy first.`,
           buttons: [['Replace it', () => { replacing = id; wanted = true; return connect(true); }], ['← Extensions', builder.extensions]]});
       }
+      // The files on it in the looks chosen for them, so those already sent in that look aren't sent again.
+      if (!await whenPrepared(device, () => true)) return;
       const remove = olderPlan(device, keep).filter(entry => !entry.stays), removeMods = builder.removing();
-      const updates = await builder.modFiles(outdated(builder.kit(), device, removeMods).filter(id => !bundle.mods.has(id)));
+      const updates = await builder.modFiles(outdated(builder.kit(), device, removeMods, builder.loadable()).filter(id => !bundle.mods.has(id)));
       if (mine !== ticket) return;
       progress('Sending', .1);
       const result = await writeBuild(client, connection, device, bundle, {remove, removeMods, updates, numbers: builder.numbers() ?? {}, rules: builder.kit().profile.identities ?? null,
@@ -493,9 +561,11 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     if (busy || !connection) return;
     busy = true;
     const mine = ++ticket;
-    show('starting'); progress('Getting it ready');
     try {
-      await startOpenXy(client, connection, device, share => mine === ticket && progress('Getting it ready', share));
+      await writes('starting', () => {
+        show('starting'); progress('Getting it ready');
+        return startOpenXy(client, connection, device, share => mine === ticket && progress('Getting it ready', share));
+      });
       if (mine !== ticket) return;
       connection = null; show('started');
     } catch (error) {
@@ -510,14 +580,15 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     if (!connection) return connect(true);
     busy = true;
     const mine = ++ticket;
-    show('adding'); progress('Reading the file');
     builder.installing(true);  // the address stays while it is sent
     try {
-      const data = new Uint8Array(await file.arrayBuffer());
-      const added = await addOs(client, connection, data, share => mine === ticket &&
-        progress(share < .5 ? 'Sending OS 1.2.1' : 'Unpacking OS 1.2.1', share));
+      const added = await writes('adding', async () => {
+        show('adding'); progress('Reading the file');
+        const data = new Uint8Array(await file.arrayBuffer());
+        return addOs(client, connection, data, share => mine === ticket && progress(share < .5 ? 'Sending OS 1.2.1' : 'Unpacking OS 1.2.1', share));
+      });
       if (mine !== ticket) return;
-      await (added ? read(mine) : unpack(mine));
+      await (added ? read(mine) : writes('adding', () => unpack(mine)));
     } catch (error) {
       if (mine !== ticket) return;
       if (errorState(client, error, true) === 'lost') { drop(); return show('lost'); }
@@ -530,7 +601,14 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
   // From a click the browser's list opens when no OP–XY that this site was allowed before answers.
   async function connect(clicked) {
     // A click takes over from a look that is still under way.
-    if (busy && !clicked || !builder.kit()) return;
+    // After Disconnect only a click connects (parked): no port event, poll or step does.
+    if (busy && !clicked || !builder.kit() || parked && !clicked) return;
+    const run = connecting(clicked);
+    inflight = run;
+    return run;
+  }
+  async function connecting(clicked) {
+    parked = false;
     busy = true;
     const mine = ++ticket;
     let reading = false;
@@ -556,7 +634,8 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
         }});
         if (mine !== ticket) return void opened.close().catch(() => {});
         connection = opened;
-        connection.onAsk(asking => { if (mine === ticket && connection === opened) show(asking ? 'asking' : 'reading'); });
+        // During a write its screen comes back after the ask, with its progress.
+        connection.onAsk(asking => { if (mine === ticket && connection === opened) show(asking ? 'asking' : writing ?? 'reading'); });
       }
       reading = true;
       // The client takes XY Forever from protocol 1.48; marking an older Open-XY for deletion (removeOlder) needs 1.49.
@@ -607,13 +686,13 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
       if (shown === 1) wanted = false;
       if (!active) {
         active = true; step = shown;
-        show(!serial ? 'unsupported' : back ? 'back' : 'idle');
+        show(!serial ? 'unsupported' : parked ? 'disconnected' : back ? 'back' : 'idle');
         if (serial) whileInUse();
       }
       step = shown;
       if (busy) return;
       if (connection && device && builder.hasOs()) {
-        if (step === 4) showReady();
+        if (step === 4) whenPrepared(device, readyHere);
         else if (INSTALL.has(state)) showConnected();
       } else if (INSTALL.has(state)) show('idle');
       if (['idle', 'back'].includes(state)) connect(false);

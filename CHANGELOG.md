@@ -2,6 +2,9 @@
 
 ## 2.0 beta
 
+- Connect has **Disconnect**: the page lets go of the OP–XY so other apps and tabs can use it, and doesn't take it again
+  until **Connect** is clicked. Before, it held the port, and took it back by itself, until the tab was closed.
+
 - Mix each key's own FX I and FX II sends again in builds with the CPU speed-ups. Since 0.0.8, `block_trims` took the
   place of the loops they are added in, so on Drumline's page 2 and in drum kits with per-key sends a key with its own
   amount never reached the effects. Tracks without such a key keep the speed-up. Sample Studio also gets each track's
@@ -13,7 +16,9 @@
 
 - Show the screens and playable previews of machines installed from files again. `sdk.py catalog package` writes each
   one's preview beside its package, and the builder fetches it when its card is seen or the machine is opened. The
-  grayscale switch recolours their pictures too; installed, they keep their own colours for now.
+  grayscale switch now applies to installed machine files too: in grayscale the builder rewrites a file's artwork before
+  a ZIP or a Connect install writes it. A file it can't recolour exactly, or whose preview file is missing, installs in
+  colour, and the page says so. Connect updates a file for its look only where its machine is chosen.
 
 - Every section of the builder's machine list has **Select all** and **Deselect all**, not only an unlocked bundle's. An
   extension's checkbox takes clicks on its icon and the space around it too.

@@ -6,8 +6,10 @@ import {Device} from '../builder/mtp.mjs';
 import {createWizard} from '../builder/wizard.mjs';
 import {createBuilder} from '../builder/app.mjs';
 import * as Visuals from '../builder/visuals.mjs';
+import * as Client from '../builder/xy-forever.mjs';
+import {installPlan} from '../builder/connect.mjs';
 import {fakeDevice} from './fixtures/mtp.mjs';
-import {makeXymod} from './fixtures/xymod.mjs';
+import {makeXymod, openXyPacked} from './fixtures/xymod.mjs';
 
 const utf8 = new TextEncoder();
 const dec = new TextDecoder('utf-8', {fatal: true});
@@ -524,8 +526,29 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   const steps = [1, 2, 3, 4].map(s => Object.assign(new Element(), {dataset: {step: String(s)}}));
   const pages = [1, 2, 3, 4, 5].map(p => Object.assign(new Element(), {dataset: {page: String(p)}}));
 
-  const additive = await makeXymod({id: 'additive', name: 'Additive', defaultParams: [11, 22, 33, 44, 55, 66, 77, 88]});
+  // Additive is packed as Open-XY packs a file, with its preview file, so it can be installed in grayscale.
+  const additiveArt = '<g id="additive_art"><rect width="9" height="9" fill="#ff0000"/></g>';
+  const additiveParams = [11, 22, 33, 44, 55, 66, 77, 88];
+  const additiveRaw = await makeXymod({id: 'additive', name: 'Additive', content: {
+    'display/additive.svg': utf8.encode(`<svg xmlns="http://www.w3.org/2000/svg">${additiveArt}</svg>`),
+    'presets/additive/default.json': utf8.encode(JSON.stringify({type: 'Additive', version: 4, engine: {params: additiveParams}}, null, 2) + '\n'),
+  }});
+  const additiveBytes = openXyPacked(additiveRaw.bytes);
+  const additivePreview = utf8.encode(JSON.stringify({schema: 'open-xy.package-preview', schema_version: 1, id: 'additive',
+    artwork: additiveArt, positions: [0, 1, 2, 3], pages: false}));
+  const additive = {bytes: additiveBytes, preview: additivePreview, pkg: {...additiveRaw.pkg, bytes: additiveBytes.length,
+    sha256: await Core.sha256(additiveBytes), crc32: Core.xymodCrc32(additiveBytes), controls: ['A', 'B', 'C', 'D'],
+    preview: {file: 'additive.preview.json', bytes: additivePreview.length, sha256: await Core.sha256(additivePreview)}}};
   const nexus = await makeXymod({id: 'nexus', name: 'Nexus', needs: ['content.someday']});
+  // Dim and Dusk list a preview file the site doesn't have (published with a warning, tools/site_packages.mjs).
+  const unpreviewed = async (id, name) => {
+    const raw = await makeXymod({id, name, content: {[`display/${id}.svg`]: utf8.encode(`<svg xmlns="http://www.w3.org/2000/svg">${additiveArt}</svg>`)}});
+    const bytes = openXyPacked(raw.bytes);
+    return {bytes, pkg: {...raw.pkg, bytes: bytes.length, sha256: await Core.sha256(bytes), crc32: Core.xymodCrc32(bytes),
+      controls: ['A', 'B', 'C', 'D'], preview: {file: `${id}.preview.json`, bytes: 10, sha256: '0'.repeat(64)},
+      source: {repository: 'https://github.com/example/machines', tag: 'v1', commit: 'b'.repeat(40), maintainer: 'someone'}}};
+  };
+  const dim = await unpreviewed('dim', 'Dim'), dusk = await unpreviewed('dusk', 'Dusk');
   // Any package will do: the page reads its kind from the index alone.
   const capture = await makeXymod({id: 'capture', name: 'capture'});
   const capturePkg = {...capture.pkg, kind: 'extension', title: 'Retrospective capture', description: 'Keeps what you played.',
@@ -557,8 +580,7 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
     packages: {
       schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', format: 4, interface: '1.0',
       imports: {'open-xy': '1.0'},
-      // Additive lists a preview file the site doesn't serve: it keeps its icon, and counts as a machine with a screen.
-      packages: [{...additive.pkg, preview: {file: 'additive.preview.json', bytes: 10, sha256: 'a'.repeat(64)}}, capturePkg, nexus.pkg],
+      packages: [additive.pkg, capturePkg, nexus.pkg, dim.pkg, dusk.pkg],
     },
   };
   $('kit-data').textContent = JSON.stringify(kitData);
@@ -619,7 +641,8 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
     connect: builder => { page = builder; return {supported: false, stop() {}, start() {}, leave() {}}; },
     fetchPackage: async url => {
       fetchedUrls.push(url);
-      const pkg = {'packages/additive.xymod': additive, 'packages/capture.xymod': capture}[url];
+      if (url === 'packages/additive.preview.json') return {ok: true, status: 200, arrayBuffer: async () => additive.preview.slice().buffer};
+      const pkg = {'packages/additive.xymod': additive, 'packages/capture.xymod': capture, 'packages/dim.xymod': dim, 'packages/dusk.xymod': dusk}[url];
       if (pkg) {
         const body = serveCorrupt ? new Uint8Array(pkg.bytes.length) : pkg.bytes;
         return {ok: true, status: 200, arrayBuffer: async () => body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength)};
@@ -678,7 +701,7 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   assert.deepEqual([channel, offers], ['stable', kitData.loader.interface]);
   assert.deepEqual(Object.keys(lastWizardFiles).filter(path => path.startsWith('content/')), ['content/op1_factory.json']);
   assert.deepEqual(lastWizardFiles['open-xy/modules/additive.xymod'], additive.bytes);
-  assert.deepEqual(lastWizardMeta, {loadableIds: ['additive'], hasLoader: true, numberRules: kitData.profile.identities, numberPages: Core.ownPages(kitData), packagedIds: ['additive', 'capture', 'nexus'],
+  assert.deepEqual(lastWizardMeta, {loadableIds: ['additive'], hasLoader: true, numberRules: kitData.profile.identities, numberPages: Core.ownPages(kitData), packagedIds: ['additive', 'capture', 'nexus', 'dim', 'dusk'],
     numbers: {probefx: {effect: 25, page: 120}}});
   const factory = JSON.parse(dec.decode(lastWizardFiles['content/op1_factory.json']));
   assert.deepEqual(factory.engine_types, [{type: 'prism'}]);
@@ -763,16 +786,90 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   assert.match($('status').textContent, /^Layout loaded/);
   assert.equal(extension().checked, true);
 
-  // Grayscale for all stays on with a file machine selected, and says its file keeps its colours.
+  // Grayscale for all installs Additive's file in grayscale: its artwork recoloured, the rest as published. Connect
+  // counts that file as installed, and the published one as old; back in colour the published bytes are installed.
+  const published = additive.bytes;
+  const grey = await Core.lookedXymod(published, {...Core.packageMachine(additive.pkg), artwork: additiveArt}, 'grayscale');
+  assert.ok(grey);
   if (!byLabel('Additive').checked) click('Additive');
+  assert.ok(page.loadable().includes('additive'));
+  const none = new Map();
+  assert.equal(page.prepare(none, page.loadable()), null);  // in colour there is nothing to work out
+  assert.deepEqual((await page.modFiles(['additive'])).get('additive'), published);
   $('grayscale-graphics').checked = true; $('grayscale-graphics').onchange();
   assert.equal($('grayscale-graphics').checked, true);
-  assert.match($('graphics-note').textContent, /Machines installed from files keep their own colours/);
-  assert.ok(texts($('build-selection')).some(text => /machines from files keep their colours/.test(text)));
-  await $('build').onclick();
-  assert.match($('download-graphics').textContent, /^Machine graphics: .* · machines from files keep their colours$/);
+  const progress = [];
+  await page.prepare(none, page.loadable(), (done, total) => progress.push([done, total]));
+  assert.deepEqual(progress, [[0, 1], [1, 1]]);  // Connect says how far it is
+  assert.equal(page.prepare(none, page.loadable()), null);  // worked out once
+  const row = () => page.kit().packages.packages.find(p => p.id === 'additive');
+  assert.deepEqual([row().crc32, row().sha256], [Core.xymodCrc32(grey), await Core.sha256(grey)]);
+  assert.deepEqual((await page.modFiles(['additive'])).get('additive'), grey);
+  await $('build').onclick(); wizardInst.capture();
+  assert.deepEqual(lastWizardFiles['open-xy/modules/additive.xymod'], grey);
+  const hashes = JSON.parse(dec.decode(lastWizardFiles['build.json'])).files;
+  assert.equal(hashes['open-xy/modules/additive.xymod'], await Core.sha256(grey));
   $('grayscale-graphics').checked = false; $('grayscale-graphics').onchange();
-  assert.doesNotMatch($('graphics-note').textContent, /keep their own colours/);
+  assert.deepEqual([row().crc32, row().sha256], [additive.pkg.crc32, additive.pkg.sha256]);
+  await $('build').onclick(); wizardInst.capture();
+  assert.deepEqual(lastWizardFiles['open-xy/modules/additive.xymod'], published);
+  // It doesn't say the file keeps its colours: it is recoloured.
+  $('grayscale-graphics').checked = true; $('grayscale-graphics').onchange();
+  assert.ok(texts($('build-selection')).includes('Grayscale'));
+  assert.doesNotMatch($('graphics-note').textContent, /colour/);
+  $('grayscale-graphics').checked = false; $('grayscale-graphics').onchange();
+
+  // A look difference alone updates only a chosen machine; one not chosen only for a newer release, and a copy in either
+  // look of this one is up to date for it.
+  const greyCrc = Core.xymodCrc32(grey), oldCrc = '0badf00d';
+  const updates = (crc32, chosen = page.loadable()) => installPlan(Client, page.kit(), {library: [], openXy: {loader: 'yes'},
+    known: [additive.pkg.crc32, greyCrc, oldCrc], mods: {files: [{id: 'additive', name: 'Additive', crc32}], settings: {state: 'ok', on: new Set()}}},
+  chosen, '1.0').notes.filter(note => note.startsWith('Updates'));
+  const holding = crc32 => new Map([['additive', crc32]]);
+  // Grayscale ticked and only a machine without a screen chosen (capture): the colour file on the OP–XY stays, unfetched.
+  // (Grayscale is ticked while Additive is selected: with only capture, there is no screen to tick it for.)
+  $('grayscale-graphics').checked = true; $('grayscale-graphics').onchange();
+  click('Additive');
+  assert.deepEqual([extension().checked, page.loadable()], [true, ['capture']]);
+  fetchedUrls = [];
+  assert.equal(page.prepare(holding(additive.pkg.crc32), page.loadable()), null);
+  assert.deepEqual([updates(additive.pkg.crc32), updates(greyCrc), updates(oldCrc)], [[], [], ['Updates Additive']]);
+  assert.deepEqual((await page.modFiles(['additive'])).get('additive'), grey);  // a newer release goes in the look chosen
+  // A next visit defaulting to colour, with the gray file on the OP–XY: up to date while Additive isn't chosen; chosen,
+  // it is updated to colour.
+  click('Additive'); $('grayscale-graphics').checked = false; $('grayscale-graphics').onchange(); click('Additive');
+  assert.equal(page.loadable().includes('additive'), false);
+  await page.prepare(holding(greyCrc), page.loadable());
+  assert.deepEqual(page.kit().packages.packages.find(p => p.id === 'additive').looks, [additive.pkg.crc32, greyCrc]);
+  assert.deepEqual([updates(greyCrc), updates(additive.pkg.crc32), updates(oldCrc)], [[], [], ['Updates Additive']]);
+  click('Additive');
+  assert.deepEqual([updates(greyCrc), updates(additive.pkg.crc32)], [['Updates Additive'], []]);
+
+  // A preview the site doesn't have keeps its machine in colour for good: the build installs its published file and
+  // goes on, and the note, summary and download page say it isn't grayscale.
+  click('Dim'); $('grayscale-graphics').checked = true; $('grayscale-graphics').onchange(); click('Additive');
+  assert.deepEqual(page.loadable().sort(), ['capture', 'dim']);
+  // Its side panel finds the preview missing first: the note says so at once.
+  assert.doesNotMatch($('graphics-note').textContent, /Dim/);
+  await findFace($('machines'), 'dim').onclick();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.match($('graphics-note').textContent, /Dim stay in colour/);
+  // Two found together while building (Dusk's not seen before) redraw the machine list once.
+  click('Dusk');
+  let redraws = 0;
+  const machinesList = $('machines'), draw = machinesList.replaceChildren;
+  machinesList.replaceChildren = function (...c) { redraws++; return draw.apply(this, c); };
+  await $('build').onclick(); wizardInst.capture();
+  await new Promise(resolve => setTimeout(resolve, 5));
+  machinesList.replaceChildren = draw;
+  assert.equal(redraws, 1);
+  assert.match($('graphics-note').textContent, /Dim, Dusk stay in colour/);
+  assert.deepEqual(lastWizardFiles['open-xy/modules/dusk.xymod'], dusk.bytes);
+  assert.deepEqual(lastWizardFiles['open-xy/modules/dim.xymod'], dim.bytes);
+  assert.match($('graphics-note').textContent, /Dim, Dusk stay in colour: their files can’t be recoloured here, so they install as published\./);
+  assert.ok(texts($('build-selection')).includes('Original designs'));
+  assert.doesNotMatch($('download-summary').textContent, /Grayscale/);
+  assert.equal(page.prepare(new Map(), page.loadable()), null);  // nothing left to fetch for it
 });
 
 test('loader bases hide experimental expanded memory and fall back to standard on saved layouts or OS; compiled-in bases keep it', async t => {
