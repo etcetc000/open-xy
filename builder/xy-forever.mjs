@@ -1,3 +1,4 @@
+// trappar/xy-forever e547b179, built from source: not on npm yet (docs/builder.md, XY Forever client).
 /*!
 xy-forever 0.4.0, https://github.com/trappar/xy-forever/tree/main/clients/ts#readme
 
@@ -573,14 +574,14 @@ var STATUSES = [
 		name: "install_again",
 		class: "order",
 		since: "1.55",
-		doc: "no whole XY Forever or OS is on the flash: an install failed after the version before was gone. The menu runs on from memory and nothing may restart it. Show \"Do not turn off. Install again.\"; an install or uninstall that checks ends it"
+		doc: "no whole XY Forever or OS is on the flash: an install failed after the version before was gone. The menu runs on from memory and nothing may restart it. Show \"Install failed: do not turn off, install again.\"; an install or uninstall that checks ends it"
 	},
 	{
 		code: 25,
 		name: "uninstall_again",
 		class: "order",
 		since: "1.55",
-		doc: "as `install_again`, after an uninstall: \"Do not turn off. Uninstall again.\" (also that uninstall's `job.status` code)"
+		doc: "as `install_again`, after an uninstall: \"Uninstall failed: do not turn off, uninstall again.\" (also that uninstall's `job.status` code)"
 	}
 ];
 /** A status code's name; an unknown code (a newer device) is shown by number and is a failure. */
@@ -5718,8 +5719,8 @@ var ASK_TEXT = "Allow on your OP-XY";
 /** The `declined` error's text. */
 var NOT_ALLOWED_TEXT = "not allowed: Don't allow was chosen on the OP-XY; unplug the USB cable and plug it in again to be asked again";
 /** No whole version is on the OP-XY's flash: as it says it (`install_again`, `uninstall_again`). */
-var INSTALL_AGAIN_TEXT = "Do not turn off. Install again.";
-var UNINSTALL_AGAIN_TEXT = "Do not turn off. Uninstall again.";
+var INSTALL_AGAIN_TEXT = "Install failed: do not turn off, install again.";
+var UNINSTALL_AGAIN_TEXT = "Uninstall failed: do not turn off, uninstall again.";
 /** USB mode MTP (hello serial=off): every command but hello answers `serial_off`; apps show this. */
 var SERIAL_OFF_TEXT = "Serial is off on your OP-XY: its USB mode is MTP. On the OP-XY, set Settings → USB → USB mode to MTP + serial.";
 // src/errors.ts
@@ -7665,7 +7666,15 @@ async function configSend(client, request, options = {}) {
 */
 async function configSet(client, request, options = {}) {
 	await configSend(client, request, options);
-	const pollMs = options.pollMs ?? 200;
+	const saved = await configWritten(client, options);
+	if (!saved) throw new XyfError("timeout", "config.set: the inputs were not written in time", { command: "config.set" });
+	return saved;
+}
+/** config.get once no change waits to be written (its write is done, or failed); null: one still waits after 30 s. The
+* OP-XY reports a change (config.set, config.startup) at once, but writes it at a quiet moment, about a second later, and
+* not while files are uploaded: until then a power cut loses it. */
+async function configWritten(client, options = {}) {
+	const { pollMs = 200 } = options;
 	for (let waited = 0;; waited += pollMs) {
 		const saved = await configGet(client, {
 			...options,
@@ -7675,7 +7684,7 @@ async function configSet(client, request, options = {}) {
 			throw error;
 		});
 		if (saved && saved.write !== "writing") return saved;
-		if (waited > 3e4) throw new XyfError("timeout", "config.set: the inputs were not written in time", { command: "config.set" });
+		if (waited > 3e4) return null;
 		await client.pause(pollMs, options.signal);
 	}
 }
@@ -8297,6 +8306,8 @@ function validateMemory(records, allowed, protectedRanges = []) {
 // src/open-xy-mods.ts
 var MODULES = `${OPEN_XY_ROOT}/modules`;
 var SETTINGS$1 = `${OPEN_XY_ROOT}/settings.json`;
+/** Where a newer Open-XY's settings.json goes when an older one takes its place (startSettings). */
+var SETTINGS_NEWER = `${OPEN_XY_ROOT}/settings.newer.json`;
 var STATE = `${OPEN_XY_ROOT}/state.json`;
 /** Where the loader puts a damaged state.json: until it is repaired, no number is given out. */
 var STATE_DAMAGED = `${OPEN_XY_ROOT}/state.damaged.json`;
@@ -8320,6 +8331,8 @@ var MAX_DEPTH = 16;
 var MAX_ENABLED = 256;
 var MAX_HELD = 256;
 var MAX_SKIPPED = 32;
+/** An ID in settings.json or state.json, a machine's or an extension's. */
+var MOD_ID = /^[a-z][a-z0-9_]{0,18}$/;
 var isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 var order$2 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 /** data as a JSON object, or null. */
@@ -8460,6 +8473,14 @@ function dropEntries(existing, ids) {
 var turnedOn = (ids) => new Map([...ids].map((id) => [id, true]));
 /** changeSettings with every mod in ids turned on. */
 var mergeSettings = (existing, ids) => changeSettings(existing, turnedOn(ids));
+/** settings.json afresh for an Open-XY older than the one that wrote newer: each mod whose entry there says plainly that
+* it is on or off stays so, and ids are on. What else is in newer (its options too) may mean something else by now. */
+function olderSettings(newer, ids) {
+	const modules = jsonObject(newer)?.["modules"];
+	const carried = /* @__PURE__ */ new Map();
+	for (const [id, entry] of Object.entries(isObject(modules) ? modules : {})) if (MOD_ID.test(id) && isObject(entry) && typeof entry["enabled"] === "boolean") carried.set(id, entry["enabled"]);
+	return changeSettings(null, new Map([...carried, ...turnedOn(ids)]));
+}
 var POOLS = [
 	"engine",
 	"effect",
@@ -8525,7 +8546,7 @@ function readState(data) {
 	if (value?.["schema"] !== "open-xy.state" || value["schema_version"] !== 1 || !withinLimits(value)) return null;
 	const { numbers: held = {}, skipped = {} } = value;
 	if (!isObject(held) || !isObject(skipped)) return null;
-	const known = (id) => /^[a-z][a-z0-9_]{0,18}$/.test(id);
+	const known = (id) => MOD_ID.test(id);
 	const numbers = /* @__PURE__ */ new Map();
 	for (const [id, entry] of Object.entries(held)) {
 		const own = known(id) ? modNumbers(entry) : null;
@@ -8547,9 +8568,10 @@ function readState(data) {
 /**
 * state.json with each mod's numbers in it as well, as the loader writes it, or null: nothing to add, or existing is
 * damaged or a newer version. A mod that has numbers there keeps them. One without a page of its own, or whose page
-* another mod has, gets a free one; one whose number another mod has gets its own from the loader.
+* another mod has, gets a free one; one whose number another mod has gets its own from the loader. unskip: the mods it
+* skips after a crash are no longer skipped.
 */
-function seedState(existing, numbers) {
+function seedState(existing, numbers, unskip = false) {
 	const state = readState(existing);
 	if (!state) return null;
 	const held = state.numbers;
@@ -8565,13 +8587,14 @@ function seedState(existing, numbers) {
 		held.set(id, own);
 		for (const slot of taken(own)) used.add(slot);
 	}
-	if (held.size === before) return null;
+	const skipped = unskip ? /* @__PURE__ */ new Map() : state.skipped;
+	if (held.size === before && skipped.size === state.skipped.size) return null;
 	const rows = (lines) => {
 		const sorted = lines.sort(([a], [b]) => order$2(a, b)).map(([id, text]) => `  "${id}": {${text}}`);
 		return sorted.join(",\n") + (sorted.length ? "\n" : "");
 	};
 	const heldRows = [...held].map(([id, n]) => [id, `"${n.pool}": ${n.number}, "page": ${n.page}`]);
-	const skipRows = [...state.skipped].map(([id, skip]) => [id, `"crc32": "${String(skip["crc32"])}", "reason": "${String(skip["reason"])}"`]);
+	const skipRows = [...skipped].map(([id, skip]) => [id, `"crc32": "${String(skip["crc32"])}", "reason": "${String(skip["reason"])}"`]);
 	return new TextEncoder().encode(`{"schema": "open-xy.state", "schema_version": 1,\n"numbers": {\n${rows(heldRows)}},\n"skipped": {\n${rows(skipRows)}}}\n`);
 }
 var readOr = (client, path, options) => orMissing(client.readFile(path, options), null);
@@ -8600,12 +8623,14 @@ async function writeContract(client, path, data, copied, options) {
 	if (copied) await orMissing(client.deleteFile(previousOf(path), options), void 0);
 }
 /** Gives each mod in numbers its numbers from the build's layout, so projects made with it find it: before Open-XY first
-* starts with it, and only where state.json has none. */
-async function keepNumbers(client, numbers, options) {
-	if (!numbers.size) return;
+* starts with it, and only where state.json has none. unskip: as seedState's. No number in state.json is ever changed or
+* dropped (a project whose machine has none loses that track's sound when it is next saved), and a newer version's file
+* stays as it is: the loader reads the numbers in it. */
+async function keepNumbers(client, numbers, options, unskip = false) {
+	if (!numbers.size && !unskip) return;
 	const { stored, from, copied } = await readContract(client, STATE, (data) => readState(data) !== null, options);
 	if (!stored && await readOr(client, STATE_DAMAGED, options)) return;
-	const seeded = seedState(from, numbers);
+	const seeded = seedState(from, numbers, unskip);
 	if (seeded) await writeContract(client, STATE, seeded, copied, options);
 }
 /** settings.json as readContract gives it. */
@@ -8613,7 +8638,43 @@ var readStored = (client, options) => readContract(client, SETTINGS$1, (data) =>
 /** Throws, with nothing written, when Open-XY's mod settings have no room for these mods (IDs) too. sendMods doesn't
 * look: call this first. */
 async function checkMods(client, ids, options = {}) {
-	mergeSettings((await readStored(client, options)).from, ids);
+	const on = [...ids];
+	const { from } = await readStored(client, options);
+	if (!mergeSettings(from, on)) olderSettings(from, on);
+}
+/** Which of a build's mods to turn on, asked before any is sent: all but those that are on the OP-XY and off there (a
+* switch that waits for the next boot counted), which stay off unless turnOn names them. A mod that is off without its
+* file was deleted, and is turned on. Its file goes last: a cut after it would leave a mod that is there and off. */
+async function planMods(client, mods, turnOn, options) {
+	const files = new Set((await orMissing(client.listDir(MODULES, options), [])).map(({ name }) => name));
+	const { value } = parseSettings((await readStored(client, options)).from);
+	const modules = isObject(value?.["modules"]) ? value["modules"] : {};
+	const { mods: waiting } = await configGet(client, options);
+	const chosen = new Set(turnOn);
+	const isOff = (id) => {
+		const entry = Object.hasOwn(modules, id) ? modules[id] : null;
+		return !(waiting.get(id) ?? !(isObject(entry) && entry["enabled"] === false));
+	};
+	const off = new Set([...mods.keys()].filter(isOff));
+	const there = (id) => files.has(`${id}.xymod`);
+	const pick = (test) => new Map([...mods].filter(([id]) => test(id)));
+	const late = (id) => off.has(id) && !there(id);
+	return {
+		on: new Set([...mods.keys()].filter((id) => chosen.has(id) || !off.has(id) || !there(id))),
+		first: pick((id) => !late(id)),
+		last: pick(late)
+	};
+}
+/** Before enableMods, for a build that was just put in place: settings.json from a newer Open-XY, from which this one would
+* turn on nothing, is copied to SETTINGS_NEWER (whole before anything else changes), then replaced by olderSettings.
+* Whether it was. */
+async function startSettings(client, ids, options) {
+	const { from, copied } = await readStored(client, options);
+	if (!from || parseSettings(from).state !== "newer") return false;
+	const fresh = olderSettings(from, ids);
+	await client.writeFile(SETTINGS_NEWER, from, options);
+	await writeContract(client, SETTINGS$1, fresh, copied, options);
+	return true;
 }
 /** Writes each package (by the ID readXymod gives) that the OP-XY doesn't hold already, whole or not at all. A new mod
 * stays off until setMods turns it on. */
@@ -8662,6 +8723,23 @@ async function switchMods(client, changes, options = {}) {
 var SWITCHES = 60;
 /** Turns ids on in settings.json, after their packages (setMods). */
 var enableMods = (client, ids, options = {}) => setMods(client, turnedOn(ids), options);
+/** The mods of a build whose firmware is on the OP-XY already, sent and turned on as addOpenXyFirmware does: one without
+* machine numbers gets the build's, and one that is there and off stays off, unless turnOn names it. False: as setMods. */
+async function updateMods(client, bundle, { turnOn = [], onProgress, ...options } = {}) {
+	const { on, first, last } = await planMods(client, bundle.mods, turnOn, options);
+	await checkMods(client, on, options);
+	await sendMods(client, first, {
+		...options,
+		onProgress
+	});
+	await keepNumbers(client, bundle.numbers, options);
+	if (!await enableMods(client, on, options)) return false;
+	if (last.size) await sendMods(client, last, {
+		...options,
+		onProgress
+	});
+	return true;
+}
 /** Destructive: turns mods (by ID) off now, then deletes their files; one without a file is fine. A cut in between leaves
 * mods that are off: call it again. Their options and the numbers in state.json stay, so old projects find a mod that
 * comes back. Damaged settings turn no mod on and stay as they are. False: the settings are from a newer Open-XY and
@@ -8842,6 +8920,8 @@ async function parseOpenXyZip(data) {
 		if (typeof build["version"] !== "string" || !build["version"].trim() || build["version"].length > 31 || !/^[\x20-\x7e]+$/.test(build["version"]) || build["version"].includes("=")) fail("build.json has an invalid version.");
 		version = build["version"].trim();
 	}
+	if (build["channel"] === "beta" && !/beta/i.test(version) && version.length <= 26) version = `${version} beta`.trim();
+	const offers = build["interface"];
 	const filesObj = asObject(build["files"], "build.json files");
 	const expected = /* @__PURE__ */ new Map();
 	for (const [path, digest] of Object.entries(filesObj)) {
@@ -8895,6 +8975,7 @@ async function parseOpenXyZip(data) {
 	}
 	return {
 		version,
+		interface: typeof offers === "string" && /^\d{1,3}\.\d{1,3}$/.test(offers) ? offers : "",
 		osLdr,
 		content,
 		loader: [...expected.keys()].some((path) => path.startsWith("open-xy/")),
@@ -8906,9 +8987,575 @@ async function parseOpenXyZip(data) {
 		totalBytes: osLdr.length + contentBytes
 	};
 }
-/** Suggested library entry name for an Open-XY bundle (fits manifest.json's 47-character limit). */
-function defaultOpenXyName(bundle) {
-	return (bundle.version ? `Open-XY ${bundle.version}` : "Open-XY").slice(0, 47).trim();
+/** Suggested library entry name for an Open-XY bundle (fits manifest.json's 47-character limit): with its version, but for
+* a build with the loader, which later versions update in place, only when one of the names taken is Open-XY. */
+function defaultOpenXyName(bundle, taken = []) {
+	const plain = bundle.loader && ![...taken].some((name) => name.toLowerCase() === "open-xy");
+	return (bundle.version && !plain ? `Open-XY ${bundle.version}` : "Open-XY").slice(0, 47).trim();
+}
+// src/open-xy-installed.ts
+/** Each processor's record of its unfinished starts, the audio one's first: either keeps every mod off on both. */
+var STARTING = ["starting", "starting-gui"].map((name) => `${OPEN_XY_ROOT}/logs/${name}.json`);
+var CRASH = `${OPEN_XY_ROOT}/crash.json`;
+var NEXT_START = `${OPEN_XY_ROOT}/next-start.json`;
+var DAMAGED = "The file is damaged.";
+var NO_CRC = "00000000";
+var text$1 = (value) => typeof value === "string" ? value : "";
+/** A package's header fields, or null when head does not start one of size bytes. */
+function headerOf(head, size) {
+	if (head.length < 32 || String.fromCharCode(...head.subarray(0, 4)) !== "XYMD") return null;
+	const view = new DataView(head.buffer, head.byteOffset, head.byteLength);
+	if (view.getUint32(8, true) !== size) return null;
+	return {
+		format: view.getUint16(4, true),
+		crc32: view.getUint32(12, true).toString(16).padStart(8, "0"),
+		at: view.getUint32(20, true),
+		bytes: view.getUint32(24, true)
+	};
+}
+/** The bytes of a package that the list needs: its header and manifest. The first read holds most manifests whole. */
+async function readHead(client, path, size, options) {
+	const step = client.info.limits.read;
+	const first = await client.readRange(path, 0, Math.min(step, size), options);
+	const header = headerOf(first, size);
+	if (!header || header.format !== 4 || header.bytes > 16384) return first;
+	const end = Math.min(header.at + header.bytes, size);
+	if (header.at < 32 || header.at > size || end <= first.length) return first;
+	const head = new Uint8Array(end);
+	head.set(first);
+	for (let done = first.length; done < end;) {
+		const piece = await client.readRange(path, done, Math.min(step, end - done), options);
+		if (!piece.length) return head.subarray(0, done);
+		head.set(piece, done);
+		done += piece.length;
+	}
+	return head;
+}
+/** What a package's first bytes say of it. */
+function modFile(id, size, head) {
+	const unread = {
+		id,
+		name: id,
+		kind: "",
+		version: "",
+		needs: "",
+		crc32: "",
+		problem: DAMAGED
+	};
+	const header = headerOf(head, size);
+	if (!header) return unread;
+	if (header.format !== 4) return {
+		...unread,
+		crc32: header.crc32,
+		problem: null
+	};
+	const { at, bytes } = header;
+	const manifest = at >= 32 && at + bytes <= head.length ? jsonObject(head.subarray(at, at + bytes)) : null;
+	const own = manifest?.["schema"] === "open-xy.module" ? manifestId(manifest) : null;
+	if (!manifest || own === null) return {
+		...unread,
+		crc32: header.crc32
+	};
+	const version = text$1(manifest["version"]);
+	const imports = manifest["imports"];
+	return {
+		id,
+		name: text$1(manifest["title"]) || text$1(manifest["name"]) || id,
+		kind: text$1(manifest["kind"]),
+		version: version === "0.0.0" ? "" : version,
+		needs: isObject(imports) ? text$1(imports["open-xy"]) : "",
+		crc32: header.crc32,
+		problem: own === id ? null : `Its file has to be named ${own}.xymod.`
+	};
+}
+/** A version-1 record of schema, or null (missing, damaged or newer). */
+function record(data, schema) {
+	const value = data && jsonObject(data);
+	return value?.["schema"] === schema && value["schema_version"] === 1 ? value : null;
+}
+function modStatus(data) {
+	const value = record(data, "open-xy.status");
+	const modules = value?.["modules"];
+	if (!isObject(modules)) return null;
+	const imports = value?.["imports"];
+	const rows = Object.entries(modules).flatMap(([id, row]) => isObject(row) && typeof row["reason"] === "number" ? [[id, {
+		state: text$1(row["state"]),
+		reason: row["reason"],
+		why: text$1(row["why"]),
+		crc32: text$1(row["crc32"]) || NO_CRC
+	}]] : []);
+	return {
+		offers: isObject(imports) ? text$1(imports["open-xy"]) : "",
+		rows: new Map(rows)
+	};
+}
+/** Whether one processor's record of its unfinished starts keeps every mod off at the next start. */
+function startsHeld(starting) {
+	if (!starting) return null;
+	const marker = jsonObject(starting);
+	const ours = marker?.["schema"] === "open-xy.starting";
+	const version = marker?.["schema_version"];
+	const attempts = marker?.["attempts"];
+	if (ours && version === 1 && attempts === 2) return "starts";
+	return ours && typeof version === "number" && version > 1 || ours && version === 1 && attempts === 1 ? null : "marker";
+}
+/** Whether crash.json does. */
+function crashesHeld(crash) {
+	const crashes = record(crash, "open-xy.crash")?.["unattributed_in_a_row"];
+	return typeof crashes === "number" && crashes >= 2;
+}
+/** What the loader makes of both processors' STARTING and of crash.json at its next start. One crash, or a start asked for without
+* mods (next-start.json), turns them off for that start alone: not held. */
+function modsHeld(starting, crash) {
+	const starts = starting.map(startsHeld);
+	return starts.find((held) => held === "starts") ?? starts.find(Boolean) ?? (crashesHeld(crash) ? "crashes" : null);
+}
+/** Ends what keeps every mod off (InstalledMods.held): deletes those records, as they are now, and nothing else, so mods
+* load again at the next start. Ask first: a mod that crashed is still on. For crash.json that is the contract's
+* acknowledgement of the crashes. */
+async function letModsLoad(client, options = {}) {
+	const read = (path) => orMissing(client.readFile(path, options), null);
+	const remove = (path) => orMissing(client.deleteFile(path, options), void 0);
+	for (const path of STARTING) if (startsHeld(await read(path))) await remove(path);
+	if (crashesHeld(await read(CRASH))) await remove(CRASH);
+}
+/** Deletes what an Open-XY that was just replaced left of its crashes and unfinished starts: the new one would count them
+* as its own, or keep every mod off for a record from a newer version. So would a newer version's request for one start
+* without mods, which an older loader follows at every start. */
+async function forgetStarts(client, options) {
+	const remove = (path) => orMissing(client.deleteFile(path, options), void 0);
+	for (const path of [...STARTING, CRASH]) await remove(path);
+	const request = await orMissing(client.readFile(NEXT_START, options), null);
+	if (request && Number(jsonObject(request)?.["schema_version"]) > 1) await remove(NEXT_START);
+}
+/** The mods on the OP-XY, whether they are on, and what Open-XY's last start said of them. Quick: one short read or two a
+* package, and the small files beside them. */
+async function installedMods(client, options = {}) {
+	const read = (path) => orMissing(client.readFile(path, options), null);
+	const files = [];
+	for (const { name, kind, size } of await orMissing(client.listDir(MODULES, options), [])) {
+		if (kind !== "file" || name.startsWith(".") || !name.endsWith(".xymod")) continue;
+		const id = name.slice(0, -6);
+		try {
+			const head = size < 32 ? /* @__PURE__ */ new Uint8Array() : await readHead(client, `${MODULES}/${name}`, size, options);
+			files.push(modFile(id, size, head));
+		} catch (error) {
+			if (isXyfError(error, "not_found")) continue;
+			if (!isXyfError(error, "storage", "refused")) throw error;
+			files.push({
+				...modFile(id, size, /* @__PURE__ */ new Uint8Array()),
+				problem: "The file can't be read."
+			});
+		}
+	}
+	const waiting = modSwitchesSupported(client) ? (await configGet(client, options)).mods : null;
+	const stored = readSettings((await readStored(client, options)).from);
+	const turned = new Set(stored.on);
+	for (const [id, on] of stored.state !== "newer" && waiting || []) if (on) turned.add(id);
+	else turned.delete(id);
+	const settings = {
+		...stored,
+		on: turned
+	};
+	const audio = modStatus(await read(`${OPEN_XY_ROOT}/logs/status-audio.json`));
+	const gui = modStatus(await read(`${OPEN_XY_ROOT}/logs/status-gui.json`));
+	const skips = [audio, gui].some((status) => [...status?.rows.values() ?? []].some((row) => row.reason === 24)) ? record(await read(`${OPEN_XY_ROOT}/state.json`), "open-xy.state")?.["skipped"] : null;
+	const skipped = new Map(Object.entries(isObject(skips) ? skips : {}).map(([id, skip]) => [id, isObject(skip) ? text$1(skip["crc32"]) : ""]));
+	const starting = [];
+	for (const path of STARTING) starting.push(await read(path));
+	return {
+		files,
+		settings,
+		waiting,
+		audio,
+		gui,
+		skipped,
+		held: modsHeld(starting, await read(CRASH))
+	};
+}
+/** @internal The mods turned on at Open-XY's last start; null: it has not started yet, or left no readable status. */
+function onAtLastStart({ audio, gui }) {
+	const rows = (audio ?? gui)?.rows;
+	return rows ? new Set([...rows].filter(([, row]) => row.reason !== 22).map(([id]) => id)) : null;
+}
+/** The loader's reasons for a damaged file. */
+var DAMAGE = /* @__PURE__ */ new Set([
+	2,
+	3,
+	4,
+	12,
+	13,
+	14,
+	15,
+	16
+]);
+/** The start's own reasons, which the status files give as off: no mod was loaded, or none that has a number. */
+var NOT_LOADED = /* @__PURE__ */ new Set([25, 26]);
+/** Reasons that also depend on the other mods: no longer known once one of those was switched or replaced. */
+var SHARED = /* @__PURE__ */ new Set([
+	17,
+	18,
+	19,
+	23,
+	28,
+	29
+]);
+/** Below 0, 0 or above 0 as interface a ("0.6") is older than, the same as or newer than b. */
+function compareInterface(a, b) {
+	const [major = 0, minor = 0] = a.split(".").map(Number);
+	const [otherMajor = 0, otherMinor = 0] = b.split(".").map(Number);
+	return major - otherMajor || minor - otherMinor;
+}
+function reasonText(row, file, offers, nameOf) {
+	const { reason } = row;
+	if (DAMAGE.has(reason)) return DAMAGED;
+	switch (reason) {
+		case 5:
+		case 20:
+		case 21:
+		case 27: return "It needs a newer Open-XY.";
+		case 6:
+		case 7:
+			if (!file.needs || !offers) return "It was made for another version of Open-XY.";
+			return compareInterface(file.needs, offers) > 0 ? "It needs a newer Open-XY." : "It was made for an older Open-XY.";
+		case 8: return "It was not made for the OP-XY.";
+		case 9: return "It was made for another OS version.";
+		case 10: return "Open-XY can't load this kind of mod.";
+		case 17: return "There was no memory left for it.";
+		case 18: return "Another mod had taken its number.";
+		case 19: return "Too many mods were on.";
+		case 23: return "It loaded on only one of the two processors.";
+		case 24: return "It was skipped after a crash.";
+		case 25: return "Open-XY started without mods.";
+		case 26: return "Open-XY's mod numbers are damaged.";
+		case 28: return "There was not enough memory beside the other mods.";
+		case 29: return `It can't run together with ${nameOf(row.why.slice(row.why.indexOf(":") + 1)) || "another mod"}.`;
+		case 30: return "It doesn't fit this Open-XY build.";
+		default: return "It didn't load.";
+	}
+}
+/**
+* What to say of each mod that has a problem, by ID: its file's own, or, for one that is on, why it did not load at
+* Open-XY's last start. A reason from before a change is left out: the file was replaced since (its CRC-32 differs), or,
+* for a reason that depends on the other mods too, any mod was switched or replaced since.
+*/
+function modProblems(mods) {
+	const byId = new Map(mods.files.map((file) => [file.id, file]));
+	const nameOf = (id) => byId.get(id)?.name ?? id;
+	/** Whether row is about the file that is there now. A row without a CRC-32 tells less: the loader found no file, or no
+	* package in it, and now there is one. */
+	const current = (id, row) => {
+		const crc = row.crc32 !== NO_CRC ? row.crc32 : row.reason === 24 ? mods.skipped.get(id) : void 0;
+		const file = byId.get(id);
+		if (crc) return file?.crc32 === crc;
+		return row.reason === 1 ? !file : !DAMAGE.has(row.reason) || !file || file.problem !== null;
+	};
+	const { on } = mods.settings;
+	const before = onAtLastStart(mods);
+	const unchanged = before?.size === on.size && [...on].every((id) => before.has(id)) && [mods.audio, mods.gui].every((status) => [...status?.rows ?? []].every(([id, row]) => row.reason === 22 || current(id, row)));
+	const problems = /* @__PURE__ */ new Map();
+	for (const file of mods.files) {
+		if (file.problem) {
+			problems.set(file.id, file.problem);
+			continue;
+		}
+		if (!on.has(file.id)) continue;
+		const reasons = [mods.audio, mods.gui].flatMap((status) => {
+			const row = status?.rows.get(file.id);
+			if (!row || !current(file.id, row)) return [];
+			if (!["refused", "skipped"].includes(row.state) && !NOT_LOADED.has(row.reason)) return [];
+			return SHARED.has(row.reason) && !unchanged ? [] : [{
+				row,
+				offers: status.offers
+			}];
+		});
+		const told = reasons.find(({ row }) => row.reason !== 23) ?? reasons[0];
+		if (told) problems.set(file.id, reasonText(told.row, file, told.offers, nameOf));
+	}
+	return problems;
+}
+// src/packs.ts
+/** Where the packs that are on are. */
+var CONTENT_DLC = "/yaffs2/content/dlc";
+var PACKS_ROOT = `${XYF_ROOT}/packs`;
+var PACK_RECORDS = `${XYF_ROOT}/pack-records`;
+var INBOX_FACTS = `${XYF_ROOT}/inbox-packs.json`;
+/** The pack names the device takes (native-json.ts packNames): printable ASCII without / \ : , ", 1 to 63 bytes, not
+* ending in . or a space. */
+function packNameRefusal(name) {
+	if (/bootloader/i.test(name)) return "The OP-XY skips pack names containing bootloader.";
+	if (!name || name.length > 63) return "A pack file name has 1 to 63 characters.";
+	if (!/^[\x20-\x7e]+$/.test(name) || /[/\\:,"]/.test(name)) return "A pack file name holds plain letters and digits.";
+	if (/[. ]$/.test(name)) return "A pack file name does not end in a dot or a space.";
+	return null;
+}
+/**
+* Why data's first bytes (at least TFW_HEAD of them) are not a sound pack, or null: teenage engineering's package
+* header (babecafe, then beefcafe at 0x40; or beefcafe alone), and not an OS firmware (kind byte 0x44 = 1, which the
+* OP-XY leaves for its firmware list). The import checks the rest, its signature included, at the next start.
+*/
+function packRefusal(head) {
+	const outer = magic(head, 0, 186, 190) && magic(head, 64, 190, 239);
+	if (!outer && !magic(head, 0, 190, 239)) return "it isn't a teenage engineering .tfw package.";
+	if (outer && head[68] === 1) return "it's an OP-XY OS update, not a sound pack.";
+	if (head.length < (outer ? 128 : 64) + 156 + 32) return "it is cut short.";
+	return null;
+}
+/** The first 16 hex digits of the ciphertext SHA-256 a .tfw's header declares (inbox-packs.json's id), or null. */
+function tfwIdentity(head) {
+	const base = magic(head, 0, 186, 190) && magic(head, 64, 190, 239) ? 128 : magic(head, 0, 190, 239) ? 64 : 0;
+	if (!base || head.length < base + 156 + 32) return null;
+	return hex(head.subarray(base + 156, base + 156 + 8));
+}
+var list = (client, path, options) => orMissing(client.listDir(path, options), []);
+async function readJson(client, path, options) {
+	try {
+		const value = JSON.parse(new TextDecoder().decode(await client.readFile(path, options)));
+		return value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
+	} catch (error) {
+		if (isXyfError(error, "not_found") || error instanceof SyntaxError) return null;
+		throw error;
+	}
+}
+var text = (value) => typeof value === "string" ? value : "";
+var count = (value) => typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null;
+/** Unpacked bytes of a found pack (in content/dlc without our records): every folder below it is listed, up to several
+* seconds for a large one. */
+var foundPackBytes = (client, folder, options = {}) => treeBytes(client, `${CONTENT_DLC}/${folder}`, options);
+/** The bytes under a folder, every file below it counted. */
+async function treeBytes(client, path, options) {
+	let total = 0;
+	for (const entry of await list(client, path, options)) total += entry.kind === "folder" ? await treeBytes(client, `${path}/${entry.name}`, options) : entry.size;
+	return total;
+}
+async function inboxFacts(client, options) {
+	const packs = (await readJson(client, INBOX_FACTS, options))?.["packs"];
+	if (!Array.isArray(packs)) return [];
+	return packs.flatMap((p) => {
+		if (p === null || typeof p !== "object") return [];
+		const f = p;
+		return [{
+			id: text(f["id"]),
+			size: count(f["size"]) ?? -1,
+			folder: text(f["folder"]),
+			name: text(f["name"]),
+			bytes: count(f["bytes"]) ?? 0
+		}];
+	});
+}
+/** A folder pack: its records (ours) and its manifest's name. */
+async function folderPack(client, root, folder, enabled, { foundBytes = true, ...options }) {
+	const record = await readJson(client, `${PACK_RECORDS}/${folder}/xyf-pack.json`, options);
+	const name = text((await readJson(client, `${root}/${folder}/manifest.json`, options))?.["name"]) || folder;
+	if (!record) {
+		if (!enabled) return null;
+		return {
+			id: folder,
+			name,
+			where: "found",
+			source: "",
+			bytes: foundBytes ? await treeBytes(client, `${root}/${folder}`, options) : null
+		};
+	}
+	return {
+		id: folder,
+		name,
+		where: enabled ? "enabled" : "retained",
+		source: text(record["source"]),
+		bytes: count(record["bytes"])
+	};
+}
+/** Whether an inbox file is one the OP-XY's pack scan counts (usb_menu_pack_import.cpp pack_import_name). */
+var inboxPackFile = (entry) => entry.kind === "file" && /\.tfw$/i.test(entry.name) && packNameRefusal(entry.name) === null;
+/** Before 1.49 even an OS update counted against the sound pack limit. */
+async function heldPacks(client, packs, inbox, options) {
+	let count = packs.filter((p) => p.where !== "inbox").length;
+	for (const file of inbox.filter(inboxPackFile)) if (!firmwareInboxSupported(client) || !firmwarePreview(await inboxHead(client, file, options))) count++;
+	return count;
+}
+/**
+* Every sound pack on the OP-XY, as its Content page lists them: content/dlc's and the retained ones by name, then the
+* inbox's .tfw files not imported yet. A .tfw whose pack is on the device already (imported from it, or the same
+* folder) is left out: the OP-XY removes it.
+*/
+async function listPacks(client, options = {}) {
+	return (await readPacks(client, options)).packs;
+}
+/** listPacks, with how many packs the OP-XY counts (held). */
+async function readPacks(client, readOptions = {}) {
+	const { foundBytes: _foundBytes, ...options } = readOptions;
+	const packs = [];
+	for (const [root, enabled] of [[CONTENT_DLC, true], [PACKS_ROOT, false]]) for (const entry of await list(client, root, options)) {
+		if (entry.kind !== "folder") continue;
+		const pack = await folderPack(client, root, entry.name, enabled, readOptions);
+		if (pack) packs.push(pack);
+	}
+	packs.sort((a, b) => a.name.localeCompare(b.name));
+	const files = (await list(client, INBOX, options)).filter(inboxPackFile);
+	const facts = files.length ? await inboxFacts(client, options) : [];
+	const inbox = [];
+	let held = packs.length;
+	for (const file of files) {
+		const head = await inboxHead(client, file, options);
+		if (firmwareInboxSupported(client) && firmwarePreview(head)) continue;
+		held++;
+		if (packs.some((p) => p.source === file.name)) continue;
+		if (packRefusal(head)) continue;
+		const identity = tfwIdentity(head);
+		const fact = facts.find((f) => f.id === identity && f.size === file.size);
+		if (fact?.folder && packs.some((p) => p.id === fact.folder)) continue;
+		inbox.push({
+			id: file.name,
+			name: fact?.name || fact?.folder || file.name.replace(/\.tfw$/i, ""),
+			where: "inbox",
+			source: file.name,
+			bytes: fact?.bytes || file.size
+		});
+	}
+	return {
+		packs: [...packs, ...inbox.sort((a, b) => a.name.localeCompare(b.name))],
+		held
+	};
+}
+var named = (list, pack) => !!list && (list.includes(pack.id) || !!pack.source && list.includes(pack.source));
+/** Whether a pack is on as saved (the next start's): found packs unless turned off; nothing saved yet, the packs in
+* content/dlc; else those the saved list names (mods_io pack_wanted, pack_found_off). */
+function packOn(pack, inputs) {
+	if (pack.where === "found") return !named(inputs?.off, pack);
+	if (!inputs || inputs.on === null) return pack.where === "enabled";
+	return named(inputs.on, pack);
+}
+/** Whether a pack (or a firmware, by its library id) is marked for deletion. */
+var packMarked = (pack, inputs) => named(inputs?.deleted, pack);
+/**
+* The saved pack inputs after one change to pack (packs: every pack listed now, so that the first saved list keeps
+* what is on as it is). on and off name a pack by its id (a found one in the off list); delete marks it, keep takes
+* the mark away (its on or off stays as saved). Pure: savePackChange sends it.
+*/
+function changedInputs(inputs, packs, pack, change) {
+	const p = pack;
+	const without = (list) => list.filter((n) => n !== p.id && (!p.source || n !== p.source));
+	let on = inputs?.on ?? null;
+	let off = inputs?.off ?? [];
+	let deleted = inputs?.deleted ?? [];
+	if (change === "on" || change === "off") {
+		if (p.where === "found") off = change === "off" ? [...without(off), p.id] : without(off);
+		else {
+			on ??= packs.filter((q) => q.where !== "found" && packOn(q, inputs)).map((q) => q.id);
+			on = change === "on" ? [...without(on), p.id] : without(on);
+		}
+	} else if (change === "delete") deleted = [...without(deleted), p.id];
+	else deleted = without(deleted);
+	return {
+		on,
+		deleted,
+		...off.length ? { off } : {}
+	};
+}
+/** Saves inputs as the packs to apply at the next start, the saved mods and Mod memory kept as they are; untilWritten
+* false: resolved once the device took them (config.get reports them at once), not once it wrote them. */
+async function savePackInputs(client, saved, packs, options = {}) {
+	const { untilWritten = true, ...call } = options;
+	const request = {
+		unverified: saved.unverified,
+		packs
+	};
+	if (untilWritten) await configSet(client, request, call);
+	else await configSend(client, request, call);
+}
+/** One change to a pack (or a firmware's delete mark, pack: its library id), read and saved at once; the next start
+* applies it. Resolves with the pack inputs saved (untilWritten false: once the device took them, not wrote them). */
+function savePackChange(client, pack, change, packs, options = {}) {
+	return savePackChanges(client, [{
+		pack,
+		change
+	}], packs, options);
+}
+/** Several changes, in order, on the saved inputs as read now, saved in one config.set (as savePackChange). */
+async function savePackChanges(client, changes, packs, options = {}) {
+	const { untilWritten: _wait, ...call } = options;
+	const saved = await configGet(client, call);
+	const inputs = changes.reduce((now, { pack, change }) => changedInputs(now, packs, pack, change), saved.packs);
+	await savePackInputs(client, saved, inputs, options);
+	return inputs;
+}
+/** Why a pack can't be added once the OP-XY holds MAX_PACKS (the site's Content page says it too). */
+var packsFullText = `24 sound packs are on your OP-XY: the most it holds. To add another, delete one: it goes the next time your OP-XY starts.`;
+/**
+* Sends a .tfw sound pack to the inbox (its file name, as given: a pack name), refused before anything is sent when
+* data is not one, the name is taken there, a pack on the OP-XY was imported from a file of that name or the OP-XY
+* holds MAX_PACKS already (packs: listPacks's, counted with the inbox as it is now); then saves it turned on, so the
+* next start imports it and turns it on.
+* sender: the file goes that way (MTP), checked by hash; serial when it fails. untilWritten false: resolved once the
+* device took the saved inputs, not once it wrote them (its quiet moment, about 2 s later), as savePackChange.
+*/
+async function sendPack(client, data, fileName, packs, options = {}) {
+	const { sender, untilWritten = true, ...transfer } = options;
+	const why = packNameRefusal(fileName) ?? packRefusal(data.subarray(0, 316));
+	if (why) throw new Error(`${fileName}: ${why}`);
+	if (!/\.tfw$/i.test(fileName)) throw new Error(`${fileName}: a sound pack is a .tfw file.`);
+	const inbox = await list(client, INBOX, transfer);
+	if (inbox.some((e) => e.name.toLowerCase() === fileName.toLowerCase())) throw new Error(`${fileName} is on your OP-XY already: it is imported at the next start.`);
+	const { onProgress: _progress, onCheck: _check, ...call } = transfer;
+	const saved = await configGet(client, call);
+	const imported = packs.find((p) => p.where !== "inbox" && p.source === fileName && !packMarked(p, saved.packs));
+	if (imported) throw new Error(`${fileName} is on your OP-XY already, as ${imported.name}.`);
+	if (await heldPacks(client, packs, inbox, call) >= 24) throw new Error(packsFullText);
+	const path = `${INBOX}/${fileName}`;
+	if (!sender || !await sendAside(client, sender, path, data, transfer)) await client.writeFile(path, data, transfer);
+	const added = {
+		id: fileName,
+		name: fileName,
+		where: "inbox",
+		source: fileName,
+		bytes: data.length
+	};
+	let inputs = saved.packs;
+	for (const pack of packs) if (pack.source === fileName && packMarked(pack, inputs)) inputs = changedInputs(inputs, packs, pack, "keep");
+	await savePackInputs(client, saved, changedInputs(inputs, [...packs, added], added, "on"), {
+		...call,
+		untilWritten
+	});
+}
+/** The pause between sentPack's reads, and how many it makes (about 20 s). */
+var SENT_PAUSE_MS = 500;
+var SENT_READS = 40;
+/**
+* What the OP-XY's own check made of a .tfw sendPack just sent (data, fileName; packs: listPacks's from before). The
+* menu reads the pack's folder from it (each unread .tfw in the inbox in turn, a second or so each) and keeps it in
+* inbox-packs.json (usb_menu_pack_list.cpp content_peeked); a copy of a pack on the OP-XY already (the same folder) it
+* then removes from the inbox (usb_menu_pack_list_save.cpp content_drop). Read until either shows: the copy gone, or
+* its folder known. For a background check, keep just the first TFW_HEAD bytes and the full file size.
+*/
+async function sentPack(client, data, fileName, packs, options = {}) {
+	const { head, size } = "head" in data ? data : {
+		head: data.subarray(0, 316),
+		size: data.length
+	};
+	const identity = tfwIdentity(head);
+	const installed = (folder) => packs.find((p) => p.where !== "inbox" && p.id === folder);
+	for (let read = 0; read < SENT_READS; read++) {
+		if (read) await client.pause(SENT_PAUSE_MS, options.signal);
+		const inbox = await list(client, INBOX, options);
+		const facts = await inboxFacts(client, options);
+		const fact = facts.find((f) => f.id === identity && f.size === size);
+		if (!inbox.some((e) => e.name === fileName)) {
+			const folder = fact?.folder ?? "";
+			return {
+				outcome: "already",
+				name: installed(folder)?.name ?? (fact?.name || folder)
+			};
+		}
+		if (!fact) continue;
+		if (!fact.folder) return { outcome: "new" };
+		const pack = installed(fact.folder);
+		if (pack) return {
+			outcome: "already",
+			name: pack.name
+		};
+		if (!inbox.some((e) => e.name !== fileName && facts.some((f) => f !== fact && f.folder === fact.folder && f.size === e.size))) return { outcome: "new" };
+	}
+	return { outcome: "unknown" };
 }
 // src/package-store.ts
 var ROOT = XYF_ROOT;
@@ -9161,6 +9808,27 @@ function nameRefusal(name) {
 /** An entry added here or by `xyf dev --persist` (kind custom or open-xy, never the one-shot xyf-dev): one the website
 * can replace. */
 var replaceable = (entry) => (entry.kind === CUSTOM_KIND || entry.kind === "open-xy") && entry.id !== DEV_ENTRY;
+/**
+* The Open-XY on the OP-XY that loads mods from files, which addOpenXyFirmware updates in place, or undefined: the
+* startup firmware when there are several, else the first. One whose record doesn't say (set up with XY Forever) counts
+* when none says so and a loader has left its status. Not a slot of `xyf dev`.
+*/
+async function findOpenXy(client, options = {}) {
+	return loaderEntry(client, await libraryBases(client, options), options);
+}
+async function loaderEntry(client, bases, options) {
+	const all = bases.filter((e) => e.kind === OPEN_XY_KIND && replaceable(e) && !e.source && e.loader !== "no");
+	let found = all.filter((e) => e.loader === "yes");
+	if (!found.length && all.length) {
+		if ((await orMissing(client.listDir(`/yaffs2/open-xy/logs`, options), [])).some(({ name }) => /^status-(audio|gui)\.json$/.test(name))) found = all;
+	}
+	if (found.length < 2) return found[0];
+	const { base } = await configGet(client, options);
+	return found.find(({ id }) => id === base) ?? found[0];
+}
+/** Whether replacing entry with a build that loads mods leaves the library with one such Open-XY, own being the one it has
+* now: own itself, another of several, or a slot of `xyf dev`. */
+var takesLoader = (entry, own) => !own || entry.id === own.id || entry.loader === "yes" || entry.source !== "";
 /** A new entry's id from its name: `user-` and the name's letters and digits, made unique among taken. */
 function userId(name, taken) {
 	const used = new Set(taken);
@@ -9185,7 +9853,7 @@ async function entryFiles(osLdr, entry, content = /* @__PURE__ */ new Map()) {
 	const manifest = nativePackageDocument({
 		type: "firmware",
 		name: entry.name,
-		version: entry.kind === CUSTOM_KIND ? digest.slice(0, 12) : void 0,
+		version: entry.kind === CUSTOM_KIND ? digest.slice(0, 12) : entry.version,
 		kind: entry.kind,
 		bytes: String(osLdr.length),
 		crc32: (crc32(osLdr) >>> 0).toString(16).padStart(8, "0"),
@@ -9193,7 +9861,8 @@ async function entryFiles(osLdr, entry, content = /* @__PURE__ */ new Map()) {
 		content: entry.content,
 		source: entry.source || void 0,
 		machines: entry.machines,
-		loader: entry.loader
+		loader: entry.loader,
+		interface: entry.interface
 	});
 	parseManifest(manifest, "manifest.json");
 	const files = /* @__PURE__ */ new Map([["manifest.json", manifest], ["os.ldr", osLdr]]);
@@ -9210,17 +9879,21 @@ var firmwareFiles = (data, name, source = "") => entryFiles(data, {
 });
 /**
 * The entry's files for an Open-XY builder ZIP: os.ldr, content/..., manifest.json (kind open-xy, content open-xy;
-* source kept on a replace; loader: whether it loads mods from files; machines from layout.json when present) and files.sha256 listing every file. Byte for byte
+* source kept on a replace; version and interface when the build says them; loader: whether it loads mods from files;
+* machines from layout.json when present) and files.sha256 listing every file. Byte for byte
 * what clients/python/src/xy_forever/open_xy_zip.py writes for the same bundle and name.
 */
 async function openXyFirmwareFiles(bundle, name, source = "") {
+	const machines = bundle.machines.length ? String(bundle.machines.length) : void 0;
 	const entry = {
 		name,
 		kind: OPEN_XY_KIND,
 		content: OPEN_XY_CONTENT,
 		source,
-		machines: bundle.machines.length ? String(bundle.machines.length) : void 0,
-		loader: bundle.loader ? "yes" : "no"
+		version: bundle.version || void 0,
+		machines,
+		loader: bundle.loader ? "yes" : "no",
+		interface: bundle.interface || void 0
 	};
 	return entryFiles(bundle.osLdr, entry, bundle.content);
 }
@@ -9302,25 +9975,24 @@ async function checkOfficialContent(client, content, options) {
 /**
 * When replacing an entry whose content is currently installed on the OP-XY, overwriting firmware/<id>/ alone would
 * leave stale files in /yaffs2/content/ (content-state.json still names <id>). Plan to switch back to official content
-* first, publish the replacement, then switch back to <id>.
+* first, publish the replacement, then switch back to <id>. A switch that was cut (an earlier replace of it, perhaps) is
+* repaired the same way.
 */
 async function activeSwitchPlan(client, id, bases, options) {
 	const record = await orMissing(client.readFile(CONTENT_STATE, options), null);
-	let head = null;
-	if (record) {
-		head = contentStateHead(record);
-		if (!head || head["state"] === "switching") throw new Error("Content needs repair on your OP-XY: repair it before replacing a firmware.");
-	} else if (await orMissing(client.readFile("/yaffs2/xy-forever/content-state.json.old", options), null)) throw new Error("Content needs repair on your OP-XY: repair it before replacing a firmware.");
-	const installedHere = head?.["state"] === "installed" && head["entry"] === id;
+	const head = record && contentStateHead(record);
+	if (record && !head) throw new Error("Content needs repair on your OP-XY: repair it before replacing a firmware.");
+	const cut = head ? head["state"] === "switching" : await orMissing(client.readFile(CONTENT_STATE_OLD, options), null) !== null;
+	const installed = head?.["state"] === "installed" && head["entry"] === id;
 	let restoreBefore = null;
-	if (installedHere) {
+	if (installed || cut) {
 		const official = bases.find((e) => !e.pending && e.id === "opxy-121") ?? bases.find((e) => !e.pending && e.kind === "official");
 		if (!official) throw new Error("Switch to another firmware before replacing this one.");
 		restoreBefore = official.id;
 	}
 	return {
 		restoreBefore,
-		activateAfter: installedHere
+		installed
 	};
 }
 /** Uploads and atomically publishes a firmware entry's files (os.ldr via sender when available, else serial). */
@@ -9351,18 +10023,23 @@ async function publishEntry(client, id, files, osLdr, { sender, onProgress, onSt
 	});
 }
 /** addFirmware and addOpenXyFirmware: every refusal comes before the first write. */
-async function addEntry(client, osLdr, target, { sender, onProgress, onStage, ...call }, { files: filesOf, check, first, reportAllBytes }) {
+async function addEntry(client, osLdr, target, { sender, onProgress, onStage, ...call }, { files: filesOf, check, first, reportAllBytes, loader = false }) {
 	const why = firmwareRefusal(osLdr);
 	if (why) throw new Error(`Not an OP-XY firmware: ${why}`);
 	let id, name, source = "";
 	let plan = {
 		restoreBefore: null,
-		activateAfter: false
+		installed: false
 	};
-	if ("replace" in target) {
-		const bases = await libraryBases(client, call);
-		const entry = bases.find((e) => e.id === target.replace);
-		if (!entry || !replaceable(entry)) throw new Error("Only a firmware added before can be replaced.");
+	const bases = loader || "replace" in target ? await libraryBases(client, call) : [];
+	let entry = "replace" in target ? bases.find((e) => e.id === target.replace) : void 0;
+	if ("replace" in target && (!entry || !replaceable(entry))) throw new Error("Only a firmware added before can be replaced.");
+	if (loader) {
+		const own = await loaderEntry(client, bases, call);
+		if (entry && !takesLoader(entry, own)) throw new Error(`Your OP-XY has an Open-XY that loads mods already, ${own.name}: replace that one.`);
+		entry ??= own;
+	}
+	if ("replace" in target || entry) {
 		({id, name, source} = entry);
 		await check?.(call);
 		plan = await activeSwitchPlan(client, id, bases, call);
@@ -9374,7 +10051,17 @@ async function addEntry(client, osLdr, target, { sender, onProgress, onStage, ..
 		id = userId(name, folders);
 	}
 	const files = await filesOf(name, source);
+	const saved = entry && await configGet(client, call);
+	const startup = saved?.base || (plan.installed ? id : "");
 	await first?.(call);
+	if (saved && packMarked({
+		id,
+		source: ""
+	}, saved.packs)) await savePackChange(client, {
+		id,
+		source: "",
+		where: "retained"
+	}, "keep", [], call);
 	const switchTo = (kind, entry) => {
 		onStage?.({
 			kind,
@@ -9385,7 +10072,13 @@ async function addEntry(client, osLdr, target, { sender, onProgress, onStage, ..
 			fraction: s.total ? s.done / s.total : null
 		}) });
 	};
-	if (plan.restoreBefore) await switchTo("restore-official", plan.restoreBefore);
+	if (plan.restoreBefore) {
+		await switchTo("restore-official", plan.restoreBefore);
+		if (startup && startup !== plan.restoreBefore) await setStartup(client, startup, call).catch((error) => {
+			if (!isXyfError(error, "state", "not_found")) throw error;
+		});
+	}
+	if (saved && (await configWritten(client, call))?.write !== "saved") throw new Error("Your OP-XY couldn't save its startup firmware, so nothing was replaced. Restart it, then try again.");
 	await publishEntry(client, id, files, osLdr, {
 		sender,
 		onProgress,
@@ -9393,11 +10086,11 @@ async function addEntry(client, osLdr, target, { sender, onProgress, onStage, ..
 		reportAllBytes,
 		...call
 	});
-	const switched = plan.activateAfter && (await switchTo("install-content", id)).switched;
+	const switched = !!plan.restoreBefore && startup === id && (await switchTo("install-content", id)).switched;
 	return {
 		id,
 		name,
-		replaced: "replace" in target,
+		replaced: !!entry,
 		switched
 	};
 }
@@ -9406,7 +10099,8 @@ async function addEntry(client, osLdr, target, { sender, onProgress, onStage, ..
 * name and source kept). Refused, before anything is written, for an image that is not one, a name already in the
 * library (case aside: every entry's manifest name, as dev_persist.spare checks) or kept for xyf, a full library, or a
 * replace of an entry that is not replaceable. When replacing an entry whose own content is currently installed,
-* restores official content first and re-selects the entry afterward so no stale files stay in /yaffs2/content/.
+* restores official content first and re-selects the entry afterward so no stale files stay in /yaffs2/content/. The
+* startup firmware stays the one chosen.
 * onProgress: the os.ldr's bytes sent. sender: the os.ldr goes that way (MTP), checked by hash, then moved into the
 * package; serial when it fails.
 */
@@ -9423,43 +10117,60 @@ async function addFirmware(client, data, target, options = {}) {
 }
 /**
 * Adds a checked Open-XY builder ZIP (parseOpenXyZip) to the library with its own content/: under a new name, or
-* replacing an entry added before (`replace`: its id; its name and source kept). When replacing an entry whose content
-* is currently installed, restores official content first, publishes the new package, and switches back to it so its
-* new content is immediately in place; any other entry gets its content when it next starts. A loader build's mod
-* packages go to /yaffs2/open-xy/ before the entry, and are turned on there last (open-xy-mods.ts).
+* replacing an entry added before (`replace`: its id; its name and source kept). A loader build always updates the
+* loader build that is there (findOpenXy), newer or older, and `name` is only for the first one; `replaced` says which it
+* was. The startup firmware stays the one chosen. When replacing an entry whose content is currently installed, restores
+* official content first, publishes the new package, and, when it is the startup firmware, switches back to it so its
+* new content is immediately in place; any other entry gets its content when it next starts.
+*
+* A loader build's mod packages go to /yaffs2/open-xy/ before the entry. Once it is in place, what would keep its mods off
+* goes (crash records, mods skipped after a crash, settings only a newer Open-XY reads), and its mods are turned on last.
+* A mod that is on the OP-XY and off there gets its new file and stays off, unless `turnOn` names it.
+* After a cut anywhere the OP-XY starts, and the same call again finishes it.
 */
-async function addOpenXyFirmware(client, bundle, target, options = {}) {
-	const { mods } = bundle;
+async function addOpenXyFirmware(client, bundle, target, { turnOn = [], ...options } = {}) {
+	let plan = {
+		on: /* @__PURE__ */ new Set(),
+		first: /* @__PURE__ */ new Map(),
+		last: /* @__PURE__ */ new Map()
+	};
+	const send = async (mods, call) => {
+		if (mods.size) await sendMods(client, mods, {
+			...call,
+			onProgress: (done, total) => options.onStage?.({
+				kind: "mods",
+				done,
+				total
+			})
+		});
+	};
 	const added = await addEntry(client, bundle.osLdr, target, options, {
 		files: (name, source) => openXyFirmwareFiles(bundle, name, source),
 		check: async (call) => {
 			await checkOfficialContent(client, bundle.content, call);
-			if (mods.size) await checkMods(client, mods.keys(), call);
+			if (!bundle.loader) return;
+			plan = await planMods(client, bundle.mods, turnOn, call);
+			await checkMods(client, plan.on, call);
 		},
-		first: async (call) => {
-			if (mods.size) await sendMods(client, mods, {
-				...call,
-				onProgress: (done, total) => options.onStage?.({
-					kind: "mods",
-					done,
-					total
-				})
-			});
-		},
-		reportAllBytes: true
+		first: (call) => send(plan.first, call),
+		reportAllBytes: true,
+		loader: bundle.loader
 	});
-	if (!mods.size) return added;
+	if (!bundle.loader) return added;
 	const { signal, timeoutMs } = options;
-	await keepNumbers(client, bundle.numbers, {
+	const call = {
 		signal,
 		timeoutMs
-	});
+	};
+	await keepNumbers(client, bundle.numbers, call, true);
+	await forgetStarts(client, call);
+	const kept = await startSettings(client, plan.on, call);
+	await enableMods(client, plan.on, call);
+	await send(plan.last, call);
 	return {
 		...added,
-		mods: await enableMods(client, mods.keys(), {
-			signal,
-			timeoutMs
-		}) ? "on" : "kept"
+		mods: "on",
+		...kept && { settingsKept: SETTINGS_NEWER }
 	};
 }
 /** Whether the library's OP-XY 1.2.1 still holds the original OS and content list, hashed on the OP-XY. */
@@ -9744,277 +10455,6 @@ async function previewRestore(client) {
 		token: result.token
 	};
 }
-// src/open-xy-installed.ts
-/** Each processor's record of its unfinished starts, the audio one's first: either keeps every mod off on both. */
-var STARTING = ["starting", "starting-gui"].map((name) => `${OPEN_XY_ROOT}/logs/${name}.json`);
-var CRASH = `${OPEN_XY_ROOT}/crash.json`;
-var DAMAGED = "The file is damaged.";
-var NO_CRC = "00000000";
-var text$1 = (value) => typeof value === "string" ? value : "";
-/** A package's header fields, or null when head does not start one of size bytes. */
-function headerOf(head, size) {
-	if (head.length < 32 || String.fromCharCode(...head.subarray(0, 4)) !== "XYMD") return null;
-	const view = new DataView(head.buffer, head.byteOffset, head.byteLength);
-	if (view.getUint32(8, true) !== size) return null;
-	return {
-		format: view.getUint16(4, true),
-		crc32: view.getUint32(12, true).toString(16).padStart(8, "0"),
-		at: view.getUint32(20, true),
-		bytes: view.getUint32(24, true)
-	};
-}
-/** The bytes of a package that the list needs: its header and manifest. The first read holds most manifests whole. */
-async function readHead(client, path, size, options) {
-	const step = client.info.limits.read;
-	const first = await client.readRange(path, 0, Math.min(step, size), options);
-	const header = headerOf(first, size);
-	if (!header || header.format !== 4 || header.bytes > 16384) return first;
-	const end = Math.min(header.at + header.bytes, size);
-	if (header.at < 32 || header.at > size || end <= first.length) return first;
-	const head = new Uint8Array(end);
-	head.set(first);
-	for (let done = first.length; done < end;) {
-		const piece = await client.readRange(path, done, Math.min(step, end - done), options);
-		if (!piece.length) return head.subarray(0, done);
-		head.set(piece, done);
-		done += piece.length;
-	}
-	return head;
-}
-/** What a package's first bytes say of it. */
-function modFile(id, size, head) {
-	const unread = {
-		id,
-		name: id,
-		kind: "",
-		version: "",
-		needs: "",
-		crc32: "",
-		problem: DAMAGED
-	};
-	const header = headerOf(head, size);
-	if (!header) return unread;
-	if (header.format !== 4) return {
-		...unread,
-		crc32: header.crc32,
-		problem: null
-	};
-	const { at, bytes } = header;
-	const manifest = at >= 32 && at + bytes <= head.length ? jsonObject(head.subarray(at, at + bytes)) : null;
-	const own = manifest?.["schema"] === "open-xy.module" ? manifestId(manifest) : null;
-	if (!manifest || own === null) return {
-		...unread,
-		crc32: header.crc32
-	};
-	const version = text$1(manifest["version"]);
-	const imports = manifest["imports"];
-	return {
-		id,
-		name: text$1(manifest["title"]) || text$1(manifest["name"]) || id,
-		kind: text$1(manifest["kind"]),
-		version: version === "0.0.0" ? "" : version,
-		needs: isObject(imports) ? text$1(imports["open-xy"]) : "",
-		crc32: header.crc32,
-		problem: own === id ? null : `Its file has to be named ${own}.xymod.`
-	};
-}
-/** A version-1 record of schema, or null (missing, damaged or newer). */
-function record(data, schema) {
-	const value = data && jsonObject(data);
-	return value?.["schema"] === schema && value["schema_version"] === 1 ? value : null;
-}
-function modStatus(data) {
-	const value = record(data, "open-xy.status");
-	const modules = value?.["modules"];
-	if (!isObject(modules)) return null;
-	const imports = value?.["imports"];
-	const rows = Object.entries(modules).flatMap(([id, row]) => isObject(row) && typeof row["reason"] === "number" ? [[id, {
-		state: text$1(row["state"]),
-		reason: row["reason"],
-		why: text$1(row["why"]),
-		crc32: text$1(row["crc32"]) || NO_CRC
-	}]] : []);
-	return {
-		offers: isObject(imports) ? text$1(imports["open-xy"]) : "",
-		rows: new Map(rows)
-	};
-}
-/** Whether one processor's record of its unfinished starts keeps every mod off at the next start. */
-function startsHeld(starting) {
-	if (!starting) return null;
-	const marker = jsonObject(starting);
-	const ours = marker?.["schema"] === "open-xy.starting";
-	const version = marker?.["schema_version"];
-	const attempts = marker?.["attempts"];
-	if (ours && version === 1 && attempts === 2) return "starts";
-	return ours && typeof version === "number" && version > 1 || ours && version === 1 && attempts === 1 ? null : "marker";
-}
-/** Whether crash.json does. */
-function crashesHeld(crash) {
-	const crashes = record(crash, "open-xy.crash")?.["unattributed_in_a_row"];
-	return typeof crashes === "number" && crashes >= 2;
-}
-/** What the loader makes of both processors' STARTING and of crash.json at its next start. One crash, or a start asked for without
-* mods (next-start.json), turns them off for that start alone: not held. */
-function modsHeld(starting, crash) {
-	const starts = starting.map(startsHeld);
-	return starts.find((held) => held === "starts") ?? starts.find(Boolean) ?? (crashesHeld(crash) ? "crashes" : null);
-}
-/** Ends what keeps every mod off (InstalledMods.held): deletes those records, as they are now, and nothing else, so mods
-* load again at the next start. Ask first: a mod that crashed is still on. For crash.json that is the contract's
-* acknowledgement of the crashes. */
-async function letModsLoad(client, options = {}) {
-	const read = (path) => orMissing(client.readFile(path, options), null);
-	const remove = (path) => orMissing(client.deleteFile(path, options), void 0);
-	for (const path of STARTING) if (startsHeld(await read(path))) await remove(path);
-	if (crashesHeld(await read(CRASH))) await remove(CRASH);
-}
-/** The mods on the OP-XY, whether they are on, and what Open-XY's last start said of them. Quick: one short read or two a
-* package, and the small files beside them. */
-async function installedMods(client, options = {}) {
-	const read = (path) => orMissing(client.readFile(path, options), null);
-	const files = [];
-	for (const { name, kind, size } of await orMissing(client.listDir(MODULES, options), [])) {
-		if (kind !== "file" || name.startsWith(".") || !name.endsWith(".xymod")) continue;
-		const id = name.slice(0, -6);
-		try {
-			const head = size < 32 ? /* @__PURE__ */ new Uint8Array() : await readHead(client, `${MODULES}/${name}`, size, options);
-			files.push(modFile(id, size, head));
-		} catch (error) {
-			if (isXyfError(error, "not_found")) continue;
-			if (!isXyfError(error, "storage", "refused")) throw error;
-			files.push({
-				...modFile(id, size, /* @__PURE__ */ new Uint8Array()),
-				problem: "The file can't be read."
-			});
-		}
-	}
-	const waiting = modSwitchesSupported(client) ? (await configGet(client, options)).mods : null;
-	const stored = readSettings((await readStored(client, options)).from);
-	const turned = new Set(stored.on);
-	for (const [id, on] of stored.state !== "newer" && waiting || []) if (on) turned.add(id);
-	else turned.delete(id);
-	const settings = {
-		...stored,
-		on: turned
-	};
-	const audio = modStatus(await read(`${OPEN_XY_ROOT}/logs/status-audio.json`));
-	const gui = modStatus(await read(`${OPEN_XY_ROOT}/logs/status-gui.json`));
-	const skips = [audio, gui].some((status) => [...status?.rows.values() ?? []].some((row) => row.reason === 24)) ? record(await read(`${OPEN_XY_ROOT}/state.json`), "open-xy.state")?.["skipped"] : null;
-	const skipped = new Map(Object.entries(isObject(skips) ? skips : {}).map(([id, skip]) => [id, isObject(skip) ? text$1(skip["crc32"]) : ""]));
-	const starting = [];
-	for (const path of STARTING) starting.push(await read(path));
-	return {
-		files,
-		settings,
-		waiting,
-		audio,
-		gui,
-		skipped,
-		held: modsHeld(starting, await read(CRASH))
-	};
-}
-/** @internal The mods turned on at Open-XY's last start; null: it has not started yet, or left no readable status. */
-function onAtLastStart({ audio, gui }) {
-	const rows = (audio ?? gui)?.rows;
-	return rows ? new Set([...rows].filter(([, row]) => row.reason !== 22).map(([id]) => id)) : null;
-}
-/** The loader's reasons for a damaged file. */
-var DAMAGE = /* @__PURE__ */ new Set([
-	2,
-	3,
-	4,
-	12,
-	13,
-	14,
-	15,
-	16
-]);
-/** The start's own reasons, which the status files give as off: no mod was loaded, or none that has a number. */
-var NOT_LOADED = /* @__PURE__ */ new Set([25, 26]);
-/** Reasons that also depend on the other mods: no longer known once one of those was switched or replaced. */
-var SHARED = /* @__PURE__ */ new Set([
-	17,
-	18,
-	19,
-	23,
-	28,
-	29
-]);
-/** Below 0, 0 or above 0 as interface a ("0.6") is older than, the same as or newer than b. */
-function compareInterface(a, b) {
-	const [major = 0, minor = 0] = a.split(".").map(Number);
-	const [otherMajor = 0, otherMinor = 0] = b.split(".").map(Number);
-	return major - otherMajor || minor - otherMinor;
-}
-function reasonText(row, file, offers, nameOf) {
-	const { reason } = row;
-	if (DAMAGE.has(reason)) return DAMAGED;
-	switch (reason) {
-		case 5:
-		case 20:
-		case 21:
-		case 27: return "It needs a newer Open-XY.";
-		case 6:
-		case 7:
-			if (!file.needs || !offers) return "It was made for another version of Open-XY.";
-			return compareInterface(file.needs, offers) > 0 ? "It needs a newer Open-XY." : "It was made for an older Open-XY.";
-		case 8: return "It was not made for the OP-XY.";
-		case 9: return "It was made for another OS version.";
-		case 10: return "Open-XY can't load this kind of mod.";
-		case 17: return "There was no memory left for it.";
-		case 18: return "Another mod had taken its number.";
-		case 19: return "Too many mods were on.";
-		case 23: return "It loaded on only one of the two processors.";
-		case 24: return "It was skipped after a crash.";
-		case 25: return "Open-XY started without mods.";
-		case 26: return "Open-XY's mod numbers are damaged.";
-		case 28: return "There was not enough memory beside the other mods.";
-		case 29: return `It can't run together with ${nameOf(row.why.slice(row.why.indexOf(":") + 1)) || "another mod"}.`;
-		case 30: return "It doesn't fit this Open-XY build.";
-		default: return "It didn't load.";
-	}
-}
-/**
-* What to say of each mod that has a problem, by ID: its file's own, or, for one that is on, why it did not load at
-* Open-XY's last start. A reason from before a change is left out: the file was replaced since (its CRC-32 differs), or,
-* for a reason that depends on the other mods too, any mod was switched or replaced since.
-*/
-function modProblems(mods) {
-	const byId = new Map(mods.files.map((file) => [file.id, file]));
-	const nameOf = (id) => byId.get(id)?.name ?? id;
-	/** Whether row is about the file that is there now. A row without a CRC-32 tells less: the loader found no file, or no
-	* package in it, and now there is one. */
-	const current = (id, row) => {
-		const crc = row.crc32 !== NO_CRC ? row.crc32 : row.reason === 24 ? mods.skipped.get(id) : void 0;
-		const file = byId.get(id);
-		if (crc) return file?.crc32 === crc;
-		return row.reason === 1 ? !file : !DAMAGE.has(row.reason) || !file || file.problem !== null;
-	};
-	const { on } = mods.settings;
-	const before = onAtLastStart(mods);
-	const unchanged = before?.size === on.size && [...on].every((id) => before.has(id)) && [mods.audio, mods.gui].every((status) => [...status?.rows ?? []].every(([id, row]) => row.reason === 22 || current(id, row)));
-	const problems = /* @__PURE__ */ new Map();
-	for (const file of mods.files) {
-		if (file.problem) {
-			problems.set(file.id, file.problem);
-			continue;
-		}
-		if (!on.has(file.id)) continue;
-		const reasons = [mods.audio, mods.gui].flatMap((status) => {
-			const row = status?.rows.get(file.id);
-			if (!row || !current(file.id, row)) return [];
-			if (!["refused", "skipped"].includes(row.state) && !NOT_LOADED.has(row.reason)) return [];
-			return SHARED.has(row.reason) && !unchanged ? [] : [{
-				row,
-				offers: status.offers
-			}];
-		});
-		const told = reasons.find(({ row }) => row.reason !== 23) ?? reasons[0];
-		if (told) problems.set(file.id, reasonText(told.row, file, told.offers, nameOf));
-	}
-	return problems;
-}
 // src/start.ts
 /** How long the menu may take to close once nothing is left to do before the start. */
 var CLOSE_MS = 1e4;
@@ -10046,289 +10486,6 @@ async function startFirmware(client, options = {}) {
 		await client.pause(POLL_MS, call.signal);
 	}
 	if (!await client.link.waitClosed(CLOSE_MS)) await client.close();
-}
-// src/packs.ts
-/** Where the packs that are on are. */
-var CONTENT_DLC = "/yaffs2/content/dlc";
-var PACKS_ROOT = `${XYF_ROOT}/packs`;
-var PACK_RECORDS = `${XYF_ROOT}/pack-records`;
-var INBOX_FACTS = `${XYF_ROOT}/inbox-packs.json`;
-/** The pack names the device takes (native-json.ts packNames): printable ASCII without / \ : , ", 1 to 63 bytes, not
-* ending in . or a space. */
-function packNameRefusal(name) {
-	if (/bootloader/i.test(name)) return "The OP-XY skips pack names containing bootloader.";
-	if (!name || name.length > 63) return "A pack file name has 1 to 63 characters.";
-	if (!/^[\x20-\x7e]+$/.test(name) || /[/\\:,"]/.test(name)) return "A pack file name holds plain letters and digits.";
-	if (/[. ]$/.test(name)) return "A pack file name does not end in a dot or a space.";
-	return null;
-}
-/**
-* Why data's first bytes (at least TFW_HEAD of them) are not a sound pack, or null: teenage engineering's package
-* header (babecafe, then beefcafe at 0x40; or beefcafe alone), and not an OS firmware (kind byte 0x44 = 1, which the
-* OP-XY leaves for its firmware list). The import checks the rest, its signature included, at the next start.
-*/
-function packRefusal(head) {
-	const outer = magic(head, 0, 186, 190) && magic(head, 64, 190, 239);
-	if (!outer && !magic(head, 0, 190, 239)) return "it isn't a teenage engineering .tfw package.";
-	if (outer && head[68] === 1) return "it's an OP-XY OS update, not a sound pack.";
-	if (head.length < (outer ? 128 : 64) + 156 + 32) return "it is cut short.";
-	return null;
-}
-/** The first 16 hex digits of the ciphertext SHA-256 a .tfw's header declares (inbox-packs.json's id), or null. */
-function tfwIdentity(head) {
-	const base = magic(head, 0, 186, 190) && magic(head, 64, 190, 239) ? 128 : magic(head, 0, 190, 239) ? 64 : 0;
-	if (!base || head.length < base + 156 + 32) return null;
-	return hex(head.subarray(base + 156, base + 156 + 8));
-}
-var list = (client, path, options) => orMissing(client.listDir(path, options), []);
-async function readJson(client, path, options) {
-	try {
-		const value = JSON.parse(new TextDecoder().decode(await client.readFile(path, options)));
-		return value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
-	} catch (error) {
-		if (isXyfError(error, "not_found") || error instanceof SyntaxError) return null;
-		throw error;
-	}
-}
-var text = (value) => typeof value === "string" ? value : "";
-var count = (value) => typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null;
-/** Unpacked bytes of a found pack (in content/dlc without our records): every folder below it is listed, up to several
-* seconds for a large one. */
-var foundPackBytes = (client, folder, options = {}) => treeBytes(client, `${CONTENT_DLC}/${folder}`, options);
-/** The bytes under a folder, every file below it counted. */
-async function treeBytes(client, path, options) {
-	let total = 0;
-	for (const entry of await list(client, path, options)) total += entry.kind === "folder" ? await treeBytes(client, `${path}/${entry.name}`, options) : entry.size;
-	return total;
-}
-async function inboxFacts(client, options) {
-	const packs = (await readJson(client, INBOX_FACTS, options))?.["packs"];
-	if (!Array.isArray(packs)) return [];
-	return packs.flatMap((p) => {
-		if (p === null || typeof p !== "object") return [];
-		const f = p;
-		return [{
-			id: text(f["id"]),
-			size: count(f["size"]) ?? -1,
-			folder: text(f["folder"]),
-			name: text(f["name"]),
-			bytes: count(f["bytes"]) ?? 0
-		}];
-	});
-}
-/** A folder pack: its records (ours) and its manifest's name. */
-async function folderPack(client, root, folder, enabled, { foundBytes = true, ...options }) {
-	const record = await readJson(client, `${PACK_RECORDS}/${folder}/xyf-pack.json`, options);
-	const name = text((await readJson(client, `${root}/${folder}/manifest.json`, options))?.["name"]) || folder;
-	if (!record) {
-		if (!enabled) return null;
-		return {
-			id: folder,
-			name,
-			where: "found",
-			source: "",
-			bytes: foundBytes ? await treeBytes(client, `${root}/${folder}`, options) : null
-		};
-	}
-	return {
-		id: folder,
-		name,
-		where: enabled ? "enabled" : "retained",
-		source: text(record["source"]),
-		bytes: count(record["bytes"])
-	};
-}
-/** Whether an inbox file is one the OP-XY's pack scan counts (usb_menu_pack_import.cpp pack_import_name). */
-var inboxPackFile = (entry) => entry.kind === "file" && /\.tfw$/i.test(entry.name) && packNameRefusal(entry.name) === null;
-/** Before 1.49 even an OS update counted against the sound pack limit. */
-async function heldPacks(client, packs, inbox, options) {
-	let count = packs.filter((p) => p.where !== "inbox").length;
-	for (const file of inbox.filter(inboxPackFile)) if (!firmwareInboxSupported(client) || !firmwarePreview(await inboxHead(client, file, options))) count++;
-	return count;
-}
-/**
-* Every sound pack on the OP-XY, as its Content page lists them: content/dlc's and the retained ones by name, then the
-* inbox's .tfw files not imported yet. A .tfw whose pack is on the device already (imported from it, or the same
-* folder) is left out: the OP-XY removes it.
-*/
-async function listPacks(client, options = {}) {
-	return (await readPacks(client, options)).packs;
-}
-/** listPacks, with how many packs the OP-XY counts (held). */
-async function readPacks(client, readOptions = {}) {
-	const { foundBytes: _foundBytes, ...options } = readOptions;
-	const packs = [];
-	for (const [root, enabled] of [[CONTENT_DLC, true], [PACKS_ROOT, false]]) for (const entry of await list(client, root, options)) {
-		if (entry.kind !== "folder") continue;
-		const pack = await folderPack(client, root, entry.name, enabled, readOptions);
-		if (pack) packs.push(pack);
-	}
-	packs.sort((a, b) => a.name.localeCompare(b.name));
-	const files = (await list(client, INBOX, options)).filter(inboxPackFile);
-	const facts = files.length ? await inboxFacts(client, options) : [];
-	const inbox = [];
-	let held = packs.length;
-	for (const file of files) {
-		const head = await inboxHead(client, file, options);
-		if (firmwareInboxSupported(client) && firmwarePreview(head)) continue;
-		held++;
-		if (packs.some((p) => p.source === file.name)) continue;
-		if (packRefusal(head)) continue;
-		const identity = tfwIdentity(head);
-		const fact = facts.find((f) => f.id === identity && f.size === file.size);
-		if (fact?.folder && packs.some((p) => p.id === fact.folder)) continue;
-		inbox.push({
-			id: file.name,
-			name: fact?.name || fact?.folder || file.name.replace(/\.tfw$/i, ""),
-			where: "inbox",
-			source: file.name,
-			bytes: fact?.bytes || file.size
-		});
-	}
-	return {
-		packs: [...packs, ...inbox.sort((a, b) => a.name.localeCompare(b.name))],
-		held
-	};
-}
-var named = (list, pack) => !!list && (list.includes(pack.id) || !!pack.source && list.includes(pack.source));
-/** Whether a pack is on as saved (the next start's): found packs unless turned off; nothing saved yet, the packs in
-* content/dlc; else those the saved list names (mods_io pack_wanted, pack_found_off). */
-function packOn(pack, inputs) {
-	if (pack.where === "found") return !named(inputs?.off, pack);
-	if (!inputs || inputs.on === null) return pack.where === "enabled";
-	return named(inputs.on, pack);
-}
-/** Whether a pack (or a firmware, by its library id) is marked for deletion. */
-var packMarked = (pack, inputs) => named(inputs?.deleted, pack);
-/**
-* The saved pack inputs after one change to pack (packs: every pack listed now, so that the first saved list keeps
-* what is on as it is). on and off name a pack by its id (a found one in the off list); delete marks it, keep takes
-* the mark away (its on or off stays as saved). Pure: savePackChange sends it.
-*/
-function changedInputs(inputs, packs, pack, change) {
-	const p = pack;
-	const without = (list) => list.filter((n) => n !== p.id && (!p.source || n !== p.source));
-	let on = inputs?.on ?? null;
-	let off = inputs?.off ?? [];
-	let deleted = inputs?.deleted ?? [];
-	if (change === "on" || change === "off") {
-		if (p.where === "found") off = change === "off" ? [...without(off), p.id] : without(off);
-		else {
-			on ??= packs.filter((q) => q.where !== "found" && packOn(q, inputs)).map((q) => q.id);
-			on = change === "on" ? [...without(on), p.id] : without(on);
-		}
-	} else if (change === "delete") deleted = [...without(deleted), p.id];
-	else deleted = without(deleted);
-	return {
-		on,
-		deleted,
-		...off.length ? { off } : {}
-	};
-}
-/** Saves inputs as the packs to apply at the next start, the saved mods and Mod memory kept as they are; untilWritten
-* false: resolved once the device took them (config.get reports them at once), not once it wrote them. */
-async function savePackInputs(client, saved, packs, options = {}) {
-	const { untilWritten = true, ...call } = options;
-	const request = {
-		unverified: saved.unverified,
-		packs
-	};
-	if (untilWritten) await configSet(client, request, call);
-	else await configSend(client, request, call);
-}
-/** One change to a pack (or a firmware's delete mark, pack: its library id), read and saved at once; the next start
-* applies it. Resolves with the pack inputs saved (untilWritten false: once the device took them, not wrote them). */
-function savePackChange(client, pack, change, packs, options = {}) {
-	return savePackChanges(client, [{
-		pack,
-		change
-	}], packs, options);
-}
-/** Several changes, in order, on the saved inputs as read now, saved in one config.set (as savePackChange). */
-async function savePackChanges(client, changes, packs, options = {}) {
-	const { untilWritten: _wait, ...call } = options;
-	const saved = await configGet(client, call);
-	const inputs = changes.reduce((now, { pack, change }) => changedInputs(now, packs, pack, change), saved.packs);
-	await savePackInputs(client, saved, inputs, options);
-	return inputs;
-}
-/** Why a pack can't be added once the OP-XY holds MAX_PACKS (the site's Content page says it too). */
-var packsFullText = `24 sound packs are on your OP-XY: the most it holds. To add another, delete one: it goes the next time your OP-XY starts.`;
-/**
-* Sends a .tfw sound pack to the inbox (its file name, as given: a pack name), refused before anything is sent when
-* data is not one, the name is taken there, a pack on the OP-XY was imported from a file of that name or the OP-XY
-* holds MAX_PACKS already (packs: listPacks's, counted with the inbox as it is now); then saves it turned on, so the
-* next start imports it and turns it on.
-* sender: the file goes that way (MTP), checked by hash; serial when it fails. untilWritten false: resolved once the
-* device took the saved inputs, not once it wrote them (its quiet moment, about 2 s later), as savePackChange.
-*/
-async function sendPack(client, data, fileName, packs, options = {}) {
-	const { sender, untilWritten = true, ...transfer } = options;
-	const why = packNameRefusal(fileName) ?? packRefusal(data.subarray(0, 316));
-	if (why) throw new Error(`${fileName}: ${why}`);
-	if (!/\.tfw$/i.test(fileName)) throw new Error(`${fileName}: a sound pack is a .tfw file.`);
-	const inbox = await list(client, INBOX, transfer);
-	if (inbox.some((e) => e.name.toLowerCase() === fileName.toLowerCase())) throw new Error(`${fileName} is on your OP-XY already: it is imported at the next start.`);
-	const { onProgress: _progress, onCheck: _check, ...call } = transfer;
-	const saved = await configGet(client, call);
-	const imported = packs.find((p) => p.where !== "inbox" && p.source === fileName && !packMarked(p, saved.packs));
-	if (imported) throw new Error(`${fileName} is on your OP-XY already, as ${imported.name}.`);
-	if (await heldPacks(client, packs, inbox, call) >= 24) throw new Error(packsFullText);
-	const path = `${INBOX}/${fileName}`;
-	if (!sender || !await sendAside(client, sender, path, data, transfer)) await client.writeFile(path, data, transfer);
-	const added = {
-		id: fileName,
-		name: fileName,
-		where: "inbox",
-		source: fileName,
-		bytes: data.length
-	};
-	let inputs = saved.packs;
-	for (const pack of packs) if (pack.source === fileName && packMarked(pack, inputs)) inputs = changedInputs(inputs, packs, pack, "keep");
-	await savePackInputs(client, saved, changedInputs(inputs, [...packs, added], added, "on"), {
-		...call,
-		untilWritten
-	});
-}
-/** The pause between sentPack's reads, and how many it makes (about 20 s). */
-var SENT_PAUSE_MS = 500;
-var SENT_READS = 40;
-/**
-* What the OP-XY's own check made of a .tfw sendPack just sent (data, fileName; packs: listPacks's from before). The
-* menu reads the pack's folder from it (each unread .tfw in the inbox in turn, a second or so each) and keeps it in
-* inbox-packs.json (usb_menu_pack_list.cpp content_peeked); a copy of a pack on the OP-XY already (the same folder) it
-* then removes from the inbox (usb_menu_pack_list_save.cpp content_drop). Read until either shows: the copy gone, or
-* its folder known. For a background check, keep just the first TFW_HEAD bytes and the full file size.
-*/
-async function sentPack(client, data, fileName, packs, options = {}) {
-	const { head, size } = "head" in data ? data : {
-		head: data.subarray(0, 316),
-		size: data.length
-	};
-	const identity = tfwIdentity(head);
-	const installed = (folder) => packs.find((p) => p.where !== "inbox" && p.id === folder);
-	for (let read = 0; read < SENT_READS; read++) {
-		if (read) await client.pause(SENT_PAUSE_MS, options.signal);
-		const inbox = await list(client, INBOX, options);
-		const facts = await inboxFacts(client, options);
-		const fact = facts.find((f) => f.id === identity && f.size === size);
-		if (!inbox.some((e) => e.name === fileName)) {
-			const folder = fact?.folder ?? "";
-			return {
-				outcome: "already",
-				name: installed(folder)?.name ?? (fact?.name || folder)
-			};
-		}
-		if (!fact) continue;
-		if (!fact.folder) return { outcome: "new" };
-		const pack = installed(fact.folder);
-		if (pack) return {
-			outcome: "already",
-			name: pack.name
-		};
-		if (!inbox.some((e) => e.name !== fileName && facts.some((f) => f !== fact && f.folder === fact.folder && f.size === e.size))) return { outcome: "new" };
-	}
-	return { outcome: "unknown" };
 }
 // src/settings.ts
 /** The value that turns serial off (USB mode MTP only): an app warns before it sends it. */
@@ -10683,4 +10840,4 @@ var Probe = class {
 		return this.inner.close();
 	}
 };
-export { CONFIG_FLAGS, CONTENT_DLC, CONTENT_STATE, CONTENT_STATE_OLD, Client, JOB_ERRORS, JOB_PHASES, JobError, LIBRARY_ROOT, MAX_FOLDERS, MAX_PACKS, OLDEST_PROTOCOL, PROTECTED_NAMES, RESEND_MS, RestoreUnavailable, SCREEN, SERIAL_OFF_VALUE, SETTINGS, STATUS, STOCK_ID, STOCK_SHA256, TFW_HEAD, TMP_ROOT, TYPE, UPDATE_COMMANDS, USB_FILTERS, VERSION, WRITE_ROOTS, WebSerialTransport, XYF_ROOT, XyfError, addFirmware, addFirmwareTfw, addOpenXyFirmware, backupStockOs, batterySupported, changedInputs, checkMods, checkRecovery, configGet, configSend, configSet, connectWebSerial, contentStateHead, crc32, decodeScreen, defaultOpenXyName, depthRefusal, fileReason, firmwareInboxSupported, firmwareName, firmwareRefusal, firmwareTfw, foldersOf, foundPackBytes, freeSpace, grantedPorts, hex, importQueuedFirmware, inWriteArea, installedMods, isXyfError, isZipData, jobFolder, jobStatus, letModsLoad, libraryBases, listPacks, modProblems, modSwitchesSupported, nameRefusal, nativeRecord, openXyFirmwareFiles, packInputs, packMarked, packNameRefusal, packOn, packRefusal, packsFullText, parseOpenXyZip, parseRecord, previewRestore, v1_exports as protocol, readBattery, readModsConfig, readPacks, readStockOs, readXymod, recoverySupported, removeMods, renameFirmware, replaceable, requestPort, savePackChange, savePackChanges, sendMods, sendPack, sentPack, sequenceReport, setMods, setStartup, settingsGet, settingsSet, sha256, startFirmware, statusName, supplyRecovery, switchMods, webSerial, webSerialOpener };
+export { CONFIG_FLAGS, CONTENT_DLC, CONTENT_STATE, CONTENT_STATE_OLD, Client, JOB_ERRORS, JOB_PHASES, JobError, LIBRARY_ROOT, MAX_FOLDERS, MAX_PACKS, OLDEST_PROTOCOL, PROTECTED_NAMES, RESEND_MS, RestoreUnavailable, SCREEN, SERIAL_OFF_VALUE, SETTINGS, STATUS, STOCK_ID, STOCK_SHA256, TFW_HEAD, TMP_ROOT, TYPE, UPDATE_COMMANDS, USB_FILTERS, VERSION, WRITE_ROOTS, WebSerialTransport, XYF_ROOT, XyfError, addFirmware, addFirmwareTfw, addOpenXyFirmware, backupStockOs, batterySupported, changedInputs, checkMods, checkRecovery, configGet, configSend, configSet, connectWebSerial, contentStateHead, crc32, decodeScreen, defaultOpenXyName, depthRefusal, fileReason, findOpenXy, firmwareInboxSupported, firmwareName, firmwareRefusal, firmwareTfw, foldersOf, foundPackBytes, freeSpace, grantedPorts, hex, importQueuedFirmware, inWriteArea, installedMods, isXyfError, isZipData, jobFolder, jobStatus, letModsLoad, libraryBases, listPacks, modProblems, modSwitchesSupported, nameRefusal, nativeRecord, openXyFirmwareFiles, packInputs, packMarked, packNameRefusal, packOn, packRefusal, packsFullText, parseOpenXyZip, parseRecord, previewRestore, v1_exports as protocol, readBattery, readModsConfig, readPacks, readStockOs, readXymod, recoverySupported, removeMods, renameFirmware, replaceable, requestPort, savePackChange, savePackChanges, sendMods, sendPack, sentPack, sequenceReport, setMods, setStartup, settingsGet, settingsSet, sha256, startFirmware, statusName, supplyRecovery, switchMods, updateMods, webSerial, webSerialOpener };
