@@ -37,6 +37,7 @@ void* player_state(void* object) {
     return static_cast<char*>(object)+0x800;
 }
 player::Controls player_controls(void*) { return controls; }
+void release_root(void* object, u32 root) { stock<void(void*, u32)>(kMaestroRelease)(object, root); }
 void play_plan(void*,u32,const player::Plan&) {}
 void update_plan(void*,const player::Update&) {}
 void player_mute_gate(void*) {}

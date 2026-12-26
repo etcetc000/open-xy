@@ -2974,7 +2974,9 @@ The step wrapper of every player (`player_object.cpp.in`) calls `player_mute_gat
 (`Players.cpp`) after the updates and right before stock's step. On a muted track it
 parks every tone of the object's records whose delay is 0 at `0x7fffffff`: the step
 starts none of them, and Maestro's release (`8d57d6d0`) ends only tones at or below 0, so
-a parked tone is never started or ended. Records, roots and queued or sounding tones are
+a parked tone is never started or ended. The same delay keeps a shared pitch: before every
+stock release of a root, `player_keep_shared` parks its tones that another record still
+sounds, so the release ends only pitches no other held root plays. Records, roots and queued or sounding tones are
 left, so the player's records and timing carry through the mute and its next tone due
 after the unmute sounds. An `Add` re-arms a parked pitch (any delay above 2^30: stock keeps
 counting it down, and a plan's delays are at most `0xffff`). The GUI's output keyboard shows

@@ -17,6 +17,7 @@ const void* stock_address(opxy::u32 address) {
 namespace opxy { namespace platform {
 void* player_state(void* object) { return object; }
 player::Controls player_controls(void*) { return player::Controls{}; }
+void release_root(void* object, u32 root) { stock<void(void*, u32)>(kMaestroRelease)(object, root); }
 void play_plan(void*,u32,const player::Plan&) {}
 void update_plan(void*,const player::Update& change) { require(change.root==60); ++updates; }
 // The track-mute gate runs once per step, after the updates and right before stock's step.

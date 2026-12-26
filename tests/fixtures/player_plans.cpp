@@ -74,5 +74,23 @@ int main() {
     require(muted[0].tones[0].delay==kPlayerParked);
     player_activity(muted,kept,played);
     require(!(played[1]&(1u<<28)) && (played[2]&1u)); // a parked tone is not shown as sounding
+    // A pitch two held roots play: letting one go leaves it to the other, and the last one ends it.
+    PlayerChord shared[kPlayerChords] = {};
+    volatile u32 both = 0;
+    const player::Plan f = {3,{{53,90,0},{57,90,0},{60,90,0}}}, lead = {1,{{57,90,0}}};
+    player_store(shared,both,53,f,false,false,off);
+    player_store(shared,both,67,lead,false,false,off);
+    for(u32 i=0;i<3;++i) shared[0].tones[i].delay=-9;
+    player_keep_shared(shared,both,67);              // not yet struck itself: its release would still end the chord's
+    require(player_parked(shared[1].tones[0].delay));
+    shared[1].tones[0].delay=-2;
+    player_keep_shared(shared,both,67);
+    require(player_parked(shared[1].tones[0].delay) && shared[0].tones[1].delay==-9 && shared[0].count==3);
+    shared[1].tones[0].delay=-2;
+    player_keep_shared(shared,both,53);              // the chord goes first: only its own tones end
+    require(shared[0].tones[0].delay==-9 && player_parked(shared[0].tones[1].delay) && shared[0].tones[2].delay==-9);
+    require(shared[1].tones[0].delay==-2 && shared[0].count==3);
+    shared[0].count=0; player_keep_shared(shared,both,67);
+    require(shared[1].tones[0].delay==-2);           // the last holder ends it
     std::puts("live chord edits preserve attacks, queues, root ownership and fixed capacity");
 }

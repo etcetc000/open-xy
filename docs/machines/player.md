@@ -51,7 +51,8 @@ void display(const State&, const opxy::player::Controls&, opxy::player::Display&
 `press` returns false to pass a note through, or true with a plan of zero to
 eight tones. Each tone has a MIDI pitch and velocity, and a delay in stock
 player steps. Zero sounds on the next step. A plan's tones release together
-with its root; at most eight roots can be held. A ninth plan is dropped.
+with its root, except a pitch another held root still sounds: that one rings on until
+the last root playing it goes. At most eight roots can be held. A ninth plan is dropped.
 
 `release` returns true for a silent control key, false to let stock release
 its chord. Note callbacks do not allocate, block, log, perform I/O or draw.

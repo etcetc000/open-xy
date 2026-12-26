@@ -296,7 +296,7 @@ static u32 press(void* object, u32 note, u32, u32, u32 velocity) {
 static void release(void* object, u32 note) {
     OPXY_PLAYER_WRITING(object);
     if (!@NAMESPACE@::release(state(object), note))
-        opxy::platform::stock<void(void*, u32)>(opxy::platform::kMaestroRelease)(object, note);
+        opxy::platform::release_root(object, note);
     apply_updates(object);
 }
 #if OPXY_PLAYER_LOOP

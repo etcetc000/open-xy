@@ -22,6 +22,7 @@ const void* stock_address(opxy::u32 address) {
 namespace opxy { namespace platform {
 void* player_state(void* object) { return object; }
 player::Controls player_controls(void*) { return controls; }
+void release_root(void* object, u32 root) { stock<void(void*, u32)>(kMaestroRelease)(object, root); }
 void play_plan(void*, u32, const player::Plan& plan) { sounded = plan; }
 void update_plan(void*, const player::Update&) { require(false); }
 void player_mute_gate(void*) {}

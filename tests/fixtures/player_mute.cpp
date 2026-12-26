@@ -73,6 +73,7 @@ namespace opxy { namespace platform {
 void* player_state(void* object) { return static_cast<char*>(object) + 0x800; }
 player::Controls player_controls(void*) { return controls; }
 void player_keep_state(void*, u32) {}
+void release_root(void* object, u32 root) { stock<void(void*, u32)>(kMaestroRelease)(object, root); }
 void play_plan(void* object, u32 root, const player::Plan& plan) {
     if (!plan.count) return;
     player_store(records(), held(), root, plan, false, false, [object](u32 note) { release_stock(object, note); });

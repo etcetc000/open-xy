@@ -30,6 +30,7 @@ void* player_state(void* object) { return static_cast<char*>(object) + 0x800; }
 // Players.cpp's Controls up to clicks; the note source after them is Players.hpp's.
 void player_base_controls(void*, void* into) { std::memcpy(into, &controls, offsetof(player::Controls, note_source)); }
 void player_keep_state(void*, u32) {}
+void release_root(void* object, u32 root) { stock<void(void*, u32)>(kMaestroRelease)(object, root); }
 void play_plan(void*, u32, const player::Plan&) { require(false); }
 void update_plan(void*, const player::Update&) { require(false); }
 void player_mute_gate(void*) {}

@@ -257,6 +257,14 @@ void player_base_controls(void* object, void* into) {
     *static_cast<opxy::player::Controls*>(into) = player_controls(object);
 }
 
+/// @brief Stock's release of a root's chord, less the pitches another held root still sounds.
+/// @param object Borrowed object supplied by the current stock callback.
+/// @param root Note that owns the scheduled chord.
+void release_root(void* object, u32 root) {
+    player_keep_shared_at(object, root);
+    stock<void(void*, u32)>(kMaestroRelease)(object, root);
+}
+
 /// @brief Schedule a bounded chord relative to the incoming root.
 /// @param object Borrowed object supplied by the current stock callback.
 /// @param root Note that owns the scheduled chord.
@@ -265,7 +273,7 @@ void play_plan(void* object, u32 root, const Plan& plan) {
     volatile u32& held = *reinterpret_cast<volatile u32*>(bytes(object) + kHeld);
     if (!plan.count) return;  // silent input must not alter an existing root
     player_store(reinterpret_cast<ChordRecord*>(bytes(object) + kRecords), held,
-        root, plan, false, false, [object](u32 note) { stock<void(void*, u32)>(kMaestroRelease)(object, note); });
+        root, plan, false, false, [object](u32 note) { release_root(object, note); });
 }
 
 /// @brief Apply a replacement or additive plan to an existing chord.
@@ -276,7 +284,7 @@ void update_plan(void* object, const opxy::player::Update& update) {
     volatile u32& held = *reinterpret_cast<volatile u32*>(bytes(object) + kHeld);
     player_store(reinterpret_cast<ChordRecord*>(bytes(object) + kRecords), held,
         update.root, update.plan, true, update.mode == opxy::player::Add,
-        [object](u32 note) { stock<void(void*, u32)>(kMaestroRelease)(object, note); });
+        [object](u32 note) { release_root(object, note); });
 }
 
 // Stock's track flags in the current scene (8d584474: the scene record's flag byte for the

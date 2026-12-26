@@ -67,6 +67,36 @@ template <class SceneFlags> void player_mute_gate_at(void* object, SceneFlags sc
     player_park_due(reinterpret_cast<PlayerChord*>(at + kPlayerRecordsAt),
                     *reinterpret_cast<const volatile u32*>(at + kPlayerHeldAt));
 }
+// Two held roots can play one pitch, and stock's release ends the pitch for both. A tone of the
+// root about to be released that another record still sounds is parked first, so stock ends
+// only the pitches nobody else holds; the last root to go ends the pitch.
+/// @brief Parks the released root's tones that another record still sounds, so its release leaves them ringing.
+/// @param records Live player chord used by scheduling held chords on the player clock.
+/// @param held Whether the original press is still active.
+/// @param root Note that owns the scheduled chord.
+inline void player_keep_shared(PlayerChord* records, u32 held, u32 root) {
+    if (held > kPlayerChords) held = kPlayerChords;
+    u32 sounding[4];
+    for (u32 i = 0; i < held; ++i) {
+        if (records[i].root != root || !records[i].count) continue;
+        const u32 count = records[i].count;
+        records[i].count = 0;   // the others' sounding pitches only
+        player_activity(records, held, sounding);
+        records[i].count = count;
+        for (u32 j = 0; j < count && j < player::max_tones; ++j) {
+            PlayerTone& tone = records[i].tones[j];
+            if (tone.delay <= 0 && tone.pitch < 128 && (sounding[tone.pitch / 32] >> (tone.pitch % 32) & 1)) tone.delay = kPlayerParked;
+        }
+    }
+}
+/// @brief The same on a stock player object, right before stock's release of a root.
+/// @param object Borrowed object supplied by the current stock callback.
+/// @param root Note that owns the scheduled chord.
+inline void player_keep_shared_at(void* object, u32 root) {
+    char* at = static_cast<char*>(object);
+    player_keep_shared(reinterpret_cast<PlayerChord*>(at + kPlayerRecordsAt),
+                       *reinterpret_cast<const volatile u32*>(at + kPlayerHeldAt), root);
+}
 /// @brief Handle player append during scheduling held chords on the player clock.
 /// @param record Live player chord used by scheduling held chords on the player clock.
 /// @param plan Read-only plan borrowed for this call.
