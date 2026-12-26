@@ -274,6 +274,20 @@ needs a desktop browser and a secure context; otherwise the helper links to
 hosted Ferret. The separate WebUSB MTP client reads or sends files only after
 an explicit click and USB permission, and releases the connection afterwards.
 
+### XY Forever client
+
+`builder/xy-forever.mjs` (MIT, `builder/xy-forever.LICENSE`) is the client of
+[XY Forever](https://github.com/trappar/xy-forever), unchanged: `dist/xy-forever.mjs` of its npm package. The site's
+pages talk to an OP–XY in XY Forever's menu through it, over Web Serial, which `Permissions-Policy` allows for the site
+itself only. The single-file builder leaves it out.
+
+To update it, take the file from an exact version, then put its version and SHA-256 in `tests/test_xy_forever.mjs`:
+
+```sh
+npm pack xy-forever@X.Y.Z && tar xzf xy-forever-X.Y.Z.tgz
+cp package/dist/xy-forever.mjs builder/xy-forever.mjs
+```
+
 ## Capacity and machine numbers
 
 In standard mode, the firmware reserves **2 MiB** of the application heap: 2032 KiB that every
