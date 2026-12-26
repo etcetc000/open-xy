@@ -190,7 +190,7 @@ file without a value that fits its kind is read whole at each start. `content` l
 
 The format version describes how to parse the file. The `sdk` field records
 source tooling information. `imports` describes the binary interface the file
-calls: the version its build was made with. The base exports `{"open-xy":"1.1"}` and loads a package whose major
+calls: the version its build was made with. The base exports `{"open-xy":"1.2"}` and loads a package whose major
 version is the same and whose minor version is not above its own. One that asks for a higher minor is refused as
 `needs a newer Open-XY`, and one with another major as `for another Open-XY`.
 

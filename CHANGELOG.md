@@ -10,6 +10,8 @@
   [extra state](docs/machines/player.md#extra-state) (`stateExtraBytes`) load too: the loader keeps a room
   for them. A project opened without the player, or without memory for its room, keeps each track's bytes for it and
   each kept copy of it when saved again; the screen says `players not kept` when there was no memory even for that.
+  The loader's interface is now 1.2, which adds the call that says which track's slot a player's `State` is in and
+  the layout of a player's larger saved record (`PlayerSavedMore`); files packed for 1.0 and 1.1 keep loading.
 
 - Load machines that run their float maths in the chip's [boot ROM](docs/api.md#rom-float) (`romFloat`) from
   [`.xymod` files](docs/loadable.md). Synths whose screen reads the
