@@ -182,7 +182,7 @@ test('mods this site doesn’t have are named, not chosen', () => {
   const mods = {files: [mod('karplus'), mod('mine', {name: 'My synth'}), mod('cape', {kind: 'extension'})], settings: settings('ok', 'karplus', 'mine', 'cape')};
   const {on, found, notes} = deviceChoices(KIT, {openXy: {}, mods, problems: new Map(), numbers: {numbers: {}, how: 'read'}});
   assert.deepEqual(on, ['karplus', 'cape']); assert.deepEqual(notes, []);
-  assert.deepEqual(found, ['Open-XY · 2 machines, 1 extension', 'Added by you: My synth']);
+  assert.deepEqual(found, ['Open-XY · 2 machines, 1 extension', 'Not offered here: My synth']);
   const newer = {files: [mod('karplus')], settings: settings('newer')};
   assert.equal(deviceChoices(KIT, {openXy: null, mods: newer, problems: new Map(), numbers: {numbers: {}, how: 'missing'}}).on, null);
 });
