@@ -2368,22 +2368,24 @@ export async function readPackagePreview(machine, bytes) {
 
 // Fetches a listed machine's preview file once (`fetchBytes(url)` resolves to its bytes) and gives the machine what it
 // holds (readPackagePreview). Resolves to whether the machine now has it: a machine whose file is missing or fails its
-// checks keeps its icon and is not tried again while the page is open.
-const packagePreviews = new WeakMap();
+// checks keeps its icon, and is fetched again only when asked to (retryPackagePreview).
+const packagePreviews = new WeakMap(), failedPreviews = new WeakSet();
 export function loadPackagePreview(machine, fetchBytes) {
-  if (!machine?.previewFile) return Promise.resolve(false);
+  if (!machine?.previewFile || failedPreviews.has(machine)) return Promise.resolve(Boolean(machine?.artwork));
   let load = packagePreviews.get(machine);
   if (!load) {
     load = (async () => {
       Object.assign(machine, await readPackagePreview(machine, await fetchBytes('packages/' + machine.previewFile.file)));
       return true;
-    })().catch(() => { delete machine.previewFile; return false; });
+    })().catch(() => { packagePreviews.delete(machine); failedPreviews.add(machine); return false; });
     packagePreviews.set(machine, load);
   }
   return load;
 }
-// Whether a machine has a preview file it has not fetched yet.
-export const pendingPreview = machine => Boolean(machine?.previewFile && !machine.artwork);
+// A machine whose preview file failed is fetched again by its next loadPackagePreview (the side panel asks for it).
+export const retryPackagePreview = machine => { if (machine && !machine.artwork) failedPreviews.delete(machine); };
+// Whether a machine has a preview file it has not fetched yet (one that failed counts as none until retried).
+export const pendingPreview = machine => Boolean(machine?.previewFile && !machine.artwork && !failedPreviews.has(machine));
 
 // Convert a kit.packages catalog entry into the shape used by gallery, browsing, and selection helpers.
 export function packageMachine(pkg) {

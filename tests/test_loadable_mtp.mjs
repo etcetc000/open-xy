@@ -798,6 +798,11 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   assert.deepEqual([row().crc32, row().sha256], [additive.pkg.crc32, additive.pkg.sha256]);
   await $('build').onclick(); wizardInst.capture();
   assert.deepEqual(lastWizardFiles['open-xy/modules/additive.xymod'], published);
+  // It doesn't say the file keeps its colours: it is recoloured.
+  $('grayscale-graphics').checked = true; $('grayscale-graphics').onchange();
+  assert.ok(texts($('build-selection')).includes('Grayscale'));
+  assert.doesNotMatch($('graphics-note').textContent, /colour/);
+  $('grayscale-graphics').checked = false; $('grayscale-graphics').onchange();
 });
 
 test('loader bases hide experimental expanded memory and fall back to standard on saved layouts or OS; compiled-in bases keep it', async t => {

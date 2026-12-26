@@ -58,8 +58,9 @@ Beside each machine's package, `catalog package` writes `<id>.preview.json`
 pages, and the browser preview a kit gives a machine it links in, built with `--cxx` (Clang++ with wasm32; default
 `clang++`). Its index row lists the file as `preview` (`file`, `bytes`, `sha256`) with the labels of the machine's
 `controls` and its `icon`, which the builder's lists show without the file. The builder fetches the file only when
-the machine's card scrolls into view or the machine is inspected, checks its size and hash, and otherwise shows the
-machine's icon. The site's landing page plays the machine from it. A machine on a stock page and an extension have no
+the machine's card scrolls into view, the machine is inspected or Configure opens with it selected, checks its size and
+hash, and otherwise shows the machine's icon; inspecting the machine again fetches a failed file again. The site's
+landing page plays the machine from it. A machine on a stock page and an extension have no
 file; one whose preview fails to build is listed without, and named (`NO PREVIEW`). The file holds a developer's
 grayscale design without its own display code (`grayscaleArtwork`), and marks one with it (`grayscaleCode`).
 `--no-previews` writes none. An index without previews opens as before.

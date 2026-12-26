@@ -1,6 +1,9 @@
 """Browser preview files beside loadable packages (tooling/package_preview.py)."""
 import json
+import os
 import shutil
+import stat
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,7 +13,8 @@ from tooling import browser_kit, package_preview
 from tooling.formats import sha
 from tooling.loadable import verifier
 from tooling.machines import machine_at
-from tooling.pipeline import ROOT, config
+from tooling.pipeline import ROOT, config, resolve_toolchain
+from test_divide import blackfin_compiler
 
 FIXTURES = ROOT / 'tests/fixtures/machines'
 
@@ -48,6 +52,35 @@ class PackagePreviewFile(unittest.TestCase):
             self.assertEqual(package_preview.row_fields(m, None),
                              dict(controls=[p['label'] for p in m.definition['parameters']]))
         self.assertEqual(package_preview.why_none(m), 'on a stock page')
+
+
+def failing_compiler(folder):
+    """A preview compiler that fails as a subprocess (its `--version` exits 1): preview.build raises CalledProcessError."""
+    path = Path(folder) / ('fail.cmd' if os.name == 'nt' else 'fail')
+    path.write_text('@exit /b 1\r\n' if os.name == 'nt' else '#!/bin/sh\nexit 1\n', encoding='utf-8')
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    return str(path)
+
+
+class FailedPreviewBuild(unittest.TestCase):
+    def test_a_compiler_failing_as_a_subprocess_raises_what_packaging_catches(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with self.assertRaises(subprocess.SubprocessError):
+                package_preview.document(machine_at(FIXTURES / 'probesynth'), Path(folder) / 'work', failing_compiler(folder))
+
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_packaging_lists_a_machine_whose_preview_fails_to_build_without_one(self):
+        from tooling import native
+        m = machine_at(FIXTURES / 'probesynth')
+        with tempfile.TemporaryDirectory() as folder:
+            no_preview = {}
+            index = native.package_machines(Path(folder) / 'out', *resolve_toolchain(blackfin_compiler().parent, blackfin_compiler().parents[1]),
+                                            [m], preview_cxx=failing_compiler(folder), no_preview=no_preview)
+            row, = index['packages']
+            self.assertNotIn('preview', row)
+            self.assertEqual(row['controls'], [p['label'] for p in m.definition['parameters']])
+            self.assertEqual(list(no_preview), ['probesynth'])
+            self.assertEqual(sorted(p.name for p in (Path(folder) / 'out').iterdir()), ['index.json', 'probesynth.xymod'])
 
 
 def write_index(folder, rows):
