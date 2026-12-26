@@ -1,5 +1,6 @@
 """Open-XY native / loaded: a machine kept in its own file (docs/loadable.md), compiled and linked apart from the base."""
 import dataclasses
+import subprocess
 import json
 import tempfile
 import threading
@@ -386,7 +387,7 @@ def package_machines(out, toolchain, compiler, machines, *, catalog_entries=None
                 try:
                     record.update(package_preview.write(output, m, preview_cxx))
                     reason = None if 'preview' in record else package_preview.why_none(m)
-                except (ValueError, OSError) as error:  # a package is never refused for want of a preview
+                except (ValueError, OSError, subprocess.SubprocessError) as error:  # never refused for want of a preview
                     record.update(package_preview.list_fields(m))
                     reason = str(error)
                 if reason is not None and no_preview is not None:

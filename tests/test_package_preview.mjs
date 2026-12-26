@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {allMachines, graphicsForMachine, loadPackagePreview, packageMachine, pendingPreview, readPackagePreview, sha256} from '../builder/core.mjs';
+import {allMachines, graphicsForMachine, loadPackagePreview, packageMachine, pendingPreview, readPackagePreview, retryPackagePreview, sha256} from '../builder/core.mjs';
 import {createGraphicsConfiguration} from '../builder/graphics-configuration.mjs';
 import {packagePreviews, showcaseFiles} from '../builder/showcase.mjs';
 import {listedPackages} from '../vite.config.mjs';
@@ -81,10 +81,21 @@ test('a preview file that is missing, altered or not its own leaves the machine 
     const {urls, fetchBytes} = served(files);
     assert.equal(await loadPackagePreview(machine, fetchBytes), false, why);
     assert.deepEqual([machine.artwork, machine.preview, pendingPreview(machine)], [undefined, undefined, false], why);
-    // Not tried again while the page is open.
+    // Not fetched again (a card keeps its icon) until the side panel asks for it.
     assert.equal(await loadPackagePreview(machine, fetchBytes), false, why);
     assert.equal(urls.length, 1, why);
+    retryPackagePreview(machine);
+    assert.equal(pendingPreview(machine), true, why);
+    assert.equal(await loadPackagePreview(machine, fetchBytes), false, why);
+    assert.equal(urls.length, 2, why);
   }
+  // A retry that finds the file gives the machine its preview.
+  const machine = packageMachine(gem.pkg), files = {};
+  const {urls, fetchBytes} = served(files);
+  assert.equal(await loadPackagePreview(machine, fetchBytes), false);
+  files['packages/gem.preview.json'] = gem.preview;
+  retryPackagePreview(machine);
+  assert.deepEqual([await loadPackagePreview(machine, fetchBytes), machine.artwork, urls.length], [true, '<g id="art"/>', 2]);
   // Another machine's file, under its listing's size and hash, is refused by what it says.
   const forged = {...gem.pkg, preview:{...gem.pkg.preview, bytes:other.preview.length, sha256:await sha256(other.preview)}};
   await assert.rejects(readPackagePreview(packageMachine(forged), other.preview), /not its preview file/);

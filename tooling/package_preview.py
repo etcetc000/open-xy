@@ -12,6 +12,7 @@ none, as in a kit, nor has an extension.
 from concurrent.futures import ThreadPoolExecutor
 import json
 import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -73,8 +74,8 @@ def row_fields(m, data):
 
 def write(out, m, preview_cxx):
     """Write `m`'s preview file into `out`, if it has one; returns its index row's fields. A preview that cannot be
-    built leaves the package without one (a ValueError naming why): a package is listed without a preview, never
-    refused for want of one."""
+    built raises (ValueError, OSError or subprocess.SubprocessError, naming why): its caller lists the package without
+    a preview, never refuses it for want of one."""
     with tempfile.TemporaryDirectory(prefix='opxy-package-preview-') as work:
         data = document(m, work, preview_cxx)
     if data is not None:
@@ -108,7 +109,7 @@ def add_previews(packages, out, machines, preview_cxx, *, overwrite=False, jobs=
             return row['id'], list_fields(m), None
         try:
             fields = write(out, m, preview_cxx)
-        except (ValueError, OSError) as error:  # its module fails to build: listed without
+        except (ValueError, OSError, subprocess.SubprocessError) as error:  # its module fails to build: listed without
             return row['id'], list_fields(m), str(error)
         return row['id'], fields, None if 'preview' in fields else why_none(m)
 
