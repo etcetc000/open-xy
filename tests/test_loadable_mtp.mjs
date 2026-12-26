@@ -540,6 +540,13 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
     sha256: await Core.sha256(additiveBytes), crc32: Core.xymodCrc32(additiveBytes), controls: ['A', 'B', 'C', 'D'],
     preview: {file: 'additive.preview.json', bytes: additivePreview.length, sha256: await Core.sha256(additivePreview)}}};
   const nexus = await makeXymod({id: 'nexus', name: 'Nexus', needs: ['content.someday']});
+  // Dim lists a preview file the site doesn't have (published with a warning, tools/site_packages.mjs).
+  const dimRaw = await makeXymod({id: 'dim', name: 'Dim', content: {
+    'display/dim.svg': utf8.encode(`<svg xmlns="http://www.w3.org/2000/svg">${additiveArt}</svg>`)}});
+  const dimBytes = openXyPacked(dimRaw.bytes);
+  const dim = {bytes: dimBytes, pkg: {...dimRaw.pkg, bytes: dimBytes.length, sha256: await Core.sha256(dimBytes), crc32: Core.xymodCrc32(dimBytes),
+    controls: ['A', 'B', 'C', 'D'], preview: {file: 'dim.preview.json', bytes: 10, sha256: '0'.repeat(64)},
+    source: {repository: 'https://github.com/example/machines', tag: 'v1', commit: 'b'.repeat(40), maintainer: 'someone'}}};
   // Any package will do: the page reads its kind from the index alone.
   const capture = await makeXymod({id: 'capture', name: 'capture'});
   const capturePkg = {...capture.pkg, kind: 'extension', title: 'Retrospective capture', description: 'Keeps what you played.',
@@ -571,7 +578,7 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
     packages: {
       schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', format: 4, interface: '1.0',
       imports: {'open-xy': '1.0'},
-      packages: [additive.pkg, capturePkg, nexus.pkg],
+      packages: [additive.pkg, capturePkg, nexus.pkg, dim.pkg],
     },
   };
   $('kit-data').textContent = JSON.stringify(kitData);
@@ -633,7 +640,7 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
     fetchPackage: async url => {
       fetchedUrls.push(url);
       if (url === 'packages/additive.preview.json') return {ok: true, status: 200, arrayBuffer: async () => additive.preview.slice().buffer};
-      const pkg = {'packages/additive.xymod': additive, 'packages/capture.xymod': capture}[url];
+      const pkg = {'packages/additive.xymod': additive, 'packages/capture.xymod': capture, 'packages/dim.xymod': dim}[url];
       if (pkg) {
         const body = serveCorrupt ? new Uint8Array(pkg.bytes.length) : pkg.bytes;
         return {ok: true, status: 200, arrayBuffer: async () => body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength)};
@@ -692,7 +699,7 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   assert.deepEqual([channel, offers], ['stable', kitData.loader.interface]);
   assert.deepEqual(Object.keys(lastWizardFiles).filter(path => path.startsWith('content/')), ['content/op1_factory.json']);
   assert.deepEqual(lastWizardFiles['open-xy/modules/additive.xymod'], additive.bytes);
-  assert.deepEqual(lastWizardMeta, {loadableIds: ['additive'], hasLoader: true, numberRules: kitData.profile.identities, numberPages: Core.ownPages(kitData), packagedIds: ['additive', 'capture', 'nexus'],
+  assert.deepEqual(lastWizardMeta, {loadableIds: ['additive'], hasLoader: true, numberRules: kitData.profile.identities, numberPages: Core.ownPages(kitData), packagedIds: ['additive', 'capture', 'nexus', 'dim'],
     numbers: {probefx: {effect: 25, page: 120}}});
   const factory = JSON.parse(dec.decode(lastWizardFiles['content/op1_factory.json']));
   assert.deepEqual(factory.engine_types, [{type: 'prism'}]);
@@ -835,6 +842,17 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   assert.deepEqual([updates(greyCrc), updates(additive.pkg.crc32), updates(oldCrc)], [[], [], ['Updates Additive']]);
   click('Additive');
   assert.deepEqual([updates(greyCrc), updates(additive.pkg.crc32)], [['Updates Additive'], []]);
+
+  // A preview the site doesn't have keeps its machine in colour for good: the build installs its published file and
+  // goes on, and the note, summary and download page say it isn't grayscale.
+  click('Dim'); $('grayscale-graphics').checked = true; $('grayscale-graphics').onchange(); click('Additive');
+  assert.deepEqual(page.loadable().sort(), ['capture', 'dim']);
+  await $('build').onclick(); wizardInst.capture();
+  assert.deepEqual(lastWizardFiles['open-xy/modules/dim.xymod'], dim.bytes);
+  assert.match($('graphics-note').textContent, /Dim stay in colour: their files can’t be recoloured here, so they install as published\./);
+  assert.ok(texts($('build-selection')).includes('Original designs'));
+  assert.doesNotMatch($('download-summary').textContent, /Grayscale/);
+  assert.equal(page.prepare(new Map(), page.loadable()), null);  // nothing left to fetch for it
 });
 
 test('loader bases hide experimental expanded memory and fall back to standard on saved layouts or OS; compiled-in bases keep it', async t => {

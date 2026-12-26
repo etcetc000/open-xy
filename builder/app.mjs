@@ -525,7 +525,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   // (core.loadPackagePreview). Without it, its card keeps its icon.
   const fetchBytes = async url => {
     const response = await fetchPackage(url);
-    core.requireThat(response && response.ok, `missing ${url} (HTTP ${response?.status ?? 'error'})`);
+    // The status goes with the error: a 4xx answer means the site has no such file (core.loadPackagePreview).
+    if (!response?.ok) throw Object.assign(new Error(`missing ${url} (HTTP ${response?.status ?? 'error'})`), {status: response?.status});
     return new Uint8Array(await response.arrayBuffer());
   };
   const loadPreview = m => core.loadPackagePreview(m, fetchBytes);
@@ -535,7 +536,14 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   const packageRows = () => kit?.packages?.packages ?? [];
   const fileMachine = pkg => catalogMachines().find(m => m.id === pkg.id);
   const fileLooks = core.createFileLooks({machineFor: fileMachine, modeFor: m => graphicsConfiguration.modeFor(m), loadPreview,
-    publishedBytes, settled(pkg, look, {refused}) { if (refused) updateOverrideCount(); }});
+    publishedBytes, settled(pkg, look, {refused}) { if (refused) keptInColour(pkg.id); }});
+  // A file found to install as published: the summary says so, and its card and side panel show it in colour.
+  function keptInColour(id) {
+    updateOverrideCount();
+    if (!kit) return;
+    renderMachines();
+    if (inspected === id) inspect(id, {retry: false});
+  }
   const refusedLook = m => { const pkg = m.loadable && packageRows().find(row => row.id === m.id); return Boolean(pkg && fileLooks.refused(pkg)); };
   // A file's bytes in its look now, or null for the published file. `required`: a look that couldn't be worked out (a
   // fetch failed) throws instead, so a file isn't installed in colour while the page says grayscale.
@@ -559,7 +567,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   // colour (core.graphicsForMachine).
   // So are those whose file can't be rewritten exactly (FileLooks.refused), once tried.
   const filesKeptInColour = () => selectedMachines().filter(m => m.loadable && (m.grayscaleCode === true || refusedLook(m)));
-  // The look a selected machine is installed in, as the summary says it.
+  // The look a machine is installed in, as the summary says it and its card and side panel show it.
   const installedLook = m => refusedLook(m) ? 'colorful' : graphicsConfiguration.modeFor(m);
   // What a build does to machine screens, from the looks of the selected machines with screens (`modes`), as the summary
   // and the download page say it.
@@ -577,7 +585,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const kept = grayscale ? filesKeptInColour() : [];
     $('graphics-note').textContent = GRAPHICS_NOTE + (kept.length
       ? ' ' + kept.map(core.machineTitle).join(', ') + ' stay in colour: ' + (kept.every(m => m.grayscaleCode === true)
-        ? 'a machine file can’t change the display code of its grayscale design.' : 'their files can’t be recoloured exactly.') : '');
+        ? 'a machine file can’t change the display code of its grayscale design.' : 'their files can’t be recoloured here, so they install as published.') : '');
     if (!kit) return;
     const enabled = chosenExtensions().length + Number(grayscale);
     $('extension-count').textContent = enabled ? enabled + ' selected' : 'None selected';
@@ -788,7 +796,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     } else if (m.artwork) {
       // Its screen as drawn, as its card shows it: the browser has no module of it to play.
       $('art-caption').textContent = 'Its screen as drawn. The browser has no preview of this machine to play.';
-      snapshots.screen(m, core.selectArtwork(m, graphicsConfiguration.modeFor(m)), kit.screenTemplate).then(svg => {
+      snapshots.screen(m, core.selectArtwork(m, installedLook(m)), kit.screenTemplate).then(svg => {
         if (ticket !== previewRevision) return;
         const image = node('img'); image.alt = core.machineTitle(m) + ' screen';
         image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
@@ -821,13 +829,13 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     if (m.preview) {
       try {
         // A grayscale design with its own display code runs its own module under its artwork.
-        const module = core.previewModule(m, graphicsConfiguration.modeFor(m));
+        const module = core.previewModule(m, installedLook(m));
         const wasm = core.decode64(module.wasm);
         core.requireThat(await core.sha256(wasm) === module.sha256, 'Preview module hash mismatch');
         const compiled = await WebAssembly.compile(wasm);
         if (ticket !== previewRevision) return;
         const display = new retained.PreviewDisplay(compiled);
-        const renderer = new retained.SvgDisplay(core.selectArtwork(m, graphicsConfiguration.modeFor(m)), m.preview.graphics);
+        const renderer = new retained.SvgDisplay(core.selectArtwork(m, installedLook(m)), m.preview.graphics);
         const ns = 'http://www.w3.org/2000/svg', canvas = document.createElementNS(ns, 'svg');
         canvas.setAttribute('viewBox', '0 0 480 220'); canvas.setAttribute('aria-label', core.machineTitle(m) + ' display preview');
         // The device page: the stock four-control header under the machine's drawing,
@@ -1187,7 +1195,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     if (!m.artwork && !core.pendingPreview(m)) return;
     const kept = screens.get(m);
     // Artwork the chosen look cannot convert is left to drawScreen, which keeps the icon.
-    if (kept && kept.artwork === (() => { try { return core.selectArtwork(m, graphicsConfiguration.modeFor(m)); } catch { return null; } })())
+    if (kept && kept.artwork === (() => { try { return core.selectArtwork(m, installedLook(m)); } catch { return null; } })())
       return showScreen(element, m, kept.url);
     waiting.set(element, m);
     screenObserver?.observe(element);
@@ -1200,7 +1208,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const ready = core.pendingPreview(m) ? loadPreview(m) : Promise.resolve(true);
     screenQueue = screenQueue.then(async () => {
       if (!await ready || !m.artwork || !element.isConnected || !catalogMachines().includes(m)) return;
-      const artwork = core.selectArtwork(m, graphicsConfiguration.modeFor(m));
+      const artwork = core.selectArtwork(m, installedLook(m));
       const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(await snapshots.screen(m, artwork, kit.screenTemplate));
       screens.set(m, {artwork, url});
       if (element.isConnected) showScreen(element, m, url);
@@ -1783,7 +1791,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         packagedIds: (memory.packages?.packages ?? []).map(p => p.id), numbers: result.numbers, numberRules: kit.profile.identities, numberPages: core.ownPages(kit)};
       rememberNumbers(result.numbers); downloadUrl = URL.createObjectURL(new Blob([zip], {type: 'application/zip'}));
       $('download').href = $('flow-download').href = downloadUrl;
-      const looks = selectedMachines().filter(core.hasScreen).map(machine => graphicsConfiguration.modeFor(machine));
+      const looks = selectedMachines().filter(core.hasScreen).map(installedLook);
       const modes = new Set(looks);
       $('download-summary').textContent = selectionNames().concat(modes.has('grayscale') ? ['Grayscale machine graphics'] : [],
         mode === 'full' ? ['Shared RAM, ' + fullTotalSize() + ' (experimental)']

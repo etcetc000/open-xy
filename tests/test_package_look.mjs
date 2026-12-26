@@ -205,3 +205,37 @@ test('inTurns runs a few at a time, in order of start, and counts each one done'
   assert.ok(done.every(([, total]) => total === 6));
   assert.deepEqual(await Core.inTurns([], 3, async () => 1), []);
 });
+
+test('a preview the site has none of, or not the one listed, keeps its machine in colour; a network failure stops', async () => {
+  const {bytes, pkg} = await file();
+  const preview = utf8.encode(JSON.stringify({schema: 'open-xy.package-preview', schema_version: 1, id: 'lamp', artwork: ART, positions: [0], pages: false}));
+  const listing = {file: 'lamp.preview.json', bytes: preview.length, sha256: await Core.sha256(preview)};
+  const status = code => Object.assign(new Error(`HTTP ${code}`), {status: code});
+  // Each answer the site may give, and whether it is final.
+  for (const [answer, final] of [[() => { throw status(404); }, true], [() => { throw status(410); }, true],
+    [async () => utf8.encode('{}'), true], [async () => preview.slice(1), true],
+    [() => { throw new TypeError('Failed to fetch'); }, false], [() => { throw status(503); }, false], [() => { throw status(408); }, false]]) {
+    const m = Object.assign(Core.packageMachine(pkg), {artwork: undefined, previewFile: listing});
+    let files = 0, fetchFile = async () => bytes;
+    const fileLooks = Core.createFileLooks({machineFor: () => m, modeFor: () => 'grayscale',
+      loadPreview: m => Core.loadPackagePreview(m, async () => answer()), publishedBytes: () => { files++; return fetchFile(); }});
+    const outcome = await fileLooks.look(pkg);
+    assert.equal(Core.previewMissing(m), final);
+    if (final) {
+      // In colour for good: installed as published, said so (refused), and not asked again.
+      assert.deepEqual([outcome.file, outcome.sure, outcome.refused, fileLooks.refused(pkg)], [null, true, true, true]);
+      Core.retryPackagePreview(m);
+      assert.equal(Core.pendingPreview(m), false);
+      // Its file is still fetched and checked: a wrong or missing one stops what needs it.
+      const strict = Core.createFileLooks({machineFor: () => m, modeFor: () => 'grayscale', loadPreview: async () => false,
+        publishedBytes: async () => { throw new Error('lamp: missing package artifact'); }});
+      assert.deepEqual(await strict.look(pkg), {file: null, sure: false, refused: false, error: 'lamp: missing package artifact'});
+    } else {
+      // Tried again next time: the stop stays until it is fetched.
+      assert.deepEqual([outcome.sure, fileLooks.refused(pkg)], [false, false]);
+      Core.retryPackagePreview(m);
+      assert.equal(Core.pendingPreview(m), true);
+    }
+    assert.equal(files, final ? 1 : 0);
+  }
+});

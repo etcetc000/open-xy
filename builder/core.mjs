@@ -2369,21 +2369,32 @@ export async function readPackagePreview(machine, bytes) {
 // Fetches a listed machine's preview file once (`fetchBytes(url)` resolves to its bytes) and gives the machine what it
 // holds (readPackagePreview). Resolves to whether the machine now has it: a machine whose file is missing or fails its
 // checks keeps its icon, and is fetched again only when asked to (retryPackagePreview).
-const packagePreviews = new WeakMap(), failedPreviews = new WeakSet();
+// A preview that failed for good (missingPreviews): the site answered that it has none (a 4xx status, `status` on the
+// error fetchBytes throws), or the file it sent isn't the one listed (size, hash, ID, contents). Anything else (offline,
+// a timeout, a 5xx status) may pass next time.
+const packagePreviews = new WeakMap(), failedPreviews = new WeakSet(), missingPreviews = new WeakSet();
+const definitely = status => Number.isInteger(status) && status >= 400 && status < 500 && status !== 408 && status !== 429;
 export function loadPackagePreview(machine, fetchBytes) {
   if (!machine?.previewFile || failedPreviews.has(machine)) return Promise.resolve(Boolean(machine?.artwork));
   let load = packagePreviews.get(machine);
   if (!load) {
     load = (async () => {
-      Object.assign(machine, await readPackagePreview(machine, await fetchBytes('packages/' + machine.previewFile.file)));
+      let bytes;
+      try { bytes = await fetchBytes('packages/' + machine.previewFile.file); }
+      catch (error) { if (definitely(error?.status)) missingPreviews.add(machine); throw error; }
+      try { Object.assign(machine, await readPackagePreview(machine, bytes)); }
+      catch (error) { missingPreviews.add(machine); throw error; }
       return true;
     })().catch(() => { packagePreviews.delete(machine); failedPreviews.add(machine); return false; });
     packagePreviews.set(machine, load);
   }
   return load;
 }
-// A machine whose preview file failed is fetched again by its next loadPackagePreview (the side panel asks for it).
-export const retryPackagePreview = machine => { if (machine && !machine.artwork) failedPreviews.delete(machine); };
+// A machine whose preview file failed is fetched again by its next loadPackagePreview (the side panel asks for it), but
+// for one that failed for good (previewMissing).
+export const retryPackagePreview = machine => { if (machine && !machine.artwork && !missingPreviews.has(machine)) failedPreviews.delete(machine); };
+// Whether a machine's preview file failed for good: it has no screen here, and its file installs as published.
+export const previewMissing = machine => Boolean(machine && !machine.artwork && missingPreviews.has(machine));
 // Whether a machine has a preview file it has not fetched yet (one that failed counts as none until retried).
 export const pendingPreview = machine => Boolean(machine?.previewFile && !machine.artwork && !failedPreviews.has(machine));
 
@@ -4104,12 +4115,14 @@ export function createFileLooks({machineFor, modeFor, loadPreview, publishedByte
     if (!running.has(key)) {
       running.set(key, (async () => {
         if (!m.artwork) { retryPackagePreview(m); await loadPreview(m); }
-        if (!m.artwork) return {file: null, sure: false, refused: false, error: 'its screen could not be fetched'};
+        if (!m.artwork && !previewMissing(m)) return {file: null, sure: false, refused: false, error: 'its screen could not be fetched'};
         let bytes;
+        // Its file is fetched and checked even so: a wrong or missing file stops what needs it.
         try { bytes = await publishedBytes(pkg); }
         catch (error) { return {file: null, sure: false, refused: false, error: error?.message || String(error)}; }
         let outcome;
-        try {
+        if (previewMissing(m)) outcome = {file: null, sure: true, refused: true, error: 'its preview file is missing or not the one listed'};
+        else try {
           const changed = await lookedXymod(bytes, m, look);
           outcome = {file: changed && {bytes: changed, sha256: await sha256(changed), crc32: xymodCrc32(changed)}, sure: true, refused: false};
         } catch (error) { outcome = {file: null, sure: true, refused: true, error: error?.message || String(error)}; }
@@ -4125,7 +4138,8 @@ export function createFileLooks({machineFor, modeFor, loadPreview, publishedByte
     // Whether look(pkg, look) would answer without fetching anything.
     known: (pkg, look = modeOf(pkg)) => published(machineFor(pkg), look) || kept.has(keyOf(pkg, look)),
     // Whether this machine's file is known to install as published though its look is another (a refusal).
-    refused: (pkg, look = modeOf(pkg)) => !published(machineFor(pkg), look) && kept.get(keyOf(pkg, look))?.refused === true,
+    refused: (pkg, look = modeOf(pkg)) => !published(machineFor(pkg), look) &&
+      (previewMissing(machineFor(pkg)) || kept.get(keyOf(pkg, look))?.refused === true),
     // For lookedKit: each of these packages' file in its look now, and every other look's known here.
     current(packages) {
       const looked = new Map();

@@ -234,6 +234,37 @@ test('step 4 says it is preparing machine files, and how far, while they are fet
   assert.equal(f.state(), 'ready');
 });
 
+// A builder whose files take until `finish()` (or fail with `fail(error)`) to be prepared.
+const slowPrepare = () => {
+  const p = {};
+  p.prepare = (held, chosen, onProgress) => { onProgress(0, 1); return new Promise((resolve, reject) => { p.finish = resolve; p.fail = reject; }); };
+  return p;
+};
+
+test('step 4 shows Ready after preparing only while it is still step 4 and the OP–XY still connected', async t => {
+  // Read straight into step 4, then left for step 1 while the files are prepared: no Ready, no Install, on step 1.
+  const left = slowPrepare(), f = screen(t, {granted: true, selection: ['moth'], site: left});
+  f.connect.start(4); await f.settle();
+  assert.equal(f.state(), 'preparing');
+  f.connect.start(1); left.finish(); await f.settle();
+  assert.notEqual(f.state(), 'ready');
+  assert.equal(f.$('connect-actions').children.some(b => b.textContent === 'Install'), false);
+  // A cable pulled while they are prepared: it stays lost.
+  const pulled = slowPrepare(), g = screen(t, {granted: true, selection: ['moth'], site: pulled});
+  g.connect.start(4); await g.settle();
+  assert.equal(g.state(), 'preparing');
+  g.connection.connected = false; g.serial.dispatchEvent(new Event('disconnect')); await g.later();
+  assert.equal(g.state(), 'lost');
+  pulled.finish(); await g.settle();
+  assert.equal(g.state(), 'lost');
+  // Preparing that fails says so rather than stay up.
+  const failing = slowPrepare(), h = screen(t, {granted: true, selection: ['moth'], site: failing});
+  h.connect.start(); await h.settle(); h.connect.start(4);
+  assert.equal(h.state(), 'preparing');
+  failing.fail(new Error('Lamp: no file')); await h.settle();
+  assert.deepEqual([h.state(), h.$('connect-detail').textContent], ['failed', 'Lamp: no file']);
+});
+
 test('step 4 installs, says what is there now, and starts it', async t => {
   const f = screen(t, {granted: true, selection: ['moth']});
   f.connect.start(); await f.settle(); f.connect.start(4);

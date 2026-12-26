@@ -81,8 +81,11 @@ kernel heap when it shows the page (`parseSvg`); otherwise the device would show
 machine's preview file (its artwork). A file it cannot rewrite (one not packed as `container.pack` packs one, whose
 display doesn't hold that artwork once, or whose design doesn't fit as above) is installed as published, and so is a
 grayscale design with its own display code, which a file cannot swap: that machine stays in colour, as the page says.
-The original look installs the published bytes. A file whose preview or bytes could not be fetched is tried again the
-next time; a build or install that needs it in grayscale stops and says so rather than install it in colour.
+The original look installs the published bytes. A preview file the site doesn't have (a 4xx answer) or that isn't the
+one listed keeps its machine in colour, installed as published, as the page says. One that couldn't be fetched
+(offline, a timeout, a 5xx answer), like a machine file that couldn't be fetched, is tried again the next time; a
+build or install that needs it in grayscale stops and says so rather than install it in colour. A wrong or missing
+machine file always stops it.
 
 Connect compares each chosen machine's file on the OP–XY with the one the page would install in the chosen look: a
 file sent in that look is up to date, and the published file, or one in another look, is updated. A file there that

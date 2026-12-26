@@ -368,15 +368,21 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
   }
   // The files chosen, each in the look chosen for it, and those on the OP–XY (builder.prepare), before they are compared
   // with what the OP–XY holds: a file sent in that look is up to date. Meanwhile the screen says so, or, during an install,
-  // its progress line. `then` runs at once when there is nothing to fetch.
+  // its progress line. `then` runs at once when there is nothing to fetch. During an install what fails goes to the
+  // install; otherwise the screen says it, never left preparing.
   function whenPrepared(found, then) {
     const mine = ticket, installing = state === 'installing';
     const say = (done, total) => mine === ticket && progress(`Preparing machine files · ${done} of ${total}`, total ? done / total : 0);
     const pending = builder.prepare?.(new Map(found.mods.files.map(file => [file.id, file.crc32])), builder.loadable(), say);
     if (!pending) return then();
     if (!installing) show('preparing');
-    return pending.then(() => mine === ticket ? then() : undefined);
+    const done = pending.then(() => mine === ticket ? then() : undefined);
+    return installing ? done : done.catch(error => {
+      if (mine === ticket && state === 'preparing') show('failed', {detail: error?.message || String(error)});
+    });
   }
+  // Step 4's Ready, while it is still step 4 and the OP–XY still connected (a pulled cable stays lost).
+  const readyHere = () => step === 4 && connection?.connected !== false && connection && device && showReady();
   function showReady() {
     const older = olderPlan(device, keep);
     show('ready', {...installPlan(client, builder.kit(), {...device, known: installedFiles(storage)}, builder.loadable(), builder.summary().version, older, builder.removing()), older, found: [contents(builder.summary()).join(' · ')],
@@ -424,7 +430,8 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     if (untouched) filled = chosen();
     if (!hasOs) return found.library.some(entry => entry.pending && entry.id === client.STOCK_ID) ? show('pending', {buttons: [['Unpack OS 1.2.1', unpackIt]]}) : show('noOs');
     if (wanted) return install(mine);
-    if (step === 4) return whenPrepared(found, showReady);
+    // Not waited for: the reading is over, so a pulled cable meanwhile is said (lost) and leaving step 4 is possible.
+    if (step === 4) { whenPrepared(found, readyHere); return; }
     if (halfway) return show('unfinished', {buttons: [['Finish installing', builder.install], ['Choose machines', builder.next]]});
     showConnected();
     if (first && !choices.notes.length && active) builder.next();
@@ -631,7 +638,7 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
       step = shown;
       if (busy) return;
       if (connection && device && builder.hasOs()) {
-        if (step === 4) whenPrepared(device, () => step === 4 && device && showReady());
+        if (step === 4) whenPrepared(device, readyHere);
         else if (INSTALL.has(state)) showConnected();
       } else if (INSTALL.has(state)) show('idle');
       if (['idle', 'back'].includes(state)) connect(false);
