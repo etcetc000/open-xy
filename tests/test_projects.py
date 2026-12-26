@@ -1847,6 +1847,20 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
         self.assertEqual(self.reopened(), [line.replace('5:probeheld:3728:3003069944', '5:probeplayer:0:0')
                                            for line in before])
 
+    # A project with a spilled kept copy (no room without modules), then one without kept copies: the first project's
+    # block goes at that publication, and no copy of the second's is written with the first project's bytes.
+    def test_the_last_project_s_spilled_copies_go_with_it(self):
+        self.edited()
+        first = parse((Path(self.work) / 'song.oxy').read_bytes())['sections'][projects.PLAYERS]['kept']['0']
+        self.run_build(self.built, self.BUILT, 'builtin', 'save', 'empty.xy')
+        out = self.run_build(self.loader, self.LOADER, 'loader:nomodules:0', 'open', 'song.xy', 'heap', 'open',
+                             'empty.xy', 'heap', 'pick', '0', '2', 'change', '0', '9', 'pick', '0', '0', 'save',
+                             'other.xy')
+        self.assertNotEqual(out[0], 'heap:0')
+        self.assertEqual(out[1], 'heap:0')
+        kept = parse((Path(self.work) / 'other.oxy').read_bytes())['sections'].get(projects.PLAYERS, {}).get('kept', {})
+        self.assertNotEqual(kept.get('0', {}).get('probeheld', {}).get('state'), first['probeheld']['state'])
+
     # A big room's entry waiting for its track's build when the player's file leaves (its room given back, no copy
     # of it kept anywhere): its bytes go to a spilled block, which the next save writes.
     def test_a_room_given_back_keeps_the_entries_waiting_in_it(self):

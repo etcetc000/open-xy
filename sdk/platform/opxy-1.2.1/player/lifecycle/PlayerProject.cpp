@@ -1362,6 +1362,8 @@ void sdk_player_project_publish(u32 project) {
     pp::kept_pending = ours && pp::kept_staged;
     pp::kept_staged = false;
 #ifdef OPXY_PLAYER_PROJECT_LOADED
+    // The open project's spilled kept copies end with it, whether or not the next one has copies of its own.
+    pp::drop_spills(pp::kSpillLive);
     for (pp::KeptSpill& s : pp::kept_spills)
         if (pp::kept_pending && s.stage == pp::kSpillStaged) s.stage = pp::kSpillPending;
 #endif
