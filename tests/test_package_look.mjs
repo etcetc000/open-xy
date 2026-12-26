@@ -62,6 +62,9 @@ test("a file that can't be rewritten exactly is refused, so it installs as publi
   await assert.rejects(Core.lookedXymod(bytes, {...machine, artwork: '<g id="other"/>'}, 'grayscale'), /doesn't hold its artwork once/);
   const twice = await file('twice', ART + ART);
   await assert.rejects(Core.lookedXymod(twice.bytes, {...twice.machine, artwork: ART}, 'grayscale'), /doesn't hold its artwork once/);
+  // A developer's design larger than a page's room on the device.
+  const big = '<g id="lamp"><rect id="lamp_node_0" width="10" height="10" fill="#444444"/>' + '<rect fill="#555555"/>'.repeat(2000) + '</g>';
+  await assert.rejects(Core.lookedXymod(bytes, {...machine, grayscaleArtwork: big}, 'grayscale'), /more than a page has/);
   // Artwork the conversion refuses.
   const odd = await file('odd', '<g><rect fill="url(#x)"/></g>');
   await assert.rejects(Core.lookedXymod(odd.bytes, odd.machine, 'grayscale'), /Unsupported SVG paint/);

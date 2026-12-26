@@ -4020,6 +4020,25 @@ function withContent(parts, files) {
 // the file stays as published: the original look, a machine without its preview file, artwork that look leaves as it
 // is, or a grayscale design with its own display code, whose code a file cannot swap (it stays in colour). Throws when
 // the file can't be rewritten exactly, so the caller installs it as published: never half-changed.
+// What stock keeps of a page's artwork on the GUI processor (tooling/loadable/budgets.py artwork_bytes, LoadFile.hpp
+// svgBytes), and the most a page may take (ARTWORK_ROOM).
+const ARTWORK_ROOM = 384 << 10;
+function artworkBytes(svg) {
+  let elements = 0, attributes = 0, commands = 0, path = null;
+  const count = text => (text.match(/[MmLlHhVvCcSsQqTtAaZz]/g) ?? []).length;
+  for (const token of svg.matchAll(/="|"|<(?=[A-Za-z])/g)) {
+    if (path !== null) {
+      if (token[0] !== '<') { commands += count(svg.slice(path, token.index + token[0].length - 1)); path = null; }
+    } else if (token[0] === '<') elements++;
+    else if (token[0] === '="') {
+      attributes++;
+      if (token.index >= 2 && svg[token.index - 1] === 'd' && ' \t\r\n'.includes(svg[token.index - 2])) path = token.index + 2;
+    }
+  }
+  if (path !== null) commands += count(svg.slice(path));
+  return 4096 + 256 * elements + 16 * attributes + 32 * commands;
+}
+
 // A package's CRC-32, as its head holds it and the OP–XY lists it (hex).
 export const xymodCrc32 = bytes => view(bytes).getUint32(12, true).toString(16).padStart(8, '0');
 
@@ -4055,7 +4074,10 @@ export async function lookedXymod(bytes, machine, graphics) {
   check(machine.artwork.length && at > 0 && at === text.lastIndexOf(machine.artwork), `${machine.id}: its display file doesn't hold its artwork once`);
   const look = selectArtwork(machine, 'grayscale');
   if (look === machine.artwork) return null;
-  const changed = withContent(parts, {...files, [displays[0]]: utf8.encode(text.slice(0, at) + look + text.slice(at + machine.artwork.length))});
+  const shown = text.slice(0, at) + look + text.slice(at + machine.artwork.length);
+  // The page's room on the device: the automatic conversion keeps every element and attribute; a developer's design must fit.
+  check(artworkBytes(shown) <= ARTWORK_ROOM, `${machine.id}: its grayscale design would take more than a page has on the device`);
+  const changed = withContent(parts, {...files, [displays[0]]: utf8.encode(shown)});
   // What a base reads of it: everything but its content and the sizes that follow from it, as published.
   await readXymod(changed, {expectedId: machine.id});
   const again = xymodParts(changed);
