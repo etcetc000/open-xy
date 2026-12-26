@@ -49,6 +49,8 @@ def document(m, work, preview_cxx):
     # The device draws the screen the file carries: a grayscale design's own module is left out.
     built = machine_preview(m, Path(work), preview_cxx, grayscale=False)
     if built is not None:
+        if 'grayscaleArtwork' not in record:  # nor is it named by its SHA-256 where the file doesn't hold it
+            built = dict(built, graphics={k: v for k, v in built['graphics'].items() if k != 'grayscale_sha256'})
         record['preview'] = built
     data = json.dumps(record, separators=(',', ':')).encode('utf-8')
     require(len(data) <= MOST_BYTES, f'{m.id}: its preview file is larger than {MOST_BYTES} bytes')

@@ -42,6 +42,14 @@ class PackagePreviewFile(unittest.TestCase):
                 self.assertEqual(fields['preview'], dict(file=m.id + '.preview.json', bytes=len(data), sha256=sha(data)))
                 self.assertEqual(fields.get('icon'), entry.get('icon'))
 
+    def test_a_grayscale_design_the_file_leaves_out_is_not_named_by_its_sha256(self):
+        built = dict(wasm='AA==', sha256='1' * 64, graphics=dict(asset_sha256='2' * 64, grayscale_sha256='3' * 64))
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(browser_kit, 'machine_preview', return_value=built):
+            record = json.loads(package_preview.document(machine_at(FIXTURES / 'probesynth'), folder, 'clang++'))
+        self.assertNotIn('grayscaleArtwork', record)
+        self.assertEqual(record['preview']['graphics'], dict(asset_sha256='2' * 64))
+        self.assertIn('grayscale_sha256', built['graphics'])
+
     def test_a_machine_on_a_stock_page_has_none(self):
         m = machine_at(FIXTURES / 'probefx')
         self.assertEqual(m.display, 'stock')
