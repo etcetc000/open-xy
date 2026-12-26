@@ -21,6 +21,6 @@ struct Client {
 } // namespace platform
 } // namespace opxy
 
-// The clients the build links, ending in null (generated: tooling/overlay_clients.py).
+/// @return The clients the build links, ending in null (generated: `tooling/overlay_clients.py`).
 extern "C" const opxy::platform::overlay::Client* const
     sdk_overlay_clients[] __asm__("sdk_overlay_clients");

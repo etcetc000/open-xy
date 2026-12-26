@@ -26,17 +26,47 @@
 #include "ThirdSend.hpp"
 
 extern "C" {
-opxy::u32 sdkThirdSendFindInputs(opxy::u32, const char*,
-                                 opxy::u32) __asm__("sdk_third_send_find_inputs");
-opxy::u32 sdkThirdSendFindInactive(opxy::u32, const char*,
-                                   opxy::u32) __asm__("sdk_third_send_find_inactive");
+/// @brief 8d529730: Find the active `inputs` group on Aux 5's Input page.
+/// @param root Page display root node.
+/// @param name Group node name.
+/// @param flags Stock lookup flags.
+/// @return Node address.
+opxy::u32 sdkThirdSendFindInputs(opxy::u32 root, const char* name,
+                                 opxy::u32 flags) __asm__("sdk_third_send_find_inputs");
+/// @brief 8d529742: Find the `inputs_inactive` group on Aux 5's Input page.
+/// @param root Page display root node.
+/// @param name Group node name.
+/// @param flags Stock lookup flags.
+/// @return Node address.
+opxy::u32 sdkThirdSendFindInactive(opxy::u32 root, const char* name,
+                                   opxy::u32 flags) __asm__("sdk_third_send_find_inactive");
+/// @brief 8d529a80: Hide main out's icon in both groups while Aux 5 is on send.
+/// @return Stock icon draw result.
 opxy::u32 sdkThirdSendIcons() __asm__("sdk_third_send_icons");
-void sdkThirdSendMixerTurn(void*, opxy::u32, const opxy::i32*) __asm__("sdk_third_send_mixer_turn");
-void sdkThirdSendStockMixerTurn(void*, opxy::u32,
-                                const opxy::i32*) __asm__("sdk_third_send_stock_mixer_turn");
-void sdkThirdSendMaskedBars(void*, opxy::i32) __asm__("sdk_third_send_masked_bars");
-void sdkThirdSendSelectedBars(void*, opxy::i32) __asm__("sdk_third_send_selected_bars");
-opxy::u32 sdkBenchmarkCycles() __asm__("sdk_benchmark_cycles"); // benchmark_clock.s: the core clock
+/// @brief 8c093888: Mixer encoder turn handler in builds without a master processor.
+/// @param controller Mixer controller object.
+/// @param position Encoder position (0..3, +4 with Shift).
+/// @param event Raw encoder event.
+void sdkThirdSendMixerTurn(void* controller, opxy::u32 position,
+                           const opxy::i32* event) __asm__("sdk_third_send_mixer_turn");
+/// @brief Continue to stock's mixer turn handler (`third_send_hooks.s`).
+/// @param controller Mixer controller object.
+/// @param position Encoder position.
+/// @param event Raw encoder event.
+void sdkThirdSendStockMixerTurn(void* controller, opxy::u32 position,
+                                const opxy::i32* event) __asm__("sdk_third_send_stock_mixer_turn");
+/// @brief 8d5464d8: Draw FX III's bar for masked mixer columns when FX III's view is up.
+/// @param mixer Mixer page object.
+/// @param track Zero-based instrument track index.
+void sdkThirdSendMaskedBars(void* mixer, opxy::i32 track) __asm__("sdk_third_send_masked_bars");
+/// @brief 8d5464ec: Draw FX III's bar for the selected mixer column when FX III's view is up.
+/// @param mixer Mixer page object.
+/// @param track Zero-based instrument track index.
+void sdkThirdSendSelectedBars(void* mixer, opxy::i32 track) __asm__("sdk_third_send_selected_bars");
+/// @brief Core clock cycle counter (`benchmark_clock.s`).
+/// @return Current 32-bit cycle count.
+opxy::u32 sdkBenchmarkCycles() __asm__("sdk_benchmark_cycles");
+/// @return Overlay client descriptor for FX III markings.
 extern const opxy::platform::overlay::Client sdk_third_send_marks __asm__("sdk_third_send_marks");
 }
 
@@ -49,17 +79,24 @@ using opxy::platform::byte;
 using opxy::platform::set_shown;
 using opxy::platform::stock;
 using opxy::platform::word;
-const u32 kProject = 0x86bd027c; // the GUI's project
-const u32 kVisible = 0x5c;       // a node's visibility byte (set_shown)
-const u32 kMainOut = 4;          // the Input page's fifth icon
+const u32 kProject = 0x86bd027c; ///< GUI project address.
+const u32 kVisible = 0x5c;       ///< Node visibility byte offset (`set_shown`).
+const u32 kMainOut = 4;          ///< Input page's fifth icon index (main out / send).
+/// @brief Whether Aux 5 is currently on send.
+/// @return True when Aux 5's Input is on send.
 bool onSend()
 {
     return opxy::platform::thirdSendOnSend();
 }
+/// @brief Currently selected track index.
+/// @return Selected track index.
 u32 selected()
 {
     return byte(opxy::platform::kSelectedTrack);
 }
+/// @brief Whether a display node's visibility byte is nonzero.
+/// @param node Display node address.
+/// @return True if `node` is non-null and visible.
 bool shown(u32 node)
 {
     return node && byte(node + kVisible);
@@ -69,7 +106,11 @@ bool shown(u32 node)
 // ---------------------------------------------------------------- the Input page's icon
 // On send main out's icon is hidden in both groups, and the overlay writes FX III in the box.
 namespace {
-u32 groups[2]; // inputs, inputs_inactive
+u32 groups[2]; ///< Input page icon groups: `[0]` `inputs`, `[1]` `inputs_inactive`.
+/// @brief Return the `index`-th child node of `group`, or 0.
+/// @param group Group node address.
+/// @param index Zero-based child index.
+/// @return Child node address, or 0.
 u32 child(u32 group, u32 index)
 {
     if (!group) {
@@ -79,6 +120,12 @@ u32 child(u32 group, u32 index)
     const u32 end = word(group + 0x4c);
     return end - begin > index * 4 ? word(begin + index * 4) : 0;
 }
+/// @brief Look up an Input page icon group and cache its node address in `groups[slot]`.
+/// @param root Page display root node.
+/// @param name Group node name.
+/// @param flags Stock lookup flags.
+/// @param slot Cache slot (`0` or `1`).
+/// @return Found node address.
 u32 findGroup(u32 root, const char* name, u32 flags, u32 slot)
 {
     groups[slot] = stock<u32(u32, const char*, u32)>(0x8d520308)(root, name, flags);
@@ -86,17 +133,27 @@ u32 findGroup(u32 root, const char* name, u32 flags, u32 slot)
 }
 } // namespace
 
-// 8d529730 and 8d529742: the page's bind finding the two groups.
+/// @brief 8d529730: Cache and return the `inputs` group on Aux 5's Input page.
+/// @param root Page display root node.
+/// @param name Group node name.
+/// @param flags Stock lookup flags.
+/// @return Node address.
 u32 sdkThirdSendFindInputs(u32 root, const char* name, u32 flags)
 {
     return findGroup(root, name, flags, 0);
 }
+/// @brief 8d529742: Cache and return the `inputs_inactive` group on Aux 5's Input page.
+/// @param root Page display root node.
+/// @param name Group node name.
+/// @param flags Stock lookup flags.
+/// @return Node address.
 u32 sdkThirdSendFindInactive(u32 root, const char* name, u32 flags)
 {
     return findGroup(root, name, flags, 1);
 }
 
-// 8d529a80: a call just after the draw has set the five icons' visibility.
+/// @brief 8d529a80: Hide main out's icon in both groups while Aux 5 is on send.
+/// @return Stock icon draw result.
 u32 sdkThirdSendIcons()
 {
     const u32 result = stock<u32()>(0x8d585370)();
@@ -118,34 +175,46 @@ u32 sdkThirdSendIcons()
 // left in its send view for 1.5 s, as after encoder 2, with FX III's bar in place of its I
 // and II bars and the overlay's III square in place of their squares.
 namespace {
-const u32 kSelectedPage = 0x84053434;
-const u32 kCoveringPage = 0x84053438;
-const u32 kNoCover = 81;
-const u32 kInputPage = 63;
-const u32 kPopupPage = 22;
-const u32 kMixerPage = 32;
-const u32 kMixerMask = 0x8400b60a;  // byte: the tracks edited together, or 0
-const u32 kMixerMode = 0x8400b97c;  // the mixer encoder last turned, 0..3
-const u32 kSendTurned = 0x0801ec70; // when a mixer encoder last turned (8d5be3a0 stamps it)
-const u32 kAuxSendWord = 20;
-const u32 kMidiEngine = 29;
-const u32 kMixerTracks = opxy::hardware::kInstrumentTracks;
-const u32 kSendsShown = 600000000; // 1.5 s of the 400 MHz core clock, as stock's squares
-bool sendsUp;
-u32 sendsSince;
+const u32 kSelectedPage = 0x84053434; ///< Compositor snapshot of the selected page.
+const u32 kCoveringPage =
+    0x84053438;            ///< Compositor snapshot of the covering page (`kNoCover` = none).
+const u32 kNoCover = 81;   ///< Sentinel value for no covering page.
+const u32 kInputPage = 63; ///< Stock Input page ID.
+const u32 kPopupPage = 22; ///< Stock send popup page ID.
+const u32 kMixerPage = 32; ///< Stock mixer page ID.
+const u32 kMixerMask = 0x8400b60a;  ///< Bitmask of mixer tracks edited together, or 0.
+const u32 kMixerMode = 0x8400b97c;  ///< Mixer encoder last turned (0..3).
+const u32 kSendTurned = 0x0801ec70; ///< Timestamp stamped by `8d5be3a0` when a mixer encoder turns.
+const u32 kAuxSendWord = 20;        ///< Track word for aux send level.
+const u32 kMidiEngine = 29;         ///< Stock MIDI engine ID (no audio send).
+const u32 kMixerTracks = opxy::hardware::kInstrumentTracks; ///< Number of mixer instrument columns.
+const u32 kSendsShown = 600000000; ///< 1.5 s at 400 MHz core clock for FX III mixer view.
+bool sendsUp;                      ///< True while FX III's mixer send view is active.
+u32 sendsSince;                    ///< Cycle timestamp of the last FX III mixer turn.
 
-// A mixer column (an instrument track) the turn edits: the tracks edited together, or the
-// selected one.
+/// @brief Whether instrument `track` is targeted by the current mixer turn.
+/// @param track Zero-based instrument track index.
+/// @return True if in the mixer mask, or the selected track when unmasked.
 bool turned(u32 track)
 {
     const u32 mask = byte(kMixerMask);
     return mask ? ((mask >> track) & 1u) != 0 : track == selected();
 }
+/// @brief Whether this mixer encoder turn should be handled as FX III's send.
+/// @param controller Mixer controller object.
+/// @param position Encoder position (`4` = Shift + encoder 1).
+/// @param event Raw encoder event.
+/// @return True when FX III takes the turn.
 bool takes(void* controller, u32 position, const i32* event)
 {
     return controller && event && position == 4 && onSend() && selected() < kMixerTracks &&
            static_cast<const volatile u32*>(controller)[0x88 / 4] == 0; // the mixer's first page
 }
+/// @brief Handle Shift + encoder 1 on the mixer's first page to adjust FX III send levels.
+/// @param controller Mixer controller object.
+/// @param position Encoder position.
+/// @param event Raw encoder event.
+/// @return 1 when handled, 0 otherwise.
 u32 mixerTurn(void* controller, u32 position, const i32* event)
 {
     // Any other mixer turn is stock's, whose own squares then show: FX III's go at once.
@@ -167,8 +236,8 @@ u32 mixerTurn(void* controller, u32 position, const i32* event)
     sendsUp = true;
     return 1;
 }
-// FX III's view is up: for 1.5 s after the last turn, on the mixer with nothing over it. The
-// overlay asks every frame, so the clock is read well within its wrap (10.7 s).
+/// @brief Whether FX III's mixer send view is currently active (within 1.5 s of last turn).
+/// @return True while FX III's mixer view should be shown.
 bool sendsWanted()
 {
     if (sendsUp && sdkBenchmarkCycles() - sendsSince >= kSendsShown) {
@@ -190,10 +259,12 @@ bool sendsWanted()
 // pointer back, and so does the column's next call. The overlay draws every frame this view
 // is up, which is the only time the pointer moves.
 namespace {
-const u32 kPalette = 0x84eb3abc;
-const u32 kSquares = 0x84eb56ac + 0x58;
-u32 standIn[0x60 / 4];
-u32 moved[kMixerTracks]; // a column's real squares while the stand-in has their place
+const u32 kPalette = 0x84eb3abc;        ///< Stock mixer theme palette address.
+const u32 kSquares = 0x84eb56ac + 0x58; ///< Mixer object's per-column squares pointer array.
+u32 standIn[0x60 / 4];   ///< Stand-in node absorbing stock's square-visibility writes.
+u32 moved[kMixerTracks]; ///< Saved real square pointers while `standIn` is installed.
+/// @brief Restore a mixer column's real square pointer if it was swapped to `standIn`.
+/// @param column Zero-based mixer column index.
 void putBack(u32 column)
 {
     if (!moved[column]) {
@@ -202,12 +273,16 @@ void putBack(u32 column)
     *at<volatile u32>(kSquares + 4 * column) = moved[column];
     moved[column] = 0;
 }
+/// @brief Restore all mixer columns' real square pointers.
 void putBack()
 {
     for (u32 column = 0; column < kMixerTracks; ++column) {
         putBack(column);
     }
 }
+/// @brief Draw FX III's send bar for a mixer column, or delegate to stock.
+/// @param mixer Mixer page object.
+/// @param track Zero-based instrument track index.
 void bars(void* mixer, i32 track)
 {
     const bool columnTrack = track >= 0 && track < static_cast<i32>(kMixerTracks);
@@ -237,21 +312,30 @@ void bars(void* mixer, i32 track)
     }
 }
 } // namespace
+/// @brief 8d5464d8: Masked mixer columns' send-bar draw hook.
+/// @param mixer Mixer page object.
+/// @param track Zero-based instrument track index.
 void sdkThirdSendMaskedBars(void* mixer, i32 track)
 {
     bars(mixer, track);
 }
+/// @brief 8d5464ec: Selected mixer column's send-bar draw hook.
+/// @param mixer Mixer page object.
+/// @param track Zero-based instrument track index.
 void sdkThirdSendSelectedBars(void* mixer, i32 track)
 {
     bars(mixer, track);
 }
 
-// The shared handler's question (ThirdSend.hpp), and the site's own entry in a build without
-// the master processor.
+// Shared mixer turn entry point (documented in ThirdSend.hpp).
 u32 opxy::platform::thirdSendMixerTurn(void* controller, u32 position, const i32* event)
 {
     return mixerTurn(controller, position, event);
 }
+/// @brief 8c093888: Standalone mixer turn hook when no master processor is linked.
+/// @param controller Mixer controller object.
+/// @param position Encoder position.
+/// @param event Raw encoder event.
 void sdkThirdSendMixerTurn(void* controller, u32 position, const i32* event)
 {
     if (!mixerTurn(controller, position, event)) {
@@ -268,24 +352,27 @@ namespace popup = opxy::platform::input_monitor_popup;
 #if __SIZEOF_POINTER__ == 4
 static_assert(__builtin_offsetof(popup::Popup, rows) == 0x28, "The popup's rows");
 #endif
-const u32 kPopupRow0 = 0x84eb4868 + 0x28; // popup::Popup::rows[0]
-// The mixer's titles_b[4], Aux 5's header in the aux view, shown while Aux 5 is selected and
-// no send is turning.
+const u32 kPopupRow0 = 0x84eb4868 + 0x28; ///< `popup::Popup::rows[0]` (aux send row).
+/// The mixer's `titles_b[4]`, Aux 5's header in the aux view.
 const u32 kMixerAux5Header = 0x84eb56ac + 0x98 + 4 * 4;
+/// Overlay node slots for FX III's page markings.
 enum Mark {
-    InputMark,
-    InputOff,
-    PopupMark,
-    MixerMark,
-    Marks,
+    InputMark, ///< "FX III" on the Input page (enabled).
+    InputOff,  ///< "FX III" on the Input page (bypassed).
+    PopupMark, ///< "FX III" badge on the send popup's aux row.
+    MixerMark, ///< "FX III" badge on the mixer's Aux 5 header.
+    Marks,     ///< Number of mark slots (also sentinel for none).
 };
+/// Overlay SVG node IDs indexed by `Mark`.
 const char* const kMarkIds[Marks] = {"fx3_input", "fx3_input_off", "fx3_send", "fx3_mixer"};
+/// Overlay SVG node IDs for the per-column "III" squares in mixer send view.
 const char* const kColumnIds[kMixerTracks] = {"fx3_mix0", "fx3_mix1", "fx3_mix2", "fx3_mix3",
                                               "fx3_mix4", "fx3_mix5", "fx3_mix6", "fx3_mix7"};
-void* marks[Marks];
-void* columns[kMixerTracks];
+void* marks[Marks];          ///< Bound overlay nodes for `kMarkIds`.
+void* columns[kMixerTracks]; ///< Bound overlay nodes for `kColumnIds`.
 
-// The name this frame wants, or Marks.
+/// @brief Overlay mark wanted this frame, or `Marks` if none.
+/// @return `Mark` index, or `Marks`.
 u32 mark()
 {
     if (!onSend()) {
@@ -308,6 +395,8 @@ u32 mark()
     return Marks;
 }
 
+/// @brief Bind FX III's overlay SVG nodes once the overlay artwork loads.
+/// @param overlay Overlay screen base pointer.
 void bindMarks(void* overlay)
 {
     for (u32 i = 0; i < Marks; ++i) {
@@ -317,11 +406,15 @@ void bindMarks(void* overlay)
         columns[i] = opxy::platform::find_node(overlay, kColumnIds[i]);
     }
 }
+/// @brief Overlay paint predicate for FX III's markings and mixer send view.
+/// @return True when any FX III overlay element should draw.
 bool marksWanted()
 {
     const bool sends = sendsWanted(); // every frame: it also ends the view after 1.5 s
     return sends || mark() != Marks;
 }
+/// @brief Update FX III overlay node visibility and popup row transform for this frame.
+/// @param wanted Result from `marksWanted()`.
 void frameMarks(bool wanted)
 {
     const u32 which = wanted ? mark() : Marks;
@@ -342,4 +435,5 @@ void frameMarks(bool wanted)
 }
 } // namespace
 
+/// @return Overlay client descriptor for FX III markings.
 const opxy::platform::overlay::Client sdk_third_send_marks = {bindMarks, marksWanted, frameMarks};
