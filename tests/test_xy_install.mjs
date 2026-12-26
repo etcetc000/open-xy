@@ -119,6 +119,13 @@ test('an off mod’s new file: sent once, still off, also after a cut and a newe
   assert.deepEqual(sentMods(await install(whole, {...moth, mods: MODS})), []); assert.deepEqual(whole.mods, {karplus: true, moth: true});
 });
 
+test('a mod’s new file is sent after XY Forever’s add, which may still refuse', async () => {
+  const old = xymod('karplus', {version: '0.9.0'}), opxy = new Opxy(); await install(opxy, {mods: {...MODS, karplus: old}});
+  const client = {...Client, addOpenXyFirmware: async () => { throw new Error('Refused.'); }};
+  await assert.rejects(install(opxy, {mods: {moth: MODS.moth}, os: 2, updates: new Map([['karplus', MODS.karplus]]), client}), /Refused/);
+  assert.deepEqual(opxy.mod('karplus'), old);
+});
+
 test('what a crash or a delete mark left is cleared with the firmware, and so is a beta that became stable', async () => {
   for (const [name, leave, gone] of [
     ['skipped', opxy => opxy.put('state.json', {...opxy.read('state.json'), skipped: {moth: {crc32: '00000001', reason: 'crash'}}}), opxy => !Object.keys(opxy.read('state.json').skipped).length],
