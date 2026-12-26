@@ -248,6 +248,17 @@ test('what XY Forever’s own add would refuse is said before anything is writte
   }
 });
 
+test('one a cut swap took out that comes back under another ID: the project open in it is saved among the others', async () => {
+  const from = new Opxy(); from.firmware('user-open-xy-2', {name: 'Mine', version: '0.0.7', kind: 'open-xy', loader: 'yes'}); from.startup = 'user-open-xy-2';
+  for (const [path, data] of Object.entries({'/yaffs2/xy-forever/workspace-state.json': json({state: 'active', entry: 'user-open-xy-2'}),
+    '/fat32/projects/workspace.xy': json('song')})) from.files.set(path, data);
+  const writes = await install(from.copy()), opxy = from.copy(), storage = memory();
+  opxy.cut = writes.findIndex(what => what.endsWith('-old')) + 2;
+  await assert.rejects(install(opxy, {storage}), {code: 'disconnected'});
+  assert.deepEqual((await replace(opxy, {storage, remove: () => false})).projects, ['From Mine']);
+  assert.deepEqual([opxy.library, saved(opxy)], [['opxy-121', 'user-mine'], ['From Mine.xy']]);
+});
+
 // An OP–XY with an older Open-XY, what its build left, and a project open in it.
 const LAYOUT = '/yaffs2/layout.json', BUILD = '/yaffs2/build.json', PROJECTS = '/fat32/projects/user/', SAVED = 'From Open-XY 0.0.8';
 const OLD_NUMBERS = {moth: {engine: 40, page: 60}, gone: {engine: 42, page: 62}}, json = value => new TextEncoder().encode(JSON.stringify(value));
