@@ -1,0 +1,35 @@
+[
+  {
+    "exports": 221,
+    "package": [
+      "section DESC 1.5",
+      "section REQS 1.0",
+      "section AUDP 1.0",
+      "section GUIP 1.0",
+      "section CONT 1.0",
+      "section SRCD 1.0",
+      "section SUMS 1.0",
+      "section L2PL 1.1",
+      "section MACH 1.0",
+      "field schema",
+      "field schema_version",
+      "field id",
+      "field name",
+      "field kind",
+      "field device",
+      "field os",
+      "field imports",
+      "field imports.open-xy",
+      "field needs",
+      "field content",
+      "field content.path",
+      "field content.bytes",
+      "field start_marks",
+      "field default_params"
+    ]
+  },
+  {
+    "exports": 222,
+    "detectable": true
+  }
+]

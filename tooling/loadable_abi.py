@@ -6,7 +6,7 @@ import subprocess
 
 from . import abi_types, rom_float
 from .formats import require
-from .loadable import descriptors, xymod
+from .loadable import descriptors, interface, xymod
 
 
 ABI_FILE, LAYOUT_FILE = 'sdk/abi/exports.json', 'sdk/abi/layout.json'
@@ -377,20 +377,45 @@ def compare(old_exports, exports, old, new):
     return added, broken + [f'{name} went: keep it' for name in old if name not in new], grew
 
 
-def verify(document, recorded, observed, previous=None, sizes=''):
-    """`previous`: the target branch's (exports.json, layout.json or None). `sizes`: the source of the lists in SIZES."""
+def shown(name, exports):
+    """Whether a file shows if it uses this addition (compare's): an export, or its own declaration; a definition,
+    which only another addition reaches; or a table whose size the loader keeps by minor version."""
+    grown = name.removesuffix(', longer')
+    return name.startswith('export ') or name in exports or (grown in SIZES if grown != name else '.hpp ' in name)
+
+
+def verify_minors(document, minors, previous=None, added=()):
+    """Check MINORS_FILE, from which a file's version is computed (tooling/loadable/interface.py): an entry per minor
+    version, the last with every export, the target branch's (`previous`) unchanged, and `detectable` only for a
+    minor version whose additions (`added`) a file all shows."""
+    file, (major, minor), count = interface.MINORS_FILE, document['abi'], len(document['exports'])
+    require(len(minors) == minor + 1 and minors[-1]['exports'] == count,
+            f'{file} needs an entry for each minor version from {major}.0 to {major}.{minor}, the last with "exports": {count}. '
+            'Add "detectable": true to a new one if all it adds is exports, longer tables, sections and manifest fields')
+    require(all(a['exports'] <= b['exports'] for a, b in zip(minors, minors[1:])), f'{file}: the exports of a minor version went down')
+    if previous is None:
+        return
+    require(minors[:len(previous)] == previous, f'{file}: keep the entries of the versions before as they are')
+    hidden = [name for name in added if not shown(name, document['exports'])]
+    require(not hidden or not all(entry.get('detectable') for entry in minors[len(previous):]),
+            f'A file does not show whether it uses {", ".join(hidden)}: leave "detectable" out of the new entry in {file}')
+
+
+def verify(document, recorded, observed, previous=None, sizes='', minors=(), previous_minors=None):
+    """`previous`: the target branch's (exports.json, layout.json or None). `sizes`: the source of the lists in SIZES.
+    `minors`: MINORS_FILE, and the target branch's or None."""
     changed = sorted(name for name in {*recorded, *observed} if recorded.get(name) != observed.get(name))
     require(not changed, f'What mods and the loader share changed: {", ".join(changed)}. If you meant it, run '
                          f'`python -m tooling.loadable_abi --record` and raise "abi" in {ABI_FILE}: the minor version if you '
                          'only added, the major if a mod built before no longer fits')
     if previous is None:
-        return
+        return verify_minors(document, minors)
     before, layout = previous
     (major, minor), was = document['abi'], tuple(before['abi'])
     version = '.'.join(map(str, was))
     require((major, minor) >= was, f'The interface version in {ABI_FILE} went back from {version}')
     if major > was[0]:
-        return
+        return verify_minors(document, minors)
     added, broken, grew = compare(before['exports'], document['exports'], layout or observed, observed)
     require(not broken, f'Mods built for interface {version} would break:\n- ' + '\n- '.join(broken) +
             f'\nIf it can\'t be avoided, raise the major version ("abi" in {ABI_FILE}) to {major + 1}.0; every mod must then be built again.')
@@ -402,6 +427,7 @@ def verify(document, recorded, observed, previous=None, sizes=''):
         require(name not in SIZES or (listed and re.search(rf'\{{{minor},', listed[1]) and earlier),
                 f'{name} grew: keep its size for {version} in {SIZES.get(name)} (LoadFile.hpp) as a number, '
                 f'{{<its first minor>, <bytes>}}, and add {{{minor}, sizeof(...)}} after it')
+    verify_minors(document, minors, previous_minors, added)
 
 
 def main():
@@ -413,16 +439,16 @@ def main():
     if args.record:
         (xymod.ROOT / LAYOUT_FILE).write_text(json.dumps(observed, indent=1) + '\n', encoding='utf-8')
         return
-    previous = [None, None]
-    for i, path in enumerate((ABI_FILE, LAYOUT_FILE) if args.base else ()):
+    previous = [None, None, None]
+    for i, path in enumerate((ABI_FILE, LAYOUT_FILE, interface.MINORS_FILE) if args.base else ()):
         result = subprocess.run(['git', 'show', f'{args.base}:{path}'], cwd=xymod.ROOT, text=True, capture_output=True)
         # The PR that introduces a file has nothing to compare it with.
         if result.returncode and not any(message in result.stderr for message in ('does not exist in', 'exists on disk, but not in')):
             raise ValueError(result.stderr.strip())
         if not result.returncode:
             previous[i] = json.loads(result.stdout)
-    verify(json.loads(source(ABI_FILE)), json.loads(source(LAYOUT_FILE)), observed, previous if previous[0] else None,
-           code(PLATFORM + 'loadable/LoadFile.hpp'))
+    verify(json.loads(source(ABI_FILE)), json.loads(source(LAYOUT_FILE)), observed, previous[:2] if previous[0] else None,
+           code(PLATFORM + 'loadable/LoadFile.hpp'), interface.MINORS, previous[2])
 
 
 if __name__ == '__main__':

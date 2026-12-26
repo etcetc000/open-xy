@@ -34,8 +34,8 @@ numbers and projects find it; only how many synths fit differs ([heap budgets](#
 
 ### Standalone catalog packages
 
-`sdk.py catalog package --out <folder>` builds a format-4 `<id>.xymod` (interface 1.1,
-with its display artwork and presets in `CONT`) for every published extension and machine of a kind the loader loads that can be a file,
+`sdk.py catalog package --out <folder>` builds a format-4 `<id>.xymod` (stating
+[the lowest interface version it needs](loadable-standard.md#the-version-a-file-states), with its display artwork and presets in `CONT`) for every published extension and machine of a kind the loader loads that can be a file,
 without `--stock-os` or a base firmware link. It names each one it skips, with the reason; naming such a machine with
 `--id` is an error, as is any other failure. A kit builds a skipped machine into its base when the machine is in the
 kit's collection. Each links against
@@ -497,7 +497,7 @@ needed (`gui_objects`): weave's display runs its engine, butterfly's reads table
 then has its own copy, as it has of a built-in machine.
 
 The interface (the export table, the callbacks' signatures and the layouts the runtime passes) is
-versioned: a runtime loads a file built for its own major version and for its minor or an older one (reasons 6 and 7;
+versioned: a runtime loads a file that states its own major version and its minor or an older one (reasons 6 and 7;
 [what each may change](loadable-standard.md#package-manifest-and-interface)). A fix in the base that leaves the
 interface alone keeps the number, so loaded mods take it up with no rebuild. Version 1.0 is the first that later ones keep to; files of
 the 0.x versions before it are built again. The runtime defines `___muldi3` itself (`sdk_muldi3`; `defined_by` in

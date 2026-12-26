@@ -7,6 +7,7 @@ from ..formats import require
 from .budgets import counted_gui_bytes, memory_of, pool_bytes
 from .container import encode_cont, encode_l2pl, encode_part, encode_reqs, manifest, pack, unpack
 from .descriptors import artwork, encode_desc
+from .interface import stated
 from .part_link import link_part
 from .reference_loader import checked, place, place_gui, place_machine, place_part
 from .xymod import (
@@ -69,8 +70,8 @@ def with_content(data, files):
                                       ('content.presets', any(p.startswith(('presets/', 'aux_presets/')) for p in files)),
                                       ('content.catalog', any(p.startswith('presets/') and p.endswith('/default.json')
                                                               for p in files) or 'default_params' in fields['manifest'])) if used]
-    fields['manifest'] = dict(fields['manifest'], needs=needs,
-                              content=[{'path': p, 'bytes': len(d)} for p, d in sorted(files.items())])
+    fields['manifest'] = stated(dict(fields['manifest'], needs=needs,
+                                     content=[{'path': p, 'bytes': len(d)} for p, d in sorted(files.items())]), sections)
     data = pack(sections=sections, **fields)
     # The load overhead the manifest states: the file's temporary copy and the manifest's values (LoadFile.hpp place).
     for _ in range(3):
@@ -190,7 +191,7 @@ def pack_machine(m, part, gui=None, l2=None, voice=None, memory=None, metadata=N
                 (b'AUDP', encode_part(part)), *([(b'L2PL', l2)] if l2 else [])]
     head = manifest(m.id, m.native_name, needs=needs(part), own_page=bool(gui), memory=memory,
                     **package_metadata(m, metadata), **start_facts(m))
-    return pack(head, sections, flags=HAS_GUI_PART if gui else 0)
+    return pack(stated(head, sections), sections, flags=HAS_GUI_PART if gui else 0)
 
 
 def pack_mach(m, part, l2=None, memory=None, metadata=None):
@@ -207,7 +208,8 @@ def pack_mach(m, part, l2=None, memory=None, metadata=None):
         more = {**start_facts(m), **({} if preset_kind(m) else {'default_params': catalog_defaults(m.definition)})}
     head = manifest(m.id, m.native_name, m.kind, needs=needs(part), own_page=own_page, memory=memory,
                     **package_metadata(m, metadata), **more)
-    return pack(head, [(b'MACH', encode_part(part)), *([(b'L2PL', l2)] if l2 else [])])
+    sections = [(b'MACH', encode_part(part)), *([(b'L2PL', l2)] if l2 else [])]
+    return pack(stated(head, sections), sections)
 
 
 def without_gui(data, id=None, name=None):

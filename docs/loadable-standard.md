@@ -190,8 +190,8 @@ file without a value that fits its kind is read whole at each start. `content` l
 
 The format version describes how to parse the file. The `sdk` field records
 source tooling information. `imports` describes the binary interface the file
-calls: the version its build was made with. The base exports `{"open-xy":"1.1"}` and loads a package whose major
-version is the same and whose minor version is not above its own. One that asks for a higher minor is refused as
+calls: [the lowest version with all that the file can use](#the-version-a-file-states), whichever version packed it. The
+base exports `{"open-xy":"1.1"}` and loads a package whose major version is the same and whose minor version is not above its own. One that asks for a higher minor is refused as
 `needs a newer Open-XY`, and one with another major as `for another Open-XY`.
 
 The interface's version decides, not the stock OS: a package names no OS, and one file is meant for every base with its
@@ -226,14 +226,39 @@ one of those tables does not grow: new data for it goes behind a new pointer at 
 changing its arguments, what it gives or its meaning, or changing any other structure, enumerator or constant. An export
 no longer wanted keeps its place and does something harmless.
 
+#### The version a file states
+
+A base refuses a file that asks for a higher minor version than its own, so the packer states the lowest one whose base
+has all that the file can use (`tooling/loadable/interface.py`). A mod that uses nothing new, packed after a new minor version,
+still loads on the bases before it. `sdk/abi/minors.json` has an entry for each minor version: how many of the exports it
+has (`exports`) and the sections and manifest fields that a file can have since it (`package`). The packer reads from the
+finished file:
+
+| Added in a minor version | A file states that version when it |
+| --- | --- |
+| An export | imports it, in any part or from its on-chip code |
+| A section, or a new version of one | has it |
+| A manifest field that a base reads | has it |
+| A field at the end of a mod's record or table | is a whole file (`MACH`), whether or not it sets the field: a machine's for a machine's tables, an extension's for an extension's. A synth in parts has none |
+| An enumerator, a field at the end of what the base fills, an entry of a part, a descriptor's record or display flag, or anything else | is packed with that version or a later one |
+| A kind or a capability | never by itself: a base that lacks it refuses the file whatever version it states (`kind`, `needs`) |
+
+The fifth row is the safe answer for what a file does not show: an enumerator is a number in its code, and a new field of
+`Input` a read past the end of what an older base passes. `"detectable": true` in a version's entry says that it added
+only what the rows above it name. Without it every file packed from then on states that version or a later one. Leave it out too when a base starts
+to accept something without an addition here, such as a larger limit. A file with something that no entry lists states
+the packer's own version. A wrong entry must only ever make a file state too high a version: a mod on a base without what
+it uses can misbehave, and one refused can be packed again.
+
 Interface additions land on staging only, never on a release branch, so that one minor version means the same everywhere.
 
 `sdk/abi/layout.json` records those structures, callbacks and exports (a C++ export's declaration too: its symbol does
 not say what it gives), and every structure, enumeration, alias and constant they reach in the SDK's headers
 (`tooling/abi_types.py`; a name no header defines is an error). CI compares a pull request with its base
 (`python -m tooling.loadable_abi --base main` does the same) and says what to do when an old export moved, something
-changed, or something was added under the same version. After a change you mean, raise `abi` in `sdk/abi/exports.json`
-and run `python -m tooling.loadable_abi --record`. The check reads declarations: a changed meaning, or a routine that
+changed, or something was added under the same version. After a change you mean, raise `abi` in `sdk/abi/exports.json`,
+add the new version's entry to `sdk/abi/minors.json` and run `python -m tooling.loadable_abi --record`. The check refuses a
+changed entry of an earlier version, and `detectable` beside an addition that a file does not show. The check reads declarations: a changed meaning, or a routine that
 writes a new field of a shorter `Context` or `Input`, is for the reviewer. It also counts a renamed field as a change.
 
 A base fix that preserves the interface reaches installed packages at the next

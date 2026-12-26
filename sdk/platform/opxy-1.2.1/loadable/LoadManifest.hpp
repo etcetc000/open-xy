@@ -86,7 +86,7 @@ static bool displayName(const Json& j, char* nameOut)
 /// @param offered The services this base has.
 /// @param offeredCount How many.
 /// @param nameOut Set to the display name (16 bytes).
-/// @param minor Set to the interface's minor version the file was built for.
+/// @param minor Set to the interface's minor version the file states.
 /// @param need Set to the need or import it is refused for.
 /// @param room The bytes in `need`.
 /// @return 0, or the reason it is refused.

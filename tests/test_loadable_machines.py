@@ -419,6 +419,7 @@ class SynthServices(unittest.TestCase):
                 for tag in tags:
                     self.assertIn(self.IDENTITY, EnabledKinds.imports(container.section_bytes(files[id])[tag]), tag)
                 self.assert_served(files[id], id, 'device_identity')
+                self.assertEqual(container.unpack(files[id])['manifest']['imports'], {'open-xy': '1.1'})
 
     @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
     def test_large_voice_pools_and_hidden_pages_package(self):
