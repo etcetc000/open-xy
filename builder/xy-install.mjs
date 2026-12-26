@@ -22,10 +22,12 @@ export function unfinished(storage, device, now = Date.now()) {
   if (!(now - kept.at >= 0 && now - kept.at < UNFINISHED_MS)) { forget(storage); return null; }
   const entry = device.openXy?.id ?? null;
   // Either is null where a first install was cut, or one that had taken the old Open-XY out and not yet put the new one in.
-  return kept.device === deviceKey(device) && (kept.entry === entry || kept.entry === null || entry === null) ? {startup: kept.startup} : null;
+  if (kept.device !== deviceKey(device) || !(kept.entry === entry || kept.entry === null || entry === null)) return null;
+  return {startup: kept.startup, entry: kept.entry ?? null, name: typeof kept.name === 'string' ? kept.name : null};
 }
-const remember = (storage, startup, device) => {
-  try { storage.setItem(UNFINISHED_KEY, JSON.stringify({startup, device: deviceKey(device), entry: device.openXy?.id ?? null, at: Date.now()})); } catch {}
+// `entry` and `name`: the Open-XY written over, and the name it is to have.
+const remember = (storage, startup, device, entry, name) => {
+  try { storage.setItem(UNFINISHED_KEY, JSON.stringify({startup, device: deviceKey(device), entry, name, at: Date.now()})); } catch {}
 };
 const forget = storage => { try { storage.removeItem(UNFINISHED_KEY); } catch {} };
 function installed(storage) {
@@ -76,6 +78,22 @@ async function checkAdd(client, connection, {library, openXy}, bundle) {
   if (record ? !head || head.state === 'switching' : await read(client.CONTENT_STATE_OLD)) throw refusal('repair');
   if (head?.state === 'installed' && head.entry === openXy.id &&
     !library.some(entry => !entry.pending && (entry.id === client.STOCK_ID || entry.kind === 'official'))) throw refusal('official');
+}
+
+// The ID XY Forever gives a new firmware of that name (its client's userId), as far as `library` tells the IDs taken.
+function idFor(name, library) {
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 22).replace(/-+$/, '') || 'firmware';
+  for (let n = 1;; n++) { const id = `user-${slug}${n === 1 ? '' : '-' + n}`; if (!library.some(entry => entry.id === id)) return id; }
+}
+
+// The name for a new Open-XY. A cable pulled between the two renames of XY Forever's swap leaves none of the one written
+// over (`kept`, unfinished's): it comes back under the name it was to have, or under the one that gives it its ID back,
+// which the workspace XY Forever parks its open project in goes by.
+function newName(client, library, bundle, kept) {
+  const taken = library.map(entry => entry.name), name = client.defaultOpenXyName(bundle, taken);
+  if (!kept?.entry) return name;
+  const free = [kept.name, name].filter(one => one && !client.nameRefusal(one) && !taken.some(other => other.toLowerCase() === one.toLowerCase()));
+  return free.find(one => idFor(one, library) === kept.entry) ?? free[0] ?? name;
 }
 
 // Why nothing can be written, as far as the OP–XY alone says.
@@ -129,8 +147,8 @@ async function untilStored(client, connection) {
 // options and the numbers stay. onProgress(share): 0 to 1 of the whole.
 export async function writeBuild(client, connection, device, bundle, {packaged, storage, onProgress = () => {}}) {
   refuse(client, device);
-  const {openXy, library} = device, turnOn = [...bundle.mods.keys()], name = openXy ? null : client.defaultOpenXyName(bundle, library.map(entry => entry.name));
-  const startup = startupAfter(device, unfinished(storage, device));
+  const {openXy, library} = device, turnOn = [...bundle.mods.keys()], kept = unfinished(storage, device);
+  const name = openXy ? null : newName(client, library, bundle, kept), startup = startupAfter(device, kept);
   const firmware = !settled(device, bundle) || !await sameFirmware(client, connection, openXy.id, bundle);
   // Every refusal before the first write: what XY Forever's own add would refuse too.
   const why = firmware && client.firmwareRefusal(bundle.osLdr);
@@ -139,7 +157,8 @@ export async function writeBuild(client, connection, device, bundle, {packaged, 
   if (firmware) await checkAdd(client, connection, device, bundle);
   await checkSpace(client, connection, device, bundle, firmware);
   await client.checkMods(connection, turnOn);
-  remember(storage, startup, device);
+  remember(storage, startup, device, openXy?.id ?? kept?.entry ?? null,
+    name ?? client.updatedOpenXyName(openXy.name, library.filter(({id}) => id !== openXy.id).map(entry => entry.name)));
 
   // Bytes for what is sent; putting a firmware's content in place counts as half a megabyte.
   const modBytes = sizes(bundle.mods.values()), content = 5e5;
