@@ -47,7 +47,7 @@ function screen(t, {library = [], mods = {files: [], settings: settings('ok')}, 
     return f.connection = c;
   };
   let startup = 'opxy-121';
-  const client = {...Client, libraryBases: async () => library, configGet: async () => ({base: startup}),
+  const client = {...Client, firmwareRefusal: () => null, libraryBases: async () => library, configGet: async () => ({base: startup}),
     // An install: the build is only its mods' IDs. `f.cut` throws in place of the firmware's write.
     parseOpenXyZip: async ids => ({osLdr: Uint8Array.of(1), content: new Map(), mods: new Map(ids.map(id => [id, new Uint8Array(32)])), numbers: new Map()}),
     freeSpace: async () => 1e9, checkMods: async () => {}, setStartup: async (c, id) => { startup = id; },
@@ -80,7 +80,7 @@ function screen(t, {library = [], mods = {files: [], settings: settings('ok')}, 
     assert.ok(button, 'Missing action: ' + label); await button.onclick(); await f.settle();
   };
   f.connect = createConnect(builder, {load: load ?? (async () => client), serial, visuals: {device: () => new Element()}, storage,
-    later: run => f.timers.push(run)});
+    later: run => f.timers.push(run), clock: () => f.now ?? Date.now()});
   return f;
 }
 
@@ -232,7 +232,7 @@ test('a cable pulled while installing: back again it goes on by itself, unless a
 });
 
 test('after a reload an unfinished install is offered, for this browser’s choice', async t => {
-  const f = screen(t, {granted: true, selection: ['moth'], kept: {'open-xy-unfinished-install': '{"startup":null}'},
+  const f = screen(t, {granted: true, selection: ['moth'], kept: {'open-xy-unfinished-install': JSON.stringify({startup: null, device: '', entry: null, at: Date.now()})},
     mods: {files: [mod('karplus')], settings: settings('ok')}});
   f.connect.start(); await f.settle();
   assert.equal(f.state(), 'unfinished'); assert.equal(f.nexts, 0); assert.deepEqual(f.selection, ['moth']);
@@ -265,7 +265,7 @@ test('only an Open-XY that loads mods from files is replaced; any other stays in
     [[older, unknown, first, second], 'd', 'd', 'Your other Open-XY (A, B) stays in the menu.'],
     [[first, second], 'opxy-121', 'c', undefined],
   ]) {
-    const client = {...Client, libraryBases: async () => library, configGet: async () => ({base: startup}), installedMods: async () => mods, modProblems: () => new Map()};
+    const client = {...Client, firmwareRefusal: () => null, libraryBases: async () => library, configGet: async () => ({base: startup}), installedMods: async () => mods, modProblems: () => new Map()};
     const device = await readDevice(client, {readFile: async () => { throw failure('not_found'); }}), plan = installPlan(KIT, device, []);
     assert.equal(device.openXy?.id ?? null, replaced); assert.equal(plan.notes[0], line);
     assert.match(plan.detail, detail);
@@ -293,4 +293,67 @@ test('XY Forever’s way back to open-xy.com/#connect opens Connect in the insta
     new Function('location', line)({hash, search: '', replace: url => { went = url; }});
     assert.equal(went, to, hash);
   }
+});
+
+test('an Open-XY this browser didn’t install is written over only when the person says so', async t => {
+  const theirs = {id: 'user-open-xy', name: 'Mine', kind: 'open-xy', loader: 'yes'};
+  const files = {}, f = screen(t, {granted: true, selection: ['moth'], library: [theirs], files});
+  f.connect.start(); await f.settle(); f.connect.start(4);
+  await f.click('Install'); await f.until('replace');
+  assert.match(f.$('connect-detail').textContent, /writes over “Mine”/); assert.equal(f.locks.at(-1), false);
+  await f.click('Replace it'); await f.until('installed');
+  // Installed from here, it is updated without asking.
+  files['/yaffs2/xy-forever/firmware/user-open-xy/manifest.json'] = json({sha256: Client.hex(await Client.sha256(Uint8Array.of(1)))});
+  f.connect.start(4); await f.click('Install'); await f.until('installed');
+});
+
+test('one this browser installed is recognised by its image', async t => {
+  const image = Client.hex(await Client.sha256(Uint8Array.of(9)));
+  const f = screen(t, {granted: true, selection: ['moth'], library: [{id: 'user-open-xy', name: 'Open-XY', kind: 'open-xy', loader: 'yes'}],
+    files: {'/yaffs2/xy-forever/firmware/user-open-xy/manifest.json': json({sha256: image})}, kept: {'open-xy-installed': JSON.stringify([image])}});
+  f.connect.start(); await f.settle(); f.connect.start(4);
+  await f.click('Install'); await f.until('installed');
+});
+
+test('OS 1.2.1 waiting in the inbox is unpacked only on a click: that starts the OP–XY', async t => {
+  const f = screen(t, {granted: true, library: [{id: 'opxy-121', name: 'OP-XY', kind: 'official', pending: true}], os: null});
+  f.client.readStockOs = async () => null;
+  f.connect.start(); await f.settle();
+  assert.equal(f.state(), 'pending'); assert.equal(f.started, undefined);
+  await f.click('Unpack OS 1.2.1');
+  assert.equal(f.state(), 'restart'); assert.equal(f.started, 'opxy-121');
+});
+
+test('after a pulled cable the install goes on by itself only shortly after, and on the same OP–XY', async t => {
+  for (const [late, other] of [[true, false], [false, true]]) await t.test(late ? 'late' : 'other', async t => {
+    const f = screen(t, {granted: true, selection: ['moth']});
+    f.connect.start(); await f.settle(); f.connect.start(4);
+    f.cut = failure('disconnected');
+    await f.click('Install'); await f.until('lost');
+    f.cut = null;
+    if (late) f.now = Date.now() + 5 * 60_000;
+    if (other) f.client.libraryBases = async () => [{id: 'mine', name: 'Mine', kind: 'custom'}];
+    f.serial.dispatchEvent(new Event('connect')); await f.later();
+    assert.notEqual(f.state(), 'installed'); assert.equal(f.builds, 1);
+    if (other) { assert.equal(f.state(), 'unfinished'); assert.match(f.$('connect-detail').textContent, /another OP–XY/); }
+  });
+});
+
+test('every screen that stops an install has a way on, and the end says how to go back to the official OS', async t => {
+  const f = screen(t, {granted: true, selection: ['moth'], mods: {files: [], settings: settings('newer')}});
+  f.connect.start(); await f.settle(); f.connect.start(4); await f.click('Install'); await f.until('newer');
+  const actions = f.$('connect-actions').children.map(item => item.textContent);
+  assert.deepEqual(actions, ['Reload', 'Open XY Forever']);
+  const done = screen(t, {granted: true, selection: ['moth']});
+  done.connect.start(); await done.settle(); done.connect.start(4); await done.click('Install'); await done.until('installed');
+  assert.match(lines(done, 'connect-notes').join(), /official OS.*knob 2.*OP-XY 1\.2\.1/);
+  const broken = screen(t, {granted: true, load: async () => { throw new Error('offline'); }});
+  broken.connect.start(); await broken.settle();
+  assert.equal(broken.state(), 'failed'); assert.ok(broken.$('connect-actions').children.some(item => item.textContent === 'Reload'));
+});
+
+test('a file of the same ID that isn’t this site’s is named before Install writes over it', () => {
+  const kit = {...KIT, packages: {packages: [{...pkg('moth'), crc32: '0000000a'}, {...pkg('karplus'), crc32: '0000000b'}]}};
+  const mods = {files: [mod('moth', {crc32: '000000ff'}), mod('karplus', {crc32: '0000000b'})], settings: settings('ok', 'moth', 'karplus')};
+  assert.deepEqual(installPlan(kit, {openXy: {}, others: [], mods}, ['moth', 'karplus']).notes, ['Writes over the file on your OP–XY of moth']);
 });

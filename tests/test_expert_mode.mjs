@@ -21,14 +21,14 @@ async function open(t, {serial = true, hash = ''} = {}) {
   const elements = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [id, new Element()]));
   const pages = [1, 2, 3, 4, 5, 6, 7].map(page => Object.assign(new Element(), {dataset: {page: String(page)}}));
   const kept = new Map([['open-xy-expert', 'true']]);
-  let changed;
+  let changed, builder, stops = 0;
   const location = {pathname: '/', search: '', hash};
   const goTo = (_state, _title, url) => { location.hash = new URL(url, 'https://site.test').hash; };
   const globals = {
     document: {getElementById: id => elements.get(id) ?? null, addEventListener() {}, createElement: () => new Element(), referrer: '',
       querySelectorAll: selector => selector === '[data-page]' ? pages : [],
       querySelector: selector => pages[/data-page="(\d)"/.exec(selector)?.[1] - 1] ?? new Element()},
-    window: {addEventListener(name, call) { if (name === 'hashchange') changed = call; }}, location,
+    window: {addEventListener(name, call) { if (name === 'hashchange') changed = call; }, removeEventListener() {}}, location,
     history: {replaceState: goTo, pushState: goTo},
     localStorage: {getItem: key => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, value)},
     sessionStorage: {getItem: () => null, setItem() {}},
@@ -42,11 +42,11 @@ async function open(t, {serial = true, hash = ''} = {}) {
   // Only as far as the notice: there is no kit to load after it.
   createBuilder({wizardApi: {createWizard: () => wizard}, supportsBrowser: () => true,
     visuals: {reveal() {}, icon: () => new Element(), graphicsExamples: () => ({elements: [], setGraphics() {}})},
-    connect: () => ({supported: serial, before: false, getXyForever: 'https://xy-forever.test/', start() {}, stop() {}, leave() {}})}).catch(() => {});
+    connect: given => { builder = given; return {supported: serial, before: false, getXyForever: 'https://xy-forever.test/', start() {}, stop() { stops++; }, leave() {}}; }}).catch(() => {});
   const $ = id => elements.get(id);
   while (!$('risk-form').onsubmit) await new Promise(setImmediate);
   $('risk-acknowledgement').checked = true; $('risk-form').onsubmit({preventDefault() {}});
-  return {$, kept, location, page: () => Number(pages.find(page => !page.hidden).dataset.page), offered: () => !$('expert-mode').hidden,
+  return {$, kept, location, builder: () => builder, stops: () => stops, page: () => Number(pages.find(page => !page.hidden).dataset.page), offered: () => !$('expert-mode').hidden,
     go(next) { location.hash = next; changed(); }};
 }
 
@@ -67,4 +67,13 @@ test('a browser that can’t connect keeps Expert mode', async t => {
   const f = await open(t, {serial: false});
   assert.deepEqual([f.page(), f.offered()], [5, true]);
   f.go('#preview/expert'); assert.deepEqual([f.page(), f.offered()], [5, true]);
+});
+
+test('while Open-XY is written, Back or another address leaves the port open', async t => {
+  const f = await open(t);
+  f.go('#connect'); f.builder().installing(true);
+  f.go(''); assert.deepEqual([f.location.hash, f.stops(), f.page()], ['#connect', 0, 6]);
+  assert.match(f.$('status').textContent, /Wait until Open-XY is installed/);
+  f.builder().installing(false);
+  f.go(''); assert.deepEqual([f.location.hash, f.stops()], ['', 1]);
 });

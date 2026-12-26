@@ -337,14 +337,16 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       if (await build(false, {say() {}, failed(error) { why = error; }})) return builtZip;
       throw why ?? new Error(selectionError || 'The build was stopped.');
     },
-    // While it builds and writes, nothing else on the page can be used.
+    // While it builds and writes, nothing else on the page can be used, and the address stays (openPreviewLink).
     installing(on) {
+      writing = on;
       if (on) rememberSelection();
       for (const id of ['phase-nav', 'just-browsing']) $(id).inert = on;
       window[on ? 'addEventListener' : 'removeEventListener']('beforeunload', stayOpen);
     },
   });
   const stayOpen = event => event.preventDefault();
+  let writing = false;
   // Step 4 of Connect mode, already under way.
   function install() { navigate(4); connection.install(); }
   // Whether the address asks for the Connect screen; a preview opened from it leads back to it.
@@ -376,6 +378,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('builder-workspace').inert = true;
   }
   function openPreviewLink() {
+    // Leaving #connect closes the port: while Open-XY is written, Back or another address is undone.
+    if (writing && location.hash !== '#connect') {
+      history.pushState(null, '', location.pathname + location.search + '#connect');
+      return status('Wait until Open-XY is installed: leaving now would cut it short.');
+    }
     if (/^#preview\/expert\b/.test(location.hash) && !expertOffered()) history.replaceState(null, '', homeUrl());
     const match = /^#preview\/(machines|extensions|settings|expert)(?:\/([a-z0-9_-]+))?$/.exec(location.hash);
     const leavingMachines = builderPreview && !match;

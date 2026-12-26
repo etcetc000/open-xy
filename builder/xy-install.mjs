@@ -6,17 +6,37 @@ import {packagedNumbers, parseState, seedState} from './core.mjs';
 const STATE = '/yaffs2/open-xy/state.json';
 const utf8 = new TextEncoder();
 // While an install is under way: which firmware is to start afterwards (null: Open-XY). A cable pulled while the firmware
-// is replaced leaves OP-XY 1.2.1 as that, so the choice is kept in this browser until the install is finished.
-const UNFINISHED_KEY = 'open-xy-unfinished-install';
+// is replaced leaves OP-XY 1.2.1 as that, so the choice is kept in this browser until the install is finished, for that
+// OP–XY and the Open-XY it writes over, and for a day at most.
+const UNFINISHED_KEY = 'open-xy-unfinished-install', UNFINISHED_MS = 24 * 3600_000;
+// The Open-XY firmwares this browser installed, by their image's SHA-256: Install writes over these without asking.
+const INSTALLED_KEY = 'open-xy-installed', INSTALLED_LIMIT = 20;
 
-export function unfinished(storage) {
-  try {
-    const kept = JSON.parse(storage.getItem(UNFINISHED_KEY));
-    return kept && (kept.startup === null || typeof kept.startup === 'string') ? {startup: kept.startup} : null;
-  } catch { return null; }
+// An OP–XY as far as an install can tell it from another: its library's firmwares that Install leaves alone. Web Serial
+// shows no serial number, so two with the same firmwares are alike.
+export const deviceKey = ({library}) => library.filter(entry => entry.kind !== 'open-xy').map(entry => entry.id).sort().join();
+
+// The unfinished install's choice for `device`: dropped when it was for another OP–XY or Open-XY, or is too old.
+export function unfinished(storage, device, now = Date.now()) {
+  let kept;
+  try { kept = JSON.parse(storage.getItem(UNFINISHED_KEY)); } catch { return null; }
+  if (!kept || !(kept.startup === null || typeof kept.startup === 'string')) return null;
+  const entry = device.openXy?.id ?? null;
+  if (kept.device === deviceKey(device) && (kept.entry === entry || kept.entry === null && entry) && now - kept.at >= 0 && now - kept.at < UNFINISHED_MS)
+    return {startup: kept.startup};
+  forget(storage);
+  return null;
 }
-const remember = (storage, startup) => { try { storage.setItem(UNFINISHED_KEY, JSON.stringify({startup})); } catch {} };
+const remember = (storage, startup, device) => {
+  try { storage.setItem(UNFINISHED_KEY, JSON.stringify({startup, device: deviceKey(device), entry: device.openXy?.id ?? null, at: Date.now()})); } catch {}
+};
 const forget = storage => { try { storage.removeItem(UNFINISHED_KEY); } catch {} };
+function installed(storage) {
+  try { const images = JSON.parse(storage.getItem(INSTALLED_KEY)); return Array.isArray(images) ? images : []; } catch { return []; }
+}
+function keepInstalled(storage, image) {
+  try { storage.setItem(INSTALLED_KEY, JSON.stringify([image, ...installed(storage).filter(held => held !== image)].slice(0, INSTALLED_LIMIT))); } catch {}
+}
 
 // A refusal, with nothing written: the screen connect.mjs shows for it, and that screen's line where it has none.
 export const refusal = (state, detail) => Object.assign(new Error(detail ?? state), {state, detail});
@@ -36,6 +56,16 @@ export function entryName({library, openXy}) {
 export function startupAfter({library, startup, openXy}, kept) {
   if (kept) return library.some(entry => entry.id === kept.startup) && kept.startup !== openXy?.id ? kept.startup : null;
   return openXy && openXy.id !== startup ? startup : null;
+}
+
+// Whether writing over the Open-XY that loads from files needs the person's word: it holds other files than `bundle`,
+// and its image isn't one this browser installed. It may be a build of someone's own.
+export async function unknownOpenXy(client, connection, {openXy}, bundle, storage) {
+  if (!openXy || await sameFirmware(client, connection, openXy.id, bundle)) return false;
+  let image = null;
+  try { image = JSON.parse(new TextDecoder().decode(await connection.readFile(`${client.LIBRARY_ROOT}/${openXy.id}/manifest.json`))).sha256 ?? null; }
+  catch (error) { if (client.isXyfError(error) && !client.isXyfError(error, 'not_found')) throw error; }
+  return !image || !installed(storage).includes(image);
 }
 
 // Why nothing can be written, as far as the OP–XY alone says.
@@ -105,11 +135,16 @@ export async function writeBuild(client, connection, device, bundle, {packaged, 
   if (seeded) bundle = {...bundle, numbers: new Map(Object.entries(parseState(seeded).numbers)
     .map(([id, {page, ...own}]) => [id, {pool: Object.keys(own)[0], number: Object.values(own)[0], page}]))};
   const {openXy} = device, {settings} = device.mods;
-  const startup = startupAfter(device, unfinished(storage));
+  const startup = startupAfter(device, unfinished(storage, device));
   const firmware = !openXy || !await sameFirmware(client, connection, openXy.id, bundle);
+  // Every refusal before the first write: what XY Forever's own add would refuse too.
+  const why = firmware && client.firmwareRefusal(bundle.osLdr);
+  if (why) throw new Error('This build isn’t an OP–XY firmware: ' + why);
+  const name = entryName(device);
+  if (!openXy && client.nameRefusal(name)) throw new Error(client.nameRefusal(name));
   await checkSpace(client, connection, device, bundle, firmware);
   await client.checkMods(connection, bundle.mods.keys());
-  remember(storage, startup);
+  remember(storage, startup, device);
 
   // Bytes for what is sent; putting a firmware's content in place counts as half a megabyte.
   const modBytes = sizes(bundle.mods.values()), content = 5e5;
@@ -123,7 +158,6 @@ export async function writeBuild(client, connection, device, bundle, {packaged, 
     try { await work(); return true; }
     catch (error) { if (client.isXyfError(error, 'disconnected', 'timeout', 'in_use')) throw error; return false; }
   };
-  const name = entryName(device);
   if (openXy && name !== openXy.name) await attempt(() => rename(client, connection, openXy.id, name));
   const off = packaged.filter(id => settings.on.has(id) && !bundle.mods.has(id)).map(id => [id, false]);
   let id = openXy?.id, changes = off;
@@ -143,6 +177,7 @@ export async function writeBuild(client, connection, device, bundle, {packaged, 
   if ((await client.configGet(connection)).base !== (startup ?? id)) await client.setStartup(connection, startup ?? id);
   await untilStored(client, connection);
   forget(storage);
+  keepInstalled(storage, client.hex(await client.sha256(bundle.osLdr)));
 }
 
 // Starts Open-XY; the OP–XY leaves the menu, and `connection` is closed. Another firmware that is set to start stays set.
@@ -151,11 +186,14 @@ export async function startOpenXy(client, connection, {openXy, startup}, onProgr
   const fields = {version: 1, mode: 2, id: openXy.id};
   const body = client.protocol.encodeMenuConvergeRequest({...fields, sha256: new Uint8Array(32)}).subarray(0, -32);
   await connection.call('menu.converge', {...fields, sha256: await client.sha256(body)});
-  while (connection.connected) {
+  // As XY Forever's own start: it has failed once the OP–XY neither boots nor works on it for 10 s; and after 10 minutes.
+  for (let waited = 0, idle = 0; connection.connected; waited += 250, idle += 250) {
+    if (idle > 10_000 || waited > 600_000) throw new Error('Open-XY didn’t start in time.');
     try {
       const {state, reason} = await client.sequenceReport(connection);
       if (state === 'stopped') throw new Error(reason || 'The OP–XY stayed in its menu.');
       if (state !== 'running') break;
+      idle = 0;
     } catch (error) {
       if (client.isXyfError(error, 'disconnected', 'booting')) break;
       if (!client.isXyfError(error, 'busy', 'not_found')) throw error;
