@@ -225,16 +225,18 @@ class Plan(unittest.TestCase):
         # machine links too), tells the receiver to call stock's setter.
         # The fallback belongs to the master bus, so a selection with Sample Studio's receiver (also
         # sdk_master_receive) keeps its own and doesn't alias it.
-        loader_fallbacks = dict.fromkeys(native.LOADER_CONTENT_CALLS, 'kit_absent')
+        loader_fallbacks = dict.fromkeys((*native.LOADER_CONTENT_CALLS, native.LOADER_PLAYER_ID), 'kit_absent')
         self.assertEqual(native.service_fallbacks(active_services(profile, ['synth', 'deviceIdentity'])),
                          {'master_bus': {'sdk_master_receive': 'kit_absent'}, **site_kit_controls(),
                           'player_project': native.PLAYER_PROJECT_FALLBACKS, 'loadable': loader_fallbacks,
+                          'players': {native.PLAYER_MACHINE: 'kit_absent'},
                           'extensions': {'sdk_extensions_master': 'kit_absent'}})
         self.assertNotIn('master_bus', native.service_fallbacks(active_services(profile, ['synth', 'master_filter'])))
         # With both, the fallback is declared for selections that leave the master processor out.
         self.assertEqual(native.service_fallbacks(active_services(profile, ['synth', 'deviceIdentity', 'master_filter'])),
                          {'master_bus': {'sdk_master_receive': 'kit_absent'}, **site_kit_controls(),
                           'player_project': native.PLAYER_PROJECT_FALLBACKS, 'loadable': loader_fallbacks,
+                          'players': {native.PLAYER_MACHINE: 'kit_absent'},
                           'extensions': {'sdk_extensions_master': 'kit_absent'}})
         unit = (PLATFORM / 'runtime/DeviceIdentity.cpp').read_text(encoding='utf-8')
         self.assertIn('if (reinterpret_cast<Address>(master) == absent) stock<Receiver>(kStockSet)(base, id, value);', unit)

@@ -83,7 +83,8 @@ stays free under a heavy project has not been measured, so a collection's heap
 voices may take at most 1 MiB, apart from the analysis budgets. `sdk.py compile`
 lists each heap synth's arena. The 1 MiB is checked over the whole collection a build or browser kit
 is made from, not each selection. Should the heap refuse at boot, that synth
-plays silence.
+plays silence. A synth loaded from its [file](loadable.md#voices) never takes this arena:
+the loader holds its voices, counts them in its budget and gives them back.
 
 The builder's experimental 3.84 MiB option shrinks the stock heap to make room in
 module memory, so with it a large pool stays in module memory like any other:
