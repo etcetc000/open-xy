@@ -1,4 +1,4 @@
-import {decode64, readObject, requireThat, sha256} from './core.mjs';
+import {decode64, interfaceRefusal, readObject, requireThat, sha256} from './core.mjs';
 
 // Encrypted site bundles (tooling/site_bundle.py, docs/catalog.md#encrypted-site-bundles): machines a site lists
 // greyed out until the file that unlocks them is dropped, then spliced into the site's kit, so selection, link,
@@ -6,8 +6,10 @@ import {decode64, readObject, requireThat, sha256} from './core.mjs';
 // not DRM: anyone with the unlock file can unlock them, and the unlocked machines are in this browser's memory.
 // The third format seals the payload under a random content key, which its listing carries wrapped once for each
 // accepted unlock file (tooling.site_bundle.wrap); the second sealed it under the unlock file's key itself.
-export const BUNDLE_FORMAT = 'opxy-site-bundle/3';
-const FORMATS = ['opxy-site-bundle/2', BUNDLE_FORMAT];
+// The fourth carries machine files (loadable packages) in place of objects (tooling.site_bundle.seal_packages): after
+// unlock they are the site's own packages, their bytes held in this page (bundledFile), never fetched.
+export const BUNDLE_FORMAT = 'opxy-site-bundle/3', PACKAGES_FORMAT = 'opxy-site-bundle/4';
+const FORMATS = ['opxy-site-bundle/2', BUNDLE_FORMAT, PACKAGES_FORMAT];
 // The key's HKDF info (tooling.site_bundle.KEY_INFO), unchanged since the first format, so a kept key still opens a
 // bundle sealed again with its salt and file.
 const KEY_INFO = 'opxy-site-bundle/1';
@@ -94,6 +96,13 @@ const validRequirements = r => plainObject(r) && Object.keys(r).sort().join() ==
   plainObject(r.runtime) && Object.values(r.runtime).every(m => plainObject(m) && Object.keys(m).sort().join() ===
     'names,sha256' && digest(m.sha256) && strings(m.names));
 
+// A format-4 listing's requirements (tooling.site_bundle.valid_package_requirements): a loader for this device and
+// package format, of an interface that takes every file, offering what they need; the site's reserved numbers for
+// them; their IDs, which must not be the site's.
+const validPackageRequirements = r => plainObject(r) && Object.keys(r).sort().join() === 'device,format,ids,interface,needs,reserved' &&
+  typeof r.device === 'string' && Number.isInteger(r.format) && typeof r.interface === 'string' && /^\d+\.\d+$/.test(r.interface) &&
+  strings(r.ids) && strings(r.needs) && plainObject(r.reserved) && Object.values(r.reserved).every(numbers);
+
 // The objects builder settings link in place of these SDK objects (tooling.site_bundle.alternatives): each unit
 // capability's for each value and each switch's, by where the kit lists it, to its SHA-256.
 function alternatives(kit, names) {
@@ -118,6 +127,7 @@ const globalNames = o => readObject(decode64(o.bytes)).symbols.filter(isGlobal).
 // bundle's machines; and none of what the bundle adds, which the splice would refuse to find. A site kit that meets
 // them all takes the splice. Its other parts may change.
 export async function unmet(kit, requires) {
+  if (requires.interface !== undefined) return unmetPackages(kit, requires);
   if (kit.format !== requires.kit) return 'format';
   let profile = null;
   try { profile = await sha256(decode64(kit.profileSource)); } catch {}
@@ -136,9 +146,8 @@ export async function unmet(kit, requires) {
   for (const [service, entries] of Object.entries(requires.serviceFallbacks))
     for (const [name, value] of Object.entries(entries))
       if (!own(had[service], name) || had[service][name] !== value) return name;
-  const reserved = new Map((kit.reserved ?? []).map(r => [r.machine, r.numbers]));
-  for (const [machine, numbers] of Object.entries(requires.reserved))
-    if (!plainObject(reserved.get(machine)) || !sameEntries(numbers, reserved.get(machine))) return machine;
+  const changed = unmetReserved(kit, requires);
+  if (changed !== null) return changed;
   // What the splice refuses to find (spliceBundle): the bundle's machines, objects, units and what turns them on.
   const absent = requires.absent;
   for (const p of kit.packages?.packages ?? []) if (absent.ids.includes(p.id)) return p.id;
@@ -163,6 +172,31 @@ export async function unmet(kit, requires) {
     for (const name of names) if (taken.has(name)) return name;
   }
   return null;
+}
+
+// The first of a bundle's machines whose reserved numbers the site kit lacks or holds changed, else null.
+function unmetReserved(kit, requires) {
+  const reserved = new Map((kit.reserved ?? []).map(r => [r.machine, r.numbers]));
+  for (const [machine, numbers] of Object.entries(requires.reserved))
+    if (!plainObject(reserved.get(machine)) || !sameEntries(numbers, reserved.get(machine))) return machine;
+  return null;
+}
+
+// What a site kit lacks for a bundle of machine files, else null (tooling.site_bundle.unmet_packages): its loader (for
+// the device and package format, of an interface that takes each file: the rule checkLoadableSelection applies to the
+// site's own packages, and offering what they need), the numbers it reserves for them, and none of their IDs. Nothing
+// else of the site's: a later release opens the same bundle.
+function unmetPackages(kit, requires) {
+  const loader = kit.loader;
+  if (!plainObject(loader)) return 'loader';
+  for (const key of ['device', 'format']) if (loader[key] !== requires[key]) return key;
+  if (typeof loader.interface !== 'string' || interfaceRefusal(loader.interface, requires.interface) !== null) return 'interface';
+  for (const need of requires.needs) if (!(loader.capabilities ?? []).includes(need)) return need;
+  const changed = unmetReserved(kit, requires);
+  if (changed !== null) return changed;
+  const taken = new Set([...kit.machines, ...(kit.extensions ?? []), ...(kit.packages?.packages ?? [])].map(m => m.id)
+    .concat(Object.keys(kit.fixed ?? {})));
+  return requires.ids.find(id => taken.has(id)) ?? null;
 }
 
 // Every number a listing's JSON writes is an integer as Python reads it: no fraction or exponent, which
@@ -192,13 +226,14 @@ export async function readBundle(kit, bytes) {
   check(plainObject(document) && Object.keys(document).filter(k => k !== 'tag').sort().join() ===
     'cipher,format,iv,machines,payload,requires,title,unlock', 'Unsupported site bundle');
   check(document.tag === undefined || printable(document.tag, TEXT_LIMITS.tag), 'Unsupported site bundle');
-  check(FORMATS.includes(document.format) && document.cipher === 'AES-256-GCM' && validRequirements(document.requires),
-    'Unsupported site bundle');
+  const files = document.format === PACKAGES_FORMAT;
+  check(FORMATS.includes(document.format) && document.cipher === 'AES-256-GCM' &&
+    (files ? validPackageRequirements : validRequirements)(document.requires), 'Unsupported site bundle');
   check(await unmet(kit, document.requires) === null, 'This bundle was made for another release of this site.');
   check(printable(document.title, TEXT_LIMITS.title), 'Unsupported site bundle');
   check(Array.isArray(document.machines) && document.machines.length > 0 && document.machines.length <= LISTING_MACHINES &&
-    document.machines.every(validListedMachine) && new Set(document.machines.map(m => m.id)).size === document.machines.length,
-    'Unsupported site bundle');
+    document.machines.every(validListedMachine) && new Set(document.machines.map(m => m.id)).size === document.machines.length &&
+    (!files || [...document.machines.map(m => m.id)].sort().join() === document.requires.ids.join()), 'Unsupported site bundle');
   const unlock = document.unlock, wrapped = document.format !== FORMATS[0];
   // Its unlock may carry help: the steps to get the unlock file (tooling.site_bundle.header).
   // A bundle with generated content names the unlock file's path in the folder it asks for (unlock.folder), and may
@@ -258,6 +293,7 @@ export async function openBundle(bundle, keyBytes) {
       {name: 'AES-GCM', iv: bundle.iv, additionalData: utf8.encode(canonicalJson(bundle.listing))}, key, bundle.sealed));
   } catch { throw Object.assign(new Error(NOT_UNLOCKED), {wrongKey: true}); }
   const payload = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(plain));
+  if (bundle.listing.format === PACKAGES_FORMAT) return openPackages(bundle, payload);
   check(plainObject(payload) && Array.isArray(payload.machines) && Array.isArray(payload.objects) &&
     typeof payload.notices === 'string' &&
     Object.keys(payload).every(k => ['machines', 'objects', 'notices', 'layoutObjects', 'graphicsObjects', 'l2', 'shared',
@@ -278,6 +314,7 @@ export async function openBundle(bundle, keyBytes) {
 // tooling.site_bundle.splice adds them: their objects before the SDK's, their larger layout units, on-chip loader
 // plans and verdicts, and notices. Nothing of the site's is replaced; openKit then checks the whole as any kit.
 export function spliceBundle(kit, payload) {
+  if (payload.packages !== undefined) return splicePackages(kit, payload);
   check(payload.generated === undefined, 'This bundle’s generated content has not been made: unlock it with its folder.');
   const ids = new Set(payload.machines.map(m => m.id));
   check(payload.machines.every(m => !kit.machines.some(x => x.id === m.id || x.prefix === m.prefix)),
@@ -366,6 +403,70 @@ export function spliceBundle(kit, payload) {
       spliced.serviceFallbacks[service] = {...(had[service] ?? {}), ...entries};
   }
   return spliced;
+}
+
+// ---- Bundles of machine files (format 4, docs/catalog.md#bundles-of-machine-files).
+
+// A package's manifest (tooling/loadable/container.py pack): the head names its offset and bytes.
+function manifestOf(data) {
+  try {
+    const view = new DataView(data.buffer, data.byteOffset, data.byteLength), at = view.getUint32(20, true);
+    const manifest = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(data.subarray(at, at + view.getUint32(24, true))));
+    if (plainObject(manifest) && Array.isArray(manifest.content)) return manifest;
+  } catch {}
+  throw new Error('Unsupported site bundle');
+}
+
+// A package whose file is whole: checked against its entry's SHA-256, its entry given the file's content list (the
+// sealed entry leaves it out, as it names left-out content).
+async function finishedPackage(entry, data) {
+  check(data.length === entry.bytes && await sha256(data) === entry.sha256, 'Unsupported site bundle');
+  return {entry: {...entry, content: manifestOf(data).content}, data};
+}
+
+// A format-4 payload as sealed: each package's index entry, as its listing names it, and its file's bytes; and, with
+// generated content, the places of those files left out. Files left whole are checked now; the rest once made.
+async function openPackages(bundle, payload) {
+  const machines = bundle.listing.machines;
+  check(plainObject(payload) && Object.keys(payload).every(k => ['packages', 'generated'].includes(k)) &&
+    Array.isArray(payload.packages) && payload.packages.length === machines.length &&
+    (payload.generated === undefined || bundle.listing.unlock.folder !== undefined), 'Unsupported site bundle');
+  const packages = payload.packages.map((p, i) => {
+    const e = p?.entry, listed = machines[i];
+    check(keysAre(p, 'bytes,entry') && plainObject(e) && !own(e, 'content') && typeof p.bytes === 'string' &&
+      ['id', 'name', 'kind', 'description', 'title'].every(k => e[k] === listed[k]) && e.file === e.id + '.xymod' &&
+      Number.isSafeInteger(e.bytes) && digest(e.sha256), 'Unsupported site bundle');
+    let data;
+    try { data = decode64(p.bytes); } catch { throw new Error('Unsupported site bundle'); }
+    check(data.length === e.bytes, 'Unsupported site bundle');
+    return {entry: e, data};
+  });
+  check(payload.generated === undefined || validPlaces(payload.generated, packages), 'Unsupported site bundle');
+  const holed = new Set((payload.generated?.places ?? []).map(e => e.machine));
+  return {packages: await Promise.all(packages.map(p => holed.has(p.entry.id) ? p : finishedPackage(p.entry, p.data))),
+    ...(payload.generated === undefined ? {} : {generated: payload.generated})};
+}
+
+// The site kit with a filled format-4 payload's packages after its own (tooling.site_bundle.splice_packages), so
+// gallery, selection, sizes, numbers, ZIP and USB treat them as the site's; their bytes come from bundledFile.
+function splicePackages(kit, payload) {
+  check(payload.generated === undefined, 'This bundle’s generated content has not been made: unlock it with its folder.');
+  check(plainObject(kit.loader), 'This bundle’s machines load from files, which this site’s OS does not.');
+  const ids = new Set(payload.packages.map(p => p.entry.id));
+  check([...kit.machines, ...(kit.extensions ?? [])].every(m => !ids.has(m.id)), 'A bundle machine is already one of this site\'s machines.');
+  const index = kit.packages ?? {schema: 'open-xy.catalog-packages', schema_version: 1, device: kit.loader.device,
+    format: kit.loader.format, interface: kit.loader.interface, imports: {'open-xy': kit.loader.interface}, packages: []};
+  check(index.packages.every(p => !ids.has(p.id)), 'A bundle machine is already one of this site\'s loadable synths.');
+  check(payload.packages.every(p => Array.isArray(p.entry.content)), 'Unsupported site bundle');
+  return {...kit, packages: {...index, packages: [...index.packages, ...payload.packages.map(p => p.entry)]}};
+}
+
+// The bytes of a site package an unlocked bundle holds (its file, by ID and SHA-256), else null: where the builder
+// takes a package's bytes before fetching packages/<file>.
+export function bundledFile(bundles, pkg) {
+  for (const b of bundles) for (const p of b.payload?.packages ?? [])
+    if (p.entry.id === pkg.id && p.entry.sha256 === pkg.sha256) return p.data;
+  return null;
 }
 
 // Keys this browser keeps, by the salt they were derived with: a later release's bundle sealed with the same salt,
@@ -482,14 +583,16 @@ const GENERATED_FIELDS = ['artwork', 'presets', 'grayscaleArtwork'];
 const count = v => Number.isSafeInteger(v) && v >= 0;
 const keysAre = (v, keys) => plainObject(v) && Object.keys(v).sort().join() === keys;
 
+// The generator and the folder files it reads, with their SHA-256.
+const validSources = g => typeof g.generator === 'string' && g.generator.length > 0 && g.generator.length <= GENERATOR_LIMIT &&
+  plainObject(g.files) && Object.keys(g.files).length > 0 && Object.keys(g.files).length <= FOLDER_FILES &&
+  Object.entries(g.files).every(([path, d]) => validPath(path) && (digest(d) || Array.isArray(d) && d.length > 0 &&
+    d.length <= UNLOCK_FILES && d.every(digest))) &&
+  new Set(Object.keys(g.files).map(p => p.toLowerCase())).size === Object.keys(g.files).length;
+
 function validGenerated(payload) {
   const g = payload.generated, ids = new Set(payload.machines.map(m => m.id));
-  return keysAre(g, 'data,fields,files,generator,previews') && typeof g.generator === 'string' &&
-    g.generator.length > 0 && g.generator.length <= GENERATOR_LIMIT &&
-    plainObject(g.files) && Object.keys(g.files).length > 0 && Object.keys(g.files).length <= FOLDER_FILES &&
-    Object.entries(g.files).every(([path, d]) => validPath(path) && (digest(d) || Array.isArray(d) && d.length > 0 &&
-      d.length <= UNLOCK_FILES && d.every(digest))) &&
-    new Set(Object.keys(g.files).map(p => p.toLowerCase())).size === Object.keys(g.files).length &&
+  return keysAre(g, 'data,fields,files,generator,previews') && validSources(g) &&
     Array.isArray(g.data) && g.data.every(e => keysAre(e, 'list,machine,object,offset,sha256,size,symbol') &&
       ['objects', 'layoutObjects', 'graphicsObjects'].includes(e.list) && ids.has(e.machine) && typeof e.object === 'string' &&
       typeof e.symbol === 'string' && count(e.offset) && count(e.size) && e.size > 0 && digest(e.sha256)) &&
@@ -500,6 +603,51 @@ function validGenerated(payload) {
       ids.has(e.machine) && typeof e.symbol === 'string' && count(e.offset) && count(e.size) && e.size > 0 && digest(e.sha256)) &&
     Array.isArray(g.fields) && g.fields.every(e => keysAre(e, 'field,machine,sha256') && ids.has(e.machine) &&
       GENERATED_FIELDS.includes(e.field) && digest(e.sha256));
+}
+
+// A format-4 payload's generated content (tooling.site_bundle.leave_out_packages): places of its files, in order and
+// apart, each a data symbol's bytes, the artwork's fragment, or a preset's file, name or the default's parameters.
+function validPlaces(g, packages) {
+  const files = new Map(packages.map(p => [p.entry.id, p.data.length]));
+  let end = new Map();
+  return keysAre(g, 'files,generator,places') && validSources(g) && Array.isArray(g.places) && g.places.every(e => {
+    const ok = plainObject(e) && files.has(e.machine) && count(e.offset) && count(e.size) && e.size > 0 &&
+      e.offset + e.size <= files.get(e.machine) && e.offset >= (end.get(e.machine) ?? 0) && (
+      keysAre(e, 'machine,offset,size,symbol') && typeof e.symbol === 'string' ||
+      keysAre(e, 'field,machine,offset,size') && e.field === 'artwork' ||
+      keysAre(e, 'field,machine,offset,part,preset,size') && e.field === 'presets' && ['file', 'name'].includes(e.part) && count(e.preset) ||
+      keysAre(e, 'field,machine,offset,part,size') && e.field === 'presets' && e.part === 'params');
+    if (ok) end.set(e.machine, e.offset + e.size);
+    return ok;
+  });
+}
+
+// JSON as Python's json.dumps(value, indent=2) writes it (the packer's preset files): JSON.stringify's, every character
+// past ASCII escaped as \uXXXX, and DEL too. Integers only, as a generated field holds (tooling.site_bundle refuses
+// preset files with others, or with keys this browser would order first).
+function pythonJson(value) {
+  canonicalValue(value);
+  return JSON.stringify(value, null, 2).replace(/[\u007f-\uffff]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+}
+
+// The bytes a place of a generated field holds in a package's file, as the packer wrote them, from the field's value
+// (tooling.site_bundle.field_bytes, the same derivation): the artwork's fragment; a preset's file, its name (presets
+// in their files' order, by path), or the default preset's parameters as the manifest lists them.
+export function fieldBytes(machine, value, place) {
+  if (place.field === 'artwork') {
+    check(typeof value === 'string', 'Generated artwork is text');
+    return utf8.encode(value);
+  }
+  check(plainObject(value), 'Generated presets are an object of presets by name');
+  if (place.part === 'params') {
+    const params = value.default?.engine?.params;
+    check(Array.isArray(params) && params.every(Number.isSafeInteger), 'Generated default preset without parameters');
+    return utf8.encode('[' + params.join(', ') + ']');
+  }
+  const path = name => `presets/${machine}/${name}.json`;
+  const name = Object.keys(value).sort((a, b) => path(a) < path(b) ? -1 : path(a) > path(b) ? 1 : 0)[place.preset];
+  check(name !== undefined, 'Generated presets lack one');
+  return utf8.encode(place.part === 'name' ? name : pythonJson(value[name]) + '\n');
 }
 
 // Canonical JSON of a generated field (tooling.site_bundle.field_digest): sorted keys, no spaces; strings, integers,
@@ -514,7 +662,9 @@ function canonicalValue(value) {
 export const fieldDigest = value => sha256(utf8.encode(canonicalValue(value)));
 
 // Every SHA-256 a payload's generated content needs: what a kept unlock looks up in this browser's store.
-export const generatedDigests = payload => payload.generated === undefined ? [] :
+// A format-4 payload's are those of the files it leaves parts of out: each is kept whole once made.
+export const generatedDigests = payload => payload.generated === undefined ? [] : payload.packages !== undefined ?
+  payload.packages.filter(p => payload.generated.places.some(e => e.machine === p.entry.id)).map(p => p.entry.sha256) :
   [...new Set([...payload.generated.data, ...payload.generated.previews, ...payload.generated.fields].map(e => e.sha256))];
 
 // A folder the person chose, as the browser gives it: the files of an <input webkitdirectory> (each with its
@@ -712,14 +862,37 @@ export async function makeGenerated(payload, files, options = {}) {
     if (![value].flat().includes(await sha256(files.get(path)))) changed.push(path);
   check(!changed.length, `${changed.join(', ')} in this folder ${changed.length === 1 ? 'is not the file' : 'are not the files'} ` +
     'these machines were made from. Update the device to the version the label names, then copy the folders again.');
-  const symbols = new Map();
-  for (const e of [...g.data, ...g.previews])
+  const symbols = new Map(), fields = new Map();
+  for (const e of payload.packages ? g.places.filter(e => e.symbol !== undefined) : [...g.data, ...g.previews])
     symbols.set([lookOf(e) ?? '', e.machine, e.symbol].join('\u0000'),
       {machine: e.machine, symbol: e.symbol, size: e.size, ...(lookOf(e) ? {look: lookOf(e)} : {})});
-  const wanted = {data: [...symbols.values()], fields: g.fields.map(({machine, field}) => ({machine, field}))};
+  for (const {machine, field} of payload.packages ? g.places.filter(e => e.field !== undefined) : g.fields)
+    fields.set(machine + '\u0000' + field, {machine, field});
+  const wanted = {data: [...symbols.values()], fields: [...fields.values()]};
   const made = await runGenerator(g.generator,
     {files: new Map([...files].filter(([path]) => Object.hasOwn(g.files, path))), wanted}, options);
   const content = new Map(), wrong = [];
+  // A package's file: its places filled, each still zeros, then the whole file checked against its entry's SHA-256.
+  for (const p of payload.packages ?? []) {
+    const mine = g.places.filter(e => e.machine === p.entry.id);
+    if (!mine.length) continue;
+    const bytes = p.data.slice();
+    let ok = true;
+    for (const e of mine) {
+      let part = null;
+      try { part = e.symbol !== undefined ? made?.data?.[e.machine]?.[e.symbol] : fieldBytes(e.machine, made?.fields?.[e.machine]?.[e.field], e); }
+      catch {}
+      if (!(part instanceof Uint8Array) || part.length !== e.size) { ok = false; break; }
+      check(bytes.subarray(e.offset, e.offset + e.size).every(b => b === 0), 'Unsupported site bundle');
+      bytes.set(part, e.offset);
+    }
+    if (ok && await sha256(bytes) === p.entry.sha256) content.set(p.entry.sha256, bytes); else wrong.push(p.entry.id);
+  }
+  if (payload.packages) {
+    check(!wrong.length, 'This folder’s files did not make what these machines were sealed with (' +
+      wrong.join(', ') + '). Nothing was unlocked.');
+    return content;
+  }
   for (const e of [...g.data, ...g.previews]) {
     const bytes = (lookOf(e) ? made?.[lookOf(e)]?.data : made?.data)?.[e.machine]?.[e.symbol];
     const ok = bytes instanceof Uint8Array && bytes.length === e.size && await sha256(bytes) === e.sha256;
@@ -746,6 +919,15 @@ export async function fillGenerated(payload, content) {
   if (g === undefined) return payload;
   const lacking = generatedDigests(payload).filter(d => !content.has(d));
   if (lacking.length) throw Object.assign(new Error('This browser does not have the content made for these machines.'), {missing: true});
+  if (payload.packages !== undefined) {
+    const made = new Set(generatedDigests(payload));
+    return {packages: await Promise.all(payload.packages.map(async p => {
+      if (!made.has(p.entry.sha256) || p.entry.content !== undefined) return p;
+      const v = content.get(p.entry.sha256);
+      check(v instanceof Uint8Array, 'Changed generated content');
+      return finishedPackage(p.entry, v.slice());
+    }))};
+  }
   const piece = async d => {
     const v = content.get(d);
     if (v instanceof Uint8Array) check(await sha256(v) === d, 'Changed generated content');
