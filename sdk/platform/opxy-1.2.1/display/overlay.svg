@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="480" height="220" viewBox="0 0 480 220">
-  <!-- The SDK's overlay over every page (overlay.hpp), installed as
+  <!-- The SDK's overlay over every page (Overlay.hpp), installed as
        content/display/openxy_overlay.svg: one group per client, hidden until it
        shows it. -->
-  <!-- FX III (third_send.cpp), only while Aux 5 is on send. The Input page's box, on
+  <!-- FX III (ThirdSendMarks.cpp), only while Aux 5 is on send. The Input page's box, on
        Aux 5's M1: its name, light while it runs, dark grey while bypassed. -->
   <g id="fx3_input" display="none">
     <text id="fx3_input_text" transform="matrix(1 0 0 1 110.5 121)" fill="#CDCDCD" font-family="UniversNextPro-Light" font-size="20px">FX III</text>
@@ -37,7 +37,7 @@
       <rect x="255.94" y="7" width="28.12" height="16" rx="0.83" fill="none" stroke="#000000" stroke-width="0.8"/>
   </g>
   <!-- The mixer, while Shift + encoder 1 sets FX III's send: per instrument column k
-       (x 60k..60k+60), a III square where stock's I and II squares were (third_send.cpp
+       (x 60k..60k+60), a III square where stock's I and II squares were (ThirdSendMarks.cpp
        hides those and draws FX III's bar), in their colours: light on columns 0 and 1. -->
   <g id="fx3_mix0" display="none">
     <rect x="21.9" y="5.4" width="16.2" height="16.2" rx="1" fill="none" stroke="#CDCDCD" stroke-width="0.8"/>

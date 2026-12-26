@@ -260,7 +260,7 @@ sdk_third_send_track_key_hook:
 .size sdk_third_send_track_key_hook, .-sdk_third_send_track_key_hook
 
 /* 8c093888: the mixer's turn method, its first 8 bytes replaced by a jump to
- * sdk_third_send_mixer_turn (third_send.cpp) in a build without the master processor,
+ * sdk_third_send_mixer_turn (ThirdSendMarks.cpp) in a build without the master processor,
  * whose own handler asks the third send first. A turn the third send doesn't take goes
  * on to stock here: the 8 bytes replayed, then the rest of the method.
  */
