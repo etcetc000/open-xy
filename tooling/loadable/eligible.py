@@ -61,7 +61,6 @@ def in_file(m, step):
 PLAYER_REFUSED = {
     'globalState': 'state kept for the whole device',
     'stateExtraBytes': 'more state than a player has',
-    'tonePitch': 'tones moved in pitch',
 }
 
 # What an extension may declare that the loader does not serve yet.

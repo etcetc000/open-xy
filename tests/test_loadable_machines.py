@@ -449,6 +449,15 @@ class PlayerOptions(unittest.TestCase):
         self.assertIn('__ZN4opxy8platform12player_inputEPv', imports)
         self.needs_service('probebuttons', manifest, data, 'player_buttons')
 
+    def test_a_player_moves_its_tones_in_pitch(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest, data, imports = self.packaged(root, [fixture('probetones')])['probetones']
+        self.assertLessEqual({'__ZN4opxy8platform9tone_playEPvmRKNS_6player4PlanE', '__ZN4opxy8platform9tone_stepEPv'},
+                             set(imports))
+        for service in ('tone_pitch', 'tone_voices', 'player_source'):
+            self.needs_service('probetones', manifest, data, service)
+
 
 class StartMarks(unittest.TestCase):
     """What a manifest states for the start is what the loader finds in the machine's part (LoadActivate.hpp marksOf)."""

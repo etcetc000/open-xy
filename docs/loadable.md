@@ -637,6 +637,9 @@ file is there: stock replaces a player type no row has with Arpeggio.
   of each new pass through its pattern and each transport start, whichever player it is.
 - **Shift buttons** (`shiftButtons`). Every loader base links the `player_buttons` service, which counts the presses of
   the buttons the selected track's player claims in its record. A waiting player claims none, so stock has them.
+- **Tones moved in pitch** (`tonePitch`). Every loader base links the `tone_pitch` and `tone_voices` services. The
+  audio side's hooks run for every voice whether or not a player gives offsets, and a loaded kit declaring `tonePitch`
+  reads the offsets a player gives, as it does beside a built-in one.
 - **Options.** A player that declares an option whose service no loader base links is refused when it is packaged
   (`PLAYER_REFUSED`), and so is one that saves more than the default 1,024 bytes or has extra state: a build sizes the
   service's memory for those.
