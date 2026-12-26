@@ -16,7 +16,7 @@ test('readXymod parses format-4 packages, extracts CONT, derives catalog entry, 
   const {bytes, pkg} = await makeXymod({id: 'additive', name: 'Additive', defaultParams: [1, 2, 3, 4, 5, 6, 7, 8]});
   const parsed = await Core.readXymod(bytes, {
     expectedId: 'additive', expectedBytes: pkg.bytes, expectedSha256: pkg.sha256,
-    expectedCrc32: pkg.crc32, expectedInterface: '0.7',
+    expectedCrc32: pkg.crc32, baseInterface: '0.7',
     offeredCapabilities: new Set(['service.audio_tick', 'service.loadable']),
   });
   assert.equal(parsed.id, 'additive');
@@ -67,9 +67,13 @@ test('readXymod parses format-4 packages, extracts CONT, derives catalog entry, 
   const badFmt = await makeXymod({id: 'additive', format: 3});
   await assert.rejects(Core.readXymod(badFmt.bytes), /Unsupported \.xymod format 3/);
 
-  // Wrong interface != 0.7 -> rejected.
-  const badIface = await makeXymod({id: 'additive', iface: '0.2'});
-  await assert.rejects(Core.readXymod(badIface.bytes, {expectedInterface: '0.7'}), /does not match 0\.7/);
+  // Another major or a newer minor than the base's -> rejected; the same major with an older minor loads.
+  const older = await makeXymod({id: 'additive', iface: '1.2'});
+  assert.equal((await Core.readXymod(older.bytes, {baseInterface: '1.10'})).id, 'additive');
+  await assert.rejects(Core.readXymod(older.bytes, {baseInterface: '1.1'}),
+    /^Error: additive: needs a newer Open-XY \(interface 1\.2, and this base has 1\.1\)\.$/);
+  await assert.rejects(Core.readXymod(older.bytes, {baseInterface: '2.0'}),
+    /^Error: additive: made for another Open-XY \(interface 1\.2, and this base has 2\.0\)\.$/);
 
   // Corrupt section SUMS -> rejected.
   const badSums = await makeXymod({id: 'additive', corruptSums: true});

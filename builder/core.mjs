@@ -2370,6 +2370,14 @@ export function unmetLoadableNeeds(kit, linked, pkg) {
   return needs.filter(need => !offered.has(need));
 }
 
+// Why a base of interface `base` can't load a package built for interface `stated`, or null when it can (LoadManifest.hpp
+// checkManifest): the major version must be the same and the minor not above the base's.
+export function interfaceRefusal(base, stated) {
+  const [major, minor] = base.split('.').map(Number), [asked, least] = stated.split('.').map(Number);
+  if (asked !== major) return `made for another Open-XY (interface ${stated}, and this base has ${base}).`;
+  return least > minor ? `needs a newer Open-XY (interface ${stated}, and this base has ${base}).` : null;
+}
+
 // Synchronous validation of loadable package catalog metadata, interface version, and base capabilities.
 export function checkLoadableSelection(kit, linked, synthIds = []) {
   check(Array.isArray(synthIds) && new Set(synthIds).size === synthIds.length, 'Choose each loadable machine once.');
@@ -2387,8 +2395,9 @@ export function checkLoadableSelection(kit, linked, synthIds = []) {
     check(pkg !== undefined, `${id}: loadable package is missing from this kit.`);
     check(LOADABLE_KINDS.includes(pkg.kind), `${id}: the loader does not load ${pkg.kind} machines yet.`);
     check(pkg.format === kit.loader.format, `${id}: package format ${pkg.format} is not supported (expected ${kit.loader.format}).`);
-    check(pkg.interface === kit.loader.interface && (!pkg.imports || pkg.imports['open-xy'] === kit.loader.interface),
-      `${id}: package interface ${pkg.interface} does not match base interface ${kit.loader.interface}.`);
+    check(!pkg.imports || pkg.imports['open-xy'] === pkg.interface, `${id}: package interface ${pkg.interface} is not the one it imports.`);
+    const refusal = interfaceRefusal(kit.loader.interface, pkg.interface);
+    check(!refusal, `${id}: ${refusal}`);
     for (const need of pkg.needs ?? []) {
       check(offered.has(need), `${id}: requires ${need}, which this base does not offer.`);
     }
@@ -2410,8 +2419,8 @@ export const packageGuiBytes = pkg => {
 };
 
 // Validate a selection of loadable packages against a linked loader base (and optional
-// artifact bytes keyed by filename). Rejects missing packages/artifacts, mismatched interface
-// versions (!= kit.loader.interface), wrong format, digest/size/CRC mismatches, corrupt headers
+// artifact bytes keyed by filename). Rejects missing packages/artifacts, interface versions the
+// base can't load (interfaceRefusal), wrong format, digest/size/CRC mismatches, corrupt headers
 // or CONT sections, or unmet base service needs before installation. Selected loadable machines
 // never enter linkKit.
 export async function validateLoadableSelection(kit, linked, synthIds = [], artifacts = null) {
@@ -2429,7 +2438,7 @@ export async function validateLoadableSelection(kit, linked, synthIds = [], arti
       expectedBytes: pkg.bytes,
       expectedSha256: pkg.sha256,
       expectedCrc32: pkg.crc32,
-      expectedInterface: kit.loader.interface,
+      baseInterface: kit.loader.interface,
       offeredCapabilities: offered,
     });
     xymods.push(parsed);
@@ -3715,7 +3724,7 @@ function describedSynth(id, desc) {
 // Parse and verify a format-4 .xymod package, extracting its manifest, a synth's DESC metadata, CONT files,
 // and a synth's stock op1_factory.json catalog entry (empty string for the others and aux-track synths).
 export async function readXymod(bytes, {expectedId = null, expectedBytes = null, expectedSha256 = null,
-  expectedCrc32 = null, expectedInterface = null, offeredCapabilities = null} = {}) {
+  expectedCrc32 = null, baseInterface = null, offeredCapabilities = null} = {}) {
   check(bytes instanceof Uint8Array && bytes.length >= XYMD_HEADER_BYTES, 'Corrupt .xymod package: truncated header');
   check(bytes.length <= XYMD_FILE_LIMIT && bytes.length % 4 === 0, 'Corrupt .xymod package: invalid file size');
   if (expectedBytes !== null) check(bytes.length === expectedBytes, `Package size mismatch (${bytes.length} != ${expectedBytes})`);
@@ -3749,9 +3758,9 @@ export async function readXymod(bytes, {expectedId = null, expectedBytes = null,
   check(isPlainObject(manifest.imports) && Object.keys(manifest.imports).length === 1 &&
     typeof manifest.imports['open-xy'] === 'string' && /^\d{1,3}\.\d{1,3}$/.test(manifest.imports['open-xy']),
     `${manifest.id}: invalid module imports`);
-  if (expectedInterface !== null) {
-    check(manifest.imports['open-xy'] === expectedInterface,
-      `${manifest.id}: module interface ${manifest.imports['open-xy']} does not match ${expectedInterface}`);
+  if (baseInterface !== null) {
+    const refusal = interfaceRefusal(baseInterface, manifest.imports['open-xy']);
+    check(!refusal, `${manifest.id}: ${refusal}`);
   }
   const needs = manifest.needs === undefined ? [] : manifest.needs;
   check(Array.isArray(needs) && needs.length <= 32 && needs.every(n => typeof n === 'string' && n.length > 0),

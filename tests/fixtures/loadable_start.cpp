@@ -43,7 +43,7 @@ struct Slot {
 };
 struct Placed {
     bool head;
-    u32 at, end, flag, marks, parameters, fileBytes;
+    u32 at, end, flag, marks, parameters, fileBytes, minor;
     struct { u32 at; } audio;
     char name[16], need[32], labels[8][16];
 };
@@ -102,9 +102,9 @@ const contract::Kind* kindOf(const unsigned char* head)
 }
 const char* const offered[] = {"service.loadable"};
 u32 checkManifest(const Slot& s, const contract::Kind* kind, const unsigned char* text, u32 bytes, contract::Token* tokens,
-                   char* name, char (&need)[32])
+                   char* name, u32& minor, char (&need)[32])
 {
-    return contract::checkManifest(text, bytes, tokens, s.id, kind, "1.2.1", "open-xy", 0, 7, offered, 1, name, need, sizeof need);
+    return contract::checkManifest(text, bytes, tokens, s.id, kind, "1.2.1", "open-xy", ABI_MAJOR, ABI_MINOR, offered, 1, name, minor, need, sizeof need);
 }
 void giveBack(Slot& s) { s.placed = false, s.made = nullptr; }
 void keepPage(u32, const Placed&) {}
@@ -119,7 +119,7 @@ u32 placeFile(Slot& s, unsigned char* f, u32 size, Placed& o)
     if (const u32 reason = checkWhole(s, f, size)) return reason;
     if (get16(f + 4) != 4) return 5;
     s.kind = kindOf(f);
-    if (const u32 reason = checkManifest(s, s.kind, f + get32(f + 20), get32(f + 24), reinterpret_cast<contract::Token*>(f + size), o.name, o.need)) return reason;
+    if (const u32 reason = checkManifest(s, s.kind, f + get32(f + 20), get32(f + 24), reinterpret_cast<contract::Token*>(f + size), o.name, o.minor, o.need)) return reason;
     std::strcpy(o.labels[0], "label");
     namespace marks = opxy::platform;
     drum.pad_mix = part_marks & marks::kDrumPadMix;

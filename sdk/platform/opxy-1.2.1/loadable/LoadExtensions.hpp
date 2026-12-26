@@ -12,19 +12,19 @@ namespace opxy::platform::contract {
 /// The reason a mod is left out for one that already has what it claims (tooling/loadable/xymod.py
 /// REASONS).
 inline constexpr u32 kConflict = 29;
-/// Take a placed extension's record from its part and hold its row in the extension table. The
-/// record must be the package's (its kind and ID) and point only into its part. Return 0 with
+/// Check a placed extension's record and hold its row in the extension table. The record must be
+/// the package's (its kind and ID) and point only into its part. Return 0 with
 /// `held` set, 13 for a record this base can't run, or kConflict with the other extension's ID in
 /// `need` (32 bytes).
 /// @param row The extension's row in the table.
 /// @param id The package's ID.
-/// @param at The record's address.
+/// @param record The record, whole as this base knows it (LoadFile.hpp placedRecord).
 /// @param first The part's first address.
 /// @param end The address past its image.
 /// @param held Set to the record once the row is held.
 /// @param need Set to the other extension's ID.
 /// @return 0, 13 or kConflict.
-static u32 holdExtension(u32 row, const char* id, u32 at, u32 first, u32 end,
+static u32 holdExtension(u32 row, const char* id, const ExtensionRecord* record, u32 first, u32 end,
                          const ExtensionRecord*& held, char* need)
 {
     const auto inside = [first, end](const void* p, u32 bytes) {
@@ -94,10 +94,7 @@ static u32 holdExtension(u32 row, const char* id, u32 at, u32 first, u32 end,
         }
         return set;
     };
-    const auto* const record =
-        reinterpret_cast<const ExtensionRecord*>(static_cast<__UINTPTR_TYPE__>(at));
-    if (!inside(record, sizeof *record) || record->kind != extension_kind ||
-        !inside(record->hooks, sizeof *record->hooks) ||
+    if (record->kind != extension_kind || !inside(record->hooks, sizeof *record->hooks) ||
         (record->motion &&
          (!inside(record->motion, sizeof *record->motion) ||
           (record->motion->monitor_text &&

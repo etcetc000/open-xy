@@ -65,7 +65,9 @@ class StartTests(unittest.TestCase):
         (cls.folder / 'loader_start.inc').write_text(rule + kit + marks + part('crc32') + part('read manifest') + part('read file') + part('place slot') + part('load slot'),
                                                      encoding='utf-8')
         cls.program = cls.folder / ('start.exe' if os.name == 'nt' else 'start')
-        subprocess.run([HOST_CXX, PORTABLE_STD, '-O1', '-Wall', '-Werror', '-I' + folder.name, '-I' + str(root / 'sdk/include'),
+        # One minor above what the packages here state, so each of them was built for an older base.
+        interface = (f'-DABI_MAJOR={xymod.ABI_MAJOR}', f'-DABI_MINOR={xymod.ABI_MINOR + 1}')
+        subprocess.run([HOST_CXX, PORTABLE_STD, '-O1', '-Wall', '-Werror', *interface, '-I' + folder.name, '-I' + str(root / 'sdk/include'),
                         *platform_files.FLAGS, str(root / 'tests/fixtures/loadable_start.cpp'), '-o', str(cls.program)],
                        check=True, timeout=120)
 
@@ -143,6 +145,8 @@ class StartTests(unittest.TestCase):
             self.assertIn(f'read={read} ', start)
 
     def test_a_fault_a_start_can_see_is_refused_then_with_its_reason(self):
+        interface = lambda major, minor: {'open-xy': f'{xymod.ABI_MAJOR + major}.{xymod.ABI_MINOR + minor}'}
+        self.assertTrue(self.run_files(package(imports=interface(0, 1)))[0].startswith('head 0 '))
         good = package()
         other = bytearray(good)
         other[4] = 9
@@ -151,7 +155,7 @@ class StartTests(unittest.TestCase):
                 ('none', None, 1), ('empty', b'\0', 2), ('head cut', good[:20], 2), ('magic', flipped(good, 0), 2),
                 ('head size', flipped(good, 6), 2), ('length', flipped(good, 11), 3), ('manifest cut', good[:48 + cut // 2], 3),
                 ('manifest place', flipped(good, 20), 4), ('manifest text', flipped(good, 48), 4), ('version', sealed(other), 5),
-                ('interface', package(imports={'open-xy': '0.3'}), 7), ('newer', package(imports={'open-xy': '1.0'}), 6),
+                ('newer', package(imports=interface(0, 2)), 7), ('next major', package(imports=interface(1, 0)), 6),
                 ('device', package(device='op-z'), 8), ('os', package(os=['9.9.9']), 9), ('kind', package('drum', 0), 10),
                 ('name', package(id='another'), 11), ('import', package(imports={'other': '0.4'}), 27)):
             with self.subTest(name):

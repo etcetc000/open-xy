@@ -7,16 +7,18 @@ import zlib
 from .descriptors import DESC_HEAD, desc_valid, display_of, power_of_two, renderer_bytes
 from .part_link import encode_call
 from .xymod import (
-    ABI_MAJOR, ABI_MINOR, ALIGN, BASE_IMPORT, BASE_NUMBER, BASE_PART, BASE_REQUEST, CALL, CRITICAL, DEVICE,
+    ALIGN, BASE_IMPORT, BASE_NUMBER, BASE_PART, BASE_REQUEST, CALL, CRITICAL, DEVICE,
     DISPLAY_STATE, ENTRIES, FILE_LIMIT, FIXUP, GUI_ENTRIES, HEADER, HIGH, IMPORT, KINDS, LINE, LOW, MAGIC,
     MANIFEST_LIMIT, MANIFEST_SCHEMA, MAX_ALIGN, MAX_FIXUPS, MAX_IMPORTS, MAX_REQUESTS, MAX_SECTIONS, OS, PART, REQUEST,
-    REQUIRED, ROLE_AUDIO, ROLE_GUI, ROLE_REQUESTS, Refused, SECTION, STANDARDS, SYNTH, WORD, head_kinds, offered
+    REQUIRED, ROLE_AUDIO, ROLE_GUI, ROLE_REQUESTS, Refused, SECTION, STANDARDS, SYNTH, WORD, head_kinds, interface_reason,
+    offered
 )
 
 # The runtime's side: the tags it reads and the majors it knows. It checks the whole file's CRC, so not SUMS.
 READS = {b'DESC': 1, b'REQS': 1, b'AUDP': 1, b'GUIP': 1, b'L2PL': 1, b'CONT': 1, b'MACH': 1}
-MACHINE_RECORD_BYTES = 104  # sizeof MachineRecord (MachineRecord.hpp): a machine's part's entry
-EXTENSION_RECORD_BYTES = 56  # sizeof ExtensionRecord (ExtensionRecord.hpp): an extension's part's entry
+# The least a part's entry has: the first of LoadFile.hpp kMachineSizes and kExtensionSizes.
+MACHINE_RECORD_BYTES = 104
+EXTENSION_RECORD_BYTES = 56
 VENEER_BYTES = 10  # P2.H = target; P2.L = target; JUMP (P2): a call out of a part's reach (LoadPart.hpp fix)
 AUDIO_TABLE_BYTES = 20  # LoadedVoices.hpp Audio: five entry points
 MAX_NEEDS = 32  # as LoadContract.hpp kMaxNeeds
@@ -38,7 +40,7 @@ def json_fits(value, depth=0):
 
 def manifest_reason(text, line_id, services=None, code=0):
     """0, or why the loader refuses a package's manifest (LoadFile.hpp checkManifest):
-    5 not a module manifest of a version it reads, 6/7 the interface's major/minor differs, 8
+    5 not a module manifest of a version it reads, 6 another major version of the interface, 7 a minor above this one's, 8
     another device, 9 not for this OS, 10 a kind it does not load or not the head's (`code`), 11
     another id, 12 a field out of shape, 21 a need this base does not offer, 27 an import it does not offer (each with its name)."""
     try:
@@ -64,13 +66,10 @@ def manifest_reason(text, line_id, services=None, code=0):
     for name in imports:
         if name != IMPORT:
             return 27, name
-    version = re.fullmatch(r'([0-9]{1,3})\.([0-9]{1,3})', imports.get(IMPORT, ''))
-    if not version:
+    if not re.fullmatch(r'[0-9]{1,3}\.[0-9]{1,3}', imports.get(IMPORT, '')):
         return 27, IMPORT
-    if int(version[1]) != ABI_MAJOR:
-        return 6, ''
-    if int(version[2]) != ABI_MINOR:
-        return 7, ''
+    if reason := interface_reason(imports[IMPORT]):
+        return reason, ''
     needs = m.get('needs', [])
     if not isinstance(needs, list) or len(needs) > MAX_NEEDS or not all(isinstance(n, str) for n in needs):
         return 12, ''

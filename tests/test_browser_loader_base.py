@@ -97,7 +97,7 @@ if (spec.checkRejections) {
     await expectFail('missing_artifact', () => validateLoadableSelection(kit, plan.linked, [first.id], {}));
     const badHash = {...artifacts, [first.file]: new Uint8Array(first.bytes)};
     await expectFail('bad_sha256', () => validateLoadableSelection(kit, plan.linked, [first.id], badHash));
-    const badIfaceKit = {...kit, packages: {...kit.packages, packages: [{...first, interface: '0.1', imports: {'open-xy': '0.1'}}]}};
+    const badIfaceKit = {...kit, packages: {...kit.packages, packages: [{...first, interface: '999.0', imports: {'open-xy': '999.0'}}]}};
     await expectFail('bad_interface', () => validateLoadableSelection(badIfaceKit, plan.linked, [first.id], artifacts));
     const unmetNeedKit = {...kit, packages: {...kit.packages, packages: [{...first, needs: ['service.control']}]}};
     await expectFail('unmet_need', () => validateLoadableSelection(unmetNeedKit, plan.linked, [first.id], artifacts));

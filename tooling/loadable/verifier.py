@@ -10,7 +10,7 @@ from .packing import preset_params
 from .part_link import SYNTHETIC_LINK_ADDRESS, synthetic_exports
 from .reference_loader import checked, marks_of, place, place_gui, place_machine
 from .xymod import (
-    ABI_MAJOR, ABI_MINOR, DEVICE, DISPLAY_REASONS, HAS_GUI_PART, HEADER, IMPORT, OS, STANDARD, SYNTH, SYNTHETIC_NUMBERS
+    DEVICE, DISPLAY_REASONS, HAS_GUI_PART, HEADER, IMPORT, OS, STANDARD, SYNTH, SYNTHETIC_NUMBERS, interface_reason
 )
 
 INDEX_SCHEMA = 'open-xy.catalog-packages'
@@ -26,9 +26,7 @@ def verify_package(data, line_id, *, exports=None, address=None):
     require(standard == STANDARD, f'{line_id}: expected format {STANDARD}, got {standard}')
     checked_info = checked(data, address, end, line_id)
     unpacked = unpack(data)
-    interface = f'{ABI_MAJOR}.{ABI_MINOR}'
-    require(unpacked['manifest'].get('imports') == {IMPORT: interface},
-            f'{line_id}: expected interface {interface}')
+    interface = unpacked['manifest']['imports'][IMPORT]  # one this runtime loads (checked)
     synth = kind == SYNTH
     placed = place(data, address, end, exports, line_id) if synth else \
         place_machine(data, address, end, exports, line_id, SYNTHETIC_NUMBERS)
@@ -92,12 +90,11 @@ def verify_package_index(directory, *, exports=None, address=None):
     """Verify `<directory>/index.json` and every `.xymod` file it lists."""
     directory = Path(directory)
     index = json.loads((directory / 'index.json').read_text(encoding='utf-8'))
-    interface = f'{ABI_MAJOR}.{ABI_MINOR}'
     require(index.get('schema') == INDEX_SCHEMA and index.get('schema_version') == 1,
             'Unsupported catalog packages index')
     require(index.get('device') == DEVICE and index.get('os') == OS and
-            index.get('format') == STANDARD and index.get('interface') == interface and
-            index.get('imports') == {IMPORT: interface},
+            index.get('format') == STANDARD and index.get('imports') == {IMPORT: index.get('interface')} and
+            not interface_reason(index['interface']),
             'Catalog packages index header does not match this runtime')
     packages = index.get('packages')
     require(isinstance(packages, list) and packages, 'Catalog packages index lists no packages')
@@ -113,7 +110,7 @@ def verify_package_index(directory, *, exports=None, address=None):
         info = verify_package(data, pid, exports=exports, address=address)
         require(entry['bytes'] == info['bytes'] and entry['sha256'] == info['sha256'] and
                 entry['crc32'] == info['crc32'] and entry['format'] == STANDARD and
-                entry['interface'] == interface and entry['imports'] == {IMPORT: interface},
+                entry['interface'] == info['interface'] and entry['imports'] == {IMPORT: info['interface']},
                 f'{pid}: index metadata does not match {entry["file"]}')
         results.append(info)
     return index, results

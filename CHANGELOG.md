@@ -6,6 +6,10 @@
   [`.xymod` files](docs/loadable.md). Synths whose screen reads the
   [last control touched](docs/display.md#the-last-control-touched) load too. The runtime interface is now 0.7, so files
   packaged for 0.6 need packaging again.
+- Load a `.xymod` built for an older minor version of the loader's interface. A file states the version it was built
+  for: the major must be the base's and the minor not above it. A file that asks for more says `needs a newer Open-XY`,
+  also in the status file (`needs-newer-open-xy`, before `interface-minor-differs`).
+
 - Keep loading machines after the OP-XY was switched off or restarted soon after two starts in a row. A start now counts
   as finished 3 seconds after its machines are in use, on each processor, not 30. One that hangs before that, on either
   processor, still counts, and after two in a row the next start loads none.
