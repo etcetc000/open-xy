@@ -210,6 +210,28 @@ class Budget(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'exceed the 1048576 bytes of stock heap'):
                 machines.collection([{'path': str(root)}])
 
+    def test_synths_a_build_loads_from_files_take_none_of_it(self):
+        # Two pools of 560,336 bytes: together over the megabyte built in, nothing of it loaded (voice_heap.on_heap).
+        with tempfile.TemporaryDirectory() as folder:
+            entries = []
+            for id in ('bigheapa', 'bigheapb'):
+                root = Path(folder) / id
+                shutil.copytree(FOLDER / 'voiceheap', root)
+                for path in root.iterdir():
+                    path.write_text(path.read_text(encoding='utf-8').replace('voiceheap', id), encoding='utf-8')
+                definition = json.loads((root / 'definition.json').read_text(encoding='utf-8'))
+                definition['resources'].update(voiceCapacity=27, voiceBytes=20012)
+                (root / 'definition.json').write_text(json.dumps(definition), encoding='utf-8')
+                core = (root / 'core.h').read_text(encoding='utf-8').replace('kEchoFrames = 4096', 'kEchoFrames = 5000')
+                (root / 'core.h').write_text(core, encoding='utf-8')
+                entries.append({'path': str(root)})
+            with self.assertRaisesRegex(ValueError, r'Heap voices \(bigheapa, bigheapb: '):
+                machines.collection(entries)
+            self.assertEqual([m.id for m in machines.collection(entries, loadable=('bigheapa',))], ['bigheapa', 'bigheapb'])
+            from tooling import native
+            self.assertEqual([m.id for m in native.configuration(entries, loadable=('bigheapa', 'bigheapb'))[1]],
+                             ['bigheapa', 'bigheapb'])
+
 
 @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
 class HostTraces(unittest.TestCase):

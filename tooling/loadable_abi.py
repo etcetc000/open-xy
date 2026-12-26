@@ -33,7 +33,7 @@ MACHINE_RECORDS = {
     'track/TrackControl.hpp': ('ControlMachine',),
     'project/ProjectCompanion.hpp': ('CompanionMachine',),
     'sample/SampleMachines.hpp': ('SampleMachine',),
-    'player/Players.hpp': ('PlayerEntry',),
+    'player/Players.hpp': ('PlayerEntry', 'PlayerSavedMore'),
     'drum/DrumMachines.hpp': ('DrumMachine',),
     'drum/DrumModelEdit.hpp': ('DrumModelEdit',),
     'drum/DrumKitControls.hpp': ('DrumKit',),

@@ -407,6 +407,7 @@ void sdkLoaderFrame()
         startup_agreed_at = sdk_voice_ticks();
         startup_agreed = true;
     }
+    noteRoomsLost();
     postGui();
 }
 

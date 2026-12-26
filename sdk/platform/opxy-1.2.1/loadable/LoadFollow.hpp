@@ -280,6 +280,9 @@ void workGui(u32 k)
         if (!mayGo(s)) {
             return;
         }
+        if (s.pool == contract::Players) {
+            freeRoom(k);
+        }
         giveBack(s);
         if (!why(s)) {
             room_again = true;

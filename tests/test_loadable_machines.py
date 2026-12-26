@@ -117,6 +117,20 @@ class LoaderBaseServices(unittest.TestCase):
         listed = text.split('export const LOADER_BASE_USERS = [')[1].split('];')[0]
         self.assertEqual(tuple(re.findall(r"'(\w+)'", listed)), native.LOADER_BASE_USERS)
 
+    def test_a_build_without_the_project_service_links_the_loaders_calls_into_it(self):
+        # A build that loads a synth alone links the loader but no player's project service: each project-service entry
+        # the loader calls falls back to kit_absent (a link once failed on one).
+        loader = ''.join((xymod.ROOT / 'sdk/platform/opxy-1.2.1/loadable' / name).read_text(encoding='utf-8')
+                         for name in ('LoadStandIns.hpp', 'LoadRooms.hpp'))
+        project = (xymod.ROOT / 'sdk/platform/opxy-1.2.1/player/lifecycle/PlayerProject.cpp').read_text(encoding='utf-8')
+        defined = set(re.findall(r'^(?:void|u32|opxy::u32|const opxy::u8\*) (sdk_player_\w+)\(', project, re.M))
+        called = {name for name in defined if re.search(r'\b%s\(' % name, loader)}
+        self.assertEqual(called, {'sdk_player_project_forget', 'sdk_player_state_track', 'sdk_player_project_spilled'})
+        services = set(native.active_services(native.config(), ['synth', 'loadable']))
+        self.assertNotIn('player_project', services)
+        fallbacks = native.service_fallbacks(services)
+        self.assertLessEqual({name: 'kit_absent' for name in called}.items(), fallbacks['player_project'].items())
+
     def test_they_cover_what_a_machine_of_each_kind_declares(self):
         # Every option of a kit, a sample engine, an effect with its own audio on screen, a player and a whole synth.
         machines = list(map(fixture, ('probekit16', 'probekit21', 'probekit25', 'probekittone', 'probesample',
@@ -125,9 +139,9 @@ class LoaderBaseServices(unittest.TestCase):
         linked = set(native.active_services(profile, native.LOADER_BASE_USERS))
         for m in machines:
             self.assertLessEqual(set(native.active_services(profile, native.service_users([m]))), linked, m.id)
-        # The rest behind the exports: only a player that is refused a package needs them (eligible.PLAYER_REFUSED).
+        # The rest behind the exports: only a player that is refused a package needs it (eligible.PLAYER_REFUSED).
         behind = {service for name, service in xymod.EXPORTS['services'].items() if name != 'comment'}
-        self.assertEqual(behind - linked, {'tone_voices', 'player_source', 'tone_pitch', 'player_global'})
+        self.assertEqual(behind - linked, {'player_global'})
         options = ('padMix', 'trackEnvelope', 'lifecycle', 'projectState')
         self.assertLessEqual(set(native.active_services(profile, options)), linked)
         # The shared drum editor turns across models for a kit loaded later, as for one built in.
@@ -217,13 +231,11 @@ class EnabledKinds(unittest.TestCase):
                     self.assertEqual(struct.unpack_from('<I', part['image'], word - part['at'])[0], original)
                     self.assertTrue(any(a <= original < a + n and o + original - a == dest
                                         for a, n, o in blob['segments']))
-        # A loader base links the service behind each export a file uses, but for a kit's tone offsets,
-        # 0 without a player giving any, and that player, which is refused a package without this test's patch.
+        # A loader base links the service behind each export a file uses.
         linked = set(native.active_services(native.config(), native.LOADER_BASE_USERS))
         for id, part in parts.items():
             used = {xymod.EXPORTS['services'].get(name) for name in imports[id]} - {None}
-            missing = {'probekittone': {'tone_voices'}, 'probetones': {'tone_pitch', 'player_source'}}.get(id, set())
-            self.assertEqual(used - linked, missing, id)
+            self.assertEqual(used - linked, set(), id)
 
     def test_a_player_that_needs_a_service_no_base_links_is_refused(self):
         reason = lambda **resources: eligible.disqualified(SimpleNamespace(kind='player', definition={'resources': resources}))
@@ -232,8 +244,8 @@ class EnabledKinds(unittest.TestCase):
             self.assertIsNone(reason(**{name: 0}))
         self.assertIsNone(reason(trackInstrument=1, encoderTurns=1, lifecycle=1, controlUpdates=1, saveShift=1,
                                  runAfterReset=1))
-        self.assertIsNone(reason(lifecycle=1, projectState=1, projectStateBytes=1024))
-        self.assertIn('(resources.projectStateBytes)', reason(lifecycle=1, projectState=1, projectStateBytes=1025))
+        # Every base serves the most room and extra state a player may declare (LoadRooms.hpp).
+        self.assertIsNone(reason(lifecycle=1, projectState=1, projectStateBytes=4096, stateExtraBytes=4096))
 
     def test_the_builder_reads_the_same_kinds(self):
         text = (xymod.ROOT / 'builder/core.mjs').read_text(encoding='utf-8')
@@ -352,6 +364,332 @@ class LastControl(unittest.TestCase):
             index = native.package_machines(root / 'out', *resolve_toolchain(compiler=blackfin_compiler().parents[1]), [machine])
         self.assertEqual([p['id'] for p in index['packages']], ['probefloat'])
         self.assertFalse([name for name in xymod.EXPORT_NAMES if 'sample_interpolate' in name])
+
+
+# An invented note player for the options a loader base serves: it counts presses and keeps the notes in State.
+OPTION_PLAYER = r"""#include <opxy/player.hpp>
+namespace probeoption {
+struct State { opxy::u32 presses, loops, sources; opxy::u8 notes[64]; };
+inline bool press(State& s, const opxy::player::Controls& c, opxy::u32 note, opxy::u32 velocity, opxy::player::Plan& plan) {
+    ++s.presses;
+    s.notes[s.presses % 64] = static_cast<opxy::u8>(note);
+    PRESS
+    plan.count = 1;
+    plan.tones[0].pitch = static_cast<opxy::u8>(note);
+    plan.tones[0].velocity = static_cast<opxy::u8>(velocity);
+    plan.tones[0].delay = 0;
+    return true;
+}
+inline bool release(State&, opxy::u32) { return false; }
+inline void reset(State& s) { s.loops = 0; }
+inline void display(const State& s, const opxy::player::Controls&, opxy::player::Display& d) {
+    d.text[0] = static_cast<char>('0' + s.presses % 10);
+}
+MORE
+}
+"""
+
+
+@unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+class PlayerOptions(unittest.TestCase):
+    """A note player's options that every loader base serves: every loader base links the service behind them, its
+    file names none in needs, and a base without it binds the exports it imports to kit_missing, which refuses the
+    file (32)."""
+
+    @staticmethod
+    def player(root, name, resources, press='(void)c;', more=''):
+        folder = root / name
+        folder.mkdir()
+        (folder / 'machine.json').write_text(json.dumps(dict(schema=1, sdk='1.46', kind='player',
+                                                             description='Player options fixture.')), encoding='utf-8')
+        (folder / 'definition.json').write_text(json.dumps(dict(
+            schema=1, id=name, name='Options', presets={}, resources=resources,
+            parameters=[dict(id=f'p{i}', label=f'P{i}', default=0, display='percent',
+                             mapping=dict(kind='linear', minimum=0, maximum=1)) for i in range(4)])), encoding='utf-8')
+        source = OPTION_PLAYER.replace('probeoption', name).replace('PRESS', press).replace('MORE', more)
+        (folder / 'player.cpp').write_text(source, encoding='utf-8')
+        panel = (FOLDER / 'probetones/panel.svg.fragment').read_text(encoding='utf-8')
+        (folder / 'panel.svg.fragment').write_text(panel.replace('probetones', name), encoding='utf-8')
+        return machine_at(folder)
+
+    def packaged(self, root, machines):
+        """Each machine's file: its manifest and the imports of its part."""
+        for m in machines:
+            self.assertIsNone(native.package_refusal(m), m.id)
+        native.package_machines(root / 'out', *resolve_toolchain(blackfin_compiler().parent, blackfin_compiler().parents[1]),
+                                machines)
+        files = {m.id: (root / f'out/{m.id}.xymod').read_bytes() for m in machines}
+        return {id: (container.unpack(data)['manifest'], data,
+                     EnabledKinds.imports(next(d for tag, d, _word in container.unpack(data)['sections'] if tag == b'MACH')))
+                for id, data in files.items()}
+
+    def needs_service(self, id, manifest, data, service):
+        """Every loader base links `service`; the file names no service in needs, and if it imports the service's
+        exports a base without it refuses the file (32)."""
+        self.assertIn(service, native.active_services(native.config(), native.LOADER_BASE_USERS))
+        self.assertFalse([n for n in manifest['needs'] if n.startswith('service.')], id)
+        code = xymod.HEADER.unpack_from(data)[-1]
+        self.assertEqual(reference_loader.manifest_reason(json.dumps(manifest).encode(), id, code)[0], 0)
+        names = {n for n, s in xymod.EXPORTS['services'].items() if s == service}
+        imports = EnabledKinds.imports(container.section_bytes(data)[b'MACH'])
+        if names & set(imports):
+            bare = [None if n in names else e for n, e in zip(xymod.EXPORT_NAMES, EXPORTS)]
+            with self.assertRaises(xymod.Refused) as caught:
+                reference_loader.place_machine(data, AT, END, bare, id, xymod.SYNTHETIC_NUMBERS)
+            self.assertEqual(caught.exception.reason, 32)
+
+    def test_a_full_loader_base_binds_every_export_but_global_state(self):
+        # A player declaring globalState can't be packaged (eligible.PLAYER_REFUSED), so the base leaves its export
+        # out: kit_missing refuses a file that imports it rather than answering 0.
+        from tooling.loadable import loader_source
+        symbols = loader_source.export_symbols(native.active_services(native.config(), native.LOADER_BASE_USERS))
+        self.assertEqual([n for n, s in zip(xymod.EXPORT_NAMES, symbols) if s in ('kit_missing', 'kit_absent')],
+                         ['__ZN4opxy8platform19player_global_bytesEmRmS1_'])
+
+    def test_a_press_reads_where_its_note_came_from(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            m = self.player(root, 'probesource', dict(noteSource=1),
+                            press='if (c.note_source == opxy::player::NoteSource::KeyboardNote) ++s.sources;')
+            manifest, data, imports = self.packaged(root, [m])['probesource']
+        self.assertIn('sdk_player_note_source', imports)
+        self.needs_service('probesource', manifest, data, 'player_source')
+
+    def test_a_player_hears_of_each_pass_through_its_pattern(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            m = self.player(root, 'probeloops', dict(lifecycle=1, patternLoop=1),
+                            more='inline void loop(State& s, bool start) { s.loops += start ? 2 : 1; }')
+            manifest, data, _imports = self.packaged(root, [m])['probeloops']
+        self.needs_service('probeloops', manifest, data, 'player_loops')
+
+    def test_a_player_counts_the_buttons_it_takes_with_shift(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            m = self.player(root, 'probebuttons', dict(shiftButtons=['minus', 'plus']), press='s.loops = c.shift_presses[1];')
+            manifest, data, imports = self.packaged(root, [m])['probebuttons']
+        self.assertIn('__ZN4opxy8platform12player_inputEPv', imports)
+        self.needs_service('probebuttons', manifest, data, 'player_buttons')
+
+    def test_a_player_moves_its_tones_in_pitch(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest, data, imports = self.packaged(root, [fixture('probetones')])['probetones']
+        self.assertLessEqual({'__ZN4opxy8platform9tone_playEPvmRKNS_6player4PlanE', '__ZN4opxy8platform9tone_stepEPv'},
+                             set(imports))
+        for service in ('tone_pitch', 'tone_voices', 'player_source'):
+            self.needs_service('probetones', manifest, data, service)
+
+    ROOM = '''inline opxy::u32 save(const State& s, opxy::u8* out, opxy::u32 capacity) {
+    if (capacity < BYTES) return BYTES;
+    const opxy::u8* extra = opxy::player::state_extra(&s);
+    for (opxy::u32 i = 0; i < BYTES; ++i) out[i] = i < EXTRA ? extra[i] : static_cast<opxy::u8>(s.presses + i);
+    return BYTES;
+}
+inline bool load(State& s, const opxy::u8* in, opxy::u32 size) {
+    if (size != BYTES) return false;
+    opxy::u8* extra = opxy::player::state_extra(&s);
+    for (opxy::u32 i = 0; i < EXTRA; ++i) extra[i] = in[i];
+    return true;
+}'''
+
+    def test_a_player_keeps_more_with_the_project_in_its_slot_room(self):
+        from tooling.loadable import eligible
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            room = lambda name, bytes, extra: self.player(
+                root, name, dict(lifecycle=1, projectState=1, projectStateBytes=bytes, **({'stateExtraBytes': extra} if extra else {})),
+                more=self.ROOM.replace('BYTES', str(bytes)).replace('EXTRA', str(extra)) if extra else
+                self.ROOM.replace('BYTES', str(bytes)).replace('opxy::player::state_extra(&s)', 's.notes').replace('EXTRA', '64'))
+            big, extra, small = room('probebig', 3000, 1500), room('probeextra', 1024, 700), room('probesmall', 64, 0)
+            files = self.packaged(root, [big, extra, small])
+        # Its manifest states its room and extra state, which a player with the default room and none leaves out; its
+        # file brings no buffers of the service's (the slot's are the loader's), and its manifest counts them.
+        self.assertEqual(files['probebig'][0]['player'], {'project_bytes': 3000, 'extra_bytes': 1500})
+        self.assertEqual(files['probeextra'][0]['player'], {'project_bytes': 1024, 'extra_bytes': 700})
+        self.assertEqual(files['probesmall'][0]['player'], {'project_bytes': 64, 'extra_bytes': 0})
+        # Its extra state's banks are its own, and the base says which track's a State is.
+        for id in ('probebig', 'probeextra'):
+            self.assertIn('sdk_player_state_track', files[id][2], id)
+            self.needs_service(id, *files[id][:2], 'player_project')
+        self.assertNotIn('sdk_player_state_track', files['probesmall'][2])
+        self.assertEqual(eligible.room_block_bytes(1024), 0)
+        self.assertEqual(eligible.room_block_bytes(3000), 10 * 3000 + 8 * (44 + 3000) + 3000 + 9 * 956)
+        from tooling.loadable.budgets import counted_bytes, counted_gui_bytes
+        gui = files['probebig'][0]['memory']['gui']
+        self.assertEqual((gui['working'], gui['page']), (eligible.room_block_bytes(3000), 0))
+        self.assertEqual(counted_gui_bytes(files['probebig'][1]) - counted_bytes(files['probebig'][1]),
+                         eligible.room_block_bytes(3000))
+        # A base serves the most of each a player may declare; past them a loader refuses the manifest by the field, as
+        # the browser builder does.
+        from tooling import definitions
+        self.assertEqual((eligible.PLAYER_ROOM_MOST, eligible.PLAYER_EXTRA_MOST),
+                         (definitions.PROJECT_STATE_MOST, definitions.STATE_EXTRA_MOST))
+        loader = (xymod.ROOT / 'sdk/platform/opxy-1.2.1/loadable/LoadManifest.hpp').read_text(encoding='utf-8')
+        self.assertIn('kPlayerRoomMost = %d, kPlayerExtraMost = %d;' % (eligible.PLAYER_ROOM_MOST, eligible.PLAYER_EXTRA_MOST),
+                      loader)
+        builder = (xymod.ROOT / 'builder/core.mjs').read_text(encoding='utf-8')
+        self.assertIn('PLAYER_ROOM_MOST = %d, PLAYER_EXTRA_MOST = %d;' % (eligible.PLAYER_ROOM_MOST, eligible.PLAYER_EXTRA_MOST),
+                      builder)
+        manifest, data, _imports = files['probebig']
+        code = xymod.HEADER.unpack_from(data)[-1]
+        self.assertEqual(reference_loader.manifest_reason(json.dumps(manifest).encode(), 'probebig', code)[0], 0)
+        for player, field in (({'project_bytes': 4097, 'extra_bytes': 0}, 'player.project_bytes'),
+                              ({'project_bytes': 0, 'extra_bytes': 0}, 'player.project_bytes'),
+                              ({'project_bytes': 64, 'extra_bytes': 4097}, 'player.extra_bytes'),
+                              ({'project_bytes': 64}, 'player.extra_bytes'), (7, 'player.project_bytes'),
+                              ({'project_bytes': 1e3, 'extra_bytes': 0}, 'player.project_bytes')):
+            text = json.dumps(dict(manifest, player=player)).encode()
+            self.assertEqual(reference_loader.manifest_reason(text, 'probebig', code), (21, field))
+        # Written as the device reads them: plain digits only.
+        for written, field in ((b'"extra_bytes": -0', 'player.extra_bytes'), (b'"project_bytes": 1e3', 'player.project_bytes')):
+            name = field.split('.')[1].encode()
+            text = re.sub(rb'"%s": [0-9]+' % name, written, json.dumps(dict(manifest, player={'project_bytes': 3000, 'extra_bytes': 0})).encode())
+            self.assertIn(written, text)
+            self.assertEqual(reference_loader.manifest_reason(text, 'probebig', code), (21, field))
+        # Only the player object's own: the same key signed elsewhere in the manifest is not its.
+        elsewhere = {'player': {'project_bytes': 3000, 'extra_bytes': 0}, 'notes': {'extra_bytes': -1, 'project_bytes': -0}}
+        self.assertIsNone(reference_loader.player_room_refused(elsewhere, json.dumps(elsewhere).encode()))
+        signed = b'{"notes": {"extra_bytes": 1}, "player": {"project_bytes": 3000, "extra_bytes": -0}}'
+        self.assertEqual(reference_loader.player_room_refused(json.loads(signed), signed), 'player.extra_bytes')
+
+
+class SynthServices(unittest.TestCase):
+    """What a synth built in has that a file gets from its base or the loader: the device identity, a voice pool too
+    large for module memory, hidden pages."""
+    IDENTITY = '_opxy_device_identity'
+
+    @staticmethod
+    def offered():
+        return native.active_services(native.config(), native.LOADER_BASE_USERS)
+
+    def assert_served(self, data, id, service):
+        """The file imports the service's exports, which every loader base links; a base without it binds them to
+        kit_missing, and the loader refuses the file (32). Its needs name no service."""
+        self.assertIn(service, self.offered())
+        self.assertFalse([n for n in container.unpack(data)['manifest']['needs'] if n.startswith('service.')])
+        names = {n for n, s in xymod.EXPORTS['services'].items() if s == service}
+        sections = container.section_bytes(data)
+        self.assertTrue(names & {n for tag in (b'AUDP', b'GUIP', b'MACH') if tag in sections
+                                 for n in EnabledKinds.imports(sections[tag])})
+        bare = [None if n in names else e for n, e in zip(xymod.EXPORT_NAMES, EXPORTS)]
+        with self.assertRaises(xymod.Refused) as caught:
+            if b'MACH' in sections:
+                reference_loader.place_machine(data, AT, END, bare, id, xymod.SYNTHETIC_NUMBERS)
+            elif any(n in names for n in EnabledKinds.imports(sections[b'AUDP'])):
+                reference_loader.place(data, AT, END, bare, id)
+            else:
+                reference_loader.place_gui(data, AT, END, bare, id)
+        self.assertEqual(caught.exception.reason, 32)
+
+    def test_every_loader_base_links_the_identity_and_no_other_build_gains_it(self):
+        services = lambda machines: native.active_services(native.config(), native.service_users(machines))
+        self.assertIn('device_identity', services(native.Collection(inputs={native.LOADABLE_BASE: True})))
+        self.assertNotIn('device_identity', services([fixture('probesynth')]))
+        self.assertIn('device_identity', services([fixture('probeident')]))
+
+    def test_a_loaded_synths_voices_are_never_in_the_stock_heap(self):
+        from tooling import voice_heap
+        heap = fixture('voiceheap')
+        self.assertTrue(voice_heap.on_heap(heap))
+        self.assertFalse(voice_heap.on_heap(dataclasses.replace(heap, loadable=1)))
+        self.assertIsNone(native.package_refusal(heap))
+
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_files_read_the_identity_from_the_base(self):
+        from v2_fixtures import port
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            # A deviceSeed synth whose voices read the seed; probeident reads the raw identity on both roles.
+            seeded = port(root, 'probefloat')
+            definition = json.loads((seeded.root / 'definition.json').read_text(encoding='utf-8'))
+            definition['resources']['deviceSeed'] = 1
+            (seeded.root / 'definition.json').write_text(json.dumps(definition), encoding='utf-8')
+            engine = seeded.root / 'engine.cpp'
+            text = engine.read_text(encoding='utf-8')
+            self.assertEqual(text.count('voice.phase = 0;'), 2)
+            engine.write_text('#include <opxy/system/DeviceSeed.hpp>\n' + text.replace(
+                'voice.phase = 0;', 'voice.phase = 0; opxy::deviceSeed(voice.phase);', 1), encoding='utf-8')
+            machines = [fixture('probeident'), machine_at(seeded.root)]
+            self.assertEqual([native.package_refusal(m) for m in machines], [None, None])
+            native.package_machines(root / 'out', *resolve_toolchain(compiler=blackfin_compiler().parents[1]), machines)
+            files = {m.id: (root / f'out/{m.id}.xymod').read_bytes() for m in machines}
+        for id, tags in (('probeident', (b'AUDP', b'GUIP')), (seeded.id, (b'AUDP',))):
+            with self.subTest(id=id):
+                for tag in tags:
+                    self.assertIn(self.IDENTITY, EnabledKinds.imports(container.section_bytes(files[id])[tag]), tag)
+                self.assert_served(files[id], id, 'device_identity')
+
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_large_voice_pools_and_hidden_pages_package(self):
+        from tooling import voice_heap
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            # A whole file (a track stage) with a pool above the static limit, and a synth in parts hiding a page.
+            for name in ('probestage', 'probesynth'):
+                shutil.copytree(FOLDER / name, root / name)
+            path = root / 'probestage/definition.json'
+            definition = json.loads(path.read_text(encoding='utf-8'))
+            definition['resources']['voiceBytes'] = 16384
+            path.write_text(json.dumps(definition), encoding='utf-8')
+            path = root / 'probestage/core.h'
+            path.write_text(path.read_text(encoding='utf-8').replace(
+                'struct Voice { opxy::u32 phase; };', 'struct Voice { opxy::u32 phase; opxy::u32 room[4095]; };'),
+                encoding='utf-8')
+            path = root / 'probesynth/definition.json'
+            path.write_text(json.dumps(dict(json.loads(path.read_text(encoding='utf-8')), hidePages=['envelope'])),
+                            encoding='utf-8')
+            path = root / 'probesynth/machine.json'
+            declaration = json.loads(path.read_text(encoding='utf-8'))
+            declaration.pop('identity')
+            path.write_text(json.dumps(dict(declaration, sdk='1.9')), encoding='utf-8')
+            machines = [fixture('voiceheap'), machine_at(root / 'probestage'), machine_at(root / 'probesynth')]
+            self.assertTrue(voice_heap.on_heap(machines[1]))
+            native.package_machines(root / 'out', *resolve_toolchain(compiler=blackfin_compiler().parents[1]), machines)
+            files = {m.id: (root / f'out/{m.id}.xymod').read_bytes() for m in machines}
+        reserve = re.compile(rb'voice_heap_reserve')
+        for m in machines[:2]:
+            with self.subTest(id=m.id):
+                pool = voice_heap.pool_bytes(m.definition['resources'])
+                self.assertGreater(pool, voice_heap.STATIC_VOICE_LIMIT)
+                self.assertGreaterEqual(budgets.counted_bytes(files[m.id]), pool)  # in the slot's budget
+                self.assertIsNone(reserve.search(files[m.id]))
+        # In parts the base's block holds them (the voice record); whole, the part's bss.
+        sections = container.section_bytes(files['voiceheap'])
+        self.assertNotIn(b'MACH', sections)
+        self.assertGreaterEqual(budgets.pool_bytes(budgets.desc_record(sections[b'DESC'], 2, budgets.VOICE)),
+                                voice_heap.pool_bytes(machines[0].definition['resources']))
+        self.assertGreaterEqual(xymod.PART.unpack_from(container.section_bytes(files['probestage'])[b'MACH'])[1],
+                                voice_heap.pool_bytes(machines[1].definition['resources']))
+        # The hidden pages' mask is in the descriptor the base's controls row reads (LoadRows.hpp addControl).
+        sections = container.section_bytes(files['probesynth'])
+        self.assertEqual(struct.unpack_from('<I', sections[b'DESC'], 12)[0], 2)
+        # Served by the controls row of the control service every loader base links: nothing to import, no needs.
+        self.assertIn('control', self.offered())
+        self.assertFalse([n for n in container.unpack(files['probesynth'])['manifest']['needs'] if n.startswith('service.')])
+
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_a_kit_file_hides_its_pages_as_built_in(self):
+        # A kit is one part: its record's controls row, which the loader copies into the shared table (LoadRows.hpp
+        # addMachineRows), carries the mask the control service's page check reads (SynthPages.cpp).
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            shutil.copytree(FOLDER / 'probekit25', root / 'probekit25')
+            path = root / 'probekit25/definition.json'
+            path.write_text(json.dumps(dict(json.loads(path.read_text(encoding='utf-8')), hidePages=['envelope', 'filter'])),
+                            encoding='utf-8')
+            kit = machine_at(root / 'probekit25')
+            self.assertIsNone(native.package_refusal(kit))
+            native.package_machines(root / 'out', *resolve_toolchain(compiler=blackfin_compiler().parents[1]), [kit])
+            data = (root / 'out/probekit25.xymod').read_bytes()
+        # Served by the controls row of the control service every loader base links: nothing to import, no needs.
+        self.assertIn('control', self.offered())
+        self.assertFalse([n for n in container.unpack(data)['manifest']['needs'] if n.startswith('service.')])
+        placed = reference_loader.place_machine(data, AT, END, EXPORTS, 'probekit25', xymod.SYNTHETIC_NUMBERS)
+        word = lambda address: struct.unpack_from('<I', placed['image'], address - placed['at'])[0]
+        controls = word(placed['entries'][0] + 40)  # MachineRecord::controls
+        self.assertEqual(word(controls), xymod.SYNTHETIC_NUMBERS[0])  # SynthControls::id: the number it is given
+        self.assertEqual(placed['image'][controls - placed['at'] + 34], 6)  # SynthControls::hidden_pages
 
 
 class StartMarks(unittest.TestCase):
@@ -1086,6 +1424,9 @@ void* player_kept_install(u32 track, u32 type) {
     return std::memset(kept[track], 0, sizeof kept[track]);
 }
 }}
+// The project service's answers: these States are in no track's slot, and it spilled nothing.
+u32 sdk_player_state_track(const void*) { return 2; }
+const opxy::u8* sdk_player_project_spilled(u32, u32, u32, u32*) { return nullptr; }
 #include "section.cpp"
 u32 own_save(const void* state, opxy::u8* out, u32) { *out = *static_cast<const opxy::u8*>(state); return 1; }
 bool own_load(void* state, const opxy::u8* in, u32 size) { *static_cast<opxy::u8*>(state) = in[0]; return size == 3; }
@@ -1155,6 +1496,16 @@ int main() {
     kept_type[1] = 0;
     function<void (*)(void*)>(rows[1].table[7])(&objects[1]);  // its reset keeps them for the track
     std::printf("%u %u\n", kept_type[1], kept[1][4]);
+    // With a big room's banks it keeps up to its room: what a State holds there, the rest in a bank (a State outside a
+    // track's slot: the copy's bank, after the two tracks').
+    static opxy::u8 block[3 * 1024], big[3001], back[3001];
+    for (u32 i = 0; i < sizeof big; ++i) big[i] = static_cast<opxy::u8>(i * 7);
+    rows[1].block = rows[1].banks = block, rows[1].room.bytes = 3000, rows[1].tail = 3000 - 2044;
+    const int fits = saved->load(objects[1].state, big, 3000);
+    const u32 again = saved->save(objects[1].state, back, sizeof back);
+    const int same = std::memcmp(back, big, 3000), banked = std::memcmp(block + 2 * 956, big + 2044, 956);
+    const int over = saved->load(objects[1].state, big, 3001);
+    std::printf("%d %u %d %d %d %u\n", fits, again, same, banked, over, saved->save(objects[1].state, back, 2999));
 }
 '''
 
@@ -1264,7 +1615,8 @@ class RuntimeMachines(unittest.TestCase):
         self.assertEqual(lines[8], '7 0 0 0 0')
         # Only for the player that is there: its track's object is removed and built again, and a kept copy loaded.
         self.assertEqual(lines[9:13], ['stock 0', 'install 0 7', 'stock 0', 'install 1 7'])
-        self.assertEqual(lines[13:], ['5 5 0 5 0 3', '9 5'])
+        self.assertEqual(lines[13:15], ['5 5 0 5 0 3', '9 5'])
+        self.assertEqual(lines[15:], ['1 3000 0 0 0 0'])
         table = lines[6].split()
         for i, name in ((0, '00'), (1, '04'), (6, 'Release'), (8, '20'), (9, '24'),
                         (10, 'AllOff'), (12, '30'), (13, 'Step'), (14, '38'), (15, '3c')):
