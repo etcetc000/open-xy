@@ -7,6 +7,7 @@
   [last control touched](docs/display.md#the-last-control-touched) load too, as do machines of any kind that read the
   [device identity](docs/api.md#device-identity) or a device seed, synths and drum kits that hide pages, and synths whose
   voice pool is too large for module memory: the loader holds those voices and gives them back when the synth leaves.
+  The loader's interface is now 1.1, which adds the device identity's reader; files packed for 1.0 keep loading.
 - Accept a `.xymod` with its own samples in the builder, which refused it.
 - Load a `.xymod` built for an older minor version of the loader's interface. A file states the version it was built
   for: the major must be the base's and the minor not above it. A file that asks for more says `needs a newer Open-XY`,

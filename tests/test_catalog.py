@@ -761,7 +761,7 @@ class CatalogPackaging(unittest.TestCase):
             captured['ids'] = [m.id for m in machines]
             captured['entries'] = catalog_entries
             captured['overwrite'] = overwrite
-            return dict(schema='open-xy.catalog-packages', schema_version=1, format=4, interface='1.0',
+            return dict(schema='open-xy.catalog-packages', schema_version=1, format=4, interface='1.1',
                         packages=[{'id': m.id} for m in machines])
 
         with tempfile.TemporaryDirectory() as temp:
@@ -781,7 +781,7 @@ class CatalogPackaging(unittest.TestCase):
                 self.assertEqual(captured['ids'], [*(f'synth{i}' for i in range(40)), 'ext_one'])
                 self.assertEqual(set(captured['entries']), set(captured['ids']))
                 self.assertTrue(captured['overwrite'])
-                self.assertIn('PASS: packaged 41 modules (format 4, interface 1.0)', out.getvalue())
+                self.assertIn('PASS: packaged 41 modules (format 4, interface 1.1)', out.getvalue())
 
                 # Filtering with --id selects only the named published machines; any other name fails.
                 out = io.StringIO()
