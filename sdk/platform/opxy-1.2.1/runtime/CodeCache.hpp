@@ -40,13 +40,14 @@ struct InterruptsMasked {
 // hold (seen on a device: a store through a null pointer in a blob loaded over another). As the
 // vendor's run-time library clears it after changing code (adi_code_cache_invalidate): interrupts
 // off, the predictor enabled while BP_CFG's clear bit is set, then disabled for the clear's 150
-// cycles, and SYSCFG restored. Costs about 200 cycles per load; a no-op for the predictions of a
+// cycles, and SYSCFG restored. Costs about 350 cycles per load; a no-op for the predictions of a
 // predictor stock left disabled.
 //
 // Where the sequence sits matters. On a device, one whose CSYNC after switching the predictor off was
 // the last instruction of its 32-byte cache line stopped the processor for good, at every start; the
 // same bytes elsewhere in a line ran, and so did that image without the sequence. So the code from
-// that switch to the restored SYSCFG is in one line, already fetched, wherever the linker puts it.
+// that switch to the restored SYSCFG is in one line, wherever the linker puts it. Why the processor
+// stops isn't known; the image that froze at every start runs with this placement.
 // Each unit that uses it has its own copy (the image's link refuses a shared one), out of line.
 /// @brief Forget every branch prediction.
 __attribute__((noinline)) static inline void clearBranchPredictor()
