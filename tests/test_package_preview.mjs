@@ -142,3 +142,22 @@ test('the site publishes each listed preview file and leaves out one missing or 
     assert.match(warnings[0], /gem\.preview\.json is unlike the kit's listing/);
   } finally { rmSync(folder, {recursive:true, force:true}); }
 });
+
+test("a player that draws nothing of its own shows its artwork on its card; one that draws runs its module", async () => {
+  const {createSnapshotService} = await import('../builder/machine-snapshots.mjs');
+  // Chords-like: a player with a panel and no preview module.
+  const chords = await listed('chords', {preview:undefined, positions:[0, 1, 2, 3]});
+  const machine = packageMachine({...chords.pkg, kind:'player'});
+  assert.equal(await loadPackagePreview(machine, served({'packages/chords.preview.json':chords.preview}).fetchBytes), true);
+  assert.deepEqual([machine.artwork, machine.preview], ['<g id="art"/>', undefined]);
+  const rendered = [];
+  const snapshots = createSnapshotService({compile:async () => { rendered.push('compiled'); return {}; }});
+  assert.equal(await snapshots.screen(machine, machine.artwork, '<svg id="screen"></svg>'), '<svg id="screen"><g id="art"/></svg>');
+  assert.deepEqual(rendered, []);
+  // A drawing player's file carries its module (preview.player), which its card runs.
+  const drawn = await listed('arp', {preview:{...PREVIEW, player:true}});
+  const player = packageMachine({...drawn.pkg, kind:'player'});
+  await loadPackagePreview(player, served({'packages/arp.preview.json':drawn.preview}).fetchBytes);
+  assert.equal(player.preview.player, true);
+  await assert.rejects(snapshots.screen(player, player.artwork, '<svg></svg>'), /Preview module hash mismatch/);
+});

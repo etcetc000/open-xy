@@ -58,5 +58,9 @@ export function createSnapshotService({compile = bytes => WebAssembly.compile(by
     }
     return cached.artwork.get(artwork);
   }
-  return {render};
+  // A card's screen: the default page its preview module draws, or, for a machine without one (a player or effect
+  // that draws nothing of its own), its artwork as it is in the screen `template`, as the landing page shows it.
+  const screen = (machine, artwork, template) => machine.preview ? render(machine, artwork)
+    : Promise.resolve(template.replace('</svg>', artwork + '</svg>'));
+  return {render, screen};
 }

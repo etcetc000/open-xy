@@ -974,8 +974,10 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   }
   function lazyScreen(element, m) {
     element.append(visuals.icon(core.browseKind(m), m.icon));
-    if (!m.preview && !core.pendingPreview(m)) return;
-    if (m.preview) {
+    // A machine with its own screen: drawn by its preview module, or its artwork as it is without one (a player or
+    // effect that draws nothing of its own), as the landing page shows it (cards.mjs createScreens).
+    if (!m.artwork && !core.pendingPreview(m)) return;
+    if (m.artwork) {
       const artwork = core.selectArtwork(m, graphicsConfiguration.modeFor(m)), kept = screens.get(m);
       if (kept?.artwork === artwork) return showScreen(element, m, kept.url);
     }
@@ -989,9 +991,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     // A machine in its own file fetches its preview first, beside the screens being drawn.
     const ready = core.pendingPreview(m) ? loadPreview(m) : Promise.resolve(true);
     screenQueue = screenQueue.then(async () => {
-      if (!await ready || !m.preview || !element.isConnected || !catalogMachines().includes(m)) return;
+      if (!await ready || !m.artwork || !element.isConnected || !catalogMachines().includes(m)) return;
       const artwork = core.selectArtwork(m, graphicsConfiguration.modeFor(m));
-      const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(await snapshots.render(m, artwork));
+      const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(await snapshots.screen(m, artwork, kit.screenTemplate));
       screens.set(m, {artwork, url});
       if (element.isConnected) showScreen(element, m, url);
       // A turn of the event loop between screens, so scrolling and clicks are never held up.
