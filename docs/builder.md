@@ -74,9 +74,15 @@ is ticked to begin with when the older one may be someone's own build:
   every machine and extension named there, the build is replaced. A build with changed code under the same IDs can't be
   told apart.
 - Without them, or with a machine this site doesn't have, it stays unless the box is unticked.
+- An Open-XY installed by its own guide before XY Forever is entry "Open-XY 0.0.8" in XY Forever's library, or
+  "Previous OS" when XY Forever couldn't read its version; that one counts too when `build.json` names its image. One
+  added through XY Forever's Firmware page has neither file: its numbers are only in the firmware, and the page says
+  so.
 
-Its numbers are used after those in `state.json` and before this browser's. Its machines and extensions are chosen when
-the OP–XY has none on and nothing was chosen in this browser.
+Its numbers are used after those in `state.json` and before this browser's, machine by machine: one that no build here
+could keep is left out and named. Where `state.json` holds another number for one of its machines, that one wins and the
+page says so. A `layout.json` that belongs to no firmware there is used last, after this browser's, and said. Its
+machines and extensions are chosen when the OP–XY has none on and nothing was chosen in this browser.
 
 Install marks it for deletion, as XY Forever's Firmware page does. The next start takes its files out of `content/`, then
 deletes it, and goes on after a power cut. Before that, Install writes all its numbers to `state.json`, saves the project
