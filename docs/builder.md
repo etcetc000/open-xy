@@ -95,9 +95,10 @@ may open it as another machine. A `layout.json` that belongs to no firmware ther
 said. Install writes all these numbers to `state.json`, chosen or not, and then neither is said again. Its
 machines and extensions are chosen when the OP–XY has none on and nothing was chosen in this browser.
 
-Install marks it for deletion, as XY Forever's Firmware page does. The next start of the startup firmware takes its files out of `content/`, then
+Install marks it for deletion, as XY Forever's Firmware page does. The next start takes its files out of `content/`, then
 deletes it, and goes on after a power cut. With another firmware set to start, the page's **Start Open-XY** boots Open-XY
-once and leaves it there; it goes when the OP–XY is next switched on, and the page says so. Before that, Install saves the
+once, which can leave the old one there (where that is what started last): the page then says it goes when the OP–XY is
+next switched on. Before that, Install saves the
 project open in it as "From Open-XY 0.0.8" (XY Forever would delete it too; the page says so before and after), and at the
 end deletes `layout.json`, once every number in it is held, and `build.json`. Whatever a pulled cable leaves undone, the next Install does. One whose open project can't be copied (too
 large for the room left, say) isn't marked: the page says why and keeps it from then on, until its box is unticked.
