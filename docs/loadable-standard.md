@@ -268,4 +268,5 @@ stock, and the SDK's adapters keep to this.
 **A base promises**, for the major version it states, that every export and every layout above is there with the same
 meaning. If its OS has moved something, it binds the new address. If a layout or a routine there differs, it puts a routine
 or a copy with the old form behind the export. If it can do neither for an export, it leaves that one unbound and refuses
-only the files that import it (`missing import`), or it states another major version.
+only the files that import it (reason 32, `missing-export:<name>` in the status file), or it states another major version.
+A base without a service's code, a build for named machines only, binds that service's exports the same way.

@@ -27,7 +27,7 @@ synth is written below `content/`. The default device root is `/yaffs2`.
 A base with the loader has [full memory](abi-1.2.1.md#full-memory) unless `--memory standard` is given (in the
 builder, unless **Use shared RAM** is turned off). `--memory expanded` is refused: it makes stock's heaps smaller, and
 loaded synths live there. One `<id>.xymod` serves both layouts: a part reaches stock only through the base's export
-table, so it holds no stock address, and packaging refuses one that does (`part_link.check_imports`). Changing a base from
+table, so it holds no stock address, and packaging refuses one that does (`part_link.check_addresses`). Changing a base from
 one layout to the other keeps the packages, `settings.json` and `state.json`, so every synth keeps its engine and page
 numbers and projects find it; only how many synths fit differs ([heap budgets](#heap-budgets)).
 
@@ -146,7 +146,15 @@ audio role failed, the reason in the audio role's answer: 1 `not installed`;
 Open-XY`; 8 `not for the OP-XY`; 9 `for another OS`; 10 `kind not supported`; 11 `wrong file
 name`; 17 `does not fit in memory`; 18 `engine number taken`; 19 `too many machines`;
 22 `turned off`; 23 `processors disagree`; 28 `over the memory budget`; 29 `blocked by <id>` and 30 `OS code differs`
-(extensions only); 31 `restart to use it`, for a file replaced since the start (`tooling/loadable/xymod.py` `MESSAGES`).
+(extensions only); 31 `restart to use it`, for a file replaced since the start; 32 `not in this Open-XY`, for a file that
+imports a service this base doesn't link, named in the logs and the status file (`tooling/loadable/xymod.py` `MESSAGES`).
+
+**A machine that hangs** before its start has counted as finished, 3 seconds after its machines are in use on each
+processor, counts against it: after two such starts in a row the next start loads no machines (25). One that hangs
+only later, when a track plays it, isn't held back at the next start. To start without it, turn it off: leave it out of
+the selection and use **Build & copy to XY** in the [builder](builder.md#expert-mode), or set its `enabled` to `false` in
+`open-xy/settings.json`. To start once with every machine off, copy
+[`next-start.json`](loadable-standard.md#device-files) to `open-xy/`.
 
 **A machine turned off** (an `off` line) is the same: it takes a slot, is registered silent
 with its line's numbers and its companion row, and its file is never read. So a project
@@ -353,7 +361,7 @@ after the last chunk (`contract::chunk`).
 |---|---|---|
 | results (1), GUI to audio | reason, number, page and file CRC, 7 bytes a slot, up to 34 slots a chunk; the crash record as the tail | once a start |
 | set (3), GUI to audio | 1 for a slot that is wanted, else 0; the set's number as the tail | whenever it changes |
-| answer (2), audio to GUI | 0 active, 1-31 the refusal's reason, 32 resting, 33 leaving; the number of the set it is for | after working on a set |
+| answer (2), audio to GUI | 0 active, 1-63 the refusal's reason, 64 resting, 65 leaving; the number of the set it is for | after working on a set |
 
 1. The audio role takes messages in the board receiver's default case (`8d5b18c4`, `sdk_loader_board`;
    every other type still reaches stock's handler). Its background tick (`sdk_loader_tick`, on the shared audio
@@ -550,7 +558,9 @@ tables it points to, as long as this base's, with the fields zero that the file'
 - **Services.** Every loader base links the services a published machine of any kind can need, whichever machines it
   names and whether or not the kind is enabled (`LOADER_BASE_USERS`; the builder has the same list). Those of kits,
   sample engines, players, audio on screen and track stages take 48,980 bytes of code and data and 154,136 of zeroed
-  memory on each processor, with either memory layout.
+  memory on each processor, with either memory layout. An export whose service a base leaves out (a `--loadable` build
+  links only its machines' services) is bound to `kit_missing`, and a file that imports it is refused (32), but for one
+  whose 0 means none to a mod, which a link binds to `kit_absent` (`loader_source.answers_none`).
 - **What stays in the part.** The shared tables' rows, the page's object and vtable, and an effect's or voice's own vtable
   point into it, so it stays placed while anything can reach them ([leaving](#leaving)). A record's diagnostic runs are not read.
 
@@ -765,7 +775,9 @@ version, 6 interface major differs, 7 interface minor above this base's, 8 other
 16 bad import, 17 no room (the heap refused a block), 18 number refused (by the registrar), 19 no free slot,
 20 unknown required section, 21 missing capability, 22 turned off, 23 processors
 disagree, 24 skipped after a crash, 25 modules off this start, 26 no held number,
-27 missing import, and 28 over the heap budget.
+27 missing import, 28 over the heap budget, 29 conflict, 30 stock code differs, 31 file changed, and 32 an import
+whose service this base doesn't link (`placePart`: the export is bound to `kit_absent`; the log's `needs=` and the
+status file's `missing-export:<name>` name it).
 
 ## Logs
 

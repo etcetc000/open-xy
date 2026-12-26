@@ -144,8 +144,9 @@ void statusRow(contract::Out& w, const char* id, u32 reason, bool active, bool a
                const char* need)
 {
     w << "  \"" << id << "\": {\"state\": \"" << stateOf(reason, active, accelerated)
-      << "\", \"reason\": " << reason << ", \"why\": \"" << (reason ? kWhy[reason & 31] : "");
-    if ((reason == 21 || reason == 27 || reason == contract::kConflict) && need[0]) {
+      << "\", \"reason\": " << reason << ", \"why\": \"" << (reason ? kWhy[reason & 63] : "");
+    if ((reason == 21 || reason == 27 || reason == kMissingExport || reason == contract::kConflict) &&
+        need[0]) {
         w << ":";
         for (u32 i = 0; i < 31 && need[i]; ++i) {
             const char c[2] = {need[i] == '"' || need[i] == '\\' ? '?' : need[i], 0};

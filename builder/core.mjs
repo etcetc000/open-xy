@@ -1679,7 +1679,9 @@ export function loaderRecordsObject(kit, builtInMachines, numbers, services, sel
   const space = rows * loader.rowBytes + loader.companionBytes;
   const builtInGuiBytes = builtInMachines.reduce((n, m) => n + (m.guiPageBytes ?? 0), 0) +
     selectedExtensions.reduce((n, e) => n + (e.guiPageBytes ?? 0), 0);
-  const exportSymbols = loader.exports.map(e => e.service && !services.has(e.service) ? 'kit_absent' : e.symbol);
+  // An export whose service the base leaves out: kit_absent when its 0 means none, else kit_missing, which the loader
+  // refuses a file for importing (tooling/loadable/loader_source.py absent_symbol).
+  const exportSymbols = loader.exports.map(e => e.service && !services.has(e.service) ? (e.absent ?? 'kit_absent') : e.symbol);
   const uniqueExports = [];
   for (const sym of exportSymbols) if (!uniqueExports.includes(sym)) uniqueExports.push(sym);
   const {capabilities} = loader;
@@ -3758,15 +3760,18 @@ export async function readXymod(bytes, {expectedId = null, expectedBytes = null,
   if (expectedId !== null) check(manifest.id === expectedId, `Module ID mismatch (${manifest.id} != ${expectedId})`);
   check(LOADABLE_KINDS.includes(manifest.kind), `${manifest.id}: unsupported module kind ${manifest.kind}`);
   check(manifest.device === 'op-xy', `${manifest.id}: module is not for op-xy`);
-  // Only a file that depends on one OS states `os`.
-  check(manifest.os === undefined || (Array.isArray(manifest.os) && manifest.os.includes('1.2.1')), `${manifest.id}: module is not for OS 1.2.1`);
+  // The version as its text has it, as the device reads it (LoadManifest.hpp): an escaped digit is no version there.
+  const manifestText = new TextDecoder().decode(bytes.subarray(manifestAt, manifestAt + manifestBytes));
   check(isPlainObject(manifest.imports) && Object.keys(manifest.imports).length === 1 &&
-    typeof manifest.imports['open-xy'] === 'string' && /^\d{1,3}\.\d{1,3}$/.test(manifest.imports['open-xy']),
+    typeof manifest.imports['open-xy'] === 'string' && /^\d{1,3}\.\d{1,3}$/.test(manifest.imports['open-xy']) &&
+    /"open-xy"\s*:\s*"\d{1,3}\.\d{1,3}"/.test(manifestText),
     `${manifest.id}: invalid module imports`);
   if (baseInterface !== null) {
     const refusal = interfaceRefusal(baseInterface, manifest.imports['open-xy']);
     check(!refusal, `${manifest.id}: ${refusal}`);
   }
+  // Only a file that depends on one OS states `os`; read after the interface, as the device does.
+  check(manifest.os === undefined || (Array.isArray(manifest.os) && manifest.os.includes('1.2.1')), `${manifest.id}: module is not for OS 1.2.1`);
   const needs = manifest.needs === undefined ? [] : manifest.needs;
   check(Array.isArray(needs) && needs.length <= 32 && needs.every(n => typeof n === 'string' && n.length > 0),
     `${manifest.id}: invalid module needs`);

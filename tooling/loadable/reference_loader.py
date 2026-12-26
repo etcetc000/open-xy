@@ -57,18 +57,20 @@ def manifest_reason(text, line_id, code=0):
         return 10, ''
     if m.get('device') != DEVICE:
         return 8, ''
-    if 'os' in m and (not isinstance(m['os'], list) or OS not in m['os']):
-        return 9, ''
     imports = m.get('imports')
     if not isinstance(imports, dict) or not all(isinstance(v, str) for v in imports.values()):
         return 12, ''
     for name in imports:
         if name != IMPORT:
             return 27, name
-    if not re.fullmatch(r'[0-9]{1,3}\.[0-9]{1,3}', imports.get(IMPORT, '')):
+    # The version as the text has it, as the device reads it: an escaped digit is no version there.
+    if not re.fullmatch(r'[0-9]{1,3}\.[0-9]{1,3}', imports.get(IMPORT, '')) or \
+            not re.search(rf'"{IMPORT}"\s*:\s*"[0-9]{{1,3}}\.[0-9]{{1,3}}"', text.decode('utf-8', 'replace')):
         return 27, IMPORT
     if reason := interface_reason(imports[IMPORT]):
         return reason, ''
+    if 'os' in m and (not isinstance(m['os'], list) or OS not in m['os']):
+        return 9, ''
     needs = m.get('needs', [])
     if not isinstance(needs, list) or len(needs) > MAX_NEEDS or not all(isinstance(n, str) for n in needs):
         return 12, ''
@@ -251,13 +253,15 @@ def part_head(part, entries_needed):
 def place_part(part, at, limit, exports, blocks, entries_needed, numbers=()):
     """A part (AUDP or GUIP) at the first address from `at` aligned as it asks, its request
     blocks [(purpose, bytes, alignment)] after it, all below `limit`; fix-ups applied.
-    Returns at, image, bss, blocks [(address, bytes, purpose)], entries (addresses), end.
-    Raises Refused (13-17)."""
+    Returns at, image, bss, blocks [(address, bytes, purpose)], entries (addresses), end. An export that is None is one
+    the base does not have (bound to kit_absent). Raises Refused (13-17, or 32 for an import of such an export)."""
     ((image_bytes, bss, align, _table, _count, import_count, fixup_count, fixup_bytes), entries, images_at, imports_at,
      fixups_at) = part_head(part, entries_needed)
     imports = struct.unpack_from(f'<{import_count}I', part, imports_at)
     if any(i >= len(exports) for i in imports):
         raise Refused(16)
+    if any(exports[i] is None for i in imports):
+        raise Refused(32)
     align = max([align] + [a for _p, _n, a in blocks])
     start = -(-at // align) * align
     cursor, placed = start + image_bytes + bss, []
