@@ -63,7 +63,7 @@ export function reveal(container) {
   void container.offsetWidth;
   container.classList.add('step-enter');
 }
-export function device({com = false, track = null, screen = null, cable = false, devMenu = true} = {}) {
+export function device({com = false, track = null, screen = null, cable = false, devMenu = true, play = false, module = null} = {}) {
   const key = (x, y, text = '', active = false, fill = '') => `<g class="device-key${active ? ' is-lit' : ''}">${active ? `<rect class="key-halo instruction-pulse" x="${x - 3}" y="${y - 3}" width="48" height="48" rx="8"/>` : ''}<rect class="key-face" x="${x}" y="${y}" width="42" height="42" rx="5"${fill ? ` style="fill:${fill}"` : ''}/><circle cx="${x + 21}" cy="${y + 21}" r="13"/><text x="${x + 21}" y="${y + 25}">${text}</text></g>`;
   let drawing = '<rect class="device-body" x="40" y="100" width="820" height="294" rx="16"/>';
   // Speaker grille, volume, project/tempo keys and the 480:222 screen.
@@ -81,13 +81,13 @@ export function device({com = false, track = null, screen = null, cable = false,
   }
   drawing += key(757, 113, '≋') + key(757, 157, 'com', com);
   // Four modes, four modules, eight tracks, then PLAYERS.
-  for (let i = 0; i < 17; i++) drawing += key(53 + i * 44, 201, i < 4 ? ['∿','↔','▤','☷'][i] : i < 8 ? String(i - 3) : i < 16 ? String(i - 7) : '···', track !== null && i === track + 7);
+  for (let i = 0; i < 17; i++) drawing += key(53 + i * 44, 201, i < 4 ? ['∿','↔','▤','☷'][i] : i < 8 ? String(i - 3) : i < 16 ? String(i - 7) : '···', track !== null && i === track + 7 || module !== null && i === module + 3);
   // Sixteen sequencer keys fade from dark to light on the actual instrument.
   for (let i = 0; i < 17; i++) drawing += key(53 + i * 44, 245, i === 16 ? 'bar' : '', false, i === 16 ? '' : `rgb(${40 + i * 7},${40 + i * 7},${40 + i * 7})`);
   const blackKeys = new Set([1,2,3,5,6,8,9,10,12,13]);
   let number = 0;
   for (let i = 0; i < 17; i++) {
-    if (i < 3) drawing += key(53 + i * 44, 289, ['●','▶','■'][i]);
+    if (i < 3) drawing += key(53 + i * 44, 289, ['●','▶','■'][i], play && i === 1);
     else if (blackKeys.has(i - 3)) drawing += key(53 + i * 44, 289, String(++number % 10));
     drawing += key(53 + i * 44, 333, i < 3 ? ['−','+','shift'][i] : '');
   }
@@ -97,8 +97,13 @@ export function device({com = false, track = null, screen = null, cable = false,
     const x = 74 + (track + 7) * 44;
     drawing += `<path class="callout" d="M${x} 201V63H${x - 85}"/><circle class="callout-dot" cx="${x}" cy="201" r="3"/><text class="callout-label" x="${x - 95}" y="68" text-anchor="end">Track ${track}</text>`;
   }
+  if (play) drawing += '<path class="callout" d="M118 331V414H150"/><circle class="callout-dot" cx="118" cy="331" r="3"/><text class="callout-label" x="158" y="420">Hold ▶ while switching on</text>';
+  if (module !== null) {
+    const x = 74 + (module + 3) * 44;
+    drawing += `<path class="callout" d="M${x} 201V63H${x + 85}"/><circle class="callout-dot" cx="${x}" cy="201" r="3"/><text class="callout-label" x="${x + 95}" y="68">Press m${module}</text>`;
+  }
   if (cable) drawing += '<path class="usb-cable" d="M866 302h25v-74h-20"/><rect class="usb-plug" x="856" y="296" width="10" height="12" rx="3"/><text class="callout-note" x="890" y="210" text-anchor="end">USB</text>';
-  return svg(drawing, '0 0 910 430', 'Device controls: speaker and volume at left, screen, four encoders, sequencer and two-octave keyboard' + (com ? '. Hold COM at the top right while switching on.' : track !== null ? `. Track ${track} is highlighted below the encoders.` : cable ? '. Connect USB to the computer.' : '.'));
+  return svg(drawing, '0 0 910 430', 'Device controls: speaker and volume at left, screen, four encoders, sequencer and two-octave keyboard' + (com ? '. Hold COM at the top right while switching on.' : track !== null ? `. Track ${track} is highlighted below the encoders.` : play ? '. Hold PLAY at the lower left while switching on.' : module !== null ? `. M${module} is highlighted below the screen.` : cable ? '. Connect USB to the computer.' : '.'));
 }
 function element(tag, text, className) {
   const el = document.createElement(tag);

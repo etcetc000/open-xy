@@ -1,0 +1,188 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import * as Client from '../builder/xy-forever.mjs';
+import {assignNumbers, numbersFit} from '../builder/core.mjs';
+import {buildNumbers, createConnect, deviceChoices, errorState} from '../builder/connect.mjs';
+import {supportsSerial} from '../builder/browser.mjs';
+
+const {XyfError} = Client;
+const failure = code => new XyfError(code, code);
+const named = name => new DOMException(name, name);
+const NUMBERS = {karplus: {engine: 40, page: 60}};
+const json = value => new TextEncoder().encode(JSON.stringify(value));
+const mod = (id, more = {}) => ({id, name: id, kind: 'synth', version: '1.0', problem: null, ...more});
+const settings = (state, ...on) => ({state, on: new Set(on)});
+const pkg = (id, kind = 'synth') => ({id, kind, name: id});
+const {identities: IDENTITIES} = JSON.parse(readFileSync(new URL('../profiles/opxy-1.2.1.json', import.meta.url), 'utf8'));
+const KIT = {profile: {id: 'opxy-1.2.1', stock_bytes: 100, identities: IDENTITIES}, machines: [], fixed: {}, packages: {packages: [pkg('karplus'), pkg('moth'), pkg('cape', 'extension')]}};
+
+class Element extends EventTarget {
+  children = []; dataset = {}; style = {}; hidden = false; textContent = '';
+  replaceChildren(...children) { this.children = children; }
+  contains(other) { return this.children.includes(other); }
+  setAttribute(name, value) { this[name] = value; }
+  removeAttribute(name) { delete this[name]; }
+  focus() { document.activeElement = this; }
+}
+
+// The screen with a client and an OP–XY that only answer what the test says.
+function screen(t, {library = [], mods = {files: [], settings: settings('ok')}, files = {}, os = new Uint8Array(100),
+  open = () => {}, granted = false, selection = [], info = {}, load} = {}) {
+  const html = readFileSync(new URL('../builder/install.html', import.meta.url), 'utf8');
+  const elements = new Map([...html.matchAll(/\bid="(connect-[^"]+)"/g)].map(([, id]) => [id, new Element()]));
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const document = {getElementById: id => elements.get(id), createElement: () => new Element(), activeElement: null};
+  Object.defineProperty(globalThis, 'document', {value: document, configurable: true});
+  t.after(() => previous ? Object.defineProperty(globalThis, 'document', previous) : delete globalThis.document);
+  const port = {getInfo: () => Client.USB_FILTERS[0]};
+  const serial = Object.assign(new EventTarget(), {getPorts: async () => granted ? [port] : [], requestPort: async () => port});
+  const f = {serial, opened: 0, closed: 0, nexts: 0, used: [], loaded: [], calls: [], timers: [], selection, hasOs: false, open, mods, os};
+  const connection = () => {
+    const c = {connected: true, info, onAsk(listener) { f.ask = listener; },
+      async close() { c.connected = false; f.closed++; },
+      async readFile(path) { f.calls.push(path); if (!files[path]) throw failure('not_found'); return files[path]; }};
+    return f.connection = c;
+  };
+  const client = {...Client, libraryBases: async () => library, configGet: async () => ({base: 'opxy-121'}),
+    installedMods: async () => f.mods, modProblems: () => new Map(),
+    readStockOs: async (c, {onProgress}) => { onProgress(40); f.half = f.$('connect-reading').textContent; return f.os; },
+    async connectWebSerial({choose, serial}) {
+      if (choose) await serial.requestPort();
+      await f.open(); f.opened++; return connection();
+    }};
+  const builder = {kit: () => KIT, selection: () => f.selection, numbers: () => ({}), hasOs: () => f.hasOs, next: () => f.nexts++,
+    async loadOs(bytes) { f.loaded.push(bytes); return f.hasOs = bytes.length === 100; },
+    use({on, numbers}) { f.used.push({on, numbers}); if (on) f.selection = on; }};
+  f.$ = id => elements.get(id);
+  f.state = () => f.$('connect-screen').dataset.state;
+  f.settle = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); await new Promise(setImmediate); };
+  f.later = async () => { for (const run of f.timers.splice(0)) run(); await f.settle(); };
+  f.click = async label => {
+    const button = f.$('connect-actions').children.find(b => b.textContent === label);
+    assert.ok(button, 'Missing action: ' + label); await button.onclick(); await f.settle();
+  };
+  f.connect = createConnect(builder, {load: load ?? (async () => client), serial, visuals: {device: () => new Element()},
+    later: run => f.timers.push(run)});
+  return f;
+}
+
+test('Connect reads the OP–XY, fills the builder and goes on', async t => {
+  const f = screen(t, {files: {'/yaffs2/open-xy/state.json': json({schema: 'open-xy.state', schema_version: 1, numbers: NUMBERS})},
+    mods: {files: [mod('karplus'), mod('moth')], settings: settings('ok', 'karplus')}});
+  f.connect.start(); await f.settle();
+  assert.equal(f.state(), 'idle'); assert.equal(f.opened, 0);  // no port allowed yet: the browser asks for a click
+  await f.click('Connect');
+  assert.equal(f.state(), 'connected'); assert.equal(f.nexts, 1); assert.match(f.half, /OS 1\.2\.1 · 0\.0 of 0\.0 MB/);
+  assert.deepEqual(f.used, [{on: ['karplus'], numbers: NUMBERS}]); assert.equal(f.loaded.length, 1);
+  assert.equal(f.$('connect-state').textContent, 'OP–XY connected');
+  f.connect.stop();
+  assert.equal(f.closed, 1); assert.equal(f.$('connect-state').hidden, true);
+});
+
+test('an OP–XY this site was allowed before is found without a click', async t => {
+  const f = screen(t, {granted: true});
+  f.connect.start(); await f.settle();
+  assert.equal(f.state(), 'connected'); assert.equal(f.nexts, 1);
+  assert.equal(f.used[0].on, null);  // nothing of Open-XY on it: this browser's choice stays
+});
+
+test('a pulled cable: the screen says so, and coming back keeps what was changed meanwhile', async t => {
+  const f = screen(t, {granted: true, mods: {files: [mod('karplus')], settings: settings('ok', 'karplus')}});
+  f.connect.start(); await f.settle();
+  const back = async () => { f.serial.dispatchEvent(new Event('connect')); await f.later(); };
+  const pull = async () => { f.connection.connected = false; f.serial.dispatchEvent(new Event('disconnect')); await f.later(); };
+  await pull(); assert.equal(f.state(), 'lost'); assert.equal(f.$('connect-state').textContent, 'OP–XY not connected');
+  f.mods = {files: [mod('karplus'), mod('moth')], settings: settings('ok', 'moth')};
+  await back(); assert.equal(f.state(), 'connected');
+  assert.deepEqual(f.selection, ['moth']);
+  f.selection = ['moth', 'karplus'];
+  await pull(); await back();
+  assert.deepEqual(f.selection, ['moth', 'karplus']); assert.equal(f.used.at(-1).on, null);
+  assert.equal(f.loaded.length, 1); assert.equal(f.nexts, 1);  // the OS is read once, and the page moves on by itself once
+});
+
+test('unplugged partway, the read stops there', async t => {
+  const f = screen(t, {granted: true});
+  Object.defineProperty(f, 'os', {get() { throw failure('disconnected'); }});
+  f.connect.start(); await f.settle();
+  assert.equal(f.state(), 'lost'); assert.deepEqual(f.used, []); assert.equal(f.closed, 1);
+});
+
+test('in use elsewhere: it looks again until the port is free', async t => {
+  const f = screen(t, {granted: true, open: () => { throw failure('in_use'); }});
+  f.connect.start(); await f.settle(); assert.equal(f.state(), 'inUse');
+  await f.later(); assert.equal(f.state(), 'inUse');
+  f.open = () => {}; await f.later(); assert.equal(f.state(), 'connected');
+});
+
+test('what can go wrong each has its own screen', async t => {
+  for (const [state, options] of Object.entries({
+    notChosen: {open() { throw named('NotFoundError'); }}, noAnswer: {open() { throw failure('timeout'); }},
+    declined: {open() { throw failure('declined'); }}, serialOff: {open() { throw failure('serial_off'); }},
+    outdated: {info: {outdated: true}}, noOs: {os: null}, failed: {open() { throw new Error('Something else'); }},
+  })) await t.test(state, async t => {
+    const f = screen(t, options);
+    f.connect.start(); await f.settle(); await f.click('Connect');
+    assert.equal(f.state(), state); assert.equal(f.nexts, 0); assert.equal(f.loaded.length, 0);
+    if (state === 'failed') assert.equal(f.$('connect-detail').textContent, 'Something else');
+  });
+  assert.equal(errorState(Client, failure('disconnected'), true), 'lost');
+});
+
+test('with no copy of 1.2.1, the OS comes out of an Open-XY in its library', async t => {
+  const f = screen(t, {granted: true, os: null, library: [{id: 'user-open-xy', kind: 'open-xy', source: null}],
+    files: {'/yaffs2/xy-forever/firmware/user-open-xy/os.ldr': new Uint8Array(100)}});
+  f.connect.start(); await f.settle();
+  assert.equal(f.state(), 'connected'); assert.equal(f.loaded.length, 1);
+});
+
+test('damaged settings stop on the screen and keep this browser’s choice', async t => {
+  const f = screen(t, {granted: true, selection: ['moth'], mods: {files: [mod('karplus')], settings: settings('damaged')},
+    files: {'/yaffs2/open-xy/state.json': json('?')}});
+  f.connect.start(); await f.settle();
+  assert.equal(f.state(), 'connected'); assert.equal(f.nexts, 0); assert.deepEqual(f.selection, ['moth']);
+  assert.deepEqual(f.$('connect-notes').children.map(li => li.textContent.split(',')[0].split('.')[0]),
+    ['Its settings are damaged', 'Its machine numbers are damaged']);
+  await f.click('Choose machines →'); assert.equal(f.nexts, 1);
+});
+
+test('a browser without Web Serial gets no Connect', t => {
+  const f = screen(t);
+  const connect = createConnect({}, {serial: null, visuals: {device: () => new Element()}});
+  assert.equal(connect.supported, false); connect.start();
+  assert.equal(f.state(), 'unsupported'); assert.equal(f.$('connect-actions').children.length, 0);
+  const desktop = {userAgent: 'Chrome', platform: 'MacIntel', maxTouchPoints: 0, serial: {requestPort() {}}};
+  assert.equal(supportsSerial(desktop), true); assert.equal(supportsSerial({...desktop, serial: undefined}), false);
+  assert.equal(supportsSerial({...desktop, maxTouchPoints: 5}), false);
+});
+
+// What an OP–XY holds, as readDevice gives it.
+const holds = numbers => ({numbers: {numbers}});
+const FIXED = {fm2op: {engine: 34, page: 82}, macroosc: {engine: 26, page: 83}, ringmod: {effect: 1, page: 21}, timestretch: {engine: 35, page: 7}};
+
+test('the OP–XY’s numbers win; this browser’s stay where free', () => {
+  assert.deepEqual(buildNumbers(KIT, holds({karplus: {engine: 140, page: 160}}), {karplus: {engine: 141, page: 161}, moth: {engine: 140, page: 162},
+    dust: {engine: 142, page: 163}, echo: {effect: 40, page: 160}, hall: {effect: 41, page: 21}, delay: {effect: 42, page: 21}, scales: {player: 14, page: 164}}),
+  {karplus: {engine: 140, page: 160}, dust: {engine: 142, page: 163}, hall: {effect: 41, page: 21}, delay: {effect: 42, page: 21}, scales: {player: 14, page: 164}});
+});
+
+test('whatever numbers an OP–XY holds, there is something to build', () => {
+  const kit = {...KIT, fixed: FIXED, machines: [{id: 'padlock', kind: 'sample', name: 'Padlock', identity: {engine: null, page: 7}}]};
+  // As an earlier first start gave them, with a mod on a fixed machine's number, one on another's page and one on a stock page.
+  const numbers = buildNumbers(kit, holds({fm2op: {engine: 203, page: 239}, macroosc: {engine: 241, page: 181}, ringmod: {effect: 56, page: 171},
+    timestretch: {engine: 205, page: 151}, pingpong: {effect: 39, page: 254}, thief: {effect: 34, page: 100}, squat: {engine: 100, page: 82}, padlock: {engine: 70, page: 2}}));
+  assert.deepEqual(numbers, {pingpong: {effect: 39, page: 254}});
+  const all = assignNumbers(kit, ['padlock'], numbers);
+  assert.deepEqual(Object.fromEntries(Object.keys(FIXED).map(id => [id, all[id]])), FIXED); assert.equal(all.padlock.page, 7);
+  assert.equal(numbersFit(kit, {fm2op: {engine: 203, page: 239}}), false);
+});
+
+test('mods this site doesn’t have are named, not chosen', () => {
+  const mods = {files: [mod('karplus'), mod('mine', {name: 'My synth'}), mod('cape', {kind: 'extension'})], settings: settings('ok', 'karplus', 'mine', 'cape')};
+  const {on, found, notes} = deviceChoices(KIT, {openXy: {}, mods, problems: new Map(), numbers: {numbers: {}, how: 'read'}});
+  assert.deepEqual(on, ['karplus', 'cape']); assert.deepEqual(notes, []);
+  assert.deepEqual(found, ['Open-XY · 2 machines, 1 extension', 'Added by you: My synth']);
+  const newer = {files: [mod('karplus')], settings: settings('newer')};
+  assert.equal(deviceChoices(KIT, {openXy: null, mods: newer, problems: new Map(), numbers: {numbers: {}, how: 'missing'}}).on, null);
+});

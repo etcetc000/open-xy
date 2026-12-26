@@ -19,6 +19,20 @@ machines, but not build or install. **Go to OS setup** or the **OS** button
 returns to the normal builder. Until an OS is loaded, **Machines** and
 **Extensions** in the sidebar open this preview again.
 
+## Connect
+
+`#connect` replaces step 1 with one screen, **Connect** (`builder/connect.mjs`); nothing links to it yet. It finds an
+OP–XY in XY Forever's menu over Web Serial (Chrome, Edge or Opera on a computer), reads OS 1.2.1, the installed Open-XY,
+its machines and extensions with their settings, and the [machine numbers](#capacity-and-machine-numbers), then fills
+the builder with them and goes on to **Machines**. It writes nothing to the OP–XY and saves nothing in the browser.
+
+- What the OP–XY has on replaces this browser's choice of loadable machines; compiled-in ones stay. With nothing there,
+  or settings that are damaged or newer than the page, this browser's choice stays.
+- Its machine numbers win over this browser's. One that no build here could keep is left out and
+  that machine is numbered anew; the machines with fixed numbers have those whatever the OP–XY says.
+- After a pulled cable it connects again by itself and keeps what was changed on the page meanwhile.
+- **Install** is still the step for the dev menu.
+
 ## Expert mode
 
 After acknowledging the notice, choose **Expert mode** for a compact build panel.
@@ -276,8 +290,8 @@ an explicit click and USB permission, and releases the connection afterwards.
 ### XY Forever client
 
 `builder/xy-forever.mjs` (MIT, `builder/xy-forever.LICENSE`) is the client of
-[XY Forever](https://github.com/trappar/xy-forever), unchanged: `dist/xy-forever.mjs` of its npm package. The site's
-pages talk to an OP–XY in XY Forever's menu through it, over Web Serial, which `Permissions-Policy` allows for the site
+[XY Forever](https://github.com/trappar/xy-forever), unchanged: `dist/xy-forever.mjs` of its npm package. [Connect](#connect)
+talks to an OP–XY in XY Forever's menu through it, over Web Serial, which `Permissions-Policy` allows for the site
 itself only. The single-file builder leaves it out.
 
 To update it, take the file from an exact version, then put its version and SHA-256 in `tests/test_xy_forever.mjs`:

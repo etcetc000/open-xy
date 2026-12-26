@@ -112,6 +112,7 @@ test('the installer separates shared RAM from the boot limit and restores memory
     }),
     chosenByDefault: () => true,
     ownPages: () => [],
+    numbersFit: () => true, usableNumbers: (kit, numbers) => numbers,
     decode64: () => new Uint8Array(),
     moduleBytes: profile => profile.reserved_bytes - (profile.table_bytes ?? 0),
     offersExpandedMemory: profile => profile.experimental_memory !== undefined,

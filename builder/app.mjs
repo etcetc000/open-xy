@@ -32,7 +32,7 @@ export function createPreviewKeyOwners(press, lift) {
 // The entry point supplies audition's bundled worker sources; the controller
 // can also be mounted with explicit adapters by firmware-free integration tests.
 export async function createBuilder({core = Core, wizardApi = Wizard, retained = Retained, visuals = Visuals,
-  audition, supportsBrowser = supportsDeviceApis, generatedStore = null,
+  audition, supportsBrowser = supportsDeviceApis, generatedStore = null, connect = null,
   fetchPackage = url => fetch(url, {cache: 'no-store'})} = {}) {
   const $ = id => document.getElementById(id);
   document.querySelectorAll('[data-icon]').forEach(el => el.append(visuals.icon(el.dataset.icon)));
@@ -42,6 +42,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   let builderPreview = false, loadCollection, expertMode = false, building = false;
   try { expertMode = localStorage.getItem('open-xy-expert') === 'true'; } catch {}
   const browserAllowed = supportsBrowser();
+  // At #connect the site's Connect screen (connect.mjs, null in the single-file builder) takes the place of step 1, and
+  // keeps it while the machines are browsed from there. It needs other browser features than the guide.
+  let connecting = false;
+  const allowed = () => connecting ? connection.supported : browserAllowed;
+  const homeUrl = () => location.pathname + location.search + (connecting ? '#connect' : '');
   $('browser-blocked').hidden = browserAllowed;
   $('risk-acknowledgement').checked = false;
   $('risk-acknowledgement').disabled = !browserAllowed;
@@ -236,19 +241,21 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     if ($('selected-previews').open) $('selected-previews').close();
     if (builderPreview && ![2, 3, 5].includes(step)) {
       builderPreview = false;
-      history.replaceState(null, '', location.pathname + location.search);
+      history.replaceState(null, '', homeUrl());
       ready();
       if (!acknowledged) { showEntryGate(); return; }
     }
     wizard.navigate(step);
     closeDrawer(false);
     if ([2, 3].includes(step)) $(step === 2 ? 'machine-memory-host' : 'extension-memory-host').append($('memory-choice'));
-    document.querySelectorAll('[data-page]').forEach(p => p.hidden = Number(p.dataset.page) !== step);
+    const page = step === 1 && connecting ? 6 : step;
+    document.querySelectorAll('[data-page]').forEach(p => p.hidden = Number(p.dataset.page) !== page);
     document.querySelectorAll('.steps button').forEach(b => {
       if (Number(b.dataset.step) === step) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current');
     });
-    document.querySelector(`[data-page="${step}"] h1`).focus();
-    visuals.reveal(document.querySelector(`[data-page="${step}"]`));
+    document.querySelector(`[data-page="${page}"] h1`).focus();
+    visuals.reveal(document.querySelector(`[data-page="${page}"]`));
+    if (page === 6) connection.start();
   }
   function ready() {
     $('choose').disabled = !(kit && stock);
@@ -284,16 +291,52 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     onFirmware: (file, isCurrent) => acceptFirmware(file, isCurrent),
     onQuickExit() { navigate(5); },
     onPreviewExit() {
-      history.replaceState(null, '', location.pathname + location.search);
+      history.replaceState(null, '', homeUrl());
       if (acknowledged) navigate(1); else showEntryGate();
     },
   });
+  const connection = connect?.({
+    kit: () => kit, selection: () => selected, numbers: () => numbers, hasOs: () => stock != null,
+    // One OS file, or an Open-XY made from it: whether it was accepted.
+    async loadOs(bytes) {
+      const accepted = await acceptFirmware(new File([bytes], 'os.ldr'), () => connecting);
+      if (!accepted) status();
+      return accepted;
+    },
+    // The loadable machines and extensions that are on there (null: this page's choice stays), and the machine numbers.
+    use({on, numbers: held}) {
+      const next = on ? [...core.partitionSelection(kit, selected).builtIn, ...on] : selected;
+      const same = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+      // Nothing new (the OP–XY came back): a finished build stays.
+      if (same(next, selected) && same(Object.entries(held), Object.entries(numbers ?? {}))) return;
+      selected = next; numbers = held;
+      invalidate(); renderMachines(); renderExtensions(); recalculate();
+    },
+    next() { navigate(2); recalculate(); },
+  });
+  // Whether the address asks for the Connect screen; a preview opened from it leads back to it.
+  function setConnecting(on) {
+    if (!connection || on === connecting) return false;
+    connecting = on;
+    if (!on) connection.stop();
+    document.querySelector('.steps [data-step="1"]').lastElementChild.lastChild.data = on ? 'OP–XY' : 'OS';
+    document.querySelector('.machine-tray [data-step="1"]').textContent = on ? '← OP–XY' : '← OS';
+    $('build-setup').textContent = on ? 'Connect your OP–XY' : 'Go to OS setup';
+    return true;
+  }
   function showEntryGate() {
     stopPreview();
     ++previewRevision;
+    if (connecting && !connection.supported) {
+      $('browser-gate').hidden = $('risk-gate').hidden = $('phase-nav').hidden = true;
+      $('builder-workspace').hidden = $('builder-workspace').inert = false;
+      status(); navigate(1);
+      return;
+    }
+    $('risk-acknowledgement').disabled = !allowed();
     wizard.navigate(1);
-    $('browser-gate').hidden = browserAllowed;
-    $('risk-gate').hidden = !browserAllowed;
+    $('browser-gate').hidden = allowed();
+    $('risk-gate').hidden = !allowed();
     $('phase-nav').hidden = true;
     $('builder-workspace').hidden = true;
     $('builder-workspace').inert = true;
@@ -301,6 +344,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   function openPreviewLink() {
     const match = /^#preview\/(machines|extensions|settings|expert)(?:\/([a-z0-9_-]+))?$/.exec(location.hash);
     const leavingMachines = builderPreview && !match;
+    const moved = setConnecting(location.hash === '#connect' || connecting && location.hash.startsWith('#preview/'));
     builderPreview = !!match;
     if (builderPreview || wizard.previewLink(location.hash)) {
       $('browser-gate').hidden = true;
@@ -326,7 +370,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         navigate(wizard.previewPage());
       }
     } else if (!acknowledged) showEntryGate();
-    else if (leavingMachines) navigate(1);
+    else if (leavingMachines || moved) navigate(1);
+    if (connecting && acknowledged && kit) connection.start();
     if (builderPreview || leavingMachines) ready();
   }
   window.addEventListener('hashchange', openPreviewLink);
@@ -337,17 +382,17 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     loadCollection = resolve;
     if (builderPreview) resolve();
     $('risk-acknowledgement').onchange = () => {
-      $('risk-continue').disabled = !browserAllowed || !$('risk-acknowledgement').checked;
+      $('risk-continue').disabled = !allowed() || !$('risk-acknowledgement').checked;
     };
     $('risk-form').onsubmit = event => {
       event.preventDefault();
-      if (!browserAllowed || !$('risk-acknowledgement').checked || !$('risk-form').reportValidity()) return;
+      if (!allowed() || !$('risk-acknowledgement').checked || !$('risk-form').reportValidity()) return;
       acknowledged = true;
       $('risk-gate').hidden = true;
       $('phase-nav').hidden = false;
       $('builder-workspace').hidden = false;
       $('builder-workspace').inert = false;
-      navigate(expertMode ? 5 : 1);
+      navigate(expertMode && !connecting ? 5 : 1);
       if (kit) ready();
       resolve();
     };
@@ -1682,6 +1727,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       core.requireThat(!checkingOs && osApplied === applied && kit === collection && memoryMode() === memoryBefore,
         'Your OS file, the machines or the memory choice changed meanwhile. Load the layout again if you still want it.');
       const loaded = core.readLayout(kit, saved);
+      core.requireThat(core.numbersFit(kit, loaded.machines),
+        'The machine numbers in this file can’t be used here. Load the one saved with your last build.');
       // A layout keeps its machine numbers even when an extension it names is no
       // longer offered; that extension is left out and named.
       const requested = Array.isArray(saved.extensions) ? saved.extensions : [];
@@ -1963,7 +2010,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     selected = all.filter(core.chosenByDefault).map(machine => machine.id);
     try {
       const remembered = JSON.parse(localStorage.getItem(NUMBERS_KEY) ?? 'null');
-      if (remembered) numbers = core.readLayout(kit, {format: 'opxy-layout/1', ...remembered}).machines;
+      if (remembered) numbers = core.usableNumbers(kit, core.readLayout(kit, {format: 'opxy-layout/1', ...remembered}).machines);
     } catch { numbers = null; }
     try {
       const saved = JSON.parse(localStorage.getItem(SELECTION_KEY) ?? 'null');
