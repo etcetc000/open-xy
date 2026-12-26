@@ -1614,7 +1614,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     warnSelection();
     ready();
   }
+  // A package's bytes: an unlocked bundle's file, held in this page (Bundles.bundledFile), else this page's copy, else
+  // the site's packages/ folder. Every use of a package's bytes comes here, so a bundle's files are never fetched.
   async function packageBytes(pkg) {
+    const bundled = Bundles.bundledFile(unlockedBundles, pkg);
+    if (bundled) return bundled;
     const cached = packageCache.get(`${pkg.file}:${pkg.sha256}`);
     if (cached) return cached;
     let response;
@@ -1965,6 +1969,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       $('firmware').value = '';
     }
     kit = value; unlockedBundles = unlocked; noteNews();
+    // The copies of packages this kit no longer lists (a locked bundle's files) go.
+    const listed = new Set((kit.packages?.packages ?? []).map(p => `${p.file}:${p.sha256}`));
+    for (const key of [...packageCache.keys()]) if (!listed.has(key)) packageCache.delete(key);
     // A loader base offers full memory alone.
     expandedKit = offersExpanded(kit) ? core.memoryKit(kit, true) : null;
     fullKit = core.offersFullMemory?.(kit) ? core.fullMemoryKit(kit) : null;
@@ -2065,6 +2072,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         const value = unlocked.length ? await bundledKit(unlocked) : await core.openKit(siteSource);
         if (epoch !== bundleEpoch) return;
         useBundledKit(value, unlocked);
+        delete bundle.payload;  // its machines, files included, leave this page
         $('bundle-result').textContent = bundle.listing.title + ' is locked again. Saved machine numbers are kept.';
       } catch (error) { if (epoch === bundleEpoch) $('bundle-result').textContent = error.message || String(error); }
     });

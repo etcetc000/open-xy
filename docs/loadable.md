@@ -42,7 +42,7 @@ kit's collection. Each links against
 a deterministic table covering every symbol in `sdk/abi/exports.json`, is checked with
 `reference_loader.checked`, `reference_loader.place` and `reference_loader.place_gui`, and is recorded in
 `<folder>/index.json` (`open-xy.catalog-packages`, schema version 1) with its catalog
-source pin, format, interface version, file size, SHA-256, CRC-32, `needs` and memory
+source pin, whether it is Core or community, its tags, CPU figures and release date, format, interface version, file size, SHA-256, CRC-32, `needs` and memory
 figures. `python -m tooling.loadable verify <folder>` re-checks every package in a folder
 against its `index.json`.
 
