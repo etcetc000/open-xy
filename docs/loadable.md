@@ -904,3 +904,20 @@ status file and then its log once nothing has been loaded, left or changed for
 2 seconds, and 30 seconds after the first change at the latest. So a failed load is in both files 2 to 30 seconds later.
 The same worker loads modules: a write gives way to a waiting load, keeps the old file and starts again after it. One that
 is 30 seconds late doesn't.
+
+### Finding a hang at start
+
+A start that hangs leaves no log: each is kept in RAM and written once its processor gets that far. To find the place:
+
+1. Don't start the OS again before copying `open-xy/logs`: the next start rewrites the files.
+2. Don't conclude that the last change is at fault because the build without it starts. Any change moves the code after
+   it. Take the change's call out in place, so nothing moves, and start that image.
+3. In a test image, write the log after every line, under another name so a normal start keeps it. Its last line names
+   the step.
+4. Compare where that step's code sits in an image that hangs and one that starts, within its 32-byte cache lines too.
+
+One such hang came from clearing the branch predictor after code is written
+([`CodeCache.hpp`](../sdk/platform/opxy-1.2.1/runtime/CodeCache.hpp)). In one image the `CSYNC` that follows switching
+the predictor off was the last instruction of its cache line, and the audio processor stopped there at every start. Why
+isn't known. The sequence is now aligned to stay in one line, and `test_the_predictor_is_off_within_one_cache_line`
+checks it. An emulator didn't show the hang, so start a loader build on a device several times before sharing it.
