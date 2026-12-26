@@ -37,10 +37,10 @@ export function unfinished(storage, device, now) {
   return kept && {startup: kept.startup};
 }
 const begunImages = (storage, device) => { const images = begun(storage, device)?.images; return Array.isArray(images) ? images : []; };
-// `entry` and `name`: the Open-XY written over, and the name it is to have.
-const remember = (storage, startup, device, images, entry = device.openXy?.id ?? null, name = null) => {
+// `entry`, `name` and `was`: the Open-XY written over, the name it is to have, and what it was called with its version.
+const remember = (storage, startup, device, images, entry = device.openXy?.id ?? null, name = null, was = null) => {
   const known = [...begunImages(storage, device), ...images].filter(Boolean);
-  try { storage.setItem(UNFINISHED_KEY, JSON.stringify({startup, device: deviceKey(device), entry, name, images: [...new Set(known)], at: Date.now()})); } catch {}
+  try { storage.setItem(UNFINISHED_KEY, JSON.stringify({startup, device: deviceKey(device), entry, name, was, images: [...new Set(known)], at: Date.now()})); } catch {}
 };
 const forget = storage => { try { storage.removeItem(UNFINISHED_KEY); } catch {} };
 function installed(storage) {
@@ -363,7 +363,8 @@ export async function writeBuild(client, connection, device, bundle, {packaged, 
   // XY Forever's add of one in place refuses when the OP–XY can't save what starts: so do the writes before it.
   if (firmware && openXy) await untilStored(client, connection);
   const image = client.hex(await client.sha256(bundle.osLdr));
-  remember(storage, startup, device, [openXy && await imageOf(client, connection, openXy.id), image], openXy?.id ?? kept?.entry ?? null, name);
+  remember(storage, startup, device, [openXy && await imageOf(client, connection, openXy.id), image], openXy?.id ?? kept?.entry ?? null, name,
+    openXy ? olderLabel(client, openXy) : kept?.was ?? null);
   // Not yet over a newer version's settings: once this one's are in their place.
   const deleted = !removeMods.length || await client.removeMods(connection, removeMods);
 
@@ -384,7 +385,7 @@ export async function writeBuild(client, connection, device, bundle, {packaged, 
   // one, is saved among the others. Where that fails it stays in the old one's workspace folder.
   const back = [];
   if (!openXy && kept?.entry && idFor(name, library) !== kept.entry)
-    await attempt(async () => back.push(...await saveOpenProject(client, connection, {id: kept.entry, label: kept.name ?? 'Open-XY'})));
+    await attempt(async () => back.push(...await saveOpenProject(client, connection, {id: kept.entry, label: kept.was ?? 'Open-XY'})));
   if (firmware && !await attempt(() => giveWay(client, connection, library, name, gone))) name = nameFor([]);
   let id = openXy?.id, taken = true;
   if (firmware) {
