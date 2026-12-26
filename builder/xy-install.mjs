@@ -65,8 +65,8 @@ export async function unknownOpenXy(client, connection, {openXy}, bundle, storag
 }
 
 // What XY Forever's own add refuses only once the page may have written (its activeSwitchPlan and checkOfficialContent,
-// read the same way): a content switch left unfinished, an Open-XY whose content is in place with no official entry to
-// switch to meanwhile, or content at an official path.
+// read the same way): a damaged content record, no official entry to switch to meanwhile for an Open-XY whose content is in
+// place or a content switch that was cut (which the add finishes when there is one), or content at an official path.
 async function checkAdd(client, connection, {library, openXy}, bundle) {
   const read = path => connection.readFile(path).catch(error => { if (client.isXyfError(error, 'not_found')) return null; throw error; });
   const list = await read(`${client.LIBRARY_ROOT}/${client.STOCK_ID}/content.sha256`);
@@ -75,8 +75,9 @@ async function checkAdd(client, connection, {library, openXy}, bundle) {
   if (clash) throw new Error(`content/${clash} would replace a file of the official OS.`);
   if (!openXy) return;
   const record = await read(client.CONTENT_STATE), head = record && client.contentStateHead(record);
-  if (record ? !head || head.state === 'switching' : await read(client.CONTENT_STATE_OLD)) throw refusal('repair');
-  if (head?.state === 'installed' && head.entry === openXy.id &&
+  if (record && !head) throw refusal('repair');
+  const cut = head ? head.state === 'switching' : await read(client.CONTENT_STATE_OLD) !== null;
+  if ((cut || head?.state === 'installed' && head.entry === openXy.id) &&
     !library.some(entry => !entry.pending && (entry.id === client.STOCK_ID || entry.kind === 'official'))) throw refusal('official');
 }
 

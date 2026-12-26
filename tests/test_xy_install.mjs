@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as Client from '../builder/xy-forever.mjs';
 import {readDevice} from '../builder/connect.mjs';
 import {addOs, refuse, startOpenXy, startupAfter, unfinished, writeBuild} from '../builder/xy-install.mjs';
-import {Opxy, buildZip, xymod} from './fixtures/fake_opxy.mjs';
+import {Opxy, buildZip, ldr, xymod} from './fixtures/fake_opxy.mjs';
 
 const OPEN_XY = {id: 'user-open-xy', name: 'Open-XY', kind: 'open-xy', loader: 'yes'};
 const memory = () => { const kept = new Map(); return {getItem: key => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, value), removeItem: key => kept.delete(key)}; };
@@ -211,15 +211,24 @@ test('Start gives up when the OP–XY neither boots nor works on it', async () =
 test('what XY Forever’s own add would refuse is said before anything is written', async () => {
   const root = '/yaffs2/xy-forever/', record = root + 'content-state.json', official = root + 'firmware/opxy-121/';
   const has = (opxy, path, text) => opxy.files.set(path, new TextEncoder().encode(text)), read = (opxy, path) => new TextDecoder().decode(opxy.files.get(path));
+  const cut = opxy => { opxy.content('user-open-xy'); has(opxy, record, read(opxy, record).replace('"installed"', '"switching"')); };
+  const noOfficial = opxy => { for (const path of [...opxy.files.keys()]) if (path.startsWith(official)) opxy.files.delete(path); };
   for (const [leave, refused] of [
-    [opxy => { opxy.content('user-open-xy'); has(opxy, record, read(opxy, record).replace('"installed"', '"switching"')); }, {state: 'repair'}],
-    [opxy => { opxy.content('user-open-xy'); for (const path of [...opxy.files.keys()]) if (path.startsWith(official)) opxy.files.delete(path); }, {state: 'official'}],
+    [opxy => has(opxy, record, 'damaged\n'), {state: 'repair'}],
+    [opxy => { opxy.content('user-open-xy'); noOfficial(opxy); }, {state: 'official'}],
+    [opxy => { cut(opxy); noOfficial(opxy); }, {state: 'official'}],
     [opxy => has(opxy, official + 'content.sha256', `${'0'.repeat(64)}  a.json\n`), /content\/a\.json would replace a file of the official OS/],
   ]) {
     const opxy = new Opxy(), storage = memory(); await install(opxy, {storage}); leave(opxy);
     const from = opxy.writes.length;
     await assert.rejects(install(opxy, {storage, os: 2, content: {'a.json': new Uint8Array(4)}}), refused);
     assert.equal(opxy.writes.length, from); assert.equal(storage.getItem('open-xy-unfinished-install'), null);
+  }
+  // A cut content switch, with OS 1.2.1 to switch to meanwhile, the client's add finishes.
+  for (const leave of [cut, opxy => { cut(opxy); opxy.files.set(record + '.old', opxy.files.get(record)); opxy.files.delete(record); }]) {
+    const opxy = new Opxy(); await install(opxy); leave(opxy);
+    await install(opxy, {os: 2});
+    assert.deepEqual([opxy.startup, read(opxy, record).includes('"state":"installed","entry":"user-open-xy"'), Client.hex(opxy.files.get(`${Client.LIBRARY_ROOT}/user-open-xy/os.ldr`))], ['user-open-xy', true, Client.hex(ldr(2))]);
   }
 
 });
