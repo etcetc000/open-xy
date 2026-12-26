@@ -49,7 +49,7 @@ bool (*sdk_control_turn)(opxy::u32, opxy::u32, const opxy::i32*) = nullptr;
 void (*sdk_player_press)(opxy::u32) = nullptr;
 /// Dispatch SDK control activity through the registration for the active synth control bank.
 void (*sdk_control_activity)(opxy::u32, opxy::u32, opxy::u32, bool) = nullptr;
-// The third send (third_send.hpp), which its startup fills in; null without it.
+/// The third send (`ThirdSend.hpp`), which its startup fills in; null without it.
 const opxy::platform::ThirdSendHooks* sdk_third_send = nullptr;
 
 namespace {
@@ -243,10 +243,10 @@ const SynthControls* send_effect(u32 track, Track*& t) {
     return m;
 }
 
-// The track word holding a control: the slot itself, or on Aux 5, while the third send
-// shows an effect's own page, its word for it. Elsewhere on Aux 5 (its Input page,
-// stock's FX page) stock's own words stand, so the Input encoder still edits word 0.
-// Other words (the shift row's) are the same on every track.
+/// @brief The track word holding a control: the slot itself, or on Aux 5 its third-send word.
+/// @param track Zero-based stock track index.
+/// @param slot Parameter slot index (0..7).
+/// @return Track word index.
 u32 word_of(u32 track, u32 slot) {
     return track == kThirdSendTrack && slot < opxy::parameter_slots && sdk_third_send && sdk_third_send->own()
         ? kThirdSendWords[slot] : slot;
@@ -291,9 +291,12 @@ opxy::i32 shown_value(u32 track, u32 control) {
     return stock<opxy::i32(u32, u32, u32, u32)>(0x8d5ac9dc)(kProject, track, slot, 1);
 }
 
-/// A turn of a control through stock's editor, which steps it, locks it while a
-/// step is held and stores and sends it. The third send's words past the first eight
-/// get the editor's plain path, stock's step (8d5ad2e8) and set, and never a lock.
+/// @brief A turn of a control through stock's editor, stepping, locking, and sending it.
+/// @param project Stock project pointer.
+/// @param track Zero-based stock track index.
+/// @param slot Parameter slot index.
+/// @param event Raw encoder turn event.
+/// @return Nonzero when handled.
 u32 edit(u32 project, u32 track, u32 slot, u32 event) {
     const u32 word = word_of(track, slot);
     if (word < opxy::parameter_slots || !event)

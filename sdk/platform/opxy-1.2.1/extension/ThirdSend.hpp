@@ -50,20 +50,19 @@ struct ThirdSendHooks {
 
 extern "C" {
 /// Active third-send hook table, or null when unlinked.
-extern const opxy::platform::ThirdSendHooks* sdk_third_send __asm__("sdk_third_send");
+extern const opxy::platform::ThirdSendHooks* sdk_third_send;
 /// @brief Register the third-send hook table at startup.
 void sdkThirdSendStartup() __asm__("sdk_third_send_startup");
 /// List of stock and collection effects available on the third send.
-extern const opxy::platform::ThirdSendEffect
-    sdk_third_send_effects[] __asm__("sdk_third_send_effects");
+extern const opxy::platform::ThirdSendEffect sdk_third_send_effects[];
 /// Number of entries in `sdk_third_send_effects`.
-extern const opxy::u32 sdk_third_send_effect_count __asm__("sdk_third_send_effect_count");
+extern const opxy::u32 sdk_third_send_effect_count;
 /// Relocated effect record table address (`tooling/stock_tables.py`).
-extern const opxy::u32 sdk_third_send_records __asm__("sdk_third_send_records");
+extern const opxy::u32 sdk_third_send_records;
 /// Byte stride of each relocated effect record.
-extern const opxy::u32 sdk_third_send_record_bytes __asm__("sdk_third_send_record_bytes");
+extern const opxy::u32 sdk_third_send_record_bytes;
 /// Total number of relocated effect records.
-extern const opxy::u32 sdk_third_send_record_count __asm__("sdk_third_send_record_count");
+extern const opxy::u32 sdk_third_send_record_count;
 /// Maximum scratch buffer size an effect may request (`tooling/definitions.py`).
-extern const opxy::u32 sdk_third_send_buffer_limit __asm__("sdk_third_send_buffer_limit");
+extern const opxy::u32 sdk_third_send_buffer_limit;
 }
