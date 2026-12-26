@@ -663,19 +663,45 @@ class Profile(unittest.TestCase):
             text = listing.read_text(encoding='utf-8')
         start = text.index('__ZN12_GLOBAL__N_15flushEjj:')
         flush = text[start:text.index('.size\t__ZN12_GLOBAL__N_15flushEjj', start)]
-        lines = [line.strip() for line in flush.splitlines()]
-        last_iflush = max(i for i, line in enumerate(lines) if line.startswith('IFLUSH'))
-        tail = '\n'.join(lines[last_iflush:])
-        # Inlined or called, the clear follows the last IFLUSH.
-        if 'clear_predictor' in tail:
-            start = text.index('__ZN12_GLOBAL__N_115clear_predictorEv:')
-            tail = text[start:text.index('.size\t__ZN12_GLOBAL__N_115clear_predictorEv', start)]
-        # CLI; SYSCFG with bit 8 set; BP_CFG (0x1fc0a000: halves 8128, 40960) with bit 0 set; SYSCFG with bit 8
-        # clear; SYSCFG restored; STI.
-        order = [tail.index(token) for token in ('CLI ', 'SYSCFG', 'BITSET (R1, 8)', 'P2.H = 8128;', 'P2.L = 40960;',
-                                                 'BITSET (R1, 0)', 'BITCLR (R1,8)', 'STI ')]
-        self.assertEqual(order, sorted(order), tail)
-        self.assertGreaterEqual(tail.count('SYSCFG ='), 3, tail)   # enabled, disabled for the wait, restored
+        name = '__ZN4opxy8platform20clearBranchPredictorEv'
+        # Called out of line, after the last IFLUSH: the one copy whose place in its cache lines is fixed.
+        self.assertGreater(flush.rindex(name), flush.rindex('IFLUSH'))
+        start = text.index(name + ':')
+        clear = text[start:text.index('.size\t' + name, start)]
+        self.assertIn('8128', clear)   # BP_CFG's halves
+        self.assertRegex(clear, r'-24576|40960')
+        steps = re.findall(r'CLI|STI|CSYNC|SSYNC|BITSET \(R\d, ?[08]\)|BITCLR \(R\d, ?8\)|R\d = SYSCFG|SYSCFG = R\d|LSETUP', clear)
+        self.assertEqual([re.sub(r'R\d, ?|R\d', '', step) for step in steps],
+                         ['CLI', 'CSYNC', ' = SYSCFG', 'BITSET (8)', 'SYSCFG = ', 'CSYNC', 'BITSET (0)', 'SSYNC', 'BITCLR (8)',
+                          'SYSCFG = ', 'CSYNC', 'LSETUP', 'SYSCFG = ', 'CSYNC', 'STI'], clear)
+
+    def test_the_predictor_is_off_within_one_cache_line(self):
+        # A copy whose CSYNC after switching the predictor off ended its 32-byte cache line stopped a device for good at
+        # every start; moved within the line, or left out, the same image ran. So the assembled routine keeps everything
+        # from that switch to the restored SYSCFG in one line, and its section keeps that place in any image.
+        compiler = blackfin_compiler()
+        assembler = compiler and compiler.with_name(compiler.name.replace('g++', 'as'))
+        if compiler is None or not assembler.is_file():
+            self.skipTest('needs the pinned Blackfin compiler and assembler (set OPXY_TEST_COMPILER)')
+        from tooling.native import CXX_FLAGS, includes
+        with tempfile.TemporaryDirectory(prefix='predictor-') as folder:
+            unit, listing, built = (Path(folder) / name for name in ('unit.cpp', 'unit.s', 'unit.o'))
+            unit.write_text('#include "CodeCache.hpp"\nvoid run() { opxy::platform::clearBranchPredictor(); }\n')
+            subprocess.run([str(compiler), *CXX_FLAGS, *('-I' + str(ROOT / path) for path in includes()), '-S', str(unit),
+                            '-o', str(listing)], check=True, capture_output=True, timeout=300, **HIDDEN)
+            subprocess.run([str(assembler), '-mcpu=bf707', '-o', str(built), str(listing)], check=True, capture_output=True,
+                           timeout=60, **HIDDEN)
+            data = built.read_bytes()
+        table, size, count = struct.unpack_from('<I', data, 32)[0], *struct.unpack_from('<HH', data, 46)
+        sections = [struct.unpack_from('<10I', data, table + size * i) for i in range(count)]
+        code = [(data[s[4]:s[4] + s[5]], s[8]) for s in sections if s[2] & 4 and b'\x24\x00' in data[s[4]:s[4] + s[5]]]
+        self.assertEqual(len(code), 1)
+        code, alignment = code[0]
+        self.assertEqual(alignment % 32, 0)
+        words = struct.unpack(f'<{len(code) // 2}H', code[:len(code) // 2 * 2])
+        writes = [2 * i for i in range(len(words) - 1) if words[i] & 0xfff8 == 0x3e10 and words[i + 1] == 0x23]  # SYSCFG = Rn; CSYNC
+        self.assertEqual(len(writes), 3, code.hex())   # enabled, disabled for the wait, restored
+        self.assertEqual(writes[1] // 32, (writes[2] + 3) // 32, code.hex())
 
     def test_unchanged_requests_post_nothing(self):
         header = (PLATFORM / 'runtime/L2Loader.hpp').read_text(encoding='utf-8')

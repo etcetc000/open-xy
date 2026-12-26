@@ -2,6 +2,10 @@
 
 ## 2.0 beta
 
+- Fix a freeze at start, before the first screen, in some builds that load machines from files. Clearing the branch
+  predictor after code was written could stop the processor, depending on where the build happened to place that code.
+  It now has one fixed place in its cache lines, for the fast-memory loader too.
+
 - Show the screens and playable previews of machines installed from files again. `sdk.py catalog package` writes each
   one's preview beside its package, and the builder fetches it when its card is seen or the machine is opened. The
   grayscale switch recolours their pictures too; installed, they keep their own colours for now.
