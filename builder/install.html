@@ -43,7 +43,7 @@
     <noscript><p>JavaScript is required to acknowledge this notice and use the builder.</p></noscript>
   </section>
   <div id="builder-workspace" hidden inert>
-  <div class="mode-bar"><button id="just-browsing" class="secondary">Just browsing</button><button id="expert-mode" class="secondary" disabled>Expert mode</button></div>
+  <div class="mode-bar"><button id="just-browsing" class="secondary">Just browsing</button><button id="expert-mode" class="secondary" disabled hidden>Expert mode</button></div>
   <p id="connect-state" class="connect-state" role="status" hidden></p>
   <p id="status" role="status" aria-live="polite">Loading machines…</p>
   <section data-page="5" hidden aria-labelledby="expert-title">
@@ -107,15 +107,30 @@
     </section>
     <div id="file-actions" class="actions flow-shell" hidden><button id="files-back" class="secondary">← Back</button><button id="choose" class="primary" disabled>Choose machines <span aria-hidden="true">→</span></button></div>
   </section>
-  <!-- The site's Connect screen (connect.mjs), in place of step 1 at #connect. -->
+  <!-- The site's first screen, before step 1: with XY Forever (connect.mjs), or without. -->
+  <section data-page="7" class="input-page" hidden aria-labelledby="ways-title">
+    <div class="ways">
+      <h1 id="ways-title" tabindex="-1">Start with <span class="name">XY Forever</span>.</h1>
+      <p>It installs <span class="name">Open-XY</span> beside the official OS, so you can switch between them.</p>
+      <a id="ways-get" class="primary" href="https://xy-forever.trappar.com/install/?from=open-xy">Get XY Forever <span aria-hidden="true">→</span></a>
+      <button id="ways-connect" type="button" class="text-button">I already have XY Forever</button>
+      <button id="ways-without" type="button" class="text-button">Install without it</button>
+    </div>
+  </section>
+  <!-- The site's Connect mode (connect.mjs), in place of steps 1 and 4 at #connect. -->
   <section data-page="6" class="input-page" hidden aria-labelledby="connect-step">
-    <div class="page-header"><div><span class="eyebrow">Step 1 of 4 · OP–XY</span><h1 id="connect-step" class="sr-only" tabindex="-1">Connect</h1></div></div>
+    <div class="page-header"><div><span id="connect-eyebrow" class="eyebrow">Step 1 of 4 · OP–XY</span><h1 id="connect-step" class="sr-only" tabindex="-1">Connect</h1></div></div>
     <section id="connect-screen" class="panel flow-shell step-screen" aria-labelledby="connect-title">
       <div class="flow-body"><div id="connect-art" class="flow-visual"></div><div class="flow-copy">
         <div aria-live="polite"><h2 id="connect-title" tabindex="-1"></h2><p id="connect-detail"></p>
         <ul id="connect-found" class="connect-found" hidden></ul><ul id="connect-notes" class="connect-notes" hidden></ul></div>
-        <div id="connect-progress" hidden><div id="connect-track" class="transfer-bar" role="progressbar" aria-label="Reading your OP–XY" aria-valuemin="0" aria-valuemax="100"><span id="connect-bar"></span></div><p id="connect-reading" class="file-result"></p></div>
+        <ol id="connect-tfw" class="connect-tfw" hidden>
+          <li><a href="https://teenage.engineering/_software/op-xy/opxy_firmware_1_2_1.tfw" target="_blank" rel="noopener noreferrer">Download it from teenage engineering</a></li>
+          <li>Add it here<label id="connect-tfw-drop" class="drop"><strong>Choose the .tfw</strong><span>or drop it</span><input id="connect-tfw-file" type="file" accept=".tfw" aria-label="Choose the official OS 1.2.1 .tfw"></label></li>
+        </ol>
+        <div id="connect-progress" hidden><div id="connect-track" class="transfer-bar" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100"><span id="connect-bar"></span></div><p id="connect-reading" class="file-result"></p></div>
         <div id="connect-actions" class="flow-actions" hidden></div>
+        <button id="connect-other" type="button" class="text-button" hidden>Install without XY Forever</button>
       </div></div>
     </section>
   </section>

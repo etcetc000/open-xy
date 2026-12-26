@@ -666,6 +666,8 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   wizardInst.capture();
   assert.equal($('status').textContent, '');
   assert.ok(lastWizardFiles['os.ldr']);
+  const {channel, interface: offers} = JSON.parse(dec.decode(lastWizardFiles['build.json']));
+  assert.deepEqual([channel, offers], ['stable', kitData.loader.interface]);
   assert.deepEqual(Object.keys(lastWizardFiles).filter(path => path.startsWith('content/')), ['content/op1_factory.json']);
   assert.deepEqual(lastWizardFiles['open-xy/modules/additive.xymod'], additive.bytes);
   assert.deepEqual(lastWizardMeta, {loadableIds: ['additive'], hasLoader: true, numberRules: kitData.profile.identities, numberPages: Core.ownPages(kitData), packagedIds: ['additive', 'capture', 'nexus'],
