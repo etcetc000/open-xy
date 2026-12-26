@@ -138,6 +138,19 @@ test('a cable pulled at any write: the next install ends as one that was never c
   assert.equal(startupAfter({library: [], startup: 'opxy-121', openXy: OPEN_XY}, {startup: 'deleted since'}), null);
 });
 
+test('cut between the two renames of XY Forever’s swap, the Open-XY comes back under its name, or the one that gives its ID', async () => {
+  for (const [id, name, back] of [['user-mine', 'Mine', ['user-mine', 'Mine']], ['user-open-xy', 'Mine', ['user-open-xy', 'Open-XY']],
+    ['user-open-xy-2', 'Mine', ['user-mine', 'Mine']]]) {
+    const from = new Opxy(); from.firmware(id, {name, version: '0.0.7', kind: 'open-xy', loader: 'yes'}); from.startup = id;
+    const writes = await install(from.copy()), opxy = from.copy(), storage = memory();
+    opxy.cut = writes.findIndex(what => what.endsWith('-old')) + 2;
+    await assert.rejects(install(opxy, {storage}), {code: 'disconnected'}); assert.ok(!opxy.library.includes(id));
+    await install(opxy, {storage});
+    const now = opxy.library.filter(one => one !== 'opxy-121');
+    assert.deepEqual([now, opxy.record(now[0]).name, opxy.startup], [[back[0]], back[1], back[0]], id);
+  }
+});
+
 test('it is done once the OP–XY has stored what starts', async () => {
   const opxy = new Opxy(), storage = memory(), writes = ['saved', 'writing', 'writing', 'saved'];  // the first: before the change
   let pauses = 0;
