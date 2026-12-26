@@ -776,11 +776,11 @@ static void assign(Start& o, const Numbering& g,
 }
 /// The start's slots (contract.plan): the enabled mods with numbers and the enabled extensions,
 /// then the held mods not enabled, each bytewise, at most `slots`. Outcome: 0 load, 22 off (not
-/// enabled), 24 skipped (its package's CRC is the one state.json skips; crcOf gives an installed
-/// one's, ~0u none), 25 no modules this start, 26 state.json is damaged and
-/// only its number could be read.
+/// enabled), 1 that with no file installed, 24 skipped (its package's CRC is the one state.json
+/// skips; crcOf gives an installed one's, ~0u none), 25 no modules this start, 26 state.json is
+/// damaged and only its number could be read.
 struct Planned : Held {
-    /// 0 to load it, else the reason it stays off: 22, 24, 25 or 26.
+    /// 0 to load it, else the reason it stays off: 1, 22, 24, 25 or 26.
     u32 outcome;
 };
 /// Makes the start's slots from what it read, once numbers are assigned.
@@ -789,11 +789,13 @@ struct Planned : Held {
 /// @param slots The most slots to make.
 /// @param crcOf Gives an installed package's CRC-32, ~0u when there is none.
 /// @param kindOf Gives an installed package's kind, or null.
-/// @param context Passed on to both.
+/// @param isInstalled Whether a mod has a file, readable or not.
+/// @param context Passed on to all three.
 /// @return How many slots there are.
 static u32 plan(const Start& o, Planned* out, u32 slots,
                 u32 (*crcOf)(const char* id, void* context),
-                const Kind* (*kindOf)(const char* id, void* context), void* context)
+                const Kind* (*kindOf)(const char* id, void* context),
+                bool (*isInstalled)(const char* id, void* context), void* context)
 {
     u32 n = 0;
     // Merge the two ordered lists twice. Enabled mods have first claim on slots.
@@ -829,7 +831,7 @@ static u32 plan(const Start& o, Planned* out, u32 slots,
             ++e;
         }
         if (e == o.enabledCount || compare(o.enabled[e], o.held[k].id)) {
-            out[n++] = {o.held[k], 22u};
+            out[n++] = {o.held[k], isInstalled(o.held[k].id, context) ? 22u : 1u};
         }
     }
     return n;

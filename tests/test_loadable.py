@@ -606,8 +606,8 @@ class Contract(unittest.TestCase):
     def test_plan(self):
         from tooling import contract as C
         held = {'a': (90, 90), 'b': (91, 91), 'off': (92, 92)}
-        slots, left = C.plan(['a', 'b', 'c'], held, {'b': (7, 'crashed')}, C.OK, {'b': 7}, False)
-        self.assertEqual(slots, [('a', 90, 90, 'load'), ('b', 91, 91, 'skipped'), ('off', 92, 92, 'off')])
+        slots, left = C.plan(['a', 'b', 'c'], {**held, 'gone': (93, 93)}, {'b': (7, 'crashed')}, C.OK, {'b': 7, 'off': 8}, False)
+        self.assertEqual(slots, [('a', 90, 90, 'load'), ('b', 91, 91, 'skipped'), ('gone', 93, 93, 'not-installed'), ('off', 92, 92, 'off')])
         self.assertEqual(C.plan(['a', 'aa'], {'a': (90, 90)}, {}, C.OK, {}, False, extensions=['aa']),
                          ([('a', 90, 90, 'load'), ('aa', 0, 0, 'load')], []))
         self.assertEqual(left, [('c', 0, 0, 'no-number')])
@@ -1278,7 +1278,7 @@ int main(int argc, char** argv) {
 @NUMBERS@
     assign(s, {pools, fixed, sizeof fixed / sizeof *fixed}, package, nullptr);
     Planned slots[32];
-    const u32 count = plan(s, slots, 32, no_crc, package, nullptr);
+    const u32 count = plan(s, slots, 32, no_crc, package, [](const char*, void*) { return true; }, nullptr);
     std::printf("%s %u %u\n", kHows[s.state], s.given, count);
     for (u32 k = 0; k < count; ++k)
         std::printf("%s %u %u %u\n", slots[k].id, slots[k].number, slots[k].page, slots[k].outcome);
@@ -1319,6 +1319,11 @@ const Kind* packageKind(const char* id, void*) {
     for (const Kind& kind : kinds)
         if (!std::strncmp(id, kind.name, 2)) return &kind;
     return nullptr;
+}
+
+// `off` has a file that isn't a package; `crashy` and those of a kind have one that is.
+bool isInstalled(const char* id, void*) {
+    return packageKind(id, nullptr) || !std::strcmp(id, "crashy") || !std::strcmp(id, "off");
 }
 
 int startup_policy() {
@@ -1414,7 +1419,7 @@ int main(int argc, char** argv) {
         if (start.held[i].moved) std::printf("moved %s\n", start.held[i].id);
 
     static Planned slots[144];
-    const u32 count = plan(start, slots, 144, packageCrc, packageKind, nullptr);
+    const u32 count = plan(start, slots, 144, packageCrc, packageKind, isInstalled, nullptr);
     for (u32 i = 0; i < count; ++i) {
         const Planned& slot = slots[i];
         std::printf("slot %s %u %u %u %s\n", slot.id, slot.number, slot.page, slot.outcome, slot.kind ? slot.kind->name : "none");
@@ -1584,9 +1589,9 @@ class RuntimeContractTests(unittest.TestCase):
                     moved = [id for id in sorted(assigned) if id in numbers and assigned[id] is not None]
                     numbers.update(assigned)
                     numbers = {id: held for id, held in numbers.items() if held is not None}
-                    slots, _ = C.plan(ids, numbers, skipped, state_how, {'crashy': 0x9F3A12BC}, no_mods,
+                    slots, _ = C.plan(ids, numbers, skipped, state_how, {**dict.fromkeys([*kinds, 'off'], 0), 'crashy': 0x9F3A12BC}, no_mods,
                                       extensions=[id for id, kind in kinds.items() if kind == 'extension'])
-                    outcomes = {'load': 0, 'off': 22, 'skipped': 24, 'no-modules': 25, 'damaged': 26}
+                    outcomes = {'load': 0, 'off': 22, 'not-installed': 1, 'skipped': 24, 'no-modules': 25, 'damaged': 26}
                     lines = [f'{settings_how} {next_how} {int(no_mods)} {state_how}']
                     lines += [f'enabled {id}' for id in ids] + ['salvaged'] * damaged + [f'given {len(assigned)}']
                     lines += [f'moved {id}' for id in moved]

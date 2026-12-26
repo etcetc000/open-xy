@@ -369,11 +369,11 @@ def merge_settings(settings_data, enable):
 def plan(enabled, held, skipped, how, crcs, no_modules, slots=144, extensions=()):
     """The start the loader makes, as [(id, number, page, outcome)] in slot order: the
     enabled mods (bytewise; of these, the `extensions` hold no number and have 0 for each), then the held mods that
-    are not enabled. Outcome: 'load', 'off' (not enabled: registered silent with its numbers), 'skipped' (state.json
+    are not enabled. Outcome: 'load', 'off' (not enabled: registered silent with its numbers), 'not-installed' (that,
+    with no file), 'skipped' (state.json
     skips this package: crcs[id] is the CRC it was skipped at), 'no-modules', 'damaged' (state.json is, and `held`
     what salvage read of it: registered silent with its numbers), or 'no-number'
-    (state damaged, too-new or full). `crcs`: each installed package's CRC, None when none
-    is installed. New numbers come from assign (state OK or MISSING). `slots`: the most a
+    (state damaged, too-new or full). `crcs`: each installed package's CRC. New numbers come from assign (state OK or MISSING). `slots`: the most a
     start plans (loadable.SLOTS)."""
     out = []
     for id in enabled:
@@ -394,6 +394,6 @@ def plan(enabled, held, skipped, how, crcs, no_modules, slots=144, extensions=()
             outcome = 'load'
         out.append((id, number, page, outcome))
     for id in sorted((i for i in held if i not in enabled), key=lambda i: i.encode('ascii')):
-        out.append((id, *held[id][:2], 'off'))
+        out.append((id, *held[id][:2], 'off' if id in crcs else 'not-installed'))
     numbered = [x for x in out if x[3] != 'no-number']
     return numbered[:slots], [x for x in out if x[3] == 'no-number'] + numbered[slots:]

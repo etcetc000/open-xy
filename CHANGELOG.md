@@ -2,6 +2,8 @@
 
 ## 2.0 beta
 
+- Say `not installed` on the page of a machine whose file was removed, where a project still uses it. It said `turned off`.
+
 - Keep projects made with an earlier Open-XY working when their machines now load from files. The first start gave
   2op FM, Macro Osc, Ring Mod and Timestretch new numbers, and effects without a page of their own, such as Ping Pong,
   could get one too, so a project no longer found them. The first four now always have their own numbers, also where an

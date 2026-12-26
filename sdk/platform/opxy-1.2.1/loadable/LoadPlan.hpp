@@ -85,6 +85,19 @@ const contract::Kind* packageKind(const char* id, void*)
     unsigned char head[kHead];
     return packageHead(id, head) ? kindOf(head) : nullptr;
 }
+/// Whether it has a file, also one that can't be read as a package.
+/// @param id The mod's ID.
+/// @return True when there is one.
+bool packageInstalled(const char* id, void*)
+{
+    Path path;
+    modulePath(id, path);
+    File* const file = fileOpen(path, "rb");
+    if (file) {
+        fileClose(file);
+    }
+    return file != nullptr;
+}
 // Pools (tooling/loadable/loader_source.py base_numbers); each one's occupied numbers come from
 // sdk/loadable_records.o.
 /// The engine numbers a base may give a mod.
@@ -358,7 +371,8 @@ bool readContract()
         skipsChanged |= kept != o.skippedCount;
         o.skippedCount = kept;
     }
-    const u32 count = contract::plan(o, planned, kSlots, &packageCrc, &packageKind, nullptr);
+    const u32 count =
+        contract::plan(o, planned, kSlots, &packageCrc, &packageKind, &packageInstalled, nullptr);
     recordAttempt(prior, o, planned, count);
     noModules = o.noModules;
     // Every planned slot and every enabled mod left out, else none: each left out with why.

@@ -159,7 +159,8 @@ the selection and use **Build & copy to XY** in the [builder](builder.md#expert-
 **A machine turned off** (an `off` line) is the same: it takes a slot, is registered silent
 with its line's numbers and its companion row, and its file is never read. So a project
 using it opens that track with the machine (its page says `<id>: turned off`), not with
-Prism, and saving keeps it. Its factory presets stay hidden.
+Prism, and saving keeps it. Its factory presets stay hidden. One whose file was removed too keeps its numbers in
+`state.json` and is treated alike, but its page says `<id>: not installed`; the status files give both as `off`, reason 22.
 
 ## Loading
 
