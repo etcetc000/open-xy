@@ -39,7 +39,7 @@ function screen(t, {library = [], mods = {files: [], settings: settings('ok')}, 
   const serial = Object.assign(new EventTarget(), {getPorts: async () => granted ? [port] : [], requestPort: async () => port});
   const stored = new Map(Object.entries(kept));
   const storage = {getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value), removeItem: key => stored.delete(key)};
-  const f = {serial, stored, deleted: [], locks: [], builds: 0, opened: 0, closed: 0, nexts: 0, used: [], loaded: [], calls: [], timers: [], selection, hasOs: false, open, mods, os};
+  const f = {serial, stored, deleted: [], locks: [], builds: 0, opened: 0, closed: 0, nexts: 0, used: [], present: [], removing: [], loaded: [], calls: [], timers: [], selection, hasOs: false, open, mods, os};
   const connection = () => {
     const c = {connected: true, info, onAsk(listener) { f.ask = listener; },
       async close() { c.connected = false; f.closed++; },
@@ -74,6 +74,7 @@ function screen(t, {library = [], mods = {files: [], settings: settings('ok')}, 
     loadable: () => f.selection, summary: () => ({version: '1.0', machines: f.selection.length, extensions: 0}),
     build: async () => { f.builds++; return f.selection; }, installing: on => f.locks.push(on), install: () => { f.connect.start(4); return f.connect.install(); },
     async loadOs(bytes) { f.loaded.push(bytes); return f.hasOs = bytes.length === 100; },
+    present(ids) { f.present = ids; f.removing = f.removing.filter(id => ids.includes(id)); }, removing: () => f.removing,
     use({on, numbers}) { f.used.push({on, numbers}); if (on) f.selection = on; }};
   f.$ = id => elements.get(id);
   f.state = () => f.$('connect-screen').dataset.state;
@@ -244,6 +245,18 @@ test('after a reload an unfinished install is offered, for this browser’s choi
   await f.click('Finish installing'); await f.until('installed');
 });
 
+test('the page knows what is on the OP–XY, on or off; what it marks for removal goes with Install', async t => {
+  const file = '/yaffs2/open-xy/modules/karplus.xymod', files = {[file]: new Uint8Array(32)};
+  const f = screen(t, {granted: true, selection: ['moth'], files, mods: {files: [mod('karplus', {size: 32}), mod('cape', {size: 32})], settings: settings('ok', 'cape')}});
+  f.connect.start(); await f.settle();
+  assert.deepEqual([f.present, f.selection], [['karplus', 'cape'], ['cape']]);
+  f.removing = ['karplus']; f.connect.start(4);
+  assert.deepEqual(lines(f, 'connect-notes'), ['Removes karplus']);
+  await f.click('Install'); await f.until('installed');
+  assert.deepEqual([f.calls.includes('delete ' + file), f.present, f.removing], [true, ['cape'], []]);
+  f.connect.stop(); assert.deepEqual(f.present, []);  // without an OP–XY the page says nothing of it
+});
+
 test('newer settings stop the install before the build', async t => {
   const f = screen(t, {granted: true, selection: ['moth'], mods: {files: [], settings: settings('newer')}});
   f.connect.start(); await f.settle(); f.connect.start(4); await f.click('Install'); await f.until('newer');
@@ -251,9 +264,15 @@ test('newer settings stop the install before the build', async t => {
 });
 
 test('what an install changes is named', () => {
-  const mods = {settings: settings('ok', 'karplus', 'mine')};
-  assert.deepEqual(installPlan(KIT, {openXy: {}, mods}, ['moth']).notes, ['Adds moth', 'Turns off karplus']);
+  const mods = {files: [mod('karplus'), mod('mine')], settings: settings('ok', 'karplus', 'mine')};
+  const notes = (mods, chosen, removed) => installPlan(KIT, {openXy: {}, mods}, chosen, [], null, removed).notes;
+  assert.deepEqual(notes(mods, ['moth']), ['Adds moth', 'Turns off karplus']);
+  assert.deepEqual(notes(mods, ['moth'], ['karplus']), ['Adds moth', 'Removes karplus']);
+  assert.deepEqual(notes({...mods, settings: settings('ok')}, ['karplus']), ['Turns on karplus']);
+  assert.deepEqual(notes({...mods, settings: settings('ok')}, []), []);
+  assert.deepEqual(notes({files: [], settings: settings('ok', 'karplus')}, ['karplus']), ['Adds karplus']);  // on, but its file is gone
   assert.deepEqual(installPlan(KIT, {library: [], openXy: null, mods}, ['moth']).notes, []);
+  assert.deepEqual(installPlan(KIT, {library: [], openXy: null, mods}, ['moth'], [], null, ['karplus']).notes, ['Removes karplus']);
   assert.match(getXyForever('beta.open-xy.com'), /from=open-xy-beta$/); assert.match(getXyForever('open-xy.com'), /from=open-xy$/);
 });
 

@@ -63,6 +63,7 @@ const WAITING = new Set(['choosing', 'connecting', 'asking', ...WORKING]);
 // Step 4's own states: left with it, and shown again only by what leads to them.
 const INSTALL = new Set(['ready', 'installed', 'started', 'newer', 'full', 'space', 'notInstalled', 'notStarted']);
 
+const fileIds = ({mods}) => mods.files.map(file => file.id);
 // An older Open-XY on the screen: never by its version alone, which the new one can have too. Its label follows where there
 // are several, or where it has a name of its own.
 const oldName = (label, several) => /^Open-XY\b/.test(label) ? 'old ' + (several ? label : 'Open-XY') : `old Open-XY “${label}”`;
@@ -148,12 +149,15 @@ export function deviceChoices(kit, {openXy, others = [], mods, problems, numbers
   };
 }
 
-// What Install will do, in names: `chosen` are the loadable IDs selected on the page, `older` is olderPlan's.
-export function installPlan(kit, {library, openXy, marked = [], mods}, chosen, older = [], version = null) {
+// What Install will do, in names: `chosen` are the loadable IDs selected on the page, `older` is olderPlan's, `removed`
+// the IDs whose files go.
+export function installPlan(kit, {library, openXy, marked = [], mods}, chosen, older = [], version = null, removed = []) {
   const packages = new Map((kit.packages?.packages ?? []).map(pkg => [pkg.id, pkg]));
   const {on} = mods.settings, nameOf = id => machineTitle(packageMachine(packages.get(id)));
   const names = ids => ids.length > 6 ? ids.slice(0, 5).map(nameOf).join(', ') + ` and ${ids.length - 5} more` : ids.map(nameOf).join(', ');
-  const added = chosen.filter(id => !on.has(id)), off = [...packages.keys()].filter(id => on.has(id) && !chosen.includes(id));
+  const there = new Set(fileIds({mods}));
+  const changes = [['Adds', chosen.filter(id => !there.has(id))], ['Turns on', chosen.filter(id => there.has(id) && !on.has(id))],
+    ['Turns off', [...packages.keys()].filter(id => there.has(id) && on.has(id) && !chosen.includes(id) && !removed.includes(id))]];
   const goes = older.filter(entry => !entry.stays);
   return {
     detail: openXy ? 'This updates the Open-XY on your OP–XY. Your projects and settings stay.'
@@ -162,7 +166,7 @@ export function installPlan(kit, {library, openXy, marked = [], mods}, chosen, o
       ...goes.map(({called, own}) => `${openXy ? 'Removes' : 'Replaces'} your ${called}. ` +
         (own && !own.length ? 'Your projects stay.' : 'Some projects may sound different.')),
       ...older.filter(entry => entry.stays).map(({called}) => `Your ${called} stays in the menu.`),
-      ...(openXy && added.length ? ['Adds ' + names(added)] : []), ...(openXy && off.length ? ['Turns off ' + names(off)] : []),
+      ...[...(openXy ? changes : []), ['Removes', removed]].filter(([, ids]) => ids.length).map(([does, ids]) => `${does} ${names(ids)}`),
     ],
   };
 }
@@ -242,7 +246,7 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
   }
   function showReady() {
     const older = olderPlan(device, keep);
-    show('ready', {...installPlan(builder.kit(), device, builder.loadable(), older, builder.summary().version), older, found: [contents(builder.summary()).join(' · ')],
+    show('ready', {...installPlan(builder.kit(), device, builder.loadable(), older, builder.summary().version, builder.removing()), older, found: [contents(builder.summary()).join(' · ')],
       buttons: [['Install', () => { wanted = true; return connect(true); }], ['← Extensions', builder.extensions]]});
   }
   function showInstalled({removed, projects}, older) {
@@ -272,6 +276,7 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     choices = deviceChoices(builder.kit(), found, builder.remembered()); device = found;
     // Coming back after a pulled cable keeps what was changed here meanwhile, and what an unfinished install was for.
     const chosen = () => [...builder.selection()].sort().join(), untouched = !halfway && !wanted && (filled === null || filled === chosen());
+    builder.present(fileIds(found));
     builder.use({on: untouched ? choices.on : null, numbers: buildNumbers(builder.kit(), found, builder.numbers())});
     if (untouched) filled = chosen();
     if (!hasOs) return found.library.some(entry => entry.pending && entry.id === client.STOCK_ID) ? unpack(mine) : show('noOs');
@@ -300,13 +305,15 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
       const found = await readDevice(client, connection, builder.kit());
       if (mine !== ticket) return;
       device = found; refuse(client, device);
+      builder.present(fileIds(device));
       builder.use({on: null, numbers: buildNumbers(builder.kit(), device, builder.numbers())});
       progress('Building', .02); await drawn();
       const bundle = await client.parseOpenXyZip(await builder.build());
       if (mine !== ticket) return;
       progress('Sending', .1);
       const remove = olderPlan(device, keep).filter(entry => !entry.stays), numbers = builder.numbers() ?? {};
-      const result = await writeBuild(client, connection, device, bundle, {remove, version: builder.summary().version,
+      const removeMods = builder.removing();
+      const result = await writeBuild(client, connection, device, bundle, {remove, removeMods, version: builder.summary().version,
         numbers, rules: builder.kit().profile.identities ?? null, pages: ownPages(builder.kit()), packaged: (builder.kit().packages?.packages ?? []).map(pkg => pkg.id), storage,
         onProgress: share => mine === ticket && progress('Sending', .1 + share * .85)});
       if (mine !== ticket) return;
@@ -314,6 +321,7 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
       device = await readDevice(client, connection, builder.kit());
       if (mine !== ticket) return;
       if (!device.openXy || [...bundle.mods.keys()].some(id => !device.mods.settings.on.has(id))) throw new Error('What is on your OP–XY isn’t what was sent.');
+      builder.present(fileIds(device));
       wanted = false; filled = [...builder.selection()].sort().join();
       choices = deviceChoices(builder.kit(), device);
       showInstalled(result, remove);
@@ -458,7 +466,7 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     stop() {
       if (!active) return;
       active = busy = wanted = false; ticket++; device = null; filled = null;
-      drop(); show('idle');
+      drop(); builder.present([]); show('idle');
     },
   };
 }

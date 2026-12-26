@@ -3,7 +3,7 @@
 // one, `device` what connect.mjs readDevice read just before.
 import {assignNumbers, LAYOUT_FORMAT, packagedNumbers, parseState, readLayout, seedState} from './core.mjs';
 
-const STATE = '/yaffs2/open-xy/state.json';
+const STATE = '/yaffs2/open-xy/state.json', MODULES = '/yaffs2/open-xy/modules';
 // What every published Open-XY without the loader left in the top folder: its build's machine numbers and file hashes.
 const LAYOUT = '/yaffs2/layout.json', BUILD = '/yaffs2/build.json', BUILD_FORMAT = 'opxy-kit-build/1';
 const PROJECTS = '/fat32/projects/user';
@@ -69,13 +69,13 @@ async function sameFirmware(client, connection, id, bundle) {
 const sizes = files => [...files].reduce((sum, data) => sum + data.length, 0);
 const mb = bytes => Math.ceil(bytes / 1e6) + ' MB';
 
-// Room for the new files beside what they replace, and for the content's working copy.
-async function checkSpace(client, connection, {mods}, bundle, firmware) {
+// Room for the new files beside what they replace, and for the content's working copy. `freed`: the bytes of files deleted first.
+async function checkSpace(client, connection, {mods}, bundle, firmware, freed) {
   const held = new Map(mods.files.map(file => [file.id, file.crc32]));
   const sent = [...bundle.mods].filter(([id, data]) => held.get(id) !== new DataView(data.buffer, data.byteOffset)
     .getUint32(12, true).toString(16).padStart(8, '0')).map(([, data]) => data);
   const needs = sizes(sent) + (firmware ? bundle.osLdr.length + 2 * sizes(bundle.content.values()) : 0);
-  const free = await client.freeSpace(connection);
+  const free = await client.freeSpace(connection) + freed;
   if (needs > free) throw refusal('space', `This needs ${mb(needs)} and your OP–XY has ${Math.floor(free / 1e6)} MB free.`);
 }
 
@@ -216,14 +216,26 @@ async function untilStored(client, connection) {
   }
 }
 
+// Deletes these mods' files, turned off first: a cable pulled in between leaves one that is off. Their numbers in
+// state.json stay, so projects find them again when they come back.
+async function deleteMods(client, connection, {mods}, ids) {
+  const on = ids.filter(id => mods.settings.on.has(id));
+  if (on.length && !await client.setMods(connection, new Map(on.map(id => [id, false])))) throw refusal('newer');
+  for (const id of ids) {
+    try { await connection.deleteFile(`${MODULES}/${id}.xymod`); }
+    catch (error) { if (!client.isXyfError(error, 'not_found')) throw error; }
+  }
+}
+
 // Puts `bundle` (parseOpenXyZip) on the OP–XY. When only machines differ, only those are sent. `packaged`: the IDs this
-// site has files for; one that is on and not chosen is turned off. Any other mod, the options and the numbers stay.
+// site has files for; one that is on and not chosen is turned off. `removeMods`: the IDs whose files are deleted, before
+// anything is sent. Any other mod, the options and the numbers stay.
 // onProgress(share): 0 to 1 of the whole. `numbers`: the machine numbers after the build, `rules` the kit's for them and
 // `pages` the ones it may give (ownPages). `remove`: the older ones it replaces, which go last, once Open-XY is whole and
 // set to start; resolves with what became of them: {removed: false when they couldn't be marked, which the next install
 // does, projects: the names of those saved}.
 export async function writeBuild(client, connection, device, bundle, {packaged, storage, onProgress = () => {}, version = null,
-  remove = [], numbers = {}, rules = null, pages = []}) {
+  remove = [], removeMods = [], numbers = {}, rules = null, pages = []}) {
   refuse(client, device);
   // Beside the numbers in `bundle`, those of machines on a stock page, which are to have a page of their own.
   const held = new Set(Object.values(numbers).map(({page}) => page)), free = pages.filter(page => !held.has(page));
@@ -234,9 +246,11 @@ export async function writeBuild(client, connection, device, bundle, {packaged, 
   const {openXy} = device, {settings} = device.mods;
   const gone = [...remove.map(entry => entry.id), ...device.marked ?? []], startup = startupAfter(device, unfinished(storage), gone);
   const firmware = !openXy || !await sameFirmware(client, connection, openXy.id, bundle);
-  await checkSpace(client, connection, device, bundle, firmware);
+  const freed = device.mods.files.filter(file => removeMods.includes(file.id)).reduce((sum, file) => sum + file.size, 0);
+  await checkSpace(client, connection, device, bundle, firmware, freed);
   await client.checkMods(connection, bundle.mods.keys());
   remember(storage, startup);
+  await deleteMods(client, connection, device, removeMods);
 
   // Bytes for what is sent; putting a firmware's content in place counts as half a megabyte.
   const modBytes = sizes(bundle.mods.values()), content = 5e5;
@@ -253,7 +267,7 @@ export async function writeBuild(client, connection, device, bundle, {packaged, 
   let name = entryName(device, version, gone);
   if (!await attempt(() => giveWay(client, connection, device.library, name, gone))) name = entryName(device, version);
   if (openXy && name !== openXy.name) await attempt(() => rename(client, connection, openXy.id, name));
-  const off = packaged.filter(id => settings.on.has(id) && !bundle.mods.has(id)).map(id => [id, false]);
+  const off = packaged.filter(id => settings.on.has(id) && !bundle.mods.has(id) && !removeMods.includes(id)).map(id => [id, false]);
   let id = openXy?.id, changes = off;
   if (firmware) {
     const added = await client.addOpenXyFirmware(connection, bundle, openXy ? {replace: id} : {name}, {

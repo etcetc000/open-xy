@@ -38,6 +38,11 @@ writes nothing to the OP–XY and never keeps the OS in the browser.
 - After a pulled cable it connects again by itself and keeps what was changed on the page meanwhile.
 - An OP–XY without its copy of OS 1.2.1 can be given one: drop the official `.tfw`.
 
+On **Machines** and **Extensions**, those with a file on the OP–XY are tagged **Installed** or **Installed, off**, as they
+are after the next **Install**. Their details have **Remove**, which only marks them (**Will be removed**); **Don’t
+remove** or ticking them takes that back. The marks last until the page is reloaded. Mods this site doesn't have aren't
+listed; XY Forever's Mods page switches those.
+
 **Install** (`builder/xy-install.mjs`) takes the place of step 4: it reads the OP–XY again, builds, and sends what
 differs.
 
@@ -47,8 +52,10 @@ differs.
   the new one is on the OP–XY and set to start; then it is [removed](#an-older-open-xy). Until then it is
   called "Old Open-XY", because XY Forever wants each name once. Beside one that is kept the new one is called "Open-XY"
   and its version, or "Open-XY 2" when that is taken too.
-- Machines of this site that are no longer selected are turned off; their files stay. Other mods, options and numbers
-  aren't touched.
+- Machines and extensions of this site that are no longer ticked are turned off; their files stay. One whose file is
+  there already is turned on without sending it again. Other mods, options and numbers aren't touched.
+- One marked with **Remove** is turned off and its file deleted, before anything is sent. Its numbers stay in
+  `state.json`, so projects find it again when it comes back.
 - With the same OS file on the OP–XY already, only machines are sent.
 - After a pulled cable it goes on once the OP–XY is back; after a reload the page offers **Finish installing**. Until then
   this browser remembers which firmware is to start.

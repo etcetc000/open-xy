@@ -26,7 +26,7 @@ function opxy({library = [STOCK], startup = 'opxy-121', on = [], state = 'ok', f
     if (path.endsWith('files.sha256')) return write('list', path.split('/').at(-2));
     if (path.endsWith('manifest.json')) return write('rename', path.split('/').at(-2), JSON.parse(new TextDecoder().decode(data)).name);
     write('file', path);
-  }};
+  }, async deleteFile(path) { write('delete', path); }};
   f.client = {...Client, freeSpace: async () => free, checkMods: async () => {}, configGet: async () => ({base: f.startup}),
     async sendMods(c, mods) { write('mods', ...mods.keys()); },
     async setMods(c, changes) { write('set', ...[...changes].map(([id, value]) => id + '=' + value)); return true; },
@@ -39,8 +39,8 @@ function opxy({library = [STOCK], startup = 'opxy-121', on = [], state = 'ok', f
       return {id: 'user-open-xy', mods: 'on'};
     }};
   f.storage = memory(); f.shares = [];
-  f.write = (build, packaged = ['moth', 'karplus']) => writeBuild(f.client, f.connection, f.device, build,
-    {packaged, storage: f.storage, onProgress: share => f.shares.push(share)});
+  f.write = (build, packaged = ['moth', 'karplus'], removeMods = []) => writeBuild(f.client, f.connection, f.device, build,
+    {packaged, removeMods, storage: f.storage, onProgress: share => f.shares.push(share)});
   return f;
 }
 // The library's record of a build.
@@ -72,6 +72,24 @@ test('with the same firmware only the machines are written; what the site doesnâ
   const f = opxy({library: [STOCK, OPEN_XY], startup: 'user-open-xy', on: ['karplus', 'mine'], held: await listOf(build)});
   await f.write(build);
   assert.deepEqual(f.calls, ['mods moth', 'file ' + STATE, 'set karplus=false moth=true']);
+});
+
+test('a mod that is removed is turned off, then its file goes, before anything is sent; its numbers stay', async () => {
+  const build = bundle({moth: 1}), held = await listOf(build), file = id => `delete /yaffs2/open-xy/modules/${id}.xymod`;
+  const options = {library: [STOCK, OPEN_XY], startup: 'user-open-xy', on: ['karplus', 'mine'], held};
+  const f = opxy(options);
+  f.device.state = utf8('{"schema":"open-xy.state","schema_version":1,"numbers":{"karplus":{"engine":41,"page":61},"moth":{"engine":40,"page":60}}}');
+  await f.write(build, ['moth', 'karplus', 'dust'], ['karplus', 'dust']);
+  assert.deepEqual(f.calls, ['set karplus=false', file('karplus'), file('dust'), 'mods moth', 'set moth=true']);  // state.json isn't written
+  // A cable pulled before the file is gone leaves it off, and the next Install finishes. One that is gone is no error.
+  const cut = opxy({...options, cut: 'delete'});
+  await assert.rejects(cut.write(build, undefined, ['karplus']), {code: 'disconnected'});
+  assert.deepEqual(cut.calls, ['set karplus=false']); assert.ok(unfinished(cut.storage));
+  const gone = opxy(options); gone.connection.deleteFile = async () => { throw new Client.XyfError('not_found', 'gone'); };
+  await gone.write(build, undefined, ['karplus']); assert.equal(unfinished(gone.storage), null);
+  // Its room counts.
+  const small = opxy({...options, free: 10}); small.device.mods.files = [{id: 'karplus', size: 100}];
+  await small.write(build, undefined, ['karplus']); await assert.rejects(small.write(build), {state: 'space'});
 });
 
 test('a new Open-XY takes the place of the one there, loses the version in its name, and what started still does', async () => {
