@@ -44,7 +44,7 @@ DOMAINS = {
         'LoadContent.hpp', 'LoadContract.hpp', 'LoadCrash.hpp', 'LoadDescriptor.hpp', 'LoadedVoices.hpp',
         'LoadEntries.hpp', 'LoadExtensions.hpp', 'LoadFile.hpp', 'LoadFollow.hpp', 'LoadGui.hpp', 'LoadHeap.hpp',
         'LoadJson.hpp', 'LoadLeaving.hpp', 'LoadLog.hpp', 'LoadManifest.hpp', 'LoadMessages.hpp', 'LoadOnChip.hpp',
-        'LoadOverlay.hpp', 'LoadPackage.hpp', 'LoadPages.hpp', 'LoadPart.hpp', 'LoadPlan.hpp', 'LoadRows.hpp',
+        'LoadOverlay.hpp', 'LoadPackage.hpp', 'LoadPages.hpp', 'LoadPart.hpp', 'LoadPlan.hpp', 'LoadRooms.hpp', 'LoadRows.hpp',
         'LoadSites.hpp', 'LoadSlots.hpp', 'LoadStandIns.hpp', 'LoadStatus.hpp', 'LoadStock.hpp', 'LoadValues.hpp', 'LoadWanted.hpp',
     ),
     'player/lifecycle': (
@@ -56,7 +56,7 @@ DOMAINS = {
         'PlayerButtons.cpp', 'PlayerControls.hpp', 'player_drawing.cpp.in',
         'PlayerHandoffs.hpp', 'player_hooks.s',
         'PlayerLifetimes.hpp', 'player_object.cpp.in', 'player_page.cpp.in',
-        'PlayerPlans.hpp', 'player_source_hooks.s', 'Players.cpp', 'Players.hpp',
+        'PlayerMachines.cpp', 'PlayerPlans.hpp', 'player_source_hooks.s', 'Players.cpp', 'Players.hpp',
         'TonePitch.cpp', 'TonePitch.hpp', 'tone_pitch_hooks.s', 'ToneVoices.cpp', 'tone_voices_hooks.s',
         'TrackInstrument.cpp', 'track_instrument_hooks.s',
     ),

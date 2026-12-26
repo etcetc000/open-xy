@@ -4,12 +4,14 @@ A player must declare its [lifecycle and project state](player-lifecycle.md)
 before relying on companion storage. Test loading projects saved before the
 player was installed and keep the saved parameter order stable.
 
-Projects save each track's machine by engine, effect and page number, and those
-numbers come from the [layout](rules.md#identity) of the firmware that saved them.
-A **companion** is a small JSON file beside the project, recording what those
-numbers meant by machine ID, so firmware with another layout, or another
-user's firmware, can open the project with the right machines. Sections let
-other firmware features keep their own data in the same file.
+Projects save each track's machine by engine, effect and page number, and each
+pattern's note player by type number, and those numbers come from the
+[layout](rules.md#identity) of the firmware that saved them (a loaded machine's
+from the device's `state.json`). A **companion** is a small JSON file beside the
+project, recording what those numbers meant by machine ID, so firmware with
+another layout, or another user's firmware, can open the project with the right
+machines and players. Sections let other firmware features keep their own data
+in the same file.
 
 Open-XY firmware writes a companion after every project save, listing its
 machines and what its [track control](machines/track-control.md#track-control) machines keep with
@@ -108,8 +110,8 @@ A writer replacing a project rewrites its own sections. It keeps other owners'
 sections unchanged while the previous companion still matched the project it
 replaces, and drops them otherwise. The firmware writes `open-xy.machines`;
 when a track control machine keeps anything, `open-xy.control`; and when a step
-holds SDK locks, `open-xy.locks`; and when a track's note player keeps state
-with the project, `open-xy.players`.
+holds SDK locks, `open-xy.locks`; in a build with players, `open-xy.player-types`;
+and when a track's note player keeps state with the project, `open-xy.players`.
 
 ### Canonical form
 
@@ -129,7 +131,9 @@ reads stays within these limits; one beyond them is ignored whole:
   most 8 objects or arrays deep;
 - section names at most 64 bytes;
 - at most 256 distinct machines in `open-xy.machines` (the reference reader
-  enforces this one too).
+  enforces this one too);
+- at most 32 distinct players in `open-xy.player-types` (the reference reader
+  too); more make that section translate nothing.
 
 ## `open-xy.machines`
 
@@ -149,6 +153,52 @@ opens that track with stock's fallback for a machine it lacks, Prism (engine
 which machine was missing. A number two listed machines claim falls back the
 same way, since neither can be trusted. Numbers the section does not list are
 read as saved. A section for another profile is ignored.
+
+## `open-xy.player-types`
+
+Version 1. `profile` is the firmware profile that saved the project, and
+`players` each player type number of that firmware by machine ID: every player
+it holds, a loaded player whose file is off, refused or missing included,
+whether or not the project uses it. A build without players writes no section.
+A player row in `open-xy.machines` would make a reader before this section drop
+the whole companion, so the types have a section of their own, which such a
+reader skips as another owner's.
+
+```json
+"open-xy.player-types": {
+  "players": {
+    "probeplayer": 6,
+    "probetones": 7
+  },
+  "profile": "opxy-1.2.1",
+  "version": 1
+}
+```
+
+When the companion's machines apply, the reader maps each pattern's player
+type that the section lists in a build's own range (6 to 31) to that player's
+type in its own build, every track and pattern at once, so two players can trade
+numbers. Stock's types (0 to 4) and numbers the section does not list are read
+as saved. A player missing from this build is never replaced by whatever holds
+its old number: the pattern gets Arpeggio (2), what stock makes of a type no
+player has, and so does a number two listed players claim. A section of another
+version or profile, or whose `players` are not each a valid machine ID with a
+non-negative integer, translates nothing; the rest of the companion applies.
+
+The pattern's eight parameter words stay: Arpeggio reads the missing player's
+values as its own. What the missing player kept with the project
+(`open-xy.players` and its kept copies) is not loaded, as for any player not
+in the build, and the next save writes Arpeggio, so the pattern's player is then
+lost for good. Opening the project again in a build that has the player, before
+saving it, still finds it.
+
+A project saved before this section has no record of its types. When its
+`open-xy.players` names a track's player (players keeping project state), the
+type that track's current pattern holds (in the current scene) meant that player
+when it was saved, so the reader translates that type in every pattern as it
+would a listed one; never when two tracks give one type two players, or one
+player two types, and never when the companion has an `open-xy.player-types`
+section at all. Every other type is read as saved, as before.
 
 ## `open-xy.control`
 
@@ -331,4 +381,4 @@ abandoned loads cannot inherit pending state from another project.
 | Command | Does |
 | --- | --- |
 | `python sdk.py project write --layout layout.json <song.xy>...` | Writes each project's companion from the layout of the firmware that saved it, for projects saved before companions |
-| `python sdk.py project check <song.xy>...` | Reports whether each project's companion applies to it, and which machines it names |
+| `python sdk.py project check <song.xy>...` | Reports whether each project's companion applies to it, and which machines and players it names |

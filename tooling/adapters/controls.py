@@ -166,10 +166,12 @@ def generate_synth_controls(directory, machines):
 
 
 def companion_row(m):
-    """A machine's ID and its number symbols for project companions (docs/projects.md), or None
-    for a player. Numbers are link-time symbols."""
+    """A machine's ID and its number symbols for project companions (docs/projects.md). Numbers are
+    link-time symbols. A player's row is its ID and type, with no page: open-xy.player-types lists it
+    (PlayerMachines.cpp), and the machine tables keep it out of the engines' and effects' (MachineTables.cpp)."""
     if m.kind == 'player':
-        return None
+        number = m.prefix + '_player_id'
+        return Row((f'extern const char {number}[] __asm__("{number}");',), f'{{"{m.id}", {number}, nullptr, false}}')
     number, page = (m.prefix + '_fx_id', m.prefix + '_fx_page_id') if m.kind == 'effect' else \
         (m.prefix + '_engine_id', m.prefix + '_page_id')
     return Row(tuple(f'extern const char {name}[] __asm__("{name}");' for name in (number, page)),
@@ -181,7 +183,7 @@ def generate_project_companion_table(directory, machines):
     companion lists them and ending with an empty row (companion_row)."""
     return host_tables(Path(directory) / 'project_companion_table.cpp', ('ProjectCompanion.hpp',),
                        [('opxy::platform::CompanionMachine', 'sdk_companion_machines', None, companion_row)],
-                       sorted(machines, key=lambda m: m.id))
+                       sorted((m for m in machines if m.kind != 'player'), key=lambda m: m.id))
 
 
 def track_control(m):

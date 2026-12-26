@@ -198,6 +198,8 @@ void readManifest(u32 k)
         if (reason != 12) {
             readContent(k, j); // 12: there may be none
         }
+        // A player's room: what the slot's waiting player keeps for a project, and its buffers (LoadRooms.hpp).
+        s.playerKnown = !reason && !contract::playerRoom(j, s.playerRoom, s.playerExtra);
         const u32 marks = reason ? 0 : contract::member(j, 0, "start_marks");
         if (marks && contract::integer(j, marks, s.marks) &&
             opxy::platform::known_marks(s.marks, kind->code == opxy::platform::machine_kind::kDrum,
