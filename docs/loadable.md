@@ -3,9 +3,10 @@
 `sdk.py build --loadable <id>` (repeatable) links a machine or an [extension](#extensions) into a format-4 package
 `<id>.xymod` and writes the [runtime contract](loadable-standard.md) files. The loader loads the kinds the
 [package header](loadable-standard.md#package-format) names. What follows says synth where every kind does the same;
-[a machine's part](#a-machines-part) and the sections after it say what differs. A synth with hidden pages, the device
-identity, a device seed or voices in the stock heap is refused (`tooling/loadable/eligible.py` `disqualified`), and can only be built
-into a base; shared state is a request block. SDK 1.x and 2.x synths, and SDK 2.x controllers,
+[a machine's part](#a-machines-part) and the sections after it say what differs. Shared state is a request block, and
+the loader holds a synth's [voices](#voices), a pool larger than module memory included (up to 1 MiB a voice, within the
+[heap budgets](#heap-budgets)). Track control, hidden pages, a Shift row and the device identity come from base services
+every loader base links. SDK 1.x and 2.x synths, and SDK 2.x controllers,
 load alike: the callbacks' C signatures are the same, so one base plays both. The loader draws affine
 pages with closed, counted or quadratic paths, including full-canvas pages.
 A synth whose page uses another drawing option, or that has a track stage or its own audio on screen, is
@@ -33,7 +34,7 @@ numbers and projects find it; only how many synths fit differs ([heap budgets](#
 
 ### Standalone catalog packages
 
-`sdk.py catalog package --out <folder>` builds a format-4 `<id>.xymod` (interface 1.0,
+`sdk.py catalog package --out <folder>` builds a format-4 `<id>.xymod` (interface 1.2,
 with its display artwork and presets in `CONT`) for every published extension and machine of a kind the loader loads that can be a file,
 without `--stock-os` or a base firmware link. It names each one it skips, with the reason; naming such a machine with
 `--id` is an error, as is any other failure. A kit builds a skipped machine into its base when the machine is in the
@@ -539,11 +540,15 @@ tables it points to, as long as this base's, with the fields zero that the file'
 - **Imports.** The interface exports what the adapters of every kind of published machine import, enabled or not, so
   enabling a kind leaves its version alone. A part with the sample kernel (`opxy/sampling/Kernel.hpp`) carries its own copy.
 - **Boot ROM float.** Every loader base links the entries to the chip's [boot ROM routines](api.md#rom-float)
-  (`rom_float`), which a synth's parts and any other file import by name if the machine declares `romFloat`. Its on-chip
+  (`rom_float`), which a synth's parts and any other file import through the export table if the machine declares `romFloat`. Its on-chip
   copy reaches them through veneers, and its audio stack bound counts the routines' stack.
 - **Last control touched.** Every loader base captures it and exports its reader (`control_interaction`), so a synth's
   screen in a file can use [`opxy/ui/ControlInteraction.hpp`](display.md#the-last-control-touched). Presses and turns are
   recorded under the number the device gave the synth.
+- **Device identity.** Every loader base links the [device identity](api.md#device-identity) service (`device_identity`)
+  and exports its reader, which a file of any kind imports by its export ordinal if the machine declares
+  `deviceIdentity` or `deviceSeed`. A file
+  reads the base's copy on each processor, so it gets the same bytes at the same time as a built-in machine.
 - **Numbers.** The part is linked without the number and the page its slot gets (`machine_numbers`): each use of one is a
   fix-up of base 3 (index 0 the number, 1 the page). A stock page's number is a constant.
 - **Registering.** The slot registers with stock under its own number, name, page and factory, as a synth's does. The
@@ -650,7 +655,9 @@ A file can't have other capabilities or the `checkpoint` action yet: these are p
 
 A player registers nothing with stock: a row in the shared player table (`sdk_players`) and its page are all of it.
 Its slot has that row from the moment the start's plan is read, before stock reads a project, and whether or not its
-file is there: stock replaces a player type no row has with Arpeggio.
+file is there: stock replaces a player type no row has with Arpeggio. A project's companion records each type by the
+slot's ID ([`open-xy.player-types`](projects.md#open-xyplayer-types)), so a project saved where the player had another
+number opens with it.
 
 - **While it is not active**, and for good in a refused slot, the row gives a player of the base's own
   (`waiting_players`): a stock Maestro that tells stock it takes no notes, so the track's instrument plays and
@@ -665,9 +672,36 @@ file is there: stock replaces a player type no row has with Arpeggio.
   file, gives its bytes to the base's own player, which holds them in the object's `State` as they came and saves
   them again as they are. Activation hands them to the player's `load` (`giveSavedStates`), for a track's player and
   the copies a track keeps of others.
+- **Where a note came from** (`noteSource`). Every loader base links the `player_source` service, so a player's press
+  reads where its note came from as it does built in.
+- **Pattern loops** (`patternLoop`). Every loader base links the `player_loops` service, which tells the track's player
+  of each new pass through its pattern and each transport start, whichever player it is.
+- **Shift buttons** (`shiftButtons`). Every loader base links the `player_buttons` service, which counts the presses of
+  the buttons the selected track's player claims in its record. A waiting player claims none, so stock has them.
+- **Tones moved in pitch** (`tonePitch`). Every loader base links the `tone_pitch` and `tone_voices` services. The
+  audio side's hooks run for every voice whether or not a player gives offsets, and a loaded kit declaring `tonePitch`
+  reads the offsets a player gives, as it does beside a built-in one.
+- **More saved with the project, and extra state** (`projectStateBytes`, `stateExtraBytes`). The manifest states the
+  player's room and extra state (`"player": {"project_bytes": n, "extra_bytes": e}`), up to the 4,096 bytes of each a
+  player may declare; a loader refuses a manifest past that by the field (reason 21). The file holds its extra state's
+  banks, and asks the base which track's slot a `State` is in (`sdk_player_state_track`). A room above 1,024 bytes
+  takes the project service's buffers from the loader's heap for the slot (`LoadRooms.hpp`), which the manifest counts
+  in its GUI memory: when the file is placed (refused, 17, without the room), or when a project gives the slot more
+  bytes than 1,024 before then. The waiting player keeps what its `State` cannot hold in those buffers, a bank for
+  each track. They go back with the part, once no track holds the waiting player or a copy of a `State`; an entry
+  still waiting there for its track's build moves to a spilled block first (below). A slot whose part was never placed
+  keeps them until the restart.
+- **Saved bytes without a room.** A slot whose file stated nothing (missing, off, or refused before its manifest was
+  read) takes no room: its player cannot run. Nor does one whose room the heap or the GUI budget refuses. A track's
+  entry for such a player is spilled instead, a heap block of the entry's own size in steps of 1,024 bytes, and so is
+  each kept copy of it (a track's copy of a player it switched away from), which installs with its words. The next
+  save writes them again as they came, and the player's own load gets them when its slot is activated. A project
+  change gives them back, and so does a save once the player has its room. A block a player's build lets go (another
+  player on the track) goes back at the next save or load, on the worker, never on the sequencer's task. Rooms held apart from a placed slot and
+  spilled blocks count against the GUI budget. Only when there is no memory for a block are its bytes lost at the
+  next save, and stock's popup says `players not kept`.
 - **Options.** A player that declares an option whose service no loader base links is refused when it is packaged
-  (`PLAYER_REFUSED`), and so is one that saves more than the default 1,024 bytes or has extra state: a build sizes the
-  service's memory for those.
+  (`PLAYER_REFUSED`): `globalState`.
 
 ### Whole synths
 
@@ -704,7 +738,10 @@ prefix (`zeroed_bytes`, [API](api.md)), the voice capacity, the shared state's b
 alignment, and the output level (the packer reads the zeroed prefix and shared alignment from the
 compiled part, `packing.voice_record`). The audio role takes one heap block per synth for its pool, voices
 and shared state, all zeroed (`loaded::blockBytes`: about 3.5 KB plus the voices, at most 28,
-and the shared state); a record it cannot hold refuses the file (12).
+and the shared state); a record it cannot hold refuses the file (12). A pool larger than a build keeps in module
+memory is held the same way, never in the [stock heap's arena](rules.md#memory-and-limits) a built-in synth reserves: it counts
+in the slot's budget and goes back when the synth [leaves](#leaving). A whole synth's voices are in its part's bss,
+which both processors place.
 
 `L2PL` 1.1: the audio part's L2 blob (`tooling/loadable/container.py` `encode_l2pl`, `decode_l2pl`), six
 words (blob bytes, then the counts of segments, entries, patches, internal addresses and part
