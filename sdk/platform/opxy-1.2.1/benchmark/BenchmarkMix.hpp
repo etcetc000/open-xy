@@ -247,6 +247,7 @@ opxy::benchmark::Stats run(const Member* members, u32 count, opxy::benchmark::St
     for (u32 block = 0; made && block < opxy::benchmark::blocks; ++block) {
         u32 spent = 0;
         opxy::benchmark::Masked masked;
+        opxy::benchmark::synth_clock.ticks = opxy::benchmark::transport(block).ticks96;
         for (u32 p = 0; p < count; ++p)
             for (u32 c = 0; c < kControlWords; ++c) tracks[p][c] = 0x40000000;
         for (u32 p = 0; p < count; ++p) {
@@ -258,9 +259,11 @@ opxy::benchmark::Stats run(const Member* members, u32 count, opxy::benchmark::St
                 for (u32 i = 0; i < 2 * opxy::block_frames; ++i) output[i] = 0;
                 void* voice = voices[p][n];
                 const Render render = reinterpret_cast<Render>(const_cast<void*>(methods(voice)[2]));
+                opxy::benchmark::synth_clock.voice = voice;
                 const u32 start = opxy::benchmark::cycles();
                 render(voice, output, parameters);
                 share += opxy::benchmark::cycles() - start;
+                opxy::benchmark::synth_clock.voice = nullptr;
                 total.observe(output, 2 * opxy::block_frames);
                 each[p].observe(output, 2 * opxy::block_frames);
             }

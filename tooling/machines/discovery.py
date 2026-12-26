@@ -230,7 +230,9 @@ def machine_at(root, identity=None):
         require_sdk(version, (1, 7), 'A sample slicing clock (sliceTiming)')
     if 'bufferBytes' in definition['resources']:
         require_sdk(version, (1, 2), 'An effect buffer (bufferBytes)')
-    if definition['resources'].get('transport'):
+    if kind == 'synth' and 'transport' in definition['resources']:
+        require_sdk(version, (2, 0), 'Synth transport')
+    elif definition['resources'].get('transport'):
         require_sdk(version, (1, 2), "An effect's tempo (transport)")
     if definition['resources'].get('busShift'):
         require_sdk(version, (1, 16), "An effect's bus shift (busShift)")

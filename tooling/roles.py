@@ -69,6 +69,8 @@ class Role:
             allowed.update(COMMON_SERVICES)
             if major != 1:
                 allowed.add('deviceSeed')
+        if major != 1 and self.kind == 'synth' and not self.aux:
+            allowed.add('transport')
         if major != 2 and self.kind == 'synth':
             allowed.add('trackControl')
         return allowed

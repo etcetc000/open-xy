@@ -1,6 +1,6 @@
 /// @file
 
-// Explicit diagnostics only. Never called by the normal audio callbacks.
+// Diagnostic workloads. Only clock-enabled synths check for a diagnostic clock during playback.
 #pragma once
 #include <opxy/transport.hpp>
 #include <opxy/sample.hpp>
@@ -16,6 +16,31 @@ extern "C" int (*volatile sdk_benchmark_loaded)(opxy::u32 slot, const char** id,
                                                 void* (**factory)(opxy::u32)) __asm__("sdk_benchmark_loaded");
 
 namespace opxy { namespace benchmark {
+/// During a stock single-note run, each render advances one block. In a
+/// mixed run, all voices see the same tick for the entire block.
+struct SynthClock {
+    const char* volatile engine; ///< Single-note run ID, null outside that run.
+    const void* volatile voice; ///< Mixed voice for this render only.
+    u32 ticks; ///< Elapsed 96ths of a beat.
+    u32 fraction; ///< Remaining fraction of a tick in units of 1/44100.
+
+    /// @brief Return the current time and advance only a single-note workload.
+    /// @return Playing transport at 120 BPM. Call once per measured voice block.
+    Transport read() {
+        const Transport time{1200u, ticks, true};
+        if (!voice) {
+            fraction += 64u * 192u;
+            if (fraction >= 44100u) {
+                fraction -= 44100u;
+                ++ticks;
+            }
+        }
+        return time;
+    }
+};
+/// Clock shared by the benchmark runner and opt-in synth adapters.
+extern SynthClock synth_clock;
+
 /// Cumulative diagnostic observations. Read deltas between runs.
 struct Stats {
     u32 maximum, /**< Observed bound for the current measurement window. */
