@@ -102,6 +102,15 @@ test('readXymod parses format-4 packages, extracts CONT, derives catalog entry, 
   await assert.rejects(Core.readXymod(badPath.bytes), /unexpected CONT path/);
 });
 
+test('readXymod takes the samples of an engine under its own ID only', async () => {
+  const withSample = async path => {
+    const {bytes, pkg} = await makeXymod({id: 'grit', content: {'display/grit.svg': utf8.encode('<svg/>'), [path]: new Uint8Array(8)}});
+    return Core.readXymod(bytes, pkg, '1.0');
+  };
+  assert.ok((await withSample('samples/grit/one.wav')).content['samples/grit/one.wav']);
+  await assert.rejects(withSample('samples/other/one.wav'), /unexpected CONT path/);
+});
+
 test('mergeSettings handles fresh, existing, options preservation, deselection, invalid, and too-new contracts', () => {
   // Fresh device (null).
   const fresh = Core.mergeSettings(null, ['gem', 'additive']);

@@ -3690,6 +3690,10 @@ function validContPathFor(id, path, displayAsset) {
     const match = /^aux_presets\/([a-z][a-z0-9_]{0,14})\/[a-z0-9][a-z0-9 _-]{0,63}\.json$/.exec(path);
     return Boolean(match && (match[1] === id || match[1] === 'cv'));
   }
+  if (path.startsWith('samples/')) {
+    const match = /^samples\/([a-z][a-z0-9_]{0,14})\/[a-z0-9][a-z0-9_-]{0,23}\.wav$/.exec(path);
+    return Boolean(match && match[1] === id);
+  }
   return false;
 }
 
