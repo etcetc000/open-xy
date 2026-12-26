@@ -23,6 +23,7 @@
 
 extern "C" {
 void* sdk_player_build(opxy::u32 track, opxy::u32 type, opxy::u32 flag) __asm__("sdk_player_build");
+void sdk_player_become(void* object, const opxy::platform::Player* player) __asm__("sdk_player_become");
 opxy::u32 sdk_player_keep(opxy::u32 type) __asm__("sdk_player_keep");
 opxy::u32 sdk_player_ui_type() __asm__("sdk_player_ui_type");
 const char* sdk_player_name(opxy::u32 type) __asm__("sdk_player_name");
@@ -47,16 +48,16 @@ using registry::StockString;
 using opxy::player::Plan;
 
 /// (track, type, flag) -> object or null.
-const u32 kFactory = 0x8d57ee6c;
+OPXY_STOCK_AT(kFactory, 8d57ee6c);
 /// The selected track's live or stored type.
-const u32 kSelectedType = 0x8d57efb8;
+OPXY_STOCK_AT(kSelectedType, 8d57efb8);
 /// (track) -> the track's eight parameter words.
-const u32 kParameters = 0x8d5863d8;
+OPXY_STOCK_AT(kParameters, 8d5863d8);
 const u32 kArpeggio = 2, /**< Profile constant for arpeggio in scheduling held chords on the player clock. */
     kMaestro = 4, /**< Profile constant for maestro in scheduling held chords on the player clock. */
     kStockTypes = 5; /**< Profile constant for stock types in scheduling held chords on the player clock. */
 /// Each track's player object, or null.
-const u32 kPlayers = 0x84efc768;
+OPXY_STOCK_AT(kPlayers, 84efc768);
 /// One per track.
 const u32 kPlayerSlots = 16;
 /// Stock address for continue in this firmware profile.
@@ -283,7 +284,7 @@ void update_plan(void* object, const opxy::player::Update& update) {
 // muted at 2. The decision is PlayerPlans.hpp's player_mute_gate_at.
 /// Stock's track flags in the current scene (8d584474: the scene record's flag byte for the track), which
 ///     its sequencer pass (8d593972) and its arpeggiator's note-on (8d57d020) take as muted at 2.
-const u32 kTrackSceneFlags = 0x8d584474;
+OPXY_STOCK_AT(kTrackSceneFlags, 8d584474);
 static_assert(kRecords == kPlayerRecordsAt && kHeld == kPlayerHeldAt && kTracks == kPlayerTracks,
               "The mute gate reads the records where stock keeps them");
 /// @brief Handle player mute gate during scheduling held chords on the player clock.
@@ -306,6 +307,25 @@ using namespace opxy::platform;
 /// Local name for `__UINT32_TYPE__` in scheduling held chords on the player clock.
 using opxy::u32;
 
+/// @brief A stock Maestro object becomes the player's, as built: State zeroed, the input at the shift row's defaults,
+///     then its method table.
+/// @param object Borrowed object supplied by the current stock callback.
+/// @param p Read-only player borrowed for this call.
+void sdk_player_become(void* object, const Player* p) {
+    __builtin_memset(player_state(object), 0, opxy::player::state_bytes);
+    volatile PlayerInput* input = player_input(object);
+    for (u32 i = 0; i < 8; ++i) {
+        input->shift_value[i] = p->shift && i < p->shift->count ? p->shift->defaults[i] : 0;
+        input->shift_turns[i] = 0;
+    }
+    for (u32 i = 0; i < 4; ++i) input->clicks[i] = input->shift_presses[i] = 0;
+    volatile PlayerTurns* turns = player_turns(object);
+    for (u32 i = 0; i < 8; ++i) turns->turns[i] = 0;
+    turns->events = 0;
+    for (u32 i = 0; i < 8; ++i) turns->read[i] = 0;
+    *static_cast<const void* const**>(object) = p->vtable;
+}
+
 /// @brief An owned type becomes a stock Maestro without the selection flag, which would reset the track's
 ///     recorded Maestro chord, then takes its own methods.
 /// @param track Zero-based stock track index.
@@ -318,18 +338,7 @@ void* sdk_player_build(u32 track, u32 type, u32 flag) {
     if (!p) return reinterpret_cast<void*>(kContinue);
     void* object = stock<void*(u32, u32, u32)>(kFactory)(track, kMaestro, 0);
     if (object) {
-        __builtin_memset(player_state(object), 0, opxy::player::state_bytes);
-        volatile PlayerInput* input = player_input(object);
-        for (u32 i = 0; i < 8; ++i) {
-            input->shift_value[i] = p->shift && i < p->shift->count ? p->shift->defaults[i] : 0;
-            input->shift_turns[i] = 0;
-        }
-        for (u32 i = 0; i < 4; ++i) input->clicks[i] = input->shift_presses[i] = 0;
-        volatile PlayerTurns* turns = player_turns(object);
-        for (u32 i = 0; i < 8; ++i) turns->turns[i] = 0;
-        turns->events = 0;
-        for (u32 i = 0; i < 8; ++i) turns->read[i] = 0;
-        *static_cast<const void* const**>(object) = p->vtable;
+        sdk_player_become(object, p);
         if (track < kTracks) rows[track] = 0;
     }
     return object;
@@ -413,10 +422,10 @@ u32 sdk_player_turn(u32 index, const opxy::i32* event) {
     const u32 inherited[8] = {128, 8, 0, 4}; // stock's doubled buckets; the second page is continuous
     const u32 choices = p->steps[slot] >= 2 ? p->steps[slot] : inherited[slot];
     if (!choices) {
-        stock<void(u32, u32, const opxy::i32*)>(0x8d586538)(track, slot, event);
+        stock<void(u32, u32, const opxy::i32*)>(OPXY_STOCK(8d586538))(track, slot, event);
     } else if (event[1]) {
         const opxy::i32 value = stock<const opxy::i32*(u32)>(kParameters)(track)[slot];
-        stock<void(u32, u32, opxy::i32)>(0x8d586474)(track, slot,
+        stock<void(u32, u32, opxy::i32)>(OPXY_STOCK(8d586474))(track, slot,
             player_enum_turn(value, choices, event[1]));
     }
     return 1;

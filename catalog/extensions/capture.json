@@ -4,7 +4,7 @@
   "maintainer": "etcetc000",
   "status": "published",
   "repository": "https://github.com/etcetc000/open-xy-core-machines",
-  "tag": "v1.6.1",
-  "commit": "efa880a9063b4eb06a72fbae0362b94bbed0b37b",
+  "tag": "v1.14.0",
+  "commit": "46feb2202e00853761062b68d81605c33280bd17",
   "path": "extensions/capture"
 }

@@ -18,7 +18,9 @@ const void* sdk_drumline_get() { return &drumline_stand_in; }
 // This fixture has no synthesis drum kits.
 // Engine 41 is an owned drum kit; nothing else is.
 const opxy::platform::DrumMachine kit41 = {};
+opxy::u8 sdk_drum_possible[256];
 const opxy::platform::DrumMachine* sdk_drum_machine(opxy::u32 engine) { return engine == 41 ? &kit41 : nullptr; }
+bool sdk_drum_kit_engine(opxy::u32 engine) { return engine == 41; }
 // A kit's second Shift row (SynthControls.cpp), as the press hook asks it:
 // whether it takes a Shift press, and what it was asked.
 static bool shift_press_takes;

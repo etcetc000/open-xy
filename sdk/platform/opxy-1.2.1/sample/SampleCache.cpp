@@ -2,6 +2,7 @@
 
 #include "SampleCache.hpp"
 #include "SampleMachines.hpp"
+#include "MachineRecord.hpp"
 #include "Barrier.hpp"
 #include "StockSample.hpp"
 #if OPXY_KIT_CONTROLS
@@ -383,6 +384,13 @@ extern "C" void sdk_sample_cache_reset_keys() {
     keys_dirty = true;
 }
 
+/// @brief A sample machine was loaded: the next worker pass looks for what it is to analyze.
+extern "C" void sdk_sample_cache_again() {
+    sdk_sample_cache_keys_lock();
+    keys_dirty = true;
+    sdk_sample_cache_keys_unlock();
+}
+
 /// @brief Consume the request to resend the assignment snapshot.
 /// @return Value of `result` on completion.
 extern "C" u32 sdk_sample_cache_take_force_send() {
@@ -390,6 +398,9 @@ extern "C" u32 sdk_sample_cache_take_force_send() {
     force_send = 0;
     return result;
 }
+
+/// @brief No machine analyzes samples now: the next snapshot with one is a change, and is sent again.
+extern "C" void sdk_sample_cache_forget_keys() { assigned_count = 0; }
 
 /// @brief Schedule work for the latest set of assigned keys.
 extern "C" void sdk_sample_cache_prepare_keys() {
@@ -428,7 +439,7 @@ extern "C" void sdk_sample_cache_prepare(const void* object) {
     const u32 before = refusals;
     for (u32 i = 0; i < sdk_sample_machine_count; ++i) {
         const SampleMachine& m = sdk_sample_machines[i];
-        if (m.analysis_budget && m.ready() == 1) prepare_for(object, m);
+        if (m.engine() != opxy::platform::kEmptyRow && m.analysis_budget && m.ready() == 1) prepare_for(object, m);
     }
     keep_refusal(before);
 }

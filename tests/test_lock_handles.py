@@ -70,7 +70,7 @@ class LockHandles(unittest.TestCase):
         self.assertEqual(patch['symbols'], {'drum_locks': symbol, 'player_loops': 'sdk_loop_step'})
         self.assertEqual(decode_branch(int(address, 16), bytes.fromhex(before)), (target, True))
         source = (PLATFORM / 'drum/LockHandles.cpp').read_text(encoding='utf-8')
-        self.assertIn('(0x%08x)' % target, source)
+        self.assertIn('OPXY_STOCK(%08x)' % target, source)
         self.assertIn('__asm__("%s")' % symbol, (PLATFORM / 'drum/LockHandles.hpp').read_text(encoding='utf-8'))
         self.assertEqual(native.UNIT_SERVICES['lock_handles'], 'drum_locks')
         with_mix, plain = test_drum_locks.kit(), test_drum_locks.kit(0)

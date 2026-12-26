@@ -139,12 +139,12 @@ class Registration(unittest.TestCase):
     def test_stock_side_names_only_relocated_tables(self):
         with tempfile.TemporaryDirectory() as directory:
             text = generate_registration_stock(directory).read_text(encoding='utf-8')
-        self.assertIn('const Registry kEngines = {%#x, %d, %d,' % (tables.ENGINE_RECORDS, tables.ENGINE_COUNT,
-                                                                     tables.ENGINE_SENTINEL), text)
-        self.assertIn('const Registry kEffects = {%#x, %d, %d,' % (tables.EFFECT_RECORDS, tables.EFFECT_COUNT,
-                                                                     tables.EFFECT_SENTINEL), text)
+        self.assertIn('const Registry kEngines = {reinterpret_cast<Address>(__stock_engine_records), %d, %d,' %
+                      (tables.ENGINE_COUNT, tables.ENGINE_SENTINEL), text)
+        self.assertIn('const Registry kEffects = {reinterpret_cast<Address>(__stock_effect_records), %d, %d,' %
+                      (tables.EFFECT_COUNT, tables.EFFECT_SENTINEL), text)
         self.assertIn('const Pages kPages = {%d,' % tables.SCREEN_COUNT, text)
-        self.assertIn('%#x' % tables.SCREEN_SLOTS, text)
+        self.assertIn('reinterpret_cast<Address>(__stock_screen_slots)', text)
         self.assertNotIn('%#x' % tables.STOCK_ENGINE_RECORDS, text)
         self.assertNotIn('%#x' % tables.STOCK_SCREEN_SLOTS, text)
         self.assertNotIn('%#x' % tables.STOCK_EFFECT_RECORDS, text)

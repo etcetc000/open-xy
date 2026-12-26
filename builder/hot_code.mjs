@@ -1055,6 +1055,29 @@ function moduleRenderLoads(view, facts, home, render) {
     decode(read, at)[1] === 'imm64').map(([, at]) => at))];
 }
 
+// A stock-addressed plan at the addresses the full-memory layout moved stock to (tooling/hot_code.py translate_plan):
+// `place` maps a stock address. With `images`, each region is checked against the original stock, then named by its
+// bytes in the moved base; without, only the addresses change, which is all unplace reads.
+export function translatePlan(plan, place, images = null) {
+  const move = address => hex(place(h(address)));
+  const span = (start, end) => ({start: move(start), end: hex(place(h(start)) + h(end) - h(start))});
+  return {...plan,
+    regions: plan.regions.map(r => {
+      const {start, end} = span(r.entry, r.end), size = h(r.end) - h(r.entry);
+      const moved = {...r, entry: start, end,
+        ...(r.subs ? {subs: r.subs.map(move)} : {}),
+        ...(r.dismissed ? {dismissed: r.dismissed.map(d => ({...d, at: move(d.at), value: move(d.value), witness: move(d.witness)}))} : {})};
+      if (!images) return moved;
+      require(images.sha(images.original.read(h(r.entry), size)) === r.stock_sha256,
+        'region ' + r.entry + ': stock does not hold the plan\'s bytes');
+      return {...moved, stock_sha256: images.sha(images.base.read(h(start), size))};
+    }),
+    ...(plan.direct_calls ? {direct_calls: plan.direct_calls.map(d => {
+      const {start, end} = span(d.caller, d.end);
+      return {...d, caller: start, end};
+    })} : {})};
+}
+
 // The image the step started from, from one it made with `plan` (tooling/hot_code.py unplace): the moved group back
 // in the slot, its near calls as stock has them; each entry window back from its copy, the copy's transfers pointed
 // where the original's go; each direct call back to its entry; the module's whole loads of the render back to

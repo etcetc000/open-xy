@@ -7,6 +7,7 @@
 #include <opxy/sample_engine.hpp>
 #include "Barrier.hpp"
 #include "DrumMachines.hpp"
+#include "ExtensionRecord.hpp"
 #include "FileDelete.hpp"
 #include "RetainedDrawing.hpp"
 #include "Stock.hpp"
@@ -46,9 +47,6 @@ u32 sdk_sample_studio_stock_release(unsigned char*, u32) __asm__("sdk_sample_stu
 void sdk_sample_studio_stock_turn(unsigned char*, u32, const i32*) __asm__("sdk_sample_studio_stock_turn");
 /// @brief Delegate frame to the original sample studio implementation.
 void sdk_sample_studio_stock_frame(void*, i32) __asm__("sdk_sample_studio_stock_frame");
-/// @brief The extension's editor (generated beside its object, tooling/extensions.py).
-/// @return Pointer into the storage used for the sample library on the main board.
-const opxy::studio::Editor* sdk_sample_studio_editor() __asm__("sdk_sample_studio_editor");
 u32 sdk_sample_cache_stock_hash(const char*) __asm__("sdk_sample_cache_stock_hash");
 /// @brief Return the worker's reference to the stock sample manager.
 void sdk_sample_cache_sample_release(u32) __asm__("sdk_sample_cache_sample_release");
@@ -67,14 +65,15 @@ const u32 kLibrary = 0x0801f2fc, /**< Stock address for library in this firmware
 const u32 kStack = 0x0801ed24, /**< Stock address for stack in this firmware profile. */
     kStackCount = 0x14; /**< Profile layout value for stack count in the sample library on the main board. */
 /// Stock's region table counter, bumped before the table goes to the voices (8d58938c), as its slicer does.
-const u32 kRegionChanges = 0x840a0530;
+OPXY_STOCK_AT(kRegionChanges, 840a0530);
 /// Stock's "samples changed" byte: its refresh (8d593594) gathers the keys' files and clears it.
-const u32 kSamplesChanged = 0x840a052d;
+OPXY_STOCK_AT(kSamplesChanged, 840a052d);
 /// The selected track's held notes, one byte a note (non-zero while held).
-const u32 kNoteMap = 0x86bda258;
+OPXY_STOCK_AT(kNoteMap, 86bda258);
 // Stock's sample cache: the manager (its lock at +4), the map and a node's fields.
-const u32 kSampleManager = 0x84048894, /**< Stock address for sample manager in this firmware profile. */
-    kCacheMap = 0x08039f24; /**< Stock address for cache map in this firmware profile. */
+/// Stock sample cache manager, with its lock at offset 4.
+OPXY_STOCK_AT(kSampleManager, 84048894);
+const u32 kCacheMap = 0x08039f24; /**< Stock address for cache map in this firmware profile. */
 const u32 kNodeObject = 0x14, /**< Profile layout value for node object in the sample library on the main board. */
     kNodeCount = 0x18, /**< Profile layout value for node count in the sample library on the main board. */
     kNodeUnwanted = 0x1c, /**< Profile layout value for node unwanted in the sample library on the main board. */
@@ -87,12 +86,12 @@ namespace opxy { namespace studio {
 // ---------------------------------------------------------------- both boards
 u32 now_us() {
     u32 t[2] = {0, 0};
-    stock<void(u32*)>(0x8d5be3a0)(t);
+    stock<void(u32*)>(OPXY_STOCK(8d5be3a0))(t);
     return t[0];
 }
 u32 now_ms() {
     u32 time[2] = {0, 0};
-    stock<void(u32*)>(0x8d5be3a0)(time);
+    stock<void(u32*)>(OPXY_STOCK(8d5be3a0))(time);
     return time[0] / 1000u + time[1] * 4294967u;
 }
 void barrier() { opxy::platform::barrier(); }
@@ -103,27 +102,27 @@ u32 cycles() {
 }
 void log(u32 line, const char* format, i32 a, i32 b, i32 c, i32 d, i32 e, i32 f, i32 g, i32 h, i32 i, i32 j, i32 k,
          i32 l) {
-    stock<void(u32, const char*, u32, const char*, ...)>(0x8c042efc)(3, "sample_studio/editor.cpp", line, format, a, b, c, d, e,
+    stock<void(u32, const char*, u32, const char*, ...)>(OPXY_STOCK(8c042efc))(3, "sample_studio/editor.cpp", line, format, a, b, c, d, e,
                                                                      f, g, h, i, j, k, l);
 }
 void log_audio(u32 line, const char* format, i32 a, i32 b, i32 c, i32 d, i32 e, i32 f) {
-    stock<void(u32, const char*, u32, const char*, ...)>(0x8c042efc)(3, "sample_studio/player.cpp", line, format, a, b,
+    stock<void(u32, const char*, u32, const char*, ...)>(OPXY_STOCK(8c042efc))(3, "sample_studio/player.cpp", line, format, a, b,
                                                                      c, d, e, f);
 }
 void post(void (*job)(u32), void (*done)(u32), u32 arg) {
-    stock<void(u32, u32, void (*)(u32), void (*)(u32))>(0x8d4dd728)(arg, 0, job, done);
+    stock<void(u32, u32, void (*)(u32), void (*)(u32))>(OPXY_STOCK(8d4dd728))(arg, 0, job, done);
 }
-File* file_open(const char* path, const char* mode) { return stock<File*(const char*, const char*)>(0x8fed0348)(path, mode); }
+File* file_open(const char* path, const char* mode) { return stock<File*(const char*, const char*)>(OPXY_STOCK(8fed0348))(path, mode); }
 u32 file_read(void* to, u32 size, u32 count, File* file) {
-    return stock<u32(void*, u32, u32, File*)>(0x8fed05bc)(to, size, count, file);
+    return stock<u32(void*, u32, u32, File*)>(OPXY_STOCK(8fed05bc))(to, size, count, file);
 }
 u32 file_write(const void* from, u32 size, u32 count, File* file) {
-    return stock<u32(const void*, u32, u32, File*)>(0x8fed0780)(from, size, count, file);
+    return stock<u32(const void*, u32, u32, File*)>(OPXY_STOCK(8fed0780))(from, size, count, file);
 }
-void file_close(File* file) { stock<int(File*)>(0x8fed00ae)(file); }
-bool rename_file(const char* from, const char* to) { return stock<u32(const char*, const char*)>(0x8c040bd8)(from, to) != 0; }
+void file_close(File* file) { stock<int(File*)>(OPXY_STOCK(8fed00ae))(file); }
+bool rename_file(const char* from, const char* to) { return stock<u32(const char*, const char*)>(OPXY_STOCK(8c040bd8))(from, to) != 0; }
 bool remove_file(const char* path) { return opxy::platform::delete_file(path); }
-void make_folder(const char* path) { stock<i32(const char*, u32)>(0x8c0bd5bc)(path, 0); }
+void make_folder(const char* path) { stock<i32(const char*, u32)>(OPXY_STOCK(8c0bd5bc))(path, 0); }
 bool file_exists(const char* path) {
     File* file = file_open(path, "rb");
     if (!file) return false;
@@ -133,12 +132,12 @@ bool file_exists(const char* path) {
 
 // ---------------------------------------------------------------- main board
 void* allocate(u32 bytes) {
-    stock<void(u32, i32)>(0x8c03e6f4)(word(kHeap), -1);
-    void* block = stock<void*(u32, u32)>(0x8c048788)(word(kHeap + 4), bytes);
-    stock<void(u32, u32, u32, u32)>(0x8c03e9c8)(word(kHeap), 0, 0, 0);
+    stock<void(u32, i32)>(OPXY_STOCK(8c03e6f4))(word(kHeap), -1);
+    void* block = stock<void*(u32, u32)>(OPXY_STOCK(8c048788))(word(kHeap + 4), bytes);
+    stock<void(u32, u32, u32, u32)>(OPXY_STOCK(8c03e9c8))(word(kHeap), 0, 0, 0);
     return block;
 }
-void release(void* block) { stock<void(void*)>(0x8d4d2910)(block); }
+void release(void* block) { stock<void(void*)>(OPXY_STOCK(8d4d2910))(block); }
 namespace {
 /// Fixed storage for popup text in the sample library on the main board.
 char popup_text[32];
@@ -147,7 +146,7 @@ void popup(const char* text) {
     u32 n = 0;
     for (; n + 1 < sizeof popup_text && text[n]; ++n) popup_text[n] = text[n];
     popup_text[n] = 0;
-    stock<void(const char*, u32, u32, u32)>(0x8d549168)(popup_text, 1, 0, 0x3f000000u);
+    stock<void(const char*, u32, u32, u32)>(OPXY_STOCK(8d549168))(popup_text, 1, 0, 0x3f000000u);
 }
 bool library_on_top() {
     const u32 count = word(kStack + kStackCount);
@@ -189,34 +188,34 @@ bool highlighted(char* out, u32 size) {
     if (!out || !size) return false;
     StockString text;
     __builtin_memset(&text, 0, sizeof text);
-    const u32 tree = stock<u32()>(0x8c0ad5dc)();
-    stock<void(StockString*, u32)>(0x8c0a84b4)(&text, tree);
+    const u32 tree = stock<u32()>(OPXY_STOCK(8c0ad5dc))();
+    stock<void(StockString*, u32)>(OPXY_STOCK(8c0a84b4))(&text, tree);
     const char* chars = text.capacity >= 16 ? text.data : text.text;
     u32 n = 0;
     for (; chars && n + 1 < size && n < text.size && chars[n]; ++n) out[n] = chars[n];
     out[n] = 0;
-    if (text.capacity >= 16 && text.data) stock<void(void*)>(0x8d4d2910)(text.data);
+    if (text.capacity >= 16 && text.data) stock<void(void*)>(OPXY_STOCK(8d4d2910))(text.data);
     return n > 0;
 }
 // The last highlighted file stock keeps (96 bytes).
-bool highlight_seen() { return byte(0x84039408) != 0; }
-void stop_audition() { stock<void()>(0x8c0a1454)(); }
+bool highlight_seen() { return byte(OPXY_STOCK(84039408)) != 0; }
+void stop_audition() { stock<void()>(OPXY_STOCK(8c0a1454))(); }
 // Stock's library caches its listing and lists a folder again only after a change clears its flag,
 // as stock's own preset save does (8c0b4fce: 8c0a7e70(8c0ad5dc())); then the library's own listing
 // step, as entering the library queues it (8c0a2ee4: 8d4dd728(0, 0, 8c0a349c, 0)).
 void relist_library() {
-    const u32 tree = stock<u32()>(0x8c0ad5dc)();
-    stock<void(u32)>(0x8c0a7e70)(tree);
-    stock<void(u32, u32, u32, u32)>(0x8d4dd728)(0, 0, 0x8c0a349cu, 0);
+    const u32 tree = stock<u32()>(OPXY_STOCK(8c0ad5dc))();
+    stock<void(u32)>(OPXY_STOCK(8c0a7e70))(tree);
+    stock<void(u32, u32, u32, u32)>(OPXY_STOCK(8d4dd728))(0, 0, OPXY_STOCK(8c0a349c), 0);
 }
 // Stock's preset index, built at boot (8d4eefec(1)); its preset rename and delete build it again
 // with 8d4eefec(0) on the GUI side. It reads the card: about 1.4 s.
-void rescan_presets() { stock<void(u32)>(0x8d4eefec)(0); }
-u32 note_serial(u32 track) { return stock<u32(u32)>(0x8d4d6c08)(track); }
+void rescan_presets() { stock<void(u32)>(OPXY_STOCK(8d4eefec))(0); }
+u32 note_serial(u32 track) { return stock<u32(u32)>(OPXY_STOCK(8d4d6c08))(track); }
 bool note_held(u32 track, u32 note) {
     return note < 128 && track < 8 && reinterpret_cast<const volatile unsigned char*>(kNoteMap + track * 128)[note] != 0;
 }
-unsigned char* key_entry(u32 track, u32 key) { return stock<unsigned char*(u32, u32)>(0x8d589370)(track, key); }
+unsigned char* key_entry(u32 track, u32 key) { return stock<unsigned char*(u32, u32)>(OPXY_STOCK(8d589370))(track, key); }
 const char* entry_path(const unsigned char* entry) { return reinterpret_cast<const char*>(entry + 0x20); }
 i32 entry_frames(const unsigned char* entry) {
     return static_cast<i32>(opxy::platform::pad_word(entry, opxy::platform::pad_record::kFrames));
@@ -245,22 +244,22 @@ void set_entry_whole(unsigned char* entry, u32 frames) {
 // 8d589ac0, which keeps the key's root and fine: an empty key's are 0, 0, which the voices read as 60
 // semitones up, so it gets 60; a sampler or multisampler key takes root and length with 8d589b8c).
 bool put_file(u32 track, u32 engine, u32 key, const char* path, u32 frames, u32 root) {
-    if (!stock<u32(u32, u32, const char*)>(0x8d5893bc)(track, key, path)) return false;
+    if (!stock<u32(u32, u32, const char*)>(OPXY_STOCK(8d5893bc))(track, key, path)) return false;
     if (engine == engine_drum) {
-        stock<void(u32, u32, u32, u32)>(0x8d589ac0)(track, key, frames, 0);
+        stock<void(u32, u32, u32, u32)>(OPXY_STOCK(8d589ac0))(track, key, frames, 0);
         unsigned char* entry = key_entry(track, key);
         if (entry && !entry_root(entry) && !entry_fine(entry)) set_entry_tuning(entry, 60, 0);
     } else {
-        stock<void(u32, u32, u32, u32, u32, u32, u32)>(0x8d589b8c)(track, key, root, 0xffffffffu, 0xffffffffu, frames, 0);
+        stock<void(u32, u32, u32, u32, u32, u32, u32)>(OPXY_STOCK(8d589b8c))(track, key, root, 0xffffffffu, 0xffffffffu, frames, 0);
     }
     return true;
 }
 void send_regions(u32 track, bool changed) {
-    *reinterpret_cast<volatile u32*>(kRegionChanges) = word(kRegionChanges) + 1;
-    stock<void(u32)>(0x8d58938c)(track);
-    if (changed) *reinterpret_cast<volatile unsigned char*>(kSamplesChanged) = 1;
+    *opxy::platform::at<volatile u32>(kRegionChanges) = word(kRegionChanges) + 1;
+    stock<void(u32)>(OPXY_STOCK(8d58938c))(track);
+    if (changed) *opxy::platform::at<volatile unsigned char>(kSamplesChanged) = 1;
 }
-void samples_changed() { *reinterpret_cast<volatile unsigned char*>(kSamplesChanged) = 1; }
+void samples_changed() { *opxy::platform::at<volatile unsigned char>(kSamplesChanged) = 1; }
 bool samples_gathered() { return !byte(kSamplesChanged); }
 u32 sample_key(const char* path) { return sdk_sample_cache_stock_hash(path); }
 // A sample from stock's cache, wanted by stock or not (its acquire refuses unwanted ones while the
@@ -268,9 +267,9 @@ u32 sample_key(const char* path) { return sdk_sample_cache_stock_hash(path); }
 Borrowed borrow(u32 key) {
     Borrowed b = {nullptr, 0, false};
     const u32 lock = word(kSampleManager) + 4;
-    stock<void(u32)>(0x8d5be032)(lock);
+    stock<void(u32)>(OPXY_STOCK(8d5be032))(lock);
     u32 wanted_key = key;
-    unsigned char* node = stock<unsigned char*(u32, u32*)>(0x8d509824)(kCacheMap, &wanted_key);
+    unsigned char* node = stock<unsigned char*(u32, u32*)>(OPXY_STOCK(8d509824))(kCacheMap, &wanted_key);
     if (reinterpret_cast<u32>(node) != word(kCacheMap + 4)) {
         b.state = 1;
         b.unwanted = node[kNodeUnwanted] != 0;
@@ -281,14 +280,14 @@ Borrowed borrow(u32 key) {
             b.state = 2;
         }
     }
-    stock<void(u32)>(0x8d5be060)(lock);
+    stock<void(u32)>(OPXY_STOCK(8d5be060))(lock);
     return b;
 }
 void release_sample(u32 key) { sdk_sample_cache_sample_release(key); }
 SampleView sample_view(const void* object) { return opxy::platform::stock_sample_view(object); }
 // Main board to audio board: stock's B3 parameter send (8d4dc84c); IDs 146..160 are the player's.
 void send(u32 channel, i32 value) {
-    if (channel < 15) stock<void(u32, i32)>(0x8d4dc84c)(146 + channel, value);
+    if (channel < 15) stock<void(u32, i32)>(OPXY_STOCK(8d4dc84c))(146 + channel, value);
 }
 }}  // namespace opxy::studio
 
@@ -337,11 +336,11 @@ void init(Object* o) {
 void unused_frame(Object*, i32) {}
 /// Dispatch table associated with this engine.
 const opxy::screen::VTable<Renderer> methods = {&opxy::screen::destroy<Object>, &opxy::screen::destroy<Object>,
-                                               reinterpret_cast<const void*>(0x8d51fcd4), unused_frame, init,
-                                               reinterpret_cast<const void*>(0x8c0867f0)};
+                                               opxy::screen::kStock8.pointer(), unused_frame, init,
+                                               opxy::screen::kStock20.pointer()};
 /// @brief Resolve editor for the sample library on the main board.
 /// @return Pointer into the storage used for the sample library on the main board.
-const studio::Editor* editor() { return sdk_sample_studio_editor(); }
+const studio::Editor* editor() { return sdk_extension_parts.editor; }
 /// @brief The library's keys and turns go to the editor only while the library is on top, as its methods
 ///     only run then; anything else is stock's, unchanged.
 /// @return The encoded result `studio::library_on_top() ? editor() : nullptr`.
@@ -368,7 +367,7 @@ bool surface_ready(const char* const* artwork, u32 paths, u32 nodes, u32 texts, 
         constructed = true;
     }
     if (!bound) {
-        if (!object.base.svg) stock<void(opxy::screen::Base*)>(0x8d520ce0)(&object.base);
+        if (!object.base.svg) stock<void(opxy::screen::Base*)>(OPXY_STOCK(8d520ce0))(&object.base);
         if (object.base.svg) {
             init(&object);
             bound = true;
@@ -430,7 +429,7 @@ void surface_blank() {
     if (!library_frame) return;
     i32 a[2] = {-4096, 110 * 1024}, b[2] = {484 * 1024, 110 * 1024};
     const u32 black = 0xff000000;
-    stock<void(i32*, i32*, i32, const u32*)>(0x8d5fe884)(a, b, 224 * 1024, &black);
+    stock<void(i32*, i32*, i32, const u32*)>(OPXY_STOCK(8d5fe884))(a, b, 224 * 1024, &black);
 }
 }}  // namespace opxy::studio
 

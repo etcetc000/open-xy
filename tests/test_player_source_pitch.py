@@ -282,7 +282,7 @@ class HostExecution(unittest.TestCase):
             'P0.H = sdk_tone_stepping;', 'P0.L = sdk_tone_stepping;', 'P0 = [P0];', 'CC = P0 == 0;',
             'IF CC JUMP .Ltone_stock;', 'R3 = B [P5 + 2] (X);', 'CC = R3 == 0;', 'IF CC JUMP .Ltone_stock;',
             'P0.H = sdk_tone_due;', 'P0.L = sdk_tone_due;', 'B [P0] = R3;', 'JUMP.L sdk_tone_start;',
-            '.Ltone_stock:', 'P0.H = 0x8d59;', 'P0.L = 0x5738;', 'JUMP (P0);'])
+            '.Ltone_stock:', 'P0.H = stock_8d595738;', 'P0.L = stock_8d595738;', 'JUMP (P0);'])
         # The kind at message + 2; the replaced bundle's R0 and P5 and the exit after it.
         self.assertEqual(body('sdk_tone_receive_hook'), [
             'R0 = B [P5 + 2] (Z);', 'R1 = 0x9a (Z);', 'CC = R0 == R1;', 'IF !CC JUMP .Lreceive_none;',
@@ -300,7 +300,7 @@ class HostExecution(unittest.TestCase):
             'P0 = [FP + 0x24];', 'P1 = [FP + 0x34];', 'R3 = 0;', 'CC = P0 == 0;', 'IF CC JUMP .Lsource_store;',
             'R3 = 3;', 'CC = P0 == 1;', 'IF !CC JUMP .Lsource_store;', 'R3 = 1;', 'CC = P1 == 0;',
             'IF CC JUMP .Lsource_store;', 'R3 = 2;', '.Lsource_store:', 'P0.H = sdk_player_note_source;',
-            'P0.L = sdk_player_note_source;', 'B [P0] = R3;', 'P0.H = 0x8d57;', 'P0.L = 0xede0;', 'JUMP (P0);'])
+            'P0.L = sdk_player_note_source;', 'B [P0] = R3;', 'P0.H = stock_8d57ede0;', 'P0.L = stock_8d57ede0;', 'JUMP (P0);'])
 
 
 @unittest.skipUnless(os.environ.get('OPXY_TEST_STOCK_OS'), 'Stock OS not supplied')

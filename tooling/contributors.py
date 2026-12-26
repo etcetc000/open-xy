@@ -11,6 +11,8 @@ def validate_source_boundary(source, name='<engine>'):
     code = re.sub(r'/\*.*?\*/|//[^\n]*', '', source, flags=re.S)
     require(not re.search(r'^\s*#\s*(if|ifdef|ifndef|elif|else|endif)\b', code, re.M),
             name + ': conditional compilation belongs in SDK support code')
+    require(not re.search(r'\bstock_[0-9a-f]{8}\b', code),
+            name + ': stock symbols are private to platform code and generated adapters')
     require(not re.search(r'\b(_WIN32|__bfin__|__asm__|asm)\b', code),
             name + ': platform/compiler primitives belong in SDK support code')
     require(not re.search(r'#\s*include\s*[<"](?:windows\.h|io\.h|fcntl\.h)[>"]', code),
@@ -65,6 +67,8 @@ def validate_native_assembly(source, name, prefix, symbol, state=False):
     require(not any('\\' in statement for statement in assembly_statements(source)),
             f'{name}: no macro argument substitution (\\)')
     for statement in assembly_statements(source):
+        require(not re.search(r'\bstock_[0-9a-f]{8}\b', statement),
+                name + ': stock symbols are private to platform code and generated adapters')
         if directive := re.match(r'\.(\S+)\s*(.*)$', statement):
             kind, operands = directive.group(1).lower(), directive.group(2).strip()
             require(kind in NATIVE_DIRECTIVES, f'{name}: the .{kind} directive is not allowed in a native unit')

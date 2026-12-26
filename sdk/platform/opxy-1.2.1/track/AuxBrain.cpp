@@ -27,7 +27,7 @@ namespace brain = opxy::platform::aux_brain;
 // per-tick remap of the instrument tracks' held notes passes (8d58c4e4): the key's transpose, then the
 // chord's or the scale's snap. With no Brain set it returns the pitch unchanged. The track is not read.
 /// 8d58c250: stock's Brain map, (track, pitch, two flag bytes) -> pitch.
-const u32 kBrainMap = 0x8d58c250;
+OPXY_STOCK_AT(kBrainMap, 8d58c250);
 
 /// Track and pitch held by the auxiliary controller.
 brain::Latch latch;

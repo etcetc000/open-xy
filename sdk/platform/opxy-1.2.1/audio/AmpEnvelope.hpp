@@ -25,7 +25,7 @@ struct EnvelopeWords {
 inline void amp_envelope(u32 track, draw::Envelope& amp) {
     amp.attack = amp.decay = amp.sustain = amp.release = draw::envelope_unavailable;
     if (track >= kTracks) return;
-    const EnvelopeWords* p = stock<const EnvelopeWords*(u32)>(0x8d4d7680)(track);
+    const EnvelopeWords* p = stock<const EnvelopeWords*(u32)>(OPXY_STOCK(8d4d7680))(track);
     if (!p || !p->begin || p->begin & 3 || p->end < p->begin || p->end - p->begin < 16) return;
     const i32* words = at<const i32>(p->begin);
     const draw::Envelope read = {words[0], words[1], words[2], words[3]};

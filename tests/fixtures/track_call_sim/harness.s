@@ -36,7 +36,7 @@ stub_loop:
 .section .bss
 .align 4
 save_area:
-    .space 8
+    .space 12
 
 .section .text
 .align 2

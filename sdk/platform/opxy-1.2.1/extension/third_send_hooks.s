@@ -27,7 +27,7 @@ sdk_third_send_call:
     R0 = R7;
     R1 = R6;
     R2 = R4;
-    P1.H = 0x8d50; P1.L = 0xfdc0;
+    P1.H = stock_8d50fdc0; P1.L = stock_8d50fdc0;
     CALL (P1);
     SP += 12;
     (R7:4) = [SP++];
@@ -126,8 +126,8 @@ sdk_third_send_page_hook:
     UNLINK;
     RTS;
 1:
-    P1.L = 0x0534;
-    P1.H = 0x840a;
+    P1.L = stock_840a0534;
+    P1.H = stock_840a0534;
     RTS;
 .size sdk_third_send_page_hook, .-sdk_third_send_page_hook
 
@@ -171,8 +171,8 @@ sdk_third_send_turn_hook:
     UNLINK;
     RTS;
 1:
-    P5.L = 0x0534;
-    P5.H = 0x840a;
+    P5.L = stock_840a0534;
+    P5.H = stock_840a0534;
     RTS;
 .size sdk_third_send_turn_hook, .-sdk_third_send_turn_hook
 
@@ -270,6 +270,6 @@ sdk_third_send_stock_mixer_turn:
     R3 = 8;
     CC = R1 < R3 (IU);
     LINK 12;
-    P0.H = 0x8c09; P0.L = 0x3890;
+    P0.H = stock_8c093890; P0.L = stock_8c093890;
     JUMP (P0);
 .size sdk_third_send_stock_mixer_turn, .-sdk_third_send_stock_mixer_turn

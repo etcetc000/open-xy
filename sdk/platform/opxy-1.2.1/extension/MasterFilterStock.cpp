@@ -82,17 +82,17 @@ void publish(bool reset_audio = false) {
     sequence = (sequence + 1) & 0x1fffffu;
     u32 count = 0;
     master_processor::parameters(count, menu.type);
-    stock<void(u32, i32)>(0x8d4dc84c)(message_id,
+    stock<void(u32, i32)>(OPXY_STOCK(8d4dc84c))(message_id,
                                       static_cast<i32>((sequence << 10) | (count << 5) | (reset_audio ? 512u : 0u) | menu.type));
     for (u32 i = 0; i < count; ++i)
-        stock<void(u32, i32)>(0x8d4dc84c)(message_id + 1 + i, menu.values[i]);
-    stock<void(u32, i32)>(0x8d4dc84c)(commit_id, static_cast<i32>(sequence));
+        stock<void(u32, i32)>(OPXY_STOCK(8d4dc84c))(message_id + 1 + i, menu.values[i]);
+    stock<void(u32, i32)>(OPXY_STOCK(8d4dc84c))(commit_id, static_cast<i32>(sequence));
 }
 /// @brief Publish edit during master-bus processing.
 /// @param before Value captured before applying the change.
 void publish_edit(u32 before) {
     if (before != menu.signature())
-        stock<void()>(0x8d585ee8)();
+        stock<void()>(OPXY_STOCK(8d585ee8))();
     publish();
 }
 
@@ -101,15 +101,17 @@ void publish_edit(u32 before) {
 namespace {
 /// Active master processor choice.
 stock_browser::StockSelector<max_processors + 1> selector = {};
+/// Each of its rows' processor number: they have no gaps, and the first is the EQ.
+u8 choices[max_processors + 1];
 /// @brief Current destination chosen by the GUI.
 /// @param index Zero-based position in the selected table.
 void selected(void *, u32 index) {
     if (menu.open) {
         const u32 before = menu.signature(), old_type = menu.type;
-        menu.candidate = index;
+        menu.candidate = choices[index];
         menu.confirm();
         master_processor::reset_project();
-        if(before != menu.signature())stock<void()>(0x8d585ee8)();
+        if(before != menu.signature())stock<void()>(OPXY_STOCK(8d585ee8))();
         publish(old_type != menu.type);
     }
 }
@@ -119,13 +121,19 @@ void cancelled(void *) { menu.cancel(); }
 void show_browser() {
     if (menu.open)
         return;
-    const u32 count = processor_count();
-    if (!count)
+    const char* labels[max_processors + 1] = {"original eq"};
+    u32 count = 1, now = 0;
+    for (u32 type = 1; type <= max_processors; ++type)
+        if (const Registration* const entry = registration(type)) {
+            if (type == menu.type)
+                now = count;
+            choices[count] = static_cast<u8>(type);
+            labels[count++] = entry->processor->label;
+        }
+    if (count == 1)
         return;
     menu.show();
-    const char* labels[max_processors + 1] = {"original eq"};
-    for(u32 i=1;i<=count;++i)labels[i]=registration(i).processor->label;
-    if (!selector.open("filter", labels, count+1, menu.type, {nullptr, selected, cancelled}))
+    if (!selector.open("filter", labels, count, now, {nullptr, selected, cancelled}))
         menu.cancel();
 }
 /// @brief Resolve buttons for master-bus processing.
@@ -196,7 +204,7 @@ void sdk_master_turn(void *controller, u32 position, const i32 *event) {
                         choice = n - 1;
                     value = static_cast<i32>(((0x80000000u / n) * (2 * static_cast<u32>(choice) + 1)) / 2);
                 } else {
-                    value = stock<i32(i32, const i32 *, u32, i32)>(0x8d4d6cc8)(value, event, 3, -1);
+                    value = stock<i32(i32, const i32 *, u32, i32)>(OPXY_STOCK(8d4d6cc8))(value, event, 3, -1);
                     if (value < 0)
                         value = 0;
                 }
@@ -228,7 +236,7 @@ void sdk_master_receive(u32 base, u32 id, i32 value) {
             staged.type=word&31u;staged_count=(word>>5)&15u;
             staged_reset=(word&512u)!=0;staged_sequence=word>>10;
             u32 count=0;master_processor::parameters(count,staged.type);
-            if(staged.type>processor_count() || staged_count!=count || staged_count>parameter_slots)staging=false;
+            if((staged.type && !registration(staged.type)) || staged_count!=count || staged_count>parameter_slots)staging=false;
         } else if(staging && id==commit_id) {
             if(value>=0 && static_cast<u32>(value)==staged_sequence && staged_mask==((1u<<staged_count)-1)) {
                 if(staged_reset || staged.type!=audio_state.type)++audio_epoch;
@@ -242,7 +250,7 @@ void sdk_master_receive(u32 base, u32 id, i32 value) {
         }
         return;
     }
-    stock<void(u32,u32,i32)>(0x8d50eb8c)(base,id,value);
+    stock<void(u32,u32,i32)>(OPXY_STOCK(8d50eb8c))(base,id,value);
 }
 namespace {
 /// @brief Handle ramp during master-bus processing.
@@ -266,9 +274,8 @@ void sdk_master_process(void* object,i32* left,i32* right) {
         fading_out=true;ramp(0);
     }
     if(!audio_processor && audio_state.type) {
-        const auto entry=registration(audio_state.type);
-        audio_processor=entry.processor;
-        if(audio_processor) {
+        if(const Registration* const entry=registration(audio_state.type)) {
+            audio_processor=entry->processor;
             audio_processor->reset();active_state=audio_state;active_epoch=audio_epoch;
             fading_out=false;ramp(32768);
         }
@@ -297,21 +304,35 @@ void sdk_master_process(void* object,i32* left,i32* right) {
         audio_processor->reset();audio_processor=nullptr;active_state={};fading_out=false;
     }
 }
+namespace {
+/// @brief Take a whole state on the GUI, with every processor's defaults beside it.
+/// @param state The state.
+void apply(const State& state) {
+    menu.reset();
+    menu.type = menu.candidate = state.type;
+    for (u32 i = 0; i < parameter_slots; ++i)
+        menu.values[i] = menu.bank[state.type ? state.type : first_processor()][i] = state.values[i];
+    master_processor::reset_project();
+}
+}
 /// @brief Reset the active master selection for a project transition.
 /// @return Value of `project` on completion.
 u32 sdk_master_project() {
     // Called only by the full active-project parameter publication, after
     // stock has switched projects. Save and ordinary EQ edits don't reach it.
-    const u32 project = stock<u32()>(0x8d584210)();
-    const State restored = restore_state(project);
-    menu.reset();
-    menu.type = menu.candidate = restored.type;
-    for (u32 i = 0; i < parameter_slots; ++i)
-        menu.values[i] = restored.values[i];
-    for(u32 i=0;i<parameter_slots;++i)menu.bank[restored.type ? restored.type : 1][i]=restored.values[i];
-    master_processor::reset_project();
+    const u32 project = stock<u32()>(OPXY_STOCK(8d584210))();
+    apply(restore_state(project));
     publish(true);
     return project;
+}
+/// @brief The startup loader made its extensions active, on the audio processor first. The first project may have been
+///     opened before: its choice is taken now.
+void sdk_master_loaded() {
+    State state;
+    const bool taken = adopt(state);
+    apply(taken ? state : menu.type ? current() : defaults());
+    if (taken)
+        publish(true);
 }
 
 extern "C" void sdk_project_new() __asm__("sdk_project_new");

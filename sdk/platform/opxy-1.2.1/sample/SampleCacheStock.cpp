@@ -7,6 +7,7 @@
 // site. Device-only: the host test fixture supplies its own doubles.
 #include "SampleCache.hpp"
 #include "SampleMachines.hpp"
+#include "MachineRecord.hpp"
 #include "SampleOverview.hpp"
 #include "Stock.hpp"
 
@@ -56,18 +57,24 @@ using opxy::platform::word;
 /// Stock heap: mutex, then pool.
 const u32 kHeap = 0x08036aa4;
 /// Stock sample cache manager pointer.
-const u32 kSampleManager = 0x84048894;
+OPXY_STOCK_AT(kSampleManager, 84048894);
 /// Desired-list send state: +12 sent sum, +16 current sum.
-const u32 kSendState = 0x84297630;
+OPXY_STOCK_AT(kSendState, 84297630);
 /// The gather's previous path sum.
-const u32 kOldSum = 0x840393d0;
+OPXY_STOCK_AT(kOldSum, 840393d0);
 /// Gather's pending track list (SampleCache.cpp PendingTrack).
-const u32 kPendingTracks = 0x8429d1ac;
+OPXY_STOCK_AT(kPendingTracks, 8429d1ac);
 /// Stock address for pending count in this firmware profile.
-const u32 kPendingCount = 0x8429d5ac;
+OPXY_STOCK_AT(kPendingCount, 8429d5ac);
 /// @brief Check the analysis ready condition for sample assignment and analysis.
-/// @return True when `opxy::platform::any_sample_analysis()`.
-bool analysis_ready() { return opxy::platform::any_sample_analysis(); }
+/// @return True when a ready machine prepares samples.
+bool analysis_ready() {
+    for (opxy::u32 i = 0; i < sdk_sample_machine_count; ++i) {
+        const opxy::platform::SampleMachine& m = sdk_sample_machines[i];
+        if (m.engine() != opxy::platform::kEmptyRow && m.analysis_budget && m.ready() == 1) return true;
+    }
+    return false;
+}
 }
 
 // Gather completion (8d4daf7e): the stock track array is stable while its busy
@@ -82,9 +89,13 @@ bool analysis_ready() { return opxy::platform::any_sample_analysis(); }
 /// @return Previous checksum, adjusted to force a refresh when the assigned keys change.
 u32 sdk_sample_cache_old_sum(u32 new_sum) {
     const u32 old_sum = word(kOldSum);
-    if (!analysis_ready()) return old_sum;
+    if (!analysis_ready()) {
+        // The messages carry no marks now (sdk_sample_cache_message_priority), so the audio role forgets them.
+        sdk_sample_cache_forget_keys();
+        return old_sum;
+    }
     const bool browsing = word(opxy::platform::kScreen) == opxy::platform::kSampleBrowserScreen;
-    return sdk_sample_cache_snapshot_keys(new_sum, old_sum, browsing ? nullptr : reinterpret_cast<const void*>(kPendingTracks),
+    return sdk_sample_cache_snapshot_keys(new_sum, old_sum, browsing ? nullptr : opxy::platform::at<const void>(kPendingTracks),
                                           browsing ? 0 : word(kPendingCount));
 }
 // Cache message construction (8d4da57c) loads the priority byte at +100 of the
@@ -104,30 +115,30 @@ u32 sdk_sample_cache_message_priority(const unsigned char* message) {
 /// @param bytes Extent in bytes.
 /// @return Pointer into the storage used for sample assignment and analysis.
 void* sdk_sample_cache_alloc(u32 bytes) {
-    stock<void(u32, i32)>(0x8c03e6f4)(word(kHeap), -1);
-    void* const block = stock<void*(u32, u32)>(0x8c048788)(word(kHeap + 4), bytes);
-    stock<void(u32, u32, u32, u32)>(0x8c03e9c8)(word(kHeap), 0, 0, 0);
+    stock<void(u32, i32)>(OPXY_STOCK(8c03e6f4))(word(kHeap), -1);
+    void* const block = stock<void*(u32, u32)>(OPXY_STOCK(8c048788))(word(kHeap + 4), bytes);
+    stock<void(u32, u32, u32, u32)>(OPXY_STOCK(8c03e9c8))(word(kHeap), 0, 0, 0);
     return block;
 }
 /// @brief Release the allocator block used by a retired analysis.
-void sdk_sample_cache_free(void* block) { stock<void(void*)>(0x8d4d2910)(block); }
+void sdk_sample_cache_free(void* block) { stock<void(void*)>(OPXY_STOCK(8d4d2910))(block); }
 /// @brief Compute the cache key using the stock path mapping.
 /// @param path Storage path valid for this operation.
 /// @return Value of `stock<u32(const char*)>(0x8d4e813a)(path)` on completion.
-u32 sdk_sample_cache_stock_hash(const char* path) { return stock<u32(const char*)>(0x8d4e813a)(path); }
+u32 sdk_sample_cache_stock_hash(const char* path) { return stock<u32(const char*)>(OPXY_STOCK(8d4e813a))(path); }
 /// @brief Serialize access to the active preparation priorities.
-void sdk_sample_cache_keys_lock() { stock<void(u32)>(0x8d5be032)(word(kSampleManager)); }
+void sdk_sample_cache_keys_lock() { stock<void(u32)>(OPXY_STOCK(8d5be032))(word(kSampleManager)); }
 /// @brief Serialize access to the active preparation priorities.
-void sdk_sample_cache_keys_unlock() { stock<void(u32)>(0x8d5be060)(word(kSampleManager)); }
+void sdk_sample_cache_keys_unlock() { stock<void(u32)>(OPXY_STOCK(8d5be060))(word(kSampleManager)); }
 /// @brief Hold the source sample while background analysis is running.
 /// @param key Key associated with the event.
 /// @return Pointer into the storage used for sample assignment and analysis.
 const void* sdk_sample_cache_sample_acquire(u32 key) {
-    return stock<const void*(u32, u32)>(0x8d509d70)(word(kSampleManager), key);
+    return stock<const void*(u32, u32)>(OPXY_STOCK(8d509d70))(word(kSampleManager), key);
 }
 /// @brief Return the worker's reference to the stock sample manager.
 /// @param key Key associated with the event.
-void sdk_sample_cache_sample_release(u32 key) { stock<void(u32, u32)>(0x8d509df8)(word(kSampleManager), key); }
+void sdk_sample_cache_sample_release(u32 key) { stock<void(u32, u32)>(OPXY_STOCK(8d509df8))(word(kSampleManager), key); }
 
 // 8d50bc58: eviction found no remaining references. Release the analysis
 // before stock destroys the PCM.
@@ -137,10 +148,11 @@ void sdk_sample_cache_sample_release(u32 key) { stock<void(u32, u32)>(0x8d509df8
 u32 sdk_sample_cache_destroy(void* object) {
     sdk_sample_overview_release(object);
     sdk_sample_cache_release(object);
-    return stock<u32(void*)>(0x8d508230)(object);
+    return stock<u32(void*)>(OPXY_STOCK(8d508230))(object);
 }
 // Desired-list additions from the GUI (8d4daa06) and audio (8d4d8544) roles.
-// Only GUI additions mark assigned keys; both admit them to the wanted list.
+// Only GUI additions mark assigned keys; both admit them to the wanted list, with or without a machine that analyzes
+// samples now: a loadable one may come later, and stock must never see a mark.
 /// @brief Desired-list additions from the GUI (8d4daa06) and audio (8d4d8544) roles.
 /// @param manager Owning stock service.
 /// @param entry Item in the owning registry.
@@ -148,8 +160,8 @@ u32 sdk_sample_cache_destroy(void* object) {
 /// @param priority Scheduling order for the requested work.
 /// @return Stock enqueue result with the assigned key priority applied.
 u32 sdk_sample_cache_gui_add(u32 manager, u32 entry, u32 key, u32 priority) {
-    if (analysis_ready()) priority = sdk_sample_cache_accept_key(key, sdk_sample_cache_tag_priority(key, priority));
-    return stock<u32(u32, u32, u32, u32)>(0x8d50b7f4)(manager, entry, key, priority);
+    priority = sdk_sample_cache_accept_key(key, sdk_sample_cache_tag_priority(key, priority));
+    return stock<u32(u32, u32, u32, u32)>(OPXY_STOCK(8d50b7f4))(manager, entry, key, priority);
 }
 /// @brief Collect a sample reference for the next analysis pass.
 /// @param manager Owning stock service.
@@ -158,23 +170,23 @@ u32 sdk_sample_cache_gui_add(u32 manager, u32 entry, u32 key, u32 priority) {
 /// @param priority Scheduling order for the requested work.
 /// @return Stock enqueue result with the assigned key priority applied.
 u32 sdk_sample_cache_audio_add(u32 manager, u32 entry, u32 key, u32 priority) {
-    if (analysis_ready()) priority = sdk_sample_cache_accept_key(key, priority);
-    return stock<u32(u32, u32, u32, u32)>(0x8d50b7f4)(manager, entry, key, priority);
+    priority = sdk_sample_cache_accept_key(key, priority);
+    return stock<u32(u32, u32, u32, u32)>(OPXY_STOCK(8d50b7f4))(manager, entry, key, priority);
 }
 /// @brief Stock reset locks manager+0 until commit; wanted keys reset in the same transaction (8d4da9be,
 ///     8d4d84d8).
 /// @param manager Owning stock service.
 /// @return Original cache operation status.
 u32 sdk_sample_cache_reset(u32 manager) {
-    const u32 result = stock<u32(u32)>(0x8d509d4c)(manager);
-    if (analysis_ready()) sdk_sample_cache_reset_keys();
+    const u32 result = stock<u32(u32)>(OPXY_STOCK(8d509d4c))(manager);
+    sdk_sample_cache_reset_keys();
     return result;
 }
 /// @brief 8d50c59c: after the stock file worker loads assigned samples, prepare analysis.
 /// @param manager Owning stock service.
 /// @return Original cache operation status.
 u32 sdk_sample_cache_worker(u32 manager) {
-    const u32 result = stock<u32(u32)>(0x8d50bca0)(manager);
+    const u32 result = stock<u32(u32)>(OPXY_STOCK(8d50bca0))(manager);
     if (analysis_ready()) sdk_sample_cache_prepare_keys();
     sdk_sample_overview_prepare();
     return result;
@@ -185,7 +197,7 @@ u32 sdk_sample_cache_worker(u32 manager) {
 /// @return Value of `result` on completion.
 u32 sdk_sample_cache_send() {
     const bool unchanged = word(kSendState + 12) == word(kSendState + 16);
-    const u32 result = stock<u32()>(0x8d4da8c8)();
-    if (analysis_ready() && sdk_sample_cache_take_force_send() && unchanged) stock<void(u32)>(0x8d4da2d0)(1);
+    const u32 result = stock<u32()>(OPXY_STOCK(8d4da8c8))();
+    if (analysis_ready() && sdk_sample_cache_take_force_send() && unchanged) stock<void(u32)>(OPXY_STOCK(8d4da2d0))(1);
     return result;
 }

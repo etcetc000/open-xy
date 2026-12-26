@@ -79,7 +79,7 @@ using opxy::platform::byte;
 using opxy::platform::set_shown;
 using opxy::platform::stock;
 using opxy::platform::word;
-const u32 kProject = 0x86bd027c; ///< GUI project address.
+OPXY_STOCK_AT(kProject, 86bd027c); ///< GUI project address.
 const u32 kVisible = 0x5c;       ///< Node visibility byte offset (`set_shown`).
 const u32 kMainOut = 4;          ///< Input page's fifth icon index (main out / send).
 /// @brief Whether Aux 5 is currently on send.
@@ -128,7 +128,7 @@ u32 child(u32 group, u32 index)
 /// @return Found node address.
 u32 findGroup(u32 root, const char* name, u32 flags, u32 slot)
 {
-    groups[slot] = stock<u32(u32, const char*, u32)>(0x8d520308)(root, name, flags);
+    groups[slot] = stock<u32(u32, const char*, u32)>(OPXY_STOCK(8d520308))(root, name, flags);
     return groups[slot];
 }
 } // namespace
@@ -156,7 +156,7 @@ u32 sdkThirdSendFindInactive(u32 root, const char* name, u32 flags)
 /// @return Stock icon draw result.
 u32 sdkThirdSendIcons()
 {
-    const u32 result = stock<u32()>(0x8d585370)();
+    const u32 result = stock<u32()>(OPXY_STOCK(8d585370))();
     if (onSend()) {
         for (u32 slot = 0; slot < 2; ++slot) {
             if (const u32 icon = child(groups[slot], kMainOut)) {
@@ -175,15 +175,15 @@ u32 sdkThirdSendIcons()
 // left in its send view for 1.5 s, as after encoder 2, with FX III's bar in place of its I
 // and II bars and the overlay's III square in place of their squares.
 namespace {
-const u32 kSelectedPage = 0x84053434; ///< Compositor snapshot of the selected page.
-const u32 kCoveringPage =
-    0x84053438;            ///< Compositor snapshot of the covering page (`kNoCover` = none).
+OPXY_STOCK_AT(kSelectedPage, 84053434); ///< Compositor snapshot of the selected page.
+/// Compositor snapshot of the covering page (`kNoCover` = none).
+OPXY_STOCK_AT(kCoveringPage, 84053438);
 const u32 kNoCover = 81;   ///< Sentinel value for no covering page.
 const u32 kInputPage = 63; ///< Stock Input page ID.
 const u32 kPopupPage = 22; ///< Stock send popup page ID.
 const u32 kMixerPage = 32; ///< Stock mixer page ID.
-const u32 kMixerMask = 0x8400b60a;  ///< Bitmask of mixer tracks edited together, or 0.
-const u32 kMixerMode = 0x8400b97c;  ///< Mixer encoder last turned (0..3).
+OPXY_STOCK_AT(kMixerMask, 8400b60a); ///< Bitmask of mixer tracks edited together, or 0.
+OPXY_STOCK_AT(kMixerMode, 8400b97c); ///< Mixer encoder last turned (0..3).
 const u32 kSendTurned = 0x0801ec70; ///< Timestamp stamped by `8d5be3a0` when a mixer encoder turns.
 const u32 kAuxSendWord = 20;        ///< Track word for aux send level.
 const u32 kMidiEngine = 29;         ///< Stock MIDI engine ID (no audio send).
@@ -226,12 +226,12 @@ u32 mixerTurn(void* controller, u32 position, const i32* event)
         if (!turned(track) || opxy::platform::track_engine(track) == kMidiEngine) {
             continue;
         }
-        stock<u32(u32, u32, u32, u32)>(0x8d5ad5bc)(
+        stock<u32(u32, u32, u32, u32)>(OPXY_STOCK(8d5ad5bc))(
             kProject, track, kAuxSendWord, static_cast<u32>(reinterpret_cast<Address>(event)));
     }
     // Stock's send view, as after encoder 2: the column's volume level goes.
     *at<volatile u32>(kMixerMode) = 1;
-    stock<void(u32)>(0x8d5be3a0)(kSendTurned);
+    stock<void(u32)>(OPXY_STOCK(8d5be3a0))(kSendTurned);
     sendsSince = sdkBenchmarkCycles();
     sendsUp = true;
     return 1;
@@ -259,8 +259,8 @@ bool sendsWanted()
 // pointer back, and so does the column's next call. The overlay draws every frame this view
 // is up, which is the only time the pointer moves.
 namespace {
-const u32 kPalette = 0x84eb3abc;        ///< Stock mixer theme palette address.
-const u32 kSquares = 0x84eb56ac + 0x58; ///< Mixer object's per-column squares pointer array.
+OPXY_STOCK_AT(kPalette, 84eb3abc); ///< Stock mixer theme palette address.
+OPXY_STOCK_AT(kMixer, 84eb56ac);   ///< Stock mixer page object address (`+0x58` squares, `+0x98` headers).
 u32 standIn[0x60 / 4];   ///< Stand-in node absorbing stock's square-visibility writes.
 u32 moved[kMixerTracks]; ///< Saved real square pointers while `standIn` is installed.
 /// @brief Restore a mixer column's real square pointer if it was swapped to `standIn`.
@@ -270,7 +270,7 @@ void putBack(u32 column)
     if (!moved[column]) {
         return;
     }
-    *at<volatile u32>(kSquares + 4 * column) = moved[column];
+    *at<volatile u32>(kMixer + 0x58 + 4 * column) = moved[column];
     moved[column] = 0;
 }
 /// @brief Restore all mixer columns' real square pointers.
@@ -291,24 +291,24 @@ void bars(void* mixer, i32 track)
         putBack(column);
     }
     if (!columnTrack || !sendsWanted()) {
-        stock<void(void*, i32)>(0x8d545b3a)(mixer, track);
+        stock<void(void*, i32)>(OPXY_STOCK(8d545b3a))(mixer, track);
         return;
     }
-    if (const u32 squares = word(kSquares + 4 * column)) {
+    if (const u32 squares = word(kMixer + 0x58 + 4 * column)) {
         set_shown(at<void>(squares), false);
         moved[column] = squares;
-        *at<volatile u32>(kSquares + 4 * column) =
+        *at<volatile u32>(kMixer + 0x58 + 4 * column) =
             static_cast<u32>(reinterpret_cast<Address>(standIn));
     }
     const bool midi = opxy::platform::track_engine(column) == kMidiEngine;
     const u32 send =
         midi ? 0
-             : stock<u32(u32, u32, u32, u32)>(0x8d5ac9dc)(kProject, column, kAuxSendWord, 0) &
+             : stock<u32(u32, u32, u32, u32)>(OPXY_STOCK(8d5ac9dc))(kProject, column, kAuxSendWord, 0) &
                    0x7fffffffu;
     const i32 top = 215 - static_cast<i32>(((send >> 16u) * 187u) >> 15u);
     u32 colour = word(kPalette + 4 * (column < 2 ? 6 : column - 2));
     for (u32 x = 60 * column; x < 60 * column + 60; ++x) {
-        stock<void(u32, i32, u32, u32*)>(0x8d545a84)(x, top, 220, &colour);
+        stock<void(u32, i32, u32, u32*)>(OPXY_STOCK(8d545a84))(x, top, 220, &colour);
     }
 }
 } // namespace
@@ -352,9 +352,7 @@ namespace popup = opxy::platform::input_monitor_popup;
 #if __SIZEOF_POINTER__ == 4
 static_assert(__builtin_offsetof(popup::Popup, rows) == 0x28, "The popup's rows");
 #endif
-const u32 kPopupRow0 = 0x84eb4868 + 0x28; ///< `popup::Popup::rows[0]` (aux send row).
-/// The mixer's `titles_b[4]`, Aux 5's header in the aux view.
-const u32 kMixerAux5Header = 0x84eb56ac + 0x98 + 4 * 4;
+OPXY_STOCK_AT(kPopup, 84eb4868); ///< Stock send popup object (`+0x28` is `rows[0]`, aux send row).
 /// Overlay node slots for FX III's page markings.
 enum Mark {
     InputMark, ///< "FX III" on the Input page (enabled).
@@ -381,7 +379,7 @@ u32 mark()
     const u32 page = word(kSelectedPage);
     const u32 cover = word(kCoveringPage);
     if (cover == kPopupPage) {
-        return shown(word(kPopupRow0)) ? PopupMark : Marks;
+        return shown(word(kPopup + 0x28)) ? PopupMark : Marks;
     }
     if (cover != kNoCover) {
         return Marks;
@@ -389,7 +387,7 @@ u32 mark()
     if (page == kInputPage) {
         return opxy::third_send::bypassed() ? InputOff : InputMark;
     }
-    if (page == kMixerPage && shown(word(kMixerAux5Header))) {
+    if (page == kMixerPage && shown(word(kMixer + 0x98 + 4 * 4))) {
         return MixerMark;
     }
     return Marks;
@@ -423,7 +421,7 @@ void frameMarks(bool wanted)
     }
     if (which == PopupMark && marks[PopupMark]) {
         // Follow the row's slide: its matrix's y translation (Q10), after stock's frame.
-        const i32 y = *at<const i32>(word(kPopupRow0) + 4 + 7 * 4);
+        const i32 y = *at<const i32>(word(kPopup + 0x28) + 4 + 7 * 4);
         const i32 matrix[9] = {1024, 0, 0, 0, 1024, 0, 0, y, 1024};
         opxy::platform::set_matrix(marks[PopupMark], matrix);
     }

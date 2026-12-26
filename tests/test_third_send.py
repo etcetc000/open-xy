@@ -146,10 +146,10 @@ class EffectList(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             plain = generate_fx_object(directory, m, l2_data=False).read_text(encoding='utf-8')
             self.assertIn('slot == 12 ? 15u : slot', plain)
-            self.assertIn('0x8d50e048)(send, 4096u)', plain)
+            self.assertIn('OPXY_STOCK(8d50e048))(send, 4096u)', plain)
             self.assertIn('slot == 12 || slot == 14 || slot == 15', plain)
             l2 = generate_fx_object(directory, m, l2_data=True).read_text(encoding='utf-8')
-            self.assertIn('slot == 12 ? opxy::platform::stock<opxy::i32*(opxy::u32, opxy::u32)>(0x8d50e048)(15u, 4096u)', l2)
+            self.assertIn('slot == 12 ? opxy::platform::stock<opxy::i32*(opxy::u32, opxy::u32)>(OPXY_STOCK(8d50e048))(15u, 4096u)', l2)
 
 
 class ExtensionKey(unittest.TestCase):
@@ -343,7 +343,7 @@ class Behaviour(unittest.TestCase):
             folder = Path(directory)
             # Substitute only the stock-address boundary, as other SDK fixtures do.
             host_stock(folder)
-            for name in sources:
+            for name in (*sources, 'StockSymbol.hpp'):
                 copy_unit(folder, name)
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}

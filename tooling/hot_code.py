@@ -1027,13 +1027,49 @@ def applied_edits(view, patch_profile):
                   p['after'] != p['before'] and view.read(int(p['address'], 16), p['length']).hex() == p['after'])
 
 
-def run(linked, stock_raw, elf, plan_path, profile, patch_profile, claims=()):
+def translate_plan(plan, profile, orig_stock, base_stock):
+    """Translate a stock-addressed hot-code plan for the full-memory layout, verifying every
+    region against original stock before re-hashing its moved base bytes."""
+    from . import full_memory
+    place = full_memory.place_for(profile)
+    out = copy.deepcopy(plan)
+    for r in out['regions']:
+        oe, oend = int(r['entry'], 16), int(r['end'], 16)
+        require(hashlib.sha256(orig_stock.read(oe, oend - oe)).hexdigest() == r['stock_sha256'],
+                'hot_code region %#x: stock does not hold the plan\'s bytes' % oe)
+        me = place(oe)
+        mend = me + (oend - oe)
+        r['entry'] = hex(me)
+        r['end'] = hex(mend)
+        if 'subs' in r:
+            r['subs'] = [hex(place(int(s, 16))) for s in r['subs']]
+        for d in r.get('dismissed', ()):
+            for key in ('at', 'value', 'witness'):
+                if key in d:
+                    d[key] = hex(place(int(d[key], 16)))
+        r['stock_sha256'] = hashlib.sha256(base_stock.read(me, mend - me)).hexdigest()
+    for d in out.get('direct_calls', ()):
+        oc, oend = int(d['caller'], 16), int(d['end'], 16)
+        mc = place(oc)
+        d['caller'] = hex(mc)
+        d['end'] = hex(mc + (oend - oc))
+    return out
+
+
+def run(linked, stock_raw, elf, plan_path, profile, patch_profile, claims=(), orig_stock_raw=None):
     """The step: pin the collection's plan to this build, place, verify. Returns (image, record): the record
     holds the pinned plan, the report and the verification, as the package keeps them."""
-    facts = Facts(profile)
-    plan = read_plan(plan_path, profile)
+    fm = profile.get('full_memory')
+    hot_profile = dict(profile, reserved_bytes=fm['pool_base'] - profile['module_base'], table_bytes=0) if fm and 'pool_base' in fm else profile
+    facts = Facts(hot_profile)
+    plan = read_plan(plan_path, hot_profile)
     symbols, functions = elf_symbols(elf), elf_functions(elf)
+    if fm and 'pool_base' in fm:
+        symbols['__extensions_reserved_end'] = fm['pool_base']
     view, stock = hc.View(linked, ldr), hc.View(stock_raw, ldr)
+    if fm:
+        require(orig_stock_raw is not None, 'Full-memory hot_code requires original stock image')
+        plan = translate_plan(plan, hot_profile, hc.View(orig_stock_raw, ldr), stock)
     pinned, pins = pin(plan, view, stock, facts, patch_profile, symbols, functions)
     plan_sha256 = hashlib.sha256(Path(plan_path).read_bytes()).hexdigest()
     objects = map_objects(Path(elf).with_suffix('.map'))

@@ -17,6 +17,7 @@ from pathlib import Path
 import subprocess
 import sys
 
+from .extensions import development_capabilities, extension_at
 from .formats import require
 from .native import STOCK_CONTENT
 from .pipeline import NO_WINDOW, ROOT, add_overwrite_argument, fresh_output
@@ -88,9 +89,11 @@ def main(argv=None):
         python = sys.executable
         run([python, 'sdk.py', 'catalog', 'fetch', '--tags'])
         kit = out / 'kit'
-        # The SDK's own extensions ship with the SDK, not the catalog (browser_kit.sdk_extension).
-        own = [arg for name in sorted(git('ls-files', ':(glob)extensions/*/extension.json').split())
-               for arg in ('--extension', ROOT / Path(name).parent)]
+        # The SDK's own extensions ship with the SDK, not the catalog (browser_kit.sdk_extension); those for
+        # developers alone (extensions/dev) do not ship.
+        folders = [ROOT / Path(name).parent for name in sorted(git('ls-files', ':(glob)extensions/*/extension.json').split())]
+        own = [arg for folder in folders if not set(extension_at(folder).capabilities) & set(development_capabilities())
+               for arg in ('--extension', folder)]
         run([python, 'sdk.py', 'kit', '--collection', ROOT / 'local/catalog/collection.json', *own,
              '--stock-os', args.stock_os.resolve(), '--stock-content', args.stock_content.resolve(),
              '--preview-cxx', args.preview_cxx, '--host-cxx', args.host_cxx, '--out', kit,

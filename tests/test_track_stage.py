@@ -114,20 +114,28 @@ class TrackCall(unittest.TestCase):
         # The instruction it replaces calls the voice loop, which the shared handler calls in its place.
         self.assertEqual(decode_branch(int(SITE, 16), bytes.fromhex(patch['before'])), (LOOP, True))
         handler = (PLATFORM / 'track/track_call.s').read_text(encoding='utf-8')
-        self.assertIn('P0.H = 0x%04x; P0.L = 0x%04x;\n    CALL (P0);' % (LOOP >> 16, LOOP & 0xffff), handler)
-        self.assertIn('P0.H = 0x8d51; P0.L = 0xc708;\n    JUMP (P0);', (PLATFORM / 'audio/mixer_hooks.s').read_text(encoding='utf-8'))
+        self.assertIn('P0.H = stock_%08x; P0.L = stock_%08x;\n    CALL (P0);' % (LOOP, LOOP), handler)
+        self.assertIn('P0.H = stock_8d51c708; P0.L = stock_8d51c708;\n    JUMP (P0);', (PLATFORM / 'audio/mixer_hooks.s').read_text(encoding='utf-8'))
 
     def test_the_shared_handler_runs_the_sends_reset_the_loop_and_the_stage_in_order(self):
         handler = (PLATFORM / 'track/track_call.s').read_text(encoding='utf-8')
         body = handler[handler.index('sdk_track_call:\n'):handler.index('.size sdk_track_call')]
+        # Agreement freezes the route. The direct path needs no frame or second table read.
+        direct, process = body.split('.Lprocess:')
+        self.assertNotIn('sdk_track_stage_count', direct)
+        self.assertIn('CC = P0 == 2;\n    IF !CC JUMP .Lprocess;', direct)
+        self.assertIn('JUMP (P0);', direct)
+        self.assertIn('CC = P0 == 1;\n    IF CC JUMP .Lvoice;\n    CALL sdk_mixer_begin;', process)
         calls = re.findall(r'CALL (\S+);', body)
         self.assertEqual(calls, ['sdk_mixer_begin', '(P0)', 'sdk_track_stage'])   # the mixer: the studio's block and the sends' reset
         # The engine's R0..R2 are kept in callee-saved registers across the reset and passed
         # to the loop; the loop's count (R0) goes to the stage as its third argument.
-        self.assertIn('    LINK 0;\n    [--SP] = (R7:5);\n    SP += -12;\n    R5 = R0;\n    R6 = R1;\n    R7 = R2;\n', body)
-        self.assertIn('    R0 = R5;\n    R1 = R6;\n    R2 = R7;\n    P0.H', body)
-        self.assertIn('    R2 = R0;\n    R0 = R6;\n    R1 = R7;\n    CALL sdk_track_stage;\n    SP += 12;\n'
-                      '    (R7:5) = [SP++];\n    UNLINK;\n    RTS;\n', body)
+        self.assertIn('    [--SP] = RETS;\n    [--SP] = (R7:5);\n    SP += -12;\n    R5 = R0;\n    R6 = R1;\n    R7 = R2;\n', body)
+        self.assertIn('    R0 = R5;\n    R1 = R6;\n    R2 = R7;\n.Lvoice:\n    P0.H', body)
+        # With no stage in the table (a loader base) the loop's count goes straight back.
+        self.assertIn('    R1 = [P0];\n    CC = R1 == 0;\n    IF CC JUMP .Lno_stage;\n'
+                      '    R2 = R0;\n    R0 = R6;\n    R1 = R7;\n    CALL sdk_track_stage;\n.Lno_stage:\n    SP += 12;\n'
+                      '    (R7:5) = [SP++];\n    RETS = [SP++];\n    RTS;\n', body)
 
     def test_the_track_call_is_used_by_every_user_of_its_services(self):
         services = config()['services']
@@ -153,6 +161,7 @@ class TrackCall(unittest.TestCase):
         # background service's tick, which the on-chip loader shares (test_l2_loader.py), and the player
         # factory and turn hooks, which the player lifecycle's entries replace (test_players.py), and the
         # queued key dispatch, which players' Shift buttons share with the extensions (test_players.py), and the
+        # audio task's wait, which the late-block counter wraps (test_late_blocks.py), and the
         # aux controller's five sites and the mixer's turn, whose handlers the third send's own stubs replace only in
         # a build where it is their one user (test_third_send.py).
         everything = set(profile['services']) - {'track_instrument', 'player_lifecycle', 'player_buttons'}
@@ -161,7 +170,7 @@ class TrackCall(unittest.TestCase):
                      'sdk_aux_turn_hook', 'sdk_master_turn')
         for p in profile['patches']:
             # The sequencer's lock pass, which players' pattern loops share with the step-lock handles.
-            if p['kind'] == 'hook' and p['address'] not in (SITE, '0x8d5b145e', '0x8c0ba4f4', '0x8d5939aa'):
+            if p['kind'] == 'hook' and p['address'] not in (SITE, '0x8d5b145e', '0x8c0ba4f4', '0x8d5939aa', '0x8d4d247e'):
                 if p['symbol'] != 'sdk_screen_advance' and p['symbol'] not in lifecycle:
                     self.assertTrue(all(symbol == p['symbol'] for symbol in p.get('symbols', {}).values()))
                 self.assertEqual(hook_symbol(p, everything), p['symbol'])
@@ -227,7 +236,7 @@ class TrackCall(unittest.TestCase):
         # shares, the player factory and turn hooks, the queued key dispatch (extensions and players' Shift
         # buttons), the sequencer's lock pass (step-lock handles and players' pattern loops) and the mixer's
         # turn (the master processor and the third send).
-        self.assertEqual(len(edits), 14)
+        self.assertEqual(len(edits), 15)
 
     def test_the_browser_enters_the_same_handler(self):
         profile = config()
@@ -260,7 +269,10 @@ class Plan(unittest.TestCase):
         profile = config()
         self.assertEqual(native.service_fallbacks(active_services(profile, ['synth', 'trackStage'])),
                          {'mixer': {'sdk_mixer_begin': 'kit_absent'}, **site_kit_controls(),
-                          'player_project': native.PLAYER_PROJECT_FALLBACKS})
+                          'player_project': native.PLAYER_PROJECT_FALLBACKS,
+                          'extensions': {'sdk_extensions_master': 'kit_absent'},
+                          'players': {native.PLAYER_MACHINE: 'kit_absent'},
+                          'loadable': dict.fromkeys((*native.LOADER_CONTENT_CALLS, native.LOADER_PLAYER_ID), 'kit_absent')})
         # with per-key sends the mixer is linked, so its begin needs no fallback
         self.assertNotIn('mixer', native.service_fallbacks(active_services(profile, ['drum', 'padMix'])))
 
@@ -462,7 +474,7 @@ class Simulator(unittest.TestCase):
     def test_the_shared_handler_keeps_a_stageless_tracks_call_on_the_bf707_simulator(self):
         result = run_simulator()
         # 256 blocks of tracks whose engines have no stage: the count, the sum and every
-        # callee-saved register as from the engine's own call, the per-key reset once each.
+        # callee-saved register as from the engine's own call, one reset only for an active mixer.
         self.assertEqual((result['blocks'], result['mismatches']), (256, 0))
         self.assertEqual((result['resets'], result['processes']), (0, 0))
         # A stage's track: reset once, processed after the loop, its tail keeping the track on.
@@ -493,9 +505,9 @@ def run_simulator(out=None):
 
         # The handler as built, its call of stock's loop sent to the stub.
         handler = (PLATFORM / 'track/track_call.s').read_text(encoding='utf-8')
-        loop = '    P0.H = 0x8d51; P0.L = 0xc708;\n'
-        if handler.count(loop) != 1:
-            raise AssertionError('track_call.s no longer loads the loop address this probe replaces')
+        loop = '    P0.H = stock_8d51c708; P0.L = stock_8d51c708;\n'
+        if handler.count(loop) != 2:
+            raise AssertionError('track_call.s no longer loads both loop addresses this probe replaces')
         (folder / 'track_call.s').write_text(handler.replace(loop, '    P0.H = stub_loop; P0.L = stub_loop;\n'))
         run([compiler, *flags, '-S', SIM / 'harness.cpp', '-o', 'harness_cpp.s'])
         run([compiler, *flags, '-S', PLATFORM / 'synth/TrackStage.cpp', '-o', 'track_stage.s'])
@@ -503,6 +515,7 @@ def run_simulator(out=None):
                             (SIM / 'harness.s', 'glue.o')):
             run([tool('as'), '-mcpu=bf707', '-I', ROOT, source, '-o', obj])
         (folder / 'native.ld').write_text(
+            test_floor_hooks.stock_definitions(folder, ('harness.o', 'stage.o', 'call.o', 'glue.o')) +
             'OUTPUT_ARCH(bfin)\nENTRY(_sim_probe)\nSECTIONS { .text 0x08050000 : { *(.text*) } .rodata : { *(.rodata*) } '
             '.data : { *(.data*) } .bss : { *(.bss*) *(COMMON) } /DISCARD/ : { *(.comment .note* .eh_frame*) } }\n')
         libgcc = next(compiler.parent.parent.glob('lib/gcc/bfin-elf/*/libgcc.a'))

@@ -6,11 +6,12 @@ import shutil
 import struct
 import threading
 from pathlib import Path
-from .. import object_cache, records, runtime, voice_heap
+from .. import l2_hot, object_cache, records, runtime, voice_heap
 from ..formats import elf_sections, require, sha
+from ..loadable import eligible, loader_source
 from ..pipeline import ROOT, child, read
 from .settings import LINKER, extensions_of, subset
-from .units import hot_code_offered, plan
+from .units import base_plan, built_in, has_loader, hot_code_offered
 
 
 def layout_objects(directory, tools, compiler, profile, machines, objects, sweep=False):
@@ -29,7 +30,7 @@ def layout_objects(directory, tools, compiler, profile, machines, objects, sweep
     if 'experimental_memory' not in profile or not moved:
         return {}
     gcc, services = compiler_paths(compiler), selected_services(profile, machines)
-    finish = variant_inline(objects, plan(machines, profile))
+    finish = variant_inline(objects, base_plan(machines, profile))
     # The same compile form and finish as compile_collection's (compile_machine_cxx, finish_machine_object).
     offered = hot_code_offered(machines, profile)
     def build(unit):
@@ -85,7 +86,7 @@ def graphics_objects(directory, tools, compiler, profile, machines, objects, swe
         return {}
     gcc, services = compiler_paths(compiler), selected_services(profile, machines)
     offered = hot_code_offered(machines, profile)
-    finish = variant_inline(objects, plan(machines, profile))
+    finish = variant_inline(objects, base_plan(machines, profile))
     looks = ('colorful', GRAYSCALE)
     # Each machine's folder as it is before it is copied (a kept result's key): an edit after this is in no key.
     identities = ({m.id: object_cache.machine_identity(m) for m in chosen} if object_cache.folder() is not None
@@ -94,7 +95,7 @@ def graphics_objects(directory, tools, compiler, profile, machines, objects, swe
     for look in looks:
         for m in chosen:
             staged[look, m.id] = machine_copy(m, child(Path(directory) / look / 'machines', m.id), look == GRAYSCALE)
-    units = [(name, m, step) for name, m, step in plan(machines, profile)
+    units = [(name, m, step) for name, m, step in base_plan(machines, profile)
              if any(m is c for c in chosen) and step != 'record' and not step.startswith('native:')]
     from ..machines import grayscale_headers
     # Each design's headers as the copies hold them: a unit that includes none of them is the same in both looks.
@@ -222,15 +223,34 @@ PLACED_SCRIPT = 'module-placed.ld'
 def audio_slots(m):
     """Machine `m`'s method table symbol and the offsets of its audio slots: the functions stock calls for it
     every block (render, an effect's process, a player's audio calls)."""
+    if eligible.in_parts(m):
+        # A loaded synth's part has no method table: the base's voice pool calls its callback table's render word.
+        return f'{m.prefix}_audio', l2_hot.LOADED_VTABLE[1]
     table, slot = {'effect': (f'_{m.prefix}_fx_vtable', 0x10),
                    'player': (f'_{m.prefix}_player_vtable', 0x14),
                    'drum': (f'_{m.prefix}_vtable', 12)}.get(m.kind, (f'_{m.prefix}_vtable', 8))
     return table, ((0x14, 0x18, 0x1c, 0x28, 0x34) if m.kind == 'player' else (slot,))
 
 
+# An extension's callbacks that run on the audio processor, by where its record has them (ExtensionRecord.hpp): the
+# pointers to follow from the record, then the callbacks' offsets in what the last one points at.
+EXTENSION_AUDIO = (((32,), (4, 8, 12)),  # live: LiveInput's reset, prepare and process
+                   ((36, 4), (4, 8, 12)),  # master: its Processor's reset, prepare and process
+                   ((44, 4), (0, 4)),  # page: its Processor's start and process
+                   ((52,), (0, 4, 8, 12, 16, 20)))  # player: every callback
+
+
 def audio_entries(m, symbols, word):
-    """The functions stock calls for machine `m` every block (audio_slots). `symbols` as formats.elf32 gives
-    them, `word` reads the module."""
+    """The functions stock calls for machine `m` every block (audio_slots), or an extension's audio callbacks: none
+    in most. `symbols` as formats.elf32 gives them, `word` reads the module."""
+    if m.kind == 'extension':
+        entries = []
+        for path, slots in EXTENSION_AUDIO:
+            at = symbols[m.prefix + '_record']['value']
+            for offset in path:
+                at = at and word(at + offset)
+            entries += [word(at + slot) for slot in slots] if at else []
+        return [entry for entry in entries if entry]
     table, slots = audio_slots(m)
     return [word(symbols[table]['value'] + offset) for offset in slots]
 
@@ -350,7 +370,8 @@ def placed_script(directory, sections, base=None):
 def link_objects(machines, selected, profile, runtime_members, chosen_extensions=None):
     """The object names link() passes GNU ld, in its order."""
     chosen = subset(machines, selected, chosen_extensions)
-    return ([object_name for object_name, _m, _step in plan(chosen, profile)] + [records.OBJECT] +
+    return ([object_name for object_name, _m, _step in base_plan(chosen, profile)] +
+            [records.OBJECT] + ([loader_source.RECORDS_OBJECT] if has_loader(chosen) else []) +
             [runtime.object_name(member) for member in runtime_members])
 
 
@@ -360,7 +381,7 @@ def place_audio_code(directory, tools, profile, machines, linked, definitions, r
     from . import link, linker_script
     directory = Path(directory)
     names = link_objects(machines, list(linked), profile, runtime_members, extensions_of(linked))
-    hot = audio_sections([(name, read(directory / name)) for name in names], linked)
+    hot = audio_sections([(name, read(directory / name)) for name in names], built_in(linked))
     script = placed_script(directory, hot, linker_script(directory, profile))
     overflow = link(directory, tools, profile, definitions, machines, list(linked), runtime_members=runtime_members,
                     chosen_extensions=extensions_of(linked), script=script)
