@@ -41,8 +41,18 @@ STOCK = [('prism', 18), ('simple', 32), ('hardsync', 19), ('dissolve', 20),
          ('axis', 22), ('organ', 6), ('epiano', 7), ('wavetable', 31), ('chord', 13)]
 
 
-def benchmarked(machines):
-    return [m for m in machines if m.kind in METHODS]
+def loaded(m):
+    return getattr(m, 'loadable', False)
+
+
+def benchmarked(machines, preload=False):
+    """The machines with benchmark runs, in run order: every built-in one in the order of
+    its records (by kind, then ID: machines.record_order), then, in a build that preloads
+    them (--loadable-preload), each loaded synth in bytewise ID order, which the
+    runtime gives the benchmark (benchmark.hpp sdk_benchmark_loaded)."""
+    built = [m for m in record_order([m for m in machines if not loaded(m)]) if m.kind in METHODS]
+    filed = sorted((m for m in machines if loaded(m) and m.kind == 'synth'), key=lambda m: m.loadable)
+    return built + (filed if preload else [])
 
 
 # A drum run's levels, in the order the workload plays them: every control of the voice.
@@ -134,16 +144,17 @@ def mix_groups(count):
     return groups
 
 
-def mix_synths(machines):
-    """The synths the mixed workload plays, in record order: the first MIX_SYNTHS."""
-    return [m for m in record_order(machines) if m.kind == 'synth'][:MIX_SYNTHS]
+def mix_synths(machines, preload=False):
+    """The synths the mixed workload plays, in run order (benchmarked: built in by record, then
+    loaded ones with `preload`): the first MIX_SYNTHS."""
+    return [m for m in benchmarked(machines, preload) if m.kind == 'synth'][:MIX_SYNTHS]
 
 
-def mix_cases(machines, loader=False):
+def mix_cases(machines, loader=False, preload=False):
     """The mixed workload's reports in order (mix_groups), each naming its members and
     the record each one's share is at; with the on-chip loader (`loader`), every group
-    once per placement (MIX_PLACEMENTS), each pass in turn."""
-    synths = mix_synths(machines)
+    once per placement (MIX_PLACEMENTS), each pass in turn. A loaded member is marked."""
+    synths = mix_synths(machines, preload)
     result = []
     for placement in (MIX_PLACEMENTS if loader else (None,)):
         for group in mix_groups(len(synths)):
@@ -151,37 +162,42 @@ def mix_cases(machines, loader=False):
             name = ('mixed: ' if placement is None else f'mixed ({placement}): ') + '+'.join(m.id for m in members)
             result.append(dict(name=name, source='mix', kind='mix', benchmark=MIX, metric=MIX_METRIC, notes=MIX_NOTES,
                                **({'placement': placement} if placement else {}),
-                               mix=[dict(name=m.id, metric=MIX_FIRST_METRIC + i) for i, m in enumerate(members)]))
+                               mix=[dict(name=m.id, metric=MIX_FIRST_METRIC + i, **({'loaded': True} if loaded(m) else {}))
+                                    for i, m in enumerate(members)]))
     return result
 
 
-def mix_unit(folder, loader=False):
+def mix_unit(folder, loader=False, engine_records=None):
     """A profiling build's benchmark unit: Benchmark.cpp with its mixed workload
     (BenchmarkMix.hpp), which finds each synth's factory in stock's engine records; with
     the on-chip loader (`loader`), it loads each group into L2 (OPXY_BENCHMARK_L2)."""
     from .stock_tables import ENGINE_COUNT, ENGINE_RECORDS
+    records = ENGINE_RECORDS if engine_records is None else engine_records
     path = Path(folder) / 'benchmark_mix.cpp'
     path.write_text('// Generated: the diagnostic runner with the mixed workload (tooling/benchmark.py mix_unit).\n'
-                    f'#define OPXY_BENCHMARK_MIX 1\n#define OPXY_ENGINE_RECORDS {ENGINE_RECORDS:#x}\n'
+                    f'#define OPXY_BENCHMARK_MIX 1\n#define OPXY_ENGINE_RECORDS {records:#x}\n'
                     f'#define OPXY_ENGINE_LIMIT {ENGINE_COUNT}\n' +
                     ('#define OPXY_BENCHMARK_L2 1\n' if loader else '') + '#include "Benchmark.cpp"\n',
                     encoding='utf-8', newline='\n')
     return path
 
 
-def cases(machines, sweep=False, mix=False, loader=False):
-    """The reports a run sends, in order: stock's nine, then each machine's, in the order
-    of its records (by kind, then ID: machines.record_order); in a sweep
-    build a synth's swept settings follow its standard run, then one run with every
+def cases(machines, sweep=False, mix=False, loader=False, preload=False):
+    """The reports a run sends, in order: stock's nine, then each machine's (benchmarked); in
+    a sweep build a synth's swept settings follow its standard run, then one run with every
     control at the position that ran heaviest (combined_positions); a synth with a track
-    stage then runs its stage. A build with the mixed workload (`mix`) ends with its
-    reports (mix_cases; `loader`: the build has the on-chip loader)."""
+    stage then runs its stage. A loaded synth (with `preload`) has its standard run only,
+    marked loaded: its file has no sweep. A build with the mixed workload (`mix`) ends with
+    its reports (mix_cases; `loader`: the build has the on-chip loader)."""
     result = [dict(name=name, engine=engine, source='stock') for name, engine in STOCK]
-    for m in benchmarked(record_order(machines)):
+    for m in benchmarked(machines, preload):
         case = dict(name=m.id, engine=m.identity.get('engine', m.identity.get('effect')), source='sdk',
                     kind=m.kind, benchmark=METHODS[m.kind][0], metric=METHODS[m.kind][1])
         if m.kind == 'drum':
             result += [dict(case, drum=run) for run in drum_cases(m)]
+            continue
+        if loaded(m):
+            result.append(dict(case, loaded=True))
             continue
         result.append(case)
         swept = sweep_settings(m) if sweep and m.kind == 'synth' else []
@@ -192,7 +208,7 @@ def cases(machines, sweep=False, mix=False, loader=False):
             result.append(dict(case, benchmark=SWEEP, combined=True))
         if track_stage.track_stage(m) is not None:
             result.append(dict(case, benchmark=STAGE, metric=STAGE_METRIC, stage=True))
-    return result + (mix_cases(machines, loader) if mix else [])
+    return result + (mix_cases(machines, loader, preload) if mix else [])
 
 
 def position(setting):
@@ -352,6 +368,39 @@ def case_key(case):
         return case['name']
     control = f" #{case['setting']['control']}" if case.get('setting') else ''
     return f"{case['name']}{control} {case_label(case)}"
+
+
+# A role's log line for a placed part (LoadGui.hpp load): its slot, ID and address.
+LOAD_LINE = re.compile(r'^gui slot \d+ ([a-z][a-z0-9_]*) engine=.* audio-at=([0-9a-f]{8}) ', re.M)
+
+
+def loaded_addresses(log):
+    """{machine ID: [address, ...]} from the GUI role's log (open-xy/logs/gui.log), where the
+    benchmark runs and a preloading build places every loaded audio part (its `gui slot` line's
+    audio-at=), each distinct address in the order its parts were placed."""
+    found = {}
+    for id, at in LOAD_LINE.findall(log):
+        if '0x' + at not in found.setdefault(id, []):
+            found[id].append('0x' + at)
+    return found
+
+
+def placement_lines(report, log=None):
+    """How each benchmarked machine was placed, as people read it: from the compile
+    report's benchmark_placement and, given the GUI role's log, a loaded part's address."""
+    addresses = loaded_addresses(log) if log else {}
+    lines = []
+    for id, placed in report.get('benchmark_placement', {}).items():
+        if placed['placement'] == 'loaded':
+            at = addresses.get(id)
+            slot = placed['slot'] if 'slot' in placed else placed['line'] - 1  # Older compile reports used one-based lines.
+            lines.append(f"{id}: loaded, slot {slot}, {placed['used_bytes']} bytes placed, "
+                         + (f"at {', '.join(at)}" if at else "at the address in its GUI loader log"))
+        else:
+            entries = [f"{e} at {placed[e]['address']} ({placed[e]['bytes']} bytes)" for e in ('factory', 'render')
+                       if e in placed]
+            lines.append(f"{id}: built in" + (', ' + ', '.join(entries) if entries else ''))
+    return lines
 
 
 def combined_positions(results):

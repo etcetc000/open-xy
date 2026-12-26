@@ -96,6 +96,12 @@ extern "C" {
 extern const opxy::platform::ControlMachine* sdk_control_machines __asm__("sdk_control_machines");
 /// @return Linker-supplied address for auxiliary controller overlays and note routing.
 extern opxy::u32 sdk_control_machine_count __asm__("sdk_control_machine_count");
+/// What to call with a running machine's row before its code goes, so the project keeps its data; null until the
+///     control service has seen a project (TrackControlProject.cpp).
+extern void (*sdk_control_stopping)(const opxy::platform::ControlMachine&) __asm__("sdk_control_stopping");
+/// What to call with a machine's row once its code is there, before it is ready: it gets what the project holds for
+///     it. On the worker. Null as sdk_control_stopping is.
+extern void (*sdk_control_starting)(const opxy::platform::ControlMachine&) __asm__("sdk_control_starting");
 void sdk_gui_tick() __asm__("sdk_gui_tick");
 // A project replacement invalidates transient edits/overlays without touching stock's buffers.
 void sdk_control_forget() __asm__("sdk_control_forget");

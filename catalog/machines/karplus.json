@@ -4,18 +4,26 @@
   "maintainer": "etcetc000",
   "status": "published",
   "repository": "https://github.com/etcetc000/open-xy-core-machines",
-  "tag": "v1.10.0",
-  "commit": "2e8069a88755d8a0263764842698afa77c1c1887",
+  "tag": "v1.14.0",
+  "commit": "46feb2202e00853761062b68d81605c33280bd17",
   "path": "machines/karplus",
   "keywords": [
     "physical",
     "pluck"
   ],
   "cpu": {
-    "benchmark": "opxy-synth-c8-v1",
-    "commit": "ec44ae53656ca6a363908eefdc2d406b926b06e6",
-    "firmware_sha256": "97738f18ed403681d082910b81e707e484f900404c83d703c7143f7821be1bb5",
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "46feb2202e00853761062b68d81605c33280bd17",
+    "firmware_sha256": "ea21c91bfff3d087eac30474a4536c8bfdb67ea4f0902f59206c43b813b8d737",
     "runs": 3,
-    "block_percent": 3.291371
+    "block_percent": 1.383993,
+    "peak_percent": 3.788815,
+    "midpoint_percent": 1.348898,
+    "combined_percent": 1.329061,
+    "worst_setting": {
+      "control": 1,
+      "label": "Pick",
+      "value": 2147483647
+    }
   }
 }

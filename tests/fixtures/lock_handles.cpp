@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 #include <ProjectCompanion.cpp>
+#include "player_machines.hpp"
 #include "project_master.hpp"
 #include "LockHandles.hpp"
 

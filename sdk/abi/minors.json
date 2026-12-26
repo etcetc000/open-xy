@@ -1,0 +1,133 @@
+[
+  {
+    "exports": 221,
+    "package": [
+      "section DESC 1.5",
+      "section REQS 1.0",
+      "section AUDP 1.0",
+      "section GUIP 1.0",
+      "section CONT 1.0",
+      "section SRCD 1.0",
+      "section SUMS 1.0",
+      "section L2PL 1.1",
+      "section MACH 1.0",
+      "field schema",
+      "field schema_version",
+      "field id",
+      "field name",
+      "field kind",
+      "field device",
+      "field os",
+      "field imports",
+      "field imports.open-xy",
+      "field needs",
+      "field content",
+      "field content.path",
+      "field content.bytes",
+      "field start_marks",
+      "field default_params"
+    ],
+    "links": [
+      "loadable",
+      "trackControl",
+      "auxTrack",
+      "controlNotes",
+      "synthShift",
+      "audioTransport",
+      "trackStage",
+      "drum",
+      "padMix",
+      "playedPad",
+      "kitControls",
+      "ampEnvelope",
+      "trackEnvelope",
+      "kitTonePitch",
+      "sample",
+      "player",
+      "trackInstrument",
+      "lifecycle",
+      "projectState",
+      "motion",
+      "inputMonitor",
+      "live_input",
+      "master_filter",
+      "drumline_page",
+      "sampleStudio",
+      "romFloat",
+      "controlInteraction"
+    ],
+    "refuses": [
+      "patternLoop",
+      "globalState",
+      "stateExtraBytes",
+      "shiftButtons",
+      "noteSource",
+      "tonePitch"
+    ]
+  },
+  {
+    "exports": 222,
+    "detectable": true,
+    "links": [
+      "deviceIdentity"
+    ],
+    "shown": {
+      "deviceIdentity": [
+        "_opxy_device_identity"
+      ]
+    }
+  },
+  {
+    "exports": 223,
+    "detectable": true,
+    "served": [
+      "sdk_player_note_source",
+      "__ZN4opxy8platform9tone_playEPvmRKNS_6player4PlanE",
+      "__ZN4opxy8platform11tone_updateEPvRKNS_6player2v16UpdateE",
+      "__ZN4opxy8platform9tone_stepEPv"
+    ],
+    "package": [
+      "field player",
+      "field player.project_bytes",
+      "field player.extra_bytes",
+      "field uses",
+      "uses patternLoop",
+      "uses shiftButtons"
+    ],
+    "links": [
+      "noteSource",
+      "patternLoop",
+      "shiftButtons",
+      "tonePitch"
+    ],
+    "accepts": [
+      "noteSource",
+      "patternLoop",
+      "shiftButtons",
+      "stateExtraBytes",
+      "tonePitch"
+    ],
+    "shown": {
+      "player/Players.hpp PlayerSavedMore": [
+        "field player"
+      ],
+      "noteSource": [
+        "sdk_player_note_source"
+      ],
+      "patternLoop": [
+        "uses patternLoop"
+      ],
+      "shiftButtons": [
+        "uses shiftButtons"
+      ],
+      "stateExtraBytes": [
+        "field player.extra_bytes"
+      ],
+      "tonePitch": [
+        "__ZN4opxy8platform9tone_playEPvmRKNS_6player4PlanE",
+        "__ZN4opxy8platform11tone_updateEPvRKNS_6player2v16UpdateE",
+        "__ZN4opxy8platform9tone_stepEPv"
+      ]
+    }
+  }
+]

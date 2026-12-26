@@ -11,7 +11,7 @@
 extern "C" {
 #ifndef OPXY_PLAIN_EXTENSIONS
 /// @brief Publish the external-input controls once per controller tick.
-void sdk_live_input_gui_tick() __asm__("sdk_live_input_gui_tick");
+void sdk_live_input_publish() __asm__("sdk_live_input_publish");
 #endif
 void sdk_extensions_controller_update(opxy::u32, opxy::u32) __asm__("sdk_extensions_controller_update");
 void sdk_extensions_key(const opxy::u32*) __asm__("sdk_extensions_key");
@@ -29,13 +29,13 @@ void sdk_extensions_live_note_off(opxy::u32, opxy::u32, opxy::u32, opxy::u32, op
 namespace opxy { namespace platform {
 namespace {
 /// Stock address for controller in this firmware profile.
-const u32 kController = 0x860c6adc;
+OPXY_STOCK_AT(kController, 860c6adc);
 /// Stock address for recorder in this firmware profile.
-const u32 kRecorder = 0x860c072c;
+OPXY_STOCK_AT(kRecorder, 860c072c);
 /// Stock address for project in this firmware profile.
-const u32 kProject = 0x840a0524;
-/// Byte: Record held.
-const u32 kRecordHeld = kPlaying + 3;
+OPXY_STOCK_AT(kProject, 840a0524);
+/// Byte: Record held (kPlaying + 3).
+OPXY_STOCK_AT(kRecordHeld, 860c9b3c);
 /// Stock address for input enabled in this firmware profile.
 const u32 kInputEnabled = 0x08023c48;
 #ifndef OPXY_PLAIN_EXTENSIONS
@@ -44,13 +44,13 @@ const u32 kMotion = 0x08037ba0;
 #endif
 /// The page each controller update publishes (8c093f50): the top controller's;
 /// the song page is 48.
-const u32 kSelectedPage = 0x84039230;
+OPXY_STOCK_AT(kSelectedPage, 84039230);
 /// Local name for `__UINT64_TYPE__` in permission-checked extension events.
 using Wide = __UINT64_TYPE__;
 // Only the normal live-input call establishes this scope. Sequencer playback
 // calls the broad dispatcher directly and cannot become a history event.
 /// Only the normal live-input call establishes this scope.
-struct LiveInput {
+struct LiveNoteOn {
     u32 track, /**< Stock track index for this operation. */
         pitch, /**< Note identifier passed through stock routing. */
         velocity, /**< Note-on intensity associated with this entry. */
@@ -58,7 +58,7 @@ struct LiveInput {
     bool active; /**< This instance currently owns the resource. */
 };
 /// State of the live input selected by the extension.
-LiveInput live_input;
+LiveNoteOn live_note_on;
 
 /// Stock copies the first eleven payload bytes.
 using PatternNote = notes::Note;
@@ -71,7 +71,7 @@ using PatternNote = notes::Note;
 bool unmodified(u32 key) {
     if (shift_held()) return false;
     for (u32 other = 0; other < 56; ++other)
-        if (other != key && stock<u32(u32)>(0x8d5b7d7c)(other)) return false;
+        if (other != key && stock<u32(u32)>(OPXY_STOCK(8d5b7d7c))(other)) return false;
     return true;
 }
 }
@@ -83,7 +83,7 @@ extensions::Motion extension_motion() {
     extensions::Motion motion = {};
     const volatile i16* axes = at<const volatile i16>(kMotion);
     motion.x = axes[0]; motion.y = axes[1]; motion.z = axes[2];
-    stock<void(extensions::Time*)>(0x8d5be3a0)(&motion.time);
+    stock<void(extensions::Time*)>(OPXY_STOCK(8d5be3a0))(&motion.time);
     motion.valid = motion.x || motion.y || motion.z;
     return motion;
 }
@@ -95,10 +95,10 @@ extensions::Motion extension_motion() {
 TrackPattern extension_pattern(u32 track) {
     TrackPattern p = {};
     if (!word(kProject) || track >= 8) return p;
-    p.pattern = stock<u32(u32)>(0x8d586014)(track);
+    p.pattern = stock<u32(u32)>(OPXY_STOCK(8d586014))(track);
     if (!p.pattern) return p;
-    p.length = 480u * stock<u32(u32)>(0x8d586800)(track);
-    p.scale = stock<u32(u32)>(0x8d586b50)(track);
+    p.length = 480u * stock<u32(u32)>(OPXY_STOCK(8d586800))(track);
+    p.scale = stock<u32(u32)>(OPXY_STOCK(8d586b50))(track);
     p.editable = p.length != 0 && p.scale < 16;
     return p;
 }
@@ -116,7 +116,7 @@ RecordingContext extension_context(bool& playing) {
     c.pattern = p.pattern;
     c.length = p.length;
     c.scale = p.scale;
-    c.quantization = stock<u32(u32)>(0x8d586c8c)(c.track);
+    c.quantization = stock<u32(u32)>(OPXY_STOCK(8d586c8c))(c.track);
     c.editable = p.editable;
     // The other recorder modes are step/sample workflows, not live notes.
     c.recordable = c.editable && !byte(kRecorder) && !byte(kRecorder + 1);
@@ -127,8 +127,8 @@ RecordingContext extension_context(bool& playing) {
 /// @param track Zero-based stock track index.
 /// @return Extension position in the representation used by permission-checked extension events.
 i32 extension_position(u32 track) {
-    i32 position = stock<i32(u32, u32)>(0x8d592a94)(kController, track);
-    const i32 length = 480 * stock<i32(u32)>(0x8d586800)(track);
+    i32 position = stock<i32(u32, u32)>(OPXY_STOCK(8d592a94))(kController, track);
+    const i32 length = 480 * stock<i32(u32)>(OPXY_STOCK(8d586800))(track);
     // Match the ordinary recorder's pickup around pattern zero.
     if (position > length - 240) position -= length;
     return position;
@@ -138,7 +138,7 @@ i32 extension_position(u32 track) {
 /// @param delta Signed change relative to the preceding update.
 /// @return The encoded result `stock<u32(u32, u32)>(0x8d5950e0)(track, delta << 8)`.
 u32 extension_scaled_delta(u32 track, u32 delta) {
-    return stock<u32(u32, u32)>(0x8d5950e0)(track, delta << 8);
+    return stock<u32(u32, u32)>(OPXY_STOCK(8d5950e0))(track, delta << 8);
 }
 /// @brief Check the extension record held condition for permission-checked extension events.
 /// @return True when `byte(kRecordHeld) != 0`.
@@ -148,10 +148,10 @@ bool extension_record_held() { return byte(kRecordHeld) != 0; }
 /// @param track Zero-based stock track index.
 /// @return Extension collision radius in the representation used by permission-checked extension events.
 i32 extension_collision_radius(u32 track) {
-    const u32 scale = stock<u32(u32)>(0x8d586b50)(track);
+    const u32 scale = stock<u32(u32)>(OPXY_STOCK(8d586b50))(track);
     if (scale >= 16) return -1;
-    const u32 numerator = word(0x840a36e0 + scale * 8);
-    const u32 denominator = word(0x840a36e4 + scale * 8);
+    const u32 numerator = word(OPXY_STOCK(840a36e0) + scale * 8);
+    const u32 denominator = word(OPXY_STOCK(840a36e4) + scale * 8);
     if (!denominator) return -1;
     return 180u * numerator / denominator;
 }
@@ -164,7 +164,7 @@ i32 extension_collision_radius(u32 track) {
 /// @return Extension write with an explicit zero fallback.
 u32 extension_write(u32 track, const RecordedNote* notes, u32 count, bool replace) {
     if (!notes || !count || count > 120 || track >= 8) return 0;
-    auto* container = stock<unsigned char*(u32, u32)>(0x8d5875c8)(track, 0);
+    auto* container = stock<unsigned char*(u32, u32)>(OPXY_STOCK(8d5875c8))(track, 0);
     if (!container || (!replace && *reinterpret_cast<const i16*>(container + 0x786) >= 120)) return 0;
     auto& list = *reinterpret_cast<notes::Container*>(container);
     if (replace && !notes::clearable(list)) return 0;
@@ -172,19 +172,19 @@ u32 extension_write(u32 track, const RecordedNote* notes, u32 count, bool replac
     if (radius < 0) return 0;
     // Start one stock undo transaction before changing any notes. This reset
     // only clears the previous note-undo identity; it does not move transport.
-    stock<void(u32)>(0x8d591930)(kController);
-    stock<void(u32, u32)>(0x8d593c18)(kController, track);
+    stock<void(u32)>(OPXY_STOCK(8d591930))(kController);
+    stock<void(u32, u32)>(OPXY_STOCK(8d593c18))(kController, track);
     // Replacing clears the track's notes first, inside the same undo transaction.
     if (replace && !notes::clear(list)) return 0;
     u32 written = 0;
     for (u32 i = 0; i < count; ++i) {
         const RecordedNote& note = notes[i];
         const PatternNote payload = {note.position, note.length, note.pitch, note.velocity, 0, 0};
-        const Wide result = stock<Wide(void*, const PatternNote*, i32)>(0x8d58f24c)(container, &payload, radius);
+        const Wide result = stock<Wide(void*, const PatternNote*, i32)>(OPXY_STOCK(8d58f24c))(container, &payload, radius);
         if (static_cast<i16>(result >> 32) < 0) break;
         ++written;
     }
-    if (written || replace) stock<void(u32)>(0x8d587668)(track);  // A cleared pattern is a change too.
+    if (written || replace) stock<void(u32)>(OPXY_STOCK(8d587668))(track);  // A cleared pattern is a change too.
     return written;
 }
 /// Stock's message popup: its fourth argument is the display time in seconds as
@@ -192,7 +192,7 @@ u32 extension_write(u32 track, const RecordedNote* notes, u32 count, bool replac
 /// @param text Character input for this operation.
 /// @param seconds_bits Display time in seconds as IEEE binary32 bits.
 void extension_notify(const char* text, u32 seconds_bits) {
-    stock<void(const char*, u32, u32, u32)>(0x8d549168)(text, 1, 0, seconds_bits);
+    stock<void(const char*, u32, u32, u32)>(OPXY_STOCK(8d549168))(text, 1, 0, seconds_bits);
 }
 /// @brief Return the currently selected stock page index.
 /// @return Selected page index.
@@ -207,12 +207,12 @@ using namespace opxy::platform;
 /// @param elapsed Time since the previous update.
 void sdk_extensions_controller_update(u32 controller, u32 elapsed) {
     extensions_sync();
-    stock<void(u32, u32)>(0x8d5986b8)(controller, elapsed);
+    stock<void(u32, u32)>(OPXY_STOCK(8d5986b8))(controller, elapsed);
 #ifdef OPXY_PLAIN_EXTENSIONS
     extensions_sync();
 #else
     extensions_motion();
-    sdk_live_input_gui_tick();
+    sdk_live_input_publish();
 #endif
 }
 /// @brief Advance recording subscribers by the observed stock clock delta.
@@ -220,12 +220,12 @@ void sdk_extensions_controller_update(u32 controller, u32 elapsed) {
 /// @param delta Signed change relative to the preceding update.
 void sdk_extensions_recorder_tick(u32 state, u32 delta) {
     extensions_recording_tick(delta);
-    stock<void(u32, u32)>(0x8d590b0a)(state, delta);
+    stock<void(u32, u32)>(OPXY_STOCK(8d590b0a))(state, delta);
 }
 /// @brief Notify subscribers that playback has stopped.
 /// @param controller Active controller borrowed from stock.
 void sdk_extensions_stop(u32 controller) {
-    stock<void(u32)>(0x8d591964)(controller);
+    stock<void(u32)>(OPXY_STOCK(8d591964))(controller);
     // Observe Stop even when an external Stop/Start pair arrives in one update.
     // Both stock playing flags are already clear at this call site.
     extensions_sync();
@@ -244,22 +244,22 @@ void sdk_extensions_live_note_on(u32 controller, u32 track, u32 note, u32 a3, u3
                         const void* event) {
     if (sdk_control_activity) sdk_control_activity(track, note, velocity, true);
     extensions_input_activity(track, note, velocity, true);
-    const LiveInput previous = live_input;
-    live_input = {track, note, velocity, flags, true};
-    stock<void(u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,const void*)>(0x8d595738)
+    const LiveNoteOn previous = live_note_on;
+    live_note_on = {track, note, velocity, flags, true};
+    stock<void(u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,const void*)>(OPXY_STOCK(8d595738))
         (controller,track,note,a3,a4,velocity,a6,a7,low,high,flags,event);
-    live_input = previous;
+    live_note_on = previous;
 }
 /// @brief Record the note that passed stock admission.
 /// @param track Zero-based stock track index.
 /// @param note Note involved in this transition.
 void sdk_extensions_note_accepted(u32 track, u32 note) {
-    stock<void(u32,u32)>(0x8d5b7d54)(track, note);
+    stock<void(u32,u32)>(OPXY_STOCK(8d5b7d54))(track, note);
     // This call follows stock's acceptance/capacity checks, immediately before
     // its record-arm gate. Apply its ordinary-recording gates without arming it.
-    if (live_input.active && live_input.track == track && live_input.pitch == note &&
-        (live_input.flags & 1) && !stock<u32()>(0x8d5b7e34)())
-        extensions_recordable_note_on(track, note, live_input.velocity);
+    if (live_note_on.active && live_note_on.track == track && live_note_on.pitch == note &&
+        (live_note_on.flags & 1) && !stock<u32()>(OPXY_STOCK(8d5b7e34))())
+        extensions_recordable_note_on(track, note, live_note_on.velocity);
 }
 /// @brief Deliver a release to subscribers for the selected instrument.
 /// @param controller Active controller borrowed from stock.
@@ -272,7 +272,7 @@ void sdk_extensions_live_note_off(u32 controller, u32 track, u32 note, u32 a3, u
                          const void* event) {
     if (sdk_control_activity) sdk_control_activity(track, note, 0, false);
     extensions_selected_note_off(track, note);
-    stock<void(u32,u32,u32,u32,u32,const void*)>(0x8d595420)(controller,track,note,a3,flags,event);
+    stock<void(u32,u32,u32,u32,u32,const void*)>(OPXY_STOCK(8d595420))(controller,track,note,a3,flags,event);
 }
 namespace {
 /// Dispatch table for stock control events.
@@ -288,7 +288,7 @@ void forward_control(const u32* event) {
     // Record's held byte.
     const ClaimState state = {extension_page(), shift_held(), was_held};
     // The clock writes a full 64-bit microsecond value through its argument.
-    stock<void(extensions::Time*)>(0x8d5be3a0)(&control.time);
+    stock<void(extensions::Time*)>(OPXY_STOCK(8d5be3a0))(&control.time);
     // A withholding claim's owner may keep a press from stock, and with it any
     // repeat and the release: none reaches stock's key dispatch, so the key
     // neither enters nor leaves its held-key list. The router forwards every
@@ -297,7 +297,7 @@ void forward_control(const u32* event) {
         extensions_queued_control(control, state);
         return;
     }
-    stock<void(const u32*)>(0x8c0b5d58)(event);
+    stock<void(const u32*)>(OPXY_STOCK(8c0b5d58))(event);
     // Stock records Record's held state; other keys are accepted while input is enabled.
     control.accepted = enabled && (control.key != extensions::keys::record ||
         (control.pressed ? extension_record_held() : was_held && !extension_record_held()));
@@ -311,7 +311,7 @@ void claimed_control(const u32* event, u32 modifier, bool enabled) {
     extensions_sync();
     extensions::Control control(event[0], event[1] != 0, enabled, false, 0, modifier);
     const ClaimState state = {extension_page(), shift_held(), extension_record_held()};
-    stock<void(extensions::Time*)>(0x8d5be3a0)(&control.time);
+    stock<void(extensions::Time*)>(OPXY_STOCK(8d5be3a0))(&control.time);
     extensions_queued_control(control, state);
 }
 /// @brief Check the normal controls condition for permission-checked extension events.

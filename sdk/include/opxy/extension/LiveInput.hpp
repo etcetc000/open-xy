@@ -21,6 +21,14 @@ struct Row {
     u32 count,   ///< Valid elements in the active prefix.
         initial; ///< Choice index to use before any edits.
 };
+/// Select one live input choice that sends a custom payload to the audio callback.
+struct Performance {
+    u32 row,    ///< Zero-based row across both pages.
+        choice; ///< Zero-based choice within the row.
+    /// Bounded GUI callback. Read all row indices and the Brain code (0 through 24).
+    /// Return a payload in the low 20 bits. Do not retain the array.
+    u32 (*encode)(const u32*, u32);
+};
 /// Both rows of the external audio page, including the optional Brain control.
 struct Controls {
     /// Assignments in physical encoder order.
@@ -29,6 +37,8 @@ struct Controls {
     const char* first_page_hint;
     /// Optional help text for the corresponding bank.
     const char* second_page_hint;
+    /// Optional performance choice. The descriptor must outlive the controls.
+    const Performance* performance = nullptr;
 };
 /// Control values for the active external audio processing block.
 struct Parameters {
@@ -36,6 +46,8 @@ struct Parameters {
     u32 choices[row_count]; // indices in Controls row order
     /// Current pitch-class mask, or zero when unavailable.
     u32 brain;
+    /// Low 20 bits from the selected performance choice, or zero for ordinary choices.
+    u32 performance;
 };
 
 /// @param count Number of valid elements.
@@ -100,7 +112,10 @@ constexpr bool rows_valid(const Controls& controls, u32 i, u32 remaining)
 /// @return True when the choice layout fits the display and storage limits.
 constexpr bool valid_controls(const Controls& controls)
 {
-    return has_rows(controls, 0, first_rows) && rows_valid(controls, 0, choice_bits);
+    const auto* mode = controls.performance;
+    return has_rows(controls, 0, first_rows) && rows_valid(controls, 0, choice_bits) &&
+           (!mode || (mode->row < row_count && mode->choice < controls.rows[mode->row].count &&
+                      mode->encode));
 }
 
 } // namespace live_input

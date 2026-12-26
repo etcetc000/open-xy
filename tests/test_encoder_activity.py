@@ -64,7 +64,7 @@ void display(DisplayState& s, const opxy::draw::TYPE& input, Frame& f) {
 
     def test_native_getter_read_only_and_frame_order(self):
         source = (ROOT/'sdk/platform/opxy-1.2.1/telemetry/EncoderActivity.hpp').read_text()
-        self.assertIn('0x8d51f1beu', source)
+        self.assertIn('OPXY_STOCK(8d51f1be)', source)
         self.assertIn('getter(i, 0)', source)
         self.assertNotIn('0x0803be8c', source)
         frame = (ROOT/'sdk/platform/opxy-1.2.1/display/ExtendedDrawing.hpp').read_text()

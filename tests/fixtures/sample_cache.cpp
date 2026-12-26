@@ -330,6 +330,9 @@ int main() {
             "preview-cache-hit assignment failed to force both stock refresh gates");
     require(sdk_sample_cache_snapshot_keys(123, 123, pending, 2) == 123 &&
             !sdk_sample_cache_take_force_send(), "unchanged assignment forced IPC resend");
+    sdk_sample_cache_forget_keys();  // the last machine that analyzes samples left memory, and is back
+    require(sdk_sample_cache_tag_priority(key, 5) == 5 && sdk_sample_cache_snapshot_keys(123, 123, pending, 2) != 123 &&
+            sdk_sample_cache_take_force_send(), "a machine loaded again did not get its assignment sent again");
     for (unsigned priority : {0u, 1u, 5u, 6u, 10u, 11u, 15u, 16u, 99u}) {
         const unsigned tagged = sdk_sample_cache_tag_priority(key, priority);
         require(tagged == (priority | 128u), "assigned priority missing marker");

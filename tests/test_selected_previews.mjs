@@ -56,7 +56,7 @@ const kitMachine = {...machine, id:'kit', name:'Kit', controls:['CTRL 1', 'CTRL 
   preview:{...machine.preview, kit:{models:3, padMix:true, groups:[{label:'TRX', count:2}, {label:'EFM', count:1}]}}};
 
 async function harness({machines = [machine], delayed = false} = {}) {
-  const html = readFileSync(new URL('../builder/index.html', import.meta.url), 'utf8');
+  const html = readFileSync(new URL('../builder/install.html', import.meta.url), 'utf8');
   const elements = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [id, new Element()]));
   const $ = id => { assert.ok(elements.has(id), id); return elements.get(id); };
   const document = {createElement:tag => new Element(tag)};

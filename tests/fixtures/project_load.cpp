@@ -3,10 +3,15 @@
 // layout with the patterns the command line gives, or fails.
 // project_load <path> <deserialize result> [<track>:<number>,<number>...]...
 // prints each given track's pattern numbers after the load, as signed integers.
+// and on stderr what the reader made of the companion (sdk_companion_outcome).
+// p<track>:<type>,<type>... gives the track's patterns' player types (pattern + 0x34), printed
+// after the load as p<track>:...; s<track>:<pattern> selects the track's pattern in the current
+// scene (scene 3). PLAYERS (player_machines.hpp) names this firmware's players.
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ProjectCompanion.cpp>
+#include "player_machines.hpp"
 #include "project_master.hpp"
 
 // What startup.cpp gives a build without the control service.
@@ -55,9 +60,26 @@ opxy::u32* field(unsigned track, unsigned pattern) {
     return reinterpret_cast<opxy::u32*>(project + 0xd7c + track * kTrack + pattern * kPattern + 0x18);
 }
 opxy::u32* count(unsigned track) { return reinterpret_cast<opxy::u32*>(project + 0xd7c + track * kTrack + 0x53f40); }
+opxy::u32* player_type(unsigned track, unsigned pattern) {
+    return reinterpret_cast<opxy::u32*>(project + 0xd7c + track * kTrack + pattern * kPattern + 0x34);
+}
+const unsigned kScene = 3;
 opxy::u32 stock_deserialize(void*, const char*) {
+    project[6] = kScene;
     for (int i = 0; i < tracks; ++i) {
         char* spec = specs[i];
+        if (*spec == 'p') {
+            const unsigned track = static_cast<unsigned>(std::strtoul(spec + 1, &spec, 10));
+            unsigned patterns = 0;
+            while (*spec == ':' || *spec == ',') *player_type(track, patterns++) = static_cast<opxy::u32>(std::strtol(spec + 1, &spec, 10));
+            if (*count(track) < patterns) *count(track) = patterns;
+            continue;
+        }
+        if (*spec == 's') {
+            const unsigned track = static_cast<unsigned>(std::strtoul(spec + 1, &spec, 10));
+            project[0x98 + kScene * 33 + track] = static_cast<unsigned char>(std::strtoul(spec + 1, nullptr, 10));
+            continue;
+        }
         const unsigned track = static_cast<unsigned>(std::strtoul(spec, &spec, 10));
         unsigned patterns = 0;
         while (*spec == ':' || *spec == ',') *field(track, patterns++) = static_cast<opxy::u32>(std::strtol(spec + 1, &spec, 10));
@@ -115,11 +137,14 @@ int main(int argc, char** argv) {
     if (!allocation) return 2;
     project = allocation + (static_cast<opxy::u32>(reinterpret_cast<Address>(allocation)) ? 0 : 16);
     if (sdk_project_load(project, argv[1]) != deserialize_result) return 1;
+    std::fprintf(stderr, "companion=%u\n", static_cast<unsigned>(sdk_companion_outcome));
     for (int i = 0; i < tracks; ++i) {
-        const unsigned track = static_cast<unsigned>(std::strtoul(specs[i], nullptr, 10));
-        std::printf("%u:", track);
+        if (specs[i][0] == 's') continue;
+        const bool players = specs[i][0] == 'p';
+        const unsigned track = static_cast<unsigned>(std::strtoul(specs[i] + (players ? 1 : 0), nullptr, 10));
+        std::printf(players ? "p%u:" : "%u:", track);
         for (unsigned k = 0; k < *count(track); ++k)
-            std::printf(k ? ",%d" : "%d", static_cast<int>(*field(track, k)));
+            std::printf(k ? ",%d" : "%d", static_cast<int>(players ? *player_type(track, k) : *field(track, k)));
         std::printf("\n");
     }
     if(master) {

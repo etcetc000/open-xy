@@ -4,29 +4,24 @@ using namespace opxy;
 using namespace opxy::platform;
 namespace {
 bool capture_enabled = true, observer_enabled = true;
-const extensions::Hooks capture_hooks = {}, observer_hooks = {};
+const ExtensionRecord capture = {}, observer = {};
 }
-extern "C" const extensions::Hooks* sdk_extension_capture_hooks() {
-    return capture_enabled ? &capture_hooks : nullptr;
-}
-extern "C" const extensions::Hooks* sdk_extension_observer_hooks() {
-    return observer_enabled ? &observer_hooks : nullptr;
-}
+extern "C" const ExtensionRecord* sdk_extension_capture_entry() { return capture_enabled ? &capture : nullptr; }
+extern "C" const ExtensionRecord* sdk_extension_observer_entry() { return observer_enabled ? &observer : nullptr; }
 #define CHECK(value) do { if (!(value)) return __LINE__; } while (false)
 int main() {
     u32 count = 99;
-    const ExtensionEntry* entries = extension_collection(count);
-    CHECK(count == 2 && entries[0].hooks == &capture_hooks && entries[1].hooks == &observer_hooks);
+    const ExtensionRecord* const* records = extension_collection(count);
+    CHECK(count == 2 && records[0] == &capture && records[1] == &observer);
     capture_enabled = false;
-    entries = extension_collection(count);
-    CHECK(count == 1 && entries[0].hooks == &observer_hooks && !entries[0].claims && !entries[0].actions);
+    records = extension_collection(count);
+    CHECK(count == 1 && records[0] == &observer);
     observer_enabled = false;
-    entries = extension_collection(count);
-    CHECK(entries && count == 0);
+    records = extension_collection(count);
+    CHECK(records && count == 0);
     capture_enabled = true;
-    entries = extension_collection(count);
-    CHECK(count == 1 && entries[0].hooks == &capture_hooks &&
-          entries[0].claims == 1u && entries[0].actions == action_edit_notes);
+    records = extension_collection(count);
+    CHECK(count == 1 && records[0] == &capture);
     // Claims carry their conditions: Record anywhere; Metronome's chords, with
     // none; Shift + M1 and Shift + M4 on the song page and Stop with Record held
     // (not Shift) anywhere, withheld from stock when their owner says so.

@@ -36,8 +36,8 @@ sdk_player_source_call:
     P0.H = sdk_player_note_source;
     P0.L = sdk_player_note_source;
     B [P0] = R3;
-    P0.H = 0x8d57;
-    P0.L = 0xede0;
+    P0.H = stock_8d57ede0;
+    P0.L = stock_8d57ede0;
     JUMP (P0);
 .size sdk_player_source_call, .-sdk_player_source_call
 

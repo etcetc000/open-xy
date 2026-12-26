@@ -15,7 +15,7 @@ from tooling.pipeline import ROOT, document
 class WithoutCapabilities(unittest.TestCase):
     def test_the_copy_has_none_of_them_and_the_rest_unchanged(self):
         names = set(removed_capabilities(ROOT))
-        self.assertTrue(set(cpu_capabilities(ROOT)) | {'aux_brain'} <= names)
+        self.assertTrue(set(cpu_capabilities(ROOT)) | {'aux_brain', 'dev_tools'} <= names)
         extension = ROOT / 'extensions/cpu/extension.json'
         if extension.is_file():
             # idle is deprecated and out of cpu: its code is still the SDK's, so the copy removes it too.
@@ -30,7 +30,7 @@ class WithoutCapabilities(unittest.TestCase):
             self.assertFalse(names & set(profile['services']))
             self.assertFalse([p for p in profile['patches'] if p.get('service') in names])
             self.assertFalse([p for p in profile['patches'] if names & set(p.get('symbols', {}))])
-            self.assertEqual(profile['services']['audio_tick'], ['audioTransport'])
+            self.assertEqual(profile['services']['audio_tick'], ['audioTransport', 'loadable'])
             self.assertEqual(len(profile['patches']),
                              len([p for p in document(ROOT / 'profiles/opxy-1.2.1.json')['patches']
                                   if p.get('service') not in names]))

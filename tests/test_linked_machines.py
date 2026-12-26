@@ -1,13 +1,44 @@
 """Which machines a native module links when the collection doesn't fit at once."""
 from pathlib import Path
 from types import SimpleNamespace
+import shlex
+import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
 from tooling import native
+from tooling.native.link import run_linker
 
 FM, MACRO, BIG, SMALL = (SimpleNamespace(id=i) for i in ('fm2op', 'macroosc', 'big', 'small'))
-PAGE, MASTER = (SimpleNamespace(id=i) for i in ('page', 'master'))
+PAGE, MASTER = (SimpleNamespace(id=i, sample_studio=False) for i in ('page', 'master'))
+
+
+class LinkerArguments(unittest.TestCase):
+    def test_small_link_keeps_direct_arguments(self):
+        command = ['ld', '-T', 'a script.ld', '-Map=module.map', '-o', 'module.elf', 'one.o']
+        with patch.object(subprocess, 'check_output') as invoke:
+            run_linker('.', command)
+        self.assertEqual(invoke.call_args.args[0], command)
+
+    def test_large_link_preserves_arguments_and_cleans_up_after_failure(self):
+        prefix = ['ld', '-T', 'a script.ld', '-Map=module.map', '-o', 'module.elf']
+        inputs = [f'--defsym=machine_{i}=0x1' for i in range(1800)]
+        inputs += ['a folder/one.o', r'sdk\two.o', 'a"b.o', 'one.o', 'one.o']
+        with tempfile.TemporaryDirectory(prefix='link test ') as folder:
+            def inspect(args, **options):
+                self.assertEqual(options['cwd'], folder)
+                self.assertEqual(args[:-1], prefix)
+                self.assertTrue(args[-1].startswith('@'))
+                contents = Path(args[-1][1:]).read_text(encoding='utf-8')
+                self.assertEqual(shlex.split(contents), inputs)
+                raise subprocess.CalledProcessError(1, args, output='overflow')
+
+            with patch.object(subprocess, 'check_output', side_effect=inspect):
+                with self.assertRaises(subprocess.CalledProcessError) as result:
+                    run_linker(folder, prefix + inputs)
+            self.assertEqual(result.exception.output, 'overflow')
+            self.assertEqual(list(Path(folder).iterdir()), [])
 
 
 def linked(machines, too_big, extensions=()):
@@ -73,12 +104,10 @@ class AbsentExtensions(unittest.TestCase):
     def test_an_unchosen_extensions_accessors_resolve_to_kit_absent_as_in_the_builder(self):
         page = SimpleNamespace(id='page', master_processor=None, motion=False)
         master = SimpleNamespace(id='master', master_processor={'artwork': 'a.svg'}, motion=False)
-        self.assertEqual(native.absent_extension_symbols(page), {'sdk_extension_page_hooks': 'kit_absent'})
-        self.assertEqual(native.absent_extension_symbols(master), dict.fromkeys(
-            ('sdk_extension_master_hooks', 'sdk_extension_master_processor', 'sdk_extension_master_panel'), 'kit_absent'))
+        self.assertEqual(native.absent_extension_symbols(page), {'sdk_extension_page_entry': 'kit_absent'})
+        self.assertEqual(native.absent_extension_symbols(master), {'sdk_extension_master_entry': 'kit_absent'})
         page.motion = True
-        self.assertEqual(native.absent_extension_symbols(page), dict.fromkeys(
-            ('sdk_extension_page_hooks', 'sdk_extension_page_motion'), 'kit_absent'))
+        self.assertEqual(native.absent_extension_symbols(page), {'sdk_extension_page_entry': 'kit_absent'})
 
     def test_a_subset_keeps_every_extension_unless_told_which(self):
         collection = native.Collection([FM, BIG], [PAGE, MASTER])

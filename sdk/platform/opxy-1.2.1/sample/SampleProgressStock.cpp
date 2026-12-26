@@ -27,9 +27,9 @@ using namespace opxy::platform;
 /// @return Pointer into the storage used for sample audition and loading feedback.
 const volatile unsigned char* bytes(u32 address) { return reinterpret_cast<const volatile unsigned char*>(address); }
 /// Bytes: shown, persistent.
-const u32 kPopupState = 0x840579dc;
+OPXY_STOCK_AT(kPopupState, 840579dc);
 /// Stock string: +4 inline data or pointer, +20 size, +24 capacity.
-const u32 kPopupText = 0x84eb5bc4;
+OPXY_STOCK_AT(kPopupText, 84eb5bc4);
 }
 
 /// @brief 8d51ea08: once per GUI frame, before stock draws it.
@@ -37,7 +37,7 @@ const u32 kPopupText = 0x84eb5bc4;
 /// @return Return value preserved from the original frame handler.
 u32 sdk_sample_progress_frame(u32 frame) {
     sdk_sample_gui_tick();
-    return stock<u32(u32)>(0x8d5213f4)(frame);
+    return stock<u32(u32)>(OPXY_STOCK(8d5213f4))(frame);
 }
 /// @brief Only an analysis machine on the selected track, outside the sample browser, may notify.
 /// @return Context used to associate the popup with its active sample.
@@ -48,7 +48,7 @@ int sdk_sample_progress_context() {
 }
 /// @brief Check whether the current notification belongs to sample preparation.
 /// @return Whether the progress popup is currently visible.
-int sdk_sample_popup_active() { return stock<int()>(0x8d5492b0)(); }
+int sdk_sample_popup_active() { return stock<int()>(OPXY_STOCK(8d5492b0))(); }
 /// @brief A shared popup is ours only while it shows exactly our last text, transiently.
 /// @return Whether the popup belongs to the supplied sample operation.
 int sdk_sample_popup_matches(const char* text, unsigned length) {
@@ -65,5 +65,5 @@ int sdk_sample_popup_matches(const char* text, unsigned length) {
 }
 /// @brief Stock takes the duration as binary32 bits in its fourth argument; no floating point here.
 void sdk_sample_popup_publish(const char* text, unsigned seconds_bits) {
-    stock<void(const char*, u32, u32, u32)>(0x8d549168)(text, 1, 0, seconds_bits);
+    stock<void(const char*, u32, u32, u32)>(OPXY_STOCK(8d549168))(text, 1, 0, seconds_bits);
 }

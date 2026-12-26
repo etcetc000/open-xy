@@ -31,6 +31,7 @@
 // the quiet check, the half index, arming (arm) and one wrapper call's delivery (deliver).
 #pragma once
 #include <opxy/types.hpp>
+#include "StockSymbol.hpp"
 
 namespace opxy { namespace platform { namespace output_slack {
 
@@ -47,14 +48,14 @@ const u32 kTaskBlock = 0x11b008cc;
 /// The transmit descriptor's start word.
 const u32 kDmaStart = 0x11b008d4;
 /// Stock's DSP block function.
-const u32 kStockBlock = 0x8c0c6f8c;
+OPXY_STOCK_AT(kStockBlock, 8c0c6f8c);
 /// 0 = the DSP board.
-const u32 kRole = 0x86c05ca4;
+OPXY_STOCK_AT(kRole, 86c05ca4);
 
 /// About 4 s of blocks (689 a second) before the wrapper is installed.
 const u32 kArmBlocks = 2756;
 /// The DSP board's USB channel mode (8d4db38c): 2 = multichannel.
-const u32 kUsbMode = 0x84039580;
+OPXY_STOCK_AT(kUsbMode, 84039580);
 /// Quiet: every word of the checked planes below 2^17 in magnitude (-84 dBFS of a full-scale 32-bit word).
 const u32 kQuiet = 1u << 17;
 /// Planes checked: main left/right (2 x 64 words at 0 and 2), the USB record pair (1, 3), which stock's

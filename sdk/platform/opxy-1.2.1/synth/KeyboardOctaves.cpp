@@ -30,7 +30,7 @@ void sdk_publish_octave(u32 track, i32 octave) {
 
 void opxy::platform::refresh_keyboard_octave(u32 track) {
     if (track >= kTracks) return;
-    sdk_publish_octave(track, stock<i32(u32)>(0x8d58f65c)(track));
+    sdk_publish_octave(track, stock<i32(u32)>(OPXY_STOCK(8d58f65c))(track));
 }
 
 void opxy::platform::refresh_keyboard_octaves() {
@@ -44,7 +44,7 @@ void opxy::platform::refresh_keyboard_octaves() {
 /// @param octave Keyboard transposition in octaves.
 /// @return Value of `result` on completion.
 u32 sdk_octave_store(u32 track, i32 octave) {
-    const u32 result = stock<u32(u32, i32)>(0x8d58573c)(track, octave);
+    const u32 result = stock<u32(u32, i32)>(OPXY_STOCK(8d58573c))(track, octave);
     refresh_keyboard_octave(track);
     return result;
 }

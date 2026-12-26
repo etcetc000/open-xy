@@ -331,13 +331,13 @@ class ShiftPress(unittest.TestCase):
         self.assertEqual(profile['services']['synth_shift'], ['synthShift'])
         stub = (ROOT / 'sdk/platform/opxy-1.2.1/synth/synth_shift_hooks.s').read_text()
         body = stub[stub.index('sdk_synth_shift_press_hook:'):stub.index('.size sdk_synth_shift_press_hook')]
-        for line in ('CALL sdk_synth_shift_press;', 'R1 = 0;', 'P0.H = 0x8c0b;', 'P0.L = 0x28f6;', 'JUMP (P0);'):
+        for line in ('CALL sdk_synth_shift_press;', 'R1 = 0;', 'P0.H = stock_8c0b28f6;', 'P0.L = stock_8c0b28f6;', 'JUMP (P0);'):
             self.assertIn(line, body)
         source = (ROOT / 'sdk/platform/opxy-1.2.1/synth/SynthControls.cpp').read_text()
         press = source[source.index('void sdk_synth_shift_press(u32 track'):]
         press = press[:press.index('\n}\n')].split('\n')
         # Stock's action first, as the replaced call made it; then only a synth with a row.
-        self.assertEqual(press[1].strip(), 'stock<void(u32, u32, u32)>(0x8c0b270e)(track, code, last);')
+        self.assertEqual(press[1].strip(), 'stock<void(u32, u32, u32)>(OPXY_STOCK(8c0b270e))(track, code, last);')
         self.assertIn('!shift_of(m, track))', '\n'.join(press))
 
     def test_only_a_build_with_a_shift_row_links_and_patches_it(self):

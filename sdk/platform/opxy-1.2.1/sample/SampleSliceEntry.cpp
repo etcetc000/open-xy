@@ -31,7 +31,7 @@ static bool slice_uses_pad_key(u32 track) {
 /// @param octave Keyboard transposition in octaves.
 void sdk_sample_slice_octave(u32 track, i32 octave) {
     if (slice_uses_pad_key(track)) return;  // reset just after resolving its source below
-    stock<void(u32, i32)>(0x8d58f5b0)(track, octave);
+    stock<void(u32, i32)>(OPXY_STOCK(8d58f5b0))(track, octave);
 }
 
 /// @brief Select the source key used for the next slice tap.
@@ -40,7 +40,7 @@ void sdk_sample_slice_octave(u32 track, i32 octave) {
 u32 sdk_sample_slice_key(u32 track) {
     const u32 note = drum_selected_key(track);
     if (!slice_uses_pad_key(track)) return note;
-    const i32 octave = stock<i32(u32)>(0x8d58f65c)(track);
-    stock<void(u32, i32)>(0x8d58f5b0)(track, 0);
+    const i32 octave = stock<i32(u32)>(OPXY_STOCK(8d58f65c))(track);
+    stock<void(u32, i32)>(OPXY_STOCK(8d58f5b0))(track, 0);
     return octave % 2 ? sample_drum_key(note, octave) : note;
 }
