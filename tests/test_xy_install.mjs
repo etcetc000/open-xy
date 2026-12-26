@@ -333,6 +333,13 @@ test('layout.json and build.json stay while they belong to one that stays, or ho
   const foreign = withOlder({more: {[BUILD]: json({format: 'mine'})}}); await replace(foreign, old); assert.ok(left(foreign));
 });
 
+test('an OP–XY that can’t save what starts: nothing is written, the older one keeps its name', async () => {
+  const opxy = withOlder(), client = {...Client, configGet: async c => ({...await Client.configGet(c), write: 'failed'})};
+  opxy.firmware('user-open-xy', {name: 'Open-XY 0.0.7', version: '0.0.7', kind: 'open-xy', loader: 'yes'});
+  await assert.rejects(replace(opxy, {...old, version: '0.0.8', client}), /didn’t save/);
+  assert.deepEqual([opxy.writes, opxy.record('previous').name], [[], 'Open-XY']);
+});
+
 test('an old one whose open project can’t be copied stays, and says why', async () => {
   const opxy = withOlder(); opxy.refuse = {[`write ${PROJECTS}${SAVED}.oxy`]: 'storage'};
   const {projects, kept, removed} = await replace(opxy, old);
