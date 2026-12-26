@@ -103,26 +103,48 @@ def bitmask_words(numbers):
     return [sum(1 << (n % 32) for n in numbers if n // 32 == w) for w in range(8)]
 
 
-def base_numbers(machines, *, rules=None, fixed=None, reserved=None):
+def base_numbers(machines, *, rules=None):
     """(each pool's numbers, each pool's numbers never given), by pool name, for a base: the
-    builder's pools (contract.pools), every number the base's built-in machines hold, the
-    fixed machines' and the site's reserved ones. The loader gives a new mod numbers from
-    these, as the builder would (contract.assign)."""
+    builder's pools (contract.pools) and every number the base's built-in machines hold.
+    The loader gives a new mod numbers from these, as the builder would (contract.assign),
+    never a fixed machine's (contract.fixed_numbers) nor a reserved one (reserved_numbers)."""
     from .. import contract
-    from ..machines import FIXED_NUMBERS, occupied, site_reserved
     from ..pipeline import config
     rules = config()['identities'] if rules is None else rules
-    fixed = FIXED_NUMBERS if fixed is None else fixed
-    reserved = site_reserved() if reserved is None else reserved
     pools, taken = contract.pools(rules)
-    identities = [*fixed.values(), *(r['numbers'] for r in reserved),
-                  *(m.identity for m in machines if not loaded(m) and getattr(m, 'identity', None))]
+    hold(rules, taken, (m.identity for m in machines if not loaded(m) and getattr(m, 'identity', None)))
+    return pools, taken
+
+
+def hold(rules, numbers, identities):
+    """Add what `identities` occupy to each pool's `numbers`."""
+    from .. import contract
+    from ..machines import occupied
     for identity in identities:
         for slot, n in occupied(rules, identity):
-            taken[slot].add(n)
+            numbers[slot].add(n)
             if slot == contract.ENGINE:  # stock reads an effect's number as its engine
-                taken[contract.EFFECT].add(n)
-    return pools, taken
+                numbers[contract.EFFECT].add(n)
+
+
+def reserved_numbers(*, rules=None, reserved=None):
+    """The numbers the site reserves (machines.site_reserved), by pool name. The loader gives none of them, but a mod
+    that holds one keeps it: the machine they are for, from the layout the numbers were seeded from, or another that
+    had one before (machines.held_reservations)."""
+    from ..machines import site_reserved
+    from ..pipeline import config
+    numbers = {pool: set() for pool in TAKEN_POOLS}
+    hold(config()['identities'] if rules is None else rules, numbers,
+         (r['numbers'] for r in (site_reserved() if reserved is None else reserved)))
+    return numbers
+
+
+def fixed_rows(rules=None):
+    """LoadContract.hpp's Fixed rows: the machines whose numbers no firmware changes (contract.fixed_numbers)."""
+    from .. import contract
+    from ..pipeline import config
+    fixed = contract.fixed_numbers(config()['identities'] if rules is None else rules)
+    return ', '.join(f'{{"{id}", contract::{n.pool.capitalize()}s, {n.number}, {n.page or 0}}}' for id, n in fixed.items())
 
 
 def taken_words(taken):
@@ -130,16 +152,16 @@ def taken_words(taken):
     return [bitmask_words(taken[pool]) for pool in TAKEN_POOLS]
 
 
-def records_assembly(machines, *, services=(), l2=False, rules=None, fixed=None, reserved=None):
+def records_assembly(machines, *, services=(), l2=False, rules=None, reserved=None):
     """loadable_records.s: the base-specific loader records (L2 flag, each pool's occupied
-    numbers, the built-in machines' searched-table rows and their bytes, built-in GUI SVG
+    and reserved numbers, the built-in machines' searched-table rows and their bytes, built-in GUI SVG
     heap bytes, export bindings, and offered capability strings). builder/core.mjs
     loaderRecordsObject writes the exact same ELF32 object."""
     require(type(l2) is bool, 'l2 must be a boolean')
     built = sum(1 for m in machines if not loaded(m))
     rows, space = records_space_bytes(built)
     built_gui = built_in_gui_bytes(machines)
-    _pools, taken = base_numbers(machines, rules=rules, fixed=fixed, reserved=reserved)
+    _pools, taken = base_numbers(machines, rules=rules)
     exports = export_symbols(services)
     for cap in CAPABILITIES:
         require(cap.isascii() and '"' not in cap and '\\' not in cap and '\n' not in cap,
@@ -154,6 +176,10 @@ def records_assembly(machines, *, services=(), l2=False, rules=None, fixed=None,
         '.global sdk_loader_taken',
         'sdk_loader_taken:',
         *(f'    .long {word:#010x}' for words in taken_words(taken) for word in words),
+        '.global sdk_loader_reserved',
+        'sdk_loader_reserved:',
+        *(f'    .long {word:#010x}' for words in taken_words(reserved_numbers(rules=rules, reserved=reserved))
+          for word in words),
         '.global sdk_loader_table_rows',
         'sdk_loader_table_rows:',
         f'    .long {rows}',
@@ -250,7 +276,7 @@ def generate(directory, machines=(), root=DEFAULT_ROOT, preload=False, disagree=
     from ..adapters import PLAYER_CATALOG_OFFSET
     values = dict(FOLDER=folder, PLAYER_CATALOG_OFFSET=PLAYER_CATALOG_OFFSET, ABI_MAJOR=ABI_MAJOR, ABI_MINOR=ABI_MINOR, EXPORT_COUNT=len(EXPORT_NAMES),
                   MACHINE_BYTES=MACHINE_BYTES, **{pool.upper() + '_POOL': words(pools[pool]) for pool in TAKEN_POOLS},
-                  OS=OS, IMPORT=IMPORT, SLOTS=SLOTS, HEAP_BUDGET=f'{audio}u',
+                  FIXED_NUMBERS=fixed_rows(), OS=OS, IMPORT=IMPORT, SLOTS=SLOTS, HEAP_BUDGET=f'{audio}u',
                   GUI_BUDGET=f'{gui}u', ARTWORK_ROOM=f'{ARTWORK_ROOM}u', FULL_BUDGET=f'{full}u',
                   KINDS=', '.join(f'{{{code}, "{name}", contract::{KINDS[name].pool.capitalize()}s}}'
                                   for code, name in head_kinds().items()),

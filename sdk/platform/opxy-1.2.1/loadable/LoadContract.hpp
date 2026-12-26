@@ -129,7 +129,31 @@ struct Pool {
     u32 size;
     /// The numbers the base itself uses, a bit each.
     const u32* taken;
-}; // taken: 8 words, a bit a number
+    /// The numbers the site reserves, a bit each: never given, but a mod that holds one keeps it.
+    const u32* reserved;
+}; // taken, reserved: 8 words, a bit a number
+/// A machine whose numbers are the same in every firmware (tooling/machines/layout.py
+/// FIXED_NUMBERS).
+struct Fixed {
+    /// Its ID.
+    const char* id;
+    /// @var Fixed::pool
+    /// The Pools value its number is from.
+    /// @var Fixed::number
+    /// Its engine, effect or player number.
+    /// @var Fixed::page
+    /// Its page, or 0 for one on a stock page, which gets a page as any other mod does.
+    u32 pool, number, page;
+};
+/// What numbers are given from.
+struct Numbering {
+    /// All pools, by Pools value.
+    const Pool* pools;
+    /// The machines with fixed numbers.
+    const Fixed* fixed;
+    /// How many there are.
+    u32 fixedCount;
+};
 /// A kind of mod this runtime loads (tooling/loadable/xymod.py KINDS): its code in a package's
 /// head, its name in the manifest and the pool its number is from. A synth has two: its file has
 /// parts of its own around the base's voices and page, or, with kWhole set as well, holds the whole
@@ -208,7 +232,7 @@ struct Start {
     How settings, nextStart, state;
     /// How many entries this start added, changed or dropped; nonzero, state.json is to be written.
     u32 given; // numbers given this start (state.json to write)
-    /// How many of them were held numbers the base has taken.
+    /// How many of them changed a number that was held.
     u32 moved;
     /// state.json is damaged, or a damaged one waits for repair: `held` is what could still be read
     /// of it. Those mods keep their numbers and stay silent, and none gets a new one.
@@ -579,24 +603,88 @@ static bool bit(const u32* bits, u32 n)
 {
     return n < 256 && (bits[n >> 5] >> (n & 31) & 1);
 }
-/// The first free number of pool `which` from the id's place (contract.assign), or 0.
+/// The fixed numbers of a mod that loads from a file.
+/// @param g What numbers are given from.
 /// @param id The mod's ID.
-/// @param pools All pools, by Pools value.
-/// @param which The pool to search.
-/// @param o The start, whose held numbers are not free.
-/// @return The number, or 0 when none is free.
-static u32 firstFree(const char* id, const Pool* pools, u32 which, const Start& o)
+/// @param pool The pool its number is from.
+/// @return Its row, or null: it has none, or the base itself has that machine.
+static const Fixed* fixedOf(const Numbering& g, const char* id, u32 pool)
 {
-    const Pool& pool = pools[which];
+    for (u32 i = 0; i < g.fixedCount; ++i) {
+        const Fixed& f = g.fixed[i];
+        u32 at = 0;
+        while (id[at] && id[at] == f.id[at]) {
+            ++at;
+        }
+        if (id[at] == f.id[at]) {
+            // The effects' taken numbers have the base's own engines too, but not, as the engines'
+            // do, every effect number (tooling/contract.py pools).
+            const u32 base = f.pool == Engines ? static_cast<u32>(Effects) : f.pool;
+            return f.pool == pool && !bit(g.pools[base].taken, f.number) ? &f : nullptr;
+        }
+    }
+    return nullptr;
+}
+/// Whether a number is the base's or another fixed machine's.
+/// @param g What numbers are given from.
+/// @param own The mod's own fixed numbers, or null.
+/// @param which The number's pool.
+/// @param n The number.
+/// @return True when the mod may not have it.
+static bool foreign(const Numbering& g, const Fixed* own, u32 which, u32 n)
+{
+    if (own && n == (which == Pages ? own->page : own->number)) {
+        return false;
+    }
+    bool is = bit(g.pools[which].taken, n);
+    for (u32 i = 0; i < g.fixedCount && !is; ++i) {
+        const Fixed& f = g.fixed[i];
+        is = which == Pages ? f.page == n : f.number == n && sameSpace(f.pool, which);
+    }
+    return is;
+}
+/// Whether a mod holds a number.
+/// @param o The start.
+/// @param which The number's pool.
+/// @param n The number.
+/// @param except The ID of a mod that doesn't count, or null.
+/// @return True when one does.
+static bool isHeld(const Start& o, u32 which, u32 n, const char* except)
+{
+    for (u32 k = 0; k < o.heldCount; ++k) {
+        const Held& h = o.held[k];
+        if ((which == Pages ? h.page == n : h.number == n && sameSpace(h.pool, which)) &&
+            (!except || compare(h.id, except))) {
+            return true;
+        }
+    }
+    return false;
+}
+/// The number of a pool that a mod is to have (contract.assign): its fixed one, else the one it
+/// holds where that may stay, else the first free one from its ID's place.
+/// @param o The start, whose held numbers are not free.
+/// @param g What numbers are given from.
+/// @param own The mod's own fixed numbers, or null.
+/// @param id The mod's ID.
+/// @param which The pool.
+/// @param now The number it holds from that pool, or 0.
+/// @return The number, or 0 when none is free.
+static u32 numberFor(const Start& o, const Numbering& g, const Fixed* own, const char* id,
+                     u32 which, u32 now)
+{
+    const u32 fixed = !own ? 0 : which == Pages ? own->page : own->number;
+    if (fixed && !isHeld(o, which, fixed, id)) {
+        return fixed;
+    }
+    if (now && !foreign(g, own, which, now)) {
+        return now;
+    }
+    const Pool& pool = g.pools[which];
     const u32 start = fnv1a(id) % pool.size;
     for (u32 i = 0; i < pool.size; ++i) {
         const u32 n = pool.numbers[(start + i) % pool.size];
-        bool used = bit(pool.taken, n);
-        for (u32 k = 0; k < o.heldCount && !used; ++k) {
-            used = which == Pages ? o.held[k].page == n
-                                  : o.held[k].number == n && sameSpace(o.held[k].pool, which);
-        }
-        if (!used) {
+        if (!bit(pool.reserved, n) && !foreign(g, nullptr, which, n) &&
+            !isHeld(o, which, n, nullptr)) {
             return n;
         }
     }
@@ -604,15 +692,15 @@ static u32 firstFree(const char* id, const Pool* pools, u32 which, const Start& 
 }
 /// New or repaired numbers (state.json OK or missing), in bytewise order: first move any held
 /// number or page that now collides with the base's occupied bitmasks (e.g. a built-in player,
-/// effect, or kit added to a new base), or whose number is from another pool than its installed
-/// package's kind takes, then assign numbers to enabled ids that hold none. `kindOf` gives an
-/// installed package's kind, or null. An extension takes no number, and gives back one its ID
-/// holds.
+/// effect, or kit added to a new base), that is a fixed machine's, or whose number is from another
+/// pool than its installed package's kind takes; then give each fixed machine its own; then assign
+/// numbers to enabled ids that hold none. `kindOf` gives an installed package's kind, or null. An
+/// extension takes no number, and gives back one its ID holds.
 /// @param o The start; its held numbers and `given` change.
-/// @param pools All pools, by Pools value.
+/// @param g What numbers are given from.
 /// @param kindOf Called with an ID and `context`.
 /// @param context Passed on to `kindOf`.
-static void assign(Start& o, const Pool* pools,
+static void assign(Start& o, const Numbering& g,
                    const Kind* (*kindOf)(const char* id, void* context), void* context)
 {
     u32 kept = 0;
@@ -625,12 +713,13 @@ static void assign(Start& o, const Pool* pools,
     o.given = o.heldCount - kept;
     o.moved = 0;
     o.heldCount = kept;
-    if (o.salvaged) { // a number the base has now is no mod's, and none is given
+    if (o.salvaged) { // the base's and fixed machines' are no other mod's; none is given
         o.given = kept = 0;
         for (u32 k = 0; k < o.heldCount; ++k) {
-            if (!bit(pools[o.held[k].pool].taken, o.held[k].number) &&
-                !bit(pools[Pages].taken, o.held[k].page)) {
-                o.held[kept++] = o.held[k];
+            const Held& h = o.held[k];
+            const Fixed* const own = fixedOf(g, h.id, h.pool);
+            if (!foreign(g, own, h.pool, h.number) && !foreign(g, own, Pages, h.page)) {
+                o.held[kept++] = h;
             }
         }
         o.heldCount = kept;
@@ -639,24 +728,24 @@ static void assign(Start& o, const Pool* pools,
     if (o.state != Ok && o.state != Missing) {
         return;
     }
-    for (u32 k = 0; k < o.heldCount; ++k) {
-        Held& h = o.held[k];
-        bool changed = false;
+    // Twice through: the fixed machines last, once their numbers are free.
+    for (u32 i = 0; i < 2 * o.heldCount; ++i) {
+        Held& h = o.held[i % o.heldCount];
         const u32 pool = h.kind ? h.kind->pool : h.pool;
-        if (pool != h.pool || bit(pools[pool].taken, h.number)) {
-            const u32 n = firstFree(h.id, pools, pool, o);
-            if (n) {
-                h.number = n;
-                h.pool = pool;
-                changed = true;
-            }
+        const Fixed* const own = fixedOf(g, h.id, pool);
+        if ((own != nullptr) != (i >= o.heldCount)) {
+            continue;
         }
-        if (bit(pools[Pages].taken, h.page)) {
-            const u32 p = firstFree(h.id, pools, Pages, o);
-            if (p) {
-                h.page = p;
-                changed = true;
-            }
+        const u32 n = numberFor(o, g, own, h.id, pool, pool == h.pool ? h.number : 0);
+        bool changed = n && (n != h.number || pool != h.pool);
+        if (changed) {
+            h.number = n;
+            h.pool = pool;
+        }
+        const u32 p = numberFor(o, g, own, h.id, Pages, h.page);
+        if (p && p != h.page) {
+            h.page = p;
+            changed = true;
         }
         if (changed) {
             h.moved = true;
@@ -673,8 +762,9 @@ static void assign(Start& o, const Pool* pools,
         if (pool == Extensions) {
             continue;
         }
-        const u32 n = firstFree(o.enabled[k], pools, pool, o);
-        const u32 p = firstFree(o.enabled[k], pools, Pages, o);
+        const Fixed* const own = fixedOf(g, o.enabled[k], pool);
+        const u32 n = numberFor(o, g, own, o.enabled[k], pool, 0);
+        const u32 p = numberFor(o, g, own, o.enabled[k], Pages, 0);
         if (!n || !p) {
             continue;
         }
@@ -686,11 +776,11 @@ static void assign(Start& o, const Pool* pools,
 }
 /// The start's slots (contract.plan): the enabled mods with numbers and the enabled extensions,
 /// then the held mods not enabled, each bytewise, at most `slots`. Outcome: 0 load, 22 off (not
-/// enabled), 24 skipped (its package's CRC is the one state.json skips; crcOf gives an installed
-/// one's, ~0u none), 25 no modules this start, 26 state.json is damaged and
-/// only its number could be read.
+/// enabled), 1 that with no file installed, 24 skipped (its package's CRC is the one state.json
+/// skips; crcOf gives an installed one's, ~0u none), 25 no modules this start, 26 state.json is
+/// damaged and only its number could be read.
 struct Planned : Held {
-    /// 0 to load it, else the reason it stays off: 22, 24, 25 or 26.
+    /// 0 to load it, else the reason it stays off: 1, 22, 24, 25 or 26.
     u32 outcome;
 };
 /// Makes the start's slots from what it read, once numbers are assigned.
@@ -699,11 +789,13 @@ struct Planned : Held {
 /// @param slots The most slots to make.
 /// @param crcOf Gives an installed package's CRC-32, ~0u when there is none.
 /// @param kindOf Gives an installed package's kind, or null.
-/// @param context Passed on to both.
+/// @param isInstalled Whether a mod has a file, readable or not.
+/// @param context Passed on to all three.
 /// @return How many slots there are.
 static u32 plan(const Start& o, Planned* out, u32 slots,
                 u32 (*crcOf)(const char* id, void* context),
-                const Kind* (*kindOf)(const char* id, void* context), void* context)
+                const Kind* (*kindOf)(const char* id, void* context),
+                bool (*isInstalled)(const char* id, void* context), void* context)
 {
     u32 n = 0;
     // Merge the two ordered lists twice. Enabled mods have first claim on slots.
@@ -739,7 +831,7 @@ static u32 plan(const Start& o, Planned* out, u32 slots,
             ++e;
         }
         if (e == o.enabledCount || compare(o.enabled[e], o.held[k].id)) {
-            out[n++] = {o.held[k], 22u};
+            out[n++] = {o.held[k], isInstalled(o.held[k].id, context) ? 22u : 1u};
         }
     }
     return n;

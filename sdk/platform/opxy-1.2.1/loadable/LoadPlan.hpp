@@ -85,6 +85,19 @@ const contract::Kind* packageKind(const char* id, void*)
     unsigned char head[kHead];
     return packageHead(id, head) ? kindOf(head) : nullptr;
 }
+/// Whether it has a file, also one that can't be read as a package.
+/// @param id The mod's ID.
+/// @return True when there is one.
+bool packageInstalled(const char* id, void*)
+{
+    Path path;
+    modulePath(id, path);
+    File* const file = fileOpen(path, "rb");
+    if (file) {
+        fileClose(file);
+    }
+    return file != nullptr;
+}
 // Pools (tooling/loadable/loader_source.py base_numbers); each one's occupied numbers come from
 // sdk/loadable_records.o.
 /// The engine numbers a base may give a mod.
@@ -97,10 +110,16 @@ const u32 kPlayerPool[] = {OPXY_LOAD_PLAYER_POOL};
 const u32 kPagePool[] = {OPXY_LOAD_PAGE_POOL};
 /// Each pool with the numbers this base's own machines hold, by contract::Pools.
 const contract::Pool kNumberPools[contract::Pools] = {
-    {kEnginePool, sizeof kEnginePool / 4, kTakenNumbers[contract::Engines]},
-    {kEffectPool, sizeof kEffectPool / 4, kTakenNumbers[contract::Effects]},
-    {kPlayerPool, sizeof kPlayerPool / 4, kTakenNumbers[contract::Players]},
-    {kPagePool, sizeof kPagePool / 4, kTakenNumbers[contract::Pages]}};
+    {kEnginePool, sizeof kEnginePool / 4, kTakenNumbers[contract::Engines],
+     kReservedNumbers[contract::Engines]},
+    {kEffectPool, sizeof kEffectPool / 4, kTakenNumbers[contract::Effects],
+     kReservedNumbers[contract::Effects]},
+    {kPlayerPool, sizeof kPlayerPool / 4, kTakenNumbers[contract::Players],
+     kReservedNumbers[contract::Players]},
+    {kPagePool, sizeof kPagePool / 4, kTakenNumbers[contract::Pages],
+     kReservedNumbers[contract::Pages]}};
+/// The machines with the same numbers in every firmware.
+const contract::Fixed kFixedNumbers[] = {OPXY_LOAD_FIXED_NUMBERS};
 // What the start read, for the status files; enabled mods left out (no number, or past the
 // last slot: `left_reason`).
 /// @var settings_how
@@ -117,7 +136,7 @@ bool noModules;
 /// @var numbers_given
 /// How many mods got a new number at this start.
 /// @var numbers_moved
-/// How many of them held one the base has taken: projects that name it no longer find the mod.
+/// How many of them held another before: projects that name it no longer find the mod.
 u32 numbers_given, numbers_moved;
 /// The IDs of the enabled mods left out, in the slot block, which has room for every enabled mod.
 char (*left_out)[contract::kIdBytes]; // in the slot block, room for every enabled mod
@@ -323,7 +342,8 @@ bool readContract()
         startup_attempts = prior == contract::kInvalidStartup ? 0 : prior;
         emit(put(put(0, "startup marker: "), kStartupStates[startup_state]));
     }
-    contract::assign(o, kNumberPools, &packageKind, nullptr);
+    contract::assign(o, {kNumberPools, kFixedNumbers, sizeof kFixedNumbers / sizeof *kFixedNumbers},
+                     &packageKind, nullptr);
     if (o.salvaged) {
         emit(put(0, "state.json damaged: no new numbers, its mods silent held=", o.heldCount));
     }
@@ -351,7 +371,8 @@ bool readContract()
         skipsChanged |= kept != o.skippedCount;
         o.skippedCount = kept;
     }
-    const u32 count = contract::plan(o, planned, kSlots, &packageCrc, &packageKind, nullptr);
+    const u32 count =
+        contract::plan(o, planned, kSlots, &packageCrc, &packageKind, &packageInstalled, nullptr);
     recordAttempt(prior, o, planned, count);
     noModules = o.noModules;
     // Every planned slot and every enabled mod left out, else none: each left out with why.

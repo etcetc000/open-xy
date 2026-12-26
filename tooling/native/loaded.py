@@ -191,6 +191,13 @@ def link_file(directory, tools, m, parts, exports_elf, exports, metadata=None):
     return data, summary
 
 
+def state_entry(m, rules):
+    """The numbers state.json holds for loaded machine `m` (not an extension): its layout's, without a page on a
+    stock page, by the one rule builder/core.mjs packagedNumbers keeps too (contract.state_numbers)."""
+    pool = xymod.KINDS[m.kind].pool
+    return contract.state_numbers({pool: m.identity[pool], 'page': m.identity['page']}, rules)
+
+
 def link_loaded(directory, tools, machines, parts):
     """Every loaded machine of a build, in slot order: {its ID: its summary}, its file and the contract's two files
     written into `directory`."""
@@ -206,11 +213,10 @@ def link_loaded(directory, tools, machines, parts):
         if m.kind == 'extension':  # no number, so none in state.json
             continue
         # state.json holds the layout's numbers for it (seeded, never renumbered: tooling/contract.py).
-        # One on a stock page has none of its own there, so the device numbers it.
+        # One on a stock page has none of its own there, so it is given one.
         pool = xymod.KINDS[m.kind].pool
         summary.update({pool: m.identity[pool]}, page=m.identity['page'])
-        if m.kind in ('synth', 'drum', 'player') or m.display != 'stock':
-            numbers[m.id] = contract.Numbers(summary[pool], summary['page'], pool)
+        numbers[m.id] = state_entry(m, config()['identities'])
     if summaries:
         # The contract's files a build ships (sdk.py device push merges them with the device's).
         (directory / contract.SETTINGS).write_bytes(contract.merge_settings(None, summaries))

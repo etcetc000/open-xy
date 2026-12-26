@@ -181,7 +181,8 @@ console.log(JSON.stringify(out));
         held = contract.write_state({'gem': (70, 71), 'mine': (41, 72)}, {'mine': (0x123abcd, 'crashed')})
         full = contract.write_state({f'm{i}': (i + 1, i + 1) for i in range(200)}, {})
         numbers = {'gem': (40, 90), 'additive': (42, 91), 'clash': (41, 95), 'twin': (42, 96), 'fx': (8, 97, 'effect'),
-                   'np': (41, 98, 'player'), 'np2': (41, 99, 'player'), 'shared': (42, 100, 'effect')}
+                   'np': (41, 98, 'player'), 'np2': (41, 99, 'player'), 'shared': (42, 100, 'effect'),
+                   'stock': (8, None, 'effect'), 'paged': (43, 71), 'stock2': (61, None, 'effect')}
         numbers = {id: contract.Numbers(*n) for id, n in numbers.items()}
         pools = contract.write_state({'fx': contract.Numbers(8, 97, 'effect'), 'np': contract.Numbers(8, 98, 'player')}, {})
         cases = [None, held, full, b'broken', held.replace(b'"schema_version": 1', b'"schema_version": 2'),
@@ -189,13 +190,14 @@ console.log(JSON.stringify(out));
                  contract.seed(held, numbers), pools, pools.replace(b'"player"', b'"engine"'),
                  pools.replace(b'"player": 8', b'"player": 8, "engine": 9')]
         script = '''
-import {seedState, parseState} from './builder/core.mjs';
-const {cases, numbers} = JSON.parse(process.argv[1]);
+import {ownPages, seedState, parseState} from './builder/core.mjs';
+const {cases, numbers, kit} = JSON.parse(process.argv[1]);
 const enc = s => s === null ? null : Uint8Array.from(s, c => c.charCodeAt(0));
-console.log(JSON.stringify(cases.map(c => [parseState(enc(c)).how, (b => b && Buffer.from(b).toString('latin1'))(seedState(enc(c), numbers))])));
+console.log(JSON.stringify(cases.map(c => [parseState(enc(c)).how, (b => b && Buffer.from(b).toString('latin1'))(seedState(enc(c), numbers, ownPages(kit)))])));
 '''
         payload = dict(cases=[c if c is None else c.decode('latin1') for c in cases],
-                       numbers={k: {n.pool: n.number, 'page': n.page} for k, n in numbers.items()})
+                       numbers={k: {n.pool: n.number, 'page': n.page} for k, n in numbers.items()},
+                       kit=dict(profile=dict(identities=config()['identities']), fixed=FIXED_NUMBERS, reserved=site_reserved()))
         result = subprocess.run(['node', '--input-type=module', '-e', script, json.dumps(payload)],
                                 cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -431,6 +433,7 @@ class BrowserLoaderBaseParity(KitExport, unittest.TestCase):
                 offset = symbols['sdk_loader_taken']['value'] - base_addr
                 actual_words = [int.from_bytes(mod0[offset + 4 * i:offset + 4 * (i + 1)], 'little') for i in range(32)]
                 self.assertEqual(actual_words, [w for words in report['taken'].values() for w in words])
+                self.assertEqual(info0['loader']['reserved'], report['reserved'])
                 pools, _taken = contract.pools(config()['identities'])
                 taken = {pool: {w * 32 + b for w, word in enumerate(words) for b in range(32) if word & (1 << b)}
                          for pool, words in report['taken'].items()}

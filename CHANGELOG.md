@@ -2,6 +2,14 @@
 
 ## 2.0 beta
 
+- Say `not installed` on the page of a machine whose file was removed, where a project still uses it. It said `turned off`.
+
+- Keep projects made with an earlier Open-XY working when their machines now load from files. The first start gave
+  2op FM, Macro Osc, Ring Mod and Timestretch new numbers, and effects without a page of their own, such as Ping Pong,
+  could get one too, so a project no longer found them. The first four now always have their own numbers, also where an
+  earlier start gave others. The builder now also passes on the numbers of every other effect on a stock page; an OP–XY
+  where an earlier 2.0 test build's start numbered one already keeps that number.
+
 - Keep each pattern's note player when a project opens in a build that numbers players differently (another
   layout, or loaded players numbered by the device): every save records the types by machine ID in the companion
   ([`open-xy.player-types`](docs/projects.md#open-xyplayer-types)), and opening translates them. They all came back

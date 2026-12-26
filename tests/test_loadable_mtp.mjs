@@ -412,7 +412,7 @@ test('transferBuild seeds state.json with the layout\'s numbers and keeps what t
     const fake = fakeDevice({files}), device = new Device(fake.device);
     await device.open();
     const res = await Core.transferBuild(device, {files: {'os.ldr': os, 'open-xy/modules/gem.xymod': gem.bytes},
-      loadableIds, packagedIds: ['gem', 'additive'], numbers, numberRules: {effect_page: 21, sample_pages: [3, 4]}, hasLoader: true});
+      loadableIds, packagedIds: ['gem', 'additive'], numbers, numberRules: {effect_page: 21, sample_pages: [3, 4]}, numberPages: [92, 93, 94], hasLoader: true});
     await device.close();
     return {res, read: fake.state.read};
   };
@@ -421,8 +421,9 @@ test('transferBuild seeds state.json with the layout\'s numbers and keeps what t
   assert.deepEqual(Core.parseState(fresh.read('open-xy/state.json')).numbers,
     {gem: {engine: 40, page: 90}, additive: {engine: 41, page: 91}, fx: {effect: 25, page: 92}});  // not sift: not installed
   assert.deepEqual(fresh.res.written.slice(-2), ['open-xy/state.json', 'open-xy/settings.json']);
-  // On stock's FX page: that page isn't its own, so the device numbers it.
-  assert.equal((await send({}, {fx: {effect: 25, page: 21}})).read('open-xy/state.json'), undefined);
+  // On stock's FX page: its number stays, and it is given a page of its own.
+  const {fx} = Core.parseState((await send({}, {fx: {effect: 25, page: 21}})).read('open-xy/state.json')).numbers;
+  assert.equal(fx.effect, 25); assert.ok([92, 93, 94].includes(fx.page));
   const held = utf8.encode('{"schema":"open-xy.state","schema_version":1,"numbers":{"gem":{"engine":70,"page":71},"mine":{"engine":41,"page":72}},' +
     '"skipped":{"mine":{"crc32":"0123abcd","reason":"crashed"}}}');
   const kept = await send({'open-xy/state.json': held}, {gem: numbers.gem, additive: numbers.additive});  // gem has its own; additive's number is taken
@@ -534,7 +535,7 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
       stock_catalog_inserts: {engine_types: 33, fx_types: 63, seq_types: 97},
       stock_content: {display: ['mixer.svg'], presets: ['prism']},
       services: {loadable: ['loadable'], audio_tick: ['loadable']},
-      identities: {engines: 128, effects: [25], pages: 128, players: 8}},
+      identities: {engines: 128, effects: [25], pages: 128, page_none: 81, engine_none: 33, stock_engines: [], players: [8]}},
     fixed: {}, notices: 'Test',
     stockCatalog: btoa(dec.decode(stockCatalog)),
     screenTemplate: '<svg></svg>',
@@ -658,7 +659,7 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   assert.ok(lastWizardFiles['os.ldr']);
   assert.deepEqual(Object.keys(lastWizardFiles).filter(path => path.startsWith('content/')), ['content/op1_factory.json']);
   assert.deepEqual(lastWizardFiles['open-xy/modules/additive.xymod'], additive.bytes);
-  assert.deepEqual(lastWizardMeta, {loadableIds: ['additive'], hasLoader: true, numberRules: kitData.profile.identities, packagedIds: ['additive', 'nexus'],
+  assert.deepEqual(lastWizardMeta, {loadableIds: ['additive'], hasLoader: true, numberRules: kitData.profile.identities, numberPages: Core.ownPages(kitData), packagedIds: ['additive', 'nexus'],
     numbers: {probefx: {effect: 25, page: 120}}});
   const factory = JSON.parse(dec.decode(lastWizardFiles['content/op1_factory.json']));
   assert.deepEqual(factory.engine_types, [{type: 'prism'}]);
