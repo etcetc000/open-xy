@@ -20,9 +20,33 @@ mixwin:
 .align 4
 save_area:
     .space 16
+/* What sdk_mixer_kept answers. */
+.global _mixer_kept
+_mixer_kept:
+    .space 4
 
 .section .text
 .align 2
+/* The mixer's answer, leaving junk in every register and stack word a C function may. */
+.global sdk_mixer_kept
+.type sdk_mixer_kept, STT_FUNC
+sdk_mixer_kept:
+    P0.L = _mixer_kept; P0.H = _mixer_kept;
+    R0 = [P0];
+    R1.L = 0x5a5a; R1.H = 0xa5a5;
+    R2 = ~R1;
+    R3 = R1;
+    P1 = R1;
+    P2 = R2;
+    P0 = R1;
+    I0 = R1;
+    I1 = R2;
+    [SP] = R1;
+    [SP + 4] = R2;
+    [SP + 8] = R1;
+    RTS;
+.size sdk_mixer_kept, .-sdk_mixer_kept
+
 /* run_mix(Ctx* c, which): R1, R5, R6, R7, FP and SP from c, R4 = 0, P3 the
  * track buffer's second word, P1 = P2 = [FP - 0x7c] (stock's state at
  * 8d511014); which 0 runs stock's bytes, 1 the SDK hook. which 2 enters at

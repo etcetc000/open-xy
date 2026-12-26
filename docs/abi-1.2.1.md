@@ -1781,8 +1781,12 @@ halves at once, leaving at the first nonzero word) and runs the same five
 mixes, skipping a loop whose gain is 0 (FX I only while its step is 0; the
 master only while its first gain and step are both 0) and every loop when the
 buffer is all zero, while still stepping the master ramp and storing FX I's
-last gain as stock does. It jumps back to `8d511182` with `P3` as stock
-leaves it; `R4` (0), `P4`, `P5`, `FP` and `SP` are untouched and every other
+last gain as stock does. A track with a key that sends its own amount
+([per-key sends](#per-key-sends)) in the block takes the aux and tape mixes
+there and then stock's own FX and master loops, from `8d511088`, whose three
+edits mix that key's sends and dry (`sdk_mixer_kept`, asked once a sounding
+track; `kit_absent` without the mixer). Otherwise it jumps back to `8d511182`
+with `P3` as stock leaves it; `R4` (0), `P4`, `P5`, `FP` and `SP` are untouched and every other
 register it uses is written before it is read there. On the BF707
 Functional-Sim, against stock's own relocated bytes from the same memory
 (`tests/test_track_hooks.py`, 400 random cases plus four named ones, no

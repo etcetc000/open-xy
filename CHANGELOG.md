@@ -5,6 +5,11 @@
 - Connect has **Disconnect**: the page lets go of the OP–XY so other apps and tabs can use it, and doesn't take it again
   until **Connect** is clicked. Before, it held the port, and took it back by itself, until the tab was closed.
 
+- Mix each key's own FX I and FX II sends again in builds with the CPU speed-ups. Since 0.0.8, `block_trims` took the
+  place of the loops they are added in, so on Drumline's page 2 and in drum kits with per-key sends a key with its own
+  amount never reached the effects. Tracks without such a key keep the speed-up. Sample Studio also gets each track's
+  level again.
+
 - Fix a freeze at start, before the first screen, in some builds that load machines from files. Clearing the branch
   predictor after code was written stopped the processor when the build happened to place that code badly.
   It now has one fixed place in its cache lines, for the fast-memory loader too.
