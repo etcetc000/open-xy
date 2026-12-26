@@ -317,7 +317,8 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     show('installed', {found: [...contents(builder.summary()), ...(!starts ? [] : [starts.id === device.openXy.id ? `Starts ${when}` : `${client.firmwareName(starts)} starts ${when}`]),
         ...projects.map(name => `Your open project is in your project list as “${name}”`)],
       notes: [
-        // The page's Start boots Open-XY once where another firmware is set to start: XY Forever deletes nothing then.
+        // With another firmware set to start, the page's Start boots Open-XY once: XY Forever then deletes the old one only
+        // where that isn't what started last, and else at the next normal start.
         ...device.leaving.map(name => `${name} is removed ${starts?.id === device.openXy.id ? 'at the next start' : 'the next time you switch your OP–XY on'}.`),
         ...(removed ? [] : older.map(({called}) => `Your ${called} couldn’t be removed. Install again to retry.`)),
         ...kept.map(({id, why}) => `Your ${older.find(other => other.id === id).called} stays: the project open in it couldn’t be saved to your project list (${why}). Free some space, or save it as a project in the old one, then untick its Keep box to remove it.`),
