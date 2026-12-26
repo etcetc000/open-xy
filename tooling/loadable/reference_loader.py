@@ -77,11 +77,37 @@ def manifest_reason(text, line_id, code=0):
     for n in needs:
         if n not in CAPABILITIES:
             return 21, n
+    if field := player_room_refused(m, text):
+        return 21, field
     name = m.get('name')
     if not isinstance(name, str) or not 1 <= len(name) <= 15 or \
             not all(32 <= ord(c) < 127 and c not in '"\\' for c in name):
         return 12, ''
     return 0, ''
+
+
+def player_room_refused(m, text=b''):
+    """The field of a manifest's `player` (a loaded player's room and extra state, LoadManifest.hpp playerRoom) past
+    what a base serves, or None: project_bytes 1 to eligible.PLAYER_ROOM_MOST, extra_bytes 0 to PLAYER_EXTRA_MOST,
+    each written as plain digits (the device refuses `-0`, `1e3` and `1.0`; `text` is the manifest as written)."""
+    from .eligible import PLAYER_EXTRA_MOST, PLAYER_ROOM_MOST
+    if 'player' not in m:
+        return None
+    player = m['player'] if isinstance(m['player'], dict) else {}
+    room, extra = player.get('project_bytes'), player.get('extra_bytes')
+    # The literal of each number as written, so `-0` is told from `0`: the player object's own, not a key of the same
+    # name elsewhere in the manifest.
+    try:
+        literal = json.loads(text, parse_int=str, parse_float=str) if text else {}
+    except ValueError:
+        literal = {}
+    written = literal.get('player') if isinstance(literal, dict) and isinstance(literal.get('player'), dict) else {}
+    signed = lambda name: isinstance(written.get(name), str) and written[name].startswith('-')
+    if type(room) is not int or not 1 <= room <= PLAYER_ROOM_MOST or signed('project_bytes'):
+        return 'player.project_bytes'
+    if type(extra) is not int or not 0 <= extra <= PLAYER_EXTRA_MOST or signed('extra_bytes'):
+        return 'player.extra_bytes'
+    return None
 
 
 def checked(data, at, end, line_id, copy_room=True):
