@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {gzipSync} from 'node:zlib';
 import {defineConfig, loadEnv, normalizePath} from 'vite';
 import {KIT_JSON_KEYS, openKit} from './builder/core.mjs';
-import {packageScreens, showcaseFiles} from './builder/showcase.mjs';
+import {packagePreviews, packageScreens, showcaseFiles} from './builder/showcase.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 // A new public build for each release. Never package a previous or internal reference.
@@ -111,8 +111,10 @@ export function listedBundles(kit, folder) {
 }
 
 // Verified standalone loadable synth packages listed in kit.packages (tooling/browser_kit.py --packages),
-// read from OPEN_XY_PACKAGES (or packages/ beside OPEN_XY_KIT) and published at packages/<file>.
-export function listedPackages(kit, folder, kitPath = null) {
+// read from OPEN_XY_PACKAGES (or packages/ beside OPEN_XY_KIT) and published at packages/<file>, each with the
+// preview file its row lists (tooling/package_preview.py). A preview file missing or unlike its listing is left out,
+// with a warning: the builder shows that machine's icon.
+export function listedPackages(kit, folder, kitPath = null, warn = message => console.warn(message)) {
   const index = kit ? JSON.parse(kit).packages ?? null : null;
   if (!index?.packages?.length) return [];
   const sourceDir = folder ? resolve(root, folder) : kitPath ? resolve(dirname(kitPath), 'packages') : null;
@@ -124,6 +126,13 @@ export function listedPackages(kit, folder, kitPath = null) {
     if (source.length !== pkg.bytes || createHash('sha256').update(source).digest('hex') !== pkg.sha256)
       throw new Error(`packages/${pkg.file} differs from the kit's listing.`);
     files.push({fileName: `packages/${basename(pkg.file)}`, source});
+    const preview = pkg.preview?.file;
+    if (typeof preview !== 'string') continue;
+    const path = resolve(sourceDir, basename(preview));
+    const data = existsSync(path) ? readFileSync(path) : null;
+    if (data && data.length === pkg.preview.bytes && createHash('sha256').update(data).digest('hex') === pkg.preview.sha256)
+      files.push({fileName: `packages/${basename(preview)}`, source: data});
+    else warn(`packages/${preview} is ${data ? "unlike the kit's listing" : 'missing'}; ${pkg.id} shows no preview.`);
   }
   return files;
 }
@@ -144,10 +153,12 @@ export default defineConfig(async ({command, mode}) => {
   const noShowcase = () => showcaseFiles({machines:[]});
   // The dev server runs without the packages' folder, showing their synths without screens; a build needs it.
   const readScreens = async () => {
-    try { return await packageScreens(listedPackages(kit, packageFolder, kitPath)); }
-    catch (error) { if (command !== 'serve') throw error; console.warn(error.message); return {}; }
+    try {
+      const files = listedPackages(kit, packageFolder, kitPath);
+      return [await packageScreens(files), await packagePreviews(JSON.parse(kit), files)];
+    } catch (error) { if (command !== 'serve') throw error; console.warn(error.message); return [{}, {}]; }
   };
-  const readShowcase = async () => kit ? showcaseFiles(JSON.parse(kit), await readScreens())
+  const readShowcase = async () => kit ? showcaseFiles(JSON.parse(kit), ...await readScreens())
     : previewPath ? showcaseFiles(JSON.parse(readFileSync(previewPath, 'utf8'))) : noShowcase();
   let showcase = await readShowcase();
   let releaseOutput;
