@@ -8,8 +8,9 @@ from . import xymod
 from .container import l2pl_exports
 from .reference_loader import part_head
 
-# What each minor version since 0 has: how many of the exports; the sections and manifest fields that a file can have
-# since it (`package`); and `detectable`, when all it added is those, or a longer table with its size in LoadFile.hpp.
+# What each minor version since 0 has: how many of the exports; the older ones whose service every base links since it
+# (`served`); the sections, manifest fields and values of the manifest's `uses` that a file can have since it
+# (`package`); and `detectable`, when all it added is those, or a longer table with its size in LoadFile.hpp.
 MINORS_FILE = 'sdk/abi/minors.json'
 MINORS = json.loads((xymod.ROOT / MINORS_FILE).read_text(encoding='utf-8'))
 TABLES_FILE = 'sdk/platform/opxy-1.2.1/loadable/LoadFile.hpp'
@@ -58,11 +59,12 @@ def fields(value, at=''):
 
 
 def package_uses(manifest, sections):
-    """A file's sections and the manifest fields a base may read, as MINORS names them."""
+    """A file's sections, the manifest fields a base may read and what `uses` lists, as MINORS names them."""
     section = lambda tag, major, minor: f'section {tag.decode("ascii")} {major}.{minor}'
     uses = {section(b'SUMS', *xymod.KNOWN[b'SUMS'][:2])}  # container.pack adds it
     for tag, _data, *word in sections:
         uses.add(section(tag, *((word[0] >> 8 & 255, word[0] & 255) if word else xymod.KNOWN[tag][:2])))
+    uses.update(f'uses {name}' for name in manifest.get('uses', ()))
     return uses | {f'field {name}' for name in fields({k: v for k, v in manifest.items() if k not in FOR_PEOPLE})}
 
 
@@ -72,8 +74,10 @@ def lowest_minor(manifest, sections):
     kind or a need is not looked at: a base that lacks it refuses the file whatever version it states."""
     if any(tag not in IMPORTS for tag, *_ in sections):
         return xymod.ABI_MINOR
-    exports = 1 + max((ordinal for tag, data, *_ in sections for ordinal in IMPORTS[tag](data)), default=-1)
-    least = max(i for i, minor in enumerate(MINORS) if not i or not minor.get('detectable'))
+    imports = {ordinal for tag, data, *_ in sections for ordinal in IMPORTS[tag](data)}
+    exports = 1 + max(imports, default=-1)
+    served = {i: {xymod.EXPORT_NAMES.index(name) for name in minor.get('served', ())} for i, minor in enumerate(MINORS)}
+    least = max(i for i, minor in enumerate(MINORS) if not i or not minor.get('detectable') or imports & served[i])
     if any(tag == b'MACH' for tag, *_ in sections):
         least = max(least, tables_minor(manifest['kind']))
     uses, listed = package_uses(manifest, sections), set()

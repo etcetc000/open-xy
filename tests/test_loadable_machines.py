@@ -430,6 +430,7 @@ class PlayerOptions(unittest.TestCase):
         self.assertFalse([n for n in manifest['needs'] if n.startswith('service.')], id)
         code = xymod.HEADER.unpack_from(data)[-1]
         self.assertEqual(reference_loader.manifest_reason(json.dumps(manifest).encode(), id, code)[0], 0)
+        self.assertEqual(manifest['imports'], {'open-xy': '1.2'}, id)  # a base before it serves none of them
         names = {n for n, s in xymod.EXPORTS['services'].items() if s == service}
         imports = EnabledKinds.imports(container.section_bytes(data)[b'MACH'])
         if names & set(imports):
@@ -440,7 +441,8 @@ class PlayerOptions(unittest.TestCase):
 
     def test_a_full_loader_base_binds_every_export_but_global_state(self):
         # A player declaring globalState can't be packaged (eligible.PLAYER_REFUSED), so the base leaves its export
-        # out: kit_missing refuses a file that imports it rather than answering 0.
+        # out: kit_missing refuses a file that imports it rather than answering 0. A version whose bases start to serve
+        # one lists it in `served` (sdk/abi/minors.json).
         from tooling.loadable import loader_source
         symbols = loader_source.export_symbols(native.active_services(native.config(), native.LOADER_BASE_USERS))
         self.assertEqual([n for n, s in zip(xymod.EXPORT_NAMES, symbols) if s in ('kit_missing', 'kit_absent')],
@@ -461,7 +463,18 @@ class PlayerOptions(unittest.TestCase):
             m = self.player(root, 'probeloops', dict(lifecycle=1, patternLoop=1),
                             more='inline void loop(State& s, bool start) { s.loops += start ? 2 : 1; }')
             manifest, data, _imports = self.packaged(root, [m])['probeloops']
+        self.assertEqual(manifest['uses'], ['patternLoop'])
         self.needs_service('probeloops', manifest, data, 'player_loops')
+
+    def test_a_file_that_uses_none_of_them_states_the_version_before(self):
+        # A kit reading its tones' offsets too: without a player that gives any they are 0, on any base.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            m = self.player(root, 'probeplain', dict(lifecycle=1, encoderTurns=1))
+            files = self.packaged(root, [m, fixture('probekittone')])
+        self.assertIn('sdk_tone_voice_offset', files['probekittone'][2])
+        for id, (manifest, _data, _imports) in files.items():
+            self.assertEqual((manifest['imports'], {'player', 'uses'} & manifest.keys()), ({'open-xy': '1.0'}, set()), id)
 
     def test_a_player_counts_the_buttons_it_takes_with_shift(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -469,6 +482,7 @@ class PlayerOptions(unittest.TestCase):
             m = self.player(root, 'probebuttons', dict(shiftButtons=['minus', 'plus']), press='s.loops = c.shift_presses[1];')
             manifest, data, imports = self.packaged(root, [m])['probebuttons']
         self.assertIn('__ZN4opxy8platform12player_inputEPv', imports)
+        self.assertEqual(manifest['uses'], ['shiftButtons'])
         self.needs_service('probebuttons', manifest, data, 'player_buttons')
 
     def test_a_player_moves_its_tones_in_pitch(self):

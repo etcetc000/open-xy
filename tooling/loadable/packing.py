@@ -204,11 +204,11 @@ def pack_mach(m, part, l2=None, memory=None, metadata=None):
         own_page = m.master_processor is not None or m.sample_studio
         more = {} if m.title == m.native_name else {'title': m.title}
     else:
-        from .eligible import player_room
+        from .eligible import player_room, unseen_services
         own_page = m.display != 'stock'
-        room = player_room(m)
+        room, uses = player_room(m), unseen_services(m)
         more = {**start_facts(m), **({} if preset_kind(m) else {'default_params': catalog_defaults(m.definition)}),
-                **({'player': room} if room else {})}
+                **({'player': room} if room else {}), **({'uses': uses} if uses else {})}
     head = manifest(m.id, m.native_name, m.kind, needs=needs(part), own_page=own_page, memory=memory,
                     **package_metadata(m, metadata), **more)
     sections = [(b'MACH', encode_part(part)), *([(b'L2PL', l2)] if l2 else [])]

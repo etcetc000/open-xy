@@ -391,8 +391,12 @@ def verify_minors(document, minors, previous=None, added=()):
     file, (major, minor), count = interface.MINORS_FILE, document['abi'], len(document['exports'])
     require(len(minors) == minor + 1 and minors[-1]['exports'] == count,
             f'{file} needs an entry for each minor version from {major}.0 to {major}.{minor}, the last with "exports": {count}. '
-            'Add "detectable": true to a new one if all it adds is exports, longer tables, sections and manifest fields')
+            'Add "detectable": true to a new one if all it adds is exports, longer tables, sections and manifest fields, '
+            'and list in "served" the older exports whose service every base now links')
     require(all(a['exports'] <= b['exports'] for a, b in zip(minors, minors[1:])), f'{file}: the exports of a minor version went down')
+    for before, entry in zip(minors, minors[1:]):
+        unknown = [name for name in entry.get('served', ()) if name not in document['exports'][:before['exports']]]
+        require(not unknown, f'{file}: "served" is for exports of an earlier version, not {", ".join(unknown)}')
     if previous is None:
         return
     require(minors[:len(previous)] == previous, f'{file}: keep the entries of the versions before as they are')

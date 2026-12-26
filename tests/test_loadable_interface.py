@@ -142,6 +142,25 @@ class LowestVersion(unittest.TestCase):
             self.assertNotIn(b'XTRA', interface.IMPORTS)
             self.assert_needs_next(packed(synthetic_file(extra=[(b'XTRA', b'1234', 0x100)])))
 
+    def test_the_players_services_need_the_version_that_serves_them(self):
+        def player(imported='_memset', **fields):
+            part = synthetic_part(imports=[xymod.EXPORT_NAMES.index(imported)], fixups=[])
+            sections = [(b'MACH', container.encode_part(part))]
+            return container.pack(interface.stated(container.manifest('sift', 'Sift', 'player', **fields), sections), sections)
+        # Older exports that a base before 1.2 has, but binds to kit_missing.
+        served = [name for minor in interface.MINORS for name in minor.get('served', ())]
+        self.assertEqual({xymod.EXPORTS['services'][name] for name in served}, {'player_source', 'tone_pitch'})
+        self.assertTrue(all(xymod.EXPORT_NAMES.index(name) < interface.MINORS[0]['exports'] for name in served))
+        new = [player(name) for name in (*served, 'sdk_player_state_track')]
+        new += [player(player=dict(project_bytes=4096, extra_bytes=0)), player(uses=['patternLoop']), player(uses=['shiftButtons'])]
+        for data in new:
+            self.assertEqual((minor_of(data), [refusal(data, minor) for minor in (0, 1, 2)]), (2, [7, 7, 0]))
+        # A kit's reading of an offset is not among them: a base without a player giving any answers 0.
+        for data in (player(), player('sdk_tone_voice_offset')):
+            self.assertEqual((minor_of(data), [refusal(data, minor) for minor in (0, 1, 2)]), (0, [0, 0, 0]))
+        with next_version():  # what `uses` names and no version lists
+            self.assert_needs_next(player(uses=['other']))
+
     def test_a_base_refuses_a_kind_or_a_need_it_lacks_whatever_the_version(self):
         self.assertEqual(refusal(packed(synthetic_file(need=('memory.new',)))), 21)
         with mock.patch.dict(xymod.KINDS, new=xymod.Kind(6, 'effect')):
@@ -186,6 +205,13 @@ class Check(unittest.TestCase):
             loadable_abi.verify_minors({'abi': (1, 1), 'exports': 'a'}, [{'exports': 2}, {'exports': 1}])
         with self.assertRaisesRegex(ValueError, 'keep the entries of the versions before'):
             loadable_abi.verify_minors({'abi': (1, 0), 'exports': 'a'}, [{'exports': 1, 'package': ['field x']}], [{'exports': 1}])
+
+    def test_served_names_exports_of_an_earlier_version(self):
+        three = dict(exports=('sdk_a', 'sdk_b', 'sdk_c'), abi=(1, 2))
+        self.verify([{'exports': 3, 'detectable': True, 'served': ['sdk_b']}], **three)
+        for name in ('sdk_c', 'sdk_typo'):
+            with self.assertRaisesRegex(ValueError, f'exports of an earlier version, not {name}'):
+                self.verify([{'exports': 3, 'detectable': True, 'served': [name]}], **three)
 
     def test_only_what_a_file_shows_is_detectable(self):
         three = dict(exports=('sdk_a', 'sdk_b', 'sdk_c'), abi=(1, 2))

@@ -31,5 +31,23 @@
   {
     "exports": 222,
     "detectable": true
+  },
+  {
+    "exports": 223,
+    "detectable": true,
+    "served": [
+      "sdk_player_note_source",
+      "__ZN4opxy8platform9tone_playEPvmRKNS_6player4PlanE",
+      "__ZN4opxy8platform11tone_updateEPvRKNS_6player2v16UpdateE",
+      "__ZN4opxy8platform9tone_stepEPv"
+    ],
+    "package": [
+      "field player",
+      "field player.project_bytes",
+      "field player.extra_bytes",
+      "field uses",
+      "uses patternLoop",
+      "uses shiftButtons"
+    ]
   }
 ]
