@@ -587,7 +587,6 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
                     () if input_features else ('-DOPXY_PLAIN_EXTENSIONS',))
         if step == 'overlay_clients':
             from .. import overlay_clients
-            from .settings import linked_extensions
             linked = sdk_plan(services, [h for h in UNIT_HEADERS.values() if includes_header(machines, h)],
                               linked_extensions(machines), master_shared(machines))
             return cxx(overlay_clients.generate(folder, {unit for _n, _m, unit in linked}))

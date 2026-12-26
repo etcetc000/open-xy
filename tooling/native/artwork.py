@@ -7,7 +7,7 @@ from ..adapters import aux_preset_files, catalog_entry, check_aux_presets, prese
 from ..definitions import extended_display, paged
 from ..formats import require, sha
 from ..machines import by_kind, sample_path
-from ..pipeline import read
+from ..pipeline import ROOT, read
 from ..svg_safety import ARTWORK_LIMIT, NUMBER, validate_nodes, validate_xml
 from .settings import extensions_of
 from .units import SAMPLE_STUDIO_ASSET
