@@ -1,7 +1,7 @@
 // What the Connect mode writes to an OP–XY in XY Forever's menu (connect.mjs has its screens): the build as its own
 // Open-XY in the library, its machines and extensions, and what starts. `client` is xy-forever.mjs, `connection` an open
 // one, `device` what connect.mjs readDevice read just before.
-import {LAYOUT_FORMAT, packagedNumbers, readLayout, usableNumbers} from './core.mjs';
+import {LAYOUT_FORMAT, ownPages, packagedNumbers, preferred, readLayout, usableNumbers} from './core.mjs';
 
 // What every published Open-XY without the loader left in the top folder: its build's machine numbers and file hashes.
 const LAYOUT = '/yaffs2/layout.json', BUILD = '/yaffs2/build.json', BUILD_FORMAT = 'opxy-kit-build/1';
@@ -145,13 +145,27 @@ async function readJson(client, connection, path) {
   try { return JSON.parse(new TextDecoder().decode(data)); } catch { return null; }
 }
 
+// An older Open-XY's `numbers`, to go beside those in `held`. A project names a machine by its engine, effect or player
+// number alone, so one whose page another machine has here keeps that number and gets a free page.
+export function repaged(kit, held, numbers) {
+  const pages = ownPages(kit), {effect_page: effect, sample_pages: samples} = kit.profile.identities;
+  const theirs = new Set([...Object.values(held), ...Object.values(kit.fixed)].map(({page}) => page));
+  const taken = new Set([...theirs, ...Object.values(numbers ?? {}).map(({page}) => page)]);
+  return Object.fromEntries(Object.entries(numbers ?? {}).map(([id, own]) => {
+    if (!theirs.has(own.page) || [effect, ...samples].includes(own.page) || Object.hasOwn(held, id) || Object.hasOwn(kit.fixed, id)) return [id, own];
+    const page = preferred(pages, id).find(free => !taken.has(free));
+    taken.add(page);
+    return [id, page === undefined ? own : {...own, page}];
+  }));
+}
+
 // A layout.json's numbers that a build here can go on from, machine by machine: one of a malformed name or kind, or that
 // no build could keep, is left out; those with fixed numbers have those anyway. Null: not a layout for this OS.
 function keptNumbers(kit, layout) {
   if (layout?.format !== LAYOUT_FORMAT || !layout.machines || typeof layout.machines !== 'object' || Array.isArray(layout.machines)) return null;
   const read = machines => { try { readLayout(kit, {...layout, selected: undefined, machines}); return true; } catch { return false; } };
   if (!read({})) return null;
-  return usableNumbers(kit, Object.fromEntries(Object.entries(layout.machines).filter(([name, identity]) => read({[name]: identity}))));
+  return usableNumbers(kit, repaged(kit, {}, Object.fromEntries(Object.entries(layout.machines).filter(([name, identity]) => read({[name]: identity})))));
 }
 
 // The layout beside `build`, when both are of the firmware whose os.ldr has this SHA-256 and fit together; else null: they
@@ -188,8 +202,10 @@ export async function readOlder(client, connection, kit, entries, maybe = []) {
 }
 
 // XY Forever deletes a firmware's workspace, the project open in it, with the firmware. Unless nothing would be lost, that
-// project is first saved among the others, and so is the one parked in its workspace; their names.
-async function saveOpenProject(client, connection, {id, label}) {
+// project is first saved among the others, and so is the one parked in its workspace; their names. They say the version
+// ("Open-XY 0.0.8"), without the number XY Forever adds to a name that is taken ("Open-XY 2").
+async function saveOpenProject(client, connection, {id, name: called, label, ...entry}) {
+  label = /^(Old )?Open-XY( \d+)?$/.test(called) ? client.firmwareName({...entry, id, name: 'Open-XY'}) : label;
   const record = await readJson(client, connection, '/yaffs2/xy-forever/workspace-state.json') ?? {};
   const open = {active: record.entry, parking: record.from, restoring: record.to}[record.state] === id;
   const list = async folder => {
@@ -306,8 +322,8 @@ export async function writeBuild(client, connection, device, bundle, {packaged, 
   refuse(client, device);
   const {openXy, library} = device, turnOn = [...bundle.mods.keys()];
   const gone = [...remove.map(entry => entry.id), ...device.marked ?? []], startup = startupAfter(device, unfinished(storage, device), gone);
-  // Also the numbers of an older one's machines that aren't chosen now, so no other machine gets one that a project may name.
-  const old = packagedNumbers(numbers, remove.flatMap(({layout}) => Object.keys(layout?.machines ?? {})), rules);
+  // Also the numbers of the older ones' machines that aren't chosen now, so no other machine gets one that a project may name.
+  const old = packagedNumbers(numbers, [...(device.others ?? []).map(({layout}) => layout?.machines), device.loose].flatMap(machines => Object.keys(machines ?? {})), rules);
   bundle = {...bundle, numbers: new Map([...Object.entries(old).map(([id, {page, ...own}]) =>
     [id, {pool: Object.keys(own)[0], number: Object.values(own)[0], page}]), ...bundle.numbers])};
   const firmware = !settled(device, bundle) || !await sameFirmware(client, connection, openXy.id, bundle);

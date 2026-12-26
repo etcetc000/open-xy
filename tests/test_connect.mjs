@@ -579,7 +579,45 @@ test('numbers are kept machine by machine: one that can’t be is named, the res
     machines: {karplus: {engine: 50, page: 70}, moth: {engine: 51, page: 71}, clash: {engine: 50, page: 72}}}});
   assert.deepEqual(numbers, {karplus: {engine: 50, page: 70}, moth: {engine: 51, page: 71}});
   assert.deepEqual(older.layout.lost, ['clash']);
-  assert.match(notes.join(), /numbers for clash can’t be kept/);
+  assert.deepEqual(notes, ['In projects made with your old Open-XY, clash may open as another machine.']);
+});
+
+// A project names a machine by its engine, effect or player number, not by its page.
+test('an older one’s number is lost only to another machine that has it; one whose page is taken gets a free page', async () => {
+  const {numbers, notes, device} = await upgraded({state: {theirs: {engine: 50, page: 90}, others: {engine: 91, page: 71}}});
+  assert.deepEqual(Object.keys(numbers).sort(), ['moth', 'others', 'theirs']); assert.equal(numbers.moth.engine, 51); assert.notEqual(numbers.moth.page, 71);
+  assert.deepEqual(notes, ['In projects made with your old Open-XY, karplus may open as another machine.']);
+  // Kept on request, with every number held that can be: it has been said.
+  assert.deepEqual(deviceChoices(KIT, {...device, kept: true, numbers: {numbers}}).notes, []);
+});
+
+test('what an older one’s numbers are lost to is said until an install has taken over the rest', async t => {
+  const opxy = withOlder(); opxy.put('state.json', {schema: 'open-xy.state', schema_version: 1, numbers: {theirs: {engine: 42, page: 90}, others: {engine: 91, page: 61}}});
+  const f = await ready(t, opxy); f.connect.start(1);
+  assert.deepEqual(lines(f, 'connect-notes'), ['In projects made with your old Open-XY, gone may open as another machine.']);
+  f.connect.start(4); await installed(f); f.connect.stop();
+  const {gone, moth, mine, theirs} = opxy.read('state.json').numbers; assert.deepEqual([gone, moth.engine, mine, theirs.engine], [undefined, 41, {engine: 43, page: 63}, 42]);
+  // Its layout.json stays for the one that isn't held, and is no news.
+  opxy.files.delete(Client.LIBRARY_ROOT + '/previous/os.ldr'); opxy.files.delete(Client.LIBRARY_ROOT + '/previous/manifest.json'); opxy.files.delete(Client.LIBRARY_ROOT + '/previous/files.sha256'); opxy.packs = '';
+  assert.equal(left(opxy).length, 2);
+  const again = screen(t, {granted: true, opxy, site: SITE}); again.connect.start(); await again.settle();
+  assert.deepEqual([again.state(), lines(again, 'connect-notes')], ['connected', []]);
+});
+
+test('the numbers of a layout.json with no firmware are named, and written with the next install', async t => {
+  const opxy = withOlder(); for (const file of ['os.ldr', 'manifest.json', 'files.sha256']) opxy.files.delete(`${Client.LIBRARY_ROOT}/previous/${file}`);
+  opxy.put('state.json', {schema: 'open-xy.state', schema_version: 1, numbers: {karplus: {engine: 40, page: 60}, theirs: {engine: 42, page: 90}}});
+  const f = screen(t, {granted: true, opxy, site: SITE, selection: ['moth'], remembered: true}); f.connect.start(); await f.settle();
+  assert.deepEqual(lines(f, 'connect-notes'), ['The machine numbers of moth, mine come from a layout.json that an earlier Open-XY left on your OP–XY.',
+    'In projects made with an earlier Open-XY, gone may open as another machine.']);
+  f.connect.start(4); await installed(f); assert.deepEqual(Object.keys(opxy.read('state.json').numbers).sort(), ['karplus', 'mine', 'moth', 'theirs']);
+});
+
+test('with another firmware set to start, the old one goes when the OP–XY is next switched on', async t => {
+  const opxy = withOlder({more: [['user-open-xy', {name: 'Open-XY 2', version: '1.0', loader: 'yes'}]]});
+  const f = await ready(t, opxy, {kept: {'open-xy-installed': JSON.stringify([opxy.record('user-open-xy').sha256])}}); await installed(f);
+  assert.equal(opxy.startup, Client.STOCK_ID);
+  assert.deepEqual(lines(f, 'connect-notes'), ['Your old Open-XY is removed the next time you switch your OP–XY on.']);
 });
 
 test('a layout.json of another build is used last and said; with none the page says the numbers are unknown', async () => {
@@ -596,7 +634,7 @@ test('a layout.json of another build is used last and said; with none the page s
 test('numbers on the OP–XY win over the old Open-XY’s, and where they differ the page says so', async () => {
   const {numbers, notes} = await upgraded({state: {karplus: {engine: 52, page: 73}}});
   assert.deepEqual(numbers, {karplus: {engine: 52, page: 73}, moth: {engine: 51, page: 71}});
-  assert.match(notes.join(), /other numbers for karplus than your old Open-XY used/);
+  assert.deepEqual(notes, ['In projects made with your old Open-XY, karplus may open as another machine.']);
 });
 
 test('an XY Forever without delete marks for any firmware (before protocol 1.49) is told to update', async t => {

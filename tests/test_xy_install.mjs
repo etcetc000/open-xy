@@ -268,6 +268,14 @@ test('"Open-XY" is free for the new one, whatever is there of an earlier run', a
     ['Open-XY 0.0.8', 'Open-XY 0.0.8', 'Old Open-XY mine 0.0.8']);
 });
 
+test('the saved project is named after the version, not after the number XY Forever gave its name', async () => {
+  for (const [name, project] of [['Open-XY 2', SAVED], ['Old Open-XY 2', SAVED], ['Mine 2', 'From Mine 2 0.0.8']]) {
+    const opxy = withOlder(); opxy.firmware('previous', {name, version: '0.0.8', kind: 'open-xy'});
+    opxy.files.set(BUILD, json({format: 'opxy-kit-build/1', files: {'os.ldr': opxy.record('previous').sha256}}));
+    assert.deepEqual((await replace(opxy, old)).projects, [project]);
+  }
+});
+
 test('its workspace is saved only when it would be lost, beside a project of that name', async () => {
   const parked = {'/fat32/xy-forever/workspaces/previous/workspace.xy': json('parked')};
   for (const [options, projects] of [
