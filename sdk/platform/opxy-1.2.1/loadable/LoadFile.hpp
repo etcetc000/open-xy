@@ -138,7 +138,7 @@ u32 svgBytes(const unsigned char* t, u32 n, u32& texts)
 /// @param bytes Its size.
 /// @param tokens Scratch for its values: kTokens.
 /// @param name Set to its display name (16 bytes).
-/// @param minor Set to the interface's minor version it was built for.
+/// @param minor Set to the interface's minor version it states.
 /// @param need Set to the service or import that is missing.
 /// @return 0, or the reason it is refused.
 u32 checkManifest(const Slot& s, const contract::Kind* kind, const unsigned char* text, u32 bytes,
@@ -293,7 +293,7 @@ bool findArtwork(Slot& s, unsigned char* f, u32 size, const char* path)
 /// The stock record the part being placed has just registered (sdkLoaderRegisterEngine).
 Record* offered_record;
 // A part's record, and each table the base reads that the record points to, grows only at its end,
-// with a new minor version of the interface; a file built for an older one has the shorter one. The
+// with a new minor version of the interface; a file that states an older one has the shorter one. The
 // base reads a copy as long as its own, the fields the file is too old for zero (placedTable). When
 // one of them grows, give what it was the offset of the first new field, and add a line to its
 // list: {the new minor, sizeof it} (tooling/loadable_abi.py SIZES checks it). A table reached
@@ -409,7 +409,7 @@ struct TableRoom {
     /// @var TableRoom::end
     /// The address past its image: what is copied must be inside.
     /// @var TableRoom::minor
-    /// The interface's minor version its file was built for.
+    /// The interface's minor version its file states.
     /// @var TableRoom::at
     /// The block's next free address.
     /// @var TableRoom::top
@@ -467,7 +467,7 @@ template <class T, u32 N> T* placedTable(TableRoom& r, const RecordSize (&sizes)
 /// The room after a placed part, for copies of its record and tables.
 /// @param part The part, whose first block is that room.
 /// @param bytes The block's bytes.
-/// @param minor The interface's minor version its file was built for.
+/// @param minor The interface's minor version its file states.
 /// @return The room.
 TableRoom roomAfter(const Part& part, u32 bytes, u32 minor)
 {

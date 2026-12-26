@@ -6,7 +6,9 @@ import subprocess
 
 from . import abi_types, rom_float
 from .formats import require
-from .loadable import descriptors, xymod
+from .loadable import descriptors, interface, xymod
+from .loadable.eligible import PLAYER_REFUSED
+from .native.units import LOADER_BASE_USERS
 
 
 ABI_FILE, LAYOUT_FILE = 'sdk/abi/exports.json', 'sdk/abi/layout.json'
@@ -377,20 +379,80 @@ def compare(old_exports, exports, old, new):
     return added, broken + [f'{name} went: keep it' for name in old if name not in new], grew
 
 
-def verify(document, recorded, observed, previous=None, sizes=''):
-    """`previous`: the target branch's (exports.json, layout.json or None). `sizes`: the source of the lists in SIZES."""
+def shown(name, exports):
+    """Whether a file shows by itself if it uses this addition (compare's): an export, or its own declaration; or a table
+    whose size the loader keeps by minor version. Not a new structure: a base may reach it from a record it had."""
+    return name.startswith('export ') or name in exports or name.removesuffix(', longer') in SIZES and name.endswith(', longer')
+
+
+def verify_options(minors, users, refused):
+    """Check that MINORS_FILE has what every loader base links (native.LOADER_BASE_USERS) and the player options that are
+    refused a package (eligible.PLAYER_REFUSED), so that a change to either is a minor version's."""
+    file = interface.MINORS_FILE
+    named = lambda key: {name for entry in minors for name in entry.get(key, ())}
+    links, left = named('links'), named('refuses') - named('accepts')
+    for wrong, text in ((links - {*users}, '{} went from LOADER_BASE_USERS: a mod may need it, so keep it or raise the major version'),
+                        ({*users} - links, 'list in "links" of the new minor version what every loader base links since it: {}'),
+                        (left - {*refused}, 'list in "accepts" of the new minor version the player options no longer refused: {}'),
+                        ({*refused} - left, 'list in the first entry\'s "refuses" the player options refused a package: {}')):
+        require(not wrong, f'{file}: {text.format(", ".join(sorted(wrong)))}')
+
+
+def verify_shown(entries, names):
+    """Check that none of these entries of MINORS_FILE is `detectable` beside an addition that a file does not show by
+    itself (`names`), unless a `shown` names what does. Which of several new versions one came with is not known."""
+    hidden = [name for name in names if not any(name in entry.get('shown', {}) for entry in entries)]
+    require(not hidden or not any(entry.get('detectable') for entry in entries),
+            f'A file does not show whether it uses {", ".join(hidden)}: leave "detectable" out of the new entry in '
+            f'{interface.MINORS_FILE}, or name in its "shown" what in the file does')
+
+
+def verify_minors(document, minors, previous=None, added=(), users=None, refused=()):
+    """Check MINORS_FILE, from which a file's version is computed (tooling/loadable/interface.py): an entry per minor
+    version, the last with every export, the target branch's (`previous`) unchanged, and `detectable` only for a
+    minor version whose additions (`added`, `links` and `accepts`) a file all shows, by themselves or by what the
+    entry's `shown` names. `users`, `refused`: what verify_options checks."""
+    file, (major, minor), count = interface.MINORS_FILE, document['abi'], len(document['exports'])
+    require(len(minors) == minor + 1 and minors[-1]['exports'] == count,
+            f'{file} needs an entry for each minor version from {major}.0 to {major}.{minor}, the last with "exports": {count}. '
+            'Add "detectable": true to a new one if all it adds is exports, longer tables, sections and manifest fields, '
+            'and list in "served" the older exports whose service every base now links')
+    if users is not None:
+        verify_options(minors, users, refused)
+    require(all(a['exports'] <= b['exports'] for a, b in zip(minors, minors[1:])), f'{file}: the exports of a minor version went down')
+    for before, entry in zip(minors, minors[1:]):
+        unknown = [name for name in entry.get('served', ()) if name not in document['exports'][:before['exports']]]
+        require(not unknown, f'{file}: "served" is for exports of an earlier version, not {", ".join(unknown)}')
+        shows = {*entry.get('served', ()), *entry.get('package', ()), *document['exports'][before['exports']:entry['exports']]}
+        for name, by in entry.get('shown', {}).items():
+            require(by and shows.issuperset(by), f'{file}: "shown" must name what shows {name} in a file: a new export, or '
+                                                 'something in "served" or "package" of the same entry')
+        verify_shown([entry], dict.fromkeys([*entry.get('links', ()), *entry.get('accepts', ())]))
+    if previous is None:
+        return
+    # A new option that is refused a package changes no base, so the first entry's `refuses` may get longer.
+    older = [{key: value for key, value in entry.items() if key != 'refuses'} for entry in minors[:len(previous)]]
+    require(older == [{key: value for key, value in entry.items() if key != 'refuses'} for entry in previous] and
+            all({*was.get('refuses', ())} <= {*now.get('refuses', ())} for was, now in zip(previous, minors)),
+            f'{file}: keep the entries of the versions before as they are')
+    verify_shown(minors[len(previous):], [name for name in added if not shown(name, document['exports'])])
+
+
+def verify(document, recorded, observed, previous=None, sizes='', minors=(), previous_minors=None, users=None, refused=()):
+    """`previous`: the target branch's (exports.json, layout.json or None). `sizes`: the source of the lists in SIZES.
+    `minors`: MINORS_FILE, and the target branch's or None. `users`, `refused`: verify_options."""
     changed = sorted(name for name in {*recorded, *observed} if recorded.get(name) != observed.get(name))
     require(not changed, f'What mods and the loader share changed: {", ".join(changed)}. If you meant it, run '
                          f'`python -m tooling.loadable_abi --record` and raise "abi" in {ABI_FILE}: the minor version if you '
                          'only added, the major if a mod built before no longer fits')
     if previous is None:
-        return
+        return verify_minors(document, minors, users=users, refused=refused)
     before, layout = previous
     (major, minor), was = document['abi'], tuple(before['abi'])
     version = '.'.join(map(str, was))
     require((major, minor) >= was, f'The interface version in {ABI_FILE} went back from {version}')
     if major > was[0]:
-        return
+        return verify_minors(document, minors, users=users, refused=refused)
     added, broken, grew = compare(before['exports'], document['exports'], layout or observed, observed)
     require(not broken, f'Mods built for interface {version} would break:\n- ' + '\n- '.join(broken) +
             f'\nIf it can\'t be avoided, raise the major version ("abi" in {ABI_FILE}) to {major + 1}.0; every mod must then be built again.')
@@ -402,6 +464,7 @@ def verify(document, recorded, observed, previous=None, sizes=''):
         require(name not in SIZES or (listed and re.search(rf'\{{{minor},', listed[1]) and earlier),
                 f'{name} grew: keep its size for {version} in {SIZES.get(name)} (LoadFile.hpp) as a number, '
                 f'{{<its first minor>, <bytes>}}, and add {{{minor}, sizeof(...)}} after it')
+    verify_minors(document, minors, previous_minors, added, users, refused)
 
 
 def main():
@@ -413,16 +476,16 @@ def main():
     if args.record:
         (xymod.ROOT / LAYOUT_FILE).write_text(json.dumps(observed, indent=1) + '\n', encoding='utf-8')
         return
-    previous = [None, None]
-    for i, path in enumerate((ABI_FILE, LAYOUT_FILE) if args.base else ()):
+    previous = [None, None, None]
+    for i, path in enumerate((ABI_FILE, LAYOUT_FILE, interface.MINORS_FILE) if args.base else ()):
         result = subprocess.run(['git', 'show', f'{args.base}:{path}'], cwd=xymod.ROOT, text=True, capture_output=True)
         # The PR that introduces a file has nothing to compare it with.
         if result.returncode and not any(message in result.stderr for message in ('does not exist in', 'exists on disk, but not in')):
             raise ValueError(result.stderr.strip())
         if not result.returncode:
             previous[i] = json.loads(result.stdout)
-    verify(json.loads(source(ABI_FILE)), json.loads(source(LAYOUT_FILE)), observed, previous if previous[0] else None,
-           code(PLATFORM + 'loadable/LoadFile.hpp'))
+    verify(json.loads(source(ABI_FILE)), json.loads(source(LAYOUT_FILE)), observed, previous[:2] if previous[0] else None,
+           code(PLATFORM + 'loadable/LoadFile.hpp'), interface.MINORS, previous[2], LOADER_BASE_USERS, PLAYER_REFUSED)
 
 
 if __name__ == '__main__':

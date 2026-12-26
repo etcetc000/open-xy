@@ -108,7 +108,7 @@ struct Placed {
     /// @var fileBytes
     /// The file's bytes.
     /// @var minor
-    /// The interface's minor version its file was built for.
+    /// The interface's minor version its file states.
     u32 at{}, end{}, flag{}, marks{}, parameters{}, fileBytes{}, minor{};
     /// DESC's voice record: what the base's voice pool holds for a synth.
     loaded::Shape shape; // DESC's voice record

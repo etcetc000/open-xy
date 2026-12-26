@@ -17,7 +17,7 @@ import zlib
 from tooling import loadable_abi, native, platform_files, rom_float, startup
 from tooling.language import PORTABLE_STD
 from tooling.loadable import (
-    budgets, container, descriptors, eligible, loader_source, packing, part_link, reference_loader, verifier, xymod
+    budgets, container, descriptors, eligible, interface, loader_source, packing, part_link, reference_loader, verifier, xymod
 )
 from tooling.pipeline import config
 import loadable_source
@@ -109,7 +109,7 @@ class File(unittest.TestCase):
         fields = container.unpack(data)
         m = fields['manifest']
         self.assertEqual((m['id'], m['name'], m['kind'], m['device'], 'os' in m, m['imports'], fields['standard']),
-                         ('sift', 'Sift', 'synth', 'op-xy', False, {'open-xy': f'{xymod.ABI_MAJOR}.{xymod.ABI_MINOR}'}, 4))
+                         ('sift', 'Sift', 'synth', 'op-xy', False, {'open-xy': '1.0'}, 4))
         self.assertEqual(m['content'], [{'path': 'display/sift.svg', 'bytes': 6}, {'path': 'presets/sift/a.json', 'bytes': 3}])
         self.assertEqual([t for t, *_ in fields['sections']], [b'DESC', b'REQS', b'AUDP', b'CONT'])
         sections = {t: (d, w) for t, d, w in fields['sections']}
@@ -631,13 +631,15 @@ class RuntimeLayoutVersion(unittest.TestCase):
         names = {'machine': self.MACHINE, 'input': self.INPUT, 'point': 'ui/Frame.hpp Point'}
         layout = {**self.OLD, **{names.get(name, name): text for name, text in changes.items()}}
         layout = {name: text for name, text in layout.items() if text}
+        minors = [{'exports': 2}] * 4
+        now = [*minors, *[{'exports': len(exports)}] * (abi[1] - 3)] if abi[0] == 1 else [{'exports': len(exports)}]
         loadable_abi.verify({'abi': abi, 'exports': list(exports)}, layout, layout,
-                            ({'abi': [1, 3], 'exports': ['sdk_a', 'sdk_b']}, self.OLD), sizes)
+                            ({'abi': [1, 3], 'exports': ['sdk_a', 'sdk_b']}, self.OLD), sizes, now, minors)
 
     def test_the_recorded_layout_is_the_current_one(self):
         recorded = json.loads((xymod.ROOT / loadable_abi.LAYOUT_FILE).read_text())
         observed = loadable_abi.snapshot()
-        loadable_abi.verify(xymod.EXPORTS, recorded, observed)
+        loadable_abi.verify(xymod.EXPORTS, recorded, observed, minors=interface.MINORS)
         with self.assertRaisesRegex(ValueError, r'changed: sdk_voice_ticks\. If you meant it, run `python -m tooling\.loadable_abi --record`'):
             loadable_abi.verify(xymod.EXPORTS, recorded, {**observed, 'sdk_voice_ticks': 'i32 sdk_voice_ticks ( )'})
 
@@ -2157,7 +2159,7 @@ class StandalonePackaging(unittest.TestCase):
         with_art = packing.with_content(data, {'display/sift.svg': b'<svg/>'})
         info = verifier.verify_package(with_art, 'sift', exports=EXPORTS, address=0x8d110000)
         self.assertEqual((info['format'], info['interface'], info['content']),
-                         (xymod.STANDARD, f'{xymod.ABI_MAJOR}.{xymod.ABI_MINOR}', ['display/sift.svg']))
+                         (xymod.STANDARD, '1.0', ['display/sift.svg']))
         # Missing or mismatched index metadata fails verify_package_index.
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
@@ -2274,7 +2276,7 @@ class StandalonePackaging(unittest.TestCase):
             self.assertEqual(sorted(p['id'] for p in index['packages'] if p['has_gui_part']), ['auxtwo', 'sdktwo'])
             for m in (synth, controller):
                 data = (root / f'out/{m.id}.xymod').read_bytes()
-                self.assertEqual(verifier.verify_package(data, m.id)['interface'], f'{xymod.ABI_MAJOR}.{xymod.ABI_MINOR}')
+                self.assertEqual(verifier.verify_package(data, m.id)['interface'], '1.0')
                 desc = descriptors.decode_desc({t: b for t, b, _w in container.unpack(data)['sections']}[b'DESC'])
                 self.assertEqual([c['style'] for c in desc['captions']], [descriptors.NUMBER] * 4 + [descriptors.STOCK] * 12)
             self.assertEqual((desc['control'][1], desc['control'][2]), (1 << 11, descriptors.CONTROL_UNIQUE))
@@ -2306,7 +2308,8 @@ class StandalonePackaging(unittest.TestCase):
             self.assertEqual((out1 / 'index.json').read_bytes(), (out2 / 'index.json').read_bytes())
             pkg = idx1['packages'][0]
             self.assertEqual((pkg['id'], pkg['format'], pkg['interface'], pkg['version']),
-                             (m.id, 4, f'{xymod.ABI_MAJOR}.{xymod.ABI_MINOR}', 'v1.0.0'))
+                             (m.id, 4, '1.0', 'v1.0.0'))
+            self.assertEqual(idx1['interface'], f'{xymod.ABI_MAJOR}.{xymod.ABI_MINOR}')
             self.assertEqual(pkg['source'], {k: entry[k] for k in ('repository', 'tag', 'commit', 'path', 'maintainer')})
             self.assertTrue(pkg['has_gui_part'])
             self.assertIn(f'display/{m.native_name}.svg', [c['path'] for c in pkg['content']])

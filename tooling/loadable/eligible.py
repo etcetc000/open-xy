@@ -101,6 +101,14 @@ def player_room(m):
     return {'project_bytes': room, 'extra_bytes': extra}
 
 
+def unseen_services(m):
+    """What a player's manifest lists in `uses`: the services it needs that nothing else in its file shows, as the base
+    calls it or counts for it through its own record (Players.hpp Player::loop, shift_buttons). No base reads the
+    field: the packer finds the interface version the file needs from it (interface.py)."""
+    from ..adapters import player_buttons, player_pattern_loop
+    return [name for name, used in (('patternLoop', player_pattern_loop(m)), ('shiftButtons', player_buttons(m))) if used]
+
+
 def room_block_bytes(room):
     """The heap block a loaded player's slot takes for a room of `room` bytes on the GUI processor (LoadRooms.hpp
     roomBlock): for a big room, the project service's buffers (opxy::player::project_room_bytes), one more the size of
