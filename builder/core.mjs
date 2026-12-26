@@ -2373,7 +2373,8 @@ export async function readPackagePreview(machine, bytes) {
 // error fetchBytes throws), or the file it sent isn't the one listed (size, hash, ID, contents). Anything else (offline,
 // a timeout, a 5xx status) may pass next time.
 const packagePreviews = new WeakMap(), failedPreviews = new WeakSet(), missingPreviews = new WeakSet();
-const definitely = status => Number.isInteger(status) && status >= 400 && status < 500 && status !== 408 && status !== 429;
+// 403 too may pass (a CDN's challenge answers it), as may a timeout (408) or too many requests (429).
+const definitely = status => Number.isInteger(status) && status >= 400 && status < 500 && ![403, 408, 429].includes(status);
 export function loadPackagePreview(machine, fetchBytes) {
   if (!machine?.previewFile || failedPreviews.has(machine)) return Promise.resolve(Boolean(machine?.artwork));
   let load = packagePreviews.get(machine);

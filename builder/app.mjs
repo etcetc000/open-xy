@@ -529,7 +529,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     if (!response?.ok) throw Object.assign(new Error(`missing ${url} (HTTP ${response?.status ?? 'error'})`), {status: response?.status});
     return new Uint8Array(await response.arrayBuffer());
   };
-  const loadPreview = m => core.loadPackagePreview(m, fetchBytes);
+  // A preview found missing for good (a card or the side panel may find it first) changes what the note says.
+  const loadPreview = m => core.loadPackagePreview(m, fetchBytes).then(found => {
+    if (!found && core.previewMissing(m) && selected.includes(m.id)) updateOverrideCount();
+    return found;
+  });
   // Each machine file in the look chosen for it (core.createFileLooks), as this page installs it. A refusal found later
   // changes what the summary says.
   const LOOKS_AT_ONCE = 4;
@@ -537,12 +541,28 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   const fileMachine = pkg => catalogMachines().find(m => m.id === pkg.id);
   const fileLooks = core.createFileLooks({machineFor: fileMachine, modeFor: m => graphicsConfiguration.modeFor(m), loadPreview,
     publishedBytes, settled(pkg, look, {refused}) { if (refused) keptInColour(pkg.id); }});
-  // A file found to install as published: the summary says so, and its card and side panel show it in colour.
+  // A file found to install as published: the summary says so at once; its card and side panel show it in colour, those
+  // found together redrawn once.
+  let keptIds = null;
   function keptInColour(id) {
     updateOverrideCount();
-    if (!kit) return;
+    if (keptIds) { keptIds.add(id); return; }
+    keptIds = new Set([id]);
+    setTimeout(() => {
+      const ids = keptIds; keptIds = null;
+      if (!kit) return;
+      redrawMachines();
+      if (ids.has(inspected)) inspect(inspected, {retry: false});
+    }, 0);
+  }
+  // The machine list drawn again, its focused card or checkbox focused again.
+  function redrawMachines() {
+    const focused = document.activeElement, list = $('machines');
+    const id = focused?.dataset?.id, label = focused?.getAttribute?.('aria-label');
+    const again = focused && list.contains?.(focused) ? id ? `.card-open[data-id="${CSS.escape(id)}"]`
+      : label ? `[aria-label="${CSS.escape(label)}"]` : null : null;
     renderMachines();
-    if (inspected === id) inspect(id, {retry: false});
+    if (again) list.querySelector?.(again)?.focus();
   }
   const refusedLook = m => { const pkg = m.loadable && packageRows().find(row => row.id === m.id); return Boolean(pkg && fileLooks.refused(pkg)); };
   // A file's bytes in its look now, or null for the published file. `required`: a look that couldn't be worked out (a
@@ -608,7 +628,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   const graphicsDialog = createGraphicsDialog({
     elements:Object.fromEntries(['selected-previews', 'selected-previews-list', 'selected-previews-count',
       'close-selected-previews', 'graphics-all-grayscale', 'graphics-all-original'].map(id => [id, $(id)])),
-    configuration:graphicsConfiguration, snapshots, onChange:graphicsChanged, beforeOpen:() => stopAudio(),
+    configuration:graphicsConfiguration, snapshots, onChange:graphicsChanged, beforeOpen:() => stopAudio(), keptInColour:m => refusedLook(m),
   });
   window.addEventListener('pagehide', graphicsDialog.clear);
   // The screens of machines in their own files are fetched first (one that fails shows as it would without), the button

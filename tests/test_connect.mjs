@@ -262,7 +262,13 @@ test('step 4 shows Ready after preparing only while it is still step 4 and the O
   h.connect.start(); await h.settle(); h.connect.start(4);
   assert.equal(h.state(), 'preparing');
   failing.fail(new Error('Lamp: no file')); await h.settle();
-  assert.deepEqual([h.state(), h.$('connect-detail').textContent], ['failed', 'Lamp: no file']);
+  assert.deepEqual([h.state(), h.$('connect-title').textContent, h.$('connect-detail').textContent],
+    ['notPrepared', 'Machine files couldn’t be prepared.', 'Lamp: no file']);
+  // Trying again prepares them again, and goes on to Ready.
+  h.$('connect-actions').children.find(b => b.textContent === 'Try again').onclick(); await h.settle();
+  assert.equal(h.state(), 'preparing');
+  failing.finish(); await h.settle();
+  assert.equal(h.state(), 'ready');
 });
 
 test('step 4 installs, says what is there now, and starts it', async t => {

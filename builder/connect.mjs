@@ -59,6 +59,7 @@ const STATES = {
   adding: {title: 'Adding OS 1.2.1…', detail: 'Keep the cable connected.', art: {cable: true}},
   restart: {title: 'Restart your OP–XY.', detail: 'OS 1.2.1 is on it now. Switch it off, then hold ▶ while switching it on. This page goes on by itself.', art: {play: true}},
   failed: {title: 'Your OP–XY couldn’t be read.', action: 'Try again', art: {cable: true}},
+  notPrepared: {title: 'Machine files couldn’t be prepared.', art: {cable: true}},
   unfinished: {title: 'The last install didn’t finish.', art: {cable: true}},
   ready: {title: 'Ready to install.', art: {cable: true}},
   installing: {title: 'Installing Open-XY…', detail: 'Keep the cable connected.', art: {cable: true}},
@@ -80,7 +81,7 @@ const STATES = {
 const WORKING = new Set(['reading', 'preparing', 'adding', 'installing', 'starting']);
 const WAITING = new Set(['choosing', 'connecting', 'asking', ...WORKING]);
 // Step 4's own states: left with it, and shown again only by what leads to them.
-const INSTALL = new Set(['preparing', 'ready', 'installed', 'started', 'replace', 'repair', 'official', 'full', 'space', 'notInstalled', 'notStarted']);
+const INSTALL = new Set(['preparing', 'notPrepared', 'ready', 'installed', 'started', 'replace', 'repair', 'official', 'full', 'space', 'notInstalled', 'notStarted']);
 
 const fileIds = ({mods}) => mods.files.map(file => file.id);
 // An older Open-XY on the screen: never by its version alone, which the new one can have too. Its label follows where there
@@ -378,7 +379,8 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     if (!installing) show('preparing');
     const done = pending.then(() => mine === ticket ? then() : undefined);
     return installing ? done : done.catch(error => {
-      if (mine === ticket && state === 'preparing') show('failed', {detail: error?.message || String(error)});
+      if (mine === ticket && state === 'preparing') show('notPrepared', {detail: error?.message || String(error),
+        buttons: [['Try again', () => whenPrepared(found, readyHere)], ['← Extensions', builder.extensions]]});
     });
   }
   // Step 4's Ready, while it is still step 4 and the OP–XY still connected (a pulled cable stays lost).

@@ -214,7 +214,8 @@ test('a preview the site has none of, or not the one listed, keeps its machine i
   // Each answer the site may give, and whether it is final.
   for (const [answer, final] of [[() => { throw status(404); }, true], [() => { throw status(410); }, true],
     [async () => utf8.encode('{}'), true], [async () => preview.slice(1), true],
-    [() => { throw new TypeError('Failed to fetch'); }, false], [() => { throw status(503); }, false], [() => { throw status(408); }, false]]) {
+    [() => { throw new TypeError('Failed to fetch'); }, false], [() => { throw status(503); }, false], [() => { throw status(408); }, false],
+    [() => { throw status(403); }, false], [() => { throw status(429); }, false]]) {
     const m = Object.assign(Core.packageMachine(pkg), {artwork: undefined, previewFile: listing});
     let files = 0, fetchFile = async () => bytes;
     const fileLooks = Core.createFileLooks({machineFor: () => m, modeFor: () => 'grayscale',
