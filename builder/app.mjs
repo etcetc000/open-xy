@@ -330,8 +330,10 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     // The first screen, with every way to install.
     other() { guide = false; location.hash = ''; },
     loadable: () => core.partitionSelection(kitFor(memoryMode()), selected).loadable,
+    // It counts what goes on the OP–XY as files, as Connect counts what is there: not the extensions linked into the OS.
     summary() {
-      return {version: kit.version + (siteChannel() === 'beta' ? ' beta' : ''), machines: selectedMachines().length, extensions: chosenExtensions().length};
+      const files = this.loadable(), extensions = core.loadableExtensions(kit).filter(({id}) => files.includes(id)).length;
+      return {version: kit.version + (siteChannel() === 'beta' ? ' beta' : ''), machines: files.length - extensions, extensions};
     },
     // The build's ZIP; throws what stops it.
     async build() {

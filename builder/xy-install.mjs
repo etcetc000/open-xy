@@ -9,7 +9,8 @@ const PROJECTS = '/fat32/projects/user';
 const utf8 = new TextEncoder();
 // While an install is under way: which firmware is to start afterwards (null: Open-XY). A cable pulled while the firmware
 // is replaced leaves OP-XY 1.2.1 as that, so the choice is kept in this browser until the install is finished, for that
-// OP–XY and the Open-XY it writes over, and for a day at most.
+// OP–XY and the Open-XY it writes over, and for a day at most. With it the images (SHA-256) that Open-XY can have meanwhile:
+// the one written over, for which the person has given their word where that was needed, and the new one.
 const UNFINISHED_KEY = 'open-xy-unfinished-install', UNFINISHED_MS = 24 * 3600_000;
 // The Open-XY firmwares this browser installed, by their image's SHA-256: Install writes over these without asking. And
 // the mod files it sent, by the CRC-32 in their header, which a plan doesn't name as someone else's.
@@ -19,19 +20,26 @@ const INSTALLED_KEY = 'open-xy-installed', INSTALLED_LIMIT = 20, FILES_KEY = 'op
 // shows no serial number, so two with the same firmwares are alike.
 export const deviceKey = ({library}) => library.filter(entry => entry.kind !== 'open-xy').map(entry => entry.id).sort().join();
 
-// The unfinished install's choice for `device`: none when it was for another OP–XY or Open-XY, which keeps it for when
+// The unfinished install of `device`: null when it was for another OP–XY or Open-XY, which keeps it for when
 // that one is back. Only its age and a finished install drop it.
-export function unfinished(storage, device, now = Date.now()) {
+function begun(storage, device, now = Date.now()) {
   let kept;
   try { kept = JSON.parse(storage.getItem(UNFINISHED_KEY)); } catch { return null; }
   if (!kept || !(kept.startup === null || typeof kept.startup === 'string')) return null;
   if (!(now - kept.at >= 0 && now - kept.at < UNFINISHED_MS)) { forget(storage); return null; }
   const entry = device.openXy?.id ?? null;
   // Either is null where a first install was cut, or one that had taken the old Open-XY out and not yet put the new one in.
-  return kept.device === deviceKey(device) && (kept.entry === entry || kept.entry === null || entry === null) ? {startup: kept.startup} : null;
+  return kept.device === deviceKey(device) && (kept.entry === entry || kept.entry === null || entry === null) ? kept : null;
 }
-const remember = (storage, startup, device) => {
-  try { storage.setItem(UNFINISHED_KEY, JSON.stringify({startup, device: deviceKey(device), entry: device.openXy?.id ?? null, at: Date.now()})); } catch {}
+// Its choice of what starts.
+export function unfinished(storage, device, now) {
+  const kept = begun(storage, device, now);
+  return kept && {startup: kept.startup};
+}
+const begunImages = (storage, device) => { const images = begun(storage, device)?.images; return Array.isArray(images) ? images : []; };
+const remember = (storage, startup, device, images) => {
+  const known = [...begunImages(storage, device), ...images].filter(Boolean);
+  try { storage.setItem(UNFINISHED_KEY, JSON.stringify({startup, device: deviceKey(device), entry: device.openXy?.id ?? null, images: [...new Set(known)], at: Date.now()})); } catch {}
 };
 const forget = storage => { try { storage.removeItem(UNFINISHED_KEY); } catch {} };
 function installed(storage) {
@@ -62,14 +70,19 @@ export function startupAfter({library, startup, openXy}, kept, gone = []) {
   return library.some(entry => entry.id === id) && id !== openXy?.id && !gone.includes(id) ? id : null;
 }
 
+// The image of a library entry, by its record's SHA-256; null: unknown.
+async function imageOf(client, connection, id) {
+  try { return JSON.parse(new TextDecoder().decode(await connection.readFile(`${client.LIBRARY_ROOT}/${id}/manifest.json`))).sha256 ?? null; }
+  catch (error) { if (client.isXyfError(error) && !client.isXyfError(error, 'not_found')) throw error; return null; }
+}
+
 // Whether writing over the Open-XY that loads from files needs the person's word: it holds other files than `bundle`,
-// and its image isn't one this browser installed. It may be a build of someone's own.
-export async function unknownOpenXy(client, connection, {openXy}, bundle, storage) {
+// and its image isn't one this browser installed, or began to. It may be a build of someone's own.
+export async function unknownOpenXy(client, connection, device, bundle, storage) {
+  const {openXy} = device;
   if (!openXy || await sameFirmware(client, connection, openXy.id, bundle)) return false;
-  let image = null;
-  try { image = JSON.parse(new TextDecoder().decode(await connection.readFile(`${client.LIBRARY_ROOT}/${openXy.id}/manifest.json`))).sha256 ?? null; }
-  catch (error) { if (client.isXyfError(error) && !client.isXyfError(error, 'not_found')) throw error; }
-  return !image || !installed(storage).includes(image);
+  const image = await imageOf(client, connection, openXy.id);
+  return !image || ![...installed(storage), ...begunImages(storage, device)].includes(image);
 }
 
 // What XY Forever's own add refuses only once the page may have written (its activeSwitchPlan and checkOfficialContent,
@@ -309,7 +322,8 @@ export async function writeBuild(client, connection, device, bundle, {packaged, 
   if (firmware) await checkAdd(client, connection, device, bundle);
   await checkSpace(client, connection, device, bundle, firmware);
   await client.checkMods(connection, turnOn);
-  remember(storage, startup, device);
+  const image = client.hex(await client.sha256(bundle.osLdr));
+  remember(storage, startup, device, [openXy && await imageOf(client, connection, openXy.id), image]);
 
   // Bytes for what is sent; putting a firmware's content in place counts as half a megabyte.
   const modBytes = sizes(bundle.mods.values()), content = 5e5;
@@ -345,7 +359,7 @@ export async function writeBuild(client, connection, device, bundle, {packaged, 
   if (result.removed) await attempt(() => clearLayout(client, connection, staying.map(entry => entry.image), rules));
   await untilStored(client, connection);
   forget(storage);
-  keepInstalled(storage, client.hex(await client.sha256(bundle.osLdr)), [...bundle.mods.values()].map(crcOf));
+  keepInstalled(storage, image, [...bundle.mods.values()].map(crcOf));
   return result;
 }
 

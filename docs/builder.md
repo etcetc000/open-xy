@@ -13,7 +13,7 @@ leaves the browser.
 ## Just browsing
 
 To look through the machines without an OS file, choose **Just browsing**, either
-on the risk notice or at the top of the builder. It opens the machine collection
+on the risk notice or at the top of the builder (not while an OP-XY is connected). It opens the machine collection
 in audition preview at `#preview/machines`: you can search, filter and play the
 machines, but not build or install. **Go to OS setup** or the **OS** button
 returns to the normal builder. Until an OS is loaded, **Machines** and
@@ -61,14 +61,15 @@ differs.
   cut install left something to clear.
 - After a pulled cable it goes on by itself when the same OP–XY is back within two minutes; later, or with what looks
   like another OP–XY, the page asks. After a reload it offers **Finish installing**. Until then this browser remembers
-  which firmware is to start, for that OP–XY and Open-XY, for a day at most; another OP–XY leaves it as it is. Web
-  Serial shows no serial number, so the page tells OP–XYs apart only by the other firmwares in their libraries.
+  which firmware is to start and that **Replace it** was answered, for that OP–XY and Open-XY, for a day at most; another
+  OP–XY leaves it as it is. Web Serial shows no serial number, so the page tells OP–XYs apart only by the other firmwares
+  in their libraries.
 - While it writes, or sends a `.tfw`, the page stays at `#connect`: Back is undone, since leaving would close the port.
 - Nothing is written when there is no room, the library is full, or the build is one XY Forever would refuse. Nor when
   XY Forever's own add would refuse it: a firmware switch it left unfinished (press m4 in its menu, then come back),
   or an Open-XY to replace whose content is in place with no OP-XY 1.2.1 in the library to switch to meanwhile.
-- The end says how to go back to the official OS: switch on while holding ▶, turn knob 2 on the firmware row to
-  OP-XY 1.2.1 and press m4 (XY Forever's menu).
+- The end says what starts when the OP–XY is switched on and, unless that is OP-XY 1.2.1 already, how to go back to it:
+  switch on while holding ▶, turn knob 2 on the firmware row to OP-XY 1.2.1 and press m4 (XY Forever's menu).
 
 ### An older Open-XY
 

@@ -20,6 +20,8 @@ const AGAIN = 'To change it later, switch on while holding ▶ and open this pag
 const KEEP_KEY = 'open-xy-keep-older';
 // XY Forever's menu (its docs/guide/menu.md): knob 2 on Home's firmware row picks the startup firmware, m4 boots it.
 const BACK = 'To go back to the official OS, switch on while holding ▶, turn knob 2 on the firmware row to OP-XY 1.2.1 and press m4.';
+// What to do from here on: nothing goes back to the official OS where that starts already.
+const after = ({startup}) => startup === 'opxy-121' ? AGAIN : AGAIN + ' ' + BACK;
 // An install cut by a pulled cable goes on by itself when the same OP–XY is back within this time; later it asks.
 const RESUME_MS = 120_000;
 // The protocol minor (1.x) the page needs: delete marks for any firmware, as removeOlder sets them (XY Forever's
@@ -58,9 +60,9 @@ const STATES = {
   unfinished: {title: 'The last install didn’t finish.', art: {cable: true}},
   ready: {title: 'Ready to install.', art: {cable: true}},
   installing: {title: 'Installing Open-XY…', detail: 'Keep the cable connected.', art: {cable: true}},
-  installed: {title: 'Installed.', art: {cable: true}},
+  installed: {title: 'Installed.', detail: after, art: {cable: true}},
   starting: {title: 'Starting Open-XY…', art: {cable: true}},
-  started: {title: 'Open-XY is starting.', detail: AGAIN + ' ' + BACK},
+  started: {title: 'Open-XY is starting.', detail: after},
   replace: {title: 'Replace this Open-XY?', art: {cable: true}},
   // What XY Forever's own add would refuse, said before anything is written.
   repair: {title: 'Let XY Forever finish a firmware switch first.', detail: 'It was cut short. Press m4 in the XY Forever menu: your OP–XY finishes it and starts. Then switch it off, hold ▶ while switching it on, and install again.',
@@ -141,13 +143,14 @@ export const olderPlan = ({others, library = []}, keep = {}) => {
 };
 
 // What the builder takes from the OP–XY, and what to say of it. `on`: null leaves the builder's own choice. An older
-// Open-XY's machines are chosen where nothing was in this browser (`remembered`).
+// Open-XY's machines are chosen where nothing was in this browser (`remembered`). `found` counts what this site offers, as
+// the builder does its choice; `others` names the rest.
 export function deviceChoices(kit, {openXy, others = [], loose = null, mods, problems, numbers}, remembered = true) {
   const packages = new Map((kit.packages?.packages ?? []).map(pkg => [pkg.id, pkg]));
-  const {state, on} = mods.settings, present = mods.files.filter(file => on.has(file.id));
+  const {state, on} = mods.settings, present = mods.files.filter(file => on.has(file.id)), offered = present.filter(file => packages.has(file.id));
   const extension = file => file.kind === 'extension';
-  const counts = [...counted(present.filter(file => !extension(file)).length, 'machine', 'machines'),
-    ...counted(present.filter(extension).length, 'extension', 'extensions')].join(', ');
+  const counts = [...counted(offered.filter(file => !extension(file)).length, 'machine', 'machines'),
+    ...counted(offered.filter(extension).length, 'extension', 'extensions')].join(', ');
   const added = present.filter(file => !packages.has(file.id)).map(file => file.name);
   const older = others.find(entry => entry.layout)?.layout;
   const nameOf = file => packages.has(file.id) ? machineTitle(packageMachine(packages.get(file.id))) : file.name;
@@ -166,8 +169,8 @@ export function deviceChoices(kit, {openXy, others = [], loose = null, mods, pro
   return {
     on: state === 'damaged' ? null : mods.files.length || on.size ? [...packages.keys()].filter(id => on.has(id))
       : older && !remembered ? [...packages.keys()].filter(id => older.selected.includes(id) || older.extensions.includes(id)) : null,
-    found: [...(openXy || counts ? [[openXy && 'Open-XY', counts].filter(Boolean).join(' · ')] : []),
-      ...(added.length ? ['Not offered here: ' + added.join(', ')] : [])],
+    found: openXy || counts ? [[openXy && 'Open-XY', counts].filter(Boolean).join(' · ')] : [],
+    others: added.length ? ['Not offered here: ' + added.join(', ')] : [],
     notes: [
       ...(state === 'damaged' ? ['Its settings are damaged, so none of its machines are on. Choose them again.'] : []),
       ...(numbers.how === 'invalid' ? ['Its machine numbers are damaged. Projects may open other machines.'] : []),
@@ -204,7 +207,7 @@ export function installPlan(client, kit, {library, openXy, marked = [], mods, kn
       ...older.filter(entry => entry.stays).map(({called, needed}) => `Your ${called} stays in the menu.` +
         (needed ? ' Without OS 1.2.1 in XY Forever’s library, uninstalling XY Forever would need it.' : '')),
       ...(openXy ? [['Updates', updated.filter(id => !over.includes(id))], ['Adds', added], ['Turns off', off]] : []).filter(([, ids]) => ids.length).map(([does, ids]) => `${does} ${names(ids)}`),
-      ...(over.length ? [`Writes over the file on your OP–XY of ${names(over)}`] : []),
+      ...(over.length ? [`Replaces files already on your OP–XY: ${names(over)}`] : []),
     ],
   };
 }
@@ -222,20 +225,20 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
   let cut = null;  // when the cable was pulled during an install, and from which OP–XY (deviceKey)
   let replacing = null;  // the Open-XY the person said Install may write over, though this browser didn't install it
 
-  function show(next, {detail, found = [], notes = [], buttons = [], older = []} = {}) {
+  function show(next, {detail, found = [], others = [], notes = [], buttons = [], older = []} = {}) {
     state = next;
     const view = STATES[next], had = $('connect-actions').contains(document.activeElement) || document.activeElement === $('connect-tfw-file');
     $('connect-screen').dataset.state = next;
     $('connect-screen').setAttribute('aria-busy', String(WAITING.has(next)));
     $('connect-art').replaceChildren(visuals.device(view.art ?? {}));
     $('connect-title').textContent = view.title;
-    const line = detail ?? view.detail ?? '';
+    const line = detail ?? (typeof view.detail === 'function' ? view.detail(device) : view.detail) ?? '';
     $('connect-detail').textContent = line; $('connect-detail').hidden = !line;
     $('connect-progress').hidden = !WORKING.has(next);
     $('connect-tfw').hidden = next !== 'noOs';
     $('connect-other').hidden = step !== 1 || !['unsupported', 'idle', 'notChosen', 'noAnswer'].includes(next);
-    for (const [id, lines] of [['connect-found', found], ['connect-notes', notes]]) {
-      $(id).replaceChildren(...lines.map(text => node('li', text)));
+    for (const [id, lines] of [['connect-found', [...found.map(text => [text, '']), ...others.map(text => [text, 'unticked'])]], ['connect-notes', notes.map(text => [text, ''])]]) {
+      $(id).replaceChildren(...lines.map(([text, name]) => node('li', text, name)));
       $(id).hidden = !lines.length;
     }
     $('connect-keep').replaceChildren(...older.map(entry => {
@@ -296,15 +299,15 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
       keep = {...keep, [entry.image ?? id]: true};
       try { storage.setItem(KEEP_KEY, JSON.stringify(keep)); } catch {}
     }
-    const starts = device.startup === device.openXy.id;
-    show('installed', {found: [...contents(builder.summary()), ...(starts ? ['Starts when you switch your OP–XY on'] : []),
+    const starts = device.library.find(entry => entry.id === device.startup), when = 'when you switch your OP–XY on';
+    show('installed', {found: [...contents(builder.summary()), ...(!starts ? [] : [starts.id === device.openXy.id ? `Starts ${when}` : `${client.firmwareName(starts)} starts ${when}`]),
         ...projects.map(name => `Your open project is in your project list as “${name}”`)],
       notes: [
         ...device.leaving.map(name => `${name} is removed at the next start.`),
         ...(removed ? [] : older.map(({called}) => `Your ${called} couldn’t be removed. Install again to retry.`)),
         ...kept.map(({id, why}) => `Your ${older.find(other => other.id === id).called} stays: the project open in it couldn’t be saved to your project list (${why}). Free some space, or save it as a project in the old one, then untick its Keep box to remove it.`),
       ],
-      detail: AGAIN + ' ' + BACK, buttons: [['Start Open-XY', startIt], ['Change something else', builder.next]]});
+      buttons: [['Start Open-XY', startIt], ['Change something else', builder.next]]});
   }
 
   async function read(mine) {
