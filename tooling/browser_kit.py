@@ -594,7 +594,7 @@ def write_builder(kit, output):
     require(app.startswith(imports), 'Unexpected browser imports')
     # Keep the public source as ES modules; inline a closed namespace for file://.
     exports = ('requireThat decode64 sha256 equal readObject readLayout readSelection bundleSelection offeredMachines assignNumbers chosenByDefault heapBytes offersExpandedMemory memoryKit offersFullMemory fullMemoryKit fullPoolLayout hotHomeBytes graphicsKit previewModule openKit linkKit readLdr '
-               'LOADER_RECORDS_OBJECT loaderRecordsObject packageMachine allMachines partitionSelection offeredLoadableCapabilities unmetLoadableNeeds checkLoadableSelection validateLoadableSelection planLoadableBuild '
+               'LOADER_RECORDS_OBJECT loaderRecordsObject packageMachine allMachines loadableExtensions partitionSelection offeredLoadableCapabilities unmetLoadableNeeds checkLoadableSelection validateLoadableSelection planLoadableBuild '
                'packageAudioBytes packageGuiBytes '
                'parseSettings mergeSettings decodeCont readXymod transferBuild '
                'patchFirmware recoverFirmware stepSettings ownPages extensionSelection sharedClaim claimLabel presetFiles artworkForGraphics selectArtwork graphicsForMachine buildAssets zipFiles sourceUrl sourceName '

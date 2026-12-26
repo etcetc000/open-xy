@@ -254,7 +254,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('choose').disabled = !(kit && stock);
     // Without an OS, Machines and Extensions open the browsing preview instead.
     document.querySelector('.steps [data-step="2"]').disabled = !kit;
-    $('choose-extensions').disabled = !(kit && selected.length && (stock || builderPreview));
+    // Extensions in files need no machine beside them.
+    $('choose-extensions').disabled = !(kit && (selected.length || core.loadableExtensions(kit).length) && (stock || builderPreview));
     document.querySelector('.steps [data-step="3"]').disabled = stock ? $('choose-extensions').disabled : !kit;
     const reason = builderPreview ? 'You are in audition preview. Open the builder and load your OS to build firmware.'
       : !stock ? 'Load your OS in Step 1 before building. Your selections will be kept.'
@@ -271,11 +272,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       OS: stock ? 'Verified OS 1.2.1 loaded' : 'Choose os.ldr',
       Machines: selectedMachines().map(m => m.title ?? m.name).join(' + ') || 'None',
       ...memoryFact(),
-      Extensions: (kit.extensions ?? []).filter(e => selectedExtensions.includes(e.id)).map(e => e.name).join(', ') || 'None',
+      Extensions: chosenExtensions().map(e => e.name).join(', ') || 'None',
     });
     $('build-reason').textContent = reason;
     $('build-setup').hidden = !(builderPreview || !stock);
-    $('preview-selected').disabled = !(kit && selected.length);
+    $('preview-selected').disabled = !(kit && selectedMachines().length);
   }
 
   const wizard = wizardApi.createWizard({ getKit: () => kit, getSelected: () => selected, hasDownload: () => !!downloadUrl,
@@ -312,7 +313,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         $('phase-nav').hidden = false;
         navigate(match[1] === 'expert' ? 5 : match[1] === 'machines' ? 2 : 3);
         if (kit) {
-          if (match[1] !== 'machines') inspectExtension(kit.extensions?.find(e => e.id === match[2])?.id ?? kit.extensions?.[0]?.id);
+          if (match[1] !== 'machines') inspectExtension((offeredExtensions().find(e => e.id === match[2]) ?? offeredExtensions()[0])?.id);
           else {
             const all = catalogMachines();
             inspect(all.find(m => m.id === match[2])?.id ?? all[0]?.id);
@@ -365,6 +366,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   const catalogMachines = () => core.allMachines(kit);
   const selectedBuiltIns = () => kit?.machines.filter(machine => selected.includes(machine.id)) ?? [];
   const selectedMachines = () => catalogMachines().filter(machine => selected.includes(machine.id));
+  // The Extensions page's: those linked into the OS, whose choice is selectedExtensions, then those the loader loads
+  // from files, whose choice is in `selected` with the machines' files.
+  const offeredExtensions = () => [...(kit?.extensions ?? []), ...core.loadableExtensions(kit)];
+  const extensionChosen = e => (e.loadable ? selected : selectedExtensions).includes(e.id);
+  const chosenExtensions = () => offeredExtensions().filter(extensionChosen);
   // The memory chosen, for the summaries, where this kit offers a choice.
   const memoryFact = () => !expandedKit && !fullKit ? {} : {Memory: fullMemory() ? 'Shared RAM, ' + fullTotalSize() + ' (experimental)'
     : expandedMemory() ? expandedSize() + ' (experimental)' : 'Standard'};
@@ -375,11 +381,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('graphics-overrides-count').textContent = count ? `${count} machine${count === 1 ? '' : 's'} customized` : 'All machines use the default.';
     $('graphics-extension').className = 'machine graphics-extension' + (grayscale ? ' selected' : '');
     if (!kit) return;
-    const enabled = selectedExtensions.length + Number(grayscale);
+    const enabled = chosenExtensions().length + Number(grayscale);
     $('extension-count').textContent = enabled ? enabled + ' selected' : 'None selected';
     facts($('build-selection'), {
       Machines: selectedMachines().map(m => m.title ?? m.name).join(', ') || 'None',
-      Extensions: (kit.extensions ?? []).filter(e => selectedExtensions.includes(e.id)).map(e => e.name).join(', ') || 'None',
+      Extensions: chosenExtensions().map(e => e.name).join(', ') || 'None',
       ...memoryFact(),
       'Machine graphics': (grayscale ? 'Grayscale' : 'Original designs') + (count ? ' · ' + count + ' customized' : ''),
     });
@@ -487,8 +493,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       ' · ', link(core.sourceName(source), source.repository),
       ' · ', link('Source at ' + source.tag, core.sourceUrl(source))];
   }
-  const KIND_TITLES = {synth: 'Synthesizer', effect: 'Send effect', drum: 'Synthesis drum kit', sample: 'Sample engine', player: 'Note player', controller: 'Controller · Aux 12 (CV)', extension: 'Extension'};
-  const KIND_NAMES = {synth: 'Synth', effect: 'Effect', drum: 'Drum kit', sample: 'Sample', player: 'Player', controller: 'Aux controller', extension: 'Extension'};
+  const KIND_TITLES = {synth: 'Synthesizer', effect: 'Send effect', drum: 'Synthesis drum kit', sample: 'Sample engine', player: 'Note player', controller: 'Controller · Aux 12 (CV)'};
+  const KIND_NAMES = {synth: 'Synth', effect: 'Effect', drum: 'Drum kit', sample: 'Sample', player: 'Player', controller: 'Aux controller'};
   function describeMachine(target, m) {
     const part = name => target.querySelector('.' + name);
     // A builder title (SDK 1.32) names the machine here; the OP–XY shows its name.
@@ -1232,7 +1238,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       words.every(word => [m.title ?? '', m.name, m.description, KIND_TITLES[core.browseKind(m)], m.bundle.listing.title, Bundles.bundleTag(m.bundle)]
         .join('\n').toLocaleLowerCase().includes(word)));
     const filtered = Boolean(words.length || browsing.kind !== 'all' || browsing.keywords.length || browsing.favoritesOnly || shownSources.length);
-    const hiddenSelected = selected.filter(id => !rows.some(({m}) => m.id === id)).length;
+    const hiddenSelected = selectedMachines().filter(({id}) => !rows.some(({m}) => m.id === id)).length;
     $('browse-result').textContent = !filtered ? '' : rows.length + locked.length + ' of ' +
       plural(catalogList.length + everyLocked.length, 'machine') + (hiddenSelected ? ' · ' + hiddenSelected + ' selected not shown' : '');
     cards = new Map(); lockedCards = new Map(); sectionSelects = []; galleryStatus = [];
@@ -1334,30 +1340,29 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     if (drawerOpen() && !$('machine-inspector').contains(event.target)) closeDrawer(false);
   });
   function selectionNames() {
-    return [...catalogMachines().filter(m => selected.includes(m.id)).map(core.machineTitle),
-      ...(kit.extensions ?? []).filter(e => selectedExtensions.includes(e.id)).map(e => e.name)];
+    return [...selectedMachines().map(core.machineTitle), ...chosenExtensions().map(e => e.name)];
   }
   function renderExtensions() {
-    const entries = kit.extensions ?? [];
+    const entries = offeredExtensions();
     $('extensions').replaceChildren();
     $('extensions-empty').hidden = entries.length !== 0;
     for (const extension of entries) {
-      const row = node('article', undefined, 'machine' + (selectedExtensions.includes(extension.id) ? ' selected' : ''));
+      const row = node('article', undefined, 'machine' + (extensionChosen(extension) ? ' selected' : ''));
       const label = node('label'), input = node('input');
-      input.type = 'checkbox'; input.checked = selectedExtensions.includes(extension.id);
+      input.type = 'checkbox'; input.checked = extensionChosen(extension);
       input.setAttribute('aria-label', 'Include ' + extension.name); label.append(input);
       const button = node('button'); button.dataset.id = extension.id;
       button.setAttribute('aria-pressed', String(inspectedExtension === extension.id));
       // The first selected extension also links the shared extension runtime.
       const others = selectedExtensions.some(id => id !== extension.id);
-      const ownBytes = kit.objects.filter(o => o.extension === extension.id || (!others && o.service === 'extensions'))
+      const ownBytes = extension.loadable ? extension.bytes : kit.objects.filter(o => o.extension === extension.id || (!others && o.service === 'extensions'))
         .flatMap(o => o.sections.filter(s => s.group)).reduce((total, s) => total + s.size, 0);
       const meta = node('span', undefined, 'machine-meta');
-      meta.append(node('span', 'Extension'), node('span', kib(ownBytes), 'machine-memory'),
+      meta.append(node('span', extension.source ? core.machineAuthor(extension) : 'Extension'), node('span', kib(ownBytes), 'machine-memory'),
         node('span', {official: 'Core', catalog: 'Community', personal: 'Yours'}[extension.origin], 'machine-origin'));
       button.append(node('span', extension.name, 'machine-name'), meta);
       button.onclick = () => inspectExtension(extension.id);
-      const conflict = entries.find(e => e.id !== extension.id && selectedExtensions.includes(e.id) &&
+      const conflict = entries.find(e => e.id !== extension.id && extensionChosen(e) &&
         core.sharedClaim([e, extension]));
       if (conflict && !input.checked) {
         input.disabled = true;
@@ -1367,8 +1372,10 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         message.id = 'conflict-' + extension.id; input.setAttribute('aria-describedby', message.id); button.append(message);
       }
       input.onchange = () => {
-        const next = input.checked ? [...selectedExtensions, extension.id] : selectedExtensions.filter(id => id !== extension.id);
-        selectedExtensions = input.checked ? core.extensionSelection(kit, next) : next;
+        const chosen = extension.loadable ? selected : selectedExtensions;
+        const next = input.checked ? [...chosen, extension.id] : chosen.filter(id => id !== extension.id);
+        if (extension.loadable) selected = next;
+        else selectedExtensions = input.checked ? core.extensionSelection(kit, next) : next;
         rememberSelection();
         invalidate(); renderExtensions(); recalculate();
         document.querySelector('#extensions input[aria-label="Include ' + CSS.escape(extension.name) + '"]')?.focus();
@@ -1379,7 +1386,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     inspectExtension(entries.find(e => e.id === inspectedExtension)?.id ?? entries[0]?.id);
   }
   function inspectExtension(id) {
-    const extension = kit.extensions?.find(e => e.id === id);
+    const extension = offeredExtensions().find(e => e.id === id);
     inspectedExtension = extension?.id;
     $('extension-details').hidden = !extension;
     if (!extension) return;
@@ -1387,6 +1394,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('extension-description').textContent = extension.description;
     $('extension-note').textContent = extension.note ?? '';
     $('extension-note').hidden = !extension.note;
+    $('extension-source').hidden = !extension.source;
+    $('extension-source').replaceChildren(...(extension.source ? sourceLinks(extension.source) : []));
     document.querySelectorAll('#extensions button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.id === id)));
   }
   // Why the selection cannot be built, beside Choose extensions, which stays in view as the gallery scrolls. A
@@ -1403,7 +1412,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   function recalculate() {
     selectionError = '';
     updateOverrideCount();
-    linked = null; $('selection-count').textContent = selected.length + ' selected';
+    linked = null; $('selection-count').textContent = selectedMachines().length + ' selected';
     try {
       if (!selected.length) { warnSelection(); ready(); return; }
       const memory = chosenKit();
@@ -1443,7 +1452,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       const checked = core.checkLoadableSelection(memory, result, loadable);
       const artifacts = {};
       if (checked.packages.length) {
-        status(`Downloading ${checked.packages.length} machine ${checked.packages.length === 1 ? 'package' : 'packages'}…`);
+        status(`Downloading ${plural(checked.packages.length, 'package')}…`);
         for (const pkg of checked.packages) {
           const cacheKey = `${pkg.file}:${pkg.sha256}`;
           let bytes = packageCache.get(cacheKey);
@@ -1594,29 +1603,30 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   // this collection lacks is counted apart, since choosing the preset cannot select it here.
   // Rendered again whenever the menu opens, so Update reflects the selection made since.
   function renderPresets() {
+    const machines = selectedMachines().map(m => m.id), files = core.loadableExtensions(kit).map(e => e.id).filter(id => selected.includes(id));
     $('presets-empty').hidden = presets.length > 0;
     $('presets-list').hidden = !presets.length;
     $('presets-list').replaceChildren(...presets.map(preset => {
-      const {selected: offered, missing} = kit ? core.applyPreset(kit, preset) : {selected: preset.machines, missing: []};
+      const {selected: offered, extensions = [], missing} = kit ? core.applyPreset(kit, preset) : {selected: preset.machines, missing: []};
       const item = node('li', undefined, 'preset');
       const choose = node('button', undefined, 'preset-apply'); choose.type = 'button';
       choose.append(node('span', preset.name, 'preset-name'),
         node('span', offered.length + (offered.length === 1 ? ' machine' : ' machines') +
+          (extensions.length ? ' · ' + plural(extensions.length, 'extension') : '') +
           (missing.length ? ' · ' + missing.length + ' not here' : ''), 'preset-count'));
       choose.title = [...offered.map(id => (m => m ? core.machineTitle(m) : id)(catalogMachines().find(m => m.id === id))),
-        ...missing].join(', ');
+        ...extensions.map(id => core.loadableExtensions(kit).find(e => e.id === id).name), ...missing].join(', ');
       choose.onclick = () => choosePreset(preset);
       // Saves the current selection into this preset; nothing to do when it already matches.
       const update = node('button', 'Update', 'preset-update'); update.type = 'button';
       update.setAttribute('aria-label', 'Update preset ' + preset.name + ' to the selected machines');
-      update.disabled = !selected.length || core.presetMatches(preset, selected);
-      update.title = !selected.length ? 'Select machines to update this preset'
+      update.disabled = !machines.length || core.presetMatches(preset, machines, files);
+      update.title = !machines.length ? 'Select machines to update this preset'
         : update.disabled ? 'Already the selected machines'
-        : selected.length === 1 ? 'Replace with the selected machine' : 'Replace with the ' + selected.length + ' selected machines';
+        : machines.length === 1 ? 'Replace with the selected machine' : 'Replace with the ' + machines.length + ' selected machines';
       update.onclick = () => {
-        storePresets(core.savePreset(presets, preset.name, selected));
-        $('preset-message').textContent = 'Updated “' + preset.name + '”: ' + selected.length +
-          (selected.length === 1 ? ' machine.' : ' machines.');
+        storePresets(core.savePreset(presets, preset.name, machines));
+        $('preset-message').textContent = 'Updated “' + preset.name + '”: ' + plural(machines.length, 'machine') + '.';
         // Its row is drawn again; keep focus on it.
         [...$('presets-list').querySelectorAll('.preset-apply')].find(b => b.querySelector('.preset-name').textContent === preset.name)?.focus();
       };
@@ -1634,14 +1644,17 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   $('machine-presets').addEventListener('toggle', () => {
     if ($('machine-presets').open) { $('preset-message').textContent = ''; renderPresets(); }
   });
-  // Choosing a preset replaces the selection, as ticking its machines would.
+  // Choosing a preset replaces the machines, as ticking them would, and keeps the extensions. One saved while an
+  // extension was a machine chooses that extension's file too.
   function choosePreset(preset) {
-    const {selected: chosen, missing} = core.applyPreset(kit, preset);
-    selected = chosen;
+    const {selected: chosen, extensions, missing} = core.applyPreset(kit, preset);
+    selected = [...chosen, ...core.loadableExtensions(kit).map(e => e.id).filter(id => selected.includes(id) || extensions.includes(id))];
     rememberSelection();
-    invalidate(); renderMachines(); recalculate();
+    invalidate(); renderMachines(); renderExtensions(); recalculate();
     $('machine-presets').open = false;
-    status('Preset “' + preset.name + '”: ' + chosen.length + (chosen.length === 1 ? ' machine' : ' machines') + ' selected.' +
+    const names = extensions.map(id => core.loadableExtensions(kit).find(e => e.id === id).name);
+    status('Preset “' + preset.name + '”: ' + chosen.length + (chosen.length === 1 ? ' machine' : ' machines') + ' selected' +
+      (names.length ? ', with ' + names.join(', ') : '') + '.' +
       (missing.length ? ' Not in this collection: ' + missing.join(', ') + '.' : ''));
   }
   // The menu closes as menus do: Escape returns to its button, and a click elsewhere leaves it.
@@ -1657,10 +1670,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     try {
       const name = $('preset-name').value;
       const replaced = presets.some(p => p.name.localeCompare(name.trim(), undefined, {sensitivity: 'base'}) === 0);
-      storePresets(core.savePreset(presets, name, selected));
+      const machines = selectedMachines().map(m => m.id);
+      storePresets(core.savePreset(presets, name, machines));
       $('preset-name').value = '';
       $('preset-message').textContent = (replaced ? 'Updated “' : 'Saved “') + name.trim().replace(/\s+/g, ' ') + '”: ' +
-        selected.length + (selected.length === 1 ? ' machine.' : ' machines.');
+        plural(machines.length, 'machine') + '.';
     } catch (error) { $('preset-message').textContent = error.message; }
   };
   $('restore').onchange = async e => {
@@ -1675,9 +1689,10 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       // A layout keeps its machine numbers even when an extension it names is no
       // longer offered; that extension is left out and named.
       const requested = Array.isArray(saved.extensions) ? saved.extensions : [];
-      const offered = new Set((kit.extensions ?? []).map(e => e.id));
-      const extensions = core.extensionSelection(kit, requested.filter(id => offered.has(id)));
-      const missing = requested.filter(id => !offered.has(id));
+      const linkedIn = new Set((kit.extensions ?? []).map(e => e.id));
+      const extensions = core.extensionSelection(kit, requested.filter(id => linkedIn.has(id)));
+      const missing = requested.filter(id => !offeredExtensions().some(e => e.id === id));
+      const filed = core.loadableExtensions(kit).map(e => e.id).filter(id => requested.includes(id));
       // Nothing is applied unless the selection links. A numbers-only layout leaves the
       // current memory choice alone. A layout with a selection restores with the memory
       // it records, or, for an experimental size this site lacks, the current choice. A
@@ -1719,6 +1734,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       selectedExtensions = extensions;
       rememberNumbers(loaded.machines);
       if (loaded.selected) { selected = [...loaded.selected]; rememberSelection(); }
+      // A layout without machines still chooses the extensions it names that load from files now.
+      else if (filed.some(id => !selected.includes(id))) { selected = [...selected, ...filed.filter(id => !selected.includes(id))]; rememberSelection(); }
       invalidate(); renderMachines(); renderExtensions(); recalculate();
       // A selection that cannot be built (a numbers-only layout is not linked first) says
       // why after the layout's own message.
@@ -1777,7 +1794,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     offerMemory();
     if ((expandedMemory() && !expandedKit) || (fullMemory() && !fullKit)) setMemoryMode('standard');
     const all = catalogMachines();
-    selected = selected.filter(id => all.some(m => m.id === id));
+    selected = selected.filter(id => [...all, ...core.loadableExtensions(kit)].some(m => m.id === id));
     try {
       const saved = JSON.parse(localStorage.getItem(SELECTION_KEY) ?? 'null');
       const restored = saved ? core.readSelection(kit, saved).selected : [];
