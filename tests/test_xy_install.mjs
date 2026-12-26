@@ -16,10 +16,10 @@ const KIT = {profile: {id: 'opxy-1.2.1', identities: JSON.parse(readFileSync(new
 // Install as the page does it, with the client the site carries. Resolves with what was written.
 async function install(opxy, options) { const from = opxy.writes.length; await replace(opxy, {remove: () => false, ...options}); return opxy.writes.slice(from); }
 // The same, for what became of the older ones that `remove` picks.
-async function replace(opxy, {storage = memory(), packaged = Object.keys(MODS), onProgress, client = Client, remove = () => true, numbers = NUMBERS, ...build} = {}) {
+async function replace(opxy, {storage = memory(), packaged = Object.keys(MODS), onProgress, client = Client, remove = () => true, removeMods, updates, numbers = NUMBERS, ...build} = {}) {
   const connection = opxy.connect(), bundle = await Client.parseOpenXyZip(buildZip({mods: MODS, numbers, ...build}));
   const device = await readDevice(Client, connection, KIT);
-  return writeBuild(client, connection, device, bundle, {packaged, storage, onProgress, remove: device.others.filter(remove), numbers, rules: KIT.profile.identities});
+  return writeBuild(client, connection, device, bundle, {packaged, storage, onProgress, removeMods, updates, remove: device.others.filter(remove), numbers, rules: KIT.profile.identities});
 }
 const sentMods = writes => writes.filter(what => /^write .*\.xymod$/.test(what)).map(what => what.split('/').at(-1).slice(0, -6));
 const firmwareWrites = writes => writes.filter(what => /^write .*os\.ldr$/.test(what));
@@ -75,6 +75,55 @@ test('with the same firmware only the machines are written; what the site doesn�
   const writes = await install(opxy, {mods: {moth: xymod('moth', {version: '1.1.0'})}});
   assert.deepEqual([sentMods(writes), firmwareWrites(writes)], [['moth'], []]);
   assert.deepEqual(opxy.mods, {karplus: false, mine: true, moth: true}); assert.ok(opxy.mod('karplus'));
+});
+
+test('a mod that is removed is turned off, then its file goes; its numbers stay, also after a cut', async () => {
+  const moth = {mods: {moth: MODS.moth}, removeMods: ['karplus']}, whole = new Opxy(); await install(whole);
+  whole.put('state.json', {...whole.read('state.json'), numbers: {...NUMBERS, gone: {effect: 201, page: 201}}});
+  const check = (opxy, what) => assert.deepEqual([opxy.mods.karplus ?? false, opxy.mod('karplus'), opxy.mods.moth, opxy.read('state.json').numbers],
+    [false, null, true, {...NUMBERS, gone: {effect: 201, page: 201}}], what);
+  const first = whole.copy(), writes = await install(first, moth); check(first);
+  assert.deepEqual(sentMods(writes), []); assert.deepEqual(firmwareWrites(writes), []);
+  for (let cut = 1; cut <= writes.length; cut++) {
+    const opxy = whole.copy(), storage = memory(); opxy.cut = cut;
+    await assert.rejects(install(opxy, {...moth, storage}), {code: 'disconnected'});
+    assert.ok(opxy.mod('karplus') || !opxy.mods.karplus);  // never on without its file
+    await install(opxy, {...moth, storage}); check(opxy, `cut at write ${cut}`);
+  }
+  // Also over settings of a newer version, and one whose file is gone is no error.
+  const newer = whole.copy(); newer.put('settings.json', {...newer.read('settings.json'), schema_version: 2});
+  await install(newer, moth); check(newer, 'newer settings'); await install(newer, moth); check(newer, 'again');
+  // It comes back with the number it had.
+  await install(first, {numbers: {...NUMBERS, karplus: {engine: 150, page: 170}}}); assert.deepEqual(first.read('state.json').numbers.karplus, NUMBERS.karplus);
+});
+
+test('the room of a mod that is removed counts', async () => {
+  const opxy = new Opxy(); await install(opxy, {mods: {karplus: MODS.karplus}});
+  let least = 0; for (;; least += 16) { opxy.space = least; const probe = opxy.copy(); try { await install(probe, {mods: {moth: MODS.moth}}); break; } catch (error) { assert.equal(error.state, 'space'); } }
+  opxy.space = least - MODS.karplus.length;
+  await assert.rejects(install(opxy.copy(), {mods: {moth: MODS.moth}}), {state: 'space'});
+  await install(opxy, {mods: {moth: MODS.moth}, removeMods: ['karplus']}); assert.ok(opxy.mod('moth'));
+});
+
+test('an off mod’s new file: sent once, still off, also after a cut and a newer version', async () => {
+  const old = xymod('karplus', {version: '0.9.0'}), updates = new Map([['karplus', MODS.karplus]]), moth = {mods: {moth: MODS.moth}, os: 2, version: '0.0.9'};
+  const start = new Opxy(); await install(start, {mods: {...MODS, karplus: old}}); await Client.setMods(start.connect(), new Map([['karplus', false]]));
+  const check = (opxy, what) => assert.deepEqual([opxy.mods, opxy.mod('karplus'), opxy.record('user-open-xy').version], [{karplus: false, moth: true}, MODS.karplus, '0.0.9'], what);
+  const whole = start.copy(), writes = await install(whole, {...moth, updates}); check(whole); assert.deepEqual(sentMods(writes), ['karplus']);
+  for (let cut = 1; cut <= writes.length; cut++) {
+    const opxy = start.copy(), storage = memory(); opxy.cut = cut;
+    await assert.rejects(install(opxy, {...moth, updates, storage}), {code: 'disconnected'}); assert.equal(opxy.mods.karplus, false);
+    await install(opxy, {...moth, updates, storage}); check(opxy, `cut at write ${cut}`);
+  }
+  // Ticked later: on, and not sent again.
+  assert.deepEqual(sentMods(await install(whole, {...moth, mods: MODS})), []); assert.deepEqual(whole.mods, {karplus: true, moth: true});
+});
+
+test('a mod’s new file is sent after XY Forever’s add, which may still refuse', async () => {
+  const old = xymod('karplus', {version: '0.9.0'}), opxy = new Opxy(); await install(opxy, {mods: {...MODS, karplus: old}});
+  const client = {...Client, addOpenXyFirmware: async () => { throw new Error('Refused.'); }};
+  await assert.rejects(install(opxy, {mods: {moth: MODS.moth}, os: 2, updates: new Map([['karplus', MODS.karplus]]), client}), /Refused/);
+  assert.deepEqual(opxy.mod('karplus'), old);
 });
 
 test('what a crash or a delete mark left is cleared with the firmware, and so is a beta that became stable', async () => {
@@ -366,4 +415,10 @@ test('an old one whose open project can’t be copied stays, and says why', asyn
   assert.deepEqual([projects, kept.map(({id}) => id), typeof kept[0].why, removed], [[], ['previous'], 'string', true]);
   assert.equal(marked(opxy), false);  // its project stays with it
   assert.ok(opxy.files.has(LAYOUT) && opxy.files.has(BUILD));  // still of a firmware that stays
+});
+
+test('a refusal comes before a mod marked Remove is deleted', async () => {
+  const opxy = new Opxy(); await install(opxy); const from = opxy.writes.length;
+  await assert.rejects(install(opxy, {os: 2, mods: {moth: MODS.moth}, removeMods: ['karplus'], client: {...Client, firmwareRefusal: () => 'its first block is damaged.'}}), /isn’t an OP–XY firmware/);
+  assert.equal(opxy.writes.length, from); assert.ok(opxy.mod('karplus'));
 });

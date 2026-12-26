@@ -612,8 +612,10 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   let wizardInst;
   const wrapWizard = {createWizard: opts => (wizardInst = stubWizard.createWizard(opts))};
 
+  let page;  // what Connect mode gets of the page (connect.mjs); without it here nothing is said of an OP–XY
   const builderPromise = createBuilder({
     core: stubCore, wizardApi: wrapWizard, visuals: Visuals, supportsBrowser: () => true,
+    connect: builder => { page = builder; return {supported: false, stop() {}, start() {}, leave() {}}; },
     fetchPackage: async url => {
       fetchedUrls.push(url);
       const pkg = {'packages/additive.xymod': additive, 'packages/capture.xymod': capture}[url];
@@ -657,10 +659,15 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   wizardInst.capture();
   assert.equal(lastWizardFiles, null);
 
-  // Valid download fetches packages/additive.xymod on demand and caches it; its content stays in it: nothing of it
-  // below content/, and stock's catalog unchanged (the base serves them from the .xymod).
+  // So does the file of a mod that is on the OP–XY and not chosen; it is fetched once.
+  await assert.rejects(page.modFiles(['capture']), /SHA-256 mismatch/);
   serveCorrupt = false;
   fetchedUrls = [];
+  for (let i = 0; i < 2; i++) assert.deepEqual([...await page.modFiles(['capture', 'mine'])], [['capture', capture.bytes]]);
+  assert.deepEqual(fetchedUrls, ['packages/capture.xymod']); fetchedUrls = [];
+
+  // Valid download fetches packages/additive.xymod on demand and caches it; its content stays in it: nothing of it
+  // below content/, and stock's catalog unchanged (the base serves them from the .xymod).
   await $('build').onclick();
   assert.deepEqual(fetchedUrls, ['packages/additive.xymod']);
   wizardInst.capture();
@@ -711,6 +718,33 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   assert.deepEqual([layout.selected, layout.extensions], [['capture'], []]);
   extension().checked = false; extension().onchange();
   assert.deepEqual([$('build').disabled, $('build-reason').textContent, $('choose-extensions').disabled], [true, 'Choose at least one machine.', false]);
+
+  // What is on a connected OP–XY says so, on or off; ticking turns it on or off, Remove has the next Install delete it.
+  const tags = () => ['machines', 'extensions'].map(id => texts($(id)).filter(text => /^(Installed|Will be)/.test(text)));
+  const click = name => { const check = findChecks($('machines')).find(c => c['aria-label'] === 'Include ' + name); check.checked = !check.checked; check.onchange(); };
+  const buttons = () => ['inspect-select', 'inspect-remove'].map(id => $(id).hidden ? null : $(id).textContent);
+  const findFace = (el, id) => el.className === 'card-open' && el.dataset.id === id ? el : (el.children ?? []).map(c => findFace(c, id)).find(Boolean);
+  await findFace($('machines'), 'additive').onclick();
+  assert.deepEqual([tags(), buttons()], [[[], []], ['Add to selection', null]]);
+  page.present(['additive', 'capture', 'mine']);
+  assert.deepEqual([tags(), buttons()], [[['Installed, off'], ['Installed, off']], ['Turn on', 'Remove']]);
+  assert.equal($('build').disabled, false);  // turning the last one off is a change to install
+  click('Additive');
+  assert.deepEqual([tags()[0], buttons()], [['Installed'], ['Turn off', 'Remove']]);
+  $('inspect-remove').onclick();
+  assert.deepEqual([tags()[0], buttons(), page.removing(), page.loadable()], [['Will be removed'], [null, 'Don’t remove'], ['additive'], []]);
+  $('inspect-remove').onclick();  // on again, as before
+  assert.deepEqual([tags()[0], page.removing(), page.loadable()], [['Installed'], [], ['additive']]);
+  $('inspect-remove').onclick(); click('Additive');  // ticking keeps it
+  assert.deepEqual([tags()[0], page.removing()], [['Installed'], []]);
+  $('extension-remove').onclick();
+  assert.deepEqual([tags()[1], page.removing(), $('extension-remove').textContent], [['Will be removed'], ['capture'], 'Don’t remove']);
+  $('extension-remove').onclick();
+  assert.deepEqual([tags()[1], extension().checked], [['Installed, off'], false]);
+  $('extension-remove').onclick(); page.present(['additive']);  // gone from the OP–XY
+  assert.deepEqual([tags(), page.removing(), $('extension-remove').hidden], [[['Installed'], []], [], true]);
+  page.present([]);
+  assert.deepEqual([tags(), buttons()], [[[], []], ['Remove from selection', null]]);
 
   // A preset saved while capture was a machine chooses its file again, says so, and then matches the selection.
   const old = () => $('presets-list').children.find(item => item.children[0].children[0].textContent === 'Old');

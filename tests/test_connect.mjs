@@ -41,7 +41,7 @@ function screen(t, {library = [], mods = {files: [], settings: settings('ok')}, 
   const serial = Object.assign(new EventTarget(), {getPorts: async () => granted ? [port] : [], requestPort: async () => port});
   const stored = new Map(Object.entries(kept));
   const storage = {getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value), removeItem: key => stored.delete(key)};
-  const f = {serial, stored, locks: [], builds: 0, opened: 0, closed: 0, nexts: 0, used: [], loaded: [], calls: [], timers: [], selection, hasOs: false, open, mods, os};
+  const f = {serial, stored, locks: [], builds: 0, opened: 0, closed: 0, nexts: 0, used: [], present: [], removing: [], loaded: [], calls: [], timers: [], selection, hasOs: false, open, mods, os};
   const connection = () => {
     const c = {connected: true, info, onAsk(listener) { f.ask = listener; },
       async close() { c.connected = false; f.closed++; },
@@ -72,8 +72,9 @@ function screen(t, {library = [], mods = {files: [], settings: settings('ok')}, 
   const kit = site.kit ?? KIT, numbers = () => ({...kit.fixed, ...f.used.at(-1)?.numbers});
   const builder = {kit: () => kit, selection: () => f.selection, numbers, remembered: () => remembered, hasOs: () => f.hasOs, next: () => f.nexts++,
     loadable: () => f.selection, summary: () => ({version: site.version ?? '1.0', machines: f.selection.length, extensions: 0}),
-    build: async () => { f.builds++; return site.zip?.(f.selection, numbers()) ?? f.selection; }, installing: on => f.locks.push(on), install: () => { f.connect.start(4); return f.connect.install(); },
+    build: async () => { f.builds++; return site.zip?.(f.selection, numbers()) ?? f.selection; }, modFiles: async ids => new Map(ids.map(id => [id, site.mods[id]])), installing: on => f.locks.push(on), install: () => { f.connect.start(4); return f.connect.install(); },
     async loadOs(bytes) { f.loaded.push(bytes); return f.hasOs = bytes.length === 100; },
+    present(ids) { f.present = ids; f.removing = f.removing.filter(id => ids.includes(id)); }, removing: () => f.removing,
     use({on, numbers}) { f.used.push({on, numbers}); if (on) f.selection = on; }};
   f.$ = id => elements.get(id);
   f.state = () => f.$('connect-screen').dataset.state;
@@ -247,7 +248,7 @@ test('after a reload an unfinished install is offered, for this browser’s choi
 });
 
 // What the page offers and builds: `mods` are its files.
-const siteOf = (version, mods, more = {}) => ({version, kit: {...KIT, loader: {interface: '1.0'},
+const siteOf = (version, mods, more = {}) => ({version, mods, kit: {...KIT, loader: {interface: '1.0'},
   packages: {packages: Object.entries(mods).map(([id, data]) => ({...pkg(id), crc32: crcOf(data)}))}},
   zip: (ids, numbers) => buildZip({numbers, version: version.replace(' beta', ''), channel: /beta/.test(version) ? 'beta' : 'stable', mods: Object.fromEntries(ids.map(id => [id, mods[id]])), ...more})});
 
@@ -269,6 +270,33 @@ test('from a beta back to stable: said before, then done, though its settings ar
   assert.deepEqual(opxy.mods, {karplus: true, mine: true, moth: true}); assert.equal(opxy.record('user-open-xy').version, '0.0.8');
 });
 
+test('the page knows what is on the OP–XY, on or off; what it marks for removal goes with Install', async t => {
+  const opxy = new Opxy(), file = id => opxy.files.has(`/yaffs2/open-xy/modules/${id}.xymod`);
+  for (const id of ['karplus', 'cape']) opxy.put(`modules/${id}.xymod`, SITE.mods[id]);
+  await Client.setMods(opxy.connect(), new Map([['cape', true]]));
+  const f = await ready(t, opxy);
+  assert.deepEqual([f.present.sort(), f.selection], [['cape', 'karplus'], ['cape']]);
+  f.removing = ['karplus']; f.connect.start(4); assert.deepEqual(lines(f, 'connect-notes'), ['Removes karplus']);
+  await installed(f);
+  assert.deepEqual([file('karplus'), f.present, f.removing], [false, ['cape'], []]);
+  f.connect.stop(); assert.deepEqual(f.present, []);  // without an OP–XY the page says nothing of it
+});
+
+test('a mod that is off gets this site’s new file and stays off, unless it is ticked', async t => {
+  for (const ticked of [false, true]) await t.test(ticked ? 'ticked' : 'left off', async t => {
+    const opxy = new Opxy(), old = xymod('karplus', {version: '0.9.0'});
+    await installed(await ready(t, opxy, {selection: ['moth']}));
+    opxy.put('modules/karplus.xymod', old); await Client.setMods(opxy.connect(), new Map([['karplus', false]]));
+    const f = await ready(t, opxy, {kept: {'open-xy-installed-files': JSON.stringify([crcOf(old)])}}), from = opxy.writes.length; assert.deepEqual(f.selection, ['moth']);
+    if (ticked) { f.selection = ['moth', 'karplus']; f.connect.start(4); }
+    assert.deepEqual(lines(f, 'connect-notes'), ['Updates karplus', ...(ticked ? ['Turns on karplus'] : [])]);
+    await installed(f);
+    assert.deepEqual(opxy.mod('karplus'), SITE.mods.karplus); assert.deepEqual(opxy.mods, {karplus: ticked, moth: true});
+    assert.deepEqual(opxy.writes.slice(from).filter(what => /^write .*(xymod|os\.ldr)/.test(what)).map(what => what.match(/([\w.]+?)\.(xymod|ldr)/)[1]), ['karplus']);
+    f.connect.start(4); assert.deepEqual(lines(f, 'connect-notes'), []);
+  });
+});
+
 test('a mod from elsewhere is named when this site’s Open-XY offers less than it was made for', () => {
   for (const [offers, named] of [['1.0', ['1.1', '1.2', '2.0']], ['1.1', ['1.2', '2.0']], ['1.2', ['2.0']]]) {
     const files = ['1.0', '1.1', '1.2', '2.0'].map(needs => mod('for-' + needs, {needs})), mods = {files, settings: settings('ok', ...files.map(({id}) => id))};
@@ -278,9 +306,13 @@ test('a mod from elsewhere is named when this site’s Open-XY offers less than 
 });
 
 test('what an install changes is named', () => {
-  const mods = {files: [], settings: settings('ok', 'karplus', 'mine')};
-  assert.deepEqual(installPlan(Client, KIT, {library: [], openXy: {loader: 'yes'}, mods}, ['moth'], '1.0').notes, ['Adds moth', 'Turns off karplus']);
-  assert.deepEqual(installPlan(Client, KIT, {library: [], openXy: null, mods}, ['moth'], '1.0').notes, []);
+  const mods = {files: [mod('karplus'), mod('mine')], settings: settings('ok', 'karplus', 'mine')}, off = {...mods, settings: settings('ok')};
+  const notes = (mods, chosen, removed, openXy = {loader: 'yes'}) => installPlan(Client, KIT, {library: [], openXy, mods}, chosen, '1.0', [], removed).notes;
+  assert.deepEqual(notes(mods, ['moth']), ['Adds moth', 'Turns off karplus']);
+  assert.deepEqual(notes(mods, ['moth'], ['karplus']), ['Adds moth', 'Removes karplus']);
+  assert.deepEqual(notes(off, ['karplus']), ['Turns on karplus']); assert.deepEqual(notes(off, []), []);
+  assert.deepEqual(notes({files: [], settings: settings('ok', 'karplus')}, ['karplus']), ['Adds karplus']);  // on, but its file is gone
+  assert.deepEqual(notes(mods, ['moth'], [], null), []); assert.deepEqual(notes(mods, ['moth'], ['karplus'], null), ['Removes karplus']);
   const detail = (version, there) => installPlan(Client, KIT, {library: [], openXy: {version: there, loader: 'yes'}, mods}, [], version).detail;
   assert.equal(detail('0.0.9', '0.0.8'), 'Open-XY 0.0.9 replaces Open-XY 0.0.8. Your projects and settings stay.');
   for (const there of ['0.0.9', '']) assert.equal(detail('0.0.9', there), 'This updates the Open-XY on your OP–XY. Your projects and settings stay.');
@@ -566,6 +598,9 @@ test('a file of the same ID that isn’t this site’s is named before Install w
   assert.deepEqual(plan().notes, ['Replaces files already on your OP–XY: moth']);
   // One this browser sent is no one else's: it is only updated.
   assert.deepEqual(plan(['000000ff']).notes, ['Updates moth']);
+  // Off or not, and without an Open-XY there.
+  const off = {files: mods.files, settings: settings('ok')};
+  assert.deepEqual(installPlan(Client, kit, {library: [], openXy: null, others: [], mods: off}, [], '1.0').notes, ['Replaces files already on your OP–XY: moth']);
 });
 
 // An OP–XY that ran Open-XY 0.0.8 before XY Forever: what its library and top folder hold (XY Forever 0.7.1: the install

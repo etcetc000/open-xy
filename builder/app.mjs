@@ -156,10 +156,19 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   // on, as it has no settings); a saved selection keeps its own extensions.
   const DEFAULT_EXTENSIONS = ['cpu'];
   let selectionError = '', selectionRemembered = false;
+  // Connect mode: the mod files on the OP–XY (IDs), and those of them the next Install removes, each with whether it
+  // was ticked before. Ticking one keeps it.
+  let installed = new Set();
+  const removing = new Map();
+  const keepSelected = () => { for (const id of selected) removing.delete(id); };
+  const installedState = m => !m?.loadable || !installed.has(m.id) ? ''
+    : removing.has(m.id) ? 'Will be removed' : selected.includes(m.id) ? 'Installed' : 'Installed, off';
+  // The last machine on an OP–XY can go too: a loader base builds without any.
+  const needsMachine = () => !selected.length && !(kit?.loader && installed.size);
   // Each unlocked bundle's machines, as its listing names them.
   const bundleMachines = bundles => bundles.map(b => b.listing.machines.map(m => m.id));
   function rememberSelection() {
-    selectionRemembered = true;
+    selectionRemembered = true; keepSelected();
     try {
       let saved = null;
       try { saved = JSON.parse(localStorage.getItem(SELECTION_KEY) ?? 'null'); } catch { /* none to carry */ }
@@ -274,7 +283,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     document.querySelector('.steps [data-step="3"]').disabled = stock ? $('choose-extensions').disabled : !kit;
     const reason = builderPreview ? 'You are in audition preview. Open the builder and load your OS to build firmware.'
       : !stock ? 'Load your OS in Step 1 before building. Your selections will be kept.'
-      : !selected.length ? 'Choose at least one machine.'
+      : needsMachine() ? 'Choose at least one machine.'
       : !linked ? 'This selection cannot be built. ' + (selectionError || 'Choose fewer machines.') : '';
     $('build').disabled = !!reason || building;
     // Connect mode builds in step 4; the guide opens it with a finished build.
@@ -321,9 +330,16 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       const same = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
       // Nothing new (the OP–XY came back): a finished build stays.
       if (same(next, selected) && same(Object.entries(held), Object.entries(numbers ?? {}))) return;
-      selected = next; numbers = held;
+      selected = next; numbers = held; keepSelected();
       invalidate(); renderMachines(); renderExtensions(); recalculate();
     },
+    // The mod files on the OP–XY (IDs), after each read of it.
+    present(ids) {
+      installed = new Set(ids);
+      for (const id of [...removing.keys()]) if (!installed.has(id)) removing.delete(id);
+      if (kit) { showInspected(); renderExtensions(); recalculate(); }
+    },
+    removing: () => [...removing.keys()],
     next() { navigate(2); recalculate(); },
     extensions() { navigate(3); recalculate(); },
     install,
@@ -340,6 +356,16 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       let why = null;
       if (await build(false, {say() {}, failed(error) { why = error; }})) return builtZip;
       throw why ?? new Error(selectionError || 'The build was stopped.');
+    },
+    // This site's files of these mods, by ID, whether they are selected or not.
+    async modFiles(ids) {
+      const files = new Map();
+      for (const pkg of (kit.packages?.packages ?? []).filter(({id}) => ids.includes(id))) {
+        const bytes = await packageBytes(pkg);
+        core.requireThat(await core.sha256(bytes) === pkg.sha256, `${pkg.id}: package artifact ${pkg.file} SHA-256 mismatch.`);
+        packageCache.set(`${pkg.file}:${pkg.sha256}`, bytes); files.set(pkg.id, bytes);
+      }
+      return files;
     },
     // While it builds and writes, nothing else on the page can be used, and the address stays (openPreviewLink).
     installing(on) {
@@ -1091,7 +1117,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   }
   // A card's face, the button that shows the machine in the side panel: its screen, name, author, kind and size,
   // and its tags.
-  function cardFace(m, {bundle = null, size = '', locked = false, source = false} = {}) {
+  function cardFace(m, {bundle = null, size = '', locked = false, source = false, state = null} = {}) {
     const face = node('button', undefined, 'card-open'); face.type = 'button'; face.dataset.id = m.id;
     face.setAttribute('aria-pressed', 'false');
     const screen = node('span', undefined, 'card-screen'); screen.setAttribute('aria-hidden', 'true');
@@ -1103,6 +1129,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     meta.append(...[core.machineAuthor(m), KIND_NAMES[core.browseKind(m)], size].filter(Boolean).map(text => node('span', text)));
     const tags = node('span', undefined, 'card-tags');
     tags.append(node('span', bundle ? Bundles.bundleTag(bundle) : SOURCE_NAMES[sourceOf(m)], 'tag card-origin'));
+    if (state) tags.append(state);
     const status = !locked && news.get(m.id);
     if (status) tags.append(node('span', status === 'new' ? 'New' : 'Updated', 'tag card-news'));
     const high = !locked && core.cpuHigh(m);
@@ -1140,8 +1167,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   function machineCard(m) {
     const card = node('article', undefined, 'machine-card'), bundle = bundleOf(m.id);
     card.dataset.card = m.id; card.dataset.origin = m.origin;
-    const source = linksSource(m, bundle);
-    const face = cardFace(m, {bundle, size: kib(m.loadable ? m.bytes : (ownSizes.get(m.id) ?? 0)), source});
+    const source = linksSource(m, bundle), state = node('span', '', 'tag');  // its state on the OP–XY (showInspected)
+    const face = cardFace(m, {bundle, size: kib(m.loadable ? m.bytes : (ownSizes.get(m.id) ?? 0)), source, state});
     face.onclick = () => { inspect(m.id); if (narrow()) openDrawer(face); };
     const check = node('input', undefined, 'card-check'); check.type = 'checkbox';
     check.setAttribute('aria-label', 'Include ' + (m.title ?? m.name));
@@ -1157,7 +1184,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     showFavorite();
     star.onclick = () => { toggleFavorite(m.id); showFavorite(); };
     card.append(face, ...(source ? [cardSource(m)] : []), star, infoButton(m, () => inspect(m.id)), check);
-    cards.set(m.id, {card, check, face});
+    cards.set(m.id, {m, card, check, face, state});
     return card;
   }
   // Where a locked bundle's unlock file goes: its section's banner and the side panel, each taking the file dropped
@@ -1373,20 +1400,38 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   }
   // The cards, section buttons and side panel, matched to the selection and the machine shown.
   function showInspected() {
-    for (const [id, {card, check, face}] of cards) {
+    for (const [id, {m, card, check, face, state}] of cards) {
       const on = selected.includes(id);
       check.checked = on; card.dataset.selected = String(on);
-      check.title = on ? 'Remove from selection' : 'Add to selection';
+      check.title = selectLabel(m);
+      state.textContent = installedState(m); state.hidden = !state.textContent;
       face.setAttribute('aria-pressed', String(!inspectedLocked && inspected === id));
     }
     for (const [key, {face}] of lockedCards) face.setAttribute('aria-pressed', String(inspectedLocked === key));
     for (const {choose, ids} of sectionSelects)
       choose.textContent = ids.every(id => selected.includes(id)) ? 'Deselect all' : 'Select all ' + ids.length;
     const button = $('inspect-select'), on = selected.includes(inspected);
-    button.hidden = Boolean(inspectedLocked) || !inspected;
-    button.textContent = on ? 'Remove from selection' : 'Add to selection';
+    const m = !inspectedLocked && inspected ? catalogMachines().find(m => m.id === inspected) : null;
+    button.hidden = !m || removing.has(m.id);
+    button.textContent = selectLabel(m);
     button.className = (on ? 'secondary' : 'primary') + ' inspect-select';
+    showRemove($('inspect-remove'), m);
   }
+  function selectLabel(m) {
+    const on = selected.includes(m?.id);
+    return installedState(m) ? on ? 'Turn off' : 'Turn on' : on ? 'Remove from selection' : 'Add to selection';
+  }
+  function showRemove(button, m) {
+    button.hidden = !installedState(m);
+    button.textContent = removing.has(m?.id) ? 'Don’t remove' : 'Remove';
+  }
+  // Has the next Install remove a machine or extension from the OP–XY, or keeps it after all, ticked as it was.
+  function toggleRemoval(id) {
+    const ticked = removing.get(id) ?? false;
+    if (!removing.delete(id)) removing.set(id, selected.includes(id));
+    setSelected([id], ticked);
+  }
+  $('inspect-remove').onclick = () => toggleRemoval(inspected);
   function setSelected(ids, on) {
     selected = on ? [...selected, ...ids.filter(id => !selected.includes(id))] : selected.filter(id => !ids.includes(id));
     rememberSelection(); invalidate(); recalculate(); showInspected();
@@ -1473,6 +1518,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       const meta = node('span', undefined, 'machine-meta');
       meta.append(node('span', extension.source ? core.machineAuthor(extension) : 'Extension'), node('span', kib(ownBytes), 'machine-memory'),
         node('span', {official: 'Core', catalog: 'Community', personal: 'Yours'}[extension.origin], 'machine-origin'));
+      const state = installedState(extension);
+      if (state) meta.append(node('span', state, 'machine-origin machine-state'));
       button.append(node('span', extension.name, 'machine-name'), meta);
       button.onclick = () => inspectExtension(extension.id);
       const conflict = entries.find(e => e.id !== extension.id && extensionChosen(e) &&
@@ -1498,6 +1545,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     }
     inspectExtension(entries.find(e => e.id === inspectedExtension)?.id ?? entries[0]?.id);
   }
+  $('extension-remove').onclick = () => { toggleRemoval(inspectedExtension); renderExtensions(); };
   function inspectExtension(id) {
     const extension = offeredExtensions().find(e => e.id === id);
     inspectedExtension = extension?.id;
@@ -1507,6 +1555,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('extension-description').textContent = extension.description;
     $('extension-note').textContent = extension.note ?? '';
     $('extension-note').hidden = !extension.note;
+    showRemove($('extension-remove'), extension);
     $('extension-source').hidden = !extension.source;
     $('extension-source').replaceChildren(...(extension.source ? sourceLinks(extension.source) : []));
     document.querySelectorAll('#extensions button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.id === id)));
@@ -1527,7 +1576,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     updateOverrideCount();
     linked = null; $('selection-count').textContent = selectedMachines().length + ' selected';
     try {
-      if (!selected.length) { status(); warnSelection(); ready(); return; }
+      if (needsMachine()) { status(); warnSelection(); ready(); return; }
       const memory = chosenKit();
       const {builtIn, loadable} = core.partitionSelection(memory, selected);
       const result = core.linkKit(memory, builtIn, numbers, selectedExtensions);
@@ -1553,6 +1602,15 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     warnSelection();
     ready();
   }
+  async function packageBytes(pkg) {
+    const cached = packageCache.get(`${pkg.file}:${pkg.sha256}`);
+    if (cached) return cached;
+    let response;
+    try { response = await fetchPackage('packages/' + pkg.file); }
+    catch (error) { throw new Error(`${pkg.id}: could not download packages/${pkg.file} (${error.message || String(error)}).`); }
+    core.requireThat(response && response.ok, `${pkg.id}: missing package artifact packages/${pkg.file} (HTTP ${response?.status ?? 'error'}).`);
+    return new Uint8Array(await response.arrayBuffer());
+  }
   async function build(showOutput = true, {say = status, failed = fail} = {}) {
     if (builderPreview || !acknowledged || building || !stock || !linked) return false;
     invalidate(false); building = true; ready();
@@ -1567,15 +1625,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       if (checked.packages.length) {
         say(`Downloading ${plural(checked.packages.length, 'package')}…`);
         for (const pkg of checked.packages) {
-          const cacheKey = `${pkg.file}:${pkg.sha256}`;
-          let bytes = packageCache.get(cacheKey);
-          if (!bytes) {
-            let response;
-            try { response = await fetchPackage('packages/' + pkg.file); }
-            catch (error) { throw new Error(`${pkg.id}: could not download packages/${pkg.file} (${error.message || String(error)}).`); }
-            core.requireThat(response && response.ok, `${pkg.id}: missing package artifact packages/${pkg.file} (HTTP ${response?.status ?? 'error'}).`);
-            bytes = new Uint8Array(await response.arrayBuffer());
-          }
+          const bytes = await packageBytes(pkg);
           if (ticket !== revision) return false;
           artifacts[pkg.file] = bytes;
         }

@@ -147,12 +147,12 @@ async function sameFirmware(client, connection, id, bundle) {
 const sizes = files => [...files].reduce((sum, data) => sum + data.length, 0);
 const mb = bytes => Math.ceil(bytes / 1e6) + ' MB';
 
-// Room for the new files beside what they replace, and for the content's working copy.
-async function checkSpace(client, connection, {mods}, bundle, firmware) {
+// Room for the new files beside what they replace, and for the content's working copy. `freed`: the bytes of files deleted first.
+async function checkSpace(client, connection, {mods}, bundle, firmware, freed) {
   const held = new Map(mods.files.map(file => [file.id, file.crc32]));
   const sent = [...bundle.mods].filter(([id, data]) => held.get(id) !== crcOf(data)).map(([, data]) => data);
   const needs = sizes(sent) + (firmware ? bundle.osLdr.length + 2 * sizes(bundle.content.values()) : 0);
-  const free = await client.freeSpace(connection);
+  const free = await client.freeSpace(connection) + freed;
   if (needs > free) throw refusal('space', `This needs ${mb(needs)} and your OP–XY has ${Math.floor(free / 1e6)} MB free.`);
 }
 
@@ -333,11 +333,13 @@ async function untilStored(client, connection) {
 
 // Puts `bundle` (parseOpenXyZip) on the OP–XY and turns its mods on. When only machines differ, only those are sent.
 // `packaged`: the IDs this site has files for; one that is on and not in the bundle is turned off. Any other mod, the
-// options and the numbers stay. onProgress(share): 0 to 1 of the whole. `remove`: the older ones it replaces, which go
+// options and the numbers stay. `updates`: files for mods that are there, which stay on or off as they are. `removeMods`:
+// the IDs whose files are deleted. onProgress(share): 0 to 1 of the whole. `remove`: the older ones it replaces, which go
 // last, once Open-XY is whole and set to start; `numbers` are the machine numbers after the build and `rules` the kit's
 // for them. Resolves with what became of the older ones: {removed: false when they couldn't be marked, which the next
 // install does, projects: the names of those saved}.
-export async function writeBuild(client, connection, device, bundle, {packaged, storage, onProgress = () => {}, remove = [], numbers = {}, rules = null}) {
+export async function writeBuild(client, connection, device, bundle, {packaged, storage, onProgress = () => {}, updates = new Map(), removeMods = [],
+  remove = [], numbers = {}, rules = null}) {
   refuse(client, device);
   const {openXy, library} = device, turnOn = [...bundle.mods.keys()], kept = begun(storage, device);
   const gone = [...remove.map(entry => entry.id), ...device.marked ?? []], startup = startupAfter(device, kept, gone);
@@ -355,19 +357,22 @@ export async function writeBuild(client, connection, device, bundle, {packaged, 
   let name = nameFor(gone);
   if (!openXy && client.nameRefusal(name)) throw new Error(client.nameRefusal(name));
   if (firmware) await checkAdd(client, connection, device, bundle);
-  await checkSpace(client, connection, device, bundle, firmware);
+  const freed = device.mods.files.filter(file => removeMods.includes(file.id)).reduce((sum, file) => sum + file.size, 0);
+  await checkSpace(client, connection, device, {...bundle, mods: new Map([...bundle.mods, ...updates])}, firmware, freed);
   await client.checkMods(connection, turnOn);
   // XY Forever's add of one in place refuses when the OP–XY can't save what starts: so do the writes before it.
   if (firmware && openXy) await untilStored(client, connection);
   const image = client.hex(await client.sha256(bundle.osLdr));
   remember(storage, startup, device, [openXy && await imageOf(client, connection, openXy.id), image], openXy?.id ?? kept?.entry ?? null, name,
     openXy ? olderLabel(client, openXy) : kept?.was ?? null);
+  // Not yet over a newer version's settings: once this one's are in their place.
+  const deleted = !removeMods.length || await client.removeMods(connection, removeMods);
 
   // Bytes for what is sent; putting a firmware's content in place counts as half a megabyte.
-  const modBytes = sizes(bundle.mods.values()), content = 5e5;
+  const updateBytes = sizes(updates.values()), modBytes = sizes(bundle.mods.values()), content = 5e5;
   const firmwareBytes = firmware ? bundle.osLdr.length + sizes(bundle.content.values()) : 0;
-  const total = modBytes + firmwareBytes + (firmware && openXy ? 2 * content : 0) || 1;
-  const at = {mods: 0, 'restore-official': modBytes, upload: modBytes + (openXy ? content : 0), 'install-content': total - content};
+  const total = updateBytes + modBytes + firmwareBytes + (firmware && openXy ? 2 * content : 0) || 1;
+  const at = {mods: 0, 'restore-official': modBytes, upload: modBytes + (openXy ? content : 0), 'install-content': total - updateBytes - content, updates: total - updateBytes};
   let shown = 0;  // a mod removed before is sent last
   const report = (kind, bytes) => onProgress(shown = Math.max(shown, Math.min(1, (at[kind] + bytes) / total)));
 
@@ -388,8 +393,11 @@ export async function writeBuild(client, connection, device, bundle, {packaged, 
       onStage: ({kind, done, total: size, fraction}) => report(kind, kind === 'mods' ? done
         : kind === 'upload' ? done / size * firmwareBytes : (fraction ?? 0) * content)}));
   } else taken = await client.updateMods(connection, bundle, {turnOn, onProgress: done => report('mods', done)});
-  const off = packaged.filter(mod => device.mods.settings.on.has(mod) && !turnOn.includes(mod));
+  // After XY Forever's add, which may still refuse: a file for an Open-XY that isn't there won't load.
+  if (updates.size) await client.sendMods(connection, updates, {onProgress: done => report('updates', done)});
+  const off = packaged.filter(mod => device.mods.settings.on.has(mod) && !turnOn.includes(mod) && !removeMods.includes(mod));
   if (taken && off.length) taken = await client.setMods(connection, new Map(off.map(mod => [mod, false])));
+  if (taken && !deleted) taken = await client.removeMods(connection, removeMods);
   if (!taken) throw new Error('The OP–XY didn’t take the mod settings.');
   // The first one is to start, and so is the one a cut install was for.
   if ((await client.configGet(connection)).base !== (startup ?? id)) await client.setStartup(connection, startup ?? id);
@@ -404,7 +412,7 @@ export async function writeBuild(client, connection, device, bundle, {packaged, 
   if (result.removed) await attempt(() => clearLayout(client, connection, staying.map(entry => entry.image), rules));
   await untilStored(client, connection);
   forget(storage);
-  keepInstalled(storage, image, [...bundle.mods.values()].map(crcOf));
+  keepInstalled(storage, image, [...bundle.mods.values(), ...updates.values()].map(crcOf));
   return result;
 }
 

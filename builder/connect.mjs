@@ -80,6 +80,7 @@ const WAITING = new Set(['choosing', 'connecting', 'asking', ...WORKING]);
 // Step 4's own states: left with it, and shown again only by what leads to them.
 const INSTALL = new Set(['ready', 'installed', 'started', 'replace', 'repair', 'official', 'full', 'space', 'notInstalled', 'notStarted']);
 
+const fileIds = ({mods}) => mods.files.map(file => file.id);
 // An older Open-XY on the screen: never by its version alone, which the new one can have too. Its label follows where there
 // are several, or where it has a name of its own.
 const oldName = (label, several) => /^Open-XY\b/.test(label) ? 'old ' + (several ? label : 'Open-XY') : `old Open-XY “${label}”`;
@@ -224,6 +225,12 @@ export function deviceChoices(kit, {openXy, others = [], loose = null, mods, pro
   };
 }
 
+// The mods on the OP–XY, on or off, that this site has another file of; those in `removed` go.
+const outdated = (kit, {mods}, removed) => {
+  const held = new Map(mods.files.map(file => [file.id, file.crc32]));
+  return (kit.packages?.packages ?? []).filter(({id, crc32}) => held.has(id) && held.get(id) !== crc32 && !removed.includes(id)).map(({id}) => id);
+};
+
 // What an install undoes that the person or the OP–XY chose, as XY Forever's add does with the firmware: the Open-XY it
 // takes to update may be its `previous` entry (the OS from before it) or one without the loader that Open-XY has run from,
 // a delete mark on that one goes, and so does what keeps mods off after crashes. `chosen`: as installPlan's.
@@ -245,22 +252,23 @@ function undoes(client, kit, {openXy, marked = [], mods, state}, chosen) {
 }
 
 // What Install will do, in names: `chosen` are the loadable IDs selected on the page, `version` the one it installs,
-// `older` is olderPlan's.
-export function installPlan(client, kit, {library, openXy, marked = [], mods, state, known = []}, chosen, version, older = []) {
+// `older` is olderPlan's, `removed` the IDs whose files go.
+export function installPlan(client, kit, {library, openXy, marked = [], mods, state, known = []}, chosen, version, older = [], removed = []) {
   const packages = new Map((kit.packages?.packages ?? []).map(pkg => [pkg.id, pkg]));
   const {on} = mods.settings, nameOf = id => machineTitle(packageMachine(packages.get(id)));
   const names = ids => ids.length > 6 ? ids.slice(0, 5).map(nameOf).join(', ') + ` and ${ids.length - 5} more` : ids.map(nameOf).join(', ');
-  const held = new Map(mods.files.map(file => [file.id, file.crc32]));
-  const updated = chosen.filter(id => on.has(id) && held.has(id) && held.get(id) !== packages.get(id).crc32);
   // Mods from elsewhere stay on, but one made for a newer version, or for another major one, won't load.
   const refused = mods.files.filter(file => on.has(file.id) && !packages.has(file.id) && file.needs && kit.loader && interfaceRefusal(kit.loader.interface, file.needs));
-  const added = chosen.filter(id => !on.has(id)), off = [...packages.keys()].filter(id => on.has(id) && !chosen.includes(id));
+  const there = new Set(fileIds({mods}));
+  // A file of the same ID that is neither this site's nor one this browser sent (`known`: their CRC-32s) is written over: it
+  // may be someone's own build. The site's earlier releases aren't listed anywhere the page can read.
+  const held = new Map(mods.files.map(file => [file.id, file.crc32])), other = outdated(kit, {mods}, removed);
+  const over = other.filter(id => !known.includes(held.get(id)));
+  const changes = [['Updates', other.filter(id => !over.includes(id))], ['Adds', chosen.filter(id => !there.has(id))], ['Turns on', chosen.filter(id => there.has(id) && !on.has(id))],
+    ['Turns off', [...packages.keys()].filter(id => there.has(id) && on.has(id) && !chosen.includes(id) && !removed.includes(id))]];
   const goes = older.filter(entry => !entry.stays), gone = [...goes.map(entry => entry.id), ...marked];
   const replaces = openXy?.version && openXy.version !== version ? `Open-XY ${version} replaces Open-XY ${openXy.version}.` : 'This updates the Open-XY on your OP–XY.';
   const kept = mods.settings.state === 'newer' ? 'Your projects and what’s on stay. Other mod settings start over.' : 'Your projects and settings stay.';
-  // A file of the same ID that is neither this site's nor one this browser sent (`known`: their CRC-32s) is written over: it
-  // may be someone's own build. The site's earlier releases aren't listed anywhere the page can read.
-  const over = chosen.filter(id => held.has(id) && held.get(id) !== packages.get(id).crc32 && !known.includes(held.get(id)));
   return {
     detail: openXy ? `${replaces} ${kept}`
       : `${client.defaultOpenXyName({version}, library.filter(entry => !gone.includes(entry.id)).map(entry => entry.name))} starts when you switch your OP–XY on. Hold ▶ to open the XY Forever menu instead.`,
@@ -270,7 +278,7 @@ export function installPlan(client, kit, {library, openXy, marked = [], mods, st
         (own && !own.length ? 'Your projects stay' : 'Some projects may sound different') + '. The project open in it is saved to your project list.'),
       ...older.filter(entry => entry.stays).map(({called, needed}) => `Your ${called} stays in the menu.` +
         (needed ? ' Without OS 1.2.1 in XY Forever’s library, uninstalling XY Forever would need it.' : '')),
-      ...(openXy ? [['Updates', updated.filter(id => !over.includes(id))], ['Adds', added], ['Turns off', off]] : []).filter(([, ids]) => ids.length).map(([does, ids]) => `${does} ${names(ids)}`),
+      ...[...(openXy ? changes : []), ['Removes', removed]].filter(([, ids]) => ids.length).map(([does, ids]) => `${does} ${names(ids)}`),
       ...(over.length ? [`Replaces files already on your OP–XY: ${names(over)}`] : []),
       ...undoes(client, kit, {openXy, marked, mods, state}, chosen),
     ],
@@ -355,7 +363,7 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
   }
   function showReady() {
     const older = olderPlan(device, keep);
-    show('ready', {...installPlan(client, builder.kit(), {...device, known: installedFiles(storage)}, builder.loadable(), builder.summary().version, older), older, found: [contents(builder.summary()).join(' · ')],
+    show('ready', {...installPlan(client, builder.kit(), {...device, known: installedFiles(storage)}, builder.loadable(), builder.summary().version, older, builder.removing()), older, found: [contents(builder.summary()).join(' · ')],
       buttons: [['Install', () => { wanted = true; return connect(true); }], ['← Extensions', builder.extensions]]});
   }
   function showInstalled({removed, projects, kept = []}, older) {
@@ -395,6 +403,7 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     choices = choicesOf(found, builder.remembered(), numbers); device = found;
     // Coming back after a pulled cable keeps what was changed here meanwhile, and what an unfinished install was for.
     const chosen = () => [...builder.selection()].sort().join(), untouched = !halfway && !wanted && (filled === null || filled === chosen());
+    builder.present(fileIds(found));
     builder.use({on: untouched ? choices.on : null, numbers});
     if (untouched) filled = chosen();
     if (!hasOs) return found.library.some(entry => entry.pending && entry.id === client.STOCK_ID) ? show('pending', {buttons: [['Unpack OS 1.2.1', unpackIt]]}) : show('noOs');
@@ -442,6 +451,7 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
           buttons: [['Install on this one', builder.install], ['Choose machines', builder.next]]});
       }
       device = found; refuse(client, device);
+      builder.present(fileIds(device));
       builder.use({on: null, numbers: buildNumbers(builder.kit(), device, builder.numbers())});
       progress('Building', .02); await drawn();
       const bundle = await client.parseOpenXyZip(await builder.build());
@@ -454,9 +464,11 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
         return show('replace', {detail: `Install writes over “${name}”, which this site didn’t install from this browser. If it’s a build of your own, keep a copy first.`,
           buttons: [['Replace it', () => { replacing = id; wanted = true; return connect(true); }], ['← Extensions', builder.extensions]]});
       }
+      const remove = olderPlan(device, keep).filter(entry => !entry.stays), removeMods = builder.removing();
+      const updates = await builder.modFiles(outdated(builder.kit(), device, removeMods).filter(id => !bundle.mods.has(id)));
+      if (mine !== ticket) return;
       progress('Sending', .1);
-      const remove = olderPlan(device, keep).filter(entry => !entry.stays);
-      const result = await writeBuild(client, connection, device, bundle, {remove, numbers: builder.numbers() ?? {}, rules: builder.kit().profile.identities ?? null,
+      const result = await writeBuild(client, connection, device, bundle, {remove, removeMods, updates, numbers: builder.numbers() ?? {}, rules: builder.kit().profile.identities ?? null,
         packaged: (builder.kit().packages?.packages ?? []).map(pkg => pkg.id), storage,
         onProgress: share => mine === ticket && progress('Sending', .1 + share * .85)});
       if (mine !== ticket) return;
@@ -464,6 +476,7 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
       device = await readDevice(client, connection, builder.kit());
       if (mine !== ticket) return;
       if (!device.openXy || [...bundle.mods.keys()].some(id => !device.mods.settings.on.has(id))) throw new Error('What is on your OP–XY isn’t what was sent.');
+      builder.present(fileIds(device));
       wanted = false; replacing = null; filled = [...builder.selection()].sort().join();
       choices = choicesOf(device);
       showInstalled(result, remove);
@@ -612,7 +625,7 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     stop() {
       if (!active) return;
       active = busy = wanted = false; ticket++; device = null; filled = null;
-      drop(); show('idle');
+      drop(); builder.present([]); show('idle');
     },
   };
 }
