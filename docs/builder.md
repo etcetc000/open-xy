@@ -278,7 +278,7 @@ an explicit click and USB permission, and releases the connection afterwards.
 
 `builder/xy-forever.mjs` (MIT, `builder/xy-forever.LICENSE`) is the client of
 [XY Forever](https://github.com/trappar/xy-forever), unchanged: `dist/xy-forever.mjs` of its npm package. For now it is
-built from commit `e547b179`, which is not on npm yet, and its first line says so. The site's
+built from commit `65ba5a9a`, which is not on npm yet, and its first line says so. The site's
 pages talk to an OP–XY in XY Forever's menu through it, over Web Serial, which `Permissions-Policy` allows for the site
 itself only. The single-file builder leaves it out.
 
