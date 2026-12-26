@@ -335,9 +335,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     },
     // The mod files on the OP–XY (IDs), after each read of it.
     present(ids) {
+      // The same files as before: the lists stay, so a read never takes a row from under a click.
+      const same = installed.size === new Set(ids).size && ids.every(id => installed.has(id));
       installed = new Set(ids);
       for (const id of [...removing.keys()]) if (!installed.has(id)) removing.delete(id);
-      if (kit) { showInspected(); renderExtensions(); recalculate(); }
+      if (kit && !same) { showInspected(); renderExtensions(); recalculate(); }
     },
     removing: () => [...removing.keys()],
     next() { navigate(2); recalculate(); },
@@ -527,12 +529,25 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   // The memory chosen, for the summaries, where this kit offers a choice.
   const memoryFact = () => !expandedKit && !fullKit ? {} : {Memory: fullMemory() ? 'Shared RAM, ' + fullTotalSize() + ' (experimental)'
     : expandedMemory() ? expandedSize() + ' (experimental)' : 'Standard'};
+  const GRAPHICS_NOTE = $('graphics-note').textContent;
+  // The selected machines from files shown in grayscale here: their files install as published, in colour.
+  const filesInPicturesOnly = () => selectedMachines().filter(m => m.loadable && core.hasScreen(m) && graphicsConfiguration.modeFor(m) === 'grayscale');
+  // What a build does to machine screens, from the looks of its linked machines (`modes`), as the summary and the
+  // download page say it: machines from files keep their colours whatever the look shown here.
+  function graphicsWords(modes, count = 0) {
+    const set = new Set(modes), files = filesInPicturesOnly().length;
+    return (set.size > 1 ? 'Per-machine settings' : set.has('grayscale') ? 'Grayscale'
+      : set.size || selectedMachines().some(core.hasScreen) ? 'Original designs' : 'Stock screens unchanged') +
+      (count ? ' · ' + count + ' customized' : '') + (files ? ' · machines from files keep their colours' : '');
+  }
   function updateOverrideCount() {
     const {enabled:grayscale, customized:count} = graphicsConfiguration.summary(selectedMachines());
     $('grayscale-graphics').checked = grayscale;
     graphicsExamples.setGraphics(grayscale ? 'grayscale' : 'colorful');
     $('graphics-overrides-count').textContent = count ? `${count} machine${count === 1 ? '' : 's'} customized` : 'All machines use the default.';
     $('graphics-extension').className = 'machine graphics-extension' + (grayscale ? ' selected' : '');
+    $('graphics-note').textContent = GRAPHICS_NOTE + (filesInPicturesOnly().length
+      ? ' Machines installed from files keep their own colours on your OP–XY: their look here is for the pictures only.' : '');
     if (!kit) return;
     const enabled = chosenExtensions().length + Number(grayscale);
     $('extension-count').textContent = enabled ? enabled + ' selected' : 'None selected';
@@ -540,7 +555,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       Machines: selectedMachines().map(m => m.title ?? m.name).join(', ') || 'None',
       Extensions: chosenExtensions().map(e => e.name).join(', ') || 'None',
       ...memoryFact(),
-      'Machine graphics': (grayscale ? 'Grayscale' : 'Original designs') + (count ? ' · ' + count + ' customized' : ''),
+      'Machine graphics': graphicsWords(selectedBuiltIns().filter(core.hasScreen).map(m => graphicsConfiguration.modeFor(m)), count),
     });
   }
   function graphicsChanged(machine) {
@@ -558,11 +573,18 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     configuration:graphicsConfiguration, snapshots, onChange:graphicsChanged, beforeOpen:() => stopAudio(),
   });
   window.addEventListener('pagehide', graphicsDialog.clear);
+  // The screens of machines in their own files are fetched first (one that fails shows as it would without), the button
+  // saying so meanwhile; the dialog then opens on the selection as it is by then, for the last click only.
+  let configuring = 0;
   $('preview-selected').onclick = async () => {
-    const machines = selectedMachines();
-    // The screens of machines in their own files, fetched first; one that fails shows as it would without.
-    await Promise.all(machines.filter(core.pendingPreview).map(loadPreview));
-    graphicsDialog.open({machines, screenTemplate:kit?.screenTemplate});
+    const mine = ++configuring, button = $('preview-selected'), pending = selectedMachines().filter(core.pendingPreview);
+    if (pending.length) { button.disabled = true; button.setAttribute('aria-busy', 'true'); button.textContent = 'Loading screens…'; }
+    try { await Promise.all(pending.map(loadPreview)); }
+    finally {
+      if (mine === configuring) { button.removeAttribute('aria-busy'); button.textContent = 'Configure'; ready(); }
+    }
+    if (mine !== configuring || !kit || !selectedMachines().length) return;
+    graphicsDialog.open({machines:selectedMachines(), screenTemplate:kit.screenTemplate});
   };
   // osApplied counts OS loads that set the memory and selection (layout restores wait for them).
   let ticket = 0, checkingOs = false, osApplied = 0;
@@ -705,11 +727,13 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       summary.parentElement.append(sizing);
     }
   }
-  async function inspect(id) {
+  // `retry`: fetch again a preview file that failed before (not when the panel shows again after a fetch).
+  async function inspect(id, {retry = true} = {}) {
     stopPreview();
     const ticket = ++previewRevision;
     inspected = id; inspectedLocked = null; const m = catalogMachines().find(x => x.id === id);
     if (!m) return;
+    if (retry) core.retryPackagePreview(m);
     describeMachine($('machine-summary'), m); renderInspectorUnlock();
     $('preview-controls-panel').hidden = $('machine-details').hidden = false;
     showInspected();
@@ -730,7 +754,16 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       // Its preview file, then the panel again: with its preview, or saying it has none.
       $('art-preview').append(node('span', 'Loading the preview…', 'art-placeholder'));
       $('art-caption').textContent = '';
-      loadPreview(m).then(() => { if (ticket === previewRevision && inspected === id) inspect(id); });
+      loadPreview(m).then(() => { if (ticket === previewRevision && inspected === id) inspect(id, {retry: false}); });
+    } else if (m.artwork) {
+      // Its screen as drawn, as its card shows it: the browser has no module of it to play.
+      $('art-caption').textContent = 'Its screen as drawn. The browser has no preview of this machine to play.';
+      snapshots.screen(m, core.selectArtwork(m, graphicsConfiguration.modeFor(m)), kit.screenTemplate).then(svg => {
+        if (ticket !== previewRevision) return;
+        const image = node('img'); image.alt = core.machineTitle(m) + ' screen';
+        image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+        $('art-preview').replaceChildren(image);
+      }).catch(error => { if (ticket === previewRevision) $('art-caption').textContent = 'Screen unavailable: ' + error.message; });
     } else {
       $('art-preview').append(node('span', 'No browser preview for this machine yet.', 'art-placeholder'));
       $('art-caption').textContent = '';
@@ -1319,12 +1352,13 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('inspector-unlock').replaceChildren(...shown.flatMap(b => [unlockZone(b, 'panel', panelStatus), ...unlockHelp(b)]));
     $('inspector-unlock').hidden = !shown.length;
   }
-  // One source's section: its heading, which folds it, and count; for a locked bundle one unlock banner, the whole
-  // section taking the dropped file; for an unlocked one, Select all and Forget unlock, shown whatever the filters show.
+  // One source's section: its heading, which folds it, its count, and Select all and Deselect all, which take the whole
+  // section whatever the filters show; for a locked bundle one unlock banner instead, the whole section taking the
+  // dropped file; for an unlocked one, Forget unlock too.
   function machineSection(source, rows, closed) {
     const bundle = sourceBundle(source), unlocked = bundle && unlockedBundles.includes(bundle);
-    // An unlocked bundle's machines, all of them, as Select all takes them.
-    const ids = unlocked ? kit.machines.filter(m => bundleOf(m.id) === bundle).map(m => m.id) : [];
+    // The section's machines, all of them, linked into the OS or loaded from files; a locked bundle has none yet.
+    const ids = catalogMachines().filter(m => sourceOf(m) === source).map(m => m.id);
     const count = rows.length + closed.length;
     const section = node('section', undefined, 'machine-section'); section.dataset.source = source;
     const open = !folded.has(source);
@@ -1340,17 +1374,25 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     };
     const title = node('h2', undefined, 'section-heading'); title.append(fold);
     head.append(title,
-      node('span', (unlocked && count < ids.length ? count + ' of ' + plural(ids.length, 'machine') + ' shown'
+      node('span', (!closed.length && count < ids.length ? count + ' of ' + plural(ids.length, 'machine') + ' shown'
         : plural(count, 'machine')) + (closed.length ? ' · locked' : ''), 'section-count'));
     section.append(head);
+    if (ids.length) {
+      // Whatever memory they need: the memory warning says when they do not fit.
+      const [all, none] = [['Select all ' + ids.length, true], ['Deselect all', false]].map(([text, on]) => {
+        const button = node('button', text, 'secondary section-select'); button.type = 'button';
+        button.setAttribute('aria-label', text + ' in ' + (bundle ? bundle.listing.title : SOURCE_NAMES[source]));
+        // Dimmed, it changes nothing, so a finished build stays.
+        button.onclick = () => { if (ids.some(id => selected.includes(id) !== on)) setSelected(ids, on); };
+        return button;
+      });
+      head.append(all, none);
+      sectionSelects.push({all, none, ids});
+    }
     if (unlocked) {
-      // Every machine of the bundle, whatever memory they need: the memory warning says when they do not fit.
-      const choose = node('button', undefined, 'secondary section-select'); choose.type = 'button';
-      choose.onclick = () => setSelected(ids, !ids.every(id => selected.includes(id)));
       const forget = node('button', 'Forget unlock', 'text-button section-forget'); forget.type = 'button';
       forget.onclick = () => forgetBundle(bundle);
-      head.append(choose, forget);
-      sectionSelects.push({choose, ids});
+      head.append(forget);
     }
     // A folded locked bundle still takes its file, dropped on its heading; how to get the file sits open under the
     // heading's divider, folded or not.
@@ -1438,8 +1480,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       face.setAttribute('aria-pressed', String(!inspectedLocked && inspected === id));
     }
     for (const [key, {face}] of lockedCards) face.setAttribute('aria-pressed', String(inspectedLocked === key));
-    for (const {choose, ids} of sectionSelects)
-      choose.textContent = ids.every(id => selected.includes(id)) ? 'Deselect all' : 'Select all ' + ids.length;
+    // aria-disabled, not disabled: the button just pressed keeps the keyboard's focus.
+    for (const {all, none, ids} of sectionSelects) {
+      const chosen = ids.filter(id => selected.includes(id)).length;
+      all.setAttribute('aria-disabled', String(chosen === ids.length)); none.setAttribute('aria-disabled', String(!chosen));
+    }
     const button = $('inspect-select'), on = selected.includes(inspected);
     const m = !inspectedLocked && inspected ? catalogMachines().find(m => m.id === inspected) : null;
     button.hidden = !m || removing.has(m.id);
@@ -1690,12 +1735,12 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         packagedIds: (memory.packages?.packages ?? []).map(p => p.id), numbers: result.numbers, numberRules: kit.profile.identities, numberPages: core.ownPages(kit)};
       rememberNumbers(result.numbers); downloadUrl = URL.createObjectURL(new Blob([zip], {type: 'application/zip'}));
       $('download').href = $('flow-download').href = downloadUrl;
-      const modes = new Set(kit.machines.filter(machine => selection.includes(machine.id) && machine.artwork).map(machine => core.graphicsForMachine(machine, settings)));
+      const looks = kit.machines.filter(machine => selection.includes(machine.id) && machine.artwork).map(machine => core.graphicsForMachine(machine, settings));
+      const modes = new Set(looks);
       $('download-summary').textContent = selectionNames().concat(modes.has('grayscale') ? ['Grayscale machine graphics'] : [],
         mode === 'full' ? ['Shared RAM, ' + fullTotalSize() + ' (experimental)']
           : mode === 'expanded' ? [expandedSize() + ' experimental memory (may be unstable)'] : []).join(' + ');
-      $('download-graphics').textContent = modes.size > 1 ? 'Machine graphics: per-machine settings' : modes.has('grayscale')
-        ? 'Machine graphics: grayscale' : modes.size ? 'Machine graphics: original designs' : 'Machine graphics: stock screens unchanged';
+      $('download-graphics').textContent = 'Machine graphics: ' + graphicsWords(looks).replace(/^./, c => c.toLowerCase());
       $('bundle-art').replaceChildren(visuals.bundle(Object.keys(files)));
       $('output-hash').textContent = 'OS (os.ldr) SHA-256: ' + hashes['os.ldr'];
       document.querySelector('.steps [data-step="4"]').disabled = false;

@@ -528,7 +528,7 @@ async function openPackages(bundle, payload) {
   const packages = payload.packages.map((p, i) => {
     const listed = machines[i];
     check((keysAre(p, 'bytes,entry') || previews && keysAre(p, 'bytes,entry,preview')) && plainObject(p.entry) &&
-      ['content', 'crc32', 'source'].every(k => !own(p.entry, k)) && typeof p.bytes === 'string' &&
+      ['content', 'crc32', 'source', 'origin'].every(k => !own(p.entry, k)) && typeof p.bytes === 'string' &&
       ['id', 'name', 'kind', 'description', 'title'].every(k => p.entry[k] === listed[k]) && p.entry.file === p.entry.id + '.xymod' &&
       Number.isSafeInteger(p.entry.bytes) && digest(p.entry.sha256), 'Unsupported site bundle');
     // A preview listing without the file in the bundle would send the page to the site for it: it is dropped.

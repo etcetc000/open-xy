@@ -296,7 +296,7 @@ python -m tooling.site_bundle seal --site <site>/kit.json --packages <folder> --
 ```
 
 The payload holds each machine's package index entry, without its `content`
-list and `crc32` (the file gives them) or `source`, and its file. Once unlocked, the files
+list and `crc32` (the file gives them), `source` or `origin`, and its file. Once unlocked, the files
 are the site's own packages: the builder lists them, selects, sizes and
 numbers them, writes them into the ZIP and sends them over USB as it does the
 files the site publishes, taking their bytes from the unlocked bundle instead

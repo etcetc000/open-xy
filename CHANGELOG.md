@@ -2,6 +2,13 @@
 
 ## 2.0 beta
 
+- Show the screens and playable previews of machines installed from files again. `sdk.py catalog package` writes each
+  one's preview beside its package, and the builder fetches it when its card is seen or the machine is opened. The
+  grayscale switch recolours their pictures too; installed, they keep their own colours for now.
+
+- Every section of the builder's machine list has **Select all** and **Deselect all**, not only an unlocked bundle's. An
+  extension's checkbox takes clicks on its icon and the space around it too.
+
 - Seal a site's encrypted bundle from machine files for a site whose OS loads machines from files
   (`python -m tooling.site_bundle seal --packages <folder>`, [bundles of machine files](docs/catalog.md#bundles-of-machine-files)).
   Unlocked, its machines are the site's own packages, never downloaded; a later release opens the same bundle while

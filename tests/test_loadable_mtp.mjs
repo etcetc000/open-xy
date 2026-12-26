@@ -557,7 +557,8 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
     packages: {
       schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', format: 4, interface: '1.0',
       imports: {'open-xy': '1.0'},
-      packages: [additive.pkg, capturePkg, nexus.pkg],
+      // Additive lists a preview file the site doesn't serve: it keeps its icon, and counts as a machine with a screen.
+      packages: [{...additive.pkg, preview: {file: 'additive.preview.json', bytes: 10, sha256: 'a'.repeat(64)}}, capturePkg, nexus.pkg],
     },
   };
   $('kit-data').textContent = JSON.stringify(kitData);
@@ -761,6 +762,17 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
     arrayBuffer: async () => numbersOnly.buffer.slice(numbersOnly.byteOffset, numbersOnly.byteOffset + numbersOnly.byteLength)}]}});
   assert.match($('status').textContent, /^Layout loaded/);
   assert.equal(extension().checked, true);
+
+  // Grayscale for all stays on with a file machine selected, and says its file keeps its colours.
+  if (!byLabel('Additive').checked) click('Additive');
+  $('grayscale-graphics').checked = true; $('grayscale-graphics').onchange();
+  assert.equal($('grayscale-graphics').checked, true);
+  assert.match($('graphics-note').textContent, /Machines installed from files keep their own colours/);
+  assert.ok(texts($('build-selection')).some(text => /machines from files keep their colours/.test(text)));
+  await $('build').onclick();
+  assert.match($('download-graphics').textContent, /^Machine graphics: .* · machines from files keep their colours$/);
+  $('grayscale-graphics').checked = false; $('grayscale-graphics').onchange();
+  assert.doesNotMatch($('graphics-note').textContent, /keep their own colours/);
 });
 
 test('loader bases hide experimental expanded memory and fall back to standard on saved layouts or OS; compiled-in bases keep it', async t => {

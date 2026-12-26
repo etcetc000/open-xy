@@ -44,7 +44,7 @@ export async function packageScreens(files) {
   return screens;
 }
 
-// What each loadable machine's preview file gives it, by ID, from the published files (vite.config.mjs listedPackages):
+// What each loadable machine's preview file gives it, by ID, from the published files (tools/site_packages.mjs listedPackages):
 // its artwork and browser preview, so the landing page plays it as a machine linked into the kit. One whose file is
 // missing or fails its checks has none.
 export async function packagePreviews(collection, files) {
