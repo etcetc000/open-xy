@@ -1,5 +1,5 @@
-/* The third send's stubs (third_send.cpp, docs/abi-1.2.1.md#third-send). Its other hooks
- * replace a CALL.A of a C function and enter third_send.cpp directly.
+/* The third send's stubs (ThirdSend.cpp, docs/abi-1.2.1.md#third-send). Its other hooks
+ * replace a CALL.A of a C function and enter ThirdSend.cpp directly.
  */
 .include "sdk/platform/opxy-1.2.1/runtime/hook.inc"
 .section .text
@@ -58,7 +58,7 @@ sdk_third_send_name_call:
 /* The aux controller's sites in a build where the third send is their only user. Each
  * makes the same entry and exit as the aux service's stub for its site (aux_hooks.s,
  * aux_menu_hooks.s), which in a build with that service calls the third send first
- * (aux_tracks.cpp, aux_menu.cpp); see those for the stock code each replaces.
+ * (AuxTracks.cpp, AuxMenu.cpp); see those for the stock code each replaces.
  */
 
 /* 8c08fd30: unshifted keys. sdk_third_send_key always answers 0: stock goes on. */
