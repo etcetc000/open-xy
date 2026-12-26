@@ -2,7 +2,8 @@
 
 ## 2.0 beta
 
-- Every section of the builder's machine list has **Select all** and **Deselect all**, not only an unlocked bundle's.
+- Every section of the builder's machine list has **Select all** and **Deselect all**, not only an unlocked bundle's. An
+  extension's checkbox takes clicks on its icon and the space around it too.
 
 - Say `not installed` on the page of a machine whose file was removed, where a project still uses it. It said `turned off`.
 
