@@ -2098,9 +2098,7 @@ class StandalonePackaging(unittest.TestCase):
             with self.subTest(resource=resource):
                 m = machine(resources={'outputPeakQ31': 1, 'voiceBytes': 4, resource: 1})
                 eligible.check_machine(m)
-                needs = packing.needs(m, dict(requests=[]))
-                self.assertIn('service.device_identity', needs)
-                self.assertLessEqual({n[len(xymod.SERVICE):] for n in needs if n.startswith(xymod.SERVICE)}, offered)
+        self.assertIn('device_identity', offered)
         self.assertEqual(xymod.EXPORTS['services']['_opxy_device_identity'], 'device_identity')
 
     @unittest.skipUnless(blackfin_tools(), 'No Blackfin toolchain in local/toolchain (set OPXY_TEST_COMPILER)')

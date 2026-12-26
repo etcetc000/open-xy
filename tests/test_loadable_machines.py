@@ -363,14 +363,24 @@ class SynthServices(unittest.TestCase):
     def offered():
         return native.active_services(native.config(), native.LOADER_BASE_USERS)
 
-    def assert_needs(self, data, id, service):
-        """The file needs the service, which every loader base offers and one without it refuses by name."""
-        head = container.unpack(data)['manifest']
-        self.assertIn(f'service.{service}', head['needs'])
-        code, text = xymod.HEADER.unpack_from(data)[-1], json.dumps(head).encode()
-        self.assertEqual(reference_loader.manifest_reason(text, id, self.offered(), code)[0], 0)
-        self.assertEqual(reference_loader.manifest_reason(text, id, self.offered() - {service}, code),
-                         (21, f'service.{service}'))
+    def assert_served(self, data, id, service):
+        """The file imports the service's exports, which every loader base links; a base without it binds them to
+        kit_missing, and the loader refuses the file (32). Its needs name no service."""
+        self.assertIn(service, self.offered())
+        self.assertFalse([n for n in container.unpack(data)['manifest']['needs'] if n.startswith('service.')])
+        names = {n for n, s in xymod.EXPORTS['services'].items() if s == service}
+        sections = container.section_bytes(data)
+        self.assertTrue(names & {n for tag in (b'AUDP', b'GUIP', b'MACH') if tag in sections
+                                 for n in EnabledKinds.imports(sections[tag])})
+        bare = [None if n in names else e for n, e in zip(xymod.EXPORT_NAMES, EXPORTS)]
+        with self.assertRaises(xymod.Refused) as caught:
+            if b'MACH' in sections:
+                reference_loader.place_machine(data, AT, END, bare, id, xymod.SYNTHETIC_NUMBERS)
+            elif any(n in names for n in EnabledKinds.imports(sections[b'AUDP'])):
+                reference_loader.place(data, AT, END, bare, id)
+            else:
+                reference_loader.place_gui(data, AT, END, bare, id)
+        self.assertEqual(caught.exception.reason, 32)
 
     def test_every_loader_base_links_the_identity_and_no_other_build_gains_it(self):
         services = lambda machines: native.active_services(native.config(), native.service_users(machines))
@@ -408,7 +418,7 @@ class SynthServices(unittest.TestCase):
             with self.subTest(id=id):
                 for tag in tags:
                     self.assertIn(self.IDENTITY, EnabledKinds.imports(container.section_bytes(files[id])[tag]), tag)
-                self.assert_needs(files[id], id, 'device_identity')
+                self.assert_served(files[id], id, 'device_identity')
 
     @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
     def test_large_voice_pools_and_hidden_pages_package(self):
@@ -454,7 +464,9 @@ class SynthServices(unittest.TestCase):
         # The hidden pages' mask is in the descriptor the base's controls row reads (LoadRows.hpp addControl).
         sections = container.section_bytes(files['probesynth'])
         self.assertEqual(struct.unpack_from('<I', sections[b'DESC'], 12)[0], 2)
-        self.assert_needs(files['probesynth'], 'probesynth', 'control')
+        # Served by the controls row of the control service every loader base links: nothing to import, no needs.
+        self.assertIn('control', self.offered())
+        self.assertFalse([n for n in container.unpack(files['probesynth'])['manifest']['needs'] if n.startswith('service.')])
 
     @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
     def test_a_kit_file_hides_its_pages_as_built_in(self):
@@ -470,7 +482,9 @@ class SynthServices(unittest.TestCase):
             self.assertIsNone(native.package_refusal(kit))
             native.package_machines(root / 'out', *resolve_toolchain(compiler=blackfin_compiler().parents[1]), [kit])
             data = (root / 'out/probekit25.xymod').read_bytes()
-        self.assert_needs(data, 'probekit25', 'control')
+        # Served by the controls row of the control service every loader base links: nothing to import, no needs.
+        self.assertIn('control', self.offered())
+        self.assertFalse([n for n in container.unpack(data)['manifest']['needs'] if n.startswith('service.')])
         placed = reference_loader.place_machine(data, AT, END, EXPORTS, 'probekit25', xymod.SYNTHETIC_NUMBERS)
         word = lambda address: struct.unpack_from('<I', placed['image'], address - placed['at'])[0]
         controls = word(placed['entries'][0] + 40)  # MachineRecord::controls
