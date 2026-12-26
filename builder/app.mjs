@@ -6,7 +6,7 @@ import * as Wizard from './wizard.mjs';
 import * as Retained from '../sdk/browser/display.mjs';
 import * as Visuals from './visuals.mjs';
 import {HARDWARE, editedShown, shownControls} from '../sdk/browser/controls.mjs';
-import {supportsDeviceApis} from './browser.mjs';
+import {siteChannel, supportsDeviceApis} from './browser.mjs';
 import * as Bundles from './site-bundle.mjs';
 
 // Pointer, button and typed inputs may hold the same preview note. Only the first
@@ -331,7 +331,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     other() { guide = false; location.hash = ''; },
     loadable: () => core.partitionSelection(kitFor(memoryMode()), selected).loadable,
     summary() {
-      return {version: kit.version, machines: selectedMachines().length, extensions: chosenExtensions().length};
+      return {version: kit.version + (siteChannel() === 'beta' ? ' beta' : ''), machines: selectedMachines().length, extensions: chosenExtensions().length};
     },
     // The build's ZIP; throws what stops it.
     async build() {
@@ -1594,7 +1594,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         ...(mode === 'full' ? {memory: 'full'} : mode === 'expanded' ? {memory: 'expanded', reserved_bytes: memory.profile.reserved_bytes} : {})};
       const encode = value => new TextEncoder().encode(JSON.stringify(value, null, 2) + '\n');
       files['layout.json'] = encode(nextLayout);
-      files['build.json'] = encode({format: 'opxy-kit-build/1', version: kit.version, source_sha256: kit.profile.stock_sha256,
+      files['build.json'] = encode({format: 'opxy-kit-build/1', version: kit.version, channel: siteChannel(), ...(memory.loader && {interface: memory.loader.interface}), source_sha256: kit.profile.stock_sha256,
         settings, sizes: result.sizes, ...(mode === 'full' ? {memory: 'full', pool_base: pool.poolBase, pool_bytes: pool.poolSize}
           : mode === 'expanded' ? {reserved_bytes: memory.profile.reserved_bytes} : {}), files: hashes, hardware_qualified: false, cpu_measured: false});
       const zip = core.zipFiles(files);
