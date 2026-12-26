@@ -93,7 +93,31 @@ BASE_FILLED = {
     PUBLIC + 'extension/Extension.hpp Context': 'common/extension/ExtensionRuntime.cpp current',
 }
 ENTRY_TABLES = ('ENTRIES', 'GUI_ENTRIES', 'CONTROL_ENTRIES')
-GROWS = {*SIZES, *BASE_FILLED, *ENTRY_TABLES}
+# The enumerations that may get enumerators at their end. A mod writes these and the base reads them, so an older mod
+# never writes the new ones:
+WRITTEN_ENUMS = {
+    PUBLIC + 'parameters/ParameterDescriptor.hpp enum Caption', PUBLIC + 'parameters/ParameterDescriptor.hpp enum Mapping',
+    PUBLIC + 'ui/Frame.hpp enum Paint', PUBLIC + 'ui/ExtendedFrame.hpp enum PathVerb',
+    PLATFORM + 'synth/SynthControls.hpp enum LegacyStyle', PLATFORM + 'telemetry/Protocol.hpp enum Mode',
+    PUBLIC + 'player/Player.hpp enum UpdateMode', PUBLIC + 'extension/Extension.hpp enum CheckpointCommand',
+}
+# The base hands these to a mod, which an older mod meets values it doesn't know of: each may grow only while its
+# declaration says, just before it, what a mod reads an unknown value as (UNKNOWN_NOTE, docs/loadable-standard.md).
+HANDED_ENUMS = {
+    PUBLIC + 'player/Player.hpp enum NoteSource', PUBLIC + 'player/Player.hpp enum InstrumentKind',
+    PUBLIC + 'extension/Extension.hpp enum CheckpointResult',
+}
+UNKNOWN_NOTE = 'A mod reads a value it doesn\'t know as'
+GROWS = {*SIZES, *BASE_FILLED, *ENTRY_TABLES, *WRITTEN_ENUMS, *HANDED_ENUMS}
+
+
+def unknown_noted(name):
+    """Whether the enumeration `name` (an entry's name) says, in the comment just before it, what a mod reads an unknown
+    value as."""
+    path, _, declared = name.partition(' enum ')
+    text = source(path)
+    at = re.search(rf'\benum\s+(?:class\s+)?{re.escape(declared.rpartition("::")[2])}\b', text)
+    return bool(at) and UNKNOWN_NOTE in '\n'.join(text[:at.start()].splitlines()[-6:])
 # The compiler's own routines and C's, whose arguments are fixed, and the boot ROM's versions of such (romFloat).
 COMPILER = ('___udivsi3', '___umodsi3', '___divsi3', '___modsi3', '___muldi3', '_memset', '_memcpy',
             *map(rom_float.entry, rom_float.ROUTINES))
@@ -329,17 +353,21 @@ def compare(old_exports, exports, old, new):
               for i, name in enumerate(old_exports) if exports[i:i + 1] != [name]][:1]
     grew = []
     for name, text in new.items():
-        enumeration = ' enum ' in name
+        unnoted = name in HANDED_ENUMS and not unknown_noted(name)
         if name not in old:
             added.append(name)
-        elif (name in GROWS or enumeration) and longer(old[name], text) and not (held := held_whole(name, new)):
+        elif name in GROWS and not unnoted and longer(old[name], text) and not (held := held_whole(name, new)):
             added.append(f'{name}, longer')
             grew.append(name)
         elif text != old[name]:
-            if (name in GROWS or enumeration) and longer(old[name], text):
+            if unnoted and longer(old[name], text):
+                advice = f': say just before it what a mod reads an unknown value as ("{UNKNOWN_NOTE} ...")'
+            elif name in GROWS and longer(old[name], text):
                 advice = f': {", ".join(held)} holds it whole, so it can\'t grow'
-            elif name in GROWS or enumeration:
+            elif name in GROWS:
                 advice = ': only add at its end'
+            elif ' enum ' in name:
+                advice = ': an enumeration may grow only if WRITTEN_ENUMS or HANDED_ENUMS (tooling/loadable_abi.py) names it'
             elif name.partition(' ')[0].endswith('.hpp') or name.startswith('sdk/'):
                 advice = (': keep it, and put new data behind a new pointer at the end of a record or table that may grow '
                           '(tooling/loadable_abi.py SIZES); a synth\'s new callback is a new entry at the end of ENTRIES')
@@ -369,9 +397,11 @@ def verify(document, recorded, observed, previous=None, sizes=''):
     require(not added or minor > was[1], f'Added to interface {version}: {", ".join(added)}. '
                                          f'Raise "abi" in {ABI_FILE} to {major}.{was[1] + 1}')
     for name in grew:
-        require(name not in SIZES or re.search(rf'\b{SIZES[name]}\[\] = \{{[^;]*\{{{minor},', sizes),
-                f'{name} grew: add {{{minor}, its new size}} to {SIZES.get(name)} (LoadFile.hpp), and give the size before it '
-                'as the offset of the first new field')
+        listed = re.search(rf'\b{SIZES[name]}\[\] = \{{([^;]*)\}};', sizes) if name in SIZES else None
+        earlier = listed and any(int(m) <= was[1] for m, _bytes in re.findall(r'\{(\d+), (\d+)u?\}', listed[1]))
+        require(name not in SIZES or (listed and re.search(rf'\{{{minor},', listed[1]) and earlier),
+                f'{name} grew: keep its size for {version} in {SIZES.get(name)} (LoadFile.hpp) as a number, '
+                f'{{<its first minor>, <bytes>}}, and add {{{minor}, sizeof(...)}} after it')
 
 
 def main():

@@ -131,6 +131,14 @@ class File(unittest.TestCase):
                     self.assertEqual(caught.exception.reason, 32)
                 else:
                     reference_loader.place(synthetic_file(), 0x8d110000, 0x8d200000, exports, 'sift')
+        # Each import in order, as the device checks them: the first one wrong decides.
+        exports, memset = list(EXPORTS), xymod.EXPORT_NAMES.index('_memset')
+        exports[memset] = None
+        for imports, reason in (((memset, len(exports)), 32), ((len(exports), memset), 16)):
+            part = synthetic_part(imports=imports, fixups=[])
+            with self.subTest(imports=imports), self.assertRaises(xymod.Refused) as caught:
+                reference_loader.place(synthetic_file(part), 0x8d110000, 0x8d200000, exports, 'sift')
+            self.assertEqual(caught.exception.reason, reason)
         self.assertEqual((xymod.REASONS[32], xymod.WHY[32], xymod.MESSAGES[32]),
                          ('export not in this base', 'missing-export', 'not in this Open-XY'))
         # The device names a missing service export in its refusal, in its 31 characters.
@@ -583,7 +591,7 @@ class RuntimeLayoutVersion(unittest.TestCase):
         self.verify([1, 4], sizes=sizes, machine='u32 kind ; u32 more ;')
         for message, abi, change in (
                 (r'Added to interface 1\.3: export sdk_c\. Raise "abi" .* to 1\.4', [1, 3], {'exports': ('sdk_a', 'sdk_b', 'sdk_c')}),
-                (r'MachineRecord grew: add \{5, its new size\} to kMachineSizes', [1, 5], {'sizes': sizes, 'machine': 'u32 kind ; u32 more ;'}),
+                (r'MachineRecord grew: keep its size for 1.3 in kMachineSizes', [1, 5], {'sizes': sizes, 'machine': 'u32 kind ; u32 more ;'}),
                 ('went back from 1.3', [1, 2], {})):
             with self.subTest(message), self.assertRaisesRegex(ValueError, message):
                 self.verify(abi, **change)
@@ -618,8 +626,25 @@ class RuntimeLayoutVersion(unittest.TestCase):
                  {'LoadedVoices.hpp Audio': 'Note initialize ; Note more ;'})):
             with self.subTest(message), self.assertRaisesRegex(ValueError, rf'(?s)would break:.*{message}'):
                 self.verify([1, 4], sizes=stage_sizes, **change)
-        with self.assertRaisesRegex(ValueError, r'Stage grew: add \{4, its new size\} to kStageSizes'):
-            self.verify([1, 4], **{stage: 'u32 hold ; u32 more ;'})
+        # A longer table keeps its old size, as a number for the minor versions before.
+        for listed in ('', 'constexpr RecordSize kStageSizes[] = {{4, sizeof(op::track_stage::Stage)}};',
+                       'constexpr RecordSize kStageSizes[] = {{0, sizeof(op::track_stage::Stage)}};'):
+            with self.subTest(listed), self.assertRaisesRegex(ValueError, r'Stage grew: keep its size for 1.3 in kStageSizes'):
+                self.verify([1, 4], sizes=listed, **{stage: 'u32 hold ; u32 more ;'})
+        # An enumeration the base hands to a mod grows only while it says what a mod reads an unknown value as; one no
+        # list names doesn't grow.
+        source, kinds = loadable_abi.source, 'sdk/include/opxy/player/Player.hpp enum InstrumentKind'
+        self.OLD = {**self.OLD, kinds: ': u32 { OtherInstrument , DrumInstrument , }', 'x.hpp enum Other': '{ a , }'}
+        grown = {kinds: ': u32 { OtherInstrument , DrumInstrument , PadInstrument , }'}
+        self.verify([1, 4], **grown)
+        unnoted = lambda name: source(name).replace(loadable_abi.UNKNOWN_NOTE, 'A mod reads')
+        with mock.patch.object(loadable_abi, 'source', unnoted), \
+                self.assertRaisesRegex(ValueError, 'InstrumentKind changed: say just before it what a mod reads an unknown value as'):
+            self.verify([1, 4], **grown)
+        with self.assertRaisesRegex(ValueError, 'Other changed: an enumeration may grow only if WRITTEN_ENUMS or HANDED_ENUMS'):
+            self.verify([1, 4], **{'x.hpp enum Other': '{ a , b , }'})
+        self.assertEqual({name for name in loadable_abi.snapshot() if ' enum ' in name},
+                         loadable_abi.WRITTEN_ENUMS | loadable_abi.HANDED_ENUMS)
 
     def test_every_list_of_sizes_is_the_loaders(self):
         loader = loadable_abi.code(loadable_abi.PLATFORM + 'loadable/LoadFile.hpp')
@@ -627,7 +652,9 @@ class RuntimeLayoutVersion(unittest.TestCase):
         for name, sizes in loadable_abi.SIZES.items():
             with self.subTest(name):
                 self.assertIn(name, observed)
-                self.assertRegex(loader, rf'\bconstexpr RecordSize {sizes}\[\] = \{{\{{0, sizeof\(')
+                # From minor 0, ending at this base's size, as the procedure for a longer one keeps (sizesKept checks the rest).
+                self.assertRegex(loader, rf'\bconstexpr RecordSize {sizes}\[\] = \{{\{{0, [^;]*sizeof\([\w:]+\)\}}\}};')
+                self.assertRegex(loader, rf'static_assert\(sizesKept<[\w:]+>\({sizes}\),')
                 self.assertRegex(loader, rf'placedTable\(r, {sizes},')
 
     def test_what_the_shared_structures_reach_is_recorded(self):

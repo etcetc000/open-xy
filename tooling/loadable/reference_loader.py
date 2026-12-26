@@ -254,14 +254,16 @@ def place_part(part, at, limit, exports, blocks, entries_needed, numbers=()):
     """A part (AUDP or GUIP) at the first address from `at` aligned as it asks, its request
     blocks [(purpose, bytes, alignment)] after it, all below `limit`; fix-ups applied.
     Returns at, image, bss, blocks [(address, bytes, purpose)], entries (addresses), end. An export that is None is one
-    the base does not have (bound to kit_absent). Raises Refused (13-17, or 32 for an import of such an export)."""
+    the base leaves out (bound to kit_missing). Raises Refused (13-17, or 32 for an import of such an export), at the
+    first import that is out of the table or left out, as the device checks them in order."""
     ((image_bytes, bss, align, _table, _count, import_count, fixup_count, fixup_bytes), entries, images_at, imports_at,
      fixups_at) = part_head(part, entries_needed)
     imports = struct.unpack_from(f'<{import_count}I', part, imports_at)
-    if any(i >= len(exports) for i in imports):
-        raise Refused(16)
-    if any(exports[i] is None for i in imports):
-        raise Refused(32)
+    for i in imports:
+        if i >= len(exports):
+            raise Refused(16)
+        if exports[i] is None:
+            raise Refused(32)
     align = max([align] + [a for _p, _n, a in blocks])
     start = -(-at // align) * align
     cursor, placed = start + image_bytes + bss, []
