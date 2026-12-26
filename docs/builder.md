@@ -30,6 +30,7 @@ the builder with them and goes on to **Machines**. It writes nothing to the OPâ€
   or damaged settings, this browser's choice stays.
 - Its machine numbers win over this browser's. One that no build here could keep is left out and
   that machine is numbered anew; the machines with fixed numbers have those whatever the OPâ€“XY says.
+- What a later Open-XY added to `state.json` stays as it is, and no machine is given a number in it.
 - After a pulled cable it connects again by itself and keeps what was changed on the page meanwhile.
 - **Install** is still the step for the dev menu.
 

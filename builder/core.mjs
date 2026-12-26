@@ -3555,6 +3555,11 @@ const CONTRACT_DEPTH = 16;
 const CONTRACT_MAX_ENABLED = 256;
 const CONTRACT_ID = /^[a-z][a-z0-9_]{0,18}$/;  // tooling/contract.py ID
 const byAscii = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+// A contract file's JSON, within the limits it is read with on the OP–XY; throws when it isn't.
+export function readContractJson(bytes) {
+  check(bytes.length <= CONTRACT_JSON_BYTES, 'The file exceeds the contract limits');
+  return parseStrictJson(bytes, {maxDepth: CONTRACT_DEPTH, maxTokens: CONTRACT_TOKENS});
+}
 
 // Parse open-xy/settings.json bytes under the exact contract rules (tooling/contract.py settings).
 export function parseSettings(bytes) {
