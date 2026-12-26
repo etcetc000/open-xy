@@ -487,3 +487,56 @@ test('a file of the same ID that isn’t this site’s is named before Install w
   const mods = {files: [mod('moth', {crc32: '000000ff'}), mod('karplus', {crc32: '0000000b'})], settings: settings('ok', 'moth', 'karplus')};
   assert.deepEqual(installPlan(kit, {openXy: {}, others: [], mods}, ['moth', 'karplus']).notes, ['Writes over the file on your OP–XY of moth']);
 });
+
+// An OP–XY that ran Open-XY 0.0.8 before XY Forever: what its library and top folder hold (XY Forever 0.7.1: the install
+// page moves the root os.ldr to previous-os.ldr, the first start makes entry `previous` of it, kind open-xy and named
+// "Open-XY 0.0.8" from its boot label, else kind unverified, "Previous OS"; build.json and layout.json stay where the
+// site's install left them). Through XY Forever's own Firmware page there are neither: its manifest holds the image's
+// SHA-256 alone.
+async function upgraded({entry = {}, build = true, layout = {}, state = null, image = 'a'.repeat(64)} = {}) {
+  const previous = {id: 'previous', name: 'Open-XY', version: '0.0.8', kind: 'open-xy', loader: '', ...entry};
+  const files = {['/yaffs2/xy-forever/firmware/previous/manifest.json']: json({sha256: image}),
+    ...(build ? {'/yaffs2/build.json': json({format: 'opxy-kit-build/1', files: {'os.ldr': build === true ? image : build}})} : {}),
+    ...(layout ? {'/yaffs2/layout.json': json({format: 'opxy-layout/1', profile: 'opxy-1.2.1', selected: ['karplus', 'moth'], extensions: [],
+      machines: {karplus: {engine: 50, page: 70}, moth: {engine: 51, page: 71}}, ...layout})} : {}),
+    ...(state ? {'/yaffs2/open-xy/state.json': json({schema: 'open-xy.state', schema_version: 1, numbers: state})} : {})};
+  const client = {...Client, libraryBases: async () => [{id: 'opxy-121', name: 'OP-XY', kind: 'official'}, previous],
+    configGet: async () => ({base: 'previous', packs: {deleted: []}}), installedMods: async () => ({files: [], settings: settings('ok')}), modProblems: () => new Map()};
+  const device = await readDevice(client, {readFile: async path => { if (!files[path]) throw failure('not_found'); return files[path]; }}, KIT);
+  return {device, numbers: buildNumbers(KIT, device, {}), notes: deviceChoices(KIT, device).notes, older: device.others[0]};
+}
+
+test('0.0.8 installed by its own guide and adopted by XY Forever keeps every machine’s numbers', async () => {
+  const {numbers, notes, older} = await upgraded();
+  assert.deepEqual(numbers, {karplus: {engine: 50, page: 70}, moth: {engine: 51, page: 71}}); assert.deepEqual(notes, []);
+  assert.deepEqual(older.own, []);  // all this site's: replaced unless kept
+  // XY Forever couldn't read its version ("Previous OS"): the same, once build.json names its image.
+  const unverified = await upgraded({entry: {name: 'Previous OS', version: '', kind: 'unverified'}});
+  assert.deepEqual([unverified.older?.label, unverified.numbers], ['Previous OS', numbers]);
+  assert.deepEqual((await upgraded({entry: {kind: 'unverified'}, build: 'b'.repeat(64)})).device.others, []);  // another OS
+});
+
+test('numbers are kept machine by machine: one that can’t be is named, the rest stay', async () => {
+  const {numbers, notes, older} = await upgraded({layout: {selected: ['karplus', 'moth', 'clash'],
+    machines: {karplus: {engine: 50, page: 70}, moth: {engine: 51, page: 71}, clash: {engine: 50, page: 72}}}});
+  assert.deepEqual(numbers, {karplus: {engine: 50, page: 70}, moth: {engine: 51, page: 71}});
+  assert.deepEqual(older.layout.lost, ['clash']);
+  assert.match(notes.join(), /numbers for clash can’t be kept/);
+});
+
+test('a layout.json of another build is used last and said; with none the page says the numbers are unknown', async () => {
+  const other = await upgraded({build: 'b'.repeat(64)});
+  assert.equal(other.older.layout, null);
+  assert.deepEqual(other.device.loose, {karplus: {engine: 50, page: 70}, moth: {engine: 51, page: 71}});
+  assert.deepEqual(buildNumbers(KIT, other.device, {karplus: {engine: 60, page: 80}}), {karplus: {engine: 60, page: 80}, moth: {engine: 51, page: 71}});
+  assert.match(other.notes.join(), /layout\.json an earlier Open-XY left/);
+  const site = await upgraded({build: false, layout: null});  // 0.0.8 through XY Forever's Firmware page
+  assert.deepEqual([site.device.loose, site.numbers], [null, {}]);
+  assert.match(site.notes.join(), /numbers aren’t on your OP–XY.*Keep the old one/);
+});
+
+test('numbers on the OP–XY win over the old Open-XY’s, and where they differ the page says so', async () => {
+  const {numbers, notes} = await upgraded({state: {karplus: {engine: 52, page: 73}}});
+  assert.deepEqual(numbers, {karplus: {engine: 52, page: 73}, moth: {engine: 51, page: 71}});
+  assert.match(notes.join(), /other numbers for karplus than your old Open-XY used/);
+});

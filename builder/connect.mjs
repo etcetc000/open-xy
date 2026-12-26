@@ -101,7 +101,8 @@ export async function readDevice(client, connection, kit) {
   const marked = packs?.deleted ?? [];
   const found = library.filter(entry => entry.kind === 'open-xy' && !entry.source && !marked.includes(entry.id));
   const loaders = found.filter(entry => entry.loader === 'yes');
-  const others = await readOlder(client, connection, kit, found.filter(entry => entry.loader !== 'yes'));
+  const maybe = library.filter(entry => entry.kind === 'unverified' && !entry.source && !marked.includes(entry.id));
+  const {older: others, loose} = await readOlder(client, connection, kit, found.filter(entry => entry.loader !== 'yes'), maybe);
   const openXy = loaders.find(entry => entry.id === startup) ?? loaders[0] ?? null;
   let state = null;
   try { state = await connection.readFile('/yaffs2/open-xy/state.json'); }
@@ -109,7 +110,7 @@ export async function readDevice(client, connection, kit) {
   const going = library.filter(({id}) => marked.includes(id)), isOpenXy = ({kind}) => kind === 'open-xy';
   const several = going.filter(isOpenXy).length + others.length > 1;
   const leaving = going.map(entry => isOpenXy(entry) ? 'Your ' + oldName(olderLabel(client, entry), several) : client.firmwareName(entry));
-  return {library, startup, openXy, others, marked, leaving, mods, problems: client.modProblems(mods), state, numbers: parseState(state)};
+  return {library, startup, openXy, others, loose, marked, leaving, mods, problems: client.modProblems(mods), state, numbers: parseState(state)};
 }
 
 // OS 1.2.1 as `load` accepts it: the OP–XY's own copy, or the one inside an Open-XY of its library.
@@ -122,10 +123,10 @@ async function readOs(client, connection, {library}, load, onProgress) {
   return false;
 }
 
-// The numbers to build with: the OP–XY's, those of its older Open-XY, whose projects name machines by them, and this
-// browser's for machines it holds none for.
-export const buildNumbers = (kit, {numbers, others}, remembered) =>
-  usableNumbers(kit, numbers.numbers, others.find(entry => entry.layout)?.layout.machines, remembered);
+// The numbers to build with: the OP–XY's, those of its older Open-XY, whose projects name machines by them, this
+// browser's for machines it holds none for, and last those of a layout.json no firmware there is known to go with.
+export const buildNumbers = (kit, {numbers, others, loose = null}, remembered) =>
+  usableNumbers(kit, numbers.numbers, others.find(entry => entry.layout)?.layout.machines, remembered, loose);
 
 // The older ones, and whether each stays: `keep` is what the person chose. Only one whose machines this site all has is
 // replaced without asking; any other may be someone's own.
@@ -134,7 +135,7 @@ export const olderPlan = ({others}, keep = {}) =>
 
 // What the builder takes from the OP–XY, and what to say of it. `on`: null leaves the builder's own choice. An older
 // Open-XY's machines are chosen where nothing was in this browser (`remembered`).
-export function deviceChoices(kit, {openXy, others = [], mods, problems, numbers}, remembered = true) {
+export function deviceChoices(kit, {openXy, others = [], loose = null, mods, problems, numbers}, remembered = true) {
   const packages = new Map((kit.packages?.packages ?? []).map(pkg => [pkg.id, pkg]));
   const {state, on} = mods.settings, present = mods.files.filter(file => on.has(file.id));
   const extension = file => file.kind === 'extension';
@@ -143,6 +144,18 @@ export function deviceChoices(kit, {openXy, others = [], mods, problems, numbers
   const added = present.filter(file => !packages.has(file.id)).map(file => file.name);
   const older = others.find(entry => entry.layout)?.layout;
   const nameOf = file => packages.has(file.id) ? machineTitle(packageMachine(packages.get(file.id))) : file.name;
+  // Machine numbers whose source isn't certain: said, never applied silently.
+  const title = id => (m => m ? machineTitle(m) : id)(kit.machines?.find(m => m.id === id) ?? (packages.has(id) ? packageMachine(packages.get(id)) : null));
+  const pool = n => Object.keys(n ?? {}).find(key => key !== 'page');
+  const differ = older ? Object.keys(older.machines).filter(id => Object.hasOwn(numbers.numbers ?? {}, id) &&
+    numbers.numbers[id][pool(older.machines[id])] !== older.machines[id][pool(older.machines[id])]) : [];
+  const unsure = [
+    ...(older?.lost.length ? [`Your old Open-XY’s numbers for ${older.lost.map(title).join(', ')} can’t be kept: projects made with it may open other machines for them.`] : []),
+    ...(differ.length ? [`Your OP–XY holds other numbers for ${differ.map(title).join(', ')} than your old Open-XY used: projects made with the old one may open other machines for them.`] : []),
+    ...(others.length && !older ? [loose ? 'Machine numbers come from a layout.json an earlier Open-XY left on your OP–XY, which may not be your old Open-XY’s: some projects may open other machines.'
+      : 'Your old Open-XY’s machine numbers aren’t on your OP–XY: projects made with it may open other machines in the new one. Keep the old one to open them there.'] : []),
+    ...(!others.length && loose ? ['A layout.json an earlier Open-XY left on your OP–XY numbers machines nothing else does: projects made with it find them.'] : []),
+  ];
   return {
     on: state !== 'ok' ? null : mods.files.length || on.size ? [...packages.keys()].filter(id => on.has(id))
       : older && !remembered ? [...packages.keys()].filter(id => older.selected.includes(id) || older.extensions.includes(id)) : null,
@@ -153,6 +166,7 @@ export function deviceChoices(kit, {openXy, others = [], mods, problems, numbers
       ...(state === 'newer' ? ['Its settings are from a newer Open-XY. Reload this page.'] : []),
       ...(numbers.how === 'invalid' ? ['Its machine numbers are damaged. Projects may open other machines.'] : []),
       ...mods.files.filter(file => problems.has(file.id)).map(file => nameOf(file) + ': ' + problems.get(file.id)),
+      ...unsure,
     ],
   };
 }

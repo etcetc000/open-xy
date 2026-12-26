@@ -1,7 +1,7 @@
 // What the Connect mode writes to an OP–XY in XY Forever's menu (connect.mjs has its screens): the build as its own
 // Open-XY in the library, its machines and extensions, and what starts. `client` is xy-forever.mjs, `connection` an open
 // one, `device` what connect.mjs readDevice read just before.
-import {assignNumbers, LAYOUT_FORMAT, packagedNumbers, parseState, readLayout, seedState} from './core.mjs';
+import {LAYOUT_FORMAT, packagedNumbers, parseState, readLayout, seedState, usableNumbers} from './core.mjs';
 
 const STATE = '/yaffs2/open-xy/state.json';
 // What every published Open-XY without the loader left in the top folder: its build's machine numbers and file hashes.
@@ -117,36 +117,46 @@ async function readJson(client, connection, path) {
   try { return JSON.parse(new TextDecoder().decode(data)); } catch { return null; }
 }
 
+// A layout.json's numbers that a build here can go on from, machine by machine: one of a malformed name or kind, or that
+// no build could keep, is left out; those with fixed numbers have those anyway. Null: not a layout for this OS.
+function keptNumbers(kit, layout) {
+  if (layout?.format !== LAYOUT_FORMAT || !layout.machines || typeof layout.machines !== 'object' || Array.isArray(layout.machines)) return null;
+  const read = machines => { try { readLayout(kit, {...layout, selected: undefined, machines}); return true; } catch { return false; } };
+  if (!read({})) return null;
+  return usableNumbers(kit, Object.fromEntries(Object.entries(layout.machines).filter(([name, identity]) => read({[name]: identity}))));
+}
+
 // The layout beside `build`, when both are of the firmware whose os.ldr has this SHA-256 and fit together; else null: they
-// can be left from another build. The numbers must be ones this kit can go on from.
+// can be left from another build. Its numbers are checked one by one: `lost` are the machines built in whose numbers
+// can't be kept.
 function layoutOf(kit, image, layout, build) {
-  if (!image || build?.format !== BUILD_FORMAT || build.files?.['os.ldr'] !== image || layout?.format !== LAYOUT_FORMAT ||
-    !Array.isArray(layout.selected) || layout.reserved_bytes !== build.reserved_bytes) return null;
+  if (!image || build?.format !== BUILD_FORMAT || build.files?.['os.ldr'] !== image || !Array.isArray(layout?.selected) ||
+    layout.reserved_bytes !== build.reserved_bytes) return null;
   const built = Object.keys(build.files).map(path => /^content\/(?:presets|display)\/([^/.]+)/.exec(path)?.[1]).filter(Boolean);
   const extensions = Array.isArray(layout.extensions) ? layout.extensions : [];
   if (!built.every(id => layout.selected.includes(id) || extensions.includes(id))) return null;
-  try {
-    const {machines} = readLayout(kit, {...layout, selected: undefined});
-    if (!layout.selected.every(id => Object.hasOwn(machines, id))) return null;
-    assignNumbers(kit, [], machines);
-    return {machines, selected: layout.selected, extensions};
-  } catch { return null; }
+  const machines = keptNumbers(kit, layout);
+  if (!machines) return null;
+  return {machines, selected: layout.selected, extensions, lost: layout.selected.filter(id => !Object.hasOwn(machines, id) && !Object.hasOwn(kit.fixed ?? {}, id))};
 }
 
 // The Open-XY firmwares without the loader, each with its name as the menu shows it, its image's SHA-256 and its layout
-// (null: unknown). `own`: the machines and extensions in it that this site doesn't have.
-export async function readOlder(client, connection, kit, entries) {
-  if (!entries.length) return [];
-  const build = await readJson(client, connection, BUILD), layout = build && await readJson(client, connection, LAYOUT);
+// (null: unknown); `maybe` are firmwares of unknown kind (XY Forever's "Previous OS"), which count when their image is the
+// one build.json names. `own`: the machines and extensions in it that this site doesn't have. `loose`: the numbers of a
+// layout.json that is of no firmware there (null: none), which projects made with an earlier Open-XY may still use.
+export async function readOlder(client, connection, kit, entries, maybe = []) {
+  const build = await readJson(client, connection, BUILD), layout = await readJson(client, connection, LAYOUT);
   const known = new Set([kit.machines, kit.packages?.packages, kit.extensions].flatMap(list => list ?? []).map(({id}) => id));
   const older = [];
-  for (const entry of entries) {
+  for (const entry of [...entries, ...maybe]) {
     const image = (await readJson(client, connection, `${client.LIBRARY_ROOT}/${entry.id}/manifest.json`))?.sha256 ?? null;
+    if (!entries.includes(entry) && !(image && image === build?.files?.['os.ldr'])) continue;
     const its = layoutOf(kit, image, layout, build);
     older.push({...entry, label: olderLabel(client, entry), image, layout: its,
       own: its && [...its.selected, ...its.extensions].filter(id => !known.has(id))});
   }
-  return older;
+  const loose = older.some(entry => entry.layout) ? null : keptNumbers(kit, layout);
+  return {older, loose: loose && Object.keys(loose).length ? loose : null};
 }
 
 // XY Forever deletes a firmware's workspace, the project open in it, with the firmware. Unless nothing would be lost, that
