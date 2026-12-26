@@ -28,10 +28,12 @@
 //   `seqpick <track> <i>` (or FIXTURE_BETWEEN=seqpick:<track>:<i>) is the sequencer's pattern change to player i,
 //   during which the loader's heap double ends the run (exit 3) if a block is taken or given; `heap` prints
 //   "heap:<n>", the loader's blocks held; `leave <i>` (a loader base) gives player i's room back as the worker does
-//   once its file has left (freeRoom).
+//   once its file has left (freeRoom), `place <i>` takes it again (placeRoom); `arm` lets FIXTURE_TAKING or
+//   FIXTURE_GIVING preempt the worker from there on (during).
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <set>
 #include <ProjectCompanion.cpp>
 #include "project_master.hpp"
 #include <PlayerProject.cpp>
@@ -309,8 +311,18 @@ u32 slot_count;
 u32 alignUp(u32 n, u32 a) { return (n + a - 1) & ~(a - 1); }
 u32 heap_most = 0xffffffffu;  // nomemory: no block above a spilled entry's
 u32 player_rooms_apart;
-u32 countedNow(bool) { return 0; }
-u32 guiBudget() { return 1u << 24; }
+// The GUI budget: each placed slot's room and the blocks apart; FIXTURE_TIGHT leaves no room past what a start counts.
+u32 roomCounted(const Slot& s);
+u32 budget = 1u << 24;
+u32 countedNow(bool) {
+    u32 total = player_rooms_apart;
+    for (u32 k = 0; k < slot_count; ++k) total += slots[k].placed ? roomCounted(slots[k]) : 0;
+    return total;
+}
+u32 guiBudget() { return budget; }
+void during(const char* name);  // FIXTURE_TAKING, FIXTURE_GIVING: the sequencer runs while the worker is in the heap
+bool armed;                     // from the `arm` step on
+std::set<void*> held;
 // The loader's heap: its blocks counted; the sequencer's task takes and gives none (Players.hpp), so either there
 // ends the run.
 void* heapKeep(u32 bytes) {
@@ -320,6 +332,8 @@ void* heapKeep(u32 bytes) {
     }
     void* block = bytes > heap_most ? nullptr : std::malloc(bytes);
     heap_blocks += block != nullptr;
+    if (block) held.insert(block);
+    during("FIXTURE_TAKING");
     return block;
 }
 void heapGiveKept(void* block) {
@@ -327,7 +341,12 @@ void heapGiveKept(void* block) {
         std::printf("heap given on the sequencer\n");
         std::exit(3);
     }
+    if (block && !held.erase(block)) {
+        std::printf("block given back twice\n");
+        std::exit(3);
+    }
     heap_blocks -= block != nullptr;
+    during("FIXTURE_GIVING");
     std::free(block);
 }
 }
@@ -381,6 +400,7 @@ void start_loader(const char* reason, u32 first) {
         placeRoom(first + i);
         s.running = true;
     }
+    if (std::getenv("FIXTURE_TIGHT")) budget = countedNow(true);
 }
 }
 #else
@@ -535,6 +555,27 @@ void between() {
     }
 }
 
+#ifdef FIXTURE_LOADER
+namespace {
+// FIXTURE_TAKING or FIXTURE_GIVING=<track>:<i>, or update: the sequencer's task preempts the worker once, inside the
+// loader's first heap call of that kind after the `arm` step, and changes the track's player, or builds each track's.
+void during(const char* name) {
+    static bool done;
+    const char* what = std::getenv(name);
+    if (done || !what || !armed) return;
+    done = true;
+    u32 track, i;
+    if (std::sscanf(what, "%u:%u", &track, &i) == 2) {
+        sequencer_pick(track, i);
+        return;
+    }
+    on_sequencer = true;
+    for (u32 t = 0; t < 8; ++t) stock_update(t);
+    on_sequencer = false;
+}
+}
+#endif
+
 int main(int argc, char** argv) {
     if (argc < 2) return 2;
     project = static_cast<u8*>(std::calloc(0x54076c, 1));
@@ -560,6 +601,9 @@ int main(int argc, char** argv) {
 #ifdef FIXTURE_LOADER
         else if (!std::strcmp(argv[i], "leave") && i + 1 < argc)
             freeRoom(loader_first + static_cast<u32>(std::strtoul(argv[++i], nullptr, 10)));
+        else if (!std::strcmp(argv[i], "arm")) armed = true;
+        else if (!std::strcmp(argv[i], "place") && i + 1 < argc)
+            placeRoom(loader_first + static_cast<u32>(std::strtoul(argv[++i], nullptr, 10)));
 #endif
         else if (!std::strcmp(argv[i], "print")) print();
         else if ((!std::strcmp(argv[i], "open") || !std::strcmp(argv[i], "open-lazy")) && i + 1 < argc) {

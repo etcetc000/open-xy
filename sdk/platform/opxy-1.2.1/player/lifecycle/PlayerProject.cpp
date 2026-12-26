@@ -343,12 +343,17 @@ u8 out[kBytes];
 u8* entry_of(Entry& e, u32 track) { return e.big ? big_entry(e.big, track) : e.spill ? e.spill : e.bytes; }
 // The most a loaded player's entry may hold (contract::kPlayerRoomMost, the most a player may declare).
 const u32 kLoadedMost = 4096;
-// An entry's spilled bytes given back.
+// The worker's: an entry's spilled bytes given back. Taken off the entry first, in one step: a build on the sequencer's
+// task may let the same entry go meanwhile (retire), and the block goes back once.
 void unspill(Entry& e) {
-    if (!e.spill) return;
-    sdk_loader_player_spill(e.id, e.id_length, e.spill, 0);
-    e.spill = nullptr;
-    e.spill_bytes = 0;
+    u8* block;
+    {
+        const InterruptsMasked masked;
+        block = e.spill;
+        e.spill = nullptr;
+        e.spill_bytes = 0;
+    }
+    if (block) sdk_loader_player_spill(e.id, e.id_length, block, 0);
 }
 // Spilled blocks a build let go (sdk_player_project_restore): a build may run on the sequencer's task, which takes and
 // gives no memory, and between a save's size() and write(), which may still write a block size() planned. So it only
@@ -1449,20 +1454,28 @@ void sdk_player_project_forget(const opxy::platform::PlayerRoom* room) {
     for (u32 track = 0; track < kTracks; ++track) {
         pp::Entry& e = pp::entries[track];
         if (e.big != room) continue;
-        e.big = nullptr;
         // An entry the project still needs (waiting for its track's build, or last saved there): its bytes in a
         // spilled block, as when its player has no room, which saves write as they came. Without one, lost (the
-        // screen says so).
-        const bool needed = pp::reading != track && e.count &&
-                            (e.stage == pp::kPending || e.stage == pp::kSaved || e.stage == pp::kStaged);
-        opxy::u8* block = needed ? sdk_loader_player_spill(e.id, e.id_length, nullptr, e.count) : nullptr;
-        if (block) {
-            __builtin_memcpy(block, pp::big_entry(room, track), e.count);
-            e.spill = block;
-            e.spill_bytes = e.count;
-            continue;
+        // screen says so). The entry changes over in one step, its bytes copied: a build on the sequencer's task may
+        // take them, or let the entry go, meanwhile.
+        const auto needed = [&e, track] {
+            return pp::reading != track && e.count &&
+                   (e.stage == pp::kPending || e.stage == pp::kSaved || e.stage == pp::kStaged);
+        };
+        opxy::u8* block = needed() ? sdk_loader_player_spill(e.id, e.id_length, nullptr, e.count) : nullptr;
+        if (block) __builtin_memcpy(block, pp::big_entry(room, track), e.count);
+        {
+            const opxy::platform::InterruptsMasked masked;
+            e.big = nullptr;
+            if (block && needed()) {
+                e.spill = block;
+                e.spill_bytes = e.count;
+                block = nullptr;
+            } else {
+                e.stage = pp::kEmpty;
+            }
         }
-        e.stage = pp::kEmpty;
+        if (block) sdk_loader_player_spill("", 0, block, 0);
         if (pp::reading == track) e.overflow = 1;
     }
     if (pp::kept_big == room) {

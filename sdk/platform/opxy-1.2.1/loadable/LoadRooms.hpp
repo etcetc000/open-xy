@@ -159,9 +159,13 @@ void freeRoom(u32 k)
             return;
         }
     }
-    player_rooms_apart -= w->apart;
+    // Off the count before the project service puts what it still needs of the room in blocks of their own: the
+    // placed slot counts it until giveBack.
+    const u32 counted = w->apart ? 0 : roomCounted(slots[k]);
+    player_rooms_apart -= w->apart + counted;
     w->apart = 0;
     sdk_player_project_forget(&w->room);
+    player_rooms_apart += counted;
     u8* const block = w->block;
     w->block = w->give = w->banks = nullptr;
     w->room.room = nullptr;

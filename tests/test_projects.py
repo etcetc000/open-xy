@@ -1763,11 +1763,9 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
     def tearDownClass(cls):
         cls.folder.cleanup()
 
-    def run_build(self, binary, players, *args, between=None):
-        env = dict(os.environ, FIXTURE_PLAYERS=players)
-        env.pop('FIXTURE_BETWEEN', None)
-        if between:
-            env['FIXTURE_BETWEEN'] = between
+    def run_build(self, binary, players, *args, **moments):
+        env = {k: v for k, v in os.environ.items() if not k.startswith('FIXTURE_')}
+        env.update({'FIXTURE_PLAYERS': players, **{f'FIXTURE_{k.upper()}': v for k, v in moments.items() if v}})
         result = subprocess.run([str(binary), *args], capture_output=True, text=True, timeout=60, cwd=self.work,
                                 env=env)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -1882,6 +1880,29 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
         self.run_build(self.loader, self.LOADER, 'loader:running:0', 'open-lazy', 'song.xy', 'leave', '2', 'save',
                        'song.xy')
         self.assertEqual(self.reopened(), before)
+        # With no budget past what the start counts: the room's own bytes make way for the entry's.
+        with self.subTest('a full budget'):
+            self.run_build(self.built, self.BUILT, 'builtin', 'open', 'song.xy', 'save', 'song.xy')
+            self.run_build(self.loader, self.LOADER, 'loader:running:0', 'open-lazy', 'song.xy', 'leave', '2', 'save',
+                           'song.xy', tight='1')
+            self.assertEqual(self.reopened(), before)
+        # The sequencer builds the tracks' players while the worker takes that block: whole bytes still.
+        with self.subTest('the players built meanwhile'):
+            self.run_build(self.built, self.BUILT, 'builtin', 'open', 'song.xy', 'save', 'song.xy')
+            self.run_build(self.loader, self.LOADER, 'loader:running:0', 'open-lazy', 'song.xy', 'arm', 'leave', '2',
+                           'save', 'song.xy', taking='update')
+            self.assertEqual(self.reopened(), before)
+
+    # A spilled entry whose player has its room again: the save gives the block back, and the sequencer's pattern change
+    # lets the same entry go while it does. The block goes back once (the fixture's heap ends the run otherwise).
+    def test_a_block_given_back_as_the_sequencer_lets_its_entry_go_goes_once(self):
+        self.work = tempfile.mkdtemp(prefix='player-bytes-song-')
+        self.addCleanup(shutil.rmtree, self.work, True)
+        self.run_build(self.built, self.BUILT, 'builtin', 'edit-tracks', 'save', 'song.xy')
+        out = self.run_build(self.loader, self.LOADER, 'loader:running:0', 'open-lazy', 'song.xy', 'leave', '2',
+                             'update', 'place', '2', 'change', '5', '9', 'heap', 'arm', 'save', 'song.xy', 'save', 'song.xy',
+                             'heap', giving='5:0')
+        self.assertEqual(int(out[1].split(':')[1]), int(out[0].split(':')[1]) - 1)
 
     def test_what_the_user_does_while_an_entry_waits_wins(self):
         with self.subTest('another player picked'):
