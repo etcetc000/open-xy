@@ -16,11 +16,13 @@ void sdk_mixer_begin() __asm__("sdk_mixer_begin");
 void sdk_mixer_voice(const unsigned char* voice, u32 track) __asm__("sdk_mixer_voice");
 void sdk_mixer_gain(u32 track, i32 gain, i32 step) __asm__("sdk_mixer_gain");
 void sdk_mixer_own(u32 track, i32 level, const unsigned char* frame) __asm__("sdk_mixer_own");
+u32 sdk_mixer_kept(u32 track, i32 level) __asm__("sdk_mixer_kept");
 /// @brief The per-key sends.
 void sdk_drum_send_begin() __asm__("sdk_drum_send_begin");
 void sdk_drum_send_voice(const unsigned char* voice, u32 track) __asm__("sdk_drum_send_voice");
 void sdk_drum_send_gain(u32 track, i32 gain, i32 step) __asm__("sdk_drum_send_gain");
 void sdk_drum_send_own_mix(u32 track, i32 level, const unsigned char* frame) __asm__("sdk_drum_send_own_mix");
+u32 sdk_drum_send_kept(u32 track) __asm__("sdk_drum_send_kept");
 /// @brief Sample Studio's player: silences the voices of the track the studio has open.
 void sdk_studio_mixer_begin() __asm__("sdk_studio_mixer_begin");
 void sdk_studio_voice(i32* out, u32 track) __asm__("sdk_studio_voice");
@@ -60,4 +62,17 @@ void sdk_mixer_gain(u32 track, i32 gain, i32 step) {
 void sdk_mixer_own(u32 track, i32 level, const unsigned char* frame) {
     sdk_studio_level(track, level);
     sdk_drum_send_own_mix(track, level, frame);
+}
+/// @brief sdk_track_mix (track_hooks.s, block_trims) is about to mix track in place of stock's loops, which
+///     would pass by 8d511088, 8d5110ca and 8d511116 (sdk_mixer_own).
+/// @param track Zero-based stock track index.
+/// @param level Amplitude in the current processing format.
+/// @return Nonzero when a key of the track sends its own amount in this block: stock's send and dry loops must run,
+///     and sdk_mixer_own with them. Otherwise both users have what sdk_mixer_own would have given them.
+u32 sdk_mixer_kept(u32 track, i32 level) {
+    if (sdk_drum_send_kept(track)) {
+        return 1;
+    }
+    sdk_studio_level(track, level);
+    return 0;
 }

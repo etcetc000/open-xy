@@ -272,7 +272,8 @@ class DrumSend(unittest.TestCase):
         self.assertNotIn('drum_sends', native.service_fallbacks({'drum_sends'}))
         mixer = (PLATFORM / 'audio/Mixer.cpp').read_text(encoding='utf-8')
         for name in native.MIXER_SENDS + native.MIXER_STUDIO:
-            self.assertEqual(len(re.findall(r'\n    ' + name + r'\(', mixer)), 1, name)   # each called once, at its site
+            # Each called once, at its site; the studio's level also where the trimmed mixes pass its site by (sdk_mixer_kept).
+            self.assertEqual(len(re.findall(r'(?:\n    |if \()' + name + r'\(', mixer)), 2 if name == 'sdk_studio_level' else 1, name)
         self.assertNotIn('weak', (PLATFORM / 'drum/DrumSend.cpp').read_text(encoding='utf-8'))
 
     def test_the_profile_reviews_six_call_sites_outside_hardware_loops(self):

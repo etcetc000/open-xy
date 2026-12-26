@@ -2,6 +2,11 @@
 
 ## 2.0 beta
 
+- Mix each key's own FX I and FX II sends again in builds with the CPU speed-ups. Since 0.0.8, `block_trims` took the
+  place of the loops they are added in, so on Drumline's page 2 and in drum kits with per-key sends a key with its own
+  amount never reached the effects. Tracks without such a key keep the speed-up. Sample Studio also gets each track's
+  level again.
+
 - Say `not installed` on the page of a machine whose file was removed, where a project still uses it. It said `turned off`.
 
 - Keep projects made with an earlier Open-XY working when their machines now load from files. The first start gave
