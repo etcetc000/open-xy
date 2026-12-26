@@ -199,6 +199,15 @@ editing, -12..12 semitones. The machine defines the remaining slots in
 
 ### Sample analysis
 
+Implement one sizing callback. Use the single-argument form below for a fixed
+requirement. To choose between a full result and a smaller one, use
+`opxy::u32 analysis_words(const opxy::SampleView&, opxy::u32 available_words)` instead. The second argument
+is the smaller remaining machine and shared allowance in 32-bit words. It
+excludes memory already in use. Return the number of words required. If even
+the smallest result will not fit, return its size so the worker can retry
+after a release. Zero declines the sample. The SDK checks the result before
+allocation. A smaller completed result stays in use until the sample is released.
+
 ```cpp
 struct Preparation { ... };
 opxy::u32 analysis_words(const opxy::SampleView&);

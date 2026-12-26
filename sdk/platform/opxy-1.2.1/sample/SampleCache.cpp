@@ -272,15 +272,18 @@ void prepare_for(const void* object, const SampleMachine& m) {
     }
     const opxy::SampleView sample = sample_view(object);
     status(1, 0, true);
-    // The machine sizes its storage; bound it before converting to bytes.
-    const u32 words = sample.data ? m.analysis_words(&sample) : 0;
+    // Only this worker allocates. Offer the smaller remaining allowance in whole words.
+    const u32 budget = m.analysis_budget, used = used_bytes(m.engine()), held = held_bytes();
+    const u32 local = used < budget ? budget - used : 0;
+    const u32 shared = held < kAllowanceBytes ? kAllowanceBytes - held : 0;
+    const u32 available = (local < shared ? local : shared) / sizeof(u32);
+    const u32 words = sample.data ? m.analysis_words(&sample, available) : 0;
     if (!words) {
         failed(free_entry, object, m.engine(), 3);
         return;
     }
-    const u32 budget = m.analysis_budget, used = used_bytes(m.engine()), held = held_bytes();
-    if (used > budget || words > budget / sizeof(u32) || words * sizeof(u32) > budget - used ||
-        held > kAllowanceBytes || words * sizeof(u32) > kAllowanceBytes - held) {
+    // Check before multiplying to reject oversized requests without overflow.
+    if (words > available) {
         failed(free_entry, object, m.engine(), 4);
         return;
     }

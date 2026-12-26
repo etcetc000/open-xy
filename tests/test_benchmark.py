@@ -437,14 +437,32 @@ class Benchmark(unittest.TestCase):
         from test_sample_services import HOST_CXX, ROOT
         if not HOST_CXX:
             self.skipTest('No working host C++ compiler')
-        for name, source in [('probefx', 'fx.cpp'), ('probesample', 'sample.cpp')]:
-            with self.subTest(name=name), tempfile.TemporaryDirectory() as folder:
+        cases = [('probefx', 'fx.cpp', False), ('probesample', 'sample.cpp', False),
+                 ('probesample', 'sample.cpp', True)]
+        for name, source, adaptive in cases:
+            with self.subTest(name=name, adaptive=adaptive), tempfile.TemporaryDirectory() as folder:
                 folder = Path(folder)
                 machine = fixture(name)
+                if adaptive:
+                    resources = dict(voiceCapacity=256, sampleAnalysis=32768)
+                    machine = replace(machine, definition=dict(machine.definition, resources=resources))
+                resources = machine.definition['resources']
                 generated = folder / 'generated_bench.cpp'
                 generated.write_text('#include "' + (machine.root / source).as_posix() + '"\n')
-                if machine.definition['resources'].get('padSettings'):
-                    with generated.open('a') as output:
+                with generated.open('a') as output:
+                    if resources.get('sampleAnalysis'):
+                        if adaptive:
+                            output.write('''static opxy::u32 adaptive_words(const opxy::SampleView& view, opxy::u32 available) {
+    return available == 8192u ? probesample::analysis_words(view) : 0;
+}
+''')
+                        sizing = 'adaptive_words' if adaptive else machine.id + '::analysis_words'
+                        output.write(f'''#include <SampleMachines.hpp>
+opxy::u32 {machine.prefix}_analysis_words(const opxy::SampleView* view, opxy::u32 available) {{
+    return opxy::platform::size_analysis({sizing}, *view, available);
+}}
+''')
+                    if resources.get('padSettings'):
                         output.write(f'''opxy::PadSettings {machine.prefix}_sample_defaults() {{ return {machine.id}::sample_defaults(); }}
 opxy::PadSettings {machine.prefix}_sample_assign(const opxy::SampleAssignment* input) {{ return {machine.id}::sample_assign(*input); }}
 ''')
