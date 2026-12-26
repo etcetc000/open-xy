@@ -127,28 +127,28 @@ using Init = void (*)(void*, u32);
 using Factory = void* (*)(void*);
 const u32 kFrames = opxy::hardware::kBlockFrames;        ///< Frames per audio block.
 const u32 kAudioTrack = opxy::platform::kThirdSendTrack; ///< Aux 5 track index (12).
-const u32 kChoiceWord = 7;        ///< Track word storing the tagged effect choice.
-const u32 kShiftWord = 36;        ///< Track word storing the packed shift-row enums.
-const u32 kMainOut = 4;           ///< Stock Input bucket index for main out / send.
-const u32 kSendFrom = 1932735283; ///< 0.9 in Q31: threshold above which main out becomes send.
-const u32 kProject = 0x86bd027c;  ///< GUI project address.
-const u32 kTag = 0x53000000;      ///< Tag prefix identifying a third-send choice word.
-const u32 kTagMask = 0xffffff00;  ///< Mask for the choice word tag.
-const u32 kNumberMask = 0xff;     ///< Mask for the effect number in the choice word.
-const u32 kBypass = 0x100;        ///< Choice-word bit: third send is bypassed.
-const u32 kFull = 0x200;          ///< Choice-word bit: control words and shift row are populated.
-const u32 kControls = 3;          ///< Number of effect controls on the stock FX page.
-const u32 kLevelWord = 41;        ///< Track word for Aux 5's Level (4th knob on stock FX page).
-const u32 kAuxPage = 0x0801eae4;  ///< Stock aux page word (0 on M1).
+const u32 kChoiceWord = 7;         ///< Track word storing the tagged effect choice.
+const u32 kShiftWord = 36;         ///< Track word storing the packed shift-row enums.
+const u32 kMainOut = 4;            ///< Stock Input bucket index for main out / send.
+const u32 kSendFrom = 1932735283;  ///< 0.9 in Q31: threshold above which main out becomes send.
+OPXY_STOCK_AT(kProject, 86bd027c); ///< GUI project address.
+const u32 kTag = 0x53000000;       ///< Tag prefix identifying a third-send choice word.
+const u32 kTagMask = 0xffffff00;   ///< Mask for the choice word tag.
+const u32 kNumberMask = 0xff;      ///< Mask for the effect number in the choice word.
+const u32 kBypass = 0x100;         ///< Choice-word bit: third send is bypassed.
+const u32 kFull = 0x200;           ///< Choice-word bit: control words and shift row are populated.
+const u32 kControls = 3;           ///< Number of effect controls on the stock FX page.
+const u32 kLevelWord = 41;         ///< Track word for Aux 5's Level (4th knob on stock FX page).
+const u32 kAuxPage = 0x0801eae4;   ///< Stock aux page word (0 on M1).
 const u32 kKeyM1 = static_cast<u32>(opxy::hardware::Key::M1); ///< Physical key code for M1.
 const u32 kFxPage = 21;                                       ///< Stock FX page slot ID.
 const u32 kBadge = 0x40;                      ///< Offset of the fx2 badge group on the FX page.
 const u32 kVisible = 0x5c;                    ///< Offset of a display node's shown byte.
 using opxy::platform::shift_row::kAudioWords; ///< Audio-side track parameter words.
-const u32 kInput = 0x11b00d48;     ///< Aux 5's input buffer: 64 interleaved stereo frames.
-const u32 kInputFlag = 0x84039579; ///< Encoder 1's input on/off flag in global RAM.
+const u32 kInput = 0x11b00d48;       ///< Aux 5's input buffer: 64 interleaved stereo frames.
+OPXY_STOCK_AT(kInputFlag, 84039579); ///< Encoder 1's input on/off flag in global RAM.
 /// Stock scratch table for send effects (`0x8d50e048`); slot 15 is first.
-const u32 kScratch = 0x84a50b90;
+OPXY_STOCK_AT(kScratch, 84a50b90);
 /// Borrowed stock send slot (FX II) for scratch allocation.
 const u32 kBorrowedSlot = static_cast<u32>(opxy::hardware::AuxId::FxII);
 const char* const kListTitle = "fx III"; ///< Title shown on the effect selector list.
@@ -262,7 +262,7 @@ const ThirdSendEffect& effectOf(u32 choice, bool gui = true)
 /// @return Stored 32-bit parameter word.
 u32 stored(u32 index)
 {
-    return stock<u32(u32, u32, u32)>(0x8d5ac910)(kProject, kAudioTrack, index);
+    return stock<u32(u32, u32, u32)>(OPXY_STOCK(8d5ac910))(kProject, kAudioTrack, index);
 }
 /// @brief Store a parameter word for Aux 5 in the GUI project.
 /// @param index Parameter word index.
@@ -477,7 +477,7 @@ u32 sdkThirdSendTurn(u32, u32 encoder, u32 event)
         sdkEffectTurn(kProject, kAudioTrack, position, event);
         return 1;
     }
-    stock<u32(u32, u32, u32, u32)>(0x8d5ad5bc)(
+    stock<u32(u32, u32, u32, u32)>(OPXY_STOCK(8d5ad5bc))(
         kProject, kAudioTrack,
         position < kControls ? opxy::platform::kThirdSendWords[position] : kLevelWord, event);
     return 1;
@@ -649,7 +649,7 @@ u32 sdkThirdSendVector(u32 track)
 i32 sdkThirdSendEffect(u32 track)
 {
     if (!onPage(track)) {
-        return stock<i32(u32)>(0x8d53b4f4)(track);
+        return stock<i32(u32)>(OPXY_STOCK(8d53b4f4))(track);
     }
     return static_cast<i32>(effectOf(stored(kChoiceWord)).number());
 }
@@ -667,7 +667,7 @@ namespace {
 /// @param x Q10 X position.
 void placeText(u32 page, u32 nodeIndex, const char* text, i32 x)
 {
-    const u32 node = stock<u32(u32, u32, u32)>(0x8d520228)(page, nodeIndex, 0);
+    const u32 node = stock<u32(u32, u32, u32)>(OPXY_STOCK(8d520228))(page, nodeIndex, 0);
     if (!node) {
         return;
     }
@@ -710,7 +710,7 @@ const char* sdkThirdSendName(u32 track, u32 page)
             badge(page, "II", kStockLabelX, kStockFxX);
         }
         labelled = false;
-        return stock<const char*(u32)>(0x8d53b53a)(track);
+        return stock<const char*(u32)>(OPXY_STOCK(8d53b53a))(track);
     }
     if (const u32 group = word(page + kBadge)) {
         *at<volatile unsigned char>(group + kVisible) = 1;
@@ -737,10 +737,10 @@ void sdkThirdSendStage(u32 a, u32 b, const i32* aux)
     // instead, so it watches that byte too: an active block finishes (8d50f23c fades it to
     // zero), then drops `built` so the next block rebuilds and re-initializes the effect.
     const bool reset = *at<const volatile unsigned char>(a) != 0;
-    const u32 input = stock<u32(u32, u32)>(0x8d4ff264)(a, b);
+    const u32 input = stock<u32(u32, u32)>(OPXY_STOCK(8d4ff264))(a, b);
     // Input steps through ten buckets, two per stock input, storing each centre.
     // Of main out (index 4, 0.8..1), 0.85 stays that and 0.95 is send.
-    const u32* words = stock<const u32*(u32, u32)>(0x8d518d94)(kAudioWords, kAudioTrack);
+    const u32* words = stock<const u32*(u32, u32)>(OPXY_STOCK(8d518d94))(kAudioWords, kAudioTrack);
     const bool send = input == kMainOut && words[0] >= kSendFrom;
     // Encoder 1's input flag, not saved with a project, which the GUI publishes here when
     // it changes. On send it follows the saved bypass every block; on leaving it goes back

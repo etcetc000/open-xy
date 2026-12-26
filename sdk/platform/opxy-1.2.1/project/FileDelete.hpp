@@ -9,7 +9,7 @@
 
 namespace opxy { namespace platform {
 /// Stock address for stock unlink in this firmware profile.
-const u32 kStockUnlink = 0x8c0bd666;
+OPXY_STOCK_AT(kStockUnlink, 8c0bd666);
 /// @brief True when stock reports the file deleted.
 /// @param path Storage path valid for this operation.
 /// @return True when `stock<i32(const char*)>(kStockUnlink)(path) == 0`.

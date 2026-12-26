@@ -11,6 +11,7 @@
 #include <opxy/types.hpp>
 #include <opxy/q31.hpp>
 #include "DrumKitControls.hpp"
+#include "../runtime/StockSymbol.hpp"
 
 // Set by the drum renderer's hook just before a voice renders (DrumAmpEnvelope.cpp):
 // that voice has had its note-off. Read only by an ampEnvelope or trackEnvelope kit's adapter.
@@ -60,12 +61,18 @@ namespace {
 // Stock's drum sampler step tables, read in place (11a07dea..e56, 11a07e1c..e60).
 // The first is also stock's synth ADSR attack table (8d50e358), by attack >> 24.
 /// Stock's drum sampler step tables, read in place (11a07dea..e56, 11a07e1c..e60).
-const i32* const kKitAttackSteps = reinterpret_cast<const i32*>(0x8404650c);
+OPXY_STOCK_AT(kStockAttackSteps, 8404650c);
+/// Attack increments indexed by the high byte of the attack parameter.
+const i32* const kKitAttackSteps = reinterpret_cast<const i32*>(kStockAttackSteps.pointer());
 /// Profile constant for kit fade steps in per-hit drum synthesis.
-const i32* const kKitFadeSteps = reinterpret_cast<const i32*>(0x840512e4);
+OPXY_STOCK_AT(kStockFadeSteps, 840512e4);
+/// Fade increments for a drum hit.
+const i32* const kKitFadeSteps = reinterpret_cast<const i32*>(kStockFadeSteps.pointer());
 /// Stock's synth ADSR decay table (8d50e358, 0x8404670c): each entry a per-frame factor, decay by decay >>
 ///     24, release mirrored by 127 - (release >> 24).
-const i32* const kKitDecaySteps = reinterpret_cast<const i32*>(0x8404670c);
+OPXY_STOCK_AT(kStockDecaySteps, 8404670c);
+/// Per-frame multipliers for decay and release.
+const i32* const kKitDecaySteps = reinterpret_cast<const i32*>(kStockDecaySteps.pointer());
 // A trackEnvelope note's stages, as stock's stepper numbers its own: attack, decay,
 // sustain, release, and done (silent, the voice freed).
 const u8 kAdsrAttack = 1, /**< Profile constant for ADSR attack in per-hit drum synthesis. */

@@ -8,6 +8,8 @@ void require(bool ok) { if (!ok) std::abort(); }
 }
 
 extern "C" {
+opxy::u8 sdk_drum_possible[256] = {};
+opxy::u32 sdk_drum_mark_count = 0;
 extern const char probe_engine_id[] __asm__("probe_engine_id");
 int probe_record_ready() __asm__("probe_record_ready");
 int probe_ready() __asm__("probe_ready");

@@ -21,7 +21,7 @@ namespace opxy { namespace platform {
 /// @return Key selected for this operation.
 inline u32 drum_canonical_key(u32 track, u32 key, const void* region) {
     const u32 stored_key = static_cast<const unsigned char*>(region)[26];
-    return stored_key >= 53 && stored_key < 77 ? stored_key : stock<u32(u32, u32)>(0x8d589210)(track, key);
+    return stored_key >= 53 && stored_key < 77 ? stored_key : stock<u32(u32, u32)>(OPXY_STOCK(8d589210))(track, key);
 }
 /// @brief Check the drum region values condition for selection and editing of individual kit pads.
 /// @param machine Read-only drum machine borrowed for this call.

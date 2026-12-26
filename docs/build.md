@@ -131,6 +131,14 @@ same selection, heap voices included (they go to module memory with this option,
 [heap voices](rules.md#memory-and-limits)), and `sdk.py profile benchmark` takes its
 profiling packages.
 
+`--memory full` is a second experimental option, for OS 1.2.1 only, and replaces
+`expanded` rather than adding to it. It moves the stock OS to low memory, so the module and
+one heap for samples, the OS and the C library share about 220 MiB on each processor. The
+module takes what it needs and the heap gets the rest
+([full memory](abi-1.2.1.md#full-memory)). It is off by default too, except in a base with the
+[startup loader](loadable.md), which takes `full` or `standard`; `layout.json` keeps it the same way, and `verification.json` lists the heap's address and size (`pool_base`,
+`pool_bytes`).
+
 `python sdk.py compile --machine <folder> --out <out>` then builds the module
 alone, without stock files, and prints each machine's memory use: a quick check
 before the full build. Like build outputs, keep `<out>` outside the checkout.
@@ -169,6 +177,7 @@ prints its results as JSON, then the files to install from `<out>/candidate/`.
 | `content/display/<machine>.svg`, one per synth | `/content/display/<machine>.svg` |
 | `content/presets/<machine>/`, one per instrument (not effect): an init preset and the machine's [own](rules.md#presets) | `/content/presets/<machine>/` |
 | `content/samples/<machine>/`, for a sample engine shipping [its own samples](rules.md#own-samples) | `/content/samples/<machine>/` |
+| `open-xy/`, in a build with [machine files](loadable.md) | `/open-xy/` |
 
 1. Open file transfer as in step 2 and copy the files to the paths above,
    replacing existing files. Keep the device's other content, and never replace

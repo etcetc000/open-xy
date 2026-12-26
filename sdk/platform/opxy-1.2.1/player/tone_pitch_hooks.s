@@ -29,7 +29,7 @@ sdk_tone_start_hook:
     B [P0] = R3;
     JUMP.L sdk_tone_start;
 .Ltone_stock:
-    P0.H = 0x8d59;
-    P0.L = 0x5738;
+    P0.H = stock_8d595738;
+    P0.L = stock_8d595738;
     JUMP (P0);
 .size sdk_tone_start_hook, .-sdk_tone_start_hook

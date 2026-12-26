@@ -17,29 +17,29 @@ namespace opxy { namespace platform {
 namespace usbhost {
 // The stack's functions, by their OS 1.2.1 addresses.
 /// (driver record) -> 0, or -1 when it cannot be added.
-const u32 kRegister = 0x8c0734a4;
+OPXY_STOCK_AT(kRegister, 8c0734a4);
 /// The last class-driver initialiser, which the hook follows.
-const u32 kHostClassInit = 0x8c071a50;
+OPXY_STOCK_AT(kHostClassInit, 8c071a50);
 /// Starts the host; returns a status the caller tests.
-const u32 kHostStart = 0x8c070350;
+OPXY_STOCK_AT(kHostStart, 8c070350);
 /// (device, pipe, bRequest, bmRequestType, wValue, wIndex, data, wLength, ms) -> bytes, or < 0.
-const u32 kControl = 0x8c07389c;
+OPXY_STOCK_AT(kControl, 8c07389c);
 /// (device, interface, alternate) -> 0, or < 0.
-const u32 kSetInterface = 0x8c0729b8;
+OPXY_STOCK_AT(kSetInterface, 8c0729b8);
 /// (isochronous packets) -> a zeroed request object with a semaphore, or 0.
-const u32 kRequestNew = 0x8c0736e4;
+OPXY_STOCK_AT(kRequestNew, 8c0736e4);
 /// (request) -> 0, or < 0.
-const u32 kRequestSubmit = 0x8c0737e4;
+OPXY_STOCK_AT(kRequestSubmit, 8c0737e4);
 /// (request).
-const u32 kRequestCancel = 0x8c073840;
+OPXY_STOCK_AT(kRequestCancel, 8c073840);
 /// (request): frees the object and its semaphore.
-const u32 kRequestFree = 0x8c07375c;
+OPXY_STOCK_AT(kRequestFree, 8c07375c);
 /// The completion of a waited request: gives its semaphore.
-const u32 kRequestDone = 0x8c07347c;
+OPXY_STOCK_AT(kRequestDone, 8c07347c);
 /// (semaphore, ms) -> 0 on timeout.
-const u32 kSemaphoreTake = 0x8c03e6f4;
+OPXY_STOCK_AT(kSemaphoreTake, 8c03e6f4);
 /// (level, file, line, format, ...): the device's log.
-const u32 kLog = 0x8c042efc;
+OPXY_STOCK_AT(kLog, 8c042efc);
 
 // A request object's fields, as the stack's own control function and audio driver fill them.
 const u32 kPipe = 0x08, /**< Profile layout value for pipe in USB class driver enumeration. */

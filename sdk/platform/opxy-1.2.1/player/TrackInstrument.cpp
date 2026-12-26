@@ -32,7 +32,7 @@ namespace {
 // too; without that service there are none.
 /// Stock's drum predicate (1 for its drum sampler, engine 3, or its drum synth, engine 4) on the track's
 ///     engine (stock's getter).
-const u32 kDrumPredicate = 0x8d5b79f0;
+OPXY_STOCK_AT(kDrumPredicate, 8d5b79f0);
 /// Fixed storage for instrument published in player awareness of the selected instrument.
 volatile u8 instrument_published[kTracks];
 

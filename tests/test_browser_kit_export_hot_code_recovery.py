@@ -58,6 +58,28 @@ class BrowserKitExport(KitExport, unittest.TestCase):
                 self.assertTrue(recovered['stock'])
                 self.assertEqual(recovered['settings'].get('hot_code'), 0)
 
+    def test_full_memory_with_hot_code_builds_as_sdk_py_build_and_recovers(self):
+        # Full memory moves the stock code the hot-code plan names, so the builder moves the plan too, both to run the
+        # step and to undo it. The site's OS is sdk.py build's, and recovery gives back stock 1.2.1 itself.
+        machines = (FIXTURES / 'probesynth', FIXTURES / 'probefx')
+        from tooling import extensions
+        present = [c for c in ('fast_memory', 'l2_loader') if c in extensions.capabilities()]
+        for also in ([], present):
+            with self.subTest(also=also):
+                collection = self.hot_collection(*machines, also=also)
+                kit_dir = self.export(collection=collection)
+                built = self.build(collection=collection, profiling='off', memory='full')
+                module, firmware = self.link(kit_dir, built, ['hot_test'], {}, 'off', 'full')
+                self.assertEqual(module, (built / 'analysis/module.bin').read_bytes())
+                self.assertEqual(firmware, (built / 'candidate/os.ldr').read_bytes())
+                for value in (1, 0):  # 0: an OS made when hot_code had a setting
+                    settings = {} if value else {'hot_code': 0}
+                    recovered = self.recover(kit_dir, built, ['hot_test'], settings, memory='full')
+                    self.assertTrue(recovered['stock'], recovered)
+                    self.assertEqual((sorted(recovered['selected']), recovered['extensions'], recovered['memory'],
+                                      recovered['settings'].get('hot_code')),
+                                     (['probefx', 'probesynth'], ['hot_test'], 'full', value))
+
     def test_a_fast_memory_move_inside_a_hot_code_region_builds_as_sdk_py_build(self):
         # The plan's second region (test_hot_code.MOVE_REGION) holds six of fast_memory's move sites. With both, the
         # builder's step takes them as the build's fixed bytes and copies the moved instructions, as sdk.py build's

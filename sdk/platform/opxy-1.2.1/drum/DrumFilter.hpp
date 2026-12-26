@@ -26,6 +26,7 @@
 #include <opxy/types.hpp>
 #include <opxy/q31.hpp>
 #include <opxy/audio.hpp>
+#include "../runtime/StockSymbol.hpp"
 
 namespace opxy { namespace platform {
 /// Profile constant for drum filter tracks in the drum voice filter.
@@ -43,7 +44,7 @@ typedef void (*DrumFilterProcess)(void*, i32*, const i32*, i32, i32);
 /// Local name for `void(*)` in the drum voice filter.
 typedef void (*DrumFilterReset)(void*, u32);
 /// Local name for `u32(*)` in the drum voice filter.
-typedef u32 (*DrumFilterFactory)(u32 type, void** object, u32 index, u32 track);
+typedef StockPointer<u32(u32 type, void** object, u32 index, u32 track)>::type DrumFilterFactory;
 const u32 kDrumFilterMono = 2, /**< Profile constant for drum filter mono in the drum voice filter. */
     kDrumFilterResetMethod = 5; /**< Profile constant for drum filter reset method in the drum voice filter. */   // method-table entries +0x8, +0x14
 

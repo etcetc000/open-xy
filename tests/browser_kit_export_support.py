@@ -25,12 +25,13 @@ def stock_os():
 
 # Links the kit's whole collection as the builder does, numbered with a native package's layout, with the
 # extensions and settings given, and writes the module and the firmware (profiling on or off), with standard
-# memory or the builder's experimental larger memory (memoryKit).
+# memory, the builder's experimental larger memory (memoryKit) or full memory (fullMemoryKit).
 LINK = '''
 import {readFileSync, writeFileSync} from 'node:fs';
-import {openKit, linkKit, patchFirmware, readLayout, memoryKit} from './builder/core.mjs';
+import {openKit, linkKit, patchFirmware, readLayout, memoryKit, fullMemoryKit} from './builder/core.mjs';
 const [kitFile, stockFile, layoutFile, extensions, settings, profiling, memory, out] = process.argv.slice(1);
-const kit = memoryKit(await openKit(JSON.parse(readFileSync(kitFile, 'utf8'))), memory === 'expanded');
+const opened = await openKit(JSON.parse(readFileSync(kitFile, 'utf8')));
+const kit = memory === 'full' ? fullMemoryKit(opened) : memoryKit(opened, memory === 'expanded');
 const numbers = readLayout(kit, JSON.parse(readFileSync(layoutFile, 'utf8'))).machines;
 const linked = linkKit(kit, kit.machines.map(m => m.id), numbers, JSON.parse(extensions), JSON.parse(settings));
 writeFileSync(out + '.bin', linked.module);
@@ -38,21 +39,22 @@ writeFileSync(out + '.ldr', await patchFirmware(kit, linked, new Uint8Array(read
   {settings: JSON.parse(settings), profiling: profiling === 'on'}));
 '''
 
-# Links the kit's whole collection at the settings given, patches the stock OS and recovers it: prints whether the
-# recovered stock is the stock OS, and the selection, extensions and settings recovery reports.
+# Links the kit's whole collection at the settings given, with standard or full memory, patches the stock OS and
+# recovers it: prints whether the recovered stock is the stock OS, and the selection, extensions, memory and settings
+# recovery reports.
 RECOVER = '''
 import {readFileSync} from 'node:fs';
-import {openKit, linkKit, patchFirmware, recoverFirmware, readLayout} from './builder/core.mjs';
-const [kitFile, stockFile, layoutFile, extensions, settings, profiling] = process.argv.slice(1);
-const kit = await openKit(JSON.parse(readFileSync(kitFile, 'utf8')));
+import {openKit, linkKit, patchFirmware, recoverFirmware, readLayout, fullMemoryKit} from './builder/core.mjs';
+const [kitFile, stockFile, layoutFile, extensions, settings, profiling, memory] = process.argv.slice(1);
+const kit = await openKit(JSON.parse(readFileSync(kitFile, 'utf8'))), used = memory === 'full' ? fullMemoryKit(kit) : kit;
 const stock = new Uint8Array(readFileSync(stockFile)), chosen = JSON.parse(settings);
 const numbers = readLayout(kit, JSON.parse(readFileSync(layoutFile, 'utf8'))).machines;
-const linked = linkKit(kit, kit.machines.map(m => m.id), numbers, JSON.parse(extensions), chosen);
-const firmware = await patchFirmware(kit, linked, stock, {settings: chosen, profiling: profiling === 'on'});
+const linked = linkKit(used, kit.machines.map(m => m.id), numbers, JSON.parse(extensions), chosen);
+const firmware = await patchFirmware(used, linked, stock, {settings: chosen, profiling: profiling === 'on'});
 const recovered = await recoverFirmware(kit, firmware, numbers);
 console.log(JSON.stringify({stock: recovered.stock.length === stock.length && recovered.stock.every((v, i) => v === stock[i]),
   changed: firmware.length !== stock.length, selected: recovered.selected, extensions: recovered.extensions,
-  settings: recovered.settings ?? {}}));
+  memory: recovered.memory, settings: recovered.settings ?? {}}));
 '''
 
 # Links the whole collection with every extension with On-chip L2 off (as an OS made when it had a setting may hold
@@ -154,9 +156,10 @@ class KitExport:
             'hot_code': 'plan.json'}), encoding='utf-8')
         return root / 'collection.json'
 
-    def recover(self, kit, package, extensions, settings, profiling='off'):
+    def recover(self, kit, package, extensions, settings, profiling='off', memory='standard'):
         result = subprocess.run(['node', '--input-type=module', '-e', RECOVER, str(kit / 'kit.json'), str(stock_os()),
-                                 str(package / 'layout.json'), json.dumps(extensions), json.dumps(settings), profiling],
+                                 str(package / 'layout.json'), json.dumps(extensions), json.dumps(settings), profiling,
+                                 memory],
                                 cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr[-3000:])
         return json.loads(result.stdout)

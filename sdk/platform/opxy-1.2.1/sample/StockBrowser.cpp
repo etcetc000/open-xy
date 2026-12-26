@@ -146,8 +146,8 @@ bool open_rows(Session& session, Row* rows, u32 count, const char* title, u32 in
     const u32 title_size = length(title);
     if (!title_size) return false;
     // The getters are the same ones the stock send-effect selector uses.
-    void* browser = stock<void*()>(0x8c09dc28)();
-    void* screen = stock<void*()>(0x8d550e70)();
+    void* browser = stock<void*()>(OPXY_STOCK(8c09dc28))();
+    void* screen = stock<void*()>(OPXY_STOCK(8d550e70))();
     if (!browser || !screen) return false;
     session.catalog = Catalog{{0, rows, rows + count, rows + count}, 0};
     session.delegate = Delegate{&methods, &session};
@@ -158,11 +158,11 @@ bool open_rows(Session& session, Row* rows, u32 count, const char* title, u32 in
     session.columns = columns;
     owner = &session;
     // Stock's send-effect selector passes its track here (8c08f638).
-    stock<void(void*, i32, const char*)>(0x8d551c48)(screen, track < 16 ? track : -1, session.title);
-    stock<void(void*, Catalog*, i32, Delegate*, u32)>(0x8c0a0b90)(
+    stock<void(void*, i32, const char*)>(OPXY_STOCK(8d551c48))(screen, track < 16 ? track : -1, session.title);
+    stock<void(void*, Catalog*, i32, Delegate*, u32)>(OPXY_STOCK(8c0a0b90))(
         browser, &session.catalog, static_cast<i32>(initial), &session.delegate, 0);
     // The preset browser (8c0b174c) shows its bank column so; flat lists hide it.
-    stock<void(void*, u32)>(0x8d5501ec)(screen, columns ? 1 : 0);
+    stock<void(void*, u32)>(OPXY_STOCK(8d5501ec))(screen, columns ? 1 : 0);
     return true;
 }
 }}}}

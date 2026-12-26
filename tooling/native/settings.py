@@ -2,7 +2,7 @@
 import sys
 from pathlib import Path
 from .. import (
-    audio_telemetry, data_moves, extensions, hot_code, knowledge, l2_loader, load_governor, release_floor,
+    audio_telemetry, data_moves, extensions, full_memory, hot_code, knowledge, l2_loader, load_governor, release_floor,
     rom_float, runtime, stock_limits, stock_tables
 )
 from ..firmware import active_services, patch_active
@@ -41,12 +41,13 @@ CXX_FLAGS = [runtime.TABLES, '-mcpu=bf707', '-O2', DEVICE_STD, '-ffreestanding',
 
 class Collection(list):
     """A build's machines, in firmware order, the extensions it links, in callback order
-    (`extensions`), and the files it names for build capabilities (`inputs`,
-    machines.COLLECTION_INPUTS). A subset of its machines keeps both."""
+    (`extensions`), those it keeps in files of their own (`loaded_extensions`), and the files
+    it names for build capabilities (`inputs`, machines.COLLECTION_INPUTS). A subset of its machines keeps them all."""
 
-    def __init__(self, machines=(), extensions_=(), inputs=None):
+    def __init__(self, machines=(), extensions_=(), inputs=None, loaded_extensions=()):
         super().__init__(machines)
         self.extensions = tuple(extensions_)
+        self.loaded_extensions = tuple(loaded_extensions)
         self.inputs = dict(inputs or {})
 
 
@@ -58,6 +59,13 @@ def collection_inputs(machines):
 def extensions_of(machines):
     """The extensions a machine list carries: none for a plain list."""
     return getattr(machines, 'extensions', ())
+
+
+def loaded_modules(machines):
+    """The machines and extensions a build keeps in files of their own (eligible.loaded), in slot order."""
+    from ..loadable import eligible
+    return sorted((m for m in (*machines, *getattr(machines, 'loaded_extensions', ())) if eligible.loaded(m)),
+                  key=eligible.loaded)
 
 
 def linked_extensions(machines):
@@ -89,19 +97,22 @@ def subset(machines, chosen, chosen_extensions=None):
     chosen_extensions when it is given."""
     carried = extensions_of(machines)
     return Collection(chosen, carried if chosen_extensions is None else [e for e in carried if e in chosen_extensions],
-                      collection_inputs(machines))
+                      collection_inputs(machines), getattr(machines, 'loaded_extensions', ()))
 
 
-def configuration(entries=None, layout=None, memory=STANDARD, late=False):
+def configuration(entries=None, layout=None, memory=STANDARD, late=False, loader_base=False, loadable=()):
     """The profile for the chosen memory (memory.memory_profile), the collection's machines
     numbered by the layout (a Collection, carrying its extensions), and their link-time IDs.
     Entries are machines.read_collection's. `late`: a hardware-profiling package's late-block
-    counter (the late_blocks service), which the manifest records."""
+    counter (the late_blocks service), which the manifest records. `loader_base`: include the
+    startup loader (docs/loadable.md) even when the collection names no machine to load. `loadable`: the IDs
+    with_loadable will name, which the stock heap's voice budget leaves out."""
     from . import (
-        CPU_EXTENSION, LATE_BLOCKS, active_services, check_unit_sources, service_users,
+        CPU_EXTENSION, LATE_BLOCKS, LOADABLE_BASE, active_services, check_unit_sources, service_users,
         shipped_hot_code_plan
     )
     require(type(late) is bool, 'Late blocks must be a boolean')
+    require(type(loader_base) is bool, 'Loader base must be a boolean')
     profile = config()
     knowledge.check_profile(include_docs=False)
     stock_tables.check_profile(profile)
@@ -115,10 +126,11 @@ def configuration(entries=None, layout=None, memory=STANDARD, late=False):
     check_unit_sources()
     require([p['kind'] for p in profile['patches']].count('startup') == 1, 'Expected one startup label edit')
     from .. import local_platform
-    machines = Collection(collection(entries, layout), extensions.check_collection(
+    machines = Collection(collection(entries, layout, allow_empty=loader_base, loadable=loadable), extensions.check_collection(
         [extensions.extension_at(e['extension']) for e in entries or () if 'extension' in e] + local_platform.subscribers()),
         {**{key: e[key] for e in entries or () for key in COLLECTION_INPUTS if key in e},
-         **({LATE_BLOCKS: True} if late else {})})
+         **({LATE_BLOCKS: True} if late else {}),
+         **({LOADABLE_BASE: True} if loader_base else {})})
     extensions.check_coverage(profile, machines.extensions)
     # The deprecated idle's send hook (SendFx.cpp) reads stock data fast_memory moves at its stock addresses.
     require(not {'idle', data_moves.SERVICE} <= {c for e in machines.extensions for c in e.capabilities},
@@ -152,10 +164,11 @@ def configuration(entries=None, layout=None, memory=STANDARD, late=False):
     profile = memory_profile(profile, memory)
     if stage := local_platform.ACTIVE.get():
         profile = stage.profile(profile)
-    definitions = dict(DEFINITIONS)
-    if audio_telemetry.users(machines):
-        definitions.update(TELEMETRY_DEFINITIONS)
-    if rom_float.users(machines):
+    place = full_memory.place_for(profile)
+    definitions = {k: place(v) for k, v in DEFINITIONS.items()}
+    if loader_base or audio_telemetry.users(machines):
+        definitions.update({k: place(v) for k, v in TELEMETRY_DEFINITIONS.items()})
+    if loader_base or rom_float.users(machines):
         definitions.update(rom_float.definitions(profile))
     for m in machines:
         if m.kind == 'player':

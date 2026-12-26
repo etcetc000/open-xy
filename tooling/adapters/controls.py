@@ -8,7 +8,7 @@ from ..definitions import (
 )
 from ..formats import require
 from .. import roles
-from .common import Row, SHIFT_SLOT, host_tables
+from .common import Row, SHIFT_SLOT, host_tables, loaded
 from .render import render, template
 
 
@@ -166,10 +166,12 @@ def generate_synth_controls(directory, machines):
 
 
 def companion_row(m):
-    """A machine's ID and its number symbols for project companions (docs/projects.md), or None
-    for a player. Numbers are link-time symbols."""
+    """A machine's ID and its number symbols for project companions (docs/projects.md). Numbers are
+    link-time symbols. A player's row is its ID and type, with no page: open-xy.player-types lists it
+    (PlayerMachines.cpp), and the machine tables keep it out of the engines' and effects' (MachineTables.cpp)."""
     if m.kind == 'player':
-        return None
+        number = m.prefix + '_player_id'
+        return Row((f'extern const char {number}[] __asm__("{number}");',), f'{{"{m.id}", {number}, nullptr, false}}')
     number, page = (m.prefix + '_fx_id', m.prefix + '_fx_page_id') if m.kind == 'effect' else \
         (m.prefix + '_engine_id', m.prefix + '_page_id')
     return Row(tuple(f'extern const char {name}[] __asm__("{name}");' for name in (number, page)),
@@ -181,7 +183,7 @@ def generate_project_companion_table(directory, machines):
     companion lists them and ending with an empty row (companion_row)."""
     return host_tables(Path(directory) / 'project_companion_table.cpp', ('ProjectCompanion.hpp',),
                        [('opxy::platform::CompanionMachine', 'sdk_companion_machines', None, companion_row)],
-                       sorted(machines, key=lambda m: m.id))
+                       sorted((m for m in machines if m.kind != 'player'), key=lambda m: m.id))
 
 
 def track_control(m):
@@ -190,7 +192,9 @@ def track_control(m):
 
 
 def generate_control(directory, m):
-    """A synth's track control callbacks behind C entry points, with its state."""
+    """A synth's track control callbacks behind C entry points. A built-in synth's unit holds its state; a loaded
+    one's (its GUI part's control entries, tooling/loadable/xymod.py CONTROL_ENTRIES) is passed in by the base, which picks
+    the copy and bounds what a save keeps (LoadRows.hpp LoadedControl)."""
     control, namespace, p = track_control(m), m.definition['id'], m.prefix
     copies = 1 if control.get('unique') else 16  # a copy per track, aux tracks included
     v2 = m.sdk[0] == 2
@@ -204,17 +208,30 @@ def generate_control(directory, m):
         prepare += '    opxy::track_control::Overlay writes{*overlay, permissions};\n'
         discard = ''.join(f'    overlay->{field} = 0;\n'
                           for field, op in roles.OVERLAY_PERMISSIONS.items() if op not in grants)
-    source = render('track_control',
-        PREPARE=prepare,
-        FILTER=discard,
-        ARGUMENTS='opxy::track_control::Input{*input}, writes' if v2 else '*input, *overlay',
-        NATIVE_NAME=m.native_name,
-        NAMESPACE=namespace,
-        STATEBYTES=control['stateBytes'],
-        STATEALIGNMENT=control['stateAlignment'],
-        COPIES=copies,
-        PREFIX=p) + '\n'
-    if 'savedBytes' in control:
+    arguments = 'opxy::track_control::Input{*input}, writes' if v2 else '*input, *overlay'
+    if loaded(m):
+        source = render('loaded_control',
+            PREPARE=prepare,
+            FILTER=discard,
+            ARGUMENTS=arguments,
+            NAMESPACE=namespace,
+            STATE_BYTES=control['stateBytes'],
+            STATE_ALIGNMENT=control['stateAlignment'],
+            PREFIX=p) + '\n'
+        if 'savedBytes' in control:
+            source += render('loaded_control_save', PREFIX=p, NAMESPACE=namespace) + '\n'
+    else:
+        source = render('track_control',
+            PREPARE=prepare,
+            FILTER=discard,
+            ARGUMENTS=arguments,
+            NATIVE_NAME=m.native_name,
+            NAMESPACE=namespace,
+            STATEBYTES=control['stateBytes'],
+            STATEALIGNMENT=control['stateAlignment'],
+            COPIES=copies,
+            PREFIX=p) + '\n'
+    if 'savedBytes' in control and not loaded(m):
         source += render('control_save',
             PREFIX=p,
             NAMESPACE=namespace,

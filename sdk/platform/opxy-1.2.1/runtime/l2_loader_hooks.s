@@ -28,8 +28,8 @@ sdk_l2_change_hook:
     R0 = [SP++];
     P1 = [FP + 4];
     RETS = P1;
-    P1.L = 0xe746;
-    P1.H = 0x8d50;
+    P1.L = stock_8d50e746;
+    P1.H = stock_8d50e746;
     JUMP (P1);
 .size sdk_l2_change_hook, .-sdk_l2_change_hook
 
@@ -50,8 +50,8 @@ sdk_l2_note_hook:
     R1 = [SP++];
     R0 = [SP++];
     RETS = [SP++];
-    P1.L = 0xe81c;
-    P1.H = 0x8d50;
+    P1.L = stock_8d50e81c;
+    P1.H = stock_8d50e81c;
     JUMP (P1);
     .size sdk_l2_note_hook, .-sdk_l2_note_hook
 
@@ -75,8 +75,8 @@ sdk_l2_tick_hook:
     P2.H = kit_absent;
     CC = P1 == P2;
     IF !CC JUMP .Lservice;
-    P1.L = 0x6a10;
-    P1.H = 0x8d4d;
+    P1.L = stock_8d4d6a10;
+    P1.H = stock_8d4d6a10;
 .Lservice:
     CALL (P1);
     SP += 12;

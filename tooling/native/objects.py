@@ -9,11 +9,12 @@ from .. import (
 )
 from ..firmware import active_services, hook_instruction, hook_symbol, hook_target
 from ..formats import elf32, elf_sections, require, sha
+from ..loadable import loader_source
 from ..pipeline import check_patch_boundaries, config, execute, read
 from .compile import compile_cxx, finish_machine_object
 from .layout import audio_entries
 from .settings import ALLOWED_SECTIONS, build_settings, fixed_after
-from .units import plan
+from .units import base_plan, built_in
 
 
 def module_bytes(profile):
@@ -39,8 +40,11 @@ def memory_by_owner(directory, machines, profile=None, runtime_members=(), *, va
     from . import active_services, object_owners, service_users
     usage = {}
     variants = variants or {}
-    loader = {l2_loader.RECORDS_OBJECT: None} if l2_loader.SERVICE in active_services(profile or config(), service_users(machines)) else {}
-    for name, owner in {**object_owners(machines, profile, runtime_members), records.OBJECT: None, **loader}.items():
+    active = active_services(profile or config(), service_users(machines))
+    loader = {l2_loader.RECORDS_OBJECT: None} if l2_loader.SERVICE in active else {}
+    loader_records = {loader_source.RECORDS_OBJECT: None} if 'loadable' in active else {}
+    for name, owner in {**object_owners(machines, profile, runtime_members), records.OBJECT: None, **loader_records,
+                        **loader}.items():
         initialized, state = object_memory(read(Path(directory) / variants.get(name, name)))
         share = usage.setdefault(owner or 'sdk', dict(initialized_bytes=0, state_bytes=0))
         share['initialized_bytes'] += initialized
@@ -58,8 +62,9 @@ def memory_summary(usage, total, limit):
 
 
 def object_owners(machines, profile=None, runtime_members=()):
-    """Object name -> owning machine ID (None for the SDK's shared objects), in link order."""
-    return {**{name: (m.id if m else None) for name, m, _step in plan(machines, profile)},
+    """Object name -> owning machine ID (None for the SDK's shared objects), in link order. A synth loaded from its
+    own file has none: nothing of it is in the module."""
+    return {**{name: (m.id if m else None) for name, m, _step in base_plan(machines, profile)},
             **{runtime.object_name(name): None for name in runtime_members}}
 
 
@@ -67,7 +72,7 @@ def selected_members(directory, machines, profile, members):
     """A kit can contain a library member only another selection imports."""
     if not runtime.LIBRARY.keys() & set(members):
         return members
-    objects = (read(Path(directory) / name) for name, _m, _step in plan(machines, profile))
+    objects = (read(Path(directory) / name) for name, _m, _step in base_plan(machines, profile))
     needed = runtime.library_needed(objects)
     return [m for m in members if m not in runtime.LIBRARY or m in needed]
 
@@ -355,6 +360,7 @@ def stack_usage(directory):
 
 _FUNCTION = re.compile(r'^([0-9a-f]{8}) <([^>]+)>:$')
 _INSTRUCTION = re.compile(r'^\s*([0-9a-f]+):\s+(?:[0-9a-f]{2} )+\s*(.*)$')
+_HIGH_HALF = re.compile(r'([RP]\d)\.H = 0x')
 _DIRECT = re.compile(r'(?:CALL|JUMP)(?:\.[LSXA])?\s+0x([0-9a-f]+)')
 
 
@@ -378,7 +384,8 @@ def _frame_delta(text):
 
 
 def audio_stack_bounds(disassembly, module, base, symbols, machines, native=None, rom=None):
-    """Worst-case stack bytes of each machine's audio entry; recursion fails the build.
+    """Worst-case stack bytes of each machine's audio entry, and of a loaded extension's audio callbacks; recursion
+    fails the build.
 
     Frames are the deepest SP excursion along each function (LINK counts its
     saved RETS/FP). Edges are direct calls and tail jumps; an indirect call may
@@ -396,20 +403,26 @@ def audio_stack_bounds(disassembly, module, base, symbols, machines, native=None
     routine's measured stack (the profile's boot_rom record) and reaches nothing in the module.
     """
     native, rom = native or {}, rom or {}
-    starts, body, current = [], {}, None
+    starts, body, current, highs = [], {}, None, {}
     for line in disassembly.splitlines():
         if m := _FUNCTION.match(line):
             current = int(m.group(1), 16)
             starts.append(current)
             body[current] = []
         elif current is not None and (m := _INSTRUCTION.match(line)):
-            body[current].append(m.group(2).split('/*')[0].strip())
+            text = m.group(2).split('/*')[0].strip()
+            body[current].append(text)
+            if high := _HIGH_HALF.match(text):
+                highs[int(m.group(1), 16)] = current, high.group(1)
     starts.sort()
+    # `R0.H = 0x8243;` has the bytes of the address 8243e140: with its low half loaded too it is code, not a pointer.
+    code = {at for at, (function, register) in highs.items()
+            if any(text.startswith(register + '.L = ') for text in body[function])}
     owner = lambda address: max((s for s in starts if s <= address), default=None)
     tables = [(v['value'], v['value'] + v['size']) for name, v in symbols.items() if name.endswith('vtable')]
     word = lambda at: int.from_bytes(module[at - base:at - base + 4], 'little')
     taken = {w for at in range(base, base + len(module) - 3, 4)
-             if not any(lo <= at < hi for lo, hi in tables) and (w := word(at)) in body}
+             if at not in code and not any(lo <= at < hi for lo, hi in tables) and (w := word(at)) in body}
     memo, active = {}, set()
 
     def depth(function, indirect=True):
@@ -430,6 +443,8 @@ def audio_stack_bounds(disassembly, module, base, symbols, machines, native=None
             elif re.search(r'(?:CALL|JUMP) \(P\d\)', text):
                 if indirect:
                     callees |= {(target, False) for target in taken}
+            elif (m := _DIRECT.search(text)) and int(m.group(1), 16) in rom:  # a base's entry, outside a file's part
+                callees.add((int(m.group(1), 16), indirect))
             elif (m := _DIRECT.search(text)) and (target := owner(int(m.group(1), 16))) is not None:
                 if target != function or text.startswith('CALL'):
                     callees.add((target, indirect))
@@ -455,6 +470,8 @@ def audio_stack_bounds(disassembly, module, base, symbols, machines, native=None
             handler_frame = max(handler_frame, frame)
     for m in machines:
         entries = audio_entries(m, symbols, word)
+        if not entries:
+            continue  # an extension without audio code
         require(all(entry in body for entry in entries), 'Audio entry of ' + m.id + ' is not a function start')
         bounds[m.id] = max(depth(entry) for entry in entries)
         if handler is not None and m.kind in ('synth', 'drum', 'sample'):
@@ -463,11 +480,12 @@ def audio_stack_bounds(disassembly, module, base, symbols, machines, native=None
             bounds[m.id] += handler_frame
         if track_stage.track_stage(m) is not None:
             # Its stage and ready check, from that handler through the runtime (track_call.s,
-            # TrackStage.cpp).
+            # TrackStage.cpp). A file has neither: they are the base's.
             stage = [symbols[name]['value'] for name in (*track_stage.stage_symbols(m), m.prefix + '_record_ready')]
-            require(handler is not None and all(entry in body for entry in stage),
+            require(all(entry in body for entry in stage),
                     'Track stage entry of ' + m.id + ' is not a function start')
-            bounds[m.id] = max(bounds[m.id], depth(handler, False) + max(depth(entry) for entry in stage))
+            bounds[m.id] = max(bounds[m.id], (depth(handler, False) if handler is not None else 0) +
+                               max(depth(entry) for entry in stage))
     for name, label in (('sdk_master_process', 'master_filter'),
                         ('sdk_input_monitor_audio_hook', 'input_monitor'),
                         ('sdk_live_input_exit', 'live_input_exit')):
@@ -529,16 +547,20 @@ def check_module(directory, tools, profile, machines, profiling=True, runtime_me
                  if 'ILLEGAL' in line and re.match(r'\s*[0-9a-f]+:', line)]
     require(all(label['value'] <= at < label['value'] + label['size'] for at in undecoded) and
             'R_BFIN_' not in disassembly, 'Invalid or unresolved instructions')
+    from .. import full_memory
     require(startup_label.thunk_ok(read(directory / 'module.bin'), label['value'] - profile['module_base'],
-                                   label['size'], symbols['kit_startup_label_text']['value']),
+                                   label['size'], symbols['kit_startup_label_text']['value'],
+                                   full_memory.place_for(profile)),
             'Unexpected startup label thunk')
     (directory / 'disassembly.txt').write_text(disassembly, encoding='utf-8')
-    # Every ROM float entry is in the module exactly when a machine declares romFloat, so each
-    # call of one counts its routine's stack.
+    # Every ROM float entry is in the module exactly when a machine declares romFloat or it is a loader base, so
+    # each call of one counts its routine's stack.
     rom = rom_float.stack_bytes(profile)
-    require(all((entry in symbols) == bool(rom_float.users(machines)) for entry in rom),
-            'Expected the ROM float entries exactly when a machine declares romFloat')
-    stack = audio_stack_bounds(disassembly, module, low, symbols, machines, native_entries(machines, symbols),
+    require(all((entry in symbols) == (rom_float.SERVICE in active_services(profile, service_users(machines)))
+                for entry in rom),
+            'Expected the ROM float entries exactly when a build uses the rom_float service')
+    built = built_in(machines)
+    stack = audio_stack_bounds(disassembly, module, low, symbols, built, native_entries(built, symbols),
                                {symbols[e]['value']: n for e, n in rom.items() if e in symbols})
     sizes = dict(initialized_bytes=len(module), bss_bytes=allocated['.bss']['size'],
                  allocated_span_bytes=intervals[-1][1] - low)
@@ -551,13 +573,16 @@ def check_module(directory, tools, profile, machines, profiling=True, runtime_me
         raise ValueError('Machines exceed the shared module memory, ' +
                          memory_summary(usage, sizes['allocated_span_bytes'], limit))
     if l2_loader.SERVICE in active_services(profile, service_users(machines)):
-        # The l2_loader capability moved stock's debug-log ring to the top of the reservation (RING_HOME).
-        require(intervals[-1][1] <= l2_loader.ring_limit(),
-                "Machines exceed the module memory left beside the on-chip loader's moved log ring (64 KiB), " +
-                memory_summary(usage, intervals[-1][1] - low, l2_loader.ring_limit() - low))
+        # The l2_loader capability moved stock's debug-log ring (above module in standard/expanded; below in full).
+        ring_lim = l2_loader.ring_limit(profile)
+        if ring_lim is not None:
+            require(intervals[-1][1] <= ring_lim,
+                    "Machines exceed the module memory left beside the on-chip loader's moved log ring (64 KiB), " +
+                    memory_summary(usage, intervals[-1][1] - low, ring_lim - low))
     placed = [symbols['__stock_%s' % t.name.replace(' ', '_')]['value'] for t in stock_tables.TABLES]
-    require(placed == [t.address for t in stock_tables.TABLES] and
-            max(t.end for t in stock_tables.TABLES) <= low + profile['reserved_bytes'],
+    eff, eng, scr = full_memory.table_addresses(profile)
+    expected_tables = {'effect records': eff, 'engine records': eng, 'screen slots': scr}
+    require(placed == [expected_tables[t.name] for t in stock_tables.TABLES],
             'Relocated tables outside the reserved tail or overlapping the module')
     patch_profile = copy.deepcopy(profile)
     hooks = {}

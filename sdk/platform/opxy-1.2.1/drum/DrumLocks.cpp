@@ -37,6 +37,11 @@ opxy::u32 sdk_drum_lock_note(opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u
 /// @brief Make the completed set of drum step locks visible to playback.
 /// @return Result of publishing the locked controls to the track.
 opxy::u32 sdk_drum_lock_publish(opxy::u32, opxy::u32, opxy::u32, opxy::i32*) __asm__("sdk_drum_lock_publish");
+/// @brief 1 when `engine` is a loadable machine's that is not active (startup.cpp.in).
+/// @param engine Engine number.
+/// @return Nonzero for such a machine: 1 when it is missing, off or refused, 2 when it is only not
+/// loaded.
+int sdk_engine_waiting(opxy::u32 engine) __asm__("sdk_engine_waiting");
 }
 
 namespace {
@@ -60,7 +65,7 @@ const DrumMachine* note_kit;
 /// @brief Call the firmware implementation of gain through the current profile.
 /// @param db Gain expressed in decibels.
 /// @return Stock gain in the representation used by storage and recall of drum step locks.
-i32 stock_gain(i32 db) { return stock<i32(i32)>(0x8d5ad604)(db); }
+i32 stock_gain(i32 db) { return stock<i32(i32)>(OPXY_STOCK(8d5ad604))(db); }
 
 /// @brief The pad record the builder publishes: slot slot (0..23) of the track's current pattern, as the
 ///     region lookup 8d58926c found it (track object + 0x394c + slot * 0x80).
@@ -68,7 +73,7 @@ i32 stock_gain(i32 db) { return stock<i32(i32)>(0x8d5ad604)(db); }
 /// @param slot Slot within the owning table.
 /// @return Borrowed pointer, null if no matching record is available.
 const unsigned char* slot_record(u32 track, u32 slot) {
-    const Address object = stock<Address(u32)>(0x8d587708)(track);
+    const Address object = stock<Address(u32)>(OPXY_STOCK(8d587708))(track);
     return object && slot < kDrumPatternPads ? at<const unsigned char>(object + kDrumPatternPadsAt + slot * kDrumPatternPadBytes)
                                               : nullptr;
 }
@@ -118,7 +123,7 @@ u32 sdk_drum_lock_note(u32 project, u32 track, u32 key, u32 engine, u32 a, u32 b
     note_key = key;
     note_line = drumline_track(track) ? track : kNoTrack;
     note_handle = note_kit || note_line != kNoTrack ? drum_lock_store_take(track) : 0;
-    const u32 result = stock<u32(u32, u32, u32, u32, u32, u32, u32)>(0x8d5ad660)(project, track, key, engine, a, b, c);
+    const u32 result = stock<u32(u32, u32, u32, u32, u32, u32, u32)>(OPXY_STOCK(8d5ad660))(project, track, key, engine, a, b, c);
     note_track = note_line = kNoTrack;
     return result;
 }
@@ -133,7 +138,7 @@ u32 sdk_drum_lock_note(u32 project, u32 track, u32 key, u32 engine, u32 a, u32 b
 /// @return Result of publishing the locked controls to the track.
 u32 sdk_drum_lock_publish(u32 project, u32 track, u32 kind, i32* payload) {
     if (payload && note_kit && track == note_track) {
-        stock<void(u32, u32)>(0x8d5acb9c)(project, track);
+        stock<void(u32, u32)>(OPXY_STOCK(8d5acb9c))(project, track);
         drum_send_carry(payload, fold(*note_kit, track, note_key, payload));
     } else if (payload && track < kTracks) {
         // Any other publication of a padMix kit's pad: the key's own sends.
@@ -146,16 +151,18 @@ u32 sdk_drum_lock_publish(u32 project, u32 track, u32 kind, i32* payload) {
     if (payload && drumline_track(track))
         drumline_service()->publish(track, kind, payload, track == note_line ? note_handle : 0, note_key);
     note_track = note_line = kNoTrack;
-    return stock<u32(u32, u32, u32, i32*)>(0x8d5ad194)(project, track, kind, payload);
+    return stock<u32(u32, u32, u32, i32*)>(OPXY_STOCK(8d5ad194))(project, track, kind, payload);
 }
 
 // The step-lock handles' client checks (LockHandles.hpp): an owned padMix kit, or a
 // synth with a Shift row, on an instrument track or as a pattern's machine,
-// or stock Drumline with a drumline_page extension (its page 2's locks).
+// or stock Drumline in a build that can have a second page (its locks, kept while no
+// extension with one is active), or a loadable machine that is not active
+// (startup.cpp.in): its locks stay for when it is.
 bool opxy::platform::step_locks::pattern_client(u32 engine) {
     const DrumMachine* kit = sdk_drum_machine(engine);
     return (kit && kit->pad_mix) || sdk_synth_shift_engine(engine) ||
-           (engine == kDrumlineEngine && drumline_service());
+           (engine == kDrumlineEngine && drumline_service()) || sdk_engine_waiting(engine);
 }
 // After a step's lock pass: a synth with a Shift row plays the step's locks of its row
 // (its handle's step-wide entry, field = entry) from its live words, which the pass

@@ -176,14 +176,16 @@ struct Update {
 // anything else that reaches a player. update and display see OtherNote. Check hasNoteSource().
 #if defined(OPXY_SDK_V2)
 inline namespace v2 {
-/// Origin of the current press when note source tracking is declared.
+/// Origin of the current press when note source tracking is declared. A mod reads a value it doesn't know as
+///     `OtherNote`.
 enum class NoteSource : u32 {
     SequencedNote, ///< Note played back by the stock pattern.
     KeyboardNote,  ///< Physical key or replay of a held key.
     MidiNote,      ///< Note-on received from a MIDI input.
     OtherNote,     ///< Unavailable origin or a callback outside press.
 };
-/// Stock classification used to choose drum or melodic note behavior.
+/// Stock classification used to choose drum or melodic note behavior. A mod reads a value it doesn't know as
+///     `OtherInstrument`.
 enum class InstrumentKind : u32 {
     OtherInstrument, ///< Melodic, empty or unclassified track.
     DrumInstrument,  ///< Drum synth, drum sampler or SDK drum kit.
@@ -262,7 +264,8 @@ namespace v1 {
 #else
 inline namespace v1 {
 #endif
-/// Origin of the current press when note source tracking is declared.
+/// Origin of the current press when note source tracking is declared. A mod reads a value it doesn't know as
+///     `OtherNote`.
 enum NoteSource : u32 {
     SequencedNote = 0, ///< Note played back by the stock pattern.
     KeyboardNote = 1,  ///< Physical key or replay of a held key.

@@ -23,15 +23,15 @@ sdk_life_player_turn:
     CC = R0 == 0;
     IF CC JUMP .Lturn_stock;
     HOOK_RESTORE
-    P0.H = 0x8c08;
-    P0.L = 0x4d46;
+    P0.H = stock_8c084d46;
+    P0.L = stock_8c084d46;
     JUMP (P0);
 .Lturn_stock:
     HOOK_RESTORE
     R0 = R5;
     R3 = R1;
-    P0.H = 0x8c08;
-    P0.L = 0x4afc;
+    P0.H = stock_8c084afc;
+    P0.L = stock_8c084afc;
     JUMP (P0);
 .size sdk_life_player_turn, .-sdk_life_player_turn
 

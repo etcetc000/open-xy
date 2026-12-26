@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {capacityInputs, requireCapacityRejection, settingChecks, checkedChoices, inPool, releaseJobs, run} from '../tools/browser_link_reference.mjs';
+import {capacityInputs, requireCapacityRejection, settingChecks, extensionChecks, inPool, releaseJobs, run} from '../tools/browser_link_reference.mjs';
 
 function rejection(excess=12) {
   return {status:1, signal:null, stdout:Buffer.alloc(0), stderr:Buffer.from(
@@ -42,18 +42,44 @@ test('the capabilities a selected extension turns on are checked off only for re
   assert.deepEqual(values(settingChecks(without)), []);
 });
 
-test('the release check links every extension choice only with the linked selection', () => {
-  // replace shares capture's claim, so no choice holds both: the largest choices are observer+capture and observer+replace.
-  const kit = {extensions: [{id:'observer', claims:[]}, {id:'capture', claims:['record_double_tap']}, {id:'replace', claims:['record_double_tap']}]};
-  const named = ({all, checked}) => checked.map(i => all[i].join('+'));
-  assert.deepEqual(named(checkedChoices(kit)), ['', 'observer', 'capture', 'observer+capture', 'replace', 'observer+replace']);
-  const every = checkedChoices(kit, true);
-  assert.deepEqual(every.checked, [...every.all.keys()]);
-  // Without conflicts each extension adds one link per selection, not twice as many.
-  const many = {extensions: Array.from({length: 9}, (_, i) => ({id: 'e' + i, claims: []}))};
-  assert.deepEqual(named(checkedChoices(many)), ['', ...many.extensions.map(e => e.id), many.extensions.map(e => e.id).join('+')]);
-  assert.equal(checkedChoices(many, true).checked.length, 512);
-  assert.deepEqual(named(checkedChoices({})), ['']);
+test('the default release checks each extension on the native set and full combinations on individual machines', () => {
+  const extensions = Array.from({length: 9}, (_, i) => ({id: 'e' + i, claims: []}));
+  const kit = {extensions};
+  const {linked, individual, sample} = extensionChecks(kit);
+  const ids = extensions.map(e => e.id);
+  const common = [[], ...ids.map(id => [id]), ids];
+  for (const native of [false, true])
+    assert.deepEqual(linked.filter(c => Boolean(c.native) === native).map(c => c.extensions), common);
+  assert.deepEqual(individual.map(c => c.extensions), [[], ids]);
+  assert.deepEqual(sample, individual);
+  const wide = extensionChecks(kit, true);
+  assert.equal(wide.linked.length, 2 * 512);
+  assert.deepEqual(wide.individual.map(c => c.extensions), common);
+  assert.deepEqual(linked, wide.linked.filter(c => c.extensions.length <= 1 || c.extensions.length === 9));
+  assert.deepEqual(extensionChecks({}).individual, [{name: '0', extensions: []}]);
+});
+
+test('conflicts preserve every maximal set, including a maximal singleton', () => {
+  const extensions = [{id: 'one', claims: ['a']}, {id: 'two', claims: ['b']},
+    {id: 'both', claims: ['a', 'b']}];
+  const checks = extensionChecks({extensions});
+  assert.deepEqual(checks.individual.map(c => c.extensions), [[], ['one', 'two'], ['both']]);
+  assert.deepEqual(checks.linked.filter(c => c.native).map(c => c.extensions),
+    [[], ['one'], ['two'], ['one', 'two'], ['both']]);
+});
+
+test('sample engines exercise Sample Studio alone and the native set checks recovery settings', () => {
+  const kit = {extensions: [{id: 'studio', claims: [], sample_studio: {}},
+    {id: 'cpu', claims: [], capabilities: ['hot_code']}], hotCode: {}};
+  const {linked, individual, sample} = extensionChecks(kit);
+  assert.deepEqual(individual.map(c => c.extensions), [[], ['studio', 'cpu']]);
+  assert.deepEqual(sample.map(c => c.extensions), [[], ['studio', 'cpu'], ['studio']]);
+  const recovery = linked.filter(c => c.settings);
+  assert.deepEqual(recovery.map(c => c.extensions), [['cpu'], ['studio', 'cpu']]);
+  assert.ok(recovery.every(c => c.settings.hot_code === 0 && !c.native));
+  assert.deepEqual(extensionChecks(kit, true).individual.filter(c => c.settings), recovery);
+  const single = extensionChecks({extensions: [kit.extensions[0]]});
+  assert.deepEqual(single.sample.map(c => c.extensions), [[], ['studio']]);
 });
 
 test('the release check runs its links side by side, in order, and stops at the first failure', async () => {

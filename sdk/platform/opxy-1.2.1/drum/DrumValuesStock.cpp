@@ -37,7 +37,7 @@ opxy::u32 sdk_drum_selected_pad(opxy::u32 track) {
 opxy::u32 sdk_drum_pad(opxy::u32 track, opxy::u32 note) {
     using namespace opxy::platform;
     if (track >= kTracks || note >= 128) return 0;
-    const opxy::u32 pad = stock<opxy::u32(opxy::u32, opxy::u32)>(0x8d589210)(track, note);
+    const opxy::u32 pad = stock<opxy::u32(opxy::u32, opxy::u32)>(OPXY_STOCK(8d589210))(track, note);
     return pad >= 53 && pad < 77 ? pad : 0;
 }
 
@@ -96,7 +96,7 @@ static void held_locks(opxy::u32 track, opxy::platform::DrumHitLocks& locks) {
     using namespace opxy::platform;
     drum_hit_clear(locks);
     const DrumMachine* machine = track < kTracks ? sdk_drum_machine(track_engine(track)) : nullptr;
-    if (machine && machine->pad_mix && stock<opxy::u32()>(0x8d5b7e34)()) drum_lock_store_held(*machine, track, locks);
+    if (machine && machine->pad_mix && stock<opxy::u32()>(OPXY_STOCK(8d5b7e34))()) drum_lock_store_held(*machine, track, locks);
 }
 // The key's stock pan, which stock plays on every key, its level and its pad
 // fields as a padMix kit plays them: 0 dB and neutral on a key the kit has not

@@ -15,6 +15,21 @@
 .section .text
 .align 2
 
+.extern sdk_mixer_bypass
+/* Each site overwrites its destination immediately. Use it as scratch before saving
+ * the compiler's full register set. Both paths restore CC and the rest of ASTAT. */
+.macro MIXER_GUARD dest
+    [--SP] = ASTAT;
+    \dest\().H = sdk_mixer_bypass;
+    \dest\().L = sdk_mixer_bypass;
+    \dest = [\dest\()];
+    CC = \dest == 0;
+    IF CC JUMP 1f;
+    ASTAT = [SP++];
+    JUMP 2f;
+1:  ASTAT = [SP++];
+.endm
+
 .extern sdk_mixer_begin
 .extern sdk_mixer_voice
 .extern sdk_mixer_gain
@@ -29,7 +44,7 @@ sdk_drum_send_track:
     HOOK_SAVE
     CALL sdk_mixer_begin;
     HOOK_RESTORE
-    P0.H = 0x8d51; P0.L = 0xc708;
+    P0.H = stock_8d51c708; P0.L = stock_8d51c708;
     JUMP (P0);
 .size sdk_drum_send_track, .-sdk_drum_send_track
 
@@ -38,11 +53,13 @@ sdk_drum_send_track:
 .global sdk_drum_send_voice_hook
 .type sdk_drum_send_voice_hook, STT_FUNC
 sdk_drum_send_voice_hook:
+    MIXER_GUARD P2
     HOOK_SAVE
     R0 = R4;
     R1 = R6;
     CALL sdk_mixer_voice;
     HOOK_RESTORE
+2:
     P2.H = 0x11b0; P2.L = 0x1548;
     RTS;
 .size sdk_drum_send_voice_hook, .-sdk_drum_send_voice_hook
@@ -56,12 +73,14 @@ sdk_drum_send_voice_hook:
 .global sdk_drum_send_gain_hook
 .type sdk_drum_send_gain_hook, STT_FUNC
 sdk_drum_send_gain_hook:
+    MIXER_GUARD P2
     HOOK_SAVE
     R1 = R0;
     P0 = [FP];
     R0 = [P0 + 8];
     CALL sdk_mixer_gain;
     HOOK_RESTORE
+2:
     P2.H = 0x1190; P2.L = 0x3600;
     RTS;
 .size sdk_drum_send_gain_hook, .-sdk_drum_send_gain_hook
@@ -78,6 +97,7 @@ sdk_drum_send_gain_hook:
 .global sdk_drum_send_own
 .type sdk_drum_send_own, STT_FUNC
 sdk_drum_send_own:
+    MIXER_GUARD P0
     HOOK_SAVE
     P0 = [FP];
     R0 = [P0 + 8];
@@ -85,6 +105,7 @@ sdk_drum_send_own:
     R2 = P0;
     CALL sdk_mixer_own;
     HOOK_RESTORE
+2:
     P0 = [SP + 0x48];
     RTS;
 .size sdk_drum_send_own, .-sdk_drum_send_own

@@ -718,10 +718,10 @@ int main() {
 }
 """
 FILTER_STOCK = {
-    'reinterpret_cast<const volatile opxy::u8*>(0x11b01dc8)': 'fixture_filter_on',
-    'reinterpret_cast<const volatile opxy::u32*>(0x84042700)': 'fixture_filter_type',
-    'reinterpret_cast<const volatile opxy::i32*>(0x11903500)': 'fixture_filter_envelope',
-    'reinterpret_cast<opxy::platform::DrumFilterFactory>(0x8d505220)': '&fixture_filter_factory',
+    'reinterpret_cast<const volatile opxy::u8*>(kStockFilterOn.pointer())': 'fixture_filter_on',
+    'reinterpret_cast<const volatile opxy::u32*>(kStockFilterType.pointer())': 'fixture_filter_type',
+    'reinterpret_cast<const volatile opxy::i32*>(kStockFilterEnvelope.pointer())': 'fixture_filter_envelope',
+    'reinterpret_cast<opxy::platform::DrumFilterFactory>(kStockFilterFactory.pointer())': '&fixture_filter_factory',
 }
 
 
@@ -848,13 +848,13 @@ inline opxy::u32 edit_parameter(opxy::u32 model, opxy::u32 slot, opxy::u32 value
             # The actual +12 ABI transports its payload directly; no global
             # payload-pointer substitution is needed to execute the adapter.
             generated = source.read_text(encoding='utf-8')
-            self.assertNotIn('0x0803b9c4', generated)
+            self.assertNotIn('0803b9c4', generated)
             self.assertIn('const bool kChoke = %s;' % ('true' if resources.get('chokeSameKey') else 'false'), generated)
             # The fade's condition: the plain kit's text without idle, a settled voice's fade with it.
             self.assertIn('if (kChoke | kSettles && slot->fade) {' if idle else 'if (kChoke && slot->fade) {', generated)
-            native_pitch = 'reinterpret_cast<const opxy::u32*>(opxy::platform::kPitchIncrements)'
+            native_pitch = 'reinterpret_cast<const opxy::u32*>(opxy::platform::kPitchIncrements.pointer())'
             self.assertEqual(generated.count(native_pitch), 1)
-            native_amplitude = 'reinterpret_cast<const opxy::i32*>(0x11903400)'
+            native_amplitude = 'reinterpret_cast<const opxy::i32*>(kStockAmplitude.pointer())'
             self.assertEqual(generated.count(native_amplitude), 1)
             generated = generated.replace(native_pitch, 'fixture_pitch').replace(native_amplitude, 'fixture_amplitude')
             # The track filter's stock state and factory (DrumFilter.hpp), each read once.

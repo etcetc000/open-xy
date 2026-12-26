@@ -39,8 +39,8 @@ IDENTICAL_AGREE, IDENTICAL_MARGIN = 0.7, 0.25
 SOURCES = ('sdk/platform/opxy-1.2.1', 'tooling', 'linker', 'tools', 'tests', 'docs')
 SUFFIXES = ('.py', '.mjs', '.cpp', '.hpp', '.s', '.in', '.inc', '.ld', '.md')
 # A stock address in code, data or RAM, with or without 0x (comments and docs name them
-# bare); round region bases (low half-word 0) are constants.
-ADDRESS = re.compile(r'(?<![0-9a-fA-F\w])(?:0x)?((?:8[4-9a-f]|08|11[89ab])[0-9a-fA-F]{5,6})(?![0-9a-fA-F])')
+# bare) or as its symbol (stock_8d4d2910, runtime/Stock.hpp); round region bases (low half-word 0) are constants.
+ADDRESS = re.compile(r'(?:(?<![0-9a-fA-F\w])|(?<=stock_))(?:0x)?((?:8[4-9a-f]|08|11[89ab])[0-9a-fA-F]{5,6})(?![0-9a-fA-F])')
 # An address assembly builds from half-words: `P0.H = 0x11a0; P0.L = 0x969c;`, a `.short`
 # absolute call or jump (0xde00/0xdc00, high, low, 0) or a high, low macro argument pair.
 HALVES = re.compile(r'0x((?:8[4-9a-f]|08|11[89ab])[0-9a-fA-F]{2})(?:;\s*\w+\.L =|,) 0x([0-9a-fA-F]{4})\b')
