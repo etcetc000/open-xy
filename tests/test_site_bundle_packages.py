@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -45,6 +46,20 @@ SPEC = dict(generator=GENERATOR, key=KEY, files=list(FOLDER), data=dict(wisp=['w
             fields=dict(wisp=['artwork', 'presets']))
 
 
+SCRATCH = []
+
+
+def scratch(prefix):
+    """A fresh folder, removed after this module's tests."""
+    SCRATCH.append(Path(tempfile.mkdtemp(prefix=prefix)))
+    return SCRATCH[-1]
+
+
+def tearDownModule():
+    for path in SCRATCH:
+        shutil.rmtree(path, ignore_errors=True)
+
+
 def made(secret=SECRET, artwork=ARTWORK, presets=PRESETS):
     """What the generator makes from a folder (fill_packages's input)."""
     return dict(data=dict(wisp=dict(wisp_secret=secret)), fields=dict(wisp=dict(artwork=artwork, presets=presets)))
@@ -66,7 +81,7 @@ def package(id='wisp', name='Wisp', secret=SECRET, fixups=(), presets=PRESETS, i
 
 def folder(packages, places=True):
     """A packages folder as tooling/native/loaded.py package_machines writes it, with its places records."""
-    out = Path(tempfile.mkdtemp(prefix='opxy-bundle-packages-'))
+    out = scratch('opxy-bundle-packages-')
     records = []
     for id, data in packages.items():
         (out / f'{id}.xymod').write_bytes(data)
@@ -258,7 +273,7 @@ class Sealing(unittest.TestCase):
             seal(self.directory, site=site_kit(interface=f'{xymod.ABI_MAJOR}.{xymod.ABI_MINOR - 1}'))
 
     def test_the_command_seals_a_folder_of_files_and_checks_it_against_a_later_site(self):
-        out = Path(tempfile.mkdtemp(prefix='opxy-bundle-out-'))
+        out = scratch('opxy-bundle-out-')
         site, unlock_folder = out / 'kit.json', out / 'device'
         site.write_text(json.dumps(site_kit()), encoding='utf-8')
         for path, data in {**FOLDER, KEY: UNLOCK}.items():
@@ -292,7 +307,7 @@ class Browser(unittest.TestCase):
     def setUp(self):
         self.data = package()
         self.directory = folder(dict(wisp=self.data))
-        self.work = Path(tempfile.mkdtemp(prefix='opxy-bundle-browser-'))
+        self.work = scratch('opxy-bundle-browser-')
 
     def unlock(self, kit, bundle, files):
         paths = [self.work / name for name in ('kit.json', 'bundle.json', 'folder.json')]
@@ -364,7 +379,7 @@ class Packer(unittest.TestCase):
         from tooling.native.artwork import page_artwork
         from tooling.pipeline import resolve_toolchain
         synth = fixture('probesynth')
-        out = Path(tempfile.mkdtemp(prefix='opxy-places-')) / 'packages'
+        out = scratch('opxy-places-') / 'packages'
         index = native.package_machines(out, *resolve_toolchain(compiler.parent, compiler.parents[1]), [synth], places=True)
         data = (out / 'probesynth.xymod').read_bytes()
         record = json.loads((out / 'probesynth.places.json').read_text(encoding='utf-8'))

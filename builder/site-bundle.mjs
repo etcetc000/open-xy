@@ -8,7 +8,8 @@ import {decode64, interfaceRefusal, readObject, requireThat, sha256} from './cor
 // accepted unlock file (tooling.site_bundle.wrap); the second sealed it under the unlock file's key itself.
 // The fourth carries machine files (loadable packages) in place of objects (tooling.site_bundle.seal_packages): after
 // unlock they are the site's own packages, their bytes held in this page (bundledFile), never fetched.
-export const BUNDLE_FORMAT = 'opxy-site-bundle/3', PACKAGES_FORMAT = 'opxy-site-bundle/4';
+export const BUNDLE_FORMAT = 'opxy-site-bundle/3';
+export const PACKAGES_FORMAT = 'opxy-site-bundle/4';
 const FORMATS = ['opxy-site-bundle/2', BUNDLE_FORMAT, PACKAGES_FORMAT];
 // The key's HKDF info (tooling.site_bundle.KEY_INFO), unchanged since the first format, so a kept key still opens a
 // bundle sealed again with its salt and file.
