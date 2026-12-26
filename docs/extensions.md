@@ -526,7 +526,6 @@ On the audio side, `Parameters.performance` carries those bits and
 `choices[row]` identifies the selected choice. The remaining rows and
 `brain` are zero. Other choices use the ordinary encoding. Omit the
 pointer to retain the default behavior.
->>>>>>> origin/staging
 
 ## Drumline page
 
