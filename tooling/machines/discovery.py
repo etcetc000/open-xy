@@ -471,9 +471,10 @@ def read_collection(path=None, extra=(), extensions=()):
 COLLECTION_INPUTS = ('hot_code',)
 
 
-def collection(entries=None, layout=None, *, allow_empty=False):
+def collection(entries=None, layout=None, *, allow_empty=False, loadable=()):
     """Machines in firmware order, with their numbers in the layout: the order sets
-    startup, catalog and link layout, never numbers. Entries come from read_collection."""
+    startup, catalog and link layout, never numbers. Entries come from read_collection.
+    `loadable`: the IDs the build loads from files, whose voices never take the stock heap."""
     from . import assign_numbers, check_kept_room, check_players_part
     entries = entries or []
     require(allow_empty or any('path' in e or 'extension' in e for e in entries),
@@ -490,7 +491,7 @@ def collection(entries=None, layout=None, *, allow_empty=False):
             'Conflicting engine, effect or page ID')
     # Heap voices are reserved at boot, so their budget is checked here. Sample analyses
     # come and go: the device shares one allowance among them (SampleCache.cpp).
-    voice_heap.check_budget(machines)
+    voice_heap.check_budget([m for m in machines if m.id not in loadable])
     check_kept_room(machines)
     check_players_part(machines)
     return machines

@@ -162,6 +162,7 @@
  "sdk_instrument_controls_into": "void sdk_instrument_controls_into ( void * , void * )",
  "sdk_player_note_source": "volatile u8 sdk_player_note_source",
  "sdk_life_routing": "u32 sdk_life_routing ( void * )",
+ "_opxy_device_identity": "bool opxy_device_identity ( u8 * , u32 )",
  "__ZN4opxy9benchmark8allocateEm": "void * ( u32 )",
  "__ZN4opxy9benchmark7releaseEPv": "void ( void * )",
  "__ZN4opxy8platform13legacyCaptionERKNS0_13LegacyCaptionElPc": "bool ( const LegacyCaption & , i32 , char * )",

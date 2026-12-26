@@ -188,6 +188,7 @@ class File(unittest.TestCase):
             self.assertEqual(refused(data), reason, xymod.REASONS[reason])
         with mock.patch.object(xymod, 'ABI_MINOR', 5):  # any older minor loads, no newer one
             self.assertEqual([refused(synthetic_file(**version(xymod.ABI_MAJOR, minor))) for minor in (0, 4, 5, 6, 10)], [0, 0, 0, 7, 7])
+        self.assertEqual(refused(synthetic_file(**version(1, 0))), 0)  # a file packed for 1.0 loads on this base
         self.assertEqual(refused(synthetic_file(schema_version=2)), 5)
         # The kind in the head, which the loader numbers a mod by, must be the manifest's.
         other_code = bytearray(good)
@@ -1100,9 +1101,10 @@ class Glue(unittest.TestCase):
     def test_qualification(self):
         self.assertIsNone(eligible.disqualified(machine(resources={'sharedBytes': 131332})))
         self.assertIsNone(eligible.disqualified(machine(resources={'trackControl': True})))  # the GUI part runs it
+        # Hidden pages are the control service's, which every loader base links; the mask is in DESC.
         hidden = machine()
-        hidden.definition['hidePages'] = [1]
-        self.assertIn('hidden pages', eligible.disqualified(hidden))
+        hidden.definition['hidePages'] = ['envelope']
+        self.assertIsNone(eligible.disqualified(hidden))
 
 
 BODY = r"""
@@ -2117,10 +2119,15 @@ class StandalonePackaging(unittest.TestCase):
             sections = {t: b for t, b, _w in container.unpack((root / 'out/probesynth.xymod').read_bytes())['sections']}
             self.assertEqual(xymod.PART.unpack_from(sections[b'AUDP'])[2], 2048)
 
-    def test_services_a_base_does_not_offer_are_refused_by_name(self):
-        for resource, named in (('deviceIdentity', 'device identity'), ('deviceSeed', 'device seed')):
-            with self.subTest(resource=resource), self.assertRaisesRegex(ValueError, f'cannot be loadable: .*{named}'):
-                eligible.check_machine(machine(resources={'outputPeakQ31': 1, 'voiceBytes': 4, resource: 1}))
+    def test_the_device_identity_is_a_service_every_base_offers(self):
+        from tooling import native
+        offered = native.active_services(native.config(), native.LOADER_BASE_USERS)
+        for resource in ('deviceIdentity', 'deviceSeed'):
+            with self.subTest(resource=resource):
+                m = machine(resources={'outputPeakQ31': 1, 'voiceBytes': 4, resource: 1})
+                eligible.check_machine(m)
+        self.assertIn('device_identity', offered)
+        self.assertEqual(xymod.EXPORTS['services']['_opxy_device_identity'], 'device_identity')
 
     @unittest.skipUnless(blackfin_tools(), 'No Blackfin toolchain in local/toolchain (set OPXY_TEST_COMPILER)')
     def test_sdk_2_synths_and_controllers_package(self):

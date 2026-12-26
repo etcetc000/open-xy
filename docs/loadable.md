@@ -3,9 +3,10 @@
 `sdk.py build --loadable <id>` (repeatable) links a machine or an [extension](#extensions) into a format-4 package
 `<id>.xymod` and writes the [runtime contract](loadable-standard.md) files. The loader loads the kinds the
 [package header](loadable-standard.md#package-format) names. What follows says synth where every kind does the same;
-[a machine's part](#a-machines-part) and the sections after it say what differs. A synth with hidden pages, the device
-identity, a device seed or voices in the stock heap is refused (`tooling/loadable/eligible.py` `disqualified`), and can only be built
-into a base; shared state is a request block. SDK 1.x and 2.x synths, and SDK 2.x controllers,
+[a machine's part](#a-machines-part) and the sections after it say what differs. Shared state is a request block, and
+the loader holds a synth's [voices](#voices), a pool larger than module memory included (up to 1 MiB a voice, within the
+[heap budgets](#heap-budgets)). Track control, hidden pages, a Shift row and the device identity come from base services
+every loader base links. SDK 1.x and 2.x synths, and SDK 2.x controllers,
 load alike: the callbacks' C signatures are the same, so one base plays both. The loader draws affine
 pages with closed, counted or quadratic paths, including full-canvas pages.
 A synth whose page uses another drawing option, or that has a track stage or its own audio on screen, is
@@ -33,7 +34,7 @@ numbers and projects find it; only how many synths fit differs ([heap budgets](#
 
 ### Standalone catalog packages
 
-`sdk.py catalog package --out <folder>` builds a format-4 `<id>.xymod` (interface 1.0,
+`sdk.py catalog package --out <folder>` builds a format-4 `<id>.xymod` (interface 1.1,
 with its display artwork and presets in `CONT`) for every published extension and machine of a kind the loader loads that can be a file,
 without `--stock-os` or a base firmware link. It names each one it skips, with the reason; naming such a machine with
 `--id` is an error, as is any other failure. A kit builds a skipped machine into its base when the machine is in the
@@ -538,11 +539,15 @@ tables it points to, as long as this base's, with the fields zero that the file'
 - **Imports.** The interface exports what the adapters of every kind of published machine import, enabled or not, so
   enabling a kind leaves its version alone. A part with the sample kernel (`opxy/sampling/Kernel.hpp`) carries its own copy.
 - **Boot ROM float.** Every loader base links the entries to the chip's [boot ROM routines](api.md#rom-float)
-  (`rom_float`), which a synth's parts and any other file import by name if the machine declares `romFloat`. Its on-chip
+  (`rom_float`), which a synth's parts and any other file import through the export table if the machine declares `romFloat`. Its on-chip
   copy reaches them through veneers, and its audio stack bound counts the routines' stack.
 - **Last control touched.** Every loader base captures it and exports its reader (`control_interaction`), so a synth's
   screen in a file can use [`opxy/ui/ControlInteraction.hpp`](display.md#the-last-control-touched). Presses and turns are
   recorded under the number the device gave the synth.
+- **Device identity.** Every loader base links the [device identity](api.md#device-identity) service (`device_identity`)
+  and exports its reader, which a file of any kind imports by its export ordinal if the machine declares
+  `deviceIdentity` or `deviceSeed`. A file
+  reads the base's copy on each processor, so it gets the same bytes at the same time as a built-in machine.
 - **Numbers.** The part is linked without the number and the page its slot gets (`machine_numbers`): each use of one is a
   fix-up of base 3 (index 0 the number, 1 the page). A stock page's number is a constant.
 - **Registering.** The slot registers with stock under its own number, name, page and factory, as a synth's does. The
@@ -703,7 +708,10 @@ prefix (`zeroed_bytes`, [API](api.md)), the voice capacity, the shared state's b
 alignment, and the output level (the packer reads the zeroed prefix and shared alignment from the
 compiled part, `packing.voice_record`). The audio role takes one heap block per synth for its pool, voices
 and shared state, all zeroed (`loaded::blockBytes`: about 3.5 KB plus the voices, at most 28,
-and the shared state); a record it cannot hold refuses the file (12).
+and the shared state); a record it cannot hold refuses the file (12). A pool larger than a build keeps in module
+memory is held the same way, never in the [stock heap's arena](rules.md#memory-and-limits) a built-in synth reserves: it counts
+in the slot's budget and goes back when the synth [leaves](#leaving). A whole synth's voices are in its part's bss,
+which both processors place.
 
 `L2PL` 1.1: the audio part's L2 blob (`tooling/loadable/container.py` `encode_l2pl`, `decode_l2pl`), six
 words (blob bytes, then the counts of segments, entries, patches, internal addresses and part

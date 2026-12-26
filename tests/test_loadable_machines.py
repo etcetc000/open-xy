@@ -354,6 +354,144 @@ class LastControl(unittest.TestCase):
         self.assertFalse([name for name in xymod.EXPORT_NAMES if 'sample_interpolate' in name])
 
 
+class SynthServices(unittest.TestCase):
+    """What a synth built in has that a file gets from its base or the loader: the device identity, a voice pool too
+    large for module memory, hidden pages."""
+    IDENTITY = '_opxy_device_identity'
+
+    @staticmethod
+    def offered():
+        return native.active_services(native.config(), native.LOADER_BASE_USERS)
+
+    def assert_served(self, data, id, service):
+        """The file imports the service's exports, which every loader base links; a base without it binds them to
+        kit_missing, and the loader refuses the file (32). Its needs name no service."""
+        self.assertIn(service, self.offered())
+        self.assertFalse([n for n in container.unpack(data)['manifest']['needs'] if n.startswith('service.')])
+        names = {n for n, s in xymod.EXPORTS['services'].items() if s == service}
+        sections = container.section_bytes(data)
+        self.assertTrue(names & {n for tag in (b'AUDP', b'GUIP', b'MACH') if tag in sections
+                                 for n in EnabledKinds.imports(sections[tag])})
+        bare = [None if n in names else e for n, e in zip(xymod.EXPORT_NAMES, EXPORTS)]
+        with self.assertRaises(xymod.Refused) as caught:
+            if b'MACH' in sections:
+                reference_loader.place_machine(data, AT, END, bare, id, xymod.SYNTHETIC_NUMBERS)
+            elif any(n in names for n in EnabledKinds.imports(sections[b'AUDP'])):
+                reference_loader.place(data, AT, END, bare, id)
+            else:
+                reference_loader.place_gui(data, AT, END, bare, id)
+        self.assertEqual(caught.exception.reason, 32)
+
+    def test_every_loader_base_links_the_identity_and_no_other_build_gains_it(self):
+        services = lambda machines: native.active_services(native.config(), native.service_users(machines))
+        self.assertIn('device_identity', services(native.Collection(inputs={native.LOADABLE_BASE: True})))
+        self.assertNotIn('device_identity', services([fixture('probesynth')]))
+        self.assertIn('device_identity', services([fixture('probeident')]))
+
+    def test_a_loaded_synths_voices_are_never_in_the_stock_heap(self):
+        from tooling import voice_heap
+        heap = fixture('voiceheap')
+        self.assertTrue(voice_heap.on_heap(heap))
+        self.assertFalse(voice_heap.on_heap(dataclasses.replace(heap, loadable=1)))
+        self.assertIsNone(native.package_refusal(heap))
+
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_files_read_the_identity_from_the_base(self):
+        from v2_fixtures import port
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            # A deviceSeed synth whose voices read the seed; probeident reads the raw identity on both roles.
+            seeded = port(root, 'probefloat')
+            definition = json.loads((seeded.root / 'definition.json').read_text(encoding='utf-8'))
+            definition['resources']['deviceSeed'] = 1
+            (seeded.root / 'definition.json').write_text(json.dumps(definition), encoding='utf-8')
+            engine = seeded.root / 'engine.cpp'
+            text = engine.read_text(encoding='utf-8')
+            self.assertEqual(text.count('voice.phase = 0;'), 2)
+            engine.write_text('#include <opxy/system/DeviceSeed.hpp>\n' + text.replace(
+                'voice.phase = 0;', 'voice.phase = 0; opxy::deviceSeed(voice.phase);', 1), encoding='utf-8')
+            machines = [fixture('probeident'), machine_at(seeded.root)]
+            self.assertEqual([native.package_refusal(m) for m in machines], [None, None])
+            native.package_machines(root / 'out', *resolve_toolchain(compiler=blackfin_compiler().parents[1]), machines)
+            files = {m.id: (root / f'out/{m.id}.xymod').read_bytes() for m in machines}
+        for id, tags in (('probeident', (b'AUDP', b'GUIP')), (seeded.id, (b'AUDP',))):
+            with self.subTest(id=id):
+                for tag in tags:
+                    self.assertIn(self.IDENTITY, EnabledKinds.imports(container.section_bytes(files[id])[tag]), tag)
+                self.assert_served(files[id], id, 'device_identity')
+
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_large_voice_pools_and_hidden_pages_package(self):
+        from tooling import voice_heap
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            # A whole file (a track stage) with a pool above the static limit, and a synth in parts hiding a page.
+            for name in ('probestage', 'probesynth'):
+                shutil.copytree(FOLDER / name, root / name)
+            path = root / 'probestage/definition.json'
+            definition = json.loads(path.read_text(encoding='utf-8'))
+            definition['resources']['voiceBytes'] = 16384
+            path.write_text(json.dumps(definition), encoding='utf-8')
+            path = root / 'probestage/core.h'
+            path.write_text(path.read_text(encoding='utf-8').replace(
+                'struct Voice { opxy::u32 phase; };', 'struct Voice { opxy::u32 phase; opxy::u32 room[4095]; };'),
+                encoding='utf-8')
+            path = root / 'probesynth/definition.json'
+            path.write_text(json.dumps(dict(json.loads(path.read_text(encoding='utf-8')), hidePages=['envelope'])),
+                            encoding='utf-8')
+            path = root / 'probesynth/machine.json'
+            declaration = json.loads(path.read_text(encoding='utf-8'))
+            declaration.pop('identity')
+            path.write_text(json.dumps(dict(declaration, sdk='1.9')), encoding='utf-8')
+            machines = [fixture('voiceheap'), machine_at(root / 'probestage'), machine_at(root / 'probesynth')]
+            self.assertTrue(voice_heap.on_heap(machines[1]))
+            native.package_machines(root / 'out', *resolve_toolchain(compiler=blackfin_compiler().parents[1]), machines)
+            files = {m.id: (root / f'out/{m.id}.xymod').read_bytes() for m in machines}
+        reserve = re.compile(rb'voice_heap_reserve')
+        for m in machines[:2]:
+            with self.subTest(id=m.id):
+                pool = voice_heap.pool_bytes(m.definition['resources'])
+                self.assertGreater(pool, voice_heap.STATIC_VOICE_LIMIT)
+                self.assertGreaterEqual(budgets.counted_bytes(files[m.id]), pool)  # in the slot's budget
+                self.assertIsNone(reserve.search(files[m.id]))
+        # In parts the base's block holds them (the voice record); whole, the part's bss.
+        sections = container.section_bytes(files['voiceheap'])
+        self.assertNotIn(b'MACH', sections)
+        self.assertGreaterEqual(budgets.pool_bytes(budgets.desc_record(sections[b'DESC'], 2, budgets.VOICE)),
+                                voice_heap.pool_bytes(machines[0].definition['resources']))
+        self.assertGreaterEqual(xymod.PART.unpack_from(container.section_bytes(files['probestage'])[b'MACH'])[1],
+                                voice_heap.pool_bytes(machines[1].definition['resources']))
+        # The hidden pages' mask is in the descriptor the base's controls row reads (LoadRows.hpp addControl).
+        sections = container.section_bytes(files['probesynth'])
+        self.assertEqual(struct.unpack_from('<I', sections[b'DESC'], 12)[0], 2)
+        # Served by the controls row of the control service every loader base links: nothing to import, no needs.
+        self.assertIn('control', self.offered())
+        self.assertFalse([n for n in container.unpack(files['probesynth'])['manifest']['needs'] if n.startswith('service.')])
+
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_a_kit_file_hides_its_pages_as_built_in(self):
+        # A kit is one part: its record's controls row, which the loader copies into the shared table (LoadRows.hpp
+        # addMachineRows), carries the mask the control service's page check reads (SynthPages.cpp).
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            shutil.copytree(FOLDER / 'probekit25', root / 'probekit25')
+            path = root / 'probekit25/definition.json'
+            path.write_text(json.dumps(dict(json.loads(path.read_text(encoding='utf-8')), hidePages=['envelope', 'filter'])),
+                            encoding='utf-8')
+            kit = machine_at(root / 'probekit25')
+            self.assertIsNone(native.package_refusal(kit))
+            native.package_machines(root / 'out', *resolve_toolchain(compiler=blackfin_compiler().parents[1]), [kit])
+            data = (root / 'out/probekit25.xymod').read_bytes()
+        # Served by the controls row of the control service every loader base links: nothing to import, no needs.
+        self.assertIn('control', self.offered())
+        self.assertFalse([n for n in container.unpack(data)['manifest']['needs'] if n.startswith('service.')])
+        placed = reference_loader.place_machine(data, AT, END, EXPORTS, 'probekit25', xymod.SYNTHETIC_NUMBERS)
+        word = lambda address: struct.unpack_from('<I', placed['image'], address - placed['at'])[0]
+        controls = word(placed['entries'][0] + 40)  # MachineRecord::controls
+        self.assertEqual(word(controls), xymod.SYNTHETIC_NUMBERS[0])  # SynthControls::id: the number it is given
+        self.assertEqual(placed['image'][controls - placed['at'] + 34], 6)  # SynthControls::hidden_pages
+
+
 class StartMarks(unittest.TestCase):
     """What a manifest states for the start is what the loader finds in the machine's part (LoadActivate.hpp marksOf)."""
     def test_each_kind_states_its_marks(self):
