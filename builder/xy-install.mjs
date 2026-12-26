@@ -338,10 +338,10 @@ export async function writeBuild(client, connection, device, bundle, {packaged, 
   const deleted = !removeMods.length || await client.removeMods(connection, removeMods);
 
   // Bytes for what is sent; putting a firmware's content in place counts as half a megabyte.
-  const updateBytes = sizes(updates.values()), modBytes = updateBytes + sizes(bundle.mods.values()), content = 5e5;
+  const updateBytes = sizes(updates.values()), modBytes = sizes(bundle.mods.values()), content = 5e5;
   const firmwareBytes = firmware ? bundle.osLdr.length + sizes(bundle.content.values()) : 0;
-  const total = modBytes + firmwareBytes + (firmware && openXy ? 2 * content : 0) || 1;
-  const at = {updates: 0, mods: updateBytes, 'restore-official': modBytes, upload: modBytes + (openXy ? content : 0), 'install-content': total - content};
+  const total = updateBytes + modBytes + firmwareBytes + (firmware && openXy ? 2 * content : 0) || 1;
+  const at = {mods: 0, 'restore-official': modBytes, upload: modBytes + (openXy ? content : 0), 'install-content': total - updateBytes - content, updates: total - updateBytes};
   let shown = 0;  // a mod removed before is sent last
   const report = (kind, bytes) => onProgress(shown = Math.max(shown, Math.min(1, (at[kind] + bytes) / total)));
 
@@ -356,13 +356,14 @@ export async function writeBuild(client, connection, device, bundle, {packaged, 
   if (!openXy && kept?.entry && idFor(name, library) !== kept.entry)
     await attempt(async () => back.push(...await saveOpenProject(client, connection, {id: kept.entry, label: kept.name ?? 'Open-XY'})));
   if (firmware && !await attempt(() => giveWay(client, connection, library, name, gone))) name = nameFor([]);
-  if (updates.size) await client.sendMods(connection, updates, {onProgress: done => report('updates', done)});
   let id = openXy?.id, taken = true;
   if (firmware) {
     ({id} = await client.addOpenXyFirmware(connection, bundle, openXy ? {replace: id} : {name}, {turnOn,
       onStage: ({kind, done, total: size, fraction}) => report(kind, kind === 'mods' ? done
         : kind === 'upload' ? done / size * firmwareBytes : (fraction ?? 0) * content)}));
   } else taken = await client.updateMods(connection, bundle, {turnOn, onProgress: done => report('mods', done)});
+  // After XY Forever's add, which may still refuse: a file for an Open-XY that isn't there won't load.
+  if (updates.size) await client.sendMods(connection, updates, {onProgress: done => report('updates', done)});
   const off = packaged.filter(mod => device.mods.settings.on.has(mod) && !turnOn.includes(mod) && !removeMods.includes(mod));
   if (taken && off.length) taken = await client.setMods(connection, new Map(off.map(mod => [mod, false])));
   if (taken && !deleted) taken = await client.removeMods(connection, removeMods);
