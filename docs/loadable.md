@@ -502,10 +502,11 @@ interface alone keeps the number, so loaded mods take it up with no rebuild. Ver
 the 0.x versions before it are built again. The runtime defines `___muldi3` itself (`sdk_muldi3`; `defined_by` in
 `sdk/abi/exports.json`), since only the Windows compiler pin carries libgcc.
 
-Every loader base links the services behind the exports that a packaged machine can use, so a file does not name them
-in `needs`. In a build made with `--loadable <id>` and without `--loader-base`, only the services that the named
-machines use are linked; an export of any other (`services` in `exports.json`) is bound to `kit_absent`, which answers 0.
-Other files belong on a loader base.
+Every loader base (`sdk.py build --loader-base`, and every builder build with a machine from a file) links the services
+behind the exports that a packaged machine can use, so a file does not name them in `needs`. In a build made with
+`--loadable <id>` and without `--loader-base`, only the services that the named machines use are linked; an export of any
+other (`services` in `exports.json`) is bound to `kit_missing`, and a file that imports it is refused (32), but for one
+whose 0 means none, bound to `kit_absent`, which answers 0. Other files belong on a loader base.
 `packing.without_gui` writes the same file without `GUIP` (for a test, or what an older
 runtime sees). The part is linked twice, 0x12340 apart, keeping relocations (`ld -q`); every
 relocation in the image becomes a fix-up by base, and any other changed byte refuses the
@@ -778,7 +779,7 @@ version, 6 interface major differs, 7 interface minor above this base's, 8 other
 20 unknown required section, 21 missing capability, 22 turned off, 23 processors
 disagree, 24 skipped after a crash, 25 modules off this start, 26 no held number,
 27 missing import, 28 over the heap budget, 29 conflict, 30 stock code differs, 31 file changed, and 32 an import
-whose service this base doesn't link (`placePart`: the export is bound to `kit_absent`; the log's `needs=` and the
+whose service this base doesn't link (`placePart`: the export is bound to `kit_missing`; the log's `needs=` and the
 status file's `missing-export:<name>` name it).
 
 ## Logs

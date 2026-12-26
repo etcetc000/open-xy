@@ -131,6 +131,14 @@ class File(unittest.TestCase):
                     self.assertEqual(caught.exception.reason, 32)
                 else:
                     reference_loader.place(synthetic_file(), 0x8d110000, 0x8d200000, exports, 'sift')
+        # Each import in order, as the device checks them: the first one wrong decides.
+        exports, memset = list(EXPORTS), xymod.EXPORT_NAMES.index('_memset')
+        exports[memset] = None
+        for imports, reason in (((memset, len(exports)), 32), ((len(exports), memset), 16)):
+            part = synthetic_part(imports=imports, fixups=[])
+            with self.subTest(imports=imports), self.assertRaises(xymod.Refused) as caught:
+                reference_loader.place(synthetic_file(part), 0x8d110000, 0x8d200000, exports, 'sift')
+            self.assertEqual(caught.exception.reason, reason)
         self.assertEqual((xymod.REASONS[32], xymod.WHY[32], xymod.MESSAGES[32]),
                          ('export not in this base', 'missing-export', 'not in this Open-XY'))
         # The device names a missing service export in its refusal, in its 31 characters.
