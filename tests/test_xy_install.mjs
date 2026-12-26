@@ -20,7 +20,8 @@ function opxy({library = [STOCK], startup = 'opxy-121', on = [], state = 'ok', f
   // Every firmware's own record, and `held` as its list of files. A name is changed by writing both.
   const LIST = utf8(`${'0'.repeat(64)}  manifest.json\n`);
   f.connection = {async readFile(path) {
-    assert.match(path, /(manifest\.json|files\.sha256)$/);
+    if (f.records?.[path]) return f.records[path];
+    if (!/(manifest\.json|files\.sha256)$/.test(path)) throw new Client.XyfError('not_found', path);
     return path.endsWith('.sha256') ? held ?? LIST : utf8(JSON.stringify({name: '', kept: 1}));
   }, async writeFile(path, data) {
     if (path.endsWith('files.sha256')) return write('list', path.split('/').at(-2));
@@ -200,7 +201,7 @@ const SAVED = 'From Open-XY 0.0.8';
 
 test('an older Open-XY goes last: the new one starts, the numbers and the open project are kept', async () => {
   const f = withOlder();
-  assert.deepEqual(await f.install(), {removed: true, projects: [SAVED]});
+  assert.deepEqual(await f.install(), {removed: true, projects: [SAVED], kept: []});
   assert.deepEqual(f.calls, ['list ' + LIST, 'rename ' + RECORD, 'add', 'firmware Open-XY', 'start', 'startup user-open-xy', 'write ' + STATE,
     `copy /fat32/projects/user/${SAVED}.oxy`, `copy /fat32/projects/user/${SAVED}.xy`, 'mark', 'delete /yaffs2/layout.json', 'delete /yaffs2/build.json']);
   assert.deepEqual(Object.keys(JSON.parse(new TextDecoder().decode(f.files[STATE])).numbers), ['gone', 'moth']);
@@ -284,8 +285,10 @@ test('an unfinished install’s choice holds for the OP–XY and Open-XY it was 
   for (const other of [{...f.device, library: [STOCK, OPEN_XY, {id: 'mine', name: 'Mine', kind: 'custom'}]},
     {...f.device, openXy: {...OPEN_XY, id: 'user-open-xy-2'}}, f.device]) {
     f.storage.setItem('open-xy-unfinished-install', kept);
-    assert.equal(unfinished(f.storage, other, other === f.device ? now + 25 * 3600_000 : now), null);
-    assert.equal(f.storage.getItem('open-xy-unfinished-install'), null);  // dropped
+    const late = other === f.device;
+    assert.equal(unfinished(f.storage, other, late ? now + 25 * 3600_000 : now), null);
+    // Another OP–XY leaves it for when that one is back; only its age drops it.
+    assert.equal(f.storage.getItem('open-xy-unfinished-install'), late ? null : kept);
   }
 });
 
@@ -310,4 +313,28 @@ test('a refusal comes before a mod marked Remove is deleted', async () => {
   f.client.firmwareRefusal = () => 'its first block is damaged.';
   await assert.rejects(f.write(bundle({moth: 1}), undefined, ['karplus']), /isn’t an OP–XY firmware/);
   assert.deepEqual(f.calls, []);
+});
+
+test('what XY Forever’s own add would refuse is said before anything is written', async () => {
+  const head = state => utf8(`{"schema":"xy-forever.content-state","schema_version":1,"state":"${state}","entry":"user-open-xy","files":[\n]}\n`);
+  const cases = [
+    [{library: [STOCK, OPEN_XY]}, {'/yaffs2/xy-forever/content-state.json': head('switching')}, {state: 'repair'}],
+    [{library: [OPEN_XY]}, {'/yaffs2/xy-forever/content-state.json': head('installed')}, {state: 'official'}],
+    [{}, {'/yaffs2/xy-forever/firmware/opxy-121/content.sha256': utf8(`${'0'.repeat(64)}  a.json\n`)}, /content\/a\.json would replace a file of the official OS/],
+  ];
+  for (const [options, records, refused] of cases) {
+    const f = opxy({startup: 'user-open-xy', ...options, on: ['karplus']});
+    f.records = records;
+    await assert.rejects(f.write(bundle({moth: 1}), undefined, []), refused);
+    assert.deepEqual(f.calls, []);
+  }
+});
+
+test('an old one whose open project can’t be copied stays, and says why', async () => {
+  const f = withOlder();
+  f.connection.copyFile = async () => { throw new Client.XyfError('storage', 'full'); };
+  const result = await f.install();
+  assert.deepEqual([result.projects, result.kept.map(({id}) => id), typeof result.kept[0].why, result.removed], [[], ['previous'], 'string', true]);
+  assert.deepEqual(f.deleted, []);  // not marked: its project stays with it
+  assert.ok(f.files['/yaffs2/layout.json'] && f.files['/yaffs2/build.json']);  // still of a firmware that stays
 });

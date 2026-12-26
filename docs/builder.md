@@ -54,8 +54,8 @@ differs.
   called "Old Open-XY", because XY Forever wants each name once. Beside one that is kept the new one is called "Open-XY"
   and its version, or "Open-XY 2" when that is taken too.
 - One that this browser didn't install, and that holds other files than the build, may be someone's own: Install asks
-  before writing over it (**Replace it**). The plan names each machine whose file on the OP–XY differs from this site's,
-  which Install writes over.
+  before writing over it (**Replace it**). The plan names each machine whose file on the OP–XY is neither this site's
+  nor one this browser sent, which Install writes over.
 - Machines and extensions of this site that are no longer ticked are turned off; their files stay. One whose file is
   there already is turned on without sending it again. Other mods, options and numbers aren't touched.
 - One marked with **Remove** is turned off and its file deleted, before anything is sent. Its numbers stay in
@@ -63,11 +63,13 @@ differs.
 - With the same OS file on the OP–XY already, only machines are sent.
 - After a pulled cable it goes on by itself when the same OP–XY is back within two minutes; later, or with what looks
   like another OP–XY, the page asks. After a reload it offers **Finish installing**. Until then this browser remembers
-  which firmware is to start, for that OP–XY and Open-XY and for a day at most. Web Serial shows no serial number, so the
+  which firmware is to start, for that OP–XY and Open-XY, for a day at most; another OP–XY leaves it as it is. Web Serial shows no serial number, so the
   page tells OP–XYs apart only by the other firmwares in their libraries.
-- While it writes, the page stays at `#connect`: Back is undone, since leaving would close the port.
+- While it writes, or sends a `.tfw`, the page stays at `#connect`: Back is undone, since leaving would close the port.
 - Nothing is written when there is no room, the library is full, the build is one XY Forever would refuse, or the settings
-  are from a newer Open-XY.
+  are from a newer Open-XY. Nor when XY Forever's own add would refuse it: a firmware switch it left unfinished (press m4
+  in its menu, then come back), or an Open-XY to replace whose content is in place with no OP-XY 1.2.1 in the library to
+  switch to meanwhile.
 - The end says how to go back to the official OS: switch on while holding ▶, turn knob 2 on the firmware row to
   OP-XY 1.2.1 and press m4 (XY Forever's menu).
 
@@ -81,6 +83,8 @@ is ticked to begin with when the older one may be someone's own build:
   every machine and extension named there, the build is replaced. A build with changed code under the same IDs can't be
   told apart.
 - Without them, or with a machine this site doesn't have, it stays unless the box is unticked.
+- XY Forever's own entry of the OS from before it (`previous`) stays too while its library has no OP-XY 1.2.1: its
+  uninstall restores OS 1.2.1 from its own copy first, and from that entry only without one.
 - An Open-XY installed by its own guide before XY Forever is entry "Open-XY 0.0.8" in XY Forever's library, or
   "Previous OS" when XY Forever couldn't read its version; that one counts too when `build.json` names its image. One
   added through XY Forever's Firmware page has neither file: its numbers are only in the firmware, and the page says
@@ -94,7 +98,9 @@ machines and extensions are chosen when the OP–XY has none on and nothing was 
 Install marks it for deletion, as XY Forever's Firmware page does. The next start takes its files out of `content/`, then
 deletes it, and goes on after a power cut. Before that, Install writes all its numbers to `state.json`, saves the project
 open in it as "From Open-XY 0.0.8" (XY Forever would delete it too; the page says so before and after), and at the end deletes `layout.json` and
-`build.json`. Whatever a pulled cable leaves undone, the next Install does.
+`build.json`. Whatever a pulled cable leaves undone, the next Install does. One whose open project can't be copied (too
+large for the room left, say) isn't marked: the page says why and keeps it from then on, until its box is unticked.
+Marking needs XY Forever's protocol 1.49 or later; an older one is told to update.
 
 ## Expert mode
 
