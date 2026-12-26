@@ -517,8 +517,10 @@ python sdk.py release --stock-os <stock-1.2.1>/os.ldr --out <builds>/release-001
 ```
 
 It fetches every published [catalog](catalog.md) machine at its pinned commit
-(confirming its tag), exports the release kit from them
-([Export a kit](#export-a-kit), with release verification), runs the
+(confirming its tag), packs every one the loader loads as a `.xymod` file
+([`sdk.py catalog package`](catalog.md)), exports the release kit with the startup loader
+and those files ([Loadable synths](#loadable-synths), [Export a kit](#export-a-kit), with release
+verification), runs the
 builder's web tests, builds the site around the kit and deploys it. It deploys
 beta only from `staging` and production only from `main`, and only when the
 checkout is exactly that branch on `origin`: no local edits, nothing unpushed or
