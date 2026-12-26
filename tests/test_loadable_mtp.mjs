@@ -6,6 +6,8 @@ import {Device} from '../builder/mtp.mjs';
 import {createWizard} from '../builder/wizard.mjs';
 import {createBuilder} from '../builder/app.mjs';
 import * as Visuals from '../builder/visuals.mjs';
+import * as Client from '../builder/xy-forever.mjs';
+import {installPlan} from '../builder/connect.mjs';
 import {fakeDevice} from './fixtures/mtp.mjs';
 import {makeXymod, openXyPacked} from './fixtures/xymod.mjs';
 
@@ -782,11 +784,15 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   assert.ok(grey);
   if (!byLabel('Additive').checked) click('Additive');
   assert.ok(page.loadable().includes('additive'));
-  assert.equal(page.prepare(['additive']), null);  // in colour there is nothing to work out
+  const none = new Map();
+  assert.equal(page.prepare(none, page.loadable()), null);  // in colour there is nothing to work out
   assert.deepEqual((await page.modFiles(['additive'])).get('additive'), published);
   $('grayscale-graphics').checked = true; $('grayscale-graphics').onchange();
   assert.equal($('grayscale-graphics').checked, true);
-  await page.prepare(['additive']);
+  const progress = [];
+  await page.prepare(none, page.loadable(), (done, total) => progress.push([done, total]));
+  assert.deepEqual(progress, [[0, 1], [1, 1]]);  // Connect says how far it is
+  assert.equal(page.prepare(none, page.loadable()), null);  // worked out once
   const row = () => page.kit().packages.packages.find(p => p.id === 'additive');
   assert.deepEqual([row().crc32, row().sha256], [Core.xymodCrc32(grey), await Core.sha256(grey)]);
   assert.deepEqual((await page.modFiles(['additive'])).get('additive'), grey);
@@ -803,6 +809,32 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   assert.ok(texts($('build-selection')).includes('Grayscale'));
   assert.doesNotMatch($('graphics-note').textContent, /colour/);
   $('grayscale-graphics').checked = false; $('grayscale-graphics').onchange();
+
+  // A look difference alone updates only a chosen machine; one not chosen only for a newer release, and a copy in either
+  // look of this one is up to date for it.
+  const greyCrc = Core.xymodCrc32(grey), oldCrc = '0badf00d';
+  const updates = (crc32, chosen = page.loadable()) => installPlan(Client, page.kit(), {library: [], openXy: {loader: 'yes'},
+    known: [additive.pkg.crc32, greyCrc, oldCrc], mods: {files: [{id: 'additive', name: 'Additive', crc32}], settings: {state: 'ok', on: new Set()}}},
+  chosen, '1.0').notes.filter(note => note.startsWith('Updates'));
+  const holding = crc32 => new Map([['additive', crc32]]);
+  // Grayscale ticked and only a machine without a screen chosen (capture): the colour file on the OP–XY stays, unfetched.
+  // (Grayscale is ticked while Additive is selected: with only capture, there is no screen to tick it for.)
+  $('grayscale-graphics').checked = true; $('grayscale-graphics').onchange();
+  click('Additive');
+  assert.deepEqual([extension().checked, page.loadable()], [true, ['capture']]);
+  fetchedUrls = [];
+  assert.equal(page.prepare(holding(additive.pkg.crc32), page.loadable()), null);
+  assert.deepEqual([updates(additive.pkg.crc32), updates(greyCrc), updates(oldCrc)], [[], [], ['Updates Additive']]);
+  assert.deepEqual((await page.modFiles(['additive'])).get('additive'), grey);  // a newer release goes in the look chosen
+  // A next visit defaulting to colour, with the gray file on the OP–XY: up to date while Additive isn't chosen; chosen,
+  // it is updated to colour.
+  click('Additive'); $('grayscale-graphics').checked = false; $('grayscale-graphics').onchange(); click('Additive');
+  assert.equal(page.loadable().includes('additive'), false);
+  await page.prepare(holding(greyCrc), page.loadable());
+  assert.deepEqual(page.kit().packages.packages.find(p => p.id === 'additive').looks, [additive.pkg.crc32, greyCrc]);
+  assert.deepEqual([updates(greyCrc), updates(additive.pkg.crc32), updates(oldCrc)], [[], [], ['Updates Additive']]);
+  click('Additive');
+  assert.deepEqual([updates(greyCrc), updates(additive.pkg.crc32)], [['Updates Additive'], []]);
 });
 
 test('loader bases hide experimental expanded memory and fall back to standard on saved layouts or OS; compiled-in bases keep it', async t => {

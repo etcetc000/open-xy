@@ -316,13 +316,21 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   });
   const connection = connect?.({
     // The kit as this page installs it: each file in the look chosen for it, once worked out (prepare).
-    kit: () => kit && core.lookedKit(kit, currentLooks()),
-    // Works out the files of these mods in their looks, before Connect compares them with what the OP–XY holds.
-    // Null when there is nothing to work out: every one of them in its published look.
-    prepare(ids) {
-      const other = (kit?.packages?.packages ?? []).filter(pkg => ids.includes(pkg.id) && fileMachine(pkg) &&
-        graphicsConfiguration.modeFor(fileMachine(pkg)) !== 'colorful');
-      return other.length ? Promise.all(other.map(fileLook)) : null;
+    kit: () => kit && core.lookedKit(kit, fileLooks.current(packageRows())),
+    // Works out, before Connect compares them with what the OP–XY holds (`held`: CRC-32 by ID), the file of each chosen
+    // machine in its look, and every look of a file there that isn't chosen and isn't the published one, so that a copy in
+    // either look of this release counts as up to date. `onProgress(done, total)`. Null when there is nothing to fetch.
+    prepare(held, chosen, onProgress = () => {}) {
+      const work = packageRows().flatMap(pkg => {
+        const m = fileMachine(pkg);
+        if (!m) return [];
+        const look = chosen.includes(pkg.id) ? graphicsConfiguration.modeFor(m)
+          : held.has(pkg.id) && held.get(pkg.id) !== pkg.crc32 ? 'grayscale' : null;
+        return look && !fileLooks.known(pkg, look) ? [[pkg, look]] : [];
+      });
+      if (!work.length) return null;
+      onProgress(0, work.length);
+      return core.inTurns(work, LOOKS_AT_ONCE, ([pkg, look]) => fileLooks.look(pkg, look), onProgress);
     },
     selection: () => selected, numbers: () => numbers, hasOs: () => stock != null,
     // Whether a choice was made in this browser, now or before.
@@ -368,13 +376,13 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       if (await build(false, {say() {}, failed(error) { why = error; }})) return builtZip;
       throw why ?? new Error(selectionError || 'The build was stopped.');
     },
-    // This site's files of these mods, by ID, whether they are selected or not.
+    // This site's files of these mods, by ID, whether they are selected or not, each in its look. A selected one whose
+    // look couldn't be worked out stops the install rather than go as published (one not selected goes as published).
     async modFiles(ids) {
       const files = new Map();
-      for (const pkg of (kit.packages?.packages ?? []).filter(({id}) => ids.includes(id))) {
-        const looked = await fileLook(pkg);
-        files.set(pkg.id, looked?.bytes ?? await publishedBytes(pkg));
-      }
+      await core.inTurns(packageRows().filter(({id}) => ids.includes(id)), LOOKS_AT_ONCE, async pkg => {
+        files.set(pkg.id, await lookedBytes(pkg, selected.includes(pkg.id)) ?? await publishedBytes(pkg));
+      });
       return files;
     },
     // While it builds and writes, nothing else on the page can be used, and the address stays (openPreviewLink).
@@ -521,6 +529,21 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     return new Uint8Array(await response.arrayBuffer());
   };
   const loadPreview = m => core.loadPackagePreview(m, fetchBytes);
+  // Each machine file in the look chosen for it (core.createFileLooks), as this page installs it. A refusal found later
+  // changes what the summary says.
+  const LOOKS_AT_ONCE = 4;
+  const packageRows = () => kit?.packages?.packages ?? [];
+  const fileMachine = pkg => catalogMachines().find(m => m.id === pkg.id);
+  const fileLooks = core.createFileLooks({machineFor: fileMachine, modeFor: m => graphicsConfiguration.modeFor(m), loadPreview,
+    publishedBytes, settled(pkg, look, {refused}) { if (refused) updateOverrideCount(); }});
+  const refusedLook = m => { const pkg = m.loadable && packageRows().find(row => row.id === m.id); return Boolean(pkg && fileLooks.refused(pkg)); };
+  // A file's bytes in its look now, or null for the published file. `required`: a look that couldn't be worked out (a
+  // fetch failed) throws instead, so a file isn't installed in colour while the page says grayscale.
+  async function lookedBytes(pkg, required) {
+    const {file, sure, error} = await fileLooks.look(pkg);
+    if (!sure && required) throw new Error(`${core.machineTitle(fileMachine(pkg))}: its file couldn’t be prepared in grayscale (${error}). Try again.`);
+    return file?.bytes ?? null;
+  }
   const selectedBuiltIns = () => kit?.machines.filter(machine => selected.includes(machine.id)) ?? [];
   const selectedMachines = () => catalogMachines().filter(machine => selected.includes(machine.id));
   // The Extensions page's: those linked into the OS, whose choice is selectedExtensions, then those the loader loads
@@ -534,7 +557,10 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   const GRAPHICS_NOTE = $('graphics-note').textContent;
   // The selected machine files whose grayscale design has its own display code: a file can't swap it, so they stay in
   // colour (core.graphicsForMachine).
-  const filesKeptInColour = () => selectedMachines().filter(m => m.loadable && m.grayscaleCode === true);
+  // So are those whose file can't be rewritten exactly (FileLooks.refused), once tried.
+  const filesKeptInColour = () => selectedMachines().filter(m => m.loadable && (m.grayscaleCode === true || refusedLook(m)));
+  // The look a selected machine is installed in, as the summary says it.
+  const installedLook = m => refusedLook(m) ? 'colorful' : graphicsConfiguration.modeFor(m);
   // What a build does to machine screens, from the looks of the selected machines with screens (`modes`), as the summary
   // and the download page say it.
   function graphicsWords(modes, count = 0) {
@@ -548,8 +574,10 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     graphicsExamples.setGraphics(grayscale ? 'grayscale' : 'colorful');
     $('graphics-overrides-count').textContent = count ? `${count} machine${count === 1 ? '' : 's'} customized` : 'All machines use the default.';
     $('graphics-extension').className = 'machine graphics-extension' + (grayscale ? ' selected' : '');
-    $('graphics-note').textContent = GRAPHICS_NOTE + (grayscale && filesKeptInColour().length
-      ? ' ' + filesKeptInColour().map(core.machineTitle).join(', ') + ' stay in colour: a machine file can’t change the display code of its grayscale design.' : '');
+    const kept = grayscale ? filesKeptInColour() : [];
+    $('graphics-note').textContent = GRAPHICS_NOTE + (kept.length
+      ? ' ' + kept.map(core.machineTitle).join(', ') + ' stay in colour: ' + (kept.every(m => m.grayscaleCode === true)
+        ? 'a machine file can’t change the display code of its grayscale design.' : 'their files can’t be recoloured exactly.') : '');
     if (!kit) return;
     const enabled = chosenExtensions().length + Number(grayscale);
     $('extension-count').textContent = enabled ? enabled + ' selected' : 'None selected';
@@ -557,7 +585,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       Machines: selectedMachines().map(m => m.title ?? m.name).join(', ') || 'None',
       Extensions: chosenExtensions().map(e => e.name).join(', ') || 'None',
       ...memoryFact(),
-      'Machine graphics': graphicsWords(selectedMachines().filter(core.hasScreen).map(m => graphicsConfiguration.modeFor(m)), count),
+      'Machine graphics': graphicsWords(selectedMachines().filter(core.hasScreen).map(installedLook), count),
     });
   }
   function graphicsChanged(machine) {
@@ -1686,35 +1714,6 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     packageCache.set(`${pkg.file}:${pkg.sha256}`, bytes);
     return bytes;
   }
-  // Each file in the look chosen for its machine (core.lookedXymod), as this page installs it, by the published file and
-  // look it comes from: {bytes, sha256, crc32}, or null for the published file. One that can't be rewritten exactly stays
-  // as published, and is not tried again while the page is open, so what counts as installed never changes back and forth.
-  const lookTries = new Map(), looks = new Map();
-  const fileMachine = pkg => catalogMachines().find(m => m.id === pkg.id);
-  async function fileLook(pkg) {
-    const m = fileMachine(pkg);
-    if (!m) return null;
-    // Without a look of its own (one needs its preview), its look is the one for all: no need to fetch anything in colour.
-    if (core.pendingPreview(m) && graphicsConfiguration.modeFor(m) !== 'colorful') await loadPreview(m);
-    const look = graphicsConfiguration.modeFor(m), key = `${pkg.sha256}:${look}`;
-    let attempt = lookTries.get(key);
-    if (!attempt) {
-      attempt = (async () => {
-        if (look === 'colorful') return null;
-        const bytes = await core.lookedXymod(await publishedBytes(pkg), m, look);
-        return bytes && {bytes, sha256: await core.sha256(bytes), crc32: core.xymodCrc32(bytes)};
-      })().catch(() => null);
-      lookTries.set(key, attempt);
-    }
-    const looked = await attempt;
-    looks.set(pkg.id, {from: pkg.sha256, look, file: looked});
-    return looked;
-  }
-  // The files worked out for the look each machine has now.
-  const currentLooks = () => new Map([...looks].filter(([id, {look}]) => {
-    const m = catalogMachines().find(machine => machine.id === id);
-    return m && graphicsConfiguration.modeFor(m) === look;
-  }).map(([id, {from, file}]) => [id, file && {from, ...file}]).filter(([, file]) => file));
   // A package's bytes: an unlocked bundle's file, held in this page (Bundles.bundledFile), else this page's copy, else
   // the site's packages/ folder. Every use of a package's bytes comes here, so a bundle's files are never fetched.
   async function packageBytes(pkg) {
@@ -1750,12 +1749,14 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       const validated = await core.validateLoadableSelection(memory, result, loadable, artifacts);
       if (ticket !== revision) return false;
       for (const pkg of validated.packages) packageCache.set(`${pkg.file}:${pkg.sha256}`, artifacts[pkg.file]);
-      // Each file in the look chosen for its machine; one that can't be read back as a file stays as published.
+      // Each file in the look chosen for its machine, a few fetched at a time; one that can't be read back as a file
+      // stays as published (lookedXymod has read each back already).
+      const lookedFiles = await core.inTurns(validated.packages, LOOKS_AT_ONCE, pkg => lookedBytes(pkg, true));
+      if (ticket !== revision) return false;
       for (const [i, pkg] of validated.packages.entries()) {
-        const looked = await fileLook(pkg);
-        if (ticket !== revision) return false;
+        const looked = lookedFiles[i];
         if (looked) try {
-          validated.xymods[i] = await core.readXymod(looked.bytes, {expectedId: pkg.id, expectedSha256: looked.sha256,
+          validated.xymods[i] = await core.readXymod(looked, {expectedId: pkg.id,
             baseInterface: memory.loader.interface, offeredCapabilities: core.offeredLoadableCapabilities(memory, result)});
         } catch {}
       }

@@ -74,15 +74,21 @@ The builder installs a machine file in the look chosen for its machine, as it do
 before a ZIP or a Connect install writes the file, it replaces the artwork in the file's display (`CONT`) with the one
 `selectArtwork` gives (a developer's grayscale design, or the automatic conversion) and packs the file again as
 `container.pack` and `packing.with_content` do: the same sections but `CONT`, the manifest's `content` sizes and
-`load_overhead`, `SUMS`, size and CRC-32. The artwork's elements and attributes stay the same, so the page the device
-counts and the artwork room are unchanged. It needs the machine's preview file (its artwork). A file it cannot
-rewrite exactly (one not packed as `container.pack` packs one, or whose display doesn't hold that artwork once) is
-installed as published, and so is a grayscale design with its own display code, which a file cannot swap: that
-machine stays in colour, as the page says. The original look installs the published bytes.
+`load_overhead`, `SUMS`, size and CRC-32. The automatic conversion changes only colours, so the page the device counts
+(`svgBytes`) stays the same. A developer's design can be larger: it is used only while the page stays within the artwork
+room and has no more `<text>` elements than the published page, as the device checks each page's texts against its
+kernel heap when it shows the page (`parseSvg`); otherwise the device would show the generic page. It needs the
+machine's preview file (its artwork). A file it cannot rewrite (one not packed as `container.pack` packs one, whose
+display doesn't hold that artwork once, or whose design doesn't fit as above) is installed as published, and so is a
+grayscale design with its own display code, which a file cannot swap: that machine stays in colour, as the page says.
+The original look installs the published bytes. A file whose preview or bytes could not be fetched is tried again the
+next time; a build or install that needs it in grayscale stops and says so rather than install it in colour.
 
-Connect compares a file on the OP–XY with the one the page would install in the chosen look: a file sent in that look
-is up to date, and the published file, or one in another look, is updated. A rewritten file is the same for the same
-published file and look, and one that could not be rewritten is not tried again while the page is open.
+Connect compares each chosen machine's file on the OP–XY with the one the page would install in the chosen look: a
+file sent in that look is up to date, and the published file, or one in another look, is updated. A file there that
+isn't chosen is updated only for a newer release: a copy of this release in either look is up to date. A rewritten
+file is the same for the same published file and look, and a refusal is not tried again while the page is open. While
+step 4 fetches and rewrites the files it needs, a few at a time, it says so.
 
 ### Changing a loaded synth
 

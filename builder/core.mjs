@@ -4023,6 +4023,8 @@ function withContent(parts, files) {
 // What stock keeps of a page's artwork on the GUI processor (tooling/loadable/budgets.py artwork_bytes, LoadFile.hpp
 // svgBytes), and the most a page may take (ARTWORK_ROOM).
 const ARTWORK_ROOM = 384 << 10;
+// The texts stock gives a kernel mutex each, as LoadFile.hpp svgBytes counts them: elements whose name starts with "text".
+const svgTexts = svg => (svg.match(/<text/g) ?? []).length;
 function artworkBytes(svg) {
   let elements = 0, attributes = 0, commands = 0, path = null;
   const count = text => (text.match(/[MmLlHhVvCcSsQqTtAaZz]/g) ?? []).length;
@@ -4042,22 +4044,101 @@ function artworkBytes(svg) {
 // A package's CRC-32, as its head holds it and the OP–XY lists it (hex).
 export const xymodCrc32 = bytes => view(bytes).getUint32(12, true).toString(16).padStart(8, '0');
 
-// The kit with each package row naming the file this page installs (`looked`: {id: {from: the published SHA-256, bytes,
-// sha256, crc32}} for files in another look, lookedXymod), so Connect counts a file sent in that look as up to date and
-// the published one, or one in another look, as needing an update. A row whose published file changed keeps its own.
+// The kit with each package row naming the file this page installs (`looked`: {id: {from: the published SHA-256, file:
+// {bytes, sha256, crc32} in its look or null for the published one, crcs: the CRC-32s of the release's files in its other
+// looks}}, FileLooks.current), so Connect counts a file sent in the chosen look as up to date and the published one, or
+// one in another look, as needing an update. `looks` lists every look's CRC-32 of the release known here: for a machine
+// not chosen, any of them is up to date (connect.mjs outdated). A row whose published file changed keeps its own.
 const lookedKits = new WeakMap();
 export function lookedKit(kit, looked) {
   if (!kit?.packages || !looked.size) return kit;
-  const key = JSON.stringify([...looked].map(([id, {from, sha256}]) => [id, from, sha256]));
+  const key = JSON.stringify([...looked].map(([id, {from, file, crcs}]) => [id, from, file?.sha256 ?? null, crcs]));
   const kept = lookedKits.get(kit);
   if (kept?.key === key) return kept.kit;
   const packages = kit.packages.packages.map(pkg => {
-    const file = looked.get(pkg.id);
-    return file && file.from === pkg.sha256 ? {...pkg, bytes: file.bytes.length, sha256: file.sha256, crc32: file.crc32} : pkg;
+    const entry = looked.get(pkg.id);
+    if (!entry || entry.from !== pkg.sha256) return pkg;
+    const {file, crcs = []} = entry;
+    return {...pkg, ...(file ? {bytes: file.bytes.length, sha256: file.sha256, crc32: file.crc32} : {}),
+      looks: [...new Set([pkg.crc32, ...crcs, ...(file ? [file.crc32] : [])])]};
   });
   const result = {...kit, packages: {...kit.packages, packages}};
   lookedKits.set(kit, {key, kit: result});
   return result;
+}
+
+// Run `work` on each item, `most` at a time, in order of start; `done(count, total)` after each.
+export async function inTurns(items, most, work, done = () => {}) {
+  const results = new Array(items.length);
+  let next = 0, finished = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await work(items[i], i);
+      done(++finished, items.length);
+    }
+  };
+  await Promise.all(Array.from({length: Math.min(most, items.length)}, worker));
+  return results;
+}
+
+// The machine files this page installs, each in a look (lookedXymod). `machineFor(pkg)` is its machine, `modeFor(machine)`
+// its look now, `loadPreview(machine)` fetches its preview (loadPackagePreview), `publishedBytes(pkg)` its published file,
+// checked. `look(pkg, look)` gives {file: {bytes, sha256, crc32} or null for the published file, sure, refused, error}.
+// Only what will be the same next time is kept: the file in that look, a look that is the published file, or a refusal
+// of these bytes with this artwork. A preview or file that couldn't be fetched is fetched again by the next look, `sure`
+// false meanwhile: the published file is not that look. Outcomes are kept by published file and look, so lookups in
+// different looks finishing in any order never stand for each other.
+export function createFileLooks({machineFor, modeFor, loadPreview, publishedBytes, settled: onSettled = () => {}}) {
+  const kept = new Map(), running = new Map();
+  const keyOf = (pkg, look) => `${pkg.sha256}:${look}`;
+  // A package without a machine here (an extension) is installed as published.
+  const modeOf = pkg => { const m = machineFor(pkg); return m ? modeFor(m) : 'colorful'; };
+  // Whether the look of this machine is the published file whatever its artwork: nothing to fetch.
+  const published = (m, look) => look === 'colorful' || !m || !hasScreen(m) || (m.loadable && m.grayscaleCode === true);
+  async function look(pkg, look = modeOf(pkg)) {
+    const m = machineFor(pkg);
+    if (published(m, look)) return {file: null, sure: true, refused: false};
+    const key = keyOf(pkg, look);
+    if (kept.has(key)) return kept.get(key);
+    if (!running.has(key)) {
+      running.set(key, (async () => {
+        if (!m.artwork) { retryPackagePreview(m); await loadPreview(m); }
+        if (!m.artwork) return {file: null, sure: false, refused: false, error: 'its screen could not be fetched'};
+        let bytes;
+        try { bytes = await publishedBytes(pkg); }
+        catch (error) { return {file: null, sure: false, refused: false, error: error?.message || String(error)}; }
+        let outcome;
+        try {
+          const changed = await lookedXymod(bytes, m, look);
+          outcome = {file: changed && {bytes: changed, sha256: await sha256(changed), crc32: xymodCrc32(changed)}, sure: true, refused: false};
+        } catch (error) { outcome = {file: null, sure: true, refused: true, error: error?.message || String(error)}; }
+        kept.set(key, outcome);
+        onSettled(pkg, look, outcome);
+        return outcome;
+      })().finally(() => running.delete(key)));
+    }
+    return running.get(key);
+  }
+  return {
+    look,
+    // Whether look(pkg, look) would answer without fetching anything.
+    known: (pkg, look = modeOf(pkg)) => published(machineFor(pkg), look) || kept.has(keyOf(pkg, look)),
+    // Whether this machine's file is known to install as published though its look is another (a refusal).
+    refused: (pkg, look = modeOf(pkg)) => !published(machineFor(pkg), look) && kept.get(keyOf(pkg, look))?.refused === true,
+    // For lookedKit: each of these packages' file in its look now, and every other look's known here.
+    current(packages) {
+      const looked = new Map();
+      for (const pkg of packages) {
+        const m = machineFor(pkg);
+        if (!m) continue;
+        const mode = modeFor(m), mine = published(m, mode) ? null : kept.get(keyOf(pkg, mode))?.file ?? null;
+        const crcs = ['grayscale'].map(other => kept.get(keyOf(pkg, other))?.file?.crc32).filter(Boolean);
+        if (mine || crcs.length) looked.set(pkg.id, {from: pkg.sha256, file: mine, crcs});
+      }
+      return looked;
+    },
+  };
 }
 
 export async function lookedXymod(bytes, machine, graphics) {
@@ -4075,8 +4156,11 @@ export async function lookedXymod(bytes, machine, graphics) {
   const look = selectArtwork(machine, 'grayscale');
   if (look === machine.artwork) return null;
   const shown = text.slice(0, at) + look + text.slice(at + machine.artwork.length);
-  // The page's room on the device: the automatic conversion keeps every element and attribute; a developer's design must fit.
+  // The page's room on the device: the automatic conversion keeps every element and attribute; a developer's design must fit,
+  // and hold no more texts than the published page, whose kernel heap the device checks for each text (LoadPackage.hpp
+  // parseSvg): past either, the device would show the generic page instead.
   check(artworkBytes(shown) <= ARTWORK_ROOM, `${machine.id}: its grayscale design would take more than a page has on the device`);
+  check(svgTexts(shown) <= svgTexts(text), `${machine.id}: its grayscale design has more texts than its published page`);
   const changed = withContent(parts, {...files, [displays[0]]: utf8.encode(shown)});
   // What a base reads of it: everything but its content and the sizes that follow from it, as published.
   await readXymod(changed, {expectedId: machine.id});

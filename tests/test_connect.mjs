@@ -75,7 +75,7 @@ function screen(t, {library = [], mods = {files: [], settings: settings('ok')}, 
     build: async () => { f.builds++; return site.zip?.(f.selection, numbers()) ?? f.selection; }, modFiles: async ids => new Map(ids.map(id => [id, site.mods[id]])), installing: on => f.locks.push(on), install: () => { f.connect.start(4); return f.connect.install(); },
     async loadOs(bytes) { f.loaded.push(bytes); return f.hasOs = bytes.length === 100; },
     present(ids) { f.present = ids; f.removing = f.removing.filter(id => ids.includes(id)); }, removing: () => f.removing,
-    use({on, numbers}) { f.used.push({on, numbers}); if (on) f.selection = on; }};
+    use({on, numbers}) { f.used.push({on, numbers}); if (on) f.selection = on; }, prepare: site.prepare};
   f.$ = id => elements.get(id);
   f.state = () => f.$('connect-screen').dataset.state;
   f.settle = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); await new Promise(setImmediate); };
@@ -215,6 +215,24 @@ test('mods this site doesn’t have are named, not chosen', () => {
 });
 
 const lines = (f, id) => f.$(id).children.map(li => li.textContent);
+
+test('step 4 says it is preparing machine files, and how far, while they are fetched; then what Install will do', async t => {
+  let finish, asked = null;
+  const prepare = (held, chosen, onProgress) => {
+    asked = [held, chosen];
+    onProgress(0, 3); onProgress(1, 3);
+    return new Promise(resolve => { finish = () => { onProgress(3, 3); resolve(); }; });
+  };
+  const f = screen(t, {granted: true, selection: ['moth'], site: {prepare},
+    mods: {files: [{id: 'karplus', name: 'Karplus', crc32: '12345678'}], settings: settings('ok')}});
+  f.connect.start(); await f.settle(); f.connect.start(4);
+  assert.equal(f.state(), 'preparing');
+  assert.deepEqual(asked, [new Map([['karplus', '12345678']]), f.selection]);
+  assert.equal(f.$('connect-progress').hidden, false);
+  assert.equal(f.$('connect-reading').textContent, 'Preparing machine files · 1 of 3');
+  finish(); await f.settle();
+  assert.equal(f.state(), 'ready');
+});
 
 test('step 4 installs, says what is there now, and starts it', async t => {
   const f = screen(t, {granted: true, selection: ['moth']});

@@ -42,6 +42,8 @@ const STATES = {
   connecting: {title: 'Connecting…', art: {cable: true}},
   asking: {title: 'Press m4 on your OP–XY.', detail: 'It asks you to allow this computer.', art: {module: 4}},
   reading: {title: 'Reading your OP–XY…', detail: 'Keep the cable connected.', art: {cable: true}},
+  // Step 4: the chosen machines' files in their looks, fetched and rewritten before they are compared (whenPrepared).
+  preparing: {title: 'Preparing machine files…', detail: 'Fetching each machine’s file in its look, to compare with your OP–XY.', art: {cable: true}},
   connected: {title: 'OP–XY connected.', art: {cable: true}},
   notChosen: {title: 'No OP–XY chosen.', detail: 'Not in the list? ' + MENU, action: 'Try again', art: {play: true}},
   noAnswer: {title: 'Your OP–XY isn’t in the XY Forever menu.', detail: 'Hold ▶ while switching it on.', action: 'Try again', art: {play: true}},
@@ -75,10 +77,10 @@ const STATES = {
   notStarted: {title: 'Open-XY couldn’t be started.', art: {cable: true}},
 };
 // These show the progress bar; nothing else can be done meanwhile.
-const WORKING = new Set(['reading', 'adding', 'installing', 'starting']);
+const WORKING = new Set(['reading', 'preparing', 'adding', 'installing', 'starting']);
 const WAITING = new Set(['choosing', 'connecting', 'asking', ...WORKING]);
 // Step 4's own states: left with it, and shown again only by what leads to them.
-const INSTALL = new Set(['ready', 'installed', 'started', 'replace', 'repair', 'official', 'full', 'space', 'notInstalled', 'notStarted']);
+const INSTALL = new Set(['preparing', 'ready', 'installed', 'started', 'replace', 'repair', 'official', 'full', 'space', 'notInstalled', 'notStarted']);
 
 const fileIds = ({mods}) => mods.files.map(file => file.id);
 // An older Open-XY on the screen: never by its version alone, which the new one can have too. Its label follows where there
@@ -225,10 +227,13 @@ export function deviceChoices(kit, {openXy, others = [], loose = null, mods, pro
   };
 }
 
-// The mods on the OP–XY, on or off, that this site has another file of; those in `removed` go.
-const outdated = (kit, {mods}, removed) => {
+// The mods on the OP–XY, on or off, that this site has another file of; those in `removed` go. A chosen one (`chosen`: the
+// loadable IDs selected) is updated to its file in the look chosen for it; one not chosen only for a newer release: a copy
+// in any look of this one (its row's `looks`, core.lookedKit) is up to date.
+const outdated = (kit, {mods}, removed, chosen) => {
   const held = new Map(mods.files.map(file => [file.id, file.crc32]));
-  return (kit.packages?.packages ?? []).filter(({id, crc32}) => held.has(id) && held.get(id) !== crc32 && !removed.includes(id)).map(({id}) => id);
+  return (kit.packages?.packages ?? []).filter(({id, crc32, looks = [crc32]}) => held.has(id) && held.get(id) !== crc32 &&
+    !removed.includes(id) && (chosen.includes(id) || !looks.includes(held.get(id)))).map(({id}) => id);
 };
 
 // What an install undoes that the person or the OP–XY chose, as XY Forever's add does with the firmware: the Open-XY it
@@ -262,7 +267,7 @@ export function installPlan(client, kit, {library, openXy, marked = [], mods, st
   const there = new Set(fileIds({mods}));
   // A file of the same ID that is neither this site's nor one this browser sent (`known`: their CRC-32s) is written over: it
   // may be someone's own build. The site's earlier releases aren't listed anywhere the page can read.
-  const held = new Map(mods.files.map(file => [file.id, file.crc32])), other = outdated(kit, {mods}, removed);
+  const held = new Map(mods.files.map(file => [file.id, file.crc32])), other = outdated(kit, {mods}, removed, chosen);
   const over = other.filter(id => !known.includes(held.get(id)));
   const changes = [['Updates', other.filter(id => !over.includes(id))], ['Adds', chosen.filter(id => !there.has(id))], ['Turns on', chosen.filter(id => there.has(id) && !on.has(id))],
     ['Turns off', [...packages.keys()].filter(id => there.has(id) && on.has(id) && !chosen.includes(id) && !removed.includes(id))]];
@@ -361,12 +366,16 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     showReady();
     $('connect-keep').children[at]?.children[0].focus();
   }
-  // The files on the OP–XY and those chosen, each in the look chosen for it (builder.prepare), before they are compared
-  // with what the OP–XY holds: a file sent in that look is up to date.
-  // `then` runs at once when there is nothing to work out (all in their published look).
+  // The files chosen, each in the look chosen for it, and those on the OP–XY (builder.prepare), before they are compared
+  // with what the OP–XY holds: a file sent in that look is up to date. Meanwhile the screen says so, or, during an install,
+  // its progress line. `then` runs at once when there is nothing to fetch.
   function whenPrepared(found, then) {
-    const pending = builder.prepare?.([...new Set([...fileIds(found), ...builder.loadable()])]), mine = ticket;
-    return pending ? pending.then(() => mine === ticket ? then() : undefined) : then();
+    const mine = ticket, installing = state === 'installing';
+    const say = (done, total) => mine === ticket && progress(`Preparing machine files · ${done} of ${total}`, total ? done / total : 0);
+    const pending = builder.prepare?.(new Map(found.mods.files.map(file => [file.id, file.crc32])), builder.loadable(), say);
+    if (!pending) return then();
+    if (!installing) show('preparing');
+    return pending.then(() => mine === ticket ? then() : undefined);
   }
   function showReady() {
     const older = olderPlan(device, keep);
@@ -474,7 +483,7 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
       // The files on it in the looks chosen for them, so those already sent in that look aren't sent again.
       if (!await whenPrepared(device, () => true)) return;
       const remove = olderPlan(device, keep).filter(entry => !entry.stays), removeMods = builder.removing();
-      const updates = await builder.modFiles(outdated(builder.kit(), device, removeMods).filter(id => !bundle.mods.has(id)));
+      const updates = await builder.modFiles(outdated(builder.kit(), device, removeMods, builder.loadable()).filter(id => !bundle.mods.has(id)));
       if (mine !== ticket) return;
       progress('Sending', .1);
       const result = await writeBuild(client, connection, device, bundle, {remove, removeMods, updates, numbers: builder.numbers() ?? {}, rules: builder.kit().profile.identities ?? null,
