@@ -105,6 +105,72 @@ test('Connect reads the OP–XY, fills the builder and goes on', async t => {
   assert.notEqual(f.state(), 'idle');  // straight from XY Forever: nothing to switch on
 });
 
+const actions = f => f.$('connect-actions').children.map(b => b.textContent);
+
+test('Disconnect lets the OP–XY go, keeps the choices and step, and only Connect takes it again', async t => {
+  const f = screen(t, {granted: true, selection: ['moth']});
+  f.connect.start(); await f.settle();
+  assert.equal(f.state(), 'connected');
+  // A quiet link after the actions, not one of them.
+  const last = f.$('connect-actions').children.at(-1);
+  assert.deepEqual([last.textContent, last.className], ['Disconnect', 'text-button connect-disconnect']);
+  f.selection = ['moth', 'karplus'];
+  await f.click('Disconnect');
+  assert.deepEqual([f.state(), f.$('connect-title').textContent, f.$('connect-detail').textContent, f.closed],
+    ['disconnected', 'Disconnected.', 'Other apps can use your OP–XY now.', 1]);
+  assert.deepEqual(actions(f), ['Connect']);
+  assert.deepEqual(f.selection, ['moth', 'karplus']);
+  // Nothing takes it again by itself: the port coming back, the in-use poll, another step and back, leaving and returning.
+  f.serial.dispatchEvent(new Event('connect')); await f.later(); await f.later();
+  f.connect.start(4); await f.settle(); f.connect.start(1); await f.settle();
+  f.connect.stop(); f.connect.start(1); await f.settle(); await f.later();
+  assert.deepEqual([f.state(), f.opened], ['disconnected', 1]);
+  assert.deepEqual(f.selection, ['moth', 'karplus']);
+  // Connect does.
+  await f.click('Connect');
+  assert.deepEqual([f.state(), f.opened], ['connected', 2]);
+  // Then it looks again by itself as before.
+  f.connection.connected = false; f.serial.dispatchEvent(new Event('disconnect')); await f.later();
+  assert.equal(f.state(), 'lost');
+  f.serial.dispatchEvent(new Event('connect')); await f.later();
+  assert.equal(f.state(), 'connected');
+});
+
+test('Disconnect during a read cancels it; an error while closing leaves it disconnected', async t => {
+  const f = screen(t, {granted: true});
+  let release;
+  const mods = f.mods;
+  Object.defineProperty(f, 'mods', {configurable: true, get: () => new Promise(resolve => { release = () => resolve(mods); })});
+  f.connect.start(); await f.settle();
+  assert.equal(f.state(), 'reading');
+  assert.equal(actions(f).at(-1), 'Disconnect');
+  await f.click('Disconnect');
+  assert.equal(f.state(), 'disconnected');
+  release(); await f.settle();
+  assert.deepEqual([f.state(), f.used, f.nexts], ['disconnected', [], 0]);
+  // On Step 4, with an error while closing.
+  Object.defineProperty(f, 'mods', {configurable: true, value: mods, writable: true});
+  await f.click('Connect');
+  f.connect.start(4); await f.settle();
+  assert.equal(f.state(), 'ready');
+  f.connection.close = () => { throw new Error('busy'); };
+  await f.click('Disconnect');
+  assert.equal(f.state(), 'disconnected');
+  await f.click('Connect');
+  f.connection.close = async () => { throw new Error('busy'); };
+  await f.click('Disconnect'); await f.settle();
+  assert.equal(f.state(), 'disconnected');
+});
+
+test('Disconnect is not offered while the OP–XY is written', async t => {
+  const f = screen(t, {granted: true, selection: ['moth'], site: {zip: () => new Promise(() => {})}});
+  f.connect.start(); await f.settle(); f.connect.start(4);
+  assert.equal(actions(f).at(-1), 'Disconnect');
+  f.$('connect-actions').children.find(b => b.textContent === 'Install').onclick(); await f.settle();
+  assert.equal(f.state(), 'installing');
+  assert.equal(actions(f).includes('Disconnect'), false);
+});
+
 test('an OP–XY this site was allowed before is found without a click', async t => {
   const f = screen(t, {granted: true});
   f.connect.start(); await f.settle();
@@ -637,7 +703,7 @@ test('every screen that stops an install has a way on, and the end says how to g
   opxy.files.delete(Client.LIBRARY_ROOT + '/opxy-121/os.ldr'); opxy.files.delete(Client.LIBRARY_ROOT + '/opxy-121/manifest.json');
   const f = screen(t, {granted: true, selection: ['moth'], opxy, site: siteOf('1.0', {moth: xymod('moth')})});
   f.connect.start(); await f.settle(); f.connect.start(4); await f.click('Install'); await f.until('replace'); await f.click('Replace it'); await f.until('official');
-  assert.deepEqual(f.$('connect-actions').children.map(item => item.textContent), ['Open XY Forever', 'Try again']);
+  assert.deepEqual(f.$('connect-actions').children.map(item => item.textContent), ['Open XY Forever', 'Try again', 'Disconnect']);  // nothing is written: the port can be let go
   const done = screen(t, {granted: true, selection: ['moth']});
   done.connect.start(); await done.settle(); done.connect.start(4); await done.click('Install'); await done.until('installed');
   assert.match(done.$('connect-detail').textContent, /official OS.*knob 2.*OP-XY 1\.2\.1/);

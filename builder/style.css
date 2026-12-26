@@ -827,6 +827,8 @@ main:has([data-page="2"]:not([hidden])) .main-stage { min-height:calc(100dvh - 3
 .connect-keep label { display:flex; align-items:center; gap:10px; cursor:pointer; }
 .connect-keep input { flex:none; width:18px; height:18px; margin:0; accent-color:#73f59b; }
 #connect-actions a { flex:1 1 160px; text-align:center; text-decoration:none; }
+/* Disconnect: a quiet link under the actions, never one of them. */
+#connect-actions>.connect-disconnect { flex:0 0 100%; min-height:0; padding:4px 0; background:none; border:0; text-align:left; text-decoration:underline; text-underline-offset:3px; }
 #connect-progress { margin-top:20px; }
 #connect-progress .file-result { margin:10px 0 0; }
 .transfer-bar[data-moving=true] span { width:30%!important; }
