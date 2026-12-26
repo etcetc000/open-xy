@@ -149,7 +149,8 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
     require(late is True or 'late_blocks' not in manifest, 'Manifest late_blocks must be true when present')
     chosen = manifest.get('loadable', {})
     profile, machines, definitions = configuration(package_collection(package), package_layout(package), memory, late,
-                                                   loader_base=bool(chosen.get('base')))
+                                                   loader_base=bool(chosen.get('base')),
+                                                   loadable=chosen.get('machines', ()))
     machines = with_loadable(machines, chosen.get('machines', ()))
     # A rebuild that compiles again every unit this build compiled, and every kept unit (object_cache) no earlier
     # verification proved; only proven kept units are taken. The comparison below proves the rest.
@@ -238,7 +239,8 @@ def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layou
     memory = build_memory(memory, loader=loader_base or bool(loadable_ids))
     if local_platform.ACTIVE.get():
         require(Path(out).name.endswith('-dev'), 'A local platform extension package must end in -dev')
-    profile, machines, definitions = configuration(entries, layout, memory, late, loader_base=loader_base)
+    profile, machines, definitions = configuration(entries, layout, memory, late, loader_base=loader_base,
+                                                   loadable=loadable_ids)
     machines = with_loadable(machines, loadable_ids)
     require(not any(m.contains(out) for m in machines), 'Keep build output outside every machine folder')
     stock = read(stock_os)
