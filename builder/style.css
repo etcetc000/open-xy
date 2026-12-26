@@ -817,3 +817,20 @@ main:has([data-page="2"]:not([hidden])) .main-stage { min-height:calc(100dvh - 3
 .transfer-bar[data-moving=true] span { width:30%!important; }
 @media(prefers-reduced-motion:no-preference) { .transfer-bar[data-moving=true] span { animation:connect-moving 1.4s ease-in-out infinite alternate; } }
 @keyframes connect-moving { to { transform:translateX(233%); } }
+.connect-tfw { display:grid; gap:14px; margin:18px 0 0; padding-left:20px; font-size:14px; }
+.connect-tfw[hidden] { display:none; }
+.connect-tfw .drop { min-height:120px; margin-top:10px; }
+#connect-other,.ways>.text-button { padding:0; text-decoration:underline; text-underline-offset:3px; }
+#connect-other { margin-top:24px; }
+/* The first screen: one way in, the others small below it. */
+.ways { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:24px 0; text-align:center; }
+.ways p { margin:0; font-size:18px; line-height:24px; text-wrap:balance; }
+.ways .name { white-space:nowrap; }
+.ways h1 { margin:0 0 16px; font-size:clamp(34px,4.6vw,56px); line-height:1; text-wrap:balance; }
+.ways .primary { min-width:240px; min-height:56px; margin:40px 0; font-size:17px; }
+.ways>.text-button { min-height:0; font-size:14px; line-height:20px; }
+.ways #ways-connect { color:var(--ink); }
+.ways #ways-without { margin-top:16px; }
+/* Taller than a short window, it scrolls. */
+main:has([data-page="7"]:not([hidden])) { height:auto; }
+@media(max-width:560px) { .ways .primary { width:100%; } }

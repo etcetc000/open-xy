@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import * as Client from '../builder/xy-forever.mjs';
 import {assignNumbers, numbersFit} from '../builder/core.mjs';
-import {buildNumbers, createConnect, deviceChoices, errorState} from '../builder/connect.mjs';
+import {buildNumbers, createConnect, deviceChoices, errorState, getXyForever, installPlan, readDevice} from '../builder/connect.mjs';
 import {supportsSerial} from '../builder/browser.mjs';
 
 const {XyfError} = Client;
@@ -18,7 +18,7 @@ const {identities: IDENTITIES} = JSON.parse(readFileSync(new URL('../profiles/op
 const KIT = {profile: {id: 'opxy-1.2.1', stock_bytes: 100, identities: IDENTITIES}, machines: [], fixed: {}, packages: {packages: [pkg('karplus'), pkg('moth'), pkg('cape', 'extension')]}};
 
 class Element extends EventTarget {
-  children = []; dataset = {}; style = {}; hidden = false; textContent = '';
+  children = []; files = []; value = ''; dataset = {}; style = {}; hidden = false; textContent = '';
   replaceChildren(...children) { this.children = children; }
   contains(other) { return this.children.includes(other); }
   setAttribute(name, value) { this[name] = value; }
@@ -28,7 +28,7 @@ class Element extends EventTarget {
 
 // The screen with a client and an OP–XY that only answer what the test says.
 function screen(t, {library = [], mods = {files: [], settings: settings('ok')}, files = {}, os = new Uint8Array(100),
-  open = () => {}, granted = false, selection = [], info = {}, load} = {}) {
+  open = () => {}, granted = false, selection = [], info = {}, load, kept = {}} = {}) {
   const html = readFileSync(new URL('../builder/install.html', import.meta.url), 'utf8');
   const elements = new Map([...html.matchAll(/\bid="(connect-[^"]+)"/g)].map(([, id]) => [id, new Element()]));
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'document');
@@ -37,32 +37,49 @@ function screen(t, {library = [], mods = {files: [], settings: settings('ok')}, 
   t.after(() => previous ? Object.defineProperty(globalThis, 'document', previous) : delete globalThis.document);
   const port = {getInfo: () => Client.USB_FILTERS[0]};
   const serial = Object.assign(new EventTarget(), {getPorts: async () => granted ? [port] : [], requestPort: async () => port});
-  const f = {serial, opened: 0, closed: 0, nexts: 0, used: [], loaded: [], calls: [], timers: [], selection, hasOs: false, open, mods, os};
+  const stored = new Map(Object.entries(kept));
+  const storage = {getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value), removeItem: key => stored.delete(key)};
+  const f = {serial, stored, locks: [], builds: 0, opened: 0, closed: 0, nexts: 0, used: [], loaded: [], calls: [], timers: [], selection, hasOs: false, open, mods, os};
   const connection = () => {
     const c = {connected: true, info, onAsk(listener) { f.ask = listener; },
       async close() { c.connected = false; f.closed++; },
       async readFile(path) { f.calls.push(path); if (!files[path]) throw failure('not_found'); return files[path]; }};
     return f.connection = c;
   };
-  const client = {...Client, libraryBases: async () => library, configGet: async () => ({base: 'opxy-121'}),
+  let startup = 'opxy-121';
+  const client = {...Client, libraryBases: async () => library, configGet: async () => ({base: startup}),
+    // An install: the build is only its mods' IDs. `f.cut` throws in place of the firmware's write.
+    parseOpenXyZip: async ids => ({osLdr: Uint8Array.of(1), content: new Map(), mods: new Map(ids.map(id => [id, new Uint8Array(32)])), numbers: new Map()}),
+    freeSpace: async () => 1e9, checkMods: async () => {}, setStartup: async (c, id) => { startup = id; },
+    async addOpenXyFirmware(c, {mods}) {
+      if (f.cut) { f.connection.connected = false; throw f.cut; }
+      library = [...library, {id: 'user-open-xy', name: 'Open-XY', kind: 'open-xy', loader: 'yes'}];
+      f.mods = {files: [...mods.keys()].map(id => mod(id)), settings: settings('ok', ...mods.keys())};
+      return {id: 'user-open-xy', mods: 'on'};
+    },
+    startFirmware: async () => { f.started = startup; },
     installedMods: async () => f.mods, modProblems: () => new Map(),
     readStockOs: async (c, {onProgress}) => { onProgress(40); f.half = f.$('connect-reading').textContent; return f.os; },
     async connectWebSerial({choose, serial}) {
       if (choose) await serial.requestPort();
       await f.open(); f.opened++; return connection();
     }};
+  f.client = client;
   const builder = {kit: () => KIT, selection: () => f.selection, numbers: () => ({}), hasOs: () => f.hasOs, next: () => f.nexts++,
+    loadable: () => f.selection, summary: () => ({version: '1.0', machines: f.selection.length, extensions: 0}),
+    build: async () => { f.builds++; return f.selection; }, installing: on => f.locks.push(on), install: () => { f.connect.start(4); return f.connect.install(); },
     async loadOs(bytes) { f.loaded.push(bytes); return f.hasOs = bytes.length === 100; },
     use({on, numbers}) { f.used.push({on, numbers}); if (on) f.selection = on; }};
   f.$ = id => elements.get(id);
   f.state = () => f.$('connect-screen').dataset.state;
   f.settle = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); await new Promise(setImmediate); };
+  f.until = async state => { for (let i = 0; i < 200 && f.state() !== state; i++) await new Promise(resolve => setTimeout(resolve, 2)); assert.equal(f.state(), state); };
   f.later = async () => { for (const run of f.timers.splice(0)) run(); await f.settle(); };
   f.click = async label => {
     const button = f.$('connect-actions').children.find(b => b.textContent === label);
     assert.ok(button, 'Missing action: ' + label); await button.onclick(); await f.settle();
   };
-  f.connect = createConnect(builder, {load: load ?? (async () => client), serial, visuals: {device: () => new Element()},
+  f.connect = createConnect(builder, {load: load ?? (async () => client), serial, visuals: {device: () => new Element()}, storage,
     later: run => f.timers.push(run)});
   return f;
 }
@@ -78,6 +95,8 @@ test('Connect reads the OP–XY, fills the builder and goes on', async t => {
   assert.equal(f.$('connect-state').textContent, 'OP–XY connected');
   f.connect.stop();
   assert.equal(f.closed, 1); assert.equal(f.$('connect-state').hidden, true);
+  f.connect.start(1, true); await f.settle();
+  assert.notEqual(f.state(), 'idle');  // straight from XY Forever: nothing to switch on
 });
 
 test('an OP–XY this site was allowed before is found without a click', async t => {
@@ -185,4 +204,84 @@ test('mods this site doesn’t have are named, not chosen', () => {
   assert.deepEqual(found, ['Open-XY · 2 machines, 1 extension', 'Added by you: My synth']);
   const newer = {files: [mod('karplus')], settings: settings('newer')};
   assert.equal(deviceChoices(KIT, {openXy: null, mods: newer, problems: new Map(), numbers: {numbers: {}, how: 'missing'}}).on, null);
+});
+
+const lines = (f, id) => f.$(id).children.map(li => li.textContent);
+
+test('step 4 installs, says what is there now, and starts it', async t => {
+  const f = screen(t, {granted: true, selection: ['moth']});
+  f.connect.start(); await f.settle(); f.connect.start(4);
+  assert.equal(f.state(), 'ready'); assert.deepEqual(lines(f, 'connect-found'), ['Open-XY 1.0 · 1 machine']); assert.equal(f.builds, 0);
+  await f.click('Install'); await f.until('installed');
+  assert.deepEqual(lines(f, 'connect-found'), ['Open-XY 1.0', '1 machine', 'Starts when you switch your OP–XY on']);
+  assert.deepEqual(f.locks, [true, false]); assert.equal(f.stored.has('open-xy-unfinished-install'), false);
+  await f.click('Start Open-XY');
+  assert.equal(f.state(), 'started'); assert.equal(f.started, 'user-open-xy');
+});
+
+test('a cable pulled while installing: back again it goes on by itself, unless another step is open by then', async t => {
+  for (const left of [false, true]) await t.test(left ? 'left' : 'stayed', async t => {
+    const f = screen(t, {granted: true, selection: ['moth']});
+    f.connect.start(); await f.settle(); f.connect.start(4);
+    f.cut = failure('disconnected');
+    await f.click('Install'); await f.until('lost'); assert.deepEqual(f.locks, [true, false]);
+    f.cut = null; if (left) f.connect.leave();
+    f.serial.dispatchEvent(new Event('connect')); await f.later();
+    await f.until(left ? 'ready' : 'installed'); assert.equal(f.builds, left ? 1 : 2);
+  });
+});
+
+test('after a reload an unfinished install is offered, for this browser’s choice', async t => {
+  const f = screen(t, {granted: true, selection: ['moth'], kept: {'open-xy-unfinished-install': '{"startup":null}'},
+    mods: {files: [mod('karplus')], settings: settings('ok')}});
+  f.connect.start(); await f.settle();
+  assert.equal(f.state(), 'unfinished'); assert.equal(f.nexts, 0); assert.deepEqual(f.selection, ['moth']);
+  await f.click('Finish installing'); await f.until('installed');
+});
+
+test('newer settings stop the install before the build', async t => {
+  const f = screen(t, {granted: true, selection: ['moth'], mods: {files: [], settings: settings('newer')}});
+  f.connect.start(); await f.settle(); f.connect.start(4); await f.click('Install'); await f.until('newer');
+  assert.equal(f.builds, 0);
+});
+
+test('what an install changes is named', () => {
+  const mods = {settings: settings('ok', 'karplus', 'mine')};
+  assert.deepEqual(installPlan(KIT, {openXy: {}, others: [], mods}, ['moth']).notes, ['Adds moth', 'Turns off karplus']);
+  assert.deepEqual(installPlan(KIT, {library: [], openXy: null, others: [], mods}, ['moth']).notes, []);
+  assert.match(getXyForever('beta.open-xy.com'), /from=open-xy-beta$/); assert.match(getXyForever('open-xy.com'), /from=open-xy$/);
+});
+
+test('only an Open-XY that loads mods from files is replaced; any other stays in the menu', async () => {
+  const entry = (id, loader, more = {}) => ({id, name: id.toUpperCase(), kind: 'open-xy', source: '', loader, ...more});
+  const older = entry('a', 'no'), unknown = entry('b', ''), first = entry('c', 'yes'), second = entry('d', 'yes');
+  const mods = {files: [], settings: settings('ok')}, slot = entry('dev', 'yes', {source: 'dev'});
+  for (const [library, startup, replaced, line, detail = replaced ? /^This updates/ : /^The new Open-XY starts/] of [
+    [[older], 'a', null, 'Your older Open-XY (A) stays in the menu.'],
+    [[older], 'opxy-121', null, 'Your older Open-XY (A) stays in the menu.'],
+    [[{...older, name: 'Open-XY'}], 'a', null, 'Your older Open-XY stays in the menu.', /^The new Open-XY 2 starts/],
+    [[unknown, slot], 'b', null, 'Your other Open-XY (B) stays in the menu.'],
+    [[older, first], 'a', 'c', 'Your older Open-XY (A) stays in the menu.'],
+    [[older, unknown, first, second], 'd', 'd', 'Your other Open-XY (A, B) stays in the menu.'],
+    [[first, second], 'opxy-121', 'c', undefined],
+  ]) {
+    const client = {...Client, libraryBases: async () => library, configGet: async () => ({base: startup}), installedMods: async () => mods, modProblems: () => new Map()};
+    const device = await readDevice(client, {readFile: async () => { throw failure('not_found'); }}), plan = installPlan(KIT, device, []);
+    assert.equal(device.openXy?.id ?? null, replaced); assert.equal(plan.notes[0], line);
+    assert.match(plan.detail, detail);
+  }
+});
+
+test('OS 1.2.1 from its .tfw: unpacked on the way to a start, then the page goes on by itself', async t => {
+  const f = screen(t, {granted: true, os: null});
+  f.client.firmwareTfw = data => ({id: data.length === 121 ? 'opxy-121' : 'opxy-125'});
+  f.client.addFirmwareTfw = async () => ({id: 'opxy-121', outcome: 'queued'});
+  f.client.importQueuedFirmware = async () => ({ready: false, queued: true, reason: ''});
+  const drop = async size => { const file = f.$('connect-tfw-file'); file.files = [new Blob([new Uint8Array(size)])]; await file.onchange(); };
+  f.connect.start(); await f.settle(); assert.equal(f.state(), 'noOs'); assert.equal(f.$('connect-tfw').hidden, false);
+  await drop(125); assert.equal(f.state(), 'noOs'); assert.match(f.$('connect-detail').textContent, /isn’t the official/); assert.equal(f.started, undefined);
+  await drop(121); assert.equal(f.state(), 'restart'); assert.equal(f.started, 'opxy-121');
+  f.os = new Uint8Array(100);
+  f.serial.dispatchEvent(new Event('connect')); await f.later();
+  assert.equal(f.state(), 'connected');
 });

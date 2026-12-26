@@ -1,0 +1,178 @@
+// What the Connect mode writes to an OP–XY in XY Forever's menu (connect.mjs has its screens): the build as its own
+// Open-XY in the library, its machines and extensions, and what starts. `client` is xy-forever.mjs, `connection` an open
+// one, `device` what connect.mjs readDevice read just before.
+import {packagedNumbers, parseState, seedState} from './core.mjs';
+
+const STATE = '/yaffs2/open-xy/state.json';
+const utf8 = new TextEncoder();
+// While an install is under way: which firmware is to start afterwards (null: Open-XY). A cable pulled while the firmware
+// is replaced leaves OP-XY 1.2.1 as that, so the choice is kept in this browser until the install is finished.
+const UNFINISHED_KEY = 'open-xy-unfinished-install';
+
+export function unfinished(storage) {
+  try {
+    const kept = JSON.parse(storage.getItem(UNFINISHED_KEY));
+    return kept && (kept.startup === null || typeof kept.startup === 'string') ? {startup: kept.startup} : null;
+  } catch { return null; }
+}
+const remember = (storage, startup) => { try { storage.setItem(UNFINISHED_KEY, JSON.stringify({startup})); } catch {} };
+const forget = storage => { try { storage.removeItem(UNFINISHED_KEY); } catch {} };
+
+// A refusal, with nothing written: the screen connect.mjs shows for it, and that screen's line where it has none.
+export const refusal = (state, detail) => Object.assign(new Error(detail ?? state), {state, detail});
+
+// The entry's name in the library: "Open-XY", or "Open-XY 2" and so on beside another of that name, as XY Forever numbers
+// its ids. On an update a name the person chose stays; one that names a version ("Open-XY 0.0.8") would be wrong.
+export function entryName({library, openXy}) {
+  if (openXy && !/^open-xy\s+v?\d/i.test(openXy.name)) return openXy.name;
+  const taken = new Set(library.filter(entry => entry.id !== openXy?.id).map(entry => entry.name.toLowerCase()));
+  for (let n = 1;; n++) {
+    const name = n === 1 ? 'Open-XY' : 'Open-XY ' + n;
+    if (!taken.has(name.toLowerCase())) return name;
+  }
+}
+
+// The firmware that is to start afterwards; null: Open-XY, as after a first install.
+export function startupAfter({library, startup, openXy}, kept) {
+  if (kept) return library.some(entry => entry.id === kept.startup) && kept.startup !== openXy?.id ? kept.startup : null;
+  return openXy && openXy.id !== startup ? startup : null;
+}
+
+// Why nothing can be written, as far as the OP–XY alone says.
+export function refuse(client, {mods, openXy, library}) {
+  if (mods.settings.state === 'newer') throw refusal('newer');
+  if (!openXy && library.length >= client.protocol.MAX_LIBRARY) throw refusal('full');
+}
+
+// The library entry holds this very os.ldr and content; its mods are not part of it.
+async function sameFirmware(client, connection, id, bundle) {
+  let list;
+  try { list = await connection.readFile(`${client.LIBRARY_ROOT}/${id}/files.sha256`); }
+  catch (error) { if (client.isXyfError(error, 'not_found')) return false; throw error; }
+  const held = new TextDecoder().decode(list).split('\n').filter(line => line && !line.endsWith('  manifest.json'));
+  const files = [['os.ldr', bundle.osLdr], ...[...bundle.content].map(([path, data]) => ['content/' + path, data])];
+  const lines = await Promise.all(files.map(async ([path, data]) => `${client.hex(await client.sha256(data))}  ${path}`));
+  return held.length === lines.length && lines.every(line => held.includes(line));
+}
+
+const sizes = files => [...files].reduce((sum, data) => sum + data.length, 0);
+const mb = bytes => Math.ceil(bytes / 1e6) + ' MB';
+
+// Room for the new files beside what they replace, and for the content's working copy.
+async function checkSpace(client, connection, {mods}, bundle, firmware) {
+  const held = new Map(mods.files.map(file => [file.id, file.crc32]));
+  const sent = [...bundle.mods].filter(([id, data]) => held.get(id) !== new DataView(data.buffer, data.byteOffset)
+    .getUint32(12, true).toString(16).padStart(8, '0')).map(([, data]) => data);
+  const needs = sizes(sent) + (firmware ? bundle.osLdr.length + 2 * sizes(bundle.content.values()) : 0);
+  const free = await client.freeSpace(connection);
+  if (needs > free) throw refusal('space', `This needs ${mb(needs)} and your OP–XY has ${Math.floor(free / 1e6)} MB free.`);
+}
+
+// Gives the library entry `id` another name by writing over its manifest.json, and that file's line in files.sha256
+// first. Not XY Forever's renameFirmware: that moves the whole folder away and a copy into its place, and a cable pulled
+// between the two loses the firmware, here the one that starts. Each of these writes takes effect at once and whole, and
+// a start reads only manifest.json, so it works after either; the next install writes both again.
+async function rename(client, connection, id, name) {
+  const root = `${client.LIBRARY_ROOT}/${id}`, read = async file => new TextDecoder().decode(await connection.readFile(`${root}/${file}`));
+  const manifest = utf8.encode(JSON.stringify({...JSON.parse(await read('manifest.json')), name}) + '\n');
+  const list = await read('files.sha256'), line = /^[0-9a-f]{64}(?=  manifest\.json$)/m;
+  if (!line.test(list)) throw new Error('This firmware’s file list is damaged.');
+  await connection.writeFile(`${root}/files.sha256`, utf8.encode(list.replace(line, client.hex(await client.sha256(manifest)))));
+  await connection.writeFile(`${root}/manifest.json`, manifest);
+}
+
+// The OP–XY stores its startup firmware a few seconds after it takes it: switched off before, it would start the old one.
+async function untilStored(client, connection) {
+  for (let i = 0;; i++) {
+    const {write} = await client.configGet(connection);
+    if (write === 'failed' || i === 150) throw new Error('The OP–XY didn’t save what starts. Try again.');
+    if (write !== 'writing') return;
+    await connection.pause(200);
+  }
+}
+
+// Puts `bundle` (parseOpenXyZip) on the OP–XY. When only machines differ, only those are sent. `packaged`: the IDs this
+// site has files for; one that is on and not chosen is turned off. Any other mod, the options and the numbers stay.
+// onProgress(share): 0 to 1 of the whole. `numbers`: the machine numbers after the build, `rules` the kit's for them and
+// `pages` the ones it may give (ownPages).
+export async function writeBuild(client, connection, device, bundle, {packaged, storage, onProgress = () => {},
+  numbers = {}, rules = null, pages = []}) {
+  refuse(client, device);
+  // Beside the numbers in `bundle`, those of machines on a stock page, which are to have a page of their own.
+  const held = new Set(Object.values(numbers).map(({page}) => page)), free = pages.filter(page => !held.has(page));
+  const seeded = seedState(device.state, {...Object.fromEntries([...bundle.numbers].map(([id, {pool, number, page}]) => [id, {[pool]: number, page}])),
+    ...packagedNumbers(numbers, [...bundle.mods.keys()], rules)}, free);
+  if (seeded) bundle = {...bundle, numbers: new Map(Object.entries(parseState(seeded).numbers)
+    .map(([id, {page, ...own}]) => [id, {pool: Object.keys(own)[0], number: Object.values(own)[0], page}]))};
+  const {openXy} = device, {settings} = device.mods;
+  const startup = startupAfter(device, unfinished(storage));
+  const firmware = !openXy || !await sameFirmware(client, connection, openXy.id, bundle);
+  await checkSpace(client, connection, device, bundle, firmware);
+  await client.checkMods(connection, bundle.mods.keys());
+  remember(storage, startup);
+
+  // Bytes for what is sent; putting a firmware's content in place counts as half a megabyte.
+  const modBytes = sizes(bundle.mods.values()), content = 5e5;
+  const firmwareBytes = firmware ? bundle.osLdr.length + sizes(bundle.content.values()) : 0;
+  const total = modBytes + firmwareBytes + (firmware && openXy ? 2 * content : 0) || 1;
+  const at = {mods: 0, 'restore-official': modBytes, upload: modBytes + (openXy ? content : 0), 'install-content': total - content};
+  const report = (kind, bytes) => onProgress(Math.min(1, (at[kind] + bytes) / total));
+
+  // A pulled cable ends the install, which goes on later. Anything else is left at that: what matters is done without it.
+  const attempt = async work => {
+    try { await work(); return true; }
+    catch (error) { if (client.isXyfError(error, 'disconnected', 'timeout', 'in_use')) throw error; return false; }
+  };
+  const name = entryName(device);
+  if (openXy && name !== openXy.name) await attempt(() => rename(client, connection, openXy.id, name));
+  const off = packaged.filter(id => settings.on.has(id) && !bundle.mods.has(id)).map(id => [id, false]);
+  let id = openXy?.id, changes = off;
+  if (firmware) {
+    const added = await client.addOpenXyFirmware(connection, bundle, openXy ? {replace: id} : {name}, {
+      onStage: ({kind, done, total: size, fraction}) => report(kind, kind === 'mods' ? done
+        : kind === 'upload' ? done / size * firmwareBytes : (fraction ?? 0) * content)});
+    if (added.mods === 'kept') throw refusal('newer');
+    id = added.id;
+  } else {
+    await client.sendMods(connection, bundle.mods, {onProgress: done => report('mods', done)});
+    if (seeded) await connection.writeFile(STATE, seeded);
+    changes = [...off, ...[...bundle.mods.keys()].map(mod => [mod, true])];
+  }
+  if (changes.length && !await client.setMods(connection, new Map(changes))) throw refusal('newer');
+  // Replacing the firmware that ran last makes it the one that starts.
+  if ((await client.configGet(connection)).base !== (startup ?? id)) await client.setStartup(connection, startup ?? id);
+  await untilStored(client, connection);
+  forget(storage);
+}
+
+// Starts Open-XY; the OP–XY leaves the menu, and `connection` is closed. Another firmware that is set to start stays set.
+export async function startOpenXy(client, connection, {openXy, startup}, onProgress) {
+  if (openXy.id === startup) return client.startFirmware(connection, {onProgress});
+  const fields = {version: 1, mode: 2, id: openXy.id};
+  const body = client.protocol.encodeMenuConvergeRequest({...fields, sha256: new Uint8Array(32)}).subarray(0, -32);
+  await connection.call('menu.converge', {...fields, sha256: await client.sha256(body)});
+  while (connection.connected) {
+    try {
+      const {state, reason} = await client.sequenceReport(connection);
+      if (state === 'stopped') throw new Error(reason || 'The OP–XY stayed in its menu.');
+      if (state !== 'running') break;
+    } catch (error) {
+      if (client.isXyfError(error, 'disconnected', 'booting')) break;
+      if (!client.isXyfError(error, 'busy', 'not_found')) throw error;
+    }
+    await connection.pause(250);
+  }
+  if (!await connection.link.waitClosed(10_000)) await connection.close();
+}
+
+// The official .tfw, for an OP–XY without its copy of OS 1.2.1: true once it is unpacked, false when that waits for
+// the next start.
+export async function addOs(client, connection, data, onProgress) {
+  if (client.firmwareTfw(data)?.id !== client.STOCK_ID) throw new Error('That isn’t the official 1.2.1 .tfw.');
+  const {id, outcome} = await client.addFirmwareTfw(connection, data, {onProgress: (done, total) => onProgress(done / total * .5)});
+  if (outcome === 'installed') return true;
+  if (outcome === 'repair') return false;
+  const {ready, queued, reason} = await client.importQueuedFirmware(connection, id, {onProgress: share => onProgress(.5 + (share ?? 0) / 2)});
+  if (!ready && !queued) throw new Error(reason);
+  return ready;
+}

@@ -38,14 +38,17 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   document.querySelectorAll('[data-icon]').forEach(el => el.append(visuals.icon(el.dataset.icon)));
   document.querySelectorAll('[data-device-art]').forEach(el => el.append(visuals.device()));
   // Preview links can show the guide immediately; using the builder still needs acknowledgement.
-  let acknowledged = false;
+  let acknowledged = false, cameBack = false;
   let builderPreview = false, loadCollection, expertMode = false, building = false;
   try { expertMode = localStorage.getItem('open-xy-expert') === 'true'; } catch {}
   const browserAllowed = supportsBrowser();
-  // At #connect the site's Connect screen (connect.mjs, null in the single-file builder) takes the place of step 1, and
-  // keeps it while the machines are browsed from there. It needs other browser features than the guide.
-  let connecting = false;
+  // At #connect the site's Connect mode (connect.mjs, null in the single-file builder) takes the place of steps 1 and 4,
+  // and keeps it while the machines are browsed from there. It needs other browser features than the guide. Elsewhere
+  // step 1 first asks which way to install (`guide`: without XY Forever).
+  let connecting = false, guide = false;
   const allowed = () => connecting ? connection.supported : browserAllowed;
+  // Expert mode is for installing without XY Forever only.
+  const expertOffered = () => !connecting && (guide || !connection?.supported);
   const homeUrl = () => location.pathname + location.search + (connecting ? '#connect' : '');
   $('browser-blocked').hidden = browserAllowed;
   $('risk-acknowledgement').checked = false;
@@ -139,7 +142,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const target = !checkingOs && fitsLarger(...selection);
     return sentence(message) + (target ? largerHint(then, target) : '');
   };
-  let kit, stock, catalog, selected = [], selectedExtensions = [], inspected, inspectedLocked = null, inspectedExtension, linked, downloadUrl, built, builtMeta = null, layout, revision = 0;
+  let kit, stock, catalog, selected = [], selectedExtensions = [], inspected, inspectedLocked = null, inspectedExtension, linked, downloadUrl, built, builtZip = null, builtMeta = null, layout, revision = 0;
   const packageCache = new Map();
   // Encrypted site bundles (site-bundle.mjs): the site's kit as served, which unlocked bundles are spliced into;
   // the bundles it lists; those unlocked here; and the tail of the queue unlocks and forgets run in, one at a time.
@@ -181,6 +184,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   const browsing = {query: '', kind: 'all', keywords: [], favoritesOnly: false, sort: 'featured', sources: []};
   // The sources toggled on and the sections folded, kept for this browser session only.
   const GALLERY_KEY = 'open-xy-gallery-view';
+  const ACCEPTED_KEY = 'open-xy-risks-accepted';
   let folded = new Set();
   try {
     const stored = JSON.parse(sessionStorage.getItem(GALLERY_KEY) ?? '{}');
@@ -230,7 +234,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   const fail = error => status(error.message || String(error), true);
   function invalidate(stopWizard = true) {
     if (stopWizard) wizard.invalidate();
-    revision++; layout = built = builtMeta = null;
+    revision++; layout = built = builtMeta = builtZip = null;
     if (downloadUrl) { URL.revokeObjectURL(downloadUrl); downloadUrl = null; }
     $('download').removeAttribute('href');
     $('flow-download').removeAttribute('href');
@@ -248,14 +252,18 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     wizard.navigate(step);
     closeDrawer(false);
     if ([2, 3].includes(step)) $(step === 2 ? 'machine-memory-host' : 'extension-memory-host').append($('memory-choice'));
-    const page = step === 1 && connecting ? 6 : step;
+    const page = connecting && [1, 4].includes(step) ? 6 : step === 1 && connection?.supported && !guide ? 7 : step;
     document.querySelectorAll('[data-page]').forEach(p => p.hidden = Number(p.dataset.page) !== page);
     document.querySelectorAll('.steps button').forEach(b => {
       if (Number(b.dataset.step) === step) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current');
     });
+    $('expert-mode').hidden = !expertOffered();
     document.querySelector(`[data-page="${page}"] h1`).focus();
     visuals.reveal(document.querySelector(`[data-page="${page}"]`));
-    if (page === 6) connection.start();
+    if (page !== 6) { connection?.leave(); return; }
+    $('connect-eyebrow').textContent = step === 1 ? 'Step 1 of 4 · OP–XY' : 'Step 4 of 4 · Install';
+    $('connect-step').textContent = step === 1 ? 'Connect' : 'Install';
+    connection.start(step, cameBack);
   }
   function ready() {
     $('choose').disabled = !(kit && stock);
@@ -269,6 +277,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       : !selected.length ? 'Choose at least one machine.'
       : !linked ? 'This selection cannot be built. ' + (selectionError || 'Choose fewer machines.') : '';
     $('build').disabled = !!reason || building;
+    // Connect mode builds in step 4; the guide opens it with a finished build.
+    document.querySelector('.steps [data-step="4"]').disabled = connecting ? !!reason : !built;
     $('expert-mode').disabled = builderPreview || !acknowledged || !kit;
     $('just-browsing').hidden = builderPreview;
     $('expert-build').disabled = !!reason || building;
@@ -313,7 +323,30 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       invalidate(); renderMachines(); renderExtensions(); recalculate();
     },
     next() { navigate(2); recalculate(); },
+    extensions() { navigate(3); recalculate(); },
+    install,
+    // The first screen, with every way to install.
+    other() { guide = false; location.hash = ''; },
+    loadable: () => core.partitionSelection(kitFor(memoryMode()), selected).loadable,
+    summary() {
+      return {version: kit.version, machines: selectedMachines().length, extensions: chosenExtensions().length};
+    },
+    // The build's ZIP; throws what stops it.
+    async build() {
+      let why = null;
+      if (await build(false, {say() {}, failed(error) { why = error; }})) return builtZip;
+      throw why ?? new Error(selectionError || 'The build was stopped.');
+    },
+    // While it builds and writes, nothing else on the page can be used.
+    installing(on) {
+      if (on) rememberSelection();
+      for (const id of ['phase-nav', 'just-browsing']) $(id).inert = on;
+      window[on ? 'addEventListener' : 'removeEventListener']('beforeunload', stayOpen);
+    },
   });
+  const stayOpen = event => event.preventDefault();
+  // Step 4 of Connect mode, already under way.
+  function install() { navigate(4); connection.install(); }
   // Whether the address asks for the Connect screen; a preview opened from it leads back to it.
   function setConnecting(on) {
     if (!connection || on === connecting) return false;
@@ -322,6 +355,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     document.querySelector('.steps [data-step="1"]').lastElementChild.lastChild.data = on ? 'OP–XY' : 'OS';
     document.querySelector('.machine-tray [data-step="1"]').textContent = on ? '← OP–XY' : '← OS';
     $('build-setup').textContent = on ? 'Connect your OP–XY' : 'Go to OS setup';
+    $('build').textContent = on ? 'Continue →' : 'Build firmware →';
     return true;
   }
   function showEntryGate() {
@@ -342,6 +376,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('builder-workspace').inert = true;
   }
   function openPreviewLink() {
+    if (/^#preview\/expert\b/.test(location.hash) && !expertOffered()) history.replaceState(null, '', homeUrl());
     const match = /^#preview\/(machines|extensions|settings|expert)(?:\/([a-z0-9_-]+))?$/.exec(location.hash);
     const leavingMachines = builderPreview && !match;
     const moved = setConnecting(location.hash === '#connect' || connecting && location.hash.startsWith('#preview/'));
@@ -367,14 +402,25 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         }
       } else {
         $('phase-nav').hidden = !acknowledged;
+        guide = true;
         navigate(wizard.previewPage());
       }
     } else if (!acknowledged) showEntryGate();
     else if (leavingMachines || moved) navigate(1);
-    if (connecting && acknowledged && kit) connection.start();
-    if (builderPreview || leavingMachines) ready();
+    if (connecting && acknowledged && kit) connection.start(1, cameBack);
+    if (builderPreview || leavingMachines || moved) ready();
   }
   window.addEventListener('hashchange', openPreviewLink);
+  if (connection?.supported) {
+    $('ways-get').href = connection.getXyForever;
+    // Connected before: the page opens at Connect.
+    if (!location.hash && connection.before) history.replaceState(null, '', location.pathname + location.search + '#connect');
+    $('ways-connect').onclick = () => {
+      history.pushState(null, '', location.pathname + location.search + '#connect');
+      openPreviewLink();
+    };
+    $('ways-without').onclick = () => { guide = true; navigate(expertMode ? 5 : 1); };
+  }
   openPreviewLink();
   // Machine previews may load the collection without acknowledging the notice.
   // Leaving a preview still returns to the gate; installing requires acknowledgement.
@@ -384,18 +430,29 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('risk-acknowledgement').onchange = () => {
       $('risk-continue').disabled = !allowed() || !$('risk-acknowledgement').checked;
     };
-    $('risk-form').onsubmit = event => {
-      event.preventDefault();
-      if (!allowed() || !$('risk-acknowledgement').checked || !$('risk-form').reportValidity()) return;
+    const enter = () => {
       acknowledged = true;
       $('risk-gate').hidden = true;
       $('phase-nav').hidden = false;
       $('builder-workspace').hidden = false;
       $('builder-workspace').inert = false;
-      navigate(expertMode && !connecting ? 5 : 1);
+      navigate(expertMode && expertOffered() ? 5 : 1);
       if (kit) ready();
       resolve();
     };
+    $('risk-form').onsubmit = event => {
+      event.preventDefault();
+      if (!allowed() || !$('risk-acknowledgement').checked || !$('risk-form').reportValidity()) return;
+      try { sessionStorage.setItem(ACCEPTED_KEY, 'true'); } catch { /* asked again next time */ }
+      enter();
+    };
+    // Back from XY Forever's site in the same tab: the notice was accepted on the way there.
+    let accepted = false;
+    try { accepted = sessionStorage.getItem(ACCEPTED_KEY) === 'true'; } catch { /* asked again */ }
+    if (accepted && connecting && allowed()) {
+      cameBack = document.referrer.startsWith(new URL(connection.getXyForever).origin + '/');
+      enter();
+    }
   });
 
   async function readBounded(file, limit) {
@@ -1459,7 +1516,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     updateOverrideCount();
     linked = null; $('selection-count').textContent = selectedMachines().length + ' selected';
     try {
-      if (!selected.length) { warnSelection(); ready(); return; }
+      if (!selected.length) { status(); warnSelection(); ready(); return; }
       const memory = chosenKit();
       const {builtIn, loadable} = core.partitionSelection(memory, selected);
       const result = core.linkKit(memory, builtIn, numbers, selectedExtensions);
@@ -1485,10 +1542,10 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     warnSelection();
     ready();
   }
-  async function build(showOutput = true) {
+  async function build(showOutput = true, {say = status, failed = fail} = {}) {
     if (builderPreview || !acknowledged || building || !stock || !linked) return false;
     invalidate(false); building = true; ready();
-    const ticket = revision; $('build').disabled = true; status('Linking and checking your build…');
+    const ticket = revision; $('build').disabled = true; say('Linking and checking your build…');
     try {
       const selection = [...selected], settings = graphicsConfiguration.settings(selectedBuiltIns()), extensions = core.extensionSelection(kit, selectedExtensions);
       const mode = memoryMode(), memory = kitFor(mode);
@@ -1497,7 +1554,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       const checked = core.checkLoadableSelection(memory, result, loadable);
       const artifacts = {};
       if (checked.packages.length) {
-        status(`Downloading ${plural(checked.packages.length, 'package')}…`);
+        say(`Downloading ${plural(checked.packages.length, 'package')}…`);
         for (const pkg of checked.packages) {
           const cacheKey = `${pkg.file}:${pkg.sha256}`;
           let bytes = packageCache.get(cacheKey);
@@ -1533,7 +1590,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
           : mode === 'expanded' ? {reserved_bytes: memory.profile.reserved_bytes} : {}), files: hashes, hardware_qualified: false, cpu_measured: false});
       const zip = core.zipFiles(files);
       if (ticket !== revision) return false;
-      layout = nextLayout; built = files;
+      layout = nextLayout; built = files; builtZip = zip;
       builtMeta = {loadableIds: memory.loader ? loadable : null, hasLoader: Boolean(memory.loader),
         packagedIds: (memory.packages?.packages ?? []).map(p => p.id), numbers: result.numbers, numberRules: kit.profile.identities, numberPages: core.ownPages(kit)};
       rememberNumbers(result.numbers); downloadUrl = URL.createObjectURL(new Blob([zip], {type: 'application/zip'}));
@@ -1547,9 +1604,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       $('bundle-art').replaceChildren(visuals.bundle(Object.keys(files)));
       $('output-hash').textContent = 'OS (os.ldr) SHA-256: ' + hashes['os.ldr'];
       document.querySelector('.steps [data-step="4"]').disabled = false;
-      status(); if (showOutput) navigate(4);
+      say(); if (showOutput) navigate(4);
       return true;
-    } catch (error) { if (ticket === revision) fail(error); return false; } finally { building = false; ready(); }
+    } catch (error) { if (ticket === revision) failed(error); return false; } finally { building = false; ready(); }
   }
   document.querySelectorAll('[data-step]').forEach(b => b.onclick = () => {
     const step = Number(b.dataset.step);
@@ -1565,7 +1622,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     else updateOverrideCount();
   };
   $('choose-extensions').onclick = () => { navigate(3); recalculate(); };
-  $('build').onclick = () => build();
+  $('build').onclick = () => connecting ? navigate(4) : build();
   // Browsing opens the machine preview: no OS file, nothing to install.
   $('just-browsing').onclick = () => { location.hash = '#preview/machines'; };
   $('show-notices').onclick = () => $('notices-dialog').showModal();

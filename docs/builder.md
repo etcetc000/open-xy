@@ -13,29 +13,49 @@ leaves the browser.
 ## Just browsing
 
 To look through the machines without an OS file, choose **Just browsing**, either
-on the risk notice or next to **Expert mode**. It opens the machine collection
+on the risk notice or at the top of the builder. It opens the machine collection
 in audition preview at `#preview/machines`: you can search, filter and play the
 machines, but not build or install. **Go to OS setup** or the **OS** button
 returns to the normal builder. Until an OS is loaded, **Machines** and
 **Extensions** in the sidebar open this preview again.
 
-## Connect
+## With XY Forever
 
-`#connect` replaces step 1 with one screen, **Connect** (`builder/connect.mjs`); nothing links to it yet. It finds an
-OP–XY in XY Forever's menu over Web Serial (Chrome, Edge or Opera on a computer), reads OS 1.2.1, the installed Open-XY,
-its machines and extensions with their settings, and the [machine numbers](#capacity-and-machine-numbers), then fills
-the builder with them and goes on to **Machines**. It writes nothing to the OP–XY and saves nothing in the browser.
+On the site, **OS** first asks how to install: with [XY Forever](https://github.com/trappar/xy-forever), a firmware
+manager for the OP–XY (Chrome, Edge or Opera on a computer), or **Install without it**, the guide below. **Get XY
+Forever** opens its Install page, which leads back to `#connect`; **I already have XY Forever** goes there, and a browser
+that has connected before opens there directly. The single-file builder only has the guide.
+
+**Connect** (`builder/connect.mjs`) takes the place of step 1. It finds an OP–XY in XY Forever's menu over Web Serial,
+reads OS 1.2.1, the installed Open-XY, its machines and extensions with their settings, and the
+[machine numbers](#capacity-and-machine-numbers), then fills the builder with them and goes on to **Machines**. It
+writes nothing to the OP–XY and never keeps the OS in the browser.
 
 - What the OP–XY has on replaces this browser's choice of loadable machines; compiled-in ones stay. With nothing there,
   or settings that are damaged or newer than the page, this browser's choice stays.
 - Its machine numbers win over this browser's. One that no build here could keep is left out and
   that machine is numbered anew; the machines with fixed numbers have those whatever the OP–XY says.
 - After a pulled cable it connects again by itself and keeps what was changed on the page meanwhile.
-- **Install** is still the step for the dev menu.
+- An OP–XY without its copy of OS 1.2.1 can be given one: drop the official `.tfw`.
+
+**Install** (`builder/xy-install.mjs`) takes the place of step 4: it reads the OP–XY again, builds, and sends what
+differs.
+
+- The first Open-XY is added to the library and becomes the firmware that starts. A later one takes its place, and what
+  starts stays as it was. An entry named with a version ("Open-XY 0.0.8") becomes "Open-XY".
+- Only an Open-XY that loads machines from files is replaced. An older one, or one whose record doesn't say, stays in the
+  library, and the new one is added beside it ("Open-XY 2" when the name is taken).
+- Machines of this site that are no longer selected are turned off; their files stay. Other mods, options and numbers
+  aren't touched.
+- With the same OS file on the OP–XY already, only machines are sent.
+- After a pulled cable it goes on once the OP–XY is back; after a reload the page offers **Finish installing**. Until then
+  this browser remembers which firmware is to start.
+- Nothing is written when there is no room, the library is full, or the settings are from a newer Open-XY.
 
 ## Expert mode
 
-After acknowledging the notice, choose **Expert mode** for a compact build panel.
+**Expert mode** is a compact build panel for installing without XY Forever: choose it at the top once that guide is
+open. It isn't offered with XY Forever, nor on the page that asks how to install.
 The mode and your machine/extension choices are remembered in this browser.
 Load a `layout.json` config, or edit the selection, and choose a verified
 `os.ldr`. **Save config** exports your selection and machine numbers before a
@@ -290,7 +310,7 @@ an explicit click and USB permission, and releases the connection afterwards.
 ### XY Forever client
 
 `builder/xy-forever.mjs` (MIT, `builder/xy-forever.LICENSE`) is the client of
-[XY Forever](https://github.com/trappar/xy-forever), unchanged: `dist/xy-forever.mjs` of its npm package. [Connect](#connect)
+[XY Forever](https://github.com/trappar/xy-forever), unchanged: `dist/xy-forever.mjs` of its npm package. [Connect](#with-xy-forever)
 talks to an OP–XY in XY Forever's menu through it, over Web Serial, which `Permissions-Policy` allows for the site
 itself only. The single-file builder leaves it out.
 
