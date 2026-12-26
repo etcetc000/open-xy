@@ -16,7 +16,8 @@ bool initialized, /**< Tracks whether initialized applies during permission-chec
     dispatching; /**< Tracks whether dispatching applies during permission-checked extension events. */
 /// Fixed storage for notification in permission-checked extension events.
 char notification[32];
-const u32 min_notify_milliseconds = 250, max_notify_milliseconds = 5000;
+const u32 min_notify_milliseconds = 250, ///< Minimum timed notification duration in ms.
+    max_notify_milliseconds = 5000;     ///< Maximum timed notification duration in ms.
 
 // The actions one callback may take, and what it has done with them: one stock
 // undo transaction and at most one notification per callback. `deciding` is set
@@ -42,7 +43,9 @@ bool monitor_requested;
 #endif
 // Keys whose withheld press is still owned, until its release: one for every
 // key a claim may name (ready() refuses a key above 255).
+/// Key code limit for `withheld_keys`.
 const u32 claim_key_limit = 256;
+/// Keys whose withheld press is still owned until release.
 bool withheld_keys[claim_key_limit];
 
 /// @brief Check the same text condition for permission-checked extension events.
@@ -134,7 +137,10 @@ bool ready() {
     return true;
 }
 
-// Whether a claim's conditions hold, as the key arrived.
+/// @brief Whether a claim's page and modifier conditions hold as the key arrived.
+/// @param claim Claim condition from the registry.
+/// @param state Live controller state at key dispatch.
+/// @return True when every condition matches.
 bool holds(const ClaimCondition& claim, const ClaimState& state) {
     if (claim.page_count) {
         bool on = false;
@@ -148,9 +154,11 @@ bool holds(const ClaimCondition& claim, const ClaimState& state) {
     return true;
 }
 
-// Whether claim `c` fires for this control. A chord claim fires only for a
-// claimed chord the router reports; any other claim only for its own key, with
-// no deferred modifier and its conditions met.
+/// @brief Whether claim `c` fires for this control.
+/// @param c Claim index in the registry.
+/// @param control Dispatched control event.
+/// @param state Live controller state at key dispatch.
+/// @return True when the key, modifier, and conditions match.
 bool fires(u32 c, const extensions::Control& control, const ClaimState& state) {
     const auto chords = registry->claim_chords[c];
     if (chords) return control.key < 56 && control.modifier == registry->claim_keys[c] &&
@@ -159,8 +167,12 @@ bool fires(u32 c, const extensions::Control& control, const ClaimState& state) {
            holds(registry->claim_conditions[c], state);
 }
 
-// The entry's claims that fire for this control; `withholding` keeps only those
-// that withhold.
+/// @brief The entry's claims that fire for this control.
+/// @param entry Extension entry to test.
+/// @param control Dispatched control event.
+/// @param state Live controller state at key dispatch.
+/// @param withholding When true, keep only withholding claims.
+/// @return Bitmask of matching claims.
 u32 fired(const ExtensionEntry& entry, const extensions::Control& control, const ClaimState& state,
           bool withholding) {
     u32 result = 0;
@@ -170,7 +182,10 @@ u32 fired(const ExtensionEntry& entry, const extensions::Control& control, const
     return result;
 }
 
-// The claimed-control actions a set of fired claims grants their holder.
+/// @brief The claimed-control actions a set of fired claims grants their holder.
+/// @param entry Extension entry to test.
+/// @param claims Bitmask of fired claims.
+/// @return Bitmask of granted actions.
 u32 grants(const ExtensionEntry& entry, u32 claims) {
     u32 result = 0;
     for (u32 a = 0; claims && a < registry->action_count; ++a) {
@@ -213,9 +228,9 @@ u32 write_notes(const extensions::Context& expected, u32 track, const RecordedNo
     transaction.attempted = true; // One undo transaction per callback, including failures.
     return extension_write(track, notes, count, replace);
 }
-// IEEE binary32 bits of `milliseconds` / 1000 seconds, by 32-bit integer arithmetic
-// only (no soft-float helpers, no divide). seconds = ms * 8389 / 2^23 (8389 / 8192 is
-// 1.024 to 0.005%): a 26-bit integer at most, scaled by 2^-23, then normalised.
+/// @brief IEEE binary32 bits of `milliseconds` / 1000 seconds without soft-float or divide.
+/// @param milliseconds Duration in milliseconds.
+/// @return Encoded IEEE binary32 bit pattern.
 u32 seconds_bits(u32 milliseconds) {
     const u32 scaled = milliseconds * 8389u;
     u32 top = 0;
@@ -240,11 +255,17 @@ void show(const char* text, u32 bits) {
     transaction.notified = true;
     extension_notify(notification, bits);
 }
+/// @brief Show a notification for the default 0.5 s duration.
+/// @param text Null-terminated message text.
 void notify(const char* text) { show(text, 0x3f000000u); }  // 0.5 s
+/// @brief Show a notification for a clamped duration in milliseconds.
+/// @param text Null-terminated message text.
+/// @param milliseconds Requested display duration in milliseconds.
 void notify_for(const char* text, u32 milliseconds) {
     show(text, seconds_bits(milliseconds < min_notify_milliseconds ? min_notify_milliseconds
                             : milliseconds > max_notify_milliseconds ? max_notify_milliseconds : milliseconds));
 }
+/// @brief Withhold the current press from stock during a before-stock call.
 void withhold() {
     if (transaction.deciding) transaction.withheld = true;
 }
@@ -444,6 +465,11 @@ void extensions_queued_control(const extensions::Control& control, const ClaimSt
     }
     dispatching = false;
 }
+/// @brief Decide whether a key press or release should be withheld from stock.
+/// @param control Dispatched control event.
+/// @param state Live controller state at key dispatch.
+/// @param enabled False when the withholding path is bypassed; still clears held releases.
+/// @return True if the event is withheld from stock.
 bool extensions_key_withheld(const extensions::Control& control, const ClaimState& state, bool enabled) {
     if (dispatching || control.key >= claim_key_limit) return false;
     if (!control.pressed) {
