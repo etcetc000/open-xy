@@ -26,7 +26,8 @@ that changes any of them needs the bundle sealed again.
 
 A site whose OS loads machines from files (a loader base, `sdk.py kit --loader-base`) takes a bundle of those files
 instead (opxy-site-bundle/4, seal_packages): its payload holds each machine's package index entry and `.xymod` bytes,
-which become the site's own packages once unlocked. Nothing of it is linked into the site's OS, so it requires only a
+which become the site's own packages once unlocked, and with their preview files (opxy-site-bundle/5) those too,
+which the builder then takes from the bundle, never from the site. Nothing of it is linked into the site's OS, so it requires only a
 loader that takes its files (unmet_packages), and opens against later site kits without sealing it again.
 
 An ownership check, not DRM: anyone with the unlock file can unlock it, and the unlocked machines are in that
@@ -55,8 +56,12 @@ from .machines import BUNDLE_CATALOG
 FORMAT = 'opxy-site-bundle/3'
 # A bundle of machine files (loadable packages) in place of objects for the site's kit (seal_packages).
 PACKAGES_FORMAT = 'opxy-site-bundle/4'
+# Format 4 with each machine's browser preview file beside its file (tooling/package_preview.py). A builder that reads
+# only format 4 would ask the site for a bundle machine's preview, so these carry their own number.
+PREVIEWS_FORMAT = 'opxy-site-bundle/5'
+FILE_FORMATS = (PACKAGES_FORMAT, PREVIEWS_FORMAT)
 # The formats a listing may have: the second sealed the payload under the unlock file's key itself, with no wrapped keys.
-FORMATS = ('opxy-site-bundle/2', FORMAT, PACKAGES_FORMAT)
+FORMATS = ('opxy-site-bundle/2', FORMAT, PACKAGES_FORMAT, PREVIEWS_FORMAT)
 # The key's HKDF info, unchanged since the first format: a key a browser kept still opens a bundle sealed again with
 # the same salt and file (in the third format, the wrapped key sealed to that file).
 KEY_INFO = b'opxy-site-bundle/1'
@@ -1077,7 +1082,7 @@ def listing(data):
             set(document) - {'tag'} == {'format', 'requires', 'title', 'machines', 'unlock', 'cipher', 'iv', 'payload'}
             and document['format'] in FORMATS and document['cipher'] == CIPHER and
             valid_unlock(document['unlock'], document['format']) and
-            (valid_package_requirements if document['format'] == PACKAGES_FORMAT else valid_requirements)(document['requires']),
+            (valid_package_requirements if document['format'] in FILE_FORMATS else valid_requirements)(document['requires']),
             'Unsupported site bundle')
     return document
 
@@ -1342,9 +1347,11 @@ def package_holes(entry, data, data_rules, fields, places):
         holes.append((cont[art['path']][2] + art['offset'], art['size'], dict(field='artwork')))
     if 'presets' in fields:
         names = places.get('presets') or []
-        # The record's own presets are the file's, but for a default the packer made that the machine does not own.
+        # The record's presets are the file's own: all but a default the packer made (seal_places made_default).
         found = sorted(path[len(f'presets/{machine}/'):-len('.json')] for path in cont if path.startswith(f'presets/{machine}/'))
-        require(names and sorted(names) in (found, [n for n in found if n != 'default']),
+        made = places.get('made_default') is True
+        require(names and sorted(names) == [n for n in found if not (made and n == 'default')] and
+                (not made or 'default' in found),
                 f'{machine}: its places record does not list the presets its file holds ({", ".join(found) or "none"})')
         require(not any(path.startswith('aux_presets/') for path in cont),
                 f'{machine} has aux presets, which generated presets do not cover')
@@ -1435,15 +1442,153 @@ def leave_out_packages(payload, spec, files, places):
                 require(clash is None, f'{machine}: the bytes of {source} overlap those of {clash}; generate one of them only')
                 taken.append((pos, end, source))
         data = bytearray(original)
-        taken += [(pos, pos + 4, source) for pos, source in checksum_places(original, [(a, b) for a, b, _s in taken])]
+        for pos, source in checksum_places(original, [(a, b) for a, b, _s in taken]):
+            clash = next((s for a, b, s in taken if a < pos + 4 and pos < b), None)
+            require(clash is None, f'{machine}: the bytes of {clash} cover a checksum of its file; generate another part')
+            taken.append((pos, pos + 4, source))
         for pos, end, source in sorted(taken, key=lambda t: t[0]):
             data[pos:end] = bytes(end - pos)
             generated['places'].append(dict(machine=machine, offset=pos, size=end - pos, **source))
         p['bytes'] = base64.b64encode(bytes(data)).decode('ascii')
+        if 'preview' in p:
+            text, more = preview_holes(machine, base64.b64decode(p['preview']), holes, fields, places[machine])
+            p['preview'] = base64.b64encode(text).decode('ascii')
+            generated['places'] += more
     for machine in set(data_rules) | set(field_rules):
         require(any(e['machine'] == machine for e in generated['places']), f'Nothing of {machine} is generated')
     payload['generated'] = generated
     return payload
+
+
+# Where a preview file's module sits in its text, as the packer writes it (compact JSON, the module first in `preview`).
+PREVIEW_WASM = b'"preview":{"wasm":"'
+PREVIEW_WASM_DIGEST = b'","sha256":"'
+PREVIEW_ARTWORK_DIGEST = b'"asset_sha256":"'
+
+
+def preview_wasm(text):
+    """(start, end) of the base64 of a preview file's module in its text, or None for one without."""
+    require(text.count(PREVIEW_WASM) <= 1, 'A preview file holds one module at most')
+    if PREVIEW_WASM not in text:
+        return None
+    start = text.index(PREVIEW_WASM) + len(PREVIEW_WASM)
+    return start, text.index(b'"', start)
+
+
+def json_text(text):
+    """A string's bytes as a preview file's JSON holds it (Python's json.dumps, ASCII), without its quotes."""
+    return json.dumps(text)[1:-1].encode('ascii')
+
+
+def artwork_digest(artwork, cut):
+    """The SHA-256 a preview's graphics give of the artwork file: of the artwork, without the `cut` [start, length] a
+    paged player's header takes (tooling/native/loaded.py seal_places digest_cut)."""
+    data = artwork if cut is None else artwork[:cut[0]] + artwork[cut[0] + cut[1]:]
+    return hashlib.sha256(data).hexdigest().encode('ascii')
+
+
+def find_places(original, parts, taken, what):
+    """Add to `taken` [(start, end, source)] every place in `original` holding one of `parts` [(source, bytes)], longest
+    first (a part inside a longer one's place comes back with it); refuse a place partly over another."""
+    for source, part in sorted(parts, key=lambda item: -len(item[1])):
+        pos = original.find(part)
+        while pos >= 0:
+            end = pos + len(part)
+            if not any(a <= pos and end <= b for a, b, _s in taken):
+                clash = next((s for a, b, s in taken if a < end and pos < b), None)
+                require(clash is None, f'{what}: the bytes of {source} overlap those of {clash}; generate one of them only')
+                taken.append((pos, end, source))
+            pos = original.find(part, pos + 1)
+
+
+def preview_holes(machine, text, holes, fields, record):
+    """A machine's preview file (`text`) with what its package's `holes` leave out left out of it too, and their places:
+    each part (at least 8 bytes, not all zeros) wherever its bytes are in the module, and in the text as JSON holds it,
+    the artwork there (it must be the file's); then the module's SHA-256 and the artwork's, which give them away, as
+    places the builder computes. Text places are offsets in the file (`file` 'preview'), module places offsets in the
+    module (`file` 'preview.wasm')."""
+    from .package_preview import SCHEMA
+    document = json.loads(text)
+    require(isinstance(document, dict) and document.get('schema') == SCHEMA and document.get('id') == machine and
+            json.dumps(document, separators=(',', ':')).encode('ascii') == text,
+            f'{machine}: its preview file is not one the packer wrote')
+    parts = {json.dumps(source, sort_keys=True): (source, part) for _at, _size, source, part in holes}
+    parts = [v for v in parts.values() if len(v[1]) >= PREVIEW_MINIMUM and any(v[1])]
+    module = preview_wasm(text)
+    wasm = base64.b64decode(text[module[0]:module[1]], validate=True) if module else b''
+    if 'artwork' in fields:
+        artwork = next(part for source, part in parts if source.get('field') == 'artwork')
+        require(document['artwork'].encode('utf-8') == artwork, f"{machine}: its preview's artwork is not its file's")
+    # In the text, outside the module: a field's text as JSON writes it, a symbol's bytes as they are.
+    shown = [(source, json_text(part.decode('utf-8')) if 'field' in source else part) for source, part in parts]
+    taken = [(*module, 'its module')] if module else []
+    find_places(text, shown, taken, f"{machine}'s preview")
+    text_places = [t for t in taken if t[2] != 'its module']
+    wasm_places = []
+    find_places(wasm, parts, wasm_places, f"{machine}'s preview module")
+    sums = []
+    if wasm_places:
+        at = module[1] + len(PREVIEW_WASM_DIGEST)
+        require(text[module[1]:at] == PREVIEW_WASM_DIGEST and text[at:at + 64] == hashlib.sha256(wasm).hexdigest().encode(),
+                f"{machine}: its preview's module digest is not where the packer writes it")
+        sums.append((at, at + 64, dict(checksum='wasm')))
+    if 'artwork' in fields and PREVIEW_ARTWORK_DIGEST in text:
+        require(text.count(PREVIEW_ARTWORK_DIGEST) == 1, f"{machine}: its preview gives its artwork's digest twice")
+        at = text.index(PREVIEW_ARTWORK_DIGEST) + len(PREVIEW_ARTWORK_DIGEST)
+        cut = record.get('artwork', {}).get('digest_cut')
+        require(text[at:at + 64] == artwork_digest(artwork, cut),
+                f"{machine}: its preview's artwork digest is not of its artwork (package it again with places)")
+        sums.append((at, at + 64, dict(checksum='artwork', **({'cut': cut} if cut else {}))))
+    for a, b, source in sums:
+        clash = next((s for c, d, s in text_places if c < b and a < d), None)
+        require(clash is None, f"{machine}: the bytes of {clash} cover a digest in its preview; generate another part")
+    out = bytearray(text)
+    filled = bytearray(wasm)
+    for a, b, _source in wasm_places:
+        filled[a:b] = bytes(b - a)
+    if module:
+        out[module[0]:module[1]] = base64.b64encode(bytes(filled))
+    for a, b, _source in text_places + sums:
+        out[a:b] = bytes(b - a)
+    places = [dict(machine=machine, file='preview', offset=a, size=b - a, **source)
+              for a, b, source in sorted(text_places + sums, key=lambda t: t[0])]
+    places += [dict(machine=machine, file='preview.wasm', offset=a, size=b - a, **source)
+               for a, b, source in sorted(wasm_places, key=lambda t: t[0])]
+    return bytes(out), places
+
+
+def fill_preview(machine, text, places, made):
+    """A preview file put back (preview_holes): its text places, its module's, then its digests."""
+    out = bytearray(text)
+
+    def part(place, shown):
+        if 'symbol' in place:
+            return made['data'][machine][place['symbol']]
+        value = field_bytes(machine, made['fields'][machine][place['field']], place)
+        return json_text(value.decode('utf-8')) if shown else value
+
+    def put(data, place, value):
+        at, size = place['offset'], place['size']
+        require(len(value) == size and not any(data[at:at + size]), 'Unsupported site bundle')
+        data[at:at + size] = value
+
+    for place in places:
+        if place['file'] == 'preview' and 'checksum' not in place:
+            put(out, place, part(place, True))
+    module = preview_wasm(bytes(out))
+    wasm = bytearray(base64.b64decode(bytes(out[module[0]:module[1]]))) if module else bytearray()
+    for place in places:
+        if place['file'] == 'preview.wasm':
+            put(wasm, place, part(place, False))
+    if module:
+        out[module[0]:module[1]] = base64.b64encode(bytes(wasm))
+    for place in places:
+        if place.get('checksum') == 'wasm':
+            put(out, place, hashlib.sha256(wasm).hexdigest().encode('ascii'))
+        elif place.get('checksum') == 'artwork':
+            artwork = made['fields'][machine]['artwork'].encode('utf-8')
+            put(out, place, artwork_digest(artwork, place.get('cut')))
+    return bytes(out)
 
 
 def carve_packages(directory):
@@ -1459,12 +1604,16 @@ def carve_packages(directory):
         data = (directory / e['file']).read_bytes()
         require(e.get('content') == container.unpack(data)['manifest']['content'],
                 f"{e['id']}: its index entry's content is not its file's")
-        packages.append(dict(entry={k: v for k, v in e.items() if k not in FILE_FIELDS}, bytes=base64.b64encode(data).decode('ascii')))
+        package = dict(entry={k: v for k, v in e.items() if k not in FILE_FIELDS}, bytes=base64.b64encode(data).decode('ascii'))
+        if 'preview' in e:  # verified with the index: its listing and bytes
+            package['preview'] = base64.b64encode((directory / e['preview']['file']).read_bytes()).decode('ascii')
+        packages.append(package)
     return dict(packages=packages), index
 
 
 def seal_packages(site, directory, unlock, label, places=None, **options):
-    """A format-4 bundle (its JSON bytes) of the packages in `directory`, for sites like `site` (which takes it:
+    """A format-4 bundle (its JSON bytes) of the packages in `directory`, format 5 when they have preview files, for sites
+    like `site` (which takes it:
     unmet_packages): seal()'s options, with `generated` as there and `places` each machine's seal_places record."""
     unlocks = unlock_files(unlock)
     payload, index = carve_packages(directory)
@@ -1476,8 +1625,9 @@ def seal_packages(site, directory, unlock, label, places=None, **options):
     if generated is not None:
         spec, folder, files = generated
         payload = leave_out_packages(payload, spec, files, places or {})
+    format = PREVIEWS_FORMAT if any('preview' in p for p in payload['packages']) else PACKAGES_FORMAT
     return sealed(payload, [listed(p['entry']) for p in payload['packages']], requires, unlocks, label,
-                  folder=folder, format=PACKAGES_FORMAT, **options)
+                  folder=folder, format=format, **options)
 
 
 def file_fields(data):
@@ -1501,6 +1651,8 @@ def splice_packages(site, payload):
                                           imports={'open-xy': loader['interface']}, packages=[])
     require(not ids & {p['id'] for p in index['packages']}, "A bundle machine is already one of this site's loadable synths.")
     entries = [dict(p['entry'], **file_fields(base64.b64decode(p['bytes']))) for p in payload['packages']]
+    # A listed preview is the bundle's, which the site does not serve (builder/core.mjs previewListing).
+    entries = [dict(e, preview=dict(e['preview'], bundled=True)) if 'preview' in e else e for e in entries]
     return dict(site, packages=dict(index, packages=[*index['packages'], *entries]))
 
 
@@ -1513,7 +1665,7 @@ def fill_packages(payload, made):
     for p in payload['packages']:
         machine = p['entry']['id']
         data = bytearray(base64.b64decode(p['bytes']))
-        mine = [e for e in places if e['machine'] == machine]
+        mine = [e for e in places if e['machine'] == machine and 'file' not in e]
         for place in (e for e in mine if 'checksum' not in e):
             part = (made['data'][machine][place['symbol']] if 'symbol' in place else
                     field_bytes(machine, made['fields'][machine][place['field']], place))
@@ -1524,13 +1676,19 @@ def fill_packages(payload, made):
         require(hashlib.sha256(data).hexdigest() == p['entry']['sha256'],
                 f'This folder’s files did not make what these machines were sealed with ({machine}). Nothing was unlocked.')
         p['bytes'] = base64.b64encode(bytes(data)).decode('ascii')
+        shown = [e for e in places if e['machine'] == machine and 'file' in e]
+        if shown:
+            preview = fill_preview(machine, base64.b64decode(p['preview']), shown, made)
+            require(hashlib.sha256(preview).hexdigest() == p['entry']['preview']['sha256'],
+                    f'This folder’s files did not make what these machines were sealed with ({machine}). Nothing was unlocked.')
+            p['preview'] = base64.b64encode(preview).decode('ascii')
     return payload
 
 
 def generated_forms(payload, originals):
     """What a format-4 payload's generated content is, from the original files (ID -> bytes): (label, bytes) of each
-    left-out part as it was, and of each generated preset's integers in document order as int16 (where they fit),
-    int32 and float32, little-endian."""
+    left-out part as it was, a field's also as a preview file's JSON writes it, and of each generated preset's integers
+    in document order as int16 (where they fit), int32 and float32, little-endian."""
     def integers(value):
         if type(value) is int:
             yield value
@@ -1538,11 +1696,13 @@ def generated_forms(payload, originals):
             yield from integers(inner)
     out = []
     for place in payload['generated']['places']:
-        if 'checksum' in place:
+        if 'checksum' in place or 'file' in place:  # a preview's places hold the same parts
             continue
         part = originals[place['machine']][place['offset']:place['offset'] + place['size']]
         label = f"{place['machine']} {place.get('symbol') or place['field']} at {place['offset']}"
         out.append((label, part))
+        if 'field' in place:
+            out.append((label + ' as JSON', json_text(part.decode('utf-8'))))
         if place.get('part') == 'file':
             values = list(integers(json.loads(part)))
             if all(-2 ** 15 <= v < 2 ** 15 for v in values):
@@ -1554,14 +1714,22 @@ def generated_forms(payload, originals):
 
 
 def leftovers(payload, originals, run=8):
-    """Every run of `run` or more bytes of a format-4 payload's generated content (generated_forms) still in it: in
-    each sealed file and in the rest of the payload's JSON. [(what, offset in it, bytes, where, offset there)]. Runs of
+    """Every run of `run` or more bytes of a format-4 or 5 payload's generated content (generated_forms) still in it:
+    in each sealed file, preview file and preview module, and in the rest of the payload's JSON. [(what, offset in it, bytes, where, offset there)]. Runs of
     one repeated byte value say nothing and are not reported; the longest come first. A good seal still shows short runs
     of what every preset and page has (keys, quotes, attribute names)."""
     rest = copy.deepcopy(payload)
     for p in rest['packages']:
         p.pop('bytes')
+        p.pop('preview', None)
     hay = [(f"{p['entry']['id']}.xymod as sealed", base64.b64decode(p['bytes'])) for p in payload['packages']]
+    for p in payload['packages']:
+        if 'preview' in p:
+            text = base64.b64decode(p['preview'])
+            hay.append((f"{p['entry']['id']}.preview.json as sealed", text))
+            module = preview_wasm(text)
+            if module:
+                hay.append((f"{p['entry']['id']}'s preview module as sealed", base64.b64decode(text[module[0]:module[1]])))
     hay.append(('payload JSON', canonical(rest)))
     found = []
     for where, haystack in hay:

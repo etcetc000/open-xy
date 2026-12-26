@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 import zlib
 
 from tooling import screen, site_bundle
@@ -83,20 +84,38 @@ def package(id='wisp', name='Wisp', secret=SECRET, fixups=(), presets=PRESETS, t
     return container.pack(sections=fields.pop('sections'), **fields)
 
 
-def folder(packages, places=True, source=None):
-    """A packages folder as tooling/native/loaded.py package_machines writes it, with its places records."""
+# A preview module (tooling/package_preview.py): its secret table compiled in again, between other bytes.
+WASM = b'\0asm\1\0\0\0' + bytes(range(200, 230)) + SECRET + b'wasm-tail-bytes!'
+
+
+def preview(id='wisp', artwork=ARTWORK, wasm=WASM, digest=None):
+    """A machine's preview file as the packer writes it: compact JSON, its artwork and module."""
+    record = dict(schema='open-xy.package-preview', schema_version=1, id=id, artwork=artwork, positions=[[0, 0]], pages=False,
+                  preview=dict(wasm=base64.b64encode(wasm).decode('ascii'), sha256=hashlib.sha256(wasm).hexdigest(),
+                               graphics=dict(nodes=['wisp_node_0'], asset_sha256=digest or hashlib.sha256(artwork.encode()).hexdigest()),
+                               defaults=[0]))
+    return json.dumps(record, separators=(',', ':')).encode('ascii')
+
+
+def folder(packages, places=True, source=None, previews=None):
+    """A packages folder as tooling/native/loaded.py package_machines writes it, with its places records and with
+    `previews` (ID -> preview file bytes) beside its files."""
     out = scratch('opxy-bundle-packages-')
     records = []
     for id, data in packages.items():
         (out / f'{id}.xymod').write_bytes(data)
         verified = verifier.verify_package(data, id)
         records.append(package_record(SimpleNamespace(id=id), data, verified, source))
+        if id in (previews or {}):
+            (out / f'{id}.preview.json').write_bytes(previews[id])
+            records[-1].update(controls=['Tone'], preview=dict(file=f'{id}.preview.json', bytes=len(previews[id]),
+                                                                sha256=hashlib.sha256(previews[id]).hexdigest()))
         if places:
             record = dict(id=id, sha256=verified['sha256'],
                           symbols=dict(MACH=[['wisp_secret', RECORD, len(SECRET)], ['wisp_kept', RECORD + len(SECRET), 8]]),
                           artwork=dict(path=f'display/{container.unpack(data)["manifest"]["name"]}.svg',
                                        offset=screen.template().index(b'</svg>'), size=len(ARTWORK)),
-                          presets=sorted(PRESETS))
+                          presets=sorted(PRESETS), made_default=False)
             (out / f'{id}.places.json').write_text(json.dumps(record), encoding='utf-8')
     interface = f'{xymod.ABI_MAJOR}.{xymod.ABI_MINOR}'
     (out / 'index.json').write_text(json.dumps(dict(
@@ -153,8 +172,10 @@ try {
   bundle.payload = await b.fillGenerated(payload, content);
   const kit = b.spliceBundle(site, bundle.payload);
   const bytes = await Promise.all(kit.packages.packages.map(async p => [p.id, (d => d && hex(d))(b.bundledFile([bundle], p))]));
+  const previews = Object.fromEntries(await Promise.all(kit.packages.packages.filter(p => p.preview).map(async p =>
+    [p.id, await hex(b.bundledPreview([bundle], {...p, previewFile: p.preview}))])));
   console.log(JSON.stringify({packages: kit.packages.packages, bytes: Object.fromEntries(await Promise.all(bytes.map(async ([id, d]) => [id, await d]))),
-    digests: b.generatedDigests(payload), unfilled}));
+    digests: b.generatedDigests(payload), unfilled, previews}));
 } catch (error) { console.log(JSON.stringify({error: error.message})); }
 """
 
@@ -352,16 +373,27 @@ class Confidentiality(unittest.TestCase):
     def test_the_presets_are_the_files_own_and_every_asked_field_has_a_hole(self):
         with self.assertRaisesRegex(ValueError, 'does not list the presets its file holds'):
             self.sealed(record=dict(presets=['default']))
-        # A default the packer made, which the machine does not own, may be missing from the record.
-        self.sealed(record=dict(presets=['bright-air']), spec=dict(SPEC, fields=dict(wisp=['presets'])))
+        # The machine's own default must be listed: only one the packer made (made_default) is left out of the record.
+        with self.assertRaisesRegex(ValueError, 'does not list the presets its file holds'):
+            self.sealed(record=dict(presets=['bright-air']), spec=dict(SPEC, fields=dict(wisp=['presets'])))
+        made = self.sealed(record=dict(presets=['bright-air'], made_default=True), spec=dict(SPEC, fields=dict(wisp=['presets'])))
+        # A default the packer made is the definition's, left whole, and so are the parameters the manifest repeats.
+        self.assertFalse(any(e.get('part') == 'params' for e in made['generated']['places']))
+        with self.assertRaisesRegex(ValueError, 'does not list the presets its file holds'):
+            self.sealed(record=dict(presets=['bright-air', 'default'], made_default=True))
         aux = package(more={'aux_presets/wisp/one.json': b'{"platform": "OP-XY", "type": "wisp", "version": 1}\n'})
         with self.assertRaisesRegex(ValueError, 'aux presets'):
             self.sealed(aux)
         with self.assertRaisesRegex(ValueError, 'no artwork to generate'):
             self.sealed(package(artwork=False))
 
+    def test_a_part_over_a_checksum_is_refused(self):
+        with mock.patch.object(site_bundle, 'checksum_places', lambda data, holes: [(holes[0][0], dict(checksum='MACH'))]):
+            with self.assertRaisesRegex(ValueError, 'cover a checksum of its file'):
+                self.sealed()
+
     def test_where_the_file_came_from_stays_out_of_the_payload(self):
-        source = dict(repository='https://example.com/r', tag='v1', commit='a' * 40, path='m', maintainer='someone')
+        source = dict(id='wisp', repository='https://example.com/r', tag='v1', commit='a' * 40, path='m', maintainer='someone')
         payload = self.sealed(source=source)
         self.assertNotIn('source', payload['packages'][0]['entry'])
         self.assertNotIn(b'example.com', site_bundle.canonical(payload))
@@ -386,6 +418,78 @@ class Confidentiality(unittest.TestCase):
         kit = site_kit()
         del kit['loader']['interface']
         self.assertEqual(site_bundle.unmet_packages(kit, json.loads(seal(folder(dict(wisp=self.data))))['requires']), 'interface')
+
+
+class Previews(unittest.TestCase):
+    """A machine's preview file rides in the bundle (format 5), its generated parts left out as strictly as its file's."""
+
+    def setUp(self):
+        self.data, self.preview = package(), preview()
+
+    def sealed(self, text=None, generated=True):
+        directory = folder(dict(wisp=self.data), previews=dict(wisp=text or self.preview))
+        return site_bundle.unseal(seal(directory, generated=generated), UNLOCK)
+
+    def test_the_preview_is_sealed_with_its_parts_and_digests_left_out_and_comes_back_whole(self):
+        public, payload = self.sealed()
+        self.assertEqual(public['format'], 'opxy-site-bundle/5')
+        entry = payload['packages'][0]['entry']
+        self.assertEqual(entry['preview'], dict(file='wisp.preview.json', bytes=len(self.preview),
+                                                sha256=hashlib.sha256(self.preview).hexdigest()))
+        holed = base64.b64decode(payload['packages'][0]['preview'])
+        module = site_bundle.preview_wasm(holed)
+        wasm = base64.b64decode(holed[module[0]:module[1]])
+        # The table, the artwork and both digests are gone; nothing else changed.
+        self.assertNotIn(SECRET, wasm)
+        self.assertNotIn(site_bundle.json_text(ARTWORK), holed)
+        self.assertNotIn(hashlib.sha256(WASM).hexdigest().encode(), holed)
+        self.assertNotIn(hashlib.sha256(ARTWORK.encode()).hexdigest().encode(), holed)
+        self.assertEqual(len(holed), len(self.preview))
+        shown = [e for e in payload['generated']['places'] if 'file' in e]
+        self.assertEqual(sorted((e['file'], e.get('symbol') or e.get('field') or 'digest ' + e['checksum']) for e in shown),
+                         [('preview', 'artwork'), ('preview', 'digest artwork'), ('preview', 'digest wasm'),
+                          ('preview.wasm', 'wisp_secret')])
+        filled = site_bundle.fill_packages(payload, made())
+        self.assertEqual(base64.b64decode(filled['packages'][0]['preview']), self.preview)
+        self.assertEqual(base64.b64decode(filled['packages'][0]['bytes']), self.data)
+        # What is left of the generated content are short runs of what every page has.
+        self.assertLess(max(f[2] for f in site_bundle.leftovers(payload, dict(wisp=self.data))), 16)
+        # Spliced, its listing is the bundle's: the builder never asks the site for it.
+        self.assertEqual(site_bundle.splice(site_kit(), filled)['packages']['packages'][-1]['preview']['bundled'], True)
+
+    def test_a_preview_whose_artwork_or_digest_is_not_its_files_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "preview's artwork is not its file's"):
+            self.sealed(preview(artwork=ARTWORK.replace('FFFFFF', 'EEEEEE')))
+        with self.assertRaisesRegex(ValueError, "artwork digest is not of its artwork"):
+            self.sealed(preview(digest='0' * 64))
+        with self.assertRaisesRegex(ValueError, 'not one the packer wrote'):
+            self.sealed(json.dumps(json.loads(self.preview)).encode())
+
+    def test_leftovers_looks_in_the_preview(self):
+        planted = preview(wasm=WASM + struct.pack('<9h', 4, *PRESETS['default']['engine']['params']))
+        _public, payload = self.sealed(planted)
+        found = site_bundle.leftovers(payload, dict(wisp=self.data))
+        self.assertEqual(found[0][2:4], (18, "wisp's preview module as sealed"))
+
+    def test_without_generated_content_the_preview_is_sealed_whole_and_a_folder_without_previews_seals_format_4(self):
+        public, payload = self.sealed(generated=False)
+        self.assertEqual((public['format'], base64.b64decode(payload['packages'][0]['preview'])), ('opxy-site-bundle/5', self.preview))
+        public, _payload = site_bundle.unseal(seal(folder(dict(wisp=self.data)), generated=False), UNLOCK)
+        self.assertEqual(public['format'], 'opxy-site-bundle/4')
+
+    def test_the_builder_makes_the_preview_byte_for_byte_and_holds_it(self):
+        directory = folder(dict(wisp=self.data), previews=dict(wisp=self.preview))
+        work = scratch('opxy-bundle-browser-')
+        paths = [work / name for name in ('kit.json', 'bundle.json', 'folder.json')]
+        paths[0].write_text(json.dumps(site_kit()), encoding='utf-8')
+        paths[1].write_bytes(seal(directory))
+        paths[2].write_text(json.dumps([[p, base64.b64encode(d).decode()] for p, d in {**FOLDER, KEY: UNLOCK}.items()]), encoding='utf-8')
+        got = node(UNLOCK_SCRIPT, *paths)
+        self.assertNotIn('error', got)
+        self.assertEqual(got['previews'], dict(wisp=hashlib.sha256(self.preview).hexdigest()))
+        self.assertEqual(got['bytes']['wisp'], hashlib.sha256(self.data).hexdigest())
+        self.assertEqual(got['packages'][-1]['preview']['bundled'], True)
+        self.assertEqual(sorted(got['digests']), sorted([hashlib.sha256(self.data).hexdigest(), hashlib.sha256(self.preview).hexdigest()]))
 
 
 class Browser(unittest.TestCase):

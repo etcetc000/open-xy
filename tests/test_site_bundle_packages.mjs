@@ -25,17 +25,26 @@ const html = readFileSync(new URL('../builder/install.html', import.meta.url), '
 // tooling.site_bundle.leave_out_packages leaves a data symbol out: zeros, with the CRC-32s over it.
 const GENERATOR = `export default async ({files, wanted}) => ({fields: {}, data: Object.fromEntries(wanted.data.map(
   ({machine, symbol}) => [machine, {[symbol]: files.get('content/table.bin')}]))});`;
-async function seal(packages, {generated = null} = {}) {
+// With `previews` (ID -> preview file bytes), each such machine's preview file rides along (format 5); with `listed`,
+// its entry lists one the bundle does not hold (format 4), as an index with previews sealed without them would.
+async function seal(packages, {generated = null, previews = {}, listed = {}} = {}) {
   const salt = new Uint8Array(32).fill(7), contentKey = new Uint8Array(32).fill(5), iv = new Uint8Array(12).fill(11);
   const fileKey = await crypto.subtle.importKey('raw', await Bundles.bundleKey({salt}, FILE), 'AES-GCM', false, ['encrypt']);
   const wrap = b64(new Uint8Array([...iv, ...new Uint8Array(await crypto.subtle.encrypt({name: 'AES-GCM', iv}, fileKey, contentKey))]));
-  const entries = packages.map(({pkg}) => Object.fromEntries(Object.entries(pkg).filter(([k]) => !['content', 'crc32'].includes(k))));
-  const listing = {format: Bundles.PACKAGES_FORMAT, title: 'Files', cipher: 'AES-256-GCM',
+  const listingOf = async (id, bytes) => ({file: id + '.preview.json', bytes: bytes.length, sha256: await Core.sha256(bytes)});
+  const entries = await Promise.all(packages.map(async ({pkg}) => {
+    const entry = Object.fromEntries(Object.entries(pkg).filter(([k]) => !['content', 'crc32'].includes(k)));
+    const file = previews[pkg.id] ?? listed[pkg.id];
+    return file ? {...entry, preview: await listingOf(pkg.id, file)} : entry;
+  }));
+  const format = Object.keys(previews).length ? Bundles.PREVIEWS_FORMAT : Bundles.PACKAGES_FORMAT;
+  const listing = {format, title: 'Files', cipher: 'AES-256-GCM',
     requires: {device: 'op-xy', format: 4, ids: entries.map(e => e.id).sort(), interface: '1.0', needs: ['memory.voices'], reserved: {}},
     machines: entries.map(e => ({id: e.id, name: e.name, kind: e.kind, description: e.description})),
     unlock: {kind: 'file-sha256', label: 'your file', salt: b64(salt), wraps: [wrap], ...(generated ? {folder: 'upgrade/key.bin'} : {})}};
   const files = packages.map(({bytes}) => bytes.slice());
-  const payload = {packages: files.map((bytes, i) => ({entry: entries[i], bytes: b64(bytes)}))};
+  const payload = {packages: files.map((bytes, i) => ({entry: entries[i], bytes: b64(bytes),
+    ...(previews[entries[i].id] ? {preview: b64(previews[entries[i].id])} : {})}))};
   if (generated) {
     const bytes = files[0], view = new DataView(bytes.buffer), at = indexOf(bytes, generated), places = [];
     places.push({machine: entries[0].id, offset: at, size: generated.length, symbol: 'table'});
@@ -105,7 +114,7 @@ async function page(t, {storage = new Map(), siteFiles, bundle, store = null}) {
       imports: {'open-xy': '1.0'}, packages: Object.values(siteFiles).map(f => f.pkg)},
   };
   $('kit-data').textContent = JSON.stringify(kit);
-  const fetched = [], opened = [];
+  const fetched = [], opened = [], previewed = [];
   const globals = {
     document: {getElementById: $, addEventListener() {}, createElement: tag => Object.assign(new Element(), {tagName: tag.toUpperCase()}),
       createElementNS: () => new Element(), baseURI: 'https://site.test/',
@@ -130,6 +139,8 @@ async function page(t, {storage = new Map(), siteFiles, bundle, store = null}) {
   }
   let files = null, meta = null;
   const core = {...Core, openKit: async k => { opened.push(k); return k; },
+    // Each preview a machine in its own file asks for, and whether it got it.
+    loadPackagePreview: async (m, fetchBytes) => { const got = await Core.loadPackagePreview(m, fetchBytes); previewed.push([m.id, got, m.artwork]); return got; },
     linkKit: () => ({module: new Uint8Array(4), segments: [], sizes: {allocated: 1024, initialized: 512, bss: 512, available: 15360},
       services: new Set(['loadable']), extensions: [], numbers: {}}),
     recoverFirmware: async () => ({stock: new Uint8Array(16), selected: null, earlier: false}),
@@ -153,7 +164,7 @@ async function page(t, {storage = new Map(), siteFiles, bundle, store = null}) {
   const ofClass = (el, name) => below(el).filter(e => String(e.className ?? '').split(' ').includes(name));
   const section = title => ofClass($('machines'), 'machine-section').find(s => ofClass(s, 'section-title')[0]?.textContent === title);
   const checks = () => below($('machines')).filter(e => e.tagName === 'INPUT' && e.type === 'checkbox');
-  const p = {$, fetched, opened, tick, section, ofClass, storage,
+  const p = {$, fetched, opened, previewed, tick, section, ofClass, storage,
     check: name => checks().find(c => c['aria-label'] === 'Include ' + name),
     locked: () => below($('machines')).filter(e => e.dataset.card && e.dataset.origin === 'locked').map(e => e.dataset.card),
     async unlock(bytes) {
@@ -266,4 +277,35 @@ test('a bundle of files with generated content is made from a folder, built with
   await again.tick(() => !store.map.size);
   assert.equal(store.map.size, 0);
   assert.deepEqual(again.locked(), ['wisp']);
+});
+
+// A machine's preview file as tooling/package_preview.py writes it, with artwork and no module.
+const previewFile = (id, artwork) => utf8.encode(JSON.stringify({schema: 'open-xy.package-preview', schema_version: 1, id, artwork,
+  positions: null, pages: false}));
+
+test("a bundle machine's preview comes from the bundle, never the site, and one the bundle lacks is not asked for", async t => {
+  const site = await makeXymod({id: 'additive', name: 'Additive'}), wisp = await makeXymod({id: 'wisp', name: 'Wisp'});
+  const art = '<g id="wisp_panel"><path d="M0,0 L1,1" fill="#FFFFFF" /></g>';
+  const p = await page(t, {siteFiles: {'packages/additive.xymod': site}, bundle: await seal([wisp], {previews: {wisp: previewFile('wisp', art)}})});
+  await p.tick(() => p.locked().length === 1);
+  await p.unlock(FILE);
+  await p.tick(() => p.check('Wisp'));
+  assert.deepEqual(p.opened.at(-1).packages.packages.at(-1).preview,
+    {file: 'wisp.preview.json', bytes: previewFile('wisp', art).length, sha256: await Core.sha256(previewFile('wisp', art)), bundled: true});
+  p.check('Wisp').checked = true; p.check('Wisp').onchange();
+  try { await p.$('preview-selected').onclick(); } catch {}  // the dialog itself needs a real page
+  await p.tick(() => p.previewed.length);
+  assert.deepEqual(p.previewed, [['wisp', true, art]]);
+  assert.ok(!p.fetched.some(url => url.includes('preview')));
+
+  // A format-4 bundle whose entry lists a preview it does not hold: the listing is dropped, and nothing is asked for.
+  const q = await page(t, {siteFiles: {'packages/additive.xymod': site}, bundle: await seal([wisp], {listed: {wisp: previewFile('wisp', art)}})});
+  await q.tick(() => q.locked().length === 1);
+  await q.unlock(FILE);
+  await q.tick(() => q.check('Wisp'));
+  assert.equal(q.opened.at(-1).packages.packages.at(-1).preview, undefined);
+  q.check('Wisp').checked = true; q.check('Wisp').onchange();
+  try { await q.$('preview-selected').onclick(); } catch {}
+  assert.deepEqual(q.previewed, []);
+  assert.ok(!q.fetched.some(url => url.includes('preview')));
 });

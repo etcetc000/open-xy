@@ -7,10 +7,13 @@ import {decode64, interfaceRefusal, readObject, requireThat, sha256} from './cor
 // The third format seals the payload under a random content key, which its listing carries wrapped once for each
 // accepted unlock file (tooling.site_bundle.wrap); the second sealed it under the unlock file's key itself.
 // The fourth carries machine files (loadable packages) in place of objects (tooling.site_bundle.seal_packages): after
-// unlock they are the site's own packages, their bytes held in this page (bundledFile), never fetched.
+// unlock they are the site's own packages, their bytes held in this page (bundledFile), never fetched. The fifth adds
+// their browser preview files, held the same way (bundledPreview).
 export const BUNDLE_FORMAT = 'opxy-site-bundle/3';
 export const PACKAGES_FORMAT = 'opxy-site-bundle/4';
-const FORMATS = ['opxy-site-bundle/2', BUNDLE_FORMAT, PACKAGES_FORMAT];
+export const PREVIEWS_FORMAT = 'opxy-site-bundle/5';
+const FILE_FORMATS = [PACKAGES_FORMAT, PREVIEWS_FORMAT];
+const FORMATS = ['opxy-site-bundle/2', BUNDLE_FORMAT, ...FILE_FORMATS];
 // The key's HKDF info (tooling.site_bundle.KEY_INFO), unchanged since the first format, so a kept key still opens a
 // bundle sealed again with its salt and file.
 const KEY_INFO = 'opxy-site-bundle/1';
@@ -227,7 +230,7 @@ export async function readBundle(kit, bytes) {
   check(plainObject(document) && Object.keys(document).filter(k => k !== 'tag').sort().join() ===
     'cipher,format,iv,machines,payload,requires,title,unlock', 'Unsupported site bundle');
   check(document.tag === undefined || printable(document.tag, TEXT_LIMITS.tag), 'Unsupported site bundle');
-  const files = document.format === PACKAGES_FORMAT;
+  const files = FILE_FORMATS.includes(document.format);
   check(FORMATS.includes(document.format) && document.cipher === 'AES-256-GCM' &&
     (files ? validPackageRequirements : validRequirements)(document.requires), 'Unsupported site bundle');
   check(await unmet(kit, document.requires) === null, 'This bundle was made for another release of this site.');
@@ -294,7 +297,7 @@ export async function openBundle(bundle, keyBytes) {
       {name: 'AES-GCM', iv: bundle.iv, additionalData: utf8.encode(canonicalJson(bundle.listing))}, key, bundle.sealed));
   } catch { throw Object.assign(new Error(NOT_UNLOCKED), {wrongKey: true}); }
   const payload = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(plain));
-  if (bundle.listing.format === PACKAGES_FORMAT) return openPackages(bundle, payload);
+  if (FILE_FORMATS.includes(bundle.listing.format)) return openPackages(bundle, payload);
   check(plainObject(payload) && Array.isArray(payload.machines) && Array.isArray(payload.objects) &&
     typeof payload.notices === 'string' &&
     Object.keys(payload).every(k => ['machines', 'objects', 'notices', 'layoutObjects', 'graphicsObjects', 'l2', 'shared',
@@ -426,6 +429,71 @@ async function finishedPackage(entry, data) {
   return {entry: {...entry, content: manifestOf(data).content, crc32: crc.toString(16).padStart(8, '0')}, data};
 }
 
+// A package's preview file, whole: checked against its entry's listing (tooling/package_preview.py row_fields).
+async function finishedPreview(entry, preview) {
+  check(preview.length === entry.preview.bytes && await sha256(preview) === entry.preview.sha256, 'Unsupported site bundle');
+  return preview;
+}
+
+// Where a preview file's module sits in its text (tooling.site_bundle.preview_wasm): the base64 after its one
+// `"preview":{"wasm":"`, or null for one without.
+const PREVIEW_WASM = utf8.encode('"preview":{"wasm":"');
+function previewWasm(text) {
+  const find = (from) => { for (let i = from; i + PREVIEW_WASM.length <= text.length; i++)
+    if (PREVIEW_WASM.every((b, k) => text[i + k] === b)) return i; return -1; };
+  const at = find(0);
+  if (at < 0) return null;
+  check(find(at + 1) < 0, 'Unsupported site bundle');
+  const start = at + PREVIEW_WASM.length, end = text.indexOf(0x22, start);
+  check(end > start, 'Unsupported site bundle');
+  return [start, end];
+}
+const ascii = bytes => String.fromCharCode(...bytes);
+const decodeAscii = bytes => { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += ascii(bytes.subarray(i, i + 0x8000)); return s; };
+const hex = async bytes => sha256(bytes);
+
+// A string as a preview file's JSON holds it, without its quotes (tooling.site_bundle.json_text: Python's json.dumps).
+const jsonText = text => utf8.encode(JSON.stringify(text).slice(1, -1).replace(/[\u007f-\uffff]/g,
+  c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')));
+
+// The artwork's SHA-256 as a preview's graphics give it: without a paged player's header (`cut`, [start, length]).
+const artworkDigest = (artwork, cut) => sha256(cut ? new Uint8Array([...artwork.subarray(0, cut[0]), ...artwork.subarray(cut[0] + cut[1])]) : artwork);
+
+// A preview file put back from what the generator made (tooling.site_bundle.fill_preview): its text places, its
+// module's, then its digests. Null when a part is missing or the wrong size.
+async function fillPreview(machine, text, places, partOf) {
+  const out = text.slice();
+  const put = (bytes, e, value) => {
+    if (!(value instanceof Uint8Array) || value.length !== e.size) return false;
+    check(e.offset + e.size <= bytes.length && bytes.subarray(e.offset, e.offset + e.size).every(b => b === 0), 'Unsupported site bundle');
+    bytes.set(value, e.offset);
+    return true;
+  };
+  for (const e of places.filter(e => e.file === 'preview' && e.checksum === undefined))
+    if (!put(out, e, partOf(e, true))) return null;
+  const module = previewWasm(out);
+  let wasm = new Uint8Array();
+  if (module) { try { wasm = decode64(decodeAscii(out.subarray(...module))); } catch { throw new Error('Unsupported site bundle'); } }
+  for (const e of places.filter(e => e.file === 'preview.wasm'))
+    if (!put(wasm, e, partOf(e, false))) return null;
+  if (module) {
+    const encoded = utf8.encode(encode64(wasm));
+    check(encoded.length === module[1] - module[0], 'Unsupported site bundle');
+    out.set(encoded, module[0]);
+  }
+  for (const e of places.filter(e => e.checksum !== undefined)) {
+    let value;
+    if (e.checksum === 'wasm') value = await hex(wasm);
+    else {
+      const artwork = partOf({field: 'artwork'}, false);
+      if (!(artwork instanceof Uint8Array)) return null;
+      value = await artworkDigest(artwork, e.cut);
+    }
+    if (!put(out, e, utf8.encode(value))) return null;
+  }
+  return out;
+}
+
 // CRC-32 (zlib's), for the file's checksums a bundle leaves out with its holes.
 const CRC_TABLE = Uint32Array.from({length: 256}, (_, n) => {
   for (let i = 0; i < 8; i++) n = n >>> 1 ^ (n & 1 ? 0xedb88320 : 0);
@@ -456,20 +524,32 @@ async function openPackages(bundle, payload) {
   check(plainObject(payload) && Object.keys(payload).every(k => ['packages', 'generated'].includes(k)) &&
     Array.isArray(payload.packages) && payload.packages.length === machines.length &&
     (payload.generated === undefined || bundle.listing.unlock.folder !== undefined), 'Unsupported site bundle');
+  const previews = bundle.listing.format === PREVIEWS_FORMAT;
   const packages = payload.packages.map((p, i) => {
-    const e = p?.entry, listed = machines[i];
-    check(keysAre(p, 'bytes,entry') && plainObject(e) && ['content', 'crc32', 'source'].every(k => !own(e, k)) &&
-      typeof p.bytes === 'string' &&
-      ['id', 'name', 'kind', 'description', 'title'].every(k => e[k] === listed[k]) && e.file === e.id + '.xymod' &&
-      Number.isSafeInteger(e.bytes) && digest(e.sha256), 'Unsupported site bundle');
-    let data;
-    try { data = decode64(p.bytes); } catch { throw new Error('Unsupported site bundle'); }
+    const listed = machines[i];
+    check((keysAre(p, 'bytes,entry') || previews && keysAre(p, 'bytes,entry,preview')) && plainObject(p.entry) &&
+      ['content', 'crc32', 'source'].every(k => !own(p.entry, k)) && typeof p.bytes === 'string' &&
+      ['id', 'name', 'kind', 'description', 'title'].every(k => p.entry[k] === listed[k]) && p.entry.file === p.entry.id + '.xymod' &&
+      Number.isSafeInteger(p.entry.bytes) && digest(p.entry.sha256), 'Unsupported site bundle');
+    // A preview listing without the file in the bundle would send the page to the site for it: it is dropped.
+    const {preview: listing, ...rest} = p.entry, e = p.preview === undefined ? rest : p.entry;
+    let data, preview;
+    try { data = decode64(p.bytes); if (p.preview !== undefined) preview = decode64(p.preview); } catch { throw new Error('Unsupported site bundle'); }
     check(data.length === e.bytes, 'Unsupported site bundle');
-    return {entry: e, data};
+    if (preview !== undefined)
+      check(plainObject(listing) && keysAre(listing, 'bytes,file,sha256') && listing.file === e.id + '.preview.json' &&
+        Number.isSafeInteger(listing.bytes) && listing.bytes === preview.length && digest(listing.sha256), 'Unsupported site bundle');
+    return {entry: e, data, ...(preview !== undefined ? {preview} : {})};
   });
   check(payload.generated === undefined || validPlaces(payload.generated, packages), 'Unsupported site bundle');
-  const holed = new Set((payload.generated?.places ?? []).map(e => e.machine));
-  return {packages: await Promise.all(packages.map(p => holed.has(p.entry.id) ? p : finishedPackage(p.entry, p.data))),
+  const places = payload.generated?.places ?? [];
+  const holed = new Set(places.filter(e => e.file === undefined).map(e => e.machine));
+  const shown = new Set(places.filter(e => e.file !== undefined).map(e => e.machine));
+  return {packages: await Promise.all(packages.map(async p => {
+      const whole = holed.has(p.entry.id) ? p : await finishedPackage(p.entry, p.data);
+      return p.preview === undefined || shown.has(p.entry.id) ? {...whole, ...(p.preview ? {preview: p.preview} : {})} :
+        {...whole, preview: await finishedPreview(p.entry, p.preview)};
+    })),
     ...(payload.generated === undefined ? {} : {generated: payload.generated})};
 }
 
@@ -484,7 +564,9 @@ function splicePackages(kit, payload) {
     format: kit.loader.format, interface: kit.loader.interface, imports: {'open-xy': kit.loader.interface}, packages: []};
   check(index.packages.every(p => !ids.has(p.id)), 'A bundle machine is already one of this site\'s loadable synths.');
   check(payload.packages.every(p => Array.isArray(p.entry.content)), 'Unsupported site bundle');
-  return {...kit, packages: {...index, packages: [...index.packages, ...payload.packages.map(p => p.entry)]}};
+  // A preview listed is marked as the bundle's (core.packageMachine): the builder takes it from here, never the site.
+  const entries = payload.packages.map(p => p.entry.preview ? {...p.entry, preview: {...p.entry.preview, bundled: true}} : p.entry);
+  return {...kit, packages: {...index, packages: [...index.packages, ...entries]}};
 }
 
 // The bytes of a site package an unlocked bundle holds (its file, by ID and SHA-256), else null: where the builder
@@ -493,6 +575,15 @@ export function bundledFile(bundles, pkg) {
   for (const b of bundles) for (const p of b.payload?.packages ?? [])
     if (p.entry.id === pkg.id && p.entry.sha256 === pkg.sha256) return p.data;
   return null;
+}
+
+// A bundle machine's preview file (by ID and its file's SHA-256): its bytes, or null for one without; undefined for a
+// machine no unlocked bundle holds, whose preview the site serves. A bundle machine's never comes from the site.
+export function bundledPreview(bundles, pkg) {
+  for (const b of bundles) for (const p of b.payload?.packages ?? [])
+    if (p.entry.id === pkg.id && p.entry.sha256 === pkg.sha256)
+      return p.preview && p.entry.preview?.sha256 === pkg.previewFile?.sha256 ? p.preview : null;
+  return undefined;
 }
 
 // Keys this browser keeps, by the salt they were derived with: a later release's bundle sealed with the same salt,
@@ -633,18 +724,35 @@ function validGenerated(payload) {
 
 // A format-4 payload's generated content (tooling.site_bundle.leave_out_packages): places of its files, in order and
 // apart, each a data symbol's bytes, the artwork's fragment, or a preset's file, name or the default's parameters.
+// A format-5 payload's may be in a machine's preview file too (`file` 'preview', its text) or its module ('preview.wasm',
+// offsets in the module), each a part's bytes again, or the module's or artwork's SHA-256 in the text.
 function validPlaces(g, packages) {
-  const files = new Map(packages.map(p => [p.entry.id, p.data.length]));
-  let end = new Map();
+  const sizes = new Map();
+  for (const p of packages) {
+    sizes.set(p.entry.id, p.data.length);
+    if (p.preview === undefined) continue;
+    sizes.set(p.entry.id + '\u0000preview', p.preview.length);
+    const module = previewWasm(p.preview);
+    // A module's bytes, from its base64's length and padding.
+    if (module) sizes.set(p.entry.id + '\u0000preview.wasm', (module[1] - module[0]) / 4 * 3 -
+      (p.preview[module[1] - 1] === 0x3d) - (p.preview[module[1] - 2] === 0x3d));
+  }
+  const end = new Map();
   return keysAre(g, 'files,generator,places') && validSources(g) && Array.isArray(g.places) && g.places.every(e => {
-    const ok = plainObject(e) && files.has(e.machine) && count(e.offset) && count(e.size) && e.size > 0 &&
-      e.offset + e.size <= files.get(e.machine) && e.offset >= (end.get(e.machine) ?? 0) && (
-      keysAre(e, 'machine,offset,size,symbol') && typeof e.symbol === 'string' ||
-      keysAre(e, 'field,machine,offset,size') && e.field === 'artwork' ||
-      keysAre(e, 'field,machine,offset,part,preset,size') && e.field === 'presets' && ['file', 'name'].includes(e.part) && count(e.preset) ||
-      keysAre(e, 'field,machine,offset,part,size') && e.field === 'presets' && e.part === 'params' ||
-      keysAre(e, 'checksum,machine,offset,size') && e.size === 4 && (e.checksum === 'file' ? e.offset === 12 : /^[A-Z0-9]{4}$/.test(e.checksum)));
-    if (ok) end.set(e.machine, e.offset + e.size);
+    if (!plainObject(e) || !(e.file === undefined || ['preview', 'preview.wasm'].includes(e.file))) return false;
+    const {file, ...place} = e, where = file === undefined ? e.machine : e.machine + '\u0000' + file;
+    const ok = sizes.has(where) && count(e.offset) && count(e.size) && e.size > 0 &&
+      e.offset + e.size <= sizes.get(where) && e.offset >= (end.get(where) ?? 0) && (
+      keysAre(place, 'machine,offset,size,symbol') && typeof e.symbol === 'string' ||
+      keysAre(place, 'field,machine,offset,size') && e.field === 'artwork' ||
+      keysAre(place, 'field,machine,offset,part,preset,size') && e.field === 'presets' && ['file', 'name'].includes(e.part) && count(e.preset) ||
+      keysAre(place, 'field,machine,offset,part,size') && e.field === 'presets' && e.part === 'params' ||
+      file === undefined && keysAre(place, 'checksum,machine,offset,size') && e.size === 4 &&
+        (e.checksum === 'file' ? e.offset === 12 : /^[A-Z0-9]{4}$/.test(e.checksum)) ||
+      file === 'preview' && e.size === 64 && (keysAre(place, 'checksum,machine,offset,size') && ['wasm', 'artwork'].includes(e.checksum) ||
+        keysAre(place, 'checksum,cut,machine,offset,size') && e.checksum === 'artwork' && Array.isArray(e.cut) &&
+        e.cut.length === 2 && e.cut.every(count)));
+    if (ok) end.set(where, e.offset + e.size);
     return ok;
   });
 }
@@ -690,8 +798,9 @@ export const fieldDigest = value => sha256(utf8.encode(canonicalValue(value)));
 
 // Every SHA-256 a payload's generated content needs: what a kept unlock looks up in this browser's store.
 // A format-4 payload's are those of the files it leaves parts of out: each is kept whole once made.
-export const generatedDigests = payload => payload.generated === undefined ? [] : payload.packages !== undefined ?
-  payload.packages.filter(p => payload.generated.places.some(e => e.machine === p.entry.id)).map(p => p.entry.sha256) :
+export const generatedDigests = payload => payload.generated === undefined ? [] : payload.packages !== undefined ? [
+  ...payload.packages.filter(p => payload.generated.places.some(e => e.machine === p.entry.id && e.file === undefined)).map(p => p.entry.sha256),
+  ...payload.packages.filter(p => payload.generated.places.some(e => e.machine === p.entry.id && e.file !== undefined)).map(p => p.entry.preview.sha256)] :
   [...new Set([...payload.generated.data, ...payload.generated.previews, ...payload.generated.fields].map(e => e.sha256))];
 
 // A folder the person chose, as the browser gives it: the files of an <input webkitdirectory> (each with its
@@ -900,8 +1009,23 @@ export async function makeGenerated(payload, files, options = {}) {
     {files: new Map([...files].filter(([path]) => Object.hasOwn(g.files, path))), wanted}, options);
   const content = new Map(), wrong = [];
   // A package's file: its places filled, each still zeros, then the whole file checked against its entry's SHA-256.
+  const partOf = (e, shown) => {
+    try {
+      if (e.symbol !== undefined) return made?.data?.[e.machine]?.[e.symbol];
+      const value = fieldBytes(e.machine, made?.fields?.[e.machine]?.[e.field], e);
+      return shown ? jsonText(new TextDecoder('utf-8', {fatal: true}).decode(value)) : value;
+    } catch { return null; }
+  };
   for (const p of payload.packages ?? []) {
-    const mine = g.places.filter(e => e.machine === p.entry.id);
+    const shown = g.places.filter(e => e.machine === p.entry.id && e.file !== undefined);
+    if (!shown.length) continue;
+    const preview = await fillPreview(p.entry.id, p.preview, shown,
+      (e, asText) => partOf({machine: p.entry.id, ...e}, asText));
+    if (preview && await sha256(preview) === p.entry.preview.sha256) content.set(p.entry.preview.sha256, preview);
+    else wrong.push(p.entry.id);
+  }
+  for (const p of payload.packages ?? []) {
+    const mine = g.places.filter(e => e.machine === p.entry.id && e.file === undefined);
     if (!mine.length) continue;
     const bytes = p.data.slice();
     let ok = true;
@@ -918,7 +1042,7 @@ export async function makeGenerated(payload, files, options = {}) {
   }
   if (payload.packages) {
     check(!wrong.length, 'This folder’s files did not make what these machines were sealed with (' +
-      wrong.join(', ') + '). Nothing was unlocked.');
+      [...new Set(wrong)].join(', ') + '). Nothing was unlocked.');
     return content;
   }
   for (const e of [...g.data, ...g.previews]) {
@@ -950,10 +1074,18 @@ export async function fillGenerated(payload, content) {
   if (payload.packages !== undefined) {
     const made = new Set(generatedDigests(payload));
     return {packages: await Promise.all(payload.packages.map(async p => {
-      if (!made.has(p.entry.sha256) || p.entry.content !== undefined) return p;
-      const v = content.get(p.entry.sha256);
-      check(v instanceof Uint8Array, 'Changed generated content');
-      return finishedPackage(p.entry, v.slice());
+      let out = p;
+      if (made.has(p.entry.sha256) && p.entry.content === undefined) {
+        const v = content.get(p.entry.sha256);
+        check(v instanceof Uint8Array, 'Changed generated content');
+        out = {...await finishedPackage(p.entry, v.slice()), ...(p.preview ? {preview: p.preview} : {})};
+      }
+      if (p.preview !== undefined && made.has(p.entry.preview.sha256)) {
+        const v = content.get(p.entry.preview.sha256);
+        check(v instanceof Uint8Array, 'Changed generated content');
+        out = {...out, preview: await finishedPreview(p.entry, v.slice())};
+      }
+      return out;
     }))};
   }
   const piece = async d => {

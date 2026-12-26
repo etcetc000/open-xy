@@ -333,11 +333,32 @@ def seal_places(directory, m, data):
     out = dict(id=m.id, sha256=sha(data), symbols=symbols)
     if m.display != 'stock':  # machine_content's display file: the fragment before the template's end
         canvas = m.definition['resources'].get('display', {}).get('fullCanvas')
-        out['artwork'] = dict(path=f'display/{m.native_name}.svg', size=len(page_artwork(m)),
+        artwork = page_artwork(m)
+        out['artwork'] = dict(path=f'display/{m.native_name}.svg', size=len(artwork),
                               offset=(screen.CANVAS if canvas else screen.template()).index(b'</svg>'))
+        # Its browser preview's digest of the artwork file (preview.graphics_metadata) is of the artwork without a
+        # paged player's header: the bytes cut out of the artwork to get it.
+        fragment = (m.root / 'panel.svg.fragment').read_bytes()
+        if fragment != artwork:
+            cut = artwork_cut(artwork, fragment)
+            if cut is not None:
+                out['artwork']['digest_cut'] = cut
     if m.presets and preset_files(m):
         out['presets'] = sorted(m.presets)
+        out['made_default'] = 'default' not in m.presets  # preset_files adds the init preset as default.json
     return out
+
+
+def artwork_cut(artwork, fragment):
+    """[start, length] such that `artwork` without those bytes is `fragment`, or None."""
+    length = len(artwork) - len(fragment)
+    if length <= 0:
+        return None
+    start = next((i for i, (a, b) in enumerate(zip(artwork, fragment)) if a != b), len(fragment))
+    for at in range(start, -1, -1):
+        if artwork[:at] + artwork[at + length:] == fragment:
+            return [at, length]
+    return None
 
 
 def package_machines(out, toolchain, compiler, machines, *, catalog_entries=None, overwrite=False, profile=None,

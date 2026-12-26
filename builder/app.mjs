@@ -510,7 +510,13 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     core.requireThat(response && response.ok, `missing ${url} (HTTP ${response?.status ?? 'error'})`);
     return new Uint8Array(await response.arrayBuffer());
   };
-  const loadPreview = m => core.loadPackagePreview(m, fetchBytes);
+  // A bundle machine's comes from the unlocked bundle (Bundles.bundledPreview), never from the site, even once forgotten.
+  const loadPreview = m => core.loadPackagePreview(m, async url => {
+    if (!m.previewFile?.bundled) return fetchBytes(url);
+    const bundled = Bundles.bundledPreview(unlockedBundles, m);
+    core.requireThat(bundled instanceof Uint8Array, `${m.id}: no unlocked bundle holds its preview`);
+    return bundled;
+  });
   const selectedBuiltIns = () => kit?.machines.filter(machine => selected.includes(machine.id)) ?? [];
   const selectedMachines = () => catalogMachines().filter(machine => selected.includes(machine.id));
   // The Extensions page's: those linked into the OS, whose choice is selectedExtensions, then those the loader loads
