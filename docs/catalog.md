@@ -348,8 +348,13 @@ content, so it stays with you; the files are the same with or without it. What
 - the CRC-32 in `SUMS` of each section holding any of these, and the head's;
 - in its preview file, the artwork, and each of these parts (at least 8 bytes,
   not all zeros) wherever its bytes are in the preview's module or, as JSON
-  writes them, in its text; then the module's SHA-256 and the artwork's.
-  `seal` refuses a preview whose artwork is not the file's.
+  writes them, in its text; its grayscale design with `fields` of
+  `grayscaleArtwork`; then the module's SHA-256, the artwork's and the
+  design's. `seal` refuses a preview whose artwork is not the file's, one
+  holding a grayscale design of generated artwork that the folder does not
+  make, and one leaving out fewer than 16 bytes. Every data part must be found
+  whole in the module: where one is not, the preview is sealed without its
+  module (its picture still shows) and `seal` names the machine and parts.
 
 The payload records each place (machine, file offset and size, and what the
 generator makes there) and no digest of a part: at unlock the builder runs the
