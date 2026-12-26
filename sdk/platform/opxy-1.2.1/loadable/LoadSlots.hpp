@@ -126,7 +126,7 @@ struct Slot {
     /// unknown.
     const contract::Kind* kind; // its package's, or null
     /// The plan's outcome for it: nonzero, its file is never read.
-    u32 off; // why the start does not load it (22 not enabled, 1 nor installed, 24 skipped, 25 no
+    u32 off; // why the start does not load it (22 not enabled, 1 not installed, 24 skipped, 25 no
              // modules), else 0
     /// The capability or import a refused file lacks, or the extension it conflicts with.
     char need[32]; // refused for a missing need or import (21, 27): its name

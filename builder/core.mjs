@@ -686,15 +686,19 @@ export function savePreset(presets, name, machines) {
   return [...others, {name: clean, machines: [...new Set(machines)]}].sort(byPresetName);
 }
 export const deletePreset = (presets, name) => presets.filter(p => !sameName(p.name, name));
-// Whether a preset already holds exactly these machines, in any order: updating it would change nothing.
-export const presetMatches = (preset, machines) =>
-  new Set(machines).size === preset.machines.length && preset.machines.every(id => machines.includes(id));
-// A preset's machines this kit offers, in collection order, and the IDs it does not offer. An extension a preset names
-// is neither: presets hold machines alone.
+// Whether a preset already holds exactly these machines, in any order: updating it would change nothing. `extensions`:
+// the IDs of the extensions chosen with the files, which a preset saved while they were machines may hold too.
+export function presetMatches(preset, machines, extensions = []) {
+  const held = preset.machines.filter(id => !extensions.includes(id));
+  return new Set(machines).size === held.length && held.every(id => machines.includes(id));
+}
+// A preset's machines this kit offers, in collection order, the extensions it loads from files that the preset names
+// (saved while they were machines), and the IDs it does not offer.
 export function applyPreset(kit, preset) {
-  const all = allMachines(kit);
-  const offered = new Set([...all, ...loadableExtensions(kit)].map(m => m.id));
+  const all = allMachines(kit), files = loadableExtensions(kit);
+  const offered = new Set([...all, ...files].map(m => m.id));
   return {selected: all.filter(m => preset.machines.includes(m.id)).map(m => m.id),
+    extensions: files.filter(e => preset.machines.includes(e.id)).map(e => e.id),
     missing: preset.machines.filter(id => !offered.has(id))};
 }
 
