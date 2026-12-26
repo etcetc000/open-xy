@@ -108,10 +108,6 @@ struct Control {
     /// controls
     ///     have keys::none here.
     u32 modifier;
-    /// True only in the call a withholding claim's owner gets before stock sees a press (the
-    /// owner may then call Actions::withhold); false in the call every extension gets afterwards,
-    /// with accepted false for a press or release that was withheld.
-    bool before_stock;
     /// @brief Capture one input transition and its modifier state.
     /// @param k Physical key code.
     /// @param p Down transition.
@@ -119,9 +115,24 @@ struct Control {
     /// @param u Whether no modifier was held.
     /// @param t Controller time in microseconds.
     /// @param m Deferred modifier or none.
-    /// @param b True only in the call before stock for a withholding claim.
     constexpr Control(u32 k = 0, bool p = false, bool a = false, bool u = false, Time t = 0,
-                      u32 m = keys::none, bool b = false)
+                      u32 m = keys::none)
+        : key(k), pressed(p), accepted(a), unmodified(u), time(t), modifier(m)
+    {
+    }
+    /// True only in the call a withholding claim's owner gets before stock sees a press (the
+    /// owner may then call Actions::withhold); false in the call every extension gets afterwards,
+    /// with accepted false for a press or release that was withheld.
+    bool before_stock = false;
+    /// @brief Capture one input transition, modifier state, and pre-stock dispatch flag.
+    /// @param k Physical key code.
+    /// @param p Down transition.
+    /// @param a Whether stock accepted input.
+    /// @param u Whether no modifier was held.
+    /// @param t Controller time in microseconds.
+    /// @param m Deferred modifier or none.
+    /// @param b True only in the call before stock for a withholding claim.
+    constexpr Control(u32 k, bool p, bool a, bool u, Time t, u32 m, bool b)
         : key(k), pressed(p), accepted(a), unmodified(u), time(t), modifier(m), before_stock(b)
     {
     }
@@ -162,26 +173,38 @@ struct Actions {
     /// One temporary scene checkpoint, including active and sound-linked patterns. A successful
     ///     restore keeps one recovery state for undo. Needs checkpoint.
     CheckpointResult (*checkpoint)(const Context&, CheckpointCommand);
+    /// @brief Bind only the host services granted by the extension profile.
+    /// @param insert Host action granted to the extension.
+    /// @param popup Host action granted to the extension.
+    /// @param replace Host action granted to the extension.
+    /// @param state Persistent history owned by the caller.
+    constexpr Actions(u32 (*insert)(const Context&, u32, const Note*, u32) = nullptr,
+                      void (*popup)(const char*) = nullptr,
+                      u32 (*replace)(const Context&, u32, const Note*, u32) = nullptr,
+                      CheckpointResult (*state)(const Context&, CheckpointCommand) = nullptr)
+        : insert_notes(insert), notify(popup), replace_notes(replace), checkpoint(state)
+    {
+    }
     /// Keep this press from stock: stock never sees it, nor the release that follows. Only in
     ///     the queued_control call made before stock for a press that fired a claim that
     ///     "withholds"; ignored anywhere else. A claim's own, so it needs no permission.
-    void (*withhold)();
+    void (*withhold)() = nullptr;
     /// Show a popup with the time it stays up: `milliseconds`, clamped to 250..5000 (notify
     ///     itself stays up 500). Uses the same popup, permission (notify) and one-per-callback
     ///     rule as notify.
-    void (*notify_for)(const char* text, u32 milliseconds);
-    /// @brief Bind only the host services granted by the extension profile.
+    void (*notify_for)(const char* text, u32 milliseconds) = nullptr;
+    /// @brief Bind host services including withholding and timed notifications.
     /// @param insert Host action granted to the extension.
     /// @param popup Host action granted to the extension.
     /// @param replace Host action granted to the extension.
     /// @param state Persistent history owned by the caller.
     /// @param keep Host action to withhold a press from stock.
     /// @param popup_for Host action to show a timed notification popup.
-    constexpr Actions(u32 (*insert)(const Context&, u32, const Note*, u32) = nullptr,
-                      void (*popup)(const char*) = nullptr,
-                      u32 (*replace)(const Context&, u32, const Note*, u32) = nullptr,
-                      CheckpointResult (*state)(const Context&, CheckpointCommand) = nullptr,
-                      void (*keep)() = nullptr, void (*popup_for)(const char*, u32) = nullptr)
+    constexpr Actions(u32 (*insert)(const Context&, u32, const Note*, u32),
+                      void (*popup)(const char*),
+                      u32 (*replace)(const Context&, u32, const Note*, u32),
+                      CheckpointResult (*state)(const Context&, CheckpointCommand),
+                      void (*keep)(), void (*popup_for)(const char*, u32) = nullptr)
         : insert_notes(insert), notify(popup), replace_notes(replace), checkpoint(state),
           withhold(keep), notify_for(popup_for)
     {

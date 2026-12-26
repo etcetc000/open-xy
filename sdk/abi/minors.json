@@ -129,5 +129,11 @@
         "__ZN4opxy8platform9tone_stepEPv"
       ]
     }
+  },
+  {
+    "exports": 223,
+    "kinds": [
+      "extension"
+    ]
   }
 ]
