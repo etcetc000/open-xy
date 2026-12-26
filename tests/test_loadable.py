@@ -1718,6 +1718,8 @@ class RuntimeMultiplyTests(unittest.TestCase):
         own = {name: symbol for name, symbol in zip(xymod.EXPORT_NAMES, xymod.EXPORT_SYMBOLS) if symbol != name}
         self.assertEqual(own, {'___muldi3': 'sdk_muldi3', 'sdk_register_engine': 'sdk_loader_register_engine',
                                'sdk_register_effect': 'sdk_loader_register_effect',
+                               'sdk_engine_ready': 'sdk_loader_engine_ready',
+                               'sdk_effect_ready': 'sdk_loader_effect_ready',
                                'sdk_screen_ready': 'sdk_loader_screen_ready',
                                '__ZN4opxy8platform17descriptorCaptionERKNS_10parameters19ParameterDescriptorElPc':
                                    'sdk_loader_descriptor_caption'})
@@ -2268,6 +2270,9 @@ Slot slots[3] = {{1, 1}, {1, 0}, {2, 1}};
 const u32 slot_count = 3;
 bool audio_role;
 int recordReady(const Slot& s, const opxy::platform::Screen*) { return s.record; }
+int engine_record, effect_record;  // stock's checks: asked for the record alone, as a page's artwork would fail them
+int sdk_engine_ready(const Record*, const opxy::platform::Screen* screen) { return screen ? 0 : engine_record; }
+int sdk_effect_ready(const Record*, const opxy::platform::Screen* screen) { return screen ? 0 : effect_record; }
 #include "ready.inc"
 int main() {
     for (int role = 0; role < 2; ++role) {
@@ -2280,6 +2285,20 @@ int main() {
     const opxy::platform::Screen own = {reinterpret_cast<char*>(&base)}, wrong = {reinterpret_cast<char*>(&other)};
     std::printf("%d%d%d\n", sdkLoaderScreenReady(&first, &own), sdkLoaderScreenReady(&first, &wrong),
                 sdkLoaderScreenReady(&second, &own));
+    // And its own ready, for an engine then an effect, by role: its page, another there, a stock page, no record.
+    for (int role = 0; role < 2; ++role) {
+        audio_role = role;
+        int* const records[2] = {&engine_record, &effect_record};
+        for (u32 kind = 0; kind < 2; ++kind) {
+            int (*const ready)(const Record*, const opxy::platform::Screen*) =
+                kind ? sdkLoaderEffectReady : sdkLoaderEngineReady;
+            *records[kind] = 1;
+            std::printf("%d%d%d", ready(&first, &own), ready(&first, &wrong), ready(&first, nullptr));
+            *records[kind] = 0;
+            std::printf("%d ", ready(&first, &own));
+        }
+        std::printf("\n");
+    }
 }
 '''
 
@@ -2292,7 +2311,10 @@ class RuntimeReadyTests(unittest.TestCase):
         text = loadable_source.unit().replace('; }\n', ';\n}\n')
         parts = [head + text.split('\n' + head)[1].split('\n}\n')[0] + '\n}\n'
                  for head in ('opxy::screen::Base* pageObject(u32 k) {', 'int readyOf(u32 k) {',
-                              'int sdkLoaderScreenReady(const Record* record, const opxy::platform::Screen* screen) {')]
+                              'int sdkLoaderScreenReady(const Record* record, const opxy::platform::Screen* screen) {',
+                              'bool ownPageReady(const Record* record, const opxy::platform::Screen* screen) {',
+                              'int sdkLoaderEngineReady(const Record* record, const opxy::platform::Screen* screen) {',
+                              'int sdkLoaderEffectReady(const Record* record, const opxy::platform::Screen* screen) {')]
         with tempfile.TemporaryDirectory() as temp:
             root, program = Path(temp), Path(temp) / ('ready.exe' if os.name == 'nt' else 'ready')
             (root / 'ready.inc').write_text('\n'.join(parts), encoding='utf-8')
@@ -2301,7 +2323,7 @@ class RuntimeReadyTests(unittest.TestCase):
                            check=True, capture_output=True, text=True)
             out = subprocess.run([str(program)], check=True, capture_output=True, text=True, timeout=10).stdout
         # By role, GUI first: only a missing record or page counts.
-        self.assertEqual(out, '1000\n1010\n100\n')
+        self.assertEqual(out, '1000\n1010\n100\n1010 1010 \n1110 1110 \n')
 
 
 @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')

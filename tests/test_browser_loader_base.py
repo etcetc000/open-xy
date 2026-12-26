@@ -220,7 +220,8 @@ console.log(JSON.stringify(cases.map(c => [parseState(enc(c)).how, (b => b && Bu
             slots=xymod.SLOTS, rowBytes=loader_source.LOADER_ROW_BYTES, companionBytes=loader_source.COMPANION_ROW_BYTES,
             asset=loader_source.GENERIC_ASSET, capabilities=list(xymod.CAPABILITIES),
             exports=[dict(name=n, symbol=s,
-                          **({'service': xymod.EXPORTS['services'][n]} if n in xymod.EXPORTS['services'] else {}))
+                          **({'service': xymod.EXPORTS['services'][n], 'absent': loader_source.absent_symbol(n)}
+                             if n in xymod.EXPORTS['services'] else {}))
                      for n, s in zip(xymod.EXPORT_NAMES, xymod.EXPORT_SYMBOLS)],
         )
         kit = dict(profile=profile, fixed=FIXED_NUMBERS, reserved=site_reserved(), loader=loader_meta)

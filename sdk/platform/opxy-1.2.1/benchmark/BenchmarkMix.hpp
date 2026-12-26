@@ -98,8 +98,11 @@ u32 synths(Member (&found)[kSynths]) {
     u32 count = 0;
     for (u32 r = 0; r < sdk_machine_record_count && count < kSynths; ++r)
         if (record(r).kind == machine_kind::kSynth && record(r).run_count) found[count++] = Member{&record(r), 0};
-    for (u32 slot = 0; count < kSynths && loaded(slot, nullptr, nullptr, nullptr); ++slot)
-        found[count++] = Member{nullptr, slot};
+    for (u32 slot = 0; count < kSynths; ++slot) {
+        const int state = loaded(slot, nullptr, nullptr, nullptr);
+        if (!state) break;
+        if (state != 3) found[count++] = Member{nullptr, slot};
+    }
     return count;
 }
 /// @brief The group sizes for count synths, ascending and distinct: each of kSizes, or count when it is

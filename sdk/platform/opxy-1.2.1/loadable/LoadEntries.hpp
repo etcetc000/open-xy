@@ -33,18 +33,22 @@ bool presets_noted;
 /// The benchmark's look at a loaded machine (Benchmark.cpp sdk_benchmark_loaded; the diagnostic
 /// runs on the GUI role, which places the audio parts only preloading): 0 past the last slot; 1
 /// when slot k registered and loaded on this role (its ID, engine number and the slot's factory,
-/// written when asked); else 2. Never reads a file.
+/// written when asked); 3 for a slot of another kind, which has no run; else 2. Never reads a
+/// file.
 /// @param k The slot.
 /// @param id Set to its ID, or null.
 /// @param engine Set to its engine number, or null.
 /// @param factory Set to its factory, or null.
-/// @return 0, 1 or 2 as above.
+/// @return 0 to 3 as above.
 int benchmarkSlot(u32 k, const char** id, u32* engine, void* (**factory)(u32))
 {
     if (k >= slot_count) {
         return 0;
     }
     const Slot& s = slots[k];
+    if (s.kind && s.kind->code != contract::kSynth && s.kind->code != contract::kWhole) {
+        return 3;
+    }
     const bool synth =
         loaded::bySlot[k] || (s.running && s.kind && s.kind->code == contract::kWhole);
     if (!s.registered || s.reason || !synth) {
@@ -128,6 +132,27 @@ int sdkLoaderRegisterEffect(const Record* record)
 int sdkLoaderScreenReady(const Record* record, const opxy::platform::Screen* screen)
 {
     return reinterpret_cast<const char*>(stock_screen_slots[value(record->page)]) == screen->state;
+}
+/// Whether a machine's own screen has its place, asked where there are pages.
+/// @param record The machine's record.
+/// @param screen Its screen, or null.
+/// @return True when it has, or needs none.
+bool ownPageReady(const Record* record, const opxy::platform::Screen* screen)
+{
+    return !screen || audio_role || sdkLoaderScreenReady(record, screen) == 1;
+}
+/// A part's machine is ready with its record and its page in place. Stock's check wants the page's
+/// artwork too, so a machine whose page is hidden would be none of the SDK's to the shared tables.
+// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
+int sdkLoaderEngineReady(const Record* record, const opxy::platform::Screen* screen)
+{
+    return sdk_engine_ready(record, nullptr) == 1 && ownPageReady(record, screen);
+}
+/// The same for an effect's record.
+// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
+int sdkLoaderEffectReady(const Record* record, const opxy::platform::Screen* screen)
+{
+    return sdk_effect_ready(record, nullptr) == 1 && ownPageReady(record, screen);
 }
 /// Whether a page is a loaded machine's own. A machine that isn't running shows the generic page,
 /// which counts too.
