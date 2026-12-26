@@ -17,7 +17,7 @@ void sdk_mixer_voice(const unsigned char* voice, u32 track) __asm__("sdk_mixer_v
 void sdk_mixer_gain(u32 track, i32 gain, i32 step) __asm__("sdk_mixer_gain");
 void sdk_mixer_own(u32 track, i32 level, const unsigned char* frame) __asm__("sdk_mixer_own");
 u32 sdk_mixer_kept(u32 track, i32 level) __asm__("sdk_mixer_kept");
-/// @brief Nonzero while nothing loaded mixes (runtime/MachineTables.cpp): mixer_hooks.s passes over its sites then.
+// Nonzero while nothing loaded mixes (runtime/MachineTables.cpp): mixer_hooks.s passes over its sites then.
 extern u32 sdk_mixer_bypass __asm__("sdk_mixer_bypass");
 /// @brief The per-key sends.
 void sdk_drum_send_begin() __asm__("sdk_drum_send_begin");
