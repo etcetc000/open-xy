@@ -27,7 +27,7 @@ its machines and extensions with their settings, and the [machine numbers](#capa
 the builder with them and goes on to **Machines**. It writes nothing to the OP–XY and saves nothing in the browser.
 
 - What the OP–XY has on replaces this browser's choice of loadable machines; compiled-in ones stay. With nothing there,
-  or settings that are damaged or newer than the page, this browser's choice stays.
+  or damaged settings, this browser's choice stays.
 - Its machine numbers win over this browser's. One that no build here could keep is left out and
   that machine is numbered anew; the machines with fixed numbers have those whatever the OP–XY says.
 - After a pulled cable it connects again by itself and keeps what was changed on the page meanwhile.

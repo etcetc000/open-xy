@@ -45,7 +45,7 @@ function screen(t, {library = [], mods = {files: [], settings: settings('ok')}, 
     return f.connection = c;
   };
   const client = {...Client, libraryBases: async () => library, configGet: async () => ({base: 'opxy-121'}),
-    installedMods: async () => f.mods, modProblems: () => new Map(),
+    findOpenXy: async () => library.find(entry => entry.kind === 'open-xy'), installedMods: async () => f.mods, modProblems: () => new Map(),
     readStockOs: async (c, {onProgress}) => { onProgress(40); f.half = f.$('connect-reading').textContent; return f.os; },
     async connectWebSerial({choose, serial}) {
       if (choose) await serial.requestPort();
@@ -183,8 +183,9 @@ test('mods this site doesn’t have are named, not chosen', () => {
   const {on, found, notes} = deviceChoices(KIT, {openXy: {}, mods, problems: new Map(), numbers: {numbers: {}, how: 'read'}});
   assert.deepEqual(on, ['karplus', 'cape']); assert.deepEqual(notes, []);
   assert.deepEqual(found, ['Open-XY · 2 machines, 1 extension', 'Not offered here: My synth']);
-  const newer = {files: [mod('karplus')], settings: settings('newer')};
-  assert.equal(deviceChoices(KIT, {openXy: null, mods: newer, problems: new Map(), numbers: {numbers: {}, how: 'missing'}}).on, null);
+  const newer = deviceChoices(KIT, {openXy: null, mods: {files: [mod('karplus'), mod('moth')], settings: settings('newer', 'moth')},
+    problems: new Map(), numbers: {numbers: {}, how: 'missing'}});
+  assert.deepEqual([newer.on, newer.notes], [['moth'], []]);  // a newer Open-XY's settings say what is on just as well
 });
 
 test('XY Forever’s way back to open-xy.com/#connect opens Connect in the installer', () => {
