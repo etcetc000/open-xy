@@ -40,6 +40,11 @@ writes nothing to the OP–XY, and the OS is never kept in the browser.
 - An OP–XY without its copy of OS 1.2.1 can be given one: drop the official `.tfw`. One waiting in XY Forever's inbox is
   unpacked by starting it once, so the page asks first (**Unpack OS 1.2.1**); the OP–XY leaves the menu.
 
+On **Machines** and **Extensions**, those with a file on the OP–XY are tagged **Installed** or **Installed, off**, as they
+are after the next **Install**. Their details have **Remove**, which only marks them (**Will be removed**); **Don’t
+remove** or ticking them takes that back. The marks last until the page is reloaded. Mods this site doesn't have aren't
+listed; XY Forever's Mods page switches those.
+
 **Install** (`builder/xy-install.mjs`) takes the place of step 4: it reads the OP–XY again, builds, and sends what
 differs.
 
@@ -59,8 +64,11 @@ differs.
   or another one without the loader that Open-XY has run from, and mods kept off after crashes, which load again.
 - Going back to an older version, settings that it can't read are kept in `settings.newer.json`. What is on stays on;
   the options start over, and installing the newer version again doesn't bring them back.
-- Machines of this site that are no longer selected are turned off; their files stay. Other mods, options and numbers
-  aren't touched.
+- Machines and extensions of this site that are no longer ticked are turned off; their files stay. One whose file is
+  there already is turned on without sending it again. Other mods, options and numbers aren't touched.
+- One that is on the OP–XY gets this site's file when that is another one, also while it is off, and stays off.
+- One marked with **Remove** is turned off and its file deleted. Its numbers stay in
+  `state.json`, so projects find it again when it comes back.
 - Only files that differ are sent. With the same OS file on the OP–XY already, that is machines alone, unless a crash or a
   cut install left something to clear.
 - After a pulled cable it goes on by itself when the same OP–XY is back within two minutes; later, or with what looks

@@ -239,6 +239,8 @@ details input { max-width:100%; }
 .machine-meta span+span { display:none; }
 .machine-meta .machine-memory { display:inline; margin-left:10px; font-variant-numeric:tabular-nums; white-space:nowrap; }
 .machine-meta .machine-origin { display:inline; margin-left:10px; font-size:10px; border:1px solid var(--line); padding:1px 6px; border-radius:4px; }
+.machine-meta .machine-state { display:inline-block; margin-left:0; }
+.machine-meta .machine-origin:has(+.machine-state) { margin-right:10px; }
 .inspector-tags { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:4px; }
 .tag.detail-cpu-high { color:#ffd45c; border:1px solid #ffd45c; }
 .tag.detail-cpu-high[hidden] { display:none; }
@@ -757,6 +759,7 @@ main:has([data-page="2"]:not([hidden])) .main-stage { min-height:calc(100dvh - 3
 .gallery-inspector .inspector-close { display:none; }
 .gallery-inspector .inspect-select { width:100%; margin:4px 0 8px; }
 .gallery-inspector .inspect-select.secondary { min-height:46px; color:var(--ink); border-color:var(--line); }
+.remove-installed { min-height:32px; padding:4px 0; text-decoration:underline; text-underline-offset:3px; }
 .gallery-inspector .detail-bundle { color:var(--ink); }
 /* The gallery's panel is compact: it fits each machine's summary rather than the tallest one, without gaps. */
 .gallery-inspector .summary-sizing { display:none; }
