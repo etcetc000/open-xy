@@ -618,6 +618,14 @@ test('an XY Forever without delete marks for any firmware (before protocol 1.49)
   assert.equal(ok.state(), 'connected');
 });
 
+test('with XY Forever’s own client: before 1.49 nothing is read or written; from 1.49 the older one is marked', async t => {
+  const old = withOlder(); old.proto = '1.48';
+  const f = screen(t, {granted: true, opxy: old, site: SITE}); f.connect.start(); await f.settle();
+  assert.deepEqual([f.state(), old.writes, f.used], ['outdated', [], []]);
+  const opxy = withOlder(); opxy.proto = '1.49';
+  await installed(await ready(t, opxy)); assert.equal(opxy.packs, 'deleted=previous\n');
+});
+
 test('XY Forever’s previous OS stays by default while it is what its uninstall would restore', async () => {
   const previous = {id: 'previous', label: 'Open-XY 0.0.8', image: 'a', own: []};
   const plan = library => olderPlan({others: [previous], library})[0];
