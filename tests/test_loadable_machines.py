@@ -117,6 +117,20 @@ class LoaderBaseServices(unittest.TestCase):
         listed = text.split('export const LOADER_BASE_USERS = [')[1].split('];')[0]
         self.assertEqual(tuple(re.findall(r"'(\w+)'", listed)), native.LOADER_BASE_USERS)
 
+    def test_a_build_without_the_project_service_links_the_loaders_calls_into_it(self):
+        # A build that loads a synth alone links the loader but no player's project service: each project-service entry
+        # the loader calls falls back to kit_absent (a link once failed on one).
+        loader = ''.join((xymod.ROOT / 'sdk/platform/opxy-1.2.1/loadable' / name).read_text(encoding='utf-8')
+                         for name in ('LoadStandIns.hpp', 'LoadRooms.hpp'))
+        project = (xymod.ROOT / 'sdk/platform/opxy-1.2.1/player/lifecycle/PlayerProject.cpp').read_text(encoding='utf-8')
+        defined = set(re.findall(r'^(?:void|u32|opxy::u32) (sdk_player_\w+)\(', project, re.M))
+        called = {name for name in defined if re.search(r'\b%s\(' % name, loader)}
+        self.assertEqual(called, {'sdk_player_project_forget', 'sdk_player_state_track'})
+        services = set(native.active_services(native.config(), ['synth', 'loadable']))
+        self.assertNotIn('player_project', services)
+        fallbacks = native.service_fallbacks(services)
+        self.assertLessEqual({name: 'kit_absent' for name in called}.items(), fallbacks['player_project'].items())
+
     def test_they_cover_what_a_machine_of_each_kind_declares(self):
         # Every option of a kit, a sample engine, an effect with its own audio on screen, a player and a whole synth.
         machines = list(map(fixture, ('probekit16', 'probekit21', 'probekit25', 'probekittone', 'probesample',
