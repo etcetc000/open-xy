@@ -659,15 +659,22 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   wizardInst.capture();
   assert.equal(lastWizardFiles, null);
 
-  // Valid download fetches packages/additive.xymod on demand and caches it; its content stays in it: nothing of it
-  // below content/, and stock's catalog unchanged (the base serves them from the .xymod).
+  // So does the file of a mod that is on the OP–XY and not chosen; it is fetched once.
+  await assert.rejects(page.modFiles(['capture']), /SHA-256 mismatch/);
   serveCorrupt = false;
   fetchedUrls = [];
+  for (let i = 0; i < 2; i++) assert.deepEqual([...await page.modFiles(['capture', 'mine'])], [['capture', capture.bytes]]);
+  assert.deepEqual(fetchedUrls, ['packages/capture.xymod']); fetchedUrls = [];
+
+  // Valid download fetches packages/additive.xymod on demand and caches it; its content stays in it: nothing of it
+  // below content/, and stock's catalog unchanged (the base serves them from the .xymod).
   await $('build').onclick();
   assert.deepEqual(fetchedUrls, ['packages/additive.xymod']);
   wizardInst.capture();
   assert.equal($('status').textContent, '');
   assert.ok(lastWizardFiles['os.ldr']);
+  const {channel, interface: offers} = JSON.parse(dec.decode(lastWizardFiles['build.json']));
+  assert.deepEqual([channel, offers], ['stable', kitData.loader.interface]);
   assert.deepEqual(Object.keys(lastWizardFiles).filter(path => path.startsWith('content/')), ['content/op1_factory.json']);
   assert.deepEqual(lastWizardFiles['open-xy/modules/additive.xymod'], additive.bytes);
   assert.deepEqual(lastWizardMeta, {loadableIds: ['additive'], hasLoader: true, numberRules: kitData.profile.identities, numberPages: Core.ownPages(kitData), packagedIds: ['additive', 'capture', 'nexus'],

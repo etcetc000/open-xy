@@ -20,6 +20,7 @@
   sends only what changed and starts Open-XY. Installing without it stays as it was.
 - Replace an Open-XY without the loader when installing with XY Forever. Its machine numbers and open project are kept.
 - See in the builder which machines and extensions are on the connected OP-XY, also those turned off, and remove them.
+  Installing updates the ones that are off too; they stay off.
 - Load a `.xymod` built for an older minor version of the loader's interface. A file states the version it was built
   for: the major must be the base's and the minor not above it. A file that asks for more says `needs a newer Open-XY`,
   also in the status file (`needs-newer-open-xy`, before `interface-minor-differs`).

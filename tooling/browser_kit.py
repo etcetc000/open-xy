@@ -589,7 +589,7 @@ def write_builder(kit, output):
                "import * as Retained from '../sdk/browser/display.mjs';\n"
                "import * as Visuals from './visuals.mjs';\n"
                "import {HARDWARE, editedShown, shownControls} from '../sdk/browser/controls.mjs';\n"
-               "import {supportsDeviceApis} from './browser.mjs';\n"
+               "import {siteChannel, supportsDeviceApis} from './browser.mjs';\n"
                "import * as Bundles from './site-bundle.mjs';\n")
     require(app.startswith(imports), 'Unexpected browser imports')
     # Keep the public source as ES modules; inline a closed namespace for file://.

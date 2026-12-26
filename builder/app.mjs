@@ -6,7 +6,7 @@ import * as Wizard from './wizard.mjs';
 import * as Retained from '../sdk/browser/display.mjs';
 import * as Visuals from './visuals.mjs';
 import {HARDWARE, editedShown, shownControls} from '../sdk/browser/controls.mjs';
-import {supportsDeviceApis} from './browser.mjs';
+import {siteChannel, supportsDeviceApis} from './browser.mjs';
 import * as Bundles from './site-bundle.mjs';
 
 // Pointer, button and typed inputs may hold the same preview note. Only the first
@@ -347,13 +347,23 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     other() { guide = false; location.hash = ''; },
     loadable: () => core.partitionSelection(kitFor(memoryMode()), selected).loadable,
     summary() {
-      return {version: kit.version, machines: selectedMachines().length, extensions: chosenExtensions().length};
+      return {version: kit.version + (siteChannel() === 'beta' ? ' beta' : ''), machines: selectedMachines().length, extensions: chosenExtensions().length};
     },
     // The build's ZIP; throws what stops it.
     async build() {
       let why = null;
       if (await build(false, {say() {}, failed(error) { why = error; }})) return builtZip;
       throw why ?? new Error(selectionError || 'The build was stopped.');
+    },
+    // This site's files of these mods, by ID, whether they are selected or not.
+    async modFiles(ids) {
+      const files = new Map();
+      for (const pkg of (kit.packages?.packages ?? []).filter(({id}) => ids.includes(id))) {
+        const bytes = await packageBytes(pkg);
+        core.requireThat(await core.sha256(bytes) === pkg.sha256, `${pkg.id}: package artifact ${pkg.file} SHA-256 mismatch.`);
+        packageCache.set(`${pkg.file}:${pkg.sha256}`, bytes); files.set(pkg.id, bytes);
+      }
+      return files;
     },
     // While it builds and writes, nothing else on the page can be used, and the address stays (openPreviewLink).
     installing(on) {
@@ -1590,6 +1600,15 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     warnSelection();
     ready();
   }
+  async function packageBytes(pkg) {
+    const cached = packageCache.get(`${pkg.file}:${pkg.sha256}`);
+    if (cached) return cached;
+    let response;
+    try { response = await fetchPackage('packages/' + pkg.file); }
+    catch (error) { throw new Error(`${pkg.id}: could not download packages/${pkg.file} (${error.message || String(error)}).`); }
+    core.requireThat(response && response.ok, `${pkg.id}: missing package artifact packages/${pkg.file} (HTTP ${response?.status ?? 'error'}).`);
+    return new Uint8Array(await response.arrayBuffer());
+  }
   async function build(showOutput = true, {say = status, failed = fail} = {}) {
     if (builderPreview || !acknowledged || building || !stock || !linked) return false;
     invalidate(false); building = true; ready();
@@ -1604,15 +1623,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       if (checked.packages.length) {
         say(`Downloading ${plural(checked.packages.length, 'package')}…`);
         for (const pkg of checked.packages) {
-          const cacheKey = `${pkg.file}:${pkg.sha256}`;
-          let bytes = packageCache.get(cacheKey);
-          if (!bytes) {
-            let response;
-            try { response = await fetchPackage('packages/' + pkg.file); }
-            catch (error) { throw new Error(`${pkg.id}: could not download packages/${pkg.file} (${error.message || String(error)}).`); }
-            core.requireThat(response && response.ok, `${pkg.id}: missing package artifact packages/${pkg.file} (HTTP ${response?.status ?? 'error'}).`);
-            bytes = new Uint8Array(await response.arrayBuffer());
-          }
+          const bytes = await packageBytes(pkg);
           if (ticket !== revision) return false;
           artifacts[pkg.file] = bytes;
         }
@@ -1633,7 +1644,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         ...(mode === 'full' ? {memory: 'full'} : mode === 'expanded' ? {memory: 'expanded', reserved_bytes: memory.profile.reserved_bytes} : {})};
       const encode = value => new TextEncoder().encode(JSON.stringify(value, null, 2) + '\n');
       files['layout.json'] = encode(nextLayout);
-      files['build.json'] = encode({format: 'opxy-kit-build/1', version: kit.version, source_sha256: kit.profile.stock_sha256,
+      files['build.json'] = encode({format: 'opxy-kit-build/1', version: kit.version, channel: siteChannel(), ...(memory.loader && {interface: memory.loader.interface}), source_sha256: kit.profile.stock_sha256,
         settings, sizes: result.sizes, ...(mode === 'full' ? {memory: 'full', pool_base: pool.poolBase, pool_bytes: pool.poolSize}
           : mode === 'expanded' ? {reserved_bytes: memory.profile.reserved_bytes} : {}), files: hashes, hardware_qualified: false, cpu_measured: false});
       const zip = core.zipFiles(files);
