@@ -22,6 +22,9 @@ const KEEP_KEY = 'open-xy-keep-older';
 const BACK = 'To go back to the official OS, switch on while holding ▶, turn knob 2 on the firmware row to OP-XY 1.2.1 and press m4.';
 // An install cut by a pulled cable goes on by itself when the same OP–XY is back within this time; later it asks.
 const RESUME_MS = 120_000;
+// The protocol minor (1.x) the page needs: delete marks for any firmware, as removeOlder sets them (XY Forever's
+// docs/protocol/cmd-config.md: since 1.49).
+const NEEDS_MINOR = 49;
 // The menu answers shortly after its port appears, and later still after a slow start.
 const AFTER_PORT_MS = [0, 500, 2000, 5000];
 // Another tab closing the port is no event.
@@ -135,8 +138,13 @@ export const buildNumbers = (kit, {numbers, others, loose = null}, remembered) =
 
 // The older ones, and whether each stays: `keep` is what the person chose. Only one whose machines this site all has is
 // replaced without asking; any other may be someone's own.
-export const olderPlan = ({others}, keep = {}) =>
-  others.map(entry => ({...entry, called: oldName(entry.label, others.length > 1), stays: keep[entry.image ?? entry.id] ?? !(entry.own && !entry.own.length)}));
+// XY Forever's own `previous` entry (the OS from before it) is what its uninstall restores when it has no OS 1.2.1 of its
+// own: then it stays too.
+export const olderPlan = ({others, library = []}, keep = {}) => {
+  const stock = library.some(entry => entry.id === 'opxy-121' && !entry.pending);
+  return others.map(entry => ({...entry, called: oldName(entry.label, others.length > 1), needed: entry.id === 'previous' && !stock,
+    stays: keep[entry.image ?? entry.id] ?? (!(entry.own && !entry.own.length) || entry.id === 'previous' && !stock)}));
+};
 
 // What the builder takes from the OP–XY, and what to say of it. `on`: null leaves the builder's own choice. An older
 // Open-XY's machines are chosen where nothing was in this browser (`remembered`).
@@ -193,7 +201,8 @@ export function installPlan(kit, {library, openXy, marked = [], mods, known = []
     notes: [
       ...goes.map(({called, own}) => `${openXy ? 'Removes' : 'Replaces'} your ${called}. ` +
         (own && !own.length ? 'Your projects stay' : 'Some projects may sound different') + '. The project open in it is saved to your project list.'),
-      ...older.filter(entry => entry.stays).map(({called}) => `Your ${called} stays in the menu.`),
+      ...older.filter(entry => entry.stays).map(({called, needed}) => `Your ${called} stays in the menu.` +
+        (needed ? ' Without OS 1.2.1 in XY Forever’s library, uninstalling XY Forever would need it.' : '')),
       ...(openXy && added.length ? ['Adds ' + names(added)] : []), ...(openXy && off.length ? ['Turns off ' + names(off)] : []),
       ...(over.length ? [`Writes over the file on your OP–XY of ${names(over)}`] : []),
     ],
@@ -280,13 +289,20 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     show('ready', {...installPlan(builder.kit(), {...device, known: installedFiles(storage)}, builder.loadable(), older, builder.summary().version), older, found: [contents(builder.summary()).join(' · ')],
       buttons: [['Install', () => { wanted = true; return connect(true); }], ['← Extensions', builder.extensions]]});
   }
-  function showInstalled({removed, projects}, older) {
+  function showInstalled({removed, projects, kept = []}, older) {
+    // One whose project couldn't be saved stays from now on, so the next install doesn't fail on it again.
+    for (const {id, why} of kept) {
+      const entry = older.find(other => other.id === id);
+      keep = {...keep, [entry.image ?? id]: true};
+      try { storage.setItem(KEEP_KEY, JSON.stringify(keep)); } catch {}
+    }
     const starts = device.startup === device.openXy.id;
     show('installed', {found: [...contents(builder.summary()), ...(starts ? ['Starts when you switch your OP–XY on'] : []),
         ...projects.map(name => `Your open project is in your project list as “${name}”`)],
       notes: [
         ...device.leaving.map(name => `${name} is removed at the next start.`),
         ...(removed ? [] : older.map(({called}) => `Your ${called} couldn’t be removed. Install again to retry.`)),
+        ...kept.map(({id, why}) => `Your ${older.find(other => other.id === id).called} stays: the project open in it couldn’t be saved to your project list (${why}). Free some space, or save it as a project in the old one, then untick its Keep box to remove it.`),
       ],
       detail: AGAIN + ' ' + BACK, buttons: [['Start Open-XY', startIt], ['Change something else', builder.next]]});
   }
@@ -459,7 +475,8 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
         connection.onAsk(asking => { if (mine === ticket && connection === opened) show(asking ? 'asking' : 'reading'); });
       }
       reading = true;
-      if (connection.info.outdated) { drop(); return show('outdated'); }
+      // The client takes XY Forever from protocol 1.48; marking an older Open-XY for deletion (removeOlder) needs 1.49.
+      if (connection.info.outdated || Number(String(connection.info.proto ?? '').split('.')[1]) < NEEDS_MINOR) { drop(); return show('outdated'); }
       // Install, with the OP–XY still connected: it reads what it needs itself. Without a click, only shortly after the cable
       // was pulled; later it asks.
       const resumed = !clicked && cut !== null && clock() - cut.at < RESUME_MS;

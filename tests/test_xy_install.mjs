@@ -183,7 +183,7 @@ const SAVED = 'From Open-XY 0.0.8';
 
 test('an older Open-XY goes last: the new one starts, the numbers and the open project are kept', async () => {
   const f = withOlder();
-  assert.deepEqual(await f.install(), {removed: true, projects: [SAVED]});
+  assert.deepEqual(await f.install(), {removed: true, projects: [SAVED], kept: []});
   assert.deepEqual(f.calls, ['list ' + LIST, 'rename ' + RECORD, 'add', 'firmware Open-XY', 'start', 'startup user-open-xy', 'write ' + STATE,
     `copy /fat32/projects/user/${SAVED}.oxy`, `copy /fat32/projects/user/${SAVED}.xy`, 'mark', 'delete /yaffs2/layout.json', 'delete /yaffs2/build.json']);
   assert.deepEqual(Object.keys(JSON.parse(new TextDecoder().decode(f.files[STATE])).numbers), ['gone', 'moth']);
@@ -303,4 +303,13 @@ test('what XY Forever’s own add would refuse is said before anything is writte
     await assert.rejects(f.write(bundle({moth: 1}), undefined, []), refused);
     assert.deepEqual(f.calls, []);
   }
+});
+
+test('an old one whose open project can’t be copied stays, and says why', async () => {
+  const f = withOlder();
+  f.connection.copyFile = async () => { throw new Client.XyfError('storage', 'full'); };
+  const result = await f.install();
+  assert.deepEqual([result.projects, result.kept.map(({id}) => id), typeof result.kept[0].why, result.removed], [[], ['previous'], 'string', true]);
+  assert.deepEqual(f.deleted, []);  // not marked: its project stays with it
+  assert.ok(f.files['/yaffs2/layout.json'] && f.files['/yaffs2/build.json']);  // still of a firmware that stays
 });

@@ -226,14 +226,25 @@ async function readState(client, connection) {
 
 // Marks `entries` for deletion, as XY Forever's own Firmware page does: its next start puts the new Open-XY's files in
 // place of theirs, then deletes them, and goes on after a power cut. Resolves with the names of the projects saved.
+// One whose project can't be copied (too large for the room left, say) stays, with why, in `kept`: marking it would
+// delete that project, and trying again would fail the same way.
 async function removeOlder(client, connection, entries) {
-  const projects = [];
-  for (const entry of entries) projects.push(...await saveOpenProject(client, connection, entry));
-  await client.savePackChanges(connection, entries.map(entry => ({pack: {id: entry.id}, change: 'delete'})), []);
-  const {base, write, packs} = await client.configGet(connection);
-  if (write !== 'saved' || entries.some(entry => entry.id === base || !packs.deleted.includes(entry.id)))
-    throw new Error('The OP–XY didn’t save it.');
-  return projects;
+  const projects = [], kept = [];
+  for (const entry of entries) {
+    try { projects.push(...await saveOpenProject(client, connection, entry)); }
+    catch (error) {
+      if (client.isXyfError(error, 'disconnected', 'timeout', 'in_use')) throw error;
+      kept.push({id: entry.id, why: client.isXyfError(error) ? client.fileReason(error) : error.message || String(error)});
+    }
+  }
+  const going = entries.filter(entry => !kept.some(({id}) => id === entry.id));
+  if (going.length) {
+    await client.savePackChanges(connection, going.map(entry => ({pack: {id: entry.id}, change: 'delete'})), []);
+    const {base, write, packs} = await client.configGet(connection);
+    if (write !== 'saved' || going.some(entry => entry.id === base || !packs.deleted.includes(entry.id)))
+      throw new Error('The OP–XY didn’t save it.');
+  }
+  return {projects, kept};
 }
 
 // Deletes layout.json and build.json once they are of no use: of no firmware that stays (`images`: those' SHA-256), and
@@ -343,15 +354,15 @@ export async function writeBuild(client, connection, device, bundle, {packaged, 
   // Replacing the firmware that ran last makes it the one that starts.
   if ((await client.configGet(connection)).base !== (startup ?? id)) await client.setStartup(connection, startup ?? id);
 
-  const result = {removed: true, projects: []};
+  const result = {removed: true, projects: [], kept: []};
   result.removed = await attempt(async () => {
     // Also the numbers of machines that aren't chosen now, so no other machine gets one that a project may name.
     const old = remove.flatMap(({layout}) => Object.keys(layout?.machines ?? {}));
     const kept = old.length ? seedState(await readState(client, connection), packagedNumbers(numbers, old, rules), free) : null;
     if (kept) await connection.writeFile(STATE, kept);
-    if (remove.length) result.projects = await removeOlder(client, connection, remove);
+    if (remove.length) Object.assign(result, await removeOlder(client, connection, remove));
   });
-  const staying = (device.others ?? []).filter(entry => !gone.includes(entry.id));
+  const staying = (device.others ?? []).filter(entry => !gone.includes(entry.id) || result.kept.some(({id}) => id === entry.id));
   if (result.removed) await attempt(() => clearLayout(client, connection, staying.map(entry => entry.image), rules));
   await untilStored(client, connection);
   forget(storage);
