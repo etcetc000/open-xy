@@ -28,15 +28,16 @@ that has connected before opens there directly. The single-file builder only has
 
 **Connect** (`builder/connect.mjs`) takes the place of step 1. It finds an OP–XY in XY Forever's menu over Web Serial,
 reads OS 1.2.1, the installed Open-XY, its machines and extensions with their settings, and the
-[machine numbers](#capacity-and-machine-numbers), then fills the builder with them and goes on to **Machines**. It
-writes nothing to the OP–XY and never keeps the OS in the browser.
+[machine numbers](#capacity-and-machine-numbers), then fills the builder with them and goes on to **Machines**. Reading
+writes nothing to the OP–XY, and the OS is never kept in the browser.
 
 - What the OP–XY has on replaces this browser's choice of loadable machines; compiled-in ones stay. With nothing there,
   or settings that are damaged or newer than the page, this browser's choice stays.
 - Its machine numbers win over this browser's. One that no build here could keep is left out and
   that machine is numbered anew; the machines with fixed numbers have those whatever the OP–XY says.
 - After a pulled cable it connects again by itself and keeps what was changed on the page meanwhile.
-- An OP–XY without its copy of OS 1.2.1 can be given one: drop the official `.tfw`.
+- An OP–XY without its copy of OS 1.2.1 can be given one: drop the official `.tfw`. One waiting in XY Forever's inbox is
+  unpacked by starting it once, so the page asks first (**Unpack OS 1.2.1**); the OP–XY leaves the menu.
 
 **Install** (`builder/xy-install.mjs`) takes the place of step 4: it reads the OP–XY again, builds, and sends what
 differs.
@@ -45,12 +46,21 @@ differs.
   starts stays as it was. An entry named with a version ("Open-XY 0.0.8") becomes "Open-XY".
 - Only an Open-XY that loads machines from files is replaced. An older one, or one whose record doesn't say, stays in the
   library, and the new one is added beside it ("Open-XY 2" when the name is taken).
+- One that this browser didn't install, and that holds other files than the build, may be someone's own: Install asks
+  before writing over it (**Replace it**). The plan names each machine whose file on the OP–XY differs from this site's,
+  which Install writes over.
 - Machines of this site that are no longer selected are turned off; their files stay. Other mods, options and numbers
   aren't touched.
 - With the same OS file on the OP–XY already, only machines are sent.
-- After a pulled cable it goes on once the OP–XY is back; after a reload the page offers **Finish installing**. Until then
-  this browser remembers which firmware is to start.
-- Nothing is written when there is no room, the library is full, or the settings are from a newer Open-XY.
+- After a pulled cable it goes on by itself when the same OP–XY is back within two minutes; later, or with what looks
+  like another OP–XY, the page asks. After a reload it offers **Finish installing**. Until then this browser remembers
+  which firmware is to start, for that OP–XY and Open-XY and for a day at most. Web Serial shows no serial number, so the
+  page tells OP–XYs apart only by the other firmwares in their libraries.
+- While it writes, the page stays at `#connect`: Back is undone, since leaving would close the port.
+- Nothing is written when there is no room, the library is full, the build is one XY Forever would refuse, or the settings
+  are from a newer Open-XY.
+- The end says how to go back to the official OS: switch on while holding ▶, turn knob 2 on the firmware row to
+  OP-XY 1.2.1 and press m4 (XY Forever's menu).
 
 ## Expert mode
 
