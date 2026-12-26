@@ -315,7 +315,16 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     },
   });
   const connection = connect?.({
-    kit: () => kit, selection: () => selected, numbers: () => numbers, hasOs: () => stock != null,
+    // The kit as this page installs it: each file in the look chosen for it, once worked out (prepare).
+    kit: () => kit && core.lookedKit(kit, currentLooks()),
+    // Works out the files of these mods in their looks, before Connect compares them with what the OP–XY holds.
+    // Null when there is nothing to work out: every one of them in its published look.
+    prepare(ids) {
+      const other = (kit?.packages?.packages ?? []).filter(pkg => ids.includes(pkg.id) && fileMachine(pkg) &&
+        graphicsConfiguration.modeFor(fileMachine(pkg)) !== 'colorful');
+      return other.length ? Promise.all(other.map(fileLook)) : null;
+    },
+    selection: () => selected, numbers: () => numbers, hasOs: () => stock != null,
     // Whether a choice was made in this browser, now or before.
     remembered: () => selectionRemembered,
     // One OS file, or an Open-XY made from it: whether it was accepted.
@@ -361,9 +370,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     async modFiles(ids) {
       const files = new Map();
       for (const pkg of (kit.packages?.packages ?? []).filter(({id}) => ids.includes(id))) {
-        const bytes = await packageBytes(pkg);
-        core.requireThat(await core.sha256(bytes) === pkg.sha256, `${pkg.id}: package artifact ${pkg.file} SHA-256 mismatch.`);
-        packageCache.set(`${pkg.file}:${pkg.sha256}`, bytes); files.set(pkg.id, bytes);
+        const looked = await fileLook(pkg);
+        files.set(pkg.id, looked?.bytes ?? await publishedBytes(pkg));
       }
       return files;
     },
@@ -1626,6 +1634,42 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     warnSelection();
     ready();
   }
+  // A package's published bytes, checked against its listing.
+  async function publishedBytes(pkg) {
+    const bytes = await packageBytes(pkg);
+    core.requireThat(await core.sha256(bytes) === pkg.sha256, `${pkg.id}: package artifact ${pkg.file} SHA-256 mismatch.`);
+    packageCache.set(`${pkg.file}:${pkg.sha256}`, bytes);
+    return bytes;
+  }
+  // Each file in the look chosen for its machine (core.lookedXymod), as this page installs it, by the published file and
+  // look it comes from: {bytes, sha256, crc32}, or null for the published file. One that can't be rewritten exactly stays
+  // as published, and is not tried again while the page is open, so what counts as installed never changes back and forth.
+  const lookTries = new Map(), looks = new Map();
+  const fileMachine = pkg => catalogMachines().find(m => m.id === pkg.id);
+  async function fileLook(pkg) {
+    const m = fileMachine(pkg);
+    if (!m) return null;
+    // Without a look of its own (one needs its preview), its look is the one for all: no need to fetch anything in colour.
+    if (core.pendingPreview(m) && graphicsConfiguration.modeFor(m) !== 'colorful') await loadPreview(m);
+    const look = graphicsConfiguration.modeFor(m), key = `${pkg.sha256}:${look}`;
+    let attempt = lookTries.get(key);
+    if (!attempt) {
+      attempt = (async () => {
+        if (look === 'colorful') return null;
+        const bytes = await core.lookedXymod(await publishedBytes(pkg), m, look);
+        return bytes && {bytes, sha256: await core.sha256(bytes), crc32: core.xymodCrc32(bytes)};
+      })().catch(() => null);
+      lookTries.set(key, attempt);
+    }
+    const looked = await attempt;
+    looks.set(pkg.id, {from: pkg.sha256, look, file: looked});
+    return looked;
+  }
+  // The files worked out for the look each machine has now.
+  const currentLooks = () => new Map([...looks].filter(([id, {look}]) => {
+    const m = catalogMachines().find(machine => machine.id === id);
+    return m && graphicsConfiguration.modeFor(m) === look;
+  }).map(([id, {from, file}]) => [id, file && {from, ...file}]).filter(([, file]) => file));
   async function packageBytes(pkg) {
     const cached = packageCache.get(`${pkg.file}:${pkg.sha256}`);
     if (cached) return cached;
@@ -1657,6 +1701,15 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       const validated = await core.validateLoadableSelection(memory, result, loadable, artifacts);
       if (ticket !== revision) return false;
       for (const pkg of validated.packages) packageCache.set(`${pkg.file}:${pkg.sha256}`, artifacts[pkg.file]);
+      // Each file in the look chosen for its machine; one that can't be read back as a file stays as published.
+      for (const [i, pkg] of validated.packages.entries()) {
+        const looked = await fileLook(pkg);
+        if (ticket !== revision) return false;
+        if (looked) try {
+          validated.xymods[i] = await core.readXymod(looked.bytes, {expectedId: pkg.id, expectedSha256: looked.sha256,
+            baseInterface: memory.loader.interface, offeredCapabilities: core.offeredLoadableCapabilities(memory, result)});
+        } catch {}
+      }
       const files = await core.buildAssets(memory, builtIn, catalog, result.numbers, settings, result.extensions, {loadablePackages: validated.xymods});
       for (const mod of validated.xymods) files[`open-xy/modules/${mod.id}.xymod`] = mod.data;
       files['os.ldr'] = await core.patchFirmware(memory, result, stock, {profiling: false});
@@ -1680,7 +1733,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         packagedIds: (memory.packages?.packages ?? []).map(p => p.id), numbers: result.numbers, numberRules: kit.profile.identities, numberPages: core.ownPages(kit)};
       rememberNumbers(result.numbers); downloadUrl = URL.createObjectURL(new Blob([zip], {type: 'application/zip'}));
       $('download').href = $('flow-download').href = downloadUrl;
-      const modes = new Set(kit.machines.filter(machine => selection.includes(machine.id) && machine.artwork).map(machine => core.graphicsForMachine(machine, settings)));
+      const modes = new Set(selectedMachines().filter(core.hasScreen).map(machine => graphicsConfiguration.modeFor(machine)));
       $('download-summary').textContent = selectionNames().concat(modes.has('grayscale') ? ['Grayscale machine graphics'] : [],
         mode === 'full' ? ['Shared RAM, ' + fullTotalSize() + ' (experimental)']
           : mode === 'expanded' ? [expandedSize() + ' experimental memory (may be unstable)'] : []).join(' + ');

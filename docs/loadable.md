@@ -60,13 +60,28 @@ pages, and the browser preview a kit gives a machine it links in, built with `--
 `controls` and its `icon`, which the builder's lists show without the file. The builder fetches the file only when
 the machine's card scrolls into view or the machine is inspected, checks its size and hash, and otherwise shows the
 machine's icon. The site's landing page plays the machine from it. A machine on a stock page and an extension have no
-file; one whose preview fails to build is listed without, and named (`NO PREVIEW`). The file shows the one screen the
-package carries: the look chosen for all machines (grayscale or not) shows in its preview alone, with a developer's
-grayscale design where it has one without its own display code, and the builder offers no look of its own for it.
+file; one whose preview fails to build is listed without, and named (`NO PREVIEW`). The file holds a developer's
+grayscale design without its own display code (`grayscaleArtwork`), and marks one with it (`grayscaleCode`).
 `--no-previews` writes none. An index without previews opens as before.
 
 `sdk.py catalog previews --packages <folder> --out <new folder>` copies a packages folder with the preview files
 added, each built from the catalog release its package was packaged from (a package from another release gets none).
+
+### Looks
+
+The builder installs a machine file in the look chosen for its machine, as it does a linked machine: in grayscale,
+before a ZIP or a Connect install writes the file, it replaces the artwork in the file's display (`CONT`) with the one
+`selectArtwork` gives (a developer's grayscale design, or the automatic conversion) and packs the file again as
+`container.pack` and `packing.with_content` do: the same sections but `CONT`, the manifest's `content` sizes and
+`load_overhead`, `SUMS`, size and CRC-32. The artwork's elements and attributes stay the same, so the page the device
+counts and the artwork room are unchanged. It needs the machine's preview file (its artwork). A file it cannot
+rewrite exactly (one not packed as `container.pack` packs one, or whose display doesn't hold that artwork once) is
+installed as published, and so is a grayscale design with its own display code, which a file cannot swap: that
+machine stays in colour, as the page says. The original look installs the published bytes.
+
+Connect compares a file on the OP–XY with the one the page would install in the chosen look: a file sent in that look
+is up to date, and the published file, or one in another look, is updated. A rewritten file is the same for the same
+published file and look, and one that could not be rewritten is not tried again while the page is open.
 
 ### Changing a loaded synth
 

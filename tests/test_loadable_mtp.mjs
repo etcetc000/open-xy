@@ -7,7 +7,7 @@ import {createWizard} from '../builder/wizard.mjs';
 import {createBuilder} from '../builder/app.mjs';
 import * as Visuals from '../builder/visuals.mjs';
 import {fakeDevice} from './fixtures/mtp.mjs';
-import {makeXymod} from './fixtures/xymod.mjs';
+import {makeXymod, openXyPacked} from './fixtures/xymod.mjs';
 
 const utf8 = new TextEncoder();
 const dec = new TextDecoder('utf-8', {fatal: true});
@@ -524,7 +524,19 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   const steps = [1, 2, 3, 4].map(s => Object.assign(new Element(), {dataset: {step: String(s)}}));
   const pages = [1, 2, 3, 4, 5].map(p => Object.assign(new Element(), {dataset: {page: String(p)}}));
 
-  const additive = await makeXymod({id: 'additive', name: 'Additive', defaultParams: [11, 22, 33, 44, 55, 66, 77, 88]});
+  // Additive is packed as Open-XY packs a file, with its preview file, so it can be installed in grayscale.
+  const additiveArt = '<g id="additive_art"><rect width="9" height="9" fill="#ff0000"/></g>';
+  const additiveParams = [11, 22, 33, 44, 55, 66, 77, 88];
+  const additiveRaw = await makeXymod({id: 'additive', name: 'Additive', content: {
+    'display/additive.svg': utf8.encode(`<svg xmlns="http://www.w3.org/2000/svg">${additiveArt}</svg>`),
+    'presets/additive/default.json': utf8.encode(JSON.stringify({type: 'Additive', version: 4, engine: {params: additiveParams}}, null, 2) + '\n'),
+  }});
+  const additiveBytes = openXyPacked(additiveRaw.bytes);
+  const additivePreview = utf8.encode(JSON.stringify({schema: 'open-xy.package-preview', schema_version: 1, id: 'additive',
+    artwork: additiveArt, positions: [0, 1, 2, 3], pages: false}));
+  const additive = {bytes: additiveBytes, preview: additivePreview, pkg: {...additiveRaw.pkg, bytes: additiveBytes.length,
+    sha256: await Core.sha256(additiveBytes), crc32: Core.xymodCrc32(additiveBytes), controls: ['A', 'B', 'C', 'D'],
+    preview: {file: 'additive.preview.json', bytes: additivePreview.length, sha256: await Core.sha256(additivePreview)}}};
   const nexus = await makeXymod({id: 'nexus', name: 'Nexus', needs: ['content.someday']});
   // Any package will do: the page reads its kind from the index alone.
   const capture = await makeXymod({id: 'capture', name: 'capture'});
@@ -618,6 +630,7 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
     connect: builder => { page = builder; return {supported: false, stop() {}, start() {}, leave() {}}; },
     fetchPackage: async url => {
       fetchedUrls.push(url);
+      if (url === 'packages/additive.preview.json') return {ok: true, status: 200, arrayBuffer: async () => additive.preview.slice().buffer};
       const pkg = {'packages/additive.xymod': additive, 'packages/capture.xymod': capture}[url];
       if (pkg) {
         const body = serveCorrupt ? new Uint8Array(pkg.bytes.length) : pkg.bytes;
@@ -761,6 +774,30 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
     arrayBuffer: async () => numbersOnly.buffer.slice(numbersOnly.byteOffset, numbersOnly.byteOffset + numbersOnly.byteLength)}]}});
   assert.match($('status').textContent, /^Layout loaded/);
   assert.equal(extension().checked, true);
+
+  // Grayscale for all installs Additive's file in grayscale: its artwork recoloured, the rest as published. Connect
+  // counts that file as installed, and the published one as old; back in colour the published bytes are installed.
+  const published = additive.bytes;
+  const grey = await Core.lookedXymod(published, {...Core.packageMachine(additive.pkg), artwork: additiveArt}, 'grayscale');
+  assert.ok(grey);
+  if (!byLabel('Additive').checked) click('Additive');
+  assert.ok(page.loadable().includes('additive'));
+  assert.equal(page.prepare(['additive']), null);  // in colour there is nothing to work out
+  assert.deepEqual((await page.modFiles(['additive'])).get('additive'), published);
+  $('grayscale-graphics').checked = true; $('grayscale-graphics').onchange();
+  assert.equal($('grayscale-graphics').checked, true);
+  await page.prepare(['additive']);
+  const row = () => page.kit().packages.packages.find(p => p.id === 'additive');
+  assert.deepEqual([row().crc32, row().sha256], [Core.xymodCrc32(grey), await Core.sha256(grey)]);
+  assert.deepEqual((await page.modFiles(['additive'])).get('additive'), grey);
+  await $('build').onclick(); wizardInst.capture();
+  assert.deepEqual(lastWizardFiles['open-xy/modules/additive.xymod'], grey);
+  const hashes = JSON.parse(dec.decode(lastWizardFiles['build.json'])).files;
+  assert.equal(hashes['open-xy/modules/additive.xymod'], await Core.sha256(grey));
+  $('grayscale-graphics').checked = false; $('grayscale-graphics').onchange();
+  assert.deepEqual([row().crc32, row().sha256], [additive.pkg.crc32, additive.pkg.sha256]);
+  await $('build').onclick(); wizardInst.capture();
+  assert.deepEqual(lastWizardFiles['open-xy/modules/additive.xymod'], published);
 });
 
 test('loader bases hide experimental expanded memory and fall back to standard on saved layouts or OS; compiled-in bases keep it', async t => {

@@ -2353,7 +2353,8 @@ export async function readPackagePreview(machine, bytes) {
     record.id === machine.id && typeof record.artwork === 'string' && record.artwork.length > 0 &&
     (record.positions === undefined || record.positions === null || Array.isArray(record.positions)) &&
     (record.fullCanvas === undefined || record.fullCanvas === 1) &&
-    (record.grayscaleArtwork === undefined || typeof record.grayscaleArtwork === 'string'), `${machine.id}: not its preview file`);
+    (record.grayscaleArtwork === undefined || typeof record.grayscaleArtwork === 'string') &&
+    (record.grayscaleCode === undefined || record.grayscaleCode === true), `${machine.id}: not its preview file`);
   const preview = record.preview;
   check(preview === undefined || preview && typeof preview === 'object' && typeof preview.wasm === 'string' &&
     typeof preview.sha256 === 'string' && /^[0-9a-f]{64}$/.test(preview.sha256) &&
@@ -2361,6 +2362,7 @@ export async function readPackagePreview(machine, bytes) {
     preview.defaults.every(Number.isInteger), `${machine.id}: invalid browser preview`);
   return {artwork: record.artwork, positions: record.positions, pages: record.pages === true,
     ...(record.fullCanvas === 1 ? {fullCanvas: 1} : {}), ...(record.grayscaleArtwork ? {grayscaleArtwork: record.grayscaleArtwork} : {}),
+    ...(record.grayscaleCode ? {grayscaleCode: true} : {}),
     ...(preview ? {preview} : {})};
 }
 
@@ -3394,11 +3396,11 @@ export const kitHeader = (names, controls, shown) =>
   [shown.map(slot => names.labels[slot]), shown.map(slot => names.used[slot] ? String(controls[slot]) : '')];
 
 export function graphicsForMachine(machine, {graphics = 'colorful', graphicsOverrides = {}} = {}) {
-  // A machine in its own file takes the look chosen for all (its preview shows it; the file installs its own screen),
-  // never one of its own, which a build could not apply (buildAssets).
-  const mode = machine.artwork && !machine.loadable && Object.hasOwn(graphicsOverrides, machine.id) ? graphicsOverrides[machine.id] : graphics;
+  const mode = machine.artwork && Object.hasOwn(graphicsOverrides, machine.id) ? graphicsOverrides[machine.id] : graphics;
   check(['colorful', 'grayscale'].includes(mode), 'Invalid machine graphics setting');
-  return hasScreen(machine) ? mode : 'colorful';
+  // A machine in its own file is installed in its look too (lookedXymod), but for a grayscale design with its own display
+  // code, which a file can't swap: it stays in colour.
+  return hasScreen(machine) && !(machine.loadable && machine.grayscaleCode === true) ? mode : 'colorful';
 }
 // Whether a machine has its own screen: its artwork, or a preview file that holds it (loadPackagePreview), even before
 // it is fetched.
@@ -3906,6 +3908,160 @@ function describedSynth(id, desc) {
 
 // Parse and verify a format-4 .xymod package, extracting its manifest, a synth's DESC metadata, CONT files,
 // and a synth's stock op1_factory.json catalog entry (empty string for the others and aux-track synths).
+// A machine file in another look (docs/loadable.md#looks): its CONT display artwork recoloured, the file packed again as
+// tooling/loadable/container.py packs one (with_content), so the device sees a file Python could have written.
+
+// Python's json.dumps(value, separators=(', ', ': ')) with ensure_ascii, as container.pack writes a manifest. Throws on
+// what Python would write otherwise (a fraction or a big number), so such a file stays as it is.
+function pythonJson(value) {
+  if (value === null) return 'null';
+  if (value === true || value === false) return String(value);
+  if (typeof value === 'number') {
+    check(Number.isSafeInteger(value) && !Object.is(value, -0), 'A manifest number Python writes otherwise');
+    return String(value);
+  }
+  if (typeof value === 'string') {
+    let out = '"';
+    for (let i = 0; i < value.length; i++) {
+      const c = value.charCodeAt(i), ch = value[i];
+      out += ch === '"' ? '\\"' : ch === '\\' ? '\\\\' : ch === '\n' ? '\\n' : ch === '\r' ? '\\r' : ch === '\t' ? '\\t'
+        : ch === '\b' ? '\\b' : ch === '\f' ? '\\f' : c >= 0x20 && c <= 0x7e ? ch : '\\u' + c.toString(16).padStart(4, '0');
+    }
+    return out + '"';
+  }
+  if (Array.isArray(value)) return '[' + value.map(pythonJson).join(', ') + ']';
+  check(isPlainObject(value), 'A manifest value Python writes otherwise');
+  return '{' + Object.entries(value).map(([k, v]) => pythonJson(k) + ': ' + pythonJson(v)).join(', ') + '}';
+}
+
+// A package's parts as container.unpack reads them: its head's fields, its manifest and its sections in order, SUMS
+// (which packing derives) left out. Throws unless SUMS comes first, as container.pack writes it.
+function xymodParts(bytes) {
+  const d = view(bytes), count = d.getUint16(16, true), sections = [];
+  for (let k = 0; k < count; k++) {
+    const at = XYMD_HEADER_BYTES + k * XYMD_SECTION_BYTES;
+    const tag = String.fromCharCode(...bytes.subarray(at, at + 4)), offset = d.getUint32(at + 4, true), length = d.getUint32(at + 8, true);
+    check(offset + length <= bytes.length, 'Corrupt .xymod package: a section outside the file');
+    sections.push({tag, data: bytes.slice(offset, offset + length), word: d.getUint32(at + 12, true)});
+  }
+  check(sections[0]?.tag === 'SUMS', 'A package not packed as Open-XY packs one');
+  const manifestAt = d.getUint32(20, true), manifestBytes = d.getUint32(24, true);
+  return {standard: d.getUint16(4, true), flags: d.getUint16(18, true), kindWord: d.getUint32(28, true), sumsWord: sections[0].word,
+    manifest: parseStrictJson(bytes.subarray(manifestAt, manifestAt + manifestBytes)), sections: sections.slice(1)};
+}
+
+// container.pack: head, section table, the manifest, SUMS over the other sections, the sections on 16-byte boundaries,
+// then the size and CRC-32 in the head.
+function packXymod({standard, flags, kindWord, sumsWord, manifest, sections}) {
+  const sums = new Uint8Array(4 + 8 * sections.length), sv = view(sums);
+  sv.setUint32(0, sections.length, true);
+  sections.forEach(({tag, data}, i) => { sums.set(utf8.encode(tag), 4 + 8 * i); sv.setUint32(8 + 8 * i, crc32(data), true); });
+  const all = [{tag: 'SUMS', data: sums, word: sumsWord}, ...sections];
+  const text = utf8.encode(pythonJson(manifest));
+  check(text.length <= XYMD_MANIFEST_LIMIT, 'The manifest is over 16 KiB');
+  const align = n => Math.ceil(n / XYMD_ALIGN) * XYMD_ALIGN;
+  const manifestAt = align(XYMD_HEADER_BYTES + XYMD_SECTION_BYTES * all.length);
+  let at = align(manifestAt + text.length);
+  const placed = all.map(section => { const offset = at; at += align(section.data.length); return {...section, offset}; });
+  const out = new Uint8Array(at), d = view(out);
+  out.set(utf8.encode(XYMD_MAGIC), 0);
+  d.setUint16(4, standard, true); d.setUint16(6, XYMD_HEADER_BYTES, true); d.setUint32(8, out.length, true);
+  d.setUint16(16, all.length, true); d.setUint16(18, flags, true); d.setUint32(20, manifestAt, true);
+  d.setUint32(24, text.length, true); d.setUint32(28, kindWord, true);
+  placed.forEach(({tag, data, word, offset}, k) => {
+    const row = XYMD_HEADER_BYTES + k * XYMD_SECTION_BYTES;
+    out.set(utf8.encode(tag), row); d.setUint32(row + 4, offset, true); d.setUint32(row + 8, data.length, true);
+    d.setUint32(row + 12, word, true); out.set(data, offset);
+  });
+  out.set(text, manifestAt);
+  d.setUint32(12, crc32(out), true);
+  return out;
+}
+
+// container.encode_cont: the files by path, each path and body on 4-byte boundaries.
+function encodeCont(files) {
+  const entries = Object.entries(files).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const pad = n => (4 - n % 4) % 4;
+  const size = entries.reduce((n, [path, body]) => { const p = utf8.encode(path).length; return n + 2 + p + pad(2 + p) + 4 + body.length + pad(body.length); }, 4);
+  const out = new Uint8Array(size), d = view(out);
+  d.setUint32(0, entries.length, true);
+  let at = 4;
+  for (const [path, body] of entries) {
+    const p = utf8.encode(path);
+    d.setUint16(at, p.length, true); out.set(p, at + 2); at += 2 + p.length + pad(2 + p.length);
+    d.setUint32(at, body.length, true); out.set(body, at + 4); at += 4 + body.length + pad(body.length);
+  }
+  return out;
+}
+
+// packing.with_content for content whose paths stay the same: CONT replaced by `files`, the manifest's content list
+// with their sizes, and the load overhead it states (the file's size and 32 KiB) settled as with_content settles it.
+// The page the GUI processor counts doesn't change: a machine's artwork never counts there (budgets.counted_gui_bytes).
+function withContent(parts, files) {
+  check(parts.manifest.kind !== 'extension', 'An extension keeps its artwork');
+  const sections = parts.sections.map(s => s.tag === 'CONT' ? {...s, data: encodeCont(files)} : s);
+  let manifest = {...parts.manifest, content: Object.keys(files).sort().map(path => ({path, bytes: files[path].length}))};
+  let data = packXymod({...parts, manifest, sections});
+  for (let pass = 0; pass < 3; pass++) {
+    const memory = isPlainObject(manifest.memory) ? manifest.memory : {};
+    if (Object.keys(memory).length) {
+      check(isPlainObject(memory.gui), 'A manifest without its GUI memory');
+      manifest = {...manifest, memory: Object.fromEntries(Object.entries(memory).map(([role, m]) => [role, {...m, load_overhead: data.length + 16 * 2048}]))};
+    }
+    data = packXymod({...parts, manifest, sections});
+  }
+  return data;
+}
+
+// The package `bytes` (as published, already checked against its listing) of `machine` (packageMachine, its preview file
+// loaded) in the look `graphics`: its display artwork as a linked machine's in that look (selectArtwork), or null where
+// the file stays as published: the original look, a machine without its preview file, artwork that look leaves as it
+// is, or a grayscale design with its own display code, whose code a file cannot swap (it stays in colour). Throws when
+// the file can't be rewritten exactly, so the caller installs it as published: never half-changed.
+// A package's CRC-32, as its head holds it and the OP–XY lists it (hex).
+export const xymodCrc32 = bytes => view(bytes).getUint32(12, true).toString(16).padStart(8, '0');
+
+// The kit with each package row naming the file this page installs (`looked`: {id: {from: the published SHA-256, bytes,
+// sha256, crc32}} for files in another look, lookedXymod), so Connect counts a file sent in that look as up to date and
+// the published one, or one in another look, as needing an update. A row whose published file changed keeps its own.
+const lookedKits = new WeakMap();
+export function lookedKit(kit, looked) {
+  if (!kit?.packages || !looked.size) return kit;
+  const key = JSON.stringify([...looked].map(([id, {from, sha256}]) => [id, from, sha256]));
+  const kept = lookedKits.get(kit);
+  if (kept?.key === key) return kept.kit;
+  const packages = kit.packages.packages.map(pkg => {
+    const file = looked.get(pkg.id);
+    return file && file.from === pkg.sha256 ? {...pkg, bytes: file.bytes.length, sha256: file.sha256, crc32: file.crc32} : pkg;
+  });
+  const result = {...kit, packages: {...kit.packages, packages}};
+  lookedKits.set(kit, {key, kit: result});
+  return result;
+}
+
+export async function lookedXymod(bytes, machine, graphics) {
+  if (graphics !== 'grayscale' || typeof machine?.artwork !== 'string' || machine.grayscaleCode === true) return null;
+  const parts = xymodParts(bytes);
+  const cont = parts.sections.find(s => s.tag === 'CONT');
+  check(cont, `${machine.id}: no content to recolour`);
+  const files = decodeCont(cont.data);
+  // The file as Python packed it, byte for byte: whatever this repacking leaves out, the file has none of.
+  check(equal(withContent(parts, files), bytes), `${machine.id}: not packed as Open-XY packs a file`);
+  const displays = Object.keys(files).filter(path => path.startsWith('display/'));
+  check(displays.length === 1, `${machine.id}: not one display file`);
+  const text = decoder.decode(files[displays[0]]), at = text.indexOf(machine.artwork);
+  check(machine.artwork.length && at > 0 && at === text.lastIndexOf(machine.artwork), `${machine.id}: its display file doesn't hold its artwork once`);
+  const look = selectArtwork(machine, 'grayscale');
+  if (look === machine.artwork) return null;
+  const changed = withContent(parts, {...files, [displays[0]]: utf8.encode(text.slice(0, at) + look + text.slice(at + machine.artwork.length))});
+  // What a base reads of it: everything but its content and the sizes that follow from it, as published.
+  await readXymod(changed, {expectedId: machine.id});
+  const again = xymodParts(changed);
+  check(again.sections.length === parts.sections.length && again.sections.every((s, i) => s.tag === parts.sections[i].tag &&
+    s.word === parts.sections[i].word && (s.tag === 'CONT' || equal(s.data, parts.sections[i].data))), `${machine.id}: recolouring changed more than its artwork`);
+  return changed;
+}
+
 export async function readXymod(bytes, {expectedId = null, expectedBytes = null, expectedSha256 = null,
   expectedCrc32 = null, baseInterface = null, offeredCapabilities = null} = {}) {
   check(bytes instanceof Uint8Array && bytes.length >= XYMD_HEADER_BYTES, 'Corrupt .xymod package: truncated header');

@@ -615,7 +615,7 @@ def write_builder(kit, output):
     exports = ('requireThat decode64 sha256 equal readObject readLayout readSelection bundleSelection offeredMachines assignNumbers numbersFit usableNumbers chosenByDefault heapBytes offersExpandedMemory memoryKit offersFullMemory fullMemoryKit fullPoolLayout hotHomeBytes graphicsKit previewModule openKit linkKit readLdr '
                'LOADER_RECORDS_OBJECT loaderRecordsObject packageMachine loadPackagePreview pendingPreview allMachines loadableExtensions partitionSelection offeredLoadableCapabilities unmetLoadableNeeds checkLoadableSelection validateLoadableSelection planLoadableBuild '
                'packageAudioBytes packageGuiBytes '
-               'parseSettings mergeSettings decodeCont readXymod transferBuild '
+               'parseSettings mergeSettings decodeCont readXymod lookedXymod lookedKit xymodCrc32 transferBuild '
                'patchFirmware recoverFirmware stepSettings ownPages extensionSelection sharedClaim claimLabel presetFiles artworkForGraphics selectArtwork graphicsForMachine hasScreen buildAssets zipFiles sourceUrl sourceName '
                'KIT_KEYS kitWord kitKey kitModel kitGroup kitChoices kitSelectedKey kitMix kitHeader '
                'MACHINE_KEYWORDS keywordsByUse browseKind browseMachines machineNews machineAuthor machineTitle machineLabel CPU_HIGH_PERCENT cpuWorstCase cpuHigh PRESET_NAME_LIMIT readPresets savePreset deletePreset presetMatches applyPreset RECOVERABLE_LOOK_OWNERS').split()

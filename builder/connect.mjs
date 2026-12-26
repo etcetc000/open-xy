@@ -361,6 +361,13 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     showReady();
     $('connect-keep').children[at]?.children[0].focus();
   }
+  // The files on the OP–XY and those chosen, each in the look chosen for it (builder.prepare), before they are compared
+  // with what the OP–XY holds: a file sent in that look is up to date.
+  // `then` runs at once when there is nothing to work out (all in their published look).
+  function whenPrepared(found, then) {
+    const pending = builder.prepare?.([...new Set([...fileIds(found), ...builder.loadable()])]), mine = ticket;
+    return pending ? pending.then(() => mine === ticket ? then() : undefined) : then();
+  }
   function showReady() {
     const older = olderPlan(device, keep);
     show('ready', {...installPlan(client, builder.kit(), {...device, known: installedFiles(storage)}, builder.loadable(), builder.summary().version, older, builder.removing()), older, found: [contents(builder.summary()).join(' · ')],
@@ -408,7 +415,7 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     if (untouched) filled = chosen();
     if (!hasOs) return found.library.some(entry => entry.pending && entry.id === client.STOCK_ID) ? show('pending', {buttons: [['Unpack OS 1.2.1', unpackIt]]}) : show('noOs');
     if (wanted) return install(mine);
-    if (step === 4) return showReady();
+    if (step === 4) return whenPrepared(found, showReady);
     if (halfway) return show('unfinished', {buttons: [['Finish installing', builder.install], ['Choose machines', builder.next]]});
     showConnected();
     if (first && !choices.notes.length && active) builder.next();
@@ -464,6 +471,8 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
         return show('replace', {detail: `Install writes over “${name}”, which this site didn’t install from this browser. If it’s a build of your own, keep a copy first.`,
           buttons: [['Replace it', () => { replacing = id; wanted = true; return connect(true); }], ['← Extensions', builder.extensions]]});
       }
+      // The files on it in the looks chosen for them, so those already sent in that look aren't sent again.
+      if (!await whenPrepared(device, () => true)) return;
       const remove = olderPlan(device, keep).filter(entry => !entry.stays), removeMods = builder.removing();
       const updates = await builder.modFiles(outdated(builder.kit(), device, removeMods).filter(id => !bundle.mods.has(id)));
       if (mine !== ticket) return;
@@ -613,7 +622,7 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
       step = shown;
       if (busy) return;
       if (connection && device && builder.hasOs()) {
-        if (step === 4) showReady();
+        if (step === 4) whenPrepared(device, () => step === 4 && device && showReady());
         else if (INSTALL.has(state)) showConnected();
       } else if (INSTALL.has(state)) show('idle');
       if (['idle', 'back'].includes(state)) connect(false);

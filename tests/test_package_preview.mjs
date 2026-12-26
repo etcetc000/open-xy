@@ -50,7 +50,7 @@ test('a listed machine fetches its preview once, when asked, and keeps it', asyn
   assert.deepEqual(allMachines(kit)[0].preview, PREVIEW);
 });
 
-test("a listed machine takes the look chosen for all, even before its preview is fetched, and none of its own", async () => {
+test("a listed machine takes the look chosen for all, even before its preview is fetched, and one of its own after", async () => {
   const gem = await listed('gem'), {pkg} = await makeXymod({id:'plain', name:'Plain'});
   const machine = packageMachine(gem.pkg), plain = packageMachine(pkg);
   const looks = createGraphicsConfiguration();
@@ -58,14 +58,21 @@ test("a listed machine takes the look chosen for all, even before its preview is
   assert.equal(looks.setAll([machine, plain], 'grayscale'), true);
   assert.deepEqual(looks.summary([machine, plain]), {enabled:true, customized:0});
   assert.deepEqual([looks.modeFor(machine), looks.modeFor(plain)], ['grayscale', 'colorful']);
+  // Its own look needs its screen: none before its preview is fetched.
+  assert.equal(looks.setMachine(machine, 'colorful'), false);
   await loadPackagePreview(machine, served({'packages/gem.preview.json':gem.preview}).fetchBytes);
   assert.equal(looks.modeFor(machine), 'grayscale');
-  // No look of its own: a build could not apply it (buildAssets takes overrides for linked machines alone).
-  assert.equal(looks.setMachine(machine, 'colorful'), false);
-  assert.deepEqual(looks.settings([machine]), {graphics:'grayscale'});
-  assert.equal(graphicsForMachine(machine, {graphics:'grayscale', graphicsOverrides:{gem:'colorful'}}), 'grayscale');
-  assert.equal(looks.setAll([machine], 'colorful'), true);
-  assert.deepEqual(looks.summary([machine]), {enabled:false, customized:0});
+  assert.equal(looks.setMachine(machine, 'colorful'), true);
+  assert.deepEqual([looks.modeFor(machine), looks.summary([machine])], ['colorful', {enabled:false, customized:1}]);
+  assert.equal(graphicsForMachine(machine, {graphics:'grayscale', graphicsOverrides:{gem:'colorful'}}), 'colorful');
+  // A grayscale design with its own display code stays in colour in a file: its code can't be swapped.
+  const coded = await listed('coded', {grayscaleCode:true});
+  const file = packageMachine(coded.pkg);
+  await loadPackagePreview(file, served({'packages/coded.preview.json':coded.preview}).fetchBytes);
+  assert.equal(file.grayscaleCode, true);
+  assert.equal(looks.modeFor(file), 'colorful');
+  assert.equal(looks.setMachine(file, 'grayscale'), false);
+  assert.deepEqual(looks.summary([file]), {enabled:false, customized:0});
 });
 
 test('a preview file that is missing, altered or not its own leaves the machine its icon', async () => {
