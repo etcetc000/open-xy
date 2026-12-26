@@ -1,0 +1,10 @@
+{
+  "id": "tubes",
+  "kind": "extension",
+  "maintainer": "jessePfammatter",
+  "status": "published",
+  "repository": "https://github.com/jessePfammatter/op1-field-packs",
+  "tag": "opxy-tubes-v1.1.0",
+  "commit": "b800dd56b94ce99c8c69026187fa68c356384ed4",
+  "path": "opxy-tubes/extension"
+}
