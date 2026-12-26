@@ -144,6 +144,17 @@ public:
             control::play(raw_, track.number() - 1, pitch, velocity, microseconds);
         }
     }
+    /// @brief Sustain a note until the scheduled release. Requires play permission.
+    /// @param track Target instrument.
+    /// @param pitch MIDI note, 0 to 127.
+    /// @param velocity Attack velocity, 1 to 127.
+    /// @param microseconds Requested duration, capped at eight seconds.
+    void playHeld(hardware::InstrumentTrack track, u32 pitch, u32 velocity, u32 microseconds)
+    {
+        if (permissions_.play) {
+            control::play_held(raw_, track.number() - 1, pitch, velocity, microseconds);
+        }
+    }
     /// @brief Forward live notes to the selected instrument.
     /// @param track Track receiving this operation.
     void route(hardware::InstrumentTrack track)

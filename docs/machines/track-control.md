@@ -110,6 +110,14 @@ plays no notes, and its sounding notes end. Notes start on GUI ticks, so a
 machine that follows `transport()` plays each when the first tick after its
 time arrives.
 
+For a sustained gate, call `overlay.playHeld(track, pitch, velocity, length_us)`
+with the same play permission. The raw helper is `opxy::control::play_held`.
+This experimental mode asks the instrument to hold the key until the SDK
+releases it. It does not extend a one-shot sample or change the envelope.
+The same duration, mute and stop limits apply. A second controller cannot
+claim the same sustained pitch on the same track until the first releases it.
+Check keyboard overlap and note release on the device before performance use.
+
 Calling `overlay.captureTurns(true)` asks for the machine's own encoders
 for the next tick: while it does, a turn of its track's encoders on its page
 edits nothing and arrives in `turns` instead, so the machine can give its pages

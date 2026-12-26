@@ -55,7 +55,7 @@ u32 note_script_count, own_turns, shift, seen_shift, seen_turn_count;
 control::Turn seen_turns[control::turn_capacity];
 // Stock's live notes: those sounding, counts of note-ons and note-offs, and
 // the velocity of the last.
-struct Sounding { u32 track, pitch; };
+struct Sounding { u32 track, pitch, source; };
 Sounding sounding[64];
 u32 sounding_count, note_ons, note_offs, last_velocity;
 // Stock's table count (controller + 0x3048): the notes above, plus those the
@@ -113,19 +113,20 @@ const u32 kNoteController = 0x860c6adc;
 const __UINT64_TYPE__ kNoteTime = (static_cast<__UINT64_TYPE__>(5) << 32) | 1234;
 void stock_note_on(u32 c, u32 track, u32 pitch, u32 a3, u32 a4, u32 velocity, u32 a6, u32 source, u32 low,
                    u32 high, u32 flags, const void* event) {
-    require(c == kNoteController && a3 == 0xf0 && a4 == 0 && a6 == 0 && source == 1 && low == 1234 && high == 5 &&
-            flags == 0 && !event, "Note-on arguments not the preview's");
+    require(c == kNoteController && a6 == 0 && low == 1234 && high == 5 && !event, "Bad note-on");
+    require((source == 1 && a3 == 0xf0 && a4 == 0 && flags == 0) ||
+            (source == 0x2a && a3 == ~0u && a4 == ~0u && flags == 0x20), "Bad gate or recording flag");
     require(track < control::tracks && pitch < 128 && velocity >= 1 && velocity <= 127, "Invalid note played");
     require(sounding_count < 64, "Too many notes sounding");
-    sounding[sounding_count++] = Sounding{track, pitch};
+    sounding[sounding_count++] = Sounding{track, pitch, source};
     table_count = static_cast<unsigned char>(sounding_count + others);
     ++note_ons;
     last_velocity = velocity;
 }
 void stock_note_off(u32 c, u32 track, u32 pitch, u32 source, u32 flags, const void* event) {
-    require(c == kNoteController && source == 1 && flags == 0 && !event, "Note-off arguments not the preview's");
+    require(c == kNoteController && flags == 0 && !event, "Note-off arguments not the preview's");
     u32 i = 0;
-    while (i < sounding_count && !(sounding[i].track == track && sounding[i].pitch == pitch)) ++i;
+    while (i < sounding_count && !(sounding[i].track == track && sounding[i].pitch == pitch && sounding[i].source == source)) ++i;
     require(i < sounding_count, "Note-off for a note not sounding");
     sounding[i] = sounding[--sounding_count];
     table_count = static_cast<unsigned char>(sounding_count + others);
@@ -741,8 +742,46 @@ int main() {
     playing[1] = 0;
     tick(0, "Stop wrote an overlay");
     require(sounding_count == 0, "Stopping did not end the notes");
+    // Sustained gates use a separate source, but must still expire like scheduled notes.
+    control::Overlay requests{};
+    control::play_held(requests, 4, 70, 90, 10000);
+    require(requests.note_count == 1, "Missing sustained request");
+    notes({requests.notes[0]});
+    tick(0, "Sustained note wrote an overlay");
+    require(sounding_count == 1 && sounding[0].source == 0x2a, "Gate did not sustain");
+    tick(0, "Sustained retrigger wrote an overlay");
+    require(sounding_count == 1, "Retrigger leaked a sustained note");
+    notes({});
+    cycles += 400 * 11000;
+    tick(0, "Release wrote an overlay");
+    require(!sounding_count, "Sustained note missed its deadline");
+    requests.note_count = control::note_capacity;
+    control::play_held(requests, 4, 70, 90, 1);
+    require(requests.note_count == control::note_capacity && !requests.notes[control::note_capacity - 1].reserved,
+            "Full overlay changed a queued gate");
+    // A rejected change of gate must leave both owners and deadlines intact.
+    overlay.note_count = 0;
+    control::play(overlay, 4, 70, 90, 10000);
+    play_notes(2);
+    overlay.note_count = 0;
+    control::play_held(overlay, 4, 70, 90, 20000);
+    play_notes(3);
+    const u32 releases_before = note_offs;
+    others = kNoteTableLimit;
+    table_count = static_cast<unsigned char>(sounding_count + others);
+    play_notes(3);
+    require(note_offs == releases_before, "Over-capacity retrigger cut off a note");
+    others = 0;
+    table_count = static_cast<unsigned char>(sounding_count);
+    play_notes(2);
+    require(note_offs == releases_before && sounding_count == 2, "Competing hold cut off a timed note");
+    age_notes(10000);
+    require(sounding_count == 1 && sounding[0].source == 0x2a, "Wrong note survived the first deadline");
+    age_notes(10000);
+    require(!sounding_count, "Competing hold changed the second deadline");
+    overlay.note_count = 0;
     // A muted machine plays nothing and ends what it holds.
-    notes({{4, 70, 90, 0, 1000000}});
+    notes({{4, 70, 90, control::note_held, 1000000}});
     tick(0, "Note wrote an overlay");
     const u32 ons = note_ons;
     require(sounding_count == 1, "Note before muting not held");
