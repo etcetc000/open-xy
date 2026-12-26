@@ -43,14 +43,35 @@ differs.
 
 - The first Open-XY is added to the library and becomes the firmware that starts. A later one takes its place, and what
   starts stays as it was. An entry named with a version ("Open-XY 0.0.8") becomes "Open-XY".
-- Only an Open-XY that loads machines from files is replaced. An older one, or one whose record doesn't say, stays in the
-  library, and the new one is added beside it ("Open-XY 2" when the name is taken).
+- Only an Open-XY that loads machines from files is written over. An older one, with its machines built in, stays until
+  the new one is on the OP–XY and set to start; then it is [removed](#an-older-open-xy). Until then it is
+  called "Old Open-XY", because XY Forever wants each name once. Beside one that is kept the new one is called "Open-XY"
+  and its version, or "Open-XY 2" when that is taken too.
 - Machines of this site that are no longer selected are turned off; their files stay. Other mods, options and numbers
   aren't touched.
 - With the same OS file on the OP–XY already, only machines are sent.
 - After a pulled cable it goes on once the OP–XY is back; after a reload the page offers **Finish installing**. Until then
   this browser remembers which firmware is to start.
 - Nothing is written when there is no room, the library is full, or the settings are from a newer Open-XY.
+
+### An older Open-XY
+
+An Open-XY without the loader is replaced, unless **Keep the old one too** is ticked; this browser remembers that. The box
+is ticked to begin with when the older one may be someone's own build:
+
+- The site's builds leave `/yaffs2/build.json`, with the hash of their `os.ldr`, and `/yaffs2/layout.json`, with their
+  machines and numbers. They count only when that hash is the older one's and the two fit together. When this site has
+  every machine and extension named there, the build is replaced. A build with changed code under the same IDs can't be
+  told apart.
+- Without them, or with a machine this site doesn't have, it stays unless the box is unticked.
+
+Its numbers are used after those in `state.json` and before this browser's. Its machines and extensions are chosen when
+the OP–XY has none on and nothing was chosen in this browser.
+
+Install marks it for deletion, as XY Forever's Firmware page does. The next start takes its files out of `content/`, then
+deletes it, and goes on after a power cut. Before that, Install writes all its numbers to `state.json`, saves the project
+open in it as "From Open-XY 0.0.8" (XY Forever would delete it too), and at the end deletes `layout.json` and
+`build.json`. Whatever a pulled cable leaves undone, the next Install does.
 
 ## Expert mode
 

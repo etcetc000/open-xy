@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import * as Client from '../builder/xy-forever.mjs';
-import {addOs, entryName, refuse, startOpenXy, startupAfter, unfinished, writeBuild} from '../builder/xy-install.mjs';
+import {addOs, entryName, olderLabel, refuse, startOpenXy, startupAfter, unfinished, writeBuild} from '../builder/xy-install.mjs';
 
 const utf8 = text => new TextEncoder().encode(text);
 const STATE = '/yaffs2/open-xy/state.json';
@@ -142,4 +143,103 @@ test('only the official 1.2.1 .tfw is added', async () => {
   assert.equal(await addOs(client, {}, [121], () => {}), false);  // unpacked at the next start
   Object.assign(outcome, {queued: false, reason: 'It is damaged.'});
   await assert.rejects(addOs(client, {}, [121], () => {}), /It is damaged/);
+});
+
+// An older Open-XY that Install replaces, over an OP–XY whose files are kept: {path: bytes}.
+const OLDER = {id: 'previous', name: 'Open-XY', version: '0.0.8', kind: 'open-xy', loader: '', label: 'Open-XY 0.0.8', image: 'a',
+  layout: {machines: {moth: {engine: 40, page: 60}, gone: {engine: 42, page: 62}}}};
+const LIST = '/yaffs2/xy-forever/firmware/previous/files.sha256', RECORD = '/yaffs2/xy-forever/firmware/previous/manifest.json';
+const RULES = JSON.parse(readFileSync(new URL('../profiles/opxy-1.2.1.json', import.meta.url), 'utf8')).identities;
+function withOlder({more = {}, workspace = {state: 'active', entry: 'previous'}, remove = [OLDER]} = {}) {
+  const f = opxy({library: [STOCK, OLDER], startup: 'previous'}), json = value => utf8(JSON.stringify(value));
+  Object.assign(f.device, {others: [OLDER], marked: []});
+  f.deleted = []; f.cut = null;
+  f.files = {'/yaffs2/build.json': json({format: 'opxy-kit-build/1', files: {'os.ldr': 'a'}}), '/yaffs2/layout.json': json({format: 'opxy-layout/1', ...OLDER.layout}),
+    '/yaffs2/xy-forever/workspace-state.json': json(workspace), '/fat32/projects/workspace.xy': utf8('song'), '/fat32/projects/workspace.oxy': utf8('more'), ...more};
+  f.files[RECORD] = utf8('{"name":"Open-XY","sha256":"a"}\n'); f.files[LIST] = utf8(`${'1'.repeat(64)}  content/x\n${'0'.repeat(64)}  manifest.json\n${'2'.repeat(64)}  os.ldr\n`);
+  const step = (name, ...rest) => { if (f.cut === name) throw new Client.XyfError('disconnected', 'gone'); f.calls.push([name, ...rest].join(' ')); };
+  const missing = path => new Client.XyfError('not_found', path);
+  Object.assign(f.connection, {
+    async readFile(path) { if (!f.files[path]) throw missing(path); return f.files[path]; },
+    async writeFile(path, data) { step(path === LIST ? 'list' : path === RECORD ? 'rename' : 'write', path); f.files[path] = data; }, async deleteFile(path) { step('delete', path); delete f.files[path]; },
+    async listDir(folder) {
+      const names = Object.keys(f.files).filter(path => path.startsWith(folder + '/')).map(path => path.slice(folder.length + 1)).filter(name => !name.includes('/'));
+      if (!names.length && !f.made?.includes(folder)) throw missing(folder);
+      return names.map(name => ({name, size: f.files[folder + '/' + name].length}));
+    },
+    async makeDir(path) { (f.made ??= []).push(path); }, async fileSha256(path) { return Client.sha256(f.files[path]); },
+    async copyFile(from, to) { step('copy', to); f.files[to] = f.files[from]; }});
+  const {addOpenXyFirmware, setStartup} = f.client;
+  Object.assign(f.client, {configGet: async () => ({base: f.startup, write: 'saved', packs: {deleted: f.deleted}}),
+    addOpenXyFirmware: (...args) => { step('add'); return addOpenXyFirmware(...args); }, setStartup: (...args) => { step('start'); return setStartup(...args); },
+    async savePackChanges(c, changes) { step('mark'); f.deleted = changes.map(({pack}) => pack.id); }});
+  f.install = () => writeBuild(f.client, f.connection, f.device, bundle({moth: 1}), {packaged: ['moth'], storage: f.storage, version: '0.1.0',
+    remove, numbers: OLDER.layout.machines, rules: RULES});
+  f.saved = () => Object.keys(f.files).filter(path => path.startsWith('/fat32/projects/user/')).map(path => path.slice(21));
+  return f;
+}
+const SAVED = 'From Open-XY 0.0.8';
+
+test('an older Open-XY goes last: the new one starts, the numbers and the open project are kept', async () => {
+  const f = withOlder();
+  assert.deepEqual(await f.install(), {removed: true, projects: [SAVED]});
+  assert.deepEqual(f.calls, ['list ' + LIST, 'rename ' + RECORD, 'add', 'firmware Open-XY', 'start', 'startup user-open-xy', 'write ' + STATE,
+    `copy /fat32/projects/user/${SAVED}.oxy`, `copy /fat32/projects/user/${SAVED}.xy`, 'mark', 'delete /yaffs2/layout.json', 'delete /yaffs2/build.json']);
+  assert.deepEqual(Object.keys(JSON.parse(new TextDecoder().decode(f.files[STATE])).numbers), ['gone', 'moth']);
+  // Its record says so, and its list of files has that record's hash: nothing else in them changes.
+  assert.deepEqual(JSON.parse(new TextDecoder().decode(f.files[RECORD])), {name: 'Old Open-XY', sha256: 'a'});
+  assert.equal(new TextDecoder().decode(f.files[LIST]), `${'1'.repeat(64)}  content/x\n${Client.hex(await Client.sha256(f.files[RECORD]))}  manifest.json\n${'2'.repeat(64)}  os.ldr\n`);
+  assert.equal(entryName({library: [OLDER], openXy: {...OPEN_XY, name: 'Open-XY 2'}}, '0.1.0'), 'Open-XY 2');
+  assert.equal(entryName({library: [OLDER], openXy: null}, '0.0.8'), 'Open-XY 2');  // the same version: XY Forever wants another name
+});
+
+test('a cable pulled at any point leaves one that starts, and installing again finishes', async () => {
+  for (const cut of ['list', 'rename', 'add', 'start', 'write', 'copy', 'mark', 'delete']) {
+    const f = withOlder(); f.cut = cut;
+    await assert.rejects(f.install(), {code: 'disconnected'});
+    assert.equal(f.startup, ['list', 'rename', 'add', 'start'].includes(cut) ? 'previous' : 'user-open-xy', cut);
+    assert.deepEqual(f.deleted, cut === 'delete' ? ['previous'] : [], cut);
+    assert.ok(f.files['/yaffs2/layout.json'], cut); assert.ok(f.storage.getItem('open-xy-unfinished-install'), cut);
+    f.cut = null; await f.install();
+    assert.deepEqual([f.startup, f.deleted, f.saved().sort()], ['user-open-xy', ['previous'], [SAVED + '.oxy', SAVED + '.xy']], cut);
+    assert.equal(f.files['/yaffs2/layout.json'] ?? f.files['/yaffs2/build.json'], undefined, cut);
+  }
+});
+
+test('"Open-XY" is free for the new one, whatever is there of an earlier run', async () => {
+  const names = async (library, {gone = ['previous'], openXy = null, damaged = false} = {}) => {
+    const f = opxy({library: [STOCK, ...library], startup: 'previous'});
+    f.device.openXy = openXy; f.device.marked = gone;
+    if (damaged) f.connection.readFile = async () => utf8('');
+    await f.write(bundle({moth: 1}));
+    return f.calls.filter(call => /^(rename|firmware)/.test(call));
+  };
+  const old = {...OLDER, name: 'Old Open-XY'}, second = {...OPEN_XY, name: 'Open-XY 2'};
+  assert.deepEqual(await names([old]), ['firmware Open-XY']);
+  assert.deepEqual(await names([OLDER, {...OPEN_XY, id: 'x', name: 'old open-xy'}]), ['rename previous Old Open-XY 2', 'firmware Open-XY']);
+  assert.deepEqual(await names([OLDER, second], {openXy: second}), ['rename previous Old Open-XY', 'rename user-open-xy Open-XY', 'firmware replace user-open-xy']);
+  assert.deepEqual(await names([OLDER, second], {openXy: second, gone: []}), ['firmware replace user-open-xy']);
+  assert.deepEqual(await names([OLDER], {damaged: true}), ['firmware Open-XY 2']);  // a name is no reason to stop
+  assert.deepEqual(['Old Open-XY', 'Old Open-XY 2', 'Old Open-XY mine'].map(name => olderLabel(Client, {...OLDER, name})),
+    ['Open-XY 0.0.8', 'Open-XY 0.0.8', 'Old Open-XY mine 0.0.8']);
+});
+
+test('its workspace is saved only when it would be lost, beside a project of that name', async () => {
+  const parked = {'/fat32/xy-forever/workspaces/previous/workspace.xy': utf8('parked')}, user = '/fat32/projects/user/';
+  for (const [options, projects] of [
+    [{workspace: {state: 'active', entry: 'opxy-121'}}, []],
+    [{workspace: {state: 'active', entry: 'opxy-121'}, more: parked}, [SAVED]],
+    [{more: {[user + SAVED + '.xy']: utf8('else')}}, [SAVED + ' 2']],
+    [{more: {[user + SAVED + '.xy']: utf8('song')}}, [SAVED]],
+  ]) assert.deepEqual((await withOlder(options).install()).projects, projects);
+});
+
+test('layout.json and build.json stay while they belong to one that stays, or hold a number that isn’t kept', async () => {
+  const kept = withOlder({remove: []}); await kept.install();
+  assert.ok(kept.files['/yaffs2/build.json'] && kept.files['/yaffs2/layout.json']); assert.deepEqual(kept.deleted, []);
+  const other = {format: 'opxy-layout/1', machines: {theirs: {engine: 50, page: 70}}};
+  const f = withOlder({more: {'/yaffs2/layout.json': utf8(JSON.stringify(other))}}); await f.install();
+  assert.ok(f.files['/yaffs2/build.json'] && f.files['/yaffs2/layout.json']); assert.deepEqual(f.deleted, ['previous']);
+  const foreign = withOlder({more: {'/yaffs2/build.json': utf8('{"format":"mine"}')}}); await foreign.install();
+  assert.ok(foreign.files['/yaffs2/build.json'] && foreign.files['/yaffs2/layout.json']);
 });
