@@ -1,4 +1,5 @@
-// The third send (third_send.cpp, docs/abi-1.2.1.md#third-send): its effect list, which
+/// @file
+// The third send (ThirdSend.cpp, docs/abi-1.2.1.md#third-send): its effect list, which
 // third_send_table.cpp (generated) holds, and the entry points the shared aux controller
 // handlers and the send pages reach it through.
 #pragma once
@@ -6,56 +7,63 @@
 
 namespace opxy {
 namespace platform {
-// An effect the third send can run: its effect ID (an absolute symbol for the
-// collection's), whether this build has it (null for stock's, always present; a
-// kit's unselected effects answer 0), its list label (1..15 printable characters)
-// and its eight default controls, Q31.
+
+/// An effect the third send can run: its effect ID, availability, list label, and default controls.
 struct ThirdSendEffect {
-    const char* id;
-    int (*ready)();
-    const char* label;
-    i32 defaults[8];
+    const char* id;    ///< Link-time effect ID (an absolute symbol for collection effects).
+    int (*ready)();    ///< Availability check (null for stock's; unselected kit effects return 0).
+    const char* label; ///< List label (1..15 printable characters).
+    i32 defaults[8];   ///< Eight default controls in Q31.
+    /// @brief Effect number decoded from `id`.
+    /// @return Effect number.
     u32 number() const
     {
         return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(id));
     }
+    /// @brief Whether this build includes the effect.
+    /// @return True when present.
     bool available() const
     {
         return !ready || ready() == 1;
     }
 };
-// The most effects the list holds (tooling.adapters.THIRD_SEND_LIMIT checks it).
+/// Maximum number of effects in the third send list (`tooling.adapters.THIRD_SEND_LIMIT`).
 const u32 kThirdSendLimit = 32;
-// Aux 5 (stock index 12), and the track word holding each of its effect's eight
-// controls (docs/abi-1.2.1.md#third-send). Its shift row is word 36, as on the sends.
+/// Aux 5's track index (stock index 12; `docs/abi-1.2.1.md#third-send`).
 const u32 kThirdSendTrack = static_cast<u32>(hardware::AuxId::ExternalAudio);
+/// Track words holding the third send effect's eight controls; its shift row is word 36.
 const u8 kThirdSendWords[8] = {4, 5, 6, 37, 49, 50, 53, 54};
 
-// What the shared handlers of the aux controller's sites and the send pages ask the third
-// send (aux_tracks.cpp, aux_menu.cpp, synth_controls.cpp). Null in a build without it; its
-// startup fills it in.
+/// Shared hook callbacks for the aux controller's sites and the send pages
+/// (`AuxTracks.cpp`, `AuxMenu.cpp`, `SynthControls.cpp`). Null in a build without it.
 struct ThirdSendHooks {
-    i32 (*page)();                                // 8c08f540: the page M1 shows on send, or -1
-    u32 (*key)(u32 controller, const u32* event); // 8c08fd30: always 0, stock goes on
-    u32 (*shiftTrack)(u32 controller, u32 track); // 8c08f610: 1 when it took Shift + the track key
-    bool (*shiftM1)();                            // 8c08f6ec: true when it took Shift + M1
-    u32 (*turn)(u32 controller, u32 encoder, u32 event); // 8c08fa14: 1 when it took the turn
-    u32 (*own)();                                        // the effect whose own page M1 shows, or 0
-    const char* (*title)(u32 index); // the stock FX page's caption at a position, or null
+    i32 (*page)();                                ///< 8c08f540: page M1 shows on send, or -1.
+    u32 (*key)(u32 controller, const u32* event); ///< 8c08fd30: always 0; stock goes on.
+    u32 (*shiftTrack)(u32 controller, u32 track); ///< 8c08f610: 1 if Shift+track key taken.
+    bool (*shiftM1)();                            ///< 8c08f6ec: true if Shift+M1 taken.
+    u32 (*turn)(u32 controller, u32 encoder, u32 event); ///< 8c08fa14: 1 if encoder turn taken.
+    u32 (*own)();                                        ///< Effect whose own page M1 shows, or 0.
+    const char* (*title)(u32 index);                     ///< Stock FX page caption, or null.
 };
 } // namespace platform
 } // namespace opxy
 
 extern "C" {
+/// Active third-send hook table, or null when unlinked.
 extern const opxy::platform::ThirdSendHooks* sdk_third_send __asm__("sdk_third_send");
+/// @brief Register the third-send hook table at startup.
 void sdkThirdSendStartup() __asm__("sdk_third_send_startup");
+/// List of stock and collection effects available on the third send.
 extern const opxy::platform::ThirdSendEffect
     sdk_third_send_effects[] __asm__("sdk_third_send_effects");
+/// Number of entries in `sdk_third_send_effects`.
 extern const opxy::u32 sdk_third_send_effect_count __asm__("sdk_third_send_effect_count");
-// From tooling/stock_tables.py and tooling/definitions.py: the relocated effect
-// records, their size and count, and the most scratch memory an effect may ask for.
+/// Relocated effect record table address (`tooling/stock_tables.py`).
 extern const opxy::u32 sdk_third_send_records __asm__("sdk_third_send_records");
+/// Byte stride of each relocated effect record.
 extern const opxy::u32 sdk_third_send_record_bytes __asm__("sdk_third_send_record_bytes");
+/// Total number of relocated effect records.
 extern const opxy::u32 sdk_third_send_record_count __asm__("sdk_third_send_record_count");
+/// Maximum scratch buffer size an effect may request (`tooling/definitions.py`).
 extern const opxy::u32 sdk_third_send_buffer_limit __asm__("sdk_third_send_buffer_limit");
 }

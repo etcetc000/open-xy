@@ -1,7 +1,8 @@
+/// @file
 // The third send (docs/abi-1.2.1.md#third-send): a send effect on Aux 5. On the Input
 // encoder's top detent the track takes this block's aux bus, runs it through the chosen
 // effect, using that effect's stock FX object, and leaves the return in the track's input
-// buffer. The effects are stock's send effects and the collection's (third_send.hpp). The
+// buffer. The effects are stock's send effects and the collection's (ThirdSend.hpp). The
 // choice is the track's word 7, which stock saves with the project and which no stock page
 // reaches: kTag plus the effect's ID, with kBypass for the bypass and kFull once the control
 // words hold that effect's controls. Only tagged values count, so whatever a project already
@@ -9,11 +10,11 @@
 // word 36 its shift row, as on the sends. The send is always called FX III: the list's title
 // and the FX page's badge are the SDK's, not the extension's. On send, M1 shows the effect's
 // own page when it has one, whose encoders, presses and Shift row edit those words as on a
-// send (synth_controls.cpp); otherwise the stock FX page, as on FX I and II, whose encoders
+// send (SynthControls.cpp); otherwise the stock FX page, as on FX I and II, whose encoders
 // edit the first three through stock's editor and whose fourth position is the track's Level,
 // which the Input page also edits.
 //
-// What Aux 5's gestures do on send is the extension's (opxy/third_send.hpp): the SDK
+// What Aux 5's gestures do on send is the extension's (opxy/extension/ThirdSend.hpp): the SDK
 // passes it each one and offers the list, the choice, the bypass and the page.
 //
 // Stock OS 1.2.1. Main board (GUI): the aux controller's sites (8c08f540 page, 8c08fa14
@@ -35,7 +36,6 @@
 #include "../runtime/Stock.hpp"
 #include "../sample/StockBrowser.hpp"
 #include "../synth/ShiftRow.hpp"
-#include "ThirdSend.hpp"
 
 extern "C" {
 void sdkThirdSendStage(opxy::u32 a, opxy::u32 b,

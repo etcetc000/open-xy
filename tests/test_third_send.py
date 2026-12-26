@@ -1,5 +1,6 @@
 """The third send, a send effect on Aux 5: its effect list, its extension key, its firmware
 edits and its behaviour against stock boundary doubles."""
+import copy
 import dataclasses
 import json
 import os
@@ -11,7 +12,7 @@ import tempfile
 import unittest
 
 from tooling import extensions, firmware, native, startup, stock_tables
-from tooling.adapters import STOCK_CATALOG, catalog_defaults, generate_third_send_table, third_send_effects
+from tooling.adapters import STOCK_CATALOG, catalog_defaults, generate_fx_object, generate_third_send_table, third_send_effects
 from tooling.definitions import EFFECT_BUFFER_LIMIT
 from tooling.firmware import active_services, hook_symbol, patch_active
 from tooling.pipeline import ROOT, config
@@ -127,6 +128,21 @@ class EffectList(unittest.TestCase):
         self.assertIn('int fx1_ready() __asm__("fx1_ready");', text)
         self.assertIn('{fx1_fx_id, fx1_ready, "fx1",', text)
         self.assertIn('{reinterpret_cast<const char*>(0), nullptr, "delay",', text)
+
+    def test_effect_adapters_handle_aux_5_slot_12(self):
+        base = fixture('probefx')
+        defn = copy.deepcopy(base.definition)
+        defn['resources'] = {'bufferBytes': 4096}
+        defn['shift'] = [{'id': 'mode', 'label': 'Mode', 'default': 0,
+                          'mapping': {'kind': 'enum', 'labels': ['a', 'b']}}]
+        m = dataclasses.replace(base, definition=defn)
+        with tempfile.TemporaryDirectory() as directory:
+            plain = generate_fx_object(directory, m, l2_data=False).read_text(encoding='utf-8')
+            self.assertIn('slot == 12 ? 15u : slot', plain)
+            self.assertIn('0x8d50e048)(send, 4096u)', plain)
+            self.assertIn('slot == 12 || slot == 14 || slot == 15', plain)
+            l2 = generate_fx_object(directory, m, l2_data=True).read_text(encoding='utf-8')
+            self.assertIn('slot == 12 ? opxy::platform::stock<opxy::i32*(opxy::u32, opxy::u32)>(0x8d50e048)(15u, 4096u)', l2)
 
 
 class ExtensionKey(unittest.TestCase):
