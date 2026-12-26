@@ -273,7 +273,7 @@ test('an older Open-XY from this site: its machines are chosen, and Install repl
   assert.deepEqual(f.selection, ['karplus', 'moth', 'cape']);
   assert.deepEqual(f.used[0].numbers.gone, {engine: 42, page: 62});
   f.selection = ['moth']; f.connect.start(4);
-  assert.deepEqual(lines(f, 'connect-notes'), ['Replaces your old Open-XY. Your projects stay.']);
+  assert.deepEqual(lines(f, 'connect-notes'), ['Replaces your old Open-XY. Your projects stay. The project open in it is saved to your project list.']);
   assert.match(f.$('connect-detail').textContent, /^Open-XY starts/); assert.deepEqual(boxes(f), [['Keep the old one too', false]]);
   await f.click('Install'); await f.until('installed');
   assert.deepEqual(f.deleted, ['previous']); assert.equal(f.$('connect-keep').hidden, true);
@@ -298,10 +298,21 @@ test('every machine of an Open-XY 0.0.8 keeps its number when it is replaced', a
   assert.deepEqual(LEFT.filter(path => files[path]), []);
 });
 
+test('the project open in an older Open-XY: where it goes is said before and after', async t => {
+  const f = screen(t, {granted: true, library: [PREVIOUS], files: older()});
+  f.connect.start(); await f.settle(); f.connect.start(4);
+  assert.match(lines(f, 'connect-notes')[0], / The project open in it is saved to your project list\.$/);
+  Object.assign(f.connection, {fileSha256: async () => new Uint8Array(32), copyFile: async () => {},
+    listDir: async path => { if (path === '/fat32/xy-forever/workspaces/previous') return [{name: 'workspace.xy', size: 4}];
+      if (path === '/fat32/projects/user') return []; throw failure('not_found'); }});
+  await f.click('Install'); await f.until('installed');
+  assert.equal(lines(f, 'connect-found').at(-1), 'Your open project is in your project list as “From Open-XY 0.0.8”');
+});
+
 test('one left beside a newer Open-XY by an earlier install goes with the next', async t => {
   const f = screen(t, {granted: true, library: [PREVIOUS, {id: 'user-open-xy', name: 'Open-XY 2', kind: 'open-xy', loader: 'yes'}], startup: 'user-open-xy', files: older()});
   f.connect.start(); await f.settle(); f.connect.start(4);
-  assert.equal(lines(f, 'connect-notes')[0], 'Removes your old Open-XY. Your projects stay.');
+  assert.equal(lines(f, 'connect-notes')[0], 'Removes your old Open-XY. Your projects stay. The project open in it is saved to your project list.');
   await f.click('Install'); await f.until('installed'); assert.deepEqual(f.deleted, ['previous']);
 });
 
@@ -327,7 +338,7 @@ test('one that may be someone’s own stays unless they say otherwise', async t 
     assert.deepEqual(lines(f, 'connect-notes'), ['Your old Open-XY stays in the menu.']); assert.deepEqual(boxes(f), [['Keep the old one too', true]]);
     if (unticked) {
       const [box] = f.$('connect-keep').children[0].children; box.checked = false; box.onchange();
-      assert.deepEqual(lines(f, 'connect-notes'), ['Replaces your old Open-XY. Some projects may sound different.']);
+      assert.deepEqual(lines(f, 'connect-notes'), ['Replaces your old Open-XY. Some projects may sound different. The project open in it is saved to your project list.']);
       return;
     }
     await f.click('Install'); await f.until('installed'); assert.deepEqual(f.deleted, []);
@@ -338,7 +349,7 @@ test('several old ones are told apart, on every line, box and once installed', a
   const second = {...PREVIOUS, id: 'second', version: '0.0.7'}, mine = {...PREVIOUS, id: 'mine', name: 'Mine'}, stock = {id: 'opxy-125', name: 'OP-XY', version: '1.2.5', kind: 'official'};
   const f = screen(t, {granted: true, library: [PREVIOUS, second, mine, stock], files: older()});
   f.connect.start(); await f.settle(); f.connect.start(4);
-  assert.deepEqual(lines(f, 'connect-notes'), ['Replaces your old Open-XY 0.0.8. Your projects stay.', 'Your old Open-XY 0.0.7 stays in the menu.', 'Your old Open-XY “Mine 0.0.8” stays in the menu.']);
+  assert.deepEqual(lines(f, 'connect-notes'), ['Replaces your old Open-XY 0.0.8. Your projects stay. The project open in it is saved to your project list.', 'Your old Open-XY 0.0.7 stays in the menu.', 'Your old Open-XY “Mine 0.0.8” stays in the menu.']);
   assert.deepEqual(boxes(f), [['Keep the old Open-XY 0.0.8 too', false], ['Keep the old Open-XY 0.0.7 too', true], ['Keep the old Open-XY “Mine 0.0.8” too', true]]);
   await f.click('Install'); await f.until('installed');
   assert.deepEqual(lines(f, 'connect-notes'), ['Your old Open-XY 0.0.8 is removed at the next start.']);
