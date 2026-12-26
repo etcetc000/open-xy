@@ -120,6 +120,9 @@ test('what a crash or a delete mark left is cleared with the firmware, and so is
     assert.equal(firmwareWrites(await install(opxy)).length, 1, name); assert.ok(gone(opxy), name);
     assert.deepEqual(opxy.read('state.json').numbers, NUMBERS); assert.deepEqual(await install(opxy), []);
   }
+  // Nothing clears what a later version keeps there, so it is no reason to send the firmware.
+  const later = new Opxy(); await install(later); later.put('state.json', {...later.read('state.json'), skipped: {moth: {until: 3}}});
+  assert.deepEqual(await install(later), []);
   const opxy = new Opxy(); await install(opxy, {channel: 'beta'}); await install(opxy);
   assert.equal(opxy.record('user-open-xy').version, '0.0.8');
 });
