@@ -343,6 +343,11 @@ export async function writeBuild(client, connection, device, bundle, {packaged, 
     try { await work(); return true; }
     catch (error) { if (client.isXyfError(error, 'disconnected', 'timeout', 'in_use')) throw error; return false; }
   };
+  // One a cut swap took out that comes back under another ID: the project open in it, which XY Forever parks under the old
+  // one, is saved among the others. Where that fails it stays in the old one's workspace folder.
+  const back = [];
+  if (!openXy && kept?.entry && idFor(name, library) !== kept.entry)
+    await attempt(async () => back.push(...await saveOpenProject(client, connection, {id: kept.entry, label: kept.name ?? 'Open-XY'})));
   if (firmware && !await attempt(() => giveWay(client, connection, library, name, gone))) name = nameFor([]);
   let id = openXy?.id, taken = true;
   if (firmware) {
@@ -356,9 +361,11 @@ export async function writeBuild(client, connection, device, bundle, {packaged, 
   // The first one is to start, and so is the one a cut install was for.
   if ((await client.configGet(connection)).base !== (startup ?? id)) await client.setStartup(connection, startup ?? id);
 
-  const result = {removed: true, projects: [], kept: []};
+  const result = {removed: true, projects: back, kept: []};
   result.removed = await attempt(async () => {
-    if (remove.length) Object.assign(result, await removeOlder(client, connection, remove));
+    if (!remove.length) return;
+    const {projects, kept} = await removeOlder(client, connection, remove);
+    result.projects.push(...projects); result.kept = kept;
   });
   const staying = (device.others ?? []).filter(entry => !gone.includes(entry.id) || result.kept.some(({id}) => id === entry.id));
   if (result.removed) await attempt(() => clearLayout(client, connection, staying.map(entry => entry.image), rules));
