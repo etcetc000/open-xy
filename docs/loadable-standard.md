@@ -95,7 +95,7 @@ startup.
 SDRAM (at `8bfff800`, or `800c1000` with full memory), the loader records the processor, exception, cause, PC and active module
 count. A crash in a module's memory, or in its copy in on-chip memory, is attributed to it and records its ID and CRC. A crash with active
 mods and no attribution causes a start with modules off. Two unattributed crashes
-with mods active and no finished start with mods between them keep that setting in effect while the
+with mods active and no start with mods that ran for 30 seconds between them keep that setting in effect while the
 crash report remains unacknowledged. SDRAM is retained across the relevant soft
 reset only. Device qualification of the crash capture and restart path is pending.
 
@@ -120,9 +120,10 @@ A module can load in RAM when L2 placement is unavailable. See the
 
 **Unfinished starts.** Each processor writes its own `open-xy.starting` version-1
 record before it reads a package in a start that would load modules. Its `attempts` counts
-consecutive marked starts. The audio processor clears its marker in the background worker after
-the first [wanted set](loadable.md#wanted-set) and about 30 seconds of audio-side progress. The
-GUI processor clears its own, in its worker, about 30 seconds after it has drawn its first frame. A one-shot
+consecutive marked starts. The audio processor clears its marker in the background worker 3 seconds after
+the first [wanted set](loadable.md#wanted-set) is done. The GUI processor clears its own, in its worker, 3 seconds after
+it has drawn a frame and has the answer to that set. So one switched off or restarted before that counts as unfinished,
+and one that stops on either processor after it does not. A one-shot
 start with modules off leaves the count as-is. After two marked starts without
 completion, that processor starts with modules off, before it reads any package, and the other follows it. An unreadable marker
 or a failed marker write also leaves modules off. When a start held that way finishes, its marker goes

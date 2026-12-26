@@ -1083,10 +1083,10 @@ int startup_policy() {
                     armStartupAttempt(prior, false));
     }
     const u32 before_wrap = ~0u - kStartupTicks / 2;
-    std::printf("%u %u %u %u\n", startupComplete(false, before_wrap, before_wrap + kStartupTicks),
-                startupComplete(true, before_wrap, before_wrap + kStartupTicks - 1),
-                startupComplete(true, before_wrap, before_wrap + kStartupTicks),
-                startupComplete(true, before_wrap, before_wrap + kStartupTicks + 1));
+    std::printf("%u %u %u %u\n", startupComplete(false, before_wrap, before_wrap + kStartupTicks, kStartupTicks),
+                startupComplete(true, before_wrap, before_wrap + kStartupTicks - 1, kStartupTicks),
+                startupComplete(true, before_wrap, before_wrap + kStartupTicks, kStartupTicks),
+                startupComplete(true, before_wrap, before_wrap + kStartupTicks + 1, kStartupTicks));
     return 0;
 }
 
@@ -2210,9 +2210,10 @@ class RuntimeStartTests(unittest.TestCase):
         text = loadable_source.unit()
         body = lambda head: text.split('\n' + head)[1].split('\n}\n')[0]
         self.assertIn('startupSettles()', body('void postGui() {'))
-        self.assertIn('if (answered && startupSettles()) {\n        settleStartup();', body('void guiJob(void*) {'))
+        self.assertIn('if (startupSettles()) {\n        settleStartup();', body('void guiJob(void*) {'))
         self.assertNotIn('settleStartup', body('void sdkLoaderFrame() {'))
-        self.assertIn('startup_agreed = true;', body('void sdkLoaderFrame() {'))
+        self.assertRegex(body('void sdkLoaderFrame() {'), r'followAudio\(\);[^;]*if \(!startup_agreed && answered && frames >= 2\) \{'
+                         r'\s*startup_agreed_at = sdk_voice_ticks\(\);\s*startup_agreed = true;')
 
     def test_markers_and_crash_rows_from_one_start_to_the_next(self):
         text = loadable_source.unit()
@@ -2239,8 +2240,8 @@ class RuntimeStartTests(unittest.TestCase):
         self.assertEqual(run.stdout.splitlines(), [
             # Two unfinished starts hold the third without mods, and a held start that isn't finished holds on. One that
             # finishes lets the next try again, once: unfinished, it is held again, and that start clears the way too.
-            'audio: 11 held=00 retry=1 after=0 next=1 marker=0 other=0',
-            'gui: 11 held=00 retry=1 after=0 next=1 marker=0 other=0',
+            'audio: 11 held=00 retry=1 after=0 next=1 marker=0 other=0 quick=111111',
+            'gui: 11 held=00 retry=1 after=0 next=1 marker=0 other=0 quick=111111',
             'damaged marker: 0 then 1',
             'marker not written: 0',
             'crash mod=b crc=101 mods=2',
@@ -2261,6 +2262,7 @@ class RuntimeStartTests(unittest.TestCase):
             'saved 6: restored=0 held=0 missing=0 invalid=1',
             'saved 7: restored=0 held=1 missing=0 invalid=0',  # a newer Open-XY's copy is read, not written
             'row: 0 row=1 1 row=0 0 row=1 11',
+            'row: 0 row=1 1 row=1 0 row=2 00',  # 3 s clear the marker, not the row
             'row: 0 row=1 1 row=1 0 row=2 00',
         ])
 

@@ -400,8 +400,9 @@ void sdkLoaderFrame()
     followTracks();
     followUse();
     followAudio();
-    // The second frame: the first has been drawn, artwork and all.
-    if (!startup_agreed && frames == 2) {
+    // From the second frame, as the first has been drawn, artwork and all, and from the audio
+    // role's first answer: the project's machines are in use on both.
+    if (!startup_agreed && answered && frames >= 2) {
         startup_agreed_at = sdk_voice_ticks();
         startup_agreed = true;
     }

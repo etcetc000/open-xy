@@ -303,7 +303,7 @@ void guiJob(void*)
     for (u32 k = 0; k < slot_count; ++k) {
         workGui(k);
     }
-    if (answered && startupSettles()) {
+    if (startupSettles()) {
         settleStartup();
         status_due = true;
     }
@@ -317,7 +317,7 @@ void postGui()
     if (job_posted) {
         return;
     }
-    bool work = answered && startupSettles();
+    bool work = startupSettles();
     for (u32 k = 0; k < slot_count; ++k) {
         work = work || (slots[k].leaving ? mayGo(slots[k]) : slots[k].asked);
     }

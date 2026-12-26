@@ -6,6 +6,10 @@
   [`.xymod` files](docs/loadable.md). Synths whose screen reads the
   [last control touched](docs/display.md#the-last-control-touched) load too. The runtime interface is now 0.7, so files
   packaged for 0.6 need packaging again.
+- Keep loading machines after the OP-XY was switched off or restarted soon after two starts in a row. A start now counts
+  as finished 3 seconds after its machines are in use, on each processor, not 30. One that hangs before that, on either
+  processor, still counts, and after two in a row the next start loads none.
+
 - Remove the memory bars from the builder. Machines load from files as a project needs them, so a total of the
   selection said little. A selection that does not fit is still refused, with the reason beside the button.
 
