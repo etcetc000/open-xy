@@ -375,6 +375,7 @@ void sdkLoaderFrame()
     followTracks();
     followUse();
     followAudio();
+    noteRoomsLost();
     // The second frame: the first has been drawn, artwork and all.
     if (!startup_agreed && frames == 2) {
         startup_agreed_at = sdk_voice_ticks();

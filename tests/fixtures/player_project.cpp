@@ -36,6 +36,16 @@
 //   (its bank for the save's copy) open with its copy's byte 4. Saves the section, the kept
 //   copies with room for all, and prints
 //   "saves:<n> mismatched:<m>"; with `swapped`, tracks 0 and 3 hold each other's extra bytes.
+// player_project big save <song.xy>: alpha on track 0 saving 3000 bytes, beta on track 4 keeping alpha (2500 bytes);
+//   with FIXTURE_ALPHA_ROOM=3000 (alpha built in with that room).
+// player_project big load <song.xy> [<case> <again.xy>]: loads, publishes, builds track 0's alpha and installs the
+//   kept copies, printing "0:<player>:<bytes>:<sum>" (or "0:none") and "kept:<bytes>:<sum>" (or "kept:none"). Compiled
+//   with OPXY_PLAYER_PROJECT_LOADED (alpha loaded from its file, its room the stub loader's below), <case> is what the
+//   loader has: `room` (its file states 3000 and the heap has room), `nomem` (it states 3000, the heap refuses the
+//   room), `unknown` (its file states nothing), `nospill` (no room and no spill either); the project is then saved
+//   again to <again.xy>, and "refused:<n> spills:<n>" printed.
+// player_project big forget <song.xy>: compiled with OPXY_PLAYER_PROJECT_LOADED, reads track 0's entry and track 4's
+//   kept copy by hand, the loader taking alpha's room back in the middle of each; then as `big load`.
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -565,6 +575,118 @@ int worst(const char* how, const char* path, u8* project, const char* shape) {
 }
 #endif
 
+// The loader's answers for alpha, loaded from its file (LoadRooms.hpp): its room (stub_stated, 0: its file stated
+// nothing), whether the heap gives the room and spilled blocks, and what it refused.
+#ifdef OPXY_PLAYER_PROJECT_LOADED
+u32 stub_stated = 0, stub_refused = 0, stub_spills = 0;
+bool stub_heap = true, stub_spill = true;
+u8* stub_block = nullptr;
+opxy::platform::PlayerRoom stub_room = {"alpha", 0, false, nullptr};
+bool is_alpha(const char* id, u32 length) { return length == 5 && !std::memcmp(id, "alpha", 5); }
+const opxy::platform::PlayerRoom* sdk_loader_player_room(const char* id, u32 length, u32 make) {
+    if (!is_alpha(id, length)) return nullptr;
+    if (!stub_block && make && stub_stated > opxy::player::project_state_bytes) {
+        if (stub_heap) {
+            stub_block = static_cast<u8*>(std::calloc(opxy::player::project_room_bytes(stub_stated), 1));
+            stub_room = {"alpha", stub_stated, true, stub_block};
+        } else {
+            ++stub_refused;
+        }
+    }
+    if (stub_block) return &stub_room;
+    if (!stub_stated || stub_stated == opxy::player::project_state_bytes) return nullptr;
+    stub_room = {"alpha", stub_stated, stub_stated > opxy::player::project_state_bytes, nullptr};
+    return &stub_room;
+}
+u32 sdk_loader_player_extra(const opxy::platform::Player*, u32, const u8**, u8**) { return 0; }
+u8* sdk_loader_player_spill(const char* id, u32 length, u8* old, u32 bytes) {
+    u32* was = old ? reinterpret_cast<u32*>(old) - 1 : nullptr;
+    if (!bytes) {
+        std::free(was);
+        return nullptr;
+    }
+    if (!is_alpha(id, length)) return nullptr;
+    if (!stub_spill) {
+        ++stub_refused;
+        return nullptr;
+    }
+    u32* block = static_cast<u32*>(std::malloc(bytes + 4));
+    *block = bytes;
+    if (was) std::memcpy(block + 1, old, *was < bytes ? *was : bytes);
+    std::free(was);
+    ++stub_spills;
+    return reinterpret_cast<u8*>(block + 1);
+}
+// The loader gives alpha's room back (LoadRooms.hpp freeRoom).
+void stub_forget() {
+    sdk_player_project_forget(&stub_room);
+    std::free(stub_block);
+    stub_block = nullptr;
+    stub_room.room = nullptr;
+}
+#endif
+
+int big(int argc, char** argv, u8* project) {
+    if (argc < 4) return 2;
+    if (!std::strcmp(argv[2], "save")) {
+        place(0, alpha, 3000, 1);
+        place(4, beta, 50, 3);
+        keep(4, alpha, 2500, 11, true, false);
+        return sdk_project_save(project, argv[3]) ? 0 : 1;
+    }
+    std::memset(kept_bits, 0, sizeof kept_bits);
+    live[0] = alpha.vtable;
+    live[4] = beta.vtable;
+#ifdef OPXY_PLAYER_PROJECT_LOADED
+    const char* how = argc > 4 ? argv[4] : "room";
+    stub_stated = std::strcmp(how, "unknown") ? 3000 : 0;
+    stub_heap = !std::strcmp(how, "room");
+    stub_spill = std::strcmp(how, "nospill") != 0;
+    if (!std::strcmp(argv[2], "forget")) {
+        stub_stated = 3000;
+        sdk_player_project_begin();
+        sdk_player_project_entry(0);
+        sdk_player_project_id("alpha", 5);
+        sdk_player_project_state();
+        for (u32 i = 0; i < 3000; ++i) {
+            if (i == 1500) stub_forget();
+            sdk_player_project_byte(i & 0xff);
+        }
+        sdk_player_project_end(1);
+        sdk_player_project_kept(4, "alpha", 5);
+        sdk_player_project_state();
+        for (u32 i = 0; i < 2500; ++i) {
+            if (i == 1500) stub_forget();
+            sdk_player_project_byte(i & 0xff);
+        }
+        sdk_player_project_end(1);
+        sdk_player_project_loaded(project, 1);
+    } else if (!sdk_project_load(project, argv[3])) {
+        return 1;
+    }
+#else
+    if (!sdk_project_load(project, argv[3])) return 1;
+#endif
+    sdk_player_project_publish(static_cast<u32>(reinterpret_cast<Address>(project)));
+    std::memset(state_of(0), 0, opxy::player::state_bytes);
+    loaded_by = nullptr;
+    sdk_player_project_restore(0, alpha.type(), slots[0]);
+    if (loaded_by) std::printf("0:%s:%u:%u\n", loaded_by, loaded_count, loaded_sum);
+    else std::printf("0:none\n");
+    loaded_by = nullptr;
+    sdk_player_project_install();
+    const void* state;
+    const opxy::i32* words;
+    if (loaded_by && opxy::platform::player_kept(4, alpha.type(), &state, &words) && state)
+        std::printf("kept:%u:%u\n", loaded_count, loaded_sum);
+    else std::printf("kept:none\n");
+#ifdef OPXY_PLAYER_PROJECT_LOADED
+    if (argc > 5 && !sdk_project_save(project, argv[5])) return 1;
+    std::printf("refused:%u spills:%u\n", stub_refused, stub_spills);
+#endif
+    return 0;
+}
+
 #ifdef OPXY_PLAYER_PROJECT_EXTRAS
 int extras(bool swapped) {
     place(0, alpha, 300, 0x21);
@@ -614,6 +736,7 @@ int main(int argc, char** argv) {
     if (!std::strcmp(argv[1], "worst") && argc > 3) return worst(argv[2], argv[3], project, argc > 4 ? argv[4] : "worst");
 #endif
     if (!std::strcmp(argv[1], "kept")) return kept(argc, argv, project);
+    if (!std::strcmp(argv[1], "big")) return big(argc, argv, project);
     if (!std::strcmp(argv[1], "full") && argc > 2)
         return full(argv[2], argc > 4 ? static_cast<u32>(std::strtoul(argv[3], nullptr, 10)) : 0,
                     argc > 4 ? static_cast<u32>(std::strtoul(argv[4], nullptr, 10)) : 0);

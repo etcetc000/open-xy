@@ -55,7 +55,11 @@
 // the loader (sdk_loader_player_room, sdk_loader_player_extra). A big room's buffers are the loader's,
 // one set per slot, which the slot's waiting player and the player itself share; the loader takes them
 // when the file is placed or when bytes read for the slot outgrow the service's own, and asks the unit to
-// forget them before it gives them back (sdk_player_project_forget).
+// forget them before it gives them back (sdk_player_project_forget). A slot without them (its file missing,
+// or no memory for its room) spills a track's entry instead: a heap block of what the entry holds
+// (sdk_loader_player_spill), which the next save writes again as it came and the player's own load gets when
+// its slot is activated (sdk_player_project_spilled). Only a kept copy needs the room; without one it is left
+// out whole, as a copy that does not fit is, and the loader says so on screen.
 #include "Players.hpp"
 #include "MachineRecord.hpp"
 #include "Stock.hpp"
@@ -136,8 +140,9 @@ u32 id_length(const char* id) {
 const Sized* loaded_of(const char* id) { return sdk_loader_player_room(id, id_length(id), 0); }
 // The same with a big room's buffers, taken now if it has none: bytes read for it outgrew the service's
 // own (the companion's reader, on the loader's worker). Null without them.
-const Sized* grown(const char* id, u32 length) {
-    const Sized* sized = sdk_loader_player_room(id, length, 1);
+// `make` 1 for a track's entry (spilled without the room), 2 for a kept copy (left out without it).
+const Sized* grown(const char* id, u32 length, u32 make = 1) {
+    const Sized* sized = sdk_loader_player_room(id, length, make);
     return sized && sized->room ? sized : nullptr;
 }
 #endif
@@ -270,6 +275,10 @@ struct Entry {
 #ifdef OPXY_PLAYER_PROJECT_SIZES
     const Sized* big;  // a big room's player: its bytes are in its own buffers
 #endif
+#ifdef OPXY_PLAYER_PROJECT_LOADED
+    u8* spill;          // a loaded player's entry without a room: its bytes (sdk_loader_player_spill), or null
+    u32 spill_bytes;    // that block's size
+#endif
 };
 /// Contiguous items in registration order.
 Entry entries[kTracks];
@@ -322,7 +331,45 @@ alignas(opxy::player::state_alignment) u8 snapshot[opxy::player::state_bytes];
 u8 out[kBytes];
 #ifdef OPXY_PLAYER_PROJECT_SIZES
 // The bytes of track `track`'s entry, for `big` (null: the service's own), and `p`'s save's output.
+#ifdef OPXY_PLAYER_PROJECT_LOADED
+u8* entry_of(Entry& e, u32 track) { return e.big ? big_entry(e.big, track) : e.spill ? e.spill : e.bytes; }
+// The most a loaded player's entry may hold (contract::kPlayerRoomMost, the most a player may declare).
+const u32 kLoadedMost = 4096;
+// An entry's spilled bytes given back.
+void unspill(Entry& e) {
+    if (!e.spill) return;
+    sdk_loader_player_spill(e.id, e.id_length, e.spill, 0);
+    e.spill = nullptr;
+    e.spill_bytes = 0;
+}
+// An entry no longer kept, its spilled bytes given back.
+void empty(Entry& e) {
+    e.stage = kEmpty;
+    unspill(e);
+}
+// A spilled entry whose player has no room: the bytes are the entry's alone (the player is a stand-in that
+// cannot hold them), so saves write them as they came.
+bool spilled(const Entry& e, const Player* p) { return e.spill && !e.big && !big_of(p); }
+// Whether an entry just read is whole and for a known player within its room (a spilled one: within what its file
+// states, else what a player may declare), its type set.
+bool same_id(const Entry& e, const char* id);
+bool stage_loaded(Entry& e, u32 ok) {
+    if (!ok || e.overflow || !e.count || !e.id_length) return false;
+    sdk_machine_tables();
+    for (u32 i = 0; i < sdk_player_count; ++i) {
+        const Player* p = sdk_players[i].player();
+        if (!p || !p->saved || !same_id(e, p->saved->id)) continue;
+        const Sized* stated = e.spill && !e.big ? loaded_of(p->saved->id) : nullptr;
+        const u32 most = e.spill && !e.big ? (stated ? stated->bytes : kLoadedMost) : room_of(p);
+        if (e.count > most) return false;  // more than its room: none of it
+        e.type = p->type();
+        return true;
+    }
+    return false;
+}
+#else
 u8* entry_of(Entry& e, u32 track) { return e.big ? big_entry(e.big, track) : e.bytes; }
+#endif
 u8* out_of(const Player* p) { return big_of(p) ? big_out(big_of(p)) : out; }
 #define OPXY_ENTRY_BYTES(e, track) opxy::platform::player_project::entry_of(e, track)
 #define OPXY_OUT(p) opxy::platform::player_project::out_of(p)
@@ -764,6 +811,14 @@ u32 sdk_player_project_size() {
         planned = {pp::kSkip, p};
         if (!p) continue;
         pp::Entry& e = pp::entries[track];
+#ifdef OPXY_PLAYER_PROJECT_LOADED
+        if (e.stage == pp::kSaved && e.type == p->type() && pp::spilled(e, p)) {  // as they came
+            planned.how = pp::kKept;
+            entries += pp::entry_bytes(pp::text(p->saved->id), e.count);
+            ++tracks;
+            continue;
+        }
+#endif
         if (e.stage == pp::kEmpty || e.stage == pp::kSaved) {
             const bool last = e.stage == pp::kSaved && e.type == p->type();  // the bytes last kept
             OPXY_PROJECT_EXTRA_PREPARE(p, track);
@@ -775,6 +830,9 @@ u32 sdk_player_project_size() {
                 }
 #ifdef OPXY_PLAYER_PROJECT_SIZES
                 e.big = pp::big_of(p);
+#endif
+#ifdef OPXY_PLAYER_PROJECT_LOADED
+                if (e.big || count <= pp::kBytes) pp::unspill(e);  // its room, or the service's own, holds it
 #endif
                 __builtin_memcpy(OPXY_ENTRY_BYTES(e, track), OPXY_OUT(p), count);
                 e.count = count;
@@ -869,8 +927,15 @@ void sdk_player_project_part(u32 part) {
         pp::kept_reading = false;
         return;
     }
-    for (u32 track = 0; track < kTracks; ++track)
-        if (pp::entries[track].stage != pp::kPending) pp::entries[track].stage = pp::kEmpty;
+    for (u32 track = 0; track < kTracks; ++track) {
+        pp::Entry& e = pp::entries[track];
+#ifdef OPXY_PLAYER_PROJECT_LOADED
+        // A spilled entry's bytes are nowhere else: they stay for the open project until its track is read again or
+        // another project is published.
+        if (e.stage == pp::kSaved && e.spill) continue;
+#endif
+        if (e.stage != pp::kPending) e.stage = pp::kEmpty;
+    }
     pp::reading = kTracks;
 }
 
@@ -934,6 +999,9 @@ void sdk_player_project_entry(u32 track) {
     pp::reading = track < kTracks ? track : kTracks;
     if (pp::reading == kTracks) return;
     pp::Entry& e = pp::entries[track];
+#ifdef OPXY_PLAYER_PROJECT_LOADED
+    pp::unspill(e);
+#endif
     e.stage = pp::kReading;
     e.id_length = 0;
     e.count = 0;
@@ -990,7 +1058,7 @@ void sdk_player_project_byte(u32 byte) {
         } else if (pp::kept_count < pp::kBytes) {
             pp::kept_bytes[pp::kept_count++] = static_cast<opxy::u8>(byte);
 #ifdef OPXY_PLAYER_PROJECT_LOADED
-        } else if (pp::kept_id && (pp::kept_big = pp::grown(pp::kept_id, pp::id_length(pp::kept_id)))) {
+        } else if (pp::kept_id && !pp::kept_overflow && (pp::kept_big = pp::grown(pp::kept_id, pp::id_length(pp::kept_id), 2))) {
             // A loaded player's copy outgrew the service's buffer: on in its room's.
             __builtin_memcpy(pp::big_read(pp::kept_big), pp::kept_bytes, pp::kept_count);
             pp::big_read(pp::kept_big)[pp::kept_count++] = static_cast<opxy::u8>(byte);
@@ -1003,13 +1071,25 @@ void sdk_player_project_byte(u32 byte) {
     if (pp::reading == kTracks) return;
     pp::Entry& e = pp::entries[pp::reading];
 #ifdef OPXY_PLAYER_PROJECT_LOADED
-    if (e.count < (e.big ? e.big->bytes : pp::kBytes)) {
-        OPXY_ENTRY_BYTES(e, pp::reading)[e.count++] = static_cast<opxy::u8>(byte);
-    } else if (!e.big && e.id_length && (e.big = pp::grown(e.id, e.id_length))) {
-        // A loaded player's entry outgrew the service's buffer: on in its room's.
-        __builtin_memcpy(pp::big_entry(e.big, pp::reading), e.bytes, e.count);
-        pp::big_entry(e.big, pp::reading)[e.count++] = static_cast<opxy::u8>(byte);
+    if (e.count >= (e.big ? e.big->bytes : e.spill ? e.spill_bytes : pp::kBytes) && !e.big && e.id_length &&
+        !e.overflow) {
+        // A loaded player's entry outgrew the service's buffer: on in its room's (asked for once), or else in a
+        // spilled block that grows a step at a time, never past what a player may declare.
+        const pp::Sized* room = e.spill ? nullptr : pp::grown(e.id, e.id_length);
+        if (room) {
+            __builtin_memcpy(pp::big_entry(room, pp::reading), e.bytes, e.count);
+            e.big = room;
+        } else if (e.count < pp::kLoadedMost) {
+            const u32 more = e.count + pp::kBytes < pp::kLoadedMost ? e.count + pp::kBytes : pp::kLoadedMost;
+            if (opxy::u8* block = sdk_loader_player_spill(e.id, e.id_length, e.spill, more)) {
+                if (!e.spill) __builtin_memcpy(block, e.bytes, e.count);
+                e.spill = block;
+                e.spill_bytes = more;
+            }
+        }
     }
+    if (e.count < (e.big ? e.big->bytes : e.spill ? e.spill_bytes : pp::kBytes))
+        OPXY_ENTRY_BYTES(e, pp::reading)[e.count++] = static_cast<opxy::u8>(byte);
 #elif defined(OPXY_PLAYER_PROJECT_SIZES)
     if (e.count < (e.big ? e.big->bytes : pp::kBytes)) OPXY_ENTRY_BYTES(e, pp::reading)[e.count++] = static_cast<opxy::u8>(byte);
 #else
@@ -1074,6 +1154,12 @@ void sdk_player_project_end(u32 ok) {
     if (pp::reading == kTracks) return;
     pp::Entry& e = pp::entries[pp::reading];
     pp::reading = kTracks;
+#ifdef OPXY_PLAYER_PROJECT_LOADED
+    // Staged whole, its spilled bytes with it; any entry left out gives them back.
+    e.stage = pp::kEmpty;
+    if (pp::stage_loaded(e, ok)) e.stage = pp::kStaged;
+    else pp::unspill(e);
+#else
     e.stage = pp::kEmpty;
     if (!ok || e.overflow || !e.count || !e.id_length) return;
     sdk_machine_tables();
@@ -1088,6 +1174,7 @@ void sdk_player_project_end(u32 ok) {
             return;
         }
     }
+#endif
 }
 
 /// @brief Commit the validated payload after stock finishes loading (player state).
@@ -1117,6 +1204,9 @@ void sdk_player_project_publish(u32 project) {
     for (u32 track = 0; track < kTracks; ++track) {
         pp::Entry& e = pp::entries[track];
         e.stage = ours && e.stage == pp::kStaged ? pp::kPending : pp::kEmpty;
+#ifdef OPXY_PLAYER_PROJECT_LOADED
+        if (e.stage == pp::kEmpty) pp::unspill(e);
+#endif
     }
     pp::kept_pending = ours && pp::kept_staged;
     pp::kept_staged = false;
@@ -1195,6 +1285,19 @@ void sdk_player_project_forget(const opxy::platform::PlayerRoom* room) {
         pp::kept_overflow = true;
     }
 }
+
+/// @brief The spilled bytes a project gave track's player of `type` (Players.hpp).
+/// @param track The track.
+/// @param type The player's type.
+/// @param count Set to their count.
+/// @return The bytes, or null.
+const opxy::u8* sdk_player_project_spilled(u32 track, u32 type, u32* count) {
+    if (track >= kTracks) return nullptr;
+    const pp::Entry& e = pp::entries[track];
+    if (e.stage != pp::kSaved || e.type != type || !e.spill || e.big) return nullptr;
+    *count = e.count;
+    return e.spill;
+}
 #endif
 
 /// @brief Copy a retained payload into the newly active instance (player state).
@@ -1204,15 +1307,33 @@ void sdk_player_project_forget(const opxy::platform::PlayerRoom* room) {
 void sdk_player_project_restore(u32 track, u32 type, void* object) {
     if (track >= kTracks) return;
     pp::Entry& e = pp::entries[track];
+#ifdef OPXY_PLAYER_PROJECT_LOADED
+    if (e.stage == pp::kSaved && (e.type != type || !object)) pp::empty(e);  // another player
+    if (e.stage != pp::kPending) return;
+    if (e.type != type || !object) return pp::empty(e);
+    const Player* p = player_owned(type);
+    if (!p || !p->saved) return pp::empty(e);
+    e.stage = pp::kEmpty;
+    // Spilled bytes for a player without a room (its stand-in): kept as the entry's, which saves write as they came
+    // and the player's own load gets at its activation (sdk_player_project_spilled).
+    if (pp::spilled(e, p)) {
+        e.stage = pp::kSaved;
+        return;
+    }
+#else
     if (e.stage == pp::kSaved && (e.type != type || !object)) e.stage = pp::kEmpty;  // another player
     if (e.stage != pp::kPending) return;
     e.stage = pp::kEmpty;
     if (e.type != type || !object) return;
     const Player* p = player_owned(type);
     if (!p || !p->saved) return;
+#endif
     // On a zeroed State, as load is promised, even when the build just restored a kept copy of
     // this type (one a project's kept object listed for the track's own player).
     __builtin_memset(player_state(object), 0, opxy::player::state_bytes);
     if (p->saved->load(player_state(object), OPXY_ENTRY_BYTES(e, track), e.count)) e.stage = pp::kSaved;
     else __builtin_memset(player_state(object), 0, opxy::player::state_bytes);
+#ifdef OPXY_PLAYER_PROJECT_LOADED
+    if (e.stage != pp::kSaved) pp::unspill(e);
+#endif
 }

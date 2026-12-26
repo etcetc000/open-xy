@@ -287,12 +287,16 @@ bool forNow(u32 reason)
 {
     return reason == 15 || reason == 17 || reason == 28;
 }
-/// What the slots loaded here count against a processor's budget.
+/// What players' rooms and spilled entries hold on the GUI processor beside what placed slots count
+/// (LoadRooms.hpp): counted against its budget as theirs are.
+u32 player_rooms_apart;
+/// What the slots loaded here count against a processor's budget, and on the GUI processor the players' rooms and
+/// spilled entries apart from them.
 /// @param gui The GUI processor's budget, else the audio processor's.
 /// @return Bytes.
 u32 countedNow(bool gui)
 {
-    u32 n = 0;
+    u32 n = gui ? player_rooms_apart : 0;
     for (u32 k = 0; k < slot_count; ++k) {
         if (slots[k].placed) {
             n += gui ? slots[k].countedGui : slots[k].counted;

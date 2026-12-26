@@ -428,12 +428,14 @@ opxy::u32 sdk_life_routing(void* object) __asm__("sdk_life_routing");
 // service of such a build asks (PlayerProject.cpp, OPXY_PLAYER_PROJECT_LOADED):
 /// @brief The room of the loaded player whose ID is the `length` characters at `id`: null for a player the loader does
 ///     not hold, and for one with the default room and no extra state, whose project bytes are as any built-in
-///     player's. `make` (on the loader's worker only, never the sequencer or an audio callback) takes a big room's
-///     buffers now, from the loader's heap, if it has none; a slot whose file stated nothing (it is missing, off,
-///     or was refused before its manifest was read) gets the most room a player may declare then.
+///     player's. `make` (never the sequencer or an audio callback) takes a big room's buffers now, from the loader's
+///     heap and counted in its budget, if it has none: only for a slot whose file stated a big room. A slot whose
+///     file stated nothing (it is missing, off, or was refused before its manifest was read) never takes one: its
+///     player cannot run, and the bytes a project gives it are spilled (sdk_loader_player_spill). `make` 2 asks for a
+///     kept copy, which is left out without the room, and the screen then says so.
 /// @param id The machine ID, not necessarily ended by a NUL.
 /// @param length Its characters.
-/// @param make Whether to take the buffers now.
+/// @param make Whether to take the buffers now: 1 for a track's entry, 2 for a kept copy.
 /// @return The room, or null.
 const opxy::platform::PlayerRoom* sdk_loader_player_room(const char* id, opxy::u32 length, opxy::u32 make)
     __asm__("sdk_loader_player_room");
@@ -457,4 +459,24 @@ void sdk_player_project_forget(const opxy::platform::PlayerRoom* room) __asm__("
 /// @param state A State.
 /// @return The track, or kTracks.
 opxy::u32 sdk_player_state_track(const void* state) __asm__("sdk_player_state_track");
+/// @brief A heap block of `bytes` for a track's entry of the loaded player whose ID is the `length` characters at
+///     `id`, when its bytes outgrow the service's own and it has no room: what `old` held copied to its start and
+///     `old` given back. Bytes 0 gives `old` back. Taken from the loader's heap and counted in its budget; null (and
+///     `old` kept as it was) for a player the loader does not hold or when there is no room, which the screen then
+///     says. Never the sequencer or an audio callback.
+/// @param id The machine ID, not necessarily ended by a NUL.
+/// @param length Its characters.
+/// @param old The block it replaces, or null.
+/// @param bytes Its size, at most the most room a player may declare.
+/// @return The block, or null.
+opxy::u8* sdk_loader_player_spill(const char* id, opxy::u32 length, opxy::u8* old, opxy::u32 bytes)
+    __asm__("sdk_loader_player_spill");
+/// @brief The bytes a project gave track's player of `type` that went to a spilled entry and not to its State (the
+///     slot had no room then), for the player's own load when its slot is activated; null for none.
+/// @param track The track.
+/// @param type The player's type.
+/// @param count Set to their count.
+/// @return The bytes, or null.
+const opxy::u8* sdk_player_project_spilled(opxy::u32 track, opxy::u32 type, opxy::u32* count)
+    __asm__("sdk_player_project_spilled");
 }

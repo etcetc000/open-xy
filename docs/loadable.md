@@ -646,10 +646,17 @@ file is there: stock replaces a player type no row has with Arpeggio.
   banks, and asks the base which track's slot a `State` is in (`sdk_player_state_track`). A room above 1,024 bytes
   takes the project service's buffers from the loader's heap for the slot (`LoadRooms.hpp`), which the manifest counts
   in its GUI memory: when the file is placed (refused, 17, without the room), or when a project gives the slot more
-  bytes than 1,024. A slot whose file stated nothing (missing, off, or refused before its manifest was read) then takes
-  the most a player may declare, so a project saved again keeps every byte. The waiting player keeps what its `State`
-  cannot hold in those buffers, a bank for each track. They go back with the part, once no track holds the waiting
-  player or a copy of a `State`; a slot whose part was never placed keeps them until the restart.
+  bytes than 1,024 before then. The waiting player keeps what its `State` cannot hold in those buffers, a bank for
+  each track. They go back with the part, once no track holds the waiting player or a copy of a `State`; a slot whose
+  part was never placed keeps them until the restart.
+- **Saved bytes without a room.** A slot whose file stated nothing (missing, off, or refused before its manifest was
+  read) takes no room: its player cannot run. Nor does one whose room the heap or the GUI budget refuses. A track's
+  entry for such a player is spilled instead, a heap block of the entry's own size in steps of 1,024 bytes; the next
+  save writes it again as it came, and the player's own load gets it when its slot is activated. Rooms held apart
+  from a placed slot and spilled entries count against the GUI budget. A kept copy (a track's copy of a player it
+  switched away from) above 1,024 bytes needs the room: without it the copy is left out whole. When a kept copy is
+  left out, or there is no memory even for a spilled entry, those bytes are lost at the next save and stock's popup
+  says `players not kept`.
 - **Options.** A player that declares an option whose service no loader base links is refused when it is packaged
   (`PLAYER_REFUSED`): `globalState`.
 

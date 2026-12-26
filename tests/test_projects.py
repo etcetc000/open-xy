@@ -466,6 +466,85 @@ class PlayerProjectRoom(unittest.TestCase):
         self.assertEqual(line, 'written:%d size:%d' % (77 + 8 * 1455, 77 + 8 * 1455))
 
 
+class PlayerProjectLoadedRoom(unittest.TestCase):
+    """A player loaded from its file (OPXY_PLAYER_PROJECT_LOADED, loadable/LoadRooms.hpp): its room is the loader's,
+    or, when the loader has none for it, its track's entry is spilled and written again as it came
+    (tests/fixtures/player_project.cpp `big`). A project a build with the player built in saved reads the same."""
+
+    BUILT_IN = ('-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_BIG(alpha,3000)', '-DFIXTURE_ALPHA_ROOM=3000')
+    LOADED = ('-DOPXY_PLAYER_PROJECT_LOADED=1',)
+
+    @classmethod
+    def setUpClass(cls):
+        from test_sample_services import HOST_CXX
+        if not HOST_CXX:
+            raise unittest.SkipTest('No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+        cls.folder = tempfile.TemporaryDirectory(prefix='players-loaded-')
+        root = Path(cls.folder.name)
+        (root / 'built').mkdir()
+        (root / 'loaded').mkdir()
+        cls.built = host_writer(root / 'built', 'player_project.cpp', cls.BUILT_IN)
+        cls.loaded = host_writer(root / 'loaded', 'player_project.cpp', cls.LOADED)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.folder.cleanup()
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='players-loaded-song-')
+        self.addCleanup(self.temp.cleanup)
+        self.song = Path(self.temp.name) / 'song.xy'
+        self.again = Path(self.temp.name) / 'again.xy'
+        self.run_fixture(self.built, 'big', 'save', str(self.song))
+
+    def run_fixture(self, binary, *args):
+        result = subprocess.run([str(binary), *args], capture_output=True, text=True, timeout=30, cwd=self.temp.name)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout.splitlines()
+
+    def players(self, song):
+        """Track 0's entry and track 4's kept alpha, as saved (base64), None for none."""
+        document = projects.parse(song.with_suffix('.oxy').read_bytes())
+        section = document['sections'].get(projects.PLAYERS)
+        if section is None and projects.part_status(document, song) == 'ok':
+            section = json.loads(projects.part_path(song).read_bytes())['sections'][projects.PLAYERS]
+        section = section or {}
+        entry = section.get('tracks', {}).get('0', {})
+        kept = section.get('kept', {}).get('4', {}).get('alpha', {})
+        return (entry.get('player'), entry.get('state')), kept.get('state')
+
+    def test_a_loaded_player_reads_what_a_built_in_one_does(self):
+        built = self.run_fixture(self.built, 'big', 'load', str(self.song))
+        self.assertEqual(built[0].split(':')[:3], ['0', 'alpha', '3000'])
+        self.assertEqual(built[1].split(':')[:2], ['kept', '2500'])
+        # Its room grows from the service's buffers as the entry and the kept copy pass 1024 bytes, and the staged copy
+        # is installed from the room.
+        loaded = self.run_fixture(self.loaded, 'big', 'load', str(self.song), 'room', str(self.again))
+        self.assertEqual(loaded[:2], built)
+        self.assertEqual(loaded[2], 'refused:0 spills:0')
+        self.assertEqual(self.players(self.again), self.players(self.song))
+
+    def test_without_a_room_the_entry_is_kept_as_it_came(self):
+        # No room for it (the heap refused it, or its file is missing): the entry is spilled, given to no load (the
+        # stand-in cannot hold it) and saved again whole. Only the kept copy needs the room: it is left out whole.
+        for case, refused in (('nomem', 2), ('unknown', 0)):  # the room asked for once by the entry and the copy
+            with self.subTest(case):
+                lines = self.run_fixture(self.loaded, 'big', 'load', str(self.song), case, str(self.again))
+                self.assertEqual(lines[:2], ['0:none', 'kept:none'])
+                self.assertEqual(lines[2], f'refused:{refused} spills:2')  # 2048 bytes, then 3072
+                (entry, _kept) = self.players(self.again)
+                self.assertEqual(entry, self.players(self.song)[0])
+
+    def test_with_no_memory_at_all_the_entry_is_lost_and_counted(self):
+        lines = self.run_fixture(self.loaded, 'big', 'load', str(self.song), 'nospill', str(self.again))
+        self.assertEqual(lines, ['0:none', 'kept:none', 'refused:3 spills:0'])
+        self.assertEqual(self.players(self.again), ((None, None), None))
+
+    def test_a_room_given_back_while_it_is_read_drops_what_was_in_it(self):
+        lines = self.run_fixture(self.loaded, 'big', 'forget', str(self.song), 'room')
+        self.assertEqual(lines[:2], ['0:none', 'kept:none'])
+
+
 class PlayerProjectSmallRoom(unittest.TestCase):
     """A player declaring less room than the default (resources.projectStateBytes below 1024): gamma
     declares 100 bytes; the buffers keep 1024 for everyone else."""

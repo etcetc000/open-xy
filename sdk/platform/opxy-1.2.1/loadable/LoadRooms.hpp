@@ -10,10 +10,13 @@ namespace {
 // A player in a .xymod file brings no buffers of the project service's (adapters.player_saved_values): its slot's
 // are here. Its manifest states its room and extra state (`player`, LoadManifest.hpp), which a start reads for the
 // waiting player as well (LoadPackage.hpp readManifest). A big room (above the default) takes its buffers when the
-// file is placed, or when bytes a project companion gives the slot outgrow the service's own; a slot whose file
-// stated nothing (missing, off, or refused before its manifest was read) then takes the most a player may declare,
-// so a project keeps its bytes for a player that is not there. They go back to the heap with the slot's part, once
-// no track keeps anything of the player; a slot whose part was never placed keeps them until the restart.
+// file is placed, or when bytes a project companion gives the slot outgrow the service's own. A slot whose file
+// stated nothing (missing, off, or refused before its manifest was read) takes none: its player cannot run, so a
+// track's entry for it is spilled, a block of what the entry holds (sdk_loader_player_spill), which saves write again
+// as it came. So is an entry whose room the heap or the budget refuses. Rooms go back to the heap with the slot's
+// part, once no track keeps anything of the player; a slot whose part was never placed keeps one until the restart.
+// Rooms not counted by a placed slot and spilled entries count against the GUI budget (player_rooms_apart). When
+// neither can be had, the project's bytes for that player are lost at its next save, and stock's popup says so.
 
 // BEGIN player rooms
 /// The most a loaded player's save may write, and its extra state (definitions.py PROJECT_STATE_MOST,
@@ -66,12 +69,16 @@ WaitingPlayer* waitingNamed(const char* id, u32 length)
     }
     return nullptr;
 }
-/// The room slot s's file states, or the most for one that stated nothing.
-/// @param s The slot.
-/// @return Its bytes.
-u32 statedRoom(const Slot& s)
+/// What stock's popup says when a project's bytes for a loaded player could not be kept.
+const char kRoomsLost[] = "players not kept";
+/// A project's bytes for a loaded player could not be kept since the popup last said so.
+bool rooms_lost;
+/// Whether `bytes` more fit the GUI budget beside what is loaded.
+/// @param bytes The bytes.
+/// @return Whether they fit.
+bool roomInBudget(u32 bytes)
 {
-    return s.playerKnown ? s.playerRoom : kRoomMost;
+    return countedNow(true) + bytes <= guiBudget();
 }
 /// The bytes slot s counts against the GUI budget for its room once placed: its file states them.
 /// @param s The slot.
@@ -95,9 +102,18 @@ bool makeRoom(WaitingPlayer& w, u32 bytes)
     if (!size) {
         return false;
     }
+    // A placed slot counts its room already (placeMachine); any other counts it apart, within the budget.
+    const bool apart = !slots[w.k].placed;
+    if (apart && !roomInBudget(size)) {
+        return false;
+    }
     u8* const block = static_cast<u8*>(heapKeep(size));
     if (!block) {
         return false;
+    }
+    if (apart) {
+        w.apart = size;
+        player_rooms_apart += size;
     }
     __builtin_memset(block, 0, size);
     w.give = block + opxy::player::project_room_bytes(bytes);
@@ -115,6 +131,10 @@ bool placeRoom(u32 k)
 {
     const Slot& s = slots[k];
     WaitingPlayer* const w = waitingOf(k);
+    if (w && w->apart) { // taken for a project before: the slot counts it from here on
+        player_rooms_apart -= w->apart;
+        w->apart = 0;
+    }
     return !w || !s.playerKnown || s.playerRoom <= opxy::player::project_state_bytes || makeRoom(*w, s.playerRoom);
 }
 /// GUI, before slot k's part goes back: its room's buffers too, once no track has its waiting player or a copy of
@@ -131,9 +151,16 @@ void freeRoom(u32 k)
         const opxy::i32* words;
         if (opxy::platform::player_object(track, w->table) ||
             opxy::platform::player_kept(track, slots[k].number, &state, &words)) {
+            if (!w->apart) { // kept with the part gone: counted apart from here on
+                u32 tail;
+                w->apart = roomBlock(w->room.bytes, tail);
+                player_rooms_apart += w->apart;
+            }
             return;
         }
     }
+    player_rooms_apart -= w->apart;
+    w->apart = 0;
     sdk_player_project_forget(&w->room);
     u8* const block = w->block;
     w->block = w->give = w->banks = nullptr;
@@ -154,8 +181,10 @@ const opxy::platform::PlayerRoom* sdk_loader_player_room(const char* id, opxy::u
         return nullptr;
     }
     const Slot& s = slots[w->k];
-    if (!w->block && make && statedRoom(s) > opxy::player::project_state_bytes) {
-        makeRoom(*w, statedRoom(s));
+    // Only a slot whose file stated a big room takes one for a project: any other's player cannot run.
+    if (!w->block && make && !(s.playerKnown && s.playerRoom > opxy::player::project_state_bytes &&
+                                makeRoom(*w, s.playerRoom))) {
+        rooms_lost = rooms_lost || make == 2; // a kept copy is left out; an entry is spilled, which says if it fails
     }
     if (w->block) {
         return &w->room;
@@ -196,3 +225,49 @@ opxy::u32 sdk_loader_player_extra(const opxy::platform::Player* p, opxy::u32 tra
     }
     return 0;
 }
+
+// The project service's question: a spilled entry's block (documented in Players.hpp). Each block opens with its size,
+// so it is given back and taken off the count exactly.
+// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
+opxy::u8* sdk_loader_player_spill(const char* id, opxy::u32 length, opxy::u8* old, opxy::u32 bytes)
+{
+    u32* const was = old ? reinterpret_cast<u32*>(old) - 1 : nullptr;
+    const auto give = [](u32* block) {
+        player_rooms_apart -= *block + 4;
+        heapGiveKept(block);
+    };
+    if (!bytes) {
+        if (was) {
+            give(was);
+        }
+        return nullptr;
+    }
+    if (!waitingNamed(id, length) || bytes > kRoomMost) {
+        return nullptr;
+    }
+    u32* const block = roomInBudget(bytes + 4) ? static_cast<u32*>(heapKeep(bytes + 4)) : nullptr;
+    if (!block) {
+        rooms_lost = true;
+        return nullptr;
+    }
+    *block = bytes;
+    player_rooms_apart += bytes + 4;
+    if (was) {
+        __builtin_memcpy(block + 1, old, *was < bytes ? *was : bytes);
+        give(was);
+    }
+    return reinterpret_cast<opxy::u8*>(block + 1);
+}
+
+namespace {
+/// GUI frames: stock's popup says a project's bytes for a loaded player could not be kept, for two seconds, as
+/// ProjectCompanion.cpp's notice does, once stock's own popup has gone.
+void noteRoomsLost()
+{
+    if (!rooms_lost || stock<int()>(OPXY_STOCK(8d5492b0))()) {
+        return;
+    }
+    rooms_lost = false;
+    stock<void(const char*, u32, u32, u32)>(OPXY_STOCK(8d549168))(kRoomsLost, 1, 0, 0x40000000u);
+}
+} // namespace

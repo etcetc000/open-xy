@@ -294,7 +294,8 @@ def service_fallbacks(services, shared=False):
         # A player's room going back to the heap, and whose State a waiting player's saved bytes go with (LoadRooms.hpp,
         # LoadStandIns.hpp): a build without the project service takes no room (only that service asks for one), so no
         # waiting player has banks and kit_absent, which answers 0, is never asked.
-        fallbacks['player_project'].update(dict.fromkeys(('sdk_player_project_forget', 'sdk_player_state_track'), 'kit_absent'))
+        fallbacks['player_project'].update(dict.fromkeys(('sdk_player_project_forget', 'sdk_player_state_track',
+                                                          'sdk_player_project_spilled'), 'kit_absent'))
         fallbacks['track_stage'] = {'sdk_track_stages_changed': 'kit_absent'}
         fallbacks['extensions'].update(dict.fromkeys(LOADER_EXTENSION_CALLS, 'kit_absent'))
         # What the first answer starts for an extension that monitors the input or processes the master bus.

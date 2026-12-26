@@ -130,6 +130,8 @@ struct WaitingPlayer {
     u8* banks;
     /// Those bytes for each, 0 for none.
     u32 tail;
+    /// The block's bytes while no placed slot counts them (player_rooms_apart), else 0.
+    u32 apart;
 };
 /// The stand-ins, one for each slot with a player's number, in the slot block.
 WaitingPlayer* waiting_players;
@@ -355,9 +357,15 @@ void giveSavedStates(u32 k)
             if (!state && !opxy::platform::player_kept(track, type, &state, &words)) {
                 continue;
             }
-            const u32 count = state ? static_cast<const SavedBytes*>(state)->count : 0;
-            u8* const bytes = count <= sizeof saved ? saved : waiting_players[i].give;
-            if (!count || !bytes || waitingSave(i, state, bytes, count) != count) {
+            u32 count = state ? static_cast<const SavedBytes*>(state)->count : 0;
+            u8* bytes = count <= sizeof saved ? saved : waiting_players[i].give;
+            // The track's own bytes the project service spilled (no room then): not in the State, for its load too.
+            u32 spilled = 0;
+            const u8* const spill = object && !count ? sdk_player_project_spilled(track, type, &spilled) : nullptr;
+            if (spill) {
+                count = spilled;
+                bytes = const_cast<u8*>(spill);
+            } else if (!count || !bytes || waitingSave(i, state, bytes, count) != count) {
                 continue;
             }
             if (object) {
@@ -431,7 +439,7 @@ void waitForPlayer(WaitingPlayer& w, u32 k, int (*ready)())
     p.saved = &w.saved;
     w.room = {s.id, 0, false, nullptr};
     w.block = w.give = w.banks = nullptr;
-    w.tail = 0;
+    w.tail = w.apart = 0;
 }
 
 // END waiting player
