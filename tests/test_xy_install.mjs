@@ -255,8 +255,8 @@ test('one a cut swap took out that comes back under another ID: the project open
   const writes = await install(from.copy()), opxy = from.copy(), storage = memory();
   opxy.cut = writes.findIndex(what => what.endsWith('-old')) + 2;
   await assert.rejects(install(opxy, {storage}), {code: 'disconnected'});
-  assert.deepEqual((await replace(opxy, {storage, remove: () => false})).projects, ['From Mine']);
-  assert.deepEqual([opxy.library, saved(opxy)], [['opxy-121', 'user-mine'], ['From Mine.xy']]);
+  assert.deepEqual((await replace(opxy, {storage, remove: () => false})).projects, ['From Mine 0.0.7']);  // the version it was, not the new one's
+  assert.deepEqual([opxy.library, saved(opxy)], [['opxy-121', 'user-mine'], ['From Mine 0.0.7.xy']]);
 });
 
 // An OP–XY with an older Open-XY, what its build left, and a project open in it.
