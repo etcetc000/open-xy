@@ -295,6 +295,7 @@ struct Slot {
     u32 number, page, playerRoom, playerExtra;
     bool running, placed, playerKnown;
     const MachineRecord* made;
+    const opxy::platform::Player* player;  // the placed file's own
 };
 Slot slots[48];
 u32 slot_count;
@@ -350,6 +351,7 @@ void start_loader(const char* reason, u32 first) {
         Slot& s = slots[first + i];
         s.placed = true;
         s.made = &made[i];
+        s.player = kOwnRows[i].player();
         placeRoom(first + i);
         s.running = true;
     }
