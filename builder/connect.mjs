@@ -5,7 +5,7 @@
 // docs/builder.md) is loaded when it first opens; the single-file builder has neither.
 import {machineTitle, ownPages, packageMachine, parseState, usableNumbers} from './core.mjs';
 import * as Visuals from './visuals.mjs';
-import {addOs, deviceKey, entryName, refuse, startOpenXy, unfinished, unknownOpenXy, writeBuild} from './xy-install.mjs';
+import {addOs, deviceKey, entryName, installedFiles, refuse, startOpenXy, unfinished, unknownOpenXy, writeBuild} from './xy-install.mjs';
 
 const XY_FOREVER = 'https://xy-forever.trappar.com';
 // XY Forever's Install page, which leads back here (its app/from.ts knows both sites).
@@ -59,6 +59,11 @@ const STATES = {
   newer: {title: 'Reload this page.', detail: 'Your OP–XY has mod settings from a newer Open-XY. If reloading doesn’t help, XY Forever’s Mods page still switches your mods.',
     link: ['Open XY Forever', () => XY_FOREVER + '/manage/mods/']},
   replace: {title: 'Replace this Open-XY?', art: {cable: true}},
+  // What XY Forever's own add would refuse, said before anything is written.
+  repair: {title: 'Let XY Forever finish a firmware switch first.', detail: 'It was cut short. Press m4 in the XY Forever menu: your OP–XY finishes it and starts. Then switch it off, hold ▶ while switching it on, and install again.',
+    action: 'Try again', art: {module: 4}},
+  official: {title: 'Add OS 1.2.1 to XY Forever’s library first.', detail: 'Replacing your Open-XY needs OP-XY 1.2.1 there to switch to meanwhile. Add it on XY Forever’s Firmware page, then install again.',
+    link: ['Open XY Forever', () => XY_FOREVER + '/manage/firmware'], action: 'Try again'},
   full: {title: 'XY Forever’s library is full.', detail: 'Delete a firmware there.', link: ['Open XY Forever', () => XY_FOREVER + '/manage/firmware'], action: 'Try again'},
   space: {title: 'Not enough space.', action: 'Try again'},
   notInstalled: {title: 'Open-XY couldn’t be installed.', action: 'Try again', art: {cable: true}},
@@ -68,7 +73,7 @@ const STATES = {
 const WORKING = new Set(['reading', 'adding', 'installing', 'starting']);
 const WAITING = new Set(['choosing', 'connecting', 'asking', ...WORKING]);
 // Step 4's own states: left with it, and shown again only by what leads to them.
-const INSTALL = new Set(['ready', 'installed', 'started', 'newer', 'replace', 'full', 'space', 'notInstalled', 'notStarted']);
+const INSTALL = new Set(['ready', 'installed', 'started', 'newer', 'replace', 'repair', 'official', 'full', 'space', 'notInstalled', 'notStarted']);
 
 const sentence = text => text[0].toUpperCase() + text.slice(1);
 
@@ -138,7 +143,7 @@ export function deviceChoices(kit, {openXy, mods, problems, numbers}) {
 }
 
 // What Install will do, in names: `chosen` are the loadable IDs selected on the page.
-export function installPlan(kit, {library, openXy, others, mods}, chosen) {
+export function installPlan(kit, {library, openXy, others, mods, known = []}, chosen) {
   const packages = new Map((kit.packages?.packages ?? []).map(pkg => [pkg.id, pkg]));
   const {on} = mods.settings, nameOf = id => machineTitle(packageMachine(packages.get(id)));
   const names = ids => ids.length > 6 ? ids.slice(0, 5).map(nameOf).join(', ') + ` and ${ids.length - 5} more` : ids.map(nameOf).join(', ');
@@ -146,9 +151,10 @@ export function installPlan(kit, {library, openXy, others, mods}, chosen) {
   const age = others.every(entry => entry.loader === 'no') ? 'older' : 'other';
   const named = others.map(entry => entry.name).join(', '), called = named === 'Open-XY' ? '' : ` (${named})`;
   const stays = others.length ? [`Your ${age} Open-XY${called} stays in the menu.`] : [];
-  // A file of the same ID that isn't this site's is written over: it may be someone's own build.
+  // A file of the same ID that is neither this site's nor one this browser sent (`known`: their CRC-32s) is written over: it
+  // may be someone's own build. The site's earlier releases aren't listed anywhere the page can read.
   const held = new Map((mods.files ?? []).map(file => [file.id, file.crc32]));
-  const over = chosen.filter(id => held.get(id) && packages.get(id)?.crc32 && held.get(id) !== packages.get(id).crc32);
+  const over = chosen.filter(id => held.get(id) && packages.get(id)?.crc32 && held.get(id) !== packages.get(id).crc32 && !known.includes(held.get(id)));
   return {
     detail: openXy ? 'This updates the Open-XY on your OP–XY. Your projects and settings stay.'
       : `${others.length ? 'The new ' : ''}${entryName({library, openXy})} starts when you switch your OP–XY on. Hold ▶ to open the XY Forever menu instead.`,
@@ -217,7 +223,7 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
   const contents = ({version, machines, extensions}) => [`Open-XY ${version}`,
     [...counted(machines, 'machine', 'machines'), ...counted(extensions, 'extension', 'extensions')].join(', ')].filter(Boolean);
   function showReady() {
-    show('ready', {...installPlan(builder.kit(), device, builder.loadable()), found: [contents(builder.summary()).join(' · ')],
+    show('ready', {...installPlan(builder.kit(), {...device, known: installedFiles(storage)}, builder.loadable()), found: [contents(builder.summary()).join(' · ')],
       buttons: [['Install', () => { wanted = true; return connect(true); }], ['← Extensions', builder.extensions]]});
   }
   function showInstalled() {
@@ -345,6 +351,7 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     busy = true;
     const mine = ++ticket;
     show('adding'); progress('Reading the file');
+    builder.installing(true);  // the address stays while it is sent
     try {
       const data = new Uint8Array(await file.arrayBuffer());
       const added = await addOs(client, connection, data, share => mine === ticket &&
@@ -355,7 +362,7 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
       if (mine !== ticket) return;
       if (errorState(client, error, true) === 'lost') { drop(); return show('lost'); }
       show('noOs', {detail: words(error)});
-    } finally { if (mine === ticket) busy = false; }
+    } finally { builder.installing(false); if (mine === ticket) busy = false; }
   }
 
   const words = error => sentence(client.isXyfError(error) ? client.fileReason(error) : error.message || String(error));
