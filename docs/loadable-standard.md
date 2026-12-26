@@ -15,6 +15,7 @@ before activating it, and a machine that the open project no longer uses [leaves
 | `next-start.json` | A manager or the user requests one start with modules off. The loader consumes it once the processors have compared their results. |
 | `state.json` | The audio processor holds each mod's number and page and crash skips. A manager can seed numbers while the OS is stopped. |
 | `state.previous.json`, `settings.previous.json` | A manager that can't replace a file in one step keeps the old one here until the new one is verified, then deletes it. |
+| `settings.newer.json` | A manager that installs an older Open-XY keeps the newer settings here. |
 | `state.damaged.json` | The loader keeps a damaged state file here when it can move it aside. |
 | `crash.json` | The loader records a retained crash on its next start. |
 | `logs/status-audio.json`, `logs/status-gui.json` | Each processor reports its result. The audio processor also lists installed packages. |
@@ -26,7 +27,12 @@ letters, digits or underscores. The package's ID and file stem must agree.
 All JSON records have a `schema` and a `schema_version` of `1`. The loader
 reads settings, one-shot requests and state up to 32 KiB, 2,048 JSON values
 including keys, and 16 levels deep. Objects must have unique keys. Readers ignore
-unknown fields. Managers preserve a newer version of an existing record.
+unknown fields. Managers preserve a newer version of an existing record, except
+settings: a manager that installs an older Open-XY over newer settings copies them
+whole to `settings.newer.json`, then writes version 1 settings in which each module
+keeps its plain on or off and what it installs is on; the options start empty.
+Installing a newer Open-XY again doesn't read `settings.newer.json` back, so those
+options aren't restored.
 
 **`settings.json`**
 
