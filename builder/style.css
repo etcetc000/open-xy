@@ -669,6 +669,7 @@ main:has([data-page="2"]:not([hidden])) .main-stage { min-height:calc(100dvh - 3
 .section-count { font-size:12px; color:var(--muted); margin-right:auto; }
 .section-head button { min-height:32px; padding:4px 12px; font-size:12px; }
 .section-head .section-select { color:var(--ink); border-color:var(--line); }
+.section-head .section-select[aria-disabled=true] { opacity:.4; cursor:default; }
 /* A section's heading folds it. */
 .section-heading { margin:0; }
 .section-head .section-fold { display:inline-flex; align-items:center; gap:8px; min-height:32px; padding:2px 4px 2px 0; font:inherit; font-size:17px; color:var(--ink); background:none; border:0; }

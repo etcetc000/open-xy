@@ -215,6 +215,7 @@ test('locked cards show in the side panel but cannot be selected; Select all tak
   await page.tick(() => page.locked().length);
   const wisp = () => page.card('wisp');
   assert.deepEqual(page.ofClass(wisp(), 'card-check'), []);
+  assert.deepEqual(page.ofClass(page.section('Bundle A'), 'section-select'), []);   // nothing to select while locked
   page.ofClass(wisp(), 'card-open')[0].onclick();
   assert.equal(page.$('inspect-select').hidden, true);
   assert.equal(page.$('detail-name').textContent, 'WISP');
@@ -227,7 +228,9 @@ test('locked cards show in the side panel but cannot be selected; Select all tak
   assert.deepEqual(page.locked(), []);
   assert.deepEqual(page.ofClass(page.section('Bundle A'), 'unlock-banner'), []);
   const choose = () => page.ofClass(page.section('Bundle A'), 'section-select')[0];
-  assert.equal(choose().textContent, 'Select all 2');
+  const drop = () => page.ofClass(page.section('Bundle A'), 'section-select')[1];
+  const usable = button => button['aria-disabled'] !== 'true';
+  assert.deepEqual([choose(), drop()].map(b => [b.textContent, usable(b)]), [['Select all 2', true], ['Deselect all', false]]);
   // On the machines page; a search that shows one of the bundle's machines, then none: Select all still takes the
   // whole bundle, and the section, with Forget unlock, stays.
   page.steps[1].onclick();
@@ -255,8 +258,15 @@ test('locked cards show in the side panel but cannot be selected; Select all tak
   assert.equal(page.$('selection-announcement').textContent, 'heard');
   page.ofClass(page.card('probe'), 'card-check')[0].checked = false;
   page.ofClass(page.card('probe'), 'card-check')[0].onchange();
-  assert.equal(choose().textContent, 'Deselect all');
-  choose().onclick();
+  assert.deepEqual([usable(choose()), usable(drop())], [false, true]);
+  // The other sections have them too, each for its own machines.
+  assert.deepEqual(page.ofClass(page.section('Yours'), 'section-select').map(b => [b.textContent, usable(b)]),
+    [['Select all 1', true], ['Deselect all', false]]);
+  // With some of them selected, both are offered.
+  page.ofClass(page.card('wisp'), 'card-check')[0].checked = false;
+  page.ofClass(page.card('wisp'), 'card-check')[0].onchange();
+  assert.deepEqual([usable(choose()), usable(drop())], [true, true]);
+  drop().onclick();
   assert.equal(page.$('selection-count').textContent, '0 selected');
   assert.equal(page.$('selection-warning').textContent, '');
   assert.equal(page.$('selection-announcement').textContent, '');
