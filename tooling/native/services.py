@@ -15,23 +15,28 @@ from ..machines import site_features
 from ..startup import LOCK_CALLS, PLAYER_CALLS
 from .settings import collection_inputs, extensions_of, linked_extensions
 from .units import (
-    LATE_BLOCKS, LATE_BLOCKS_USER, LOADER_BASE_USERS, PROJECT_EXTRAS_DEFINE, PROJECT_SIZES_DEFINE, SDK_UNITS,
-    UNIT_SERVICES, has_loader, includes_header, is_loader_base, plan
+    LATE_BLOCKS, LATE_BLOCKS_USER, LOADER_BASE_USERS, PROJECT_EXTRAS_DEFINE, PROJECT_LOADED_DEFINE, PROJECT_SIZES_DEFINE,
+    SDK_UNITS, UNIT_SERVICES, built_in, has_loader, includes_header, is_loader_base, plan
 )
 
 
 def project_state_sizes(machines):
     """The player_project unit's extra defines for `machines`: () when no player declares a room other
-    than the default or extra state, so the unit is the one a build without the options makes."""
+    than the default or extra state and the build has no machine loader, so the unit is the one a build without
+    the options makes. A build with the loader lists only the players linked in and asks the loader of the rest
+    (PROJECT_LOADED_DEFINE)."""
     from ..definitions import PROJECT_STATE_DEFAULT
-    sized = sorted((m.id, player_project_bytes(m)) for m in machines
+    linked = built_in(machines) if has_loader(machines) else machines
+    sized = sorted((m.id, player_project_bytes(m)) for m in linked
                    if player_project_bytes(m) and player_project_bytes(m) != PROJECT_STATE_DEFAULT)
-    extras = sorted((m.id, player_state_extra(m)) for m in machines if player_project_bytes(m) and player_state_extra(m))
+    extras = sorted((m.id, player_state_extra(m)) for m in linked if player_project_bytes(m) and player_state_extra(m))
+    loaded = (PROJECT_LOADED_DEFINE,) if has_loader(machines) else ()
     if not sized and not extras:
-        return ()
+        return loaded
     return (PROJECT_SIZES_DEFINE + ''.join(('OPXY_PROJECT_BIG(%s,%d)' if bytes > PROJECT_STATE_DEFAULT else 'OPXY_PROJECT_SIZE(%s,%d)')
                                            % (name, bytes) for name, bytes in sized),
-            *((PROJECT_EXTRAS_DEFINE + ''.join('OPXY_PROJECT_EXTRA(%s,%d)' % entry for entry in extras),) if extras else ()))
+            *((PROJECT_EXTRAS_DEFINE + ''.join('OPXY_PROJECT_EXTRA(%s,%d)' % entry for entry in extras),) if extras else ()),
+            *loaded)
 
 
 def service_users(machines):
@@ -188,6 +193,10 @@ PLAYER_PROJECT_FALLBACKS = dict.fromkeys(('sdk_player_project_' + call[1] for ca
 # The machine loader's entry points the preset scan and the aux track browser call in every build.
 LOADER_CONTENT_CALLS = ('sdk_loader_preset_type', 'sdk_loader_dir_open', 'sdk_loader_dir_next', 'sdk_loader_dir_close',
                         'sdk_loader_content_read')
+# And what the players' machine IDs ask it in every build with players (PlayerMachines.cpp): a loaded player's ID.
+LOADER_PLAYER_ID = 'sdk_loader_player_id'
+# What the project companion asks the players service in every build (ProjectCompanion.cpp): each player's ID and type.
+PLAYER_MACHINE = 'sdk_player_machine'
 
 # What the machine loader calls for a player's slot (Players.cpp register_player_page, sdk_player_become).
 LOADER_PLAYER_CALLS = ('__ZN4opxy8platform20register_player_pageEPKNS0_6RecordEPKNS0_6ScreenE', 'sdk_player_become',
@@ -216,7 +225,9 @@ def service_fallbacks(services, shared=False):
     Sample Studio and a master processor (`shared`, master_shared), the master bus's shared
     handler's calls into each (MasterBus.cpp), which then runs stock's own code in its place.
     In every collection, players' project state's entry points (PLAYER_PROJECT_FALLBACKS), which
-    startup.cpp calls whether or not a machine declares projectState, so it is one object."""
+    startup.cpp calls whether or not a machine declares projectState, so it is one object, and
+    the players' IDs and types the companion lists (PLAYER_MACHINE, ProjectCompanion.cpp): none
+    without the players service. Without the loader, its players' IDs (LOADER_PLAYER_ID)."""
     fallbacks = {}
     if 'control' in services:
         fallbacks['control'] = dict.fromkeys(('sdk_control_kept_write', 'sdk_control_kept_load'), 'kit_absent')
@@ -250,7 +261,9 @@ def service_fallbacks(services, shared=False):
     fallbacks['player_project'] = dict(PLAYER_PROJECT_FALLBACKS)
     # Every build: the preset scan (Presets.cpp) and the aux track browser (AuxTracks.cpp) ask the machine loader for
     # the content a loaded synth's .xymod carries; a build without it answers 0 (AuxTracks.cpp checks which).
-    fallbacks['loadable'] = dict.fromkeys(LOADER_CONTENT_CALLS, 'kit_absent')
+    fallbacks['loadable'] = dict.fromkeys((*LOADER_CONTENT_CALLS, LOADER_PLAYER_ID), 'kit_absent')
+    # Every build: the project companion lists the players' types by ID (open-xy.player-types); none without players.
+    fallbacks['players'] = {PLAYER_MACHINE: 'kit_absent'}
     if 'checkpoint' in services:
         fallbacks['checkpoint'] = dict.fromkeys(('sdk_checkpoint_backend', 'sdk_checkpoint_discard'), 'kit_absent')
     if 'checkpoint_control' in services:
@@ -286,8 +299,13 @@ def service_fallbacks(services, shared=False):
         # The loader dispatches telemetry and L2 in one saved register frame after stock's tick, and asks L2 whose
         # code crashed there. With full memory it counts its blocks in the shared pool (SharedPool.hpp).
         # A build without the players' service has no player to register a page for or to activate.
-        fallbacks['players'] = dict.fromkeys(LOADER_PLAYER_CALLS, 'kit_absent')
+        fallbacks['players'].update(dict.fromkeys(LOADER_PLAYER_CALLS, 'kit_absent'))
         fallbacks['player_lifecycle'] = dict.fromkeys(LOADER_LIFECYCLE_CALLS, 'kit_absent')
+        # A player's room going back to the heap, and whose State a waiting player's saved bytes go with (LoadRooms.hpp,
+        # LoadStandIns.hpp): a build without the project service takes no room (only that service asks for one), so no
+        # waiting player has banks and kit_absent, which answers 0, is never asked.
+        fallbacks['player_project'].update(dict.fromkeys(('sdk_player_project_forget', 'sdk_player_state_track',
+                                                          'sdk_player_project_spilled'), 'kit_absent'))
         fallbacks['track_stage'] = {'sdk_track_stages_changed': 'kit_absent'}
         fallbacks['extensions'].update(dict.fromkeys(LOADER_EXTENSION_CALLS, 'kit_absent'))
         # What the first answer starts for an extension that monitors the input or processes the master bus.

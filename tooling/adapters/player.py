@@ -310,8 +310,10 @@ def player_saved_values(m, values):
         # (Players.hpp PlayerSavedMore), from the adapter's own (player_object.cpp.in).
         table = table.replace('static const opxy::platform::PlayerSaved player_saved = {',
                               'static const opxy::platform::PlayerSavedMore player_saved = {{', 1)
+        # A player loaded from its file has no buffers of its own: its slot's are the loader's (LoadRooms.hpp).
+        own = big and not getattr(m, 'loadable', False)
         table = table.replace('&saved_load};\n', '&saved_load}, %s, %s};\n' % (
-            'project_room' if big else 'nullptr', '&state_extra_bank' if extra else 'nullptr'), 1)
+            'project_room' if own else 'nullptr', '&state_extra_bank' if extra else 'nullptr'), 1)
         return dict(SAVED_TABLE=table, SAVED=', &player_saved.saved', BUTTONS=values['BUTTONS'] or ', 0',
                     SHIFT=values['SHIFT'] or ', nullptr')
     return dict(SAVED_TABLE=table, SAVED=', &player_saved', BUTTONS=values['BUTTONS'] or ', 0',

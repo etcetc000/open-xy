@@ -298,7 +298,8 @@ def package_record(m, data, verified, entry):
                   imports=head['imports'], version=head['version'], sdk=head['sdk'], own_page=head['own_page'],
                   has_gui_part=verified['has_gui_part'], has_l2=verified['has_l2'],
                   **{key: head[key] for key in ('needs', 'memory', 'content', 'licence', 'description')},
-                  **({'title': head['title']} if 'title' in head else {}))
+                  **({'title': head['title']} if 'title' in head else {}),
+                  **({'player': head['player']} if 'player' in head else {}))
     source = ('repository', 'tag', 'commit', 'path', 'maintainer')
     if entry and all(key in entry for key in source):
         record['source'] = {key: entry[key] for key in source}
