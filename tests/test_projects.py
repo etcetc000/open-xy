@@ -1816,25 +1816,47 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
                            'song.xy')
             self.assertEqual(self.reopened(), before)
 
-    def test_a_build_during_the_save_writes_what_it_measured_or_nothing(self):
+    def test_a_build_during_the_save_writes_what_it_measured(self):
         for reason in ('running', 'nomodules'):
             with self.subTest(reason=reason, between='update'):
                 before = self.edited()
                 self.run_build(self.loader, self.LOADER, f'loader:{reason}:0', 'open-lazy', 'song.xy', 'save',
                                'song.xy', between='update')
                 self.assertEqual(self.reopened(), before)
-            # Another player picked on track 5 (its big entry, spilled without modules, given back) between the
-            # save's measure and its write: the track leaves the section, the rest are unchanged. (The song file,
-            # written before, still names the old player, which reopens at its defaults: the companion is written
-            # on the saving thread straight after, so a build in between needs another thread building players.)
-            with self.subTest(reason=reason, between='pick'):
-                before = self.edited()
-                self.run_build(self.loader, self.LOADER, f'loader:{reason}:0', 'open-lazy', 'song.xy', 'save',
-                               'song.xy', between='pick:5:0')
-                tracks = parse((Path(self.work) / 'song.oxy').read_bytes())['sections'][projects.PLAYERS]['tracks']
-                self.assertEqual(sorted(tracks), ['3', '4', '6', '7'])
-                self.assertEqual([line for line in self.reopened() if not line.startswith('5:')],
-                                 [line for line in before if not line.startswith('5:')])
+            # Another player picked on track 5 (its big entry, spilled without modules) between the save's measure and
+            # its write, in the menu or by the sequencer's pattern change: the song file, written before, names the old
+            # player, and the companion its bytes as measured. The block a spilled entry leaves is given back later on
+            # the worker, never on the sequencer (the fixture's heap ends the run there).
+            for between in ('pick:5:0', 'seqpick:5:0'):
+                with self.subTest(reason=reason, between=between):
+                    before = self.edited()
+                    self.run_build(self.loader, self.LOADER, f'loader:{reason}:0', 'open-lazy', 'song.xy', 'save',
+                                   'song.xy', between=between)
+                    self.assertEqual(self.reopened(), before)
+
+    # A track's entry its player has taken (a spilled one: kept as the entry's, the stand-in having no room), and the
+    # sequencer's pattern change to another player: between the save's measure and write, or before the save.
+    def test_the_sequencer_s_player_change_takes_and_gives_no_memory(self):
+        before = self.edited()
+        self.run_build(self.loader, self.LOADER, 'loader:nomodules:0', 'open', 'song.xy', 'save', 'song.xy',
+                       between='seqpick:5:0')
+        self.assertEqual(self.reopened(), before)
+        before = self.edited()
+        self.run_build(self.loader, self.LOADER, 'loader:nomodules:0', 'open', 'song.xy', 'seqpick', '5', '0', 'save',
+                       'song.xy')
+        self.assertEqual(self.reopened(), [line.replace('5:probeheld:3728:3003069944', '5:probeplayer:0:0')
+                                           for line in before])
+
+    # A big room's entry waiting for its track's build when the player's file leaves (its room given back, no copy
+    # of it kept anywhere): its bytes go to a spilled block, which the next save writes.
+    def test_a_room_given_back_keeps_the_entries_waiting_in_it(self):
+        self.work = tempfile.mkdtemp(prefix='player-bytes-song-')
+        self.addCleanup(shutil.rmtree, self.work, True)
+        before = self.run_build(self.built, self.BUILT, 'builtin', 'edit-tracks', 'save', 'song.xy', 'print')
+        self.assertIn('5:probeheld:3728:3003069944', before)
+        self.run_build(self.loader, self.LOADER, 'loader:running:0', 'open-lazy', 'song.xy', 'leave', '2', 'save',
+                       'song.xy')
+        self.assertEqual(self.reopened(), before)
 
     def test_what_the_user_does_while_an_entry_waits_wins(self):
         with self.subTest('another player picked'):
