@@ -570,7 +570,8 @@ class StockAddresses(unittest.TestCase):
             after = int(address, 16) + hooks[address]['length']
             with self.subTest(resume=address):
                 self.assertIn(self.text(form, after), source)
-        # The others: the two jump hooks of the track mixes (tests/test_track_hooks.py: back to 8d511182) and the
+        # The others: the two jump hooks of the track mixes (tests/test_track_hooks.py: back to 8d511182, or to
+        # 8d511088 for a track whose key sends its own amount) and the
         # LFO pass check, which replaces its helper call with the helper's own work (tests/test_floor_hooks.py).
         self.assertEqual(set(hooks) - checked, {'0x8d511014', '0x8d510f04', '0x11a044e6'})
 

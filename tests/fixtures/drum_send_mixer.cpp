@@ -196,6 +196,9 @@ void mix(Buses& buses, u32 track, StockVoice* voices, u32 count, const i32* star
         put(fp - 0x8, gain);
         put(fp - 0x34, &smoother);
         put(fp - 0xe4 + 0x58, static_cast<i32*>(buses.dry));
+        // The trimmed mixes ask first (track_hooks.s): stock's loops run exactly when a voice kept its own amount.
+        const DrumSendState& state = sdk_drum_send_state;
+        CHECK((sdk_drum_send_kept(track) != 0) == (state.own[0] == track + 1 || state.own[1] == track + 1));
         sdk_drum_send_own_mix(track, g.level, fp);              // 8d511116
     }
     std::memcpy(buses.fx1, host_fx1, sizeof host_fx1);
