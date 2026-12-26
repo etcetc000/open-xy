@@ -687,14 +687,16 @@ number opens with it.
   takes the project service's buffers from the loader's heap for the slot (`LoadRooms.hpp`), which the manifest counts
   in its GUI memory: when the file is placed (refused, 17, without the room), or when a project gives the slot more
   bytes than 1,024 before then. The waiting player keeps what its `State` cannot hold in those buffers, a bank for
-  each track. They go back with the part, once no track holds the waiting player or a copy of a `State`; a slot whose
-  part was never placed keeps them until the restart.
+  each track. They go back with the part, once no track holds the waiting player or a copy of a `State`; an entry
+  still waiting there for its track's build moves to a spilled block first (below). A slot whose part was never placed
+  keeps them until the restart.
 - **Saved bytes without a room.** A slot whose file stated nothing (missing, off, or refused before its manifest was
   read) takes no room: its player cannot run. Nor does one whose room the heap or the GUI budget refuses. A track's
   entry for such a player is spilled instead, a heap block of the entry's own size in steps of 1,024 bytes, and so is
   each kept copy of it (a track's copy of a player it switched away from), which installs with its words. The next
   save writes them again as they came, and the player's own load gets them when its slot is activated. A project
-  change gives them back, and so does a save once the player has its room. Rooms held apart from a placed slot and
+  change gives them back, and so does a save once the player has its room. A block a player's build lets go (another
+  player on the track) goes back at the next save or load, on the worker, never on the sequencer's task. Rooms held apart from a placed slot and
   spilled blocks count against the GUI budget. Only when there is no memory for a block are its bytes lost at the
   next save, and stock's popup says `players not kept`.
 - **Options.** A player that declares an option whose service no loader base links is refused when it is packaged

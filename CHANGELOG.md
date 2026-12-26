@@ -13,6 +13,11 @@
   the save wrote that track's player empty, or left it out, and the project reopened with the player at its
   defaults (its type and eight words kept).
 
+- Loaded note players' saved state: a pattern change to another player no longer gives memory back on the
+  sequencer's task, nor lets a save in progress read past a dropped entry; the last project's spilled kept copies go
+  at every project change instead of staying held, and can no longer be saved into the next project; and state
+  waiting for its track's build survives the player's file leaving memory.
+
 - Load note players that read [where a note came from](docs/machines/player.md#a-players-note-source) (`noteSource`)
   or are told of each [pass through their pattern](docs/machines/player.md#a-players-pattern-loop) (`patternLoop`),
   and players that take [buttons pressed with Shift](docs/machines/player.md#a-players-shift-buttons) (`shiftButtons`)
