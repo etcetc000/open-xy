@@ -3441,12 +3441,13 @@ export function zipFiles(files) {
 }
 
 // Strict UTF-8 JSON parser enforcing distinct object keys, finite numbers, and optional depth/token
-// bounds matching tooling/contract.py and LoadJson.hpp.
+// bounds matching tooling/contract.py and LoadJson.hpp. `fields`, a Map, receives each object's fields as they stand:
+// [name, text, the value's text].
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function parseStrictJson(bytes, {maxDepth = Infinity, maxTokens = Infinity} = {}) {
+function parseStrictJson(bytes, {maxDepth = Infinity, maxTokens = Infinity, fields = null} = {}) {
   const text = decoder.decode(bytes);
   let pos = 0, tokens = 0;
   const ws = () => { while (pos < text.length && (text[pos] === ' ' || text[pos] === '\t' || text[pos] === '\n' || text[pos] === '\r')) pos++; };
@@ -3478,18 +3479,20 @@ function parseStrictJson(bytes, {maxDepth = Infinity, maxTokens = Infinity} = {}
     const ch = text[pos];
     if (ch === '{') {
       bump(); pos++; ws();
-      const obj = {}, seen = new Set();
+      const obj = {}, seen = new Set(), own = [];
+      fields?.set(obj, own);
       if (text[pos] === '}') { pos++; return obj; }
       while (true) {
         ws();
-        const key = readString();
+        const start = pos, key = readString();
         bump();
         if (seen.has(key)) throw new Error('Duplicate JSON key: ' + key);
         seen.add(key);
         ws();
         if (text[pos] !== ':') throw new Error('Expected : in JSON object');
-        pos++;
-        const val = readValue(depth + 1);
+        pos++; ws();
+        const from = pos, val = readValue(depth + 1);
+        own.push([key, text.slice(start, pos), text.slice(from, pos)]);
         Object.defineProperty(obj, key, {value: val, enumerable: true, configurable: true, writable: true});
         ws();
         if (text[pos] === '}') { pos++; return obj; }
@@ -3567,50 +3570,86 @@ const heldPool = n => ['engine', 'effect', 'player'].filter(p => Object.hasOwn(n
 const heldNumbers = n => isPlainObject(n) && [n[heldPool(n)], n.page].every(k => Number.isInteger(k) && k >= 1 && k <= 255);
 const heldSlots = n => [`${heldPool(n) === 'player' ? 'player' : 'engine'} ${n[heldPool(n)]}`, `page ${n.page}`];
 
-// open-xy/state.json bytes: the numbers held and packages skipped, as tooling/contract.py state reads them.
+// Of each part of state.json: its fields' values as they stand in the file, whether an entry with these is whole, and
+// the most entries.
+const wholeNumber = text => /^\d{1,3}$/.test(text) && text >= 1 && text <= 255;
+const STATE_PARTS = {
+  numbers: {values: {engine: wholeNumber, effect: wholeNumber, player: wholeNumber, page: wholeNumber}, whole: heldNumbers, most: CONTRACT_MAX_HELD},
+  skipped: {values: {crc32: (_t, v) => typeof v === 'string' && /^[0-9a-f]{8}$/.test(v), reason: (_t, v) => typeof v === 'string' && /^[a-z0-9-]{1,23}$/.test(v)},
+    whole: s => Object.keys(s).length === 2, most: CONTRACT_MAX_SKIPPED}};
+const numbersIn = text => (text.replace(/"(?:[^"\\]|\\.)*"/g, '""').match(/-?\d[\d.eE+-]*/g) ?? []).filter(wholeNumber).map(Number);
+
+// open-xy/state.json bytes, as tooling/contract.py read_state reads them: the numbers held and packages skipped, and
+// what this version doesn't know (`kept`), for seedState to write back as it stands: whole entries by part, fields by
+// part and ID, and the file's own. `ids` and `taken` are the mods those entries are of and every number from 1 to 255 in them.
 export function parseState(bytes) {
-  const no = how => ({numbers: {}, skipped: {}, how});
+  const no = how => ({numbers: {}, skipped: {}, how, kept: {ids: new Set(), taken: new Set(), entries: {numbers: [], skipped: []}, fields: {numbers: {}, skipped: {}}, top: []}});
   if (bytes === null || bytes === undefined) return no('missing');
   if (!(bytes instanceof Uint8Array) || bytes.length > CONTRACT_JSON_BYTES) return no('invalid');
   let value;
-  try { value = parseStrictJson(bytes, {maxDepth: CONTRACT_DEPTH, maxTokens: CONTRACT_TOKENS}); }
+  const fields = new Map();
+  try { value = parseStrictJson(bytes, {maxDepth: CONTRACT_DEPTH, maxTokens: CONTRACT_TOKENS, fields}); }
   catch { return no('invalid'); }
   if (!isPlainObject(value) || value.schema !== CONTRACT_STATE_SCHEMA || !Number.isInteger(value.schema_version) ||
     value.schema_version < CONTRACT_VERSION) return no('invalid');
-  const numbers = value.numbers === undefined ? {} : value.numbers, skipped = value.skipped === undefined ? {} : value.skipped;
-  if (!isPlainObject(numbers) || !isPlainObject(skipped)) return no('invalid');
-  const held = Object.entries(numbers), skips = Object.entries(skipped);
-  const valid = held.length <= CONTRACT_MAX_HELD && skips.length <= CONTRACT_MAX_SKIPPED &&
-    held.every(([id, n]) => CONTRACT_ID.test(id) && heldNumbers(n)) &&
-    new Set(held.flatMap(([, n]) => heldSlots(n))).size === 2 * held.length &&
-    skips.every(([id, s]) => CONTRACT_ID.test(id) && isPlainObject(s) && typeof s.crc32 === 'string' &&
-      /^[0-9a-f]{8}$/.test(s.crc32) && typeof s.reason === 'string' && /^[a-z0-9-]{1,23}$/.test(s.reason));
-  if (!valid) return no('invalid');
-  return {numbers, skipped, how: value.schema_version > CONTRACT_VERSION ? 'too-new' : 'ok'};
+  const newer = value.schema_version > CONTRACT_VERSION, result = no(newer ? 'too-new' : 'ok'), {kept} = result, slots = new Set();
+  for (const [name, text] of fields.get(value))
+    if (!['schema', 'schema_version', 'numbers', 'skipped'].includes(name)) kept.top.push(text);
+  for (const [part, {values, whole, most}] of Object.entries(STATE_PARTS)) {
+    const entries = value[part] === undefined ? [] : fields.get(value[part]);
+    let good = entries !== undefined, count = 0;
+    for (const [id, text, own] of entries ?? []) {
+      const known = {}, more = [];
+      let allowed = true;
+      for (const [name, field, raw] of fields.get(value[part][id]) ?? []) {
+        if (!Object.hasOwn(values, name)) { more.push(field); continue; }
+        known[name] = value[part][id][name];
+        allowed &&= values[name](raw, known[name]);
+      }
+      const reads = allowed && CONTRACT_ID.test(id) && whole(known);
+      const fits = reads && count < most && !(part === 'numbers' && heldSlots(known).some(s => slots.has(s)));
+      good &&= allowed && reads === fits;
+      if (fits) {
+        result[part][id] = known; kept.fields[part][id] = more; count++;
+        if (part === 'numbers') heldSlots(known).forEach(s => slots.add(s));
+      } else {
+        kept.entries[part].push(text);
+        if (part === 'numbers' && CONTRACT_ID.test(id)) kept.ids.add(id);
+      }
+      if (part === 'numbers') for (const n of numbersIn(fits ? more.join() : own)) kept.taken.add(n);
+    }
+    if (!newer && (!good || kept.ids.size > CONTRACT_MAX_HELD)) return no('invalid');
+  }
+  return result;
 }
 
 // state.json bytes with `numbers` {id: {engine, page}} (or effect, or player) held as well (tooling/contract.py seed), or null when the
 // device's file stays as it is: unreadable, too new, or with nothing to add. An ID the device holds keeps its
-// numbers, and a number it holds for another ID isn't given. A page of null, or one it holds for another ID, becomes a
-// free one of `pages` (ownPages): projects find a machine by its number.
+// numbers, and a number it holds for another ID, or may hold in what this version doesn't know, isn't given. A page of
+// null, or one it doesn't give, becomes a free one of `pages` (ownPages): projects find a machine by its number.
 export function seedState(existingBytesOrNull, numbers, pages = []) {
-  const {numbers: held, skipped, how} = parseState(existingBytesOrNull);
+  const {numbers: held, skipped, how, kept} = parseState(existingBytesOrNull);
   if (how === 'invalid' || how === 'too-new') return null;
-  const taken = new Set(Object.values(held).flatMap(heldSlots)), all = {...held};
+  const taken = new Set([...Object.values(held).flatMap(heldSlots), ...[...kept.taken].flatMap(n => [`engine ${n}`, `player ${n}`, `page ${n}`])]);
+  const all = {...held};
   let added = 0;
   for (const [id, asked] of Object.entries(numbers).sort(([a, m], [b, n]) => (m.page === null) - (n.page === null) || byAscii(a, b))) {
     const page = asked.page !== null && !taken.has('page ' + asked.page) ? asked.page
       : pages.length ? preferred(pages, id).find(p => !taken.has('page ' + p)) : undefined;
     if (page === undefined) continue;
     const given = {...asked, page}, slots = heldSlots(given);
-    if (Object.hasOwn(held, id) || slots.some(s => taken.has(s)) || Object.keys(all).length >= CONTRACT_MAX_HELD) continue;
+    if (Object.hasOwn(held, id) || kept.ids.has(id) || slots.some(s => taken.has(s)) || Object.keys(all).length >= CONTRACT_MAX_HELD) continue;
     all[id] = given; slots.forEach(s => taken.add(s)); added++;
   }
   if (!added) return null;
-  const rows = items => items.sort(([a], [b]) => byAscii(a, b)).map(([, text]) => text).join(',\n') + (items.length ? '\n' : '');
-  const result = utf8.encode('{"schema": "open-xy.state", "schema_version": 1,\n"numbers": {\n' +
-    rows(Object.entries(all).map(([id, n]) => [id, `  "${id}": {"${heldPool(n)}": ${n[heldPool(n)]}, "page": ${n.page}}`])) + '},\n"skipped": {\n' +
-    rows(Object.entries(skipped).map(([id, x]) => [id, `  "${id}": {"crc32": "${x.crc32}", "reason": "${x.reason}"}`])) + '}}\n');
+  const section = (part, entries, text) => {
+    const rows = [...Object.entries(entries).sort(([a], [b]) => byAscii(a, b)).map(([id, x]) =>
+      `"${id}": {${[text(x), ...(kept.fields[part][id] ?? [])].join(', ')}}`), ...kept.entries[part]];
+    return `"${part}": {\n${rows.map(row => '  ' + row).join(',\n')}${rows.length ? '\n' : ''}}`;
+  };
+  const result = utf8.encode(['{"schema": "open-xy.state", "schema_version": 1',
+    section('numbers', all, n => `"${heldPool(n)}": ${n[heldPool(n)]}, "page": ${n.page}`),
+    section('skipped', skipped, x => `"crc32": "${x.crc32}", "reason": "${x.reason}"`), ...kept.top].join(',\n') + '}\n');
   check(parseState(result).how === 'ok', 'The seeded numbers exceed the contract limits');
   return result;
 }

@@ -41,6 +41,7 @@ MAX_SKIPPED = 32
 # An EXTENSION takes no number: its slot has its row in the device's extension table instead.
 ENGINE, EFFECT, PLAYER, PAGE, EXTENSION = 'engine', 'effect', 'player', 'page', 'extension'
 NUMBER_POOLS = (ENGINE, EFFECT, PLAYER)
+SKIP_FIELDS = {'crc32': r'[0-9a-f]{8}', 'reason': r'[a-z0-9-]{1,23}'}  # a skip's fields, and what each can be
 
 
 class Numbers(NamedTuple):
@@ -52,6 +53,17 @@ class Numbers(NamedTuple):
     def slots(self):
         """What no other mod may hold as well."""
         return {(PLAYER if self.pool == PLAYER else ENGINE, self.number), (PAGE, self.page)}
+
+
+class Kept(NamedTuple):
+    """What a state.json has that this version doesn't know, as a later one may write (docs/loadable-standard.md):
+    write_state keeps it as it stands."""
+    ids: frozenset = frozenset()  # the mods whose entry in "numbers" has a form it doesn't know: they get no number
+    numbers: frozenset = frozenset()  # every number from 1 to 255 there: a mod may hold it, so none is given it
+
+    def slots(self):
+        """Its numbers as Numbers.slots: which pool one is from isn't known."""
+        return {(space, n) for space in (ENGINE, PLAYER, PAGE) for n in self.numbers}
 
 # Why a file reads as it does (status: settings / next_start / state).
 OK, MISSING, INVALID, TOO_NEW = 'ok', 'missing', 'invalid', 'too-new'
@@ -140,42 +152,109 @@ def crc_text(crc):
     return f'{crc:08x}'
 
 
+def fields(text):
+    """[(name, the field as it stands)] of a JSON object's text."""
+    decode, space, out = json.JSONDecoder().raw_decode, re.compile(r'[ \t\n\r]*'), []
+    at = space.match(text, 1).end()
+    while text[at] != '}':
+        start = at if text[at] == '"' else space.match(text, at + 1).end()  # after a comma
+        name, at = decode(text, start)
+        _value, end = decode(text, space.match(text, space.match(text, at).end() + 1).end())
+        out.append((name, text[start:end]))
+        at = space.match(text, end).end()
+    return out
+
+
+def value_text(field):
+    """A field's value as it stands."""
+    _name, at = json.JSONDecoder().raw_decode(field)
+    return field[field.index(':', at) + 1:].strip(' \t\n\r')
+
+
 def numbers_of(n):
-    """An entry of state.json's "numbers" as Numbers, or None for one out of shape."""
-    pools = [p for p in NUMBER_POOLS if p in n] if isinstance(n, dict) else []
-    if len(pools) != 1 or not all(type(n.get(k)) is int and 1 <= n[k] <= 255 for k in (pools[0], PAGE)):
-        return None
-    return Numbers(n[pools[0]], n[PAGE], pools[0])
+    """An entry of state.json's "numbers" as Numbers, or None for one of a form this version doesn't know. A
+    ValueError when a field it knows has a value it can't have."""
+    known = {k: n[k] for k in (*NUMBER_POOLS, PAGE) if k in n} if isinstance(n, dict) else {}
+    if not all(type(v) is int and 1 <= v <= 255 for v in known.values()):
+        raise ValueError('a number out of range')
+    pools = [p for p in NUMBER_POOLS if p in known]
+    return Numbers(known[pools[0]], known[PAGE], pools[0]) if len(pools) == 1 and PAGE in known else None
+
+
+def skip_of(s):
+    """An entry of state.json's "skipped" as (crc32, reason), or None and a ValueError as numbers_of."""
+    known = {k: s[k] for k in SKIP_FIELDS if k in s} if isinstance(s, dict) else {}
+    for key, value in known.items():
+        if not isinstance(value, str) or not re.fullmatch(SKIP_FIELDS[key], value):
+            raise ValueError(f'not a {key}')
+    return (int(known['crc32'], 16), known['reason']) if len(known) == len(SKIP_FIELDS) else None
+
+
+def whole_numbers(value):
+    """Every number from 1 to 255 in a JSON value."""
+    if isinstance(value, (dict, list)):
+        return {n for v in (value.values() if isinstance(value, dict) else value) for n in whole_numbers(v)}
+    return {value} if type(value) is int and 1 <= value <= 255 else set()
 
 
 def state(data):
     """(numbers {id: Numbers}, skipped {id: (crc32, reason)}, how). MISSING starts with
     no holds and lets the loader assign fresh numbers and write state.json (unless an unrepaired
     state.damaged.json awaits repair); INVALID hands out no new numbers (the loader keeps it as
-    state.damaged.json, and what salvage reads of it); TOO_NEW is read but never assigned or written; an entry out of shape, a
-    number held twice or more than MAX_HELD numbers make it INVALID."""
+    state.damaged.json, and what salvage reads of it); TOO_NEW is read but never assigned or written. A value
+    that a field can't have, a number held twice or more than MAX_HELD numbers make it INVALID, unless a later version
+    wrote it: then what can be read counts. What this version doesn't know is left out here (kept, write_state)."""
+    held, skips, how, _kept = read_state(data)
+    return held, skips, how
+
+
+def kept(data):
+    """What a state.json has that this version doesn't know (Kept)."""
+    return read_state(data)[3]
+
+
+def read_state(data):
+    """state's result, and kept's."""
     value, how = parse(data, STATE)
     if how in (MISSING, INVALID):
-        return {}, {}, how
+        return {}, {}, how, Kept()
+    invalid, newer = ({}, {}, INVALID, Kept()), how == TOO_NEW
     numbers, skipped = value.get('numbers', {}), value.get('skipped', {})
-    if not isinstance(numbers, dict) or not isinstance(skipped, dict) or len(numbers) > MAX_HELD or \
-            len(skipped) > MAX_SKIPPED:
-        return {}, {}, INVALID
-    held, taken = {}, set()
-    for id, n in numbers.items():
-        entry = numbers_of(n)
-        if not ID.fullmatch(id) or entry is None or taken & entry.slots():
-            return {}, {}, INVALID
-        taken |= entry.slots()
-        held[id] = entry
+    if not newer and not (isinstance(numbers, dict) and isinstance(skipped, dict)):
+        return invalid
+    held, taken, ids, others = {}, set(), set(), set()
+    for id, n in numbers.items() if isinstance(numbers, dict) else ():
+        try:
+            entry = numbers_of(n)
+            if entry and ID.fullmatch(id) and (taken & entry.slots() or len(held) == MAX_HELD):
+                raise ValueError('a number held twice, or too many')
+        except ValueError:
+            if not newer:
+                return invalid
+            entry = None
+        if entry and ID.fullmatch(id):
+            held[id] = entry
+            taken |= entry.slots()
+            others |= whole_numbers({k: v for k, v in n.items() if k not in (*NUMBER_POOLS, PAGE)})
+            continue
+        others |= whole_numbers(n)
+        if ID.fullmatch(id):
+            ids.add(id)
+            if len(ids) > MAX_HELD and not newer:
+                return invalid
     skips = {}
-    for id, s in skipped.items():
-        if not ID.fullmatch(id) or not isinstance(s, dict) or not isinstance(s.get('crc32'), str) or \
-                not re.fullmatch(r'[0-9a-f]{8}', s['crc32']) or not isinstance(s.get('reason'), str) or \
-                not re.fullmatch(r'[a-z0-9-]{1,23}', s['reason']):
-            return {}, {}, INVALID
-        skips[id] = (int(s['crc32'], 16), s['reason'])
-    return held, skips, how
+    for id, s in skipped.items() if isinstance(skipped, dict) else ():
+        try:
+            skip = skip_of(s)
+            if skip and ID.fullmatch(id) and len(skips) == MAX_SKIPPED:
+                raise ValueError('too many')
+        except ValueError:
+            if not newer:
+                return invalid
+            continue
+        if skip and ID.fullmatch(id):
+            skips[id] = skip
+    return held, skips, how, Kept(frozenset(ids), frozenset(others))
 
 
 def salvage(data):
@@ -188,24 +267,41 @@ def salvage(data):
     while len(held) < MAX_HELD and (found := SALVAGED.search(data, at)):
         at = found.start() + 1
         try:
-            n = json.loads(found[2], object_pairs_hook=distinct)
+            entry = numbers_of(json.loads(found[2], object_pairs_hook=distinct))
         except ValueError:
             continue
-        id, entry = found[1].decode('ascii'), numbers_of(n)
+        id = found[1].decode('ascii')
         if entry and id not in held and not entry.slots() & set().union(*(h.slots() for h in held.values())):
             held[id] = entry
     return held
 
 
-def write_state(numbers, skipped):
-    """state.json as the loader writes it: ids in bytewise order, one line each."""
-    order = lambda d: sorted(d, key=lambda id: id.encode('ascii'))
-    entries = {id: Numbers(*n) for id, n in numbers.items()}
-    lines = [f'  "{id}": {{"{entries[id].pool}": {entries[id].number}, "page": {entries[id].page}}}' for id in order(entries)]
-    skips = [f'  "{id}": {{"crc32": "{crc_text(skipped[id][0])}", "reason": "{skipped[id][1]}"}}' for id in order(skipped)]
-    rows = lambda items: ''.join(x + (',\n' if k + 1 < len(items) else '\n') for k, x in enumerate(items))
-    return ('{"schema": "open-xy.state", "schema_version": 1,\n"numbers": {\n' + rows(lines) +
-            '},\n"skipped": {\n' + rows(skips) + '}}\n').encode('ascii')
+def write_state(numbers, skipped, before=None):
+    """state.json as the loader writes it: ids in bytewise order, one line each. What this version doesn't know of
+    `before`, the good state.json it replaces, follows what it does, as it stands."""
+    old = dict.fromkeys(('numbers', 'skipped', None), ())
+    if before is not None and parse(before, STATE)[1] == OK:
+        old[None] = top = fields(before.decode('utf-8'))
+        old.update((name, fields(value_text(field))) for name, field in top if name in old)
+
+    def entry(part, id, text, known):
+        more = next((fields(value) for name, field in old[part] if name == id and (value := value_text(field))[0] == '{'), ())
+        return f'  "{id}": {{' + ', '.join([text, *(field for name, field in more if name not in known)]) + '}'
+
+    def section(part, written, read):
+        order = sorted(written, key=lambda id: id.encode('ascii'))
+        rows = [written[id] for id in order] + ['  ' + field for id, field in old[part] if id not in written and
+                                                not (ID.fullmatch(id) and read(json.loads(value_text(field))))]
+        return f'"{part}": {{\n' + ',\n'.join(rows) + ('\n}' if rows else '}')
+
+    held = {id: Numbers(*n) for id, n in numbers.items()}
+    parts = ['{"schema": "open-xy.state", "schema_version": 1',
+             section('numbers', {id: entry('numbers', id, f'"{n.pool}": {n.number}, "page": {n.page}', (*NUMBER_POOLS, PAGE))
+                                 for id, n in held.items()}, numbers_of),
+             section('skipped', {id: entry('skipped', id, f'"crc32": "{crc_text(crc)}", "reason": "{reason}"', SKIP_FIELDS)
+                                 for id, (crc, reason) in skipped.items()}, skip_of),
+             *(field for name, field in old[None] if name not in ('schema', 'schema_version', 'numbers', 'skipped'))]
+    return (',\n'.join(parts) + '}\n').encode('utf-8')
 
 
 def fnv1a(text):
@@ -244,7 +340,7 @@ def fixed_numbers(rules):
     return {id: state_numbers(n, rules) for id, n in FIXED_NUMBERS.items()}
 
 
-def assign(ids, held, pools, taken, kinds=None, fixed=None, reserved=None):
+def assign(ids, held, pools, taken, kinds=None, fixed=None, reserved=None, kept=Kept()):
     """New or repaired numbers {id: Numbers} in bytewise id order: first any held entry whose
     number or page collides with taken (e.g. a built-in machine added to a new base) or with another
     machine's `fixed` numbers, or whose number is from another pool than its installed package's kind
@@ -255,7 +351,9 @@ def assign(ids, held, pools, taken, kinds=None, fixed=None, reserved=None):
     a pool has no free number keeps its old number (or gets none). `pools`, `taken`: as contract.pools gives
     them. `kinds`: {id: the pool its installed package's number is from}; an id not in it keeps its pool, and
     a new one takes an engine number. An extension takes none, and gives back what its id holds: None in the
-    result. `fixed`: {id: Numbers} (fixed_numbers); `reserved`: numbers by pool."""
+    result. `fixed`: {id: Numbers} (fixed_numbers); `reserved`: numbers by pool.
+    `kept`: what this version doesn't know of state.json (kept): its ids get no numbers, and nobody gets its numbers but
+    a fixed machine its own, which no other is ever given."""
     kinds, fixed, reserved = kinds or {}, fixed or {}, reserved or {}
     dropped = {id: None for id in held if kinds.get(id) == EXTENSION}
     now = {id: Numbers(*n) for id, n in held.items() if id not in dropped}
@@ -280,7 +378,8 @@ def assign(ids, held, pools, taken, kinds=None, fixed=None, reserved=None):
             used |= now[id].slots()
         start = fnv1a(id) % len(pools[pool])
         return next((n for n in pools[pool][start:] + pools[pool][:start]
-                     if n not in taken[pool] and n not in reserved.get(pool, ()) and (space(pool), n) not in owned | used), None)
+                     if n not in taken[pool] and n not in reserved.get(pool, ()) and n not in kept.numbers and
+                     (space(pool), n) not in owned | used), None)
 
     given = dict(dropped)
     pool_of = lambda id: kinds.get(id, now[id].pool if id in now else ENGINE)
@@ -295,7 +394,7 @@ def assign(ids, held, pools, taken, kinds=None, fixed=None, reserved=None):
             now[id] = now[id]._replace(page=page)
         if now[id] != old:
             given[id] = now[id]
-    for id in order(i for i in ids if i not in now and kinds.get(i) != EXTENSION):
+    for id in order(i for i in ids if i not in now and i not in kept.ids and kinds.get(i) != EXTENSION):
         if len(now) == MAX_HELD:
             break
         pool = pool_of(id)
@@ -322,18 +421,18 @@ def seed(state_data, numbers):
     such as sdk.py build's from its layout), or None when the device's state should not be
     touched: unreadable, too new, or already holding every given id. An id the device already
     holds keeps its numbers, and a given number the device holds for another id is not seeded
-    (the loader numbers that mod itself). A page of None (machines on a stock page have none of their
-    own in a layout), or one the device holds for another id, becomes a free one: projects find a
-    machine by its number."""
-    held, skipped, how = state(state_data)
+    (the loader numbers that mod itself), nor one that may be another's in what this version doesn't
+    know (kept). A page of None (machines on a stock page have none of their own in a layout), or one
+    not seeded, becomes a free one: projects find a machine by its number."""
+    held, skipped, how, other = read_state(state_data)
     if how in (INVALID, TOO_NEW):
         return None
     pages = own_pages()
-    used = set().union(*(n.slots() for n in held.values()))
+    used = other.slots().union(*(n.slots() for n in held.values()))
     added = dict(held)
     for id, given in sorted(numbers.items(), key=lambda item: (item[1][1] is None, item[0])):
         given = Numbers(*given)
-        if id in held or len(added) >= MAX_HELD:
+        if id in held or id in other.ids or len(added) >= MAX_HELD:
             continue
         if given.page is None or (PAGE, given.page) in used:
             start = fnv1a(id) % len(pages)
@@ -345,7 +444,9 @@ def seed(state_data, numbers):
         used |= given.slots()
     if how == OK and added == held:
         return None
-    return write_state(added, skipped)
+    result = write_state(added, skipped, state_data)
+    require(state(result)[2] == OK, 'The seeded numbers exceed the contract limits')
+    return result
 
 
 def merge_settings(settings_data, enable):

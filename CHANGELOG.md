@@ -37,6 +37,10 @@
   The loader's interface is now 1.2, which adds the call that says which track's slot a player's `State` is in and
   the layout of a player's larger saved record (`PlayerSavedMore`); files packed for 1.0 and 1.1 keep loading.
 
+- Keep what a later version adds to [`state.json`](docs/loadable-standard.md#device-files). An entry the loader didn't
+  know made it set the whole file aside as damaged, which silenced every loaded machine, and it dropped fields it didn't
+  know. It now works with the rest, gives no machine a number such an entry may hold, and writes it back unchanged.
+
 - Load machines that run their float maths in the chip's [boot ROM](docs/api.md#rom-float) (`romFloat`) from
   [`.xymod` files](docs/loadable.md). Synths whose screen reads the
   [last control touched](docs/display.md#the-last-control-touched) load too, as do machines of any kind that read the

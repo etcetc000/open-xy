@@ -234,6 +234,16 @@ struct Start {
     u32 given; // numbers given this start (state.json to write)
     /// How many of them changed a number that was held.
     u32 moved;
+    /// The IDs whose entry in state.json's "numbers" has a form this version doesn't know (Kept).
+    /// None of them is given a number: it has some already.
+    char kept[kMaxHeld][kIdBytes];
+    /// How many there are.
+    u32 keptCount;
+    /// Every number from 1 to 255 in what this version doesn't know of state.json's "numbers", a
+    /// bit each: a mod may hold it, so none is given it, whichever the pool.
+    u32 keptNumbers[8];
+    /// The size of the state.json that was read, for writeState.
+    u32 stateBytes;
     /// state.json is damaged, or a damaged one waits for repair: `held` is what could still be read
     /// of it. Those mods keep their numbers and stay silent, and none gets a new one.
     bool salvaged;
@@ -423,26 +433,73 @@ static bool reasonText(const Json& j, u32 t, char* reason)
     }
     return true;
 }
-/// Adds one entry of state.json's "numbers" to the held ones.
-/// @param o The start.
+/// How an entry of state.json's "numbers" or "skipped" reads.
+enum Entry : u32 {
+    /// This version knows its form. It may have more fields.
+    Known = 0,
+    /// It has a form this version doesn't know, as a later one may write. It is used for nothing,
+    /// and writeState keeps it as it stands.
+    Kept,
+    /// A field this version knows has a value it can't have.
+    Damaged,
+};
+/// @var kNumberFields
+/// How many of kPoolNames are fields of an entry of "numbers".
+/// @var kSkipFields
+/// The fields of an entry of "skipped".
+/// @var kStateFields
+/// The fields of state.json.
+inline constexpr u32 kNumberFields = Pages + 1;
+inline constexpr const char* kSkipFields[] = {"crc32", "reason"};
+inline constexpr const char* kStateFields[] = {"schema", "schema_version", "numbers", "skipped"};
+/// Reads an entry of "numbers".
 /// @param j The parsed file, or as much as holds the entry.
 /// @param key The entry's ID token.
-/// @param numbers Its value: a number from one pool, and a page.
-/// @return False, with nothing added, for one out of shape or that shares an ID or a number.
-static bool addHeld(Start& o, const Json& j, u32 key, u32 numbers)
+/// @param value Its value: a number from one pool, and a page.
+/// @param h All zeros; receives the numbers when the entry is Known.
+/// @return How it reads.
+static Entry readEntry(const Json& j, u32 key, u32 value, Held& h)
 {
-    Held h{};
-    u32 n = 0;
-    u32 named = 0;
-    for (u32 pool = Engines; pool < Pages; ++pool) {
-        if (const u32 at = member(j, numbers, kPoolNames[pool])) {
-            n = at, h.pool = pool, ++named;
+    u32 pools = 0;
+    for (u32 pool = Engines; pool <= Pages; ++pool) {
+        const u32 at = member(j, value, kPoolNames[pool]);
+        u32 n;
+        if (!at) {
+            continue;
+        }
+        if (!integer(j, at, n) || n < 1 || n > 255) {
+            return Damaged;
+        }
+        if (pool == Pages) {
+            h.page = n;
+        } else {
+            h.number = n, h.pool = pool, ++pools;
         }
     }
-    const u32 p = member(j, numbers, kPoolNames[Pages]);
-    bool ok = o.heldCount < kMaxHeld && modId(j, key, h.id) && named == 1 && p &&
-              integer(j, n, h.number) && integer(j, p, h.page) && h.number >= 1 &&
-              h.number <= 255 && h.page >= 1 && h.page <= 255;
+    return modId(j, key, h.id) && pools == 1 && h.page ? Known : Kept;
+}
+/// Reads an entry of "skipped".
+/// @param j The parsed file.
+/// @param key The entry's ID token.
+/// @param value Its value: a CRC-32 and a reason.
+/// @param s Receives the skip when the entry is Known.
+/// @return How it reads.
+static Entry readEntry(const Json& j, u32 key, u32 value, Skip& s)
+{
+    const u32 c = member(j, value, kSkipFields[0]);
+    const u32 r = member(j, value, kSkipFields[1]);
+    if ((c && !crcText(j, c, s.crc)) || (r && !reasonText(j, r, s.reason))) {
+        return Damaged;
+    }
+    return c && r && modId(j, key, s.id) ? Known : Kept;
+}
+/// Adds an entry of "numbers" to the held ones.
+/// @param o The start.
+/// @param h The entry.
+/// @return False, with nothing added, when it shares an ID or a number, or there is no room.
+static bool addHeld(Start& o, const Held& h)
+{
+    bool ok = o.heldCount < kMaxHeld;
     for (u32 k = 0; ok && k < o.heldCount; ++k) {
         ok = compare(o.held[k].id, h.id) && o.held[k].page != h.page &&
              (o.held[k].number != h.number || !sameSpace(o.held[k].pool, h.pool));
@@ -451,6 +508,44 @@ static bool addHeld(Start& o, const Json& j, u32 key, u32 numbers)
         insertRecord(o.held, o.heldCount, h);
     }
     return ok;
+}
+/// The next field of an object, or the next that isn't one of some names.
+/// @param j The parsed file.
+/// @param object The object's token. Any other value has no fields.
+/// @param t The field before it, or 0 for the first one.
+/// @param names The names to pass over.
+/// @param count How many there are.
+/// @return Its key's token, or 0 after the last.
+static u32 nextField(const Json& j, u32 object, u32 t, const char* const* names = nullptr,
+                     u32 count = 0)
+{
+    if (j.tokens[object].type != Object) {
+        return 0;
+    }
+    for (t = t ? j.tokens[t + 1].next : object + 1; t < j.tokens[object].next;
+         t = j.tokens[t + 1].next) {
+        u32 i = 0;
+        while (i < count && !equals(j, t, names[i])) {
+            ++i;
+        }
+        if (i == count) {
+            return t;
+        }
+    }
+    return 0;
+}
+/// Counts every number from 1 to 255 in a value as held (Start::keptNumbers).
+/// @param o The start.
+/// @param j The parsed file.
+/// @param t The value's token.
+static void keepNumbers(Start& o, const Json& j, u32 t)
+{
+    for (const u32 end = j.tokens[t].next; t < end; ++t) {
+        u32 n;
+        if (integer(j, t, n) && n < 256) {
+            o.keptNumbers[n >> 5] |= 1u << (n & 31);
+        }
+    }
 }
 /// The numbers a damaged state.json still gives: every `"id": {"engine": n, "page": n}` in it, of
 /// any pool, in order, wherever the damage is. Of two that share an ID or a number the first
@@ -499,23 +594,30 @@ static void salvageState(Start& o, const unsigned char* text, u32 bytes, Token* 
         }
         j.bytes = end + 1;
         const u32 numbers = value(j, 0);
-        if (j.ok) {
-            addHeld(o, j, id, numbers);
+        Held h{};
+        if (j.ok && readEntry(j, id, numbers, h) == Known) {
+            addHeld(o, h);
         }
         at = j.ok ? j.at : at + 1;
     }
 }
-/// Reads state.json. One bad entry, or two that share a number, makes the whole file Invalid.
+/// Reads state.json. An entry of a form this version doesn't know is kept (Kept). One with a value
+/// it can't have, or two that share a number, make the whole file Invalid, unless a later version
+/// wrote it: then what can be read counts.
 /// @param o Receives the held numbers, the skips and how the file was read; when it is Invalid,
 /// only the numbers salvageState finds.
-/// @param text The file's bytes.
+/// @param text The file's bytes. writeState needs them again.
 /// @param bytes How many; ~0u when there is no file.
 /// @param tokens Room for kTokens tokens.
 static void readState(Start& o, const unsigned char* text, u32 bytes, Token* tokens)
 {
     Json j{};
-    o.heldCount = o.skippedCount = 0;
+    o.heldCount = o.skippedCount = o.keptCount = 0;
+    for (u32& word : o.keptNumbers) {
+        word = 0;
+    }
     o.salvaged = false;
+    o.stateBytes = bytes;
     o.state = open(j, text, bytes, tokens, "open-xy.state");
     if (o.state != Ok && o.state != TooNew) {
         if (o.state == Invalid) {
@@ -527,25 +629,35 @@ static void readState(Start& o, const unsigned char* text, u32 bytes, Token* tok
     const u32 skipped = member(j, 0, "skipped");
     bool ok = (!numbers || j.tokens[numbers].type == Object) &&
               (!skipped || j.tokens[skipped].type == Object);
-    for (u32 t = numbers + 1; ok && numbers && t < j.tokens[numbers].next;
-         t = j.tokens[t + 1].next) {
-        ok = addHeld(o, j, t, t + 1);
+    for (u32 t = 0; numbers && (t = nextField(j, numbers, t));) {
+        Held h{};
+        const Entry entry = readEntry(j, t, t + 1, h);
+        if (entry == Known && addHeld(o, h)) {
+            for (u32 f = 0; (f = nextField(j, t + 1, f, kPoolNames, kNumberFields));) {
+                keepNumbers(o, j, f + 1);
+            }
+            continue;
+        }
+        ok &= entry == Kept;
+        keepNumbers(o, j, t + 1);
+        if (modId(j, t, h.id)) {
+            if (o.keptCount < kMaxHeld) {
+                copyId(o.kept[o.keptCount++], h.id);
+            } else {
+                ok = false;
+            }
+        }
     }
-    for (u32 t = skipped + 1; ok && skipped && t < j.tokens[skipped].next;
-         t = j.tokens[t + 1].next) {
+    for (u32 t = 0; skipped && (t = nextField(j, skipped, t));) {
         Skip s{};
-        const u32 c = member(j, t + 1, "crc32");
-        const u32 r = member(j, t + 1, "reason");
-        ok = o.skippedCount < kMaxSkipped && modId(j, t, s.id) && c && crcText(j, c, s.crc) && r &&
-             reasonText(j, r, s.reason);
-        for (u32 k = 0; ok && k < o.skippedCount; ++k) {
-            ok = compare(o.skipped[k].id, s.id) != 0;
-        }
-        if (ok) {
+        const Entry entry = readEntry(j, t, t + 1, s);
+        if (entry == Known && o.skippedCount < kMaxSkipped) {
             insertRecord(o.skipped, o.skippedCount, s);
+        } else {
+            ok &= entry == Kept;
         }
     }
-    if (!ok) {
+    if (!ok && o.state == Ok) {
         o.state = Invalid;
         salvageState(o, text, bytes, tokens);
     }
@@ -570,6 +682,18 @@ static bool endRow(unsigned char* text, u32 bytes, Token* tokens)
         text[at] = at == tokens[row].start ? '0' : ' ';
     }
     return true;
+}
+/// Whether a mod's entry in state.json's "numbers" has a form this version doesn't know.
+/// @param o What the start read.
+/// @param id The mod's ID.
+/// @return True when it has.
+static bool isKept(const Start& o, const char* id)
+{
+    u32 k = 0;
+    while (k < o.keptCount && compare(o.kept[k], id)) {
+        ++k;
+    }
+    return k < o.keptCount;
 }
 /// Looks up the numbers a mod holds.
 /// @param o What the start read.
@@ -661,8 +785,9 @@ static bool isHeld(const Start& o, u32 which, u32 n, const char* except)
     return false;
 }
 /// The number of a pool that a mod is to have (contract.assign): its fixed one, else the one it
-/// holds where that may stay, else the first free one from its ID's place.
-/// @param o The start, whose held numbers are not free.
+/// holds where that may stay, else the first free one from its ID's place. Only the last heeds the
+/// kept numbers: no other mod is ever given a fixed one, so an addition can't hold it.
+/// @param o The start, whose held and kept numbers are not free.
 /// @param g What numbers are given from.
 /// @param own The mod's own fixed numbers, or null.
 /// @param id The mod's ID.
@@ -683,7 +808,7 @@ static u32 numberFor(const Start& o, const Numbering& g, const Fixed* own, const
     const u32 start = fnv1a(id) % pool.size;
     for (u32 i = 0; i < pool.size; ++i) {
         const u32 n = pool.numbers[(start + i) % pool.size];
-        if (!bit(pool.reserved, n) && !foreign(g, nullptr, which, n) &&
+        if (!bit(pool.reserved, n) && !bit(o.keptNumbers, n) && !foreign(g, nullptr, which, n) &&
             !isHeld(o, which, n, nullptr)) {
             return n;
         }
@@ -694,8 +819,9 @@ static u32 numberFor(const Start& o, const Numbering& g, const Fixed* own, const
 /// number or page that now collides with the base's occupied bitmasks (e.g. a built-in player,
 /// effect, or kit added to a new base), that is a fixed machine's, or whose number is from another
 /// pool than its installed package's kind takes; then give each fixed machine its own; then assign
-/// numbers to enabled ids that hold none. `kindOf` gives an installed package's kind, or null. An
-/// extension takes no number, and gives back one its ID holds.
+/// numbers to enabled ids that hold none and whose entry isn't one this version can't read. `kindOf`
+/// gives an installed package's kind, or null. An extension takes no number, and gives back one its
+/// ID holds.
 /// @param o The start; its held numbers and `given` change.
 /// @param g What numbers are given from.
 /// @param kindOf Called with an ID and `context`.
@@ -754,7 +880,7 @@ static void assign(Start& o, const Numbering& g,
         }
     }
     for (u32 k = 0; k < o.enabledCount && o.heldCount < kMaxHeld; ++k) {
-        if (heldOf(o, o.enabled[k])) {
+        if (heldOf(o, o.enabled[k]) || isKept(o, o.enabled[k])) {
             continue;
         }
         const Kind* const kind = kindOf(o.enabled[k], context);
@@ -889,29 +1015,109 @@ struct Out {
         return *this << digits;
     }
 };
-/// Serialize the same canonical ordering and spacing as tooling/contract.py. Zero on overflow.
+/// Appends a field, its key and its value, as it stands.
+/// @param w The sink.
+/// @param j The parsed file it is from.
+/// @param key The key's token.
+static void copyField(Out& w, const Json& j, u32 key)
+{
+    const Token& value = j.tokens[key + 1];
+    const u32 end = value.type == String ? value.end + 1 : value.end;
+    for (u32 at = j.tokens[key].start - 1; at < end; ++at) {
+        if (w.used == w.room) {
+            w.ok = false;
+            return;
+        }
+        w.text[w.used++] = static_cast<char>(j.text[at]);
+    }
+}
+/// Appends the fields of an entry that this version doesn't know, and closes it.
+/// @param w The sink.
+/// @param j The file that was read.
+/// @param part The token of "numbers" or "skipped" there, or 0.
+/// @param id The entry's ID, which may not be there.
+/// @param names The fields this version knows.
+/// @param count How many there are.
+static void closeEntry(Out& w, const Json& j, u32 part, const char* id, const char* const* names,
+                       u32 count)
+{
+    const u32 entry = part ? member(j, part, id) : 0;
+    for (u32 f = 0; entry && (f = nextField(j, entry, f, names, count));) {
+        copyField(w << ", ", j, f);
+    }
+    w << "}";
+}
+/// Appends the entries this version doesn't know the form of, after those it does, and ends the
+/// list.
+/// @tparam T Held or Skip.
+/// @param w The sink.
+/// @param j The file that was read.
+/// @param part The token of "numbers" or "skipped" there, or 0.
+/// @param rows The entries written before, which replace any of the same ID.
+/// @param count How many there are.
+template <class T>
+static void copyEntries(Out& w, const Json& j, u32 part, const T* rows, u32 count)
+{
+    bool any = count;
+    for (u32 t = 0; part && (t = nextField(j, part, t));) {
+        T row{};
+        if (readEntry(j, t, t + 1, row) != Kept) {
+            continue; // written before, or no longer held
+        }
+        u32 k = modId(j, t, row.id) ? 0 : count;
+        while (k < count && compare(rows[k].id, row.id)) {
+            ++k;
+        }
+        if (k == count) {
+            copyField(w << (any ? ",\n  " : "  "), j, t);
+            any = true;
+        }
+    }
+    w << (any ? "\n}" : "}");
+}
+/// Serialize the same canonical ordering and spacing as tooling/contract.py. What this version
+/// doesn't know of the file that was read follows what it does, as it stands.
 /// @param o The start whose held numbers and skips are written.
 /// @param text The buffer.
 /// @param room Its size in bytes.
-/// @return The bytes written.
-static u32 writeState(const Start& o, char* text, u32 room)
+/// @param before The bytes readState was given.
+/// @param tokens Room for kTokens tokens.
+/// @return The bytes written; zero when they are more than fits or than a start reads.
+static u32 writeState(const Start& o, char* text, u32 room, const unsigned char* before,
+                      Token* tokens)
 {
+    Json j{before, 0, 0, 0, tokens, true};
+    if (o.state != Ok || !parse(j, before, o.stateBytes, tokens)) {
+        tokens[0] = {}; // nothing to keep
+    }
+    const u32 numbers = member(j, 0, "numbers");
+    const u32 skipped = member(j, 0, "skipped");
     Out w{text, 0, room, true};
     w << "{\"schema\": \"open-xy.state\", \"schema_version\": 1,\n\"numbers\": {\n";
     for (u32 k = 0; k < o.heldCount; ++k) {
         const Held& h = o.held[k];
-        w << "  \"" << h.id << "\": {\"" << kPoolNames[h.pool] << "\": " << h.number
-          << ", \"page\": " << h.page << (k + 1 < o.heldCount ? "},\n" : "}\n");
+        w << (k ? ",\n  \"" : "  \"") << h.id << "\": {\"" << kPoolNames[h.pool]
+          << "\": " << h.number << ", \"page\": " << h.page;
+        closeEntry(w, j, numbers, h.id, kPoolNames, kNumberFields);
     }
-    w << "},\n\"skipped\": {\n";
+    copyEntries(w, j, numbers, o.held, o.heldCount);
+    w << ",\n\"skipped\": {\n";
     for (u32 k = 0; k < o.skippedCount; ++k) {
         const Skip& skip = o.skipped[k];
-        w << "  \"" << skip.id << "\": {\"crc32\": \"";
-        w.hex(skip.crc) << "\", \"reason\": \"" << skip.reason
-                        << (k + 1 < o.skippedCount ? "\"},\n" : "\"}\n");
+        w << (k ? ",\n  \"" : "  \"") << skip.id << "\": {\"crc32\": \"";
+        w.hex(skip.crc) << "\", \"reason\": \"" << skip.reason << "\"";
+        closeEntry(w, j, skipped, skip.id, kSkipFields, 2);
     }
-    w << "}}\n";
-    return w.ok ? w.used : 0;
+    copyEntries(w, j, skipped, o.skipped, o.skippedCount);
+    for (u32 f = 0; (f = nextField(j, 0, f, kStateFields, 4));) {
+        copyField(w << ",\n", j, f);
+    }
+    w << "}\n";
+    // What was kept can bring it past what a start reads.
+    return w.ok && w.used <= kJsonBytes &&
+                   parse(j, reinterpret_cast<const unsigned char*>(text), w.used, tokens)
+               ? w.used
+               : 0;
 }
 // Board messages between the roles (LoadMessages.hpp kResults, kWant, kAnswer): a message of
 // `total` rows of `per` bytes each goes in chunks of at most kBoardBytes, each [type, total, first,
