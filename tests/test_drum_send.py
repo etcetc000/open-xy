@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import textwrap
 from types import SimpleNamespace
 import unittest
 
@@ -305,6 +306,34 @@ class DrumSend(unittest.TestCase):
         body = stubs[stubs.index('sdk_drum_send_gain_hook:\n'):]
         self.assertIn('    HOOK_SAVE\n    R1 = R0;\n    P0 = [FP];\n    R0 = [P0 + 8];\n    CALL sdk_mixer_gain;\n'
                       '    HOOK_RESTORE\n2:\n    P2.H = 0x1190; P2.L = 0x3600;\n    RTS;', body[:body.index('.size')])
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_the_trimmed_mixes_question_passes_over_the_bypass_too(self):
+        # sdk_mixer_begin doesn't run under the bypass, so the sends' state is the last mixed block's (a key's own
+        # amount here): answered from it, stock's loops would send that block's sound again in every block.
+        source = '#include "Mixer.cpp"\n#include <cstdio>\n' + textwrap.dedent("""
+            u32 sdk_mixer_bypass; int asked, levels;
+            u32 sdk_drum_send_kept(u32) { ++asked; return 1; }
+            void sdk_studio_level(u32, i32) { ++levels; }
+            void sdk_drum_send_begin() {} void sdk_studio_mixer_begin() {}
+            void sdk_drum_send_voice(const unsigned char*, u32) {} void sdk_studio_voice(i32*, u32) {}
+            void sdk_drum_send_gain(u32, i32, i32) {} void sdk_studio_gain(u32, i32) {}
+            void sdk_drum_send_own_mix(u32, i32, const unsigned char*) {}
+            int main() {
+                for (u32 bypass = 0; bypass < 3; ++bypass) {
+                    sdk_mixer_bypass = bypass;
+                    std::printf("%u ", sdk_mixer_kept(3, 0x100));
+                }
+                std::printf("%d %d", asked, levels);
+            }
+            """)
+        with tempfile.TemporaryDirectory(prefix='mixer-kept-') as folder:
+            main, binary = Path(folder) / 'main.cpp', Path(folder) / ('kept.exe' if os.name == 'nt' else 'kept')
+            main.write_text(source, encoding='utf-8')
+            built = run([HOST_CXX, PORTABLE_STD, '-O1', '-w', '-I' + str(PLATFORM / 'audio'),
+                         '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS, str(main), '-o', str(binary)], timeout=120)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            self.assertEqual(run([str(binary)], timeout=60).stdout, '1 0 0 1 0')
 
     def test_mixer_bypass_is_limited_to_the_replayed_register(self):
         # A new mixer user also needs to participate in the loader's bypass decision.

@@ -17,6 +17,8 @@ void sdk_mixer_voice(const unsigned char* voice, u32 track) __asm__("sdk_mixer_v
 void sdk_mixer_gain(u32 track, i32 gain, i32 step) __asm__("sdk_mixer_gain");
 void sdk_mixer_own(u32 track, i32 level, const unsigned char* frame) __asm__("sdk_mixer_own");
 u32 sdk_mixer_kept(u32 track, i32 level) __asm__("sdk_mixer_kept");
+/// @brief Nonzero while nothing loaded mixes (runtime/MachineTables.cpp): mixer_hooks.s passes over its sites then.
+extern u32 sdk_mixer_bypass __asm__("sdk_mixer_bypass");
 /// @brief The per-key sends.
 void sdk_drum_send_begin() __asm__("sdk_drum_send_begin");
 void sdk_drum_send_voice(const unsigned char* voice, u32 track) __asm__("sdk_drum_send_voice");
@@ -68,8 +70,12 @@ void sdk_mixer_own(u32 track, i32 level, const unsigned char* frame) {
 /// @param track Zero-based stock track index.
 /// @param level Amplitude in the current processing format.
 /// @return Nonzero when a key of the track sends its own amount in this block: stock's send and dry loops must run,
-///     and sdk_mixer_own with them. Otherwise both users have what sdk_mixer_own would have given them.
+///     and sdk_mixer_own with them. Otherwise both users have what sdk_mixer_own would have given them. Zero while
+///     nothing mixes: sdk_mixer_begin doesn't run then, so the last block's sends would answer for this one.
 u32 sdk_mixer_kept(u32 track, i32 level) {
+    if (sdk_mixer_bypass) {
+        return 0;
+    }
     if (sdk_drum_send_kept(track)) {
         return 1;
     }
