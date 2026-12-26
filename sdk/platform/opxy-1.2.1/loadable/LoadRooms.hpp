@@ -1,32 +1,37 @@
 /// @file
-/// @brief A loaded player's room with the project service: what its manifest states, and a big room's buffers
-/// from the loader's heap, which the slot's waiting player and the player itself share.
+/// @brief A loaded player's room with the project service: what its manifest states, and a big
+/// room's buffers from the loader's heap, which the slot's waiting player and the player itself
+/// share.
 #pragma once
 
 #include "LoadHeap.hpp"
 #include "LoadStandIns.hpp"
 
 namespace {
-// A player in a .xymod file brings no buffers of the project service's (adapters.player_saved_values): its slot's
-// are here. Its manifest states its room and extra state (`player`, LoadManifest.hpp), which a start reads for the
-// waiting player as well (LoadPackage.hpp readManifest). A big room (above the default) takes its buffers when the
-// file is placed, or when bytes a project companion gives the slot outgrow the service's own. A slot whose file
-// stated nothing (missing, off, or refused before its manifest was read) takes none: its player cannot run, so a
-// track's entry for it is spilled, a block of what the entry holds (sdk_loader_player_spill), which saves write again
-// as it came. So is an entry whose room the heap or the budget refuses. Rooms go back to the heap with the slot's
-// part, once no track keeps anything of the player; a slot whose part was never placed keeps one until the restart.
-// Rooms not counted by a placed slot and spilled entries count against the GUI budget (player_rooms_apart). When
-// neither can be had, the project's bytes for that player are lost at its next save, and stock's popup says so.
+// A player in a .xymod file brings no buffers of the project service's
+// (adapters.player_saved_values): its slot's are here. Its manifest states its room and extra state
+// (`player`, LoadManifest.hpp), which a start reads for the waiting player as well (LoadPackage.hpp
+// readManifest). A big room (above the default) takes its buffers when the file is placed, or when
+// bytes a project companion gives the slot outgrow the service's own. A slot whose file stated
+// nothing (missing, off, or refused before its manifest was read) takes none: its player cannot
+// run, so a track's entry for it is spilled, a block of what the entry holds
+// (sdk_loader_player_spill), which saves write again as it came. So is an entry whose room the heap
+// or the budget refuses. Rooms go back to the heap with the slot's part, once no track keeps
+// anything of the player; a slot whose part was never placed keeps one until the restart. Rooms not
+// counted by a placed slot and spilled entries count against the GUI budget (player_rooms_apart).
+// When neither can be had, the project's bytes for that player are lost at its next save, and
+// stock's popup says so.
 
 // BEGIN player rooms
-/// The most a loaded player's save may write, and its extra state (definitions.py PROJECT_STATE_MOST,
-/// STATE_EXTRA_MOST): what this base serves.
+/// The most a loaded player's save may write, and its extra state (definitions.py
+/// PROJECT_STATE_MOST, STATE_EXTRA_MOST): what this base serves.
 const u32 kRoomMost = contract::kPlayerRoomMost;
-static_assert(contract::kPlayerRoomDefault == opxy::player::project_state_bytes, "A player's default room");
+static_assert(contract::kPlayerRoomDefault == opxy::player::project_state_bytes,
+              "A player's default room");
 /// What a waiting player's State holds of the saved bytes; the rest is in its track's bank.
 const u32 kHeld = sizeof(SavedBytes::bytes);
-/// The block of a big room of `bytes`: the service's buffers (opxy/player.hpp project_room_bytes), a buffer the
-/// size of the room, and the banks of the bytes past what a State holds.
+/// The block of a big room of `bytes`: the service's buffers (opxy/player.hpp project_room_bytes),
+/// a buffer the size of the room, and the banks of the bytes past what a State holds.
 /// @param bytes The room.
 /// @param tail Set to the banks' bytes each.
 /// @return The block's bytes, 0 for a room that is not big.
@@ -88,7 +93,8 @@ u32 roomCounted(const Slot& s)
     u32 tail;
     return s.playerKnown ? roomBlock(s.playerRoom, tail) : 0;
 }
-/// A big room's buffers for a stand-in, from the loader's heap, zeroed (no staged copy). On the worker.
+/// A big room's buffers for a stand-in, from the loader's heap, zeroed (no staged copy). On the
+/// worker.
 /// @param w The stand-in.
 /// @param bytes The room.
 /// @return Whether it has them.
@@ -102,7 +108,8 @@ bool makeRoom(WaitingPlayer& w, u32 bytes)
     if (!size) {
         return false;
     }
-    // A placed slot counts its room already (placeMachine); any other counts it apart, within the budget.
+    // A placed slot counts its room already (placeMachine); any other counts it apart, within the
+    // budget.
     const bool apart = !slots[w.k].placed;
     if (apart && !roomInBudget(size)) {
         return false;
@@ -135,10 +142,12 @@ bool placeRoom(u32 k)
         player_rooms_apart -= w->apart;
         w->apart = 0;
     }
-    return !w || !s.playerKnown || s.playerRoom <= opxy::player::project_state_bytes || makeRoom(*w, s.playerRoom);
+    return !w || !s.playerKnown || s.playerRoom <= opxy::player::project_state_bytes ||
+           makeRoom(*w, s.playerRoom);
 }
-/// GUI, before slot k's part goes back: its room's buffers too, once no track has its waiting player or a copy of
-/// its State, which may hold bytes in them. Else they stay for the next time it is placed.
+/// GUI, before slot k's part goes back: its room's buffers too, once no track has its waiting
+/// player or a copy of its State, which may hold bytes in them. Else they stay for the next time it
+/// is placed.
 /// @param k The slot.
 void freeRoom(u32 k)
 {
@@ -159,8 +168,8 @@ void freeRoom(u32 k)
             return;
         }
     }
-    // Off the count before the project service puts what it still needs of the room in blocks of their own: the
-    // placed slot counts it until giveBack.
+    // Off the count before the project service puts what it still needs of the room in blocks of
+    // their own: the placed slot counts it until giveBack.
     const u32 counted = w->apart ? 0 : roomCounted(slots[k]);
     player_rooms_apart -= w->apart + counted;
     w->apart = 0;
@@ -179,22 +188,24 @@ void freeRoom(u32 k)
 // BEGIN player room answers
 // The project service's question: a loaded player's room (documented in Players.hpp).
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
-const opxy::platform::PlayerRoom* sdk_loader_player_room(const char* id, opxy::u32 length, opxy::u32 make)
+const opxy::platform::PlayerRoom* sdk_loader_player_room(const char* id, opxy::u32 length,
+                                                         opxy::u32 make)
 {
     WaitingPlayer* const w = waitingNamed(id, length);
     if (!w) {
         return nullptr;
     }
     const Slot& s = slots[w->k];
-    // Only a slot whose file stated a big room takes one for a project: any other's player cannot run. Without it the
-    // project service spills the bytes, and the spill says when that fails.
+    // Only a slot whose file stated a big room takes one for a project: any other's player cannot
+    // run. Without it the project service spills the bytes, and the spill says when that fails.
     if (!w->block && make && s.playerKnown && s.playerRoom > opxy::player::project_state_bytes) {
         makeRoom(*w, s.playerRoom);
     }
     if (w->block) {
         return &w->room;
     }
-    // Without buffers: the room its file states, unless that is the default with no extra state, as built in.
+    // Without buffers: the room its file states, unless that is the default with no extra state, as
+    // built in.
     if (!s.playerKnown || (s.playerRoom == opxy::player::project_state_bytes && !s.playerExtra)) {
         return nullptr;
     }
@@ -215,10 +226,11 @@ const char* sdk_loader_player_id(opxy::u32 type)
     return nullptr;
 }
 
-// The project service's question: the bytes copied beside a copy of a player's State (documented in Players.hpp).
+// The project service's question: the bytes copied beside a copy of a player's State (documented in
+// Players.hpp).
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
-opxy::u32 sdk_loader_player_extra(const opxy::platform::Player* p, opxy::u32 track, const opxy::u8** from,
-                                  opxy::u8** to)
+opxy::u32 sdk_loader_player_extra(const opxy::platform::Player* p, opxy::u32 track,
+                                  const opxy::u8** from, opxy::u8** to)
 {
     for (u32 i = 0; i < waiting_count; ++i) {
         const WaitingPlayer& w = waiting_players[i];
@@ -227,12 +239,14 @@ opxy::u32 sdk_loader_player_extra(const opxy::platform::Player* p, opxy::u32 tra
             if (!w.banks || !w.tail) {
                 return 0;
             }
-            *from = w.banks + track * alignUp(w.tail, 4);
-            *to = w.banks + opxy::platform::kTracks * alignUp(w.tail, 4);
+            const __SIZE_TYPE__ bank = alignUp(w.tail, 4);
+            *from = w.banks + track * bank;
+            *to = w.banks + opxy::platform::kTracks * bank;
             return w.tail;
         }
         if (s.made && s.player && s.playerExtra && p == s.player) { // its own extra state
-            const auto* const more = reinterpret_cast<const opxy::platform::PlayerSavedMore*>(p->saved);
+            const auto* const more =
+                reinterpret_cast<const opxy::platform::PlayerSavedMore*>(p->saved);
             if (!more || !more->extra_bank) {
                 return 0;
             }
@@ -244,8 +258,8 @@ opxy::u32 sdk_loader_player_extra(const opxy::platform::Player* p, opxy::u32 tra
     return 0;
 }
 
-// The project service's question: a spilled entry's block (documented in Players.hpp). Each block opens with its size,
-// so it is given back and taken off the count exactly.
+// The project service's question: a spilled entry's block (documented in Players.hpp). Each block
+// opens with its size, so it is given back and taken off the count exactly.
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 opxy::u8* sdk_loader_player_spill(const char* id, opxy::u32 length, opxy::u8* old, opxy::u32 bytes)
 {
@@ -279,8 +293,8 @@ opxy::u8* sdk_loader_player_spill(const char* id, opxy::u32 length, opxy::u8* ol
 // END player room answers
 
 namespace {
-/// GUI frames: stock's popup says a project's bytes for a loaded player could not be kept, for two seconds, as
-/// ProjectCompanion.cpp's notice does, once stock's own popup has gone.
+/// GUI frames: stock's popup says a project's bytes for a loaded player could not be kept, for two
+/// seconds, as ProjectCompanion.cpp's notice does, once stock's own popup has gone.
 void noteRoomsLost()
 {
     if (!rooms_lost || stock<int()>(OPXY_STOCK(8d5492b0))()) {
