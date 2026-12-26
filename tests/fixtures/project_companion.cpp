@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <string>
 #include <ProjectCompanion.cpp>
+#include "player_machines.hpp"
 #include "project_master.hpp"
 #include "host_heap.hpp"
 #include <TrackControlProject.cpp>

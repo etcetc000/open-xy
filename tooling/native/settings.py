@@ -100,12 +100,13 @@ def subset(machines, chosen, chosen_extensions=None):
                       collection_inputs(machines), getattr(machines, 'loaded_extensions', ()))
 
 
-def configuration(entries=None, layout=None, memory=STANDARD, late=False, loader_base=False):
+def configuration(entries=None, layout=None, memory=STANDARD, late=False, loader_base=False, loadable=()):
     """The profile for the chosen memory (memory.memory_profile), the collection's machines
     numbered by the layout (a Collection, carrying its extensions), and their link-time IDs.
     Entries are machines.read_collection's. `late`: a hardware-profiling package's late-block
     counter (the late_blocks service), which the manifest records. `loader_base`: include the
-    startup loader (docs/loadable.md) even when the collection names no machine to load."""
+    startup loader (docs/loadable.md) even when the collection names no machine to load. `loadable`: the IDs
+    with_loadable will name, which the stock heap's voice budget leaves out."""
     from . import (
         CPU_EXTENSION, LATE_BLOCKS, LOADABLE_BASE, active_services, check_unit_sources, service_users,
         shipped_hot_code_plan
@@ -125,7 +126,7 @@ def configuration(entries=None, layout=None, memory=STANDARD, late=False, loader
     check_unit_sources()
     require([p['kind'] for p in profile['patches']].count('startup') == 1, 'Expected one startup label edit')
     from .. import local_platform
-    machines = Collection(collection(entries, layout, allow_empty=loader_base), extensions.check_collection(
+    machines = Collection(collection(entries, layout, allow_empty=loader_base, loadable=loadable), extensions.check_collection(
         [extensions.extension_at(e['extension']) for e in entries or () if 'extension' in e] + local_platform.subscribers()),
         {**{key: e[key] for e in entries or () for key in COLLECTION_INPUTS if key in e},
          **({LATE_BLOCKS: True} if late else {}),
