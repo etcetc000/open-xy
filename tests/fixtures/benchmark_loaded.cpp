@@ -2,7 +2,8 @@
 // --loadable-preload): the loaded synth's run takes its ID and engine number from the
 // runtime's slot, and the mixed workload (BenchmarkMix.hpp) plays it after the built-in
 // one, alone and together, its factory the slot's. A loaded synth that is not resident has
-// no run, and every mixed report with it stays empty, so the count stays the host's.
+// no run, and every mixed report with it stays empty, so the count stays the host's. A loaded
+// machine of another kind, before it here, has no run and no part in the mix.
 #include <cstdlib>
 #include <cstring>
 #define OPXY_BENCHMARK_MIX 1
@@ -55,10 +56,11 @@ void* make(u32 machine, u32 index) {
     return &voices[machine][index];
 }
 void* unfamiliar_factory(u32 index) { return make(0, index); }
-// The runtime's one slot (LoadEntries.hpp benchmark_slot): measurable only while resident.
+// The runtime's two slots (LoadEntries.hpp benchmarkSlot): an effect, then the synth, measurable only while resident.
 void* filed_factory(u32 index) { return make(1, index); }
 int filed_slot(u32 slot, const char** id, u32* engine, void* (**factory)(u32)) {
-    if (slot) return 0;
+    if (slot > 1) return 0;
+    if (!slot) return 3;
     if (!resident) return 2;
     if (id) *id = "filed";
     if (engine) *engine = 77;

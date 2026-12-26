@@ -321,7 +321,9 @@ So a slot's page has its artwork only while it shows, and a start spends none of
 
 - `sdk_loader_page` (at `0x8d520d50`) leaves the slots' pages out of stock's pass.
 - A page counts as ready without its artwork, a player's and a sample engine's own too: `sdk_screen_ready` is bound to
-  the loader's `sdk_loader_screen_ready` for a part, as the compositor asks it before it names the page.
+  the loader's `sdk_loader_screen_ready` for a part, as the compositor asks it before it names the page. The checks of a
+  whole machine and an effect (`sdk_engine_ready`, `sdk_effect_ready`) are bound the same way, as the shared tables ask
+  them for a machine whose page is hidden: an effect put on a send without its page showing gets its controls 5 to 8.
 - The screen order names the page of each frame before the page draws (`sdk_screen_show`, [`screen_order.cpp.in`](../sdk/platform/opxy-1.2.1/display/screen_order.cpp.in)).
   Generic pages share one text cache, rebound on every artwork load.
   When that is another slot's, `showPage` frees the artwork of the last one, then has stock load this one's, set its
