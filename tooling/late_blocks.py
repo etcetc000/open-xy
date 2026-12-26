@@ -25,10 +25,11 @@ BLOCK_SECONDS = 64 / 44100
 # LateBlocks.hpp Counters, in order.
 NAMES = ('flags', 'period', 'blocks', 'late', 'absorbed', 'overruns', 'repeats', 'skips', 'behind', 'worst',
           'worst_at', 'last_late', 'last_overrun', 'cut_blocks', 'cut_kills', 'tail_events', 'tail_kills',
-          'budget_min', 'slack_blocks', 'unflagged', 'resets', 'budget', 'extra', 'active')
+          'budget_min', 'slack_blocks', 'unflagged', 'resets', 'budget', 'extra', 'active',
+          'relief_cuts', 'relief_kills', 'relief_passed')
 # Counts a baseline subtracts; the rest are readings or block indexes.
 COUNTS = ('blocks', 'late', 'absorbed', 'overruns', 'repeats', 'skips', 'behind', 'cut_blocks', 'cut_kills',
-          'tail_events', 'tail_kills', 'slack_blocks', 'unflagged')
+          'tail_events', 'tail_kills', 'slack_blocks', 'unflagged', 'relief_cuts', 'relief_kills', 'relief_passed')
 
 
 def decode(payload):
@@ -104,5 +105,8 @@ def line(value):
                 f"tail kills {value['tail_kills']} in {value['tail_events']} blocks, budget {value['budget']}"
                 f"+{value['extra']}, {value['active']} voices"
                 + (f", lowest cut to {value['budget_min']}" if value['budget_min'] else ''))
+    if value['relief_cuts'] or value['relief_passed']:
+        governor += (f" | overload relief {value['relief_cuts']} (killed {value['relief_kills']}), "
+                     f"let {value['relief_passed']} blocks pass")
     return (f"{value.get('board', 'board ?')} {seconds:6.1f} s | late {late} ({absorbed}) | {glitches} | behind {value['behind']} | {worst} | "
             f"{last_text} | {governor}")

@@ -46,7 +46,9 @@ extern const studio::Player player = {receive, mixer_begin, voice, track_gain, t
 One extension per build declares it, and it can sit beside a master processor:
 the two share the master EQ call and the B3 receiver through one handler (see
 [firmware sites](#firmware-it-uses)). The build also needs a sample-family machine or a
-`drumline_page` extension, for the samples service.
+`drumline_page` extension, for the samples service. A build with the startup
+loader has both and links these services always, since a
+[`.xymod` file](../loadable.md#extensions) may supply the editor and player.
 
 ## The editor
 
@@ -129,7 +131,7 @@ All OS 1.2.1, in [`profiles/opxy-1.2.1.json`](../../profiles/opxy-1.2.1.json):
   already on the bus, are, as every track's are. Prints record the player's dry
   audio and the send returns, never the master bus, so a master processor
   never reaches a saved file. The handler is compiled only for a collection with
-  both, whose two units then name their entries apart; a selection with one of
+  both (a build with the startup loader counts as one), whose two units then name their entries apart; a selection with one of
   them resolves the other's to `kit_absent`, and a collection with one of them
   builds as before;
 - service `mixer`: four sites in stock's mixer (a track's voice loop, each

@@ -32,6 +32,7 @@ opxy::u32 sdk_sample_cache_tag_priority(opxy::u32, opxy::u32) __asm__("sdk_sampl
 /// @return Key selected for this operation.
 opxy::u32 sdk_sample_cache_accept_key(opxy::u32, opxy::u32) __asm__("sdk_sample_cache_accept_key");
 void sdk_sample_cache_reset_keys() __asm__("sdk_sample_cache_reset_keys");
+void sdk_sample_cache_forget_keys() __asm__("sdk_sample_cache_forget_keys");
 void sdk_sample_cache_prepare_keys() __asm__("sdk_sample_cache_prepare_keys");
 opxy::u32 sdk_sample_cache_take_force_send() __asm__("sdk_sample_cache_take_force_send");
 }

@@ -25,7 +25,12 @@ class CardDelete(unittest.TestCase):
         for path in (ROOT / 'sdk').rglob('*'):
             if path.suffix in ('.cpp', '.hpp', '.s', '.in', '.inc') and path.name != 'FileDelete.hpp':
                 with self.subTest(path=path.name):
-                    self.assertNotIn('8c040c24', path.read_text(encoding='utf-8', errors='replace'))
+                    text = path.read_text(encoding='utf-8', errors='replace')
+                    if path.name == 'Presets.cpp':  # asks whether a preset folder has its patch.json, and only that
+                        use = 'const bool found = stock<u32(const char*)>(OPXY_STOCK(8c040c24))(text) != 0;'
+                        self.assertEqual(text.count(use), 1)
+                        text = text.replace(use, '')
+                    self.assertNotIn('8c040c24', text)
 
     def test_the_delete_calls_unlink_and_reports_a_failure(self):
         from test_sample_services import HOST_CXX
@@ -38,7 +43,8 @@ class CardDelete(unittest.TestCase):
                                   'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             stock = stock.replace('reinterpret_cast<T*>(address)', 'reinterpret_cast<T*>(host_stock_address(address))')
             (folder / 'Stock.hpp').write_text(stock, encoding='utf-8')
-            copy_unit(folder, 'FileDelete.hpp')
+            for name in ('FileDelete.hpp', 'StockSymbol.hpp'):
+                copy_unit(folder, name)
             binary = folder / ('delete.exe' if os.name == 'nt' else 'delete')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
             result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),

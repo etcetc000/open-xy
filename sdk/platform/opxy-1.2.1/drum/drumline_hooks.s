@@ -23,7 +23,7 @@ sdk_dbox_render_select:
     [--SP] = R3;
     P0 = [P1];
     R0 = P0;
-    R3.H = 0x8404; R3.L = 0xce3c;
+    R3.H = stock_8404ce3c; R3.L = stock_8404ce3c;
     CC = R0 == R3;
     IF !CC JUMP .Ldbox_other;
     P0.H = sdk_dbox_methods;

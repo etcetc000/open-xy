@@ -60,7 +60,7 @@ static_assert(alignof(Voice) == @VOICE_ALIGNMENT@, "Declared voice alignment dif
 static_assert(alignof(Voice) >= 4 && sizeof(Voice) % 4 == 0, "A voice is cleared in whole words");
 static_assert(@SHARED_BYTES@ == 0 ? __is_empty(Shared) : sizeof(Shared) == @SHARED_BYTES@,
               "Declared shared size differs from the compiled type");
-static const opxy::u32* const increments = reinterpret_cast<const opxy::u32*>(opxy::platform::kPitchIncrements);
+static const opxy::u32* const increments = reinterpret_cast<const opxy::u32*>(opxy::platform::kPitchIncrements.pointer());
 // Counts stock blocks: stock renders each sounding index once per block, so an
 // index rendering a second time starts the next one. The count stands still
 // while nothing of the machine renders; the CPU cycle clock (voice_clock.s,
@@ -275,6 +275,6 @@ const void* const @PREFIX@_vtable[11] = {
     reinterpret_cast<const void*>(&@PREFIX@_start), reinterpret_cast<const void*>(&noop),
     reinterpret_cast<const void*>(&zero), reinterpret_cast<const void*>(&@RELEASE_METHOD@),
     reinterpret_cast<const void*>(&@STEREO_METHOD@), reinterpret_cast<const void*>(&zero),
-    reinterpret_cast<const void*>(opxy::platform::kVoiceDefaultMethod)
+    opxy::platform::kVoiceDefaultMethod.pointer()
 };
 }@TRACK_STAGE@

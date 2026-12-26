@@ -12,7 +12,9 @@ from .jobs import in_folders
 from .layout import GRAYSCALE
 from .objects import normalize_object, selected_members
 from .settings import subset
-from .units import build_sdk_unit, plan, sdk_unit_defines, sdk_unit_source, shared_headers, unit_sources
+from .units import (
+    base_plan, build_sdk_unit, built_in, has_loader, sdk_unit_defines, sdk_unit_source, shared_headers, unit_sources
+)
 
 
 def check_l2_services(services):
@@ -52,7 +54,7 @@ def l2_loader_view(directory, tools, profile, machines, runtime_members, name='m
     from . import execute
     directory = Path(directory)
     runtime_members = selected_members(directory, machines, profile, runtime_members)
-    names = [name for name, _m, _step in plan(machines, profile)] + [runtime.object_name(m) for m in runtime_members]
+    names = [name for name, _m, _step in base_plan(machines, profile)] + [runtime.object_name(m) for m in runtime_members]
     objects = l2_hot.read_objects(directory, names, ())
     # A GCC-compiled unit keeps its assembly beside its object (compile_cxx); hand-written ones are read whole.
     assembly_of = {name: (directory / name).with_suffix('.s') for name in names
@@ -68,16 +70,18 @@ def l2_loader_view(directory, tools, profile, machines, runtime_members, name='m
 def l2_loader_plans(directory, tools, profile, machines, runtime_members, name='module'):
     """Every served machine's plan and its table verdicts, from the linked module: ({owner: plan}, [left],
     {site: verdict}). A browser kit carries those of its export's whole collection (tooling/browser_kit.py)."""
+    served = l2_loader.served(built_in(machines), has_loader(machines))
+
     def analysis():
         program, view, code, _symbols = l2_loader_view(directory, tools, profile, machines, runtime_members, name)
-        found, left = l2_loader.plans(program, machines)
+        found, left = l2_loader.plans(program, served)
         for p in found.values():
             l2_loader.dispatch(p, view, code)      # every switch's targets before any proof follows a call into one
         proven = {}
         for p in found.values():
             proven.update(l2_loader.verdicts(p, view, code))
         return found, left, proven
-    return object_cache.remembered(loader_facts('plans', tools, profile, machines, runtime_members), directory,
+    return object_cache.remembered(loader_facts('plans', tools, profile, served, runtime_members), directory,
                                    loader_reads(directory, profile, machines, runtime_members, name), analysis)
 
 
@@ -86,7 +90,7 @@ def loader_reads(directory, profile, machines, runtime_members, name='module'):
     the linked module and map."""
     directory = Path(directory)
     runtime_members = selected_members(directory, machines, profile, runtime_members)
-    names = [n for n, _m, _step in plan(machines, profile)] + [runtime.object_name(m) for m in runtime_members]
+    names = [n for n, _m, _step in base_plan(machines, profile)] + [runtime.object_name(m) for m in runtime_members]
     assembly = [Path(n).with_suffix('.s').as_posix() for n in names if (directory / n).with_suffix('.s').is_file()]
     return [*names, *assembly, name + '.elf', name + '.map']
 
@@ -101,8 +105,9 @@ def loader_facts(kind, tools, profile, machines, runtime_members, **more):
 def l2_loader_records(directory, tools, profile, linked, runtime_members, found, left, proven):
     """The selection's blobs from the module linked last (l2_loader.finalize), and the records table's address."""
     program, view, _code, symbols = l2_loader_view(directory, tools, profile, linked, runtime_members)
-    blobs, left = l2_loader.finalize_all(found, left, proven, view, [m.id for m in linked], l2_wide_on(profile, linked))
-    looped = l2_loader.loop_calls(program, linked)
+    served = l2_loader.served(built_in(linked), has_loader(linked))
+    blobs, left = l2_loader.finalize_all(found, left, proven, view, [m.id for m in served], l2_wide_on(profile, linked))
+    looped = l2_loader.loop_calls(program, served)
     for b in blobs:
         if b['owner'] in looped:
             b['loop_calls_out'] = looped[b['owner']]      # the report only (veneers inside loops)
@@ -143,7 +148,9 @@ def l2_loader_step(directory, tools, profile, definitions, machines, linked, run
     data = second['.data']
     require(bytes(data['data'][at - data['address']:]) == l2_loader.records_data(blobs, at, wide),
             'The l2_loader records differ from records_data (the browser builder writes those bytes)')
-    record = l2_loader.report(blobs, left_now, l2_loader.records_bytes(blobs, wide), at, wide)
+    from .. import full_memory
+    record = l2_loader.report(blobs, left_now, l2_loader.records_bytes(blobs, wide), at, wide,
+                              ring=full_memory.ring_home(profile))
     save_json(directory / 'l2-loader-plan.json', record)
     return record
 
@@ -160,7 +167,7 @@ def l2_loader_kit(package, directory, tools, compiler, profile, machines, versio
     `wide` (a collection declaring l2_wide), also the units a native build with l2_wide on compiles in their place,
     under the same names ({object name: bytes}, l2_loader.o alone: L2_WIDE_DEFINE); {} otherwise. Returns (objects,
     {'plans', 'left', 'verdicts'}, wide objects)."""
-    from . import active_services, configuration, package_collection, service_users
+    from . import active_services, configuration, package_collection, package_loadable_base, service_users
     directory, package = Path(directory), Path(package)
     shutil.copytree(package / 'analysis', directory, dirs_exist_ok=True)
     gcc = compiler_paths(compiler)
@@ -176,10 +183,10 @@ def l2_loader_kit(package, directory, tools, compiler, profile, machines, versio
         objects['sdk/' + unit + '.o'] = read(obj)
     report = document(package / 'analysis/compile-report.json')
     runtime_members = report.get('runtime', [])
-    linked = [m for m in machines if m.id in report['linked']]
+    linked = subset(machines, [m for m in machines if m.id in report['linked']])
     plans, left, verdicts = l2_loader_plans(directory, tools, profile, linked, runtime_members)
     left = {x['owner']: x['reason'] for x in left}
-    definitions = configuration(package_collection(package))[2]
+    definitions = configuration(package_collection(package), loader_base=package_loadable_base(package))[2]
     from ..catalog import OFFICIAL
     core = [m for m in machines if m.id in OFFICIAL and m.id in report['linked']]
     alone = functools.partial(l2_loader_alone, tools, profile, definitions, machines, core, runtime_members)

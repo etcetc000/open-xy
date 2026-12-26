@@ -203,6 +203,14 @@ class AudioStack(unittest.TestCase):
         self.assertEqual(native.audio_stack_bounds(text, module, BASE, SYMBOLS, MACHINE, rom={BASE + 0x108: 40}),
                          {'m': 0x18 + 40})
 
+    def test_a_files_stack_bound_counts_the_routine_behind_a_bases_entry(self):
+        # The entry is the base's, below the file's part (loaded.link_file).
+        entry = BASE - 0x700
+        text = disassembly([('render', ['LINK 0x10;', f'CALL 0x{entry:x} <opxy_rom_sinf>;', 'UNLINK;', 'RTS;'])])
+        module = image(BASE + 0x100)
+        self.assertEqual(native.audio_stack_bounds(text, module, BASE, SYMBOLS, MACHINE, rom={entry: 40}), {'m': 0x18 + 40})
+        self.assertEqual(native.audio_stack_bounds(text, module, BASE, SYMBOLS, MACHINE), {'m': 0x18})
+
 
 @unittest.skipUnless(HOST_CXX, 'No host C++11 compiler')
 class PreviewMaths(unittest.TestCase):

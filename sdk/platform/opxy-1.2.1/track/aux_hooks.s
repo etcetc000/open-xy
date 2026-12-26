@@ -68,8 +68,8 @@ sdk_aux_turn_hook:
     UNLINK;
     RTS;
 1:
-    P5.L = 0x0534;
-    P5.H = 0x840a;
+    P5.L = stock_840a0534;
+    P5.H = stock_840a0534;
     RTS;
 .size sdk_aux_turn_hook, .-sdk_aux_turn_hook
 
@@ -148,8 +148,8 @@ sdk_aux_page_hook:
     UNLINK;
     RTS;
 1:
-    P1.L = 0x0534;
-    P1.H = 0x840a;
+    P1.L = stock_840a0534;
+    P1.H = stock_840a0534;
     RTS;
 .size sdk_aux_page_hook, .-sdk_aux_page_hook
 
@@ -179,7 +179,7 @@ sdk_aux_lfo_label_hook:
     UNLINK;
     RTS;
 1:
-    P2.L = 0x6d50;
-    P2.H = 0x8405;
+    P2.L = stock_84056d50;
+    P2.H = stock_84056d50;
     RTS;
 .size sdk_aux_lfo_label_hook, .-sdk_aux_lfo_label_hook

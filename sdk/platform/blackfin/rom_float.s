@@ -1,8 +1,9 @@
 /* ROM float (SDK 1.34, docs/api.md#rom-float): the entries a machine declaring
  * "romFloat": 1 calls for its single-precision float operations and maths
  * functions. The build renames that machine's own references to them
- * (tooling/rom_float.py); no other machine's code is changed, and a build
- * without such a machine does not link this unit.
+ * (tooling/rom_float.py); no other machine's code is changed. Only a build
+ * with such a machine links this unit, and every loader base, for the
+ * machines loaded from files (docs/loadable.md).
  *
  * Each entry jumps to the chip's boot ROM routine whose address the link
  * defines from the profile (boot_rom, opxy_boot_rom_<name>). A machine's code

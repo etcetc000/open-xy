@@ -1,10 +1,10 @@
 /// @file
 
 #pragma once
-#include <opxy/master_processor.hpp>
+#include "../../common/extension/ExtensionRecord.hpp"
 namespace opxy { namespace platform { namespace master_processor {
 /// Frames used to smooth processor selection.
-const u32 ramp_frames = 882, message_id = 128, commit_id = 137, max_processors = 16;
+const u32 ramp_frames = 882, message_id = 128, commit_id = 137, max_processors = extension_rows;
 
 /// @var message_id
 /// First message carrying processor controls to audio.
@@ -13,63 +13,52 @@ const u32 ramp_frames = 882, message_id = 128, commit_id = 137, max_processors =
 /// Message publishing the staged processor selection.
 
 /// @var max_processors
-/// Maximum number of additional registered master processors.
+/// The highest processor number.
 
-/// Binding between a saved word and the encoder that edits it.
-struct Parameter {
-    const char* id; /**< Stable identifier used to match saved settings. */
-    const char* label; /**< Text shown on the active page. */
-    i32 initial; /**< Normalized value loaded before editing. */
-    u32 position, /**< Physical encoder position assigned to the parameter. */
-        steps; /**< Number of selectable positions of this parameter. */
-};
-/// GUI state retained between repaints.
-struct Display {
-    void (*frame)(i32); ///< Paint one frame using the elapsed time.
-    void (*reset)(); ///< Clear animation history on activation.
-    void (*parameter_reset)(u32); ///< Indicate the slot returned to its default.
-};
-/// Bindings installed before the host dispatches machine callbacks.
-struct Registration {
-    /// Stable identifier used to match saved settings.
-    const char* id;
-    /// Registered implementation selected for the audio block.
-    const master::Processor* processor;
-    /// Parameter descriptors in declaration order.
-    const Parameter* parameters;
-    /// Number of declared control slots.
-    u32 parameter_count;
-    /// GUI-only state retained across frames.
-    const Display* display;
-};
-// Immutable, compact registry of included extensions. Index zero is always EQ.
-/// @brief Count selectable processors including the stock EQ.
-/// @return Extent available to the caller for master-bus processing.
-u32 processor_count();
-/// @brief Resolve an index in the immutable processor registry.
-/// @param type Firmware type discriminator.
-/// @return Computed registration for this operation.
-Registration registration(u32 type);
+/// @brief Find a processor by its number: one more than its extension's row, so it is the same on both processors
+///     and numbers may have gaps. 0 is stock's EQ.
+/// @param type The number.
+/// @return The processor, or null for the EQ and a number with no active processor.
+const Registration* registration(u32 type);
+/// @brief Find the processor whose values are kept while the EQ plays.
+/// @return The first active processor's number, or 0 without one.
+u32 first_processor();
 const Parameter* parameters(u32& count, u32 type);
 const Parameter* parameters(u32& count);
-const char* owner(u32 type);
-const char* owner();
 /// Persistent bookkeeping for this instance.
 struct State {
     i32 values[parameter_slots]; /**< Live values in declared slot order. */
-    u32 type; /**< Registry index of the current processor. Zero selects stock EQ. */
+    u32 type; /**< Number of the current processor. Zero selects stock EQ. */
 };
 State current();
 State defaults(u32 type = 0);
-void loaded_state(u32 project, const State& state);
+/// A project's choice by name, as its companion has it.
+struct Saved {
+    /// The most characters a name has (tooling/definitions.py identifier), with its NUL.
+    static const u32 name_bytes = 33;
+    char owner[name_bytes]; /**< The processor's name, "eq", or empty for no choice. */
+    u32 count; /**< Values saved. */
+    /// @var values
+    /// The processor's saved values, `count` of them.
+    /// @var Value::id
+    /// The parameter's name.
+    /// @var Value::value
+    /// Its value.
+    /// @struct Value
+    /// One parameter's value.
+    struct Value { char id[name_bytes]; i32 value; } values[parameter_slots];
+};
+void loaded_state(u32 project, const Saved& saved);
 State restore_state(u32 project);
+bool adopt(State& state);
+bool save_state(Saved& saved);
 /// Controller bindings for the current stock chooser.
 struct Menu {
     i32 values[parameter_slots], /**< Live values in declared slot order. */
         bank[max_processors + 1][parameter_slots]; /**< Values retained while previewing other registrations. */
     /// Mapping between visible controls and stored positions.
     u8 shown[page_controls];
-    u32 type, /**< Registry index of the current processor. Zero selects stock EQ. */
+    u32 type, /**< Number of the current processor. Zero selects stock EQ. */
         candidate; /**< Menu selection awaiting confirmation. */
     bool open, /**< The processor chooser currently owns the display. */
         initialized; /**< Control history has been populated. */
@@ -90,5 +79,8 @@ extern Menu menu;
 void clear_pending();
 void frame(i32 elapsed); void parameter_reset(u32 slot); void reset_project();
 }}}
+
+/// @brief The startup loader made its extensions active: take the current project's choice, on the GUI.
+extern "C" void sdk_master_loaded() __asm__("sdk_master_loaded");
 
 namespace opxy { namespace platform { namespace master_filter = master_processor; }}

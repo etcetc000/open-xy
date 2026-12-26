@@ -207,7 +207,7 @@ class DrumSend(unittest.TestCase):
                              'host_dbox_index(object)'),
                             # The dry: the send slots' effects, the track records and the dry words.
                             ('reinterpret_cast<void* const*>(0x11b01dc0)', 'host_effects'),
-                            ('reinterpret_cast<const unsigned char*>(0x84eab39c)', 'host_records'),
+                            ('kTrackRecords.pointer()', 'host_records'),
                             ('kDryWords = stock_dry_words;', 'kDryWords = host_dry_words;')):
             self.assertEqual(source.count(stock), 1, stock)
             source = source.replace(stock, host)
@@ -296,14 +296,26 @@ class DrumSend(unittest.TestCase):
         for symbol, _before in SITES.values():
             self.assertIn('.global %s' % symbol, stubs)
         # Each stub replays the instruction it replaces: the loop's call, P2's and P1's loads.
-        self.assertIn('P0.H = 0x8d51; P0.L = 0xc708;\n    JUMP (P0);', stubs)
+        self.assertIn('P0.H = stock_8d51c708; P0.L = stock_8d51c708;\n    JUMP (P0);', stubs)
         self.assertIn('P2.H = 0x11b0; P2.L = 0x1548;', stubs)
         self.assertIn('P1.H = 0x1190; P1.L = 0x3600;', stubs)
         # The track gain's hook hands C++ the track, then the gain R0 and the step R2
         # (sdk_mixer_gain(track, gain, step)), and replays P2's load of the sum.
         body = stubs[stubs.index('sdk_drum_send_gain_hook:\n'):]
         self.assertIn('    HOOK_SAVE\n    R1 = R0;\n    P0 = [FP];\n    R0 = [P0 + 8];\n    CALL sdk_mixer_gain;\n'
-                      '    HOOK_RESTORE\n    P2.H = 0x1190; P2.L = 0x3600;\n    RTS;', body[:body.index('.size')])
+                      '    HOOK_RESTORE\n2:\n    P2.H = 0x1190; P2.L = 0x3600;\n    RTS;', body[:body.index('.size')])
+
+    def test_mixer_bypass_is_limited_to_the_replayed_register(self):
+        # A new mixer user also needs to participate in the loader's bypass decision.
+        self.assertEqual(set(PROFILE['services']['mixer']), {'sampleStudio', 'drumline_page', 'padMix'})
+        stubs = stubs_text()
+        guard = stubs.split('.macro MIXER_GUARD dest')[1].split('.endm')[0]
+        self.assertEqual(guard.count('[--SP] = ASTAT;'), 1)
+        self.assertEqual(guard.count('ASTAT = [SP++];'), 2)
+        for name, dest in (('voice_hook', 'P2'), ('gain_hook', 'P2'), ('own', 'P0')):
+            body = stubs.split(f'sdk_drum_send_{name}:')[1].split('.size')[0]
+            self.assertIn(f'MIXER_GUARD {dest}\n    HOOK_SAVE', body)
+            self.assertIn(f'HOOK_RESTORE\n2:\n    {dest}', body)
 
     def test_each_stub_replays_the_immediate_its_site_held(self):
         # An early hardware test replayed P1 = 0x11900000 where stock loads 0x11903600 (a decimal
@@ -338,12 +350,12 @@ class DrumSend(unittest.TestCase):
         self.assertEqual(source.count('kSendBuses[kDrumSends] = {stock_fx1_bus, stock_fx2_bus};'), 1)
         # The own-amount hook replays the load it replaces (8d511116: 30e5 1200).
         body = stubs[stubs.index('sdk_drum_send_own:\n'):]
-        self.assertIn('    HOOK_RESTORE\n    P0 = [SP + 0x48];\n    RTS;', body[:body.index('.size')])
+        self.assertIn('    HOOK_RESTORE\n2:\n    P0 = [SP + 0x48];\n    RTS;', body[:body.index('.size')])
         # The track hook replaces a relative CALL and must jump to its target.
         from tooling.firmware import decode_branch
         target, call = decode_branch(0x8d510bea, bytes.fromhex(SITES['0x8d510bea'][1]))
         self.assertTrue(call)
-        self.assertIn('P0.H = 0x%04x; P0.L = 0x%04x;\n    JUMP (P0);' % (target >> 16, target & 0xffff), stubs)
+        self.assertIn('P0.H = stock_%08x; P0.L = stock_%08x;\n    JUMP (P0);' % (target, target), stubs)
         # The C++ side reads the same two stock buffers.
         self.assertIn('reinterpret_cast<i32*>(0x%08x)' % loads['0x8d511088'], source)
         self.assertIn('reinterpret_cast<const i32*>(0x%08x)' % loads['0x8d51c7b2'], source)

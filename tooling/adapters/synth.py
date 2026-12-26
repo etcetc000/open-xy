@@ -80,13 +80,9 @@ def generate_voice(directory, m, sweep=False, idle=False, memory=STANDARD):
     values.update(track_stage.adapter_values(m, bool(synth_shift(m.definition))))
     release = m.definition['resources'].get('releaseCallback', 0)
     values.update(RELEASE_METHOD=f'{m.prefix}_release' if release else 'noop',
-                  RELEASE_FUNCTION=render('release',
-                      PREFIX=m.prefix,
-                      ID=m.definition['id'],
-                      VOICE_OF_HELD=values['VOICE_OF_HELD']) + '\n' if release else '')
-    values.update(RELEASE_STATE=', released' if release else '',
-                  RELEASE_CLEAR='    handle->released = 0;' if release else '',
-                  RELEASE_PENDING=f"    if (handle->released) {m.definition['id']}::release({values['VOICE_OF_SLOT']}, shared, id);" if release else '')
+                  RELEASE_FLAG='true' if release else 'false',
+                  RELEASE_CALL=f"{m.definition['id']}::release({values['VOICE_OF_SLOT']}, shared, owner);" if release else '',
+                  RELEASE_FUNCTION=render('release', PREFIX=m.prefix) + '\n' if release else '')
     # Expand to the original mono text when omitted, preserving its native code.
     values.update(OUTPUT_FRAMES='opxy::block_frames' if values['CHANNELS'] == 1 else '2 * opxy::block_frames',
                   STEREO_METHOD='zero' if values['CHANNELS'] == 1 else 'stereo',
@@ -119,6 +115,19 @@ def generate_voice(directory, m, sweep=False, idle=False, memory=STANDARD):
                               values.get('VOICE_OF_HELD', 'slot->voice')))
     path = expand('drum_voice.cpp.in' if m.kind == 'drum' else 'voice.cpp.in', values, Path(directory) / 'voice.cpp')
     return append_callback(path, m) if m.kind == 'drum' else path
+
+
+def generate_loaded_voice(directory, m):
+    """A loaded synth's audio part's entries (loaded_voice.cpp.in): its engine's callbacks behind the C signatures the
+    base's voice pool calls (LoadedVoices.hpp); the pool itself, and the output level, are the base's."""
+    from . import expand
+    release = m.definition['resources'].get('releaseCallback', 0)
+    values = dict(voice_values(m.definition), PREFIX=m.prefix,
+                  RELEASE_FUNCTION=render('loaded_release', NAMESPACE=m.definition['id']) + '\n' if release else '',
+                  RELEASE_ENTRY='reinterpret_cast<const void*>(&release)' if release else 'nullptr')
+    for key in ('PEAK', 'CHANNELS', 'RELEASE_CALLBACK'):
+        values.pop(key)
+    return expand('loaded_voice.cpp.in', values, Path(directory) / 'voice.cpp')
 
 
 # The idle cut's pieces of the synth voice adapter (voice.cpp.in), in builds with idle.

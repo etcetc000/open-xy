@@ -31,19 +31,20 @@
 // The pure parts are here, with no stock addresses touched, and run in a host test (tests/test_late_blocks.py).
 #pragma once
 #include <opxy/types.hpp>
+#include "StockSymbol.hpp"
 
 namespace opxy { namespace platform { namespace late_blocks {
 
 /// Byte: stock's late flag for the block just run.
-const u32 kLateFlag = 0x840106c9;
+OPXY_STOCK_AT(kLateFlag, 840106c9);
 /// Byte: nonzero, the block function wrote no flag.
-const u32 kOtherPath = 0x840106ca;
+OPXY_STOCK_AT(kOtherPath, 840106ca);
 /// Stock's block timer (metric 14): this block's cycles, low then high word.
 const u32 kBlockRun = 0x080351ac;
 /// CCLK in Hz, or -1 for the default below.
-const u32 kClockSet = 0x840c59b8;
+OPXY_STOCK_AT(kClockSet, 840c59b8);
 /// CCLK in Hz (low word).
-const u32 kClockDefault = 0x84010948;
+OPXY_STOCK_AT(kClockDefault, 84010948);
 /// A FreeRTOS queue's uxMessagesWaiting (8c03e738 reads it).
 const u32 kWaiting = 0x38;
 /// The voice manager: the audio engine + 0x13c.
@@ -109,6 +110,12 @@ struct Counters {
     u32 extra;
     /// This instance currently owns the resource.
     u32 active;
+    /// The overload relief's budget steps (AudioRelief.hpp).
+    u32 relief_cuts;
+    /// Voices those steps cut.
+    u32 relief_kills;
+    /// Block boundaries it let pass.
+    u32 relief_passed;
 };
 /// 32-bit words available in this payload.
 const u32 kWords = sizeof(Counters) / 4;
@@ -169,8 +176,11 @@ inline void advance(Clock& c, u32 t, u32 period) {
     c.fraction = 0;
 }
 
-// The task woke from the semaphore at `t`. One that waited woke at a boundary: count it (the grid's boundary
-// within half a period of `t`) and anchor the next one period after `t`. The first anchors without judging.
+// The task woke from the semaphore at `t`. One that waited woke at a boundary, or a little after it when something had
+// interrupts masked: count it (the grid's boundary within half a period of `t`). The earliest wakes set the grid: an
+// early one anchors the next boundary one period after `t`, a late one moves it by period / 4096 at most, for clocks
+// that drift apart. Anchored at every wake, a late one made the next block, handed over just after its boundary, look
+// like a glitch. The first anchors without judging.
 /// @brief The task woke from the semaphore at t.
 /// @param c Live clock used by audio deadline monitoring.
 /// @param k Live counters used by audio deadline monitoring.
@@ -181,6 +191,8 @@ inline void wake(Clock& c, Counters& k, u32 t, bool waited, u32 period) {
     if (!waited) { ++k.behind; return; }
     if (c.anchored) {
         advance(c, t + (period >> 9), period);
+        const u32 held = t - (c.next - (period >> 8)), drift = period >> 20;
+        if (reached(held, drift)) { c.next += drift; return; }
     } else {
         c.anchored = 1;
         c.since = 1;   // the hand-over before is taken as on time

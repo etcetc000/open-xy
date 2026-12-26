@@ -39,16 +39,16 @@ static void clear_owner(Slot* slot) {
         active[slot->track][slot->key] == slot) active[slot->track][slot->key] = nullptr;
 }
 static_assert(__builtin_offsetof(Slot, voice) == 4, "Native header offset mismatch");
-static const opxy::u32* const increments = reinterpret_cast<const opxy::u32*>(opxy::platform::kPitchIncrements);
+static const opxy::u32* const increments = reinterpret_cast<const opxy::u32*>(opxy::platform::kPitchIncrements.pointer());
 static opxy::u32 engine_id() { return static_cast<opxy::u32>(reinterpret_cast<__UINTPTR_TYPE__>(@PREFIX@_engine_id)); }
 static const void* published_sample() {
-    return *reinterpret_cast<const void* const volatile*>(opxy::platform::kCurrentSample);
+    return *opxy::platform::at<const void* const volatile>(opxy::platform::kCurrentSample);
 }
 
 // Audio-role globals.
-static const opxy::u32 kTrackParameters = 0x84eab39c;  // per-track words, stride 0xe8 (stock 8d518d94)
+OPXY_STOCK_AT(kTrackParameters, 84eab39c);  // per-track words, stride 0xe8 (stock 8d518d94)
 static const opxy::u32 kTransposeParameter = 0xd0;
-static const opxy::u32 kVoiceRegion = 0x0803b9c4;      // region record of the voice being rendered
+OPXY_STOCK_AT(kVoiceRegion, 0803b9c4);      // region record of the voice being rendered
 
 static opxy::i32 track_transpose(opxy::u32 track) {
     if (track >= opxy::platform::kTracks) return 0;
@@ -162,7 +162,7 @@ static int render(void* self, opxy::i32* output, const opxy::i32* parameters) {
         return 0;
     }
     if (slot->preview.active) {
-        const opxy::i32* region = *reinterpret_cast<const opxy::i32* const volatile*>(kVoiceRegion);
+        const opxy::i32* region = *reinterpret_cast<const opxy::i32* const volatile*>(kVoiceRegion.pointer());
         const opxy::u32 level = region && region[opxy::platform::audio_region::kLevel] > 0 ?
             static_cast<opxy::u32>(region[opxy::platform::audio_region::kLevel]) : 0;
         opxy::platform::render_sample_preview(slot->preview, output, @STEREO@ ? 2u : 1u, level);
@@ -185,7 +185,7 @@ static int render(void* self, opxy::i32* output, const opxy::i32* parameters) {
         @NAMESPACE@::render_sample(slot->voice, block);
         return 0;
     }
-    const opxy::i32* region = *reinterpret_cast<const opxy::i32* const volatile*>(kVoiceRegion);
+    const opxy::i32* region = *reinterpret_cast<const opxy::i32* const volatile*>(kVoiceRegion.pointer());
     const opxy::u32 factor = region ? static_cast<opxy::u32>(region[opxy::platform::audio_region::kTuning]) : 0;
     if (factor != slot->tuning) {
         slot->tuning = factor;

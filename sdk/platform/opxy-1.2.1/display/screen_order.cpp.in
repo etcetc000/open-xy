@@ -7,6 +7,7 @@
 extern "C" {
 opxy::u32 sdk_screen_activation(opxy::u32, opxy::u32) __asm__("sdk_screen_activation");
 opxy::u32 (*sdk_screen_substitute)(opxy::u32) __asm__("sdk_screen_substitute");
+void (*sdk_screen_show)(opxy::u32) __asm__("sdk_screen_show");
 int sdk_screen_owned(opxy::u32) __asm__("sdk_screen_owned");
 opxy::u32 sdk_sample_screen(opxy::u32) __asm__("sdk_sample_screen");
 opxy::u32 sdk_screen_next(opxy::platform::ScreenCursor*, opxy::u32) __asm__("sdk_screen_next");
@@ -26,7 +27,11 @@ opxy::u32 sdk_screen_next(opxy::platform::ScreenCursor* cursor, opxy::u32 select
     if (first) sdk_send_refresh();
     const opxy::u32 substitute = first && sdk_screen_substitute ? sdk_screen_substitute(selected) : 0;
     const opxy::u32 more = order.advance(*cursor, selected, substitute, sdk_screen_owned, sdk_sample_screen);
-    if (first) activation.select(order.to ? order.to : order.promoted);
+    if (first) {
+        activation.select(order.to ? order.to : order.promoted);
+        // The page about to paint, for an owner that loads its artwork then.
+        if (sdk_screen_show) sdk_screen_show(activation.page ? activation.page : selected);
+    }
     return more;
 }
 

@@ -6,10 +6,10 @@ PLATFORM = ROOT / BASE
 COMMON = ROOT / 'sdk/platform/common/extension'
 DOMAINS = {
     'audio': (
-        'AmpEnvelope.hpp', 'AudioOwner.hpp', 'DspBlock.cpp', 'dsp_block_hooks.s', 'fx_object.cpp.in',
+        'AmpEnvelope.hpp', 'AudioOwner.hpp', 'DspBlock.cpp', 'dsp_block_hooks.s', 'effect_slot.s', 'fx_object.cpp.in',
         'IdleCut.cpp', 'IdleCut.hpp', 'MasterBus.cpp', 'Mixer.cpp', 'mixer_hooks.s', 'SendBus.hpp',
         'SendFade.hpp', 'SendFx.cpp', 'Settles.hpp', 'voice.cpp.in', 'voice_clock.s', 'VoiceHeap.hpp',
-        'voice_heap_arena.cpp.in', 'VoiceZero.hpp',
+        'voice_heap_arena.cpp.in', 'VoicePool.hpp', 'VoiceZero.hpp',
     ),
     'benchmark': (
         'Benchmark.cpp', 'Benchmark.hpp', 'benchmark_clock.s', 'benchmark_drum.cpp.in',
@@ -32,13 +32,21 @@ DOMAINS = {
         'LockHandles.hpp', 'LockPool.hpp', 'pad_assignment.s', 'PadAssignmentStock.cpp',
     ),
     'extension': (
-        'ExtensionStock.cpp', 'InputMonitor.hpp', 'InputMonitorAbsent.cpp', 'InputMonitorAudio.cpp',
+        'DevTools.cpp', 'ExtensionStock.cpp', 'InputMonitor.hpp', 'InputMonitorAbsent.cpp', 'InputMonitorAudio.cpp',
         'input_monitor_hooks.s', 'InputMonitorPopup.hpp', 'InputMonitorStock.cpp', 'InputMonitorUi.cpp',
         'live_input_hooks.s', 'LiveInputMenu.cpp', 'LiveInputStock.cpp', 'LiveInputTransport.hpp',
         'MasterFilter.hpp', 'master_filter_hooks.s', 'MasterFilterPanel.cpp', 'MasterFilterState.cpp',
         'MasterFilterStock.cpp', 'MasterProcessor.hpp', 'MasterProcessorPanel.hpp',
         'SampleStudioAudio.cpp', 'sample_studio_hooks.s', 'SampleStudioHost.cpp',
         'ThirdSend.cpp', 'ThirdSend.hpp', 'third_send_hooks.s', 'third_send_table.cpp.in', 'UsbHost.cpp',
+    ),
+    'loadable': (
+        'loadable.cpp.in', 'loaded_voice.cpp.in', 'LoadActivate.hpp', 'LoadBytes.hpp', 'LoadCatalog.hpp',
+        'LoadContent.hpp', 'LoadContract.hpp', 'LoadCrash.hpp', 'LoadDescriptor.hpp', 'LoadedVoices.hpp',
+        'LoadEntries.hpp', 'LoadExtensions.hpp', 'LoadFile.hpp', 'LoadFollow.hpp', 'LoadGui.hpp', 'LoadHeap.hpp',
+        'LoadJson.hpp', 'LoadLeaving.hpp', 'LoadLog.hpp', 'LoadManifest.hpp', 'LoadMessages.hpp', 'LoadOnChip.hpp',
+        'LoadOverlay.hpp', 'LoadPackage.hpp', 'LoadPages.hpp', 'LoadPart.hpp', 'LoadPlan.hpp', 'LoadRooms.hpp', 'LoadRows.hpp',
+        'LoadSites.hpp', 'LoadSlots.hpp', 'LoadStandIns.hpp', 'LoadStatus.hpp', 'LoadStock.hpp', 'LoadValues.hpp', 'LoadWanted.hpp',
     ),
     'player/lifecycle': (
         'PlayerLifecycle.cpp', 'player_lifecycle_hooks.s', 'PlayerLoops.cpp', 'PlayerProject.cpp',
@@ -49,20 +57,24 @@ DOMAINS = {
         'PlayerButtons.cpp', 'PlayerControls.hpp', 'player_drawing.cpp.in',
         'PlayerHandoffs.hpp', 'player_hooks.s',
         'PlayerLifetimes.hpp', 'player_object.cpp.in', 'player_page.cpp.in',
-        'PlayerPlans.hpp', 'player_source_hooks.s', 'Players.cpp', 'Players.hpp',
+        'PlayerMachines.cpp', 'PlayerPlans.hpp', 'player_source_hooks.s', 'Players.cpp', 'Players.hpp',
         'TonePitch.cpp', 'TonePitch.hpp', 'tone_pitch_hooks.s', 'ToneVoices.cpp', 'tone_voices_hooks.s',
         'TrackInstrument.cpp', 'track_instrument_hooks.s',
     ),
     'project': (
         'Checkpoint.cpp', 'Checkpoint.hpp', 'CheckpointControl.cpp', 'CheckpointControl.hpp',
-        'FileDelete.hpp', 'Presets.cpp', 'ProjectCompanion.cpp', 'ProjectCompanion.hpp', 'ProjectFiles.hpp',
+        'FileDelete.hpp', 'folder_hooks.s', 'Presets.cpp', 'ProjectCompanion.cpp', 'ProjectCompanion.hpp',
+        'ProjectFiles.hpp',
     ),
     'runtime': (
-        'Barrier.hpp', 'DeviceIdentity.cpp', 'device_identity_hooks.s', 'floor_hooks.s', 'hook.inc', 'hook.s',
+        'AudioRelief.cpp', 'AudioRelief.hpp', 'Barrier.hpp', 'CodeCache.hpp', 'DeviceIdentity.cpp',
+        'device_identity_hooks.s', 'floor_hooks.s', 'hook.inc', 'hook.s',
         'L2Data.hpp', 'L2Loader.cpp', 'L2Loader.hpp', 'l2_loader_hooks.s', 'LateBlocks.cpp',
         'LateBlocks.hpp', 'MachineRecord.hpp', 'MachineTables.cpp', 'OutputSlack.cpp', 'OutputSlack.hpp',
         'output_slack_hooks.s', 'profiling.s', 'Registration.cpp', 'Registration.hpp',
-        'registration_stock.cpp.in', 'startup.cpp.in', 'startup_exit.s', 'startup_label.s.in', 'Stock.hpp',
+        'registration_stock.cpp.in', 'shared_pool_hooks.s', 'SharedPool.cpp', 'SharedPool.hpp',
+        'startup.cpp.in', 'startup_exit.s', 'startup_label.s.in', 'Stock.hpp', 'StockSymbol.hpp',
+        'voice_recount.s',
     ),
     'sample': (
         'SampleCache.cpp', 'SampleCache.hpp', 'sample_cache_hooks.s', 'SampleCacheStock.cpp',

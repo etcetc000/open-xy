@@ -203,7 +203,7 @@ is not in tracks 1-8's engine list: it is chosen on its aux track only.
   saved like any track parameter, and `values[11]` holds them. Taking a
   pattern over sets the machine's defaults; giving it back restores the role's
   values (a pattern copied from one the machine held takes another pattern's). A project opened with a build that lacks the machine gets the role's
-  values back too. Opened on stock firmware, CV plays the machine's values.
+  values back too; one whose [file](../loadable.md) is off or refused [stays the machine's](../projects.md#open-xycontrol), silent. Opened on stock firmware, CV plays the machine's values.
 - **Presets:** Shift + track key on track 12 lists presets in two columns, as
   stock's preset browser does: folders, then the presets in them that can run
   on the track. Choosing one gives the track to its machine (or role) and sets

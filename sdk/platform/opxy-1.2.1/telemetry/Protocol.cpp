@@ -179,10 +179,10 @@ AudioEndpoint::AudioEndpoint(Critical c, Resolve resolve, void* registry, Timing
       mode_(Mode::Persistent), count_(0), packed_prefix_(0), next_sequence_(0), flight_sequence_(0), flight_command_(0), flight_clears_(0),
       flight_{}, last_request_(0), next_send_(0), fragment_(0), selected_(false), flying_(false), ever_selected_(false) {}
 bool AudioEndpoint::release_flight() {
-    if (flying_ && bank_ && accumulates(mode_)) {
+    if (flying_ && accumulates(mode_)) {
         Guard guard(critical_);
-        if (bank_->update_version & 1u) return false;
-        if (bank_->clears == flight_clears_)
+        if (bank_ && bank_->update_version & 1u) return false;
+        if (bank_ && bank_->clears == flight_clears_)
             for (unsigned i = 0; i < packed_prefix_; ++i)
                 bank_->words[i] = packed_add(flight_[i], bank_->words[i]);
     }
@@ -194,6 +194,11 @@ void AudioEndpoint::deactivate() {
     // persistent receipt. Never merge the flight merely because its lease ended.
     selected_ = false;
     if (!flying_) bank_ = 0;
+}
+void AudioEndpoint::forget(u32 engine) {
+    if (!bank_ || key_.engine != engine) return;
+    selected_ = flying_ = false;
+    bank_ = 0;
 }
 bool AudioEndpoint::receive(const u8* bytes, unsigned length, u32 now) {
     Header h;
