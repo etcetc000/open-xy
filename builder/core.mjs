@@ -1470,7 +1470,10 @@ export async function openKit(kit) {
         validKeywords(pkg) && (pkg.origin === undefined || pkg.source !== undefined && ['official', 'catalog'].includes(pkg.origin)) &&
         (pkg.source === undefined || (pkg.source && typeof pkg.source === 'object' &&
           validSource({repository: pkg.source.repository, tag: pkg.source.tag, commit: pkg.source.commit, maintainer: pkg.source.maintainer}) &&
-          (pkg.source.path === undefined || (typeof pkg.source.path === 'string' && pkg.source.path.length > 0 && !pkg.source.path.includes('..'))))),
+          (pkg.source.path === undefined || (typeof pkg.source.path === 'string' && pkg.source.path.length > 0 && !pkg.source.path.includes('..'))))) &&
+        // What the lists show without its preview file (tooling/package_preview.py list_fields).
+        (pkg.controls === undefined || Array.isArray(pkg.controls) && pkg.controls.every(c => typeof c === 'string')) &&
+        (pkg.icon === undefined || typeof pkg.icon === 'string'),
         'Invalid loadable package entry: ' + (pkg?.id ?? 'unknown'));
       checkStockId(kit.profile, pkg.id, pkg.name ?? pkg.id);
       packageIds.add(pkg.id);
@@ -2327,8 +2330,64 @@ export function linkModule(kit, selection, layout = null, extensionIds = [], set
   return {...done(second), l2: {blobs, left, records: at}};
 }
 
+// The most a package's preview file may hold (tooling/package_preview.py MOST_BYTES).
+export const PACKAGE_PREVIEW_MOST = 4 * 1024 * 1024;
+// A package row's preview file listing (tooling/package_preview.py row_fields), or null for none or one not well formed:
+// a machine without a preview shows its icon, whatever its row says.
+function previewListing(pkg) {
+  const p = pkg.preview;
+  return p && typeof p === 'object' && p.file === pkg.id + '.preview.json' && Number.isInteger(p.bytes) && p.bytes > 0 &&
+    p.bytes <= PACKAGE_PREVIEW_MOST && typeof p.sha256 === 'string' && /^[0-9a-f]{64}$/.test(p.sha256)
+    ? {file: p.file, bytes: p.bytes, sha256: p.sha256} : null;
+}
+
+// The fields a package's preview file (`bytes`) gives its machine (packageMachine): its artwork, controls' layout and
+// browser preview, as a kit gives a machine it links in. Throws when the bytes are not those its row lists, or not
+// its preview.
+export async function readPackagePreview(machine, bytes) {
+  const listing = machine?.previewFile;
+  check(listing && bytes instanceof Uint8Array && bytes.length === listing.bytes, `${machine?.id}: preview file size mismatch`);
+  check(await sha256(bytes) === listing.sha256, `${machine.id}: preview file SHA-256 mismatch`);
+  const record = JSON.parse(decoder.decode(bytes));
+  check(record && typeof record === 'object' && record.schema === 'open-xy.package-preview' && record.schema_version === 1 &&
+    record.id === machine.id && typeof record.artwork === 'string' && record.artwork.length > 0 &&
+    (record.positions === undefined || record.positions === null || Array.isArray(record.positions)) &&
+    (record.fullCanvas === undefined || record.fullCanvas === 1) &&
+    (record.grayscaleArtwork === undefined || typeof record.grayscaleArtwork === 'string'), `${machine.id}: not its preview file`);
+  const preview = record.preview;
+  check(preview === undefined || preview && typeof preview === 'object' && typeof preview.wasm === 'string' &&
+    typeof preview.sha256 === 'string' && /^[0-9a-f]{64}$/.test(preview.sha256) &&
+    preview.graphics && typeof preview.graphics === 'object' && Array.isArray(preview.defaults) &&
+    preview.defaults.every(Number.isInteger), `${machine.id}: invalid browser preview`);
+  return {artwork: record.artwork, positions: record.positions, pages: record.pages === true,
+    ...(record.fullCanvas === 1 ? {fullCanvas: 1} : {}), ...(record.grayscaleArtwork ? {grayscaleArtwork: record.grayscaleArtwork} : {}),
+    ...(preview ? {preview} : {})};
+}
+
+// Fetches a listed machine's preview file once (`fetchBytes(url)` resolves to its bytes) and gives the machine what it
+// holds (readPackagePreview). Resolves to whether the machine now has it: a machine whose file is missing or fails its
+// checks keeps its icon, and is fetched again only when asked to (retryPackagePreview).
+const packagePreviews = new WeakMap(), failedPreviews = new WeakSet();
+export function loadPackagePreview(machine, fetchBytes) {
+  if (!machine?.previewFile || failedPreviews.has(machine)) return Promise.resolve(Boolean(machine?.artwork));
+  let load = packagePreviews.get(machine);
+  if (!load) {
+    load = (async () => {
+      Object.assign(machine, await readPackagePreview(machine, await fetchBytes('packages/' + machine.previewFile.file)));
+      return true;
+    })().catch(() => { packagePreviews.delete(machine); failedPreviews.add(machine); return false; });
+    packagePreviews.set(machine, load);
+  }
+  return load;
+}
+// A machine whose preview file failed is fetched again by its next loadPackagePreview (the side panel asks for it).
+export const retryPackagePreview = machine => { if (machine && !machine.artwork) failedPreviews.delete(machine); };
+// Whether a machine has a preview file it has not fetched yet (one that failed counts as none until retried).
+export const pendingPreview = machine => Boolean(machine?.previewFile && !machine.artwork && !failedPreviews.has(machine));
+
 // Convert a kit.packages catalog entry into the shape used by gallery, browsing, and selection helpers.
 export function packageMachine(pkg) {
+  const listing = previewListing(pkg);
   return {
     id: pkg.id,
     name: pkg.title ?? pkg.name ?? pkg.id,
@@ -2337,7 +2396,9 @@ export function packageMachine(pkg) {
     origin: pkg.source ? pkg.origin ?? 'catalog' : 'personal',
     ...(pkg.source ? {source: pkg.source} : {}),
     ...Object.fromEntries(['updated', 'cpu', 'keywords'].filter(key => pkg[key] !== undefined).map(key => [key, pkg[key]])),
-    controls: [],
+    controls: Array.isArray(pkg.controls) ? [...pkg.controls] : [],
+    ...(typeof pkg.icon === 'string' && pkg.icon ? {icon: pkg.icon} : {}),
+    ...(listing ? {previewFile: listing} : {}),
     identity: {},
     loadable: true,
     file: pkg.file,
@@ -2372,14 +2433,21 @@ export const LOADER_BASE_USERS = ['loadable', 'trackControl', 'auxTrack', 'contr
 
 // Every selectable machine in a kit: compiled-in machines followed by loadable packages. Packaged extensions are none
 // (loadableExtensions).
+// Each row's machine is made once, so what it is given later (its preview, loadPackagePreview) stays with it.
+const packagedMachines = new WeakMap();
+const listedMachine = pkg => {
+  let machine = packagedMachines.get(pkg);
+  if (!machine) packagedMachines.set(pkg, machine = packageMachine(pkg));
+  return machine;
+};
 export function allMachines(kit) {
   if (!kit) return [];
-  return [...(kit.machines ?? []), ...(kit.packages?.packages ?? []).filter(p => p.kind !== 'extension').map(packageMachine)];
+  return [...(kit.machines ?? []), ...(kit.packages?.packages ?? []).filter(p => p.kind !== 'extension').map(listedMachine)];
 }
 // The extensions the loader loads from files, by name; kit.extensions are the ones linked into the OS. A selection
 // keeps their IDs with the machines' (partitionSelection).
 export const loadableExtensions = kit =>
-  (kit?.packages?.packages ?? []).filter(p => p.kind === 'extension').map(packageMachine).sort(byName);
+  (kit?.packages?.packages ?? []).filter(p => p.kind === 'extension').map(listedMachine).sort(byName);
 
 // Split a combined UI selection into compiled-in machine IDs and loadable package IDs, extensions' included.
 export function partitionSelection(kit, ids = []) {
@@ -3328,10 +3396,15 @@ export const kitHeader = (names, controls, shown) =>
   [shown.map(slot => names.labels[slot]), shown.map(slot => names.used[slot] ? String(controls[slot]) : '')];
 
 export function graphicsForMachine(machine, {graphics = 'colorful', graphicsOverrides = {}} = {}) {
-  const mode = machine.artwork && Object.hasOwn(graphicsOverrides, machine.id) ? graphicsOverrides[machine.id] : graphics;
+  // A machine in its own file takes the look chosen for all (its preview shows it; the file installs its own screen),
+  // never one of its own, which a build could not apply (buildAssets).
+  const mode = machine.artwork && !machine.loadable && Object.hasOwn(graphicsOverrides, machine.id) ? graphicsOverrides[machine.id] : graphics;
   check(['colorful', 'grayscale'].includes(mode), 'Invalid machine graphics setting');
-  return machine.artwork ? mode : 'colorful';
+  return hasScreen(machine) ? mode : 'colorful';
 }
+// Whether a machine has its own screen: its artwork, or a preview file that holds it (loadPackagePreview), even before
+// it is fetched.
+export const hasScreen = machine => Boolean(machine.artwork || machine.previewFile);
 
 export async function buildAssets(kit, selection, catalog, numbers, options = {}, extensionIds = [], extra = {}) {
   // Older extension-aware callers pass their selection as the fifth argument.

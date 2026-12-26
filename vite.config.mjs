@@ -6,7 +6,8 @@ import {fileURLToPath} from 'node:url';
 import {gzipSync} from 'node:zlib';
 import {defineConfig, loadEnv, normalizePath} from 'vite';
 import {KIT_JSON_KEYS, openKit} from './builder/core.mjs';
-import {packageScreens, showcaseFiles} from './builder/showcase.mjs';
+import {packagePreviews, packageScreens, showcaseFiles} from './builder/showcase.mjs';
+import {listedPackages} from './tools/site_packages.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 // A new public build for each release. Never package a previous or internal reference.
@@ -110,24 +111,6 @@ export function listedBundles(kit, folder) {
   });
 }
 
-// Verified standalone loadable synth packages listed in kit.packages (tooling/browser_kit.py --packages),
-// read from OPEN_XY_PACKAGES (or packages/ beside OPEN_XY_KIT) and published at packages/<file>.
-export function listedPackages(kit, folder, kitPath = null) {
-  const index = kit ? JSON.parse(kit).packages ?? null : null;
-  if (!index?.packages?.length) return [];
-  const sourceDir = folder ? resolve(root, folder) : kitPath ? resolve(dirname(kitPath), 'packages') : null;
-  if (!sourceDir || !existsSync(sourceDir))
-    throw new Error('This kit lists loadable packages: set OPEN_XY_PACKAGES to the folder holding them.');
-  const files = [{fileName: 'packages/index.json', source: readFileSync(resolve(sourceDir, 'index.json'))}];
-  for (const pkg of index.packages) {
-    const source = readFileSync(resolve(sourceDir, basename(pkg.file)));
-    if (source.length !== pkg.bytes || createHash('sha256').update(source).digest('hex') !== pkg.sha256)
-      throw new Error(`packages/${pkg.file} differs from the kit's listing.`);
-    files.push({fileName: `packages/${basename(pkg.file)}`, source});
-  }
-  return files;
-}
-
 export default defineConfig(async ({command, mode}) => {
   const env = loadEnv(mode, root, 'OPEN_XY_');
   const configured = process.env.OPEN_XY_KIT ?? env.OPEN_XY_KIT;
@@ -144,10 +127,12 @@ export default defineConfig(async ({command, mode}) => {
   const noShowcase = () => showcaseFiles({machines:[]});
   // The dev server runs without the packages' folder, showing their synths without screens; a build needs it.
   const readScreens = async () => {
-    try { return await packageScreens(listedPackages(kit, packageFolder, kitPath)); }
-    catch (error) { if (command !== 'serve') throw error; console.warn(error.message); return {}; }
+    try {
+      const files = listedPackages(kit, packageFolder, kitPath);
+      return [await packageScreens(files), await packagePreviews(JSON.parse(kit), files)];
+    } catch (error) { if (command !== 'serve') throw error; console.warn(error.message); return [{}, {}]; }
   };
-  const readShowcase = async () => kit ? showcaseFiles(JSON.parse(kit), await readScreens())
+  const readShowcase = async () => kit ? showcaseFiles(JSON.parse(kit), ...await readScreens())
     : previewPath ? showcaseFiles(JSON.parse(readFileSync(previewPath, 'utf8'))) : noShowcase();
   let showcase = await readShowcase();
   let releaseOutput;

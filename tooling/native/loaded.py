@@ -1,5 +1,6 @@
 """Open-XY native / loaded: a machine kept in its own file (docs/loadable.md), compiled and linked apart from the base."""
 import dataclasses
+import subprocess
 import json
 import tempfile
 import threading
@@ -341,12 +342,15 @@ def seal_places(directory, m, data):
 
 
 def package_machines(out, toolchain, compiler, machines, *, catalog_entries=None, overwrite=False, profile=None,
-                     refused=None, places=False):
+                     refused=None, preview_cxx=None, no_preview=None, places=False):
     """Build standalone format-4 `.xymod` packages for `machines` (any number,
     without `--stock-os`, a base `module.elf`, or the loader's slot limit) into `out`, verify
     each on the current runtime interface, and write `out/index.json`. One whose parts need a routine the export
-    table doesn't have stops it, or, with `refused` (a dict), is left out and its reason noted there by ID. With
-    `places`, each machine's seal_places is written beside its file as `<id>.places.json`, its file unchanged."""
+    table doesn't have stops it, or, with `refused` (a dict), is left out and its reason noted there by ID.
+    With `preview_cxx` (Clang++ with wasm32), each machine's browser preview file is written beside its package and
+    listed in its row (tooling/package_preview.py); one without is listed without, and why noted in `no_preview` (a
+    dict) by ID. With `places`, each machine's seal_places is written beside its file as `<id>.places.json`, its
+    file unchanged."""
     from . import execute
     machines = [dataclasses.replace(m, loadable=1) for m in machines]
     require(machines, 'At least one machine is required to package')
@@ -399,8 +403,20 @@ def package_machines(out, toolchain, compiler, machines, *, catalog_entries=None
             (output / (m.id + xymod.EXTENSION)).write_bytes(data)
             if places and m.kind != 'extension':
                 save_json(output / f'{m.id}.places.json', seal_places(work, m, data))
+            record = package_record(m, data, verified, entry)
+            if preview_cxx is not None:
+                from .. import package_preview
+                try:
+                    record.update(package_preview.write(output, m, preview_cxx))
+                    reason = None if 'preview' in record else package_preview.why_none(m)
+                except (ValueError, OSError, subprocess.SubprocessError) as error:  # never refused for want of a preview
+                    record.update(package_preview.list_fields(m))
+                    reason = str(error)
+                if reason is not None and no_preview is not None:
+                    with lock:
+                        no_preview[m.id] = reason
             with lock:
-                results[m.id] = package_record(m, data, verified, entry)
+                results[m.id] = record
 
         in_parallel([[m] for m in machines], build_one)
 

@@ -93,7 +93,8 @@ def main(argv=None):
         tools = [*(['--toolchain', args.toolchain] if args.toolchain else []),
                  *(['--compiler', args.compiler] if args.compiler else [])]
         # A machine that cannot be a file is named and stays compiled into the kit (browser_kit.kit_collection_entries).
-        run([python, 'sdk.py', 'catalog', 'package', '--out', packages, *tools])
+        # Each with its browser preview file beside it (tooling/package_preview.py).
+        run([python, 'sdk.py', 'catalog', 'package', '--out', packages, '--cxx', args.preview_cxx, *tools])
         # The SDK's own extensions ship with the SDK, not the catalog (browser_kit.sdk_extension); those for
         # developers alone (extensions/dev) do not ship.
         folders = [ROOT / Path(name).parent for name in sorted(git('ls-files', ':(glob)extensions/*/extension.json').split())]

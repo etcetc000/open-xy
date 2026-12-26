@@ -819,6 +819,20 @@ def main(argv=None):
     packaging.add_argument('--tags', action='store_true', help='also confirm each release tag still names its commit')
     packaging.add_argument('--toolchain', type=Path, help='pinned binutils directory (default: local/toolchain/bin)')
     packaging.add_argument('--compiler', type=Path, help='pinned Blackfin GCC bundle root (default: local/toolchain)')
+    packaging.add_argument('--cxx', default='clang++',
+                           help='Clang++ with wasm32/wasm-ld, for the browser preview file beside each package')
+    packaging.add_argument('--no-previews', action='store_true', help='write no browser preview files')
+    previewing = command.add_parser('previews', help="copy a folder of packages (sdk.py catalog package) with each "
+                                    "machine's browser preview file, built from the catalog release it was packaged from")
+    previewing.add_argument('--packages', type=Path, required=True, help='the verified packages folder (with index.json)')
+    previewing.add_argument('--out', type=Path, required=True, help='a new folder for the packages and their previews')
+    add_overwrite_argument(previewing)
+    previewing.add_argument('--cache', type=Path, default=CACHE, help='fetched machines (default: local/catalog)')
+    previewing.add_argument('--cxx', default='clang++', help='Clang++ with wasm32/wasm-ld')
+    previewing.add_argument('--jobs', type=int, default=2, help='previews built at once (default: 2)')
+    previewing.add_argument('--id', action='append', default=[], metavar='ID',
+                            help="build only this machine's preview (repeatable; default: every one); the others are "
+                                 'listed with their controls and no preview')
     packaging.add_argument('--id', action='append', default=[], metavar='ID',
                            help='package only this published catalog machine or extension ID (repeatable; default: every one of a kind '
                                 'the loader loads that can be a file, naming the others)')
@@ -883,15 +897,43 @@ def main(argv=None):
                         print(f'SKIPPED: {name}: {reason}')
                 fetched = [m for m in fetched if reasons[m.id] is None]
             tools = resolve_toolchain(args.toolchain, args.compiler)
-            refused = None if args.id else {}
+            refused, no_preview = None if args.id else {}, {}
             index = native.package_machines(args.out, *tools, fetched,
                                             catalog_entries={m.id: {**e, 'updated': commit_date(m)}
                                                              for m in fetched for e in entries if e['id'] == m.id},
-                                            overwrite=args.overwrite, refused=refused)
+                                            overwrite=args.overwrite, refused=refused,
+                                            preview_cxx=None if args.no_previews else args.cxx, no_preview=no_preview)
             for name, reason in sorted((refused or {}).items()):
                 print(f'SKIPPED: {name}: {reason}')
+            for name, reason in sorted(no_preview.items()):
+                print(f'NO PREVIEW: {name}: {reason}')
             print(f"PASS: packaged {len(index['packages'])} modules "
                   f"(format {index['format']}, interface {index['interface']}): {args.out / 'index.json'}")
+            return 0
+        if args.command == 'previews':
+            from . import package_preview
+            from .loadable import verifier
+            index, _verified = verifier.verify_package_index(args.packages)
+            published = {e['id']: e for e in catalogs[0][2] if e['status'] == 'published'}
+            machines, left = {}, {}
+            for row in index['packages']:
+                entry = published.get(row['id'])
+                if row['kind'] == 'extension':
+                    continue
+                # The release the package was built from, and only that one.
+                if entry is None or row.get('source', {}).get('commit') != entry['commit']:
+                    left[row['id']] = 'packaged from a release the catalog no longer pins'
+                    continue
+                machines[row['id']] = fetch(entry, args.cache.resolve())
+            unknown = sorted(set(args.id) - {row['id'] for row in index['packages']})
+            require(not unknown, 'Not a package in this folder: ' + ', '.join(unknown))
+            index, missing = package_preview.add_previews(args.packages, args.out, machines, args.cxx,
+                                                          overwrite=args.overwrite, jobs=args.jobs,
+                                                          only=set(args.id) or None)
+            for name, reason in sorted({**missing, **{k: v for k, v in left.items() if not args.id or k in args.id}}.items()):
+                print(f'NO PREVIEW: {name}: {reason}')
+            shown = sum('preview' in row for row in index['packages'])
+            print(f"PASS: {shown} of {len(index['packages'])} packages have a browser preview: {args.out / 'index.json'}")
             return 0
         found, tested, failures = {}, {}, []
         keep_going = args.command == 'test' and args.keep_going
