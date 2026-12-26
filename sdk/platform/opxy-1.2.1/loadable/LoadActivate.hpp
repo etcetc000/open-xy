@@ -305,7 +305,7 @@ void registerSlot(u32 k)
         at = putStages(at, o.fileBytes);
     } else {
         at = put(at, " failed reason=", reason);
-        if (reason == 21 || reason == 27) {
+        if (reason == 21 || reason == 27 || reason == kMissingExport) {
             at = put(put(at, " needs="), o.need);
         }
         if (reason == contract::kConflict) {

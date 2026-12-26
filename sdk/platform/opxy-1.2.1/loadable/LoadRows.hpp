@@ -497,12 +497,12 @@ opxy::platform::Screen* screens;
 /// The generic page's artwork file, which the base itself holds.
 const char kAsset[] = OPXY_LOAD_ASSET;
 /// What a page says for each reason a mod can't run (tooling/loadable/xymod.py MESSAGES).
-const char* const kMessages[32] = {OPXY_LOAD_MESSAGES};
+const char* const kMessages[64] = {OPXY_LOAD_MESSAGES};
 /// Each reason's name in the status files' "why".
-const char* const kWhy[32] = {
+const char* const kWhy[64] = {
     OPXY_LOAD_WHY}; // tooling/loadable/xymod.py WHY: the status files' reason names
 /// Why a slot shows the generic page instead of its own, by Placed::display, for the log.
-const char* const kDisplayReasons[32] = {
+const char* const kDisplayReasons[64] = {
     OPXY_LOAD_DISPLAY_REASONS}; // tooling/loadable/xymod.py DISPLAY_REASONS
 
 /// A parameter's record in a slot's descriptor.

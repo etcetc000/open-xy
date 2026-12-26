@@ -12,24 +12,34 @@ namespace opxy::platform::contract {
 /// The reason a mod is left out for one that already has what it claims (tooling/loadable/xymod.py
 /// REASONS).
 inline constexpr u32 kConflict = 29;
-/// Take a placed extension's record from its part and hold its row in the extension table. The
-/// record must be the package's (its kind and ID) and point only into its part. Return 0 with
+/// Check a placed extension's record and hold its row in the extension table. The record must be
+/// the package's (its kind and ID); the tables it points to are copies in the room after its part
+/// (LoadFile.hpp placedExtension), and everything else they point to is in its part. Return 0 with
 /// `held` set, 13 for a record this base can't run, or kConflict with the other extension's ID in
 /// `need` (32 bytes).
 /// @param row The extension's row in the table.
 /// @param id The package's ID.
-/// @param at The record's address.
+/// @param record The record, whole as this base knows it (LoadFile.hpp placedExtension).
 /// @param first The part's first address.
 /// @param end The address past its image.
+/// @param roomFirst The first address of the room the copies are in.
+/// @param roomEnd The address past them.
+/// @param editorCalls How many callbacks Sample Studio's editor has in the file's version.
+/// @param playerCalls How many its player has.
 /// @param held Set to the record once the row is held.
 /// @param need Set to the other extension's ID.
 /// @return 0, 13 or kConflict.
-static u32 holdExtension(u32 row, const char* id, u32 at, u32 first, u32 end,
+static u32 holdExtension(u32 row, const char* id, const ExtensionRecord* record, u32 first, u32 end,
+                         u32 roomFirst, u32 roomEnd, u32 editorCalls, u32 playerCalls,
                          const ExtensionRecord*& held, char* need)
 {
     const auto inside = [first, end](const void* p, u32 bytes) {
         const u32 from = static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(p));
         return from % 4 == 0 && from >= first && from <= end && bytes <= end - from;
+    };
+    const auto copied = [roomFirst, roomEnd](const void* p, u32 bytes) { // a table's copy
+        const u32 from = static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(p));
+        return from % 4 == 0 && from >= roomFirst && from <= roomEnd && bytes <= roomEnd - from;
     };
     const auto named = [first, end](const char* p) { // a name of at most 63 characters
         const u32 from = static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(p));
@@ -41,7 +51,7 @@ static u32 holdExtension(u32 row, const char* id, u32 at, u32 first, u32 end,
         return false;
     };
     const auto placedMaster = [&](const master_processor::Registration* m) {
-        if (!inside(m, sizeof *m) || !inside(m->processor, sizeof *m->processor) ||
+        if (!copied(m, sizeof *m) || !inside(m->processor, sizeof *m->processor) ||
             !inside(m->display, sizeof *m->display) || !named(m->id) ||
             !named(m->processor->label) || m->parameterCount > parameter_slots ||
             !inside(m->parameters, m->parameterCount * sizeof *m->parameters)) {
@@ -55,7 +65,7 @@ static u32 holdExtension(u32 row, const char* id, u32 at, u32 first, u32 end,
         return true;
     };
     const auto placedPage = [&](const DrumlinePage* page) {
-        if (!inside(page, sizeof *page) || !page->tag || page->tag >> 16 ||
+        if (!copied(page, sizeof *page) || !page->tag || page->tag >> 16 ||
             !inside(page->processor, sizeof *page->processor) || !page->count ||
             page->count > drumline::max_parameters ||
             !inside(page->parameters, page->count * sizeof *page->parameters)) {
@@ -77,32 +87,30 @@ static u32 holdExtension(u32 row, const char* id, u32 at, u32 first, u32 end,
         return true;
     };
     const auto placedStudio = [&](const studio::Editor* editor, const studio::Player* player) {
-        if (!inside(editor, sizeof *editor) || !inside(player, sizeof *player)) {
+        if (!copied(editor, sizeof *editor) || !copied(player, sizeof *player)) {
             return false;
         }
-        // Every callback is set: a table is its callbacks alone.
-        static_assert(sizeof *editor == 4 * sizeof(void*) && sizeof *player == 6 * sizeof(void*),
+        // Each callback its file's version has is set, and a later one is null: a table is its
+        // callbacks alone.
+        static_assert(sizeof *editor % sizeof(void*) == 0 && sizeof *player % sizeof(void*) == 0,
                       "");
         const auto* const keys = reinterpret_cast<const void* const*>(editor);
         const auto* const sound = reinterpret_cast<const void* const*>(player);
         bool set = true;
-        for (u32 i = 0; i < 4; ++i) {
-            set &= inside(keys[i], 1);
+        for (u32 i = 0; i < sizeof *editor / sizeof(void*); ++i) {
+            set &= i < editorCalls ? inside(keys[i], 1) : !keys[i];
         }
-        for (u32 i = 0; i < 6; ++i) {
-            set &= inside(sound[i], 1);
+        for (u32 i = 0; i < sizeof *player / sizeof(void*); ++i) {
+            set &= i < playerCalls ? inside(sound[i], 1) : !sound[i];
         }
         return set;
     };
-    const auto* const record =
-        reinterpret_cast<const ExtensionRecord*>(static_cast<__UINTPTR_TYPE__>(at));
-    if (!inside(record, sizeof *record) || record->kind != extension_kind ||
-        !inside(record->hooks, sizeof *record->hooks) ||
+    if (record->kind != extension_kind || !copied(record->hooks, sizeof *record->hooks) ||
         (record->motion &&
-         (!inside(record->motion, sizeof *record->motion) ||
+         (!copied(record->motion, sizeof *record->motion) ||
           (record->motion->monitor_text &&
            !inside(record->motion->monitor_text, sizeof *record->motion->monitor_text)))) ||
-        (record->live && (!inside(record->live, sizeof *record->live) ||
+        (record->live && (!copied(record->live, sizeof *record->live) ||
                           (record->live->controls &&
                            !inside(record->live->controls, sizeof *record->live->controls)))) ||
         (record->master && !placedMaster(record->master)) ||

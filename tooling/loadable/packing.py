@@ -11,26 +11,14 @@ from .part_link import link_part
 from .reference_loader import checked, place, place_gui, place_machine, place_part
 from .xymod import (
     CONTROL_ENTRIES, CONTROL_STATE, DISPLAY_REASONS, DISPLAY_STATE, ENTRIES, EXPORT_NAMES, EXTENSION, GUI_ENTRIES,
-    HAS_GUI_PART, KINDS, LINE, ROLE_GUI, ROOT, SERVICE, SHARED, SYNTHETIC_NUMBERS, VOICES
+    HAS_GUI_PART, KINDS, LINE, ROLE_GUI, ROOT, SHARED, SYNTHETIC_NUMBERS, VOICES
 )
 
 
-def needs(m, part):
-    """The capabilities a machine's file needs (NEED): request memory, and the base services
-    it uses (native.service_users: track control, aux tracks, the Shift row's drums and locks)."""
-    from dataclasses import replace
-
-    from ..native import Collection, active_services, config, service_users
+def needs(part):
+    """The capabilities a machine's file needs for the memory its part asks for (with_content adds the content's)."""
     purposes = {p for p, _n, _a in part['requests']}
-    memory = [name for name, purpose in (('memory.voices', VOICES), ('memory.shared', SHARED)) if purpose in purposes]
-    studio = m.kind == 'extension' and m.sample_studio
-    users = service_users(Collection([], [replace(m, sample_studio=False) if studio else m]) if m.kind == 'extension' else [m])
-    services = active_services(config(), users)
-    if studio:  # its editor also uses the samples service, which a build with one gets from another user
-        services = services | active_services(config(), ['sampleStudio']) | {'samples'}
-    if m.kind == 'extension' and m.capabilities:  # switched on by the loader, not linked with the file
-        services = services - set(m.capabilities) | {'extensions', 'site_switch'}
-    return memory + [SERVICE + s for s in sorted(services)]
+    return [name for name, purpose in (('memory.voices', VOICES), ('memory.shared', SHARED)) if purpose in purposes]
 
 
 def gui_entries(m):
@@ -200,7 +188,7 @@ def pack_machine(m, part, gui=None, l2=None, voice=None, memory=None, metadata=N
                 (b'REQS', encode_reqs(part['requests'], gui=[*gui['requests'], *gui_requests(m)] if gui else ())),
                 *([(b'GUIP', encode_part(gui))] if gui else []),
                 (b'AUDP', encode_part(part)), *([(b'L2PL', l2)] if l2 else [])]
-    head = manifest(m.id, m.native_name, needs=needs(m, part), own_page=bool(gui), memory=memory,
+    head = manifest(m.id, m.native_name, needs=needs(part), own_page=bool(gui), memory=memory,
                     **package_metadata(m, metadata), **start_facts(m))
     return pack(head, sections, flags=HAS_GUI_PART if gui else 0)
 
@@ -220,7 +208,7 @@ def pack_mach(m, part, l2=None, memory=None, metadata=None):
         room = player_room(m)
         more = {**start_facts(m), **({} if preset_kind(m) else {'default_params': catalog_defaults(m.definition)}),
                 **({'player': room} if room else {})}
-    head = manifest(m.id, m.native_name, m.kind, needs=needs(m, part), own_page=own_page, memory=memory,
+    head = manifest(m.id, m.native_name, m.kind, needs=needs(part), own_page=own_page, memory=memory,
                     **package_metadata(m, metadata), **more)
     return pack(head, [(b'MACH', encode_part(part)), *([(b'L2PL', l2)] if l2 else [])])
 

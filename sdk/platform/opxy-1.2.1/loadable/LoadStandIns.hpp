@@ -149,7 +149,7 @@ const opxy::platform::Player* playerAt(u32 i)
         return nullptr;
     }
     const Slot& s = slots[waiting_players[i].k];
-    return s.running ? s.made->player->player() : &waiting_players[i].player;
+    return s.running ? s.player : &waiting_players[i].player;
 }
 /// A row's lookup, which stock's tables call without an argument.
 /// @tparam I The stand-in's index.
@@ -189,7 +189,7 @@ const void* takenOver(void* self, u32 method)
     if (!s.running || static_cast<const SavedBytes*>(opxy::platform::player_state(self))->count) {
         return nullptr;
     }
-    const opxy::platform::Player* const own = s.made->player->player();
+    const opxy::platform::Player* const own = s.player;
     // A key held since before then plays on the instrument, and its release would go to the player:
     // end it, as stock does when it changes a track's player (8d57ed9a).
     opxy::platform::stock<void(void*)>(opxy::platform::kMaestroAllOff)(self);

@@ -192,7 +192,8 @@ void readManifest(u32 k)
             reinterpret_cast<contract::Token*>(text + alignUp(bytes, 4));
         const contract::Kind* const kind = kindOf(head);
         char need[32];
-        const u32 reason = checkManifest(s, kind, text, bytes, tokens, s.name, need);
+        u32 minor;
+        const u32 reason = checkManifest(s, kind, text, bytes, tokens, s.name, minor, need);
         const contract::Json j{text, bytes, 0, 0, tokens, true}; // the values checkManifest found
         if (reason != 12) {
             readContent(k, j); // 12: there may be none

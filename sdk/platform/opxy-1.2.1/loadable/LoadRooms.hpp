@@ -213,7 +213,7 @@ opxy::u32 sdk_loader_player_extra(const opxy::platform::Player* p, opxy::u32 tra
             *to = w.banks + opxy::platform::kTracks * alignUp(w.tail, 4);
             return w.tail;
         }
-        if (s.made && s.made->player && s.playerExtra && p == s.made->player->player()) { // its own extra state
+        if (s.made && s.player && s.playerExtra && p == s.player) { // its own extra state
             const auto* const more = reinterpret_cast<const opxy::platform::PlayerSavedMore*>(p->saved);
             if (!more || !more->extra_bank) {
                 return 0;

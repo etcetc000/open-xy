@@ -86,7 +86,7 @@ function encodeDesc({display = null, control = null} = {}) {
 
 // Build a synthetic format-4 .xymod matching tooling/loadable/container.py:pack for host/JS tests (whole: a whole synth's).
 export async function makeXymod({
-  id, name = id, iface = '0.9', format = 4, needs = ['service.audio_tick', 'service.loadable'],
+  id, name = id, iface = '1.0', format = 4, needs = ['memory.voices'],
   display = {stem: id, asset: `${id}.svg`}, control = null, content = null,
   manifestOverrides = {}, defaultParams = [1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000],
   corruptSums = false, whole = false, kindCode = whole ? 16 : 0,
@@ -107,7 +107,7 @@ export async function makeXymod({
   const contEntries = Object.entries(contMap).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   const manifest = {
     schema: 'open-xy.module', schema_version: 1,
-    id, name, kind: 'synth', device: 'op-xy', os: ['1.2.1'],
+    id, name, kind: 'synth', device: 'op-xy',
     imports: {'open-xy': iface}, needs,
     own_page: Boolean(display),
     content: contEntries.map(([path, bytes]) => ({path, bytes: bytes.length})),

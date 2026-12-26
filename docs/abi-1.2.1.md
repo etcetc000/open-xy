@@ -25,7 +25,9 @@ Compiled code names a stock address in SDRAM (`84000000` and up) by the link-tim
 (`tests/test_stock_symbols.py`). Both linkers define each symbol a link imports at its
 address (`tooling/native/services.py` `stock_symbols`, `builder/core.mjs` `stockSymbols`);
 either takes a function that places an address elsewhere. Code calls a stock function through
-a register, as before. L1 and L2 addresses, the boot ROM and registers stay numbers.
+a register, as before. A `.xymod` file names an address in the chip's L1 and L2 memory the same way, and reaches the boot
+ROM's float routines through the base's exports; the packer refuses one that holds either address as a number
+([imports](loadable.md#the-file)). Elsewhere L1 and L2 addresses, the boot ROM and registers stay numbers.
 
 ## What a build changes
 
@@ -78,7 +80,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Automatic input envelope | 1 optional | Fades only live-input scratch before dry/FX additions, preserving manual monitoring and stock protection |
 | Preset scan | 2 | Hides factory presets whose engine the build does not install; finds packs and their presets without listing every sample ([presets](#presets)) |
 | Startup label | 1 | Shows `OPEN <version>-1.2.1` at boot, `<version>` from [`VERSION`](../VERSION), through the stock startup text renderer |
-| Device identity | 1, and the global parameter receiver call | Reads the [device identity](api.md#device-identity) on the GUI processor and sends it to the audio processor ([device identity](#device-identity)); linked only with a machine declaring `"deviceIdentity": 1` |
+| Device identity | 1, and the global parameter receiver call | Reads the [device identity](api.md#device-identity) on the GUI processor and sends it to the audio processor ([device identity](#device-identity)); linked only with a machine declaring `"deviceIdentity": 1` or `"deviceSeed": 1`, and in every [loader base](loadable.md#a-machines-part) |
 | Extension events | 8 | Observes live input, stock transport and queued controls for extensions, lets a Record double-tap owner edit notes through stock editing and undo, and lets an extension add [USB host drivers](#usb-host-drivers) while the host stack starts; linked when an extension is selected or a track-control machine subscribes to input notes |
 | Audio transport | 2 | Runs the SDK's snapshot service after stock's background service on the audio processor (`8c0ba4f4`, stock `8d4d6a10` first) and takes SDK packets before stock's receive between the processors (`8d5b1af4`): only a packet starting with the SDK header (4, then `OXAD`) is taken, every other packet, empty ones included, goes to stock `8d4d669e` with its registers; a taken packet returns 0, which the caller does not read (it reloads R0 at `8d5b17a8`); linked only with a synth or effect declaring [`audioTransport`](display.md#audio-snapshots) |
 | Live input | 2 | Transforms the monitored Aux 5 analog input scratch and tracks interruptions |
@@ -3694,7 +3696,8 @@ positive-scale hide transform for degenerate geometry. All this runs on the GUI 
 
 ## Device identity
 
-The `device_identity` service gives machines declaring `"deviceIdentity": 1` the
+The `device_identity` service gives machines declaring `"deviceIdentity": 1` (or a
+device seed), and every machine a [loader base](loadable.md#a-machines-part) loads from its file, the
 [device identity](api.md#device-identity) (`DeviceIdentity.cpp`,
 `device_identity_hooks.s`). Each processor keeps its own copy, which never
 changes once marked known; `opxy_device_identity` copies it out.

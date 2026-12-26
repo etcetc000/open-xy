@@ -14,7 +14,7 @@ import unittest
 from unittest import mock
 import zlib
 
-from tooling import native, platform_files, startup
+from tooling import loadable_abi, native, platform_files, rom_float, startup
 from tooling.language import PORTABLE_STD
 from tooling.loadable import (
     budgets, container, descriptors, eligible, loader_source, packing, part_link, reference_loader, verifier, xymod
@@ -100,8 +100,8 @@ class File(unittest.TestCase):
         data = packing.with_content(synthetic_file(), content)
         fields = container.unpack(data)
         m = fields['manifest']
-        self.assertEqual((m['id'], m['name'], m['kind'], m['device'], m['os'], m['imports'], fields['standard']),
-                         ('sift', 'Sift', 'synth', 'op-xy', ['1.2.1'], {'open-xy': f'{xymod.ABI_MAJOR}.{xymod.ABI_MINOR}'}, 4))
+        self.assertEqual((m['id'], m['name'], m['kind'], m['device'], 'os' in m, m['imports'], fields['standard']),
+                         ('sift', 'Sift', 'synth', 'op-xy', False, {'open-xy': f'{xymod.ABI_MAJOR}.{xymod.ABI_MINOR}'}, 4))
         self.assertEqual(m['content'], [{'path': 'display/sift.svg', 'bytes': 6}, {'path': 'presets/sift/a.json', 'bytes': 3}])
         self.assertEqual([t for t, *_ in fields['sections']], [b'DESC', b'REQS', b'AUDP', b'CONT'])
         sections = {t: (d, w) for t, d, w in fields['sections']}
@@ -117,6 +117,29 @@ class File(unittest.TestCase):
         self.assertEqual(at % 16, 0)
         for _tag, offset, _length, _word in (xymod.SECTION.unpack_from(data, 32 + 16 * k) for k in range(count)):
             self.assertEqual(offset % 16, 0)
+
+    def test_a_base_without_an_export_refuses_the_file_that_imports_it(self):
+        # A build without an export's service binds it to kit_missing (None here): the file that imports it is refused
+        # before anything of it runs (32), and one that doesn't loads.
+        for name, refused in (('_memset', True), ('sdk_track_octaves', False)):
+            exports = list(EXPORTS)
+            exports[xymod.EXPORT_NAMES.index(name)] = None
+            with self.subTest(name):
+                if refused:
+                    with self.assertRaises(xymod.Refused) as caught:
+                        reference_loader.place(synthetic_file(), 0x8d110000, 0x8d200000, exports, 'sift')
+                    self.assertEqual(caught.exception.reason, 32)
+                else:
+                    reference_loader.place(synthetic_file(), 0x8d110000, 0x8d200000, exports, 'sift')
+        self.assertEqual((xymod.REASONS[32], xymod.WHY[32], xymod.MESSAGES[32]),
+                         ('export not in this base', 'missing-export', 'not in this Open-XY'))
+        # The device names a missing service export in its refusal, in its 31 characters.
+        names = [loader_source.short_export(n) for n in xymod.EXPORT_NAMES if n in xymod.EXPORTS['services']]
+        self.assertTrue(all(0 < len(n) <= 31 for n in names))
+        self.assertIn('platform::player_state', names)
+        text = loadable_source.unit()
+        self.assertIn('if (kExports[ordinal] == reinterpret_cast<const void*>(&kitMissing)) {', text)
+        self.assertIn('kResting = 64, kLeaving = 65;', (loadable_source.FOLDER / 'LoadWanted.hpp').read_text(encoding='utf-8'))
 
     def test_reference_loader_binds_each_base(self):
         placed = reference_loader.place(synthetic_file(), 0x8d10fff1, 0x8d200000, EXPORTS, 'sift')
@@ -136,6 +159,8 @@ class File(unittest.TestCase):
     def test_refusals(self):
         good = synthetic_file()
         self.assertEqual(refused(good), 0)
+        for os, reason in ((['1.2.1'], 0), (['1.2.6', '1.2.1'], 0), (['1.2.6'], 9), ([], 9), ('1.2.1', 9), (None, 9)):
+            self.assertEqual(refused(synthetic_file(os=os)), reason, os)
         bad_crc = bytearray(good)
         bad_crc[-1] ^= 1
         version = lambda major, minor: {'imports': {'open-xy': f'{major}.{minor}'}}
@@ -153,8 +178,8 @@ class File(unittest.TestCase):
         }
         for reason, data in cases.items():
             self.assertEqual(refused(data), reason, xymod.REASONS[reason])
-        # Exact match only (no compatibility before 1.0): an older minor is refused too.
-        self.assertEqual(refused(synthetic_file(**version(xymod.ABI_MAJOR, xymod.ABI_MINOR - 1))), 7)
+        with mock.patch.object(xymod, 'ABI_MINOR', 5):  # any older minor loads, no newer one
+            self.assertEqual([refused(synthetic_file(**version(xymod.ABI_MAJOR, minor))) for minor in (0, 4, 5, 6, 10)], [0, 0, 0, 7, 7])
         self.assertEqual(refused(synthetic_file(schema_version=2)), 5)
         # The kind in the head, which the loader numbers a mod by, must be the manifest's.
         other_code = bytearray(good)
@@ -223,6 +248,26 @@ class LinkedPart(unittest.TestCase):
             symbols, _exports = part_link.write_exports_object(folder, tools, execute)
             return part_link.link_part(folder, tools, execute, 'part', [folder / 'part.o'], symbols, address, 0x10000, ['_entry'],
                                        **given)
+
+    def test_code_that_holds_an_address_in_the_chips_memory_is_refused(self):
+        def body(code):
+            return f'.text\n.global _entry\n.type _entry, STT_FUNC\n_entry:\n    R0 = 0;\n    {code}\n    RTS;\n'
+        for code, at, value in (('P2.H = 0x0803; P2.L = 0xb9c4;', 6, '0x0803b9c4'), ('R0.L = 0x2c00; R1 = R0; R0.H = 0x1190;', 8, '0x11902c00'),
+                                ('P1 = 0x11b01dc0;', 2, '0x11b01dc0'), ('.hword 0xd800, 0x1190, 0x3400, 0; /* R0 = [0x11903400] */', 2, '0x11903400'),
+                                ('R3.H = 0x1190; R3.L = 0x3400; R4 = R3; R3.L = 0x3500;', 6, '0x11903400'),
+                                ('P1 = 0x04021ac0;', 2, '0x04021ac0, an address in the chip.s boot ROM'),
+                                # As a compiler makes them: a filling low half, a shifted number, and indexed addresses.
+                                ('R0 = 16 (X); R0.H = 0x11b0;', 4, '0x11b00010'), ('R0 = 281 (X); R0 <<= 20;', 6, '0x11900000'),
+                                ('P1.H = 0x046c; P1.L = 0x0752; P2 = R0; P2 = (P2 + P1) << 2;', 12, '0x11b01d48'),
+                                ('P1.H = 0x0464; P1.L = 0; P0 = P2 + (P1 << 2);', 10, '0x11900000')):
+            with self.subTest(code=code), self.assertRaisesRegex(ValueError, f'part: _entry\\+{at:#x} holds the number {value}'):
+                self.link(body(code))
+        for routine in native.config()['boot_rom']['routines'].values():
+            self.assertTrue(rom_float.ROM_ROUTINES[0] <= int(routine['address'], 16) < rom_float.ROM_ROUTINES[1], routine)
+        # An import, numbers of a sound (2^26, 2^27, and a Q31 one just past the chip's code memory) and any number in data.
+        part = self.link(body('P2.H = stock_0803b9c4; P2.L = stock_0803b9c4; R1.H = 0x0800; R1.L = 0xffff; R2.H = 0x11a7; R2.L = 0xb960; R3.H = 0x0400; R3.L = 0;') +
+                         '.data\n    .long 0x11902c00\n')
+        self.assertEqual([xymod.EXPORT_NAMES[i] for i in part['imports']], ['stock_0803b9c4'])
 
     def test_an_address_past_an_import_stays_that_import(self):
         # Stock data 8 bytes apart: one's third word is not the other.
@@ -514,38 +559,117 @@ class Contract(unittest.TestCase):
 
 
 class RuntimeLayoutVersion(unittest.TestCase):
-    def test_the_module_abi_records_the_current_layout(self):
-        from tooling import loadable_abi
-        loadable_abi.verify(xymod.EXPORTS, loadable_abi.snapshot())
+    MACHINE, INPUT = 'runtime/MachineRecord.hpp MachineRecord', 'ui/ScreenInput.hpp Input'
+    OLD = {MACHINE: 'u32 kind ;', INPUT: 'u32 track ;', 'ui/Frame.hpp Point': 'i32 x , y ;', 'sdk_a': 'u32 sdk_a ( u32 )'}
 
-    def test_an_existing_version_cannot_be_redefined(self):
-        from tooling import loadable_abi
-        old = {'drawing_abi': 7, 'sha256': 'a' * 64}
-        new = {'drawing_abi': 8, 'sha256': 'b' * 64}
-        previous = {'abi': [0, 1], 'layouts': {'0.1': old}}
-        with self.assertRaisesRegex(ValueError, 'already has a recorded layout'):
-            loadable_abi.verify({'abi': [0, 1], 'layouts': {'0.1': new}}, new, previous)
-        loadable_abi.verify({'abi': [0, 2], 'layouts': {'0.1': old, '0.2': new}}, new, previous)
+    def verify(self, abi, exports=('sdk_a', 'sdk_b'), sizes='', **changes):
+        names = {'machine': self.MACHINE, 'input': self.INPUT, 'point': 'ui/Frame.hpp Point'}
+        layout = {**self.OLD, **{names.get(name, name): text for name, text in changes.items()}}
+        layout = {name: text for name, text in layout.items() if text}
+        loadable_abi.verify({'abi': abi, 'exports': list(exports)}, layout, layout,
+                            ({'abi': [1, 3], 'exports': ['sdk_a', 'sdk_b']}, self.OLD), sizes)
 
-    def test_the_shift_row_and_an_exports_arguments_are_part_of_the_layout(self):
-        from tooling import loadable_abi
+    def test_the_recorded_layout_is_the_current_one(self):
+        recorded = json.loads((xymod.ROOT / loadable_abi.LAYOUT_FILE).read_text())
+        observed = loadable_abi.snapshot()
+        loadable_abi.verify(xymod.EXPORTS, recorded, observed)
+        with self.assertRaisesRegex(ValueError, r'changed: sdk_voice_ticks\. If you meant it, run `python -m tooling\.loadable_abi --record`'):
+            loadable_abi.verify(xymod.EXPORTS, recorded, {**observed, 'sdk_voice_ticks': 'i32 sdk_voice_ticks ( )'})
+
+    def test_a_minor_version_only_adds(self):
+        self.verify([1, 3])
+        self.verify([1, 4], ('sdk_a', 'sdk_b', 'sdk_c'), sdk_c='void sdk_c ( )', input='u32 track ; u32 more ;')
+        sizes = 'constexpr RecordSize kMachineSizes[] = {{0, 4}, {4, sizeof(opxy::platform::MachineRecord)}};'
+        self.verify([1, 4], sizes=sizes, machine='u32 kind ; u32 more ;')
+        for message, abi, change in (
+                (r'Added to interface 1\.3: export sdk_c\. Raise "abi" .* to 1\.4', [1, 3], {'exports': ('sdk_a', 'sdk_b', 'sdk_c')}),
+                (r'MachineRecord grew: add \{5, its new size\} to kMachineSizes', [1, 5], {'sizes': sizes, 'machine': 'u32 kind ; u32 more ;'}),
+                ('went back from 1.3', [1, 2], {})):
+            with self.subTest(message), self.assertRaisesRegex(ValueError, message):
+                self.verify(abi, **change)
+
+    def test_what_would_break_older_mods_takes_a_new_major_version(self):
+        for message, change in (
+                ('export 0, sdk_a, moved or went: .*add new ones at the end', {'exports': ('sdk_b', 'sdk_a')}),
+                ('export 1, sdk_b, moved or went', {'exports': ('sdk_a',)}),
+                ('Point changed: keep it, and put new data behind a new pointer', {'point': 'i32 x , y , z ;'}),
+                ('Input changed: only add at its end', {'input': 'u32 more ; u32 track ;'}),
+                ('sdk_a changed', {'sdk_a': 'u32 sdk_a ( i32 )'}), ('Point went: keep it', {'point': ''})):
+            with self.subTest(message):
+                with self.assertRaisesRegex(ValueError, rf'(?s)interface 1\.3 would break:.*{message}.*to 2\.0'):
+                    self.verify([1, 4], **change)
+                self.verify([2, 0], **change)
+
+    def test_what_may_grow_at_its_end(self):
+        paint, stage = 'sdk/include/opxy/ui/Frame.hpp enum Paint', 'synth/TrackStage.hpp Stage'
+        self.OLD = {**self.OLD, paint: ': u32 { keep = 0 , stroke = 1 , }', stage: 'u32 hold ;', 'GUI_ENTRIES': 'display_reset display_render',
+                    'track_control/TrackControl.hpp Overlay': 'u32 count ;', 'LoadedVoices.hpp Audio': 'Note initialize ;'}
+        stage_sizes = 'constexpr RecordSize kStageSizes[] = {{0, 4}, {4, sizeof(op::track_stage::Stage)}};'
+        # An enumerator at the end, a field at the end of what the base fills, a table with its sizes, another entry.
+        self.verify([1, 4], **{paint: ': u32 { keep = 0 , stroke = 1 , fill = 2 , }'})
+        self.verify([1, 4], **{'track_control/TrackControl.hpp Overlay': 'u32 count ; u32 sources ;'})
+        self.verify([1, 4], sizes=stage_sizes, **{stage: 'u32 hold ; u32 more ;'})
+        self.verify([1, 4], GUI_ENTRIES='display_reset display_render display_more')
+        for message, change in (
+                ('Paint changed: only add at its end', {paint: ': u32 { keep = 0 , fill = 2 , stroke = 1 , }'}),
+                ('GUI_ENTRIES changed: only add at its end', {'GUI_ENTRIES': 'display_reset display_render_v2'}),
+                ('Stage changed: x holds it whole, so it can\'t grow', {stage: 'u32 hold ; u32 more ;', 'x': 'Stage stage ; u32 after ;'}),
+                ('Audio changed: keep it, .* a synth\'s new callback is a new entry at the end of ENTRIES',
+                 {'LoadedVoices.hpp Audio': 'Note initialize ; Note more ;'})):
+            with self.subTest(message), self.assertRaisesRegex(ValueError, rf'(?s)would break:.*{message}'):
+                self.verify([1, 4], sizes=stage_sizes, **change)
+        with self.assertRaisesRegex(ValueError, r'Stage grew: add \{4, its new size\} to kStageSizes'):
+            self.verify([1, 4], **{stage: 'u32 hold ; u32 more ;'})
+
+    def test_every_list_of_sizes_is_the_loaders(self):
+        loader = loadable_abi.code(loadable_abi.PLATFORM + 'loadable/LoadFile.hpp')
+        observed = loadable_abi.snapshot()
+        for name, sizes in loadable_abi.SIZES.items():
+            with self.subTest(name):
+                self.assertIn(name, observed)
+                self.assertRegex(loader, rf'\bconstexpr RecordSize {sizes}\[\] = \{{\{{0, sizeof\(')
+                self.assertRegex(loader, rf'placedTable\(r, {sizes},')
+
+    def test_what_the_shared_structures_reach_is_recorded(self):
+        # A type an export gives or a record points to, a callback's type and a constant an array is sized by.
+        now, source = loadable_abi.snapshot(), loadable_abi.source
+        for path, old, new in (
+                ('sdk/platform/opxy-1.2.1/player/Players.hpp', '    /// 1 while that page is in its slot.\n', '    u32 inserted;\n'),
+                ('sdk/platform/opxy-1.2.1/synth/SynthControls.hpp', 'struct SendView {', 'struct SendView { u32 inserted;'),
+                ('sdk/include/opxy/extension/Extension.hpp', 'using OnContext = void (*)(const Context&);',
+                 'using OnContext = void (*)(const Context&, u32);'),
+                ('sdk/platform/opxy-1.2.1/player/Players.hpp', 'struct PlayerInput {', 'struct PlayerInput { u32 inserted;'),
+                ('sdk/include/opxy/hardware/Facts.hpp', 'kTrackWords = 58', 'kTrackWords = 60')):
+            self.assertIn(old, source(path))
+            patched = lambda name, path=path, old=old, new=new: source(name).replace(old, new) if Path(name).as_posix() == path else source(name)
+            with self.subTest(path=path, change=new), mock.patch.object(loadable_abi, 'source', patched):
+                self.assertNotEqual(loadable_abi.snapshot(), now)
+        undefined = lambda name: source(name).replace('struct SendView {', 'struct SendView { Missing* m;') \
+            if Path(name).name == 'SynthControls.hpp' else source(name)
+        with mock.patch.object(loadable_abi, 'source', undefined), self.assertRaisesRegex(ValueError, r'no SDK header defines: Missing'):
+            loadable_abi.snapshot()
+
+    def test_a_c_routines_arguments_are_recorded_without_their_names(self):
+        sign = lambda text: loadable_abi.signature('sdk_x', text + ' __asm__("sdk_x");')
+        self.assertEqual(sign('extern "C" void sdk_x(opxy::u32 track, const opxy::u8* held)'), 'void sdk_x ( u32 , const u8 * )')
+        self.assertEqual(sign('void sdk_x(u32, const u8 *other)'), 'void sdk_x ( u32 , const u8 * )')
+        self.assertNotEqual(sign('void sdk_x(u32, u8* held)'), sign('void sdk_x(u32, const u8* held)'))
+
+    def test_an_expression_that_calls_a_c_routine_is_not_its_declaration(self):
+        declared = 'extern "C" i32 sdk_x(u32 index);'
+        for call in ('i32 f() { return sdk_x(1); }', 'bool g() { while (ready && sdk_x(1) - at < 4 && more()) {} }',
+                     'bool h() { return x; ready && sdk_x(1); }', 'void i() { sdk_x(1); }'):
+            with self.subTest(call):
+                self.assertEqual(loadable_abi.signature('_sdk_x', call + declared), 'i32 sdk_x ( u32 )')
+                with self.assertRaisesRegex(ValueError, 'declare this export'):
+                    loadable_abi.signature('_sdk_x', call)
+
+    def test_the_shift_row_is_part_of_the_layout(self):
         now, code = loadable_abi.snapshot(), loadable_abi.code
         for old, new in (('u32 held;', 'u32 held; u32 more;'), ('shift_entries = 8;', 'shift_entries = 12;')):
             self.assertIn(old, code('sdk/include/opxy/synth/Synth.hpp'))
             with self.subTest(change=new), mock.patch.object(loadable_abi, 'code', lambda path: code(path).replace(old, new)):
                 self.assertNotEqual(loadable_abi.snapshot(), now)
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(xymod, 'ROOT', Path(folder)):
-            header = Path(folder) / 'sdk/a.hpp'
-            header.parent.mkdir()
-            seen = []
-            for text in ('extern "C" i32 sdk_control_display(u32 index);  // one', 'extern "C" i32 sdk_control_display(u32 index, u32 more);',
-                         'i32 f() { return sdk_control_display(1); }',
-                         'bool g() { while (ready && sdk_control_display(1) - at < 4 && more()) {} }',
-                         'bool h() { return x; ready && sdk_control_display(1); }'):
-                header.write_text(text, encoding='utf-8')
-                seen.append(loadable_abi.export_calls(['_sdk_control_display'])['sdk_control_display'])
-        self.assertEqual([len(x) for x in seen], [1, 1, 0, 0, 0])
-        self.assertNotEqual(seen[0], seen[1])
 
 
 class Glue(unittest.TestCase):
@@ -682,17 +806,17 @@ class Glue(unittest.TestCase):
         # Base-specific records live in sdk/loadable_records.o (records_assembly).
         asm = loader_source.records_assembly(machines, services={'audio_tick', 'loadable'}, l2=False)
         self.assertIn('.long _memset', asm)
-        self.assertIn('.long kit_absent', asm)  # _sdk_control_display without control service
+        self.assertIn('.long kit_missing', asm)  # _sdk_control_display without control service
         self.assertIn('sdk_loader_table_rows:\n    .long 2', asm)  # the built-in rows: slots' rows are on the heap
         self.assertIn('sdk_loader_l2:\n    .long 0', asm)
         asm_l2_ctrl = loader_source.records_assembly(machines, services={'audio_tick', 'control', 'l2_loader', 'loadable'}, l2=True)
         self.assertIn('.long _sdk_control_display', asm_l2_ctrl)
         self.assertIn('sdk_loader_l2:\n    .long 1', asm_l2_ctrl)
-        self.assertIn('.asciz "service.control"', asm_l2_ctrl)
+        self.assertNotIn('service.', asm_l2_ctrl)
         # The GUI role reads GUIP (all majors 1) and logs why a slot got the generic page.
         self.assertIn('const char* const kTags[] = {"DESC", "REQS", "AUDP", "GUIP", "L2PL", "CONT", "MACH"};', text)
         self.assertIn('const u32 kStandardMin = 4, kStandardMax = 4', text)
-        self.assertIn('const char* const kDisplayReasons[32] = {"ok", "no-part", "no-display", "budget", "no-state", ', text)
+        self.assertIn('const char* const kDisplayReasons[64] = {"ok", "no-part", "no-display", "budget", "no-state", ', text)
         self.assertEqual({t: v for t, v in reference_loader.READS.items()}, dict.fromkeys(reference_loader.READS, 1))
         for name in ('qqbuilt', 'qqsift', 'qqother'):  # nothing per machine, on either role
             self.assertNotIn(name, text)
@@ -739,7 +863,7 @@ class Glue(unittest.TestCase):
     def test_activated_only_when_wanted_and_the_same_on_both(self):
         # Each role prepares and the GUI role sends its results and what it wants. The audio role frees
         # what the two prepared differently, activates what is wanted and answers, and the GUI role follows
-        # the answer. Until then a slot's factory is the silent one and its page generic.
+        # the answer. Until then a slot's factory is the silent one; its page is its own as soon as the GUI role has its part.
         with tempfile.TemporaryDirectory() as folder:
             text = loadable_source.unit(loader_source.generate(folder, [machine('sift')], '/yaffs2'))
             forced = loadable_source.unit(loader_source.generate(folder, [machine('sift')], '/yaffs2', disagree='sift'))
@@ -861,9 +985,9 @@ class Glue(unittest.TestCase):
         self.assertTrue(all(len(f'{"x" * 15}: {m}') <= 39 for m in xymod.MESSAGES.values()))  # the page's line
         with tempfile.TemporaryDirectory() as folder:
             text = loadable_source.unit(loader_source.generate(folder, [machine('sift')], '/yaffs2'))
-        table = text[text.index('kMessages[32] = {') + 17:].split('};')[0]
+        table = text[text.index('kMessages[64] = {') + 17:].split('};')[0]
         self.assertEqual([t.strip().strip('"') for t in table.split(',')],
-                         [xymod.MESSAGES.get(r, 'did not load') for r in range(32)])
+                         [xymod.MESSAGES.get(r, 'did not load') for r in range(64)])
 
     def test_generic_page_layout(self):
         import re
@@ -922,11 +1046,10 @@ class Glue(unittest.TestCase):
         plain = descriptors.decode_desc(descriptors.encode_desc(machine().definition))
         self.assertEqual((plain['control'], plain['shift']), (None, None))
 
-    def test_service_needs_and_exports(self):
+    def test_control_requests_and_service_exports(self):
         from tooling.pipeline import config
         conductor = machine(resources={'outputPeakQ31': 5, 'voiceBytes': 4,
                                        'trackControl': {'stateBytes': 4, 'stateAlignment': 4, 'unique': True, 'aux': [12]}})
-        self.assertIn('service.control', packing.needs(conductor, dict(requests=[])))
         self.assertEqual(packing.gui_entries(conductor)[2:], ['sift_control_reset', 'sift_control'])
         # The base holds the control states: one for a unique machine, else one per track, each rounded to its alignment.
         conductor.definition['resources']['display'] = DISPLAY
@@ -935,19 +1058,25 @@ class Glue(unittest.TestCase):
                                     'trackControl': {'stateBytes': 6, 'stateAlignment': 4, 'aux': [12]}})
         self.assertEqual(packing.gui_requests(shared)[1:], [(xymod.CONTROL_STATE, 16 * 8, 4)])
         bare = loader_source.export_symbols(())
-        self.assertEqual(bare[xymod.EXPORT_NAMES.index('_sdk_control_display')], 'kit_absent')
+        self.assertEqual(bare[xymod.EXPORT_NAMES.index('_sdk_control_display')], 'kit_missing')
         self.assertEqual(loader_source.export_symbols({'control'})[xymod.EXPORT_NAMES.index('_sdk_control_display')], '_sdk_control_display')
         services = {name: service for name, service in xymod.EXPORTS['services'].items() if name != 'comment'}
-        self.assertEqual({name for name, symbol in zip(xymod.EXPORT_NAMES, bare) if symbol == 'kit_absent'}, set(services))
+        # Left out: kit_absent for an export whose 0 means none (a kit's tone offset without a player giving one), else
+        # kit_missing, which the loader refuses a file for importing.
+        none = loader_source.answers_none()
+        self.assertIn('sdk_tone_voice_offset', none)
+        self.assertEqual({name for name, symbol in zip(xymod.EXPORT_NAMES, bare) if symbol == 'kit_absent'}, set(none))
+        self.assertEqual({name for name, symbol in zip(xymod.EXPORT_NAMES, bare) if symbol == 'kit_missing'}, set(services) - none)
         self.assertEqual(loader_source.export_symbols(set(services.values())), xymod.EXPORT_SYMBOLS)
         self.assertLessEqual(set(services.values()), set(config()['services']))
 
     def test_qualification(self):
         self.assertIsNone(eligible.disqualified(machine(resources={'sharedBytes': 131332})))
         self.assertIsNone(eligible.disqualified(machine(resources={'trackControl': True})))  # the GUI part runs it
+        # Hidden pages are the control service's, which every loader base links; the mask is in DESC.
         hidden = machine()
-        hidden.definition['hidePages'] = [1]
-        self.assertIn('hidden pages', eligible.disqualified(hidden))
+        hidden.definition['hidePages'] = ['envelope']
+        self.assertIsNone(eligible.disqualified(hidden))
 
 
 BODY = r"""
@@ -1083,10 +1212,10 @@ int startup_policy() {
                     armStartupAttempt(prior, false));
     }
     const u32 before_wrap = ~0u - kStartupTicks / 2;
-    std::printf("%u %u %u %u\n", startupComplete(false, before_wrap, before_wrap + kStartupTicks),
-                startupComplete(true, before_wrap, before_wrap + kStartupTicks - 1),
-                startupComplete(true, before_wrap, before_wrap + kStartupTicks),
-                startupComplete(true, before_wrap, before_wrap + kStartupTicks + 1));
+    std::printf("%u %u %u %u\n", startupComplete(false, before_wrap, before_wrap + kStartupTicks, kStartupTicks),
+                startupComplete(true, before_wrap, before_wrap + kStartupTicks - 1, kStartupTicks),
+                startupComplete(true, before_wrap, before_wrap + kStartupTicks, kStartupTicks),
+                startupComplete(true, before_wrap, before_wrap + kStartupTicks + 1, kStartupTicks));
     return 0;
 }
 
@@ -1590,6 +1719,8 @@ class RuntimeMultiplyTests(unittest.TestCase):
         own = {name: symbol for name, symbol in zip(xymod.EXPORT_NAMES, xymod.EXPORT_SYMBOLS) if symbol != name}
         self.assertEqual(own, {'___muldi3': 'sdk_muldi3', 'sdk_register_engine': 'sdk_loader_register_engine',
                                'sdk_register_effect': 'sdk_loader_register_effect',
+                               'sdk_engine_ready': 'sdk_loader_engine_ready',
+                               'sdk_effect_ready': 'sdk_loader_effect_ready',
                                'sdk_screen_ready': 'sdk_loader_screen_ready',
                                '__ZN4opxy8platform17descriptorCaptionERKNS_10parameters19ParameterDescriptorElPc':
                                    'sdk_loader_descriptor_caption'})
@@ -1884,7 +2015,7 @@ class StandalonePackaging(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
             (folder / 'sift.xymod').write_bytes(with_art)
-            index = dict(schema=verifier.INDEX_SCHEMA, schema_version=1, device=xymod.DEVICE, os=xymod.OS, format=xymod.STANDARD,
+            index = dict(schema=verifier.INDEX_SCHEMA, schema_version=1, device=xymod.DEVICE, format=xymod.STANDARD,
                          interface=info['interface'], imports={xymod.IMPORT: info['interface']},
                          packages=[dict(id='sift', file='sift.xymod', bytes=info['bytes'], sha256=info['sha256'],
                                         crc32=info['crc32'], format=xymod.STANDARD, interface=info['interface'],
@@ -1903,10 +2034,8 @@ class StandalonePackaging(unittest.TestCase):
         contract = ''.join((loadable_source.FOLDER / name).read_text(encoding='utf-8') for name in ('LoadJson.hpp', 'LoadManifest.hpp'))
         limits = {name: int(re.search(rf'\b{name} = (\d+)', contract)[1]) for name in ('kTokens', 'kDepth', 'kMaxNeeds')}
         self.assertEqual((R.JSON_VALUES, R.JSON_DEPTH, R.MAX_NEEDS), (limits['kTokens'], limits['kDepth'], limits['kMaxNeeds']))
-        # A synth with track control and a Shift row needs 16 services and more.
-        needs = [f'service.s{k}' for k in range(R.MAX_NEEDS)]
         for count, reason in ((R.MAX_NEEDS, 0), (R.MAX_NEEDS + 1, 12)):
-            data = json.dumps(container.manifest('a', 'A', needs=(needs + ['service.more'])[:count], licence='MIT')).encode()
+            data = json.dumps(container.manifest('a', 'A', needs=['memory.voices'] * count, licence='MIT')).encode()
             self.assertEqual(R.manifest_reason(data, 'a')[0], reason)
         self.assertEqual(R.json_fits({'a': [1, 2]}), 5)  # as the parser counts: the object, its key, the list, two numbers
         self.assertEqual(R.json_fits([0] * 2047), 2048)
@@ -1962,10 +2091,15 @@ class StandalonePackaging(unittest.TestCase):
             sections = {t: b for t, b, _w in container.unpack((root / 'out/probesynth.xymod').read_bytes())['sections']}
             self.assertEqual(xymod.PART.unpack_from(sections[b'AUDP'])[2], 2048)
 
-    def test_services_a_base_does_not_offer_are_refused_by_name(self):
-        for resource, named in (('deviceIdentity', 'device identity'), ('deviceSeed', 'device seed')):
-            with self.subTest(resource=resource), self.assertRaisesRegex(ValueError, f'cannot be loadable: .*{named}'):
-                eligible.check_machine(machine(resources={'outputPeakQ31': 1, 'voiceBytes': 4, resource: 1}))
+    def test_the_device_identity_is_a_service_every_base_offers(self):
+        from tooling import native
+        offered = native.active_services(native.config(), native.LOADER_BASE_USERS)
+        for resource in ('deviceIdentity', 'deviceSeed'):
+            with self.subTest(resource=resource):
+                m = machine(resources={'outputPeakQ31': 1, 'voiceBytes': 4, resource: 1})
+                eligible.check_machine(m)
+        self.assertIn('device_identity', offered)
+        self.assertEqual(xymod.EXPORTS['services']['_opxy_device_identity'], 'device_identity')
 
     @unittest.skipUnless(blackfin_tools(), 'No Blackfin toolchain in local/toolchain (set OPXY_TEST_COMPILER)')
     def test_sdk_2_synths_and_controllers_package(self):
@@ -1991,8 +2125,6 @@ class StandalonePackaging(unittest.TestCase):
             self.assertEqual([m.sdk[0] for m in (synth, controller)], [2, 2])
             index = native.package_machines(root / 'out', *resolve_toolchain(), [synth, controller])
             self.assertEqual(sorted(p['id'] for p in index['packages'] if p['has_gui_part']), ['auxtwo', 'sdktwo'])
-            needs = {p['id']: 'service.control' in p['needs'] for p in index['packages']}
-            self.assertEqual(needs, dict(auxtwo=True, sdktwo=False))
             for m in (synth, controller):
                 data = (root / f'out/{m.id}.xymod').read_bytes()
                 self.assertEqual(verifier.verify_package(data, m.id)['interface'], f'{xymod.ABI_MAJOR}.{xymod.ABI_MINOR}')
@@ -2144,6 +2276,9 @@ Slot slots[3] = {{1, 1}, {1, 0}, {2, 1}};
 const u32 slot_count = 3;
 bool audio_role;
 int recordReady(const Slot& s, const opxy::platform::Screen*) { return s.record; }
+int engine_record, effect_record;  // stock's checks: asked for the record alone, as a page's artwork would fail them
+int sdk_engine_ready(const Record*, const opxy::platform::Screen* screen) { return screen ? 0 : engine_record; }
+int sdk_effect_ready(const Record*, const opxy::platform::Screen* screen) { return screen ? 0 : effect_record; }
 #include "ready.inc"
 int main() {
     for (int role = 0; role < 2; ++role) {
@@ -2156,6 +2291,20 @@ int main() {
     const opxy::platform::Screen own = {reinterpret_cast<char*>(&base)}, wrong = {reinterpret_cast<char*>(&other)};
     std::printf("%d%d%d\n", sdkLoaderScreenReady(&first, &own), sdkLoaderScreenReady(&first, &wrong),
                 sdkLoaderScreenReady(&second, &own));
+    // And its own ready, for an engine then an effect, by role: its page, another there, a stock page, no record.
+    for (int role = 0; role < 2; ++role) {
+        audio_role = role;
+        int* const records[2] = {&engine_record, &effect_record};
+        for (u32 kind = 0; kind < 2; ++kind) {
+            int (*const ready)(const Record*, const opxy::platform::Screen*) =
+                kind ? sdkLoaderEffectReady : sdkLoaderEngineReady;
+            *records[kind] = 1;
+            std::printf("%d%d%d", ready(&first, &own), ready(&first, &wrong), ready(&first, nullptr));
+            *records[kind] = 0;
+            std::printf("%d ", ready(&first, &own));
+        }
+        std::printf("\n");
+    }
 }
 '''
 
@@ -2168,7 +2317,10 @@ class RuntimeReadyTests(unittest.TestCase):
         text = loadable_source.unit().replace('; }\n', ';\n}\n')
         parts = [head + text.split('\n' + head)[1].split('\n}\n')[0] + '\n}\n'
                  for head in ('opxy::screen::Base* pageObject(u32 k) {', 'int readyOf(u32 k) {',
-                              'int sdkLoaderScreenReady(const Record* record, const opxy::platform::Screen* screen) {')]
+                              'int sdkLoaderScreenReady(const Record* record, const opxy::platform::Screen* screen) {',
+                              'bool ownPageReady(const Record* record, const opxy::platform::Screen* screen) {',
+                              'int sdkLoaderEngineReady(const Record* record, const opxy::platform::Screen* screen) {',
+                              'int sdkLoaderEffectReady(const Record* record, const opxy::platform::Screen* screen) {')]
         with tempfile.TemporaryDirectory() as temp:
             root, program = Path(temp), Path(temp) / ('ready.exe' if os.name == 'nt' else 'ready')
             (root / 'ready.inc').write_text('\n'.join(parts), encoding='utf-8')
@@ -2177,7 +2329,7 @@ class RuntimeReadyTests(unittest.TestCase):
                            check=True, capture_output=True, text=True)
             out = subprocess.run([str(program)], check=True, capture_output=True, text=True, timeout=10).stdout
         # By role, GUI first: only a missing record or page counts.
-        self.assertEqual(out, '1000\n1010\n100\n')
+        self.assertEqual(out, '1000\n1010\n100\n1010 1010 \n1110 1110 \n')
 
 
 @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
@@ -2188,9 +2340,10 @@ class RuntimeStartTests(unittest.TestCase):
         text = loadable_source.unit()
         body = lambda head: text.split('\n' + head)[1].split('\n}\n')[0]
         self.assertIn('startupSettles()', body('void postGui() {'))
-        self.assertIn('if (answered && startupSettles()) {\n        settleStartup();', body('void guiJob(void*) {'))
+        self.assertIn('if (startupSettles()) {\n        settleStartup();', body('void guiJob(void*) {'))
         self.assertNotIn('settleStartup', body('void sdkLoaderFrame() {'))
-        self.assertIn('startup_agreed = true;', body('void sdkLoaderFrame() {'))
+        self.assertRegex(body('void sdkLoaderFrame() {'), r'followAudio\(\);[^;]*if \(!startup_agreed && answered && frames >= 2\) \{'
+                         r'\s*startup_agreed_at = sdk_voice_ticks\(\);\s*startup_agreed = true;')
 
     def test_markers_and_crash_rows_from_one_start_to_the_next(self):
         text = loadable_source.unit()
@@ -2217,8 +2370,8 @@ class RuntimeStartTests(unittest.TestCase):
         self.assertEqual(run.stdout.splitlines(), [
             # Two unfinished starts hold the third without mods, and a held start that isn't finished holds on. One that
             # finishes lets the next try again, once: unfinished, it is held again, and that start clears the way too.
-            'audio: 11 held=00 retry=1 after=0 next=1 marker=0 other=0',
-            'gui: 11 held=00 retry=1 after=0 next=1 marker=0 other=0',
+            'audio: 11 held=00 retry=1 after=0 next=1 marker=0 other=0 quick=111111',
+            'gui: 11 held=00 retry=1 after=0 next=1 marker=0 other=0 quick=111111',
             'damaged marker: 0 then 1',
             'marker not written: 0',
             'crash mod=b crc=101 mods=2',
@@ -2239,6 +2392,7 @@ class RuntimeStartTests(unittest.TestCase):
             'saved 6: restored=0 held=0 missing=0 invalid=1',
             'saved 7: restored=0 held=1 missing=0 invalid=0',  # a newer Open-XY's copy is read, not written
             'row: 0 row=1 1 row=0 0 row=1 11',
+            'row: 0 row=1 1 row=1 0 row=2 00',  # 3 s clear the marker, not the row
             'row: 0 row=1 1 row=1 0 row=2 00',
         ])
 

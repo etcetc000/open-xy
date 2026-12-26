@@ -116,25 +116,14 @@ def room_block_bytes(room):
 
 
 def disqualified(m):
-    """Why a machine cannot be loadable, or None. Shared state is a request block; a
-    service no loader base links (hidden pages, the device identity) is not yet, nor are voices
-    in the stock heap (tooling/voice_heap.py), which a load could not give back. Nor is a player that needs a service
-    no base links (PLAYER_REFUSED); every base serves the most room and extra state a player may declare."""
-    from .. import voice_heap
-    from ..definitions import device_identity
+    """Why a machine cannot be loadable, or None. Shared state is a request block, and a large voice pool is the
+    loader's (voice_heap.on_heap). Nor is a player that needs a service no base links (PLAYER_REFUSED); every base
+    serves the most room and extra state a player may declare."""
     if m.kind == 'extension':
         return disqualified_extension(m)
     if m.kind not in KINDS:
         return f'the loader does not load {m.kind} machines yet'
     definition = m.definition
-    if definition.get('hidePages'):
-        return 'hidden pages (a page service)'
-    if device_identity(definition):
-        return 'the device identity (deviceIdentity)'
-    if definition['resources'].get('deviceSeed'):
-        return 'a device seed (deviceSeed, read from the device identity)'
-    if 'voiceBytes' in definition['resources'] and voice_heap.on_heap(m):
-        return 'voices in the stock heap (a pool above the static limit)'
     refused = [f'{PLAYER_REFUSED[k]} (resources.{k})' for k in PLAYER_REFUSED if definition['resources'].get(k)]
     if m.kind == 'player' and refused:
         return refused[0]

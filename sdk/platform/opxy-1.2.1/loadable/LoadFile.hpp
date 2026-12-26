@@ -78,7 +78,7 @@ u32 buildMachine(Slot& s, const unsigned char* d, u32 bytes, const Part& audio,
         loaded::build(atAddress(at), sdk_loaded_vtables, static_cast<u8>(&s - slots), shape,
                       reinterpret_cast<const loaded::Audio*>(atAddress(audio.entries[0])),
                       (get32(d + 8) & 1) != 0, row ? row + 1 : nullptr, row ? row + 9 : nullptr,
-                      reinterpret_cast<const u32*>(opxy::platform::kPitchIncrements));
+                      reinterpret_cast<const u32*>(opxy::platform::kPitchIncrements.pointer()));
     return 0;
 }
 // What stock keeps on the GUI processor's heap of a page's artwork once it has parsed it, from the
@@ -138,14 +138,15 @@ u32 svgBytes(const unsigned char* t, u32 n, u32& texts)
 /// @param bytes Its size.
 /// @param tokens Scratch for its values: kTokens.
 /// @param name Set to its display name (16 bytes).
+/// @param minor Set to the interface's minor version it was built for.
 /// @param need Set to the service or import that is missing.
 /// @return 0, or the reason it is refused.
 u32 checkManifest(const Slot& s, const contract::Kind* kind, const unsigned char* text, u32 bytes,
-                  contract::Token* tokens, char* name, char (&need)[32])
+                  contract::Token* tokens, char* name, u32& minor, char (&need)[32])
 {
     return contract::checkManifest(text, bytes, tokens, s.id, kind, kOs, kImport, kAbiMajor,
                                    kAbiMinor, sdk_loader_capabilities, sdk_loader_capability_count,
-                                   name, need, sizeof need);
+                                   name, minor, need, sizeof need);
 }
 /// Whether a slot's package is a drum kit.
 /// @param s The slot.
@@ -291,6 +292,204 @@ bool findArtwork(Slot& s, unsigned char* f, u32 size, const char* path)
 // be freed.
 /// The stock record the part being placed has just registered (sdkLoaderRegisterEngine).
 Record* offered_record;
+// A part's record, and each table the base reads that the record points to, grows only at its end,
+// with a new minor version of the interface; a file built for an older one has the shorter one. The
+// base reads a copy as long as its own, the fields the file is too old for zero (placedTable). When
+// one of them grows, give what it was the offset of the first new field, and add a line to its
+// list: {the new minor, sizeof it} (tooling/loadable_abi.py SIZES checks it). A table reached
+// through one of these tables is not copied and never grows: new data for it goes behind a new
+// pointer at the end of the table that points to it. PlayerSaved never grows either: it leads
+// PlayerSavedMore.
+/// A record's size from one minor version of the interface on.
+struct RecordSize {
+    /// The first minor version with this size.
+    u32 minor;
+    /// The record's bytes.
+    u32 bytes;
+};
+namespace op = opxy::platform; // the records and tables below
+/// The sizes a MachineRecord has had, oldest first.
+constexpr RecordSize kMachineSizes[] = {{0, sizeof(op::MachineRecord)}};
+/// The sizes an ExtensionRecord has had, oldest first.
+constexpr RecordSize kExtensionSizes[] = {{0, sizeof(op::ExtensionRecord)}};
+/// The sizes each table a MachineRecord points to has had.
+constexpr RecordSize kSynthControlsSizes[] = {{0, sizeof(op::SynthControls)}};
+/// The sizes this table a MachineRecord points to has had.
+constexpr RecordSize kLfoMachineSizes[] = {{0, sizeof(op::LfoMachine)}};
+/// The sizes this table a MachineRecord points to has had.
+constexpr RecordSize kSampleMachineSizes[] = {{0, sizeof(op::SampleMachine)}};
+/// The sizes this table a MachineRecord points to has had.
+constexpr RecordSize kDrumMachineSizes[] = {{0, sizeof(op::DrumMachine)}};
+/// The sizes this table a MachineRecord points to has had.
+constexpr RecordSize kDrumModelEditSizes[] = {{0, sizeof(op::DrumModelEdit)}};
+/// The sizes this table a MachineRecord points to has had.
+constexpr RecordSize kDrumKitSizes[] = {{0, sizeof(op::DrumKit)}};
+/// The sizes this table a MachineRecord points to has had.
+constexpr RecordSize kDrumSendKitSizes[] = {{0, sizeof(op::DrumSendKit)}};
+/// The sizes this table a MachineRecord points to has had.
+constexpr RecordSize kStageSizes[] = {{0, sizeof(op::track_stage::Stage)}};
+/// The sizes this table a MachineRecord points to has had.
+constexpr RecordSize kOwnerSizes[] = {{0, sizeof(op::telemetry::Owner)}};
+/// The sizes this table a MachineRecord points to has had.
+constexpr RecordSize kControlMachineSizes[] = {{0, sizeof(op::ControlMachine)}};
+/// The sizes a player's Player (which its record's PlayerEntry gives) and its tables have had.
+constexpr RecordSize kPlayerSizes[] = {{0, sizeof(op::Player)}};
+/// The sizes this table of a player has had.
+constexpr RecordSize kPlayerShiftSizes[] = {{0, sizeof(op::PlayerShift)}};
+/// The sizes this table of a player has had.
+constexpr RecordSize kPlayerGlobalSizes[] = {{0, sizeof(op::PlayerGlobal)}};
+/// The sizes each table an ExtensionRecord points to has had.
+constexpr RecordSize kHooksSizes[] = {{0, sizeof(opxy::extensions::Hooks)}};
+/// The sizes this table an ExtensionRecord points to has had.
+constexpr RecordSize kMotionHooksSizes[] = {{0, sizeof(opxy::extensions::MotionHooks)}};
+/// The sizes this table an ExtensionRecord points to has had.
+constexpr RecordSize kLiveInputSizes[] = {{0, sizeof(op::LiveInput)}};
+/// The sizes this table an ExtensionRecord points to has had.
+constexpr RecordSize kRegistrationSizes[] = {{0, sizeof(op::master_processor::Registration)}};
+/// The sizes this table an ExtensionRecord points to has had.
+constexpr RecordSize kDrumlinePageSizes[] = {{0, sizeof(op::DrumlinePage)}};
+/// The sizes this table an ExtensionRecord points to has had.
+constexpr RecordSize kEditorSizes[] = {{0, sizeof(opxy::studio::Editor)}};
+/// The sizes this table an ExtensionRecord points to has had.
+constexpr RecordSize kStudioPlayerSizes[] = {{0, sizeof(opxy::studio::Player)}};
+/// The room the copies of a whole machine's or player's record and tables take, at most.
+constexpr u32 kMachineRoom =
+    sizeof(op::MachineRecord) + sizeof(op::SynthControls) + sizeof(op::LfoMachine) + sizeof(op::SampleMachine) +
+    sizeof(op::DrumMachine) + sizeof(op::DrumModelEdit) + sizeof(op::DrumKit) + sizeof(op::DrumSendKit) +
+    sizeof(op::track_stage::Stage) + sizeof(op::telemetry::Owner) + sizeof(op::ControlMachine) +
+    sizeof(op::Player) + sizeof(op::PlayerShift) + sizeof(op::PlayerGlobal) + 14 * 3;
+/// The room the copies of an extension's record and tables take, at most.
+constexpr u32 kExtensionRoom =
+    sizeof(op::ExtensionRecord) + sizeof(opxy::extensions::Hooks) + sizeof(opxy::extensions::MotionHooks) +
+    sizeof(op::LiveInput) + sizeof(op::master_processor::Registration) + sizeof(op::DrumlinePage) +
+    sizeof(opxy::studio::Editor) + sizeof(opxy::studio::Player) + 8 * 3;
+// BEGIN placed record
+/// Where a placed part's record and tables are copied: the block after the part.
+struct TableRoom {
+    /// @var TableRoom::first
+    /// The part's first address.
+    /// @var TableRoom::end
+    /// The address past its image: what is copied must be inside.
+    /// @var TableRoom::minor
+    /// The interface's minor version its file was built for.
+    /// @var TableRoom::at
+    /// The block's next free address.
+    /// @var TableRoom::top
+    /// The address past the block.
+    u32 first, end, minor, at, top;
+    /// Set when something to copy was not inside the part, or did not fit.
+    bool bad;
+};
+/// The bytes a record or table has for a minor version.
+/// @tparam N How many sizes it has had.
+/// @param sizes Those sizes, oldest first.
+/// @param minor The minor version.
+/// @return Its bytes then.
+template <u32 N> u32 sizeFor(const RecordSize (&sizes)[N], u32 minor)
+{
+    u32 bytes = sizes[0].bytes;
+    for (const RecordSize& size : sizes) {
+        if (size.minor <= minor) {
+            bytes = size.bytes;
+        }
+    }
+    return bytes;
+}
+/// Copy a record or table of the part to the room, as long as this base's, the fields its file is
+/// too old for zero.
+/// @tparam T The record or table.
+/// @tparam N How many sizes it has had.
+/// @param r The room.
+/// @param sizes Those sizes.
+/// @param table Where it is in the part, or null.
+/// @return The copy; null for null, and with `r.bad` set for one not inside the part or without
+/// room.
+template <class T, u32 N> T* placedTable(TableRoom& r, const RecordSize (&sizes)[N], const T* table)
+{
+    if (!table) {
+        return nullptr;
+    }
+    const u32 bytes = sizeFor(sizes, r.minor);
+    const u32 from = static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(table));
+    const u32 room = (static_cast<u32>(sizeof(T)) + 3) & ~3u;
+    if (from % 4 || from < r.first || from > r.end || bytes > r.end - from || r.at > r.top ||
+        room > r.top - r.at) {
+        r.bad = true;
+        return nullptr;
+    }
+    unsigned char* const to = atAddress(r.at);
+    copy(to, atAddress(from), bytes);
+    for (u32 i = bytes; i < sizeof(T); ++i) {
+        to[i] = 0;
+    }
+    r.at += room;
+    return reinterpret_cast<T*>(to);
+}
+// END placed record
+/// The room after a placed part, for copies of its record and tables.
+/// @param part The part, whose first block is that room.
+/// @param bytes The block's bytes.
+/// @param minor The interface's minor version its file was built for.
+/// @return The room.
+TableRoom roomAfter(const Part& part, u32 bytes, u32 minor)
+{
+    return {part.at, part.at + part.image, minor, part.blockAt[0], part.blockAt[0] + bytes, false};
+}
+/// Copy a whole machine's record and the tables it points to, and point the copy at theirs.
+/// @param r The room.
+/// @param entry The record in the part.
+/// @return The copy, or null when something was not inside the part.
+const op::MachineRecord* placedMachine(TableRoom& r, u32 entry)
+{
+    op::MachineRecord* const m =
+        placedTable(r, kMachineSizes, reinterpret_cast<const op::MachineRecord*>(static_cast<__UINTPTR_TYPE__>(entry)));
+    if (m) {
+        m->controls = placedTable(r, kSynthControlsSizes, m->controls);
+        m->lfo = placedTable(r, kLfoMachineSizes, m->lfo);
+        m->sample = placedTable(r, kSampleMachineSizes, m->sample);
+        m->drum = placedTable(r, kDrumMachineSizes, m->drum);
+        m->model_edit = placedTable(r, kDrumModelEditSizes, m->model_edit);
+        m->kit = placedTable(r, kDrumKitSizes, m->kit);
+        m->send = placedTable(r, kDrumSendKitSizes, m->send);
+        m->stage = placedTable(r, kStageSizes, m->stage);
+        m->audio = placedTable(r, kOwnerSizes, m->audio);
+        m->control = placedTable(r, kControlMachineSizes, m->control);
+    }
+    return r.bad ? nullptr : m;
+}
+/// Copy the Player a player's record gives, with its Shift row and device-wide state's calls, and
+/// point the copy at theirs. Its PlayerSaved stays in the part.
+/// @param r The room.
+/// @param p The Player in the part, or null.
+/// @return The copy, or null.
+const op::Player* placedPlayer(TableRoom& r, const op::Player* p)
+{
+    op::Player* const own = placedTable(r, kPlayerSizes, p);
+    if (own) {
+        own->shift = placedTable(r, kPlayerShiftSizes, own->shift);
+        own->global = placedTable(r, kPlayerGlobalSizes, own->global);
+    }
+    return r.bad ? nullptr : own;
+}
+/// Copy an extension's record and the tables it points to, and point the copy at theirs.
+/// @param r The room.
+/// @param entry The record in the part.
+/// @return The copy, or null when something was not inside the part.
+const op::ExtensionRecord* placedExtension(TableRoom& r, u32 entry)
+{
+    op::ExtensionRecord* const e =
+        placedTable(r, kExtensionSizes, reinterpret_cast<const op::ExtensionRecord*>(static_cast<__UINTPTR_TYPE__>(entry)));
+    if (e) {
+        e->hooks = placedTable(r, kHooksSizes, e->hooks);
+        e->motion = placedTable(r, kMotionHooksSizes, e->motion);
+        e->live = placedTable(r, kLiveInputSizes, e->live);
+        e->master = placedTable(r, kRegistrationSizes, e->master);
+        e->page = placedTable(r, kDrumlinePageSizes, e->page);
+        e->editor = placedTable(r, kEditorSizes, e->editor);
+        e->player = placedTable(r, kStudioPlayerSizes, e->player);
+    }
+    return r.bad ? nullptr : e;
+}
 /// Place a whole machine's, player's or extension's part and take its record from it.
 /// @param s The slot.
 /// @param f The file's copy.
@@ -321,14 +520,24 @@ u32 placeMachine(Slot& s, unsigned char* f, u32 size, const unsigned char* const
     if (!counts(s, counted, counted + artwork + room)) {
         return kOverBudget;
     }
-    if (const u32 reason =
-            placePart(section[kMach], bytes[kMach], s, nullptr, nullptr, nullptr, 0, 1, o.audio)) {
+    // One block after the part, for the copies of its record and tables (placedTable).
+    const u32 room = s.pool == contract::Extensions ? kExtensionRoom : kMachineRoom;
+    const u32 roomAlign = 4;
+    const u32 purpose = 0;
+    if (const u32 reason = placePart(section[kMach], bytes[kMach], s, &room, &roomAlign, &purpose,
+                                     1, 1, o.audio, o.need)) {
         return reason;
     }
-    const u32 at = o.audio.entries[0];
+    TableRoom tables = roomAfter(o.audio, room, o.minor);
     if (s.pool == contract::Extensions) {
-        const u32 reason = contract::holdExtension(s.number, s.id, at, o.audio.at,
-                                                   o.audio.at + o.audio.image, s.extension, o.need);
+        const auto* const record = placedExtension(tables, o.audio.entries[0]);
+        if (!record) {
+            return 13;
+        }
+        const u32 reason = contract::holdExtension(
+            s.number, s.id, record, o.audio.at, o.audio.at + o.audio.image, o.audio.blockAt[0],
+            tables.at, sizeFor(kEditorSizes, o.minor) / sizeof(void*),
+            sizeFor(kStudioPlayerSizes, o.minor) / sizeof(void*), s.extension, o.need);
         if (reason || !s.extension->sites) {
             return reason;
         }
@@ -338,16 +547,13 @@ u32 placeMachine(Slot& s, unsigned char* f, u32 size, const unsigned char* const
         switchSites();
         return 0;
     }
-    if (at % 4 || o.audio.at + o.audio.image - at < sizeof(opxy::platform::MachineRecord)) {
-        return 13;
-    }
-    const opxy::platform::MachineRecord* const made =
-        reinterpret_cast<const opxy::platform::MachineRecord*>(atAddress(at));
-    if (made->kind != (s.kind->code & ~contract::kWhole)) {
+    const auto* const made = placedMachine(tables, o.audio.entries[0]);
+    if (!made || made->kind != (s.kind->code & ~contract::kWhole)) {
         return 13;
     }
     if (s.pool == contract::Players) { // it registers its row and its page alone
-        const opxy::platform::Player* const p = made->player ? made->player->player() : nullptr;
+        const opxy::platform::Player* const p =
+            made->player ? placedPlayer(tables, made->player->player()) : nullptr;
         if (!p || p->type() != s.number || !p->vtable || !p->page_ready || !made->register_screen) {
             return 13;
         }
@@ -355,6 +561,7 @@ u32 placeMachine(Slot& s, unsigned char* f, u32 size, const unsigned char* const
             return 17;
         }
         s.made = made;
+        s.player = p;
         if (!audio_role) {
             findArtwork(s, f, size, nullptr);
         }
@@ -408,7 +615,7 @@ u32 placeFile(Slot& s, unsigned char* f, u32 size, Placed& o)
     }
     if (const u32 reason =
             checkManifest(s, s.kind, f + manifestAt, manifestBytes,
-                          reinterpret_cast<contract::Token*>(f + size), o.name, o.need)) {
+                          reinterpret_cast<contract::Token*>(f + size), o.name, o.minor, o.need)) {
         return reason;
     }
     const unsigned char* section[kTagCount] = {};
@@ -560,7 +767,7 @@ u32 placeFile(Slot& s, unsigned char* f, u32 size, Placed& o)
     // for the benchmark).
     if (audio_role || kPreload) {
         if (const u32 reason = placePart(section[kAudp], bytes[kAudp], s, blockBytes[0],
-                                         blockAlign[0], purposes[0], blocks[0], 1, o.audio)) {
+                                         blockAlign[0], purposes[0], blocks[0], 1, o.audio, o.need)) {
             return reason;
         }
         if (const u32 reason = buildMachine(s, d, bytes[kDesc], o.audio, o.shape)) {
@@ -603,7 +810,7 @@ u32 placeFile(Slot& s, unsigned char* f, u32 size, Placed& o)
         const u32 before = s.taken;
         if (!o.display) {
             o.display = placePart(section[kGuip], bytes[kGuip], s, blockBytes[1], blockAlign[1],
-                                  purposes[1], blocks[1], 2, o.gui);
+                                  purposes[1], blocks[1], 2, o.gui, o.need);
         }
         if (!o.display) {
             o.rendererBytes = rendererBytes(*o.record) + o.record->frame;

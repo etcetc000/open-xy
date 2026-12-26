@@ -297,9 +297,11 @@ static void readNextStart(Start& o, const unsigned char* text, u32 bytes, Token*
 /// @var kMaxStartupAttempts
 /// Unfinished starts in a row after which a start loads no modules.
 /// @var kStartupTicks
-/// How long a start must run after its first wanted set to count as finished, in voice ticks (30
-/// s).
-inline constexpr u32 kInvalidStartup = ~0u, kMaxStartupAttempts = 2, kStartupTicks = 30 * 3049;
+/// How long a start must be in use on a role to count as finished there, in voice ticks (3 s).
+/// @var kCrashRowTicks
+/// How long, to end a row of crashes no mod is blamed for (30 s).
+inline constexpr u32 kInvalidStartup = ~0u, kMaxStartupAttempts = 2, kStartupTicks = 3 * 3049,
+                     kCrashRowTicks = 30 * 3049;
 /// How many starts before this one did not finish.
 /// @param text The marker file's bytes.
 /// @param bytes How many; ~0u when there is no marker.
@@ -337,14 +339,15 @@ static u32 armStartupAttempt(u32 prior, bool loadsModules)
 {
     return loadsModules && !startupFallback(prior) ? prior + 1 : 0;
 }
-/// Whether a start has run long enough to clear its marker.
-/// @param agreed Whether the first wanted set was done.
-/// @param at When, in voice ticks.
+/// Whether a start has been in use long enough.
+/// @param agreed Whether it is in use.
+/// @param at Since when, in voice ticks.
 /// @param now The time, in voice ticks.
-/// @return True from kStartupTicks after it.
-static bool startupComplete(bool agreed, u32 at, u32 now)
+/// @param ticks How long: kStartupTicks to clear its marker, or kCrashRowTicks.
+/// @return True from then on.
+static bool startupComplete(bool agreed, u32 at, u32 now, u32 ticks)
 {
-    return agreed && now - at >= kStartupTicks;
+    return agreed && now - at >= ticks;
 }
 /// Reads a CRC-32 written as eight lowercase hexadecimal digits.
 /// @param j The parsed file.

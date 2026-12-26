@@ -53,9 +53,12 @@ PLACED_STEPS = ('voice', 'registration')
 def on_heap(m, memory=STANDARD):
     """Whether a synth's voices go to a heap arena: with the standard layout, when its pool
     exceeds the static limit and it declares SDK 1.19 or later. With the larger or full layout,
-    never: module memory has room for static voices."""
+    never: module memory has room for static voices. Nor for a machine loaded from its file: the
+    loader takes its pool in a block of the slot's own (docs/loadable.md#voices), or a whole file's
+    bss, which the slot's budget counts and the slot gives back when it leaves."""
+    from .loadable.eligible import loaded
     require(memory in (STANDARD, EXPANDED, FULL), 'Unknown memory layout: %s' % memory)
-    return (memory == STANDARD and m.kind == 'synth' and
+    return (memory == STANDARD and m.kind == 'synth' and not loaded(m) and
             pool_bytes(m.definition['resources']) > STATIC_VOICE_LIMIT and m.sdk >= VOICE_HEAP_SDK)
 
 

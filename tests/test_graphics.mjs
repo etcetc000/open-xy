@@ -421,7 +421,6 @@ test('Extensions graphics defaults to original designs without firmware extensio
       querySelector:selector => {
         const step = /data-step="(\d)"/.exec(selector);
         if (step) return steps[Number(step[1]) - 1];
-        if (selector === '.memory-bar') return new Element();
         const page = /data-page="(\d)"/.exec(selector);
         assert.ok(page, selector);
         return selector.endsWith(' h1') ? $(titles[Number(page[1]) - 1]) : pages[Number(page[1]) - 1];
@@ -507,7 +506,6 @@ test('Extensions graphics defaults to original designs without firmware extensio
   assert.equal(buildJson().reserved_bytes, undefined);
   memoryInput.checked = true; memoryInput.onchange();
   assert.equal(linkedKits.at(-1).profile.reserved_bytes, 3936 * 1024);
-  assert.match($('capacity-foot').textContent, /^3936\.0 KiB for machines \(experimental\)/);
   assert.deepEqual($('build-selection').children.slice(-4, -2).map(e => e.textContent), ['Memory', '3.84 MiB (experimental)']);
   assert.equal($('download').href, undefined);  // choosing it invalidates the previous build
   await $('build').onclick();
@@ -553,7 +551,7 @@ test('Extensions graphics defaults to original designs without firmware extensio
   linkError = Object.assign(new Error('These machines need more than the 2032 KiB available'), {capacity:true, standardOnly:true});
   memoryInput.checked = false; memoryInput.onchange();
   linkError = null;
-  assert.equal($('extension-memory').textContent,
+  assert.equal($('selection-warning').textContent,
     'These machines need more than the 2032 KiB available. Turn on “Use 3.84 MiB for machines” (experimental) to make room.');
   // With the failed link's sizes, as core.linkKit gives them, it is one short line: how far over, and the hint. Not
   // core.linkKit's own message, which names every machine's size.
@@ -562,13 +560,13 @@ test('Extensions graphics defaults to original designs without firmware extensio
   memoryInput.checked = true; memoryInput.onchange(); memoryInput.checked = false; memoryInput.onchange();
   linkError = null;
   const shortHint = 'Over the memory limit by 2.0 KiB. Turn on “Use 3.84 MiB for machines” (experimental) to make room.';
-  assert.equal($('extension-memory').textContent, shortHint);
+  assert.equal($('selection-warning').textContent, shortHint);
   assert.equal($('selection-warning').textContent, shortHint);
   // No hint when the selection would not fit the larger memory either.
   linkError = Object.assign(new Error('These machines need more than the 2032 KiB available'), {capacity:true});
   memoryInput.checked = true; memoryInput.onchange(); memoryInput.checked = false; memoryInput.onchange();
   linkError = null;
-  assert.equal($('extension-memory').textContent, 'These machines need more than the 2032 KiB available.');
+  assert.equal($('selection-warning').textContent, 'These machines need more than the 2032 KiB available.');
   memoryInput.checked = true; memoryInput.onchange();
   await restoreLayout(expandedLayout);
   assert.doesNotMatch($('status').textContent, /turned/);
@@ -603,7 +601,7 @@ test('Extensions graphics defaults to original designs without firmware extensio
   await restoreLayout({...expandedLayout, memory:undefined, reserved_bytes:undefined});
   assert.equal($('status').textContent, 'Over the memory limit by 2.0 KiB. Turn on “Use 3.84 MiB for machines” (experimental) and load the layout again.');
   linkError = Object.assign(new Error('These machines need more than the 3920 KiB available: Probe 3950.0 KiB'),
-    {capacity:true, segments:[], sizes:{allocated:3923 * 1024, limit:3920 * 1024, over:3072}});
+    {capacity:true, sizes:{allocated:3923 * 1024, limit:3920 * 1024, over:3072}});
   memoryInput.checked = true; memoryInput.onchange();
   await restoreLayout({...expandedLayout, memory:'unoffered'});
   assert.equal($('status').textContent, 'This layout used 4 MiB experimental memory, which this site doesn’t offer. Over the memory limit by 3.0 KiB.');
@@ -858,14 +856,14 @@ test('Extensions graphics defaults to original designs without firmware extensio
   assert.ok(linkSettings.every(settings => settings === undefined), JSON.stringify(linkSettings));
   recoverResult = null;
   // A saved selection that no longer fits stays quiet as the site opens and as the OS loads on the first page: the
-  // refusal waits beside the memory bar for the machines page, and the build says it, rather than greeting the person.
+  // refusal waits beside Choose extensions for the machines page, and the build says it, rather than greeting the person.
   const showPage = n => pages.forEach(p => { p.hidden = Number(p.dataset.page) !== n; });
   const overflow = 'These machines need more than the 3920 KiB available';
   savedBrowserState.set('open-xy-selection', JSON.stringify({format:'opxy-selection/1', profile:currentFixture.kit.profile?.id,
     selected:['probe'], extensions:[], expandedMemory:true}));
   showPage(1); {
     $('status').textContent = 'Loading machines…';  // as the page starts
-    linkError = Object.assign(new Error(overflow), {capacity:true, segments:[], sizes:{allocated:3920 * 1024 + 3072, limit:3920 * 1024, over:3072}});
+    linkError = Object.assign(new Error(overflow), {capacity:true, sizes:{allocated:3920 * 1024 + 3072, limit:3920 * 1024, over:3072}});
     await builder.loadCollection(currentFixture.kit);
     assert.equal($('status').textContent, '');
     assert.equal($('selection-warning').textContent, 'Over the memory limit by 3.0 KiB.');
@@ -873,12 +871,11 @@ test('Extensions graphics defaults to original designs without firmware extensio
     assert.equal($('status').textContent, '');
     assert.equal($('build').disabled, true);
     assert.equal($('build-reason').textContent, 'This selection cannot be built. Over the memory limit by 3.0 KiB.');
-    // On the machines page it is said in context, beside the bar with its overflow.
+    // On the machines page it is said in context, beside Choose extensions.
     $('choose').onclick();
     assert.equal(pages[1].hidden, false);
     assert.equal($('status').textContent, '');
     assert.equal($('selection-warning').textContent, 'Over the memory limit by 3.0 KiB.');
-    assert.equal($('selection-capacity').dataset.over, 'true');
     // On the extensions page, as before, the top says it too, in the same short form.
     $('choose-extensions').onclick();
     assert.equal($('status').textContent, 'Over the memory limit by 3.0 KiB.');

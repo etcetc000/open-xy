@@ -63,7 +63,7 @@ firmware reserves from its heap, minus 16 KiB of relocated stock tables (3920 Ki
 with the builder's [experimental 3.84 MiB option](builder.md#capacity-and-machine-numbers), which
 `sdk.py build --memory expanded` offers too). There
 is no per-machine allowance: a build that does not fit names each machine's
-share (the builder draws the shares in its memory bar and says only how far over), and `sdk.py compile` and the builder's memory meter report the same
+share (the builder says only how far over), and `sdk.py compile` reports the
 figures for standard memory. State usually dominates, since a synth's voice pool is
 `voiceBytes × (min(voiceCapacity, 27) + 1)`: stock never sounds more than 27
 notes, and one spare voice serves a note that ended as another starts. The SDK
@@ -81,14 +81,14 @@ Heap voices are held from boot until the OP-XY is switched off, unlike sample
 analysis memory, which comes and goes with samples. How much of the stock heap
 stays free under a heavy project has not been measured, so a collection's heap
 voices may take at most 1 MiB, apart from the analysis budgets. `sdk.py compile`
-lists each heap synth's arena; the builder's memory meter shows only module
-memory. The 1 MiB is checked over the whole collection a build or browser kit
+lists each heap synth's arena. The 1 MiB is checked over the whole collection a build or browser kit
 is made from, not each selection. Should the heap refuse at boot, that synth
-plays silence.
+plays silence. A synth loaded from its [file](loadable.md#voices) never takes this arena:
+the loader holds its voices, counts them in its budget and gives them back.
 
 The builder's experimental 3.84 MiB option shrinks the stock heap to make room in
 module memory, so with it a large pool stays in module memory like any other:
-the memory meter counts the voices, and a selection they do not fit is refused,
+the voices count towards its limit, and a selection they do not fit is refused,
 saying the voices are in module memory with this option. The browser kit
 carries the synth's units built for this ([heap voices](abi-1.2.1.md#synth-voices));
 a heap synth without them is refused with the option. `sdk.py build --memory expanded`
