@@ -7,6 +7,11 @@
 namespace opxy::platform::contract {
 /// The most capabilities a manifest may need.
 inline constexpr u32 kMaxNeeds = 32;
+/// The most a loaded player's save may write, and its extra state (definitions.py PROJECT_STATE_MOST,
+/// STATE_EXTRA_MOST): what a base serves (LoadRooms.hpp). A manifest's `player` past them is refused (21).
+inline constexpr u32 kPlayerRoomMost = 4096, kPlayerExtraMost = 4096;
+/// A player's room without the field (opxy::player::project_state_bytes).
+inline constexpr u32 kPlayerRoomDefault = 1024;
 // A package's manifest (tooling/loadable/reference_loader.py manifest_reason): 0, or why it is
 // refused (5, 6, 7, 8, 9, 10, 11, 12, 21 a need not offered, 27 an import not offered); its display
 // name into name (16 bytes), the need or import refused into need (`room` bytes, NUL-terminated).
@@ -45,6 +50,46 @@ static u32 needOf(const Json& j, u32 t, char* need, u32 room, u32 reason)
     }
     need[room - 1] = 0;
     return reason;
+}
+/// Copy a need this base does not offer, named here.
+/// @param text The need.
+/// @param need Set to it, cut to fit.
+/// @param room The bytes in `need`.
+/// @param reason The reason.
+/// @return `reason`, for the caller to return.
+static u32 needNamed(const char* text, char* need, u32 room, u32 reason)
+{
+    u32 i = 0;
+    for (; i + 1 < room && text[i]; ++i) {
+        need[i] = text[i];
+    }
+    need[i] = 0;
+    return reason;
+}
+/// A player's room and extra state as its manifest states them (`player`: project_bytes 1 to kPlayerRoomMost,
+/// extra_bytes 0 to kPlayerExtraMost), or the default room and none without the field.
+/// @param j The manifest.
+/// @param room Set to the room.
+/// @param extra Set to the extra state's bytes.
+/// @return 0, or the field this base does not serve.
+static const char* playerRoom(const Json& j, u32& room, u32& extra)
+{
+    room = kPlayerRoomDefault;
+    extra = 0;
+    const u32 player = member(j, 0, "player");
+    if (!player) {
+        return nullptr;
+    }
+    const bool object = j.tokens[player].type == Object;
+    const u32 bytes = object ? member(j, player, "project_bytes") : 0;
+    const u32 more = object ? member(j, player, "extra_bytes") : 0;
+    if (!bytes || !integer(j, bytes, room) || room < 1 || room > kPlayerRoomMost) {
+        return "player.project_bytes";
+    }
+    if (!more || !integer(j, more, extra) || extra > kPlayerExtraMost) {
+        return "player.extra_bytes";
+    }
+    return nullptr;
 }
 /// The display name, 1-15 printable ASCII characters, none of them '"' or '\\', into nameOut (16
 /// bytes): false without one.
@@ -160,12 +205,7 @@ static u32 checkManifest(const unsigned char* text, u32 bytes, Token* tokens, co
         shaped = shaped && n >= 1 && n <= 3 && i == k.end;
     }
     if (!shaped) {
-        u32 i = 0;
-        for (; i + 1 < room && importName[i]; ++i) {
-            need[i] = importName[i];
-        }
-        need[i] = 0;
-        return 27;
+        return needNamed(importName, need, room, 27);
     }
     if (major != abiMajor) {
         return 6;
@@ -190,6 +230,10 @@ static u32 checkManifest(const unsigned char* text, u32 bytes, Token* tokens, co
                 return needOf(j, t, need, room, 21);
             }
         }
+    }
+    u32 playerBytes, playerExtra;
+    if (const char* const field = playerRoom(j, playerBytes, playerExtra)) {
+        return needNamed(field, need, room, 21);
     }
     if (!displayName(j, nameOut)) {
         return 12;

@@ -35,7 +35,7 @@ numbers and projects find it; only how many synths fit differs ([heap budgets](#
 
 ### Standalone catalog packages
 
-`sdk.py catalog package --out <folder>` builds a format-4 `<id>.xymod` (interface 0.7,
+`sdk.py catalog package --out <folder>` builds a format-4 `<id>.xymod` (interface 0.9,
 with its display artwork and presets in `CONT`) for every published extension and machine of a kind the loader loads that can be a file,
 without `--stock-os` or a base firmware link. It names each one it skips, with the reason; naming such a machine with
 `--id` is an error, as is any other failure. A kit builds a skipped machine into its base when the machine is in the
@@ -640,9 +640,18 @@ file is there: stock replaces a player type no row has with Arpeggio.
 - **Tones moved in pitch** (`tonePitch`). Every loader base links the `tone_pitch` and `tone_voices` services. The
   audio side's hooks run for every voice whether or not a player gives offsets, and a loaded kit declaring `tonePitch`
   reads the offsets a player gives, as it does beside a built-in one.
+- **More saved with the project, and extra state** (`projectStateBytes`, `stateExtraBytes`). The manifest states the
+  player's room and extra state (`"player": {"project_bytes": n, "extra_bytes": e}`), up to the 4,096 bytes of each a
+  player may declare; a loader refuses a manifest past that by the field (reason 21). The file holds its extra state's
+  banks, and asks the base which track's slot a `State` is in (`sdk_player_state_track`). A room above 1,024 bytes
+  takes the project service's buffers from the loader's heap for the slot (`LoadRooms.hpp`), which the manifest counts
+  in its GUI memory: when the file is placed (refused, 17, without the room), or when a project gives the slot more
+  bytes than 1,024. A slot whose file stated nothing (missing, off, or refused before its manifest was read) then takes
+  the most a player may declare, so a project saved again keeps every byte. The waiting player keeps what its `State`
+  cannot hold in those buffers, a bank for each track. They go back with the part, once no track holds the waiting
+  player or a copy of a `State`; a slot whose part was never placed keeps them until the restart.
 - **Options.** A player that declares an option whose service no loader base links is refused when it is packaged
-  (`PLAYER_REFUSED`), and so is one that saves more than the default 1,024 bytes or has extra state: a build sizes the
-  service's memory for those.
+  (`PLAYER_REFUSED`): `globalState`.
 
 ### Whole synths
 
@@ -743,6 +752,8 @@ GUI request block of purpose 4 sized from the control record, and calls the part
 on the copy it picks through per-slot functions with the track control table's signatures; it
 bounds what `control_save` may keep to the saved bytes.
 
+Interface 0.9 adds a note player's room and extra state to the manifest and the export that says which track's a
+player's `State` is, and records the player's own records (`Player`, `PlayerSaved`, `PlayerSavedMore`).
 Interface 0.7 adds the [boot ROM's float routines and the last control touched](#a-machines-part). Interface 0.6 adds what a live input or master processor, a Drumline page and Sample Studio need to that record
 and the exports. Interface 0.5 adds the record an extension's part holds.
 Interface 0.4 exports the OS's own routines and data as `stock_<address>`, and the base routines

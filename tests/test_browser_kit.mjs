@@ -7,7 +7,7 @@ import {allocatedOrRefused} from '../tools/browser_link_reference.mjs';
 import {KIT_KEYS, kitChoices, kitGroup, kitHeader, kitKey, kitMix, kitModel, kitSelectedKey, kitWord} from '../builder/core.mjs';
 import {l2Lookup, recoveryLooks, recoverySteps, RECOVERABLE_LOOK_OWNERS} from '../builder/core.mjs';
 import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineNews, NEWS_LIMIT, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, bundleSelection, reservationName, offeredMachines, readObject, linkKit, BOOT_IMAGE_LIMIT, bootImageBytes, moduleBytes, expandedProfile, memoryKit, LAYOUT_STEP, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, hookSymbol, machineTitle, machineLabel, audioSections, graphicsKit} from '../builder/core.mjs';
-import {LOADER_RECORDS_OBJECT, loaderRecordsObject, validateLoadableSelection, planLoadableBuild, buildAssets} from '../builder/core.mjs';
+import {LOADER_RECORDS_OBJECT, loaderRecordsObject, validateLoadableSelection, planLoadableBuild, buildAssets, playerRoomRefused} from '../builder/core.mjs';
 import {makeXymod} from './fixtures/xymod.mjs';
 
 // Tiny authored ELF fixture, independent of firmware and toolchains: one global per name in
@@ -1898,7 +1898,7 @@ test('loader base links empty and built-in selections, installs nothing below co
       name:'sdk/loadable.o', owner:null, service:'loadable'},
   ];
   kit.loader = {
-    interface: '0.7', abi: [0, 7], format: 4, device: 'op-xy', os: '1.2.1',
+    interface: '0.9', abi: [0, 9], format: 4, device: 'op-xy', os: '1.2.1',
     slots: 144, heapBudget: 3984588, guiBudget: 3984588, fullBudget: 16777216, heapBudgetReason: 28, rowBytes: 172, companionBytes: 16, asset: 'xymod.svg',
     genericPage: genericSvg, genericPageSha256: genericHash,
     capabilities: ['memory.voices', 'memory.shared'],
@@ -1915,8 +1915,8 @@ test('loader base links empty and built-in selections, installs nothing below co
   const pkgNexus = await makeXymod({id:'nexus', name:'Nexus', needs:['service.drum_locks', 'service.drums', 'service.step_pass', 'service.synth_shift']});
   const pkgGlobal = await makeXymod({id:'needsglobal', name:'NeedsGlobal', needs:['service.player_global']});
   kit.packages = {
-    schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', os: '1.2.1', format: 4, interface: '0.7',
-    imports: {'open-xy': '0.7'},
+    schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', os: '1.2.1', format: 4, interface: '0.9',
+    imports: {'open-xy': '0.9'},
     packages: [pkgA.pkg, pkgB.pkg, pkgOld.pkg, pkgConductor.pkg, pkgNexus.pkg, pkgGlobal.pkg],
   };
   // Empty loader base (0 built-ins) links loadable + catalog synth services, installs only stock's catalog below
@@ -1954,6 +1954,19 @@ test('loader base links empty and built-in selections, installs nothing below co
   await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['additive'], {}), /missing package artifact additive\.xymod/);
   await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['additive'], {'additive.xymod': new Uint8Array(pkgA.bytes.length)}),
     /SHA-256 mismatch/);
-  await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['oldabi']), /does not match base interface 0\.7/);
+  await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['oldabi']), /does not match base interface 0\.9/);
   await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['needsglobal']), /requires service\.player_global/);
+});
+
+test('a note player room past what a loader base serves is refused by its field, as the device refuses it', () => {
+  assert.equal(playerRoomRefused({}), null);
+  assert.equal(playerRoomRefused({player: {project_bytes: 4096, extra_bytes: 4096}}), null);
+  assert.equal(playerRoomRefused({player: {project_bytes: 1, extra_bytes: 0}}), null);
+  for (const [player, field] of [[{project_bytes: 4097, extra_bytes: 0}, 'player.project_bytes'],
+                                 [{project_bytes: 0, extra_bytes: 0}, 'player.project_bytes'],
+                                 [{project_bytes: 64, extra_bytes: 4097}, 'player.extra_bytes'],
+                                 [{project_bytes: 64}, 'player.extra_bytes'], [7, 'player.project_bytes'],
+                                 [{project_bytes: 64.5, extra_bytes: 0}, 'player.project_bytes']]) {
+    assert.equal(playerRoomRefused({player}), field);
+  }
 });

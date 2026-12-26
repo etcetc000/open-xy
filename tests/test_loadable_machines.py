@@ -458,6 +458,64 @@ class PlayerOptions(unittest.TestCase):
         for service in ('tone_pitch', 'tone_voices', 'player_source'):
             self.needs_service('probetones', manifest, data, service)
 
+    ROOM = '''inline opxy::u32 save(const State& s, opxy::u8* out, opxy::u32 capacity) {
+    if (capacity < BYTES) return BYTES;
+    const opxy::u8* extra = opxy::player::state_extra(&s);
+    for (opxy::u32 i = 0; i < BYTES; ++i) out[i] = i < EXTRA ? extra[i] : static_cast<opxy::u8>(s.presses + i);
+    return BYTES;
+}
+inline bool load(State& s, const opxy::u8* in, opxy::u32 size) {
+    if (size != BYTES) return false;
+    opxy::u8* extra = opxy::player::state_extra(&s);
+    for (opxy::u32 i = 0; i < EXTRA; ++i) extra[i] = in[i];
+    return true;
+}'''
+
+    def test_a_player_keeps_more_with_the_project_in_its_slot_room(self):
+        from tooling.loadable import eligible
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            room = lambda name, bytes, extra: self.player(
+                root, name, dict(lifecycle=1, projectState=1, projectStateBytes=bytes, **({'stateExtraBytes': extra} if extra else {})),
+                more=self.ROOM.replace('BYTES', str(bytes)).replace('EXTRA', str(extra)) if extra else
+                self.ROOM.replace('BYTES', str(bytes)).replace('opxy::player::state_extra(&s)', 's.notes').replace('EXTRA', '64'))
+            big, extra, small = room('probebig', 3000, 1500), room('probeextra', 1024, 700), room('probesmall', 64, 0)
+            files = self.packaged(root, [big, extra, small])
+        # Its manifest states its room and extra state, which a player with the default room and none leaves out; its
+        # file brings no buffers of the service's (the slot's are the loader's), and its manifest counts them.
+        self.assertEqual(files['probebig'][0]['player'], {'project_bytes': 3000, 'extra_bytes': 1500})
+        self.assertEqual(files['probeextra'][0]['player'], {'project_bytes': 1024, 'extra_bytes': 700})
+        self.assertEqual(files['probesmall'][0]['player'], {'project_bytes': 64, 'extra_bytes': 0})
+        # Its extra state's banks are its own, and the base says which track's a State is.
+        for id in ('probebig', 'probeextra'):
+            self.assertIn('sdk_player_state_track', files[id][2], id)
+            self.needs_service(id, *files[id][:2], 'player_project')
+        self.assertNotIn('sdk_player_state_track', files['probesmall'][2])
+        self.assertEqual(eligible.room_block_bytes(1024), 0)
+        self.assertEqual(eligible.room_block_bytes(3000), 10 * 3000 + 8 * (44 + 3000) + 3000 + 9 * 956)
+        self.assertGreaterEqual(files['probebig'][0]['memory']['gui']['working'], eligible.room_block_bytes(3000))
+        # A base serves the most of each a player may declare; past them a loader refuses the manifest by the field, as
+        # the browser builder does.
+        from tooling import definitions
+        self.assertEqual((eligible.PLAYER_ROOM_MOST, eligible.PLAYER_EXTRA_MOST),
+                         (definitions.PROJECT_STATE_MOST, definitions.STATE_EXTRA_MOST))
+        loader = (xymod.ROOT / 'sdk/platform/opxy-1.2.1/loadable/LoadManifest.hpp').read_text(encoding='utf-8')
+        self.assertIn('kPlayerRoomMost = %d, kPlayerExtraMost = %d;' % (eligible.PLAYER_ROOM_MOST, eligible.PLAYER_EXTRA_MOST),
+                      loader)
+        builder = (xymod.ROOT / 'builder/core.mjs').read_text(encoding='utf-8')
+        self.assertIn('PLAYER_ROOM_MOST = %d, PLAYER_EXTRA_MOST = %d;' % (eligible.PLAYER_ROOM_MOST, eligible.PLAYER_EXTRA_MOST),
+                      builder)
+        services = native.active_services(native.config(), native.LOADER_BASE_USERS)
+        manifest, data, _imports = files['probebig']
+        code = xymod.HEADER.unpack_from(data)[-1]
+        self.assertEqual(reference_loader.manifest_reason(json.dumps(manifest).encode(), 'probebig', services, code)[0], 0)
+        for player, field in (({'project_bytes': 4097, 'extra_bytes': 0}, 'player.project_bytes'),
+                              ({'project_bytes': 0, 'extra_bytes': 0}, 'player.project_bytes'),
+                              ({'project_bytes': 64, 'extra_bytes': 4097}, 'player.extra_bytes'),
+                              ({'project_bytes': 64}, 'player.extra_bytes'), (7, 'player.project_bytes')):
+            text = json.dumps(dict(manifest, player=player)).encode()
+            self.assertEqual(reference_loader.manifest_reason(text, 'probebig', services, code), (21, field))
+
 
 class StartMarks(unittest.TestCase):
     """What a manifest states for the start is what the loader finds in the machine's part (LoadActivate.hpp marksOf)."""
@@ -1231,6 +1289,16 @@ int main() {
     kept_type[1] = 0;
     function<void (*)(void*)>(rows[1].table[7])(&objects[1]);  // its reset keeps them for the track
     std::printf("%u %u\n", kept_type[1], kept[1][4]);
+    // With a big room's banks it keeps up to its room: what a State holds there, the rest in a bank (a State outside a
+    // track's slot: the copy's bank, after the two tracks').
+    static opxy::u8 block[3 * 1024], big[3001], back[3001];
+    for (u32 i = 0; i < sizeof big; ++i) big[i] = static_cast<opxy::u8>(i * 7);
+    rows[1].block = rows[1].banks = block, rows[1].room.bytes = 3000, rows[1].tail = 3000 - 2044;
+    const int fits = saved->load(objects[1].state, big, 3000);
+    const u32 again = saved->save(objects[1].state, back, sizeof back);
+    const int same = std::memcmp(back, big, 3000), banked = std::memcmp(block + 2 * 956, big + 2044, 956);
+    const int over = saved->load(objects[1].state, big, 3001);
+    std::printf("%d %u %d %d %d %u\n", fits, again, same, banked, over, saved->save(objects[1].state, back, 2999));
 }
 '''
 
@@ -1326,7 +1394,8 @@ class RuntimeMachines(unittest.TestCase):
         self.assertEqual(lines[8], '7 0 0 0 0')
         # Only for the player that is there: its track's object is removed and built again, and a kept copy loaded.
         self.assertEqual(lines[9:13], ['stock 0', 'install 0 7', 'stock 0', 'install 1 7'])
-        self.assertEqual(lines[13:], ['5 5 0 5 0 3', '9 5'])
+        self.assertEqual(lines[13:15], ['5 5 0 5 0 3', '9 5'])
+        self.assertEqual(lines[15:], ['1 3000 0 0 0 0'])
         table = lines[6].split()
         for i, name in ((0, '00'), (1, '04'), (6, 'Release'), (8, '20'), (9, '24'),
                         (10, 'AllOff'), (12, '30'), (13, 'Step'), (14, '38'), (15, '3c')):

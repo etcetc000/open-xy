@@ -14,23 +14,28 @@ from ..machines import site_features
 from ..startup import LOCK_CALLS, PLAYER_CALLS
 from .settings import collection_inputs, extensions_of, linked_extensions
 from .units import (
-    LATE_BLOCKS, LATE_BLOCKS_USER, LOADER_BASE_USERS, PROJECT_EXTRAS_DEFINE, PROJECT_SIZES_DEFINE, SDK_UNITS,
-    UNIT_SERVICES, has_loader, includes_header, is_loader_base, plan
+    LATE_BLOCKS, LATE_BLOCKS_USER, LOADER_BASE_USERS, PROJECT_EXTRAS_DEFINE, PROJECT_LOADED_DEFINE, PROJECT_SIZES_DEFINE,
+    SDK_UNITS, UNIT_SERVICES, built_in, has_loader, includes_header, is_loader_base, plan
 )
 
 
 def project_state_sizes(machines):
     """The player_project unit's extra defines for `machines`: () when no player declares a room other
-    than the default or extra state, so the unit is the one a build without the options makes."""
+    than the default or extra state and the build has no machine loader, so the unit is the one a build without
+    the options makes. A build with the loader lists only the players linked in and asks the loader of the rest
+    (PROJECT_LOADED_DEFINE)."""
     from ..definitions import PROJECT_STATE_DEFAULT
-    sized = sorted((m.id, player_project_bytes(m)) for m in machines
+    linked = built_in(machines) if has_loader(machines) else machines
+    sized = sorted((m.id, player_project_bytes(m)) for m in linked
                    if player_project_bytes(m) and player_project_bytes(m) != PROJECT_STATE_DEFAULT)
-    extras = sorted((m.id, player_state_extra(m)) for m in machines if player_project_bytes(m) and player_state_extra(m))
+    extras = sorted((m.id, player_state_extra(m)) for m in linked if player_project_bytes(m) and player_state_extra(m))
+    loaded = (PROJECT_LOADED_DEFINE,) if has_loader(machines) else ()
     if not sized and not extras:
-        return ()
+        return loaded
     return (PROJECT_SIZES_DEFINE + ''.join(('OPXY_PROJECT_BIG(%s,%d)' if bytes > PROJECT_STATE_DEFAULT else 'OPXY_PROJECT_SIZE(%s,%d)')
                                            % (name, bytes) for name, bytes in sized),
-            *((PROJECT_EXTRAS_DEFINE + ''.join('OPXY_PROJECT_EXTRA(%s,%d)' % entry for entry in extras),) if extras else ()))
+            *((PROJECT_EXTRAS_DEFINE + ''.join('OPXY_PROJECT_EXTRA(%s,%d)' % entry for entry in extras),) if extras else ()),
+            *loaded)
 
 
 def service_users(machines):
@@ -286,6 +291,9 @@ def service_fallbacks(services, shared=False):
         # A build without the players' service has no player to register a page for or to activate.
         fallbacks['players'] = dict.fromkeys(LOADER_PLAYER_CALLS, 'kit_absent')
         fallbacks['player_lifecycle'] = dict.fromkeys(LOADER_LIFECYCLE_CALLS, 'kit_absent')
+        # A player's room going back to the heap (LoadRooms.hpp): no player in a build without the project service
+        # has one.
+        fallbacks['player_project']['sdk_player_project_forget'] = 'kit_absent'
         fallbacks['track_stage'] = {'sdk_track_stages_changed': 'kit_absent'}
         fallbacks['extensions'].update(dict.fromkeys(LOADER_EXTENSION_CALLS, 'kit_absent'))
         # What the first answer starts for an extension that monitors the input or processes the master bus.

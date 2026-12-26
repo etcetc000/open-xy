@@ -215,8 +215,11 @@ def pack_mach(m, part, l2=None, memory=None, metadata=None):
         own_page = m.master_processor is not None or m.sample_studio
         more = {} if m.title == m.native_name else {'title': m.title}
     else:
+        from .eligible import player_room
         own_page = m.display != 'stock'
-        more = {**start_facts(m), **({} if preset_kind(m) else {'default_params': catalog_defaults(m.definition)})}
+        room = player_room(m)
+        more = {**start_facts(m), **({} if preset_kind(m) else {'default_params': catalog_defaults(m.definition)}),
+                **({'player': room} if room else {})}
     head = manifest(m.id, m.native_name, m.kind, needs=needs(m, part), own_page=own_page, memory=memory,
                     **package_metadata(m, metadata), **more)
     return pack(head, [(b'MACH', encode_part(part)), *([(b'L2PL', l2)] if l2 else [])])
@@ -285,8 +288,14 @@ def link_body(directory, tools, execute, m, objects, address, room, exports, sym
                               imports=[EXPORT_NAMES[i] for i in gui['imports']], fixups=len(gui['fixups']),
                               state_bytes=gui_requests(m)[0][1], renderer_bytes=drawn['renderer'][1],
                               used_bytes=drawn['gui_bytes'], desc_bytes=len(f['desc']))
-    # The manifest states the memory it takes on each processor (the file's own bytes as the load overhead).
-    data = package(memory_of(summary))
+    # The manifest states the memory it takes on each processor (the file's own bytes as the load overhead), and a
+    # player's big room the GUI processor's loader takes for its slot.
+    memory = memory_of(summary)
+    from .eligible import player_room, room_block_bytes
+    if whole and (room := player_room(m)) and room_block_bytes(room['project_bytes']):
+        gui = memory['gui']
+        memory['gui'] = {**gui, 'working': gui['working'] + room_block_bytes(room['project_bytes'])}
+    data = package(memory)
     summary['file_bytes'] = len(data)
     (directory / f'{m.id}{EXTENSION}').write_bytes(data)
     return data, part['linked'], summary

@@ -272,7 +272,9 @@ def controls_defines(m):
             ((PLAYER_TURNS_DEFINE,) if player_turns(m) else ()) +
             ((PLAYER_NOTE_SOURCE_DEFINE,) if player_note_source(m) else ()) +
             ((PLAYER_TONE_PITCH_DEFINE,) if player_tone_pitch(m) else ()) +
-            (('-DOPXY_PLAYER_STATE_EXTRA=%d' % player_state_extra(m),) if player_state_extra(m) else ()))
+            (('-DOPXY_PLAYER_STATE_EXTRA=%d' % player_state_extra(m),) if player_state_extra(m) else ()) +
+            # Loaded from its file: the base says whose its State is (sdk_player_state_track).
+            (('-DOPXY_PLAYER_STATE_LOADED=1',) if player_state_extra(m) and eligible.loaded(m) else ()))
 
 
 def own_unit_defines(m):
@@ -295,7 +297,8 @@ def own_unit_defines(m):
     after = ('-DOPXY_PLAYER_RUN_AFTER_RESET=1',) if player_run_after_reset(m) else ()
     # A room above the default (projectStateBytes, SDK 1.44): its adapter holds the service's buffers for it.
     from ..definitions import PROJECT_STATE_DEFAULT
-    room = (PROJECT_ROOM_DEFINE + str(player_project_bytes(m)),) if player_project_bytes(m) > PROJECT_STATE_DEFAULT else ()
+    room = ((PROJECT_ROOM_DEFINE + str(player_project_bytes(m)),)
+            if player_project_bytes(m) > PROJECT_STATE_DEFAULT and not eligible.loaded(m) else ())
     from ..machine_modules import flags
     return controls_defines(m) + lifecycle + saved + loops + stored + after + room + tuple(flags(m))
 
@@ -482,8 +485,12 @@ UNIT_SERVICES['player_project'] = 'player_project'
 # other build, and every other unit, compiles as without the options.
 PROJECT_SIZES_DEFINE = '-DOPXY_PLAYER_PROJECT_SIZES='
 PROJECT_EXTRAS_DEFINE = '-DOPXY_PLAYER_PROJECT_EXTRAS='
-# A player's own units with a room above the default: its buffers (player_object.cpp.in).
+# A player's own units with a room above the default: its buffers (player_object.cpp.in). A player loaded from its
+# file has none: its slot's are the loader's (loadable/LoadRooms.hpp).
 PROJECT_ROOM_DEFINE = '-DOPXY_PLAYER_PROJECT_ROOM='
+# The player_project unit of a build with the machine loader: it asks the loader the room and extra state of a player
+# loaded from its file (PlayerProject.cpp).
+PROJECT_LOADED_DEFINE = '-DOPXY_PLAYER_PROJECT_LOADED=1'
 
 
 # A player's pattern loop (SDK 1.44, PlayerLoops.cpp): the sequencer's step pass hook's entry

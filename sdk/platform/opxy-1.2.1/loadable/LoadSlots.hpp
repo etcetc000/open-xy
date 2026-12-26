@@ -242,6 +242,13 @@ struct Slot {
     /// @var Slot::params
     /// Its default parameters in that list, 0-32767; 16384 each when the manifest gives none.
     u32 scanned, marks, presets, aux, listed, params[8];
+    /// @var Slot::playerRoom
+    /// A player's: the most its save may write (`player` in its manifest, else the default).
+    /// @var Slot::playerExtra
+    /// Its extra state's bytes, 0 for none.
+    u32 playerRoom, playerExtra;
+    /// Its manifest was read and good, so those are what its file states (LoadRooms.hpp).
+    bool playerKnown;
     /// GUI: its preset and aux preset paths, each ended by a NUL and the list by an empty one; null
     /// when none.
     char* paths;

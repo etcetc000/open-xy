@@ -316,7 +316,9 @@ u32 placeMachine(Slot& s, unsigned char* f, u32 size, const unsigned char* const
     if (s.pool == contract::Extensions && findArtwork(s, f, size, nullptr)) {
         artwork = svgBytes(f + s.artAt, s.artBytes, texts);
     }
-    if (!counts(s, counted, counted + artwork)) {
+    // A player's big room (LoadRooms.hpp), on the GUI processor, which runs it.
+    const u32 room = s.pool == contract::Players && !audio_role ? roomCounted(s) : 0;
+    if (!counts(s, counted, counted + artwork + room)) {
         return kOverBudget;
     }
     if (const u32 reason =
@@ -348,6 +350,9 @@ u32 placeMachine(Slot& s, unsigned char* f, u32 size, const unsigned char* const
         const opxy::platform::Player* const p = made->player ? made->player->player() : nullptr;
         if (!p || p->type() != s.number || !p->vtable || !p->page_ready || !made->register_screen) {
             return 13;
+        }
+        if (!audio_role && !placeRoom(static_cast<u32>(&s - slots))) {
+            return 17;
         }
         s.made = made;
         if (!audio_role) {

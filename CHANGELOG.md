@@ -6,6 +6,10 @@
   or are told of each [pass through their pattern](docs/machines/player.md#a-players-pattern-loop) (`patternLoop`),
   and players that take [buttons pressed with Shift](docs/machines/player.md#a-players-shift-buttons) (`shiftButtons`)
   or [move tones in pitch](docs/machines/player.md#a-players-tone-pitch) (`tonePitch`), from `.xymod` files.
+  Players that save more than 1,024 bytes with the project (`projectStateBytes`) or keep
+  [extra state](docs/machines/player.md#extra-state) (`stateExtraBytes`) load too: the loader keeps a room
+  for them, and a project opened without the player keeps all its bytes when saved again. The runtime interface is
+  now 0.9, so files packaged for 0.7 need packaging again.
 
 - Load machines that run their float maths in the chip's [boot ROM](docs/api.md#rom-float) (`romFloat`) from
   [`.xymod` files](docs/loadable.md). Synths whose screen reads the

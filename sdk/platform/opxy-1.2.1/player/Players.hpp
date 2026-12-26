@@ -92,6 +92,19 @@ struct PlayerSavedMore {
     /// Dispatch extra bank through the registration for scheduling held chords on the player clock.
     u8* (*extra_bank)(u32 index);
 };
+/// A player's room with the project service (PlayerProject.cpp): its machine ID, the most its save may write,
+///     whether that is above the default (a big room) and, for one, the service's buffers for it
+///     (opxy/player.hpp project_room_bytes), or null while it has none.
+struct PlayerRoom {
+    /// The machine ID.
+    const char* id;
+    /// The most its save may write.
+    u32 bytes;
+    /// Above opxy::player::project_state_bytes.
+    bool big;
+    /// A big room's buffers, or null.
+    u8* room;
+};
 /// A player declaring globalState (PlayerGlobal.cpp): its machine ID and its adapter's calls of its own
 ///     save_global and load_global on a State (opxy/player.hpp).
 struct PlayerGlobal {
@@ -411,4 +424,37 @@ extern opxy::u32 sdk_player_count __asm__("sdk_player_count");
 /// @param object Borrowed object supplied by the current stock callback.
 /// @return Routing state for the player lifecycle callback.
 opxy::u32 sdk_life_routing(void* object) __asm__("sdk_life_routing");
+// A build with the machine loader (loadable/LoadStandIns.hpp), for the players its slots hold, which the project
+// service of such a build asks (PlayerProject.cpp, OPXY_PLAYER_PROJECT_LOADED):
+/// @brief The room of the loaded player whose ID is the `length` characters at `id`: null for a player the loader does
+///     not hold, and for one with the default room and no extra state, whose project bytes are as any built-in
+///     player's. `make` (on the loader's worker only, never the sequencer or an audio callback) takes a big room's
+///     buffers now, from the loader's heap, if it has none; a slot whose file stated nothing (it is missing, off,
+///     or was refused before its manifest was read) gets the most room a player may declare then.
+/// @param id The machine ID, not necessarily ended by a NUL.
+/// @param length Its characters.
+/// @param make Whether to take the buffers now.
+/// @return The room, or null.
+const opxy::platform::PlayerRoom* sdk_loader_player_room(const char* id, opxy::u32 length, opxy::u32 make)
+    __asm__("sdk_loader_player_room");
+/// @brief The bytes the project service copies beside a copy of p's State from `track` (opxy::platform::kTracks:
+///     the copy's own), and where from and to: a loaded player's extra state (stateExtraBytes), or what a waiting
+///     player keeps past its State. 0 for none.
+/// @param p A player the table gives.
+/// @param track The track whose bytes are copied.
+/// @param from Set to the track's bytes.
+/// @param to Set to the copy's.
+/// @return Their count.
+opxy::u32 sdk_loader_player_extra(const opxy::platform::Player* p, opxy::u32 track, const opxy::u8** from,
+                                  opxy::u8** to) __asm__("sdk_loader_player_extra");
+/// @brief Before a loaded player's room goes back to the heap: nothing of the project service points into it from
+///     here on.
+/// @param room The room.
+void sdk_player_project_forget(const opxy::platform::PlayerRoom* room) __asm__("sdk_player_project_forget");
+/// @brief The track whose slot holds `state` (its live object's or a copy kept there), or kTracks for any other State
+///     (the project save's copy): which of its extra-state banks a loaded player's state_extra gives
+///     (player_object.cpp.in). A file holds no stock address; the base answers.
+/// @param state A State.
+/// @return The track, or kTracks.
+opxy::u32 sdk_player_state_track(const void* state) __asm__("sdk_player_state_track");
 }
