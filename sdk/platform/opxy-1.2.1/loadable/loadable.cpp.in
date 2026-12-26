@@ -97,6 +97,7 @@ namespace {
 #include "LoadStandIns.hpp"
 #include "LoadLog.hpp"
 #include "LoadHeap.hpp"
+#include "LoadRooms.hpp"
 #include "LoadCrash.hpp"
 #include "LoadPlan.hpp"
 #include "LoadPart.hpp"
