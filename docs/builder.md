@@ -35,6 +35,7 @@ writes nothing to the OP–XY, and the OS is never kept in the browser.
   or damaged settings, this browser's choice stays.
 - Its machine numbers win over this browser's. One that no build here could keep is left out and
   that machine is numbered anew; the machines with fixed numbers have those whatever the OP–XY says.
+- What a later Open-XY added to `state.json` stays as it is, and no machine is given a number in it.
 - After a pulled cable it connects again by itself and keeps what was changed on the page meanwhile.
 - An OP–XY without its copy of OS 1.2.1 can be given one: drop the official `.tfw`. One waiting in XY Forever's inbox is
   unpacked by starting it once, so the page asks first (**Unpack OS 1.2.1**); the OP–XY leaves the menu.
@@ -373,7 +374,7 @@ an explicit click and USB permission, and releases the connection afterwards.
 
 `builder/xy-forever.mjs` (MIT, `builder/xy-forever.LICENSE`) is the client of
 [XY Forever](https://github.com/trappar/xy-forever), unchanged: `dist/xy-forever.mjs` of its npm package. For now it is
-built from commit `65ba5a9a`, which is not on npm yet, and its first line says so. [Connect](#with-xy-forever)
+built from commit `4d3ff9ab`, which is not on npm yet, and its first line says so. [Connect](#with-xy-forever)
 talks to an OP–XY in XY Forever's menu through it, over Web Serial, which `Permissions-Policy` allows for the site
 itself only. The single-file builder leaves it out.
 
