@@ -69,9 +69,12 @@ def generate_effect_preview(directory, m):
 
 # A send slot's stock scratch memory: scratch(slot, bytes) (0x8d50e048), as stock
 # delay and reverb use it, only for the two send slots (docs/abi-1.2.1.md).
-FX_BUFFER_INIT = '''    // Stock's per-send scratch memory, which stock delay and reverb use the same way.
-    object->buffer = slot == 14 || slot == 15
-        ? opxy::platform::stock<opxy::i32*(opxy::u32, opxy::u32)>(0x8d50e048)(slot, {bytes}u) : nullptr;'''
+# The third send gives its effect Aux 5's slot, 12, and lends it FX II's scratch (ThirdSend.cpp).
+FX_BUFFER_INIT = '''    // Stock's per-send scratch memory, which stock delay and reverb use the same way;
+    // on Aux 5 (the third send), FX II's.
+    const opxy::u32 send = slot == 12 ? 15u : slot;
+    object->buffer = send == 14 || send == 15
+        ? opxy::platform::stock<opxy::i32*(opxy::u32, opxy::u32)>(0x8d50e048)(send, {bytes}u) : nullptr;'''
 
 # With l2_data (L2Data.hpp): the region the on-chip loader offered this send for this effect, taken at init (a
 # lookup in the loader's state, nothing allocated, copied or zeroed on the audio task), else stock's scratch.
