@@ -12,23 +12,23 @@ const utf8 = new TextEncoder();
 // is replaced leaves OP-XY 1.2.1 as that, so the choice is kept in this browser until the install is finished, for that
 // OP–XY and the Open-XY it writes over, and for a day at most.
 const UNFINISHED_KEY = 'open-xy-unfinished-install', UNFINISHED_MS = 24 * 3600_000;
-// The Open-XY firmwares this browser installed, by their image's SHA-256: Install writes over these without asking.
-const INSTALLED_KEY = 'open-xy-installed', INSTALLED_LIMIT = 20;
+// The Open-XY firmwares this browser installed, by their image's SHA-256: Install writes over these without asking. And
+// the mod files it sent, by the CRC-32 in their header, which a plan doesn't name as someone else's.
+const INSTALLED_KEY = 'open-xy-installed', INSTALLED_LIMIT = 20, FILES_KEY = 'open-xy-installed-files', FILES_LIMIT = 500;
 
 // An OP–XY as far as an install can tell it from another: its library's firmwares that Install leaves alone. Web Serial
 // shows no serial number, so two with the same firmwares are alike.
 export const deviceKey = ({library}) => library.filter(entry => entry.kind !== 'open-xy').map(entry => entry.id).sort().join();
 
-// The unfinished install's choice for `device`: dropped when it was for another OP–XY or Open-XY, or is too old.
+// The unfinished install's choice for `device`: none when it was for another OP–XY or Open-XY, which keeps it for when
+// that one is back. Only its age and a finished install drop it.
 export function unfinished(storage, device, now = Date.now()) {
   let kept;
   try { kept = JSON.parse(storage.getItem(UNFINISHED_KEY)); } catch { return null; }
   if (!kept || !(kept.startup === null || typeof kept.startup === 'string')) return null;
+  if (!(now - kept.at >= 0 && now - kept.at < UNFINISHED_MS)) { forget(storage); return null; }
   const entry = device.openXy?.id ?? null;
-  if (kept.device === deviceKey(device) && (kept.entry === entry || kept.entry === null && entry) && now - kept.at >= 0 && now - kept.at < UNFINISHED_MS)
-    return {startup: kept.startup};
-  forget(storage);
-  return null;
+  return kept.device === deviceKey(device) && (kept.entry === entry || kept.entry === null && entry) ? {startup: kept.startup} : null;
 }
 const remember = (storage, startup, device) => {
   try { storage.setItem(UNFINISHED_KEY, JSON.stringify({startup, device: deviceKey(device), entry: device.openXy?.id ?? null, at: Date.now()})); } catch {}
@@ -37,9 +37,16 @@ const forget = storage => { try { storage.removeItem(UNFINISHED_KEY); } catch {}
 function installed(storage) {
   try { const images = JSON.parse(storage.getItem(INSTALLED_KEY)); return Array.isArray(images) ? images : []; } catch { return []; }
 }
-function keepInstalled(storage, image) {
-  try { storage.setItem(INSTALLED_KEY, JSON.stringify([image, ...installed(storage).filter(held => held !== image)].slice(0, INSTALLED_LIMIT))); } catch {}
+export function installedFiles(storage) {
+  try { const crcs = JSON.parse(storage.getItem(FILES_KEY)); return Array.isArray(crcs) ? crcs : []; } catch { return []; }
 }
+function keepInstalled(storage, image, crcs) {
+  try {
+    storage.setItem(INSTALLED_KEY, JSON.stringify([image, ...installed(storage).filter(held => held !== image)].slice(0, INSTALLED_LIMIT)));
+    storage.setItem(FILES_KEY, JSON.stringify([...new Set([...crcs, ...installedFiles(storage)])].slice(0, FILES_LIMIT)));
+  } catch {}
+}
+const crcOf = data => new DataView(data.buffer, data.byteOffset).getUint32(12, true).toString(16).padStart(8, '0');
 
 // An older Open-XY as the menu names it, without the "Old " giveWay puts there.
 export const olderLabel = (client, entry) => client.firmwareName({...entry, name: entry.name?.replace(/^Old (Open-XY)( \d+)?$/, '$1')});
@@ -79,6 +86,22 @@ export async function unknownOpenXy(client, connection, {openXy}, bundle, storag
   return !image || !installed(storage).includes(image);
 }
 
+// What XY Forever's own add refuses only once the page may have written (its activeSwitchPlan and checkOfficialContent,
+// read the same way): a content switch left unfinished, an Open-XY whose content is in place with no official entry to
+// switch to meanwhile, or content at an official path.
+async function checkAdd(client, connection, {library, openXy}, bundle) {
+  const read = path => connection.readFile(path).catch(error => { if (client.isXyfError(error, 'not_found')) return null; throw error; });
+  const list = await read(`${client.LIBRARY_ROOT}/${client.STOCK_ID}/content.sha256`);
+  const official = new Set(list ? new TextDecoder().decode(list).split('\n').map(line => line.slice(66)).filter(Boolean) : []);
+  const clash = [...bundle.content.keys()].find(rel => rel !== 'op1_factory.json' && official.has(rel));
+  if (clash) throw new Error(`content/${clash} would replace a file of the official OS.`);
+  if (!openXy) return;
+  const record = await read(client.CONTENT_STATE), head = record && client.contentStateHead(record);
+  if (record ? !head || head.state === 'switching' : await read(client.CONTENT_STATE_OLD)) throw refusal('repair');
+  if (head?.state === 'installed' && head.entry === openXy.id &&
+    !library.some(entry => !entry.pending && (entry.id === client.STOCK_ID || entry.kind === 'official'))) throw refusal('official');
+}
+
 // Why nothing can be written, as far as the OP–XY alone says.
 export function refuse(client, {mods, openXy, library}) {
   if (mods.settings.state === 'newer') throw refusal('newer');
@@ -102,8 +125,7 @@ const mb = bytes => Math.ceil(bytes / 1e6) + ' MB';
 // Room for the new files beside what they replace, and for the content's working copy.
 async function checkSpace(client, connection, {mods}, bundle, firmware) {
   const held = new Map(mods.files.map(file => [file.id, file.crc32]));
-  const sent = [...bundle.mods].filter(([id, data]) => held.get(id) !== new DataView(data.buffer, data.byteOffset)
-    .getUint32(12, true).toString(16).padStart(8, '0')).map(([, data]) => data);
+  const sent = [...bundle.mods].filter(([id, data]) => held.get(id) !== crcOf(data)).map(([, data]) => data);
   const needs = sizes(sent) + (firmware ? bundle.osLdr.length + 2 * sizes(bundle.content.values()) : 0);
   const free = await client.freeSpace(connection);
   if (needs > free) throw refusal('space', `This needs ${mb(needs)} and your OP–XY has ${Math.floor(free / 1e6)} MB free.`);
@@ -285,6 +307,7 @@ export async function writeBuild(client, connection, device, bundle, {packaged, 
   if (why) throw new Error('This build isn’t an OP–XY firmware: ' + why);
   let name = entryName(device, version, gone);
   if (!openXy && client.nameRefusal(name)) throw new Error(client.nameRefusal(name));
+  if (firmware) await checkAdd(client, connection, device, bundle);
   await checkSpace(client, connection, device, bundle, firmware);
   await client.checkMods(connection, bundle.mods.keys());
   remember(storage, startup, device);
@@ -332,7 +355,7 @@ export async function writeBuild(client, connection, device, bundle, {packaged, 
   if (result.removed) await attempt(() => clearLayout(client, connection, staying.map(entry => entry.image), rules));
   await untilStored(client, connection);
   forget(storage);
-  keepInstalled(storage, client.hex(await client.sha256(bundle.osLdr)));
+  keepInstalled(storage, client.hex(await client.sha256(bundle.osLdr)), [...bundle.mods.values()].map(crcOf));
   return result;
 }
 

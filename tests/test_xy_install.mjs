@@ -20,7 +20,8 @@ function opxy({library = [STOCK], startup = 'opxy-121', on = [], state = 'ok', f
   // Every firmware's own record, and `held` as its list of files. A name is changed by writing both.
   const LIST = utf8(`${'0'.repeat(64)}  manifest.json\n`);
   f.connection = {async readFile(path) {
-    assert.match(path, /(manifest\.json|files\.sha256)$/);
+    if (f.records?.[path]) return f.records[path];
+    if (!/(manifest\.json|files\.sha256)$/.test(path)) throw new Client.XyfError('not_found', path);
     return path.endsWith('.sha256') ? held ?? LIST : utf8(JSON.stringify({name: '', kept: 1}));
   }, async writeFile(path, data) {
     if (path.endsWith('files.sha256')) return write('list', path.split('/').at(-2));
@@ -266,8 +267,10 @@ test('an unfinished install’s choice holds for the OP–XY and Open-XY it was 
   for (const other of [{...f.device, library: [STOCK, OPEN_XY, {id: 'mine', name: 'Mine', kind: 'custom'}]},
     {...f.device, openXy: {...OPEN_XY, id: 'user-open-xy-2'}}, f.device]) {
     f.storage.setItem('open-xy-unfinished-install', kept);
-    assert.equal(unfinished(f.storage, other, other === f.device ? now + 25 * 3600_000 : now), null);
-    assert.equal(f.storage.getItem('open-xy-unfinished-install'), null);  // dropped
+    const late = other === f.device;
+    assert.equal(unfinished(f.storage, other, late ? now + 25 * 3600_000 : now), null);
+    // Another OP–XY leaves it for when that one is back; only its age drops it.
+    assert.equal(f.storage.getItem('open-xy-unfinished-install'), late ? null : kept);
   }
 });
 
@@ -284,5 +287,20 @@ test('Start gives up when the OP–XY neither boots nor works on it', async () =
     const connection = {connected: true, link: {waitClosed: async () => true}, async call() {}, async pause() { pauses++; }};
     await assert.rejects(startOpenXy({...Client, sequenceReport: report}, connection, {openXy: OPEN_XY, startup: 'opxy-121'}), /didn’t start in time/);
     assert.ok(pauses > 10 && pauses <= 2401, String(pauses));
+  }
+});
+
+test('what XY Forever’s own add would refuse is said before anything is written', async () => {
+  const head = state => utf8(`{"schema":"xy-forever.content-state","schema_version":1,"state":"${state}","entry":"user-open-xy","files":[\n]}\n`);
+  const cases = [
+    [{library: [STOCK, OPEN_XY]}, {'/yaffs2/xy-forever/content-state.json': head('switching')}, {state: 'repair'}],
+    [{library: [OPEN_XY]}, {'/yaffs2/xy-forever/content-state.json': head('installed')}, {state: 'official'}],
+    [{}, {'/yaffs2/xy-forever/firmware/opxy-121/content.sha256': utf8(`${'0'.repeat(64)}  a.json\n`)}, /content\/a\.json would replace a file of the official OS/],
+  ];
+  for (const [options, records, refused] of cases) {
+    const f = opxy({startup: 'user-open-xy', ...options, on: ['karplus']});
+    f.records = records;
+    await assert.rejects(f.write(bundle({moth: 1}), undefined, []), refused);
+    assert.deepEqual(f.calls, []);
   }
 });

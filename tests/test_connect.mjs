@@ -411,6 +411,7 @@ test('OS 1.2.1 from its .tfw: unpacked on the way to a start, then the page goes
   f.connect.start(); await f.settle(); assert.equal(f.state(), 'noOs'); assert.equal(f.$('connect-tfw').hidden, false);
   await drop(125); assert.equal(f.state(), 'noOs'); assert.match(f.$('connect-detail').textContent, /isn’t the official/); assert.equal(f.started, undefined);
   await drop(121); assert.equal(f.state(), 'restart'); assert.equal(f.started, 'opxy-121');
+  assert.deepEqual(f.locks.slice(-2), [true, false]);  // the address stays while the .tfw is sent
   f.os = new Uint8Array(100);
   f.serial.dispatchEvent(new Event('connect')); await f.later();
   assert.equal(f.state(), 'connected');
@@ -486,6 +487,8 @@ test('a file of the same ID that isn’t this site’s is named before Install w
   const kit = {...KIT, packages: {packages: [{...pkg('moth'), crc32: '0000000a'}, {...pkg('karplus'), crc32: '0000000b'}]}};
   const mods = {files: [mod('moth', {crc32: '000000ff'}), mod('karplus', {crc32: '0000000b'})], settings: settings('ok', 'moth', 'karplus')};
   assert.deepEqual(installPlan(kit, {openXy: {}, others: [], mods}, ['moth', 'karplus']).notes, ['Writes over the file on your OP–XY of moth']);
+  // One this browser sent is no one else's: an update says nothing.
+  assert.deepEqual(installPlan(kit, {openXy: {}, others: [], mods, known: ['000000ff']}, ['moth', 'karplus']).notes, []);
 });
 
 // An OP–XY that ran Open-XY 0.0.8 before XY Forever: what its library and top folder hold (XY Forever 0.7.1: the install
