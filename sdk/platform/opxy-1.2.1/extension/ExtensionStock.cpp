@@ -194,6 +194,8 @@ u32 extension_write(u32 track, const RecordedNote* notes, u32 count, bool replac
 void extension_notify(const char* text, u32 seconds_bits) {
     stock<void(const char*, u32, u32, u32)>(0x8d549168)(text, 1, 0, seconds_bits);
 }
+/// @brief Return the currently selected stock page index.
+/// @return Selected page index.
 u32 extension_page() { return word(kSelectedPage); }
 }}
 
