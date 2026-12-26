@@ -76,6 +76,8 @@ is ticked to begin with when the older one may be someone's own build:
   every machine and extension named there, the build is replaced. A build with changed code under the same IDs can't be
   told apart.
 - Without them, or with a machine this site doesn't have, it stays unless the box is unticked.
+- XY Forever's own entry of the OS from before it (`previous`) stays too while its library has no OP-XY 1.2.1: its
+  uninstall restores OS 1.2.1 from its own copy first, and from that entry only without one.
 - An Open-XY installed by its own guide before XY Forever is entry "Open-XY 0.0.8" in XY Forever's library, or
   "Previous OS" when XY Forever couldn't read its version; that one counts too when `build.json` names its image. One
   added through XY Forever's Firmware page has neither file: its numbers are only in the firmware, and the page says
@@ -89,7 +91,9 @@ machines and extensions are chosen when the OP–XY has none on and nothing was 
 Install marks it for deletion, as XY Forever's Firmware page does. The next start takes its files out of `content/`, then
 deletes it, and goes on after a power cut. Before that, Install writes all its numbers to `state.json`, saves the project
 open in it as "From Open-XY 0.0.8" (XY Forever would delete it too; the page says so before and after), and at the end deletes `layout.json` and
-`build.json`. Whatever a pulled cable leaves undone, the next Install does.
+`build.json`. Whatever a pulled cable leaves undone, the next Install does. One whose open project can't be copied (too
+large for the room left, say) isn't marked: the page says why and keeps it from then on, until its box is unticked.
+Marking needs XY Forever's protocol 1.49 or later; an older one is told to update.
 
 ## Expert mode
 
