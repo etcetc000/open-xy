@@ -229,53 +229,75 @@ def can_assign(how):
     return how in (OK, MISSING)
 
 
-def assign(ids, held, pools, taken, kinds=None):
-    """New or repaired numbers {id: Numbers} in bytewise id order: first any held entry whose
-    number or page collides with taken (e.g. a built-in machine added to a new base), or whose
-    number is from another pool than its installed package's kind takes, moves to the first free
-    number in that pool; then each id in `ids` holding none gets its first free number and page
-    from FNV-1a(id) modulo the pool's size, upward and wrapping (machines.preferred). Taken and
-    held numbers are never given; an id for which a pool has no free number keeps its old number
-    (or gets none). `pools`, `taken`: as contract.pools gives them. `kinds`: {id: the pool its
-    installed package's number is from}; an id not in it keeps its pool, and a new one takes an
-    engine number. An extension takes none, and gives back what its id holds: None in the result."""
-    kinds = kinds or {}
-    dropped = {id: None for id in held if kinds.get(id) == EXTENSION}
-    held = {id: n for id, n in held.items() if id not in dropped}
-    ids = [id for id in ids if kinds.get(id) != EXTENSION]
-    used = set().union(*(Numbers(*n).slots() for n in held.values()))
+def fixed_numbers(rules):
+    """{id: Numbers} of the machines whose numbers are the same in every firmware (machines.FIXED_NUMBERS). The page of
+    one on a stock page is None: as a loaded mod it gets one like any other."""
+    from .machines import FIXED_NUMBERS
+    stock = {*rules['sample_pages'], rules['effect_page']}
+    return {id: Numbers(n[pool], None if n['page'] in stock else n['page'], pool)
+            for id, n in FIXED_NUMBERS.items() for pool in NUMBER_POOLS if pool in n}
 
-    def free(id, pool):
+
+def assign(ids, held, pools, taken, kinds=None, fixed=None, reserved=None):
+    """New or repaired numbers {id: Numbers} in bytewise id order: first any held entry whose
+    number or page collides with taken (e.g. a built-in machine added to a new base) or with another
+    machine's `fixed` numbers, or whose number is from another pool than its installed package's kind
+    takes, moves to the first free number in that pool; then each fixed machine that holds others gets
+    its own; then each id in `ids` holding none gets its fixed numbers, or its first free number and page
+    from FNV-1a(id) modulo the pool's size, upward and wrapping (machines.preferred). Taken, fixed,
+    `reserved` and held numbers are never given, but one of `reserved` that is held stays; an id for which
+    a pool has no free number keeps its old number (or gets none). `pools`, `taken`: as contract.pools gives
+    them. `kinds`: {id: the pool its installed package's number is from}; an id not in it keeps its pool, and
+    a new one takes an engine number. An extension takes none, and gives back what its id holds: None in the
+    result. `fixed`: {id: Numbers} (fixed_numbers); `reserved`: numbers by pool."""
+    kinds, fixed, reserved = kinds or {}, fixed or {}, reserved or {}
+    dropped = {id: None for id in held if kinds.get(id) == EXTENSION}
+    now = {id: Numbers(*n) for id, n in held.items() if id not in dropped}
+    # The base has its own machine of that ID when its number is taken. (Engines: no engine is given an effect
+    # number, but the effects' taken ones are the base's machines' alone.)
+    fixed = {id: n for id, n in fixed.items() if n.number not in taken[EFFECT if n.pool == ENGINE else n.pool]}
+    owned = {slot for n in fixed.values() for slot in n.slots()}
+    space = lambda pool: ENGINE if pool == EFFECT else pool
+    order = lambda ids: sorted(ids, key=lambda i: i.encode('ascii'))
+
+    def own(id, pool):
+        return fixed[id] if id in fixed and fixed[id].pool == pool else None
+
+    def number(id, pool, mine, old):
+        """Its fixed number, else the one it has where that may stay, else the first free one, or None."""
+        used = {slot for other, n in now.items() if other != id for slot in n.slots()}
+        if mine is not None and (space(pool), mine) not in used:
+            return mine
+        if old is not None and (old == mine or old not in taken[pool] and (space(pool), old) not in owned):
+            return old
+        if id in now:
+            used |= now[id].slots()
         start = fnv1a(id) % len(pools[pool])
-        space = ENGINE if pool == EFFECT else pool
         return next((n for n in pools[pool][start:] + pools[pool][:start]
-                     if n not in taken[pool] and (space, n) not in used), None)
+                     if n not in taken[pool] and n not in reserved.get(pool, ()) and (space(pool), n) not in owned | used), None)
 
     given = dict(dropped)
-    for id in sorted(held, key=lambda i: i.encode('ascii')):
-        old = now = Numbers(*held[id])
-        pool = kinds.get(id, old.pool)
-        if pool != old.pool or old.number in taken[old.pool]:
-            number = free(id, pool)
-            now = now if number is None else now._replace(number=number, pool=pool)
-            used = used - old.slots() | now.slots()
-        if old.page in taken[PAGE]:
-            page = free(id, PAGE)
-            now = now if page is None else now._replace(page=page)
-            used = used - old.slots() | now.slots()
-        if now != old:
-            given[id] = now
-    new_count = 0
-    for id in sorted((i for i in ids if i not in held), key=lambda i: i.encode('ascii')):
-        if len(held) + new_count == MAX_HELD:
+    pool_of = lambda id: kinds.get(id, now[id].pool if id in now else ENGINE)
+    for id in sorted(order(now), key=lambda i: own(i, pool_of(i)) is not None):
+        old, pool = now[id], pool_of(id)
+        mine = own(id, pool)
+        n = number(id, pool, mine and mine.number, old.number if old.pool == pool else None)
+        if n is not None:
+            now[id] = now[id]._replace(number=n, pool=pool)
+        page = number(id, PAGE, mine and mine.page, old.page)
+        if page is not None:
+            now[id] = now[id]._replace(page=page)
+        if now[id] != old:
+            given[id] = now[id]
+    for id in order(i for i in ids if i not in now and kinds.get(i) != EXTENSION):
+        if len(now) == MAX_HELD:
             break
-        pool = kinds.get(id, ENGINE)
-        number, page = free(id, pool), free(id, PAGE)
-        if number is None or page is None:
+        pool = pool_of(id)
+        mine = own(id, pool)
+        n, page = number(id, pool, mine and mine.number, None), number(id, PAGE, mine and mine.page, None)
+        if n is None or page is None:
             continue
-        given[id] = Numbers(number, page, pool)
-        used |= given[id].slots()
-        new_count += 1
+        now[id] = given[id] = Numbers(n, page, pool)
     return given
 
 

@@ -19,6 +19,7 @@ from tooling.language import PORTABLE_STD
 from tooling.loadable import (
     budgets, container, descriptors, eligible, loader_source, packing, part_link, reference_loader, verifier, xymod
 )
+from tooling.pipeline import config
 import loadable_source
 from test_divide import blackfin_compiler
 
@@ -484,7 +485,7 @@ class GuiPart(unittest.TestCase):
 class Contract(unittest.TestCase):
     """The contract's files (tooling/contract.py)."""
     POOLS = (dict(engine=list(range(63, 256)), effect=[1, 8, 34, 35], player=[6, 7, 8], page=list(range(82, 255))),
-             dict(engine={63, 64}, effect={35}, player={6}, page={82}))
+             dict(engine={35, 63, 64}, effect={35}, player={6}, page={82}))
 
     def test_settings_next_start_and_state(self):
         from tooling import contract as C
@@ -525,6 +526,43 @@ class Contract(unittest.TestCase):
         self.assertEqual(merged['modules'], {'old': {'enabled': False, 'x': 1}, 'new': {'enabled': True}})
         self.assertEqual(merged['options'], {'o': 2})
         self.assertIsNone(C.merge_settings(b'{"schema": "open-xy.settings", "schema_version": 3}', ['new']))
+
+    def test_fixed_numbers_stay_their_machines(self):
+        # As a base without built-in machines gives numbers, the profile's own pools.
+        from tooling import contract as C
+        rules = config()['identities']
+        fixed = C.fixed_numbers(rules)
+        self.assertEqual({id: tuple(n) for id, n in fixed.items()}, {
+            'fm2op': (34, 82, 'engine'), 'macroosc': (26, 83, 'engine'), 'ringmod': (1, None, 'effect'),
+            'timestretch': (35, None, 'engine')})
+        kinds = {id: n.pool for id, n in fixed.items()}
+        base = dict(zip(('pools', 'taken'), loader_source.base_numbers(())), fixed=fixed,
+                    reserved=loader_source.reserved_numbers(reserved=[{'machine': 'a' * 16, 'numbers': {'engine': 250, 'page': 246}}]))
+        start = lambda ids, held, **more: {**held, **C.assign(ids, held, **{**base, **more}, kinds=kinds)}
+        numbers = lambda held: {id: held[id].number for id in fixed}
+        own = {id: n.number for id, n in fixed.items()}
+        fresh = start(fixed, {})
+        self.assertEqual(numbers(fresh), own)
+        self.assertEqual((fresh['fm2op'].page, fresh['macroosc'].page), (82, 83))
+        self.assertTrue({fresh['ringmod'].page, fresh['timestretch'].page} <= set(base['pools']['page']))
+        self.assertEqual(start(fixed, fresh), fresh)
+        # What a start gave them before they had their own there.
+        wrong = {'fm2op': C.Numbers(203, 239), 'macroosc': C.Numbers(241, 181), 'ringmod': C.Numbers(56, 171, 'effect'),
+                 'timestretch': C.Numbers(205, 151)}
+        self.assertEqual(start(fixed, wrong), {**wrong, 'fm2op': fixed['fm2op'], 'macroosc': fixed['macroosc'],
+                                               'ringmod': C.Numbers(1, 171, 'effect'), 'timestretch': C.Numbers(35, 151)})
+        # No other mod gets or keeps one, whether or not its machine is there.
+        others = start([f'm{i}' for i in range(120)], {'x': C.Numbers(34, 83, 'effect')})
+        self.assertFalse({n.number for n in others.values()} & {*own.values(), 250})
+        self.assertFalse({n.page for n in others.values()} & {82, 83, 246})
+        # A reserved number that is held stays.
+        kept = {'theirs': C.Numbers(250, 246)}
+        self.assertEqual(start(['theirs'], kept), kept)
+        # The base's own machine of that ID keeps its numbers from the file.
+        pools, taken = loader_source.base_numbers([SimpleNamespace(id='fm2op', kind='synth', loadable=False,
+                                                                   identity={'engine': 34, 'page': 82})])
+        moved = start(['fm2op'], {'fm2op': C.Numbers(34, 82)}, pools=pools, taken=taken)['fm2op']
+        self.assertTrue(moved.number != 34 and moved.page != 82)
 
     def test_each_kind_takes_its_pools_numbers(self):
         from tooling import contract as C
@@ -1197,6 +1235,52 @@ if __name__ == '__main__':
 from test_sample_services import HOST_CXX  # noqa: E402
 
 
+START_HARNESS = r'''
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+namespace opxy { using u8 = uint8_t; using u32 = uint32_t; }
+using opxy::u32;
+#include "LoadContract.hpp"
+using namespace opxy::platform::contract;
+namespace contract = opxy::platform::contract;
+static u32 read_all(const char* path, unsigned char* to, u32 room) {
+    FILE* f = std::fopen(path, "rb");
+    if (!f) return ~0u;
+    const u32 n = static_cast<u32>(std::fread(to, 1, room, f));
+    std::fclose(f);
+    return n;
+}
+static u32 no_crc(const char*, void*) { return ~0u; }
+static const Kind* package(const char* id, void*) {
+@PACKAGES@    (void)id;
+    return nullptr;
+}
+int main(int argc, char** argv) {
+    if (argc != 4) return 1;
+    static Start s;
+    static unsigned char text[kJsonBytes + 1];
+    static Token tokens[kTokens];
+    readSettings(s, text, read_all(argv[1], text, sizeof text), tokens);
+    readNextStart(s, text, ~0u, tokens);
+    readState(s, text, read_all(argv[2], text, sizeof text), tokens);
+@NUMBERS@
+    assign(s, {pools, fixed, sizeof fixed / sizeof *fixed}, package, nullptr);
+    Planned slots[32];
+    const u32 count = plan(s, slots, 32, no_crc, package, nullptr);
+    std::printf("%s %u %u\n", kHows[s.state], s.given, count);
+    for (u32 k = 0; k < count; ++k)
+        std::printf("%s %u %u %u\n", slots[k].id, slots[k].number, slots[k].page, slots[k].outcome);
+    if ((s.state == Ok || s.state == Missing) && s.given) {
+        const u32 n = writeState(s, reinterpret_cast<char*>(text), sizeof text);
+        FILE* out = std::fopen(argv[3], "wb");
+        if (!out || std::fwrite(text, 1, n, out) != n) return 2;
+        std::fclose(out);
+    }
+}
+'''
+
+
 CONTRACT_HARNESS = r'''
 #include <cstdio>
 #include <cstring>
@@ -1297,19 +1381,23 @@ int main(int argc, char** argv) {
     std::printf("%s %s %d %s\n", kHows[start.settings], kHows[start.nextStart], start.noModules, kHows[start.state]);
     for (u32 i = 0; i < start.enabledCount; ++i) std::printf("enabled %s\n", start.enabled[i]);
 
-    u32 engines[193], pages[173], taken[4][8] = {};
+    u32 engines[193], pages[173], taken[4][8] = {}, reserved[4][8] = {};
     const u32 effects[] = {1, 8, 34, 35}, players[] = {6, 7, 8};
     if (start.salvaged) std::printf("salvaged\n");
     for (u32 i = 0; i < 193; ++i) engines[i] = 63 + i;
     for (u32 i = 0; i < 173; ++i) pages[i] = 82 + i;
-    taken[Engines][1] = 1u << 31;
+    taken[Engines][1] = 1u << 31 | 1u << 3;
     taken[Engines][2] = 1u;
     taken[Effects][1] = 1u << 3;
     taken[Players][0] = 1u << 6;
     taken[Pages][2] = 1u << 18;
-    const Pool pools[] = {{engines, 193, taken[Engines]}, {effects, 4, taken[Effects]}, {players, 3, taken[Players]},
-                          {pages, 173, taken[Pages]}};
-    assign(start, pools, packageKind, nullptr);
+    reserved[Engines][3] = 1u << 4;
+    reserved[Pages][3] = 1u << 5;
+    const Pool pools[] = {{engines, 193, taken[Engines], reserved[Engines]}, {effects, 4, taken[Effects], reserved[Effects]},
+                          {players, 3, taken[Players], reserved[Players]}, {pages, 173, taken[Pages], reserved[Pages]}};
+    // enbase's number is one the base has.
+    const Fixed fixed[] = {{"enfix", Engines, 34, 83}, {"fxfix", Effects, 1, 0}, {"enbase", Engines, 35, 82}};
+    assign(start, {pools, fixed, 3}, packageKind, nullptr);
     std::printf("given %u\n", start.given);
     for (u32 i = 0; i < start.heldCount; ++i)
         if (start.held[i].moved) std::printf("moved %s\n", start.held[i].id);
@@ -1331,11 +1419,25 @@ int main(int argc, char** argv) {
 @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
 class RuntimeContractTests(unittest.TestCase):
     @staticmethod
-    def pools_source(pools, taken):
-        rows = ''.join(f'    const u32 pool_{p}[] = {{{", ".join(map(str, pools[p]))}}}, taken_{p}[8] = '
-                       f'{{{", ".join(f"{w:#010x}u" for w in loader_source.bitmask_words(taken[p]))}}};\n' for p in loader_source.TAKEN_POOLS)
-        return rows + '    const Pool pools[] = {' + ', '.join(
-            f'{{pool_{p}, sizeof pool_{p} / 4, taken_{p}}}' for p in loader_source.TAKEN_POOLS) + '};'
+    def start_program(root, base, kinds=None):
+        """A program that makes a start of a base's loader on the host: `base` is contract.assign's pools, taken,
+        fixed and reserved numbers, `kinds` the pool of each installed package. Arguments: settings.json, state.json
+        and where to write the new one. Prints how the state read, what was given, and each slot."""
+        bits = lambda numbers: ', '.join(f'{w:#010x}u' for w in loader_source.bitmask_words(numbers))
+        taken, reserved = base['taken'], base.get('reserved') or {}
+        rows = ''.join(f'    const u32 pool_{p}[] = {{{", ".join(map(str, base["pools"][p]))}}}, '
+                       f'taken_{p}[8] = {{{bits(taken[p])}}}, reserved_{p}[8] = {{{bits(reserved.get(p, ()))}}};\n'
+                       for p in loader_source.TAKEN_POOLS)
+        pools = ', '.join(f'{{pool_{p}, sizeof pool_{p} / 4, taken_{p}, reserved_{p}}}' for p in loader_source.TAKEN_POOLS)
+        packages = ''.join(f'    if (!std::strcmp(id, "{id}")) {{ static const Kind kind{{1, "{pool}", {pool.capitalize()}s}}; return &kind; }}\n'
+                           for id, pool in (kinds or {}).items())
+        source = root / 'start.cpp'
+        program = source.with_suffix('.exe' if os.name == 'nt' else '')
+        source.write_text(START_HARNESS.replace('@PACKAGES@', packages).replace(
+            '@NUMBERS@', f'{rows}    const Pool pools[] = {{{pools}}};\n'
+                         f'    const Fixed fixed[] = {{{loader_source.fixed_rows()}}};'), encoding='utf-8')
+        subprocess.run([HOST_CXX, PORTABLE_STD, *LOADER_INCLUDES, '-O1', '-o', str(program), str(source)], check=True, capture_output=True)
+        return program
 
     @staticmethod
     def build_contract(root):
@@ -1366,6 +1468,7 @@ class RuntimeContractTests(unittest.TestCase):
         many = document('settings', modules={f'm{i:03d}': {'enabled': True} for i in range(100)})
         too_many = document('settings', modules={f'm{i:03d}': {'enabled': True} for i in range(150)})
         kinds = document('settings', modules={id: {'enabled': True} for id in ('fxa', 'fxb', 'npa', 'npb', 'ena', 'zeta')})
+        fixed = document('settings', modules={id: {'enabled': True} for id in ('enfix', 'fxfix', 'fxa', 'enbase')})
         extensions = document('settings', modules={id: {'enabled': id != 'xtc'} for id in ('xta', 'xtb', 'xtc', 'ena', 'zeta',
                                                                                     'xt' + 'x' * 17, 'xt' + 'x' * 18)})
         effects = document('settings', modules={f'fx{i}': {'enabled': True} for i in range(6)})
@@ -1414,6 +1517,23 @@ class RuntimeContractTests(unittest.TestCase):
             'a player beside an engine of its number': (enabled, None, apart),
             'a number of two kinds': (enabled, None, two_kinds),
             'a number of no kind': (enabled, None, no_kind),
+            'fixed machines that hold their numbers': (fixed, None, C.write_state(
+                {'enfix': (34, 83), 'fxfix': (1, 90, 'effect')}, {})),
+            'fixed machines that hold none': (fixed, None, None),
+            'fixed machines that hold others': (fixed, None, C.write_state(
+                {'enfix': (203, 239), 'fxfix': (35, 171, 'effect'), 'enbase': (90, 91)}, {})),
+            'fixed numbers another mod holds': (fixed, None, C.write_state(
+                {'enfix': (203, 239), 'fxa': (34, 83, 'effect'), 'zeta': (91, 92)}, {})),
+            'a fixed number another mod cannot leave': (document('settings', modules={'enfix': {'enabled': True}}), None, C.write_state(
+                {'fxa': (34, 90, 'effect'), 'fxb': (1, 91, 'effect'), 'fxc': (8, 92, 'effect'), 'enfix': (203, 239)}, {})),
+            'fixed numbers of machines that are not there': (enabled, None, C.write_state(
+                {'a': (34, 83, 'effect'), 'off': (1, 96, 'effect')}, {})),
+            'a fixed machine of another kind': (document('settings', modules={'fxfix': {'enabled': True}}), None,
+                                                C.write_state({'fxfix': (1, 90)}, {})),
+            'a damaged state of fixed machines': (fixed, None, C.write_state(
+                {'enfix': (34, 83), 'fxa': (1, 90, 'effect'), 'zeta': (91, 92)}, {}) + b'}'),
+            'reserved numbers that are held': (enabled, None, C.write_state({'a': (100, 101), 'zeta': (97, 98)}, {})),
+            'reserved numbers are not given': (document('settings', modules={f'm{i:03d}': {'enabled': True} for i in range(140)}), None, None),
             'extensions among the machines': (extensions, None, C.write_state({'zeta': (90, 90)}, {'xtb': (7, 'crashed')})),
             'extensions with no state': (extensions, None, None),
             'extensions with a damaged state': (extensions, None, b'{not json'),
@@ -1421,6 +1541,9 @@ class RuntimeContractTests(unittest.TestCase):
             'an extension installed under a held id': (extensions, None, C.write_state(
                 {'xta': (90, 90), 'xtz': (91, 91)}, {})),
         }
+        # What the harness's base has of these; enbase it has itself.
+        numbers_of_base = dict(fixed={'enfix': C.Numbers(34, 83), 'fxfix': C.Numbers(1, None, 'effect'),
+                                      'enbase': C.Numbers(35, 82)}, reserved={'engine': {100}, 'page': {101}})
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             program = self.build_contract(root)
@@ -1442,10 +1565,12 @@ class RuntimeContractTests(unittest.TestCase):
                     damaged = state_how == C.INVALID
                     if damaged:
                         taken = Contract.POOLS[1]
+                        others = lambda id: set().union(*(f.slots() for other, f in numbers_of_base['fixed'].items() if other != id))
                         numbers = {id: n for id, n in C.salvage(state).items()
-                                   if n.number not in taken[n.pool] and n.page not in taken[C.PAGE] and kinds.get(id) != 'extension'}
-                    assigned = C.assign(ids, numbers, *Contract.POOLS, kinds) if C.can_assign(state_how) else {}
-                    moved = [id for id in assigned if id in numbers and assigned[id] is not None]
+                                   if n.number not in taken[n.pool] and n.page not in taken[C.PAGE] and
+                                   not n.slots() & others(id) and kinds.get(id) != 'extension'}
+                    assigned = C.assign(ids, numbers, *Contract.POOLS, kinds, **numbers_of_base) if C.can_assign(state_how) else {}
+                    moved = [id for id in sorted(assigned) if id in numbers and assigned[id] is not None]
                     numbers.update(assigned)
                     numbers = {id: held for id, held in numbers.items() if held is not None}
                     slots, _ = C.plan(ids, numbers, skipped, state_how, {'crashy': 0x9F3A12BC}, no_mods,
@@ -1468,51 +1593,9 @@ class RuntimeContractTests(unittest.TestCase):
         from tooling import contract as C
         built_in = [SimpleNamespace(id='ringmod', kind='effect', loadable=False, identity={'effect': 1, 'page': 21})]
         pools, taken = loader_source.base_numbers(built_in)
-        harness = f'''
-#include <cstdint>
-#include <cstdio>
-#include <cstring>
-namespace opxy {{ using u8 = uint8_t; using u32 = uint32_t; }}
-using opxy::u32;
-#include "LoadContract.hpp"
-using namespace opxy::platform::contract;
-static u32 read_all(const char* path, unsigned char* to, u32 room) {{
-    FILE* f = std::fopen(path, "rb");
-    if (!f) return ~0u;
-    const u32 n = static_cast<u32>(std::fread(to, 1, room, f));
-    std::fclose(f);
-    return n;
-}}
-static u32 no_crc(const char*, void*) {{ return ~0u; }}
-static const Kind* no_package(const char*, void*) {{ return nullptr; }}
-int main(int argc, char** argv) {{
-    if (argc != 4) return 1;
-    static Start s;
-    static unsigned char text[kJsonBytes + 1];
-    static Token tokens[kTokens];
-    readSettings(s, text, read_all(argv[1], text, sizeof text), tokens);
-    readNextStart(s, text, ~0u, tokens);
-    readState(s, text, read_all(argv[2], text, sizeof text), tokens);
-{self.pools_source(pools, taken)}
-    assign(s, pools, no_package, nullptr);
-    Planned slots[32];
-    const u32 count = plan(s, slots, 32, no_crc, no_package, nullptr);
-    std::printf("%s %u %u\\n", kHows[s.state], s.given, count);
-    for (u32 k = 0; k < count; ++k)
-        std::printf("%s %u %u %u\\n", slots[k].id, slots[k].number, slots[k].page, slots[k].outcome);
-    if ((s.state == Ok || s.state == Missing) && s.given) {{
-        const u32 n = writeState(s, reinterpret_cast<char*>(text), sizeof text);
-        FILE* out = std::fopen(argv[3], "wb");
-        if (!out || std::fwrite(text, 1, n, out) != n) return 2;
-        std::fclose(out);
-    }}
-}}
-'''
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            src, exe = root / 'fresh.cpp', root / ('fresh.exe' if os.name == 'nt' else 'fresh')
-            src.write_text(harness, encoding='utf-8')
-            subprocess.run([HOST_CXX, PORTABLE_STD, *LOADER_INCLUDES, '-O1', '-o', str(exe), str(src)], check=True, capture_output=True)
+            exe = self.start_program(root, dict(pools=pools, taken=taken))
             settings_path = root / 'settings.json'
             state_path = root / 'state.json'
             settings_path.write_bytes(C.merge_settings(None, ['additive', 'gem']))
@@ -1560,51 +1643,9 @@ int main(int argc, char** argv) {{
             SimpleNamespace(id='dust', kind='drum', loadable=False, identity={'engine': 100, 'page': 101}),
         ]
         pools, taken = loader_source.base_numbers(built_in)
-        harness = f'''
-#include <cstdint>
-#include <cstdio>
-#include <cstring>
-namespace opxy {{ using u8 = uint8_t; using u32 = uint32_t; }}
-using opxy::u32;
-#include "LoadContract.hpp"
-using namespace opxy::platform::contract;
-static u32 read_all(const char* path, unsigned char* to, u32 room) {{
-    FILE* f = std::fopen(path, "rb");
-    if (!f) return ~0u;
-    const u32 n = static_cast<u32>(std::fread(to, 1, room, f));
-    std::fclose(f);
-    return n;
-}}
-static u32 no_crc(const char*, void*) {{ return ~0u; }}
-static const Kind* no_package(const char*, void*) {{ return nullptr; }}
-int main(int argc, char** argv) {{
-    if (argc != 4) return 1;
-    static Start s;
-    static unsigned char text[kJsonBytes + 1];
-    static Token tokens[kTokens];
-    readSettings(s, text, read_all(argv[1], text, sizeof text), tokens);
-    readNextStart(s, text, ~0u, tokens);
-    readState(s, text, read_all(argv[2], text, sizeof text), tokens);
-{self.pools_source(pools, taken)}
-    assign(s, pools, no_package, nullptr);
-    Planned slots[32];
-    const u32 count = plan(s, slots, 32, no_crc, no_package, nullptr);
-    std::printf("%s %u %u\\n", kHows[s.state], s.given, count);
-    for (u32 k = 0; k < count; ++k)
-        std::printf("%s %u %u %u\\n", slots[k].id, slots[k].number, slots[k].page, slots[k].outcome);
-    if ((s.state == Ok || s.state == Missing) && s.given) {{
-        const u32 n = writeState(s, reinterpret_cast<char*>(text), sizeof text);
-        FILE* out = std::fopen(argv[3], "wb");
-        if (!out || std::fwrite(text, 1, n, out) != n) return 2;
-        std::fclose(out);
-    }}
-}}
-'''
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            src, exe = root / 'repair.cpp', root / ('repair.exe' if os.name == 'nt' else 'repair')
-            src.write_text(harness, encoding='utf-8')
-            subprocess.run([HOST_CXX, PORTABLE_STD, *LOADER_INCLUDES, '-O1', '-o', str(exe), str(src)], check=True, capture_output=True)
+            exe = self.start_program(root, dict(pools=pools, taken=taken))
             settings_path, state_path = root / 'settings.json', root / 'state.json'
             ids = ['alpha', 'hwander', 'mmens', 'safe']
             settings_path.write_bytes(C.merge_settings(None, ids))

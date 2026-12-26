@@ -431,6 +431,7 @@ class BrowserLoaderBaseParity(KitExport, unittest.TestCase):
                 offset = symbols['sdk_loader_taken']['value'] - base_addr
                 actual_words = [int.from_bytes(mod0[offset + 4 * i:offset + 4 * (i + 1)], 'little') for i in range(32)]
                 self.assertEqual(actual_words, [w for words in report['taken'].values() for w in words])
+                self.assertEqual(info0['loader']['reserved'], report['reserved'])
                 pools, _taken = contract.pools(config()['identities'])
                 taken = {pool: {w * 32 + b for w, word in enumerate(words) for b in range(32) if word & (1 << b)}
                          for pool, words in report['taken'].items()}
