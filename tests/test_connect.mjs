@@ -297,6 +297,14 @@ test('a mod that is off gets this site’s new file and stays off, unless it is 
   });
 });
 
+test('a mod from elsewhere is named when this site’s Open-XY offers less than it was made for', () => {
+  for (const [offers, named] of [['1.0', ['1.1', '1.2', '2.0']], ['1.1', ['1.2', '2.0']], ['1.2', ['2.0']]]) {
+    const files = ['1.0', '1.1', '1.2', '2.0'].map(needs => mod('for-' + needs, {needs})), mods = {files, settings: settings('ok', ...files.map(({id}) => id))};
+    assert.deepEqual(installPlan(Client, {...KIT, loader: {interface: offers}}, {library: [], openXy: {}, others: [], mods}, [], '0.0.9').notes,
+      ['Won’t load on Open-XY 0.0.9: ' + named.map(needs => 'for-' + needs).join(', ')]);
+  }
+});
+
 test('what an install changes is named', () => {
   const mods = {files: [mod('karplus'), mod('mine')], settings: settings('ok', 'karplus', 'mine')}, off = {...mods, settings: settings('ok')};
   const notes = (mods, chosen, removed, openXy = {}) => installPlan(Client, KIT, {library: [], openXy, mods}, chosen, '1.0', [], removed).notes;
