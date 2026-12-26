@@ -75,8 +75,14 @@ installed package takes its number from another pool gets a new one. The loader
 assigns enabled IDs in bytewise order from the base's pools.
 For each pool it starts at the ID's FNV-1a hash modulo pool size and walks to
 the next free number, skipping reservations, built-in IDs' numbers and held
-numbers. A manager can seed unused numbers from its build layout and preserves
-numbers the device already holds. When `state.json` is missing on a fresh
+numbers. The machines with [fixed numbers](rules.md#identity) get those, whatever
+the file says, and no other mod does, whether or not they are installed, except
+when its pool has no free number left: then a mod keeps the one it holds, and the
+machine whose number it is gets a free one. A number
+the site [reserves](catalog.md#reserved-machine-numbers) is never given, but a mod
+that holds one keeps it. A manager can seed unused numbers from its build layout and preserves
+numbers the device already holds. It seeds a machine on a stock page, which has no
+page of its own in a layout, with its number and a free page. When `state.json` is missing on a fresh
 device, the loader assigns numbers from the pools and writes the initial
 `state.json`. When it is missing or cut short and an interrupted replacement left a `state.previous.json`, it restores that instead. A held number that a new base takes for itself moves to a free one: the
 log names the module and the status counts it (`numbers_moved`), as projects that name the

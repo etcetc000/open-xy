@@ -594,10 +594,10 @@ def write_builder(kit, output):
     require(app.startswith(imports), 'Unexpected browser imports')
     # Keep the public source as ES modules; inline a closed namespace for file://.
     exports = ('requireThat decode64 sha256 equal readObject readLayout readSelection bundleSelection offeredMachines assignNumbers chosenByDefault heapBytes offersExpandedMemory memoryKit offersFullMemory fullMemoryKit fullPoolLayout hotHomeBytes graphicsKit previewModule openKit linkKit readLdr '
-               'LOADER_RECORDS_OBJECT loaderRecordsObject packageMachine allMachines partitionSelection offeredLoadableCapabilities unmetLoadableNeeds checkLoadableSelection validateLoadableSelection planLoadableBuild '
+               'LOADER_RECORDS_OBJECT loaderRecordsObject packageMachine allMachines loadableExtensions partitionSelection offeredLoadableCapabilities unmetLoadableNeeds checkLoadableSelection validateLoadableSelection planLoadableBuild '
                'packageAudioBytes packageGuiBytes '
                'parseSettings mergeSettings decodeCont readXymod transferBuild '
-               'patchFirmware recoverFirmware stepSettings extensionSelection sharedClaim claimLabel presetFiles artworkForGraphics selectArtwork graphicsForMachine buildAssets zipFiles sourceUrl sourceName '
+               'patchFirmware recoverFirmware stepSettings ownPages extensionSelection sharedClaim claimLabel presetFiles artworkForGraphics selectArtwork graphicsForMachine buildAssets zipFiles sourceUrl sourceName '
                'KIT_KEYS kitWord kitKey kitModel kitGroup kitChoices kitSelectedKey kitMix kitHeader '
                'MACHINE_KEYWORDS keywordsByUse browseKind browseMachines machineNews machineAuthor machineTitle machineLabel CPU_HIGH_PERCENT cpuWorstCase cpuHigh PRESET_NAME_LIMIT readPresets savePreset deletePreset presetMatches applyPreset RECOVERABLE_LOOK_OWNERS').split()
     # The page's Core is this closed list: a name app.mjs uses outside it would fail only in the delivered page.

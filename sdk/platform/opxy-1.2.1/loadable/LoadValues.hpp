@@ -38,6 +38,8 @@
 #define OPXY_LOAD_PLAYER_POOL 1
 /// The page numbers a mod may get, separated by commas.
 #define OPXY_LOAD_PAGE_POOL 1
+/// The machines with the same numbers in every firmware, as contract::Fixed rows.
+#define OPXY_LOAD_FIXED_NUMBERS {"fixed", contract::Engines, 1, 1}
 /// How many player numbers there are.
 #define OPXY_LOAD_PLAYER_COUNT 1
 /// What is added to a player's number for its "id" in the engine chooser's list.

@@ -2,6 +2,14 @@
 
 ## 2.0 beta
 
+- Say `not installed` on the page of a machine whose file was removed, where a project still uses it. It said `turned off`.
+
+- Keep projects made with an earlier Open-XY working when their machines now load from files. The first start gave
+  2op FM, Macro Osc, Ring Mod and Timestretch new numbers, and effects without a page of their own, such as Ping Pong,
+  could get one too, so a project no longer found them. The first four now always have their own numbers, also where an
+  earlier start gave others. The builder now also passes on the numbers of every other effect on a stock page; an OP–XY
+  where an earlier 2.0 test build's start numbered one already keeps that number.
+
 - Keep each pattern's note player when a project opens in a build that numbers players differently (another
   layout, or loaded players numbered by the device): every save records the types by machine ID in the companion
   ([`open-xy.player-types`](docs/projects.md#open-xyplayer-types)), and opening translates them. They all came back
@@ -36,6 +44,8 @@
   voice pool is too large for module memory: the loader holds those voices and gives them back when the synth leaves.
   The loader's interface is now 1.1, which adds the device identity's reader; files packed for 1.0 keep loading.
 - Accept a `.xymod` with its own samples in the builder, which refused it.
+- List the extensions that load from files on the builder's **Extensions** page, no longer among the machines there, on
+  **All community machines** and on the landing page.
 - Load a `.xymod` built for an older minor version of the loader's interface. A file states the version it was built
   for: the major must be the base's and the minor not above it. A file that asks for more says `needs a newer Open-XY`,
   also in the status file (`needs-newer-open-xy`, before `interface-minor-differs`).

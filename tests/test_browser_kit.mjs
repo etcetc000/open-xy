@@ -6,7 +6,7 @@ import {machineEntries} from './catalog_entries.mjs';
 import {allocatedOrRefused} from '../tools/browser_link_reference.mjs';
 import {KIT_KEYS, kitChoices, kitGroup, kitHeader, kitKey, kitMix, kitModel, kitSelectedKey, kitWord} from '../builder/core.mjs';
 import {l2Lookup, recoveryLooks, recoverySteps, RECOVERABLE_LOOK_OWNERS} from '../builder/core.mjs';
-import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineNews, NEWS_LIMIT, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, bundleSelection, reservationName, offeredMachines, readObject, linkKit, BOOT_IMAGE_LIMIT, bootImageBytes, moduleBytes, expandedProfile, memoryKit, LAYOUT_STEP, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, hookSymbol, machineTitle, machineLabel, audioSections, graphicsKit} from '../builder/core.mjs';
+import {allMachines, loadableExtensions, partitionSelection, RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineNews, NEWS_LIMIT, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, bundleSelection, reservationName, offeredMachines, readObject, linkKit, BOOT_IMAGE_LIMIT, bootImageBytes, moduleBytes, expandedProfile, memoryKit, LAYOUT_STEP, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, hookSymbol, machineTitle, machineLabel, audioSections, graphicsKit} from '../builder/core.mjs';
 import {LOADER_RECORDS_OBJECT, loaderRecordsObject, validateLoadableSelection, planLoadableBuild, buildAssets} from '../builder/core.mjs';
 import {makeXymod} from './fixtures/xymod.mjs';
 
@@ -1397,8 +1397,8 @@ test('machine presets save, replace, delete and choose named selections by ID', 
   assert.equal(readPresets(Array.from({length:60}, (_, i) => ({name:'p' + i, machines:['moth']}))).length, 50);
   // Choosing one selects the machines this kit has, in collection order, and names the rest.
   const kit = {machines:[{id:'fm2op'}, {id:'karplus'}, {id:'moth'}]};
-  assert.deepEqual(applyPreset(kit, {name:'n', machines:['moth', 'gone', 'fm2op']}), {selected:['fm2op', 'moth'], missing:['gone']});
-  assert.deepEqual(applyPreset(kit, {name:'n', machines:['gone']}), {selected:[], missing:['gone']});
+  assert.deepEqual(applyPreset(kit, {name:'n', machines:['moth', 'gone', 'fm2op']}), {selected:['fm2op', 'moth'], extensions:[], missing:['gone']});
+  assert.deepEqual(applyPreset(kit, {name:'n', machines:['gone']}), {selected:[], extensions:[], missing:['gone']});
 });
 test('malformed loader records and unsafe ZIP paths are rejected', () => {
   for(const bytes of [new Uint8Array(),new Uint8Array(16),elf()]) assert.throws(()=>readLdr(bytes));
@@ -1460,6 +1460,27 @@ test('saved selections retain empty choices and available entries after catalog 
   assert.deepEqual(readSelection(kit,{...saved,selected:[],extensions:[]}), {selected:[],extensions:[]});
   for (const invalid of [null, {...saved,profile:'other'}, {...saved,selected:'a'}, {...saved,extensions:[null]}])
     assert.throws(() => readSelection(kit,invalid), /Invalid saved selection/);
+});
+
+test('packaged extensions are listed apart from the machines and chosen with the files', () => {
+  const pkg = (id, kind, title) => ({id, kind, name:id, ...(title ? {title} : {})});
+  const kit = {profile:{id:'test'}, machines:[{id:'fx'}], extensions:[{id:'cpu'}],
+    packages:{packages:[pkg('capture', 'extension', 'Retrospective capture'), pkg('gem', 'synth'), pkg('tune', 'extension', 'Auto Tune')]}};
+  assert.deepEqual(allMachines(kit).map(m => m.id), ['fx', 'gem']);
+  assert.deepEqual(loadableExtensions(kit).map(e => [e.id, e.name]), [['tune', 'Auto Tune'], ['capture', 'Retrospective capture']]);
+  assert.deepEqual([loadableExtensions(null), loadableExtensions({machines:[]})], [[], []]);
+  assert.deepEqual(partitionSelection(kit, ['fx', 'capture', 'gem']), {builtIn:['fx'], loadable:['capture', 'gem']});
+  // A preset saved while an extension was a machine chooses its file, and matches the selection with it chosen.
+  assert.deepEqual(applyPreset(kit, {name:'n', machines:['gem', 'capture', 'gone']}), {selected:['gem'], extensions:['capture'], missing:['gone']});
+  const old = {name:'n', machines:['gem', 'capture']};
+  assert.ok(presetMatches(old, ['gem'], ['capture']) && presetMatches({name:'m', machines:['gem']}, ['gem'], ['capture']));
+  assert.ok(!presetMatches(old, ['gem']) && !presetMatches(old, ['gem'], ['tune']));
+  // Saved while capture was linked into the OS, a selection and a layout choose its file.
+  const saved = {format:'opxy-selection/1', profile:'test', selected:['fx', 'tune'], extensions:['cpu', 'capture']};
+  assert.deepEqual(readSelection(kit, saved), {selected:['fx', 'capture', 'tune'], extensions:['cpu']});
+  const layout = {format:'opxy-layout/1', profile:'test', selected:['fx'], extensions:['capture'], machines:{}};
+  assert.deepEqual(readLayout(kit, layout).selected, ['fx', 'capture']);
+  assert.equal(readLayout(kit, {...layout, selected:undefined}).selected, null);
 });
 
 test('an opened bundle takes the machines a saved selection holds and those it adds since', () => {

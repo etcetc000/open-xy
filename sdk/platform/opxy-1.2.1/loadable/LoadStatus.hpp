@@ -186,7 +186,8 @@ void writeStatus(bool (*stop)())
       << ", \"slot_block\": " << slot_block_bytes << ",\n\"modules\": {\n";
     for (u32 k = 0; k < slot_count; ++k) {
         const Slot& s = slots[k];
-        statusRow(w, s.id, why(s), s.active, audio_role && s.l2Entry, s.need);
+        // One that isn't on says so here, installed or not: managers tell by 22 what was on.
+        statusRow(w, s.id, s.off == 1 ? 22 : why(s), s.active, audio_role && s.l2Entry, s.need);
         w << ", \"" << contract::kPoolNames[s.pool] << "\": " << s.number
           << ", \"page\": " << s.page << ", \"crc32\": \"";
         w.hex(s.crc) << "\", \"heap\": " << s.heap << ", \"counted\": " << s.counted
