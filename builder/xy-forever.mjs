@@ -1,4 +1,4 @@
-// trappar/xy-forever e547b179, built from source: not on npm yet (docs/builder.md, XY Forever client).
+// trappar/xy-forever 65ba5a9a, built from source: not on npm yet (docs/builder.md, XY Forever client).
 /*!
 xy-forever 0.4.0, https://github.com/trappar/xy-forever/tree/main/clients/ts#readme
 
@@ -8987,12 +8987,21 @@ async function parseOpenXyZip(data) {
 		totalBytes: osLdr.length + contentBytes
 	};
 }
-/** Suggested library entry name for an Open-XY bundle (fits manifest.json's 47-character limit): with its version, but for
-* a build with the loader, which later versions update in place, only when one of the names taken is Open-XY. */
-function defaultOpenXyName(bundle, taken = []) {
-	const plain = bundle.loader && ![...taken].some((name) => name.toLowerCase() === "open-xy");
-	return (bundle.version && !plain ? `Open-XY ${bundle.version}` : "Open-XY").slice(0, 47).trim();
+/** Suggested name for a new Open-XY entry: "Open-XY", or "Open-XY 2" and so on when names taken have it. Never with the
+* version, which the menu and the website show after the name; the bundle is only there for sites that already pass it. */
+function defaultOpenXyName(_bundle, taken = []) {
+	return freeOpenXyName(taken);
 }
+function freeOpenXyName(taken) {
+	const used = new Set([...taken].map((name) => name.toLowerCase()));
+	for (let n = 1;; ++n) {
+		const name = n === 1 ? "Open-XY" : `Open-XY ${n}`;
+		if (!used.has(name.toLowerCase())) return name;
+	}
+}
+/** The name an entry has once a build is put in its place, taken being the other entries' names: its own, but one that is
+* only Open-XY and a version (what a new entry was called before) becomes the default name. */
+var updatedOpenXyName = (name, taken) => /^Open-XY (\d+(\.\d+)+([-+][0-9A-Za-z.+-]+)?( beta)?|beta)$/.test(name) ? freeOpenXyName(taken) : name;
 // src/open-xy-installed.ts
 /** Each processor's record of its unfinished starts, the audio one's first: either keeps every mod off on both. */
 var STARTING = ["starting", "starting-gui"].map((name) => `${OPEN_XY_ROOT}/logs/${name}.json`);
@@ -9897,6 +9906,19 @@ async function openXyFirmwareFiles(bundle, name, source = "") {
 	};
 	return entryFiles(bundle.osLdr, entry, bundle.content);
 }
+/** Every library folder's id and its manifest's name, '' without one: assembled mod sets included. */
+async function libraryNames(client, options) {
+	const names = /* @__PURE__ */ new Map();
+	for (const { name: id, kind } of await orMissing(client.listDir(LIBRARY_ROOT, options), [])) {
+		if (kind !== "folder") continue;
+		const name = await client.readFile(`${LIBRARY_ROOT}/${id}/manifest.json`, options).then((record) => infoValues(record)["name"] ?? "").catch((error) => {
+			if (isXyfError(error, "not_found") || !isXyfError(error)) return "";
+			throw error;
+		});
+		names.set(id, name);
+	}
+	return names;
+}
 /**
 * The library's entry folders, once name is checked: refused when it is not a firmware's name, or another entry (but
 * the one with id self) has it, case aside: every entry's manifest name, assembled mod sets included, as xyf dev
@@ -9906,16 +9928,9 @@ async function freeName(client, name, self, options) {
 	const instead = self ? "choose another name" : "replace it, or choose another name";
 	const refused = nameRefusal(name);
 	if (refused) throw new Error(refused);
-	const folders = (await orMissing(client.listDir(LIBRARY_ROOT, options), [])).filter((e) => e.kind === "folder");
-	for (const folder of folders) {
-		if (folder.name === self) continue;
-		const taken = await client.readFile(`${LIBRARY_ROOT}/${folder.name}/manifest.json`, options).then((record) => infoValues(record)["name"] ?? "").catch((error) => {
-			if (isXyfError(error, "not_found") || !isXyfError(error)) return "";
-			throw error;
-		});
-		if (taken.toLowerCase() === name.toLowerCase()) throw new Error(`Your OP-XY has a firmware named ${taken} already: ${instead}.`);
-	}
-	const names = folders.map((e) => e.name);
+	const library = await libraryNames(client, options);
+	for (const [id, taken] of library) if (id !== self && taken.toLowerCase() === name.toLowerCase()) throw new Error(`Your OP-XY has a firmware named ${taken} already: ${instead}.`);
+	const names = [...library.keys()];
 	for (const pending of await pendingFirmware(client, options)) {
 		if (pending.name.toLowerCase() === name.toLowerCase()) throw new Error(`${pending.name} is queued already.`);
 		if (!names.includes(pending.id)) names.push(pending.id);
@@ -10023,7 +10038,7 @@ async function publishEntry(client, id, files, osLdr, { sender, onProgress, onSt
 	});
 }
 /** addFirmware and addOpenXyFirmware: every refusal comes before the first write. */
-async function addEntry(client, osLdr, target, { sender, onProgress, onStage, ...call }, { files: filesOf, check, first, reportAllBytes, loader = false }) {
+async function addEntry(client, osLdr, target, { sender, onProgress, onStage, ...call }, { files: filesOf, check, first, reportAllBytes, openXy = false, loader = false }) {
 	const why = firmwareRefusal(osLdr);
 	if (why) throw new Error(`Not an OP-XY firmware: ${why}`);
 	let id, name, source = "";
@@ -10041,6 +10056,11 @@ async function addEntry(client, osLdr, target, { sender, onProgress, onStage, ..
 	}
 	if ("replace" in target || entry) {
 		({id, name, source} = entry);
+		if (openXy) {
+			const others = await libraryNames(client, call);
+			others.delete(id);
+			name = updatedOpenXyName(name, others.values());
+		}
 		await check?.(call);
 		plan = await activeSwitchPlan(client, id, bases, call);
 	} else {
@@ -10117,11 +10137,11 @@ async function addFirmware(client, data, target, options = {}) {
 }
 /**
 * Adds a checked Open-XY builder ZIP (parseOpenXyZip) to the library with its own content/: under a new name, or
-* replacing an entry added before (`replace`: its id; its name and source kept). A loader build always updates the
-* loader build that is there (findOpenXy), newer or older, and `name` is only for the first one; `replaced` says which it
-* was. The startup firmware stays the one chosen. When replacing an entry whose content is currently installed, restores
-* official content first, publishes the new package, and, when it is the startup firmware, switches back to it so its
-* new content is immediately in place; any other entry gets its content when it next starts.
+* replacing an entry added before (`replace`: its id; its source kept, and its name, but for updatedOpenXyName). A loader
+* build always updates the loader build that is there (findOpenXy), newer or older, and `name` is only for the first one;
+* `replaced` says which it was. The startup firmware stays the one chosen. When replacing an entry whose content is
+* currently installed, restores official content first, publishes the new package, and, when it is the startup firmware,
+* switches back to it so its new content is immediately in place; any other entry gets its content when it next starts.
 *
 * A loader build's mod packages go to /yaffs2/open-xy/ before the entry. Once it is in place, what would keep its mods off
 * goes (crash records, mods skipped after a crash, settings only a newer Open-XY reads), and its mods are turned on last.
@@ -10154,6 +10174,7 @@ async function addOpenXyFirmware(client, bundle, target, { turnOn = [], ...optio
 		},
 		first: (call) => send(plan.first, call),
 		reportAllBytes: true,
+		openXy: true,
 		loader: bundle.loader
 	});
 	if (!bundle.loader) return added;
@@ -10840,4 +10861,4 @@ var Probe = class {
 		return this.inner.close();
 	}
 };
-export { CONFIG_FLAGS, CONTENT_DLC, CONTENT_STATE, CONTENT_STATE_OLD, Client, JOB_ERRORS, JOB_PHASES, JobError, LIBRARY_ROOT, MAX_FOLDERS, MAX_PACKS, OLDEST_PROTOCOL, PROTECTED_NAMES, RESEND_MS, RestoreUnavailable, SCREEN, SERIAL_OFF_VALUE, SETTINGS, STATUS, STOCK_ID, STOCK_SHA256, TFW_HEAD, TMP_ROOT, TYPE, UPDATE_COMMANDS, USB_FILTERS, VERSION, WRITE_ROOTS, WebSerialTransport, XYF_ROOT, XyfError, addFirmware, addFirmwareTfw, addOpenXyFirmware, backupStockOs, batterySupported, changedInputs, checkMods, checkRecovery, configGet, configSend, configSet, connectWebSerial, contentStateHead, crc32, decodeScreen, defaultOpenXyName, depthRefusal, fileReason, findOpenXy, firmwareInboxSupported, firmwareName, firmwareRefusal, firmwareTfw, foldersOf, foundPackBytes, freeSpace, grantedPorts, hex, importQueuedFirmware, inWriteArea, installedMods, isXyfError, isZipData, jobFolder, jobStatus, letModsLoad, libraryBases, listPacks, modProblems, modSwitchesSupported, nameRefusal, nativeRecord, openXyFirmwareFiles, packInputs, packMarked, packNameRefusal, packOn, packRefusal, packsFullText, parseOpenXyZip, parseRecord, previewRestore, v1_exports as protocol, readBattery, readModsConfig, readPacks, readStockOs, readXymod, recoverySupported, removeMods, renameFirmware, replaceable, requestPort, savePackChange, savePackChanges, sendMods, sendPack, sentPack, sequenceReport, setMods, setStartup, settingsGet, settingsSet, sha256, startFirmware, statusName, supplyRecovery, switchMods, updateMods, webSerial, webSerialOpener };
+export { CONFIG_FLAGS, CONTENT_DLC, CONTENT_STATE, CONTENT_STATE_OLD, Client, JOB_ERRORS, JOB_PHASES, JobError, LIBRARY_ROOT, MAX_FOLDERS, MAX_PACKS, OLDEST_PROTOCOL, PROTECTED_NAMES, RESEND_MS, RestoreUnavailable, SCREEN, SERIAL_OFF_VALUE, SETTINGS, STATUS, STOCK_ID, STOCK_SHA256, TFW_HEAD, TMP_ROOT, TYPE, UPDATE_COMMANDS, USB_FILTERS, VERSION, WRITE_ROOTS, WebSerialTransport, XYF_ROOT, XyfError, addFirmware, addFirmwareTfw, addOpenXyFirmware, backupStockOs, batterySupported, changedInputs, checkMods, checkRecovery, configGet, configSend, configSet, connectWebSerial, contentStateHead, crc32, decodeScreen, defaultOpenXyName, depthRefusal, fileReason, findOpenXy, firmwareInboxSupported, firmwareName, firmwareRefusal, firmwareTfw, foldersOf, foundPackBytes, freeSpace, grantedPorts, hex, importQueuedFirmware, inWriteArea, installedMods, isXyfError, isZipData, jobFolder, jobStatus, letModsLoad, libraryBases, listPacks, modProblems, modSwitchesSupported, nameRefusal, nativeRecord, openXyFirmwareFiles, packInputs, packMarked, packNameRefusal, packOn, packRefusal, packsFullText, parseOpenXyZip, parseRecord, previewRestore, v1_exports as protocol, readBattery, readModsConfig, readPacks, readStockOs, readXymod, recoverySupported, removeMods, renameFirmware, replaceable, requestPort, savePackChange, savePackChanges, sendMods, sendPack, sentPack, sequenceReport, setMods, setStartup, settingsGet, settingsSet, sha256, startFirmware, statusName, supplyRecovery, switchMods, updateMods, updatedOpenXyName, webSerial, webSerialOpener };

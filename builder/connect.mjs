@@ -6,7 +6,7 @@
 import {interfaceRefusal, machineTitle, packageMachine, parseState, usableNumbers} from './core.mjs';
 import {siteChannel} from './browser.mjs';
 import * as Visuals from './visuals.mjs';
-import {addOs, deviceKey, installedFiles, olderLabel, openXyName, readOlder, refuse, startOpenXy, unfinished, unknownOpenXy, writeBuild} from './xy-install.mjs';
+import {addOs, deviceKey, installedFiles, olderLabel, readOlder, refuse, startOpenXy, unfinished, unknownOpenXy, writeBuild} from './xy-install.mjs';
 
 const XY_FOREVER = 'https://xy-forever.trappar.com';
 // XY Forever's Install page, which leads back here (its app/from.ts knows both sites).
@@ -204,7 +204,7 @@ export function installPlan(client, kit, {library, openXy, marked = [], mods, kn
   const kept = mods.settings.state === 'newer' ? 'Your projects and what’s on stay. Other mod settings start over.' : 'Your projects and settings stay.';
   return {
     detail: openXy ? `${replaces} ${kept}`
-      : `${openXyName(client, library.filter(entry => !gone.includes(entry.id)), {version, loader: Boolean(kit.loader)})} starts when you switch your OP–XY on. Hold ▶ to open the XY Forever menu instead.`,
+      : `${client.defaultOpenXyName({version}, library.filter(entry => !gone.includes(entry.id)).map(entry => entry.name))} starts when you switch your OP–XY on. Hold ▶ to open the XY Forever menu instead.`,
     notes: [
       ...(refused.length ? [`Won’t load on Open-XY ${version}: ${refused.map(file => file.name).join(', ')}`] : []),
       ...goes.map(({called, own}) => `${openXy ? 'Removes' : 'Replaces'} your ${called}. ` +
