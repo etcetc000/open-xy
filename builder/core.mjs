@@ -628,8 +628,7 @@ export const MACHINE_SORTS = Object.keys(SORTS);
 // The words people use for each kind, as the builder's filters and details name them.
 const KIND_WORDS = {synth: 'synth synths synthesizer', drum: 'drum drums drum kit', sample: 'sample sampler samplers sample engine',
   effect: 'effect effects fx send effect', player: 'player players note player', controller: 'controller controllers aux auxiliary cv track 12'};
-// The machines to list, each with its collection index (which keeps its memory-map
-// colour), in the chosen order. Every word of `query` must appear in the machine's name,
+// The machines to list, each with its collection index, in the chosen order. Every word of `query` must appear in the machine's name,
 // ID, description, maintainer, repository (owner/name, which names a collection), kind
 // or one of its keywords; every keyword in `keywords` must be its own.
 export function browseMachines(machines, {query = '', kind = 'all', keywords = [], favorites = null, sort = 'featured'} = {}) {
@@ -1125,9 +1124,7 @@ export const fullMemoryKit = kit => {
   const place = fullMemoryPlace(profile);
   const definitions = Object.fromEntries(Object.entries(kit.definitions ?? {}).map(([k, v]) => [k, place(v)]));
   const moved = new Map((kit.layoutObjects?.expanded ?? []).map(o => [o.name, o]));
-  // The loaded machines' budget on each processor is this layout's (LoadSlots.hpp heapBudget, guiBudget).
-  const loader = kit.loader && {...kit.loader, heapBudget: kit.loader.fullBudget, guiBudget: kit.loader.fullBudget};
-  return {...kit, profile, definitions, experimental: true, fullMemoryMode: true, ...(loader ? {loader} : {}),
+  return {...kit, profile, definitions, experimental: true, fullMemoryMode: true,
     objects: kit.objects.map(o => moved.get(o.name) ?? o), moduleVoices: new Set([...moved.values()].map(o => o.owner))};
 };
 
@@ -1414,9 +1411,6 @@ export async function openKit(kit) {
       Number.isInteger(loader.format) && loader.format === 4 &&
       loader.device === 'op-xy' && loader.os === '1.2.1' &&
       Number.isInteger(loader.slots) && loader.slots > 0 && loader.slots <= 254 &&
-      [loader.heapBudget, loader.guiBudget, loader.fullBudget].every(n =>
-        Number.isInteger(n) && n >= 0 && n < 2 ** 32) &&
-      Number.isInteger(loader.heapBudgetReason) && loader.heapBudgetReason > 0 &&
       Number.isInteger(loader.rowBytes) && loader.rowBytes > 0 &&
       Number.isInteger(loader.companionBytes) && loader.companionBytes > 0 &&
       loader.asset === 'xymod.svg' && typeof loader.genericPage === 'string' &&
@@ -1755,7 +1749,7 @@ export function loaderRecordsObject(kit, builtInMachines, numbers, services, sel
   section(6, [0x01, 2, 0, 0, symtab, 16 * symbols, 7, 5, 4, 16]);
   section(7, [0x09, 3, 0, 0, strtab, strings.length, 0, 0, 1, 0]);
   section(8, [0x11, 3, 0, 0, shstrtab, sectionNames.length, 0, 0, 1, 0]);
-  return {elf: bytes, meta: {l2: Boolean(l2), taken, rows, space, builtInGuiBytes, capabilities, exports: exportSymbols}};
+  return {elf: bytes, meta: {l2: Boolean(l2), taken, rows, space, capabilities, exports: exportSymbols}};
 }
 
 // The data symbols SDK code names stock data through (tooling/native.py data_symbols): every link
@@ -2415,28 +2409,6 @@ export const packageGuiBytes = pkg => {
   return (g.code ?? 0) + (g.data ?? 0) + (g.working ?? 0) + (g.page ?? 0);
 };
 
-// Which selected loadable machines the device will load under its heap budgets, as both roles decide at start
-// (tooling/loadable/budgets.py budget_plan): in slot order (bytewise ID), until the next would cross the audio or the
-// GUI budget; it and every later one stay off ('heap budget'; `over` names the heap the first one crossed).
-// Beyond the base's slots, the rest stay off too ('no free slot').
-// Returns {budget, used, guiBudget, gui, over, loaded: [pkg], off: [{pkg, reason}]}.
-export function loadableBudget(kit, packages = [], builtInGui = 0) {
-  const budget = kit?.loader?.heapBudget ?? 0, rawGuiBudget = kit?.loader?.guiBudget ?? 0;
-  const guiBudget = Math.max(0, rawGuiBudget - builtInGui);
-  const slots = kit?.loader?.slots ?? 0;
-  const ordered = [...packages].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  const loaded = [], off = [];
-  let used = 0, gui = 0, over = null;
-  for (const pkg of ordered) {
-    const bytes = packageAudioBytes(pkg), page = packageGuiBytes(pkg);
-    if (loaded.length + off.length >= slots) { off.push({pkg, reason: 'no free slot'}); continue; }
-    over ??= bytes > budget - used ? 'audio' : page > guiBudget - gui ? 'gui' : null;
-    if (over) off.push({pkg, reason: 'heap budget'});
-    else { used += bytes; gui += page; loaded.push(pkg); }
-  }
-  return {budget, used, guiBudget, gui, over, loaded, off};
-}
-
 // Validate a selection of loadable packages against a linked loader base (and optional
 // artifact bytes keyed by filename). Rejects missing packages/artifacts, mismatched interface
 // versions (!= kit.loader.interface), wrong format, digest/size/CRC mismatches, corrupt headers
@@ -2486,8 +2458,7 @@ function placeObjects(kit, objects, definitions, extensions, services, limit, se
     for (const {o, s} of all) {
       cursor = align(cursor, s.alignment);
       placements.set(o.name + ':' + s.index, cursor);
-      if (s.size) segments.push({owner: o.owner, name: s.name, group, address: cursor, size: s.size,
-        ...(o.moduleUsers || o.name.startsWith('sdk/runtime/_opxy_') ? {library: true} : {})});
+      if (s.size) segments.push({owner: o.owner, name: s.name, group, address: cursor, size: s.size});
       cursor += s.size;
     }
     if (group === 'data') initializedEnd = cursor;
@@ -2508,9 +2479,7 @@ function placeObjects(kit, objects, definitions, extensions, services, limit, se
       `${moved.length === 1 ? 'keeps its' : 'keep their'} voices here rather than in the stock heap` : '';
     const error = new Error(`These machines need more than the ${Number((limit / 1024).toFixed(2))} KiB available: ${shares.join(', ')}${voices}`);
     error.capacity = true;  // callers can tell a selection that does not fit from other link errors
-    // The whole selection is placed, past the limit too, so the memory bar can draw it: each owner's segments and the
-    // bytes allocated, as a link that fits gives them (the builder's memory bar).
-    error.segments = segments;
+    // The whole selection is placed, past the limit too, so the builder can say how far over it is.
     error.sizes = {allocated, limit, over: allocated - limit};
     throw error;
   }

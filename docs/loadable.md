@@ -267,11 +267,11 @@ renderer. Its [artwork](#a-pages-artwork) isn't counted.
 In standard memory the file, read whole into the same heap, counts too while it loads.
 One that would cross its role's budget is refused with 28 (`over the memory budget`, `heap-budget` in the status file)
 and tried again when it is next asked for. The enabled list doesn't count: every file is registered, whatever they take
-together. (`budgets.budget_plan` and the builder's meter still add up every file, as if all were loaded.)
+together. (`budgets.budget_plan` still adds up every file, as if all were loaded.)
 `status-audio.json` gives `heap_budget`, `budget_used`, `gui_budget`, `gui_used` and each module's
 `counted` and `counted_gui` bytes, 0 for a machine not loaded since the start. A synth refused keeps its engine with the generic page. The runtime picks the
 budgets by where its module region starts (`heapBudget()`, `guiBudget()`: below `84000000` is full
-memory), and the builder's meter counts against the same ones (`fullMemoryKit`).
+memory).
 
 **Standard memory.** The figures come from hardware measurements on OS 1.2.1. On the audio processor, stock holds about
 0.10–0.25 MB even under sample-heavy 8-track multisampler/drum projects, so `5.5 MiB` leaves >12 MB free
