@@ -88,21 +88,21 @@ is ticked to begin with when the older one may be someone's own build:
   added through XY Forever's Firmware page has neither file: its numbers are only in the firmware, and the page says
   so.
 
-Its numbers are used after those in `state.json` and before this browser's, machine by machine. Projects name a machine by
-its engine, effect or player number, so one whose page another machine has keeps that number and gets a free page. One
-whose number another machine has, or for which `state.json` holds another number, is named: projects made with the old one
-may open it as another machine. A `layout.json` that belongs to no firmware there is used last, after this browser's, and
-said. Install writes all these numbers to `state.json`, chosen or not, and then neither is said again. Its
-machines and extensions are chosen when the OP–XY has none on and nothing was chosen in this browser.
+Its numbers are used after those in `state.json` and before this browser's, machine by machine. Projects name a machine
+by its engine, effect or player number, so one whose page another machine has keeps that number and gets a free page.
+One whose number another machine has, or for which `state.json` holds another number, is named: projects made with the
+old one may open it as another machine. A `layout.json` that belongs to no firmware there is used last, after this
+browser's, and said. Install writes all these numbers to `state.json`, chosen or not, and then neither is said again.
+Its machines and extensions are chosen when the OP–XY has none on and nothing was chosen in this browser.
 
-Install marks it for deletion, as XY Forever's Firmware page does. The next start takes its files out of `content/`, then
-deletes it, and goes on after a power cut. With another firmware set to start, the page's **Start Open-XY** boots Open-XY
-once, which can leave the old one there (where that is what started last): the page then says it goes when the OP–XY is
-next switched on. Before that, Install saves the
-project open in it as "From Open-XY 0.0.8" (XY Forever would delete it too; the page says so before and after), and at the
-end deletes `layout.json`, once every number in it is held, and `build.json`. Whatever a pulled cable leaves undone, the next Install does. One whose open project can't be copied (too
-large for the room left, say) isn't marked: the page says why and keeps it from then on, until its box is unticked.
-Marking needs XY Forever's protocol 1.49 or later; an older one is told to update.
+Install marks it for deletion, as XY Forever's Firmware page does. The next start takes its files out of `content/`,
+then deletes it, and goes on after a power cut. With another firmware set to start, the page's **Start Open-XY** boots
+Open-XY once, which can leave the old one there (where that is what started last): the page then says it goes when the
+OP–XY is next switched on. Before that, Install saves the project open in it as "From Open-XY 0.0.8" (XY Forever would
+delete it too; the page says so before and after), and at the end deletes `layout.json`, once every number in it is
+held, and `build.json`. Whatever a pulled cable leaves undone, the next Install does. One whose open project can't be
+copied (too large for the room left, say) isn't marked: the page says why and keeps it from then on, until its box is
+unticked. Marking needs XY Forever's protocol 1.49 or later; an older one is told to update.
 
 ## Expert mode
 
