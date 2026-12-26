@@ -273,8 +273,8 @@ class Build(unittest.TestCase):
         # A send's scratch only through the loader's fallback. The third send's effect (slot 12) takes FX II's
         # stock scratch directly: the loader keys regions by send and effect, so asking it as send 15 could hand
         # out FX II's own region (third_send.cpp).
-        self.assertEqual(init.count('0x8d50e048'), 1)
-        self.assertIn(': slot == 12 ? opxy::platform::stock<opxy::i32*(opxy::u32, opxy::u32)>(0x8d50e048)(15u, 271128u) : nullptr;',
+        self.assertEqual(init.count('OPXY_STOCK(8d50e048)'), 1)
+        self.assertIn(': slot == 12 ? opxy::platform::stock<opxy::i32*(opxy::u32, opxy::u32)>(OPXY_STOCK(8d50e048))(15u, 271128u) : nullptr;',
                       init)
         # Only the init and its declarations differ: the effect's own code and its benchmark run are compiled from
         # the same text (the run's buffer comes from Benchmark.cpp's allocate, which borrows it).

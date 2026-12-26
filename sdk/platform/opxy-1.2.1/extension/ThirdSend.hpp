@@ -29,7 +29,7 @@ struct ThirdSendEffect {
 };
 /// Maximum number of effects in the third send list (`tooling.adapters.THIRD_SEND_LIMIT`).
 const u32 kThirdSendLimit = 32;
-/// Aux 5's track index (stock index 12; `docs/abi-1.2.1.md#third-send`).
+/// Aux 5's track index (stock index 12; docs/abi-1.2.1.md#third-send).
 const u32 kThirdSendTrack = static_cast<u32>(hardware::AuxId::ExternalAudio);
 /// Track words holding the third send effect's eight controls; its shift row is word 36.
 const u8 kThirdSendWords[8] = {4, 5, 6, 37, 49, 50, 53, 54};
