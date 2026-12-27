@@ -43,7 +43,7 @@ void setMixerBypass()
     const bool mixes =
         sdk_drum_send_kit_count ||
         (extensionsLinked() && (sdk_extension_parts.page || sdk_extension_parts.player));
-    sdk_mixer_bypass = mixes ? 0 : sdk_track_stage_count || sdk_tape_number() ? 1 : 2;
+    sdk_mixer_bypass = mixes ? 0 : sdk_track_stage_count || sdkTapeNumber() ? 1 : 2;
 }
 
 // END mixer bypass

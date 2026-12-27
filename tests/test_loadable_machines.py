@@ -1332,7 +1332,7 @@ namespace opxy { namespace platform { void barrier() {} } }
 opxy::u32 sdk_drum_send_kit_count, sdk_track_stage_count, sdk_mixer_bypass;
 struct { const void *page, *player; } sdk_extension_parts;
 opxy::u32 tape;
-opxy::u32 sdk_tape_number() { return tape; }
+opxy::u32 sdkTapeNumber() { return tape; }
 bool linked = true;
 bool extensionsLinked() { return linked; }
 #include "section.cpp"

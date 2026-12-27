@@ -41,9 +41,9 @@ class TapeHost(unittest.TestCase):
         load = PLATFORM / 'loadable'
         leaving = (load / 'LoadLeaving.hpp').read_text(encoding='utf-8')
         self.assertIn('s.pool != contract::Extensions && !s.tape;', leaving)
-        self.assertIn('sdk_track_stage_count || sdk_tape_number() ? 1 : 2;', leaving)
+        self.assertIn('sdk_track_stage_count || sdkTapeNumber() ? 1 : 2;', leaving)
         self.assertIn('s.tape ||', (load / 'LoadFollow.hpp').read_text(encoding='utf-8'))
-        self.assertIn('sdk_tape_attach(s.tape);', (load / 'LoadActivate.hpp').read_text(encoding='utf-8'))
+        self.assertIn('sdkTapeAttach(s.tape);', (load / 'LoadActivate.hpp').read_text(encoding='utf-8'))
         import json
         exports = json.loads((ROOT / 'sdk/abi/exports.json').read_text(encoding='utf-8'))
         self.assertEqual(exports['defined_by']['sdk_tape_attach'], 'sdk_loader_tape_attach')
@@ -54,8 +54,12 @@ class TapeHost(unittest.TestCase):
         cxx = shutil.which('clang++') or shutil.which('g++')
         with tempfile.TemporaryDirectory() as folder:
             out = Path(folder) / 'tape_host.exe'
+            # Its runtime headers are the fixture's stand-ins.
+            unit = (PLATFORM / 'tape/TapeHost.cpp').read_text(encoding='utf-8').replace('"../runtime/', '"')
+            (Path(folder) / 'TapeHost.cpp').write_text(unit, encoding='utf-8')
             subprocess.run([cxx, '-std=c++17', '-O1', '-I', str(ROOT / 'sdk/include'), '-I', str(ROOT / 'tests/fixtures/tape_host'),
-                            '-I', str(PLATFORM / 'tape'), str(ROOT / 'tests/fixtures/tape_host/main.cpp'), '-o', str(out)],
+                            '-I', folder, '-I', str(PLATFORM / 'tape'),
+                            str(ROOT / 'tests/fixtures/tape_host/main.cpp'), '-o', str(out)],
                            check=True, capture_output=True, text=True, timeout=120)
             result = subprocess.run([str(out)], capture_output=True, text=True, timeout=30)
         self.assertEqual((result.returncode, result.stdout.strip()), (0, 'ok'), result.stderr)

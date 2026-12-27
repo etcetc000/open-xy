@@ -318,7 +318,7 @@ u32 gui_ticks;
 void publish_tape_host(u32 host) {
     static u32 previous = 0xffffffffu;
     if (host == previous && (gui_ticks & 31u)) return;
-    sdk_tape_host(host);
+    sdkTapeHost(host);
     previous = host;
 }
 #endif
@@ -421,7 +421,7 @@ void remember_instrument(u32 track) {
 // Whether `track` counts as the keyboard's previous instrument: an instrument track no control machine runs on.
 bool plain_instrument(u32 track);
 // The page keys M1..M4 (stock's queued keys 6..9, the codes the instrument and aux controllers' key handlers get:
-// aux_tracks.cpp sdk_aux_key) on a page that takes them (Overlay::own_page_keys: 1 + the track
+// aux_tracks.cpp sdk_aux_key) on a page that takes them (Overlay::own_page_keys): 1 + the track
 // whose page took each one's press, 0: stock's.
 const u32 kPageKeyFirst = 6, kPageKeys = 4;
 // E1..E4's presses, queued keys 10..13 (the key table's entries 4..7, as the click and Shift-press
@@ -467,7 +467,7 @@ const u32 kStopKey = 52;
 bool owning_stop_key[control::all_tracks];
 u8 stop_key_taken;
 // Minus and plus (stock's queued keys 53 and 54: 8c092628's cases 0x35 and 0x36, the keyboard's octave; shifted,
-// 8c092304's) on a page that takes them (Overlay::own_octave_keys, as Stop without the
+// 8c092304's) on a page that takes them (Overlay::own_octave_keys), as Stop without the
 // sequencer's condition: 1 + the track whose page took each one's press, 0: stock's.
 const u32 kMinusKey = 53, kPlusKey = 54;
 bool owning_octave_keys[control::all_tracks];
@@ -1030,7 +1030,7 @@ extern "C" bool sdk_control_turn_offer(u32 track, u32 slot, const i32* event) {
         // Only the Aux 4 Tape filter uses the instrument's accelerated
         // parameter delta. Preserve signed detents on all other pages.
         if (track == 11 && (shown_words[track][3] & 0x70) == 0x50 &&
-            page_shown(track) && hosts[track]->engine() == sdk_tape_number()) {
+            page_shown(track) && hosts[track]->engine() == sdkTapeNumber()) {
             turn.reserved = 1;
             turn.direction = static_cast<opxy::i16>((event[2] < 2 ? step >> 2 : step) / 65536);
         }
@@ -1041,10 +1041,10 @@ extern "C" bool sdk_control_turn_offer(u32 track, u32 slot, const i32* event) {
 
 #ifdef OPXY_TAPE_HOST
 extern "C" void sdk_tape_graph_body(u32, i32, u32, const void*) __asm__("sdk_tape_graph_body");
-extern "C" bool sdk_tape_graph(i32) __asm__("sdk_tape_graph");
+extern "C" bool sdkTapeGraph(i32) __asm__("sdk_tape_graph");
 // The instrument M3 renderer takes a normalized eight-word vector. Feed it
 // the return controls directly. Leave the selected track and project intact.
-extern "C" bool sdk_tape_graph(i32 elapsed) {
+extern "C" bool sdkTapeGraph(i32 elapsed) {
     if (byte(kSelectedTrack) != 11 || word(kProjectLoading) ||
         (shown_words[11][3] & 0x70) != 0x50) return false;
     const u32 settings = u32(shown_words[11][4]), model = settings >> 28;
@@ -1225,7 +1225,7 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
     stock<void()>(OPXY_STOCK(8d580074))();
     ++gui_ticks;
 #ifdef OPXY_TAPE_HOST
-    sdk_tape_lift_tick();
+    sdkTapeLiftTick();
 #endif
     sdk_synth_pages();
     // The filter picker temporarily covers the instrument page. Keep the
@@ -1301,7 +1301,7 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
         const ControlMachine* m = owner(t);
 #ifdef OPXY_TAPE_HOST
         // owner() already rejects unready and duplicate unique machines.
-        if (m && (t < control::tracks || t == 11) && m->engine() == sdk_tape_number())
+        if (m && (t < control::tracks || t == 11) && m->engine() == sdkTapeNumber())
             tape_host = t + 1 + (t == 11 && muted(t) ? 16 : 0);
 #endif
         const u32 copy = m && !m->unique ? t : 0;
@@ -1387,7 +1387,7 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
         input.record_key_owned = keys_hooked ? 1 : 0;
         input.page_shown = byte(kSelectedTrack) == t && page_shown(t) ? 1 : 0;
 #ifdef OPXY_TAPE_HOST
-        if (t == 11 && m->engine() == sdk_tape_number())
+        if (t == 11 && m->engine() == sdkTapeNumber())
             tape_sends.update(input, tape_graph);
         if (t == 11 && tape_filter_open) {
             if (word(kScreen) == 9) {
@@ -1446,7 +1446,7 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
         owning_octave_keys[t] = overlay.own_octave_keys != 0;
         owning_page_keys[t] = static_cast<u8>(overlay.own_page_keys & 3);
 #ifdef OPXY_TAPE_HOST
-        if (t == 11 && (overlay.own_page_keys & 8) && m->engine() == sdk_tape_number() &&
+        if (t == 11 && (overlay.own_page_keys & 8) && m->engine() == sdkTapeNumber() &&
             byte(kSelectedTrack) == t && page_shown(t))
             show_filter_menu(overlay.own_page_keys >> 4);
 #endif

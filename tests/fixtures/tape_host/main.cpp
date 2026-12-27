@@ -19,22 +19,22 @@ const TapeClient tape = {
 int main() {
     i32 l = 0, r = 0;
     // None: stock's behaviour everywhere.
-    sdk_tape_source(&l, &r); sdk_tape_master(&l, &r); sdk_tape_host(12); sdk_tape_lift_tick();
-    CHECK(l == 0 && r == 0 && sdk_tape_number() == 0 && sdk_tape_receive(161, 0) == 0);
-    CHECK(sdk_tape_stage_play(2, &l, 0) == 0 && tape_dry == nullptr && !sdk_tape_owner() && !sdk_tape_lift_paste(0, 0));
-    sdk_tape_lift_track_copy(1); CHECK(probe::copied == 1);
-    CHECK(sdk_tape_lift_track_paste(3) == 73 && probe::pasted == 1);
-    sdk_tape_attach(nullptr); CHECK(client == nullptr);
+    sdkTapeSource(&l, &r); sdkTapeMaster(&l, &r); sdkTapeHost(12); sdkTapeLiftTick();
+    CHECK(l == 0 && r == 0 && sdkTapeNumber() == 0 && sdkTapeReceive(161, 0) == 0);
+    CHECK(sdkTapeStagePlay(2, &l, 0) == 0 && tape_dry == nullptr && !sdkTapeOwner() && !sdkTapeLiftPaste(0, 0));
+    sdkTapeLiftTrackCopy(1); CHECK(probe::copied == 1);
+    CHECK(sdkTapeLiftTrackPaste(3) == 73 && probe::pasted == 1);
+    sdkTapeAttach(nullptr); CHECK(client == nullptr);
     // A tape.
-    sdk_tape_attach(&tape);
-    sdk_tape_source(&l, &r); sdk_tape_master(&l, &r);
-    CHECK(l == 1 && r == 1 && sdk_tape_number() != 0 && sdk_tape_receive(161, 0) == 1 && sdk_tape_receive(5, 0) == 0);
-    CHECK(sdk_tape_stage_play(2, &l, 0) == 9 && tape_dry == block);
+    sdkTapeAttach(&tape);
+    sdkTapeSource(&l, &r); sdkTapeMaster(&l, &r);
+    CHECK(l == 1 && r == 1 && sdkTapeNumber() != 0 && sdkTapeReceive(161, 0) == 1 && sdkTapeReceive(5, 0) == 0);
+    CHECK(sdkTapeStagePlay(2, &l, 0) == 9 && tape_dry == block);
     lift = 1;                                             // the newest copy is the lift: it pastes, 1 + its answer
-    CHECK(sdk_tape_lift_track_paste(3) == 0 && probe::pasted == 1 && sdk_tape_lift_paste(0, 0) == 1);
-    sdk_tape_lift_track_copy(1);                          // a track was copied since, so stock's paste runs again
-    CHECK(probe::copied == 2 && sdk_tape_lift_track_paste(3) == 73 && probe::pasted == 2);
+    CHECK(sdkTapeLiftTrackPaste(3) == 0 && probe::pasted == 1 && sdkTapeLiftPaste(0, 0) == 1);
+    sdkTapeLiftTrackCopy(1);                          // a track was copied since, so stock's paste runs again
+    CHECK(probe::copied == 2 && sdkTapeLiftTrackPaste(3) == 73 && probe::pasted == 2);
     const TapeClient second = tape;                       // the first stays
-    sdk_tape_attach(&second); CHECK(client == &tape);
+    sdkTapeAttach(&second); CHECK(client == &tape);
     std::puts("ok");
 }
