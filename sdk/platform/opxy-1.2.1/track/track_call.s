@@ -6,7 +6,8 @@
  * order: the mixer's block begins (Mixer.cpp: Sample Studio's player and the
  * per-key sends' reset), stock's loop runs as it always does (the mixer's
  * voice hook inside it included), then the track stage (TrackStage.cpp)
- * processes the sum and gives the count the engine continues with. Linked
+ * processes the sum and gives the count the engine continues with, when any
+ * synth here has one (a loader base may have none). Linked
  * only with a track stage: a build with the mixer alone keeps
  * sdk_drum_send_track (mixer_hooks.s); without the mixer, sdk_mixer_begin
  * resolves to the SDK's no-op.
@@ -19,27 +20,47 @@
 .align 2
 .extern sdk_mixer_begin
 .extern sdk_track_stage
+.extern sdk_track_stage_count
+.extern sdk_mixer_bypass
 .global sdk_track_call
 .type sdk_track_call, STT_FUNC
 sdk_track_call:
-    LINK 0;
+    /* No mixer clients or stages: enter the original loop with all three arguments
+     * and its original return address. P0 and CC are caller scratch at this call. */
+    P0.H = sdk_mixer_bypass; P0.L = sdk_mixer_bypass;
+    P0 = [P0];
+    CC = P0 == 2;
+    IF !CC JUMP .Lprocess;
+    P0.H = stock_8d51c708; P0.L = stock_8d51c708;
+    JUMP (P0);
+.Lprocess:
+    [--SP] = RETS;
     [--SP] = (R7:5);
     SP += -12;
     R5 = R0;
     R6 = R1;
     R7 = R2;
+    /* Stage only: R0-R2 still hold the voice loop arguments. */
+    CC = P0 == 1;
+    IF CC JUMP .Lvoice;
     CALL sdk_mixer_begin;
     R0 = R5;
     R1 = R6;
     R2 = R7;
-    P0.H = 0x8d51; P0.L = 0xc708;
+.Lvoice:
+    P0.H = stock_8d51c708; P0.L = stock_8d51c708;
     CALL (P0);
+    P0.H = sdk_track_stage_count; P0.L = sdk_track_stage_count;
+    R1 = [P0];
+    CC = R1 == 0;
+    IF CC JUMP .Lno_stage;
     R2 = R0;
     R0 = R6;
     R1 = R7;
     CALL sdk_track_stage;
+.Lno_stage:
     SP += 12;
     (R7:5) = [SP++];
-    UNLINK;
+    RETS = [SP++];
     RTS;
 .size sdk_track_call, .-sdk_track_call

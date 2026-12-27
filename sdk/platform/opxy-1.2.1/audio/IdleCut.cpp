@@ -50,7 +50,7 @@ const u32 kRegion = 0x10, /**< Profile layout value for region in retiring silen
 /// Profile layout value for free note in retiring silent voices.
 const u32 kFreeNote = 0xff;
 /// Stock's drum sampler (its method table, and its object's fields, 11a07c2c).
-const u32 kSamplerMethods = 0x8404d648;
+OPXY_STOCK_AT(kSamplerMethods, 8404d648);
 const u32 kSample = 0x04, /**< Profile layout value for sample in retiring silent voices. */
     kPosition = 0x18, /**< Profile layout value for position in retiring silent voices. */
     kStart = 0x20, /**< Profile layout value for start in retiring silent voices. */
@@ -66,7 +66,7 @@ const u32 kPcm = 0x08, /**< Profile layout value for PCM in retiring silent voic
 const u32 kModeWord = 0xc, /**< Profile layout value for mode word in retiring silent voices. */
     kPadLevel = 0x1c; /**< Profile layout value for pad level in retiring silent voices. */
 /// U16, counts audio blocks (Stock.hpp).
-const u32 kFrameIndex = 0x84a50b98;
+OPXY_STOCK_AT(kFrameIndex, 84a50b98);
 
 /// Floor in signed fractional units.
 i32 floor_q31 = -1;  // -1 until probed
@@ -86,7 +86,7 @@ i32 floor_now() {
     if (floor_q31 < 0) {
         floor_q31 = cut::probe_floor([](i32 level) {
             u32 envelope[8] = {0, static_cast<u32>(level), 0, 0, 4, 0, 0, 0};
-            stock<void(u32*, u32, u32, i32, u32)>(0x8d50e110)(envelope, 0, 0, 0, 0);
+            stock<void(u32*, u32, u32, i32, u32)>(OPXY_STOCK(8d50e110))(envelope, 0, 0, 0, 0);
             return envelope[4];
         });
     }
@@ -95,7 +95,7 @@ i32 floor_now() {
 
 /// @brief Handle kill during retiring silent voices.
 /// @param voice Currently assigned voice instance.
-void kill(unsigned char* voice) { stock<void(unsigned char*)>(0x8d51a998)(voice); }
+void kill(unsigned char* voice) { stock<void(unsigned char*)>(OPXY_STOCK(8d51a998))(voice); }
 
 /// --- Stock's drum sampler ---.
 cut::Table tables[cut::kSlots];
@@ -170,7 +170,7 @@ bool sampler_idle(unsigned char* voice, unsigned char* sampler, i32 floor) {
     const unsigned char* region = field(voice, kRegion) ? at<const unsigned char>(field(voice, kRegion)) : nullptr;
     v.mode = 3;  // without its pad, as if it may loop
     if (region) {
-        const unsigned char* track = stock<unsigned char*(u32, u32)>(0x8d518d94)(0x84eab39c, voice[kTrack]);
+        const unsigned char* track = stock<unsigned char*(u32, u32)>(OPXY_STOCK(8d518d94))(OPXY_STOCK(84eab39c), voice[kTrack]);
         v.mode = cut::sampler_mode(track ? static_cast<i32>(field(track, kModeWord)) : 0x40000000,
                                    static_cast<i32>(field(region, kModeWord)));
     }
@@ -216,7 +216,7 @@ bool sdk_idle_register(const void* methods, int (*settled)(void*)) {
 /// @param output Caller-owned destination.
 /// @return Whether the idle path has already handled this block.
 int sdk_idle_render(unsigned char* voice, i32* output) {
-    const int done = stock<int(unsigned char*, i32*)>(0x8d51bbaa)(voice, output);
+    const int done = stock<int(unsigned char*, i32*)>(OPXY_STOCK(8d51bbaa))(voice, output);
     if (done) return done;
     const i32 floor = floor_now();
     if (!floor) return 0;

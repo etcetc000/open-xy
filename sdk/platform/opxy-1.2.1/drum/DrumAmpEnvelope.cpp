@@ -32,6 +32,6 @@ volatile unsigned char sdk_drum_released;
 opxy::i32 sdk_drum_envelope_setup(void* envelope, opxy::i32 attack, opxy::i32 decay, opxy::i32 sustain, opxy::i32 release) {
     using namespace opxy::platform;
     sdk_drum_released = static_cast<const volatile unsigned char*>(envelope)[0x29 - 0x2c];
-    return stock<opxy::i32(void*, opxy::i32, opxy::i32, opxy::i32, opxy::i32)>(0x8d50e358)(envelope, attack, decay, sustain,
+    return stock<opxy::i32(void*, opxy::i32, opxy::i32, opxy::i32, opxy::i32)>(OPXY_STOCK(8d50e358))(envelope, attack, decay, sustain,
                                                                                           release);
 }

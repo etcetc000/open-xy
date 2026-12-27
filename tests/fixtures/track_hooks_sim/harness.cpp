@@ -23,6 +23,7 @@ static bool same(const void* a, const void* b, u32 n) { for (u32 i = 0; i < n; +
 // ---------------- Item 1: the five bus mixes ----------------
 struct Ctx { i32 r1, r5, r6, r7; u32 p3_out, fp, sp, cycles; };
 extern "C" void run_mix(Ctx*, u32 which);
+extern "C" u32 mixer_kept;   // sdk_mixer_kept's answer: 1 sends the hook back into stock's loops at 8d511088
 static const u32 BUF = 0x11903600, TAPE = 0x84caa740, FX1 = 0x84caa140, FX2 = 0x84caa340;
 static i32 aux[128], master[128], frame[96], spf[64], pan[16];
 struct Ramp { i32 step, gain; short shift; u8 snap, pad; } __attribute__((aligned(4)));
@@ -82,6 +83,7 @@ static void mix_scenario(u32 n, Ctx& c) {
 
 static u32 mix_probe(u32* out) {
     u32 w = 0, bad = 0, sum_a = 0, sum_b = 0, sil_a = 0, sil_b = 0, nsil = 0;
+    u32 bad_kept = 0;
     const u32 N = 400;
     for (u32 n = 0; n < N; ++n) {
         Ctx c;
@@ -90,6 +92,8 @@ static u32 mix_probe(u32* out) {
         load(s0); Ctx cb = c; run_mix(&cb, 1); save(sb);
         const bool ok = same(&sa, &sb, sizeof sa) && ca.p3_out == cb.p3_out;
         if (!ok) { ++bad; if (w < 40) { out[w++] = 0xbad00000u | n; } }
+        load(s0); mixer_kept = 1; Ctx ck = c; run_mix(&ck, 1); save(sb); mixer_kept = 0;
+        if (!same(&sa, &sb, sizeof sa) || ca.p3_out != ck.p3_out) ++bad_kept;
         sum_a += ca.cycles; sum_b += cb.cycles;
         if (n % 8 == 0) { sil_a += ca.cycles; sil_b += cb.cycles; ++nsil; }
         if (n < 16) { out[w++] = 0xc0000000u | n; out[w++] = ca.cycles; out[w++] = cb.cycles; }
@@ -98,6 +102,7 @@ static u32 mix_probe(u32* out) {
     out[w++] = sil_a / nsil; out[w++] = sil_b / nsil;
     // Named cases: 0 silent, 1 sound with every gain nonzero, 2 sound to the master only,
     // 3 sound starting at word 120 with every gain nonzero (the longest scan before sound).
+    out[w++] = 0xaaaa0003; out[w++] = bad_kept;
     out[w++] = 0xaaaa0002;
     for (u32 k = 0; k < 4; ++k) {
         Ctx c; mix_scenario(64 + 8 * k + 4, c);   // kind 4: random sound

@@ -147,7 +147,8 @@ class BrowserKitExport(KitExport, unittest.TestCase):
     def test_with_linked_extensions_and_a_heap_synth_at_larger_memory_on_chip_l2_is_sdk_py_build(self):
         # The builder's link and sdk.py build agree on the on-chip loader's place and on what it copies:
         # - with a linked extension, the SDK's own extension units link before the loader's units, which go after
-        #   every SDK unit and before the extension's objects (browser_kit.loader_position, native.sdk_plan);
+        #   every SDK unit and before the extension's objects (browser_kit.loader_position, native.sdk_plan), with the
+        #   full-memory pool's units after the loader's;
         # - a heap synth's units for the larger layout share their names with the standard units (memoryKit): the
         #   kit's verdicts name each build's bytes, and the export proves those of the larger-memory build too, so its level
         #   table is copied to L2 in both (l2_loader.Link.identity, native.l2_loader_layout).
@@ -171,7 +172,10 @@ class BrowserKitExport(KitExport, unittest.TestCase):
         kit = json.loads((kit_dir / 'kit.json').read_text(encoding='utf-8'))
         names = [o['name'] for o in kit['objects']]
         self.assertLess(names.index('sdk/extension_runtime.o'), names.index('sdk/l2_loader.o'))
-        self.assertEqual(names.index('sdk/l2_loader_hooks.o') + 1, names.index('sdk/extension_probe.o'))
+        # Only the full-memory pool's units, which this link leaves out, come between the loader and the extension.
+        at = names.index('sdk/l2_loader_hooks.o')
+        self.assertEqual(names[at + 1:at + 4],
+                         ['sdk/shared_pool.o', 'sdk/shared_pool_hooks.o', 'sdk/extension_probe.o'])
         self.assertTrue(kit['layoutObjects']['expanded'])
         for memory in ('standard', 'expanded'):
             with self.subTest(memory=memory):

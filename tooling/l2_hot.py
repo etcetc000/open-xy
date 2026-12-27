@@ -35,6 +35,10 @@ TABLE_LIMIT = 49152
 AUDIO_VTABLES = {'effect': ('_{}_fx_vtable', (0x10,)), 'player': ('_{}_player_vtable', (0x14, 0x18, 0x1c, 0x28, 0x34)),
                  'drum': ('_{}_vtable', (12,))}
 DEFAULT_VTABLE = ('_{}_vtable', (8,))
+# LoadedVoices.hpp Methods: one 11-word row for each release/stereo/gain combination.
+# All eight render words point to the same function in the shared pool blob.
+POOL_VTABLES = ('sdk_loaded_vtables', tuple(4 * (11 * k + 2) for k in range(8)))
+AUDIO_VTABLES['pool'] = POOL_VTABLES
 CALLS = (9, 10, 13, 14)        # R_BFIN_PCREL24_JUMP_X, PCREL24, PCREL24_JUMP_L, PCREL24_CALL_X
 SHORT = (1, 3, 4, 8, 19)       # PCREL5M2, PCREL10, PCREL12_JUMP, PCREL12_JUMP_S, PCREL11: never across sections
 ADDRESS = (6, 7, 18)           # LUIMM16, HUIMM16, BYTE4_DATA
@@ -71,8 +75,14 @@ ENDS = ('rts', 'rti', 'jump', 'jump.l', 'jump.s', 'jump.x', 'raise')
 
 
 
-def audio_vtable(kind):
-    return AUDIO_VTABLES.get(kind, DEFAULT_VTABLE)
+# The audio part of a loaded synth in parts holds no method table: the base's voice pool calls
+# its callback table (loaded_voice.cpp.in), whose render word (+12) stock's every block reaches.
+LOADED_VTABLE = ('{}_audio', (12,))
+
+
+def audio_vtable(m):
+    from .loadable.eligible import in_parts
+    return LOADED_VTABLE if in_parts(m) else AUDIO_VTABLES.get(m.kind, DEFAULT_VTABLE)
 
 
 # ---------------------------------------------------------------------------------------------- the objects
@@ -500,7 +510,7 @@ def entries(program, machines):
     location ((unit, name), {slot offset: target name})."""
     found, where = {}, {}
     for m in machines:
-        name, slots = audio_vtable(m.kind)
+        name, slots = audio_vtable(m)
         name = name.format(m.prefix)
         units = [u for u in program.units.values() if name in u.blocks]
         if len(units) != 1:

@@ -84,7 +84,7 @@ class Role:
 
 ROLES = {
     'synth': Role('synth', VOICE, optional=('stereoOutput', 'releaseCallback', 'outputGainDb'),
-                  linked=('trackStage',), derived=('hidePages', 'synthShift', 'audioTransport'),
+                  linked=('trackStage',), derived=('hidePages', 'synthShift', 'audioTransport', 'controlInteraction'),
                   presets=PresetKind.INSTRUMENT, extended=True),
     'drum': Role('drum', (*VOICE, 'modelCount'),
                  optional=('modelGroups', 'chokeSameKey', 'padControls', 'parameterEdit', 'modelEdit',
@@ -101,7 +101,7 @@ ROLES = {
                    linked=('trackInstrument', *PLAYER_LIFECYCLE_OPTIONS, 'shiftButtons', 'projectState',
                            'patternLoop', 'globalState', 'noteSource'), pitch='tonePitch', extended=True),
     # Controllers share the synth record and compiler. They have no instrument output.
-    'controller': Role('synth', (*VOICE, 'trackControl'), derived=('controlNotes',),
+    'controller': Role('synth', (*VOICE, 'trackControl'), derived=('controlNotes', 'controlInteraction'),
                        presets=PresetKind.AUX, extended=True),
 }
 KINDS = tuple(ROLES)

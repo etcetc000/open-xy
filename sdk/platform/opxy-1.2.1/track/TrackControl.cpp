@@ -85,11 +85,11 @@ using namespace opxy::platform;
 namespace control = opxy::control;
 
 /// Stock address for project in this firmware profile.
-const u32 kProject = 0x86bd027c;
-/// Profile constant for live in auxiliary controller overlays and note routing.
-const u32 kLive = kProject + 0x4080;
+OPXY_STOCK_AT(kProject, 86bd027c);
+/// Profile constant for live in auxiliary controller overlays and note routing (kProject + 0x4080).
+OPXY_STOCK_AT(kLive, 86bd42fc);
 /// Stock address for project loading in this firmware profile.
-const u32 kProjectLoading = 0x840a0528;
+OPXY_STOCK_AT(kProjectLoading, 840a0528);
 
 /// @brief Resolve live for auxiliary controller overlays and note routing.
 /// @param track Zero-based stock track index.
@@ -103,7 +103,7 @@ i32& live(u32 track, u32 index) {
 /// @param index Zero-based position in the selected table.
 /// @param value Source value in the caller's representation.
 void live_set(u32 track, u32 index, i32 value) {
-    stock<void(u32, u32, u32, i32)>(0x8d5acea8)(kProject, track, index, value);
+    stock<void(u32, u32, u32, i32)>(OPXY_STOCK(8d5acea8))(kProject, track, index, value);
 }
 /// @brief Handle param set during auxiliary controller overlays and note routing.
 /// @param project Current project binding, invalidated on project change.
@@ -111,7 +111,7 @@ void live_set(u32 track, u32 index, i32 value) {
 /// @param index Zero-based position in the selected table.
 /// @param value Source value in the caller's representation.
 void param_set(u32 project, u32 track, u32 index, i32 value) {
-    stock<void(u32, u32, u32, i32)>(0x8d5acf28)(project, track, index, value);
+    stock<void(u32, u32, u32, i32)>(OPXY_STOCK(8d5acf28))(project, track, index, value);
 }
 /// Stock's displayed value: 8d5ac9dc(project, track, index, 1), as the pages ask.
 const u32 kEngineControls = 8;
@@ -119,7 +119,7 @@ const u32 kEngineControls = 8;
 /// @param track Zero-based stock track index.
 /// @return Whether the muted check succeeded.
 bool muted(u32 track) {
-    const u32 project = word(0x840a0524);
+    const u32 project = word(OPXY_STOCK(840a0524));
     return byte(project + 0x98 + byte(project + 6) * 33 + 16 + track) & 0x02;
 }
 /// @brief Mapping between visible controls and stored positions.
@@ -127,7 +127,7 @@ bool muted(u32 track) {
 /// @param index Zero-based position in the selected table.
 /// @return Shown in the representation used by auxiliary controller overlays and note routing.
 i32 shown(u32 track, u32 index) {
-    return stock<i32(u32, u32, u32, u32)>(0x8d5ac9dc)(kProject, track, index, 1);
+    return stock<i32(u32, u32, u32, u32)>(OPXY_STOCK(8d5ac9dc))(kProject, track, index, 1);
 }
 /// @brief Resolve stored word for auxiliary controller overlays and note routing.
 /// @param block Storage for this processing interval.
@@ -141,7 +141,7 @@ i32 stored_word(u32 block, u32 index) {
 /// @param index Zero-based position in the selected table.
 /// @return Base in the representation used by auxiliary controller overlays and note routing.
 i32 base(u32 track, u32 index) {
-    return stored_word(stock<u32(u32)>(0x8d587708)(track), index);
+    return stored_word(stock<u32(u32)>(OPXY_STOCK(8d587708))(track), index);
 }
 
 /// One overlaid parameter: the value written, stock's own value beneath it, and the track of the machine
@@ -185,7 +185,7 @@ control::Overlay overlay;
 bool read_stored(u32 track, u32 index, i32& value) {
     if (!input.read_stored || track >= control::tracks || index >= control::track_parameters ||
         word(kProjectLoading)) return false;
-    const u32 block = stock<u32(u32)>(0x8d587708)(track);
+    const u32 block = stock<u32(u32)>(OPXY_STOCK(8d587708))(track);
     if (!block) return false;
     value = stored_word(block, index);
     return true;
@@ -245,7 +245,7 @@ i32 shown_words[control::all_tracks][control::display_words];
 
 /// The notes the SDK started and has yet to end: track, pitch, the track of the machine that played it and
 ///     the time it has left.
-const u32 kController = 0x860c6adc;
+OPXY_STOCK_AT(kController, 860c6adc);
 /// Profile constant for note source in auxiliary controller overlays and note routing.
 const u32 kNoteSource = 1;
 // Stock's table of sounding notes holds 50, shared with the keyboard and the
@@ -253,7 +253,7 @@ const u32 kNoteSource = 1;
 // it holds fewer than 32, so the keyboard and sequencer always keep 18.
 /// Stock's table of sounding notes holds 50, shared with the keyboard and the sequencer; its count is at
 ///     controller + 0x3048.
-const u32 kNoteTableCount = kController + 0x3048;
+OPXY_STOCK_AT(kNoteTableCount, 860c9b24);
 /// Profile constant for note table limit in auxiliary controller overlays and note routing.
 const u32 kNoteTableLimit = 32;
 /// State kept from the initial press until the matching release.
@@ -356,7 +356,7 @@ void store(u32 host) {
         const control::Entry& e = overlay.stored[i];
         if (e.track >= control::tracks || e.index >= control::track_parameters || e.track == host) continue;
         const i32 value = e.value < 0 ? 0 : e.value;
-        *at<i32>(stock<u32(u32)>(0x8d587708)(e.track) + 0x3864 + e.index * 4) = value;
+        *at<i32>(stock<u32(u32)>(OPXY_STOCK(8d587708))(e.track) + 0x3864 + e.index * 4) = value;
         if (lock_holds(e.track, e.index)) continue;
         param_set(kProject, e.track, e.index, value);
         opxy::platform::control_stock_set(e.track, e.index, value);
@@ -390,15 +390,15 @@ void merge(u32 host) {
 /// @param pitch Note or increment provided by the caller.
 /// @param velocity Note attack intensity.
 void note_on(u32 track, u32 pitch, u32 velocity) {
-    const __UINT64_TYPE__ now = stock<__UINT64_TYPE__(u32)>(0x8d59357c)(kController);
-    stock<void(u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, const void*)>(0x8d595738)(
+    const __UINT64_TYPE__ now = stock<__UINT64_TYPE__(u32)>(OPXY_STOCK(8d59357c))(kController);
+    stock<void(u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, const void*)>(OPXY_STOCK(8d595738))(
         kController, track, pitch, 0xf0, 0, velocity, 0, kNoteSource, static_cast<u32>(now),
         static_cast<u32>(now >> 32), 0, nullptr);
 }
 /// @brief Ends held note i; the last held note takes its place.
 /// @param i Zero-based iteration position.
 void release(u32 i) {
-    stock<void(u32, u32, u32, u32, u32, const void*)>(0x8d595420)(kController, held[i].track, held[i].pitch,
+    stock<void(u32, u32, u32, u32, u32, const void*)>(OPXY_STOCK(8d595420))(kController, held[i].track, held[i].pitch,
                                                                   kNoteSource, 0, nullptr);
     held[i] = held[--held_count];
 }
@@ -545,7 +545,7 @@ extern "C" i32 sdk_param_shown(u32 project, u32 track, u32 index, u32 playing) {
     const bool turned = track == turned_track && index == turned_index && gui_ticks - turned_tick < kTurnTicks;
     if (a && !turned) return a->written;
     if (playing && !a) return live(track, index);
-    return stock<i32(u32, u32, u32)>(0x8d5ac910)(project, track, index);
+    return stock<i32(u32, u32, u32)>(OPXY_STOCK(8d5ac910))(project, track, index);
 }
 
 // A machine on the CV track keeps its own LFO whatever track is selected. Stock's
@@ -573,7 +573,7 @@ extern "C" i32 sdk_lfo_held_amount(u32 track, u32 index, i32 stock_amount) {
     const u32 held = word(kTelemetry + kHeldId * 4);
     // Not published yet: stock's pair is this track's only while it is selected.
     if ((held & 0xff000000u) != kHeldTag) return selected_track() == track ? stock_amount : 0;
-    if (!byte(stock<u32(u32)>(0x8d587708)(track) + 0x24) || ((held >> 16) & 0xff) != index) return 0;
+    if (!byte(stock<u32(u32)>(OPXY_STOCK(8d587708))(track) + 0x24) || ((held >> 16) & 0xff) != index) return 0;
     return static_cast<i32>(held << 16);
 }
 
@@ -600,7 +600,7 @@ void opxy::platform::control_stock_set(u32 track, u32 index, i32 value) {
 /// @param index Zero-based position in the selected table.
 /// @param value Source value in the caller's representation.
 extern "C" void sdk_param_step_set(u32 project, u32 track, u32 index, i32 value) {
-    stock<void(u32, u32, u32, i32)>(0x8d5acea8)(project, track, index, value);
+    stock<void(u32, u32, u32, i32)>(OPXY_STOCK(8d5acea8))(project, track, index, value);
     if (track >= control::tracks || index >= control::track_parameters) return;
     locked[track][index / 32] |= 1u << (index % 32);
     lock_value[track][index] = value;
@@ -648,7 +648,7 @@ extern "C" void sdk_control_forget() {
 /// @brief Dispatch GUI-side work once per stock controller update.
 extern "C" void sdk_gui_tick() {
     sdk_control_activity = receive_input_note;
-    stock<void()>(0x8d580074)();
+    stock<void()>(OPXY_STOCK(8d580074))();
     ++gui_ticks;
     sdk_synth_pages();
     if (!sdk_control_machine_count && !applied_count) return;
@@ -666,7 +666,7 @@ extern "C" void sdk_gui_tick() {
     u32 retained = 0;
     for (u32 i = 0; i < applied_count; ++i) {
         Applied a = applied[i];
-        if (a.block != stock<u32(u32)>(0x8d587708)(a.track)) {
+        if (a.block != stock<u32(u32)>(OPXY_STOCK(8d587708))(a.track)) {
             if (live(a.track, a.index) == a.written && !lock_holds(a.track, a.index))
                 live_set(a.track, a.index, base(a.track, a.index));
             continue;
@@ -803,7 +803,7 @@ extern "C" void sdk_gui_tick() {
             a = &applied[applied_count++];
             a->track = w.track;
             a->index = w.index;
-            a->block = stock<u32(u32)>(0x8d587708)(w.track);
+            a->block = stock<u32(u32)>(OPXY_STOCK(8d587708))(w.track);
             a->underlying = live(w.track, w.index);
         }
         a->wanted = 1;

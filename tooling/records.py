@@ -133,11 +133,13 @@ def space_bytes(count):
     return (count + 1) * RECORD_TABLE_BYTES
 
 
-def assembly(machines):
+def assembly(machines, loaded=False):
     """machine_records.s: the selected machines' records in record order, their count and the
-    space the shared tables take. builder/core.mjs recordsObject writes the same object."""
+    space the shared tables take. builder/core.mjs recordsObject writes the same object.
+    `loaded`: the build also has loaded machines (which have no record), so none built in is
+    a selection too."""
     ordered = record_order(machines)
-    require(ordered or getattr(machines, 'extensions', ()), 'No machines or extensions selected')
+    require(ordered or getattr(machines, 'extensions', ()) or loaded, 'No machines or extensions selected')
     require(len({m.prefix for m in ordered}) == len(ordered), 'Duplicate machine prefix')
     # Startup registers them into the engine and effect records the firmware relocates.
     require(sum(m.kind in ('synth', 'drum', 'sample') for m in ordered) <= ENGINE_COUNT and

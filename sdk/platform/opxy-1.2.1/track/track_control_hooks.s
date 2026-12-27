@@ -29,7 +29,7 @@ sdk_param_shown_hook:
     R6 = R0;
     R0 = [SP + 12];
     SP += 16;
-    P0.L = 0xca8e;
-    P0.H = 0x8d5a;
+    P0.L = stock_8d5aca8e;
+    P0.H = stock_8d5aca8e;
     JUMP (P0);
 .size sdk_param_shown_hook, .-sdk_param_shown_hook

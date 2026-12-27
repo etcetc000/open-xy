@@ -50,7 +50,23 @@ class TrackHooks(unittest.TestCase):
         self.assertEqual(native.UNIT_SERVICES['track_hooks'], 'block_trims')
         source = (PLATFORM / 'track/track_hooks.s').read_text()
         # The hook jumps back to 8d511182, stock's code after the five mixes.
-        self.assertEqual(source.count('P1.L = 0x1182; P1.H = 0x8d51;\n    JUMP (P1);'), 1)
+        self.assertEqual(source.count('P1.L = stock_8d511182; P1.H = stock_8d511182;\n    JUMP (P1);'), 1)
+
+    def test_no_other_edit_is_passed_by(self):
+        # The hook takes the place of stock's 8d511014..8d511182. An edit in there never runs unless the hook sees to it:
+        # the per-key sends' three, which it goes back into stock for (at the first), when sdk_mixer_kept says so.
+        inside = {(int(p['address'], 16), p['symbol'], p['service']) for p in config()['patches']
+                  if p['kind'] == 'hook' and 0x8d510f04 <= int(p['address'], 16) < 0x8d511182 and p['symbol'] != 'sdk_track_mix'}
+        self.assertEqual(inside, {(0x8d511088, 'sdk_drum_send_source_1', 'drum_sends'),
+                                  (0x8d5110ca, 'sdk_drum_send_source_2', 'drum_sends'),
+                                  (0x8d511116, 'sdk_drum_send_own', 'mixer')})
+        source = (PLATFORM / 'track/track_hooks.s').read_text()
+        call, back = source.index('    CALL sdk_mixer_kept;'), source.index('    P1.L = stock_8d511088; P1.H = stock_8d511088;\n    JUMP (P1);')
+        self.assertLess(call, back)
+        self.assertLess(back, source.index('    MIX R2, stock_mix_buses+0x59c'))   # before the hook's own FX I
+        self.assertEqual(native.service_fallbacks({'block_trims'})['mixer'], {'sdk_mixer_kept': 'kit_absent'})
+        mixer = (PLATFORM / 'audio/Mixer.cpp').read_text(encoding='utf-8')
+        self.assertIn('if (sdk_drum_send_kept(track)) {\n        return 1;\n    }\n    sdk_studio_level(track, level);\n    return 0;', mixer)
 
     def test_the_silence_scan_reads_all_128_words(self):
         # Both halves of the 128-word track buffer (11903600: I0 the first 64 words, I1 the second), every word
@@ -90,6 +106,8 @@ class TrackHooks(unittest.TestCase):
         result = run_simulator(Path(os.environ['OPXY_TEST_STOCK_OS']))
         self.assertEqual(result['mix_mismatches'], 0)
         self.assertEqual(result['named_same'], [1, 1, 1, 1])
+        # With a key's own send amount, the hook goes back into stock's loops at 8d511088: the same result.
+        self.assertEqual(result['kept_mismatches'], 0)
         # Stock's tap timer end then its mixes, against the profiling-off hook at 8d510f04
         # entered with junk in every register stock's timer code writes.
         self.assertEqual(result['tap_mismatches'], 0)
@@ -122,7 +140,10 @@ def run_simulator(stock_os, out=None):
         (folder / 'mix.bin').write_bytes(stock_bytes(regions, 0x8d511014, 0x8d511182 - 0x8d511014))
         (folder / 'tap.bin').write_bytes(stock_bytes(regions, 0x8d510f04, 0x8d511014 - 0x8d510f04))
         hooks = (PLATFORM / 'track/track_hooks.s').read_text()
-        hooks = hooks.replace('    P1.L = 0x1182; P1.H = 0x8d51;\n    JUMP (P1);', '    JUMP.L mix_return;')
+        hooks = hooks.replace('    P1.L = stock_8d511182; P1.H = stock_8d511182;\n    JUMP (P1);', '    JUMP.L mix_return;')
+        back = '    P1.L = stock_8d511088; P1.H = stock_8d511088;\n    JUMP (P1);'
+        assert hooks.count(back) == 1
+        hooks = hooks.replace(back, f'    JUMP.L mixwin + {0x8d511088 - 0x8d511014};')
         (folder / 'track_hooks.s').write_text(hooks)
         run([compiler, *flags, *platform_files.FLAGS, '-S', SIM / 'harness.cpp', '-o', 'harness.s'])
         for source, obj in (('harness.s', 'harness.o'), ('track_hooks.s', 'hooks.o'), (SIM / 'harness.s', 'glue.o')):
@@ -130,6 +151,7 @@ def run_simulator(stock_os, out=None):
         (folder / 'native.ld').write_text(
             # The hooks name stock data through the data symbols (Stock.hpp): stock's addresses here.
             ''.join(f'{name} = {value:#x};\n' for name, value in data_moves.symbols(config(), set()).items()) +
+            test_floor_hooks.stock_definitions(folder, ('glue.o', 'harness.o', 'hooks.o')) +
             f'OUTPUT_ARCH(bfin)\nENTRY(_sim_probe)\nSECTIONS {{ .mixwin {MIXES:#x} : {{ KEEP(glue.o(.mixwin)) }} .tapwin {TAP:#x} : {{ KEEP(glue.o(.tapwin)) }} .text 0x08050000 : {{ *(.text*) }} .rodata : {{ *(.rodata*) }} '
             '.data : { *(.data*) } .bss : { *(.bss*) *(COMMON) } /DISCARD/ : { *(.comment .note* .eh_frame*) } }\n')
         libgcc = next(compiler.parent.parent.glob('lib/gcc/bfin-elf/*/libgcc.a'))
@@ -166,7 +188,7 @@ def run_simulator(stock_os, out=None):
             raise AssertionError('No probe output:\n' + log.decode(errors='replace')[-2000:])
         words = [int(v, 16) for v in found[1].split()]
     i, k, t = words.index(0xaaaa0001), words.index(0xaaaa0002), words.index(0xaaaa0004)
-    return dict(tap_scenarios=words[t + 1], tap_mismatches=words[t + 2], tap_counted=words[t + 3],
+    return dict(kept_mismatches=words[words.index(0xaaaa0003) + 1], tap_scenarios=words[t + 1], tap_mismatches=words[t + 2], tap_counted=words[t + 3],
                 # Mean cycles: stock tap end + stock mixes, the 8d510f04 hook, stock mixes, the 8d511014 hook.
                 tap_mean=tuple(words[t + 4:t + 8]),mix_scenarios=words[i + 1], mix_mismatches=words[i + 2], mix_mean=(words[i + 3], words[i + 4]),
                 named=[(words[k + 1 + 3 * n], words[k + 2 + 3 * n]) for n in range(4)],

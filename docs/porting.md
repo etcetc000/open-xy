@@ -53,7 +53,8 @@ edits sit at the matching place with changed bytes: an address load whose
 target moved (the relocated-table edits) or reworked code. Read each located
 and review edit.
 
-The address scan finds addresses with or without `0x`, in code, comments and
+The address scan finds addresses with or without `0x` or as stock symbols
+(`stock_8d4d2910`), in code, comments and
 docs, and those assembly builds from half-words. An address in RAM outside the
 loaded image, and one inside a structure, is mapped through the code that loads
 it ("references"): confirm those against a load in the new release.

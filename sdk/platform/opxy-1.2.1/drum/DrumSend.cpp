@@ -18,6 +18,7 @@ void sdk_drum_send_begin() __asm__("sdk_drum_send_begin");
 void sdk_drum_send_voice(const unsigned char* voice, u32 track) __asm__("sdk_drum_send_voice");
 void sdk_drum_send_gain(u32 track, i32 gain, i32 step) __asm__("sdk_drum_send_gain");
 void sdk_drum_send_own_mix(u32 track, i32 level, const unsigned char* frame) __asm__("sdk_drum_send_own_mix");
+u32 sdk_drum_send_kept(u32 track) __asm__("sdk_drum_send_kept");
 // Read by sdk_drum_send_source_1 and _2: per send, the track plus one and its source.
 /// @return Linker-supplied address for per-pad routing to the effect sends.
 extern DrumSendState sdk_drum_send_state __asm__("sdk_drum_send_state");
@@ -63,7 +64,9 @@ const u32 kVoiceObject = 0x94;
 ///     track, 8d518d94).
 void* const* const kSendEffects = reinterpret_cast<void* const*>(0x11b01dc0);
 /// Profile constant for records in per-pad routing to the effect sends.
-const unsigned char* const kRecords = reinterpret_cast<const unsigned char*>(0x84eab39c);
+OPXY_STOCK_AT(kTrackRecords, 84eab39c);
+/// First track record used to look up per-pad sends.
+const unsigned char* const kRecords = kTrackRecords.pointer();
 /// Byte stride between effect records.
 const u32 kRecordBytes = 0xe8, kFx2Knob = 0x5c, kDryMethod = 7;
 
@@ -174,4 +177,20 @@ void sdk_drum_send_own_mix(u32 track, i32 level, const unsigned char* frame) {
     in.shift = frame_word<short>(smoother, 8);
     in.reset = smoother[0xa] != 0;
     drum_send_dry(dry[track], state, raw, own, frame_word<i32*>(frame, kFrameMainOut), track, in);
+}
+/// @brief The trimmed mixes (track_hooks.s, through sdk_mixer_kept) ask before they take the place of stock's loops for
+///     track, sdk_drum_send_own_mix's site among them.
+/// @param track Zero-based stock track index.
+/// @return Nonzero when a key of the track sends its own amount in this block. Otherwise its dry gains are idle, as
+///     sdk_drum_send_own_mix leaves them.
+u32 sdk_drum_send_kept(u32 track) {
+    if (track >= kDrumSendTracks) {
+        return 0;
+    }
+    const DrumSendState& state = sdk_drum_send_state;
+    if (state.own[0] == track + 1 || state.own[1] == track + 1) {
+        return 1;
+    }
+    drum_send_dry_idle(dry[track]);
+    return 0;
 }

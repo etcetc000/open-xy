@@ -29,7 +29,7 @@ opxy::u32 sdk_loop_step(opxy::u32 project, opxy::u32 track, opxy::u32 position) 
 namespace opxy { namespace platform { namespace player_loops {
 namespace {
 /// (project, track, position) -> its answer.
-const u32 kLockPass = 0x8d5936c0;
+OPXY_STOCK_AT(kLockPass, 8d5936c0);
 // Each instrument track's last sequenced note: its place in the pattern and the song
 // position, and whether there was one since boot.
 u32 last_position[kTracks], /**< Most recent position retained between calls. */

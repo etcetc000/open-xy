@@ -6,6 +6,7 @@
 #include <ExtensionStock.cpp>
 #include <InputMonitorStock.cpp>
 opxy::u32 sdk_live_input_option_bits() { return 0; }
+void sdk_live_input_publish() {}
 
 void (*sdk_control_activity)(opxy::u32, opxy::u32, opxy::u32, bool) = nullptr;
 

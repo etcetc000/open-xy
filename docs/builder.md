@@ -6,21 +6,123 @@ Review the [linkage rules](toolchain.md) before exporting a kit.
 The public [C++ reference](https://open-xy.com/docs/api/) ships with the site.
 
 Open-XY builds OP-XY firmware in the browser. It runs as a website or from a
-single `opxy-builder.html` file, including offline from `file://`. Firmware never
+single `opxy-builder.html` file, including offline from `file://`. A site with
+[loadable synths](#loadable-synths) needs HTTP: it downloads their packages. Firmware never
 leaves the browser.
 
 ## Just browsing
 
 To look through the machines without an OS file, choose **Just browsing**, either
-on the risk notice or next to **Expert mode**. It opens the machine collection
+on the risk notice or at the top of the builder (not while an OP-XY is connected). It opens the machine collection
 in audition preview at `#preview/machines`: you can search, filter and play the
 machines, but not build or install. **Go to OS setup** or the **OS** button
 returns to the normal builder. Until an OS is loaded, **Machines** and
 **Extensions** in the sidebar open this preview again.
 
+## With XY Forever
+
+On the site, **OS** first asks how to install: with [XY Forever](https://github.com/trappar/xy-forever), a firmware
+manager for the OP–XY (Chrome, Edge or Opera on a computer), or **Install without it**, the guide below. **Get XY
+Forever** opens its Install page, which leads back to `#connect`; **I already have XY Forever** goes there, and a browser
+that has connected before opens there directly. The single-file builder only has the guide.
+
+**Connect** (`builder/connect.mjs`) takes the place of step 1. It finds an OP–XY in XY Forever's menu over Web Serial,
+reads OS 1.2.1, the installed Open-XY, its machines and extensions with their settings, and the
+[machine numbers](#capacity-and-machine-numbers), then fills the builder with them and goes on to **Machines**. Reading
+writes nothing to the OP–XY, and the OS is never kept in the browser.
+
+- What the OP–XY has on replaces this browser's choice of loadable machines; compiled-in ones stay. With nothing there,
+  or damaged settings, this browser's choice stays.
+- Its machine numbers win over this browser's. One that no build here could keep is left out and
+  that machine is numbered anew; the machines with fixed numbers have those whatever the OP–XY says.
+- What a later Open-XY added to `state.json` stays as it is, and no machine is given a number in it.
+- After a pulled cable it connects again by itself and keeps what was changed on the page meanwhile.
+- While the page holds the OP–XY's serial port and writes nothing, **Disconnect** lets it go for other apps and tabs,
+  cancelling a read under way; it isn't offered during an install. The page keeps its choices and step, and connects
+  again only on **Connect**: not by itself when the OP–XY reappears, on another step or when coming back.
+- An OP–XY without its copy of OS 1.2.1 can be given one: drop the official `.tfw`. One waiting in XY Forever's inbox is
+  unpacked by starting it once, so the page asks first (**Unpack OS 1.2.1**); the OP–XY leaves the menu.
+
+On **Machines** and **Extensions**, those with a file on the OP–XY are tagged **Installed** or **Installed, off**, as they
+are after the next **Install**. Their details have **Remove**, which only marks them (**Will be removed**); **Don’t
+remove** or ticking them takes that back. The marks last until the page is reloaded. Mods this site doesn't have aren't
+listed; XY Forever's Mods page switches those.
+
+**Install** (`builder/xy-install.mjs`) takes the place of step 4: it reads the OP–XY again, builds, and sends what
+differs.
+
+- The first Open-XY is added to the library and becomes the firmware that starts. Any later one, newer or older (from
+  stable to beta and back), takes its place, and what starts stays as it was. XY Forever's client has the rules: which
+  entry it is, its name, the numbers in `state.json`, and what a crash or a cut install left.
+- Only an Open-XY that loads machines from files is written over. An older one, with its machines built in, stays until
+  the new one is on the OP–XY and set to start; then it is [removed](#an-older-open-xy). Until then it is
+  called "Old Open-XY", because XY Forever wants each name once. Beside one that is kept the new one is called
+  "Open-XY 2".
+- One that this site didn't install from this browser (the beta site counts as another), and that holds other files
+  than the build, may be someone's own: Install asks before writing over it (**Replace it**). The plan names each
+  machine whose file on the OP–XY is neither this site's nor one this browser sent, which Install writes over.
+- Before it installs, the page says which version replaces which, what is updated, added and turned off, and which mods
+  from elsewhere won't load on that version: those made for a newer [interface](loadable-standard.md#package-manifest-and-interface).
+  It also names what the update undoes: a delete mark on the Open-XY it updates, which may be XY Forever's previous OS
+  or another one without the loader that Open-XY has run from, and mods kept off after crashes, which load again.
+- Going back to an older version, settings that it can't read are kept in `settings.newer.json`. What is on stays on;
+  the options start over, and installing the newer version again doesn't bring them back.
+- Machines and extensions of this site that are no longer ticked are turned off; their files stay. One whose file is
+  there already is turned on without sending it again. Other mods, options and numbers aren't touched.
+- One that is on the OP–XY gets this site's file when that is another one, also while it is off, and stays off.
+- One marked with **Remove** is turned off and its file deleted. Its numbers stay in
+  `state.json`, so projects find it again when it comes back.
+- Only files that differ are sent. With the same OS file on the OP–XY already, that is machines alone, unless a crash or a
+  cut install left something to clear.
+- After a pulled cable it goes on by itself when the same OP–XY is back within two minutes; later, or with what looks
+  like another OP–XY, the page asks. After a reload it offers **Finish installing**. Until then this browser remembers
+  which firmware is to start and that **Replace it** was answered, for that OP–XY and Open-XY, for a day at most; another
+  OP–XY leaves it as it is. Web Serial shows no serial number, so the page tells OP–XYs apart only by the other firmwares
+  in their libraries.
+- While it writes, or sends a `.tfw`, the page stays at `#connect`: Back is undone, since leaving would close the port.
+- Nothing is written when there is no room, the library is full, or the build is one XY Forever would refuse. Nor when
+  XY Forever's own add would refuse it: a firmware switch it left unfinished (press m4 in its menu, then come back),
+  or an Open-XY to replace whose content is in place with no OP-XY 1.2.1 in the library to switch to meanwhile.
+- The end says what starts when the OP–XY is switched on and, unless that is OP-XY 1.2.1 already, how to go back to it:
+  switch on while holding ▶, turn knob 2 on the firmware row to OP-XY 1.2.1 and press m4 (XY Forever's menu).
+
+### An older Open-XY
+
+An Open-XY without the loader is replaced, unless **Keep the old one too** is ticked; this browser remembers that. The box
+is ticked to begin with when the older one may be someone's own build:
+
+- The site's builds leave `/yaffs2/build.json`, with the hash of their `os.ldr`, and `/yaffs2/layout.json`, with their
+  machines and numbers. They count only when that hash is the older one's and the two fit together. When this site has
+  every machine and extension named there, the build is replaced. A build with changed code under the same IDs can't be
+  told apart.
+- Without them, or with a machine this site doesn't have, it stays unless the box is unticked.
+- XY Forever's own entry of the OS from before it (`previous`) stays too while its library has no OP-XY 1.2.1: its
+  uninstall restores OS 1.2.1 from its own copy first, and from that entry only without one.
+- An Open-XY installed by its own guide before XY Forever is entry "Open-XY 0.0.8" in XY Forever's library, or
+  "Previous OS" when XY Forever couldn't read its version; that one counts too when `build.json` names its image. One
+  added through XY Forever's Firmware page has neither file: its numbers are only in the firmware, and the page says
+  so.
+
+Its numbers are used after those in `state.json` and before this browser's, machine by machine. Projects name a machine
+by its engine, effect or player number, so one whose page another machine has keeps that number and gets a free page.
+One whose number another machine has, or for which `state.json` holds another number, is named: projects made with the
+old one may open it as another machine. A `layout.json` that belongs to no firmware there is used last, after this
+browser's, and said. Install writes all these numbers to `state.json`, chosen or not, and then neither is said again.
+Its machines and extensions are chosen when the OP–XY has none on and nothing was chosen in this browser.
+
+Install marks it for deletion, as XY Forever's Firmware page does. The next start takes its files out of `content/`,
+then deletes it, and goes on after a power cut. With another firmware set to start, the page's **Start Open-XY** boots
+Open-XY once, which can leave the old one there (where that is what started last): the page then says it goes when the
+OP–XY is next switched on. Before that, Install saves the project open in it as "From Open-XY 0.0.8" (XY Forever would
+delete it too; the page says so before and after), and at the end deletes `layout.json`, once every number in it is
+held, and `build.json`. Whatever a pulled cable leaves undone, the next Install does. One whose open project can't be
+copied (too large for the room left, say) isn't marked: the page says why and keeps it from then on, until its box is
+unticked. Marking needs XY Forever's protocol 1.49 or later; an older one is told to update.
+
 ## Expert mode
 
-After acknowledging the notice, choose **Expert mode** for a compact build panel.
+**Expert mode** is a compact build panel for installing without XY Forever: choose it at the top once that guide is
+open. It isn't offered with XY Forever, nor on the page that asks how to install.
 The mode and your machine/extension choices are remembered in this browser.
 Load a `layout.json` config, or edit the selection, and choose a verified
 `os.ldr`. **Save config** exports your selection and machine numbers before a
@@ -105,7 +207,7 @@ directing you to format.
    is its 24 keys, each set up as the kit sets it up: pressing one selects it and
    plays its machine, and **Machine** and the sliders edit the selected key, as
    Shift and the encoders do on the device ([kit previews](preview.md#drum-kits)). Each row shows
-   its code, data and state size against the memory meter.
+   its code, data and state size.
    Machines from the [catalog](catalog.md) are marked
    **Community** and start unselected; their details name the maintainer and
    link to the machine's code at the commit the catalog pins. Open-XY's own
@@ -129,14 +231,17 @@ directing you to format.
    the selection: the count under the filters says how many selected machines
    it hides. **Presets**, beside the selection count, saves the selected
    machines under a name and chooses them again in one step, replacing the
-   selection. **Update** on a preset replaces its machines with the current
+   selected machines and leaving the extensions; one saved while an extension was a machine chooses that
+   extension's file too. **Update** on a preset replaces its machines with the current
    selection, as saving its name again does. Presets are kept in this browser
    only and name machines by ID: a machine the collection no longer offers is
    left out and named.
 4. Choose optional extensions using the same checkbox rows as machines. Select
-   a row to read what it does and how to use it in the details panel.
+   a row to read what it does and how to use it in the details panel, with its maintainer and source when it has one.
+   On a site with [loadable machines](#loadable-synths) the packaged extensions are here too, each with its file's
+   size; one can be built without any machine.
    Firmware extensions start off; continuing with none is valid. The summary lists your
-   machines, extensions and combined memory use. Conflicting Record-double-tap
+   machines, extensions and memory choice. Conflicting Record-double-tap
    claims cannot be selected together.
    **Grayscale machine graphics** is also available on this page, including in
    collections without firmware extensions. It starts off; enabling it changes custom
@@ -205,6 +310,7 @@ The ZIP contains:
 | `content/op1_factory.json` | Replaces the menu file |
 | `content/display/*.svg` | New screens for the selected machines; keep the stock files. Never replace a stock screen: stock halts at boot when one lacks an element it looks up, so the builder refuses a machine named after stock content ([Registration boundary](rules.md#registration-boundary)) |
 | `content/presets/<machine>/*.json` | Each selected instrument's init preset, `default.json`, and its own [presets](rules.md#presets), in the instrument's folder |
+| `open-xy/` | On a site with [loadable synths](#loadable-synths): their packages and which are on |
 | `layout.json`, hashes | Keep `layout.json`: it holds your machines' numbers, and loading it into the builder next time keeps them for your projects |
 
 The ZIP and direct transfer use the same prepared files. `build.json` records
@@ -214,7 +320,8 @@ screens, without modifying the machines' source or audio code.
 
 Every build shows its release at boot, `OPEN 0.0.3-1.2.1` for 0.0.3, the version in
 [`VERSION`](../VERSION) that the builder also shows under its name and records in
-`build.json`. Timestretch starts without a sample;
+`build.json`, with its `channel` (`beta` from beta.open-xy.com, else `stable`) and, where
+it loads machines from files, the `interface` it offers them. Timestretch starts without a sample;
 choose one on its sample page. Ring Mod is a send effect and has no preset.
 
 The builder accepts the stock OS 1.2.1 file or any Open-XY OS made from it,
@@ -226,6 +333,32 @@ choices are kept (the layout still keeps machine numbers). Saved selection files
 without that field select none.
 Encrypted `.tfw`, unknown patches and damaged files are rejected. Projects,
 presets and samples on the device are not touched.
+
+### Loadable synths
+
+`sdk.py kit --loader-base --packages <folder>` exports a kit whose OS loads synths from the drive
+([loadable synths](loadable.md)). The kit's `packages/` folder is served beside the page, over HTTP or
+HTTPS: a browser refuses to read it from `file://`. The builder downloads the selected synths' packages when it
+builds, checks each against the kit's index and puts it at `open-xy/modules/<id>.xymod`. The base doesn't
+change with the synths chosen.
+
+Sending over USB writes, in this order:
+
+- The content and packages, each skipped when the device already has the same file.
+- `os.ldr`, also skipped when the same. The file on the drive doesn't say which OS the device runs, so the guide
+  still shows the steps that write it, and you can skip them if you have written that file before.
+- `open-xy/state.json`, when your layout holds numbers for a selected synth that the device has none for. Numbers the
+  device holds are kept.
+- `open-xy/settings.json` last. The selected synths are turned on and this site's others off. Options and synths that
+  came from anywhere else keep their settings. A file a newer Open-XY wrote is left alone, and the guide says so.
+
+The device can't replace a file in one step, so `open-xy/settings.previous.json` and `open-xy/state.previous.json` keep
+what a file held until its replacement is verified, and are then deleted. After an interrupted send, the next send
+restores a missing or cut-off file from its copy. While `open-xy/state.damaged.json` waits for repair, the state's copy is
+not used.
+
+A ZIP can't read the device. Its `open-xy/settings.json` replaces the device's, which turns off synths from
+anywhere else, and it has no `state.json`: the device numbers a synth it holds no numbers for.
 
 ### Dev menu
 
@@ -243,16 +376,39 @@ needs a desktop browser and a secure context; otherwise the helper links to
 hosted Ferret. The separate WebUSB MTP client reads or sends files only after
 an explicit click and USB permission, and releases the connection afterwards.
 
+### XY Forever client
+
+`builder/xy-forever.mjs` (MIT, `builder/xy-forever.LICENSE`) is the client of
+[XY Forever](https://github.com/trappar/xy-forever), unchanged: `dist/xy-forever.mjs` of its npm package. For now it is
+built from commit `4d3ff9ab`, which is not on npm yet, and its first line says so. [Connect](#with-xy-forever)
+talks to an OP–XY in XY Forever's menu through it, over Web Serial, which `Permissions-Policy` allows for the site
+itself only. The single-file builder leaves it out.
+
+The client has its own version (npm `xy-forever` 0.4.0), apart from XY Forever's on the OP–XY (0.7.1 when this was
+written). It works with an OP–XY whose XY Forever speaks protocol 1.48 or later; an older one is told to update XY
+Forever. To update the client, take the file from an exact npm version, then put that version and the file's SHA-256 in
+`tests/test_xy_forever.mjs`:
+
+```sh
+npm pack xy-forever@X.Y.Z && tar xzf xy-forever-X.Y.Z.tgz
+cp package/dist/xy-forever.mjs builder/xy-forever.mjs
+```
+
+From a commit, `pnpm install && pnpm --filter xy-forever run build` in its repository writes the same file to
+`clients/ts/dist`; add a first line that names the commit.
+
 ## Capacity and machine numbers
 
-The firmware reserves **2 MiB** of the application heap: 2032 KiB that every
+In standard mode, the firmware reserves **2 MiB** of the application heap: 2032 KiB that every
 selected machine shares for code, data and state, and 16 KiB for relocated stock
-tables. The memory meter shows each machine's share; see
-[memory and limits](rules.md#memory-and-limits). CPU headroom is not measured.
+tables; see [memory and limits](rules.md#memory-and-limits). The builder shows no running total: it refuses a
+selection that does not fit and says why. CPU headroom is not measured.
 
-Below the meter, **Use 3.84 MiB for machines** is an experimental option, on by
-default in a browser with no saved selection; a saved selection keeps its own
-choice. It grows the reservation to 3936 KiB, about 3.84 MiB (3920 KiB for
+The builder selects **Use shared RAM (220 MiB)** by default for new selections on OS 1.2.1.
+Saved selections keep their memory setting. If a kit does not support shared RAM,
+the builder selects **Use 3.84 MiB for machines** when available. Otherwise it uses standard memory.
+
+The experimental 3.84 MiB option grows the reservation to 3936 KiB, about 3.84 MiB (3920 KiB for
 machines), by shortening the application heap from 18 MiB to 16544 KiB (about
 16.2 MiB), using the profile's reviewed `experimental_memory` layout: the module
 starts 1888 KiB lower and the two heap edits write the smaller size, while the
@@ -264,17 +420,20 @@ the stock heap ran out once at that size, as 3888 KiB (about 3.8 MiB), and then
 took 48 KiB of it again for a saved selection that had outgrown 3888 KiB. An OS
 or layout from an earlier size recovers or restores as one from another site
 (its machines are chosen again; a layout keeps its numbers). A selection that
-does not fit is drawn past the meter's limit, hatched, with one short line
+does not fit is refused with one short line
 ("Over the memory limit by 3.0 KiB.", and the larger memory's hint when it would make room)
-beside it on the machines page, at the top of the extensions page and in the
+beside **Choose extensions** on the machines page, at the top of the extensions page and in the
 build's reason, not as the site opens with a saved selection. The stock OS needs that heap for its interface, projects,
 presets, file browsing and MTP, and running out of it is fatal, so this build
 may be unstable under heavy use. A synth that keeps a large voice pool in
 the stock heap with standard memory keeps it in module memory with this
-option, where the meter counts it ([memory and limits](rules.md#memory-and-limits)).
+option, where it counts like any other state ([memory and limits](rules.md#memory-and-limits)).
 The selection summary shows the choice,
 `build.json` and `layout.json` record it (`reserved_bytes`, and
-`"memory": "expanded"` in the layout). Loading an open-xy OS sets the option to what that OS
+`"memory": "expanded"` in the layout). Loader-base sites do not offer this
+option because expanding module memory shrinks the working heap that loaded
+synths share with stock; loading an expanded-memory OS there keeps the current
+choice. Loading an open-xy OS sets the option to what that OS
 used (a stock OS keeps the current choice), and so does restoring a `layout.json`
 that lists machines. An OS built at the earlier 4 MiB is recovered as stock OS
 1.2.1 with its machines to choose again, keeping the current choice. A layout
@@ -286,6 +445,24 @@ this site's option when it is on, and otherwise the builder says to turn it on.
 selection, with profiling on or off, a large voice pool kept in module memory as here. A 3.84 MiB
 `layout.json` turns it on there too (one from 4 MiB is refused there: pass `--memory`);
 `sdk.py project write` accepts it.
+
+**Use shared RAM (220 MiB)** is experimental. Selecting either memory option clears the other. The
+stock OS moves to low memory, and the module and one heap for samples, the OS and the C library
+share the rest. The heap gets what the selection leaves.
+The bootloader reads up to 8 MiB from `os.ldr`. Stock OS 1.2.1 uses about 2.26 MiB.
+That leaves about 5.74 MiB for machine code, graphics, extensions and loader records. Zero-initialized
+buffers use RAM without adding their full size to the file. The builder checks
+the final file size after any CPU extension changes. In
+[shared RAM](abi-1.2.1.md#full-memory), Sampler and
+Multisampler share the remaining pool after a 21 MiB OS reserve. If the OS needs more RAM, less is available for samples. For example, a 213 MiB pool
+allows up to 192 MiB for samples. The boot partition and transfer tool can have
+lower file size limits. The choice is saved with the selection, `layout.json` records it as
+`"memory": "full"`, and `build.json` adds the heap's address and size (`pool_base`,
+`pool_bytes`). Loading an open-xy OS or a `layout.json` that used it turns it on, and recovering
+such an OS gives back stock OS 1.2.1. A loader-base site starts with this option on, and with it off
+uses standard memory. Machines from files take memory only when a project names them, within the
+loader's [budgets](loadable.md#heap-budgets), so the builder does not add them up.
+`sdk.py build --memory full` builds the same module and OS.
 
 Projects save each track's machine by number, so a machine keeps its numbers
 in your firmware for good ([layouts](rules.md#identity)). The builder remembers
@@ -322,7 +499,75 @@ npm run dev        # http://127.0.0.1:8918/
 npm run test:web
 ```
 
-Open `http://127.0.0.1:8918/#preview/machines` to browse and audition the machine
+The website root is the landing page. Its header is the OP–XY screen's header
+bar: eight blocks stepping through the screen's greys, with **source** and
+**os builder** on the lightest two. The hero's **go to os builder** opens `install.html`,
+which retains the browser check and risk acknowledgement. Before its last
+**go to os builder**, the landing page lists the install steps, the browsers it
+needs and the risk. On a phone or tablet, which can't run the installer, the
+hero's button is **explore machines** instead, with a note that installing needs
+a desktop browser. The landing page
+randomly features up to four machines with custom artwork from the configured
+collection: one in the spotlight and three as cards. The spotlight picks one of
+the featured machines listed in `FEATURED` in `builder/showcase.mjs` that the collection has
+with a synth or drum browser preview; without one, it picks any such machine.
+The cards can also show static artwork. The shuffle button picks three other
+cards; the spotlight stays as it is.
+
+**see all machines** opens `machines.html`, which lists every machine with the
+same card, sorted by name, six to a page in three columns
+(`machines.html?page=2`), sized so a page fits one laptop screen. On both
+pages, clicking a machine's screen, the spotlight's or a card's, opens that
+machine's player in a dialog. A
+machine without artwork has a text card. An Aux controller, effect, sample engine
+or note player with artwork is
+marked **Screen preview** on its card; its dialog shows the screen alone, with
+the machine's description and **Go to OS builder**, where it can be chosen to
+hear it on the OP–XY.
+
+Drum previews use the 24 kit keys and each key's model and control values.
+A hit continues after key release. Octave and polyphony controls apply to synths.
+
+The landing page's spotlight is the machine's screen, larger than a card's,
+beside the introduction, with its name and author below it. It plays a silent,
+looping demo of the machine's animations that the visitor only watches: a
+melody, chords, then an arpeggio while each of its first four controls sweeps up
+and down in turn, then a rest. The demo pauses while the screen is out of view,
+the page is hidden or a preview is open, and a visitor who asks for reduced
+motion sees the still screen instead. Clicking it opens the machine's preview.
+
+In the preview dialog the player is the machine's screen with the OP–XY's
+encoders and keyboard drawn below it, and a line below them says how to play
+once the machine can be played. The encoder last pointed at, focused or turned
+has its control's name and value repeated at the end of the caption row, larger
+than the screen's own header shows them.
+To try a machine, drag its four encoders up or down (Shift for fine control);
+clicking an encoder, as pressing it on the device, moves it to its other
+control or page. Press the drawn keys, F3–E5, or use the computer-keyboard keys
+A W S E D F T G Y H U J K for C4–C5. **Oct −**
+and **Oct +** (or Z and X) move every key an octave, up to three either way.
+Arrow keys adjust a focused encoder and Enter presses it; Space or Enter plays a
+focused key. A narrow player, on a phone, shows the screen at full width, then
+the encoders and one octave of the keyboard, F to E, drawn larger to tap; the
+octave buttons move it. Audio starts on a key press, with volume and **Stop
+sound** controls. **Polyphony**, on by default, lets held keys sound together, up to
+the machine's voices; turned off, the newest key plays alone. Escape, leaving
+the page or losing focus stops playback. The player's screen updates with the
+controls and notes; the cards' screens remain frozen snapshots. Auditions use
+the SDK preview gate, without device envelopes or effects, and require no
+device access.
+
+Both pages read the public `showcase.json`, which lists every machine's name,
+kind, author and description, the loadable machines of a loader-base kit included; extensions aren't listed. Those show the screen
+from their package and can't be played in the browser. Artwork and browser modules load from
+`showcase/<id>.json`, only for the machines a page shows. These files exclude
+firmware objects and stock content. Release builds derive them from the
+installer's verified kit.
+For landing-page styling without a kit, set `OPEN_XY_SHOWCASE` in `.env.local`
+to a JSON file containing a `machines` array of these public preview fields;
+this development-only override is ignored by builds.
+
+Open `http://127.0.0.1:8918/install.html#preview/machines` to browse and audition the machine
 collection without uploading an OS file. Append a machine ID, for example
 `#preview/machines/fm2op`, to open its details directly. Installation stays disabled;
 the **OS** button returns to the normal builder entry. A configured collection is
@@ -332,10 +577,11 @@ required for machine previews.
 installation disabled; returning to Machines auditions the chosen graphics mode.
 
 The extension picker has a direct preview at `#preview/extensions`, with no OS
-file required. Building remains disabled in preview mode.
+file required. Append an extension ID, for example `#preview/extensions/capture`,
+to open its details. Building remains disabled in preview mode.
 
 Installation screens have direct preview links, such as
-`http://127.0.0.1:8918/#preview/mac/transfer`, `#preview/mac/restart-com`
+`http://127.0.0.1:8918/install.html#preview/mac/transfer`, `#preview/mac/restart-com`
 and `#preview/mac/write-os`. The original-OS flow uses
 `#preview/source/mac/close-field-kit` and `#preview/source/mac/transfer`.
 Use `#preview/source/mac/missing-os` to preview the recovery side path.
@@ -394,8 +640,10 @@ python sdk.py release --stock-os <stock-1.2.1>/os.ldr --out <builds>/release-001
 ```
 
 It fetches every published [catalog](catalog.md) machine at its pinned commit
-(confirming its tag), exports the release kit from them
-([Export a kit](#export-a-kit), with release verification), runs the
+(confirming its tag), packs every one the loader loads as a `.xymod` file
+([`sdk.py catalog package`](catalog.md)), exports the release kit with the startup loader
+and those files ([Loadable synths](#loadable-synths), [Export a kit](#export-a-kit), with release
+verification), runs the
 builder's web tests, builds the site around the kit and deploys it. It deploys
 beta only from `staging` and production only from `main`, and only when the
 checkout is exactly that branch on `origin`: no local edits, nothing unpushed or
@@ -507,7 +755,8 @@ by what each needs. The builder shows no setting for any of them: a selected
 extension turns on every build capability it declares, and a capability with a
 setting (`release_floor`) takes the extension's own value. An OS file it loads
 restores its selection only; values an earlier builder wrote (such as `cpu`'s
-fast helpers at 0) are not carried, so the next build has everything on.
+fast helpers at 0) are not carried, so the next build has everything on. A published kit
+holds no extension for developers alone ([`dev_tools`](dev-tools.md)).
 
 - **image edits**: fixed bytes at stock sites (`long_samples`, `release_floor`,
   and the build capabilities `load_governor` and
@@ -606,11 +855,14 @@ The export checks that:
   official machine). The check compares links
   against GNU ld, including symbols and BSS for choices that fit, and capacity
   rejection for choices that exceed the selected memory layout, in both memory
-  layouts. The linked machines are linked with every extension choice. Every
-  other selection is linked with no extension, each extension alone and each
-  largest choice.
-  A unit capability's other value is checked with its extension alone and with
-  the largest extension choice that holds it. Links run one per CPU at once (by
+  layouts. Each machine runs alone and with each set of extensions that cannot
+  accept another extension without a conflict. Sample engines also run with
+  Sample Studio alone. The native machine set tests each extension alone, no
+  extensions and each maximal set, with fresh numbering and the saved layout.
+  It also tests older capability settings for recovery.
+  Set `OPXY_ALL_EXTENSIONS=1` to test every compatible extension combination
+  on the native set and each extension and recovery setting on each machine.
+  `OPXY_ALL_SELECTIONS=1` includes these extra checks. Links run one per CPU at once (by
   default at most 16) and firmware checks in at most 8 workers, since each holds
   the whole kit. `OPXY_RELEASE_JOBS` sets the link count as given and the
   firmware workers up to 8. With `OPXY_LINK_CHECK_CACHE` naming a folder, a
