@@ -311,7 +311,7 @@ const ControlMachine* pending_note_owner;
 // kTurnTicks after it the edited parameter shows its base value.
 /// GUI ticks so far, and the last encoder edit's parameter and tick.
 const u32 kTurnTicks = 40;
-u32 gui_ticks;
+u32 gui_ticks; ///< GUI ticks so far.
 #ifdef OPXY_TAPE_HOST
 // The audio-side voice table can still name the previous synth until the
 // first note. Tape routes keys elsewhere, so that note may never arrive.
@@ -390,113 +390,147 @@ control::Turn turns[control::turn_capacity];
 /// Valid encoder events in the active prefix.
 u32 turn_count;
 
-// The tracks whose machine takes the keyboard on its page, the keys taken since it last ran, and the pitches
-// whose press it took (their releases follow).
+/// The tracks whose machine takes the keyboard on its page, the keys taken since it last ran, and the pitches
+/// whose press it took (their releases follow).
 bool owning_keys[control::all_tracks];
-bool owning_track_keys[control::all_tracks];
-u8 keep_double[control::all_tracks];
-u32 double_ms[control::all_tracks];   // Overlay::double_press_ms (0: 330)
-// 1/2 press and release the track key. 3/4 first switch to the instrument bank.
-u8 leave_due, leave_key;
-u8 play_on[control::all_tracks];   // 1 + the instrument track the page's keyboard plays, 0: its own
-control::Key keys[control::all_tracks][control::key_capacity];
-u32 key_count[control::all_tracks];
-u8 taken[128];    // track + 1 that took a pitch's press, 0: none
-signed char play_octaves[control::all_tracks];
-u8 played_pitch[128];  // Note-offs follow the press through page and octave changes.
-u8 played[128];   // 1 + the track a pitch's press was moved to, 0: none
-u8 played_by[128];   // 1 + the page's track that moved it (its input gets the press and release too)
-// kNoTrack until a track no control machine runs on is selected (Input::last_instrument).
+bool owning_track_keys[control::all_tracks]; ///< Overlay::own_track_keys, by track.
+u8 keep_double[control::all_tracks]; ///< Overlay::keep_double_press, by track.
+u32 double_ms[control::all_tracks]; ///< Overlay::double_press_ms (0: 330)
+/// 1/2 press and release the track key. 3/4 first switch to the instrument bank.
+u8 leave_due, leave_key; ///< leave_key: the queued key number of the track key to leave by.
+u8 play_on[control::all_tracks]; ///< 1 + the instrument track the page's keyboard plays, 0: its own
+control::Key keys[control::all_tracks][control::key_capacity]; ///< What Input::keys gets next tick, by track.
+u32 key_count[control::all_tracks]; ///< How many of them.
+u8 taken[128]; ///< track + 1 that took a pitch's press, 0: none
+signed char play_octaves[control::all_tracks]; ///< Overlay::play_octaves, by track.
+u8 played_pitch[128]; ///< Note-offs follow the press through page and octave changes.
+u8 played[128]; ///< 1 + the track a pitch's press was moved to, 0: none
+u8 played_by[128]; ///< 1 + the page's track that moved it (its input gets the press and release too)
+/// kNoTrack until a track no control machine runs on is selected (Input::last_instrument).
 u32 last_instrument = control::all_tracks;
-// Keyboard routing excludes control machines. Navigation remembers those tracks too.
-u32 current_instrument = kNoTrack, previous_instrument = kNoTrack;
-bool return_on_instrument[control::tracks], instrument_taken;
-u32 return_from = kNoTrack;
-const u32 kInstrumentKey = 2;   // KSynth, the top-left 1-8 key
+/// Keyboard routing excludes control machines. Navigation remembers those tracks too.
+u32 current_instrument = kNoTrack;
+u32 previous_instrument = kNoTrack; ///< The instrument track selected before it.
+bool return_on_instrument[control::tracks]; ///< Overlay::return_on_instrument, by track.
+bool instrument_taken; ///< The page took the instrument key's press, so its release too.
+u32 return_from = kNoTrack; ///< The track whose page the user is leaving for the instrument before.
+const u32 kInstrumentKey = 2; ///< KSynth, the top-left 1-8 key
+/// @brief Follow the instrument track selected.
+/// @param track The track selected now.
 void remember_instrument(u32 track) {
     if (track >= control::tracks || track == current_instrument || word(kScreen) != 0 || word(kProjectLoading)) return;
     previous_instrument = current_instrument;
     current_instrument = track;
 }
-// Whether `track` counts as the keyboard's previous instrument: an instrument track no control machine runs on.
+/// @brief Whether `track` counts as the keyboard's previous instrument.
+/// @param track The track.
+/// @return True for an instrument track no control machine runs on.
 bool plain_instrument(u32 track);
-// The page keys M1..M4 (stock's queued keys 6..9, the codes the instrument and aux controllers' key handlers get:
-// aux_tracks.cpp sdk_aux_key) on a page that takes them (Overlay::own_page_keys): 1 + the track
-// whose page took each one's press, 0: stock's.
-const u32 kPageKeyFirst = 6, kPageKeys = 4;
-// E1..E4's presses, queued keys 10..13 (the key table's entries 4..7, as the click and Shift-press
-// paths read them: docs/abi-1.2.1.md), on a page that takes them (Overlay::own_encoder_keys).
-const u32 kEncoderKeyFirst = 10, kEncoderKeys = 4;
-bool owning_encoder_keys[control::all_tracks];
-u8 encoder_key_taken[kEncoderKeys];
-u8 owning_page_keys[control::all_tracks];
-u32 native_filter_track = kNoTrack, shifted_page_track = kNoTrack;
-u8 page_key_taken[kPageKeys];
-// The instrument controller's page word (synth_pages.cpp): 0 on the engine page.
+/// The page keys M1..M4 (stock's queued keys 6..9, the codes the instrument and aux controllers' key handlers get:
+/// aux_tracks.cpp sdk_aux_key) on a page that takes them (Overlay::own_page_keys): 1 + the track
+/// whose page took each one's press, 0: stock's.
+const u32 kPageKeyFirst = 6;
+const u32 kPageKeys = 4; ///< How many page keys.
+/// E1..E4's presses, queued keys 10..13 (the key table's entries 4..7, as the click and Shift-press
+/// paths read them: docs/abi-1.2.1.md), on a page that takes them (Overlay::own_encoder_keys).
+const u32 kEncoderKeyFirst = 10;
+const u32 kEncoderKeys = 4; ///< How many encoder keys.
+bool owning_encoder_keys[control::all_tracks]; ///< Overlay::own_encoder_keys, by track.
+u8 encoder_key_taken[kEncoderKeys]; ///< 1 + the track whose page took each one's press, 0: stock's.
+u8 owning_page_keys[control::all_tracks]; ///< Overlay::own_page_keys, by track.
+u32 native_filter_track = kNoTrack; ///< The track showing stock's filter page at its page's request.
+u32 shifted_page_track = kNoTrack; ///< The track whose page took Shift + M1.
+u8 page_key_taken[kPageKeys]; ///< 1 + the track whose page took each one's press, 0: stock's.
+/// The instrument controller's page word (synth_pages.cpp): 0 on the engine page.
 const u32 kInstrumentPageWord = 0x080238bc;
-// The track keys (stock's queued key numbers, track 1..8) and what became of each press: 1 + the track whose page
-// took it, 0: stock's. The time of each one's last press taken, for the double press.
+/// The track keys (stock's queued key numbers, track 1..8) and what became of each press: 1 + the track whose page
+/// took it, 0: stock's. The time of each one's last press taken, for the double press.
 const u32 kTrackKeys[8] = {14, 15, 16, 17, 18, 19, 20, 21};   // 1.2.1: 8c092628 / 8c092304 cases 0xe..0x15, table 8400b6d8
-u8 track_key_taken[8];
-// Record (stock's queued key 50) on a page that takes it: 1 + the track whose page took its press, 0: stock's.
-// keys_hooked: a queued key reached the hook this boot (Input::record_key_owned).
+u8 track_key_taken[8]; ///< 1 + the track whose page took each one's press, 0: stock's.
+/// Record (stock's queued key 50) on a page that takes it: 1 + the track whose page took its press, 0: stock's.
+/// keys_hooked: a queued key reached the hook this boot (Input::record_key_owned).
 const u32 kRecordKey = 50;
-bool owning_record_key[control::all_tracks];
-u8 record_key_taken;
-bool take_record_play[control::all_tracks];
-const u32 kFirstStep = 56, kStepCount = 16;
-bool own_steps[control::all_tracks], step_cancel[control::all_tracks];
-opxy::u16 step_lights[control::all_tracks], step_focus[control::all_tracks], step_red[control::all_tracks];
-// Preserve the original press owner for repeats and releases in either direction.
-enum : u8 { step_up, step_stock, step_page };
-u8 step_owner[kStepCount];
-// Play (stock's queued key 51: the shifted handler 8c092304 passes it to its default, which does nothing; the
-// unshifted 8c092628 starts the sequencer, table 8400b824 case 0x33 at 8c0929b8) on a page that takes it, as
-// Record; and a Play the SDK hands stock for a page (Overlay::play): 1 its press is due (this tick), 2 its release
-// (the next tick); then play_waiting while the SDK waits to see the sequencer play (play_since, stock's
-// milliseconds), pressing again after play_retry_ms up to play_tries presses (play_presses), then telling the page
-// (play_refused: 1 + its track, for its next tick). play_for: 1 + the track that asked.
+bool owning_record_key[control::all_tracks]; ///< Overlay::own_record_key, by track.
+u8 record_key_taken; ///< 1 + the track whose page took its press, 0: stock's.
+bool take_record_play[control::all_tracks]; ///< Overlay::take_record_play, by track.
+const u32 kFirstStep = 56; ///< Stock's queued key number of step 1.
+const u32 kStepCount = 16; ///< How many step keys.
+bool own_steps[control::all_tracks]; ///< Overlay::own_steps, by track.
+bool step_cancel[control::all_tracks]; ///< A step's release was lost: the page is told next tick.
+opxy::u16 step_lights[control::all_tracks]; ///< Overlay::step_lights, by track.
+opxy::u16 step_focus[control::all_tracks]; ///< Overlay::step_focus, by track.
+opxy::u16 step_red[control::all_tracks]; ///< Overlay::step_red, by track.
+/// Who has a step key's press, which keeps its repeats and release: nobody, stock or the page.
+const u8 step_up = 0;
+const u8 step_stock = 1; ///< Stock has it.
+const u8 step_page = 2; ///< The page has it.
+u8 step_owner[kStepCount]; ///< Whose each step key's press is.
+/// Play (stock's queued key 51: the shifted handler 8c092304 passes it to its default, which does nothing; the
+/// unshifted 8c092628 starts the sequencer, table 8400b824 case 0x33 at 8c0929b8) on a page that takes it, as
+/// Record; and a Play the SDK hands stock for a page (Overlay::play): 1 its press is due (this tick), 2 its release
+/// (the next tick); then play_waiting while the SDK waits to see the sequencer play (play_since, stock's
+/// milliseconds), pressing again after play_retry_ms up to play_tries presses (play_presses), then telling the page
+/// (play_refused: 1 + its track, for its next tick). play_for: 1 + the track that asked.
 const u32 kPlayKey = 51;
-u8 owning_play_key[control::all_tracks];   // what the page asked (Overlay::own_play_key): 0, 1 take, 2 watch
-u8 play_key_taken, play_key_watched;   // play_key_watched: the press taken was only watched (stock has it too)
-u8 play_due, play_waiting, play_presses, play_for, play_refused;
-u32 play_since;
-// Stop (stock's queued key 52: 8c092628's case 0x34, 8c092a50, stops the sequencer through 8d597d00 unless Record
-// is held) on a page that takes it while the sequencer is stopped.
+u8 owning_play_key[control::all_tracks]; ///< what the page asked (Overlay::own_play_key): 0, 1 take, 2 watch
+u8 play_key_taken; ///< 1 + the track whose page got its press, 0: stock's alone.
+u8 play_key_watched; ///< play_key_watched: the press taken was only watched (stock has it too)
+u8 play_due; ///< What is due of a Play handed to stock: 1 its press, 2 its release.
+u8 play_waiting; ///< Waiting to see the sequencer play.
+u8 play_presses; ///< Presses handed to stock so far.
+u8 play_for; ///< 1 + the track that asked.
+u8 play_refused; ///< 1 + the track to tell that it was given up.
+u32 play_since; ///< Stock's milliseconds at the last press.
+/// Stop (stock's queued key 52: 8c092628's case 0x34, 8c092a50, stops the sequencer through 8d597d00 unless Record
+/// is held) on a page that takes it while the sequencer is stopped.
 const u32 kStopKey = 52;
-bool owning_stop_key[control::all_tracks];
-u8 stop_key_taken;
-// Minus and plus (stock's queued keys 53 and 54: 8c092628's cases 0x35 and 0x36, the keyboard's octave; shifted,
-// 8c092304's) on a page that takes them (Overlay::own_octave_keys), as Stop without the
-// sequencer's condition: 1 + the track whose page took each one's press, 0: stock's.
-const u32 kMinusKey = 53, kPlusKey = 54;
-bool owning_octave_keys[control::all_tracks];
-u8 octave_key_taken[2];
-// Stock's Shift state (the byte 8d51f184 reads), which only Shift's own press and release set, through 8d51f198.
+bool owning_stop_key[control::all_tracks]; ///< Overlay::own_stop_key, by track.
+u8 stop_key_taken; ///< 1 + the track whose page took its press, 0: stock's.
+/// Minus and plus (stock's queued keys 53 and 54: 8c092628's cases 0x35 and 0x36, the keyboard's octave; shifted,
+/// 8c092304's) on a page that takes them (Overlay::own_octave_keys), as Stop without the
+/// sequencer's condition: 1 + the track whose page took each one's press, 0: stock's.
+const u32 kMinusKey = 53;
+const u32 kPlusKey = 54; ///< Plus, likewise.
+bool owning_octave_keys[control::all_tracks]; ///< Overlay::own_octave_keys, by track.
+u8 octave_key_taken[2]; ///< 1 + the track whose page took each one's press, 0: stock's.
+/// Stock's Shift state (the byte 8d51f184 reads), which only Shift's own press and release set, through 8d51f198.
 OPXY_STOCK_AT(kShiftSet, 8d51f198);
-// Stock's queued-key handler (key, value 0x7f or 0, time: the high word, then the low, as the key scanner
-// 8d5b2d90 queues it) and its clock (64-bit microseconds through a pointer, as the extensions' router reads it).
+/// Stock's queued-key handler (key, value 0x7f or 0, time: the high word, then the low, as the key scanner
+/// 8d5b2d90 queues it) and its clock (64-bit microseconds through a pointer, as the extensions' router reads it).
 OPXY_STOCK_AT(kKeyHandler, 8c0b5d58);
-OPXY_STOCK_AT(kClock, 8d5be3a0);
+OPXY_STOCK_AT(kClock, 8d5be3a0); ///< Stock's clock.
+/// @brief Hand stock a queued key.
+/// @param key Its number.
+/// @param pressed Its press, or its release.
 void stock_key(u32 key, bool pressed) {
     __UINT64_TYPE__ now = 0;
     stock<void(__UINT64_TYPE__*)>(kClock)(&now);
     const u32 event[4] = {key, pressed ? 0x7fu : 0u, static_cast<u32>(now >> 32), static_cast<u32>(now)};
     stock<void(const u32*)>(kKeyHandler)(event);
 }
-// A key handed to stock as if Shift were up: stock sends a shifted Play to a handler that ignores it.
+/// A key handed to stock as if Shift were up: stock sends a shifted Play to a handler that ignores it.
+/// @param key Its number.
+/// @param pressed Its press, or its release.
 void stock_key_unshifted(u32 key, bool pressed) {
     const bool shifted = shift_held();
     if (shifted) stock<void(u32)>(kShiftSet)(0);
     stock_key(key, pressed);
     if (shifted) stock<void(u32)>(kShiftSet)(1);
 }
+/// @brief Whether the sequencer plays or is about to.
+/// @return True while it does.
 bool sequencer_playing() { return byte(kPlaying) || byte(kPlaying + 1); }
-bool keys_hooked;
-OPXY_STOCK_AT(kMilliseconds, 8d5be290);   // stock: milliseconds since boot (u64), as the telemetry wire reads it
-u32 track_key_time[8];
+bool keys_hooked; ///< A queued key reached the hook this boot (Input::record_key_owned).
+OPXY_STOCK_AT(kMilliseconds, 8d5be290); ///< stock: milliseconds since boot (u64), as the telemetry wire reads it
+u32 track_key_time[8]; ///< The time of each one's last press taken, for the double press.
+/// @brief Keep a key for a page's next tick; one past the capacity is dropped.
+/// @param t The page's track.
+/// @param k The key.
 void queue_key(u32 t, const control::Key& k) { if (key_count[t] < control::key_capacity) keys[t][key_count[t]++] = k; }
 const ControlMachine* owner(u32 track);
+/// @brief Whether a track's machine shows its page.
+/// @param t The track.
+/// @return True while the page is on the screen and its machine runs there.
 bool page_shown(u32 t) {
     // The auxiliary screen can still report the previous instrument selection during a transition.
     if (t >= control::all_tracks || word(kScreen) > (t < control::tracks ? 0u : 1u) || word(kProjectLoading)) return false;
@@ -704,13 +738,21 @@ void route_input(u32 host, u32 route) {
 }
 
 }
-// The extensions' live-note hooks (extension_stock.cpp), before stock plays a keyboard key: 1 when the selected
-// track's machine takes the keyboard on its page (aux_tracks.cpp sdk_aux_page: its page; screen 0/1: the
-// instrument/aux screen, nothing over it), so the key plays nothing. A release follows its press.
+/// The extensions' live-note hooks (extension_stock.cpp), before stock plays a keyboard key: 1 when the selected
+/// track's machine takes the keyboard on its page (aux_tracks.cpp sdk_aux_page: its page; screen 0/1: the
+/// instrument/aux screen, nothing over it), so the key plays nothing. A release follows its press.
+/// @param to The instrument track.
+/// @param note The key.
+/// @return sdk_control_key_offer's answer for a key that plays on that track.
 static u32 preview_route(u32 to, u32 note) {
     const u32 pitch = played_pitch[note];
     return 0x100u | to | (pitch == note ? 0u : (pitch + 1u) << 16);
 }
+/// @brief A keyboard key, before stock plays it (TrackControl.hpp).
+/// @param track The track selected.
+/// @param note The key.
+/// @param pressed Its press, or 0 for its release.
+/// @return 0 for stock, 1 when the page took it, or where it plays.
 extern "C" u32 sdk_control_key_offer(u32 track, u32 note, u32 pressed) {
     if (note >= 128) return 0;
     if (!pressed && played[note]) {
@@ -760,10 +802,12 @@ extern "C" u32 sdk_control_key_offer(u32 track, u32 note, u32 pressed) {
     return 1;
 }
 
-// A queued key: a track key on a page that takes them arrives in its input instead of selecting a track; a second
-// plain press within a third of a second (and its release) goes to stock, unless the page keeps that key's double
-// press (Overlay::keep_double_press). A press with Shift held always stays with the page and starts no double press:
-// stock's Shift + track key does something else than leaving the page (on an aux page, its presets).
+/// A queued key: a track key on a page that takes them arrives in its input instead of selecting a track; a second
+/// plain press within a third of a second (and its release) goes to stock, unless the page keeps that key's double
+/// press (Overlay::keep_double_press). A press with Shift held always stays with the page and starts no double press:
+/// stock's Shift + track key does something else than leaving the page (on an aux page, its presets).
+/// @param event The queued key: its number, its value (0 on release) and its time.
+/// @return 1 when the page took it, 0 for stock.
 extern "C" u32 sdk_control_track_key(const u32* event) {
     if (!event) return 0;
     u32 index = 8;
@@ -797,14 +841,16 @@ extern "C" u32 sdk_control_track_key(const u32* event) {
     return 1;
 }
 
-// A queued key, before the track keys: Record on a page that takes it arrives in its input, and stock never sees
-// it (1.2.1: Record is queued, not dispatched at once (8c0b6334 dispatches only keyboard keys 26..49 at once,
-// 8d5b8814), and stock handles a queued key only in 8c0b5d58, whose queue drain at 8c0b6184 is this hook's site:
-// its held-key list (8d5b8100) and controllers never get it, so its Record-held and recording state (the bytes
-// at 860c9b3b/860c9b3c that the step LEDs and Record + Play read) stay off).
-// Play on a page that takes it (Overlay::own_play_key), the same way: its press and release reach the page only.
-// A page that only watches Play (own_play_key 2) gets the same press and release while stock still gets both: the
-// sequencer starts as ever, and the page sees how long Play is held (and a Play with Shift held, which stock ignores).
+/// A queued key, before the track keys: Record on a page that takes it arrives in its input, and stock never sees
+/// it (1.2.1: Record is queued, not dispatched at once (8c0b6334 dispatches only keyboard keys 26..49 at once,
+/// 8d5b8814), and stock handles a queued key only in 8c0b5d58, whose queue drain at 8c0b6184 is this hook's site:
+/// its held-key list (8d5b8100) and controllers never get it, so its Record-held and recording state (the bytes
+/// at 860c9b3b/860c9b3c that the step LEDs and Record + Play read) stay off).
+/// Play on a page that takes it (Overlay::own_play_key), the same way: its press and release reach the page only.
+/// A page that only watches Play (own_play_key 2) gets the same press and release while stock still gets both: the
+/// sequencer starts as ever, and the page sees how long Play is held (and a Play with Shift held, which stock ignores).
+/// @param event The queued key: its number, its value (0 on release) and its time.
+/// @return 1 when the page took it, 0 for stock.
 u32 play_key(const u32* event) {
     const bool pressed = event[1] != 0;
     if (pressed) play_waiting = 0;   // the user's own Play: no more of the SDK's
@@ -831,8 +877,10 @@ u32 play_key(const u32* event) {
                                      static_cast<u8>(shift_held() ? 1 : 0)});
     return play_key_watched ? 0 : 1;
 }
-// Stop on a page that takes it (Overlay::own_stop_key), the same way, only while the sequencer is stopped at the
-// press: while it plays, stock stops it.
+/// Stop on a page that takes it (Overlay::own_stop_key), the same way, only while the sequencer is stopped at the
+/// press: while it plays, stock stops it.
+/// @param event The queued key: its number, its value (0 on release) and its time.
+/// @return 1 when the page took it, 0 for stock.
 u32 stop_key(const u32* event) {
     play_waiting = 0;   // the user's Stop: the SDK presses Play no more
     const bool pressed = event[1] != 0;
@@ -852,8 +900,10 @@ u32 stop_key(const u32* event) {
                                      static_cast<u8>(shift_held() ? 1 : 0)});
     return 1;
 }
-// Minus or plus on a page that takes them (Overlay::own_octave_keys), the same way: the page's only, press and
-// release, Shift held or not; stock's octave doesn't move.
+/// Minus or plus on a page that takes them (Overlay::own_octave_keys), the same way: the page's only, press and
+/// release, Shift held or not; stock's octave doesn't move.
+/// @param event The queued key: its number, its value (0 on release) and its time.
+/// @return 1 when the page took it, 0 for stock.
 u32 octave_key(const u32* event) {
     const u32 k = event[0] == kPlusKey ? 1 : 0;
     const u8 position = static_cast<u8>(k ? control::plus_key_position : control::minus_key_position);
@@ -872,8 +922,10 @@ u32 octave_key(const u32* event) {
     queue_key(selected, control::Key{0, position, 1, static_cast<u8>(shift_held() ? 1 : 0)});
     return 1;
 }
-// M1..M4 on a page that takes them (Overlay::own_page_keys), the same way: the press goes to the page as its page
-// key (Input::page_key, through synth_pages.cpp's queue), its held state through Input::page_held. Shift + M1 normally opens the stock engine list.
+/// M1..M4 on a page that takes them (Overlay::own_page_keys), the same way: the press goes to the page as its page
+/// key (Input::page_key, through synth_pages.cpp's queue), its held state through Input::page_held. Shift + M1 normally opens the stock engine list.
+/// @param event The queued key: its number, its value (0 on release) and its time.
+/// @return 1 when the page took it, 0 for stock.
 u32 page_key_event(const u32* event) {
     const u32 k = event[0] - kPageKeyFirst;
     const bool pressed = event[1] != 0;
@@ -895,8 +947,10 @@ u32 page_key_event(const u32* event) {
     sdk_synth_queue_page_key(selected, k + 1);
     return 1;
 }
-// E1..E4's presses on a page that takes them (Overlay::own_encoder_keys): press and release to the page, Shift held
-// or not; stock never sees them (no click on the release).
+/// E1..E4's presses on a page that takes them (Overlay::own_encoder_keys): press and release to the page, Shift held
+/// or not; stock never sees them (no click on the release).
+/// @param event The queued key: its number, its value (0 on release) and its time.
+/// @return 1 when the page took it, 0 for stock.
 u32 encoder_key(const u32* event) {
     const u32 k = event[0] - kEncoderKeyFirst;
     const u8 position = static_cast<u8>(control::encoder_key_position + k);
@@ -915,8 +969,10 @@ u32 encoder_key(const u32* event) {
     queue_key(selected, control::Key{0, position, 1, static_cast<u8>(shift_held() ? 1 : 0)});
     return 1;
 }
-// Stock passes its 72 key levels in the second argument, after composing them
-// and before the transmit loop. Preserve the original housekeeping call.
+/// Stock passes its 72 key levels in the second argument, after composing them
+/// and before the transmit loop. Preserve the original housekeeping call.
+/// @param context Stock's argument, passed on.
+/// @param levels The 72 key levels.
 extern "C" void sdk_step_lights(u32 context, opxy::u16* levels) {
     stock<void(u32, opxy::u16*)>(OPXY_STOCK(8d58b0e4))(context, levels);
     const u32 t = byte(kSelectedTrack);
@@ -929,6 +985,9 @@ extern "C" void sdk_step_lights(u32 context, opxy::u16* levels) {
     }
 }
 
+/// @brief A queued key, before stock: Record, and the other keys a page can take.
+/// @param event The queued key: its number, its value (0 on release) and its time.
+/// @return 1 when the page took it, 0 for stock.
 extern "C" __attribute__((optimize("Os"))) u32 sdk_control_record_key(const u32* event) {
     if (!event) return 0;
     keys_hooked = true;
@@ -1218,8 +1277,11 @@ extern "C" void sdk_control_forget() {
     release_all = held_count != 0;
 }
 
-/// @brief Dispatch GUI-side work once per stock controller update.
+/// @brief The time some cycles take.
+/// @param cycles Core cycles.
+/// @return Microseconds.
 __attribute__((noinline)) static u32 elapsed_us(u32 cycles) { return cycles / kCyclesPerMicrosecond; }
+/// @brief Dispatch GUI-side work once per stock controller update.
 extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
     sdk_control_activity = receive_input_note;
     stock<void()>(OPXY_STOCK(8d580074))();

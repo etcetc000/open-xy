@@ -50,18 +50,26 @@ extern "C" {
 /// a file reaches the loader's (sdk/abi/exports.json defined_by), which passes it on once the
 /// machine is active. The first stays: a tape machine is unique, and its disk task runs in its code
 /// until the device restarts, so its part never leaves memory (loadable/LoadLeaving.hpp).
+/// @param client Its calls.
 void sdkTapeAttach(const opxy::platform::TapeClient* client) __asm__("sdk_tape_attach");
-/// @brief The tape machine's engine number, or 0 without one.
+/// @brief The tape machine's engine number.
+/// @return The number, or 0 without one.
 opxy::u32 sdkTapeNumber() __asm__("sdk_tape_number");
 /// @brief The tape's filter page through stock's filter graph, from the machine's page
 /// (TrackControl.cpp).
+/// @param elapsed The frame's time, for stock's graph.
 /// @return Whether it drew it.
 bool sdkTapeGraph(opxy::i32 elapsed) __asm__("sdk_tape_graph");
 /// @brief Tell the tape which track its machine runs on.
+/// @param track TapeClient::host's.
 void sdkTapeHost(opxy::u32 track) __asm__("sdk_tape_host");
 /// @brief A GUI tick, for a lift being pasted.
 void sdkTapeLiftTick() __asm__("sdk_tape_lift_tick");
-/// @brief The track menu's copy and paste (stock's calls at 8c0b54de and 8c0b54f6).
+/// @brief The track menu's copy (stock's call at 8c0b54de).
+/// @param track The track copied.
 void sdkTapeLiftTrackCopy(opxy::u32 track) __asm__("sdk_tape_lift_track_copy");
+/// @brief The track menu's paste (stock's call at 8c0b54f6).
+/// @param track The track to paste onto.
+/// @return Stock's answer, or the lift's.
 opxy::u32 sdkTapeLiftTrackPaste(opxy::u32 track) __asm__("sdk_tape_lift_track_paste");
 }

@@ -24,9 +24,14 @@ void sdk_extensions_live_note_on(opxy::u32, opxy::u32, opxy::u32, opxy::u32, opx
     __asm__("sdk_extensions_live_note_on");
 void sdk_extensions_live_note_off(opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u32,
     const void*) __asm__("sdk_extensions_live_note_off");
-// track_control.cpp in a build with track control machines; kit_absent (0) in any other.
+/// @brief A keyboard key offered to the page (TrackControl.cpp); kit_absent, 0, in a build without track control.
+/// @return 0 for stock, 1 when the page took it, or where it plays (TrackControl.hpp).
 opxy::u32 sdk_control_key_offer(opxy::u32, opxy::u32, opxy::u32) __asm__("sdk_control_key_offer");
+/// @brief A queued key offered to a page that takes the track keys.
+/// @return 1 when it took it.
 opxy::u32 sdk_control_track_key(const opxy::u32*) __asm__("sdk_control_track_key");
+/// @brief A queued key offered to a page that takes Record or another key.
+/// @return 1 when it took it.
 opxy::u32 sdk_control_record_key(const opxy::u32*) __asm__("sdk_control_record_key");
 }
 
@@ -226,6 +231,10 @@ void sdk_extensions_stop(u32 controller) {
     // Both stock playing flags are already clear at this call site.
     extensions_sync();
 }
+/// @brief The pitch a routed key plays.
+/// @param route sdk_control_key_offer's answer.
+/// @param note The key.
+/// @return The route's own pitch, or the key's.
 static u32 preview_note(u32 route, u32 note) {
     const u32 pitch = route >> 16;
     return pitch ? pitch - 1 : note;

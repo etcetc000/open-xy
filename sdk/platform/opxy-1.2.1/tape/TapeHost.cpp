@@ -12,18 +12,47 @@ using opxy::platform::stock;
 using opxy::platform::TapeClient;
 
 extern "C" {
-/// Where the track mix copies its dry products this block (track_hooks.s), or null.
+/// Where the track mix copies its dry products this block (track_hooks.s).
+/// @return The block, or null.
 void* volatile tape_dry __asm__("sdk_tape_dry") = nullptr;
-/// The tape machine that is there (track_call.s reads it too), or null.
+/// The tape machine that is there (track_call.s reads it too).
+/// @return Its calls, or null.
 const TapeClient* volatile client __asm__("sdk_tape_client") = nullptr;
+/// @brief The mix before the master processing.
+/// @param left The left sum of the block.
+/// @param right The right sum of the block.
 void sdkTapeSource(i32* left, i32* right) __asm__("sdk_tape_source");
+/// @brief The master bus after it.
+/// @param left The left sum of the block.
+/// @param right The right sum of the block.
 void sdkTapeMaster(i32* left, i32* right) __asm__("sdk_tape_master");
+/// @brief A global parameter.
+/// @param id The parameter.
+/// @param value Its value.
+/// @return Nonzero when it was the tape's.
 u32 sdkTapeReceive(u32 id, i32 value) __asm__("sdk_tape_receive");
+/// @brief A track's sum before its stage.
+/// @param track The instrument track.
+/// @param sum Its sum, 64 stereo frames.
+/// @param engine The engine on it.
+/// @return The tape machine's number when it played, else 0.
 u32 sdkTapeStagePlay(u32 track, i32* sum, u32 engine) __asm__("sdk_tape_stage_play");
+/// @brief That sum after it.
+/// @param track The instrument track.
+/// @param sum Its sum, 64 stereo frames.
+/// @param frame The caller's mixer frame.
 void sdkTapeStageTrack(u32 track, i32* sum,
                        const unsigned char* frame) __asm__("sdk_tape_stage_track");
+/// @brief The row the tape's status travels by.
+/// @return The row, or null without a tape.
 const opxy::platform::telemetry::Owner* sdkTapeOwner() __asm__("sdk_tape_owner");
+/// @brief A pad or a track was copied.
+/// @return 0.
 u32 sdkTapeLiftCopied() __asm__("sdk_tape_lift_copied");
+/// @brief A paste on a held pad.
+/// @param track The track.
+/// @param key The pad's key.
+/// @return Nonzero when the lift pastes.
 u32 sdkTapeLiftPaste(u32 track, u32 key) __asm__("sdk_tape_lift_paste");
 }
 

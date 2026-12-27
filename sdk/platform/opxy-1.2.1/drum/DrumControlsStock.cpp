@@ -31,6 +31,7 @@ opxy::u32 sdk_sample_pad_paste(opxy::u32, opxy::u32) __asm__("sdk_sample_pad_pas
 /// @return Nonzero when the lift is being pasted.
 opxy::u32 sdk_tape_lift_paste(opxy::u32, opxy::u32) __asm__("sdk_tape_lift_paste");
 /// @brief Tell the tape's lift a pad was copied after it.
+/// @return 0.
 opxy::u32 sdk_tape_lift_copied() __asm__("sdk_tape_lift_copied");
 /// @brief Offer an encoder gesture to the active multisampler page.
 /// @return Nonzero if the machine consumed this edit.

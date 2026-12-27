@@ -28,10 +28,10 @@ void reset_screen(u32 engine);
 /// An effect's wire key: its effect number with this bit, never a synth engine's number (both are below it);
 ///     its wire track is its send, 0 or 1 (tooling/audio_telemetry.py EFFECT_KEY).
 const u32 effect_key = 0x8000;
-// An SDK service's wire key: this bit and the service's number, never an engine's or an effect's. A service has
-// one bank, on wire track 0. The tape (tape/TapeHost.cpp) is the first.
+/// An SDK service's wire key: this bit and the service's number, never an engine's or an effect's. A service has
+/// one bank, on wire track 0. The tape (tape/TapeHost.cpp) is the first.
 const u32 service_key = 0x4000;
-const u32 tape_key = service_key | 1;
+const u32 tape_key = service_key | 1; ///< The tape's.
 const u32 effect_first_send = 14, /**< Track index of the first send. */
     effect_sends = 2; /**< Number of effect sends. */
 /// @brief Stock's effect object per track on the audio processor; 14 and 15 are the sends.

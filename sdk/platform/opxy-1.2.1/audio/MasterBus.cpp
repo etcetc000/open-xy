@@ -45,10 +45,18 @@ void sdk_studio_master(i32* left, i32* right) __asm__("sdk_studio_master");
 /// @param value Source value in the caller's representation.
 /// @return Whether the Studio receiver handled this message.
 u32 sdk_studio_receive(u32 id, i32 value) __asm__("sdk_studio_receive");
-// The tape's (tape/TapeHost.cpp): its record source's tap on the mix before the master processing, its record tap and
-// playback, and its global parameters.
+/// @brief A tape machine's tap on the mix before the master processing (tape/TapeHost.cpp).
+/// @param left The left sum of the block.
+/// @param right The right sum of the block.
 void sdk_tape_source(i32* left, i32* right) __asm__("sdk_tape_source");
+/// @brief Its record tap on the master, and its playback into it.
+/// @param left The left sum of the block.
+/// @param right The right sum of the block.
 void sdk_tape_master(i32* left, i32* right) __asm__("sdk_tape_master");
+/// @brief Offer it a global parameter.
+/// @param id The parameter.
+/// @param value Its value.
+/// @return Nonzero when it was the tape's.
 u32 sdk_tape_receive(u32 id, i32 value) __asm__("sdk_tape_receive");
 /// @brief Resolve kit absent for master-bus processing.
 /// @return Kit absent in the representation used by master-bus processing.

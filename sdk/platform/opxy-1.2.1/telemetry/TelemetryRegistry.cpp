@@ -3,7 +3,8 @@
 // The audio snapshot registry: the selected synths' and effects' rows, which startup
 // builds from their records (MachineTables.cpp); empty until then.
 #include "AudioTransportNative.hpp"
-// The tape service's row (tape/TapeHost.cpp); kit_absent (null) in a build without the tape.
+/// @brief The tape service's row (tape/TapeHost.cpp).
+/// @return The row, or null without a tape (kit_absent).
 extern "C" const opxy::platform::telemetry::Owner* sdk_tape_owner() __asm__("sdk_tape_owner");
 namespace opxy { namespace platform { namespace telemetry {
 /// @brief Identity that must still match before reusing this record.
