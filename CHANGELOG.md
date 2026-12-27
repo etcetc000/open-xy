@@ -2,6 +2,9 @@
 
 ## 2.0 beta
 
+- Start Open-XY by itself a few seconds after the site has installed it. **Change something else** stops that, and it
+  waits for **Start Open-XY** where another OS is set to start or something from an older Open-XY needs a look.
+
 - Keep an Open-XY whose update over USB is cut off. A cable pulled, or the OP–XY switched off, while the new one took the
   place of the old could lose both: the next Install erased them. Connect now finishes the change or puts the old one
   back ([XY Forever's client](docs/builder.md#xy-forever-client) from commit `8bcc432c`).
