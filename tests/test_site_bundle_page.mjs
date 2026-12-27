@@ -917,7 +917,7 @@ test('a selection over the limit says how far over in one short line, announced 
   for (const id of ['beta', 'gamma']) page.choose(id);
   // Said beside Choose extensions, not at the top: how far over, and the larger memory when it would make room. No
   // machine is listed with its size, and nothing is suggested for removal.
-  const short = 'Over the memory limit by 32.0 KiB. Turn on “Use 4 MiB for machines” (experimental) to make room.';
+  const short = 'Over the memory limit by 32.0 KiB. Turn on “Use 4 MiB for machines” (experimental) in Extensions to make room.';
   assert.equal(page.$('selection-warning').textContent, short);
   assert.equal(page.$('status').textContent, '');
   assert.match(page.$('selection-announcement').textContent, /does not fit in memory; why is shown beside Choose extensions\.$/);

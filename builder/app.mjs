@@ -87,7 +87,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
 
   const graphicsConfiguration = createGraphicsConfiguration();
   // Experimental larger module memory (about 3.84 MiB, core.memoryKit) and shared RAM
-  // (machines and one heap share about 220 MiB, core.fullMemoryKit), chosen on the machines page.
+  // (machines and one heap share about 220 MiB, core.fullMemoryKit), chosen under Extensions.
   // New selections use shared RAM when available, then expanded or standard memory (a base with the startup
   // loader never offers expanded). A saved selection keeps its own choice, and restoring a build or its
   // layout sets it.
@@ -133,8 +133,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   // No hint while an OS is being checked: it sets the option itself.
   const sentence = message => /[.!?]$/.test(message) ? message : message + '.';
   const largerHint = (then, target = 'expanded') => target === 'full'
-    ? ` Turn on “Use shared RAM (${fullTotalSize()})” (experimental) ${then}.`
-    : ` Turn on “Use ${expandedSize()} for machines” (experimental) ${then}.`;
+    ? ` Turn on “Use shared RAM (${fullTotalSize()})” (experimental) in Extensions ${then}.`
+    : ` Turn on “Use ${expandedSize()} for machines” (experimental) in Extensions ${then}.`;
   // A selection over the limit in one short line, from the failed link's sizes when it says them (core.linkKit's own
   // message, naming every machine's size, is for the tools); any other capacity error as it is.
   const brief = error => error.sizes ? 'Over the memory limit by ' + amount(error.sizes.over) + '.' : error.message;
@@ -260,7 +260,6 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     }
     wizard.navigate(step);
     closeDrawer(false);
-    if ([2, 3].includes(step)) $(step === 2 ? 'machine-memory-host' : 'extension-memory-host').append($('memory-choice'));
     const page = connecting && [1, 4].includes(step) ? 6 : step === 1 && connection?.supported && !guide ? 7 : step;
     document.querySelectorAll('[data-page]').forEach(p => p.hidden = Number(p.dataset.page) !== page);
     document.querySelectorAll('.steps button').forEach(b => {
