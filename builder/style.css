@@ -304,13 +304,13 @@ details input { max-width:100%; }
 .machine-facts dt { color:var(--muted); }
 .machine-facts dd { margin:0; font-family:Consolas,monospace; }
 .inspector .machine-facts { min-height:calc(6lh + 40px); align-content:start; }
-.memory-choice { flex:none; margin-top:14px; padding-top:12px; border-top:1px solid var(--line); }
+.memory-choice { flex:none; padding:14px 14px 14px 11px; border-bottom:1px solid var(--line); }
 .memory-options { display:flex; flex-wrap:wrap; gap:8px 20px; }
-.memory-expand { display:flex; gap:10px; align-items:center; font-size:13px; }
+.memory-expand { display:flex; gap:50px; align-items:center; font-size:14px; }
 .memory-expand[hidden] { display:none; }
-.memory-expand input { flex:none; margin:0; cursor:pointer; }
+.memory-expand input { flex:none; width:18px; height:18px; margin:0; accent-color:var(--accent); cursor:pointer; }
 .memory-expand-name { display:flex; flex-wrap:wrap; align-items:center; gap:8px; cursor:pointer; }
-.memory-expand-note { color:var(--muted); font-size:12px; margin:4px 0 0; }
+.memory-expand-note { color:var(--muted); font-size:12px; margin:6px 0 0; padding-left:68px; }
 #download-overview { width:100%; text-align:center; max-width:760px; margin:auto; }
 .download-card h2 { font-size:19px; }
 #bundle-art { max-width:440px; max-height:240px; overflow:auto; overscroll-behavior:contain; scrollbar-gutter:stable; margin:0 auto 28px; text-align:left; }
@@ -795,12 +795,6 @@ main:has([data-page="2"]:not([hidden])) .main-stage { min-height:calc(100dvh - 3
 .machine-tray { position:sticky; bottom:0; z-index:5; display:flex; flex-wrap:wrap; align-items:center; gap:8px 20px; margin:12px -12px 0; padding:10px 12px; background:var(--panel); border-top:1px solid var(--line); }
 .tray-count { font-size:14px; min-width:84px; }
 .tray-memory { flex:1; min-width:240px; }
-.machine-tray .memory-choice { margin:0; padding:0; border:0; }
-.machine-tray .memory-options { gap:4px 16px; }
-.machine-tray .memory-expand { gap:7px; font-size:12px; }
-.machine-tray .memory-expand-name { gap:6px; }
-.machine-tray .memory-expand .tag { padding:1px 5px; font-size:10px; }
-.machine-tray .memory-expand-note { font-size:11px; margin-top:2px; }
 .selection-warning { margin:4px 0 0; font-size:12px; line-height:1.4; color:#ffe083; }
 .selection-warning:empty { display:none; }
 .tray-actions { display:flex; align-items:center; gap:8px; margin-left:auto; }

@@ -186,6 +186,10 @@ test('the installer separates shared RAM from the boot limit and restores memory
   assert.equal($('memory-choice').hidden, false);
   assert.match(html, /id="expanded-memory" type="checkbox" aria-describedby="memory-warning"/);
   assert.match(html, /id="full-memory" type="checkbox" aria-describedby="full-memory-note memory-warning"/);
+  assert.match(html, /three times the room for samples in a project: up to about 190 MiB, instead of 63 MiB on the official OS/);
+  // On the Extensions page, not in the bar below the machines.
+  assert.equal(html.split('id="memory-choice"').length, 2);
+  assert.ok(html.indexOf('id="memory-choice"') > html.indexOf('data-page="3"') && html.indexOf('id="memory-choice"') < html.indexOf('id="extensions"'));
   assert.equal(fullInput.disabled, false);
   // A fresh selection uses shared RAM.
   assert.equal($('full-memory-size').textContent, '220 MiB');
@@ -231,7 +235,7 @@ test('the installer separates shared RAM from the boot limit and restores memory
   linkError = Object.assign(new Error('Over limit'), {capacity: true, fullOnly: true});
   expandedInput.onchange();
   linkError = null;
-  assert.match($('selection-warning').textContent, /Turn on “Use shared RAM \(220 MiB\)” \(experimental\) to make room\./);
+  assert.match($('selection-warning').textContent, /Turn on “Use shared RAM \(220 MiB\)” \(experimental\) in Extensions to make room\./);
 
   // Recovering a full-memory OS selects full memory and announces it.
   recoverResult = {stock: Uint8Array.of(1), selected: ['probe'], extensions: [], memory: 'full'};
