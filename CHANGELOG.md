@@ -2,6 +2,8 @@
 
 ## 0.9 beta
 
+- Show machines that come as files by their names again, not their IDs, and so in the order they had.
+- Say in each section of the machines page how many of its machines are selected, and link each extension to its source.
 - The installer always opens at the first screen, also in a browser that has connected before, and Connect has
   **I don’t have XY Forever**, back to it.
 - The betas 2.0.0 and 2.0.1 are continued as 0.9.0: the number says how far Open-XY is, and 2.0 stays the SDK's.

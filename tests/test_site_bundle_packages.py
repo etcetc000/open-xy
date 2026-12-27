@@ -112,7 +112,7 @@ def folder(packages, places=True, source=None, previews=None, art=ARTWORK):
     for id, data in packages.items():
         (out / f'{id}.xymod').write_bytes(data)
         verified = verifier.verify_package(data, id)
-        records.append(package_record(SimpleNamespace(id=id), data, verified, source))
+        records.append(package_record(SimpleNamespace(id=id, title=None), data, verified, source))
         if id in (previews or {}):
             (out / f'{id}.preview.json').write_bytes(previews[id])
             records[-1].update(controls=['Tone'], preview=dict(file=f'{id}.preview.json', bytes=len(previews[id]),
