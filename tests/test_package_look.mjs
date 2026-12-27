@@ -63,7 +63,7 @@ test("a file that can't be rewritten exactly is refused, so it installs as publi
   const twice = await file('twice', ART + ART);
   await assert.rejects(Core.lookedXymod(twice.bytes, {...twice.machine, artwork: ART}, 'grayscale'), /doesn't hold its artwork once/);
   // A developer's design larger than a page's room on the device.
-  const big = '<g id="lamp"><rect id="lamp_node_0" width="10" height="10" fill="#444444"/>' + '<rect fill="#555555"/>'.repeat(2000) + '</g>';
+  const big = '<g id="lamp"><rect id="lamp_node_0" width="10" height="10" fill="#444444"/>' + '<rect fill="#555555"/>'.repeat(3000) + '</g>';
   await assert.rejects(Core.lookedXymod(bytes, {...machine, grayscaleArtwork: big}, 'grayscale'), /more than a page has/);
   // One with more texts than the published page: the device checks its kernel heap for each one (parseSvg).
   const texts = '<g id="lamp"><rect id="lamp_node_0" width="10" height="10" fill="#444444"/><text font-family="Inter" font-size="8" fill="#999999">A</text></g>';
