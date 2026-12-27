@@ -2444,7 +2444,7 @@ export const LOADER_BASE_USERS = ['loadable', 'trackControl', 'auxTrack', 'contr
   'sample',
   'player', 'trackInstrument', 'lifecycle', 'projectState', 'noteSource', 'patternLoop', 'shiftButtons', 'tonePitch',
   'motion', 'inputMonitor', 'live_input', 'master_filter', 'drumline_page', 'sampleStudio', 'romFloat', 'controlInteraction',
-  'deviceIdentity'];
+  'deviceIdentity', 'tape'];
 
 // Every selectable machine in a kit: compiled-in machines followed by loadable packages. Packaged extensions are none
 // (loadableExtensions).

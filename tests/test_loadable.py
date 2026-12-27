@@ -1111,8 +1111,8 @@ class Glue(unittest.TestCase):
     def test_a_part_that_names_a_stock_address_is_refused(self):
         from unittest import mock
         # One file serves both memory layouts because it reaches stock through the base's export table alone.
-        with mock.patch('tooling.runtime.symbols', return_value=(set(), {xymod.EXPORT_NAMES[0], 'stock_8c048788'})):
-            with self.assertRaisesRegex(ValueError, 'gem: its audio part imports stock_8c048788, outside the export table'):
+        with mock.patch('tooling.runtime.symbols', return_value=(set(), {xymod.EXPORT_NAMES[0], 'stock_8c000000'})):
+            with self.assertRaisesRegex(ValueError, 'gem: its audio part imports stock_8c000000, outside the export table'):
                 part_link.check_imports(SimpleNamespace(id='gem'), [b''])
 
     def test_a_gui_parts_sizes_count_only_once_its_head_is_checked(self):
@@ -1950,7 +1950,8 @@ class RuntimeMultiplyTests(unittest.TestCase):
                                'sdk_effect_ready': 'sdk_loader_effect_ready',
                                'sdk_screen_ready': 'sdk_loader_screen_ready',
                                '__ZN4opxy8platform17descriptorCaptionERKNS_10parameters19ParameterDescriptorElPc':
-                                   'sdk_loader_descriptor_caption'})
+                                   'sdk_loader_descriptor_caption',
+                               'sdk_tape_attach': 'sdk_loader_tape_attach'})
 
 
 CAPTION_HARNESS = r'''#include <cstdio>
