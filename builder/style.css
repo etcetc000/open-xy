@@ -828,6 +828,7 @@ main:has([data-page="2"]:not([hidden])) .main-stage { min-height:calc(100dvh - 3
 #connect-actions>.connect-disconnect { order:2; flex:0 0 auto; align-self:flex-start; display:inline-flex; align-items:center; min-height:24px; padding:0 2px; background:none; border:0; text-decoration:underline; text-underline-offset:3px; }
 #connect-progress { margin-top:20px; }
 #connect-progress .file-result { margin:10px 0 0; }
+#connect-progress[data-counting=true] .file-result { font:inherit; font-size:20px; color:var(--ink); }
 .transfer-bar[data-moving=true] span { width:30%!important; }
 @media(prefers-reduced-motion:no-preference) { .transfer-bar[data-moving=true] span { animation:connect-moving 1.4s ease-in-out infinite alternate; } }
 @keyframes connect-moving { to { transform:translateX(233%); } }

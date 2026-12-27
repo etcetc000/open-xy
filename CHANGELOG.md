@@ -10,8 +10,8 @@
   before 0.9.0, the betas 2.0.0 and 2.0.1 included, shows the generic page for artwork over 384 KiB.
 - Move **Use shared RAM** from the bar below the machines to the Extensions page, and say what it gives: about three
   times the room for samples in a project. It stays on by default.
-- Start Open-XY by itself a few seconds after the site has installed it. **Change something else** stops that, and it
-  waits for **Start Open-XY** where another OS is set to start or something from an older Open-XY needs a look.
+- Start Open-XY by itself after the site has installed it, with a countdown of five seconds. **Change something else**
+  stops that, and it waits for **Start Open-XY** where another OS is set to start or something from an older Open-XY needs a look.
 
 - Keep an Open-XY whose update over USB is cut off. A cable pulled, or the OP–XY switched off, while the new one took the
   place of the old could lose both: the next Install erased them. Connect now finishes the change or puts the old one
