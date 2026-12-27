@@ -2299,7 +2299,7 @@ class StandalonePackaging(unittest.TestCase):
                                   b'' if m.id == bad.id else compile_unit(work, gcc, tools, name, m, step)):
             refused = {}
             index = native.package_machines(Path(temp) / 'out', *toolchain(), [good, bad], refused=refused)
-            self.assertEqual([p['id'] for p in index['packages']], ['probesynth'])
+            self.assertEqual([(p['id'], p['name'], p['title']) for p in index['packages']], [('probesynth', 'probesynth', 'Probe Synth')])
             self.assertEqual(refused, {'probeother': 'its GUI part imports native_latest, outside the export table'})
             with self.assertRaisesRegex(ValueError, 'native_latest, outside the export table'):
                 native.package_machines(Path(temp) / 'again', *toolchain(), [good, bad])
@@ -2318,7 +2318,7 @@ class StandalonePackaging(unittest.TestCase):
                                 f'{words}}};\n', 1).replace('voice.phase += pitch[i];', 'voice.phase += pitch[i] + squares[i & 511];')
             engine.write_text(text, encoding='utf-8')
             index = native.package_machines(root / 'out', *toolchain(), [machine_at(root / 'probesynth')])
-            self.assertEqual([p['id'] for p in index['packages']], ['probesynth'])
+            self.assertEqual([(p['id'], p['name'], p['title']) for p in index['packages']], [('probesynth', 'probesynth', 'Probe Synth')])
             sections = {t: b for t, b, _w in container.unpack((root / 'out/probesynth.xymod').read_bytes())['sections']}
             self.assertEqual(xymod.PART.unpack_from(sections[b'AUDP'])[2], 2048)
 

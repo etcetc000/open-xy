@@ -237,15 +237,16 @@ test('locked cards show in the side panel but cannot be selected; Select all tak
   await page.tick(); // The browser navigates through hashchange when no OS is loaded.
   const search = query => page.$('machine-search').oninput({target: {value: query}});
   search('wisp');
-  assert.equal(page.ofClass(page.section('Bundle A'), 'section-count')[0].textContent, '1 of 2 machines shown');
+  assert.equal(page.ofClass(page.section('Bundle A'), 'section-count')[0].textContent, '0/2 machines selected · 1 shown');
   search('nothing like it');
-  assert.equal(page.ofClass(page.section('Bundle A'), 'section-count')[0].textContent, '0 of 2 machines shown');
+  assert.equal(page.ofClass(page.section('Bundle A'), 'section-count')[0].textContent, '0/2 machines selected · 0 shown');
   assert.equal(page.ofClass(page.section('Bundle A'), 'section-forget').length, 1);
   assert.equal(choose().textContent, 'Select all 2');
   choose().onclick();
   search('');
   assert.deepEqual(['wisp', 'glint'].map(id => page.ofClass(page.card(id), 'card-check')[0].checked), [true, true]);
   assert.equal(page.$('selection-count').textContent, '2 selected');
+  assert.equal(page.ofClass(page.section('Bundle A'), 'section-count')[0].textContent, '2/2 machines selected');
   // Said beside Choose extensions, not again at the top of the page; announced once, as the selection stops fitting.
   assert.match(page.$('selection-warning').textContent, /need more memory/);
   assert.equal(page.$('status').textContent, '');
@@ -533,7 +534,7 @@ test('source chips toggle each on its own, sections fold, and the session keeps 
   fold('Community').onclick();
   assert.equal(fold('Community')['aria-expanded'], 'false');
   assert.deepEqual(page.ofClass(page.section('Community'), 'machine-card'), []);
-  assert.equal(page.ofClass(page.section('Community'), 'section-count')[0].textContent, '1 machine');
+  assert.equal(page.ofClass(page.section('Community'), 'section-count')[0].textContent, '0/1 machine selected');
   fold('Bundle A').onclick();
   assert.deepEqual(page.ofClass(page.section('Bundle A'), 'unlock-banner'), []);
   // A folded locked section still takes its file.

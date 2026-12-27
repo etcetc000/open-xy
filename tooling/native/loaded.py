@@ -300,7 +300,8 @@ def package_record(m, data, verified, entry):
                   imports=head['imports'], version=head['version'], sdk=head['sdk'], own_page=head['own_page'],
                   has_gui_part=verified['has_gui_part'], has_l2=verified['has_l2'],
                   **{key: head[key] for key in ('needs', 'memory', 'content', 'licence', 'description')},
-                  **({'title': head['title']} if 'title' in head else {}),
+                  # The file's name is a machine's ID; people see its title, else the name its definition gives.
+                  **({'title': m.title} if m.title and m.title != head['name'] else {}),
                   **({'player': head['player']} if 'player' in head else {}))
     source = ('repository', 'tag', 'commit', 'path', 'maintainer')
     if entry and all(key in entry for key in source):

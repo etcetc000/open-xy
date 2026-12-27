@@ -744,7 +744,8 @@ main:has([data-page="2"]:not([hidden])) .main-stage { min-height:calc(100dvh - 3
 .card-tags .card-source-room,.machine-card .card-source { font-size:10px; padding:1px 2px; border:1px solid transparent; white-space:nowrap; }
 .card-tags .card-source-room { margin-left:auto; visibility:hidden; }
 .machine-card .card-source { position:absolute; right:calc(var(--face-pad-x) + var(--tags-gutter)); bottom:var(--face-pad-bottom); color:var(--muted); text-underline-offset:2px; }
-.machine-card .card-source:hover { color:var(--ink); }
+.machine-card .card-source:hover,#extensions .card-source:hover { color:var(--ink); }
+#extensions .card-source { font-size:11px; color:var(--muted); white-space:nowrap; text-underline-offset:2px; }
 .machine-card .card-source:focus-visible { outline-offset:1px; }
 /* On a touch screen its target is at least 44px each way: the link is about that wide already, so it stays clear of the
    check box; it reaches over a tag line above, where a tap follows the link rather than opening the panel. */

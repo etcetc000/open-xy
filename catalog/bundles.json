@@ -35,6 +35,6 @@
     {"url": "bundles/field.json", "sha256": "71687909ae69fa870014c009ecccb5945984df3a5b383a9f1b574b3b45286c68", "release": "0.0.8"},
     {"url": "bundles/field.json", "sha256": "ae83890a3522d23551404568c3f3f0a4cf0c36408e9d737889d0ff408e1411ef", "release": "2.0.0"},
     {"url": "bundles/field.json", "sha256": "2817ae1273ab5a9f1189060680f146df77d7117c2563f20f1fd33ffa19670186", "release": "2.0.1"},
-    {"url": "bundles/field.json", "sha256": "4b2e99dfb7fe10c501cf9a7b24123957f178bcd982bbab57f6a83c19936a8f7b", "release": "0.9.0"}
+    {"url": "bundles/field.json", "sha256": "e515d75be5e0396ae584b37139c1fa6d1d10b8b0d058ed9fe4699b0a24730e14", "release": "0.9.0"}
   ]
 }

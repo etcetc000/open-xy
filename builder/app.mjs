@@ -1372,8 +1372,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     };
     const title = node('h2', undefined, 'section-heading'); title.append(fold);
     head.append(title,
-      node('span', (!closed.length && count < ids.length ? count + ' of ' + plural(ids.length, 'machine') + ' shown'
-        : plural(count, 'machine')) + (closed.length ? ' · locked' : ''), 'section-count'));
+      node('span', plural(count, 'machine') + ' · locked', 'section-count'));
     section.append(head);
     if (ids.length) {
       // Whatever memory they need: the memory warning says when they do not fit.
@@ -1385,7 +1384,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         return button;
       });
       head.append(all, none);
-      sectionSelects.push({all, none, ids});
+      const shown = !closed.length && count < ids.length ? ' · ' + count + ' shown' : '';
+      sectionSelects.push({all, none, ids, count: head.children[1], shown});
     }
     if (unlocked) {
       const forget = node('button', 'Forget unlock', 'text-button section-forget'); forget.type = 'button';
@@ -1476,8 +1476,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     }
     for (const [key, {face}] of lockedCards) face.setAttribute('aria-pressed', String(inspectedLocked === key));
     // aria-disabled, not disabled: the button just pressed keeps the keyboard's focus.
-    for (const {all, none, ids} of sectionSelects) {
+    for (const {all, none, ids, count, shown} of sectionSelects) {
       const chosen = ids.filter(id => selected.includes(id)).length;
+      count.textContent = chosen + '/' + plural(ids.length, 'machine') + ' selected' + shown;
       all.setAttribute('aria-disabled', String(chosen === ids.length)); none.setAttribute('aria-disabled', String(!chosen));
     }
     const button = $('inspect-select'), on = selected.includes(inspected);
@@ -1611,7 +1612,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         document.querySelector('#extensions input[aria-label="Include ' + CSS.escape(extension.name) + '"]')?.focus();
       };
       const glyph = node('span', undefined, 'machine-icon'); glyph.append(visuals.icon('controls'));
-      row.append(label, glyph, button); $('extensions').append(row);
+      row.append(label, glyph, button, ...(linksSource(extension) ? [cardSource(extension)] : [])); $('extensions').append(row);
     }
     inspectExtension(entries.find(e => e.id === inspectedExtension)?.id ?? entries[0]?.id);
   }
