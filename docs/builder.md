@@ -518,9 +518,14 @@ The cards can also show static artwork. The shuffle button picks three other
 cards; the spotlight stays as it is.
 
 **see all machines** opens `machines.html`, which lists every machine with the
-same card, sorted by name, six to a page in three columns
-(`machines.html?page=2`), sized so a page fits one laptop screen. On both
-pages, clicking a machine's screen, the spotlight's or a card's, opens that
+same card, in three columns; a screen loads as its card nears the view. The bar above them has the
+installer's search, sort, kind and keyword controls
+(`builder/browse-controls.mjs`, over `browseMachines` in `builder/core.mjs`):
+every search word and every chosen keyword must match, and the list starts with
+Open-XY's own machines. Keywords take one line, the least used behind **+N more**.
+The address holds the filters, so a list can be shared:
+`machines.html?q=moog&kind=synth&tag=bass&tag=fm&sort=updated`.
+On both pages, clicking a machine's screen, the spotlight's or a card's, opens that
 machine's player in a dialog. A
 machine without artwork has a text card. An Aux controller, effect, sample engine
 or note player with artwork is
@@ -561,9 +566,10 @@ the SDK preview gate, without device envelopes or effects, and require no
 device access.
 
 Both pages read the public `showcase.json`, which lists every machine's name,
-kind, author and description, the loadable machines of a loader-base kit included; extensions aren't listed. Those show the screen
+kind, author, description, keywords, origin and release date, the loadable machines of a loader-base kit included;
+extensions aren't listed. Those show the screen
 from their package and can't be played in the browser. Artwork and browser modules load from
-`showcase/<id>.json`, only for the machines a page shows. These files exclude
+`showcase/<id>.json`, only for the screens a visitor reaches. These files exclude
 firmware objects and stock content. Release builds derive them from the
 installer's verified kit.
 For landing-page styling without a kit, set `OPEN_XY_SHOWCASE` in `.env.local`
