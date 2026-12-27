@@ -91,14 +91,13 @@ function screen(t, {library = [], mods = {files: [], settings: settings('ok')}, 
   return f;
 }
 
-test('someone without XY Forever can leave Connect, and the browser then opens at the first screen again', async t => {
+test('someone without XY Forever can go back from Connect to the first screen', async t => {
   const f = screen(t); let left = 0; f.builder.other = () => left++;
-  f.stored.set('open-xy-connected', 'true');
   f.connect.start(); await f.settle();
   const other = f.$('connect-other');
   assert.deepEqual([f.state(), other.hidden, other.textContent], ['idle', false, 'I don’t have XY Forever']);
   other.onclick();
-  assert.deepEqual([left, f.stored.has('open-xy-connected')], [1, false]);
+  assert.equal(left, 1);
 });
 
 test('Connect reads the OP–XY, fills the builder and goes on', async t => {

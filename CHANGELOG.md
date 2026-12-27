@@ -2,7 +2,8 @@
 
 ## 0.9 beta
 
-- Connect has **I don’t have XY Forever**, back to the first screen, for a browser that wrongly opens at Connect.
+- The installer always opens at the first screen, also in a browser that has connected before, and Connect has
+  **I don’t have XY Forever**, back to it.
 - The betas 2.0.0 and 2.0.1 are continued as 0.9.0: the number says how far Open-XY is, and 2.0 stays the SDK's.
 - Let the artwork of a machine file's page take up to 640 KiB on the device, from 384 KiB. Only the page that shows has
   its artwork in memory. With standard memory the pages of the loaded machines get 256 KiB less for it. An Open-XY

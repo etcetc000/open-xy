@@ -11,9 +11,6 @@ import {addOs, deviceKey, installedFiles, olderLabel, readOlder, refuse, repaged
 const XY_FOREVER = 'https://xy-forever.trappar.com';
 // XY Forever's Install page, which leads back here (its app/from.ts knows both sites).
 export const getXyForever = hostname => `${XY_FOREVER}/install/?from=${siteChannel(hostname) === 'beta' ? 'open-xy-beta' : 'open-xy'}`;
-// Set once this browser has read an OP–XY: the page then opens at Connect.
-const CONNECTED_KEY = 'open-xy-connected';
-export function hasConnected() { try { return localStorage.getItem(CONNECTED_KEY) === 'true'; } catch { return false; } }
 const MENU = 'Hold ▶ while switching it on to open the XY Forever menu. Then connect it by USB.';
 const AGAIN = 'To change it later, switch on while holding ▶ and open this page.';
 // Whether an older Open-XY stays, by its image's SHA-256, where the person said so in this browser.
@@ -469,7 +466,6 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     const hasOs = builder.hasOs() || await readOs(client, connection, found, loadOs, done =>
       mine === ticket && progress(`OS 1.2.1 · ${mb(Math.min(done, total))} of ${mb(total)} MB`, Math.min(1, done / total)));
     if (mine !== ticket) return;
-    try { storage.setItem(CONNECTED_KEY, 'true'); } catch {}
     const first = device === null, halfway = unfinished(storage, found, clock()) !== null;
     const numbers = buildNumbers(builder.kit(), found, builder.numbers());
     choices = choicesOf(found, builder.remembered(), numbers); device = found;
@@ -687,11 +683,10 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     event.preventDefault(); dropArea.dataset.drag = String(type === 'dragover');
     if (type === 'drop') addTfw(event.dataTransfer.files[0]);
   });
-  // Back to the first screen, which this browser then opens at again (hasConnected) until it reads an OP–XY.
-  $('connect-other').onclick = () => { try { storage.removeItem(CONNECTED_KEY); } catch {} builder.other(); };
+  $('connect-other').onclick = () => builder.other();
 
   return {
-    supported: Boolean(serial), before: hasConnected(), getXyForever: getXyForever(),
+    supported: Boolean(serial), getXyForever: getXyForever(),
     // Step 1 or 4 is shown; again whenever the builder shows it.
     start(shown = 1, back = false) {
       if (shown === 1) wanted = false;

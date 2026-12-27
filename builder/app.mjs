@@ -468,8 +468,6 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   window.addEventListener('hashchange', openPreviewLink);
   if (connection?.supported) {
     $('ways-get').href = connection.getXyForever;
-    // Connected before: the page opens at Connect.
-    if (!location.hash && connection.before) history.replaceState(null, '', location.pathname + location.search + '#connect');
     $('ways-connect').onclick = () => {
       history.pushState(null, '', location.pathname + location.search + '#connect');
       openPreviewLink();
