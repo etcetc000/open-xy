@@ -325,7 +325,7 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     $('connect-title').textContent = view.title;
     const line = detail ?? (typeof view.detail === 'function' ? view.detail(device) : view.detail) ?? '';
     $('connect-detail').textContent = line; $('connect-detail').hidden = !line;
-    $('connect-progress').hidden = !WORKING.has(next) && !counting;
+    $('connect-progress').hidden = !WORKING.has(next) && !counting; $('connect-progress').dataset.counting = String(counting);
     $('connect-tfw').hidden = next !== 'noOs';
     $('connect-other').textContent = next === 'unsupported' ? 'Install without XY Forever' : 'I don’t have XY Forever';
     $('connect-other').hidden = step !== 1 || !['unsupported', 'idle', 'notChosen', 'noAnswer'].includes(next);
@@ -441,7 +441,7 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     const starts = device.library.find(entry => entry.id === device.startup), when = 'when you switch your OP–XY on';
     // The button stays the only way where there is something to act on, or where another firmware is set to start.
     const itself = starts?.id === device.openXy.id && !kept.length && (removed || !older.length);
-    show('installed', {...(itself && {counting: true, detail: 'Open-XY starts by itself. ' + after(device)}), found: [...contents(builder.summary()), ...(!starts ? [] : [starts.id === device.openXy.id ? `Starts ${when}` : `${client.firmwareName(starts)} starts ${when}`]),
+    show('installed', {counting: itself, found: [...contents(builder.summary()), ...(!starts ? [] : [starts.id === device.openXy.id ? `Starts ${when}` : `${client.firmwareName(starts)} starts ${when}`]),
         ...projects.map(name => `Your open project is in your project list as “${name}”`)],
       notes: [
         // With another firmware set to start, the page's Start boots Open-XY once: XY Forever then deletes the old one only
@@ -455,7 +455,7 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     const count = left => {
       if (mine !== ticket || state !== 'installed' || step !== 4) { if (state === 'installed') $('connect-progress').hidden = true; return; }
       if (!left) return startIt();
-      progress(`Starting in ${left}`, 1 - left / START_SECONDS);
+      progress(`Open-XY starts in ${left}`, 1 - left / START_SECONDS);
       later(() => count(left - 1), 1000);
     };
     if (itself) count(START_SECONDS);

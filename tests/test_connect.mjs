@@ -424,12 +424,12 @@ test('after an install Open-XY starts by itself, unless something else is wanted
   const install = async () => {
     const f = screen(t, {granted: true, selection: ['moth']});
     f.connect.start(); await f.settle(); f.connect.start(4); await f.click('Install'); await f.until('installed');
-    assert.match(f.$('connect-detail').textContent, /^Open-XY starts by itself\. To change it later/); assert.equal(f.started, undefined);
+    assert.match(f.$('connect-detail').textContent, /^To change it later/); assert.equal(f.started, undefined);
     return f;
   };
   const itself = await install(), counted = [];
   for (let i = 0; i < 5; i++) { counted.push(itself.$('connect-reading').textContent); assert.equal(itself.$('connect-progress').hidden, false); assert.equal(itself.started, undefined); await itself.later(); }
-  assert.deepEqual(counted, [5, 4, 3, 2, 1].map(left => 'Starting in ' + left));
+  assert.deepEqual(counted, [5, 4, 3, 2, 1].map(left => 'Open-XY starts in ' + left));
   assert.deepEqual([itself.state(), itself.started, lines(itself, 'connect-found')], ['started', 'user-open-xy', ['Open-XY 1.0', '1 machine']]);
   const changed = await install(); await changed.click('Change something else'); for (let i = 0; i < 6; i++) await changed.later();
   assert.equal(changed.$('connect-progress').hidden, true);
@@ -673,7 +673,7 @@ test('a cable pulled before the old one is marked: back again, the rest is done'
 
 test('an old one the OP–XY won’t let go of is said, with Open-XY installed', async t => {
   const opxy = withOlder(), f = await ready(t, opxy); opxy.refuse = {config: 'refused'};
-  await installed(f); assert.deepEqual(lines(f, 'connect-notes'), ['Your old Open-XY couldn’t be removed. Install again to retry.']); assert.doesNotMatch(f.$('connect-detail').textContent, /starts by itself/);
+  await installed(f); assert.deepEqual(lines(f, 'connect-notes'), ['Your old Open-XY couldn’t be removed. Install again to retry.']); assert.equal(f.$('connect-progress').hidden, true);
 });
 
 test('Install writes over the Open-XY that loads mods from files; older ones and those marked for deletion are told apart', async () => {
@@ -763,7 +763,7 @@ test('the end says what starts, and the way back to OP-XY 1.2.1 unless that star
     f.connect.start(); await f.settle(); f.connect.start(4); await f.click('Install'); await f.until('installed');
     assert.deepEqual(lines(f, 'connect-found'), ['Open-XY 1.0', '1 machine', line]);
     const detail = () => f.$('connect-detail').textContent; assert.match(detail(), /To change it later/); assert.equal(/official OS/.test(detail()), back);
-    assert.equal(/^Open-XY starts by itself/.test(detail()), startup === 'user-open-xy');
+    assert.equal(f.$('connect-progress').hidden, startup !== 'user-open-xy');
     f.connect.stop();
   }
 });
