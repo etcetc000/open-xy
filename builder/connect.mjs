@@ -65,7 +65,7 @@ const STATES = {
   notPrepared: {title: 'Machine files couldn’t be prepared.', art: {cable: true}},
   unfinished: {title: 'The last install didn’t finish.', art: {cable: true}},
   ready: {title: 'Ready to install.', art: {cable: true}},
-  installing: {title: 'Installing Open-XY…', detail: 'Keep the cable connected.', art: {cable: true}},
+  installing: {title: 'Installing Open-XY…', detail: 'Keep the cable connected and your OP–XY on.', art: {cable: true}},
   installed: {title: 'Installed.', detail: after, art: {cable: true}},
   starting: {title: 'Starting Open-XY…', art: {cable: true}},
   started: {title: 'Open-XY is starting.', detail: after},
@@ -87,6 +87,8 @@ const CLOSE_MS = 5000;
 const WAITING = new Set(['choosing', 'connecting', 'asking', 'disconnecting', ...WORKING]);
 // Step 4's own states: left with it, and shown again only by what leads to them.
 const INSTALL = new Set(['preparing', 'notPrepared', 'ready', 'installed', 'started', 'replace', 'repair', 'official', 'full', 'space', 'notInstalled', 'notStarted']);
+// Where an install can be started from: the page then says not to cut it.
+const CARE = new Set(['ready', 'replace', 'repair', 'unfinished', 'notInstalled']);
 
 const fileIds = ({mods}) => mods.files.map(file => file.id);
 // An older Open-XY on the screen: never by its version alone, which the new one can have too. Its label follows where there
@@ -338,6 +340,7 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
       return label;
     }));
     $('connect-keep').hidden = !older.length;
+    $('connect-care').hidden = !CARE.has(next);
     const actions = [];
     const button = (label, onclick) => Object.assign(node('button', label, actions.length ? 'secondary' : 'primary'), {type: 'button', onclick});
     for (const [label, run] of buttons) actions.push(button(label, run));

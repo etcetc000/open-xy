@@ -380,7 +380,7 @@ an explicit click and USB permission, and releases the connection afterwards.
 
 `builder/xy-forever.mjs` (MIT, `builder/xy-forever.LICENSE`) is the client of
 [XY Forever](https://github.com/trappar/xy-forever), unchanged: `dist/xy-forever.mjs` of its npm package. For now it is
-built from commit `4d3ff9ab`, which is not on npm yet, and its first line says so. [Connect](#with-xy-forever)
+built from commit `8bcc432c`, which is not on npm yet, and its first line says so. [Connect](#with-xy-forever)
 talks to an OP–XY in XY Forever's menu through it, over Web Serial, which `Permissions-Policy` allows for the site
 itself only. The single-file builder leaves it out.
 

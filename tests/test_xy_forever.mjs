@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 
 // The client the site carries (docs/builder.md, XY Forever client). A new file is a new hash here, and a new version or,
 // for one built from source, commit.
-const VERSION = '0.4.0', COMMIT = '4d3ff9ab', SHA256 = '40f64ad5651ee00a72e084d4e977b61e582ce695e3da1b2f0a17558ea294d6dd';
+const VERSION = '0.4.0', COMMIT = '8bcc432c', SHA256 = 'dd21da995bd32438621beb1a4022383f63db362a51493981317b39616490c734';
 const read = name => readFileSync(new URL('../builder/' + name, import.meta.url));
 
 test('the XY Forever client is the version and file named here, with its licence', () => {

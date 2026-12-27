@@ -410,6 +410,12 @@ test('step 4 installs, says what is there now, and starts it', async t => {
   assert.equal(f.state(), 'started'); assert.equal(f.started, 'user-open-xy');
 });
 
+test('before an install the page says to keep the cable connected', async t => {
+  const f = screen(t, {granted: true}); f.connect.start(4); await f.settle();
+  assert.deepEqual([f.state(), f.$('connect-care').hidden], ['ready', false]);
+  f.connect.start(1); await f.settle(); assert.deepEqual([f.state(), f.$('connect-care').hidden], ['connected', true]);
+});
+
 test('a cable pulled while installing: back again it goes on by itself, unless another step is open by then', async t => {
   for (const left of [false, true]) await t.test(left ? 'left' : 'stayed', async t => {
     const f = screen(t, {granted: true, selection: ['moth']});
