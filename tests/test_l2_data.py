@@ -160,6 +160,16 @@ class Planner(unittest.TestCase):
         check = source.split('void data_check() {', 1)[1].split('\n}\n', 1)[0]
         self.assertIn('ll::data_split_ok(sdk_l2_table)', check)
 
+    def test_first_file_effect_can_use_the_pool_before_the_first_tick(self):
+        source = (PLATFORM / 'runtime/L2Loader.cpp').read_text(encoding='utf-8')
+        startup = source.split('void sdk_l2_startup() {', 1)[1].split('\n}\n', 1)[0]
+        self.assertNotIn('if (!banks) return;', startup)
+        self.assertLess(startup.index('word(kL2Init) = banks'), startup.index('data_check();'))
+        self.assertIn('(word(kL2Istat) & required) == required', startup)
+        init = source.split('int* sdk_l2_file_buffer(u32 track, u32 bytes) {', 1)[1].split('\n}\n', 1)[0]
+        self.assertIn('ll::data_file_take(', init)
+        self.assertNotIn('data_check()', init)
+
     def test_a_release_that_does_not_wait_is_caught(self):
         self.mutant('        if (r.flag == flag && now - r.since < settle) continue;\n', '',
                     'no region for the effect|before a block boundary|freed or moved')

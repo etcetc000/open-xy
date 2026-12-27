@@ -416,14 +416,24 @@ void sdk_l2_startup() {
     // A software reset can clear even the two stock banks' status bits. Request only unused
     // banks through L2CTL0_INIT. Never issue a memory read or write to a bank to initialize it.
     const u32 banks = ll::startup_banks(word(kL2Istat), word(kL2Pctl), word(kL2Actl), upper);
-    if (!banks) return;
-    const u32 kL2Init = 0x20008024;
-    word(kL2Init) = banks;
-    __asm__ __volatile__("SSYNC;" : : : "memory");
-    // A missing bank must never stall boot, even if the cycle counter is stopped.
-    const u32 start = cycles();
-    for (u32 i = 0; i < 65536 && cycles() - start < 1600000; ++i)
-        if ((word(kL2Istat) & banks) == banks) break;
+    if (banks) {
+        const u32 kL2Init = 0x20008024;
+        word(kL2Init) = banks;
+        __asm__ __volatile__("SSYNC;" : : : "memory");
+        // A missing bank must never stall boot, even if the cycle counter is stopped.
+        const u32 start = cycles();
+        for (u32 i = 0; i < 65536 && cycles() - start < 1600000; ++i)
+            if ((word(kL2Istat) & banks) == banks) break;
+    }
+#ifdef OPXY_L2_DATA
+    // A file effect can initialize before the first send selection or background tick. Validate
+    // the pool here, including on a cold boot. Leave a pending bank for the usual first-use check.
+    const u32 required = kWideBanks | kUpperBanks;
+    if (upper && (word(kL2Istat) & required) == required) {
+        Masked m;
+        data_check();
+    }
+#endif
 #endif
 }
 
