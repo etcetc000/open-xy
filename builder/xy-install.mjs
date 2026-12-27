@@ -109,9 +109,9 @@ function idFor(name, library) {
   for (let n = 1;; n++) { const id = `user-${slug}${n === 1 ? '' : '-' + n}`; if (!library.some(entry => entry.id === id)) return id; }
 }
 
-// The name for a new Open-XY. A cable pulled between the two renames of XY Forever's swap leaves none of the one written
-// over (`kept`, unfinished's): it comes back under the name it was to have, or under the one that gives it its ID back,
-// which the workspace XY Forever parks its open project in goes by. `taken`: the names other firmwares keep.
+// The name for a new Open-XY. A cable pulled between the two renames of XY Forever's swap left none, with a client up to
+// 4d3ff9ab, of the one written over (`kept`, unfinished's): it comes back under the name it was to have, or under the
+// one that gives it its ID back, which the workspace XY Forever parks its open project in goes by. `taken`: the names other firmwares keep.
 function newName(client, library, taken, bundle, kept) {
   const name = client.defaultOpenXyName(bundle, taken);
   if (!kept?.entry) return name;
@@ -381,8 +381,8 @@ export async function writeBuild(client, connection, device, bundle, {packaged, 
     try { await work(); return true; }
     catch (error) { if (client.isXyfError(error, 'disconnected', 'timeout', 'in_use')) throw error; return false; }
   };
-  // One a cut swap took out that comes back under another ID: the project open in it, which XY Forever parks under the old
-  // one, is saved among the others. Where that fails it stays in the old one's workspace folder.
+  // One an earlier client lost in a cut swap that comes back under another ID: the project open in it, which XY Forever
+  // parks under the old one, is saved among the others. Where that fails it stays in the old one's workspace folder.
   const back = [];
   if (!openXy && kept?.entry && idFor(name, library) !== kept.entry)
     await attempt(async () => back.push(...await saveOpenProject(client, connection, {id: kept.entry, label: kept.was ?? 'Open-XY'})));

@@ -88,7 +88,7 @@ const WAITING = new Set(['choosing', 'connecting', 'asking', 'disconnecting', ..
 // Step 4's own states: left with it, and shown again only by what leads to them.
 const INSTALL = new Set(['preparing', 'notPrepared', 'ready', 'installed', 'started', 'replace', 'repair', 'official', 'full', 'space', 'notInstalled', 'notStarted']);
 // Where an install can be started from: the page then says not to cut it.
-const CARE = new Set(['ready', 'replace', 'repair']);
+const CARE = new Set(['ready', 'replace', 'repair', 'unfinished', 'notInstalled']);
 
 const fileIds = ({mods}) => mods.files.map(file => file.id);
 // An older Open-XY on the screen: never by its version alone, which the new one can have too. Its label follows where there
