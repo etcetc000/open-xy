@@ -2,6 +2,9 @@
 
 ## 2.0 beta
 
+- Let the artwork of a machine file's page take up to 640 KiB on the device, from 384 KiB. Only the page that shows has
+  its artwork in memory. With standard memory the pages of the loaded machines get 256 KiB less for it. An Open-XY
+  before 2.0.2 shows the generic page for artwork over 384 KiB.
 - Move **Use shared RAM** from the bar below the machines to the Extensions page, and say what it gives: about three
   times the room for samples in a project. It stays on by default.
 - Start Open-XY by itself a few seconds after the site has installed it. **Change something else** stops that, and it

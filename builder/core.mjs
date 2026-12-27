@@ -4035,7 +4035,7 @@ function withContent(parts, files) {
 // the file can't be rewritten exactly, so the caller installs it as published: never half-changed.
 // What stock keeps of a page's artwork on the GUI processor (tooling/loadable/budgets.py artwork_bytes, LoadFile.hpp
 // svgBytes), and the most a page may take (ARTWORK_ROOM).
-const ARTWORK_ROOM = 384 << 10;
+const ARTWORK_ROOM = 640 << 10;
 // The texts stock gives a kernel mutex each, as LoadFile.hpp svgBytes counts them: elements whose name starts with "text".
 const svgTexts = svg => (svg.match(/<text/g) ?? []).length;
 function artworkBytes(svg) {

@@ -20,7 +20,7 @@ from tooling.language import PORTABLE_STD
 from tooling.loadable import (
     budgets, container, descriptors, eligible, interface, loader_source, packing, part_link, reference_loader, verifier, xymod
 )
-from tooling.pipeline import config
+from tooling.pipeline import ROOT, config
 import loadable_source
 from test_divide import blackfin_compiler
 
@@ -2155,6 +2155,11 @@ class StandalonePackaging(unittest.TestCase):
                          4 * budgets.ARTWORK_COMMAND)
         self.assertEqual(budgets.artwork_bytes(svg), 5328)
         self.assertEqual(budgets.artwork_bytes(b''), budgets.ARTWORK)
+
+    def test_the_builder_has_the_same_artwork_limit_and_it_comes_out_of_the_gui_budget(self):
+        builder = (ROOT / 'builder/core.mjs').read_text(encoding='utf-8')
+        self.assertIn(f'const ARTWORK_ROOM = {budgets.ARTWORK_ROOM >> 10} << 10;', builder)
+        self.assertEqual(budgets.ARTWORK_ROOM + budgets.GUI_BUDGET, 5_767_168)
 
     def test_the_runtime_has_an_entry_point_of_each_kind_per_slot_and_the_budget(self):
         from tooling import contract, l2_hot
