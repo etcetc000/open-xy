@@ -93,6 +93,7 @@ DOMAINS = {
         'EncoderActivity.hpp', 'OutputLevels.hpp', 'telemetry_hooks.s', 'TelemetryNative.cpp',
         'TelemetryRegistry.cpp',
     ),
+    'tape': ('TapeHost.cpp', 'TapeHost.hpp'),
     'track': (
         'AuxBrain.cpp', 'AuxBrain.hpp', 'aux_brain_hooks.s', 'aux_hooks.s', 'AuxMenu.cpp', 'aux_menu_hooks.s',
         'AuxTracks.cpp', 'track_call.s', 'TrackControl.cpp', 'TrackControl.hpp', 'track_control_hooks.s',

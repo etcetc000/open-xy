@@ -195,7 +195,7 @@ LOADER_BASE_USERS = ('loadable', 'trackControl', 'auxTrack', 'controlNotes', 'sy
                      'sample',
                      'player', 'trackInstrument', 'lifecycle', 'projectState', 'noteSource', 'patternLoop', 'shiftButtons', 'tonePitch',
                      'motion', 'inputMonitor', 'live_input', 'master_filter', 'drumline_page',
-                     'sampleStudio', 'romFloat', 'controlInteraction', 'deviceIdentity')
+                     'sampleStudio', 'romFloat', 'controlInteraction', 'deviceIdentity', 'tape')
 
 
 def is_loader_base(machines):
@@ -277,6 +277,11 @@ def controls_defines(m):
             (('-DOPXY_PLAYER_STATE_LOADED=1',) if player_state_extra(m) and eligible.loaded(m) else ()))
 
 
+def page_keys(m):
+    """Whether the machine declares trackControl.pageKeys (docs/machines/track-control.md)."""
+    return bool((m.definition['resources'].get('trackControl') or {}).get('pageKeys'))
+
+
 def own_unit_defines(m):
     """The defines machine `m`'s own units compile with, whatever else its build holds: a
     player's Controls defines (controls_defines); a player's lifecycle options
@@ -300,7 +305,9 @@ def own_unit_defines(m):
     room = ((PROJECT_ROOM_DEFINE + str(player_project_bytes(m)),)
             if player_project_bytes(m) > PROJECT_STATE_DEFAULT and not eligible.loaded(m) else ())
     from ..machine_modules import flags
-    return controls_defines(m) + lifecycle + saved + loops + stored + after + room + tuple(flags(m))
+    # A track control machine that does not declare pageKeys can't name them, so its file needs no base that has them.
+    keys = ('-DOPXY_NO_PAGE_KEYS=1',) if 'trackControl' in m.definition['resources'] and not page_keys(m) else ()
+    return controls_defines(m) + keys + lifecycle + saved + loops + stored + after + room + tuple(flags(m))
 
 
 def sdk_defines(machines):
@@ -420,7 +427,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'device_identity_hooks', 'sample_studio_host', 'sample_studio_hooks', 'sample_studio_audio', 'master_bus',
              'track_instrument', 'track_instrument_hooks', 'player_lifecycle', 'player_lifecycle_hooks', 'player_buttons', 'player_project', 'player_loops', 'player_global',
              'player_source_hooks', 'tone_pitch', 'tone_pitch_hooks', 'tone_voices', 'tone_voices_hooks',
-             rom_float.UNIT, 'loadable', 'l2_loader', 'l2_loader_hooks', *full_memory.UNITS)
+             rom_float.UNIT, 'loadable', 'l2_loader', 'l2_loader_hooks', 'tape_host', *full_memory.UNITS)
 # SDK units that exist only for a profile service, linked when a machine needs it.
 UNIT_SERVICES = dict.fromkeys(('sample_machines', 'sample_hooks', 'sample_callbacks', 'sample_cache',
                                'sample_cache_stock', 'sample_cache_hooks', 'sample_progress',
@@ -518,6 +525,7 @@ UNIT_SERVICES.update(dict.fromkeys(('drum_send', 'drum_send_hooks'), 'drum_sends
 # A synth's track stage (SDK 1.24, track_stage.py): the shared handler of stock's
 # track call (track_call.s) and its runtime, linked only with such a synth. A build
 # with per-key sends alone keeps their own handler.
+UNIT_SERVICES['tape_host'] = 'tape'
 UNIT_SERVICES.update(dict.fromkeys(('track_call', 'track_stage'), 'track_stage'))
 # A padMix kit's step locks hook note start's pad payload (DrumLocks.cpp).
 UNIT_SERVICES['drum_locks'] = 'drum_locks'
@@ -615,6 +623,12 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
 
         def cxx(path):
             return 'cxx', str(path), includes(), defines
+        if step == 'track_control' and 'tape' in services:
+            return 'cxx', TEMPLATES + 'track/TrackControl.cpp', includes(), (*defines, '-DOPXY_TAPE_HOST=1')
+        if step == 'track_hooks' and 'tape' in services:
+            return 'as', TEMPLATES + 'track/track_hooks.s', ('--defsym', 'OPXY_TAPE_DRY=1')
+        if step == 'track_call' and 'tape' in services:
+            return 'as', TEMPLATES + 'track/track_call.s', ('--defsym', 'OPXY_TAPE_HOST=1')
         if split and step in SPLIT_UNITS:
             return 'cxx', str(SPLIT_UNITS[step]), includes(), (*defines, '-ffunction-sections')
         def extension_cxx(path, extra=()):

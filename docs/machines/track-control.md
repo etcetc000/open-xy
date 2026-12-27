@@ -39,6 +39,11 @@ In SDK 2.x, omit `writes` for a read-only controller. List only the operations y
 
 The adapter discards requests without permission before the host applies them.
 Live input (`inputNotes`) and controller state (`savedBytes`) are independent.
+
+With `"pageKeys": true` in `trackControl`, the machine's own page can take the keyboard, the track, step, page and
+transport keys and the encoders' presses, and light the steps (`Input::keys`, `Overlay::own_keys` and the fields after
+them in `opxy/track_control/TrackControl.hpp`). What a page doesn't ask for stays with stock. Such a machine's file needs
+interface 1.3; every other file keeps the version it needed.
 None of these permissions writes sequencer notes. SDK 1.x Aux synths keep their
 existing access.
 

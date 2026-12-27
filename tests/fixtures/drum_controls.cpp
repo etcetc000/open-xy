@@ -53,9 +53,16 @@ static unsigned audition_context;
 static bool deliver_packets = true;
 static unsigned char last_packet[256];
 static unsigned packet_size, extended_packets, plain_packets;
+static bool lift_newest;
+static unsigned lift_pastes;
 extern "C" {
 opxy::u32 sdk_sample_alias(opxy::u32) __asm__("sdk_sample_alias");
 opxy::u32 sdk_sample_neutral_engine(opxy::u32) __asm__("sdk_sample_neutral_engine");
+// The tape's lift (tape/TapeHost.cpp): it takes a paste while it is newer than the last pad copied.
+opxy::u32 sdk_tape_lift_paste(opxy::u32, opxy::u32) __asm__("sdk_tape_lift_paste");
+opxy::u32 sdk_tape_lift_paste(opxy::u32, opxy::u32) { if (!lift_newest) return 0; ++lift_pastes; return 1; }
+opxy::u32 sdk_tape_lift_copied() __asm__("sdk_tape_lift_copied");
+opxy::u32 sdk_tape_lift_copied() { lift_newest = false; return 0; }
 opxy::u32 sdk_screen_sample_page() { return 0; }
 static const SampleMachine sdk_sample_machines_rows[] = {
     {reinterpret_cast<const char*>(35), 7, owned, defaults, assign, control, nullptr, 0, nullptr, nullptr, nullptr, nullptr, slice_clock},
@@ -325,6 +332,13 @@ int main() {
         check(std::memcmp(clipboard, source, sizeof(source)) == 0);
     }
     check(publishes == 4);
+    // A tape lift newer than the pad copied takes the paste, the pad and stock's clipboard untouched; a pad copied
+    // after it is what pastes again.
+    lift_newest = true;
+    unsigned kept[32]; std::memcpy(kept, destination, sizeof(kept));
+    check(sdk_sample_pad_paste(0, 62) == 1 && lift_pastes == 1 && publishes == 4);
+    check(std::memcmp(destination, kept, sizeof(kept)) == 0 && std::memcmp(clipboard, source, sizeof(source)) == 0);
+    check(sdk_sample_pad_copy(0, 60) == 1 && !lift_newest);
     // Failure must restore the original clipboard too.
     engine = 3; paste_succeeds = false;
     check(sdk_sample_pad_paste(0, 62) == 0 && publishes == 4);

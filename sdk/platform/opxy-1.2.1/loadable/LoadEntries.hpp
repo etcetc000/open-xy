@@ -119,6 +119,12 @@ int sdkLoaderRegisterEngine(const Record* record)
     offered_record = const_cast<Record*>(record);
     return 1;
 }
+/// The same for a tape machine's calls: activateMachine passes them on.
+// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
+void sdkLoaderTapeAttach(const opxy::platform::TapeClient* client)
+{
+    offered_tape = client;
+}
 /// The same for an effect's record.
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 int sdkLoaderRegisterEffect(const Record* record)
@@ -471,8 +477,9 @@ static void startupCompleteJob(void*)
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 void sdkLoaderTick()
 {
-    // Only a registered owner can accept a snapshot request. Rows appear at activation.
-    if (sdk_audio_owner_count) {
+    // Only a registered owner can accept a snapshot request. Rows appear at activation; a tape
+    // machine has none here, but answers for its own key (TelemetryRegistry.cpp).
+    if (sdk_audio_owner_count || sdkTapeNumber()) {
         sdkTelemetryAudioService();
     }
     if (l2Enabled()) {

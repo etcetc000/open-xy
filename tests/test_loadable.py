@@ -1045,6 +1045,8 @@ class Glue(unittest.TestCase):
         self.assertIn('giveBack(s);\n            s.reason = v;', compare)
         # The audio role works in bg_worker, never in the receiver or the audio task.
         tick = body('void sdkLoaderTick() {')
+        # A page's updates are sent for a tape machine alone too: it has no row of its own to count.
+        self.assertIn('if (sdk_audio_owner_count || sdkTapeNumber()) sdkTelemetryAudioService();', tick)
         self.assertIn('if (results_heard && (!compared || newest.heard != handled || leave_due)) job = &wantJob;', tick)
         self.assertIn('(OPXY_STOCK(8d4dd728))(nullptr, 0, job, 0);', tick)
         receiver = body('u32 sdkLoaderBoard(void* board, const unsigned char* message) {')
@@ -1111,10 +1113,10 @@ class Glue(unittest.TestCase):
     def test_a_part_that_names_a_stock_address_is_refused(self):
         from unittest import mock
         # One file serves both memory layouts because it reaches stock through the base's export table alone.
-        names = {xymod.EXPORT_NAMES[0], 'stock_8c048788'}
+        names = {xymod.EXPORT_NAMES[0], 'stock_8c000000'}
         with mock.patch('tooling.runtime.symbols', return_value=(set(), names)), \
                 mock.patch.object(part_link, 'referenced', return_value=names):
-            with self.assertRaisesRegex(ValueError, 'gem: its audio part imports stock_8c048788, outside the export table'):
+            with self.assertRaisesRegex(ValueError, 'gem: its audio part imports stock_8c000000, outside the export table'):
                 part_link.check_imports(SimpleNamespace(id='gem'), [b''])
 
     def test_a_helper_that_is_only_declared_is_no_import(self):
@@ -1975,7 +1977,8 @@ class RuntimeMultiplyTests(unittest.TestCase):
                                'sdk_effect_ready': 'sdk_loader_effect_ready',
                                'sdk_screen_ready': 'sdk_loader_screen_ready',
                                '__ZN4opxy8platform17descriptorCaptionERKNS_10parameters19ParameterDescriptorElPc':
-                                   'sdk_loader_descriptor_caption'})
+                                   'sdk_loader_descriptor_caption',
+                               'sdk_tape_attach': 'sdk_loader_tape_attach'})
 
 
 CAPTION_HARNESS = r'''#include <cstdio>

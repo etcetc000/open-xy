@@ -54,6 +54,10 @@ def generate_registration(directory, m, memory=STANDARD):
             # role at boot (VoiceHeap.hpp); an unselected synth in a browser kit never reserves.
             declarations.append(f'opxy::u32 {p}_voice_heap_reserve() __asm__("{p}_voice_heap_reserve");')
             entries[p + '_register()'] = f'({p}_voice_heap_reserve(), sdk_register_engine(&record))'
+        if (m.definition['resources'].get('trackControl') or {}).get('pageKeys'):
+            # Names the page keys' export, so that the machine's file asks for a base that has them.
+            declarations.append('int sdk_control_page_keys() __asm__("sdk_control_page_keys");')
+            entries[p + '_register()'] = f"(sdk_control_page_keys(), {entries[p + '_register()']})"
         entries[p + '_record_ready()'] = 'sdk_engine_ready(&record, nullptr)'
         entries[p + '_name_matches(const void* string)'] = 'sdk_name_matches(&record, string)'
         entries[p + '_ready()'] = f'sdk_engine_ready(&record, {screen})'

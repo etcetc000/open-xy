@@ -212,6 +212,7 @@ void giveBack(Slot& s)
     s.made = nullptr;
     s.player = nullptr;
     s.own = nullptr;
+    s.tape = nullptr;
     s.l2 = s.l2Entry = 0;
     while (s.taken) {
         giveLast(s);

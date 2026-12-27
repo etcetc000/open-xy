@@ -39,6 +39,8 @@ const u32 longest_note_us = 8000000;
 // Turns of the machine's own encoders one tick can deliver.
 /// Maximum edits or events accepted in one control tick.
 const u32 turn_capacity = 16;
+/// Keyboard keys a machine's page takes (Overlay::own_keys), a tick's worth.
+const u32 key_capacity = 16;
 // Live input is bounded per GUI tick; overflow means later events were dropped.
 /// Maximum edits or events accepted in one control tick.
 const u32 input_note_capacity = 32;
@@ -94,6 +96,28 @@ struct Turn {
     i16 direction;
 };
 
+/// A key on the machine's page: a keyboard key (Overlay::own_keys) with `pitch` as stock would play it and
+/// `position` the key counted from the keyboard's lowest (0..23 at the keyboard's default octave: the pitch's
+/// distance from F 53, wrapped to two octaves); or a track key (Overlay::own_track_keys), position
+/// track_key_position + 0..7 and pitch 0; or Record (Overlay::own_record_key), position record_key_position and
+/// pitch 0; or Play (Overlay::own_play_key), position play_key_position and pitch 0; or Stop (Overlay::own_stop_key),
+/// position stop_key_position and pitch 0; or minus and plus (Overlay::own_octave_keys), positions minus_key_position
+/// and plus_key_position, pitch 0. `pressed` 1 or 0 (released), `shift` 1 while Shift was held.
+struct Key {
+    u8 pitch,     ///< A keyboard key's pitch, else 0.
+        position, ///< Which key it is.
+        pressed,  ///< 1 pressed, 0 released.
+        shift;    ///< 1 while Shift was held.
+};
+const u32 track_key_position = 24;  ///< Key::position of track key 1; the other seven follow.
+const u32 record_key_position = 32; ///< Key::position of Record.
+const u32 play_key_position = 33;   ///< Key::position of Play.
+const u32 stop_key_position = 34;   ///< Key::position of Stop.
+const u32 minus_key_position = 35;  ///< Key::position of minus.
+const u32 plus_key_position = 36;   ///< Key::position of plus.
+/// The encoders' presses (Overlay::own_encoder_keys), E1..E4.
+const u32 encoder_key_position = 37;
+const u32 step_key_position = 41; ///< 16 steps on the page that owns them. Position 57 cancels a lost release.
 /// Read-only track snapshot collected before overlays are applied.
 struct Input {
     /// Track identity for this callback, independent of the selected page.
@@ -143,7 +167,36 @@ struct Input {
     /// during control(), read one saved word of the current instrument pattern. On
     ///     failure, leave value untouched.
     bool (*read_stored)(u32 track, u32 index, i32& value);
+#ifndef OPXY_NO_PAGE_KEYS  // the rest needs trackControl.pageKeys
+    /// While this copy takes the keyboard (Overlay::own_keys) or lets it play another track
+    /// (Overlay::play_keys_on): presses and releases since the last
+    /// tick, oldest first. Needs the extensions service in the build (the live-note hooks); without it, none.
+    u32 key_count;
+    Key keys[key_capacity]; ///< Those keys.
+    /// The instrument track (0..7) selected last before this one, for Overlay::play_keys_on:
+    /// only a track no track control machine runs on counts (a machine's own track never: its page
+    /// redirects or takes the keyboard), followed on every tick a track is selected, not only at a key press; tracks
+    /// (8) while none has been selected yet this boot.
+    u32 last_instrument;
+    /// 1 once the queued-key hook has run this boot (a build with an extension or Shift buttons links
+    /// it; any key that isn't a keyboard key passes it), so Overlay::own_record_key takes Record; 0 leaves Record
+    /// with stock.
+    u32 record_key_owned;
+    /// 1 while the machine's page is shown (its track selected, the instrument/aux screen with nothing
+    /// over it, no project loading): exactly while its own keys, own Record and play_keys_on are in effect. A page
+    /// can let go of what only its page should start (an armed recording, say) when this goes to 0.
+    u32 page_shown;
+    /// 1 on the tick after the SDK gave up a Play this copy asked for (Overlay::play): the sequencer
+    /// wasn't seen playing after play_tries presses play_retry_ms apart; else 0.
+    u32 play_refused;
+    /// M1 to M4 still held by this page. Bit 0 is M1. A short tap can end before this tick.
+    u32 page_held;
+#endif
 };
+/// Overlay::play: presses handed to stock before Input::play_refused.
+const u32 play_tries = 3;
+/// Overlay::play: the wait for the sequencer after each press.
+const u32 play_retry_ms = 250;
 
 // What the machine returns each tick. An overlay entry for the machine's own
 // track, or outside tracks x track_parameters, is ignored; a later entry for
@@ -187,6 +240,95 @@ struct Overlay {
     // Releases follow their corresponding press; routing stops when deselected.
     /// Destination instrument for forwarded notes.
     u32 input_route;
+#ifndef OPXY_NO_PAGE_KEYS  // the rest needs trackControl.pageKeys
+    /// 0 on entry. 1 asks for the keyboard while the machine's page is shown (the instrument/aux
+    /// screen with its track selected): its keys then play nothing (no note, nothing recorded) and arrive in
+    /// Input::keys instead. A key pressed before keeps its release with stock.
+    u32 own_keys;
+    /// 0 on entry. 1 + an instrument track (0..7): while the machine's page is shown, the keyboard plays
+    /// that track's instrument instead of the machine's track, as a preview plays: never recorded into any
+    /// pattern. Ignored while own_keys takes the keyboard. Its presses and releases also arrive in Input::keys
+    /// (as own_keys's do), so the page can act on a key it lets play.
+    u32 play_keys_on;
+    /// 0 on entry. 1 asks for the track keys while the machine's page is shown: track keys 1-8 then
+    /// select nothing and arrive in Input::keys (track_key_position + 0..7), Shift held or not. A second press of
+    /// the same track key within a third of a second goes to stock instead, so a double press leaves the page;
+    /// never one with Shift held (both presses arrive), nor one of a key keep_double_press names.
+    u32 own_track_keys;
+    /// 0 on entry. With own_track_keys: bit i (0..7) keeps a double press of track key i + 1 with the page
+    /// (both presses arrive in Input::keys), for a key whose function a quick second press repeats.
+    u32 keep_double_press;
+    /// 0 on entry. 1 asks for Record while the machine's page is shown: its presses and releases then
+    /// arrive in Input::keys (record_key_position, Shift held or not) and stock never sees them, so Record does
+    /// nothing of stock's there (no sequencer record: Record + Play records nothing into a pattern, the step
+    /// lights stay as they are). A Record pressed before the page showed keeps its release with stock. In effect
+    /// while Input::record_key_owned is 1.
+    u32 own_record_key;
+    /// 0 on entry. 1 asks for Play while the machine's page is shown, as own_record_key does for Record:
+    /// its presses and releases arrive in Input::keys (play_key_position) and stock never sees them, so the
+    /// sequencer doesn't start. Ask only while the page has a use for Play (it is read each tick); in effect while
+    /// Input::record_key_owned is 1. 2 only watches Play: its presses and releases (Shift held or not) arrive in
+    /// Input::keys as with 1, and stock still gets them, so the sequencer starts as ever: the page sees how long Play
+    /// is held, and a Play with Shift held, which stock ignores (the page can start the sequencer then: play).
+    u32 own_play_key;
+    /// 0 on entry. 1 starts stock's transport as Play does, after control() returns: the SDK hands stock's
+    /// key handler a Play press now and its release on the next tick, as an unshifted Play even while Shift is held
+    /// (stock ignores a shifted Play). Until the sequencer is seen playing it presses again play_retry_ms after each
+    /// press, while it isn't playing, up to play_tries presses; then Input::play_refused tells the page. A Play or
+    /// Stop pressed meanwhile ends the retries. For a page that took Play (own_play_key) and starts the sequencer
+    /// later itself.
+    u32 play;
+    /// 0 on entry. 1 asks for Stop while the machine's page is shown and the sequencer is stopped: its
+    /// presses and releases then arrive in Input::keys (stop_key_position) and stock never sees them. While the
+    /// sequencer plays (at the press), Stop stays stock's and stops it. In effect while Input::record_key_owned is 1.
+    u32 own_stop_key;
+    /// 0 on entry . 1 asks for minus and plus (the octave keys) while the machine's page is shown:
+    /// their presses and releases (Shift held or not) then arrive in Input::keys (minus_key_position,
+    /// plus_key_position) and stock never sees them, so the keyboard's octave doesn't change on that page. A key
+    /// pressed before the page showed keeps its release with stock. In effect while Input::record_key_owned is 1.
+    /// Set 3 instead of 1 for one update to show the stock octave indicator for play_octaves.
+    /// This requires a redirected keyboard. The instrument's stored octave stays unchanged.
+    u32 own_octave_keys;
+    /// 0 on entry . 1 asks for the page keys M1..M4 while the machine's page is shown on an
+    /// instrument track (trackControl.instrument): their presses then arrive as Input::page_key (1..4) and stock never
+    /// sees them, so the page stays the machine's (M2/M3 don't open the envelope or filter, M4 not the LFO). Shift +
+    /// M1 stays stock's (the engine list), Shift + M2..M4 arrive with Input::shift. While the page key word shows
+    /// another page of the track (the page stock had for the track selected before), the SDK puts the engine page
+    /// back. In effect while Input::record_key_owned is 1.
+    /// A Tape page may also claim Shift + M1 (bit 1) and request the native
+    /// filter for this track on this tick (bit 2). Bit 0 must be set for both.
+    u32 own_page_keys;
+    /// 1 takes the encoders' presses, E1..E4 (queued keys 10..13): each press and release arrives
+    /// in Input::keys (encoder_key_position + 0..3, Shift held or not) and stock never sees them, so no click, no
+    /// alternate's switch and no Shift action happen. A turn is still a turn. In effect while the page shows.
+    u32 own_encoder_keys;
+    ///, 0 on entry: with own_track_keys, the double press's window in ms (a second plain press
+    /// of a key within it goes to stock); 0 keeps a third of a second (330).
+    u32 double_press_ms;
+    ///, 0 on entry: 1 + a track key (0..7): leave the page as stock's press of that key does
+    /// (it selects that track): the SDK hands stock's key handler its press now and its release on the next tick.
+    /// Only while the page shows. For a held track key that leaves.
+    u32 leave_by_key;
+    /// On an instrument page, plain 1-8 returns to the preceding instrument track.
+    /// Without history use the keyboard destination. Shift + 1-8 stays with stock.
+    u32 return_on_instrument;
+    /// While visible, take the sixteen step buttons and their lights together.
+    /// A press stays with its original owner through release. Step 1 is bit zero.
+    u32 own_steps;
+    u32 step_lights; ///< The steps lit.
+    u32 step_focus; ///< The steps lit brighter.
+    u32 step_red; ///< Select red instead of white on these steps. Brightness follows lights and focus.
+    /// Take a stopped Play arriving in the same key batch as Record before
+    /// the next tick can update own_play_key. Ordinary Play remains watched.
+    u32 take_record_play;
+    /// Live-key preview only. Whole octaves (-4..4) for new presses
+    /// routed with play_keys_on. Each release follows its original pitch.
+    i32 play_octaves;
+    /// An aux keyboard can use the destination instrument's stock octave
+    /// instead of play_octaves. A signed step is consumed on this tick only.
+    u32 follow_instrument_octave;
+    i32 instrument_octave_step; ///< That step: -1, 0 or 1.
+#endif
 };
 
 // GUI side, for a display: how many tracks hold the same machine as `track`,

@@ -310,6 +310,8 @@ def service_fallbacks(services, shared=False):
         fallbacks['player_project'].update(dict.fromkeys(('sdk_player_project_forget', 'sdk_player_state_track',
                                                           'sdk_player_project_spilled'), 'kit_absent'))
         fallbacks['track_stage'] = {'sdk_track_stages_changed': 'kit_absent'}
+        # A build with the loader that isn't a base for any file: no tape machine comes from one.
+        fallbacks.setdefault('tape', {}).update(dict.fromkeys(('sdk_tape_attach', 'sdk_tape_number'), 'kit_absent'))
         fallbacks['extensions'].update(dict.fromkeys(LOADER_EXTENSION_CALLS, 'kit_absent'))
         # What the first answer starts for an extension that monitors the input or processes the master bus.
         fallbacks.setdefault('input_monitor', {})['sdk_input_monitor_startup'] = 'kit_absent'
@@ -326,7 +328,18 @@ def service_fallbacks(services, shared=False):
         # The on-chip loader's tick runs stock's background service through the audio transport's handler when
         # the build links it; kit_absent tells it to call stock's own routine (l2_loader_hooks.s).
         fallbacks.setdefault('telemetry', {})['sdk_telemetry_tick'] = 'kit_absent'
+    if 'extensions' in services:
+        fallbacks.setdefault('control', {}).update(dict.fromkeys(
+            ('sdk_control_key_offer', 'sdk_control_track_key', 'sdk_control_record_key'), 'kit_absent'))
+    if 'telemetry' in services:
+        fallbacks.setdefault('tape', {})['sdk_tape_owner'] = 'kit_absent'
+    if 'samples' in services:
+        # A pad copied or pasted is offered to a tape machine first (tape/TapeHost.cpp).
+        fallbacks.setdefault('tape', {}).update(dict.fromkeys(('sdk_tape_lift_paste', 'sdk_tape_lift_copied'), 'kit_absent'))
+    if 'track_stage' in services:
+        fallbacks.setdefault('tape', {}).update(dict.fromkeys(('sdk_tape_stage_play', 'sdk_tape_stage_track'), 'kit_absent'))
     if shared:
+        fallbacks.setdefault('tape', {}).update(dict.fromkeys(MASTER_TAPE_BUS, 'kit_absent'))
         fallbacks.setdefault('master_filter', {}).update(dict.fromkeys(MASTER_PROCESSOR_BUS, 'kit_absent'))
         fallbacks.setdefault('sample_studio', {}).update(dict.fromkeys(MASTER_STUDIO_BUS, 'kit_absent'))
     return fallbacks
@@ -341,6 +354,7 @@ MIXER_STUDIO = ('sdk_studio_mixer_begin', 'sdk_studio_voice', 'sdk_studio_gain',
 # and Sample Studio's player's.
 MASTER_PROCESSOR_BUS = ('sdk_processor_process', 'sdk_processor_receive')
 MASTER_STUDIO_BUS = ('sdk_studio_master', 'sdk_studio_receive')
+MASTER_TAPE_BUS = ('sdk_tape_source', 'sdk_tape_master', 'sdk_tape_receive')
 
 
 def absent_extension_symbols(e):

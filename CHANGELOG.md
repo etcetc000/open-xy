@@ -2,6 +2,10 @@
 
 ## 0.9 beta
 
+- Let an aux track machine's own page take keys (`trackControl.pageKeys`): the keyboard, the track, step, page and
+  transport keys and the encoders' presses.
+- Interface 1.3: a base can load a tape machine from its file, one that plays through the mixer, records tracks and the
+  master, and pastes onto samplers. It stays in memory until the restart. Files that use none of this load where they did.
 - Run a machine file's audio code from on-chip memory also where it divides 64-bit numbers, and package a machine whose
   compiled code only names an arithmetic helper without calling it. Before, the first ran from slower memory and the
   second could not be packaged.

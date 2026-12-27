@@ -224,12 +224,34 @@ sdk_track_mix:
     P2 = 127;
     R1 = [I0++];
     R1 = R0 * R1 (T);
+    /* For the one track playing Tape, mirror the already ramped dry products
+     * into DryBlock. The send loops and the live master stay untouched.
+     * P1 and R3 are dead here. A skipped mix writes no valid flag. */
+.ifdef OPXY_TAPE_DRY
+    P1.L = sdk_tape_dry; P1.H = sdk_tape_dry;
+    P1 = [P1];
+    CC = P1 == 0;
+    IF CC JUMP .Lnormal;
+    R3 = 1;
+    [P1++] = R3;
+    LSETUP (.Lcapture, .Lcapture_end) LC0 = P2;
+.Lcapture:
+    [P1++] = R1;
+    R0 = R2 + R0 (S) || R3 = [I1++] || NOP;
+    R1 = R3 + R1 (S) || R3 = [I0++] || NOP;
+.Lcapture_end:
+    R1 = R0 * R3 (T) || [P0++] = R1 || NOP;
+    [P1] = R1;
+    JUMP .Llast;
+.Lnormal:
+.endif
     LSETUP (.Lmix, .Lmix_end) LC0 = P2;
 .Lmix:
     R0 = R2 + R0 (S) || R3 = [I1++] || NOP;
     R1 = R3 + R1 (S) || R3 = [I0++] || NOP;
 .Lmix_end:
     R1 = R0 * R3 (T) || [P0++] = R1 || NOP;
+.Llast:
     R3 = [I1];
     R1 = R3 + R1 (S);
     [P0] = R1;

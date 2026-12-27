@@ -27,6 +27,12 @@ opxy::u32 sdk_sample_pad_copy(opxy::u32, opxy::u32) __asm__("sdk_sample_pad_copy
 /// @brief Restore compatible parameter settings on the destination key.
 /// @return Status returned by the clipboard operation.
 opxy::u32 sdk_sample_pad_paste(opxy::u32, opxy::u32) __asm__("sdk_sample_pad_paste");
+/// @brief Offer a paste to the tape's lift (tape/TapeHost.cpp); kit_absent, 0, in a build without a tape.
+/// @return Nonzero when the lift is being pasted.
+opxy::u32 sdk_tape_lift_paste(opxy::u32, opxy::u32) __asm__("sdk_tape_lift_paste");
+/// @brief Tell the tape's lift a pad was copied after it.
+/// @return 0.
+opxy::u32 sdk_tape_lift_copied() __asm__("sdk_tape_lift_copied");
 /// @brief Offer an encoder gesture to the active multisampler page.
 /// @return Nonzero if the machine consumed this edit.
 opxy::u32 sdk_sample_multi_control(opxy::u32, opxy::u32, const opxy::u32*, opxy::u32) __asm__("sdk_sample_multi_control");
@@ -500,6 +506,7 @@ u32 sdk_sample_pad_key_engine(u32 track) {
 u32 sdk_sample_pad_copy(u32 track, u32 key) {
     const u32 result = stock<u32(u32, u32)>(OPXY_STOCK(8d581f34))(track, key);
     clipboard_engine = result ? track_engine(track) : kNoEngine;
+    sdk_tape_lift_copied();
     return result;
 }
 /// @brief Restore compatible parameter settings on the destination key.
@@ -507,6 +514,7 @@ u32 sdk_sample_pad_copy(u32 track, u32 key) {
 /// @param key Key associated with the event.
 /// @return Status returned by the clipboard operation.
 u32 sdk_sample_pad_paste(u32 track, u32 key) {
+    if (sdk_tape_lift_paste(track, key)) return 1;   // a tape lift newer than the pad copied
     u32 (*const paste)(u32, u32) = stock<u32(u32, u32)>(OPXY_STOCK(8d581f90));
     if (track >= kTracks || word(OPXY_STOCK(8409fa2c)) != 4) return paste(track, key);
     u32* const clipboard = at<u32>(OPXY_STOCK(8409fb1c));

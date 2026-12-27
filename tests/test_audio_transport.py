@@ -72,8 +72,8 @@ class AudioTransport(unittest.TestCase):
             hooks=[p for p in profile['patches'] if p.get('service') in ('telemetry','audio_tick')]
             self.assertEqual([(p['address'],p['before']) for p in hooks],
                              [('0x8c0ba4f4','00de4d8d106a0000'),('0x8d5b1af4','f9e3d525')])
-            self.assertEqual(profile['services']['telemetry'],['audioTransport'])
-            self.assertEqual(profile['services']['audio_tick'],['audioTransport','l2_loader','loadable'])
+            self.assertEqual(profile['services']['telemetry'],['audioTransport','tape'])  # the tape's status rides the wire too
+            self.assertEqual(profile['services']['audio_tick'],['audioTransport','l2_loader','loadable','tape'])
             self.assertEqual(hooks[0]['symbols'],{'loadable':'sdk_loader_tick_hook','l2_loader':'sdk_l2_tick_hook',
                                                   'telemetry':'sdk_telemetry_tick'})
             self.assertIn('audioTransport',native.service_users([machine]))

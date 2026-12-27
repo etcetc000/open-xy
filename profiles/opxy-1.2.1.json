@@ -208,7 +208,8 @@
     "samples": [
       "sample",
       "drum",
-      "drumline_page"
+      "drumline_page",
+      "tape"
     ],
     "control": [
       "trackControl",
@@ -234,7 +235,8 @@
     ],
     "master_bus": [
       "master_filter",
-      "sampleStudio"
+      "sampleStudio",
+      "tape"
     ],
     "drums": [
       "drum",
@@ -401,10 +403,12 @@
     "parameter_receive": [
       "master_filter",
       "deviceIdentity",
-      "sampleStudio"
+      "sampleStudio",
+      "tape"
     ],
     "telemetry": [
-      "audioTransport"
+      "audioTransport",
+      "tape"
     ],
     "rom_float": [
       "romFloat"
@@ -424,7 +428,8 @@
     "audio_tick": [
       "audioTransport",
       "l2_loader",
-      "loadable"
+      "loadable",
+      "tape"
     ],
     "fast_memory": [
       "fast_memory"
@@ -438,6 +443,9 @@
     "site_switch": [
       "aux_brain",
       "loadable"
+    ],
+    "tape": [
+      "tape"
     ]
   },
   "patches": [
@@ -2279,6 +2287,17 @@
     },
     {
       "kind": "hook",
+      "name": "GUI key lights after stock renders the frame and before it transmits the keys",
+      "address": "0x8c0bab32",
+      "file_offset": "0xf1d6e",
+      "length": 8,
+      "before": "00de588de4b00000",
+      "symbol": "sdk_step_lights",
+      "call": true,
+      "service": "control"
+    },
+    {
+      "kind": "hook",
       "name": "Device identity: the GUI's main loop, after stock's call there",
       "address": "0x8c0b73a8",
       "file_offset": "0xee5e4",
@@ -2655,6 +2674,28 @@
       "before": "00de588d901f0000",
       "symbol": "sdk_sample_pad_paste",
       "service": "samples",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Track menu copy: the tape's lift is no longer the newest copy",
+      "address": "0x8c0b54de",
+      "file_offset": "0xec71a",
+      "length": 8,
+      "before": "00de588d481d0000",
+      "symbol": "sdk_tape_lift_track_copy",
+      "service": "tape",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Track menu paste: the tape's lift onto a sampler track's selected key",
+      "address": "0x8c0b54f6",
+      "file_offset": "0xec732",
+      "length": 8,
+      "before": "00de588da01d0000",
+      "symbol": "sdk_tape_lift_track_paste",
+      "service": "tape",
       "call": true
     },
     {
