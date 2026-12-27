@@ -186,6 +186,7 @@ test('the installer separates shared RAM from the boot limit and restores memory
   assert.equal($('memory-choice').hidden, false);
   assert.match(html, /id="expanded-memory" type="checkbox" aria-describedby="memory-warning"/);
   assert.match(html, /id="full-memory" type="checkbox" aria-describedby="full-memory-note memory-warning"/);
+  assert.match(html, /three times the room for samples in a project: up to about 190 MiB, instead of 63 MiB on the official OS/);
   // On the Extensions page, not in the bar below the machines.
   assert.equal(html.split('id="memory-choice"').length, 2);
   assert.ok(html.indexOf('id="memory-choice"') > html.indexOf('data-page="3"') && html.indexOf('id="memory-choice"') < html.indexOf('id="extensions"'));

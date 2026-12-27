@@ -2,7 +2,8 @@
 
 ## 2.0 beta
 
-- Move **Use shared RAM** from the bar below the machines to the Extensions page. It stays on by default.
+- Move **Use shared RAM** from the bar below the machines to the Extensions page, and say what it gives: about three
+  times the room for samples in a project. It stays on by default.
 - Start Open-XY by itself a few seconds after the site has installed it. **Change something else** stops that, and it
   waits for **Start Open-XY** where another OS is set to start or something from an older Open-XY needs a look.
 
