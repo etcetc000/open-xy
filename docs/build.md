@@ -170,6 +170,24 @@ prints its results as JSON, then the files to install from `<out>/candidate/`.
 
 ## 5. Install
 
+### With XY Forever
+
+On an OP-XY that runs [XY Forever](https://github.com/trappar/xy-forever), use its `xyf` command, which copies the
+build and starts it:
+
+```sh
+python -m pip install xy-forever
+xyf dev ../builds/mine-001
+```
+
+It starts the build once, and the next normal start goes back to the OS that was set to start. `--persist` makes the
+build the one that starts. [Its guide](https://github.com/trappar/xy-forever/blob/main/clients/python/README.md) has the rest.
+
+Do not use te-boot's "5. write os to boot partition" there: XY Forever is what the boot partition holds, so writing a
+build replaces it, and it has to be installed again. `device push` alone only copies files and installs no OS.
+
+### Without XY Forever
+
 | File under `candidate/` | Device path |
 | --- | --- |
 | `os.ldr` | `/os.ldr` |
@@ -225,7 +243,7 @@ Each of these cost someone a round of installing:
   the OP-XY is running, which a builder install leaves at the device's root,
   not one from another build. Otherwise machines get other numbers, and
   projects saved without a [companion](projects.md) open the wrong machines.
-- **Write the OS from a fresh boot menu.** A plain restart keeps the old OS,
+- **Write the OS from a fresh boot menu** ([not with XY Forever](#with-xy-forever)). A plain restart keeps the old OS,
   and writing straight from file transfer can fail once soundpacks are
   installed. After copying, switch off, hold COM while switching on,
   then press track 3 and track 5, and switch off and on after "firmware written ok!".

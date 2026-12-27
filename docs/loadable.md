@@ -108,7 +108,8 @@ python sdk.py device push <builds>/loader/candidate
 
 `device push` merges the build's enabled modules and seeded numbers into the existing
 records. When the records already agree, it transfers the changed package. Exit file
-transfer and restart to load the new part.
+transfer and restart to load the new part. With XY Forever, install the first build with
+[`xyf dev --persist`](build.md#with-xy-forever) instead of writing it to the boot partition.
 
 ## What the base holds
 
