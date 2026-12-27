@@ -832,7 +832,8 @@ Functional-Sim (1,000 calls each way of a leaf and of a 19-instruction callee; a
 simulator does not model the indirect jump's pipeline cost on the device). Per voice and block that is 3 cycles times
 the calls the loop makes: 192 cycles (0.03 % of a block) even at one call a sample; refusing the machine instead keeps all
 of its code in DDR. The device A/B of a build with such a blob is the measurement of the whole trade. A call out of a hand-written object, or a short or conditional jump out, has
-no veneer: such a machine has no blob. A function holding a switch's jump table (the compiler's `.rodata` table of case
+no veneer: such a machine has no blob. One of the compiler's own arithmetic helpers that calls out (in a machine
+file the 64-bit division calls the base's 32-bit one) stays in DDR instead, and is itself a call out. A function holding a switch's jump table (the compiler's `.rodata` table of case
 addresses inside its body) is copied, and the table with it as one of its constant tables, located by its relocations;
 the proof then follows the dispatch's `JUMP (Pn)` to every case the table names (and refuses the address in R0-R2 at
 that jump, which may be an indirect tail call). Copied, the table's words name the copy's cases (two address records a

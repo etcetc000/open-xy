@@ -26,6 +26,7 @@ import threading
 import struct
 from pathlib import Path
 
+from . import runtime
 from .formats import elf_sections, require
 
 # The largest constant table a plan takes (tooling/l2_loader.py finalize copies one over TABLE_CAP only with l2_wide).
@@ -549,7 +550,20 @@ def entries(program, machines):
 
 def hot_set(program, roots):
     """The nodes reached from roots by calls (and the tables they address), and the calls that leave the set
-    unresolved or to a node that cannot be copied: [(node, line, instruction, target)]."""
+    unresolved or to a node that cannot be copied: [(node, line, instruction, target)]. A compiler arithmetic helper
+    (runtime.PREFIX) that calls out itself, as a file's 64-bit division calls the base's 32-bit one, can have no
+    veneer: it stays in DDR, and its callers reach it as any other routine there."""
+    stay = set()
+    while True:
+        seen, out = _reached(program, roots, stay)
+        stranded = {n for n, _line, _instruction, _target in out if n[0] == 'O' and runtime.PREFIX in n[1]}
+        if not stranded:
+            return seen, out
+        stay |= stranded
+
+
+def _reached(program, roots, stay):
+    """hot_set, without the nodes in `stay`."""
     seen, todo, out = set(), list(roots), []
     while todo:
         n = todo.pop()
@@ -558,7 +572,7 @@ def hot_set(program, roots):
         seen.add(n)
         calls, tables = program.edges(n)
         for line, instruction, target, to in calls:
-            if to is None or program.problem(to) is not None:
+            if to is None or to in stay or program.problem(to) is not None:
                 out.append((n, line, instruction, target))
             else:
                 todo.append(to)

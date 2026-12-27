@@ -1111,9 +1111,29 @@ class Glue(unittest.TestCase):
     def test_a_part_that_names_a_stock_address_is_refused(self):
         from unittest import mock
         # One file serves both memory layouts because it reaches stock through the base's export table alone.
-        with mock.patch('tooling.runtime.symbols', return_value=(set(), {xymod.EXPORT_NAMES[0], 'stock_8c048788'})):
+        names = {xymod.EXPORT_NAMES[0], 'stock_8c048788'}
+        with mock.patch('tooling.runtime.symbols', return_value=(set(), names)), \
+                mock.patch.object(part_link, 'referenced', return_value=names):
             with self.assertRaisesRegex(ValueError, 'gem: its audio part imports stock_8c048788, outside the export table'):
                 part_link.check_imports(SimpleNamespace(id='gem'), [b''])
+
+    def test_a_helper_that_is_only_declared_is_no_import(self):
+        # GCC names ___umulsi3_highpart for a multiplication it then does in place: undefined, but nothing calls it.
+        compiler = blackfin_compiler()
+        if not compiler:
+            self.skipTest('No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+        with tempfile.TemporaryDirectory() as folder:
+            obj = Path(folder) / 'part.o'
+            for call, refused in (('', False), ('CALL ___umulsi3_highpart;\n', True)):
+                source = Path(folder) / 'part.s'
+                source.write_text(f'.text\n.global _f\n_f:\n{call}RTS;\n.global ___umulsi3_highpart;\n', encoding='ascii')
+                subprocess.run([compiler.with_name('bfin-elf-as' + compiler.suffix), '-mcpu=bf707', source, '-o', obj], check=True, timeout=30)
+                with self.subTest(refused=refused):
+                    if refused:
+                        with self.assertRaisesRegex(part_link.OutsideExports, '___umulsi3_highpart'):
+                            part_link.check_imports(SimpleNamespace(id='gem'), [obj.read_bytes()])
+                    else:
+                        part_link.check_imports(SimpleNamespace(id='gem'), [obj.read_bytes()])
 
     def test_a_gui_parts_sizes_count_only_once_its_head_is_checked(self):
         # Unchecked sizes could wrap the sum, so a file would fit any budget.
