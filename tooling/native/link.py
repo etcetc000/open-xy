@@ -166,6 +166,8 @@ def linked_machines(directory, tools, profile, machines, definitions, runtime_me
     if overflow is None:
         return machines
     # A loadable machine is linked apart, never dropped.
+    from .loader import proof_extensions
+    required = proof_extensions(machines)
     core = [m for m in machines if m.id in OFFICIAL or eligible.loaded(m)]
     require(core and (len(core) < len(machines) or extensions_of(machines)),
             'Machines exceed the shared module memory, ' + overflow)
@@ -173,13 +175,14 @@ def linked_machines(directory, tools, profile, machines, definitions, runtime_me
         if m not in core:
             # Beside the loaded machines: shared units (startup's included) call their runtime.
             alone = link(directory, tools, profile, definitions, machines,
-                         [x for x in machines if x is m or eligible.loaded(x)], FIT, runtime_members, ())
+                         [x for x in machines if x is m or eligible.loaded(x)], FIT, runtime_members, required)
             require(alone is None, f'{m.id} exceeds the shared module memory on its own, ' + str(alone))
     for e in extensions_of(machines):
         beside_machines = core
         if e.sample_studio and not any(m.kind in ('sample', 'drum') for m in core):
             beside_machines = core + [m for m in machines if m.kind in ('sample', 'drum')][:1]
-        beside = link(directory, tools, profile, definitions, machines, beside_machines, FIT, runtime_members, (e,))
+        chosen = tuple(ext for ext in extensions_of(machines) if ext is e or ext in required)
+        beside = link(directory, tools, profile, definitions, machines, beside_machines, FIT, runtime_members, chosen)
         require(beside is None, f'The {e.id} extension does not fit beside the official machines, ' + str(beside))
     for leftover in ('fit.elf', 'fit.map'):
         (directory / leftover).unlink(missing_ok=True)

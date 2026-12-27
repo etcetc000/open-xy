@@ -12,6 +12,7 @@ import struct
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 from test_divide import blackfin_compiler
 import test_floor_hooks
@@ -586,9 +587,9 @@ class Profile(unittest.TestCase):
         registry = document(ROOT / 'profiles/extensions.json')['capabilities']
         self.assertEqual(registry['l2_loader'], {'build': True, 'switch': True})
         self.assertEqual(registry['l2_wide'], {'build': True, 'switch': True})
-        self.assertEqual(extensions.switch_capabilities(), ('l2_loader', 'l2_wide'))
+        self.assertEqual(extensions.switch_capabilities(), ('l2_loader', 'l2_wide', 'l2_data'))
         cpu = document(ROOT / 'extensions/cpu/extension.json')
-        self.assertTrue({'l2_loader', 'l2_wide'} <= set(cpu['capabilities']))
+        self.assertTrue({'l2_loader', 'l2_wide', 'l2_data'} <= set(cpu['capabilities']))
         self.assertNotIn('settings', cpu)
         # Declared, it turns its service on.
         e = extensions.extension_at(ROOT / 'extensions/cpu')
@@ -952,6 +953,16 @@ class Callees(unittest.TestCase):
     def test_a_call_out_of_a_fixed_object_is_still_refused(self):
         self.assertEqual([x['owner'] for x in self.left], ['outcall'])
         self.assertIn('no veneer in a fixed object', self.left[0]['reason'])
+
+    def test_an_arithmetic_helper_that_calls_out_stays_in_memory(self):
+        # The same machine with its fixed object taken for one of the compiler's helpers (a file's 64-bit division
+        # calls the base's 32-bit one): the rest is copied, and the helper is a call out of it.
+        with mock.patch.object(l2_loader.l2_hot.runtime, 'PREFIX', 'callee/native_out'):
+            found, left = l2_loader.plans(self.program, self.machines)
+        self.assertEqual(left, [])
+        self.assertEqual(found['callee'], self.found['callee'])
+        self.assertTrue(found['outcall']['code'])
+        self.assertFalse([obj for obj, _section in found['outcall']['code'] if 'native_out' in obj])
 
     def blob(self, code):
         plan = self.found['callee']

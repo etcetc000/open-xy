@@ -638,6 +638,10 @@ its number and its settings, and plays it again when the file is back.
 An effect that shows its own audio (`audioTransport`) keeps its snapshot banks in its part, and its row joins
 `sdk_audio_owners` with its other rows, as a whole synth's does.
 
+With [L2 buffers](cpu-capabilities.md#l2_data), the base binds the existing scratch import to the
+send buffer service. A file built before this change uses the same import and needs no rebuild.
+Only the two audio sends can take a region. A miss or a failed bank check keeps stock scratch.
+
 In a build with the deprecated [`idle`](cpu-capabilities.md#idle) capability a loaded effect gets stock's 6 s hold, so a
 longer tail is cut off.
 

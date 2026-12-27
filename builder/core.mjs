@@ -1351,8 +1351,16 @@ export async function openKit(kit) {
       }
     }
   }
-  // A switch's units (tooling.browser_kit export, l2_wide): SDK service objects of the kit, by name, that the switch at
-  // 1 links in place of the kit's own (linkKit).
+  // A switch replaces only its SDK units or buffered effect adapters. The warm-start call
+  // belongs to both startup variants, after linkModule selects the input overlay.
+  function switchTarget(c, base) {
+    if (base.extension !== undefined || base.runtime) return false;
+    if (c === 'l2_loader' && base.owner === null &&
+        (base.name === 'sdk/startup.o' || base.name === 'sdk/plain/startup.o')) return true;
+    if (base.requiresService !== undefined || base.unlessService !== undefined) return false;
+    if (base.owner === null) return base.service !== undefined || c === 'l2_data' && base.name === 'sdk/benchmark.o';
+    return c === 'l2_data' && base.owner && base.name === base.owner + '/fx_object.o';
+  }
   const switchUnits = {};
   check(kit.switchUnits === undefined || typeof kit.switchUnits === 'object' && kit.switchUnits !== null &&
     !Array.isArray(kit.switchUnits) && Object.keys(kit.switchUnits).length > 0, 'Invalid switch units');
@@ -1360,15 +1368,13 @@ export async function openKit(kit) {
     check((kit.switches ?? []).includes(c) && Array.isArray(entries) && entries.length > 0 &&
       new Set(entries.map(o => o?.name)).size === entries.length &&
       entries.every(o => o && Object.keys(o).sort().join() === 'bytes,name,sha256' &&
-        objects.some(base => base.name === o.name && base.owner === null && base.service !== undefined &&
-          base.extension === undefined && !base.runtime && base.requiresService === undefined &&
-          base.unlessService === undefined)), 'Invalid switch units: ' + c);
+        objects.some(base => base.name === o.name && switchTarget(c, base))), 'Invalid switch units: ' + c);
     switchUnits[c] = [];
     for (const o of entries) {
       const bytes = decode64(o.bytes);
       check(await sha256(bytes) === o.sha256, 'Curated object hash mismatch: ' + o.name);
       const base = objects.find(x => x.name === o.name);
-      switchUnits[c].push({name: o.name, owner: null, sha256: o.sha256, service: base.service, path: `switch-units/${c}/${o.name}`,
+      switchUnits[c].push({name: o.name, owner: base.owner, sha256: o.sha256, service: base.service, path: `switch-units/${c}/${o.name}`,
         ...readObject(bytes)});
     }
   }
@@ -1527,6 +1533,10 @@ export function activeServices(profile, machines) {
   return active;
 }
 
+// The generated buffer list names each effect by a weak ID. GNU ld supplies zero for omitted effects.
+const optionalEffect = (o, s) => o.name === 'sdk/l2_loader.o' && s.binding === 2 && !s.section &&
+  /^[A-Za-z_][A-Za-z0-9_]*_fx_id$/.test(s.name);
+
 // Arithmetic members and SDK tables are both lazy. Resolve the selected machines'
 // imports before allocating sections, so an unreferenced table costs zero bytes.
 export function selectRuntime(objects, candidates, definitions = {}) {
@@ -1535,6 +1545,7 @@ export function selectRuntime(objects, candidates, definitions = {}) {
     const exports = new Set(), imports = new Set();
     for (const s of o.symbols) {
       if (!s.binding || !s.name || s.type === 4) continue;
+      if (optionalEffect(o, s)) continue;
       check(s.binding === 1, 'Weak object symbols are unsupported');
       (s.section ? exports : imports).add(s.name);
     }
@@ -1918,7 +1929,7 @@ function l2Link(kit, objects, placements, module, globals, aliases) {
       const o = byName.get(obj);
       return o.relocations.filter(r => r.section === s.index).map(r => {
         const sym = o.symbols[r.symbol];
-        const S = sym.section ? value(o, sym) : globals.get(sym.name) ?? aliasOf(aliases, o, sym.name);
+        const S = sym.section ? value(o, sym) : globals.get(sym.name) ?? (optionalEffect(o, sym) ? 0 : aliasOf(aliases, o, sym.name));
         return [r.offset, r.type, S === null || S === undefined ? null : S + r.addend];
       });
     },
@@ -2243,6 +2254,8 @@ export function linkModule(kit, selection, layout = null, extensionIds = [], set
   definitions.__extensions_reserved_start = kit.profile.module_base;
   // l2_wide (docs/cpu-capabilities.md#l2_wide) only widens the on-chip loader's range: on without it, its edits would
   // change stock's page tables for nothing (tooling/native.py check_l2_services refuses that build too).
+  const data = services.has('l2_data');
+  check(!data || services.has('l2_wide') && kit.switchUnits?.l2_data, 'L2 effect buffers need the wide loader and its data units.');
   const wide = services.has('l2_wide');
   check(!wide || services.has('l2_loader'), 'On-chip L2 above 256 KB needs On-chip L2: an extension that declares l2_wide declares l2_loader too.');
   check(!wide || kit.switchUnits?.l2_wide, 'This kit has no on-chip loader unit for L2 above 256 KB. Export it again with this SDK.');
@@ -2250,7 +2263,8 @@ export function linkModule(kit, selection, layout = null, extensionIds = [], set
   // same names and in the same place (tooling.native UNIT_SOURCES); so does a switch's at 1 (kit.switchUnits).
   const units = unitSettings(kit, [...extensions], settings);
   const unitPairs = Object.entries(units).flatMap(([c, value]) => kit.unitSources[c][String(value)].map(o => [o.name, o]));
-  const switchPairs = Object.entries(kit.switchUnits ?? {}).filter(([c]) => services.has(c)).flatMap(([, entries]) => entries.map(o => [o.name, o]));
+  const switchPairs = Object.entries(kit.switchUnits ?? {}).filter(([c]) => services.has(c) && !(data && c === 'l2_wide'))
+    .flatMap(([, entries]) => entries.map(o => [o.name, o]));
   const replaced = new Map([...unitPairs, ...switchPairs]);
   check(replaced.size === unitPairs.length + switchPairs.length, 'Two capabilities choose one unit');
   const objects = kit.objects.filter(o => !o.runtime && (!o.moduleUsers || o.moduleUsers.some(id => selected.has(id))) &&
@@ -2672,7 +2686,7 @@ function placeObjects(kit, objects, definitions, extensions, services, limit, se
     }
     for (const r of o.relocations) {
       const sym = o.symbols[r.symbol], address = placements.get(o.name + ':' + r.section) + r.offset;
-      const S = sym.section ? definedValue(o, sym) : globals.get(sym.name) ?? aliasOf(aliases, o, sym.name);
+      const S = sym.section ? definedValue(o, sym) : globals.get(sym.name) ?? (optionalEffect(o, sym) ? 0 : aliasOf(aliases, o, sym.name));
       check(S !== undefined, 'Unresolved import: ' + sym.name);
       const value = S + r.addend, offset = address - kit.profile.module_base;
       check(Number.isSafeInteger(value) && value >= 0 && value <= 0xffffffff, 'Symbol arithmetic overflow');

@@ -75,9 +75,13 @@ class PackageVerification(unittest.TestCase):
         cls.report = document(cls.package / 'analysis/compile-report.json')
         cls.elf = read(cls.package / 'analysis/module.elf')
         # A hardware-profiling package's late-block counter, as its manifest records it (native.verification).
-        late = document(cls.package / 'manifest.json').get('late_blocks', False)
-        cls.patch_profile, cls.machines, _definitions = native.configuration(native.package_collection(cls.package),
-                                                                             late=late)
+        manifest = document(cls.package / 'manifest.json')
+        late = manifest.get('late_blocks', False)
+        cls.mix = manifest.get('benchmark_mix', False)
+        # A release kit can contain only the loader base. Its services still own their hooks
+        # even when the collection contains no built-in machines.
+        cls.patch_profile, cls.machines, _definitions = native.configuration(
+            native.package_collection(cls.package), late=late, loader_base=native.package_loadable_base(cls.package))
         # A collection larger than the module links only what fits (native.linked_machines).
         cls.linked = native.linked_in(cls.machines, cls.report)
         cls.patch_profile['patches'] = cls.report['patches']
@@ -175,9 +179,20 @@ class PackageVerification(unittest.TestCase):
         # (native.service_fallbacks): the build-wide shared SDK units may name them.
         fallbacks = {(service, symbol) for service, table in native.service_fallbacks(set(users)).items()
                      for symbol in table}
+        # Benchmark.cpp borrows the effect buffer for a run. Only the optional mixed
+        # workload in BenchmarkMix.hpp can request placement of a group of machines.
+        benchmark_imports = set()
+        if 'l2_data' in self.report['services']:
+            benchmark_imports.update(('sdk_l2_data_borrow', 'sdk_l2_data_return', 'sdk_l2_data_case', 'sdk_l2_effects'))
+        if self.mix and 'l2_loader' in self.report['services']:
+            benchmark_imports.add('sdk_l2_mix_load')
         for name, (owner, undefined) in needs.items():
             for symbol in undefined:
                 service = services.get(owner_of.get(symbol))
+                if name == 'sdk/benchmark.o' and symbol in benchmark_imports:
+                    self.assertIsNone(owner)
+                    self.assertEqual(service, 'l2_loader', symbol)
+                    continue
                 if (name, symbol, service) == ('sdk/screen_order.o', 'sdk_input_monitor_frame', 'input_overlay'):
                     # Screen order is shared. Selections without the overlay link its no-op fallback.
                     self.assertEqual(native.service_fallbacks({service})[service][symbol], 'kit_absent')
